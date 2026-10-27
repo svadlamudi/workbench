@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the boot, in a browser</title>
+<!-- The browser test of the boot (run.mjs runs it in headless Chrome): web/index.html's own head,
+     markup and scripts, read from the file as the app ships them and written in here, on a stand-in
+     server (bootstub.js, which answers GET /api/profile with test/fixtures/profile.json, read as a
+     real request is, after the page's first timers) and the state a reload of a page left on the
+     Dashboard starts from. What the profile words must wait for it: the Dashboard's frame and its
+     Queue tab, Today's PR inbox and the morning's briefing. bootcases.js writes its findings as JSON
+     into #out. -->
+<base href="../../web/">
+<script src="../test/browser/bootstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/bootcases.js"></script>
+</body></html>

@@ -1,0 +1,14 @@
+❯ Run the tests and fix what fails.
+
+⏺ Bash(go test ./...)
+  ⎿  Running… (12s)
+
+✳ Brewing… (43s · ↓ 1.2k tokens)
+
+──────────────────────────────────────────────────────────────────────────────────────── ultracode ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.42
+  2m
+  -- INSERT -- ⏵⏵ auto mode on · ← 1 agent

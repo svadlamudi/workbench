@@ -1,0 +1,47 @@
+/* terminal.css: the Terminal bottom tab, its session sub-tabs (#bTermTabs) and the xterm.js hosts in
+   #bTerm. The pane's flex layout lives in app.css. */
+
+/* session tabs, after the bottom panel's own tabs: they scroll sideways (the wheel too) under a
+   hidden scrollbar, as the editor and workspace tabs do, and the + after them stays in reach */
+#bTermTabs { align-self: center; align-items: center; gap: 2px; height: 26px; min-width: 34px; }
+#bTermTabs.no-workspace { display: none; }
+.term-tabs { display: flex; align-items: center; gap: 2px; height: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.term-tabs::-webkit-scrollbar { display: none; }
+.term-tab { display: flex; align-items: center; gap: 6px; height: 24px; max-width: 240px; padding: 0 4px 0 8px; border-radius: 5px; color: var(--text-dim); white-space: nowrap; flex: none; }
+.term-tab:hover { background: var(--hover); color: var(--text); }
+.term-tab.active { background: var(--active-bg); color: var(--text-strong); }
+.term-tab-label { overflow: hidden; text-overflow: ellipsis; }
+.term-tab.bell .term-tab-label { color: var(--warn); }
+.term-tab.bell .cb-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 40%, transparent); }
+.term-tab.offline .term-tab-label { opacity: .5; }
+.term-tab-x { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 3px; color: var(--text-dim); visibility: hidden; flex: none; }
+.term-tab:hover .term-tab-x, .term-tab.active .term-tab-x { visibility: visible; }
+.term-tab-x:hover { background: var(--border); color: var(--text); }
+.term-add { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); font-size: 16px; line-height: 1; flex: none; }
+.term-add:hover { background: var(--hover); color: var(--text); }
+
+/* one host per workspace, one view per session; FitAddon measures the view and subtracts the
+   padding of .xterm only, so the padding goes there */
+.term-host, .term-view { position: absolute; inset: 0; }
+.term-view .xterm { height: 100%; padding: 4px 0 0 10px; }
+.term-view .xterm .xterm-viewport { background-color: var(--term-bg); } /* xterm.css paints the padding black */
+.term-msg { position: absolute; top: 8px; right: 14px; z-index: 6; padding: 3px 10px; border-radius: 4px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); color: var(--text); font-size: 12px; pointer-events: none; animation: term-msg-in .15s .4s both; }
+@keyframes term-msg-in { from { opacity: 0; } } /* quick connects never show it */
+.term-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; color: var(--text-dim); text-align: center; }
+.term-empty b { color: var(--text); font-weight: 500; }
+.term-empty-btns { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+
+/* Closing a tab (askClose) and ending sessions (askEnd) */
+.modal.term-close, .modal.term-end { width: min(480px, calc(100vw - 32px)); }
+.term-close .form .tc-check, .term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+.term-close .form .tc-check input, .term-end .form .tc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+.tc-note { display: block; color: var(--text-dimmer); font-size: 12px; }
+.tc-state { color: var(--text-dim); font-size: 12px; margin-left: 8px; }
+.tc-state.tc-warn { color: var(--warn); }
+.tc-list { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
+.tc-sel { font-size: 12px; color: var(--text-dimmer); }
+.tc-sel button { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; font-size: 12px; }
+.term-end .err, .term-close .err { white-space: pre-line; }
+.term-end .btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.term-end .btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+.term-end .btn.danger:disabled { opacity: .5; }

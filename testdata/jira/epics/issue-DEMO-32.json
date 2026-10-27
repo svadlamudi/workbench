@@ -1,0 +1,18 @@
+{
+ "id": "10032",
+ "self": "https://api.example.com/ex/jira/0000/rest/api/3/issue/10032",
+ "key": "DEMO-32",
+ "summary": "Widget UI",
+ "issuetype": {"name": "Story", "subtask": false, "hierarchyLevel": 0},
+ "parent": {
+  "id": "10001",
+  "key": "DEMO-1",
+  "fields": {
+   "summary": "Widgets",
+   "status": {"name": "In Progress", "statusCategory": {"id": 4, "key": "indeterminate", "name": "In Progress"}},
+   "issuetype": {"name": "Epic", "subtask": false, "hierarchyLevel": 1}
+  }
+ },
+ "status": {"name": "To Do", "statusCategory": {"id": 2, "key": "new", "name": "To Do"}},
+ "url": "https://example.atlassian.net/browse/DEMO-32"
+}

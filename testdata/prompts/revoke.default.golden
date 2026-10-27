@@ -1,0 +1,12 @@
+reason "deploy + test", conditional false:
+The user took the dev lock from PROJ-1031. Stop using dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever`), then redo what you were doing on dev.
+reason "deploy + test", conditional true:
+The user took the dev lock from PROJ-1031. Stop using dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever`), then redo what you were doing on dev. Only the session of PROJ-1031 that was using dev does this; any other carries on, and does not wait for the lock.
+reason "baseline", conditional false:
+The user took the dev lock from PROJ-1031. Stop using dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever`), then redo what you were doing on dev.
+reason "baseline", conditional true:
+The user took the dev lock from PROJ-1031. Stop using dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever`), then redo what you were doing on dev. Only the session of PROJ-1031 that was using dev does this; any other carries on, and does not wait for the lock.
+reason "", conditional false:
+The user took the dev lock from PROJ-1031. Stop using dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever`), then redo what you were doing on dev.
+reason "", conditional true:
+The user took the dev lock from PROJ-1031. Stop using dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever`), then redo what you were doing on dev. Only the session of PROJ-1031 that was using dev does this; any other carries on, and does not wait for the lock.

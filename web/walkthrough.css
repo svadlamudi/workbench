@@ -1,0 +1,95 @@
+/* walkthrough.css: the generated walkthrough's status (#wtStatus, above the steps), with what the
+   next generation runs with, and questions (#wtChat, below them) in the right panel's Walkthrough
+   tab; walkthrough.js draws both. */
+
+/* ---------- status: a run's progress, staleness, errors ---------- */
+#wtStatus { flex: none; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); font-size: 12.5px; }
+#wtStatus:empty { display: none; }
+#wtStatus code { font: 12px var(--code-font); color: var(--code-inline); }
+.wt-note { color: var(--text-dim); line-height: 1.5; }
+
+.wt-run { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.wt-run-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wt-run-head .spin { margin-right: 0; flex: none; }
+.wt-run-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-elapsed { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.wt-run-head .tbtn { flex: none; }
+.wt-log { max-height: 220px; overflow: auto; padding: 4px 8px; font: 11.5px/1.6 var(--code-font); color: var(--text-dim); background: var(--bg); border: 1px solid var(--border-soft); border-radius: 4px; }
+.wt-log:empty { display: none; }
+.wt-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-tool::before { content: '›'; margin-right: 6px; color: var(--text-dimmer); }
+.wt-st { color: var(--text); }
+.wt-st::before { content: '•'; margin-right: 6px; color: var(--mark); }
+.wt-say { color: var(--text-dim); font-style: italic; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+.wt-banner { display: flex; align-items: flex-start; gap: 10px; padding: 7px 8px 7px 10px; background: var(--panel); border: 1px solid var(--border); border-left-width: 3px; border-radius: 5px; }
+.wt-banner-text { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.wt-banner-btns { flex: none; display: flex; align-items: center; gap: 4px; }
+.wt-err { border-left-color: var(--err); }
+.wt-warn { border-left-color: var(--warn); }
+.wt-info { border-left-color: var(--accent); }
+.wt-errtext { margin-top: 4px; max-height: 140px; overflow: auto; font: 12px/1.5 var(--code-font); color: var(--err-detail); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wt-dim { color: var(--text-dim); }
+.wt-details { margin-top: 6px; }
+.wt-details summary { cursor: pointer; color: var(--text-dim); font-size: 12px; }
+.wt-details .wt-log { margin-top: 4px; }
+.wt-meta { display: flex; align-items: center; gap: 10px; color: var(--text-dim); font-size: 12px; }
+.wt-meta span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-link { flex: none; color: var(--link); font-size: 12px; }
+.wt-link:hover { text-decoration: underline; }
+/* the steps a walkthrough lost to its check */
+.wt-drops { margin-top: 4px; color: var(--warn); font-size: 12px; line-height: 1.5; }
+/* what the next generation runs with: the agent, model and effort pickers, by Generate, Regenerate
+   and Try Again */
+.wt-gen { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; margin: 5px 0 0 -6px; }
+.wt-pick { display: inline-flex; align-items: center; gap: 5px; height: 22px; max-width: 100%; min-width: 0; padding: 0 6px; border-radius: 5px; color: var(--text-dim); font-size: 11.5px; white-space: nowrap; }
+.wt-pick > span:not(.chev-d):not(.ag-mark) { overflow: hidden; text-overflow: ellipsis; }
+.wt-pick svg { flex: none; }
+.wt-pick:hover { background: var(--hover); color: var(--text); }
+.wt-genrow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wt-genrow .wt-gen { flex: 1; margin-top: 2px; }
+/* a model id typed into a model menu, here and in the Agent tab */
+.mi .wt-model-in { flex: 1; min-width: 220px; height: 22px; padding: 0 6px; font: 12px var(--code-font); color: var(--text); background: var(--input-bg); border: 1px solid var(--focus); border-radius: 4px; outline: none; }
+.mi .wt-model-in.bad { border-color: var(--err); }
+
+/* ---------- chat: questions about the shown step ---------- */
+#wtChat { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bg); border-top: 1px solid var(--border-soft); }
+.wt-grip { flex: none; height: 6px; margin-bottom: -6px; cursor: row-resize; position: relative; z-index: 1; }
+.wt-grip:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.wt-msgs { max-height: 40vh; overflow: auto; padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 8px; }
+.wt-q { align-self: flex-end; max-width: 92%; padding: 5px 9px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px 8px 2px 8px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wt-qstep { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 3px; background: var(--mark); color: var(--on-bright); font-size: 10.5px; font-weight: 600; vertical-align: 1px; white-space: nowrap; }
+.wt-a { min-width: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.wt-a p { margin: 4px 0; }
+.wt-a ul, .wt-a ol { margin: 4px 0; padding-left: 20px; }
+.wt-a li { margin: 2px 0; }
+.wt-a code { font: 12px var(--code-font); color: var(--code-inline); background: color-mix(in srgb, var(--overlay) 4%, transparent); padding: 0 3px; border-radius: 3px; }
+.wt-a pre { margin: 6px 0; padding: 6px 10px; overflow: auto; font: 12px/1.5 var(--code-font); color: var(--code); background: var(--panel); border-radius: 4px; overflow-wrap: normal; }
+.wt-a a { color: var(--link); text-decoration: none; cursor: pointer; }
+.wt-a a:hover { text-decoration: underline; }
+.wt-a a code { color: inherit; }
+.wt-a a:not([href]):not(.goto) { color: inherit; text-decoration: underline dotted var(--text-dimmer); cursor: help; }
+.wt-a li > ul, .wt-a li > ol { margin: 0; }
+.wt-a ul.tasks { list-style: none; padding-left: 18px; }
+.wt-a li.task > input { margin: 0 6px 0 -18px; vertical-align: -1px; accent-color: var(--accent); }
+.wt-a h1, .wt-a h2, .wt-a h3, .wt-a h4, .wt-a h5, .wt-a h6 { margin: 8px 0 4px; font-size: 13px; font-weight: 600; }
+.wt-a blockquote { margin: 4px 0; padding: 0 10px; color: var(--text-dim); border-left: 3px solid var(--border); }
+.wt-a table { display: block; width: max-content; max-width: 100%; margin: 6px 0; overflow: auto; border-collapse: collapse; font-size: 12.5px; overflow-wrap: normal; }
+.wt-a th, .wt-a td { padding: 3px 8px; border: 1px solid var(--border); }
+.wt-a th { font-weight: 600; background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+.wt-a hr { height: 1px; margin: 8px 0; border: 0; background: var(--border); }
+.wt-a del { color: var(--text-dim); }
+.wt-tools { color: var(--text-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-tools .spin { width: 10px; height: 10px; }
+.wt-aerr { color: var(--err); font-size: 12px; }
+
+.wt-ask { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 10px; }
+.wt-ctx { color: var(--text-dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-ctx b { color: var(--text); font-weight: 500; }
+.wt-ctx code { font: 11px var(--code-font); }
+.wt-inrow { display: flex; align-items: flex-end; gap: 6px; }
+.wt-input { flex: 1; min-width: 0; max-height: 160px; resize: none; padding: 5px 8px; font: 13px/1.4 var(--ui-font); color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; outline: none; }
+.wt-input:focus { border-color: var(--focus); }
+.wt-input:disabled { opacity: .6; }
+.wt-input::placeholder { color: var(--text-dimmer); }
+.wt-send { flex: none; height: 28px; }

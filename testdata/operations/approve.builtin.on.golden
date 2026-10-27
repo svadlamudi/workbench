@@ -1,0 +1,35 @@
+# everything, no file
+PROJ-1001 has been reviewed and approved.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/code/spaces/PROJ-1001 that has changes, commit the changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/PROJ-1001/ticket-docs. In api and worker, make small self-contained commits that each build; in every other repo, one commit for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with PROJ-1001 and a few lines on why. Record each repo's newest commit: `/home/me/bin/tix repo PROJ-1001 <repo> --commit <sha>`.
+2. Push each repo's branch: `git push -u origin HEAD`. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. For each pushed repo, open a draft pull request with `gh pr create --draft`, titled with the work's summary after "PROJ-1001: ", its body from the hand-off /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md (what changed and why, how it was tested, the screenshots); for a repo that has one, update its body (`gh pr edit --body-file`) when the change no longer matches it. Record each: `/home/me/bin/tix repo PROJ-1001 <repo> --pr <url>`.
+4. Report the pull requests' links and stop. Workbench moves the ticket on the board: do not set its status.
+
+# everything, no file, a no-ticket item
+nt-export-csv has been reviewed and approved.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/code/spaces/nt-export-csv that has changes, commit the changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/nt-export-csv/ticket-docs. In api and worker, make small self-contained commits that each build; in every other repo, one commit for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject and a few lines on why. Record each repo's newest commit: `/home/me/bin/tix repo nt-export-csv <repo> --commit <sha>`.
+2. Push each repo's branch: `git push -u origin HEAD`. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. For each pushed repo, open a draft pull request with `gh pr create --draft`, titled with the work's summary, its body from the hand-off /home/me/code/spaces/nt-export-csv/ticket-docs/nt-export-csv-review.md (what changed and why, how it was tested, the screenshots); for a repo that has one, update its body (`gh pr edit --body-file`) when the change no longer matches it. Record each: `/home/me/bin/tix repo nt-export-csv <repo> --pr <url>`.
+4. Report the pull requests' links and stop. Workbench moves the ticket on the board: do not set its status.
+
+# everything, round 3
+PROJ-1001 has been reviewed and approved, round 3: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/code/spaces/PROJ-1001 that has changes, commit the changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/PROJ-1001/ticket-docs. In api and worker, make small self-contained commits that each build; in every other repo, one commit for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with PROJ-1001 and a few lines on why. Where the approval file marks a repo's commits amend, amend them instead of adding one. Record each repo's newest commit: `/home/me/bin/tix repo PROJ-1001 <repo> --commit <sha>`.
+2. Push each repo's branch: `git push -u origin HEAD`, with --force-with-lease --force-if-includes where you amended. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. For each pushed repo, open a draft pull request with `gh pr create --draft`, titled with the work's summary after "PROJ-1001: ", its body from the hand-off /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md (what changed and why, how it was tested, the screenshots); for a repo that has one, update its body (`gh pr edit --body-file`) when the change no longer matches it. Record each: `/home/me/bin/tix repo PROJ-1001 <repo> --pr <url>`.
+4. Add an "Approval round 3" section to the hand-off with the commits, the pushes and the pull requests. Report the pull requests' links and stop. Workbench moves the ticket on the board: do not set its status.
+
+# in part, round 3
+PROJ-1001 has been approved in part, round 3 (covers api and the plan): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first, and act on what it covers only.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/code/spaces/PROJ-1001 that has changes, commit the changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/PROJ-1001/ticket-docs. This approval covers api and the plan only: commit only the files its file lists, and leave the rest uncommitted. In api and worker, make small self-contained commits that each build; in every other repo, one commit for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with PROJ-1001 and a few lines on why. Where the approval file marks a repo's commits amend, amend them instead of adding one. Record each repo's newest commit: `/home/me/bin/tix repo PROJ-1001 <repo> --commit <sha>`.
+2. Push each repo's branch: `git push -u origin HEAD`, with --force-with-lease --force-if-includes where you amended. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. For each pushed repo the approval covers, open a draft pull request with `gh pr create --draft`, titled with the work's summary after "PROJ-1001: ", its body from the hand-off /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md (what changed and why, how it was tested, the screenshots); for a repo that has one, update its body (`gh pr edit --body-file`) when the change no longer matches it. Record each: `/home/me/bin/tix repo PROJ-1001 <repo> --pr <url>`.
+4. Add an "Approval round 3" section to the hand-off with the commits, the pushes and the pull requests. Report the pull requests' links and stop. Workbench moves the ticket on the board: do not set its status.

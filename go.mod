@@ -1,3 +1,3 @@
-module github.com/binwiederhier/codebrowse
+module github.com/svadlamudi/workbench
 
-go 1.24
+go 1.25

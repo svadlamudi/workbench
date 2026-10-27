@@ -10,10 +10,11 @@ import (
 	"time"
 )
 
-const discoverInterval = 30 * time.Second
+const discoverInterval = 10 * time.Second
 
 // defaultDiscover lists the globs whose matching directories become projects automatically,
-// e.g. "~/src/*". Empty by default; set "discover" in the config file.
+// e.g. "~/src/*". Empty by default; set "discover" in the config file. The ticket workspaces in
+// spaces_dir are discovered either way.
 var defaultDiscover = []string{}
 
 func expandHome(p string) string {
@@ -33,20 +34,29 @@ func (s *server) discoverLoop() {
 	}
 }
 
-// discover adds a project for each directory matching the discover globs, and drops
-// auto projects whose directory disappeared.
+// discover adds a project for each directory matching the discover globs and for each ticket
+// workspace, <spaces_dir>/<KEY>, which the workbench opens as a tab once its session creates it, and
+// moves into a ticket's workspace it adds what the config dir still holds of its walkthroughs
+// (walkMoveInto). It drops auto projects whose directory disappeared.
 func (s *server) discover() {
 	found := map[string]bool{}
 	for _, pattern := range s.cfg.Discover {
 		matches, _ := filepath.Glob(expandHome(pattern))
 		for _, m := range matches {
-			if fi, err := os.Stat(m); err == nil && fi.IsDir() && !strings.HasPrefix(filepath.Base(m), ".") {
+			if discoverable(m) {
 				found[filepath.Clean(m)] = true
 			}
 		}
 	}
+	if spaces := s.cfg.spacesDir(); filepath.IsAbs(spaces) {
+		ents, _ := os.ReadDir(spaces)
+		for _, e := range ents {
+			if m := filepath.Join(spaces, e.Name()); discoverable(m) {
+				found[m] = true
+			}
+		}
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	known := map[string]bool{}
 	for id, p := range s.projects {
 		if p.cfg.Auto && (!found[p.cfg.Path] || slices.Contains(s.cfg.Hidden, p.cfg.Path)) {
@@ -57,13 +67,23 @@ func (s *server) discover() {
 		}
 		known[p.cfg.Path] = true
 	}
+	added := map[string]string{}
 	for path := range found {
 		if known[path] || slices.Contains(s.cfg.Hidden, path) {
 			continue
 		}
 		pc := &projectConfig{ID: s.uniqueID(filepath.Base(path)), Name: filepath.Base(path), Path: path, Auto: true}
 		s.projects[pc.ID] = newProject(pc, s)
+		added[pc.ID] = path
 	}
+	s.mu.Unlock()
+	walkMoveInto(s.cfg, added)
+}
+
+// discoverable reports whether a found path can be a project: a directory, not a hidden one.
+func discoverable(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir() && !strings.HasPrefix(filepath.Base(path), ".")
 }
 
 // uniqueID must be called with s.mu held.

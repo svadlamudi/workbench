@@ -1,0 +1,16 @@
+{
+  "key": "T-5",
+  "title": "Parked with uncommitted work",
+  "jira": "https://example.atlassian.net/browse/T-5",
+  "status": "parked",
+  "started": "2026-09-20",
+  "updated": "2026-10-01T09:00:00Z",
+  "completed": null,
+  "next": "",
+  "notes": "",
+  "repos": {
+    "api": {"branch": "me/T-5", "worktree": "{SRC}/api/.claude/worktrees/T-5"}
+  },
+  "sessions": {},
+  "deploy": {}
+}

@@ -1,0 +1,32 @@
+
+ ▐▛███▛█▄╱✦  Claude Code v2.1.304
+▝▜██████▘    Opus 5.5 (1M context) with max effort · Claude Team
+ ▝▝   ▝▝     ~/src/demo
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────── ultracode ─
+❯ Try "how do I log an error?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.00
+  30s
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent

@@ -1,0 +1,14 @@
+# after the hand-off
+PROJ-1001 review feedback, round 2: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment, building on the reviewer's own edits. This round comes after the hand-off: verify what you change, answer each comment in a "Review round 2" section of /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md, then run `/home/me/bin/tix set PROJ-1001 status awaiting-review`. Commit nothing: that waits for an approval.
+
+# after the hand-off, covers and rest
+PROJ-1001 review feedback, round 2 (covers api): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment, building on the reviewer's own edits. The reviewer is still reviewing web (2 files): leave those files alone. This round comes after the hand-off: verify what you change, answer each comment in a "Review round 2" section of /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md, then run `/home/me/bin/tix set PROJ-1001 status awaiting-review`. Commit nothing: that waits for an approval.
+
+# after the hand-off, carries
+PROJ-1001 review feedback, round 2: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md, with comments on the plan and the hand-off, and address every comment, building on the reviewer's own edits. This round comes after the hand-off: verify what you change, answer each comment in a "Review round 2" section of /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md, then run `/home/me/bin/tix set PROJ-1001 status awaiting-review`. Commit nothing: that waits for an approval.
+
+# before the hand-off
+PROJ-1001 review feedback, round 2: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment, building on the reviewer's own edits. This round comes before the hand-off: revise the plan and build nothing before its approval. Commit nothing: that waits for an approval.
+
+# before the hand-off, rest
+PROJ-1001 review feedback, round 2 (covers the plan): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment, building on the reviewer's own edits. The reviewer is still reviewing api and web: leave those files alone. This round comes before the hand-off: revise the plan and build nothing before its approval. Commit nothing: that waits for an approval.

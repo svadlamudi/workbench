@@ -1,15 +1,85 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
+
+// Defaults of the optional workbench settings, filled in by the accessors below.
+const (
+	defaultListen            = "127.0.0.1:7878" // listen, which loadConfig fills in
+	defaultMaxGopls          = 3
+	defaultTmuxSocket        = "workbench"
+	defaultClaudeSessionsDir = "~/.claude/sessions"
+	defaultClaudeProjectsDir = "~/.claude/projects"
+	defaultTwgCLI            = "twg"
+	defaultArtifactDir       = "/tmp"
+	maxArtifactDirs          = 8               // folders of artifact_dirs read
+	minRefreshEvery          = 5 * time.Minute // the shortest refresh_every
+	// walkthrough_timeout: how long generating a walkthrough may take, and the bounds it is held to
+	defaultWalkthroughTimeout = 20 * time.Minute
+	minWalkthroughTimeout     = 2 * time.Minute
+	maxWalkthroughTimeout     = 60 * time.Minute
+	// day_start: when the user's day begins, local time; a day begins before noon
+	defaultDayStart = "08:00"
+	maxDayStartHour = 12
+	// task_model: the model that tidies a task typed on the Today page
+	defaultTaskModel = "claude-haiku-5-5"
+)
+
+// settingDefaults are the values of the settings that neither profile.json nor config.json sets,
+// where they are other than the accessors' own: the accessors fill in a value left empty here.
+type settingDefaults struct {
+	LoginShell      string // "" is $SHELL, when it is a shell Workbench can run, else /bin/sh
+	ClonesDir       string
+	SpacesDir       string // "" is <data>/spaces
+	TicketCwd       string // "" is ~
+	TicketsDir      string // "" is <data>/tickets
+	TicketCLI       string
+	TicketReads     []string
+	DocsPath        string // "" is <data>/docs
+	SpaceDocsFolder string // "" is ticket-docs
+	SpaceLocalFiles []string
+	BriefRef        string // "" is {brief}
+	GranularList    []string
+	Operations      operationsConfig
+	DevEnv          *devEnvConfig
+	JiraWorkflow    *jiraWorkflowConfig
+	JiraFields      jiraFieldsConfig
+	PRAnnounce      *prAnnounceConfig
+	Examples        *examplesConfig
+	Texts           map[string]string
+}
+
+// builtinDefaults are the settings' built-in defaults: the generic ones, which leave every setting
+// empty for its accessor to fill in. A parity kit sets it to compare builds.
+var builtinDefaults = settingDefaults{}
+
+// legacyNameConfigDir is the config's folder under ~/.config before the rename to Workbench, where a
+// start still looks for the config (checkConfigMoved, README › Renamed from codebrowse).
+const legacyNameConfigDir = "codebrowse"
+
+// legacyNameTmuxSocket is the terminals' tmux socket of before the rename, which a start keeps while a
+// server still answers there (settleTmuxSocket). A variable, so that tests ask a socket of their own.
+var legacyNameTmuxSocket = "codebrowse"
 
 type projectConfig struct {
 	ID          string `json:"id"`
@@ -28,23 +98,177 @@ type config struct {
 	Discover  []string         `json:"discover"` // globs; each matching directory becomes a project
 	Hidden    []string         `json:"hidden"`   // discovered paths removed by the user
 
-	mu   sync.Mutex
-	path string
+	// Optional workbench settings; the accessors below fill in the defaults of empty ones.
+	Hosts                []string `json:"hosts,omitempty"`                  // more Host names to answer to, e.g. "devbox" or "devbox:7878"
+	MaxGopls             int      `json:"max_gopls,omitempty"`              // gopls processes running at once
+	TmuxSocket           string   `json:"tmux_socket,omitempty"`            // tmux -L name of the terminals' server
+	TicketCwd            string   `json:"ticket_cwd,omitempty"`             // where a ticket session starts
+	SpacesDir            string   `json:"spaces_dir,omitempty"`             // ticket workspaces, <spaces_dir>/<KEY>
+	TicketsDir           string   `json:"tickets_dir,omitempty"`            // the ticket ledger, <KEY>.json
+	ClaudeSessionsDir    string   `json:"claude_sessions_dir,omitempty"`    // Claude Code's live session registry
+	ClaudeProjectsDir    string   `json:"claude_projects_dir,omitempty"`    // Claude Code's transcripts
+	AllowRemoteTerminals bool     `json:"allow_remote_terminals,omitempty"` // terminals even when listening beyond loopback
+	TicketCommand        []string `json:"ticket_command,omitempty"`         // argv run instead of claude for a ticket and for resume-claude; {key}, {session_id} and {prompt} are filled in
+	JiraTodoJQL          string   `json:"jira_todo_jql,omitempty"`          // the Jira issues of the dashboard's to-do lane; its project clause holds the Board's search of Jira to those projects
+	JiraTeam             string   `json:"jira_team,omitempty"`              // the team, an ID or ARI, that a start and Assign to me give an issue that has none; "" leaves teams alone
+	TwgCLI               string   `json:"twg_cli,omitempty"`                // the twg CLI that reads Jira issues and boards, assigns those started and those Assign to me takes, and transitions those started
+	DocsDir              string   `json:"docs_dir,omitempty"`               // the no-ticket items' briefs, and the docs, <KEY>-*.md, of a ticket without a space (ticketdocs.go)
+	ArtifactDirs         []string `json:"artifact_dirs,omitempty"`          // the folders whose QA captures, <key-lowercase>_*, the Artifacts tab lists, in order, after the space's captures; none is /tmp
+	TicketCLI            string   `json:"ticket_cli,omitempty"`             // the ticket tool the dashboard runs to refresh and clean up tickets; "" for none
+	RefreshEvery         string   `json:"refresh_every,omitempty"`          // how often the dashboard refreshes in the background, e.g. "30m"; "" or "0" is never
+	GranularRepos        []string `json:"granular_repos,omitzero"`          // the repos whose row in Pull in latest main starts on merge rather than rebase
+
+	// The shell Workbench runs programs through, as a login shell: -lc, and -lic for those that read
+	// the shell's interactive files too.
+	LoginShell string `json:"login_shell,omitempty"`
+	// The main clones, <clones_dir>/<repo>, that ticket spaces, Code tasks and ask spaces take worktrees
+	// of; "" for none.
+	ClonesDir string `json:"clones_dir,omitempty"`
+	// The ticket tool's commands that only read, which the agents may run, such as "board --json".
+	TicketReads []string `json:"ticket_reads,omitzero"`
+	// A ticket space's folder of the ticket's documents, beside its repos' worktrees; its captures are
+	// in its qa folder.
+	SpaceDocsFolder string `json:"space_docs_folder,omitempty"`
+	// What a ticket space adds to its repos' worktrees, which Pull in latest main leaves out of a repo's
+	// uncommitted changes: a path, or a folder with its contents when it ends in "/".
+	SpaceLocalFiles []string `json:"space_local_files,omitzero"`
+	// What `ticket start --jira` names a no-ticket item's brief by: a template of {key} and {brief}, the
+	// brief's ~ path.
+	BriefRef string `json:"brief_ref,omitempty"`
+	// Texts that replace Workbench's built-in ones, by ID (texts.go).
+	Texts map[string]string `json:"texts,omitzero"`
+	// What a ticket's session is asked to do it with: a skill, a prompt, or Workbench's built-in prompt
+	// (operations.go).
+	Operations *operationsConfig `json:"operations,omitempty"`
+	// The one shared dev environment tickets deploy to, whose lock its sessions take in turn.
+	DevEnv *devEnvConfig `json:"dev_env,omitempty"`
+	// The statuses of the Jira workflow a ticket's issue goes through as the ticket moves.
+	JiraWorkflow *jiraWorkflowConfig `json:"jira_workflow,omitempty"`
+	// The Jira fields of the team and the Epic Link, which Jira Cloud numbers per site.
+	JiraFields *jiraFieldsConfig `json:"jira_fields,omitempty"`
+	// The PRs tab's message that announces a ticket's PRs.
+	PRAnnounce *prAnnounceConfig `json:"pr_announce,omitempty"`
+	// The examples the prompts, errors and placeholders give.
+	Examples *examplesConfig `json:"examples,omitempty"`
+	// The folder of profile.json, the profile's texts and prompts; "" is profile beside the config.
+	ProfileDir string `json:"profile_dir,omitempty"`
+
+	// The walkthrough generator runs this argv prefix in place of claude: a stand-in for tests and QA.
+	WalkthroughCmd []string `json:"walkthrough_cmd,omitempty"`
+	// How long generating a walkthrough may take, e.g. "30m": a Go duration from 2m to 60m; "" is 20m.
+	WalkthroughTimeout string `json:"walkthrough_timeout,omitempty"`
+	// Whether Workbench writes the walkthrough of a ticket's changes itself once the ticket comes to
+	// await review without one (walkticket.go); nil is true.
+	AutoWalkthrough *bool `json:"auto_walkthrough,omitempty"`
+	// The dashboard's agent runs this argv prefix in place of claude, likewise, and asks claude for
+	// agent_model when it is set.
+	AgentCmd   []string `json:"agent_cmd,omitempty"`
+	AgentModel string   `json:"agent_model,omitempty"`
+	// The terminals run these argv prefixes in place of claude (their Claude and ticket sessions and
+	// resumes, when ticket_command does not stand in) and codex: stand-ins for tests and QA.
+	TerminalClaudeCmd []string `json:"terminal_claude_cmd,omitempty"`
+	TerminalCodexCmd  []string `json:"terminal_codex_cmd,omitempty"`
+	// Its Codex conversations run this argv prefix in place of codex, likewise, and ask codex for
+	// codex_model when it is set.
+	CodexCmd   []string `json:"codex_cmd,omitempty"`
+	CodexModel string   `json:"codex_model,omitempty"`
+	// When the user's day begins, "HH:MM" local time from 00:00 to 11:59; "" is 08:00. The Today
+	// page's days, and the yesterday it recaps, start then. The page's settings change it while
+	// Workbench runs (POST /api/today/settings), so it is read through dayStart.
+	DayStart string `json:"day_start,omitempty"`
+	// The model claude tidies a task typed on the Today page with, at low effort; "" is Haiku 5.5.
+	TaskModel string `json:"task_model,omitempty"`
+	// The Jira site whose REST API a start moves issues onto their board through itself, as twg has no
+	// command for it since 1.3.8, and how it gets the API token it signs in with; nil stops a start
+	// at an issue in its board's backlog.
+	JiraREST *jiraRESTConfig `json:"jira_rest,omitempty"`
+
+	mu     sync.Mutex // guards DayStart, which the Today page's settings change while Workbench runs
+	path   string
+	socket string // the terminals' tmux socket settleTmuxSocket picked, where tmux_socket is unset
+
+	sources     map[string]string // the settings keys profile.json or config.json set, each with its source
+	profileAt   string            // the profile's folder, as profile_dir resolves it, there or not
+	profileFile string            // its profile.json, when the folder is there
+	textFiles   map[string]string // the texts the profile's texts folder replaces, by ID
+	unknown     []string          // the keys of config.json no setting names, at any depth
+	twice       []string          // the settings config.json sets more than once, as twiceSet words them
+	builtin     *settingDefaults  // the defaults this config takes, nil for builtinDefaults
+	tools       *toolsFound       // what the start probe found of twg and gh; nil when it did not run, or failed
+	binary      string            // the running workbench, which the built-in prompts have a session run
 }
 
-func loadConfig(path string) (*config, error) {
-	c := &config{path: path}
-	data, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+// The sources of a setting: the built-in default, profile.json, or config.json (-print-config).
+const (
+	sourceDefault = "default"
+	sourceProfile = "profile"
+	sourceConfig  = "config"
+)
+
+// stateKeys are config.json's keys of the state Workbench changes as it runs, which save writes.
+var stateKeys = []string{"listen", "password", "secret", "projects", "discover", "hidden"}
+
+// configOnlyKeys are the keys of the machine and the state, which profile.json may not set.
+var configOnlyKeys = []string{"listen", "public_url", "password", "secret", "projects", "discover", "hidden", "hosts", "allow_remote_terminals",
+	"tmux_socket", "max_gopls", "day_start", "profile_dir"}
+
+// defaults are the built-in defaults the accessors fill in.
+func (c *config) defaults() *settingDefaults {
+	if c.builtin != nil {
+		return c.builtin
+	}
+	return &builtinDefaults
+}
+
+// sets reports whether profile.json or config.json sets key: a value they set empty stays empty,
+// where one they leave out takes its built-in default.
+func (c *config) sets(key string) bool {
+	_, ok := c.sources[key]
+	return ok
+}
+
+// orSet is value when it is set or the files set key, else def.
+func (c *config) orSet(key, value, def string) string {
+	if value != "" || c.sets(key) {
+		return value
+	}
+	return def
+}
+
+// loadConfig reads the config file and fills in defaults, as loadConfigEnv does in this process's
+// environment.
+func loadConfig(path string) (*config, error) { return loadConfigEnv(path, os.Getenv) }
+
+// loadConfigEnv reads the config file and the profile beside it (readSettings), stopping at the first
+// problem, and fills in the state's defaults. It writes the file only when it creates it or generates
+// the password or secret, so starting Workbench leaves a hand-edited file alone. It creates no default
+// config while the one of before the rename is left behind (checkConfigMoved, with HOME from getenv).
+func loadConfigEnv(path string, getenv func(string) string) (*config, error) {
+	if err := checkConfigMoved(path, getenv); err != nil {
 		return nil, err
 	}
-	if err == nil {
-		if err := json.Unmarshal(data, c); err != nil {
-			return nil, err
+	c, missing, problems, err := readSettings(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(problems) > 0 {
+		return nil, problems[0]
+	}
+	for _, key := range c.unknown {
+		slog.Warn("config: "+unknownKeyWarning(key), "file", path)
+	}
+	for _, twice := range c.twice {
+		slog.Warn("config: "+twice+": the last one counts", "file", path)
+	}
+	if dir := c.clonesDir(); dir != "" && c.sets("clones_dir") {
+		if _, err := os.Stat(dir); err != nil {
+			slog.Warn("config: clones_dir is not a folder Workbench can read", "clones_dir", dir, "error", err)
 		}
 	}
+	c.binary, _ = os.Executable()
+	write := missing || c.Password == "" || c.Secret == ""
 	if c.Listen == "" {
-		c.Listen = "127.0.0.1:7878"
+		c.Listen = defaultListen
 	}
 	if c.Password == "" {
 		c.Password = randomHex(8)
@@ -61,22 +285,1142 @@ func loadConfig(path string) (*config, error) {
 	if c.Projects == nil {
 		c.Projects = []*projectConfig{}
 	}
+	if !write {
+		return c, nil
+	}
 	return c, c.save()
 }
 
+// readConfig reads the config file and the profile beside it as a start does, for a command that only
+// looks at them, such as the agent's gate (agent-read), `workbench walkthrough` and `workbench
+// captures`: nothing filled in, checked or written, a missing file read as an empty config, which the
+// accessors give their defaults. It fails for a file that does not parse, and for a profile that
+// cannot be read whole (loadSettings), which a start refuses too: its settings left out, the command
+// would work with other folders and operations than the server does. The values are not checked.
+func readConfig(path string) (*config, error) {
+	c, _, problems, err := loadSettings(path)
+	if err == nil && len(problems) > 0 {
+		err = errors.Join(problems...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// checkConfigMoved refuses to create the default config at path while the config of before the rename
+// is still in its old folder: a new one would have a new password and none of the old one's projects.
+// Moving the folder is the deploy's (README › Renamed from codebrowse), never Workbench's.
+func checkConfigMoved(path string, getenv func(string) string) error {
+	if path != defaultConfigPath(getenv) {
+		return nil
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		return nil
+	}
+	dir, old := filepath.Dir(path), filepath.Join(getenv("HOME"), ".config", legacyNameConfigDir)
+	if _, err := os.Stat(filepath.Join(old, filepath.Base(path))); err != nil {
+		return nil
+	}
+	return fmt.Errorf("%s is missing, but %s holds the config of before the rename to Workbench: move that folder (mv %s %s) and start again", path, old, old, dir)
+}
+
+// readSettings reads config.json at path and the profile (loadSettings). It answers the config, whether
+// its file is missing, and the problems: those of reading the profile, then those of the values
+// (checkSettings), and fails only for a config.json that does not parse. It writes nothing.
+func readSettings(path string) (c *config, missing bool, problems []error, err error) {
+	c, missing, problems, err = loadSettings(path)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	return c, missing, append(problems, c.checkSettings()...), nil
+}
+
+// loadSettings reads config.json at path and the profile: config.json's profile_dir, else the folder
+// profile beside it, whose profile.json, when it is there, sets the settings config.json leaves out,
+// key by key at the top level, a block replacing the other whole. It answers the config, whether its
+// file is missing, and the problems of reading the profile: its folder, profile.json (one that does
+// not parse, a key set twice, a key of config.json's own or none that no setting names, a value of
+// the wrong type) and its texts folder. A key of profile.json that reads well is merged even when
+// another one does not, so that checkSettings checks its value too. It fails only for a config.json
+// that does not parse, and checks no value.
+func loadSettings(path string) (c *config, missing bool, problems []error, err error) {
+	c = &config{path: path, sources: map[string]string{}}
+	own, twice, missing, err := readJSONObject(path)
+	if err != nil {
+		return nil, false, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	c.twice = twice
+	merged := map[string]json.RawMessage{}
+	dir, there, err := c.profileFolder(own)
+	if err != nil {
+		problems = append(problems, err)
+	}
+	c.profileAt = dir
+	if there {
+		c.profileFile = filepath.Join(dir, "profile.json")
+		profile, perr := readProfile(c.profileFile)
+		problems = append(problems, perr...)
+		for key, raw := range profile {
+			merged[key], c.sources[key] = raw, sourceProfile
+		}
+		textFiles, terr := readTextFiles(dir)
+		if terr != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", filepath.Join(dir, textsFolder), terr))
+		}
+		c.textFiles = textFiles
+	}
+	for key, raw := range own {
+		merged[key], c.sources[key] = raw, sourceConfig
+	}
+	data, err := json.Marshal(merged)
+	if err == nil {
+		err = json.Unmarshal(data, c)
+	}
+	if err != nil {
+		return nil, false, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for key, raw := range own {
+		c.unknown = append(c.unknown, unknownKeys(raw, fieldType(key), key)...)
+	}
+	slices.Sort(c.unknown)
+	return c, missing, problems, nil
+}
+
+// readJSONObject reads a file holding one JSON object: its keys, each as config's field names it
+// where one does, and their values, in the file's order, so that of a setting written twice, in any
+// case, the last counts, as encoding/json takes it; and what is set twice, as twiceSet words it. An
+// empty object for a file that is not there.
+func readJSONObject(path string) (obj map[string]json.RawMessage, twice []string, missing bool, err error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]json.RawMessage{}, nil, true, nil
+	}
+	if err != nil {
+		return nil, nil, false, err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, nil, false, err
+	}
+	if raw == nil {
+		return nil, nil, false, errors.New("it is not a JSON object")
+	}
+	members, err := jsonMembers(data)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	obj = map[string]json.RawMessage{}
+	spelled := map[string][]string{}
+	for _, m := range members {
+		key := settingKey(m.name)
+		obj[key], spelled[key] = m.value, append(spelled[key], m.name)
+	}
+	for _, key := range slices.Sorted(maps.Keys(spelled)) {
+		if len(spelled[key]) > 1 {
+			twice = append(twice, twiceSet(key, spelled[key]))
+		}
+	}
+	return obj, twice, false, nil
+}
+
+// twiceSet says that a file sets key more than once, as each of names.
+func twiceSet(key string, names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
+	}
+	return fmt.Sprintf("%q is set more than once (as %s)", key, andList(quoted))
+}
+
+// jsonMember is a key of a JSON object as the file writes it, and its value.
+type jsonMember struct {
+	name  string
+	value json.RawMessage
+}
+
+// jsonMembers are the members of the JSON object data in their order, a key written twice listed twice.
+func jsonMembers(data []byte) ([]jsonMember, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("it is not a JSON object")
+	}
+	var members []jsonMember
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := tok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		members = append(members, jsonMember{name, raw})
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("it goes on after its closing brace")
+	}
+	return members, nil
+}
+
+// profileFolder is the profile's folder, config.json's profile_dir, else profile beside it, and whether
+// it is there. A path that is there but no folder is a problem.
+func (c *config) profileFolder(own map[string]json.RawMessage) (dir string, there bool, err error) {
+	dir = filepath.Join(filepath.Dir(c.path), "profile")
+	if raw, ok := own["profile_dir"]; ok {
+		var set string
+		if err := json.Unmarshal(raw, &set); err != nil || !filepath.IsAbs(expandHome(set)) && set != "" {
+			return dir, false, fmt.Errorf("%s: profile_dir %s is not an absolute path; leave it out for %s", c.path, raw, dir)
+		}
+		if set != "" {
+			dir = filepath.Clean(expandHome(set))
+		}
+	}
+	fi, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return dir, false, nil
+	case err != nil:
+		return dir, false, fmt.Errorf("profile folder %s: %w", dir, err)
+	case !fi.IsDir():
+		return dir, false, fmt.Errorf("the profile folder %s is not a folder: make it one holding profile.json, or set profile_dir in %s", dir, c.path)
+	}
+	return dir, true, nil
+}
+
+// readProfile reads profile.json, strictly: a JSON object of settings, each set once, every key known at
+// any depth and none of config.json's own. It answers the settings that read well, each with its
+// value, and a problem for each that does not, so that one wrong key hides no other. A profile.json
+// that is not there is an empty profile.
+func readProfile(path string) (map[string]json.RawMessage, []error) {
+	obj, twice, _, err := readJSONObject(path)
+	if err != nil {
+		return nil, []error{fmt.Errorf("%s: %w", path, err)}
+	}
+	var problems []error
+	for _, t := range twice {
+		problems = append(problems, fmt.Errorf("%s: %s: keep one", path, t))
+	}
+	good := map[string]json.RawMessage{}
+	for _, key := range slices.Sorted(maps.Keys(obj)) {
+		if slices.Contains(configOnlyKeys, key) {
+			problems = append(problems, fmt.Errorf("%s may not set %q: it belongs in config.json", path, key))
+			continue
+		}
+		unknown := unknownKeys(obj[key], fieldType(key), key)
+		for _, u := range unknown {
+			problems = append(problems, fmt.Errorf("%s: %s", path, unknownKeyProblem(u)))
+		}
+		if fieldType(key) == nil {
+			continue
+		}
+		data, _ := json.Marshal(map[string]json.RawMessage{key: obj[key]})
+		if err := json.Unmarshal(data, &config{}); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		good[key] = obj[key]
+	}
+	return good, problems
+}
+
+// unknownKeyProblem says what is wrong with a key no setting names, an operation of old named apart.
+func unknownKeyProblem(key string) string {
+	if op, ok := oldOperation(key); ok {
+		return fmt.Sprintf(`%q is no operation: an approval runs approve, e.g. "approve": ["/commit", "/draft-pr"]`, op)
+	}
+	return fmt.Sprintf("unknown key %q: no setting has that name", key)
+}
+
+// unknownKeyWarning is a start's warning of a key of config.json no setting names, which it ignores.
+func unknownKeyWarning(key string) string {
+	if _, ok := oldOperation(key); ok {
+		return unknownKeyProblem(key) + "; " + key + " is ignored"
+	}
+	return fmt.Sprintf("unknown key %q is ignored", key)
+}
+
+// oldOperation is the operation of old an unknown key names, commit or draft_pr, which approve took
+// the place of.
+func oldOperation(key string) (string, bool) {
+	op, ok := strings.CutPrefix(key, "operations.")
+	return op, ok && (op == "commit" || op == "draft_pr")
+}
+
+// configType is the config's struct type, whose JSON tags name the keys a file may set.
+var configType = reflect.TypeFor[config]()
+
+// settingKey is a key of a file as config's field names it, matched as encoding/json matches keys,
+// ignoring case; a key no field names as it is.
+func settingKey(key string) string {
+	if f, ok := jsonField(configType, key); ok {
+		return jsonName(f)
+	}
+	return key
+}
+
+// fieldType is the type of config's field a top-level key sets, nil for none.
+func fieldType(key string) reflect.Type {
+	if f, ok := jsonField(configType, key); ok {
+		return f.Type
+	}
+	return nil
+}
+
+// jsonField is struct t's field that the JSON key names, ignoring case.
+func jsonField(t reflect.Type, key string) (reflect.StructField, bool) {
+	for i := range t.NumField() {
+		if f := t.Field(i); f.IsExported() && jsonName(f) != "-" && strings.EqualFold(jsonName(f), key) {
+			return f, true
+		}
+	}
+	return reflect.StructField{}, false
+}
+
+// jsonName is the key a field's JSON tag names it by.
+func jsonName(f reflect.StructField) string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return cmp.Or(name, f.Name)
+}
+
+// unmarshalerType is the interface of the values that decode themselves, whose keys are theirs.
+var unmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+
+// unknownKeys lists the keys of raw, a value of type t found at at, that no field names, at any depth:
+// "dev_env.windws", "dev_env.windows[1].mtch". A nil t is a key no setting names.
+func unknownKeys(raw json.RawMessage, t reflect.Type, at string) []string {
+	if t == nil {
+		return []string{at}
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(unmarshalerType) {
+		return nil
+	}
+	var out []string
+	switch t.Kind() {
+	case reflect.Struct:
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			return nil
+		}
+		for _, key := range slices.Sorted(maps.Keys(obj)) {
+			f, ok := jsonField(t, key)
+			if !ok {
+				out = append(out, at+"."+key)
+				continue
+			}
+			out = append(out, unknownKeys(obj[key], f.Type, at+"."+jsonName(f))...)
+		}
+	case reflect.Slice, reflect.Array:
+		var list []json.RawMessage
+		if json.Unmarshal(raw, &list) != nil {
+			return nil
+		}
+		for i, item := range list {
+			out = append(out, unknownKeys(item, t.Elem(), fmt.Sprintf("%s[%d]", at, i))...)
+		}
+	case reflect.Map:
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			return nil
+		}
+		for _, key := range slices.Sorted(maps.Keys(obj)) {
+			out = append(out, unknownKeys(obj[key], t.Elem(), at+"."+key)...)
+		}
+	}
+	return out
+}
+
+// fileOf is the file that sets key, as problems name it.
+func (c *config) fileOf(key string) string {
+	if c.sources[key] == sourceProfile {
+		return c.profileFile
+	}
+	return c.path
+}
+
+// checkSettings checks every setting the files set, each problem naming the file, the setting and
+// what would do, and the settings' texts and the profile's text files. A check that finds several
+// problems (errors.Join) gives a problem for each.
+func (c *config) checkSettings() []error {
+	var problems []error
+	check := func(key string, err error) {
+		if err == nil {
+			return
+		}
+		each := []error{err}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			each = joined.Unwrap()
+		}
+		for _, err := range each {
+			problems = append(problems, fmt.Errorf("%s: %w", c.fileOf(key), err))
+		}
+	}
+	_, err := parseRefreshEvery(c.RefreshEvery)
+	check("refresh_every", err)
+	_, err = parseWalkthroughTimeout(c.WalkthroughTimeout)
+	check("walkthrough_timeout", err)
+	check("jira_team", c.checkJiraTeam())
+	_, err = parseDayStart(c.DayStart)
+	check("day_start", err)
+	check("task_model", checkTaskModel(c.TaskModel))
+	check("jira_rest", checkJiraREST(c.JiraREST))
+	_, err = parseRepoNames(c.GranularRepos)
+	check("granular_repos", err)
+	check("login_shell", checkLoginShell(c.LoginShell))
+	for _, p := range [][2]string{{"clones_dir", c.ClonesDir}, {"spaces_dir", c.SpacesDir}, {"ticket_cwd", c.TicketCwd}, {"tickets_dir", c.TicketsDir},
+		{"docs_dir", c.DocsDir}, {"ticket_cli", c.TicketCLI}} {
+		if key, value := p[0], p[1]; value != "" && !filepath.IsAbs(expandHome(value)) {
+			check(key, fmt.Errorf("%s %q is not an absolute path (~ for the home folder)", key, value))
+		}
+	}
+	check("ticket_reads", c.checkTicketReads())
+	check("space_docs_folder", checkSpaceDocsFolder(c.SpaceDocsFolder))
+	check("space_local_files", checkSpaceLocalFiles(c.SpaceLocalFiles))
+	check("brief_ref", checkTemplate("brief_ref", c.BriefRef, 200, "key", "brief"))
+	check("operations", c.checkOperations())
+	check("dev_env", c.checkDevEnv())
+	check("jira_workflow", c.JiraWorkflow.check())
+	check("jira_fields", c.JiraFields.check())
+	check("pr_announce", c.PRAnnounce.check())
+	check("examples", c.Examples.check())
+	check("texts", checkTexts(c.Texts))
+	for _, id := range slices.Sorted(maps.Keys(c.textFiles)) {
+		if err := checkTexts(map[string]string{id: c.textFiles[id]}); err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", filepath.Join(c.profileAt, textsFolder, id+".md"), err))
+		}
+	}
+	return problems
+}
+
+// checkTemplate checks a template setting of at most max bytes and the placeholders allowed.
+func checkTemplate(key, tpl string, max int, allowed ...string) error {
+	if len(tpl) > max {
+		return fmt.Errorf("%s is %d bytes, more than %d", key, len(tpl), max)
+	}
+	if err := checkText(tpl, allowed); err != nil {
+		return fmt.Errorf("%s %q: %w", key, tpl, err)
+	}
+	return nil
+}
+
+// loginShells are the shells Workbench can run programs through: those that take -lc and -lic.
+var loginShells = []string{"sh", "bash", "zsh", "ksh", "dash"}
+
+// checkLoginShell checks login_shell: left out, or the absolute path of an executable file named as
+// one of loginShells.
+func checkLoginShell(shell string) error {
+	if shell == "" {
+		return nil
+	}
+	path := expandHome(shell)
+	fi, err := os.Stat(path)
+	switch {
+	case !filepath.IsAbs(path):
+		return fmt.Errorf("login_shell %q is not an absolute path, such as /bin/sh", shell)
+	case err != nil:
+		return fmt.Errorf("login_shell %q: %w", shell, err)
+	case !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0:
+		return fmt.Errorf("login_shell %q is not an executable file", shell)
+	case !slices.Contains(loginShells, filepath.Base(path)):
+		return fmt.Errorf("login_shell %q is not one of %s: Workbench runs programs through the shell with -lc and -lic", shell, strings.Join(loginShells, ", "))
+	}
+	return nil
+}
+
+// usableShell reports whether shell can be the login shell, as checkLoginShell checks login_shell.
+func usableShell(shell string) bool { return shell != "" && checkLoginShell(shell) == nil }
+
+// ticketReadRe is a ticket tool command that only reads: words and options, nothing a shell would read.
+var ticketReadRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._=-]*( -{0,2}[A-Za-z0-9][A-Za-z0-9._=-]*)*$`)
+
+// The most ticket_reads holds, and the longest of its commands.
+const (
+	maxTicketReads = 16
+	maxTicketRead  = 64
+)
+
+// checkTicketReads checks ticket_reads: maxTicketReads commands at most, each words and options, and
+// a ticket tool to run them.
+func (c *config) checkTicketReads() error {
+	if len(c.TicketReads) > maxTicketReads {
+		return fmt.Errorf("ticket_reads holds %d commands, more than %d", len(c.TicketReads), maxTicketReads)
+	}
+	for _, read := range c.TicketReads {
+		if len(read) > maxTicketRead || !ticketReadRe.MatchString(read) {
+			return fmt.Errorf("ticket_reads %q is not a command of words and options, such as \"board --json\", of %d bytes at most", read, maxTicketRead)
+		}
+	}
+	if len(c.TicketReads) > 0 && c.ticketCLI() == "" {
+		return errors.New("ticket_reads needs ticket_cli: set it, or leave ticket_reads out")
+	}
+	return nil
+}
+
+// spaceDocsFolderRe is a name space_docs_folder takes: one folder's.
+var spaceDocsFolderRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// checkSpaceDocsFolder checks space_docs_folder: left out, or a folder's name.
+func checkSpaceDocsFolder(name string) error {
+	if name != "" && !spaceDocsFolderRe.MatchString(name) {
+		return fmt.Errorf("space_docs_folder %q is not a folder's name such as ticket-docs (letters, digits, dots, dashes and underscores)", name)
+	}
+	return nil
+}
+
+// maxSpaceLocalFiles is the most space_local_files holds.
+const maxSpaceLocalFiles = 32
+
+// checkSpaceLocalFiles checks space_local_files: relative slash paths, none going up.
+func checkSpaceLocalFiles(paths []string) error {
+	if len(paths) > maxSpaceLocalFiles {
+		return fmt.Errorf("space_local_files holds %d paths, more than %d", len(paths), maxSpaceLocalFiles)
+	}
+	for _, p := range paths {
+		clean := strings.TrimSuffix(p, "/")
+		if clean == "" || strings.HasPrefix(p, "/") || slices.Contains(strings.Split(clean, "/"), "..") || strings.ContainsAny(p, "\\\x00") {
+			return fmt.Errorf("space_local_files %q is not a path in a repo, such as go.work, or a folder ending in /", p)
+		}
+	}
+	return nil
+}
+
+// save writes the state Workbench changes as it runs into the config file, key by key: listen,
+// password, secret, projects, discover and hidden from memory, every other key as the file has it,
+// with its value and in its order, so that a setting is never written where the file leaves it out,
+// nor one the profile sets copied into it. A file gone, or one that no longer parses, is written
+// whole (marshal), through write.
 func (c *config) save() error {
-	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
+	data, err := os.ReadFile(c.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if err == nil {
+		state, err := c.stateJSON()
+		if err != nil {
+			return err
+		}
+		if kept, err := setJSONKeys(data, stateKeys, state); err == nil {
+			return c.write(kept)
+		}
+	}
+	if data, err = c.marshal(); err != nil {
+		return err
+	}
+	return c.write(data)
+}
+
+// stateJSON is the state save writes, by key.
+func (c *config) stateJSON() (map[string]json.RawMessage, error) {
+	out := map[string]json.RawMessage{}
+	for key, value := range map[string]any{"listen": c.Listen, "password": c.Password, "secret": c.Secret, "projects": c.Projects,
+		"discover": c.Discover, "hidden": c.Hidden} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = raw
+	}
+	return out, nil
+}
+
+// marshal is the config as its file keeps it written whole, the fields read under mu: the state, and
+// the settings set in memory or by config.json, not those profile.json set.
+func (c *config) marshal() ([]byte, error) {
+	c.mu.Lock()
 	data, err := json.MarshalIndent(c, "", "  ")
+	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var profile []string
+	for key, source := range c.sources {
+		if source == sourceProfile {
+			profile = append(profile, key)
+		}
+	}
+	if len(profile) == 0 {
+		return data, nil
+	}
+	return setJSONKeys(data, profile, nil)
+}
+
+// write replaces the file with data through a temporary file in the same directory, so a crash or a
+// concurrent reader never sees half of it.
+func (c *config) write(data []byte) error {
+	dir := filepath.Dir(c.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, filepath.Base(c.path)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	defer os.Remove(f.Name()) // fails harmlessly once renamed
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, c.path)
+	return os.Rename(f.Name(), c.path)
+}
+
+// autoWalkthrough reports whether Workbench writes the walkthrough of a ticket come to await review
+// itself: auto_walkthrough, true unless it is false.
+func (c *config) autoWalkthrough() bool { return c.AutoWalkthrough == nil || *c.AutoWalkthrough }
+
+// walkthroughCmd is what the walkthrough generator runs as claude: walkthrough_cmd, else claude.
+func (c *config) walkthroughCmd() []string {
+	if len(c.WalkthroughCmd) == 0 {
+		return []string{"claude"}
+	}
+	return append([]string{expandHome(c.WalkthroughCmd[0])}, c.WalkthroughCmd[1:]...)
+}
+
+// orCmd is a configured argv prefix, its program's ~ expanded, else def.
+func orCmd(cmd, def []string) []string {
+	if len(cmd) == 0 {
+		return slices.Clone(def)
+	}
+	return append([]string{expandHome(cmd[0])}, cmd[1:]...)
+}
+
+// agentCmd is what the dashboard's agent runs as claude: agent_cmd, else claude.
+func (c *config) agentCmd() []string {
+	if len(c.AgentCmd) == 0 {
+		return []string{"claude"}
+	}
+	return append([]string{expandHome(c.AgentCmd[0])}, c.AgentCmd[1:]...)
+}
+
+func (c *config) maxGopls() int {
+	if c.MaxGopls > 0 {
+		return c.MaxGopls
+	}
+	return defaultMaxGopls
+}
+
+func (c *config) tmuxSocket() string { return cmp.Or(c.TmuxSocket, c.socket, defaultTmuxSocket) }
+func (c *config) ticketCwd() string {
+	return expandHome(cmp.Or(c.TicketCwd, c.defaults().TicketCwd, "~"))
+}
+func (c *config) spacesDir() string {
+	return dataPath(cmp.Or(c.SpacesDir, c.defaults().SpacesDir), "spaces")
+}
+func (c *config) ticketsDir() string {
+	return dataPath(cmp.Or(c.TicketsDir, c.defaults().TicketsDir), "tickets")
+}
+func (c *config) ticketCLI() string {
+	return expandHome(c.orSet("ticket_cli", c.TicketCLI, c.defaults().TicketCLI))
+}
+func (c *config) twgCLI() string  { return expandHome(cmp.Or(c.TwgCLI, defaultTwgCLI)) }
+func (c *config) docsDir() string { return dataPath(cmp.Or(c.DocsDir, c.defaults().DocsPath), "docs") }
+func (c *config) jiraTodoJQL() string {
+	return cmp.Or(c.JiraTodoJQL, todoJQL(c.jiraWorkflow().merged))
+}
+
+// todoJQL is the To Do lane's query: the user's issues not done, without those in the merged status
+// when the workflow has one, the most pressing first.
+func todoJQL(merged string) string {
+	q := "assignee = currentUser() AND statusCategory != Done"
+	if merged != "" {
+		q += " AND status NOT IN (" + strconv.Quote(merged) + ")"
+	}
+	return q + " ORDER BY priority DESC, updated DESC"
+}
+
+// dataPath is a folder setting's path, ~ expanded; "" is name in Workbench's data folder.
+func dataPath(path, name string) string {
+	if path != "" {
+		return expandHome(path)
+	}
+	return filepath.Join(dataDir(), name)
+}
+
+// dataDir is Workbench's data folder: $XDG_DATA_HOME/workbench, else ~/.local/share/workbench.
+func dataDir() string {
+	if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+		return filepath.Join(dir, "workbench")
+	}
+	return filepath.Join(os.Getenv("HOME"), ".local", "share", "workbench")
+}
+
+// clonesDir is the folder of the main clones, ~ expanded; "" for none.
+func (c *config) clonesDir() string {
+	return expandHome(c.orSet("clones_dir", c.ClonesDir, c.defaults().ClonesDir))
+}
+
+// loginShell is the shell programs run through: login_shell, else $SHELL when it is one checkLoginShell
+// takes, else /bin/sh.
+func (c *config) loginShell() string {
+	if shell := cmp.Or(c.LoginShell, c.defaults().LoginShell); shell != "" {
+		return expandHome(shell)
+	}
+	if shell := os.Getenv("SHELL"); usableShell(shell) {
+		return shell
+	}
+	return "/bin/sh"
+}
+
+// shellName is the login shell's name, its argv0 where it runs a script.
+func (c *config) shellName() string { return filepath.Base(c.loginShell()) }
+
+// loginExec runs its arguments as a command in the login shell, as "$@".
+func (c *config) loginExec() []string {
+	return []string{c.loginShell(), "-lc", `exec "$@"`, c.shellName()}
+}
+
+// toolName is the ticket tool's name, as its notices and the commands shown give it; "" for none.
+func (c *config) toolName() string {
+	if cli := c.ticketCLI(); cli != "" {
+		return filepath.Base(cli)
+	}
+	return ""
+}
+
+// ticketReads are the ticket tool's commands the agents may run; none without a ticket tool.
+func (c *config) ticketReads() []string {
+	if c.ticketCLI() == "" {
+		return nil
+	}
+	if c.TicketReads != nil || c.sets("ticket_reads") {
+		return slices.Clone(c.TicketReads)
+	}
+	return slices.Clone(c.defaults().TicketReads)
+}
+
+// spaceDocsFolder is a ticket space's folder of the ticket's documents.
+func (c *config) spaceDocsFolder() string {
+	return cmp.Or(c.SpaceDocsFolder, c.defaults().SpaceDocsFolder, "ticket-docs")
+}
+
+// spaceLocalFiles are what a ticket space adds to its repos' worktrees: a path, or a folder and its
+// contents for one ending in "/".
+func (c *config) spaceLocalFiles() []string {
+	if c.SpaceLocalFiles != nil || c.sets("space_local_files") {
+		return slices.Clone(c.SpaceLocalFiles)
+	}
+	return slices.Clone(c.defaults().SpaceLocalFiles)
+}
+
+// briefRef is what `ticket start --jira` names no-ticket item key's brief by: brief_ref filled with the
+// key and the brief's ~ path.
+func (c *config) briefRef(key string) string {
+	tpl := cmp.Or(c.BriefRef, c.defaults().BriefRef, "{brief}")
+	return fillText(tpl, map[string]string{"key": key, "brief": tildePath(c.briefPath(key))})
+}
+
+// briefPath is a no-ticket item's brief, in the docs folder.
+func (c *config) briefPath(key string) string { return filepath.Join(c.docsDir(), key+"-brief.md") }
+
+// artifactDirs are the folders whose QA captures the Artifacts tab lists, in order, after a ticket's
+// space's (captureDirs): artifact_dirs, each with ~ expanded and cleaned, its symlinks left as they
+// are, relative ones and repeats dropped, maxArtifactDirs at most; else the temp directory, /tmp, its
+// link resolved, so that its captures' paths are those the system names (macOS's /private/tmp).
+// ~/Downloads, which macOS guards with a prompt every build must be allowed through again, is read
+// only when artifact_dirs names it.
+func (c *config) artifactDirs() []string {
+	dirs := c.ArtifactDirs
+	if len(dirs) == 0 {
+		dir, err := filepath.EvalSymlinks(defaultArtifactDir)
+		if err != nil {
+			dir = defaultArtifactDir
+		}
+		return []string{dir}
+	}
+	out := []string{}
+	for _, dir := range dirs {
+		dir = filepath.Clean(expandHome(dir))
+		if !filepath.IsAbs(dir) || slices.Contains(out, dir) {
+			continue
+		}
+		out = append(out, dir)
+		if len(out) == maxArtifactDirs {
+			break
+		}
+	}
+	return out
+}
+func (c *config) claudeSessionsDir() string {
+	return expandHome(cmp.Or(c.ClaudeSessionsDir, defaultClaudeSessionsDir))
+}
+func (c *config) claudeProjectsDir() string {
+	return expandHome(cmp.Or(c.ClaudeProjectsDir, defaultClaudeProjectsDir))
+}
+
+// settleTmuxSocket picks the terminals' tmux socket as Workbench starts, and logs which and why:
+// tmux_socket when set; else legacyNameTmuxSocket while a server still answers there, or may, as
+// asking it failed, so that the terminals running in it keep working; else defaultTmuxSocket, which
+// takes over at the first start that finds no server on the old socket. probe tells whether a tmux
+// server answers on a socket (tmuxServerAnswers).
+func (c *config) settleTmuxSocket(probe func(socket string) (bool, error)) {
+	why := "tmux_socket in the config"
+	if c.TmuxSocket == "" {
+		switch live, err := probe(legacyNameTmuxSocket); {
+		case err != nil:
+			c.socket, why = legacyNameTmuxSocket, "the socket of before the rename to Workbench is kept, as asking whether a tmux server answers there failed: "+err.Error()
+		case live:
+			c.socket, why = legacyNameTmuxSocket, "a tmux server still answers on the socket of before the rename to Workbench; "+defaultTmuxSocket+" takes over at the first start without one"
+		default:
+			c.socket, why = defaultTmuxSocket, "no tmux server answers on the socket of before the rename to Workbench ("+legacyNameTmuxSocket+")"
+		}
+	}
+	slog.Info("tmux socket", "socket", c.tmuxSocket(), "why", why)
+}
+
+// refreshEvery is the interval of the dashboard's background refresh, 0 for none. loadConfig refuses
+// a value parseRefreshEvery does not take; here it means none too.
+func (c *config) refreshEvery() time.Duration {
+	d, _ := parseRefreshEvery(c.RefreshEvery)
+	return d
+}
+
+// parseRefreshEvery reads refresh_every: a Go duration of at least minRefreshEvery, or a zero one
+// ("0") or nothing for no background refresh.
+func parseRefreshEvery(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	switch {
+	case err != nil:
+		return 0, fmt.Errorf(`refresh_every %q is not a duration such as "30m"; "0" turns the background refresh off`, s)
+	case d != 0 && d < minRefreshEvery:
+		return 0, fmt.Errorf(`refresh_every %q is shorter than %dm; "0" turns the background refresh off`, s, minRefreshEvery/time.Minute)
+	}
+	return d, nil
+}
+
+// jiraTeam is the team a start and Assign to me give an issue, "" for none. loadConfig refuses a value
+// parseJiraTeam does not take; here it means none too.
+func (c *config) jiraTeam() string {
+	team, _ := parseJiraTeam(c.JiraTeam)
+	return team
+}
+
+// checkJiraTeam checks jira_team: a team parseJiraTeam takes, and the Jira field it goes in.
+func (c *config) checkJiraTeam() error {
+	team, err := parseJiraTeam(c.JiraTeam)
+	if err == nil && team != "" && c.jiraFields().Team == "" {
+		err = errors.New("jira_team needs jira_fields.team, the Team field's ID such as customfield_12345: set it, or leave jira_team out")
+	}
+	return err
+}
+
+// teamRe matches an Atlassian team: its ID, a UUID, or its ARI.
+var teamRe = regexp.MustCompile(`^(ari:cloud:identity::team/)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// parseJiraTeam reads jira_team: a team's ID or ARI, as twg jira workitem update --team takes it, or
+// nothing to leave the teams of the issues started alone. twg's "none", which clears a team, and a
+// team's name are refused.
+func parseJiraTeam(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s != "" && !teamRe.MatchString(s) {
+		return "", fmt.Errorf(`jira_team %q is not a team ID (a UUID) or team ARI (ari:cloud:identity::team/<ID>); leave it out to keep the teams of the issues started`, s)
+	}
+	return s, nil
+}
+
+// jiraRESTConfig is jira_rest: the Jira Cloud site whose REST API a start moves issues onto their
+// board through itself, the account of the classic API token it signs in with, and where the token
+// comes from: a macOS Keychain item, or a command that prints it (README › Jira writes).
+type jiraRESTConfig struct {
+	Site         string   `json:"site"`                    // the site's host name, e.g. example.atlassian.net
+	Email        string   `json:"email"`                   // the email of the Atlassian account the token belongs to
+	Keychain     string   `json:"keychain,omitempty"`      // the service name of the Keychain item holding the token, e.g. workbench-jira
+	TokenCommand []string `json:"token_command,omitempty"` // or the argv that prints the token, {site} and {email} filled in
+}
+
+// The most a host name and an email address hold, and the token command's arguments.
+const (
+	maxHostName     = 253
+	maxEmail        = 254
+	maxTokenCommand = 16
+)
+
+// hostLabel is a label of a host name: letters, digits and hyphens inside.
+const hostLabel = `[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?`
+
+var (
+	// siteRe matches jira_rest.site: a host name of two labels or more, and nothing else.
+	siteRe = regexp.MustCompile(`^` + hostLabel + `(?:\.` + hostLabel + `)+$`)
+	// emailRe matches jira_rest.email: a plain address at a host name, without quotes or spaces, nor a
+	// colon, which would end the user name of Basic auth.
+	emailRe = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@` + hostLabel + `(?:\.` + hostLabel + `)+$`)
+	// keychainRe matches jira_rest.keychain: a Keychain item's service name.
+	keychainRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+)
+
+// jiraREST is jira_rest, nil when it is left out. loadConfig refuses one checkJiraREST does not take;
+// here it is left out too.
+func (c *config) jiraREST() *jiraRESTConfig {
+	if checkJiraREST(c.JiraREST) != nil {
+		return nil
+	}
+	return c.JiraREST
+}
+
+// checkJiraREST checks jira_rest: left out, or a site's host name, an email address, and either a
+// Keychain item's service name or a command to run for the token.
+func checkJiraREST(r *jiraRESTConfig) error {
+	switch {
+	case r == nil:
+		return nil
+	case len(r.Site) > maxHostName || !siteRe.MatchString(r.Site):
+		return fmt.Errorf("jira_rest.site %q is not a host name such as example.atlassian.net, without https:// or a path", r.Site)
+	case len(r.Email) > maxEmail || !emailRe.MatchString(r.Email):
+		return fmt.Errorf("jira_rest.email %q is not an email address such as you@example.com, the Atlassian account of the API token", r.Email)
+	case len(r.TokenCommand) > 0 && r.Keychain != "":
+		return errors.New("jira_rest sets both keychain and token_command: the token comes from one of them")
+	case len(r.TokenCommand) > 0:
+		return checkTokenCommand(r.TokenCommand)
+	case !keychainRe.MatchString(r.Keychain):
+		return fmt.Errorf("jira_rest.keychain %q is not a Keychain item's service name such as workbench-jira (letters, digits, dots, dashes and underscores); or set jira_rest.token_command", r.Keychain)
+	}
+	return nil
+}
+
+// checkTokenCommand checks jira_rest.token_command: a program and its arguments, maxTokenCommand at
+// most, each a template of {site} and {email}.
+func checkTokenCommand(argv []string) error {
+	if len(argv) > maxTokenCommand || argv[0] == "" {
+		return fmt.Errorf("jira_rest.token_command is not a program and at most %d arguments", maxTokenCommand-1)
+	}
+	for _, arg := range argv {
+		if err := checkText(arg, []string{"site", "email"}); err != nil {
+			return fmt.Errorf("jira_rest.token_command %q: %w", arg, err)
+		}
+	}
+	return nil
+}
+
+// tokenCommand is the argv that prints jira_rest's token, its placeholders filled; nil for the
+// Keychain.
+func (r *jiraRESTConfig) tokenCommand() []string {
+	if r == nil || len(r.TokenCommand) == 0 {
+		return nil
+	}
+	vars := map[string]string{"site": r.Site, "email": r.Email}
+	out := make([]string, len(r.TokenCommand))
+	for i, arg := range r.TokenCommand {
+		out[i] = fillText(arg, vars)
+	}
+	out[0] = expandHome(out[0])
+	return out
+}
+
+// granularRepos are the repos whose row in Pull in latest main starts on merging origin/main in rather than
+// rebasing onto it, in lower case: granular_repos, else the built-in default. loadConfig refuses a
+// value parseRepoNames does not take; here it means the default.
+func (c *config) granularRepos() []string {
+	if c.GranularRepos != nil || c.sets("granular_repos") {
+		if repos, err := parseRepoNames(c.GranularRepos); err == nil {
+			return repos
+		}
+	}
+	return append([]string{}, c.defaults().GranularList...)
+}
+
+// repoNameRe is a repo's name as GitHub allows one, the REPO of OWNER/REPO.
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+// parseRepoNames reads granular_repos: repos as GitHub names them, OWNER/REPO's REPO, kept in lower
+// case and once each, as GitHub's names ignore case; none is every repo rebasing.
+func parseRepoNames(names []string) ([]string, error) {
+	return parseRepoList("granular_repos", names)
+}
+
+// parseRepoList reads a setting that names repos, as parseRepoNames does.
+func parseRepoList(key string, names []string) ([]string, error) {
+	repos := []string{}
+	for _, name := range names {
+		if !repoNameRe.MatchString(name) || name == "." || name == ".." {
+			return nil, fmt.Errorf("%s %q is not a repo's name such as api (letters, digits, dots, dashes and underscores)", key, name)
+		}
+		if name = strings.ToLower(name); !slices.Contains(repos, name) {
+			repos = append(repos, name)
+		}
+	}
+	return repos, nil
+}
+
+// walkthroughTimeout is how long generating a walkthrough may take. loadConfig refuses a value
+// parseWalkthroughTimeout does not take; here it means the default.
+func (c *config) walkthroughTimeout() time.Duration {
+	d, err := parseWalkthroughTimeout(c.WalkthroughTimeout)
+	if err != nil {
+		return defaultWalkthroughTimeout
+	}
+	return d
+}
+
+// parseWalkthroughTimeout reads walkthrough_timeout: a Go duration from minWalkthroughTimeout to
+// maxWalkthroughTimeout, or nothing for defaultWalkthroughTimeout.
+func parseWalkthroughTimeout(s string) (time.Duration, error) {
+	if s == "" {
+		return defaultWalkthroughTimeout, nil
+	}
+	d, err := time.ParseDuration(s)
+	switch {
+	case err != nil:
+		return 0, fmt.Errorf(`walkthrough_timeout %q is not a duration such as "30m"`, s)
+	case d < minWalkthroughTimeout || d > maxWalkthroughTimeout:
+		return 0, fmt.Errorf("walkthrough_timeout %q is not between %dm and %dm", s, minWalkthroughTimeout/time.Minute, maxWalkthroughTimeout/time.Minute)
+	}
+	return d, nil
+}
+
+// dayStartRe is a day_start value: a time of day on the 24-hour clock, HH:MM.
+var dayStartRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
+
+// dayStartKey is day_start's key in the config file.
+const dayStartKey = "day_start"
+
+// dayStart is how long after midnight the user's day begins, as the wall clock reads it, read anew
+// on each call as setDayStart may change it. loadConfig refuses a value parseDayStart does not take;
+// here it means the default.
+func (c *config) dayStart() time.Duration {
+	c.mu.Lock()
+	value := c.DayStart
+	c.mu.Unlock()
+	d, err := parseDayStart(value)
+	if err != nil {
+		d, _ = parseDayStart(defaultDayStart)
+	}
+	return d
+}
+
+// setDayStart makes day_start value, one parseDayStart takes.
+func (c *config) setDayStart(value string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.DayStart = value
+}
+
+// writeDayStart writes day_start value, one parseDayStart takes, into the config file as it is on
+// disk, read anew, and leaves the config's own value to setDayStart. Only day_start changes ("" takes
+// it out), so a hand edit not loaded yet and a key Workbench does not know stay, in their order. A
+// file gone is written whole, as save writes it; one that no longer parses is left as it is.
+func (c *config) writeDayStart(value string) error {
+	data, err := os.ReadFile(c.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = c.marshal()
+	}
+	if err != nil {
+		return err
+	}
+	if data, err = setJSONKey(data, dayStartKey, value); err != nil {
+		return fmt.Errorf("%s does not parse, so it is left as it is: %w", c.path, err)
+	}
+	return c.write(data)
+}
+
+// setJSONKey is the JSON object data with its key set to the string value, as setJSONKeys sets it;
+// "" takes the key out.
+func setJSONKey(data []byte, key, value string) ([]byte, error) {
+	values := map[string]json.RawMessage{}
+	if value != "" {
+		values[key], _ = json.Marshal(value)
+	}
+	return setJSONKeys(data, []string{key}, values)
+}
+
+// setJSONKeys is the JSON object data with each of keys set to its value in values, or taken out when
+// values has none, every other key with its value as data writes it and in its order, a key data
+// lacks going last, in the order of keys. A key is matched as the config reads it (settingKey, which
+// ignores case): set, it takes the place of the first key data spells the setting with, any other
+// spelling taken out, so that no setting is ever written twice. It is indented as save indents the
+// config.
+func setJSONKeys(data []byte, keys []string, values map[string]json.RawMessage) ([]byte, error) {
+	members, err := jsonMembers(data)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	have := map[string]json.RawMessage{}
+	for _, m := range members {
+		if _, twice := have[m.name]; !twice {
+			names = append(names, m.name)
+		}
+		have[m.name] = m.value // of a key written twice the last counts, as when the config loads
+	}
+	for _, key := range keys {
+		setting := settingKey(key)
+		same := func(name string) bool { return settingKey(name) == setting }
+		at := slices.IndexFunc(names, same)
+		names = slices.DeleteFunc(names, same)
+		value, ok := values[key]
+		if !ok {
+			continue
+		}
+		if at < 0 {
+			at = len(names)
+		}
+		names = slices.Insert(names, at, key)
+		have[key] = value
+	}
+	var obj bytes.Buffer
+	obj.WriteByte('{')
+	for i, name := range names {
+		if i > 0 {
+			obj.WriteByte(',')
+		}
+		quoted, _ := json.Marshal(name)
+		obj.Write(quoted)
+		obj.WriteByte(':')
+		obj.Write(have[name])
+	}
+	obj.WriteByte('}')
+	var out bytes.Buffer
+	if err := json.Indent(&out, obj.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// dayStartText is day_start as HH:MM, the default filled in.
+func (c *config) dayStartText() string { return dayClock(c.dayStart()) }
+
+// dayClock is a time of day, given as how long after midnight it comes, as HH:MM.
+func dayClock(d time.Duration) string {
+	return fmt.Sprintf("%02d:%02d", int(d/time.Hour), int(d%time.Hour/time.Minute))
+}
+
+// parseDayStart reads day_start: a time from 00:00 to 11:59, or nothing for defaultDayStart.
+func parseDayStart(s string) (time.Duration, error) {
+	m := dayStartRe.FindStringSubmatch(cmp.Or(s, defaultDayStart))
+	if m == nil {
+		return 0, fmt.Errorf(`day_start %q is not a time such as "08:00"`, s)
+	}
+	hour, _ := strconv.Atoi(m[1])
+	minute, _ := strconv.Atoi(m[2])
+	if hour >= maxDayStartHour {
+		return 0, fmt.Errorf("day_start %q is not between 00:00 and %02d:59: a day begins before noon", s, maxDayStartHour-1)
+	}
+	return time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute, nil
+}
+
+// tidyModelRe is a model id claude's --model takes, as the Agent tab's pickers check one.
+var tidyModelRe = regexp.MustCompile(`^[A-Za-z0-9._\[\]-]{1,64}$`)
+
+// taskModel is the model a typed task is tidied with: task_model, else Haiku 5.5. loadConfig refuses
+// a value checkTaskModel does not take.
+func (c *config) taskModel() string { return cmp.Or(c.TaskModel, defaultTaskModel) }
+
+// checkTaskModel checks task_model: a model id that never reads as an option, or nothing.
+func checkTaskModel(s string) error {
+	if s != "" && (!tidyModelRe.MatchString(s) || strings.HasPrefix(s, "-")) {
+		return fmt.Errorf("task_model %q is not a model id such as %s", s, defaultTaskModel)
+	}
+	return nil
 }
 
 func randomHex(n int) string {

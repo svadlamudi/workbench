@@ -1,0 +1,12 @@
+reason "deploy + test", conditional false:
+The user took the dev lock from PROJ-1031. Stop deploying and testing on dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever --reason "deploy + test"`), then redeploy your build and redo the affected tests.
+reason "deploy + test", conditional true:
+The user took the dev lock from PROJ-1031. Stop deploying and testing on dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever --reason "deploy + test"`), then redeploy your build and redo the affected tests. Only the session of PROJ-1031 that was using dev does this; any other carries on, and does not wait for the lock.
+reason "baseline", conditional false:
+The user took the dev lock from PROJ-1031. Stop capturing the baseline on dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever --reason "baseline"`), then capture the baseline again.
+reason "baseline", conditional true:
+The user took the dev lock from PROJ-1031. Stop capturing the baseline on dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever --reason "baseline"`), then capture the baseline again. Only the session of PROJ-1031 that was using dev does this; any other carries on, and does not wait for the lock.
+reason "", conditional false:
+The user took the dev lock from PROJ-1031. Stop deploying and testing on dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever --reason "deploy + test"`), then redeploy your build and redo the affected tests.
+reason "", conditional true:
+The user took the dev lock from PROJ-1031. Stop deploying and testing on dev now. Wait for the lock again in the background (`tix lock PROJ-1031 --wait forever --reason "deploy + test"`), then redeploy your build and redo the affected tests. Only the session of PROJ-1031 that was using dev does this; any other carries on, and does not wait for the lock.

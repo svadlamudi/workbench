@@ -1,0 +1,24 @@
+{
+  "day": "2026-10-19",
+  "from": "2026-10-05",
+  "days": [
+    {"day": "2026-10-05", "shipped": 0, "merged": 0, "reviews": null, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-06", "shipped": 0, "merged": 0, "reviews": null, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-07", "shipped": 0, "merged": 0, "reviews": null, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-08", "shipped": 1, "merged": 0, "reviews": null, "keys": {"shipped": ["DEMO-1014"], "merged": [], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-09", "shipped": 2, "merged": 1, "reviews": null, "keys": {"shipped": ["DEMO-1124", "DEMO-1018"], "merged": ["api#104"], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-10", "shipped": 0, "merged": 0, "reviews": null, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-11", "shipped": 0, "merged": 0, "reviews": null, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": ["merged"]},
+    {"day": "2026-10-12", "shipped": 1, "merged": 1, "reviews": 0, "keys": {"shipped": ["DEMO-1114"], "merged": ["web#248"], "reviews": []}, "partial": []},
+    {"day": "2026-10-13", "shipped": 1, "merged": 1, "reviews": 0, "keys": {"shipped": ["DEMO-1126"], "merged": ["web#249"], "reviews": []}, "partial": []},
+    {"day": "2026-10-14", "shipped": 0, "merged": 0, "reviews": 0, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": []},
+    {"day": "2026-10-15", "shipped": 0, "merged": 0, "reviews": 0, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": []},
+    {"day": "2026-10-16", "shipped": 1, "merged": 1, "reviews": 1, "keys": {"shipped": ["DEMO-1017"], "merged": ["api#115"], "reviews": ["api#101"]}, "partial": []},
+    {"day": "2026-10-17", "shipped": 0, "merged": 0, "reviews": 0, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": []},
+    {"day": "2026-10-18", "shipped": 0, "merged": 0, "reviews": 0, "keys": {"shipped": [], "merged": [], "reviews": []}, "partial": []},
+    {"day": "2026-10-19", "shipped": 0, "merged": 0, "reviews": 1, "keys": {"shipped": [], "merged": [], "reviews": ["infra#220"]}, "partial": []}
+  ],
+  "reach": {"shipped": "2026-10-05", "merged": "2026-10-12", "reviews": "2026-10-12"},
+  "github": {"from": "2026-10-11T09:10:00-04:00", "fetchedAt": "2026-10-19T13:10:00Z", "backfill": "running", "error": ""},
+  "generatedAt": "2026-10-19T13:12:04Z"
+}

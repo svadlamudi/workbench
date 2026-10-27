@@ -1,0 +1,28 @@
+    1     0 ??       /sbin/launchd
+  400     1 ??       /Users/me/Applications/GoLand.app/Contents/MacOS/goland OSLogRateLimit=64 USER=me __CFBundleIdentifier=com.jetbrains.goland
+  500   400 ttys026  /bin/bash --login -i TERM=xterm-256color TERMINAL_EMULATOR=JetBrains-JediTerm __CFBundleIdentifier=com.jetbrains.goland
+  501   500 ttys026  claude COMMAND_MODE=unix2003 SHELL=/bin/bash __CFBundleIdentifier=com.jetbrains.goland LESS=-R -F XPC_SERVICE_NAME=0 TERM=xterm-256color TERMINAL_EMULATOR=JetBrains-JediTerm TERM_SESSION_ID=7891b455-a4f8-4eb2-81d0-929917c09578 NPM_TOKEN=npm_secret
+  598     1 ??       /Users/me/Library/Application Support/iTerm2/iTermServer-3.5.14 /Users/me/Library/Application Support/iTerm2/iterm2-daemon-1.socket
+  599   598 ttys003  /usr/bin/login -fpl me /bin/bash -l
+  600   599 ttys003  -bash TERM_PROGRAM=iTerm.app ITERM_SESSION_ID=w0t2p1:0B7F0D4E-6C1A-4B1E-9F3A-2C9E8E5D7A11 __CFBundleIdentifier=com.googlecode.iterm2
+  601   600 ttys003  claude --resume 22222222-2222-4222-8222-222222222222 TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.5.14 ITERM_SESSION_ID=w0t2p1:0B7F0D4E-6C1A-4B1E-9F3A-2C9E8E5D7A11 LC_TERMINAL=iTerm2 __CFBundleIdentifier=com.googlecode.iterm2
+  700     1 ??       /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal __CFBundleIdentifier=com.apple.Terminal
+  701   700 ttys007  login -pf me
+  702   701 ttys007  -bash TERM_PROGRAM=Apple_Terminal __CFBundleIdentifier=com.apple.Terminal
+  703   702 ttys007  claude TERM_PROGRAM=Apple_Terminal TERM_SESSION_ID=5C1B9E0A-1D2B-4C3D-8E4F-5A6B7C8D9E0F __CFBundleIdentifier=com.apple.Terminal
+  800     1 ??       /Applications/Visual Studio Code.app/Contents/MacOS/Electron __CFBundleIdentifier=com.microsoft.VSCode
+  801   800 ??       /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin) --type=utility VSCODE_PID=800
+  802   801 ttys009  /bin/bash -il TERM_PROGRAM=vscode
+  803   802 ttys009  claude TERM_PROGRAM=vscode TERM_PROGRAM_VERSION=1.105.0 __CFBundleIdentifier=com.microsoft.VSCode VSCODE_GIT_IPC_HANDLE=/var/folders/x/vscode-git.sock
+  900     1 ??       tmux new -s work
+  901   900 ttys011  -bash TMUX=/private/tmp/tmux-501/default,900,4 TMUX_PANE=%7
+  902   901 ttys011  claude TERM_PROGRAM=tmux TMUX=/private/tmp/tmux-501/default,900,4 TMUX_PANE=%7 __CFBundleIdentifier=com.googlecode.iterm2 ITERM_SESSION_ID=w0t0p0:AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA
+  950     1 ??       /Applications/Shell Works.app/Contents/MacOS/shellworks __CFBundleIdentifier=com.example.shellworks
+  951   950 ttys012  /bin/bash -l __CFBundleIdentifier=com.example.shellworks
+  952   951 ttys012  claude __CFBundleIdentifier=com.example.shellworks
+  960   959 ??       claude --print
+  970     1 ttys013  /usr/sbin/sshd: me@ttys013
+  971   970 ttys013  claude SSH_CONNECTION=10.0.0.2 52000 10.0.0.1 22 TERM=xterm-256color
+  980     1 ttys020  claude -p __CFBundleIdentifier=com.evil.app TERM=xterm-256color __CFBundleIdentifier=dev.zed.Zed TERM_PROGRAM=zed
+  990     1 ttys021  claude __CFBundleIdentifier=-oops TERM_PROGRAM=Apple_Terminal
+not a process line

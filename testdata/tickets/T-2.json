@@ -1,0 +1,16 @@
+{
+  "key": "T-2",
+  "title": "Done without a recorded PR",
+  "jira": "https://example.atlassian.net/browse/T-2",
+  "status": "done",
+  "started": "2026-10-01",
+  "updated": "2026-10-12T09:00:00Z",
+  "completed": "2026-10-12",
+  "next": "",
+  "notes": "",
+  "repos": {
+    "web": {"branch": "me/T-2"}
+  },
+  "sessions": {},
+  "deploy": {}
+}

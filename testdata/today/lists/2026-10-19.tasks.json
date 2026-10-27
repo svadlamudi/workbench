@@ -1,0 +1,4 @@
+{"day": "2026-10-19", "carriedFrom": "2026-10-17", "hidden": [], "updated": "2026-10-19T13:02:00Z", "items": [
+ {"id": "t00000004", "text": "Four", "ref": {"ticket": "", "pr": ""}, "done": true, "doneAt": "2026-10-19T13:02:00Z", "carriedFrom": "2026-10-16", "carried": 2,
+  "resources": [], "work": {"kind": "research", "path": "/opt/ws/task-four", "started": "2026-10-19T12:30:00Z"}},
+ {"id": "t00000005", "text": "Five", "ref": {"ticket": "", "pr": ""}, "done": false, "doneAt": "", "carriedFrom": "2026-10-16", "carried": 2, "resources": []}]}

@@ -1,0 +1,14 @@
+[
+  {"name": "every list marker, up to three spaces in",
+   "instructions": "Write it up.\n- First\n* Second\n+ Third\n• Fourth\n1. Fifth\n2) Sixth\n   - Indented three\n    - Indented four is code\n-NoSpace\n",
+   "criteria": ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Indented three"]},
+  {"name": "lines in code fences are no criteria",
+   "instructions": "Steps:\n```\n- not this\n```\n- this\n~~~~\n- nor this\n~~~\n- still fenced\n~~~~\n- and this",
+   "criteria": ["this", "and this"]},
+  {"name": "white space made single spaces",
+   "instructions": "-   spread   out\t words  \n- trailing  ",
+   "criteria": ["spread out words", "trailing"]},
+  {"name": "no list, no criteria",
+   "instructions": "Just a paragraph.\nAnother line.",
+   "criteria": []}
+]

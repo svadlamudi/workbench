@@ -1,7 +1,7 @@
-// Tests for web/review.js, change navigation and review marks. Run with: node --test test/
+// Tests for web/reviewutil.js, change navigation and review marks. Run with: node --test test/
 const test = require('node:test');
 const assert = require('node:assert');
-const { changeStops, nextStop, nextInFile, stopIndexAt, fileReview, markKeys, changeAtLine } = require('../web/review.js');
+const { changeStops, nextStop, nextInFile, stopIndexAt, fileReview, markKeys, changeAtLine } = require('../web/reviewutil.js');
 
 const files = [
   { path: '/p/a.go', rel: 'a.go', changes: [{ kind: 'mod', start: 4, end: 6, id: 'x' }, { kind: 'del', start: -1, end: -1, id: 'y' }] },

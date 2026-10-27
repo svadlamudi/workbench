@@ -1,0 +1,41 @@
+{
+  "day": "2026-10-19",
+  "items": [
+    {"id": "t3f9a01c", "text": "Answer dave on api#175, rebase",
+     "ref": {"ticket": "DEMO-1031", "pr": "https://github.com/acme/api/pull/175"},
+     "source": "suggested", "suggestion": "pr:https://github.com/acme/api/pull/175",
+     "done": false, "doneAt": "", "created": "2026-10-19T12:20:00Z", "carriedFrom": "", "carried": 0,
+     "due": "2026-10-19T12:00", "resources": []},
+    {"id": "t81c2d4e", "text": "Approve or park DEMO-1016",
+     "ref": {"ticket": "DEMO-1016", "pr": ""},
+     "source": "typed", "suggestion": "",
+     "done": false, "doneAt": "", "created": "2026-10-16T13:00:00Z", "carriedFrom": "2026-10-16", "carried": 1,
+     "due": "2026-10-16",
+     "resources": [
+       {"id": "r1a2b3c4", "kind": "link", "title": "docs.example.com/plan", "url": "https://docs.example.com/plan", "added": "2026-10-16T13:01:00Z"},
+       {"id": "r5e6f7a8", "kind": "note", "title": "Ask about the gate", "text": "Ask about the gate\nbefore Wednesday", "added": "2026-10-16T13:02:00Z"},
+       {"id": "r9b0c1d2", "kind": "file", "title": "plan.pdf", "file": {"name": "plan.pdf", "size": 12345, "type": "application/pdf"}, "added": "2026-10-16T13:03:00Z"}
+     ]},
+    {"id": "t0b7e5aa", "text": "Re-review dave's DEMO-1011 PRs",
+     "ref": {"ticket": "", "pr": ""},
+     "source": "typed", "suggestion": "",
+     "done": false, "doneAt": "", "created": "2026-10-14T13:00:00Z", "carriedFrom": "2026-10-14", "carried": 3,
+     "due": "2026-10-23", "resources": [],
+     "work": {"kind": "research", "path": "/ws/task-re-review-demo-1011", "started": "2026-10-19T12:45:00Z"}},
+    {"id": "t9a8b7c6", "text": "Review the DEMO-1048 hand-off",
+     "ref": {"ticket": "DEMO-1048", "pr": ""},
+     "source": "suggested", "suggestion": "handoff:DEMO-1048",
+     "done": false, "doneAt": "", "created": "2026-10-19T12:21:00Z", "carriedFrom": "", "carried": 0,
+     "resources": []},
+    {"id": "t5c6d7e8", "text": "Check DEMO-1003 on dev",
+     "ref": {"ticket": "DEMO-1003", "pr": ""},
+     "source": "typed", "suggestion": "",
+     "done": true, "doneAt": "2026-10-19T13:02:00Z", "created": "2026-10-19T12:22:00Z", "carriedFrom": "", "carried": 0,
+     "resources": []}
+  ],
+  "hidden": ["gate:DEMO-1016"],
+  "carriedFrom": "2026-10-16",
+  "updated": "2026-10-19T13:02:11Z",
+  "readOnly": false,
+  "duplicate": ""
+}

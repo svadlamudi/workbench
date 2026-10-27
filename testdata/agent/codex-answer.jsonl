@@ -1,0 +1,12 @@
+{"type":"thread.started","thread_id":"@THREAD@"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"**Reading the board snapshot**\n\nThe user asks what needs attention; the snapshot lists a waiting session."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/sh -lc 'sed -n 1,80p ticket-docs/PROJ-9-review.md'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/sh -lc 'sed -n 1,80p ticket-docs/PROJ-9-review.md'","aggregated_output":"# PROJ-9 review hand-off\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/sh -lc \"rg -n 'uncommitted' @ROOT@/notes\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/sh -lc \"rg -n 'uncommitted' @ROOT@/notes\"","aggregated_output":"","exit_code":1,"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"PROJ-12 waits for you: its session asks for a permission."}}
+#gate
+{"type":"error","message":"stream disconnected before completion; reconnecting 1/5"}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"PROJ-7 has had no activity for 4 days. Park it until the API work lands?\n\n```cb-action\n{\"action\": \"set_status\", \"key\": \"PROJ-7\", \"status\": \"parked\"}\n```"}}
+{"type":"turn.completed","usage":{"input_tokens":12400,"cached_input_tokens":4100,"output_tokens":310,"reasoning_output_tokens":120}}

@@ -1,0 +1,14 @@
+{
+ "data": {
+  "issues": [
+   {
+    "key": "DEMO-50",
+    "summary": "CSV export",
+    "issuetype": {"name": "Story", "hierarchyLevel": 0},
+    "parent": {"key": "DEMO-2", "fields": {"summary": "Exports", "issuetype": {"name": "Epic", "hierarchyLevel": 1}}},
+    "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-50"
+   }
+  ]
+ }
+}

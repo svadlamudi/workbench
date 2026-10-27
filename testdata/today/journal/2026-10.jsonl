@@ -1,0 +1,15 @@
+{"at":"2026-10-19T06:40:11Z","kind":"baseline"}
+{"at":"2026-10-19T07:05:00Z","kind":"status","key":"PROJ-1003","from":"research","to":"implementing","approx":true}
+{"at":"2026-10-19T12:12:00Z","kind":"status","key":"PROJ-1003","from":"implementing","to":"awaiting-review"}
+{"at":"2026-10-19T12:12:00Z","kind":"next","key":"PROJ-1003","to":"review round 1 (api): reports service base URL config"}
+{"at":"2026-10-19T12:40:00Z","kind":"pr","key":"PROJ-1003","repo":"api","url":"https://github.com/acme/api/pull/189","from":"","to":"OPEN"}
+{"at":"2026-10-19T12:50:12Z","kind":"ci","key":"PROJ-1003","repo":"api","url":"https://github.com/acme/api/pull/189","from":"running","to":"red"}
+{"at":"2026-10-19T12:55:02Z","kind":"deploy","key":"PROJ-1003","apps":["api","worker"]}
+{"at":"2026-10-19T12:56:00Z","kind":"lock","key":"PROJ-1003","to":"taken"}
+{"at":"2026-10-19T12:57:40Z","kind":"jira","key":"PROJ-1019","from":"In Progress","to":"Ready to Ship"}
+{"at":"2026-10-19T12:58:41Z","kind":"ticket","key":"nt-flaky-test","to":"added"}
+{"at":"2026-10-19T12:59:00Z","kind":"task","key":"t3f9a01c","day":"2026-10-19","to":"carried","text":"Approve or park PROJ-1016","ref":{"ticket":"PROJ-1016","pr":""}}
+{"at":"2026-10-19T13:00:00Z","kind":"briefing","day":"2026-10-19","model":"claude-opus-5-5","cost":0.29,"path":"/x/today/briefings/2026-10-19.md"}
+{"at":"2026-10-19T13:01:00Z","kind":"session","key":"","to":"started","name":"web-claude-2","cwd":"/opt/work/web"}
+{"at":"2026-10-19T13:02:00Z","kind":"status","key":"PROJ-1044","from":"merged","to":"done"}
+{"at":"2026-10-19T13:0

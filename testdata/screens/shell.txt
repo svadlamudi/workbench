@@ -1,0 +1,3 @@
+me@laptop demo % claude --version
+2.1.304 (Claude Code)
+me@laptop demo %

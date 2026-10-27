@@ -1,0 +1,10 @@
+# a Jira key
+Start PROJ-1001 (the issue PROJ-1001) in /home/me/code/spaces/PROJ-1001 with `/home/me/bin/tix start PROJ-1001 --session 11111111-2222-4333-8444-555555555555`.
+
+# a Jira key, extra instructions
+Start PROJ-1001 (the issue PROJ-1001) in /home/me/code/spaces/PROJ-1001 with `/home/me/bin/tix start PROJ-1001 --session 11111111-2222-4333-8444-555555555555`.
+
+Look at the export first.
+
+# a no-ticket item
+Start nt-export-csv from the brief /home/me/notes/docs/nt-export-csv-brief.md in /home/me/code/spaces/nt-export-csv with `/home/me/bin/tix start nt-export-csv --session 11111111-2222-4333-8444-555555555555`.

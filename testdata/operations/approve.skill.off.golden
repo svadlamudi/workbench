@@ -1,0 +1,11 @@
+# everything, no file
+PROJ-1001 has been reviewed and approved. Run /commit PROJ-1001, then /draft-pr PROJ-1001.
+
+# everything, no file, a no-ticket item
+nt-export-csv has been reviewed and approved. Run /commit nt-export-csv, then /draft-pr nt-export-csv.
+
+# everything, round 3
+PROJ-1001 has been reviewed and approved, round 3: read /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md, then run /commit PROJ-1001, then /draft-pr PROJ-1001.
+
+# in part, round 3
+PROJ-1001 has been approved in part, round 3 (covers api and the plan): read /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md, then run /commit PROJ-1001 and /draft-pr PROJ-1001 for what it covers only, as /ticket's Review rounds say.

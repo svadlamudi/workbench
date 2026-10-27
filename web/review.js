@@ -1,63 +1,2188 @@
 'use strict';
-// Changes against the base branch as navigation stops, and review marks on them. Pure functions,
-// shared by app.js and the node tests.
+// review.js: the review diff tab, IntelliJ's "Commit:" diff. The base version (GET /api/file/base)
+// is on the left and the file as CB.files holds it on the right, side by side or unified (the
+// choice is remembered). Reviewing, both sides are read-only for typing so the single-letter review
+// keys work: a reviewed checkbox per change over app.js's review marks (X/Y or a click), F7 through
+// the differences and on into the next file of the change set, Jump to Source, revert per change
+// (written into the file and saved through CB.files, 409-safe; ⌘Z undoes it), and a banner for
+// every edge state. Editing (E, Enter, a double-click on the right or the toolbar's pencil; Esc
+// goes back), the right side types into the file's model, ⌘S saves it, and the review keys take Alt.
+// groups.js hosts the tabs (CB.review.mount); the pure helpers are reviewutil's.
+// Review comments live here too: the store of each workspace's comments (CB.reviews, GET
+// /api/reviews and its POST routes), shown as threads under their lines (a view zone holding the
+// lines' place and an overlay widget over it), written with the gutter's '+', C or the menus, in
+// the editors' gutters (CB.decor.comments' review layer) and Add Review Comment… there; a change
+// asked about in the Agent tab (CB.agent.askAbout) or sent to Claude Code (CB.claude.sendChange);
+// the comment cards and the box floating over an editor, which the PRs tool (prs.js) shows GitHub
+// reviewers' comments in, and its Send to agent round; and the box and the cards of the comments on
+// QA captures and on a ticket's docs, which the Artifacts tool (artifacts.js) and the comments on
+// documents (doccomments.js) keep in the same store.
+// Classic script: it loads after editor.js.
+(() => {
+  const R = reviewutil, EU = editorutil, CB = window.CB;
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  const CODE_SIZE = 13, CODE_SIZE_MIN = 8, CODE_SIZE_MAX = 32;
+  const MAX_UNDO = 10;          // reverts ⌘Z can undo, per file
+  const EDGE_MS = 4000;         // how long "press F7 again for the next file" waits
+  const MAPPED = new Set(['diff', 'new', 'nobase']); // kinds whose right side is the file: review marks apply
+  const REVERTABLE = new Set(['diff', 'new']);       // ... and there is a base version to put back
+  // A side the file lacks is an empty model, which still has one (empty) line: its diff is one
+  // "changed" block, coloured as what it is
+  const WHOLE = { deleted: 'del', new: 'add', nobase: 'add' };
+  const LETTERS = new Set(['toggle', 'toggleFile', 'filter', 'oldCode', 'comment']); // the single-letter review keys
+  const DECOR_W = 34;           // px of the strip after the line numbers: the reviewed checkbox, then the comment '+'
+  const PLUS_X = 18;            // px into that strip where the '+' begins
+  const FRESH = 5000;           // ms a workspace's comments are shown without asking again (a tab showing, focus)
+  const THREAD_GAP = 6;         // px of the view zone below a thread's box
+  const SIDES_EVEN = 0.5;       // the base side's share of a side-by-side diff
+  const EMPTY_SIDE = 0.1;       // the share a new or deleted file's empty side takes beside a pane: the least Monaco's diff allows
 
-// changeStops turns /api/changes files into one stop per changed line run, in path and line order.
-// A stop's key (path and content ID) names it for review marks; a file without line runs is one stop.
-function changeStops(files) {
-  const stops = [];
-  for (const c of files) {
-    if (!c.changes.length) { stops.push({ path: c.path, rel: c.rel, line: 0, end: 0, key: c.rel + '\n' }); continue; }
-    const mine = c.changes.map(ch => ({ path: c.path, rel: c.rel, line: Math.max(0, ch.start), end: Math.max(0, ch.end), key: c.rel + '\n' + ch.id }));
-    mine.sort((a, b) => a.line - b.line);
-    stops.push(...mine);
+  const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fileName = p => String(p || '').slice(String(p || '').lastIndexOf('/') + 1);
+  const appState = () => (typeof S !== 'undefined' && S) || null;
+  const curPid = () => { const s = appState(); return s ? s.pid : null; };
+  const notify = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.warn(msg));
+  const kbd = (action, mode) => R.kbd(action, MAC, mode);
+  const pref = {
+    get(k, d) { try { const v = localStorage.getItem('cb.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('cb.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+  };
+  const codeFont = () => (getComputedStyle(document.documentElement).getPropertyValue('--code-font') || '').trim() || '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
+  const fontSize = () => (CB.editor && CB.editor.fontSize ? CB.editor.fontSize() : Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, +pref.get('codeSize', CODE_SIZE) || CODE_SIZE)));
+  const lineHeightFor = size => Math.round(size * 20 / CODE_SIZE);
+
+  const svg = d => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const ICON = {
+    up: svg('M8 13V3M3.5 7.5L8 3l4.5 4.5'),
+    down: svg('M8 3v10M3.5 8.5L8 13l4.5-4.5'),
+    left: svg('M13 8H3M7.5 3.5L3 8l4.5 4.5'),
+    right: svg('M3 8h10M8.5 3.5L13 8l-4.5 4.5'),
+    edit: svg('M10.5 2.8l2.7 2.7-7.4 7.4-3.3.6.6-3.3zM9 4.3l2.7 2.7'),
+    jump: svg('M7.5 3.5h-3a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1v-3M9.5 2.5h4v4M13.5 2.5L8 8'),
+    undo: svg('M6.5 3.5l-3 3 3 3M3.5 6.5h6a3 3 0 010 6h-2'),
+    collapse: svg('M2.5 8h11M5.5 2.5L8 5l2.5-2.5M5.5 13.5L8 11l2.5 2.5'),
+    ask: svg('M7 1.8l1.25 3.45L11.7 6.5 8.25 7.75 7 11.2 5.75 7.75 2.3 6.5l3.45-1.25zM12.2 10.2l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55z'),
+    send: svg('M1.5 2.5h13v11h-13zM4.5 6l2 2-2 2M8.5 10.5h3'),
+    lock: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>',
+  };
+
+  const instances = new Set();
+  let lastActive = null; // the tab focused last
+  let seq = 0;           // tab ids, which keep the tabs' model URIs apart
+  let zoneSeq = 0;       // the comment threads' overlay widget ids
+  let composeSeq = 0;    // the comments being written or edited, which keep their boxes apart
+  let editHinted = false; // the page's first edit in a review tab said how editing goes
+
+  // ---- review comments: the store
+
+  // The comments of each workspace, by its directory (GET /api/reviews?workspace=, re-anchored by
+  // the server as it answers): {workspace, key, round, comments, rounds, edited, committed}. The
+  // review tabs, the Changes view's review bar (changes.js), the editors' markers and menus all read
+  // them here, and every change tells cb:reviews {workspace}. A server without the routes (no editing
+  // there) turns the review comments off.
+  const RV = { off: false, states: new Map(), loads: new Map(), at: new Map(), gen: new Map() };
+
+  const rootOf = pid => { const s = appState(), p = s && Array.isArray(s.projects) ? s.projects.find(x => x.id === pid) : null; return p ? p.path : ''; };
+  const currentRoot = () => rootOf(curPid());
+  const relIn = (path, root) => (root && path && path.startsWith(root + '/') ? path.slice(root.length + 1) : '');
+  const listOf = v => (Array.isArray(v) ? v : []);
+  const emptyState = ws => ({ workspace: ws, key: '', round: 1, comments: [], rounds: [], edited: [] });
+  const normalize = (st, ws) => ({ ...emptyState(ws), ...(st || {}), workspace: (st && st.workspace) || ws, comments: listOf(st && st.comments), rounds: listOf(st && st.rounds), edited: listOf(st && st.edited) });
+
+  // reviewCall calls a review route with a JSON body. Errors carry the HTTP status and the JSON body.
+  async function reviewCall(method, path, body) {
+    const res = await fetch('/api/' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    if (res.status === 401) { location.href = '/login.html' + location.hash; throw Object.assign(new Error('unauthorized'), { status: 401 }); }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* a plain text error */ }
+    if (!res.ok) throw Object.assign(new Error((data && data.error) || text.trim() || res.statusText), { status: res.status, data });
+    return data;
   }
-  return stops;
-}
 
-// nextStop finds the stop after (dir 1) or before (dir -1) the given file and line, wrapping around.
-function nextStop(stops, rel, line, dir) {
-  if (!stops.length) return null;
-  const cmp = st => st.rel < rel ? -1 : st.rel > rel ? 1 : st.line - line;
-  const stop = dir > 0 ? stops.find(x => cmp(x) > 0) : [...stops].reverse().find(x => cmp(x) < 0);
-  if (stop) return { stop, wrapped: false };
-  return { stop: dir > 0 ? stops[0] : stops[stops.length - 1], wrapped: true };
-}
+  // setReviewState keeps a workspace's comments, telling cb:reviews when they changed.
+  function setReviewState(ws, st) {
+    RV.at.set(ws, Date.now());
+    const had = RV.states.get(ws);
+    if (had && JSON.stringify(had) === JSON.stringify(st)) return;
+    RV.states.set(ws, st);
+    CB.emit('reviews', { workspace: ws });
+  }
 
-// nextInFile is nextStop within one file.
-function nextInFile(stops, path, line, dir) {
-  const mine = stops.filter(st => st.path === path);
-  if (!mine.length) return null;
-  const stop = dir > 0 ? mine.find(x => x.line > line) : [...mine].reverse().find(x => x.line < line);
-  return stop || (dir > 0 ? mine[0] : mine[mine.length - 1]);
-}
+  // loadReviews asks for a workspace's comments: one request at a time per workspace, and an answer
+  // a change made meanwhile could have outdated is asked again. With maxAge, comments that recent
+  // answer without a request.
+  function loadReviews(ws = currentRoot(), { maxAge = 0 } = {}) {
+    if (!ws || RV.off) return Promise.resolve(null);
+    if (maxAge && RV.states.has(ws) && Date.now() - (RV.at.get(ws) || 0) < maxAge) return Promise.resolve(RV.states.get(ws));
+    if (RV.loads.has(ws)) return RV.loads.get(ws);
+    const gen = RV.gen.get(ws) || 0;
+    const p = reviewCall('GET', 'reviews?' + new URLSearchParams({ workspace: ws })).then(st => {
+      RV.loads.delete(ws);
+      if ((RV.gen.get(ws) || 0) !== gen) return loadReviews(ws);
+      setReviewState(ws, normalize(st, ws));
+      return RV.states.get(ws);
+    }, err => {
+      RV.loads.delete(ws);
+      // the mux's own 404 is plain text: the routes are not there
+      if (err.status === 404 && !err.data) { RV.off = true; CB.emit('reviews', { workspace: ws, off: true }); }
+      throw err;
+    });
+    RV.loads.set(ws, p);
+    return p;
+  }
 
-// stopIndexAt is the index of the stop the line is in, or -1.
-function stopIndexAt(stops, path, line) {
-  return stops.findIndex(st => st.path === path && line >= st.line && line <= st.end);
-}
+  async function mutate(ws, path, body) {
+    RV.gen.set(ws, (RV.gen.get(ws) || 0) + 1);
+    return reviewCall('POST', 'reviews/' + path, { workspace: ws, ...body });
+  }
 
-// fileReview is 'all', 'some' or 'none' of a file's changes reviewed, or null for an unchanged file.
-function fileReview(stops, path, reviewed) {
-  const mine = stops.filter(st => st.path === path);
-  if (!mine.length) return null;
-  const n = mine.filter(st => reviewed.has(st.key)).length;
-  return n === mine.length ? 'all' : n ? 'some' : 'none';
-}
+  async function addComment(ws, fields) {
+    const c = await mutate(ws, 'comments', fields);
+    setReviewState(ws, R.mergeComment(RV.states.get(ws) || emptyState(ws), c));
+    return c;
+  }
 
-// markKeys adds (on) or removes keys from the stored list, most recent last, keeping at most max.
-function markKeys(list, keys, on, max) {
-  const drop = new Set(keys);
-  const res = list.filter(k => !drop.has(k));
-  if (on) res.push(...keys);
-  return res.slice(Math.max(0, res.length - max));
-}
+  async function updateComment(ws, id, patch) {
+    const c = await mutate(ws, 'comments/update', { id, ...patch });
+    setReviewState(ws, R.mergeComment(RV.states.get(ws) || emptyState(ws), c));
+    return c;
+  }
 
-// changeAtLine is the change whose gutter marker is on the line: an added or changed run covering it,
-// else a deletion drawn there (one above the first line is drawn on it), else null.
-function changeAtLine(changes, line) {
-  return changes.find(c => c.kind !== 'del' && line >= c.start && line <= c.end) ||
-    changes.find(c => c.kind === 'del' && Math.max(c.start, 0) === line) || null;
-}
+  async function deleteComment(ws, id) {
+    await mutate(ws, 'comments/delete', { id });
+    setReviewState(ws, R.dropComment(RV.states.get(ws) || emptyState(ws), id));
+  }
 
-if (typeof module !== 'undefined') module.exports = { changeStops, nextStop, nextInFile, stopIndexAt, fileReview, markKeys, changeAtLine };
+  // submitReview sends a round of a workspace's review (POST /api/reviews/submit): scope, null for
+  // everything, keeps it to some repos or files, of either verdict; updates, an approval's alone, say
+  // how each repo's commits already on its branch take the changes (repo → reviewutil's UPDATE_AMEND
+  // or UPDATE_FOLLOW_UP); force approves while rounds have not reached the agent. sendQueued is Send
+  // Now (POST /api/reviews/deliver), the oldest queued round going out now. Both answer {status,
+  // json, error} whatever came back, for reviewutil's submitOutcome and sendNowOutcome; the comments
+  // are asked for again after.
+  async function submitReview(ws, { verdict, summary, scope = null, updates = null, force = false }) {
+    const updating = verdict === R.VERDICT_APPROVE && updates && Object.keys(updates).length > 0;
+    return roundCall(ws, 'submit', { verdict, summary, ...(scope ? { scope } : {}), ...(updating ? { updates } : {}), ...(force ? { force } : {}) });
+  }
+
+  async function sendQueued(ws, { round = 0 } = {}) {
+    return roundCall(ws, 'deliver', round ? { round } : {});
+  }
+
+  // sendPRFeedback is Send to agent (prs.js, POST /api/reviews/pr-feedback): the feedback of the
+  // workspace's PRs on GitHub goes to the ticket's session as a round asking for changes, the items
+  // of ids, or with none every unresolved one others wrote; it answers as submitReview does.
+  async function sendPRFeedback(ws, ids = null) {
+    return roundCall(ws, 'pr-feedback', ids && ids.length ? { ids } : {});
+  }
+
+  async function roundCall(ws, path, body) {
+    const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
+    try {
+      return { status: 200, json: await mutate(ws, path, { ...body, cols: size.cols || 120, rows: size.rows || 32 }) };
+    } catch (err) {
+      return { status: err.status || 0, json: err.data || null, error: err.message || String(err) };
+    } finally {
+      loadReviews(ws).catch(() => {});
+    }
+  }
+
+  // askAgent asks the right panel's Agent about a change (CB.agent.askAbout of agent.js): the
+  // workspace's chat opens with the change attached and a question to send in its composer.
+  function askAgent(ctx) {
+    const A = CB.agent;
+    if (!A || typeof A.askAbout !== 'function') { notify('The Agent tab cannot take questions about changes here'); return false; }
+    Promise.resolve().then(() => A.askAbout(ctx)).catch(err => notify(err.message || String(err)));
+    return true;
+  }
+
+  // ---- review comments: their Markdown and their boxes
+
+  const timeAgo = at => {
+    const t = Date.parse(at || ''), s = (Date.now() - t) / 1000;
+    if (!(s >= 0)) return '';
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return new Date(t).toLocaleDateString();
+  };
+  const fullTime = at => { const t = Date.parse(at || ''); return Number.isNaN(t) ? '' : new Date(t).toLocaleString(); };
+
+  // mdFragment renders a comment's Markdown with the preview's renderer and sanitizer, as the agent's
+  // answers are (markdown.js's mdCommentFragment: web links open in a new tab, the images of the
+  // attachments folder show, other links and images stay text), its code coloured.
+  function mdFragment(md) {
+    if (typeof mdCommentFragment !== 'function') { const p = document.createElement('p'); p.textContent = md; return p; }
+    const frag = mdCommentFragment(md);
+    if (typeof highlightFence === 'function') for (const pre of frag.querySelectorAll('pre[data-lang]')) pre.innerHTML = highlightFence(pre.textContent, pre.dataset.lang);
+    if (typeof colorFences === 'function') colorFences(frag);
+    return frag;
+  }
+
+  const grow = ta => { ta.style.height = 'auto'; ta.style.height = Math.min(320, ta.scrollHeight + 2) + 'px'; };
+
+  // composerEl is the box a comment is written or edited in: Markdown, ⌘↩ (Ctrl+Enter) saves, Esc
+  // cancels. state: {seq, id (the comment edited), draft, side, start, end, text; title and
+  // placeholder for a box that writes no comment on lines}; the box is kept with it, so redrawing what
+  // is around it keeps what was typed.
+  function composerEl(state, { save, cancel }) {
+    if (state.el) return state.el;
+    const el = state.el = document.createElement('div');
+    el.className = 'cb-cm cb-cm-edit';
+    el.setAttribute('data-own-keys', '');
+    const title = state.title || (state.id ? 'Edit comment' : `Comment on ${R.lineLabel(state.start, state.end)}${state.side === 'old' ? ' (base)' : ''}`);
+    const placeholder = state.placeholder != null ? state.placeholder : state.id ? '' : 'Feedback for the agent';
+    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">${escHtml(title)}</span><span class="spacer"></span><span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels</span></div>` +
+      `<textarea class="cb-cm-input" rows="3" spellcheck="true" placeholder="${escHtml(placeholder)}"></textarea>` +
+      `<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="save">${state.id && !state.draft ? 'Save' : 'Save Draft'}</button></div>`;
+    const ta = el.querySelector('textarea');
+    ta.value = state.text || '';
+    CB.attach?.textarea(ta, { kind: 'comment' });
+    ta.addEventListener('input', () => { state.text = ta.value; grow(ta); });
+    ta.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+    });
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button[data-c]');
+      if (b && b.dataset.c === 'save') save(); else if (b && b.dataset.c === 'cancel') cancel();
+    });
+    requestAnimationFrame(() => grow(ta));
+    return el;
+  }
+
+  // saveComposed saves what a composer holds, as a new comment or the edited one's body; false with
+  // the reason shown in the box when the server refused it.
+  async function saveComposed(ws, state) {
+    const ta = state.el && state.el.querySelector('textarea'), err = state.el && state.el.querySelector('.cb-cm-err');
+    const body = (ta ? ta.value : state.text || '').trim();
+    if (!body) { if (ta) ta.focus({ preventScroll: true }); return false; }
+    if (state.busy) return false;
+    state.busy = true;
+    for (const b of state.el ? state.el.querySelectorAll('button') : []) b.disabled = true;
+    if (err) err.textContent = '';
+    try {
+      if (state.id) await updateComment(ws, state.id, { body });
+      else await addComment(ws, { file: state.file, side: state.side, start: state.start, end: state.end, anchor: state.anchor, ...(state.hunk ? { hunk: state.hunk } : {}), body });
+      return true;
+    } catch (e) {
+      if (err) err.textContent = e.message || String(e);
+      return false;
+    } finally {
+      state.busy = false;
+      for (const b of state.el ? state.el.querySelectorAll('button') : []) b.disabled = false;
+    }
+  }
+
+  // discardable tells whether a composer may close: nothing typed, or the user says so.
+  const discardable = state => !String(state.text || '').trim() || String(state.text).trim() === String(state.orig || '').trim() || confirm('Discard this comment?');
+
+  // composer is a box to write a comment in outside the review tabs, a comment on a QA capture
+  // (artifacts.js): composerEl's, titled title, holding text, a draft's button reading Save Draft.
+  // Saving hands the body typed to onSave, whose refusal (a rejected promise) shows in the box, the
+  // buttons usable again; Cancel and Esc call onCancel once the box may close (discardable).
+  function composer({ title = '', placeholder = 'Feedback for the agent', text = '', draft = true, onSave, onCancel } = {}) {
+    const state = { seq: ++composeSeq, id: draft ? '' : 'edit', draft, title, placeholder, text, orig: text };
+    const save = async () => {
+      const ta = state.el.querySelector('textarea'), err = state.el.querySelector('.cb-cm-err'), body = ta.value.trim();
+      if (!body) { ta.focus({ preventScroll: true }); return; }
+      if (state.busy) return;
+      state.busy = true;
+      for (const b of state.el.querySelectorAll('button')) b.disabled = true;
+      err.textContent = '';
+      try { await onSave(body); } catch (e) { err.textContent = e.message || String(e); } finally {
+        state.busy = false;
+        for (const b of state.el.querySelectorAll('button')) b.disabled = false;
+      }
+    };
+    return composerEl(state, { save, cancel: () => { if (!state.busy && discardable(state)) onCancel(); } });
+  }
+
+  // focusSoon focuses a textarea once it shows (a view zone's box shows on the editor's next render).
+  function focusSoon(ta, tries = 20) {
+    if (!ta || !ta.isConnected || tries <= 0) return;
+    if (ta.getClientRects().length && ta.offsetParent) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); if (document.activeElement === ta) return; }
+    requestAnimationFrame(() => focusSoon(ta, tries - 1));
+  }
+
+  // cardEl is a comment as its thread shows it: status, where it is (its lines, a spot on a capture:
+  // R.mediaPlace, or lines of a doc and their headings: R.docPlace) and age, its actions, the words
+  // selected of a doc's passage, its Markdown.
+  function cardEl(c) {
+    const acts = [['edit', 'Edit'], ...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
+    const where = R.isMedia(c) ? R.mediaPlace(c) : R.isDoc(c) ? R.docPlace(c) : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' · base' : '');
+    return commentCard({
+      cls: `cb-cm-${c.status}`, id: c.id, chip: R.statusLabel(c.status), where,
+      notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), { text: timeAgo(c.updated || c.created), title: fullTime(c.updated || c.created) }],
+      acts: acts.map(([c, label]) => ({ c, label })), quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: c.body,
+    });
+  }
+
+  // commentCard is a comment's card, the review's own (cardEl) or a GitHub reviewer's (prs.js): its
+  // head, a chip, where it is, dim notes {text, title?} and actions (buttons {c, label}, or links
+  // {href, label, title?} to a web page, as markdown.js keeps them, which open in a new tab), the words
+  // quoted of what it is on (quote), over its Markdown (mdFragment, which keeps what it renders from
+  // running or loading anything).
+  function commentCard({ cls = '', id = '', chip = '', where = '', notes = [], acts = [], quote = '', body = '' } = {}) {
+    const el = document.createElement('div');
+    el.className = 'cb-cm' + (cls ? ' ' + cls : '');
+    if (id) el.dataset.id = id;
+    const web = href => typeof MD_WEB_LINK !== 'undefined' && MD_WEB_LINK.test(href);
+    const act = a => (a.href ? (web(a.href) ? `<a class="cb-cm-act" href="${escHtml(a.href)}" target="_blank" rel="noopener noreferrer"${a.title ? ` title="${escHtml(a.title)}"` : ''}>${escHtml(a.label)}</a>` : '')
+      : `<button class="cb-cm-act" data-c="${escHtml(a.c)}">${escHtml(a.label)}</button>`);
+    el.innerHTML = `<div class="cb-cm-head">${chip ? `<span class="cb-cm-chip">${escHtml(chip)}</span>` : ''}${where ? `<span class="cb-cm-where">${escHtml(where)}</span>` : ''}` +
+      notes.map(n => `<span class="cb-cm-dim"${n.title ? ` title="${escHtml(n.title)}"` : ''}>${escHtml(n.text)}</span>`).join('') +
+      '<span class="spacer"></span>' + acts.map(act).join('') + '</div>' + (quote ? `<div class="cb-cm-quote">“${escHtml(quote)}”</div>` : '') + '<div class="cb-cm-body"></div>';
+    el.querySelector('.cb-cm-body').appendChild(mdFragment(body));
+    return el;
+  }
+
+  // commentAction runs a card's Edit, Delete, Resolve or Reopen; edit(c) starts editing in place.
+  async function commentAction(ws, c, action, edit) {
+    try {
+      if (action === 'edit') edit(c);
+      else if (action === 'delete') { if (confirm('Delete this draft comment?')) await deleteComment(ws, c.id); }
+      else if (action === 'resolve' || action === 'reopen') await updateComment(ws, c.id, { status: action === 'resolve' ? 'resolved' : 'open' });
+    } catch (err) { notify(`Cannot ${action} the comment: ${err.message || err}`, 5000); }
+  }
+
+  // fetchBase asks GET /api/file/base for the file's version in the commit its changes are against,
+  // for the base the Changes view compares with.
+  async function fetchBase(pid, path) {
+    const s = appState(), qs = new URLSearchParams({ project: pid || '', path });
+    if (s && s.base) qs.set('base', s.base);
+    const res = await fetch('/api/file/base?' + qs);
+    if (res.status === 401) { location.href = '/login.html' + location.hash; throw new Error('unauthorized'); }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* a plain text error */ }
+    if (!res.ok) throw new Error((data && data.error) || text.trim() || res.statusText);
+    return data || {};
+  }
+
+  // jumpDefault opens the file in a regular editor tab, the way the app opens files.
+  function jumpDefault(path, line, col) {
+    const opts = { line, col, center: true, focus: true, push: true };
+    if (CB.groups && typeof CB.groups.open === 'function') return CB.groups.open(path, { ...opts, kind: 'file' });
+    return CB.open(path, opts);
+  }
+
+  // setReviewedKeys checks off (on) or clears review marks through app.js, which stores them and
+  // tells everything showing them (cb:changes).
+  function setReviewedKeys(keys, on) {
+    if (typeof setReviewed !== 'function') { notify('Review marks are not available here'); return false; }
+    setReviewed(keys, on);
+    return true;
+  }
+
+  // toggleFilter switches the changes F7 steps through between all and the unreviewed ones (U).
+  function toggleFilter() {
+    const s = appState();
+    if (!s) return;
+    const mode = s.chgFilter === 'pending' ? 'all' : 'pending';
+    if (typeof setChangeFilter === 'function') setChangeFilter(mode);
+    else { s.chgFilter = mode; notify(mode === 'pending' ? 'Stepping through unreviewed changes' : 'Stepping through all changes', 1500); }
+    for (const t of instances) t.renderBar();
+  }
+
+  class ReviewTab {
+    constructor(host, opts) {
+      this.id = ++seq;
+      this.host = host;
+      this.opts = opts;
+      this.pid = opts.pid || curPid();
+      this.path = null;
+      this.gen = 0;              // bumped by every setPath: answers about an older file are dropped
+      this.file = null;          // the CB.files state of the file, and the release of its retain
+      this.release = null;
+      this.base = null;          // GET /api/file/base's answer
+      this.baseError = '';
+      this.fileError = '';
+      this.fatal = '';           // why there is no diff editor (Monaco did not load)
+      this.view = { kind: 'loading', left: null, right: null };
+      this.lineChanges = [];     // the diff's line changes, and as reviewutil spans: the differences
+      this.spans = [];
+      this.runs = [];            // the file's /api/changes runs on the base side, and their review keys
+      this.keys = [];
+      this.fileKey = null;       // the review key of a changed file without line runs
+      this.spanRuns = [];        // per span, the runs it shows
+      this.states = [];          // per span, its review state
+      this.anchorMap = new Map();
+      this.cur = -1;             // the difference the caret is in, or last went to
+      this.side = 'modified';    // the side last focused
+      this.result = null;        // the diff's computation result, and the model versions it describes
+      this.diffAt = null;
+      this.land = null;          // where to put the caret once the diff of a new file is in
+      this.edge = null;          // the last "press F7 again" hint
+      this.busy = false;         // a revert or its undo is being saved
+      this.undo = new Map();     // path -> reverts ⌘Z can undo, the last one last
+      this.hidden = new Map();   // path -> banners the user hid
+      this.models = { base: null, empty: null, path: null };
+      this.layoutMode = pref.get('reviewLayout', 'side') === 'unified' ? 'unified' : 'side';
+      this.collapse = !!pref.get('reviewCollapse', false);
+      this.mode = 'review';      // or 'edit': the current version is edited in the tab (setMode)
+      this.held = '';            // the key that switched the mode, while it repeats
+      this.seenChanges = undefined;  // the /api/changes result the left side was last checked against
+      this.bannerKey = '';
+      this.menuOwn = null;
+      this.timers = {};
+      this.subs = [];
+      this.zones = new Map();    // the comment threads under their lines, by editor and line (addZone)
+      this.compose = null;       // the comment being written, shown under the lines it is about (composerEl's state)
+      this.unsaved = new Map();  // path -> a comment being written there when the tab moved on, back when it returns
+      this.editing = null;       // the comment being edited in place (composerEl's state)
+      this.plus = null;          // the changed line under the mouse, whose gutter shows a '+': {side, line}
+      this.showOutdated = new Set(); // the outdated comments shown whole, by id
+      this.outdatedKey = '';
+      this.reveal = null;        // a comment to bring into view once the diff and the comments are in
+      this.paneBeside = false;   // a pane of the group lies beside the diff (beside)
+      this.disposed = false;
+      this.build();
+      instances.add(this);
+      this.ready = CB.monaco.then(() => { if (!this.disposed) this.init(); });
+      this.ready.catch(err => { this.fatal = err.message || String(err); this.present(); });
+    }
+
+    // ---- DOM
+
+    build() {
+      const root = this.root = document.createElement('div');
+      root.className = 'cb-review';
+      root.tabIndex = -1;
+      root.dataset.layout = this.layoutMode;
+      root.innerHTML = `<div class="cb-rv-bar" role="toolbar" aria-label="Review">
+          <button class="cb-rv-mode" data-a="mode" aria-pressed="false">${ICON.edit}<span class="cb-rv-mode-text">Reviewing</span></button>
+          <button class="cb-rv-btn hidden" data-a="undoRevert" title="Undo Revert: put the last reverted change back and save">${ICON.undo}</button>
+          <span class="cb-rv-sep"></span>
+          <button class="cb-rv-btn" data-a="prev" title="Previous Difference (${kbd('prev')})">${ICON.up}</button>
+          <button class="cb-rv-btn" data-a="next" title="Next Difference (${kbd('next')})">${ICON.down}</button>
+          <span class="cb-rv-sep"></span>
+          <button class="cb-rv-btn" data-a="jump" title="Jump to Source (${kbd('jump')})">${ICON.jump}</button>
+          <button class="cb-rv-btn" data-a="ask" title="Ask the Agent about this change">${ICON.ask}</button>
+          <button class="cb-rv-btn" data-a="send" title="Send to Claude Code: this change's diff, into its prompt">${ICON.send}</button>
+          <span class="cb-rv-sep"></span>
+          <button class="cb-rv-btn" data-a="prevFile" title="Previous File">${ICON.left}</button>
+          <span class="cb-rv-files"></span>
+          <button class="cb-rv-btn" data-a="nextFile" title="Next File">${ICON.right}</button>
+          <span class="cb-rv-sep"></span>
+          <span class="cb-rv-seg" role="group" aria-label="Viewer"><button data-a="side" title="Side-by-side viewer">Side-by-side</button><button data-a="unified" title="Unified viewer">Unified</button></span>
+          <button class="cb-rv-btn" data-a="collapse" title="Collapse Unchanged Fragments">${ICON.collapse}</button>
+          <span class="spacer"></span>
+          <button class="cb-rv-chip hidden" data-a="filter" title="F7 steps through unreviewed changes only (U)">Unreviewed only</button>
+          <span class="cb-rv-count"></span>
+        </div>
+        <div class="cb-rv-banners"></div>
+        <div class="cb-rv-outdated hidden"></div>
+        <div class="cb-rv-heads"><div class="cb-rv-head cb-rv-head-base"></div><div class="cb-rv-head cb-rv-head-cur"></div></div>
+        <div class="cb-rv-body"></div>
+        <div class="cb-rv-msg"></div>`;
+      const q = s => root.querySelector(s);
+      this.el = {
+        bar: q('.cb-rv-bar'), files: q('.cb-rv-files'), count: q('.cb-rv-count'), filter: q('[data-a="filter"]'), banners: q('.cb-rv-banners'), outdated: q('.cb-rv-outdated'),
+        heads: q('.cb-rv-heads'), base: q('.cb-rv-head-base'), cur: q('.cb-rv-head-cur'), body: q('.cb-rv-body'), msg: q('.cb-rv-msg'), modeText: q('.cb-rv-mode-text'),
+        btn: a => q(`[data-a="${a}"]`),
+      };
+      // The body is an editor host: app.js's key handler treats keys there as the editor's
+      this.el.body.classList.add('cb-editor-host');
+      // Toolbar buttons don't take the focus from the diff, so keys keep going to it
+      this.el.bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+      this.el.bar.addEventListener('click', e => {
+        const b = e.target.closest('button[data-a]');
+        if (!b || b.disabled) return;
+        const run = {
+          prev: () => this.step(-1), next: () => this.step(1), jump: () => this.jumpToSource(), prevFile: () => this.stepFile(-1), nextFile: () => this.stepFile(1),
+          side: () => this.setLayout('side'), unified: () => this.setLayout('unified'), collapse: () => this.setCollapse(!this.collapse), filter: toggleFilter,
+          ask: () => this.askAgent(), send: () => this.sendClaude(), mode: () => this.toggleMode(), undoRevert: () => this.undoRevert(),
+        }[b.dataset.a];
+        if (run) run();
+      });
+      root.addEventListener('keydown', e => this.onModeKey(e));
+      this.el.banners.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+      this.el.outdated.addEventListener('click', e => this.onOutdatedClick(e));
+      // With Monaco's menu off, macOS would select the word under a right click as a page selection,
+      // which every later copy would copy instead of the editor's selection; a comment's box keeps the
+      // browser's own menu
+      const inThread = e => !!(e.target.closest && e.target.closest('.cb-rv-thread'));
+      this.el.body.addEventListener('mousedown', e => { if (e.button === 2 && this.ownMenu() && !inThread(e)) e.preventDefault(); }, true);
+      this.el.body.addEventListener('contextmenu', e => { if (this.ownMenu() && !inThread(e)) e.preventDefault(); }, true);
+      let acc = 0;
+      this.el.body.addEventListener('wheel', e => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const r = EU.wheelZoom(acc, e.deltaY, e.deltaMode);
+        acc = r.acc;
+        if (r.step && this.diff) this.setFont(this.mod.getOption(window.monaco.editor.EditorOption.fontSize) + r.step);
+      }, { capture: true, passive: false });
+      if (this.host.isConnected && getComputedStyle(this.host).position === 'static') this.host.style.position = 'relative';
+      this.host.appendChild(root);
+    }
+
+    // ownMenu tells whether the tab draws Workbench's menu (ctxmenu.js) rather than Monaco's; it is
+    // decided when the diff editor is made, as Monaco's own menu is an option of it.
+    ownMenu() {
+      if (this.menuOwn == null) this.menuOwn = !!(CB.menu && typeof CB.menu.open === 'function');
+      return this.menuOwn;
+    }
+
+    // init makes the diff editor once Monaco is in.
+    init() {
+      const m = this.monaco = window.monaco;
+      if (getComputedStyle(this.host).position === 'static') this.host.style.position = 'relative';
+      const size = fontSize();
+      this.diff = m.editor.createDiffEditor(this.el.body, {
+        theme: themes.monaco(themes.current()), automaticLayout: true, fontFamily: codeFont(), fontSize: size, lineHeight: lineHeightFor(size), fontLigatures: false,
+        minimap: { enabled: false }, glyphMargin: true, lineDecorationsWidth: DECOR_W, lineNumbersMinChars: 4, folding: false,
+        renderLineHighlight: 'all', renderLineHighlightOnlyWhenFocus: true, scrollBeyondLastLine: false, smoothScrolling: false, cursorWidth: 2,
+        fixedOverflowWidgets: true, useShadowDOM: false, contextmenu: !this.ownMenu(),
+        stickyScroll: { enabled: false }, 'semanticHighlighting.enabled': false, inlayHints: { enabled: 'off' }, // the same colours on both sides
+        hover: { delay: 500, sticky: true }, mouseWheelZoom: false, renderWhitespace: 'none', unusualLineTerminators: 'off',
+        scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false }, overviewRulerBorder: false, bracketPairColorization: { enabled: false },
+        readOnly: true, readOnlyMessage: { value: this.readOnlyText() },
+        originalEditable: false, renderSideBySide: this.layoutMode === 'side', useInlineViewWhenSpaceIsLimited: false, enableSplitViewResizing: true,
+        ignoreTrimWhitespace: false, renderIndicators: false, renderMarginRevertIcon: false, renderGutterMenu: false, renderOverviewRuler: true,
+        diffCodeLens: false, diffWordWrap: 'off', diffAlgorithm: 'advanced', maxComputationTime: 5000,
+        hideUnchangedRegions: this.hideOptions(), experimental: { showMoves: false },
+      });
+      this.orig = this.diff.getOriginalEditor();
+      this.mod = this.diff.getModifiedEditor();
+      // the side edited in the tab, outlined while editing; a double-click in its text edits it
+      const cur = this.mod.getContainerDomNode();
+      cur.classList.add('cb-rv-side-cur');
+      cur.addEventListener('dblclick', e => this.onDouble(e));
+      this.marks = this.mod.createDecorationsCollection();
+      this.paintMod = this.mod.createDecorationsCollection();
+      this.paintOrig = this.orig.createDecorationsCollection();
+      this.plusDeco = { original: this.orig.createDecorationsCollection(), modified: this.mod.createDecorationsCollection() };
+      this.diff.onDidUpdateDiff(() => this.onDiff());
+      for (const [ed, side] of [[this.orig, 'original'], [this.mod, 'modified']]) {
+        ed.onDidFocusEditorWidget(() => { this.side = side; lastActive = this; });
+        ed.onDidChangeCursorPosition(() => this.onCaret(side));
+        ed.onContextMenu(e => this.onMenu(e, side, ed));
+        ed.onMouseDown(e => this.onGutter(e, side));
+        ed.onMouseMove(e => this.onHover(e, side));
+        ed.onMouseLeave(() => this.setPlus(null));
+        // A new model drops the editor's view zones: their threads go with them, and come back with
+        // the diff
+        ed.onDidChangeModel(() => this.dropZones(ed));
+        ed.onDidLayoutChange(() => { for (const z of this.zones.values()) if (z.ed === ed) this.placeZone(z); });
+        // The tab's actions and the editor's (Back and Forward, Copy Link, Send to Claude Code…),
+        // whose keys the review chord takes first where they share them; Monaco keeps them
+        // registered until they are disposed, with the tab.
+        const added = [...this.actions().map(a => ed.addAction(a)), ...(CB.actions && CB.actions.attach ? [CB.actions.attach(ed)] : [])];
+        this.subs.push(() => { for (const d of added) d.dispose(); });
+      }
+      this.orig.onDidLayoutChange(() => this.layoutHeads());
+      this.subs.push(
+        CB.on('changes', () => this.onChanges()),
+        CB.on('file-conflict', d => { if (d && d.path === this.path) this.present(); }),
+        CB.on('file-dirty', d => { if (d && d.path === this.path) { this.remap(); this.renderMarks(); this.renderHeads(); this.renderBanners(); } }),
+        CB.on('file-disposed', d => { if (d && d.path === this.path && this.file) this.onDisposed(); }),
+        CB.on('reviews', d => { if (d && (d.off || d.workspace === this.ws())) this.renderComments(); }),
+      );
+    }
+
+    hideOptions() { return { enabled: this.collapse, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 }; }
+
+    // actions are the tab's commands in both sides' F1 palettes (and in Monaco's own menu when
+    // there is no Workbench menu). The keys come from the review chord, before Monaco sees them.
+    actions() {
+      const a = (id, label, run, group, order) => ({ id: 'cb.review.' + id, label: 'Review: ' + label, run: () => run(), ...(group ? { contextMenuGroupId: group, contextMenuOrder: order } : {}) });
+      return [
+        a('mode', `Edit Here / Back to Reviewing (${kbd('edit')} / ${kbd('review')})`, () => this.toggleMode(), '1_review', 0),
+        a('toggle', `Toggle Reviewed (${kbd('toggle')})`, () => this.toggle(), '1_review', 1),
+        a('toggleFile', `Toggle File Reviewed (${kbd('toggleFile')})`, () => this.toggleFile(), '1_review', 2),
+        a('revert', `Revert Change (${kbd('revert')})`, () => this.revert(), '1_review', 3),
+        a('undoRevert', `Undo Revert (${kbd('undo')})`, () => this.undoRevert()),
+        a('comment', `Comment… (${kbd('comment')})`, () => this.commentHere(), '1_review', 4),
+        a('ask', 'Ask the Agent about This Change', () => this.askAgent(), '1_review', 5),
+        a('send', 'Send This Change to Claude Code', () => this.sendClaude(), '1_review', 6),
+        a('next', `Next Difference (${kbd('next')})`, () => this.step(1), '2_nav', 1),
+        a('prev', `Previous Difference (${kbd('prev')})`, () => this.step(-1), '2_nav', 2),
+        a('jump', `Jump to Source (${kbd('jump')})`, () => this.jumpToSource(), '2_nav', 3),
+        a('nextFile', 'Next File', () => this.stepFile(1)),
+        a('prevFile', 'Previous File', () => this.stepFile(-1)),
+        a('layout', 'Toggle Side-by-side / Unified Viewer', () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side')),
+        a('collapse', 'Toggle Collapse Unchanged Fragments', () => this.setCollapse(!this.collapse)),
+      ];
+    }
+
+    // ---- the file shown
+
+    // setPath shows another file: the base version and the file are loaded, then the diff lands on
+    // its first difference (land: 'first', 'last', 'pending' (the first unreviewed one) or {line}).
+    async setPath(path, { land = 'first', fromHost = true } = {}) {
+      if (this.disposed) return;
+      const gen = ++this.gen, prev = this.path;
+      // the tab keeps the focus while the next file loads, so its keys keep working
+      if (this.hasFocus()) this.root.focus();
+      if (prev !== path) {
+        if (this.compose && String(this.compose.text || '').trim()) this.unsaved.set(prev, this.compose);
+        this.compose = this.unsaved.get(path) || null;
+        this.unsaved.delete(path);
+        this.editing = null;
+        this.outdatedKey = '';
+      }
+      this.plus = null;
+      this.dropFile();
+      this.path = path;
+      this.base = null; this.baseError = ''; this.fileError = '';
+      this.view = { kind: 'loading', left: null, right: null };
+      this.lineChanges = []; this.spans = []; this.spanRuns = []; this.states = []; this.anchorMap = new Map(); this.cur = -1; this.edge = null;
+      this.result = null; this.diffAt = null; this.land = land; this.seenChanges = (appState() || {}).changes;
+      this.renderAll();
+      if (prev !== path) {
+        if (!fromHost && this.opts.onPath) { try { this.opts.onPath(path); } catch (err) { console.error(err); } }
+        CB.emit('review', { path, prev, tab: this.api });
+      }
+      await this.ready.catch(() => {});
+      if (gen !== this.gen || this.disposed) return;
+      const [base, file] = await Promise.all([this.loadBase(path), this.loadFile(path)]);
+      if (gen !== this.gen || this.disposed) { if (file.release) file.release(); return; }
+      if (base.error) this.baseError = base.error; else this.base = base;
+      // GET /api/file refuses a path that doesn't resolve (403) as well as a missing file (404):
+      // the base answer says whether the working file exists
+      if (file.error && !(base.working === false)) this.fileError = file.error;
+      this.file = file.f || null;
+      this.release = file.release || null;
+      this.present();
+    }
+
+    async loadBase(path) {
+      try { return await fetchBase(this.pid, path); } catch (err) { return { error: err.message || String(err) }; }
+    }
+
+    async loadFile(path) {
+      try {
+        const f = await CB.files.get(path, { pid: this.pid });
+        return { f, release: f.retain() };
+      } catch (err) {
+        return err.status === 404 ? { missing: true } : { error: err.message || String(err) };
+      }
+    }
+
+    // dropFile lets go of the shown file: the diff shows nothing, the models of the old path go.
+    dropFile() {
+      if (this.diff) this.diff.setModel(null);
+      if (this.release) this.release();
+      this.release = null;
+      this.file = null;
+      for (const k of ['base', 'empty']) if (this.models[k]) { this.models[k].dispose(); this.models[k] = null; }
+      this.models.path = null;
+    }
+
+    // curInfo describes the working file for reviewutil.viewOf.
+    curInfo() {
+      const f = this.file;
+      if (this.fileError) return { error: this.fileError };
+      if (!f || f.model.isDisposed()) return { exists: false };
+      const gone = !!(f.conflict && f.conflict.kind === 'deleted');
+      return { exists: !gone, binary: f.binary, large: f.binary && /^File too large/.test(f.model.getValue()) };
+    }
+
+    // present decides what the tab shows (reviewutil.viewOf) and puts the models in the diff.
+    present() {
+      if (this.disposed) return;
+      const base = this.baseError ? { error: this.baseError } : this.base;
+      this.view = this.fatal ? { kind: 'error', which: 'editor', left: null, right: null } : this.diff ? R.viewOf(base, this.curInfo()) : { kind: 'loading', left: null, right: null };
+      const v = this.view, hadFocus = this.hasFocus();
+      // a file the tab cannot edit (deleted on disk, read-only, the next one) is reviewed again
+      const why = this.mode === 'edit' && v.kind !== 'loading' ? this.whyNoEdit() : '';
+      if (why) { this.mode = 'review'; this.applyMode(); notify(`Back to reviewing: ${why}`, 4000); }
+      if (this.diff) {
+        const original = v.left === 'base' ? this.baseModel() : v.left === 'empty' ? this.emptyModel() : null;
+        const modified = v.right === 'file' ? this.file.model : v.right === 'empty' ? this.emptyModel() : null;
+        const shown = this.diff.getModel();
+        if (original && modified && original !== modified) {
+          if (!shown || shown.original !== original || shown.modified !== modified) {
+            this.result = null; this.diffAt = null; this.lineChanges = []; this.spans = [];
+            this.diff.setModel({ original, modified });
+          }
+        } else if (shown) this.diff.setModel(null);
+        this.applySplit();
+      }
+      this.remap();
+      this.renderAll();
+      this.renderComments();
+      // the editor's input goes with its model: the keys stay the tab's
+      if (hadFocus) this.focus();
+    }
+
+    hasFocus() { return this.root.contains(document.activeElement); }
+
+    // fresh tells whether the diff describes the models as they are (it is computed after edits).
+    fresh() {
+      const model = this.diff && this.diff.getModel();
+      return !!(model && this.diffAt && model.modified.getVersionId() === this.diffAt.mod && model.original.getVersionId() === this.diffAt.orig);
+    }
+
+    // baseModel is the left side's model: the base content under a URI of this tab (CB.files owns
+    // file: URIs and would take over a model at the file's path).
+    baseModel() {
+      const content = (this.base && this.base.content) || '';
+      if (this.models.base && this.models.path === this.path) {
+        if (this.models.base.getValue() !== content) this.models.base.setValue(content);
+        return this.models.base;
+      }
+      if (this.models.base) this.models.base.dispose();
+      this.models.path = this.path;
+      this.models.base = this.monaco.editor.createModel(content, CB.editor.languageFor(this.path), this.monaco.Uri.from({ scheme: 'cb-base', path: this.path, query: 'tab' + this.id }));
+      return this.models.base;
+    }
+
+    // emptyModel stands for the side a new or deleted file lacks.
+    emptyModel() {
+      if (!this.models.empty || this.models.empty.isDisposed()) {
+        this.models.empty = this.monaco.editor.createModel('', CB.editor.languageFor(this.path || ''), this.monaco.Uri.from({ scheme: 'cb-empty', path: this.path || '/', query: 'tab' + this.id }));
+      }
+      return this.models.empty;
+    }
+
+    // onDiff takes a new diff result: the spans, their review marks, the counter and the banners.
+    onDiff() {
+      const model = this.diff.getModel(), res = model && this.diff.getDiffComputationResult();
+      if (!res) return;
+      this.result = res;
+      this.diffAt = { orig: model.original.getVersionId(), mod: model.modified.getVersionId() };
+      this.lineChanges = this.diff.getLineChanges() || [];
+      this.spans = this.lineChanges.map(R.spanOf);
+      if (this.cur >= this.spans.length) this.cur = -1;
+      this.remap();
+      this.renderMarks();
+      this.renderBar();
+      this.renderBanners();
+      // the threads take their room before the caret lands, which they would push down
+      this.renderZones();
+      this.renderOutdated();
+      this.landNow();
+      if (this.reveal && this.reveal.path === this.path) this.revealComment(this.reveal.id);
+    }
+
+    // remap puts app.js's review marks on the spans: the file's runs, placed on the base side, go
+    // to the spans they overlap there.
+    remap() {
+      const s = appState(), file = s && s.chgByPath && this.path ? s.chgByPath.get(this.path) : null;
+      const changes = file && Array.isArray(file.changes) ? file.changes : [];
+      this.runs = R.runSpans(changes);
+      this.keys = changes.map(c => file.rel + '\n' + c.id);
+      this.fileKey = file && !changes.length ? file.rel + '\n' : null;
+      const f = this.file, mapped = MAPPED.has(this.view.kind) && !!this.view.left;
+      this.spanRuns = mapped ? R.mapRuns(this.spans, this.runs, { pair: !!f && !f.dirty() }) : this.spans.map(() => []);
+      this.states = R.spanStates(this.spanRuns, this.keys, s && s.reviewed);
+      this.anchorMap = R.anchors(this.spans);
+    }
+
+    landNow() {
+      if (!this.land || !this.diffAt) return;
+      const land = this.land;
+      this.land = null;
+      if (land && typeof land === 'object' && land.line != null) {
+        const line = Math.min(Math.max(0, land.line), this.mod.getModel().getLineCount() - 1);
+        this.mod.setPosition({ lineNumber: line + 1, column: (land.col || 0) + 1 });
+        this.mod.revealLineInCenter(line + 1, this.monaco.editor.ScrollType.Immediate);
+        return;
+      }
+      if (!this.spans.length) return;
+      let i = land === 'pending' ? R.firstSpan(this.spans, 1, k => !!this.states[k] && this.states[k] !== 'all') : R.firstSpan(this.spans, land === 'last' ? -1 : 1, this.navOk());
+      if (i < 0) i = land === 'last' ? this.spans.length - 1 : 0;
+      this.goTo(i);
+    }
+
+    onChanges() {
+      const s = appState();
+      if (s && s.changes !== this.seenChanges) {
+        this.seenChanges = s.changes;
+        clearTimeout(this.timers.refresh);
+        this.timers.refresh = setTimeout(() => this.refresh(), 200);
+      }
+      this.remap();
+      this.renderMarks();
+      this.renderBar();
+      this.renderBanners();
+    }
+
+    // refresh asks for the base version again after the changes did (a commit, another base): the
+    // left side follows. A file missing or failing before is looked for again.
+    async refresh() {
+      const gen = this.gen, path = this.path;
+      if (!path || this.disposed) return;
+      const again = !this.file && (this.fileError || this.view.kind === 'gone' || this.view.kind === 'deleted');
+      const [base, file] = await Promise.all([this.loadBase(path), again ? this.loadFile(path) : Promise.resolve(null)]);
+      if (gen !== this.gen || this.disposed) { if (file && file.release) file.release(); return; }
+      let changed = false;
+      if (file && file.f) { this.file = file.f; this.release = file.release; this.fileError = ''; changed = true; }
+      else if (file && (file.missing || base.working === false) && this.fileError) { this.fileError = ''; changed = true; }
+      if (base.error) {
+        if (!this.base) { this.baseError = base.error; changed = true; }
+      } else {
+        const keys = ['exists', 'binary', 'large', 'commit', 'label', 'reason', 'content'];
+        if (this.baseError || !this.base || keys.some(k => (this.base[k] ?? null) !== (base[k] ?? null))) changed = true;
+        this.base = base;
+        this.baseError = '';
+      }
+      if (changed) this.present();
+    }
+
+    // onDisposed: CB.files dropped the model (a project switch); the tab lets go of it and loads the
+    // file again while its project is still the one shown.
+    onDisposed() {
+      const line = this.caret().line;
+      if (this.diff) this.diff.setModel(null);
+      this.release = null;
+      this.file = null;
+      if (curPid() === this.pid && this.path) this.setPath(this.path, { land: { line } });
+      else this.present();
+    }
+
+    // ---- the mode: reviewing, or editing the current version in the tab
+
+    // setMode reviews (both sides read-only, the single-letter review keys) or edits the current
+    // version in the tab: its side types into the file's model, which the file's editors share, so
+    // ⌘S saves it as there and its tabs show it unsaved; the review keys take Alt
+    // (reviewutil.reviewKey). Editing is refused, saying why, without a current version that can be
+    // saved; leaving it keeps the unsaved edits. at puts the caret (a double-click's place); else it
+    // stays, or comes over from the base side to the same place. Editing wants the diff in view
+    // (cb:review-diff).
+    setMode(mode, { at = null } = {}) {
+      if (mode !== 'edit' && mode !== 'review') return false;
+      const why = mode === 'edit' ? this.whyNoEdit() : '';
+      if (why) { notify(why, 3000); this.renderBar(); return false; }
+      const was = this.mode;
+      this.mode = mode;
+      if (mode !== was) this.applyMode();
+      if (mode !== 'edit') return true;
+      CB.emit('review-diff', { tab: this.api });
+      this.focusEdit(at);
+      if (!editHinted) {
+        editHinted = true;
+        notify(`Editing the current version: ${MAC ? '⌘S' : 'Ctrl+S'} saves, Esc goes back to reviewing, the review keys take ${MAC ? '⌥' : 'Alt'} (${kbd('toggle', 'edit')}, ${kbd('comment', 'edit')}…)`, 5000);
+      }
+      return true;
+    }
+
+    toggleMode() { return this.setMode(this.mode === 'edit' ? 'review' : 'edit'); }
+
+    // whyNoEdit says why the current version cannot be edited here, '' when it can.
+    whyNoEdit() {
+      const f = this.file;
+      return R.editRefusal(this.view, f && !f.model.isDisposed() ? { writable: f.writable, reason: f.readOnlyReason } : null, fileName(this.path) || undefined);
+    }
+
+    // applyMode makes the current side type while editing, read-only while reviewing, and shows the
+    // mode.
+    applyMode() {
+      const edit = this.mode === 'edit';
+      this.root.classList.toggle('cb-rv-editing', edit);
+      if (this.diff) this.diff.updateOptions({ readOnly: !edit, readOnlyMessage: { value: this.readOnlyText() } });
+      this.renderBar();
+      this.renderBanners();
+    }
+
+    // readOnlyText is what typing where the tab takes no text says.
+    readOnlyText() {
+      return this.mode === 'edit' ? 'The base version is read-only' : `Read-only while reviewing: press ${kbd('edit')} to edit the current version here, or Jump to Source (${kbd('jump')})`;
+    }
+
+    // focusEdit gives the text being edited the keyboard: the caret at at, else where it is, or at
+    // the same place when it was on the base side.
+    focusEdit(at) {
+      if (!this.diff || !this.mod.getModel()) return;
+      const c = this.caret(), pos = at || (c.side === 'original' ? { lineNumber: R.mapLine(this.spans, c.line, 'original') + 1, column: 1 } : null);
+      this.side = 'modified';
+      if (pos) {
+        this.mod.setPosition(pos);
+        this.mod.revealPositionInCenterIfOutsideViewport(pos, this.monaco.editor.ScrollType.Immediate);
+      }
+      this.mod.focus();
+    }
+
+    // typing tells whether keys at el type: in the text being edited.
+    typing(el) {
+      const node = this.mode === 'edit' && this.mod ? this.mod.getDomNode() : null;
+      return !!node && node.contains(el) && this.mod.hasTextFocus();
+    }
+
+    // onModeKey switches the mode on the E, Enter and Esc nothing else took (reviewutil.modeKey):
+    // they bubble up here past Monaco, whose widgets keep the ones they use, a comment's box keeps
+    // its keys and the menu reads them first (ctxmenu.js). The key that switched types nothing while
+    // it repeats.
+    onModeKey(e) {
+      if (!e.repeat) this.held = '';
+      else if (e.code === this.held) { e.preventDefault(); return; }
+      const typing = this.typing(e.target), scope = CB.editor && CB.editor.keyScope ? CB.editor.keyScope(e.target) : '';
+      const field = scope === 'edit' ? !typing : !scope && !!(e.target.closest && e.target.closest('button, a[href], input, textarea, select, [contenteditable="true"]'));
+      const menu = !!(CB.menu && typeof CB.menu.isOpen === 'function' && CB.menu.isOpen());
+      const to = R.modeKey(e, { mode: this.mode, typing, taken: e.defaultPrevented || field || menu || !!document.querySelector('.modal') });
+      if (!to) return;
+      e.preventDefault();
+      this.held = e.code;
+      this.setMode(to);
+    }
+
+    // onDouble: a double-click in the text of the current version while reviewing edits it, the
+    // caret where the click was (Monaco selected the word there).
+    onDouble(e) {
+      if (this.mode === 'edit' || e.button !== 0 || (e.target.closest && e.target.closest('.cb-rv-thread'))) return;
+      const T = this.monaco.editor.MouseTargetType, t = this.mod.getTargetAtClientPoint(e.clientX, e.clientY);
+      if (t && t.position && (t.type === T.CONTENT_TEXT || t.type === T.CONTENT_EMPTY)) this.setMode('edit', { at: t.position });
+    }
+
+    // ---- caret and navigation
+
+    sideBySide() { return this.layoutMode === 'side'; }
+    editor() { return !this.diff ? null : this.sideBySide() && this.side === 'original' ? this.orig : this.mod; }
+
+    // caret is the focused side and its 0-based caret line.
+    caret() {
+      const ed = this.editor(), pos = ed && ed.getPosition();
+      return { side: ed === this.orig ? 'original' : 'modified', line: pos ? pos.lineNumber - 1 : 0, col: pos ? pos.column - 1 : 0 };
+    }
+
+    // current is the span the caret is in, -1 if none.
+    current() {
+      const c = this.caret();
+      return R.spanAt(this.spans, c.side, c.line);
+    }
+
+    onCaret(side) {
+      if (side !== (this.editor() === this.orig ? 'original' : 'modified')) return;
+      const i = this.current();
+      if (i >= 0 && i !== this.cur) { this.cur = i; this.renderMarks(); }
+    }
+
+    // navOk is which spans F7 visits: all, or with the unreviewed filter (U) the ones not reviewed.
+    navOk() {
+      const s = appState();
+      return s && s.chgFilter === 'pending' ? i => this.states[i] !== 'all' : () => true;
+    }
+
+    // goTo puts the caret on a difference, a third from the top.
+    goTo(i) {
+      const s = this.spans[i];
+      if (!s || !this.diff) return;
+      this.cur = i;
+      this.edge = null;
+      const ml = R.anchorLine(s, 'modified'), ol = R.anchorLine(s, 'original');
+      this.orig.setPosition({ lineNumber: ol + 1, column: 1 });
+      this.mod.setPosition({ lineNumber: ml + 1, column: 1 });
+      if (CB.editor && CB.editor.revealThird) CB.editor.revealThird(this.mod, ml);
+      else this.mod.revealLineNearTop(ml + 1, this.monaco.editor.ScrollType.Immediate);
+      this.renderMarks();
+    }
+
+    // step goes to the next (dir 1) or previous difference. At the last one it says so, and the
+    // same key again (within a few seconds) goes on to the next file, as in IntelliJ.
+    step(dir) {
+      if (!this.diff) return;
+      const c = this.caret();
+      const i = this.view.left && this.view.right ? R.stepSpan(this.spans, c.side, c.line, dir, this.navOk()) : -1;
+      if (i >= 0) { this.goTo(i); return; }
+      const next = this.nextFile(dir);
+      const where = this.spans.length ? (dir > 0 ? 'Last difference' : 'First difference') : 'No differences';
+      if (!next) { notify(`${where}${this.spans.length ? '' : ' here'}, and no ${dir > 0 ? 'next' : 'previous'} file`, 1800); return; }
+      const e = this.edge;
+      if (e && e.dir === dir && e.path === this.path && Date.now() - e.at < EDGE_MS) { this.open(next.path, dir > 0 ? 'first' : 'last'); return; }
+      this.edge = { dir, path: this.path, at: Date.now() };
+      notify(`${where}. Press ${kbd(dir > 0 ? 'next' : 'prev')} again to go to ${fileName(next.path)}`, EDGE_MS);
+    }
+
+    // nextFile is the file F7 goes on to: the next one in the change set, or with the unreviewed
+    // filter the next one with unreviewed changes.
+    nextFile(dir) {
+      const s = appState(), set = R.changeSet(s && s.changes);
+      const ok = s && s.chgFilter === 'pending' ? e => { const st = fileReview(s.chgStops || [], e.path, this.reviewedSet()); return !!st && st !== 'all'; } : () => true;
+      return R.stepFile(set, this.path, dir, ok);
+    }
+
+    // stepFile shows the next (dir 1) or previous file of the change set (the toolbar's arrows).
+    stepFile(dir) {
+      const s = appState(), next = R.stepFile(R.changeSet(s && s.changes), this.path, dir);
+      if (next) this.open(next.path, 'first');
+    }
+
+    // open moves the tab to another file of the change set (its own navigation).
+    open(path, land) { return this.setPath(path, { land, fromHost: false }); }
+
+    // ---- review marks
+
+    reviewedSet() { const s = appState(); return (s && s.reviewed) || new Set(); }
+
+    // toggle (X) checks off the change at the caret and goes on to the next unreviewed one, or clears
+    // the mark if it was checked. A changed file without line runs is marked as a whole.
+    toggle({ advance = true } = {}) {
+      if (this.fileKey && !this.runs.length) {
+        const on = !this.reviewedSet().has(this.fileKey);
+        if (!setReviewedKeys([this.fileKey], on)) return;
+        if (on && advance) this.nextUnreviewed(this.spans.length);
+        else if (!on) notify('File marked as not reviewed', 1200);
+        return;
+      }
+      const i = this.current();
+      if (i < 0) { notify(this.spans.length ? 'No change at the caret' : 'No changes to review here'); return; }
+      this.toggleSpans([i], { advance });
+    }
+
+    toggleSpans(idx, { advance = false } = {}) {
+      const keys = [...new Set(idx.flatMap(i => (this.spanRuns[i] || []).map(j => this.keys[j])))];
+      if (!keys.length) { notify(this.whyNoMark()); return; }
+      const on = !keys.every(k => this.reviewedSet().has(k));
+      if (!setReviewedKeys(keys, on)) return;
+      if (on && advance) this.nextUnreviewed(Math.max(...idx));
+      else if (!on && advance) notify('Change marked as not reviewed', 1200);
+    }
+
+    whyNoMark() {
+      const s = appState();
+      if (!s || !s.chgByPath || !s.chgByPath.has(this.path)) return `${fileName(this.path)} is not in the changes against ${(s && s.changes && s.changes.base) || 'the base'}`;
+      if (this.file && this.file.dirty()) return 'This change is not saved yet: save the file to review it';
+      return 'This change is not in the Changes view yet';
+    }
+
+    // nextUnreviewed goes to the next unreviewed change after span from: in this file, else in the
+    // next file of the change set that has some, else back at the first one here.
+    nextUnreviewed(from) {
+      const pending = i => !!this.states[i] && this.states[i] !== 'all';
+      for (let i = from + 1; i < this.spans.length; i++) if (pending(i)) { this.goTo(i); return; }
+      const s = appState(), next = R.pendingFile(R.changeSet(s && s.changes), this.path, (s && s.chgStops) || [], this.reviewedSet());
+      if (next) { this.open(next.path, 'pending'); return; }
+      const first = R.firstSpan(this.spans, 1, pending);
+      if (first >= 0) { this.goTo(first); notify('Wrapped to the first unreviewed change', 1500); return; }
+      notify('No more changes');
+    }
+
+    // toggleFile (Shift+X) checks off every change of the file and goes on to the next file with
+    // unreviewed changes, or clears the marks if all are checked.
+    toggleFile({ advance = true } = {}) {
+      const s = appState(), stops = ((s && s.chgStops) || []).filter(st => st.path === this.path);
+      if (!stops.length) { notify('No changes in this file'); return; }
+      const state = fileReview(s.chgStops, this.path, this.reviewedSet());
+      if (!setReviewedKeys(stops.map(st => st.key), state !== 'all')) return;
+      if (state === 'all') { notify('File marked as not reviewed', 1200); return; }
+      if (!advance) return;
+      const next = R.pendingFile(R.changeSet(s.changes), this.path, s.chgStops, this.reviewedSet());
+      if (next) this.open(next.path, 'pending');
+      else notify('No more changes');
+    }
+
+    // oldCode (D) shows the old code of the change at the caret: side by side, the caret moves to
+    // the other side at the same place (again: back); unified, the old code is inline already.
+    oldCode() {
+      if (!this.diff || !this.view.left || !this.view.right) return;
+      if (!this.sideBySide()) { notify('The old code is inline, above each change (Side-by-side shows it on the left)', 2500); return; }
+      const c = this.caret(), to = c.side === 'original' ? 'modified' : 'original', ed = to === 'original' ? this.orig : this.mod;
+      const i = this.current();
+      const line = i >= 0 ? R.anchorLine(this.spans[i], to) : R.mapLine(this.spans, c.line, c.side);
+      ed.setPosition({ lineNumber: line + 1, column: 1 });
+      ed.revealLineInCenterIfOutsideViewport(line + 1, this.monaco.editor.ScrollType.Immediate);
+      ed.focus();
+    }
+
+    // ---- jump, revert, undo
+
+    jumpToSource() {
+      if (!this.diff) return;
+      if (this.view.right !== 'file') { notify(`${fileName(this.path)} is not in the working tree`); return; }
+      const c = this.caret();
+      const line = c.side === 'original' ? R.mapLine(this.spans, c.line, 'original') : c.line, col = c.side === 'original' ? 0 : c.col;
+      const run = this.opts.onJumpToSource ? () => this.opts.onJumpToSource(this.path, { line, col }) : () => jumpDefault(this.path, line, col);
+      Promise.resolve().then(run).catch(err => notify(err.message || String(err)));
+    }
+
+    // revertable tells why a change can't be reverted here, '' when it can.
+    whyNoRevert() {
+      const f = this.file;
+      if (!REVERTABLE.has(this.view.kind) || !f) return this.view.kind === 'deleted' ? 'The file is not in the working tree' : this.view.kind === 'nobase' ? 'There is no base version to put back' : 'Nothing to revert here';
+      if (!f.writable) return f.readOnlyReason ? `Read-only: ${f.readOnlyReason}` : `${fileName(this.path)} is read-only`;
+      if (f.conflict && !f.conflict.kept) return `${fileName(this.path)} changed on disk: resolve that first`;
+      return '';
+    }
+
+    // revert (» or ⟲, Ctrl+Cmd+Right, the menu) writes the base version of a change into the file
+    // and saves it. If the disk changed meanwhile (409) nothing is written: the change is taken out
+    // of the editor again and the file shows the disk version.
+    async revert(i) {
+      if (!this.diff) return;
+      if (this.busy) { notify('Saving…', 1000); return; }
+      const why = this.whyNoRevert();
+      if (why) { notify(why); return; }
+      if (!this.fresh()) { notify('The diff is being updated: try again'); return; }
+      const s = this.spans[i == null ? this.current() : i];
+      if (!s) { notify('No change at the caret'); return; }
+      const f = this.file, model = this.diff.getModel();
+      if (f.dirty() && !confirm(`${fileName(f.path)} has unsaved changes. Revert this change and save the file with them?`)) return;
+      const before = f.model.getLinesContent();
+      const next = R.revertedLines(before, model.original.getLinesContent(), s);
+      this.busy = true;
+      try {
+        const res = await this.applyAndSave(f, next);
+        if (!res.ok || res.noop) return;
+        // what ⌘Z puts back, valid while the model is still the one the revert saved
+        const stack = this.undo.get(f.path) || [];
+        stack.push({ before: before.join('\n'), model: f.model, alt: res.alt });
+        this.undo.set(f.path, stack.slice(-MAX_UNDO));
+        this.renderBar();
+        notify(this.mode === 'edit' ? 'Reverted the change (Undo Revert, in the toolbar, puts it back)' : `Reverted the change (${kbd('undo')} undoes it)`, 2500);
+      } finally {
+        this.busy = false;
+      }
+    }
+
+    // undoRevert (Cmd+Z) puts the last revert of this file back, unless the file changed since.
+    async undoRevert() {
+      if (!this.diff) return;
+      if (this.busy) { notify('Saving…', 1000); return; }
+      const f = this.file, stack = f ? this.undo.get(f.path) : null, rec = stack && stack[stack.length - 1];
+      if (!rec) { notify('No revert to undo here'); return; }
+      if (rec !== this.lastRevert()) {
+        this.undo.delete(f.path);
+        this.renderBar();
+        notify(`${fileName(f.path)} changed since the revert: undo it in the editor instead`, 4000);
+        return;
+      }
+      const why = this.whyNoRevert();
+      if (why) { notify(why); return; }
+      this.busy = true;
+      try {
+        const res = await this.applyAndSave(f, EU.splitLines(rec.before));
+        if (!res.ok) return;
+        stack.pop();
+        this.renderBar();
+        notify('Undid the revert', 1500);
+      } finally {
+        this.busy = false;
+      }
+    }
+
+    // lastRevert is the revert Undo Revert puts back: this file's last, while the file is as that
+    // revert saved it.
+    lastRevert() {
+      const f = this.file, stack = f ? this.undo.get(f.path) : null, rec = stack && stack[stack.length - 1];
+      return rec && !f.model.isDisposed() && f.model === rec.model && f.model.getAlternativeVersionId() === rec.alt ? rec : null;
+    }
+
+    // saveFile and discardFile are the unsaved-changes banner's Save and Discard…: the file saved as ⌘S
+    // saves it in its editor, or once confirmed its unsaved edits dropped for the file on disk, in its
+    // editor tabs too, which share its model.
+    async saveFile() {
+      const f = this.file;
+      if (!f || !f.dirty()) return;
+      try { await f.save(); } catch (err) { notify(err.message || String(err)); }
+    }
+
+    async discardFile() {
+      const f = this.file;
+      if (!f || !f.dirty() || !confirm(`Discard the unsaved changes to ${fileName(f.path)}? They cannot be undone.`)) return;
+      try { await f.discard(); } catch (err) { notify(err.message || String(err)); }
+    }
+
+    // applyAndSave makes the file's lines next (one undo step) and saves it unformatted, so that only
+    // those lines change on disk. A failed save takes the edit out again; on a conflict (409) a file
+    // that had no unsaved edits shows the disk version.
+    async applyAndSave(f, next) {
+      const m = f.model, before = m.getLinesContent(), preAlt = m.getAlternativeVersionId(), wasDirty = f.dirty();
+      const edits = EU.reloadEdits(before, next, m.getEOL());
+      if (!edits.length) return { ok: true, noop: true };
+      m.pushStackElement();
+      m.pushEditOperations([], edits, () => null);
+      m.pushStackElement();
+      let ok = false;
+      try { ok = await f.save({ format: false }); } catch (err) { notify(err.message || String(err)); }
+      if (ok) return { ok: true, alt: m.getAlternativeVersionId() };
+      if (m.isDisposed()) return { ok: false };
+      for (let k = 0; k < 4 && m.getAlternativeVersionId() !== preAlt && m.canUndo(); k++) await m.undo();
+      if (m.getAlternativeVersionId() !== preAlt) {
+        const back = EU.reloadEdits(m.getLinesContent(), before, m.getEOL());
+        if (back.length) { m.pushStackElement(); m.pushEditOperations([], back, () => null); m.pushStackElement(); }
+      }
+      const name = fileName(f.path);
+      if (f.conflict && f.conflict.kind === 'modified' && !wasDirty && !f.dirty()) {
+        await f.resolveConflict('disk').catch(() => {});
+        notify(`${name} changed on disk, so nothing was saved: it shows the disk version now`, 5000);
+      } else if (f.conflict) notify(`${name} changed on disk, so nothing was saved`, 5000);
+      else notify('Nothing was saved', 3000);
+      return { ok: false };
+    }
+
+    // ---- review comments
+
+    // ws is the directory of the tab's workspace (its project), which its comments belong to.
+    ws() { return rootOf(this.pid); }
+
+    // commentable tells whether the tab takes comments: a diff on screen, on a server with the review
+    // routes; whyNoComment says why not.
+    commentable() { return !RV.off && !!this.diff && !!(this.view.left && this.view.right) && !!this.ws(); }
+
+    whyNoComment() {
+      if (RV.off) return 'Review comments need a server that edits files (a loopback listen, or allow_remote_terminals)';
+      if (!this.ws()) return `${fileName(this.path)} is not in a workspace`;
+      return 'There is no diff to comment on here';
+    }
+
+    reviewState() { return RV.states.get(this.ws()) || null; }
+
+    // emptySide is the diff's side a new or deleted file lacks ('original' or 'modified'), whose one
+    // empty line takes no comments; null for a diff of two versions.
+    emptySide() { return this.view.left === 'empty' ? 'original' : this.view.right === 'empty' ? 'modified' : null; }
+
+    renderComments() {
+      if (this.disposed) return;
+      this.renderZones();
+      this.renderOutdated();
+      if (this.reveal && this.reveal.path === this.path && this.diffAt) this.revealComment(this.reveal.id);
+    }
+
+    // zoneSpecs are the threads to show, by editor and the line they go under, and the comment being
+    // written in the thread of its lines.
+    zoneSpecs() {
+      if (!this.commentable() || !this.diffAt) return [];
+      const st = this.reviewState(), uni = !this.sideBySide(), specs = new Map();
+      const add = (side, end, comments) => {
+        const z = R.zoneAfter({ side, end }, this.spans, uni), ed = z.editor === 'original' ? this.orig : this.mod;
+        const after = Math.min(Math.max(0, z.after), ed.getModel() ? ed.getModel().getLineCount() : 0);
+        const key = z.editor + ':' + after;
+        if (!specs.has(key)) specs.set(key, { key, ed, after, comments: [], compose: null });
+        specs.get(key).comments.push(...comments);
+        return specs.get(key);
+      };
+      for (const t of R.fileComments(st ? st.comments : [], this.rel()).threads) if (R.diffSide(t.side) !== this.emptySide()) add(t.side, t.end, t.comments);
+      if (this.compose) add(this.compose.side, this.compose.end, []).compose = this.compose;
+      return [...specs.values()];
+    }
+
+    // renderZones shows the threads: a view zone keeps the room of each under its line (the diff
+    // editor pads the other side to match), an overlay widget over it holds the comments, so that they
+    // stay put while the code scrolls sideways and the editor's mouse and keys leave them alone.
+    renderZones() {
+      if (!this.diff) return;
+      const keep = new Set();
+      for (const sp of this.zoneSpecs()) {
+        keep.add(sp.key);
+        const z = this.zones.get(sp.key) || this.addZone(sp);
+        this.fillZone(z, sp);
+        this.layoutZone(z);
+      }
+      for (const [key, z] of this.zones) if (!keep.has(key)) this.removeZone(z);
+    }
+
+    addZone(sp) {
+      const ed = sp.ed, box = document.createElement('div'), spacer = document.createElement('div'), wid = 'cb.review.thread.' + (++zoneSeq);
+      box.className = 'cb-rv-thread';
+      box.style.top = '-100000px';
+      const z = { key: sp.key, ed, after: sp.after, box, spacer, id: null, els: new Map(), widget: { getId: () => wid, getDomNode: () => box, getPosition: () => null } };
+      // Monaco's keybindings and wheel stop at the box: keys type, a wheel scrolls the code
+      box.addEventListener('keydown', e => e.stopPropagation());
+      box.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey && !(e.target.closest && e.target.closest('textarea'))) ed.delegateScrollFromMouseWheelEvent(e); }, { passive: false });
+      box.addEventListener('click', e => this.onThreadClick(e));
+      ed.addOverlayWidget(z.widget);
+      z.zone = { afterLineNumber: sp.after, heightInPx: 1, domNode: spacer, onDomNodeTop: top => { box.style.top = top + 'px'; } };
+      ed.changeViewZones(acc => { z.id = acc.addZone(z.zone); });
+      z.ro = new ResizeObserver(() => this.layoutZone(z));
+      z.ro.observe(box);
+      this.zones.set(sp.key, z);
+      this.placeZone(z);
+      return z;
+    }
+
+    // fillZone puts a thread's comments and composer in its box, keeping the elements that did not
+    // change, so that a box being typed in keeps its text, caret and focus.
+    fillZone(z, sp) {
+      const want = sp.comments.map(c => (this.editing && this.editing.id === c.id
+        ? ['e' + this.editing.seq, () => this.composer(this.editing)]
+        : [`c:${c.id}:${c.status}:${c.updated || ''}:${c.start}-${c.end}:${c.round || 0}`, () => cardEl(c)]));
+      if (sp.compose) want.push(['n' + sp.compose.seq, () => this.composer(sp.compose)]);
+      const keys = new Set(want.map(([key]) => key));
+      // what goes first, so that what stays is not moved (moving a box would take its focus)
+      for (const [key, el] of z.els) if (!keys.has(key)) el.remove();
+      const els = new Map();
+      want.forEach(([key, make], i) => {
+        const el = z.els.get(key) || make();
+        els.set(key, el);
+        if (z.box.children[i] !== el) z.box.insertBefore(el, z.box.children[i] || null);
+      });
+      z.els = els;
+    }
+
+    // placeZone lines a thread's box up with the code of its editor.
+    placeZone(z) {
+      const L = z.ed.getLayoutInfo();
+      z.box.style.left = L.contentLeft + 'px';
+      z.box.style.width = Math.max(160, L.width - L.contentLeft - L.verticalScrollbarWidth - 16) + 'px';
+    }
+
+    // layoutZone gives a thread's view zone the height of its box.
+    layoutZone(z) {
+      if (this.zones.get(z.key) !== z) return;
+      const h = z.box.offsetHeight;
+      if (!h || h + THREAD_GAP === z.zone.heightInPx) return;
+      z.zone.heightInPx = h + THREAD_GAP;
+      z.ed.changeViewZones(acc => acc.layoutZone(z.id));
+    }
+
+    removeZone(z) {
+      this.zones.delete(z.key);
+      z.ro.disconnect();
+      z.ed.changeViewZones(acc => acc.removeZone(z.id));
+      z.ed.removeOverlayWidget(z.widget);
+    }
+
+    // dropZones forgets the threads of an editor whose model went: its view zones went with it.
+    dropZones(ed) {
+      for (const z of [...this.zones.values()]) {
+        if (z.ed !== ed) continue;
+        this.zones.delete(z.key);
+        z.ro.disconnect();
+        ed.removeOverlayWidget(z.widget);
+      }
+      this.setPlus(null);
+    }
+
+    // composer is the box of a comment being written or edited here (composerEl).
+    composer(state) {
+      return composerEl(state, { save: () => this.saveComposer(state), cancel: () => this.closeComposer(state) });
+    }
+
+    async saveComposer(state) {
+      if (!(await saveComposed(this.ws(), state))) return;
+      const had = !!(state.el && state.el.contains(document.activeElement));
+      if (this.compose === state) this.compose = null;
+      if (this.editing === state) this.editing = null;
+      this.renderZones();
+      if (had) this.focus();
+    }
+
+    closeComposer(state) {
+      if (!discardable(state)) return;
+      const had = !!(state.el && state.el.contains(document.activeElement));
+      if (this.compose === state) this.compose = null;
+      if (this.editing === state) this.editing = null;
+      this.renderZones();
+      if (had) this.focus();
+    }
+
+    // openComposer starts a comment on lines start..end (1-based) of a side ('old' or 'new') under
+    // them, its anchor their text now; a comment already being written elsewhere is kept until it
+    // is saved or cancelled.
+    openComposer(side, start, end) {
+      if (!this.commentable()) { notify(this.whyNoComment()); return; }
+      if (R.diffSide(side) === this.emptySide()) { notify(`The ${this.view.kind === 'deleted' ? 'file is deleted' : 'base has no such file'}: comment on the other side`); return; }
+      const dm = this.diff.getModel(), model = side === 'old' ? dm.original : dm.modified, max = model.getLineCount();
+      start = Math.min(Math.max(1, start), max);
+      end = Math.min(Math.max(start, end), max);
+      const prev = this.compose, same = prev && prev.side === side && prev.start === start && prev.end === end;
+      if (prev && !same && String(prev.text || '').trim()) {
+        notify('Save or cancel the comment being written first', 2500);
+        this.showComposer(prev);
+        return;
+      }
+      if (!same) {
+        const lines = model.getLinesContent();
+        const i = this.spans.findIndex(s => { const l = R.spanLines(s, side); return !!l && l[0] <= end && l[1] >= start; });
+        this.compose = { seq: ++composeSeq, file: this.rel(), side, start, end, anchor: lines.slice(start - 1, end).join('\n'), hunk: i >= 0 ? R.spanHeader(this.spans[i]) : '', text: '' };
+      }
+      this.renderZones();
+      this.showComposer(this.compose);
+    }
+
+    // showComposer brings a composer into view and gives it the keyboard.
+    showComposer(state) {
+      const z = [...this.zones.values()].find(x => state.el && x.box.contains(state.el));
+      if (z) { z.ed.revealLineInCenterIfOutsideViewport(Math.max(1, z.after), this.monaco.editor.ScrollType.Smooth); }
+      focusSoon(state.el && state.el.querySelector('textarea'));
+    }
+
+    // editComment edits a comment of the tab in place.
+    editComment(c) {
+      if (this.editing && this.editing.id !== c.id && !discardable(this.editing)) return;
+      this.editing = { seq: ++composeSeq, id: c.id, draft: !c.round, side: R.commentSide(c.side), start: c.start, end: c.end, text: c.body || '', orig: c.body || '' };
+      this.renderZones();
+      this.showComposer(this.editing);
+    }
+
+    onThreadClick(e) {
+      const b = e.target.closest('button[data-c]'), card = b && b.closest('.cb-cm[data-id]');
+      const st = this.reviewState(), c = card && st ? st.comments.find(x => x.id === card.dataset.id) : null;
+      if (c) commentAction(this.ws(), c, b.dataset.c, x => this.editComment(x));
+    }
+
+    // commentLine comments on a changed line under the gutter's '+', or on the lines selected around
+    // it on that side.
+    commentLine(side, line) {
+      const ed = side === 'original' ? this.orig : this.mod, sel = ed.getSelection();
+      let [a, b] = [line + 1, line + 1];
+      if (sel && !sel.isEmpty()) {
+        const [s0, s1] = R.selectionLines(sel);
+        if (s0 <= a && a <= s1) [a, b] = [s0, s1];
+      }
+      this.openComposer(R.commentSide(side), a, b);
+    }
+
+    // commentHere (C, the menu) comments on the lines selected, else on the change at the caret.
+    commentHere(ed = this.editor()) {
+      if (!this.commentable()) { notify(this.whyNoComment()); return; }
+      const side = ed === this.orig ? 'original' : 'modified', sel = ed.getSelection(), lacking = side === this.emptySide();
+      if (sel && !sel.isEmpty() && !lacking) { const [a, b] = R.selectionLines(sel); this.openComposer(R.commentSide(side), a, b); return; }
+      const i = this.current(), t = i >= 0 ? R.changeTarget(this.spans[i], lacking ? (side === 'original' ? 'modified' : 'original') : side) : null;
+      if (!t) { notify('Put the caret in a change, or select lines, to comment on them'); return; }
+      this.openComposer(t.side, t.start, t.end);
+    }
+
+    // onHover shows the '+' of the changed line under the mouse.
+    onHover(e, side) {
+      const t = e.target, T = this.monaco.editor.MouseTargetType;
+      if (!t || !t.position || t.type === T.OVERLAY_WIDGET || t.type === T.CONTENT_VIEW_ZONE || t.type === T.GUTTER_VIEW_ZONE || !this.commentable() || side === this.emptySide()) { this.setPlus(null); return; }
+      const line = t.position.lineNumber - 1;
+      const changed = this.spans.some(s => { const [a, b] = side === 'original' ? [s.o0, s.o1] : [s.m0, s.m1]; return line >= a && line < b; });
+      this.setPlus(changed ? { side, line } : null);
+    }
+
+    setPlus(p) {
+      const was = this.plus;
+      if (p === was || (p && was && p.side === was.side && p.line === was.line)) return;
+      this.plus = p;
+      if (!this.plusDeco) return;
+      for (const side of ['original', 'modified']) {
+        this.plusDeco[side].set(p && p.side === side ? [{
+          range: new this.monaco.Range(p.line + 1, 1, p.line + 1, 1),
+          options: { description: 'cb-rv-plus', linesDecorationsClassName: 'cb-rv-plus', linesDecorationsTooltip: 'Comment on this line (or the lines selected around it)' },
+        }] : []);
+      }
+    }
+
+    // changeInfo is change i (default: the one at the caret, else the one gone to last) as the agent
+    // and Claude Code take it: its lines and unified diff.
+    changeInfo(i = this.current() >= 0 ? this.current() : this.cur) {
+      const s = this.spans[i], dm = this.diff && this.diff.getModel();
+      if (!s || !dm || !this.view.left || !this.view.right) return null;
+      const left = this.view.left === 'empty', right = this.view.right === 'empty';
+      const span = left ? { ...s, o0: 0, o1: 0 } : right ? { ...s, m0: 0, m1: 0 } : s;
+      const diff = R.unifiedDiff(left ? [] : dm.original.getLinesContent(), right ? [] : dm.modified.getLinesContent(), this.spans.map((x, k) => (k === i ? span : x)), i);
+      return { diff, target: R.changeTarget(span, 'new'), ref: R.changeRef(span) };
+    }
+
+    askAgent(i) {
+      const c = this.changeInfo(i);
+      if (!c) { notify(this.spans.length ? 'Put the caret in a change to ask about it' : 'No changes to ask about here'); return; }
+      askAgent({ workspace: this.ws(), file: this.rel(), from: c.target.start, to: c.target.end, side: c.target.side, diff: c.diff });
+    }
+
+    sendClaude(i) {
+      const c = this.changeInfo(i);
+      if (!c) { notify(this.spans.length ? 'Put the caret in a change to send it' : 'No changes to send here'); return; }
+      if (!CB.claude || typeof CB.claude.sendChange !== 'function') { notify('Claude Code is not available'); return; }
+      Promise.resolve(CB.claude.sendChange({ path: this.path, workspace: this.ws(), from: c.ref.from, to: c.ref.to, diff: c.diff })).catch(err => notify(err.message || String(err)));
+    }
+
+    // revealComment brings a comment of the file into view and flashes it; one the diff or the
+    // store does not have yet waits for them. One shown in the diff wants the diff in view
+    // (cb:review-diff).
+    revealComment(id) {
+      const st = this.reviewState(), c = st && st.comments.find(x => x.id === id);
+      if (c && c.status !== 'outdated') CB.emit('review-diff', { tab: this.api });
+      if (!this.diffAt || !st) { this.reveal = { path: this.path, id }; return; }
+      this.reveal = null;
+      if (!c) return;
+      if (c.status === 'outdated') {
+        this.showOutdated.add(id);
+        this.renderOutdated();
+        this.flash(this.el.outdated.querySelector(`[data-id="${CSS.escape(id)}"]`));
+        return;
+      }
+      const z = R.zoneAfter(c, this.spans, !this.sideBySide()), ed = z.editor === 'original' ? this.orig : this.mod;
+      const line = z.editor === 'original' || R.commentSide(c.side) === 'new' ? c.start : Math.max(1, z.after);
+      this.side = z.editor;
+      ed.setPosition({ lineNumber: Math.max(1, line), column: 1 });
+      ed.revealLineInCenter(Math.max(1, z.after), this.monaco.editor.ScrollType.Immediate);
+      const zone = this.zones.get(z.editor + ':' + z.after);
+      this.flash(zone && zone.box.querySelector(`[data-id="${CSS.escape(id)}"]`));
+    }
+
+    flash(el) {
+      if (!el) return;
+      el.classList.remove('cb-cm-flash');
+      void el.offsetWidth;
+      el.classList.add('cb-cm-flash');
+      setTimeout(() => el.classList.remove('cb-cm-flash'), 1600);
+    }
+
+    // renderOutdated lists the file's outdated comments in a slim strip above the diff, a line each:
+    // their lines changed since they were written and the server found them nowhere near. A click on
+    // one shows the lines it was about and its whole text.
+    renderOutdated() {
+      const st = this.reviewState(), list = !RV.off && this.path ? R.fileComments(st ? st.comments : [], this.rel()).outdated : [];
+      const key = [...this.showOutdated].join() + '|' + list.map(c => `${c.id}:${c.updated || ''}:${c.status}`).join(',');
+      if (key === this.outdatedKey) return;
+      this.outdatedKey = key;
+      const el = this.el.outdated;
+      el.classList.toggle('hidden', !list.length);
+      if (!list.length) { el.textContent = ''; return; }
+      const n = list.length;
+      el.innerHTML = `<div class="cb-rv-od-head"><span class="cb-rv-od-mark">!</span><span class="cb-rv-od-text">${n} outdated comment${n === 1 ? '' : 's'}: ${n === 1 ? 'its' : 'their'} lines changed since</span></div>`;
+      for (const c of list) {
+        const row = document.createElement('div'), open = this.showOutdated.has(c.id);
+        row.className = 'cb-cm cb-cm-outdated cb-rv-od-row' + (open ? ' open' : '');
+        row.dataset.id = c.id;
+        row.title = open ? '' : 'Show the lines it was about and its whole text';
+        row.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">was ${escHtml(R.lineLabel(c.start, c.end))}${R.commentSide(c.side) === 'old' ? ' · base' : ''}</span>` +
+          `<span class="cb-rv-od-line">${escHtml(String(c.body || '').trim().split('\n')[0])}</span>` +
+          (!c.round ? '<button class="cb-cm-act" data-c="delete">Delete</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
+        if (open) {
+          const anchor = String(c.anchor || '').split('\n').slice(0, 6).join('\n');
+          if (anchor.trim()) { const pre = document.createElement('pre'); pre.className = 'cb-rv-od-anchor'; pre.textContent = anchor; row.appendChild(pre); }
+          const body = document.createElement('div');
+          body.className = 'cb-cm-body';
+          body.appendChild(mdFragment(c.body));
+          row.appendChild(body);
+        }
+        el.appendChild(row);
+      }
+    }
+
+    onOutdatedClick(e) {
+      const row = e.target.closest('.cb-rv-od-row'), st = this.reviewState(), c = row && st ? st.comments.find(x => x.id === row.dataset.id) : null;
+      if (!c) return;
+      const b = e.target.closest('button[data-c]');
+      if (b) { commentAction(this.ws(), c, b.dataset.c, () => {}); return; }
+      if (e.target.closest('.cb-cm-body, .cb-rv-od-anchor') && window.getSelection().toString()) return; // text being selected
+      if (this.showOutdated.has(c.id)) this.showOutdated.delete(c.id); else this.showOutdated.add(c.id);
+      this.renderOutdated();
+    }
+
+    // ---- view options
+
+    setLayout(mode) {
+      if (mode !== 'side' && mode !== 'unified') return;
+      this.layoutMode = mode;
+      pref.set('reviewLayout', mode);
+      this.root.dataset.layout = mode;
+      if (this.diff) {
+        const hadFocus = this.root.contains(document.activeElement);
+        this.diff.updateOptions({ renderSideBySide: mode === 'side' });
+        if (mode === 'unified') this.side = 'modified';
+        if (hadFocus) this.focus();
+      }
+      this.renderAll();
+      this.renderZones(); // a base side thread moves between the editors
+    }
+
+    setCollapse(on) {
+      this.collapse = !!on;
+      pref.set('reviewCollapse', this.collapse);
+      if (this.diff) this.diff.updateOptions({ hideUnchangedRegions: this.hideOptions() });
+      this.renderBar();
+    }
+
+    setFont(size) {
+      size = Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, Math.round(size)));
+      if (!this.diff || size === this.mod.getOption(this.monaco.editor.EditorOption.fontSize)) return;
+      this.diff.updateOptions({ fontSize: size, lineHeight: lineHeightFor(size) });
+      pref.set('codeSize', size);
+      notify(`Editor font ${size}px (${kbd('zoomReset')} resets)`, 1200);
+    }
+
+    // ---- mouse and menu
+
+    // onGutter: a click on the '+' of a changed line comments on it, one on a checkbox toggles its
+    // change's mark, one on » or ⟲ reverts the change. The '+' and the checkbox share the strip after
+    // the line numbers: where the click lands in it tells them apart.
+    onGutter(e, side) {
+      const T = this.monaco.editor.MouseTargetType, t = e.target, el = t.element;
+      if (!t.position || e.event.browserEvent.button !== 0 || !el || !el.closest) return;
+      const line = t.position.lineNumber - 1, ed = side === 'original' ? this.orig : this.mod;
+      const x = t.type === T.GUTTER_LINE_DECORATIONS && t.detail && t.detail.offsetX != null ? t.detail.offsetX - ed.getLayoutInfo().decorationsLeft : -1;
+      if (x >= PLUS_X && this.plus && this.plus.side === side && this.plus.line === line) { this.commentLine(side, line); return; }
+      if (side !== 'modified') return;
+      const idx = this.anchorMap.get(line);
+      if (!idx) return;
+      if (t.type === T.GUTTER_LINE_DECORATIONS && x < PLUS_X && el.closest('.cb-rv-box, .cb-rv-plus')) this.toggleSpans(idx);
+      else if (t.type === T.GUTTER_GLYPH_MARGIN && el.closest('.cb-rv-rev')) this.revert(idx[0]);
+    }
+
+    onMenu(e, side, ed) {
+      if (!this.ownMenu()) return;
+      const be = e.event.browserEvent, sel = window.getSelection();
+      if (be.target && be.target.closest && be.target.closest('.cb-rv-thread')) return; // a comment's box: the browser's menu
+      if (sel && sel.rangeCount && this.root.contains(sel.anchorNode)) sel.removeAllRanges();
+      ed.focus();
+      const pos = (e.target && e.target.position) || ed.getPosition();
+      const i = pos ? R.spanAt(this.spans, side, pos.lineNumber - 1) : this.current();
+      CB.menu.open(be.clientX, be.clientY, this.menuItems(i, ed));
+    }
+
+    // keyMenu opens the menu at the caret (Shift+F10).
+    keyMenu() {
+      const ed = this.editor();
+      if (!ed || !this.ownMenu()) return;
+      const pos = ed.getPosition(), p = pos && ed.getScrolledVisiblePosition(pos), box = ed.getDomNode().getBoundingClientRect();
+      CB.menu.open(box.left + (p ? p.left : 0), box.top + (p ? p.top + p.height : 0), this.menuItems(this.current(), ed));
+    }
+
+    // menuItems are the menu of a change (i, -1 for none) in editor ed; on the file's side the
+    // editor's own menu follows (editoractions.js: Copy Special, Find Usages, Open In, Send to Claude
+    // Code…).
+    menuItems(i, ed) {
+      const st = i >= 0 ? this.states[i] : null, s = appState();
+      const fileState = s && s.chgStops ? fileReview(s.chgStops, this.path, this.reviewedSet()) : null;
+      const sel = ed.getSelection(), stack = this.file ? this.undo.get(this.file.path) : null;
+      const editorItems = CB.actions && CB.editor.fileOf(ed) ? CB.actions.menuItems(ed) : null;
+      const agent = !!(CB.agent && typeof CB.agent.askAbout === 'function'), claude = !!(CB.claude && typeof CB.claude.sendChange === 'function');
+      const edit = this.mode === 'edit', noEdit = edit ? '' : this.whyNoEdit(), k = action => kbd(action, this.mode);
+      const own = [
+        { label: edit ? 'Back to Reviewing' : 'Edit Here', kbd: k(edit ? 'review' : 'edit'), disabled: !!noEdit, title: noEdit, action: () => this.toggleMode() },
+        '-',
+        { label: st === 'all' ? 'Mark as Not Reviewed' : 'Mark as Reviewed', kbd: k('toggle'), disabled: !st, action: () => this.toggleSpans([i]) },
+        { label: fileState === 'all' ? 'Mark File as Not Reviewed' : 'Mark File as Reviewed', kbd: k('toggleFile'), disabled: !fileState, action: () => this.toggleFile({ advance: false }) },
+        { label: 'Revert Change', kbd: k('revert'), disabled: i < 0 || !!this.whyNoRevert(), action: () => this.revert(i) },
+        { label: 'Undo Revert', kbd: k('undo'), hidden: !(stack && stack.length), action: () => this.undoRevert() },
+        '-',
+        { label: 'Comment…', kbd: k('comment'), hidden: RV.off, disabled: !this.commentable() || (i < 0 && (!sel || sel.isEmpty())), title: this.commentable() ? '' : this.whyNoComment(), action: () => this.commentHere(ed) },
+        { label: 'Ask the Agent', disabled: i < 0 || !agent, title: agent ? 'Ask about this change in the Agent tab' : 'The Agent tab is not loaded', action: () => this.askAgent(i) },
+        { label: 'Send to Claude Code', disabled: i < 0 || !claude, title: "Paste this change's diff into the workspace's Claude Code prompt", action: () => this.sendClaude(i) },
+        { label: 'Submit Review…', hidden: RV.off || !CB.reviewMode, action: () => CB.reviewMode.submit(this.ws()) },
+        '-',
+        { label: 'Next Difference', kbd: kbd('next'), action: () => this.step(1) },
+        { label: 'Previous Difference', kbd: kbd('prev'), action: () => this.step(-1) },
+        { label: 'Jump to Source', kbd: kbd('jump'), disabled: this.view.right !== 'file', action: () => this.jumpToSource() },
+        '-',
+        { label: 'Copy', kbd: MAC ? '⌘C' : 'Ctrl+C', hidden: !!editorItems, disabled: !sel || sel.isEmpty(), action: () => { ed.focus(); ed.trigger('menu', 'editor.action.clipboardCopyAction', null); } },
+        '-',
+        { label: this.layoutMode === 'side' ? 'Unified Viewer' : 'Side-by-side Viewer', action: () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side') },
+        { label: this.collapse ? 'Expand Unchanged Fragments' : 'Collapse Unchanged Fragments', action: () => this.setCollapse(!this.collapse) },
+      ];
+      return editorItems ? [...own, '-', ...editorItems] : own;
+    }
+
+    // key runs a review chord's action (reviewutil.reviewKey).
+    key(action, e) {
+      if (e && e.repeat && action !== 'next' && action !== 'prev') return;
+      const run = {
+        toggle: () => this.toggle(), toggleFile: () => this.toggleFile(), filter: toggleFilter, oldCode: () => this.oldCode(), comment: () => this.commentHere(),
+        next: () => this.step(1), prev: () => this.step(-1), revert: () => this.revert(), jump: () => this.jumpToSource(),
+        undo: () => this.undoRevert(), zoomReset: () => this.setFont(CODE_SIZE), menu: () => this.keyMenu(),
+      }[action];
+      if (run) Promise.resolve().then(run).catch(err => console.error(err));
+    }
+
+    // ---- rendering
+
+    rel() {
+      const s = appState(), c = s && s.chgByPath && s.chgByPath.get(this.path);
+      if (this.base && this.base.rel) return this.base.rel;
+      if (c && c.rel) return c.rel;
+      const d = s && s.changes && Array.isArray(s.changes.deleted) ? s.changes.deleted.find(x => x.path === this.path) : null;
+      return d ? d.rel : fileName(this.path);
+    }
+
+    renderAll() {
+      this.root.classList.toggle('cb-rv-nodiff', !(this.view.left && this.view.right) && this.view.kind !== 'loading');
+      this.root.dataset.kind = this.view.kind;
+      this.renderHeads();
+      this.renderMarks();
+      this.renderBar();
+      this.renderBanners();
+      this.layoutHeads();
+    }
+
+    renderHeads() {
+      const h = R.baseHeader(this.base, this.rel()), f = this.file;
+      this.el.base.innerHTML = `${ICON.lock}<span class="cb-rv-h">${escHtml(h.text)}</span>`;
+      this.el.base.title = h.title;
+      const what = this.view.kind === 'deleted' ? 'Current version (deleted)' : this.view.kind === 'new' ? 'Current version (new file)' : 'Current version';
+      this.el.cur.innerHTML = `<span class="cb-rv-h">${escHtml(what)}${f && f.dirty() && this.view.right === 'file' ? ' <em>(unsaved)</em>' : ''}</span>`;
+      const msg = this.view.kind === 'loading' ? '' : this.view.kind === 'binary' ? 'No text to compare' : this.view.kind === 'gone' ? 'Nothing to compare' : this.view.kind === 'error' ? 'Nothing to show' : '';
+      this.el.msg.textContent = msg;
+    }
+
+    layoutHeads() {
+      if (!this.diff) return;
+      this.el.base.style.width = this.sideBySide() ? this.orig.getLayoutInfo().width + 'px' : '';
+    }
+
+    renderBar() {
+      const s = appState(), set = R.changeSet(s && s.changes), at = set.findIndex(e => e.path === this.path);
+      this.el.files.textContent = R.fileText(at, set.length);
+      this.el.files.title = at >= 0 ? set[at].rel : this.path ? `${this.rel()} is not among the changed files` : '';
+      this.el.btn('prevFile').disabled = !R.stepFile(set, this.path, -1);
+      this.el.btn('nextFile').disabled = !R.stepFile(set, this.path, 1);
+      const shown = !!(this.view.left && this.view.right);
+      const fileState = this.fileKey && !this.runs.length ? (this.reviewedSet().has(this.fileKey) ? 'all' : 'none') : null;
+      const c = R.counts(this.states);
+      // without a diff (a binary file) the counter says whether the file is reviewed
+      const whole = this.view.kind === 'binary' && s && s.chgStops ? fileReview(s.chgStops, this.path, this.reviewedSet()) : null;
+      this.el.count.textContent = !shown ? (whole ? (whole === 'all' ? 'Reviewed' : 'Not reviewed') : '') : this.diffAt ? R.countText(c, fileState) : '…';
+      this.el.count.classList.toggle('all', (c.reviewable > 0 && c.reviewed === c.reviewable) || (shown ? fileState : whole) === 'all');
+      this.el.filter.classList.toggle('hidden', !(s && s.chgFilter === 'pending'));
+      this.el.btn('side').classList.toggle('on', this.layoutMode === 'side');
+      this.el.btn('unified').classList.toggle('on', this.layoutMode === 'unified');
+      this.el.btn('collapse').classList.toggle('on', this.collapse);
+      this.el.btn('collapse').title = this.collapse ? 'Expand Unchanged Fragments' : 'Collapse Unchanged Fragments';
+      this.el.btn('jump').disabled = this.view.right !== 'file';
+      this.el.btn('ask').disabled = this.el.btn('send').disabled = !(shown && this.spans.length);
+      const edit = this.mode === 'edit', mode = this.el.btn('mode'), why = edit ? '' : this.whyNoEdit();
+      mode.classList.toggle('on', edit);
+      mode.setAttribute('aria-pressed', String(edit));
+      this.el.modeText.textContent = edit ? 'Editing' : 'Reviewing';
+      mode.title = edit ? `Editing the current version: ${MAC ? '⌘S' : 'Ctrl+S'} saves; back to reviewing (${kbd('review')})`
+        : why ? `Reviewing (${why})` : `Reviewing: edit the current version here (${kbd('edit')}, Enter or a double-click on it)`;
+      this.el.btn('undoRevert').classList.toggle('hidden', !(edit && this.lastRevert()));
+    }
+
+    // renderMarks draws the checkboxes and the revert arrows of the changes in the right side's
+    // gutter, and colours the changed lines as IntelliJ does: changed blue, added green, deleted grey.
+    // cb:review-marks tells the Markdown preview, which marks them too (differences).
+    renderMarks() {
+      if (!this.diff || !this.marks) return;
+      const m = this.monaco, specs = [], paintM = [], paintO = [];
+      const revert = !this.whyNoRevert(), uni = !this.sideBySide();
+      const shown = !!(this.view.left && this.view.right && this.diffAt);
+      if (shown) {
+        for (const [line, idx] of this.anchorMap) {
+          const states = idx.map(i => this.states[i]).filter(Boolean);
+          const range = new m.Range(line + 1, 1, line + 1, 1);
+          if (states.length) {
+            const cls = states.every(x => x === 'all') ? 'cb-rv-on' : states.some(x => x !== 'none') ? 'cb-rv-some' : 'cb-rv-off';
+            specs.push({ range, options: { description: 'cb-rv-box', linesDecorationsClassName: `cb-rv-box ${cls}${idx.includes(this.cur) ? ' cb-rv-cur' : ''}`, stickiness: 1 } });
+          }
+          if (revert) {
+            specs.push({ range, options: { description: 'cb-rv-rev', glyphMarginClassName: 'cb-rv-rev' + (uni ? ' cb-rv-uni' : ''), stickiness: 1,
+              glyphMarginHoverMessage: { value: `Revert: put back the base version of this change and save (${kbd('revert')})` } } });
+          }
+        }
+        this.spans.forEach((sp, i) => {
+          const kind = WHOLE[this.view.kind] || R.kindOf(sp);
+          const cls = `cb-rv-l cb-rv-l-${kind}${this.states[i] === 'all' ? ' cb-rv-l-ok' : ''}`;
+          const opts = { description: 'cb-rv-line', isWholeLine: true, className: cls, marginClassName: cls };
+          if (sp.m1 > sp.m0 && kind !== 'del') paintM.push({ range: new m.Range(sp.m0 + 1, 1, sp.m1, 1), options: opts });
+          if (sp.o1 > sp.o0 && kind !== 'add') paintO.push({ range: new m.Range(sp.o0 + 1, 1, sp.o1, 1), options: opts });
+          // the words that changed inside changed lines (Monaco's own word colours would cover whole
+          // added and deleted lines too)
+          for (const c of (kind === 'mod' && this.lineChanges[i] && this.lineChanges[i].charChanges) || []) {
+            const word = { description: 'cb-rv-word', className: 'cb-rv-w' };
+            if (c.modifiedEndLineNumber) paintM.push({ range: new m.Range(c.modifiedStartLineNumber, c.modifiedStartColumn, c.modifiedEndLineNumber, c.modifiedEndColumn), options: word });
+            if (c.originalEndLineNumber) paintO.push({ range: new m.Range(c.originalStartLineNumber, c.originalStartColumn, c.originalEndLineNumber, c.originalEndColumn), options: word });
+          }
+        });
+      }
+      this.marks.set(specs);
+      this.paintMod.set(paintM);
+      this.paintOrig.set(paintO);
+      if (this.api) CB.emit('review-marks', { tab: this.api });
+    }
+
+    renderBanners() {
+      const f = this.file, v = this.view, res = this.result, s = appState();
+      const fileState = s && s.chgStops ? fileReview(s.chgStops, this.path, this.reviewedSet()) : null;
+      const list = v.kind === 'loading' ? [] : R.banners(v, {
+        rel: this.rel(), base: this.base, error: this.fatal || this.baseError || this.fileError, identical: !!(res && res.identical),
+        eol: { base: this.models.base && !this.models.base.isDisposed() ? this.models.base.getEOL() : '', cur: f && !f.model.isDisposed() ? f.model.getEOL() : '' },
+        // while editing, the unsaved edits are the tab's own: no banner comes and goes with each save
+        quitEarly: !!(res && res.quitEarly), dirty: this.mode !== 'edit' && !!f && !f.model.isDisposed() && f.dirty(), hidden: this.hidden.get(this.path),
+        canClose: !!this.opts.onClose, fileState, size: (this.base && this.base.size) || (f && f.size) || 0,
+      });
+      const conflict = f && f.conflict && !f.conflict.kept ? f.conflict.kind + ':' + f.conflict.hash : '';
+      const key = conflict + '|' + list.map(b => b.kind + b.text + b.actions.join()).join('|');
+      if (key === this.bannerKey) return;
+      this.bannerKey = key;
+      const box = this.el.banners;
+      box.textContent = '';
+      if (conflict && CB.files && CB.files.conflictBanner) {
+        const el = CB.files.conflictBanner(f, this.opts.onClose ? { onClose: () => this.opts.onClose() } : {});
+        if (el) box.appendChild(el);
+      }
+      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Retry', review: 'Mark as Reviewed', unreview: 'Mark as Not Reviewed', save: 'Save', discard: 'Discard…' };
+      for (const b of list) {
+        const el = document.createElement('div');
+        el.className = `cb-banner cb-rv-ban cb-banner-${b.tone}`;
+        el.dataset.kind = b.kind;
+        el.innerHTML = `<span class="cb-banner-msg">${escHtml(b.text)}</span>` +
+          (b.actions.length ? `<span class="cb-banner-actions">${b.actions.map(a => `<button data-b="${a}">${LABEL[a]}</button>`).join('')}</span>` : '');
+        el.title = b.text;
+        el.addEventListener('click', e => {
+          const btn = e.target.closest('button[data-b]');
+          if (!btn) return;
+          const run = {
+            hide: () => { const h = this.hidden.get(this.path) || new Set(); h.add(b.kind); this.hidden.set(this.path, h); this.renderBanners(); },
+            close: () => this.opts.onClose && this.opts.onClose(),
+            retry: () => this.setPath(this.path, { land: { line: this.caret().line } }),
+            review: () => this.toggleFile({ advance: false }), unreview: () => this.toggleFile({ advance: false }),
+            save: () => this.saveFile(), discard: () => this.discardFile(),
+          }[btn.dataset.b];
+          if (run) run();
+        });
+        box.appendChild(el);
+      }
+    }
+
+    // ---- the host's API
+
+    focus() {
+      const ed = this.view.left && this.view.right ? this.editor() : null;
+      if (ed) ed.focus(); else this.root.focus();
+    }
+
+    // differences are the diff's changes as the Markdown preview marks them: their lines on both
+    // sides (0-based, half-open: o0, o1, m0, m1), kind ('add', 'del' or 'mod'; a new or deleted
+    // file's one change is that), review state ('all', 'some', 'none', or null without review
+    // marks) and whether the caret is in it, or went there last (current). None before the diff.
+    differences() {
+      if (!(this.view.left && this.view.right && this.diffAt)) return [];
+      return this.spans.map((s, i) => ({ ...s, kind: WHOLE[this.view.kind] || R.kindOf(s), state: this.states[i], current: i === this.cur }));
+    }
+
+    // beside lays the diff out for a pane of the group over it (CB.groups.aside: the Markdown
+    // preview), which takes share of the tab's width beside the diff (0 < share < 1), covers it (1)
+    // or is not there (0). The diff takes the rest of the width, the toolbar, banners and pane
+    // headers keeping all of it; a covered diff takes no keys or clicks. It returns the element the
+    // pane lies over.
+    beside(share) {
+      const body = this.el.body, by = share > 0 && share < 1, covered = share >= 1;
+      body.style.marginRight = by ? share * 100 + '%' : '';
+      body.style.visibility = covered ? 'hidden' : '';
+      body.inert = covered;
+      if (by !== this.paneBeside) { this.paneBeside = by; this.applySplit(); }
+      return body;
+    }
+
+    // applySplit shares the diff's width between its sides: evenly, but for the empty side of a new
+    // or deleted file beside a pane, where room is short, as little as it can.
+    applySplit() {
+      const v = this.view, empty = !this.paneBeside ? '' : v.left === 'empty' ? 'left' : v.right === 'empty' ? 'right' : '';
+      if (this.diff) this.diff.updateOptions({ splitViewDefaultRatio: empty === 'left' ? EMPTY_SIDE : empty === 'right' ? 1 - EMPTY_SIDE : SIDES_EVEN });
+    }
+
+    // layout follows the host's size; groups.js calls it as the tab shows, when its comments are
+    // asked for again unless they are fresh.
+    layout() {
+      if (this.diff) this.diff.layout();
+      this.layoutHeads();
+      loadReviews(this.ws(), { maxAge: FRESH }).catch(() => {});
+    }
+
+    state() {
+      const s = appState(), set = R.changeSet(s && s.changes), c = R.counts(this.states);
+      return {
+        path: this.path, kind: this.view.kind, loading: this.view.kind === 'loading' || (!!(this.view.left && this.view.right) && !this.fresh()),
+        differences: c.differences, reviewable: c.reviewable, reviewed: c.reviewed, current: this.cur, side: this.caret().side,
+        file: { index: set.findIndex(e => e.path === this.path), total: set.length }, layout: this.layoutMode, collapse: this.collapse,
+        busy: this.busy, undo: this.file ? (this.undo.get(this.file.path) || []).length : 0, mode: this.mode,
+      };
+    }
+
+    dispose() {
+      if (this.disposed) return;
+      this.disposed = true;
+      this.gen++;
+      instances.delete(this);
+      if (lastActive === this) lastActive = null;
+      for (const off of this.subs) off();
+      for (const t of Object.values(this.timers)) clearTimeout(t);
+      for (const z of [...this.zones.values()]) this.removeZone(z);
+      if (this.diff) { this.diff.setModel(null); this.diff.dispose(); this.diff = null; }
+      this.dropFile();
+      this.root.remove();
+    }
+  }
+
+  // mount shows the review diff of path in host (an element the host sizes and positions) and
+  // returns the tab's API. opts: onJumpToSource(path, {line, col}) opens the file (default: a regular
+  // tab through CB.groups.open, else CB.open); onPath(path) hears the tab move to another file by
+  // itself (next file, next unreviewed change); onClose() closes the tab (offered when the file is
+  // gone); pid, the project (default: the active one); line, a 0-based line to land on instead of the
+  // first difference.
+  function mount(host, path, opts = {}) {
+    const t = new ReviewTab(host, opts);
+    t.api = {
+      get path() { return t.path; },
+      get kind() { return t.view.kind; },
+      get mode() { return t.mode; },
+      focus: () => t.focus(),
+      layout: () => t.layout(),
+      dispose: () => t.dispose(),
+      setPath: (p, o = {}) => t.setPath(p, { land: o.line != null ? { line: o.line, col: o.col } : o.land || 'first', fromHost: true }),
+      editor: () => t.editor(),
+      diffEditor: () => t.diff || null,
+      ready: () => t.ready,
+      next: () => t.step(1), prev: () => t.step(-1), nextFile: () => t.stepFile(1), prevFile: () => t.stepFile(-1),
+      toggleReviewed: () => t.toggle(), toggleFileReviewed: () => t.toggleFile(),
+      revert: i => t.revert(i), undoRevert: () => t.undoRevert(), jumpToSource: () => t.jumpToSource(),
+      setLayout: mode => t.setLayout(mode), setCollapse: on => t.setCollapse(on),
+      setMode: (mode, o) => t.setMode(mode, o),
+      state: () => t.state(),
+      comment: () => t.commentHere(), askAgent: () => t.askAgent(), sendClaude: () => t.sendClaude(), revealComment: id => t.revealComment(id),
+      differences: () => t.differences(), goTo: i => t.goTo(i), toggleChange: i => t.toggleSpans([i]), beside: share => t.beside(share),
+    };
+    t.loaded = t.setPath(path, { land: opts.line != null ? { line: opts.line, col: opts.col } : 'first', fromHost: true });
+    t.loaded.catch(err => console.error(err));
+    return t.api;
+  }
+
+  // ---- keys: a chord, which app.js runs before any other key handling, so the review keys reach
+  // the tab (wherever its focus is, short of a widget that types, or the letters of the text being
+  // edited) and nothing else acts on them.
+
+  function tabAt(el) {
+    if (!el || !el.closest || el.closest('.modal')) return null;
+    for (const t of instances) if (t.root.contains(el)) return t;
+    return null;
+  }
+
+  function keyOf(e) {
+    const t = tabAt(e.target);
+    if (!t) return null;
+    const typing = t.typing(e.target), scope = CB.editor && CB.editor.keyScope ? CB.editor.keyScope(e.target) : '';
+    if (scope === 'edit' && !typing) return null; // a widget that types: the find widget, a rename box
+    if (!scope && e.target.closest('input, textarea, select, [contenteditable="true"]')) return null;
+    const action = R.reviewKey(e, { mode: t.mode, typing, mac: MAC });
+    if (!action || (action === 'menu' && !t.ownMenu())) return null; // Monaco's own menu takes Shift+F10
+    if (LETTERS.has(action) && document.querySelector('.modal')) return null; // a dialog is open: as app.js's letters
+    return { t, action };
+  }
+
+  CB.chords.push({ match: e => !!keyOf(e), run: e => { const k = keyOf(e); if (k) k.t.key(k.action, e); } });
+  CB.help.push(
+    ['F7 / Shift+F7 in a review tab', 'Next / previous difference; at the last one, press again for the next file'],
+    ['X or Y in a review tab (Shift: the file)', 'Mark the change at the caret as reviewed and go to the next unreviewed one (again: clear the mark)'],
+    ['C in a review tab', 'Comment on the lines selected, or on the change at the caret (the gutter\'s + on a changed line: that line)'],
+    [`${kbd('revert')} in a review tab`, 'Revert the change at the caret: write the base version into the file and save'],
+    [`${kbd('undo')} in a review tab`, 'Undo the last revert and save'],
+    [`${kbd('jump')} or F4 in a review tab`, 'Jump to Source'],
+    ['E, Enter or a double-click in a review tab', `Edit the current version there (Esc: back to reviewing): ${MAC ? '⌘S' : 'Ctrl+S'} saves, and the review keys take Alt: ` +
+      ['toggle', 'toggleFile', 'filter', 'oldCode', 'comment'].map(a => kbd(a, 'edit')).join(' / ')],
+  );
+
+  // revealComment shows a comment in the review tab of its file on screen, the one focused last
+  // first.
+  function revealComment(path, id) {
+    const tabs = [...instances].filter(t => t.path === path && !t.disposed), shown = tabs.filter(x => x.root.offsetParent);
+    const t = shown.find(x => x === lastActive) || shown[0] || tabs[0];
+    if (t) t.revealComment(id);
+    return !!t;
+  }
+
+  // openComment opens a file's review tab at one of its comments.
+  function openComment(path, id, focus = true) {
+    if (!CB.groups) return Promise.resolve(false);
+    return CB.groups.open(path, { kind: 'review', preview: true, focus, push: true }).then(() => revealComment(path, id), () => false);
+  }
+
+  // ---- review comments in the editors of the working file: markers, Add Review Comment…, Ask
+
+  // syncMarkers shows the current workspace's open comments on lines in the editors' gutters, a
+  // marker's hover holding its comments: the review's layer of the editors' comment markers, beside
+  // GitHub reviewers' (prs.js). A comment on a capture or a doc has no file to mark.
+  const MARK_LAYER = 'review';
+  let markSig = '';
+  function syncMarkers() {
+    if (!CB.decor || typeof CB.decor.comments !== 'function') return;
+    const s = appState(), ws = currentRoot(), st = ws ? RV.states.get(ws) : null, out = new Map();
+    for (const file of new Set(st ? st.comments.filter(R.isLines).map(c => c.file) : [])) {
+      const path = ws + '/' + file, chg = s && s.chgByPath ? s.chgByPath.get(path) : null;
+      const marks = R.commentMarks(st.comments, file, chg ? chg.changes : []);
+      if (marks.length) out.set(path, marks.map(m => ({ line: m.line, kind: m.kind, hover: R.markerHover(m.comments) })));
+    }
+    const sig = JSON.stringify([...out]);
+    if (sig === markSig) return;
+    markSig = sig;
+    CB.decor.comments(out, MARK_LAYER);
+  }
+
+  // editorInfo is what an editor of the working file shows of a changed file: the selection
+  // (CB.actions.selectionInfo), the file's changes and its workspace; null for other editors.
+  function editorInfo(ed) {
+    const info = ed && CB.actions ? CB.actions.selectionInfo(ed) : null, s = appState();
+    const file = info && info.path && info.inProject && s && s.chgByPath ? s.chgByPath.get(info.path) : null;
+    return file ? { info, file, ws: info.root, lines: info.model.getLinesContent() } : null;
+  }
+
+  // editorTarget is what Add Review Comment… comments on in an editor (reviewutil.editorTarget), with
+  // the workspace and the file; null off the changes.
+  function editorTarget(ed) {
+    const e = editorInfo(ed);
+    const t = e && R.editorTarget(e.file.changes, e.lines, e.info);
+    return t ? { ...t, ws: e.ws, file: e.file.rel, path: e.info.path } : null;
+  }
+
+  // editorChange is the change at an editor's caret or selection as the agent and Claude Code take
+  // it: its lines, side and unified diff; null off the changes.
+  function editorChange(ed) {
+    const e = editorInfo(ed);
+    const j = e ? R.runAt(e.file.changes, e.info.a - 1, (e.info.empty ? e.info.a : e.info.b) - 1) : -1;
+    const d = j >= 0 ? R.runDiff(e.file.changes, j, e.lines) : null;
+    return d ? { ws: e.ws, file: e.file.rel, path: e.info.path, diff: d.text, target: R.changeTarget(d.span, 'new'), ref: R.changeRef(d.span) } : null;
+  }
+
+  const reviewTabOf = ed => (ed && ed.getDomNode() ? tabAt(ed.getDomNode()) : null);
+
+  // floating is what floats over an editor at its lines (floatAt): the comment being written there
+  // (its composer's state), like Ask About Selection's box, or a comment's card (a GitHub reviewer's,
+  // prs.js). {box, ed, t, state, escape, onDown, subs, onClose}.
+  let floating = null;
+
+  // composing reports whether the comment being written in a floating box has text typed in it.
+  const composing = () => !!(floating && floating.state && String(floating.state.text || '').trim());
+
+  function commentInEditor(ed) {
+    const rt = reviewTabOf(ed);
+    if (rt) { rt.commentHere(ed); return; }
+    if (RV.off) { notify('Review comments need a server that edits files (a loopback listen, or allow_remote_terminals)'); return; }
+    const t = editorTarget(ed);
+    if (!t) { notify('Put the caret on a changed line, or select lines of a change, to comment on them'); return; }
+    if (composing()) { notify('Save or cancel the comment being written first', 2500); focusSoon(floating.state.el.querySelector('textarea')); return; }
+    const box = document.createElement('div');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Review comment');
+    const state = { seq: ++composeSeq, ...t, text: '' };
+    const close = () => { if (floating && floating.state === state) closeFloating(); ed.focus(); };
+    box.appendChild(composerEl(state, {
+      save: async () => { if (await saveComposed(t.ws, state)) { close(); notify(`Saved a draft comment on ${fileName(t.path)}:${R.lineLabel(state.start, state.end).slice(1)}`, 2500); } },
+      cancel: () => { if (discardable(state)) close(); },
+    }));
+    floatAt(ed, t, box, { state, keep: () => !!String(state.text || '').trim() });
+    focusSoon(box.querySelector('textarea'));
+  }
+
+  // floatAt floats box over an editor at lines t ({side, start, end}, as placeFloating takes them) in
+  // the place of what floated there; a mousedown outside it closes it unless keep(e) says otherwise.
+  // The comment being written (its composer's state) stays where it opened, as Ask About Selection's
+  // box does; a card (no state) follows the editor's scrolling, hides while its lines are scrolled out
+  // of view, closes as the editor shows another file or goes, and on Esc with escape (escapesCard).
+  // onClose runs once it closes. It answers the box, or null while a comment being written with text
+  // in it holds the place.
+  function floatAt(ed, t, box, { state = null, keep = () => false, escape = false, onClose = null } = {}) {
+    if (composing() && floating.state !== state) return null;
+    closeFloating();
+    box.classList.add('cb-cm-float');
+    document.body.appendChild(box);
+    placeFloating(box, ed, t);
+    const f = { box, ed, t, state, escape, onClose };
+    const follow = () => {
+      box.style.visibility = linesShown(ed, t) ? '' : 'hidden';
+      placeFloating(box, ed, t);
+    };
+    const gone = () => { if (floating === f) closeFloating(); };
+    f.onDown = e => { if (!box.contains(e.target) && !keep(e)) closeFloating(); };
+    f.subs = state ? [] : [ed.onDidScrollChange(follow), ed.onDidLayoutChange(follow), ed.onDidChangeModel(gone), ed.onDidDispose(gone)];
+    addEventListener('mousedown', f.onDown, true);
+    floating = f;
+    return box;
+  }
+
+  function closeFloating() {
+    const f = floating;
+    if (!f) return;
+    floating = null;
+    removeEventListener('mousedown', f.onDown, true);
+    for (const s of f.subs || []) s.dispose();
+    f.box.remove();
+    if (f.onClose) f.onClose();
+  }
+
+  // floatLines are the 1-based lines a floating box goes by: a new side target's, else the caret's.
+  const floatLines = (ed, t) => { const a = t.side === 'new' ? t.start : ed.getPosition().lineNumber; return [a, t.side === 'new' ? t.end : a]; };
+
+  // linesShown reports whether the last line a box floats by shows in its editor.
+  const linesShown = (ed, t) => { const b = floatLines(ed, t)[1]; return ed.getVisibleRanges().some(r => r.startLineNumber <= b && b <= r.endLineNumber); };
+
+  // placeFloating puts the box under the lines, or above them when it does not fit.
+  function placeFloating(box, ed, t) {
+    const r = ed.getDomNode().getBoundingClientRect(), left = r.left + ed.getLayoutInfo().contentLeft;
+    const [a, b] = floatLines(ed, t);
+    const below = ed.getScrolledVisiblePosition({ lineNumber: b, column: 1 }), above = ed.getScrolledVisiblePosition({ lineNumber: a, column: 1 });
+    const w = box.offsetWidth, h = box.offsetHeight;
+    let top = below ? r.top + below.top + below.height + 4 : r.top + 40;
+    if (top + h > innerHeight - 8 && above && r.top + above.top - 4 - h >= 8) top = r.top + above.top - 4 - h;
+    box.style.left = Math.round(Math.max(8, Math.min(left, innerWidth - w - 8))) + 'px';
+    box.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px';
+  }
+
+  // escapesCard reports whether Esc closes the card floating over an editor (floatAt's escape): the
+  // innermost thing open, under no menu or dialog, while the focus is not in a pane that keeps its
+  // keys (a terminal, a chat). Outside the editors it does so first, but in a field that types; in an
+  // editor once no Monaco widget took the key (find, suggest, peek), before app.js's Esc there.
+  const menuOpen = () => { const m = document.getElementById('menu'); return !!m && !m.classList.contains('hidden'); };
+  const escapesCard = e => e.key === 'Escape' && !!floating && floating.escape && !document.querySelector('.modal') && !menuOpen() && !ownsKeys(e.target);
+  const inEditor = e => !!CB.editor && !!CB.editor.keyScope(e.target);
+  const typesText = el => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable="true"]'));
+  CB.chords.push({ match: e => escapesCard(e) && !inEditor(e) && !typesText(e.target), run: () => closeFloating() });
+  addEventListener('keydown', e => {
+    if (e.defaultPrevented || !escapesCard(e) || !inEditor(e)) return;
+    e.preventDefault();
+    closeFloating();
+  });
+
+  function askInEditor(ed) {
+    const rt = reviewTabOf(ed);
+    if (rt) { rt.askAgent(); return; }
+    const c = editorChange(ed);
+    if (!c) { notify('Put the caret on a changed line to ask about its change'); return; }
+    askAgent({ workspace: c.ws, file: c.file, from: c.target.start, to: c.target.end, side: c.target.side, diff: c.diff });
+  }
+
+  // The current workspace's comments follow its changes (the server re-anchors them as it answers),
+  // a workspace switch and the window's focus; the editors' markers follow the comments and the
+  // changes, whose runs place a base side comment.
+  let seenChanges, loadTimer = 0;
+  const loadSoon = () => { clearTimeout(loadTimer); loadTimer = setTimeout(() => loadReviews().catch(() => {}), 250); };
+  CB.on('project', () => { seenChanges = undefined; closeFloating(); syncMarkers(); });
+  CB.on('project-loaded', () => loadReviews(currentRoot(), { maxAge: FRESH }).catch(() => {}));
+  CB.on('changes', () => {
+    const s = appState();
+    if (s && s.changes && s.changes !== seenChanges) { seenChanges = s.changes; loadSoon(); }
+    syncMarkers();
+  });
+  CB.on('reviews', d => { if (d && (d.off || d.workspace === currentRoot())) syncMarkers(); });
+  // A click on a comment marker of the review's opens the review tab at its comment
+  CB.on('comment-marker', d => {
+    const ws = currentRoot(), st = ws ? RV.states.get(ws) : null, s = appState();
+    if (!d || !st || (Array.isArray(d.layers) && !d.layers.includes(MARK_LAYER))) return;
+    const chg = s && s.chgByPath ? s.chgByPath.get(d.path) : null;
+    const m = R.commentMarks(st.comments, relIn(d.path, ws), chg ? chg.changes : []).find(x => x.line === d.line);
+    if (m) openComment(d.path, m.comments[0].id);
+  });
+  addEventListener('focus', () => loadReviews(currentRoot(), { maxAge: FRESH }).catch(() => {}));
+
+  CB.review = {
+    mount,
+    list: () => [...instances].map(t => t.api),
+    // of is the tab whose DOM holds el, or null
+    of: el => { const t = tabAt(el); return t ? t.api : null; },
+    // active is the tab focused last, or null
+    active: () => (lastActive && !lastActive.disposed ? lastActive.api : null),
+    revealComment,
+  };
+
+  // CB.reviews: the review comments of the workspaces, by directory (the current one by default).
+  CB.reviews = {
+    available: () => !RV.off,
+    workspace: currentRoot,
+    state: (ws = currentRoot()) => RV.states.get(ws) || null,
+    load: (ws, opts) => loadReviews(ws || currentRoot(), opts),
+    add: addComment,
+    update: updateComment,
+    remove: deleteComment,
+    submit: submitReview,
+    sendNow: sendQueued,
+    sendPRFeedback,
+    open: openComment,
+    askAgent,
+    // the cards and the floating box the editors show comments in, for GitHub reviewers' (prs.js):
+    // card(fields) builds one as commentCard does; float(ed, lines, box, opts) floats a box at lines
+    // {side, start, end} as floatAt does (null while a comment being written holds the place);
+    // floated() is the box floating, closeFloat(box) closes it (with no box, whatever floats)
+    card: commentCard,
+    float: floatAt,
+    floated: () => (floating ? floating.box : null),
+    closeFloat: box => { if (floating && (!box || floating.box === box)) closeFloating(); },
+    // the boxes and cards of the comments on QA captures (artifacts.js): composer(opts) is a box to
+    // write one in (composer); cardOf(c) a comment's card as its thread shows it (cardEl), and act(ws,
+    // c, action, edit) runs one of its buttons (commentAction)
+    composer,
+    cardOf: cardEl,
+    act: commentAction,
+    // the editors' menu items (editoractions.js)
+    editorTarget,
+    editorChange,
+    commentInEditor,
+    askInEditor,
+  };
+})();

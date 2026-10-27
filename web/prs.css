@@ -1,0 +1,107 @@
+/* prs.css: the PRs tool of the right panel (prs.js): its head and bar, a section per pull request
+   with its details and its feedback by file, Send to agent's confirm, a .modal with Submit Review…'s
+   plan and outcome (review.css), and Ready for review's, a small one. Colours are app.css tokens;
+   the PR state chips and the CI dots are dashboard.css's (.pr-st, .ci-dot), the cards review.css's. */
+
+#rpPRs { overflow: hidden; outline: none; font-size: 12.5px; container: prs / inline-size; }
+.pp-empty { padding: 28px 16px; color: var(--text-dim); text-align: center; }
+.pp-empty .tbtn { margin-top: 10px; }
+/* a narrow tab leaves the PR announcement's words out of its head and Ready for review's out of a
+   draft's entry, a narrower one the ticket's key too, and at the narrowest the title shortens rather
+   than the buttons */
+@container prs (max-width: 500px) { .pp-announce, .pp-ready { display: none; } }
+@container prs (max-width: 420px) { .pp-key { display: none; } .pp-title { overflow: hidden; text-overflow: ellipsis; } }
+
+/* the head: the count, the ticket, the PR announcement, Show resolved and the refresh */
+.pp-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.pp-title { color: var(--text); font-weight: 600; white-space: nowrap; }
+.pp-n { color: var(--text-dimmer); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pp-key { min-width: 0; padding: 0 7px; overflow: hidden; border-radius: 9px; background: var(--muted-bg); color: var(--text-dim); font-size: 11.5px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.pp-all { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.pp-all input { margin: 0; accent-color: var(--accent); }
+.pp-head .icon-btn { flex: none; }
+.pp-head .icon-btn:disabled { opacity: .4; cursor: default; }
+.pp-head .tbtn { flex: none; height: 22px; padding: 0 8px; gap: 5px; font-size: 12px; white-space: nowrap; }
+.pp-head .tbtn svg { flex: none; color: var(--text-dim); }
+
+/* the bar: Get PR feedback, the walk through the comments, Send to agent */
+.pp-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
+.pp-bar .tbtn { white-space: nowrap; }
+.pp-walk { display: inline-flex; align-items: center; gap: 4px; }
+.pp-walk .tbtn { gap: 3px; padding: 0 7px; }
+.pp-pos { min-width: 68px; color: var(--text-dim); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.pp-note { flex: none; display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 5px 12px; border-bottom: 1px solid var(--border-soft); color: var(--text-dimmer); font-size: 11.5px; }
+.pp-sep { color: var(--text-disabled); }
+.pp-warn { color: var(--warn); }
+.pp-err { color: var(--err); overflow-wrap: anywhere; }
+.pp-dim { color: var(--text-dimmer); }
+
+/* a PR: its ref, state and title, its actions, its details */
+.pp-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 18px; overflow: auto; }
+.pp-pr { display: grid; gap: 7px; min-width: 0; padding: 9px 10px 10px; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 3.5%, transparent); }
+.pp-pr-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pp-ref { flex: none; color: var(--link); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.pp-ref:hover { text-decoration: underline; }
+.pp-pr-title { flex: 1; min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.pp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pp-acts .tbtn { height: 22px; padding: 0 8px; font-size: 12px; text-decoration: none; }
+.pp-acts .tbtn svg { color: var(--text-dim); }
+.pp-acts .tbtn .spin { width: 10px; height: 10px; margin-right: 0; }
+.pp-acts .icon-btn { width: 24px; height: 22px; }
+.pp-ready-err { font-size: 12px; overflow-wrap: anywhere; }
+.pp-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 3px 12px; }
+.pp-facts-none { display: block; color: var(--text-dim); }
+.pp-k { color: var(--text-dimmer); font-size: 11.5px; }
+.pp-v { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.pp-v .ci-dot { margin-right: -5px; }
+.pp-v a { color: var(--link); text-decoration: none; }
+.pp-v a:hover { text-decoration: underline; }
+.pp-failing { min-width: 0; }
+.pp-rv { min-width: 0; overflow-wrap: anywhere; }
+.pp-rv b { color: var(--text); font-weight: 500; }
+.pp-pr [data-tone="ok"] { color: var(--ok-text); }
+.pp-pr [data-tone="bad"] { color: var(--err); }
+.pp-pr [data-tone="warn"] { color: var(--warn); }
+.pp-dec { font-weight: 500; }
+
+/* its feedback: a head, the files and the conversation, a row per comment */
+.pp-fb { display: grid; gap: 4px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+.pp-fb-head { display: flex; align-items: center; gap: 8px; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.pp-fb-head .pp-n, .pp-fb-head .pp-dim { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.pp-none { color: var(--text-dim); }
+.pp-group { display: grid; gap: 1px; }
+.pp-file { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 2px 2px; color: var(--text-dim); font: 12px var(--code-font); }
+.pp-file svg { flex: none; color: var(--text-dimmer); }
+.pp-fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-file .pp-n { font-family: var(--ui-font); }
+.pp-file.missing .pp-fname { color: var(--text-dimmer); }
+.pp-item { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; border-radius: 5px; outline: none; cursor: pointer; }
+.pp-item:hover { background: var(--row-hover); }
+.pp-item:focus-visible { box-shadow: inset 0 0 0 1px var(--focus); }
+.pp-item.sel { background: var(--sel); }
+.pp-tick { flex: none; width: 14px; padding-top: 2px; }
+.pp-tick input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+.pp-main { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.pp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.pp-who { color: var(--text); font-weight: 500; }
+.pp-place { color: var(--text-dim); font: 11.5px var(--code-font); }
+.pp-age { margin-left: auto; color: var(--text-dimmer); font-size: 11.5px; white-space: nowrap; }
+.pp-ex { overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
+.pp-item.resolved .pp-who, .pp-item.resolved .pp-ex { color: var(--text-dimmer); }
+.pp-whole { display: block; margin-top: 4px; cursor: default; }
+.pp-item.whole .pp-ex { display: none; }
+.pp-chip { padding: 0 6px; border-radius: 8px; background: var(--muted-bg); color: var(--text-dim); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+.pp-chip[data-tone="open"] { background: color-mix(in srgb, var(--feedback) 18%, transparent); color: var(--feedback); }
+.pp-chip[data-tone="ok"] { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok-text); }
+.pp-chip[data-tone="outdated"] { background: color-mix(in srgb, var(--outdated) 26%, transparent); color: var(--text-dim); }
+.pp-chip[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+.pp-chip[data-tone="bad"] { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
+
+/* Send to agent's confirm */
+.pp-send .form { overflow: auto; }
+.pp-send .rs-plan b { color: var(--text); font-weight: 600; }
+.pp-send .btn:disabled { opacity: .5; cursor: default; }
+
+/* Ready for review's confirm */
+.modal.pp-confirm { width: min(440px, calc(100vw - 32px)); }
+.pp-confirm-note { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }

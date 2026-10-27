@@ -1,0 +1,19 @@
+# everything, no file
+PROJ-1001 has been reviewed and approved.
+
+Commit PROJ-1001's work, never anything under /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs.
+
+# everything, no file, a no-ticket item
+nt-export-csv has been reviewed and approved.
+
+Commit nt-export-csv's work, never anything under /home/me/.local/share/workbench/spaces/nt-export-csv/ticket-docs.
+
+# everything, round 3
+PROJ-1001 has been reviewed and approved, round 3: read /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first.
+
+Commit PROJ-1001's work as round 3's file /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md says, never anything under /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs.
+
+# in part, round 3
+PROJ-1001 has been approved in part, round 3 (covers api and the plan): read /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first, and act on what it covers only.
+
+Commit PROJ-1001's work as round 3's file /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md says, only api and the plan, never anything under /home/me/.local/share/workbench/spaces/PROJ-1001/ticket-docs.

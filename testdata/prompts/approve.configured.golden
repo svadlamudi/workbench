@@ -1,0 +1,11 @@
+# everything, no approval file
+DEMO-7 has been reviewed and approved. Run /commit DEMO-7, then /draft-pr DEMO-7.
+
+# everything, round 3's approval file
+DEMO-7 has been reviewed and approved, round 3: read /home/me/code/spaces/DEMO-7/ticket-docs/DEMO-7-approval-3.md, then run /commit DEMO-7, then /draft-pr DEMO-7.
+
+# in part, round 3
+DEMO-7 has been approved in part, round 3 (covers web and worker/api.go): read /home/me/code/spaces/DEMO-7/ticket-docs/DEMO-7-approval-3.md, then run /commit DEMO-7 and /draft-pr DEMO-7 for what it covers only, as /ticket's Review rounds say.
+
+# everything, a no-ticket item
+nt-fix-export has been reviewed and approved. Run /commit nt-fix-export, then /draft-pr nt-fix-export.

@@ -1,0 +1,177 @@
+{
+  "features": {
+    "jira": true,
+    "github": true,
+    "ticketTool": true,
+    "devEnv": true,
+    "jiraMerge": true,
+    "jiraReview": true,
+    "stagedLane": true,
+    "jiraTeam": true,
+    "epicLink": true,
+    "jiraRest": true,
+    "clones": true,
+    "autoWalkthrough": true
+  },
+  "shell": "sh",
+  "tool": "tix",
+  "dirs": {
+    "tickets": "~/tickets",
+    "spaces": "~/code/spaces",
+    "clones": "~/code",
+    "docs": "~/notes/docs",
+    "docsName": "docs",
+    "docsLabel": "~/notes/docs",
+    "artifacts": [
+      "~/captures"
+    ]
+  },
+  "spaceDocsFolder": "ticket-docs",
+  "devEnv": {
+    "name": "dev",
+    "waitCmd": "{cli} lock {key} --wait forever[[ --reason \"{reason}\"]]",
+    "rejoinCmd": "{cli} lock {key}",
+    "grantIdleMinutes": 15,
+    "queueGraceMinutes": 3
+  },
+  "jira": {
+    "startStatus": "In Progress",
+    "reopenStatus": "To Do",
+    "reviewStatus": "In Review",
+    "mergedStatus": "Ready to Ship",
+    "stagedStatus": "Released",
+    "path": [
+      "To Do",
+      "In Progress",
+      "In Review",
+      "Ready to Ship"
+    ],
+    "pastMerged": [
+      "Released"
+    ],
+    "teamField": "customfield_10100"
+  },
+  "lanes": {
+    "in-review": "In Review",
+    "merged": "Ready to Ship",
+    "staging": "Released",
+    "todo": "To Do"
+  },
+  "stages": [
+    {
+      "id": "progress",
+      "name": "In Progress",
+      "short": "Progress",
+      "lanes": [
+        "research",
+        "implementing",
+        "verifying",
+        "awaiting-review"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "In Review",
+      "short": "Review",
+      "lanes": [
+        "in-review"
+      ]
+    },
+    {
+      "id": "deploy",
+      "name": "Ready to Ship",
+      "short": "Ship",
+      "lanes": [
+        "merged"
+      ]
+    },
+    {
+      "id": "staging",
+      "name": "Released",
+      "short": "Released",
+      "lanes": [
+        "staging"
+      ]
+    }
+  ],
+  "granularRepos": [
+    "api",
+    "worker"
+  ],
+  "operations": {
+    "approve": {
+      "mode": "skill",
+      "skills": [
+        "/commit",
+        "/draft-pr"
+      ],
+      "label": "/commit and /draft-pr"
+    },
+    "board": {
+      "mode": "skill",
+      "skills": [
+        "/board"
+      ],
+      "label": "/board"
+    },
+    "prFeedback": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in PR feedback prompt",
+      "defersTo": "/ticket"
+    },
+    "pullMain": {
+      "mode": "prompt",
+      "skills": [],
+      "label": "the pull prompt",
+      "file": "prompts/pull-main.md"
+    },
+    "reviewRound": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in review round prompt",
+      "defersTo": "/ticket"
+    },
+    "ticket": {
+      "mode": "skill",
+      "skills": [
+        "/ticket"
+      ],
+      "label": "/ticket"
+    }
+  },
+  "previews": {
+    "pullMain": "Bring {key}'s branches up to date with origin/main, each repo as chosen: {choices}. Leave any repo not named alone. In each named repo's worktree under /home/me/code/spaces/{key}:\n1. Check that it is on the ticket's branch with no rebase, merge or cherry-pick in progress, then run `git fetch origin main`. Stash the uncommitted changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/{key}/ticket-docs, and bring them back at the end, still uncommitted.\n2. rebase: `git rebase origin/main`. squash: rebase, then squash the branch's commits into one with the first one's message. merge: `git merge origin/main`. update, for a branch with no commits of its own: `git merge --ff-only origin/main`. skip: nothing.\n3. At a conflict you cannot resolve with confidence, put the repo back as it was and say what decision it needs.\n4. With ,push: push once done, with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, and stop at a refused push.\nThen record each head you rebased, squashed or merged with `/home/me/bin/tix repo {key} <repo> --commit <sha>`, and report per repo what moved, each conflict, and the push.",
+    "submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.",
+    "ticketStart": "/ticket {key}",
+    "ticketStartNoTicket": "/ticket {key}"
+  },
+  "prAnnounce": {
+    "label": "Copy for chat",
+    "tip": "Copy the PR links for chat, in merge order:",
+    "copied": "{links} of {key} for chat",
+    "header": "[{key}]:[[ {title}]]",
+    "line": "{Repo}: {url}",
+    "order": [
+      "lib",
+      "infra",
+      "api"
+    ],
+    "last": [
+      "web"
+    ],
+    "names": {
+      "infra": "InfraOps"
+    }
+  },
+  "examples": {
+    "issueKey": "PROJ-123",
+    "project": "PROJ"
+  },
+  "texts": {
+    "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review.",
+    "ui.approve_partial_note": "The ticket stays in review until you approve Everything: its PRs stay drafts.",
+    "ui.status_exited": "Its session exited before /ticket added it to the ledger",
+    "ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs"
+  }
+}

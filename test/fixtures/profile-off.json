@@ -1,0 +1,106 @@
+{
+  "features": {
+    "jira": false,
+    "github": false,
+    "ticketTool": false,
+    "devEnv": false,
+    "jiraMerge": false,
+    "jiraReview": false,
+    "stagedLane": false,
+    "jiraTeam": false,
+    "epicLink": false,
+    "jiraRest": false,
+    "clones": false,
+    "autoWalkthrough": false
+  },
+  "shell": "sh",
+  "tool": "",
+  "dirs": {
+    "tickets": "~/.local/share/workbench/tickets",
+    "spaces": "~/.local/share/workbench/spaces",
+    "clones": "",
+    "docs": "~/.local/share/workbench/docs",
+    "docsName": "docs",
+    "docsLabel": "~/.local/share/workbench/docs",
+    "artifacts": [
+      "/tmp"
+    ]
+  },
+  "spaceDocsFolder": "ticket-docs",
+  "devEnv": null,
+  "jira": {
+    "startStatus": "In Progress",
+    "reopenStatus": "To Do",
+    "reviewStatus": "",
+    "mergedStatus": "",
+    "stagedStatus": "",
+    "path": [],
+    "pastMerged": [],
+    "teamField": ""
+  },
+  "lanes": {
+    "in-review": "In review",
+    "merged": "Merged",
+    "todo": "To Do"
+  },
+  "stages": [],
+  "granularRepos": [],
+  "operations": {
+    "approve": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in approval prompt"
+    },
+    "board": {
+      "mode": "builtin",
+      "skills": [],
+      "label": ""
+    },
+    "prFeedback": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in PR feedback prompt"
+    },
+    "pullMain": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in pull prompt"
+    },
+    "reviewRound": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in review round prompt"
+    },
+    "ticket": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in ticket prompt"
+    }
+  },
+  "previews": {
+    "pullMain": "Pull the latest origin/main into {key}'s repos, each as chosen: {choices}. Leave any repo not named alone. In each named repo's worktree under /home/me/.local/share/workbench/spaces/{key}:\n1. Check that it is on the ticket's branch with no rebase, merge or cherry-pick in progress, then run `git fetch origin main`. Stash the uncommitted changes that belong to the work (never anything under /home/me/.local/share/workbench/spaces/{key}/ticket-docs) and bring them back at the end, still uncommitted.\n2. rebase: `git rebase origin/main`, each conflict fix folded into the commit being replayed. squash: rebase, then squash the branch's commits into one with the first one's message. merge: `git merge origin/main`, the conflict fixes in the merge commit. update, for a branch with no commits of its own: `git merge --ff-only origin/main`. skip: nothing.\n3. Resolve each conflict by what both sides meant, reading the ticket's plan and hand-off in /home/me/.local/share/workbench/spaces/{key}/ticket-docs. At a conflict you cannot resolve with confidence, put the repo back as it was and say what decision it needs.\n4. Run the repo's quick checks (its build, and the tests of the packages the branch changes) before any push.\n5. With ,push: push once done, with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create a branch on origin, and stop at a refused push.\nThen add a dated entry for this pull to a \"Main pulled in\" section at the end of /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-review.md if the hand-off is written, and report per repo what moved, each conflict and how you resolved it, the checks and the push.",
+    "submit": "{key} has been reviewed and approved.\n\nCommit the work and open draft pull requests:\n1. In each worktree under /home/me/.local/share/workbench/spaces/{key} that has changes, commit the changes that belong to the work, never anything under /home/me/.local/share/workbench/spaces/{key}/ticket-docs. Make one commit per repo for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with {key} and a few lines on why.\n2. Push each repo's branch: `git push -u origin HEAD`. Never push to main or force-push otherwise, and stop at a push that is refused and report it.\n3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests.\n4. Report the branches you pushed and stop. Workbench moves the ticket on the board: do not set its status.",
+    "ticketStart": "Work on {key} until it is ready for review, then stop. Commits, pushes and pull requests wait until I approve the work in a message here.\n\n1. It is the Jira issue {key}, which cannot be read from here: ask me for what it says when its key is not enough.\n2. Find the repos it touches (ask me where they are when the issue does not say) and research the code, then write the plan as /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-<topic>-plan.md: the problem, the approach with the files to change, the acceptance criteria (R-01, R-02…), the tests, the risks and the open questions with your recommendation. Unless the change is trivial (one repo, a few files, no open question), ask me to approve the plan with AskUserQuestion before you change any code. An answer \"Read review round N first: <file>\" hands you that round's comments: handle them as step 7 says, then come back to your question.\n3. Work in a git worktree of each repo the change touches, under /home/me/.local/share/workbench/spaces/{key}, on a new branch {key} from a freshly fetched origin/main. Edit only in those worktrees, and keep the ticket's documents in /home/me/.local/share/workbench/spaces/{key}/ticket-docs.\n4. Implement: a failing test first where the change allows it, then the change, then each repo's own build, linters and tests. Read your diff before you go on.\n5. Verify every acceptance criterion on a running build. For a change you can see, save screenshots as /home/me/.local/share/workbench/spaces/{key}/ticket-docs/qa/{key_lower}_before_<state>.png before the change and /home/me/.local/share/workbench/spaces/{key}/ticket-docs/qa/{key_lower}_after_<state>.png after it, the same <state> words for a pair. Write each verification run as /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-qa-<N>.md, N one more than the last one, never changing an earlier one: the title `# {key} QA <N>`, then the plain line (not bold) `Verdict: PASS`, `FAIL` or `UNVERIFIED` before any ## heading (FAIL when a criterion fails, else UNVERIFIED when one is unverified), then `## Criteria` with the table `| ID | Criterion | Verdict | Evidence | Artifacts |`, a row per criterion (R-01…), each verdict starting with PASS, FAIL or UNVERIFIED and Artifacts naming the screenshots that show it. A failure goes back to step 4.\n6. Write the hand-off, /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-review.md: what changed in each repo and why, each criterion with its verdict and evidence, the screenshots, how to see the change, the tests run and what was not tested, and anything left for me. Then run `/home/me/bin/workbench walkthrough {key} --wait --timeout 9m`, with your shell tool's timeout at 10 minutes, so the walkthrough of the changes is ready for my review; if it does not end with \"ready\" or \"already current\", say so in the hand-off. Report the hand-off's path and stop.\n7. I review in Workbench. A message \"{key} review feedback, round N: read <file> …\" asks for changes: do what it says. Never commit, push, open pull requests or write to Jira or GitHub until I approve the work in a message here.",
+    "ticketStartNoTicket": "Work on {key} until it is ready for review, then stop. Commits, pushes and pull requests wait until I approve the work in a message here.\n\n1. It has no Jira issue: its brief, /home/me/.local/share/workbench/docs/{key}-brief.md, stands in for one, with its acceptance criteria (R-01…) and its guidance. Leave the brief as it is.\n2. Find the repos it touches (ask me where they are when the issue does not say) and research the code, then write the plan as /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-<topic>-plan.md: the problem, the approach with the files to change, the acceptance criteria (R-01, R-02…), the tests, the risks and the open questions with your recommendation. Unless the change is trivial (one repo, a few files, no open question), ask me to approve the plan with AskUserQuestion before you change any code. An answer \"Read review round N first: <file>\" hands you that round's comments: handle them as step 7 says, then come back to your question.\n3. Work in a git worktree of each repo the change touches, under /home/me/.local/share/workbench/spaces/{key}, on a new branch {key} from a freshly fetched origin/main. Edit only in those worktrees, and keep the ticket's documents in /home/me/.local/share/workbench/spaces/{key}/ticket-docs.\n4. Implement: a failing test first where the change allows it, then the change, then each repo's own build, linters and tests. Read your diff before you go on.\n5. Verify every acceptance criterion on a running build. For a change you can see, save screenshots as /home/me/.local/share/workbench/spaces/{key}/ticket-docs/qa/{key_lower}_before_<state>.png before the change and /home/me/.local/share/workbench/spaces/{key}/ticket-docs/qa/{key_lower}_after_<state>.png after it, the same <state> words for a pair. Write each verification run as /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-qa-<N>.md, N one more than the last one, never changing an earlier one: the title `# {key} QA <N>`, then the plain line (not bold) `Verdict: PASS`, `FAIL` or `UNVERIFIED` before any ## heading (FAIL when a criterion fails, else UNVERIFIED when one is unverified), then `## Criteria` with the table `| ID | Criterion | Verdict | Evidence | Artifacts |`, a row per criterion (R-01…), each verdict starting with PASS, FAIL or UNVERIFIED and Artifacts naming the screenshots that show it. A failure goes back to step 4.\n6. Write the hand-off, /home/me/.local/share/workbench/spaces/{key}/ticket-docs/{key}-review.md: what changed in each repo and why, each criterion with its verdict and evidence, the screenshots, how to see the change, the tests run and what was not tested, and anything left for me. Then run `/home/me/bin/workbench walkthrough {key} --wait --timeout 9m`, with your shell tool's timeout at 10 minutes, so the walkthrough of the changes is ready for my review; if it does not end with \"ready\" or \"already current\", say so in the hand-off. Report the hand-off's path and stop.\n7. I review in Workbench. A message \"{key} review feedback, round N: read <file> …\" asks for changes: do what it says. Never commit, push, open pull requests or write to Jira or GitHub until I approve the work in a message here."
+  },
+  "prAnnounce": {
+    "label": "Copy PR list",
+    "tip": "Copy the PR links:",
+    "copied": "{links} of {key}",
+    "header": "{key}:[[ {title}]]",
+    "line": "{repo}: {url}",
+    "order": [],
+    "last": [],
+    "names": {}
+  },
+  "examples": {
+    "issueKey": "PROJ-123",
+    "project": "PROJ"
+  },
+  "texts": {
+    "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review.",
+    "ui.approve_partial_note": "The ticket stays in review until you approve Everything: its PRs stay drafts.",
+    "ui.status_exited": "Its session exited before it added the ticket to the ledger",
+    "ui.status_starting": "Not in the ledger yet: its session adds it once it runs"
+  }
+}

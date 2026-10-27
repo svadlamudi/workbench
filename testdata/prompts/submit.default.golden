@@ -1,0 +1,7 @@
+PROJ-1031 has been reviewed and approved.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/.local/share/workbench/spaces/PROJ-1031 that has changes, commit the changes that belong to the work, never anything under /home/me/.local/share/workbench/spaces/PROJ-1031/ticket-docs. Make one commit per repo for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with PROJ-1031 and a few lines on why.
+2. Push each repo's branch: `git push -u origin HEAD`. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests.
+4. Report the branches you pushed and stop. Workbench moves the ticket on the board: do not set its status.

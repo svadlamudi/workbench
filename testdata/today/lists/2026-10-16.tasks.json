@@ -1,0 +1,6 @@
+{"day": "2026-10-16", "carriedFrom": "", "hidden": [], "updated": "2026-10-16T21:00:00Z", "items": [
+ {"id": "t00000001", "text": "One", "ref": {"ticket": "", "pr": ""}, "done": true, "doneAt": "2026-10-16T13:00:00Z", "resources": []},
+ {"id": "t00000002", "text": "Two", "ref": {"ticket": "", "pr": ""}, "done": true, "doneAt": "2026-10-16T15:00:00Z", "resources": []},
+ {"id": "t00000003", "text": "Three", "ref": {"ticket": "", "pr": ""}, "done": true, "doneAt": "2026-10-16T20:00:00Z", "due": "2026-10-16", "resources": []},
+ {"id": "t00000004", "text": "Four", "ref": {"ticket": "", "pr": ""}, "done": false, "doneAt": "", "resources": []},
+ {"id": "t00000005", "text": "Five", "ref": {"ticket": "", "pr": ""}, "done": false, "doneAt": "", "resources": [{"id": "r1", "kind": "note", "title": "n", "text": "n", "added": "2026-10-16T13:00:00Z"}]}]}

@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"@THREAD@"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Let me look at the diff."}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"goland","tool":"get_file_problems","status":"in_progress"}}
+{"type":"error","message":"stream disconnected before completion; reconnecting 1/5"}
+{"type":"turn.failed","error":{"message":"unexpected status 529 Overloaded"}}

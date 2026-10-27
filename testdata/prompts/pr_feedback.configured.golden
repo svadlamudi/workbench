@@ -1,0 +1,8 @@
+# two PRs
+DEMO-7 review feedback, round 3 (from GitHub: 8 comments on worker#7 and web#12): read /home/me/code/spaces/DEMO-7/ticket-docs/DEMO-7-feedback-3.md and address every comment in code (research, implement, QA as /ticket does), keep the reviewer's own edits, and write nothing to GitHub: no reply, comment, review, reaction, resolve, label, or PR title or body edit (not even the gh pr edit /ticket asks for), which the user does; then update the hand-off with a "Review round 3" section answering each comment and set the ticket awaiting-review again.
+
+# one comment, a no-ticket item
+nt-fix-export review feedback, round 3 (from GitHub: 1 comment on worker#7): read /home/me/code/spaces/nt-fix-export/ticket-docs/nt-fix-export-feedback-3.md and address every comment in code (research, implement, QA as /ticket does), keep the reviewer's own edits, and write nothing to GitHub: no reply, comment, review, reaction, resolve, label, or PR title or body edit (not even the gh pr edit /ticket asks for), which the user does; then update the hand-off with a "Review round 3" section answering each comment and set the ticket awaiting-review again.
+
+# four PRs
+DEMO-7 review feedback, round 3 (from GitHub: 16 comments on 4 PRs): read /home/me/code/spaces/DEMO-7/ticket-docs/DEMO-7-feedback-3.md and address every comment in code (research, implement, QA as /ticket does), keep the reviewer's own edits, and write nothing to GitHub: no reply, comment, review, reaction, resolve, label, or PR title or body edit (not even the gh pr edit /ticket asks for), which the user does; then update the hand-off with a "Review round 3" section answering each comment and set the ticket awaiting-review again.

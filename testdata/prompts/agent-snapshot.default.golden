@@ -1,0 +1,17 @@
+Board at 2026-10-16 16:45 UTC.
+The last refresh (manual) finished 35m ago, ok, 1 status change, could not close out PROJ-9; one also runs every 30m.
+Lanes: To Do 0, Research 0, Implementing 3, Verifying 0, Awaiting review 0, In review 1, Merged 1, Done 1, Parked 1.
+Implementing:
+- PROJ-12 "Export links" · status implementing · Jira In Progress · repos: web#244 open CI green · sessions: PROJ-12-claude waiting (permission prompt) · flags: needs-you · next: answer the permission prompt · active 5m ago
+- PROJ-7 "API rate limits" · status implementing · Jira In Progress · repos: worker (branch me/PROJ-7, no PR) · sessions: PROJ-7-claude your turn · active 4d ago
+- PROJ-5 "Old thing" · status implementing · Jira Done · mismatch: Jira Done on 2026-10-15, board says implementing · flags: jira-mismatch · active 2d ago
+In review:
+- PROJ-6 "Totals" · status pr-open
+Merged:
+- PROJ-9 "Fix the crash" · status merged · Jira Done · repos: worker#9 merged CI red · auto-clean blocked 35m ago: uncommitted changes in ~/code/spaces/PROJ-9/worker · active 35m ago
+Done in the last 14 days (1, 2 older not listed): PROJ-3 "Rename the button" (not cleaned up)
+Parked:
+- nt-fix-login "Fix login" · status parked · no ticket · active 6d ago
+Terminals of no ticket on the board:
+- web-sh-1 idle, shell, in ~/code/web
+

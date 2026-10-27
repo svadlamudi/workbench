@@ -1,0 +1,200 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Agent tab's writes, in a browser</title>
+<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub (run.mjs runs it in
+     headless Chrome): agent.js and its helpers as they are, with stubs of what app.js and the
+     dashboard give it, and the routes answered here as Workbench answers them, each call kept in
+     CALLS: a write route applies a card once, records how it went in its conversation as the
+     server does, and answers. agentcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/walkthrough.css">
+<link rel="stylesheet" href="../../web/agent.css">
+<style>
+  #host { width: 560px; height: 3600px; display: flex; flex-direction: column; }
+  #host > .rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><span id="rpAgentBar"></span><div class="rp-body" id="rpAgent"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which agentcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in harness.html.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+
+// Stubs of what app.js gives agent.js.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function focusMain() {}
+function openFile() { return Promise.resolve(); }
+function revealEditor() {}
+function setMarks() {}
+function revealRange() {}
+function recordHistory() {}
+function basename(p) { return String(p).split('/').pop(); }
+function highlightFence(code) { return esc(code); }
+function colorFences() {}
+window.S = { projects: [], pid: '', base: '' };
+window.EMITTED = []; // the events the page emitted: [name, detail]
+window.CB = {
+  emit(n, d) { EMITTED.push([n, d]); document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {},
+};
+window.VIEW = 'board';
+window.DETAILS = []; // the keys whose details the board was asked to show
+window.BOARD = { tickets: [{ key: 'PROJ-1036', status: 'implementing' }], todo: { issues: [{ key: 'PROJ-1040', category: 'indeterminate' }] }, untracked: { issues: [] }, jiraTeam: true };
+CB.rp = { place: () => 'board', visible: () => true, active: () => 'agent', show() {}, ticket: () => '' };
+CB.dash = { data: () => BOARD, view: () => VIEW, visible: () => true, details: key => { DETAILS.push(key); return { ok: true }; }, refresh() {}, setView() {} };
+store.set('agent.open', { board: 'c0ffee01', today: 'c0ffee02' });
+
+// The conversations, as GET /api/agent/session answers them.
+const block = o => '```cb-action\n' + (typeof o === 'string' ? o : JSON.stringify(o)) + '\n```';
+const STEPS = Array.from({ length: 16 }, (_, i) => `${i + 1}. Step ${i + 1} of the rollout, with **its check**`).join('\n');
+window.ALICE = '0123456789abcdef01234567';
+window.PROPOSED = [
+  { action: 'jira_create', project: 'PROJ', type: 'Task', summary: 'Export the widget report as CSV', parent: 'PROJ-1036', labels: ['ui'], assignee: ALICE, team: 'default',
+    fields: { customfield_12345: 3, customfield_10050: { id: '10001' } },
+    description: '## Goal\n\nExport **the widget report** as CSV, as PROJ-1036 asks.\n\n- one row per widget\n- quoted fields\n\n<script>window.PWNED = 1<\/script><img src="https://evil.test/x.png" alt="tracker">' },
+  { action: 'jira_create', project: 'OPS', type: 'Task', summary: 'Rotate the deploy keys' },
+  { action: 'jira_update', key: 'PROJ-1040', priority: 'High', add_labels: ['ui'] },
+  { action: 'jira_transition', key: 'PROJ-1040', to: 'In Review', comment: 'Both PRs are up: acme/api#175 and acme/web#255.' },
+  { action: 'jira_comment', key: 'PROJ-1040', body: 'The rollout, in order:\n\n' + STEPS + '\n\n' + 'Details. '.repeat(500) },
+  { action: 'jira_link', key: 'PROJ-1040', target: 'PROJ-1041', type: 'Blocks' },
+  { action: 'gh_pr_comment', repo: 'acme/api', number: 175, body: 'Looks good to me: **ship it** once CI is green.' },
+  { action: 'gh_pr_ready', repo: 'acme/web', number: 255 },
+  { action: 'gh_pr_review', repo: 'acme/api', number: 188, event: 'approve' },
+  { action: 'gh_pr_review', repo: 'acme/api', number: 188, event: 'request_changes', body: 'Please split the retry from the timeout change.' },
+  { action: 'gh_run_rerun', repo: 'acme/api', run: 9876543210 },
+  { action: 'gh_pr_reviewers', repo: 'acme/api', number: 175, add: ['alice', 'bob'] },
+  { action: 'gh_pr_review', repo: 'acme/web', number: 256, event: 'approve' },
+  { action: 'gh_pr_ready', repo: 'acme/api', number: 189 },
+  { action: 'gh_pr_comment', repo: 'example/website', number: 12, body: 'A note.' },
+  { action: 'gh_pr_edit', repo: 'acme/api', number: 188, title: 'Retry twice on 502' },
+  { action: 'jira_comment', key: 'PROJ-1041', body: 'Picked up in another tab.' },
+  { action: 'jira_comment', key: 'PROJ-1042', body: 'Its answer gets lost.' },
+  { action: 'jira_comment', key: 'PROJ-1043', body: 'QA notes: opened the widget report, exported it as CSV, opened the file, and checked the header, a row of data, the quotes around the fields with commas, and the dates in ISO form. All of it looked right, and the export of the report of 400 widgets took under a second.' },
+];
+// REFUSED are proposals the page refuses, after the cards: no such action, and labels Jira refuses.
+window.REFUSED = ['{"action": "jira_delete", "key": "PROJ-1040"}', JSON.stringify({ action: 'jira_create', project: 'PROJ', type: 'Task', summary: 'x', labels: ['needs review'] })];
+const ANSWER = 'PROJ-1040 waits on review, and the CSV export has no issue yet.\n\n' + PROPOSED.map(block).join('\n\n') + '\n\n' + REFUSED.map(block).join('\n\n') + '\n';
+const at = '2026-10-22T09:00:00Z';
+window.CONVS = {
+  c0ffee01: { id: 'c0ffee01', title: 'File the CSV export', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'board', root: '', kind: '', messages: [
+    { id: 'aaaa0001', role: 'user', text: 'File the CSV export, and move PROJ-1040 along', at },
+    { id: 'bbbb0001', role: 'assistant', text: ANSWER, at, costUSD: 0.12, durationMs: 21000 },
+  ], running: false },
+  c0ffee02: { id: 'c0ffee02', title: 'Which PRs need me?', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'today', root: '', kind: '', messages: [
+    { id: 'aaaa0002', role: 'user', text: 'Which PRs need me?', at },
+    { id: 'bbbb0002', role: 'assistant', text: 'api#175 has a question for you.\n\n' + block({ action: 'gh_pr_comment', repo: 'acme/api', number: 175, body: 'Answered in the thread.' }), at },
+  ], running: false },
+};
+const summary = c => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, agent: c.agent, model: '', effort: '', scope: c.scope, root: '', messages: c.messages.length, running: false });
+
+// What GET /api/github/target reads: the repos Workbench knows, and their pull requests.
+window.PRS = {
+  'acme/api#175': { title: 'Renew the token before it lapses', author: 'bob', state: 'OPEN', draft: false, viewerDidAuthor: false },
+  'acme/web#255': { title: 'Totals section first', author: 'me', state: 'OPEN', draft: true, viewerDidAuthor: true },
+  'acme/web#256': { title: 'Widget report export link', author: 'me', state: 'OPEN', draft: false, viewerDidAuthor: true },
+  'acme/api#188': { title: 'Retry on 502', author: 'alice', state: 'OPEN', draft: false, viewerDidAuthor: false },
+  'acme/api#189': { title: 'Ready already', author: 'alice', state: 'OPEN', draft: false, viewerDidAuthor: false },
+};
+const KNOWN = ['acme/api', 'acme/web'];
+// What GET /api/jira/names reads.
+window.NAMES = { accounts: { [ALICE]: 'Alice Example' }, teams: { default: 'Widgets team' }, fields: { customfield_12345: { name: 'Story points' }, customfield_10050: { name: 'Component', values: { 10001: 'Backend' } } } };
+
+// The routes, as Workbench answers them; CALLS keeps each call. A write route answers [status,
+// answer, what the card's outcome says], which it records in the card's conversation as the server
+// does, once a card: another apply of it is refused (409). LOSE holds the routes whose answer gets
+// lost after the card was claimed, as a request cut off does.
+window.CALLS = [];
+window.LOSE = new Set();
+const answer = (v, status = 200) => new Response(typeof v === 'string' ? v : JSON.stringify(v), { status, headers: { 'Content-Type': typeof v === 'string' ? 'text/plain' : 'application/json' } });
+const browse = key => 'https://example.atlassian.net/browse/' + key;
+const fail = (status, error) => [status, { error }, error];
+const WRITES = {
+  'jira/create': b => (b.project === 'PROJ' ? [200, { key: 'PROJ-1047', url: browse('PROJ-1047'), project: b.project, type: b.type, summary: b.summary, todo: true }, `Created PROJ-1047, in To Do: ${browse('PROJ-1047')}`]
+    : fail(400, `${b.project} is not a project of the Board, and Jira shows you no such project: twg jira space get: No project could be found with key '${b.project}'.`)),
+  'jira/update': b => [200, { key: b.key, url: browse(b.key), changed: ['priority', 'labels'] }, `Updated ${b.key}: priority High, + label ui`],
+  'jira/transition': b => [200, { key: b.key, url: browse(b.key), from: 'Open', to: 'In Review', transition: 'Ready for review', moved: true }, `Moved ${b.key} from Open to In Review in Jira`],
+  'jira/comment': b => [200, { key: b.key, url: browse(b.key) }, `Commented on ${b.key}`],
+  'jira/link': b => [200, { key: b.key, url: browse(b.key), target: b.target, type: b.type, relation: 'blocks' }, `Linked ${b.key}: blocks ${b.target}`],
+  'github/pr/comment': b => [200, { url: `https://github.com/${b.repo}/pull/${b.number}#issuecomment-4242` }, `Commented on ${b.repo}#${b.number}: https://github.com/${b.repo}/pull/${b.number}#issuecomment-4242`],
+  'github/pr/ready': b => [200, { url: `https://github.com/${b.repo}/pull/${b.number}` }, `Marked ${b.repo}#${b.number} ready for review`],
+  'github/pr/review': b => [200, { url: `https://github.com/${b.repo}/pull/${b.number}`, event: b.event }, `${b.event === 'approve' ? 'Approved' : 'Requested changes on'} alice's ${b.repo}#${b.number}`],
+  'github/run/rerun': () => fail(502, 'gh run rerun: run 9876543210 cannot be rerun: it is still in progress'),
+  'github/pr/edit': b => [200, { url: `https://github.com/${b.repo}/pull/${b.number}`, changed: ['title'] }, `Edited ${b.repo}#${b.number}: title`],
+};
+const actionOf = path => ({ 'jira/create': 'jira_create', 'jira/update': 'jira_update', 'jira/transition': 'jira_transition', 'jira/comment': 'jira_comment', 'jira/link': 'jira_link',
+  'github/pr/comment': 'gh_pr_comment', 'github/pr/ready': 'gh_pr_ready', 'github/pr/review': 'gh_pr_review', 'github/run/rerun': 'gh_run_rerun', 'github/pr/edit': 'gh_pr_edit' })[path];
+let ids = 0;
+window.outcomeOf = (conv, ref) => CONVS[conv].messages.filter(m => m.role === 'applied' && m.ref === ref).pop();
+window.fetch = async (url, opts = {}) => {
+  const u = new URL(url, 'http://wb.test'), path = u.pathname.replace(/^\/api\//, '');
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  CALLS.push({ method: opts.method || 'GET', path, query: u.search, body });
+  if (path === 'agent/sessions') return answer(Object.values(CONVS).filter(c => c.scope === u.searchParams.get('scope')).map(summary));
+  if (path === 'agent/session') return CONVS[u.searchParams.get('id')] ? answer(CONVS[u.searchParams.get('id')]) : answer('no such conversation', 404);
+  if (path === 'github/target') {
+    const repo = u.searchParams.get('repo'), number = u.searchParams.get('number');
+    const pr = number && PRS[`${repo}#${number}`];
+    return answer({ repo, known: KNOWN.includes(repo), ...(KNOWN.includes(repo) && number ? { pr: pr ? { url: `https://github.com/${repo}/pull/${number}`, ...pr } : { error: 'GraphQL: Could not resolve to a PullRequest' } } : {}) });
+  }
+  if (path === 'jira/names') return answer(NAMES);
+  if (path === 'agent/applied') {
+    const c = CONVS[body.id], prior = outcomeOf(body.id, body.ref);
+    if (prior && (prior.applying || (!prior.dismissed && !prior.refused && /^(jira|gh)_/.test(prior.action.action || '')))) return answer('this card was applied already', 409);
+    c.messages = [...c.messages, { id: 'ap' + String(++ids).padStart(6, '0'), role: 'applied', ref: body.ref, action: body.action, ok: body.ok && !body.dismissed && !body.refused, text: body.result,
+      dismissed: !!body.dismissed, refused: !!body.refused, at }];
+    return answer(c);
+  }
+  if (path === 'agent/ask') return answer('no turns here', 500);
+  if (opts.method === 'POST' && WRITES[path]) {
+    const id = u.searchParams.get('conv'), ref = u.searchParams.get('ref'), c = CONVS[id];
+    if (!c || !ref) return answer({ error: 'name the card the write applies: ?conv=<conversation>&ref=<proposal>' }, 400);
+    const prior = outcomeOf(id, ref);
+    if (prior) return answer({ error: prior.applying ? 'this card is being applied already' : `this card was applied already: ${prior.text}` }, 409);
+    const [status, json, text] = WRITES[path](body);
+    const m = { id: 'ap' + String(++ids).padStart(6, '0'), role: 'applied', ref, action: { action: actionOf(path), ...body }, ok: status === 200, text, at };
+    if (LOSE.has(path)) {
+      c.messages = [...c.messages, { ...m, ok: false, text: '', applying: true }];
+      throw new TypeError('Failed to fetch');
+    }
+    c.messages = [...c.messages, m];
+    return answer(json, status);
+  }
+  return answer('404 page not found', 404);
+};
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/markdown.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/wtutil.js"></script>
+<script src="../../web/agentutil.js"></script>
+<script src="../../web/agent.js"></script>
+<script src="agentcases.js"></script>
+</body></html>

@@ -1,0 +1,566 @@
+// demo.mjs builds the demo world, a ticket of a made-up team in review, and takes the README's
+// screenshots of reviewing it, docs/review-plan.png and docs/review-round.png, from a Workbench running
+// in that world. Nothing in the world is anyone's own: the team is Acme (examples/profile), the ticket
+// PROJ-12, "Export invoices as CSV", with repos api and web of this folder (repos/), its plans, QA
+// report and hand-off (docs/), captures rendered from app/invoices.html, and the review comments of
+// comments.json, sent through Workbench's own routes.
+//
+//   node testdata/demo/demo.mjs world --out DIR --workbench BIN   build the world in DIR (new or empty)
+//   node testdata/demo/demo.mjs shots --out DIR --workbench BIN   take the screenshots in it, into --docs
+//   node testdata/demo/demo.mjs all   --out DIR --workbench BIN   both, one after the other
+//   node testdata/demo/demo.mjs serve --out DIR --workbench BIN   run Workbench in it until Ctrl-C
+//
+// Options: --port (7979), --tmux-socket (workbench-demo), --cdp-port (9339), --chrome (Chrome's
+// binary: $CHROME, else macOS's, else google-chrome or chromium on PATH), --docs (where the
+// screenshots go, DIR/shots by default) and --fonts DIR: a folder holding Inter and JetBrains Mono
+// (Inter-Regular.otf, JetBrainsMono-Regular.ttf and the like), which the page gets in place of Google's
+// fonts. Chrome runs headless with a profile of its own in DIR and loads nothing but Workbench's
+// pages, those fonts and the world's files; without --fonts the page asks Google for its fonts, as
+// Workbench does. BIN is a build of this tree: go build -o /tmp/workbench . from its root.
+//
+// The world, all of it in DIR: home/, the HOME every program of the demo runs with: code/ the clones,
+// code/spaces/PROJ-12 the ticket's space, tickets/ the ledger, bin/tix the ticket tool (tix.mjs) and
+// bin/agent, which stands in for claude and codex (agent.mjs); config/, Workbench's config folder,
+// examples/profile as its profile; logs/. Workbench answers on 127.0.0.1 only, its terminals on a tmux
+// socket of their own, which the demo refuses to share with a tmux server already running and stops
+// once done. Its login password is in config/config.json.
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { homedir, hostname, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..', '..');
+const KEY = 'PROJ-12', TITLE = 'Export invoices as CSV', REPOS = ['api', 'web'], DOCS = 'ticket-docs';
+const AUTHOR = { name: 'Jo Example', email: 'you@example.com' };
+const WINDOW = { width: 1440, height: 900 }; // the screenshots' window: the Plan tab is its right panel, 640 by 844
+const CAPTURE = { width: 1280, height: 800 };
+const SHOT_MARGIN = 16; // px of the page around the Submit Review dialog in its screenshot
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const USAGE = `usage: node testdata/demo/demo.mjs world|shots|all|serve --out DIR --workbench BIN
+  [--port 7979] [--tmux-socket workbench-demo] [--cdp-port 9339] [--chrome PATH] [--docs DIR] [--fonts DIR]`;
+
+function options(argv) {
+  const [verb, ...rest] = argv;
+  const o = { verb, port: 7979, tmuxSocket: 'workbench-demo', cdpPort: 9339, chrome: '', docs: '', fonts: '', out: '', workbench: '' };
+  for (let i = 0; i < rest.length; i += 2) {
+    const name = rest[i].replace(/^--/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (!(name in o) || name === 'verb' || rest[i + 1] === undefined) throw new Error(USAGE);
+    o[name] = typeof o[name] === 'number' ? Number(rest[i + 1]) : rest[i + 1];
+  }
+  if (!['world', 'shots', 'all', 'serve'].includes(verb) || !o.out || !o.workbench) throw new Error(USAGE);
+  if (!/^[A-Za-z0-9_.-]+$/.test(o.tmuxSocket)) throw new Error(`bad --tmux-socket ${o.tmuxSocket}: letters, digits, '.', '_' and '-'`);
+  o.workbench = resolve(o.workbench);
+  return o;
+}
+
+// ---- the world
+
+// world names the folders of the world in out, and the environment its programs run with: its HOME,
+// a PATH of the system's folders and its own bin, and of the caller's variables only TZ.
+function world(out) {
+  mkdirSync(out, { recursive: true });
+  const dir = realpathSync(out), home = join(dir, 'home');
+  const w = {
+    dir, home, config: join(dir, 'config'), logs: join(dir, 'logs'), tmp: join(dir, 'tmp'), chrome: join(dir, 'chrome'),
+    clones: join(home, 'code'), spaces: join(home, 'code', 'spaces'), tickets: join(home, 'tickets'), bin: join(home, 'bin'),
+  };
+  w.space = join(w.spaces, KEY);
+  w.docs = join(w.space, DOCS);
+  w.env = {
+    HOME: home, USER: 'demo', LOGNAME: 'demo', SHELL: '/bin/sh', LANG: 'en_US.UTF-8', TZ: process.env.TZ || 'UTC',
+    PATH: `${w.bin}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: w.tmp,
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'),
+    GIT_CONFIG_NOSYSTEM: '1', DEMO_AGENT_LOG: join(w.logs, 'agent.log'),
+    TIX_TICKETS: w.tickets, TIX_CLONES: w.clones, TIX_SPACES: w.spaces, TIX_DOCS: DOCS,
+  };
+  return w;
+}
+
+function run(w, cmd, args, opts = {}) {
+  return execFileSync(cmd, args, { env: w.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+}
+
+const git = (w, cwd, ...args) => run(w, 'git', args, {
+  cwd, env: { ...w.env, GIT_AUTHOR_NAME: AUTHOR.name, GIT_AUTHOR_EMAIL: AUTHOR.email, GIT_COMMITTER_NAME: AUTHOR.name, GIT_COMMITTER_EMAIL: AUTHOR.email,
+    GIT_AUTHOR_DATE: '2026-10-01T09:00:00Z', GIT_COMMITTER_DATE: '2026-10-01T09:00:00Z' },
+});
+const tix = (w, ...args) => run(w, join(w.bin, 'tix'), args).trim();
+
+// q quotes a word for sh; script writes an executable shell script.
+const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+function script(path, body) {
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+
+// tools puts the ticket tool and the agent's stand-in in the world's bin, run by the node running
+// this, and gives the login shell the world's PATH.
+function tools(w) {
+  mkdirSync(w.bin, { recursive: true });
+  for (const f of ['tix.mjs', 'agent.mjs']) copyFileSync(join(here, f), join(w.bin, f));
+  const vars = ['TIX_TICKETS', 'TIX_CLONES', 'TIX_SPACES', 'TIX_DOCS', 'DEMO_AGENT_LOG'].map(k => `${k}=${q(w.env[k])}`).join(' ');
+  script(join(w.bin, 'tix'), `${vars} exec ${q(process.execPath)} ${q(join(w.bin, 'tix.mjs'))} "$@"`);
+  script(join(w.bin, 'agent'), `DEMO_AGENT_LOG=${q(w.env.DEMO_AGENT_LOG)} exec ${q(process.execPath)} ${q(join(w.bin, 'agent.mjs'))} "$@"`);
+  writeFileSync(join(w.home, '.profile'), `PATH=${q(w.env.PATH)}\nexport PATH\n`);
+}
+
+// configure writes Workbench's config, its machine keys as examples/profile/config-additions.json
+// has them (but jira_rest: Jira is off here), every agent command the stand-in, and copies
+// examples/profile in as the profile.
+function configure(w, o) {
+  mkdirSync(w.config, { recursive: true });
+  const agent = [join(w.bin, 'agent')];
+  const cfg = {
+    listen: `127.0.0.1:${o.port}`, password: randomBytes(9).toString('base64url'), secret: randomBytes(32).toString('hex'),
+    projects: [], discover: [], hidden: [], tmux_socket: o.tmuxSocket, refresh_every: '0', auto_walkthrough: false,
+    login_shell: '/bin/sh', clones_dir: '~/code', spaces_dir: '~/code/spaces', tickets_dir: '~/tickets', ticket_cli: '~/bin/tix',
+    ticket_cwd: '~/code', docs_dir: '~/notes/docs', artifact_dirs: ['~/captures'],
+    claude_sessions_dir: '~/.claude/sessions', claude_projects_dir: '~/.claude/projects',
+    ticket_command: [...agent, '{key}', '{prompt}'], terminal_claude_cmd: agent, terminal_codex_cmd: agent, agent_cmd: agent,
+    walkthrough_cmd: agent, codex_cmd: agent,
+  };
+  writeFileSync(join(w.config, 'config.json'), JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+  const profile = join(w.config, 'profile');
+  mkdirSync(profile, { recursive: true });
+  copyFileSync(join(root, 'examples', 'profile', 'profile.json'), join(profile, 'profile.json'));
+  for (const d of ['prompts', 'texts']) cpSync(join(root, 'examples', 'profile', d), join(profile, d), { recursive: true });
+  for (const d of ['notes/docs', 'captures', '.claude/sessions', '.claude/projects']) mkdirSync(join(w.home, d), { recursive: true });
+}
+
+// repos makes the clones, each with its main branch of repos/<name>/main.
+function repos(w) {
+  for (const name of REPOS) {
+    const clone = join(w.clones, name);
+    mkdirSync(clone, { recursive: true });
+    git(w, clone, 'init', '-q', '-b', 'main');
+    cpSync(join(here, 'repos', name, 'main'), clone, { recursive: true });
+    git(w, clone, 'add', '-A');
+    git(w, clone, 'commit', '-q', '-m', name === 'api' ? 'List an account\'s invoices' : 'Show an account\'s invoices');
+  }
+}
+
+// at sets a file's times to the given minutes ago.
+const at = (path, minutesAgo) => { const t = new Date(Date.now() - minutesAgo * 60000); utimesSync(path, t, t); };
+
+// ticket starts PROJ-12 with the ticket tool: its space with a worktree of each repo, the changes of
+// repos/<name>/ticket left uncommitted in them, and the docs of round 1 of its review.
+function ticket(w) {
+  tix(w, 'start', KEY, '--title', TITLE, '--jira', `https://example.atlassian.net/browse/${KEY}`);
+  tix(w, 'space', KEY, ...REPOS);
+  for (const name of REPOS) cpSync(join(here, 'repos', name, 'ticket'), join(w.space, name), { recursive: true });
+  const ages = { 'PROJ-12-dialog-plan.md': 4320, 'PROJ-12-export-plan.md': 4200, 'PROJ-12-qa-1.md': 2900, 'PROJ-12-review.md': 2880 };
+  for (const [name, age] of Object.entries(ages)) {
+    copyFileSync(join(here, 'docs', 'round1', name), join(w.docs, name));
+    at(join(w.docs, name), age);
+  }
+  tix(w, 'set', KEY, 'status', 'awaiting-review');
+  tix(w, 'set', KEY, 'next', 'review the hand-off');
+}
+
+// revise is the ticket session's answer to review round 1: the plan and the hand-off revised in place
+// (docs/round2), and the ticket handed off again.
+function revise(w) {
+  for (const name of readdirSync(join(here, 'docs', 'round2'))) copyFileSync(join(here, 'docs', 'round2', name), join(w.docs, name));
+  tix(w, 'set', KEY, 'status', 'awaiting-review');
+  tix(w, 'set', KEY, 'next', 'review round 2');
+}
+
+// ---- Workbench
+
+function tmuxBin() {
+  const r = spawnSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' });
+  if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  return ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'].find(p => existsSync(p)) || '';
+}
+
+const tmuxAnswers = (w, socket) => spawnSync(tmuxBin(), ['-L', socket, 'list-sessions'], { env: w.env, stdio: 'ignore' }).status === 0;
+
+// serve starts Workbench in the world, its output in logs/workbench.log, once no tmux server answers on
+// its socket: stop() ends it and the tmux server it started.
+async function serve(w, o) {
+  if (!tmuxBin()) throw new Error('tmux is not installed: the review rounds go to a ticket session in tmux');
+  if (tmuxAnswers(w, o.tmuxSocket)) throw new Error(`a tmux server answers on the socket ${o.tmuxSocket} already: pick another --tmux-socket`);
+  mkdirSync(w.logs, { recursive: true });
+  mkdirSync(w.tmp, { recursive: true });
+  const log = openSync(join(w.logs, 'workbench.log'), 'a');
+  const proc = spawn(o.workbench, ['-config', join(w.config, 'config.json')], { env: w.env, cwd: w.home, stdio: ['ignore', log, log] });
+  closeSync(log);
+  const origin = `http://127.0.0.1:${o.port}`;
+  let exited = false;
+  proc.on('exit', () => { exited = true; });
+  for (let i = 0; ; i++) {
+    if (exited) throw new Error(`Workbench exited: see ${join(w.logs, 'workbench.log')}`);
+    try { if ((await fetch(origin + '/api/session')).ok) break; } catch { /* not up yet */ }
+    if (i > 150) { proc.kill('SIGKILL'); throw new Error(`Workbench did not answer on ${origin}`); }
+    await sleep(100);
+  }
+  const stop = async () => {
+    if (!exited) {
+      proc.kill('SIGTERM');
+      for (let i = 0; i < 100 && !exited; i++) await sleep(100);
+      if (!exited) proc.kill('SIGKILL');
+    }
+    if (tmuxAnswers(w, o.tmuxSocket)) spawnSync(tmuxBin(), ['-L', o.tmuxSocket, 'kill-server'], { env: w.env, stdio: 'ignore' });
+  };
+  return { origin, stop, cookie: await signIn(w, origin) };
+}
+
+// signIn logs in as the login page does and answers the session cookie.
+async function signIn(w, origin) {
+  const { password } = JSON.parse(readFileSync(join(w.config, 'config.json'), 'utf8'));
+  const res = await fetch(origin + '/login', { method: 'POST', redirect: 'manual', body: new URLSearchParams({ password }) });
+  const cookie = (res.headers.get('set-cookie') || '').split(';')[0];
+  if (!cookie.includes('=')) throw new Error(`the login failed: ${res.status}`);
+  return cookie;
+}
+
+async function api(srv, method, path, body) {
+  const headers = body ? { cookie: srv.cookie, 'content-type': 'application/json' } : { cookie: srv.cookie };
+  const res = await fetch(srv.origin + path, { method, headers, body: body && JSON.stringify(body) });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.trim()}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// lineOf is the first line of a file that holds text, from 1.
+function lineOf(path, text) {
+  const n = readFileSync(path, 'utf8').split('\n').findIndex(l => l.includes(text));
+  if (n < 0) throw new Error(`${path} has no line holding ${JSON.stringify(text)}`);
+  return n + 1;
+}
+
+// comment leaves one of comments.json's comments as a draft: on lines of a doc, on a capture at the
+// spot of its element (spots), or on lines of a file of the space.
+async function comment(w, srv, spots, c) {
+  const workspace = w.space;
+  if (c.doc) {
+    const start = lineOf(join(w.docs, c.doc), c.at);
+    return api(srv, 'POST', '/api/reviews/comments', { workspace, kind: 'doc', doc: { key: KEY, name: c.doc, quote: c.quote || '' },
+      start, end: start + (c.lines || 1) - 1, body: c.body });
+  }
+  if (c.capture) {
+    const s = spots[c.capture] && spots[c.capture][c.on];
+    if (!s) throw new Error(`no spot of ${c.on} on ${c.capture}`);
+    const media = c.shape === 'box' ? { shape: 'box', x: s.x, y: s.y, w: s.w, h: s.h } : { shape: 'point', x: s.x + s.w / 2, y: s.y + s.h / 2 };
+    return api(srv, 'POST', '/api/reviews/comments', { workspace, kind: 'media', media: { key: KEY, name: c.capture, ...media }, body: c.body });
+  }
+  const start = lineOf(join(w.space, c.file), c.at);
+  return api(srv, 'POST', '/api/reviews/comments', { workspace, file: c.file, side: 'new', start, end: start, body: c.body });
+}
+
+const review = (w, srv) => api(srv, 'GET', '/api/reviews?' + new URLSearchParams({ workspace: w.space }));
+
+// rounds leaves review round 1's comments and sends it to the ticket's session (the stand-in), takes
+// the session's answer (revise), and leaves round 2's first drafts.
+async function rounds(w, srv, spots) {
+  const plan = JSON.parse(readFileSync(join(here, 'comments.json'), 'utf8'));
+  for (const c of plan.round1.comments) await comment(w, srv, spots, c);
+  const sent = await api(srv, 'POST', '/api/reviews/submit', { workspace: w.space, verdict: 'changes', summary: plan.round1.summary, cols: 160, rows: 48 });
+  if (!sent.ok || !sent.delivered || sent.delivered === 'none') throw new Error(`round 1 did not reach the ticket session: ${JSON.stringify(sent)}`);
+  revise(w);
+  const after = await review(w, srv);
+  const outdated = after.comments.filter(c => c.status === 'outdated').length;
+  if (outdated !== 3) throw new Error(`round 1 left ${outdated} comments outdated, not 3: ${JSON.stringify(after.comments.map(c => [c.status, c.body]))}`);
+  for (const c of plan.round2) await comment(w, srv, spots, c);
+}
+
+// ---- Chrome
+
+function chromeBin(o) {
+  if (o.chrome) return o.chrome;
+  if (process.env.CHROME) return process.env.CHROME;
+  if (existsSync(MAC_CHROME)) return MAC_CHROME;
+  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    const r = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' });
+    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  }
+  throw new Error('no Chrome found: name it with --chrome');
+}
+
+// FONT_FILES are the files --fonts may hold, and the faces each gives the page's font families.
+const FONT_FILES = [
+  ['Inter-Regular', 'Inter', 'normal', 400], ['Inter-Medium', 'Inter', 'normal', 500], ['Inter-SemiBold', 'Inter', 'normal', 600],
+  ['Inter-Italic', 'Inter', 'italic', 400], ['Inter-SemiBoldItalic', 'Inter', 'italic', 600],
+  ['JetBrainsMono-Regular', 'JetBrains Mono', 'normal', 400], ['JetBrainsMono-SemiBold', 'JetBrains Mono', 'normal', 600],
+  ['JetBrainsMono-Italic', 'JetBrains Mono', 'italic', 400],
+];
+const FONT_HOST = 'https://fonts.gstatic.com/demo/';
+
+// fontFaces finds the fonts of FONT_FILES in dir: the stylesheet that stands in for Google's, and the
+// files by the URLs it names.
+function fontFaces(dir) {
+  const files = new Map(), css = [];
+  for (const [base, family, style, weight] of FONT_FILES) {
+    const file = ['.woff2', '.otf', '.ttf'].map(ext => join(dir, base + ext)).find(existsSync);
+    if (!file) continue;
+    const url = FONT_HOST + file.slice(file.lastIndexOf('/') + 1);
+    files.set(url, file);
+    css.push(`@font-face { font-family: '${family}'; font-style: ${style}; font-weight: ${weight}; font-display: block; src: url(${url}); }`);
+  }
+  if (!files.size) throw new Error(`--fonts ${dir} holds none of ${FONT_FILES.map(f => f[0]).join(', ')}`);
+  return { css: css.join('\n'), files };
+}
+
+// launch starts headless Chrome with a profile of its own and a debugging port, every host name
+// unresolved but loopback's (and, unless offline, those of Google's fonts), and connects to it.
+async function launch(w, o, offline) {
+  rmSync(w.chrome, { recursive: true, force: true });
+  mkdirSync(w.chrome, { recursive: true });
+  const rules = ['MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1', 'EXCLUDE localhost', ...(offline ? [] : ['EXCLUDE fonts.googleapis.com', 'EXCLUDE fonts.gstatic.com'])];
+  const args = ['--headless=new', '--use-mock-keychain', '--password-store=basic', `--user-data-dir=${w.chrome}`, `--remote-debugging-port=${o.cdpPort}`,
+    '--remote-debugging-address=127.0.0.1', `--window-size=${WINDOW.width},${WINDOW.height}`, '--force-device-scale-factor=1', `--host-resolver-rules=${rules.join(', ')}`,
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update',
+    '--disable-default-apps', '--disable-client-side-phishing-detection', '--disable-features=Translate,MediaRouter,OptimizationHints', '--mute-audio', 'about:blank'];
+  const proc = spawn(chromeBin(o), args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '', version = null;
+  proc.stderr.on('data', d => { err = (err + d).slice(-4000); });
+  for (let i = 0; i < 150 && !version; i++) {
+    try { version = await (await fetch(`http://127.0.0.1:${o.cdpPort}/json/version`)).json(); } catch { await sleep(100); }
+  }
+  if (!version) { proc.kill('SIGKILL'); throw new Error(`Chrome did not open its debugging port ${o.cdpPort}: ${err}`); }
+  const ws = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('the debugging socket did not open')); });
+  let seq = 0;
+  const pending = new Map(), listeners = new Set();
+  ws.onmessage = m => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { res, rej } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) rej(new Error(`${msg.error.message} ${msg.error.data || ''}`)); else res(msg.result);
+    } else if (msg.method) for (const l of [...listeners]) l(msg);
+  };
+  const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
+    const id = ++seq;
+    pending.set(id, { res, rej });
+    ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+  });
+  const close = async () => {
+    ws.close();
+    proc.kill('SIGTERM');
+    for (let i = 0; i < 50 && proc.exitCode === null && proc.signalCode === null; i++) await sleep(100);
+    if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    rmSync(w.chrome, { recursive: true, force: true });
+  };
+  return { send, listeners, close };
+}
+
+// tab opens a page of the given size and answers commands bound to it: eval, waitFor, go, shot.
+async function tab(chrome, size) {
+  const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
+  const send = (method, params) => chrome.send(method, params, sessionId);
+  await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: 1, mobile: false });
+  const t = {
+    send, sessionId,
+    on(method, fn) { const l = m => { if (m.sessionId === sessionId && m.method === method) fn(m.params); }; chrome.listeners.add(l); },
+    async eval(expr) {
+      const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true });
+      if (r.exceptionDetails) throw new Error(`page: ${(r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text}`);
+      return r.result.value;
+    },
+    async waitFor(expr, what, ms = 20000) {
+      let last;
+      for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) {
+        try { if ((last = await t.eval(expr))) return last; } catch (e) { last = e.message; }
+      }
+      throw new Error(`timed out waiting for ${what} (last: ${JSON.stringify(last)})`);
+    },
+    async go(url) {
+      let loaded;
+      const done = new Promise(r => { loaded = r; });
+      const l = m => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') loaded(); };
+      chrome.listeners.add(l);
+      const r = await send('Page.navigate', { url });
+      if (r.errorText) throw new Error(`${url}: ${r.errorText}`);
+      await Promise.race([done, sleep(20000)]);
+      chrome.listeners.delete(l);
+    },
+    async shot(path, clip) {
+      const r = await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}), captureBeyondViewport: false });
+      writeFileSync(path, Buffer.from(r.data, 'base64'));
+    },
+    close: () => chrome.send('Target.closeTarget', { targetId }),
+  };
+  return t;
+}
+
+// captures renders the QA captures of the space from app/invoices.html, and answers where the
+// elements comments.json puts its spots on sit in each, as shares of the capture's width and height.
+async function captures(w, chrome) {
+  const qa = join(w.docs, 'qa'), spots = {};
+  mkdirSync(qa, { recursive: true });
+  const page = await tab(chrome, CAPTURE);
+  const shots = { before_invoices_overview: 'before', after_invoices_overview: 'after', after_invoices_empty: 'empty' };
+  for (const [name, state] of Object.entries(shots)) {
+    const file = `${KEY.toLowerCase()}_${name}.png`;
+    await page.go(pathToFileURL(join(here, 'app', 'invoices.html')).href + '?state=' + state);
+    spots[file] = await page.eval(`Object.fromEntries(['#export', '.tip'].map(s => [s, document.querySelector(s)]).filter(([, e]) => e).map(([s, e]) => {
+      const r = e.getBoundingClientRect(), pad = 6;
+      return [s, { x: (r.left - pad) / innerWidth, y: (r.top - pad) / innerHeight, w: (r.width + 2 * pad) / innerWidth, h: (r.height + 2 * pad) / innerHeight }];
+    }))`);
+    await page.shot(join(qa, file));
+    at(join(qa, file), 2900);
+  }
+  await page.close();
+  return spots;
+}
+
+// ---- the screenshots
+
+// IN_PAGE are the page's helpers of a screenshot: homeShown shows the world's home as ~ wherever the
+// page names it, as Workbench shows a home under /Users or /home (and macOS's /private/tmp as /tmp);
+// textIn answers the text the page shows within a rectangle, inputs' values among it, and whether a
+// canvas, whose text cannot be read, is in it.
+const IN_PAGE = home => `(() => {
+  const homes = ${JSON.stringify([...new Set([home, home.replace(/^\/private(?=\/(tmp|var)\/)/, '')])])};
+  const tilde = s => homes.reduce((t, h) => t.split(h).join('~'), s);
+  window.demo = {
+    homeShown() {
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) if (homes.some(h => n.nodeValue.includes(h))) n.nodeValue = tilde(n.nodeValue);
+      for (const e of document.querySelectorAll('[title]')) if (homes.some(h => e.title.includes(h))) e.title = tilde(e.title);
+    },
+    textIn(r) {
+      const meets = b => b.width > 0 && b.height > 0 && b.right > r.x && b.left < r.x + r.width && b.bottom > r.y && b.top < r.y + r.height;
+      const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (!n.nodeValue.trim()) continue;
+        range.selectNodeContents(n);
+        if ([...range.getClientRects()].some(meets)) out.push(n.nodeValue);
+      }
+      for (const e of document.querySelectorAll('input, textarea')) if (meets(e.getBoundingClientRect())) out.push(e.value, e.placeholder || '');
+      const canvas = [...document.querySelectorAll('canvas')].some(c => meets(c.getBoundingClientRect()));
+      return { text: out.join('\\n'), canvas };
+    },
+  };
+})()`;
+
+// checkShown waits out a toast, and refuses a screenshot whose rectangle shows the world's folder, the
+// home folder, the user's name or the machine's: the demo is to show nothing of the machine it runs on.
+async function checkShown(page, w, clip, name) {
+  await page.waitFor(`!document.querySelector('#toast') || document.querySelector('#toast').classList.contains('hidden')`, 'a toast to go', 15000);
+  await page.eval('demo.homeShown()');
+  const { text, canvas } = await page.eval(`demo.textIn(${JSON.stringify(clip)})`);
+  if (canvas) throw new Error(`${name}: a canvas is in the shot, whose text cannot be checked`);
+  const user = userInfo().username, host = hostname().replace(/\.local$/, '');
+  for (const word of [w.dir, w.dir.replace(/^\/private(?=\/(tmp|var)\/)/, ''), homedir(), user, host].filter(s => s && s.length > 2)) {
+    const lines = text.split('\n').filter(l => l.toLowerCase().includes(word.toLowerCase()));
+    if (lines.length) throw new Error(`${name} would show ${JSON.stringify(word)}: ${lines.slice(0, 5).join(' | ')}`);
+  }
+}
+
+const rectOf = (page, sel) => page.eval(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+
+// fontsFor makes the page take its fonts from --fonts, and lets no other request leave Workbench's
+// origin.
+async function fontsFor(page, o, origin) {
+  const faces = o.fonts ? fontFaces(o.fonts) : null;
+  await page.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+  page.on('Fetch.requestPaused', async ({ requestId, request }) => {
+    const url = request.url, local = url.startsWith(origin + '/') || /^(data|blob):/.test(url);
+    const fulfill = (type, body) => page.send('Fetch.fulfillRequest', { requestId, responseCode: 200, body: Buffer.from(body).toString('base64'),
+      responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Access-Control-Allow-Origin', value: '*' }] });
+    try {
+      if (local) await page.send('Fetch.continueRequest', { requestId });
+      else if (faces && url.startsWith('https://fonts.googleapis.com/css')) await fulfill('text/css', faces.css);
+      else if (faces && faces.files.has(url)) await fulfill('font/' + url.slice(url.lastIndexOf('.') + 1), readFileSync(faces.files.get(url)));
+      else if (!faces && /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url)) await page.send('Fetch.continueRequest', { requestId });
+      else await page.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+    } catch { /* the page went on */ }
+  });
+}
+
+// shots takes the two screenshots: the Plan tab with its comments, then, two more drafts later, the
+// Submit Review dialog opened from the Artifacts tab, the code left out of the round.
+async function shots(w, o, srv) {
+  const out = resolve(o.docs || join(w.dir, 'shots'));
+  mkdirSync(out, { recursive: true });
+  const chrome = await launch(w, o, !!o.fonts);
+  try {
+    const page = await tab(chrome, WINDOW);
+    const [name, value] = srv.cookie.split('=');
+    await page.send('Network.enable');
+    await page.send('Network.setCookie', { name, value, url: srv.origin + '/', httpOnly: true, sameSite: 'Strict' });
+    await fontsFor(page, o, srv.origin);
+    await page.go(srv.origin + '/favicon.svg');
+    await page.eval(`(() => { localStorage.clear(); localStorage.setItem('cb.af.view.${KEY}', '"report"'); })()`);
+    await page.go(srv.origin + '/');
+    await page.eval(IN_PAGE(w.home));
+    await page.waitFor(`!!(window.CB && CB.ws && CB.rp && CB.dash && CB.dash.data() && (CB.dash.data().tickets || []).some(t => t.key === '${KEY}' && t.space && t.space.exists))`, 'the board');
+    await page.eval(`CB.ws.open(${JSON.stringify(w.space)}, { activate: true })`);
+    await page.waitFor(`!!(CB.ws.active() && CB.ws.active().path === ${JSON.stringify(w.space)} && CB.ws.active().pid && CB.rp.ticket() === '${KEY}')`, 'the space');
+    await page.eval(`CB.rp.show('plan')`);
+    await page.waitFor(`document.querySelectorAll('#rpPlan .dc-card').length >= 4 && !!document.querySelector('#rpPlan .dc-strip')`, 'the plan and its comments');
+    const sent = JSON.parse(readFileSync(join(here, 'comments.json'), 'utf8')).round1.comments[0].body;
+    await page.eval(`[...document.querySelectorAll('#rpPlan .dc-thread .cb-cm[data-id]')].find(c => c.textContent.includes(${JSON.stringify(sent)})).click()`);
+    await page.eval('document.fonts.ready.then(() => true)');
+    await sleep(500);
+    const plan = await rectOf(page, '#rpanel');
+    await checkShown(page, w, plan, 'review-plan.png');
+    await page.shot(join(out, 'review-plan.png'), plan);
+
+    const later = JSON.parse(readFileSync(join(here, 'comments.json'), 'utf8')).later, left = (await review(w, srv)).comments.map(c => c.body);
+    for (const c of later) if (!left.includes(c.body)) await comment(w, srv, {}, c);
+    await page.eval(`document.querySelector('#toolstrip [data-view="changes"]').click()`);
+    await page.eval(`CB.rp.show('artifacts')`);
+    await page.waitFor(`[...document.querySelectorAll('#rpArtifacts button')].some(b => /^Submit Review/.test(b.textContent))`, 'the Artifacts tab');
+    await page.eval(`CB.reviews && CB.reviews.load(${JSON.stringify(w.space)}, { maxAge: 0 })`);
+    await sleep(1500);
+    await page.eval(`[...document.querySelectorAll('#rpArtifacts button')].find(b => /^Submit Review/.test(b.textContent)).click()`);
+    await page.waitFor(`!!document.querySelector('.modal.rv-submit .rs-k[data-k="code"] input')`, 'the Submit Review dialog');
+    await page.eval(`document.querySelector('.modal.rv-submit .rs-k[data-k="code"] input').click()`);
+    await page.eval(`(() => { const s = document.querySelector('.modal.rv-submit .rs-summary'); s.focus(); return true; })()`);
+    await page.send('Input.insertText', { text: 'The revision reads well; a few more on the button.' });
+    await sleep(500);
+    const box = await rectOf(page, '.modal.rv-submit'), x = Math.floor(box.x - SHOT_MARGIN), y = Math.floor(box.y - SHOT_MARGIN);
+    const round = { x, y, width: Math.ceil(box.x + box.width + SHOT_MARGIN) - x, height: Math.ceil(box.y + box.height + SHOT_MARGIN) - y };
+    await checkShown(page, w, round, 'review-round.png');
+    await page.shot(join(out, 'review-round.png'), round);
+    await page.eval(`document.querySelector('.modal.rv-submit .cancel').click()`);
+    console.log(`demo: ${join(out, 'review-plan.png')} (${plan.width}x${plan.height}), ${join(out, 'review-round.png')} (${round.width}x${round.height})`);
+  } finally {
+    await chrome.close();
+  }
+}
+
+// ---- the verbs
+
+async function buildWorld(w, o) {
+  if (existsSync(w.dir) && readdirSync(w.dir).length) throw new Error(`${w.dir} is not empty: the world goes into a new folder`);
+  for (const d of [w.home, w.logs, w.tmp]) mkdirSync(d, { recursive: true });
+  tools(w);
+  configure(w, o);
+  repos(w);
+  ticket(w);
+  const chrome = await launch(w, o, true);
+  let spots;
+  try { spots = await captures(w, chrome); } finally { await chrome.close(); }
+  const srv = await serve(w, o);
+  try { await rounds(w, srv, spots); } finally { await srv.stop(); }
+  console.log(`demo: the world of ${KEY} is in ${w.dir}`);
+}
+
+async function main() {
+  const o = options(process.argv.slice(2));
+  const w = world(o.out);
+  if (o.verb === 'world' || o.verb === 'all') await buildWorld(w, o);
+  else if (!existsSync(join(w.config, 'config.json'))) throw new Error(`${w.dir} holds no world: build one with world first`);
+  if (o.verb === 'shots' || o.verb === 'all') {
+    const srv = await serve(w, o);
+    try { await shots(w, o, srv); } finally { await srv.stop(); }
+  }
+  if (o.verb === 'serve') {
+    const srv = await serve(w, o);
+    console.log(`demo: Workbench runs on ${srv.origin}; Ctrl-C stops it`);
+    await new Promise(r => process.once('SIGINT', r));
+    await srv.stop();
+  }
+}
+
+main().catch(err => { console.error('demo: ' + err.message); process.exitCode = 1; });

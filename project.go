@@ -288,9 +288,10 @@ func (p *project) notifyChanges(old, cur map[string]fileStat) {
 	}
 }
 
-// gitStatus returns the checked-out branch and whether tracked files have changes.
+// gitStatus returns the checked-out branch and whether tracked files have changes, git's hooks off
+// (gitNoHooks): a status that refreshes the index runs post-index-change.
 func gitStatus(dir string) gitInfo {
-	out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no").Output()
+	out, err := exec.Command("git", "-c", gitNoHooks, "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no").Output()
 	if err != nil {
 		return gitInfo{Branch: gitBranch(dir)}
 	}
@@ -313,7 +314,7 @@ func gitStatus(dir string) gitInfo {
 }
 
 func gitIgnoredPaths(dir string) []string {
-	out, err := exec.Command("git", "-C", dir, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z").Output()
+	out, err := exec.Command("git", "-c", gitNoHooks, "-C", dir, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z").Output()
 	if err != nil {
 		return nil
 	}

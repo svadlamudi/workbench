@@ -1,0 +1,4 @@
+{"key": "PROJ-1003", "title": "Invoice export scoping", "jira": "https://example.atlassian.net/browse/PROJ-1003", "status": "awaiting-review",
+ "started": "2026-10-14", "updated": "2026-10-19T12:20:00Z", "completed": null, "next": "review round 1 (api): reports service base URL config",
+ "repos": {"api": {"branch": "alice/PROJ-1003", "pr": "https://github.com/acme/api/pull/189", "state": "OPEN", "ci": "red", "merged_at": null}},
+ "sessions": {"sess-1003-a": {"last_active": "2026-10-16T15:00:00Z"}, "sess-1003-b": {"last_active": "2026-10-19T07:40:00Z"}}}

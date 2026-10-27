@@ -1,0 +1,27 @@
+{
+  "round1": {
+    "summary": "A first pass: questions on the plan, the hand-off and the button.",
+    "comments": [
+      { "doc": "PROJ-12-export-plan.md", "at": "Accountants want a month of invoices", "lines": 3, "body": "Name the support request that asked for this." },
+      { "doc": "PROJ-12-export-plan.md", "at": "1. api: `GET /api/invoices/export.csv`", "lines": 2, "body": "Newest first, or the order the list is sorted in?" },
+      { "doc": "PROJ-12-export-plan.md", "at": "- An account without invoices in the period", "body": "What does such an account see instead?" },
+      { "doc": "PROJ-12-review.md", "at": "- `src/invoices/ExportButton.tsx` (new)", "body": "Say what it does while the list is empty." },
+      { "doc": "PROJ-12-review.md", "at": "1. Open Invoices on the demo account", "body": "Which demo account? There are two." },
+      { "doc": "PROJ-12-review.md", "at": "**Standard**", "body": "Light, surely: nothing changes for those who don't use it." },
+      { "capture": "proj-12_after_invoices_overview.png", "shape": "box", "on": "#export", "body": "Make it a secondary button: Apply is the primary one." },
+      { "file": "api/export.go", "at": "_ = cw.Write(exportColumns)", "body": "The write errors go unchecked." }
+    ]
+  },
+  "round2": [
+    { "doc": "PROJ-12-export-plan.md", "at": "Accountants want a month of invoices", "quote": "without opening each one", "body": "Reports is where they look today: link the export from there too?" },
+    { "doc": "PROJ-12-export-plan.md", "at": "3. web: an **Export CSV** button", "lines": 2, "body": "Keep the button in the bar on narrow screens too: today the bar wraps." },
+    { "doc": "PROJ-12-dialog-plan.md", "at": "Option 3 for now", "body": "Agreed: park it for a follow-up, once someone asks for other columns." },
+    { "capture": "proj-12_after_invoices_empty.png", "shape": "point", "on": ".tip", "body": "The tooltip covers the top of the list: open it above the button." },
+    { "doc": "PROJ-12-qa-1.md", "at": "| R-03 |", "body": "No capture shows the file itself: add one of it open in a spreadsheet." },
+    { "file": "web/src/invoices/ExportButton.tsx", "at": "return <button className=\"secondary\" disabled", "body": "Screen readers need the reason too: aria-describedby, or the words beside the button." }
+  ],
+  "later": [
+    { "doc": "PROJ-12-export-plan.md", "at": "| Amount |", "body": "Two decimals in every currency? Some have none, such as JPY." },
+    { "doc": "PROJ-12-export-plan.md", "at": "- QA on dev:", "body": "Also try a customer name with a comma and a quote in it." }
+  ]
+}

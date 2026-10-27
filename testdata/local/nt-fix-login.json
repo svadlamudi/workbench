@@ -1,0 +1,14 @@
+{
+  "key": "nt-fix-login",
+  "title": "Fix the login redirect",
+  "jira": "notes/nt-fix-login-brief.md",
+  "status": "parked",
+  "started": "2026-10-15",
+  "updated": "2026-10-15T09:00:00Z",
+  "completed": null,
+  "next": "",
+  "notes": "",
+  "repos": {},
+  "sessions": {},
+  "deploy": {}
+}

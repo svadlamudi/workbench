@@ -1,0 +1,5 @@
+#!/bin/sh
+# pre-push runs the leak guard's push mode (tools/leakcheck) on every commit the push would add:
+# git passes the remote's name and URL and writes the refs being pushed on stdin. make hooks
+# installs it; a deny-list it cannot find refuses the push.
+exec go run ./tools/leakcheck push "$@"

@@ -1,0 +1,19 @@
+# everything, no file
+PROJ-1001 has been reviewed and approved.
+
+Commit the work in each worktree under /home/me/code/spaces/PROJ-1001, never anything under /home/me/code/spaces/PROJ-1001/ticket-docs nor web/node_modules, go.work, go.work.sum, and in api, worker as small commits that each build, then push each branch and open a draft pull request with `gh pr create --draft`. Record each commit and pull request with `/home/me/bin/tix repo PROJ-1001 <repo> --commit <sha>` and `--pr <url>`. Report the links and stop.
+
+# everything, no file, a no-ticket item
+nt-export-csv has been reviewed and approved.
+
+Commit the work in each worktree under /home/me/code/spaces/nt-export-csv, never anything under /home/me/code/spaces/nt-export-csv/ticket-docs nor web/node_modules, go.work, go.work.sum, and in api, worker as small commits that each build, then push each branch and open a draft pull request with `gh pr create --draft`. Record each commit and pull request with `/home/me/bin/tix repo nt-export-csv <repo> --commit <sha>` and `--pr <url>`. Report the links and stop.
+
+# everything, round 3
+PROJ-1001 has been reviewed and approved, round 3: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first.
+
+Commit the work in each worktree under /home/me/code/spaces/PROJ-1001, never anything under /home/me/code/spaces/PROJ-1001/ticket-docs nor web/node_modules, go.work, go.work.sum, and in api, worker as small commits that each build, then push each branch and open a draft pull request with `gh pr create --draft`. Record each commit and pull request with `/home/me/bin/tix repo PROJ-1001 <repo> --commit <sha>` and `--pr <url>`. Report the links and stop.
+
+# in part, round 3
+PROJ-1001 has been approved in part, round 3 (covers api and the plan): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first, and act on what it covers only.
+
+Commit the work in each worktree under /home/me/code/spaces/PROJ-1001, never anything under /home/me/code/spaces/PROJ-1001/ticket-docs nor web/node_modules, go.work, go.work.sum, and in api, worker as small commits that each build, then push each branch and open a draft pull request with `gh pr create --draft`. This approval covers api and the plan only: commit only that. Record each commit and pull request with `/home/me/bin/tix repo PROJ-1001 <repo> --commit <sha>` and `--pr <url>`. Report the links and stop.

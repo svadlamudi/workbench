@@ -1,0 +1,24 @@
+
+             Claude Code v2.1.304
+ ▐▛███▛█▄╱✦  Opus 5.5 (1M context) wi…
+▝▜██████▘    Claude Team
+ ▝▝   ▝▝     ~/src/demo
+
+
+
+
+
+
+
+
+
+
+
+           ◈ max · ultracode · /effort
+──────────────────────────── ultracode ─
+❯ Try "fix typecheck errors"          
+────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.00           
+  0s
+  ⏵⏵ auto mode on (shift+tab to cycle)

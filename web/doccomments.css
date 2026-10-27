@@ -1,0 +1,78 @@
+/* doccomments.css: comments on a ticket's documents in the Plan tab and the Report (doccomments.js):
+   the gutter's + and the selection's, the block cursor, the threads under their passages, the bars
+   beside the passages of comments with no words, the words highlighted, the strip at the top of the
+   document, the head's chip, and the review bar of both tabs. Colours are app.css tokens. */
+
+/* where the gutter's marks go, from the body's left edge: the Plan tab's + at its left, a bar in its
+   gutter; the Report's in its padding */
+.pl-doc { --dc-plus-x: 0px; --dc-bar-x: 6px; }
+@container plan (max-width: 480px) { .pl-doc { --dc-bar-x: 4px; } }
+.af-report { --dc-plus-x: 2px; --dc-bar-x: 9px; }
+
+/* the gutter's + on the block under the pointer or at the cursor, and the selection's, at their first line */
+.dc-plus { position: absolute; z-index: 3; width: 16px; height: 16px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border-strong); border-radius: 4px;
+  background: var(--panel); color: var(--text-dim); cursor: pointer; }
+.dc-plus:hover { border-color: var(--accent); color: var(--accent); }
+.dc-plus.sel { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.dc-plus.sel:hover { background: var(--accent-hover); color: var(--on-accent); }
+
+/* the block cursor of J and K */
+.dc-at { outline: 1px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+
+/* a comment with no words found: a bar in the gutter beside its passage, a draft's always, a sent one's while picked or hovered */
+.dc-bar { position: absolute; z-index: 2; width: 2px; border-radius: 1px; background: var(--comment); pointer-events: none; }
+.dc-bar-draft { background: var(--warn); }
+.dc-bar-cur { width: 3px; background: var(--accent); }
+
+/* the words selected: a draft's always, a sent one's while it is picked or its card hovered */
+::highlight(dc-draft-plan), ::highlight(dc-draft-report) { background-color: color-mix(in srgb, var(--warn) 26%, transparent); }
+::highlight(dc-cur-plan), ::highlight(dc-cur-report) { background-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* a thread under its passage: its cards, in line order, and the box being written */
+.dc-thread { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 6px 0 14px; font: 12.5px/1.45 var(--ui-font); color: var(--text); white-space: normal; }
+.af-crits > .dc-thread { margin: 4px 0 8px; }
+.dc-thread .cb-cm { cursor: default; }
+.dc-thread .cb-cm.dc-cur, .dc-row.dc-cur { box-shadow: 0 0 0 1px var(--accent); }
+.dc-thread .cb-cm-edit textarea { min-height: 60px; }
+.cb-cm.dc-box { margin: 0; }
+
+/* the strip at the top of the document: the outdated comments, the other documents', a box with no place */
+.dc-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0 0 14px; padding: 4px 8px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel);
+  font: 12px/1.45 var(--ui-font); color: var(--text-dim); }
+.pl-doc > .dc-strip { box-sizing: border-box; max-width: 816px; margin: 14px max(32px, calc((100% - 880px) / 2 + 32px)) 0; }
+@container plan (max-width: 480px) { .pl-doc > .dc-strip { margin-left: 16px; margin-right: 16px; } }
+.dc-strip-head { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.dc-strip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-mark { flex: none; width: 15px; height: 15px; display: grid; place-items: center; border-radius: 50%; background: var(--warn); color: var(--on-bright); font-size: 11px; font-weight: 700; }
+.dc-check { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); white-space: nowrap; cursor: pointer; }
+.dc-check input { width: 12px; height: 12px; margin: 0; accent-color: var(--accent); }
+.dc-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.dc-row { padding: 1px 4px; border-radius: 4px; cursor: pointer; }
+.dc-row:hover { background: var(--row-hover); }
+.dc-row-head { display: flex; align-items: center; gap: 4px; min-height: 22px; }
+.dc-row-text { flex: 1; min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.dc-row-outdated .dc-row-text, .dc-row-gone .dc-row-text { color: var(--outdated-text); }
+.dc-row-resolved .dc-row-text { color: var(--text-dimmer); }
+.dc-row.open { padding-bottom: 6px; cursor: default; }
+.dc-row.open:hover { background: none; }
+.dc-anchor { margin: 4px 0 6px; padding: 6px 10px; max-height: 8.5em; overflow: auto; border-radius: 4px; background: var(--bg); color: var(--code); font: 11.5px/1.45 var(--code-font); white-space: pre-wrap; }
+.dc-row-note, .dc-row-said { padding: 2px 0 4px; color: var(--warn); overflow-wrap: anywhere; }
+.dc-row-said { color: var(--text-dim); white-space: pre-wrap; }
+.dc-row-lost { cursor: default; }
+.dc-row-lost:hover { background: none; }
+
+/* the head's chip: the document's open comments, the warning colour while one is a draft */
+.dc-chip { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 10px; background: color-mix(in srgb, var(--comment) 16%, transparent);
+  color: var(--comment-text); font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.dc-chip:hover, .dc-chip:focus-visible { background: color-mix(in srgb, var(--comment) 26%, transparent); outline: none; }
+.dc-chip.draft { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.dc-chip.none { opacity: .55; }
+
+/* the review bar under the Plan tab's head and the Artifacts tab's */
+.dc-rv { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; padding: 2px 8px 2px 12px; border-bottom: 1px solid var(--border-soft);
+  color: var(--text-dim); font-size: 12px; }
+.dc-rv-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-rv-off { white-space: normal; line-height: 1.4; padding: 3px 0; }
+.dc-rv .tbtn { flex: none; height: 22px; white-space: nowrap; }
+@container plan (max-width: 400px) { .dc-rv-long { display: none; } }
+@container af (max-width: 400px) { .dc-rv-long { display: none; } }

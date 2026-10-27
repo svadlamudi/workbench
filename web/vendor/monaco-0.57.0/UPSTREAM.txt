@@ -1,0 +1,11 @@
+monaco-editor 0.57.0 from npm, published 2026-09-24T21:33:55Z, MIT (see LICENSE and ThirdPartyNotices.txt).
+tarball:   https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.57.0.tgz
+integrity: sha512-5BkI9KGoqrNvBGUe15/QlZq3OooZ8WLg1AxTpaqHRCP3HNpzPPZKE2EDz8M7c+VRmCeUw1Brp4cx/PWm3kI/5A==
+vs/ holds files copied byte for byte from package/min/vs/ (the AMD build): everything reachable from
+vs/editor/editor.main, with editor and json workers only (ts, css and html workers left out; their language features must be switched off with setModeConfiguration({})).
+Left out on purpose: vs/nls/lang/* (non-English UI strings), vs/language/*/ and vs/editor/editor.worker.js
+(AMD-in-worker variants), vs/initialize-*.js, vs/index-049xrXrp.js, vs/index.js, vs/editor.js and
+vs/assets/editorWebWorkerMain-*.js (used only when MonacoEnvironment.getWorker is missing).
+Bundled third-party code: marked 14.0.0 (MIT), DOMPurify 3.4.15 (MPL-2.0 OR Apache-2.0, see DOMPurify.LICENSE),
+TypeScript 5.9.3 (Apache-2.0) lives only in the ts worker, which this tree leaves out (ThirdPartyNotices.txt says 4.4.4).
+Check: cd web/vendor/monaco-0.57.0 && shasum -a 256 -c SHA256SUMS (go test runs the same check: vendor_test.go)

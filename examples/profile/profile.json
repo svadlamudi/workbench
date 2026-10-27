@@ -1,0 +1,69 @@
+{
+  "ticket_reads": ["board", "board --json", "ls", "queue"],
+  "space_docs_folder": "ticket-docs",
+  "space_local_files": ["web/node_modules", "go.work", "go.work.sum"],
+  "brief_ref": "notes/{key}-brief.md",
+  "granular_repos": ["api", "worker"],
+  "operations": {
+    "ticket": "/ticket",
+    "approve": ["/commit", "/draft-pr"],
+    "pull_main": "@prompts/pull-main.md",
+    "board": "/board"
+  },
+  "dev_env": {
+    "name": "dev",
+    "wait_cmd": "{cli} lock {key} --wait forever[[ --reason \"{reason}\"]]",
+    "rejoin_cmd": "{cli} lock {key}",
+    "release_cmd": "{cli} unlock {key}",
+    "windows": [
+      {
+        "match": "baseline",
+        "reason": "baseline",
+        "stop": "Stop capturing the baseline on {env} now.",
+        "redo": "capture the baseline again.",
+        "go_on": "go on with your baseline."
+      },
+      {
+        "match": "",
+        "reason": "deploy + test",
+        "stop": "Stop deploying and testing on {env} now.",
+        "redo": "redeploy your build and redo the affected tests.",
+        "go_on": "go on with your deploy and tests."
+      }
+    ]
+  },
+  "jira_workflow": {
+    "start_status": "In Progress",
+    "reopen_statuses": ["To Do"],
+    "path": ["To Do", "In Progress", "In Review", "Ready to Ship"],
+    "review_status": "In Review",
+    "merged_status": "Ready to Ship",
+    "past_merged": ["Released"],
+    "staged_status": "Released"
+  },
+  "jira_fields": {
+    "team": "customfield_10100",
+    "epic_link": "customfield_10200"
+  },
+  "jira_team": "00000000-0000-4000-8000-000000000001",
+  "pr_announce": {
+    "label": "Copy for chat",
+    "tip": "Copy the PR links for chat, in merge order:",
+    "copied": "{links} of {key} for chat",
+    "header": "[{key}]:[[ {title}]]",
+    "line": "{Repo}: {url}",
+    "order": ["lib", "infra", "api"],
+    "last": ["web"],
+    "names": {"infra": "InfraOps"}
+  },
+  "examples": {
+    "issue_key": "PROJ-123",
+    "repo": "acme/api",
+    "file": "api/server.go",
+    "review_file": "worker/server.go",
+    "custom_field": "customfield_12345"
+  },
+  "texts": {
+    "ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs"
+  }
+}

@@ -1,0 +1,20 @@
+ ▐▛███▛█▄╱✦  Claude Code v2.1.304
+▝▜██████▘    Opus 5.5 (1M context) with max effort · Claude Team
+ ▝▝   ▝▝     ~/src/demo
+
+❯ Run the tests and fix what fails.
+
+⏺ Bash(go test ./...)
+  ⎿  ok  	example.com/demo	0.412s
+
+⏺ All tests pass now. Do you want to keep the old helper?
+
+✻ Brewed for 43s · done 2:47 PM
+
+──────────────────────────────────────────────────────────────────── ultracode ─
+❯
+────────────────────────────────────────────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.42
+  2m
+  ⏵⏵ auto mode on (shift+tab to cycle)

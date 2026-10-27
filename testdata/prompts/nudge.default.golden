@@ -1,0 +1,12 @@
+reason "deploy + test", conditional false:
+The dev lock is PROJ-1024's now (granted 20:51 UTC). Confirm it with `tix lock PROJ-1024` within 15 minutes and go on with your work on dev.
+reason "deploy + test", conditional true:
+The dev lock is PROJ-1024's now (granted 20:51 UTC). Confirm it with `tix lock PROJ-1024` within 15 minutes and go on with your work on dev. Only the session of PROJ-1024 that waits for the dev lock does this; any other carries on.
+reason "baseline", conditional false:
+The dev lock is PROJ-1024's now (granted 20:51 UTC). Confirm it with `tix lock PROJ-1024` within 15 minutes and go on with your work on dev.
+reason "baseline", conditional true:
+The dev lock is PROJ-1024's now (granted 20:51 UTC). Confirm it with `tix lock PROJ-1024` within 15 minutes and go on with your work on dev. Only the session of PROJ-1024 that waits for the dev lock does this; any other carries on.
+reason "", conditional false:
+The dev lock is PROJ-1024's now (granted 20:51 UTC). Confirm it with `tix lock PROJ-1024` within 15 minutes and go on with your work on dev.
+reason "", conditional true:
+The dev lock is PROJ-1024's now (granted 20:51 UTC). Confirm it with `tix lock PROJ-1024` within 15 minutes and go on with your work on dev. Only the session of PROJ-1024 that waits for the dev lock does this; any other carries on.

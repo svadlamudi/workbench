@@ -1,0 +1,718 @@
+'use strict';
+// workspaces.js: the workspace tab strip (#wsbar). Every open workspace is a tab; switching tabs
+// switches the project (cb:project keeps the strip in step), and CB.ws is the API for other scripts.
+
+(() => {
+  const DASH = '#dashboard';
+  const FAST_POLL = 5000;  // how often the project list reloads while a ticket session creates a workspace
+  const SLOW_POLL = 10000; // and otherwise while the page shows, as often as the server discovers projects
+  const NONE_GRACE = 8000; // how long a new pending tab waits for the dashboard to see its session and its ticket
+  const BUSY_WAIT = 15000; // how long a Resume or Restart may take to show on the dashboard
+  const FADE = 28;         // px of the strip's edge fades (workbench.css), which a shown tab keeps clear of
+  const ICON_HOME = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 7.2L8 2.8l5.5 4.4M4 6.2v7.3h3V10h2v3.5h3V6.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICON_X = '<svg viewBox="0 0 16 16" width="10" height="10"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+  const ICON_PLUS = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  const ICON_MORE = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICON_TICKET = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h11v2a1.5 1.5 0 000 3v2h-11v-2a1.5 1.5 0 000-3z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M10 4.5v7" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.2 1.3"/></svg>';
+  const ICON_TERM = '<svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M4.5 6l2 2-2 2M8.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
+  const ICON_THEME = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M8 2.5a5.5 5.5 0 010 11z" fill="currentColor"/></svg>';
+  const ICON_PR = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><path d="M4.5 5v6M11.5 11V6.5a2 2 0 00-2-2H7.5M9 3l-1.5 1.5L9 6"/></svg>';
+  const ICON_MAIN = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>';
+  const ICON_PULL = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.5v7M5 6.8L8 9.8l3-3M3.5 13h9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  // A page opened on a deep link shows its project. Otherwise the tab shown before returns: the URL
+  // of a reloaded page names its open file too, but that is no reason to leave the dashboard.
+  const nav = performance.getEntriesByType('navigation')[0];
+  const bootLink = !(nav && (nav.type === 'reload' || nav.type === 'back_forward')) && /(^#|&)(p|f|tour)=/.test(location.hash);
+
+  let open = wbutil.cleanTabs(store.get('ws.open', [])); // [{path, key?}] in strip order
+  let shown = wbutil.storedShown(store.get('ws.active', null), DASH); // the highlighted tab: DASH or a path
+  let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
+  let current = null;   // the workspace below the dashboard (a path), null without one
+  let tabs = [];        // open, matched with S.projects (wbutil.reconcileTabs)
+  let loaded = false;   // S.projects has arrived, so tab states mean something
+  let booting = true;   // until cb:ready: the boot switch only loads; cb:ready settles the strip
+  let quiet = false;    // the running switchProject was started here: its cb:project changes no tab
+  let dash = null;      // the last /api/dashboard data
+  let spaces = null;    // wbutil.spacesSig of it
+  let dragging = null;  // path of the tab being dragged
+  let watchTimer = 0, lastLoad = 0, announced = '', lastHTML = '', lastWait = '', revealed = null;
+  const counts = new Map();        // path → changed files, once the Changes list of the workspace loaded
+  const pendingSince = new Map();  // path → when its tab was first seen pending, 0 for one the page restored: the first board lists its sessions
+  const busy = new Map();          // path → {label, at}: a Resume or Restart of its ticket session on its way
+  const noConversation = new Set(); // ids of exited sessions the server found no conversation to resume for
+  const taskSpaces = new Map();    // path → TASK.md's title: the task spaces, workspaces whose root holds TASK.md (GET /api/taskspaces)
+  const taskMarks = new Map();     // path → title: task spaces made on this page, until the server lists them
+  let taskAsk = null, taskOff = false; // GET /api/taskspaces on its way; the server has no such route
+  const askSpaces = new Map();     // path → its mark: the ask spaces, PR and main workspaces (GET /api/askspaces)
+  const askMarks = new Map();      // path → mark: ask spaces opened on this page, until the server lists them
+  let askAsk = null, askOff = false; // GET /api/askspaces on its way; the server has no such route
+  let askKnown = false;              // the server told which workspaces are ask spaces (askTold)
+
+  const bar = $('#wsbar');
+  bar.innerHTML = `<div class="ws-tab ws-dash" data-ws="${DASH}">${ICON_HOME}<span class="ws-name">Dashboard</span><span class="ws-badge hidden"></span></div>`
+    + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="All Workspace Tabs">${ICON_MORE}</button>`
+    + `<button class="ws-add" data-menu title="Open a workspace, start a ticket session or a terminal, pick the theme">${ICON_PLUS}</button>`;
+  const strip = $('.ws-tabs', bar), dashTab = $('.ws-dash', bar), badge = $('.ws-badge', bar), more = $('.ws-more', bar);
+
+  const tilde = p => p.replace(/^\/(Users|home)\/[^/]+/, '~');
+  const tab = path => tabs.find(t => t.path === path);
+  const isOpen = path => open.some(t => t.path === path);
+
+  function reconcile() {
+    tabs = wbutil.reconcileTabs(open, S.projects);
+    if (loaded) open = wbutil.storedTabs(tabs);
+    const now = Date.now();
+    for (const t of tabs) if (t.state !== 'pending') pendingSince.delete(t.path); else if (!pendingSince.has(t.path)) pendingSince.set(t.path, loaded ? now : 0);
+  }
+
+  function persist() {
+    store.set('ws.open', wbutil.storedTabs(tabs));
+    store.set('ws.active', shown);
+  }
+
+  // phaseOf tells what a pending tab waits on (wbutil.pendingState), plus two turns only this page
+  // knows: 'busy' while a Resume or Restart it sent has not shown on the dashboard yet, and no
+  // phase while a new tab's session, and with it a new ticket on the board, may not have shown yet.
+  function phaseOf(t) {
+    const st = wbutil.pendingState(dash, t);
+    const b = busy.get(t.path);
+    if (b) {
+      const tm = st.session && st.session.tmux;
+      if (st.phase !== 'live' && !(st.phase === 'exited' && tm && tm.deadTime * 1000 >= b.at - 1000) && Date.now() < b.at + BUSY_WAIT) return { phase: 'busy', label: b.label };
+      busy.delete(t.path);
+    }
+    const unseen = st.phase === 'none' || (st.phase === 'cleaned' && !st.status);
+    if (unseen && Date.now() - (pendingSince.get(t.path) || 0) < NONE_GRACE) return { phase: '' };
+    return st;
+  }
+
+  // awaited reports whether a ticket session may be creating the workspace of a pending tab.
+  const awaited = () => loaded && tabs.some(t => t.state === 'pending' && ['', 'live', 'busy'].includes(phaseOf(t).phase));
+
+  // cleaned reports a pending tab that waits on nothing, its ticket finished or off the board and
+  // its workspace gone: it looks gone.
+  const cleaned = t => loaded && t.state === 'pending' && phaseOf(t).phase === 'cleaned';
+  const look = t => (cleaned(t) ? 'gone' : t.state);
+
+  // ---- rendering
+
+  function render() {
+    const waiting = dash ? (Array.isArray(dash.sessions) ? dash.sessions : []).filter(s => s && s.state === 'waiting').length : 0;
+    dashTab.classList.toggle('active', shown === DASH);
+    dashTab.title = waiting ? `Dashboard: ${waiting} session${waiting === 1 ? ' waits' : 's wait'} for you` : 'Dashboard: all sessions and tickets';
+    badge.textContent = waiting || '';
+    badge.classList.toggle('hidden', !waiting);
+    const html = tabs.map(tabHTML).join('');
+    if (html !== lastHTML) {
+      const left = strip.scrollLeft;
+      strip.innerHTML = lastHTML = html;
+      strip.scrollLeft = left;
+    }
+    if (shown !== revealed) { // bring a newly shown tab into view, clear of the edge fades, leaving manual scrolling alone otherwise
+      revealed = shown;
+      const el = [...strip.children].find(c => c.dataset.ws === shown);
+      if (el) {
+        const er = el.getBoundingClientRect(), sr = strip.getBoundingClientRect();
+        if (er.left < sr.left + FADE) strip.scrollLeft -= sr.left + FADE - er.left;
+        else if (er.right > sr.right - FADE) strip.scrollLeft += er.right - sr.right + FADE;
+      }
+    }
+    syncOverflow();
+  }
+
+  // syncOverflow fades the edges of the strip that hide tabs and shows the button listing them all.
+  function syncOverflow() {
+    const o = wbutil.overflow(strip.scrollLeft, strip.clientWidth, strip.scrollWidth);
+    more.classList.toggle('hidden', !o.over);
+    strip.classList.toggle('fade-l', o.left);
+    strip.classList.toggle('fade-r', o.right);
+  }
+
+  function tabHTML(t) {
+    const st = loaded ? wbutil.workspaceStatus(dash, t) : '';
+    const title = wbutil.ticketTitle(dash, t.key);
+    const n = counts.get(t.path);
+    const cls = ['ws-tab'];
+    if (loaded && t.state !== 'open') cls.push('ws-' + look(t));
+    if (t.path === shown) cls.push('active');
+    if (t.path === dragging) cls.push('dragging');
+    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}" title="${esc(tip(t, st, title, n))}">`
+      + (st ? `<span class="ws-dot ${st}"></span>` : '')
+      + `<span class="ws-name">${esc(t.key || t.name)}</span>`
+      + (taskSpaces.has(t.path) ? '<span class="tw-mark">task</span>' : '')
+      + (askSpaces.has(t.path) ? '<span class="as-mark">ask</span>' : '')
+      + (title ? `<span class="ws-title">${esc(title)}</span>` : '')
+      + (n ? `<span class="ws-count">${n.toLocaleString()}</span>` : '')
+      + `<span class="ws-close" title="Close Tab (its sessions keep running)">${ICON_X}</span></div>`;
+  }
+
+  function tip(t, st, title, n) {
+    if (loaded && t.state === 'pending') return waitView(t).text;
+    if (loaded && t.state === 'gone') return `${tilde(t.path)} is no longer a project: close the tab, or bring the workspace back`;
+    const task = taskSpaces.has(t.path) && `Task space${taskSpaces.get(t.path) ? ': ' + taskSpaces.get(t.path) : ''} (its agent works from TASK.md)`;
+    const ask = askSpaces.has(t.path) && (typeof askspaceutil === 'object' ? askspaceutil.tip(askSpaces.get(t.path)) : 'Ask space');
+    return [tilde(t.path), title, task, ask, st && `Sessions: ${st === 'turn' ? 'your turn' : st}`, n != null && `${n.toLocaleString()} changed file${n === 1 ? '' : 's'}`].filter(Boolean).join('\n');
+  }
+
+  // loadTaskSpaces asks which workspaces are task spaces, one request at a time; the ones made on this
+  // page stay marked until the server lists them, and a server without the route is asked no more.
+  function loadTaskSpaces() {
+    if (taskOff || taskAsk) return;
+    taskAsk = fetch('/api/taskspaces').then(async res => {
+      if (res.status === 404) { taskOff = true; return; }
+      if (!res.ok) return;
+      const listed = await res.json();
+      const next = new Map((Array.isArray(listed) ? listed : []).filter(x => x && typeof x.path === 'string').map(x => [x.path, String(x.title || '')]));
+      for (const [path, title] of taskMarks) if (next.has(path)) taskMarks.delete(path); else next.set(path, title);
+      if (next.size === taskSpaces.size && [...next].every(([path, title]) => taskSpaces.get(path) === title)) return;
+      taskSpaces.clear();
+      for (const [path, title] of next) taskSpaces.set(path, title);
+      render();
+    }).catch(() => {}).finally(() => { taskAsk = null; });
+  }
+
+  // loadAskSpaces asks which workspaces are ask spaces, as loadTaskSpaces asks for the task spaces,
+  // and tells cb:askspaces when that changed, or as the first answer makes them known (askTold).
+  function loadAskSpaces() {
+    if (askOff || askAsk) return;
+    askAsk = fetch('/api/askspaces').then(async res => {
+      if (res.status === 404) { askOff = true; askTold(false); return; }
+      if (!res.ok) return;
+      const listed = await res.json();
+      const next = new Map((Array.isArray(listed) ? listed : []).filter(x => x && typeof x.path === 'string').map(x => [x.path, x]));
+      for (const [path, mark] of askMarks) if (next.has(path)) askMarks.delete(path); else next.set(path, mark);
+      const changed = JSON.stringify([...next]) !== JSON.stringify([...askSpaces]);
+      if (changed) {
+        askSpaces.clear();
+        for (const [path, mark] of next) askSpaces.set(path, mark);
+        render();
+      }
+      askTold(changed);
+    }).catch(() => {}).finally(() => { askAsk = null; });
+  }
+
+  // askTold takes the server's answer on the ask spaces, which makes them known (askKnown): until
+  // the first, a workspace with no mark may still turn out to be one. cb:askspaces tells that they
+  // changed, or that they are known now.
+  function askTold(changed) {
+    const first = !askKnown;
+    askKnown = true;
+    if (changed || first) emit('askspaces');
+  }
+
+  // waitView says why a workspace has no project, and what can be done about it: {html} for the
+  // editor area, with buttons, {text} for the tab's tooltip, and {brief, lead} (plain text and a
+  // spinner or dot) for the narrow places, the project tree and the Changes view.
+  function waitView(t) {
+    const name = t.key || t.name, where = `<code>${esc(tilde(t.path))}</code>`, key = `<b>${esc(name)}</b>`;
+    const btn = (act, label, primary) => `<button class="tbtn${primary ? ' primary' : ''}" data-act="${act}">${label}</button>`;
+    const close = btn('close', 'Close Tab');
+    const spin = '<span class="spin"></span>', dot = '<span class="ws-wait-dot"></span>';
+    const view = (lead, msg, sub, btns, brief) => ({
+      lead, brief,
+      text: msg.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'),
+      html: `<div class="ws-wait-msg"><div>${lead}${msg}</div>${sub ? `<div class="ws-wait-sub">${sub}</div>` : ''}${btns ? `<div class="ws-wait-btns">${btns}</div>` : ''}</div>`,
+    });
+    if (t.state === 'gone') return view('', `${where} is no longer a project`, 'Its directory was deleted, or it left the project list.', close, `${name} is no longer a project`);
+    const ph = phaseOf(t), s = ph.session, term = s && s.tmux && s.tmux.session ? btn('terminal', 'Show Terminal') : '';
+    switch (ph.phase) {
+      case 'busy':
+        return view(spin, `${ph.label} the ticket session of ${key}…`, '', '', `${ph.label} the ticket session of ${name}…`);
+      case 'exited': {
+        const resumable = !!s.resume && !noConversation.has(s.id || s.tmux.session);
+        return view('', `The ticket session of ${key} exited (${esc(wbutil.exitText(s))}) before creating ${where}`,
+          resumable ? 'Resume continues its conversation; Restart starts the ticket over.' : 'It never started a conversation, so there is nothing to resume; Restart starts the ticket over.',
+          (resumable ? btn('resume', 'Resume', true) : '') + btn('restart', 'Restart', !resumable) + term + close,
+          `The ticket session of ${name} exited before creating its workspace`);
+      }
+      case 'none':
+        return view('', `No ticket session is running for ${key}, so nothing creates ${where}`, '', btn('start', 'Start Session…', true) + close, `No ticket session is running for ${name}`);
+      case 'cleaned': {
+        const running = !s ? '' : dashutil.ownsTicket(s, t.key) ? 'Its ticket session is still running.' : 'One of its sessions is still running.';
+        return view('', wbutil.cleanedText(key, ph.status), running, btn('close', 'Close Tab', true) + term, wbutil.cleanedText(name, ph.status));
+      }
+    }
+    if (s && s.state === 'waiting') return view(dot, `The ticket session of ${key} is waiting for you${s.detail ? ` (${esc(s.detail)})` : ''}`, `It creates ${where} once it can go on.`, term, `The ticket session of ${name} is waiting for you`);
+    return view(spin, `Waiting for ${where} — the ticket session creates it`, '', term, `Waiting for the workspace of ${name}`);
+  }
+
+  // syncWait covers the editor area while the current workspace has no project yet (or any more),
+  // and says why in the project tree too.
+  function syncWait() {
+    const t = current && loaded ? tab(current) : null;
+    let el = $('#wsWait');
+    if (!t || t.state === 'open') { if (el) el.remove(); return; }
+    const w = waitView(t);
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'wsWait';
+      el.className = 'ws-wait';
+      el.addEventListener('click', waitAction);
+      $('#editorWrap').appendChild(el);
+      lastWait = '';
+    }
+    if (w.html !== lastWait) el.innerHTML = lastWait = w.html;
+    const tree = $('#tree'), msg = tree.querySelector('.tree-msg[data-wait]'), sig = w.lead + w.brief;
+    if (S.pid == null && (!msg || msg.dataset.wait !== sig)) {
+      tree.innerHTML = `<div class="tree-msg" data-wait="${esc(sig)}">${w.lead}${esc(w.brief)}</div>`;
+    }
+  }
+
+  function waitAction(e) {
+    const b = e.target.closest('[data-act]');
+    const t = b && current ? tab(current) : null;
+    if (!t) return;
+    const s = t.state === 'pending' ? phaseOf(t).session : null;
+    switch (b.dataset.act) {
+      case 'close': close(t.path); break;
+      case 'resume': if (s && s.tmux) resume(t, s); break;
+      case 'restart': restart(t); break;
+      case 'terminal': if (s && s.tmux) callOut('term', 'show', s.tmux.session); break;
+      case 'start': callOut('dash', 'newTicketSession', t.key); break;
+    }
+  }
+
+  // ---- a pending tab's ticket session: Resume, Restart
+
+  // post sends a session request as JSON: {ok, status, json, error}, also when the network fails.
+  async function post(path, body) {
+    try {
+      const res = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (res.status === 401) { location.href = '/login.html' + location.hash; return { ok: false, status: 401, json: null, error: 'unauthorized' }; }
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* a plain error message */ }
+      return { ok: res.ok, status: res.status, json, error: (json && json.error) || text.trim() || res.statusText };
+    } catch (err) {
+      return { ok: false, status: 0, json: null, error: err.message };
+    }
+  }
+
+  const refreshDash = () => { if (CB.dash && typeof CB.dash.refresh === 'function') CB.dash.refresh(); };
+
+  // resume restarts claude on the exited ticket session's conversation. Without one (the server
+  // says no-conversation) the tab offers Restart alone.
+  async function resume(t, s) {
+    const name = s.tmux.session;
+    busy.set(t.path, { label: 'Resuming', at: Date.now() });
+    syncWait();
+    const r = await post('sessions/resume', { name });
+    if (!r.ok) {
+      busy.delete(t.path);
+      if (r.status === 409 && r.json && r.json.error === 'no-conversation') noConversation.add(s.id || name);
+      else toast(`Cannot resume ${name}: ${r.error}`, 6000);
+      syncWait();
+      return;
+    }
+    callOut('term', 'show', name);
+    refreshDash();
+  }
+
+  // restart starts the ticket session over, replacing its dead pane.
+  async function restart(t) {
+    busy.set(t.path, { label: 'Restarting', at: Date.now() });
+    syncWait();
+    const { cols, rows } = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : { cols: 120, rows: 32 };
+    const r = await post('sessions/ticket', { ticket: t.key, cols, rows, replace: true });
+    const name = (r.json && r.json.name) || '';
+    if (!r.ok) {
+      busy.delete(t.path);
+      syncWait();
+      if (r.status !== 409 || !name) { toast(`Cannot restart ${t.key}: ${r.error}`, 6000); return; }
+      if (r.json.dead !== false) { toast(`Cannot restart ${t.key}: the server kept its exited session ${name}`, 6000); return; }
+      toast(`${t.key} already has a running session; showing it`);
+    }
+    if (name) callOut('term', 'show', name);
+    refreshDash();
+  }
+
+  // announce emits cb:workspace whenever the current workspace, or its project, changes.
+  function announce() {
+    const ws = CB.ws.active();
+    const sig = JSON.stringify(ws);
+    if (!ws || sig === announced) return;
+    announced = sig;
+    emit('workspace', ws);
+  }
+
+  // setDash shows the dashboard over the workspace, or hides it; dashboard.js draws it. The board
+  // takes the keyboard, which would otherwise stay with the hidden editor.
+  function setDash(on) {
+    if (CB.dash && typeof CB.dash[on ? 'show' : 'hide'] === 'function') callOut('dash', on ? 'show' : 'hide');
+    else $('#dash').classList.toggle('hidden', !on); // dashboard.js missing: an empty cover at least
+    const d = $('#dash');
+    if (on && !d.contains(document.activeElement)) d.focus({ preventScroll: true });
+  }
+
+  function setShown(id) {
+    shown = id;
+    setDash(id === DASH);
+    persist(); render(); syncWait(); announce();
+  }
+
+  // ---- switching, opening and closing
+
+  // switchTo switches the project for a tab this script shows; its cb:project changes no tab.
+  function switchTo(pid) {
+    quiet = true;
+    try { return switchProject(pid, { restore: true }); } finally { quiet = false; }
+  }
+
+  // activate shows a tab: the dashboard over the current workspace, or a workspace, switching to its
+  // project (a pending or gone workspace has none to switch to).
+  async function activate(id) {
+    const t = id === DASH ? null : tab(id);
+    if (id !== DASH && (!t || !loaded)) return;
+    booting = false; restoreTo = null;
+    if (!t) { setShown(DASH); return; }
+    current = t.path;
+    setShown(t.path);
+    if (t.state === 'open') { if (t.pid !== S.pid) await switchTo(t.pid); }
+    else if (S.pid != null) await switchTo(null);
+    else renderProjectWidgets(); // from one workspace without a project to another: name this one
+  }
+
+  function addTab(path, key) {
+    if (isOpen(path)) return;
+    open = wbutil.insertTab(open, key ? { path, key } : { path }, current);
+    reconcile();
+  }
+
+  // closeTabs removes tabs, showing show instead if the shown one goes, and tells cb:workspace-closed
+  // for each. The workspaces' sessions keep running.
+  function closeTabs(paths, show) {
+    const gone = new Set(paths.filter(isOpen));
+    if (!gone.size) return;
+    open = open.filter(t => !gone.has(t.path));
+    for (const p of gone) { counts.delete(p); busy.delete(p); }
+    reconcile();
+    if (gone.has(current)) current = null;
+    if (gone.has(shown)) {
+      if (show && isOpen(show)) activate(show); else setShown(DASH);
+    } else { persist(); render(); syncWait(); }
+    watch();
+    for (const path of gone) emit('workspace-closed', { path });
+  }
+
+  // close removes a tab, showing its neighbour if it was shown.
+  function close(path) {
+    if (isOpen(path)) closeTabs([path], wbutil.neighbour(open.map(t => t.path), path));
+  }
+
+  // watch reloads the project list every so often while the page shows, so a workspace deleted
+  // (its ticket cleaned up) or created meanwhile changes its tab: more often while a ticket session is
+  // creating one.
+  function watch() {
+    clearTimeout(watchTimer);
+    if (!loaded || document.hidden) return;
+    watchTimer = setTimeout(reload, awaited() ? FAST_POLL : SLOW_POLL);
+  }
+
+  function reload() {
+    clearTimeout(watchTimer);
+    lastLoad = Date.now();
+    loadProjects().catch(() => {}).finally(watch);
+  }
+
+  function dragTab(e, path) {
+    const x0 = e.clientX;
+    let moved = false;
+    const move = ev => {
+      if (!moved && Math.abs(ev.clientX - x0) < 5) return;
+      if (!moved) { moved = true; dragging = path; document.body.classList.add('ws-dragging'); }
+      // The tab goes before the first other tab whose middle is right of the pointer
+      const others = [...strip.children].filter(el => el.dataset.ws !== path);
+      let i = others.findIndex(el => { const r = el.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
+      if (i < 0) i = others.length;
+      const next = wbutil.placeTab(open, path, i);
+      if (next.some((t, k) => t.path !== open[k].path)) { open = next; reconcile(); }
+      render();
+    };
+    const up = () => {
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', up);
+      if (!moved) return;
+      dragging = null;
+      document.body.classList.remove('ws-dragging');
+      persist(); render();
+    };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  }
+
+  // ---- menus: "+", all tabs, a tab's own
+
+  // callAsk calls the ask spaces' API (CB.askSpace, askspace.js); its errors stay its own.
+  function callAsk(fn, ...args) {
+    const api = CB.askSpace;
+    if (!api || typeof api[fn] !== 'function') { toast('Ask spaces are not available'); return; }
+    try { api[fn](...args); } catch (err) { console.error(err); }
+  }
+
+  // callOut calls the dashboard's or the terminal's API (CB.dash, CB.term); their errors stay theirs.
+  function callOut(ns, fn, ...args) {
+    const api = CB[ns];
+    if (!api || typeof api[fn] !== 'function') { toast(ns === 'dash' ? 'Ticket sessions are not available' : 'Terminals are not available'); return; }
+    try { api[fn](...args); } catch (err) { console.error(err); }
+  }
+
+  const mi = (icon, label, sub) => `<span class="mcheck ws-mi">${icon}</span><span>${label}</span>${sub ? `<span class="msub">${sub}</span>` : ''}`;
+
+  // openAddMenu shows the strip's + menu, its items as wbutil.addMenuItems names them.
+  function openAddMenu(anchor) {
+    const items = {
+      workspace: { html: mi(ICON_FOLDER, 'Open Workspace', '▸'), action: () => { openWorkspaceMenu(anchor); return true; } },
+      main: { html: mi(ICON_MAIN, 'Open Main Workspace…'), title: 'The latest main of the repos you pick, beside an agent that answers how the code works', action: () => callAsk('openMain') },
+      pr: { html: mi(ICON_PR, 'Open PR Workspace…'), title: 'A pull request at its head, compared with its base, beside an agent that answers questions about it', action: () => callAsk('openPR') },
+      ticket: { html: mi(ICON_TICKET, 'New Ticket Session…'), title: wbutil.newTicketTitle(), action: () => callOut('dash', 'newTicketSession') },
+      terminal: { html: mi(ICON_TERM, 'New Terminal'), title: 'A shell in the current workspace', action: () => callOut('term', 'newSession', 'shell') },
+      theme: { html: mi(ICON_THEME, 'Theme', esc(themes.name(themes.current())) + ' ▸'), title: 'The colours of Workbench, its editors and its terminals', action: () => { openThemeMenu(anchor); return true; } },
+    };
+    showMenu(anchor, wbutil.addMenuItems().map(name => name === 'sep' ? 'sep' : items[name]));
+  }
+
+  // openThemeMenu lists the colour themes (theme.js), in place of the "+" menu.
+  function openThemeMenu(anchor) {
+    const items = [{ html: mi('‹', 'Theme'), action: () => { openAddMenu(anchor); return true; } }, 'sep'];
+    for (const t of themes.LIST) items.push({ html: `<span class="mcheck">${t.id === themes.current() ? '✓' : ''}</span><span>${esc(t.name)}</span>`, action: () => { CB.theme.set(t.id); } });
+    showMenu(anchor, items);
+  }
+
+  // openWorkspaceMenu lists the projects without a tab, in place of the "+" menu.
+  function openWorkspaceMenu(anchor) {
+    const lc = s => s.toLowerCase();
+    const items = [{ html: mi('‹', 'Open Workspace'), action: () => { openAddMenu(anchor); return true; } }, 'sep'];
+    const rest = S.projects.filter(p => !isOpen(p.path)).sort((a, b) => lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0);
+    for (const p of rest) items.push({
+      html: `<span class="mcheck"></span><span class="pbadge" style="background:${projectColor(p.name)}">${esc(projectInitials(p.name))}</span><span>${esc(p.name)}</span><span class="msub">${esc(tilde(p.path))}</span>`,
+      title: p.path,
+      action: () => { CB.ws.open(p.path); },
+    });
+    if (!rest.length) items.push({ html: '<span class="mcheck"></span><span class="msub">Every workspace has a tab</span>', action: () => true });
+    showMenu(anchor, items);
+  }
+
+  // openTabsMenu lists every tab, for picking one the strip has scrolled out of view.
+  function openTabsMenu(anchor) {
+    const check = id => `<span class="mcheck">${id === shown ? '✓' : ''}</span>`;
+    const items = [{ html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
+    for (const t of tabs) {
+      const st = loaded ? wbutil.workspaceStatus(dash, t) : '', title = wbutil.ticketTitle(dash, t.key);
+      items.push({
+        html: `${check(t.path)}<span class="ws-mi">${st ? `<span class="ws-dot ${st}"></span>` : ''}</span><span class="${loaded && t.state !== 'open' ? 'ws-mi-' + look(t) : ''}">${esc(t.key || t.name)}</span>${title ? `<span class="msub">${esc(title)}</span>` : ''}`,
+        title: tilde(t.path),
+        action: () => { activate(t.path); },
+      });
+    }
+    showMenu(anchor, items);
+  }
+
+  // tabMenu is a workspace tab's right-click menu: Ticket details for a workspace that has a ticket,
+  // which shows it with its Ticket tab in the right panel (app.js), and Pull In Latest Main… for a
+  // ticket's space (changes.js), then closing tabs.
+  function tabMenu(el) {
+    const path = el.dataset.ws, paths = open.map(t => t.path);
+    const others = paths.filter(p => p !== path), right = paths.slice(paths.indexOf(path) + 1);
+    const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
+    const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
+    if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull In Latest Main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it (${wbprofile.opLabel('pullMain', key)} …)`, action: () => CB.pullMain.open(path) });
+    if (items.length) items.push('sep');
+    items.push({ html: '<span class="mcheck"></span><span>Close Tab</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
+    if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close Other Tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });
+    if (right.length) items.push({ html: '<span class="mcheck"></span><span>Close Tabs to the Right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) });
+    if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean Up Space…</span>', title: 'Remove its worktrees and its folder; the clones stay', action: () => callAsk('cleanUp', path) });
+    showMenu(el, items);
+  }
+
+  // ticketDetails shows a workspace and its ticket's details, the right panel's Ticket tab, which the
+  // workspace offers once it shows (activate tells cb:workspace before it awaits the project).
+  function ticketDetails(path) {
+    activate(path);
+    if (CB.rp) CB.rp.show('ticket');
+  }
+
+  // ---- events
+
+  bar.addEventListener('mousedown', e => {
+    const el = e.target.closest('.ws-tab');
+    if (!el) return;
+    const id = el.dataset.ws;
+    if (e.button === 1) { e.preventDefault(); if (id !== DASH) close(id); return; }
+    if (e.button !== 0) return;
+    if (e.target.closest('.ws-close')) { close(id); return; }
+    if (id === DASH) e.preventDefault(); // the click would take back the focus the board gets
+    activate(id);
+    if (id !== DASH) dragTab(e, id);
+  });
+  bar.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
+  bar.addEventListener('contextmenu', e => {
+    const el = e.target.closest('.ws-tab');
+    if (!el || el.dataset.ws === DASH) return;
+    e.preventDefault();
+    tabMenu(el);
+  });
+  $('.ws-add', bar).addEventListener('click', e => {
+    reload(); // workspaces discovered since, for Open Workspace
+    openAddMenu(e.currentTarget);
+  });
+  more.addEventListener('click', e => openTabsMenu(e.currentTarget));
+  strip.addEventListener('wheel', e => { if (e.deltaY) { strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+  strip.addEventListener('scroll', syncOverflow, { passive: true });
+  const resized = new ResizeObserver(syncOverflow);
+  resized.observe(strip);
+  resized.observe(bar);
+
+  addEventListener('focus', () => { if (loaded && Date.now() - lastLoad > 2000) reload(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(watchTimer); else if (loaded) reload(); });
+  // Every change is stored as it happens; a page going away stores the strip once more
+  addEventListener('pagehide', persist);
+
+  CB.on('projects', () => {
+    const before = current && tab(current);
+    const wasOpen = !!before && before.state === 'open';
+    loaded = true;
+    loadTaskSpaces();
+    loadAskSpaces();
+    reconcile();
+    const t = current && tab(current);
+    if (t && !booting) {
+      // The workspace a ticket session was creating appeared: switch to it
+      if (t.state === 'open' && !wasOpen && t.pid !== S.pid) switchTo(t.pid);
+      // Its directory went away: leave the project the server dropped, as for a workspace to come
+      else if (t.state !== 'open' && S.pid != null && !proj()) switchTo(null);
+    }
+    persist(); render(); syncWait(); announce(); watch();
+  });
+
+  // Opening a project anywhere (project menu, deep link, Back, walkthrough) shows its tab
+  CB.on('project', d => {
+    const p = d && d.pid ? S.projects.find(x => x.id === d.pid) : null;
+    if (!p) return;
+    if (booting || quiet) { current = p.path; render(); syncWait(); announce(); return; }
+    addTab(p.path);
+    current = p.path;
+    setShown(p.path);
+  });
+
+  CB.on('project-loaded', syncWait);
+
+  CB.on('changes', () => {
+    const p = proj();
+    if (!p || !S.changes) return; // a switch only reset them; the count stays until the new list
+    const n = S.changes.files.length + (Array.isArray(S.changes.deleted) ? S.changes.deleted.length : 0);
+    if (counts.get(p.path) !== n) { counts.set(p.path, n); render(); }
+  });
+
+  // The dashboard tells the tabs' session states, and a ticket workspace appearing, turning into a
+  // project or going away before the next reload would
+  CB.on('dashboard', d => {
+    dash = d && d.data !== undefined ? d.data : d || null;
+    const sig = wbutil.spacesSig(dash);
+    if (loaded && spaces !== null && sig !== spaces) reload();
+    spaces = sig;
+    render(); syncWait();
+  });
+
+  // Boot only loaded a project; now show the tab the page showed before, else that project's. The
+  // URL of a reloaded page names its last open file, which may be another tab's.
+  CB.on('ready', () => {
+    if (!booting) return; // a tab was picked meanwhile
+    booting = false;
+    const want = restoreTo, p = proj();
+    restoreTo = null;
+    const t = want && want !== DASH ? tab(want) : null;
+    if (want === DASH) { current = p && isOpen(p.path) ? p.path : null; setShown(DASH); }
+    else if (t && (t.state !== 'open' || !p || t.pid !== p.id)) activate(t.path);
+    else if (p) { addTab(p.path); current = p.path; setShown(p.path); }
+    else setShown(DASH);
+  });
+
+  // The dashboard comes back as soon as the profile is in (cb:profile), which its views are drawn by,
+  // still before the first project loads, so the editor doesn't flash first
+  CB.on('profile', () => { if (booting && restoreTo === DASH) setDash(true); });
+
+  CB.chords.push({
+    match: e => e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal'),
+    run: e => { const id = wbutil.cycle([DASH, ...open.map(t => t.path)], shown, e.code === 'BracketRight' ? 1 : -1); if (id) activate(id); },
+  });
+  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace tab'], ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running']);
+
+  CB.ws = {
+    // active is the current workspace, the one below the dashboard while that shows: {path, pid, key}
+    // (pid null while a ticket session is still creating it), or null without one.
+    active() {
+      const t = current && tab(current);
+      return t ? { path: t.path, pid: t.pid, key: t.key || null } : null;
+    },
+    // open adds a tab for a workspace path and, unless activate is false, shows it. A ticket
+    // workspace that is not a project yet waits for discovery, like openTicket's.
+    open(path, { activate: show = true } = {}) {
+      if (typeof path !== 'string' || !path.startsWith('/')) return undefined;
+      path = path.replace(/(.)\/+$/, '$1');
+      const known = S.projects.some(p => p.path === path);
+      if (!isOpen(path)) { addTab(path, known ? '' : wbutil.spaceKey(path)); persist(); render(); watch(); }
+      if (loaded && !known) reload(); // maybe discovered since
+      return show ? activate(path) : undefined;
+    },
+    // openTicket adds a pending tab for a ticket's workspace (path, or where the others are) and
+    // shows it; it turns into a normal tab once the ticket session created the workspace.
+    openTicket(ticket, path) {
+      const key = wbutil.ticketKey(ticket);
+      if (!key) return undefined;
+      path = typeof path === 'string' && path.startsWith('/') ? path.replace(/(.)\/+$/, '$1') : wbutil.spacePath(key, dash, S.projects);
+      if (!path) { toast(`Cannot tell where the workspace of ${key} goes`); return undefined; }
+      const t = open.find(x => x.path === path);
+      if (!t) addTab(path, key);
+      else if (!S.projects.some(p => p.path === path)) { t.key = key; reconcile(); } // a gone tab waits again
+      pendingSince.set(path, Date.now()); // its session may be brand new
+      persist(); render(); syncWait(); watch();
+      return activate(path);
+    },
+    // list is the tabs in strip order: {path, pid, key, name, state: 'open' | 'pending' | 'gone',
+    // cleaned, note}, cleaned telling a pending one that waits on nothing, as its ticket finished or
+    // left the board, and note saying in a line why a pending or gone workspace has no project (''
+    // for open).
+    list: () => tabs.map(t => ({ path: t.path, pid: t.pid, key: t.key || null, name: t.name, state: t.state, cleaned: cleaned(t), note: loaded && t.state !== 'open' ? waitView(t).brief : '' })),
+    // close removes a workspace's tab, showing its neighbour; its sessions keep running.
+    close: path => { if (isOpen(path)) close(path); },
+    // showDashboard shows the Dashboard's tab, as a click on it does.
+    showDashboard: () => { activate(DASH); },
+    // isTask reports whether a workspace is a task space, its root holding TASK.md: its tab has the
+    // task mark, and the first time it shows the right panel opens on its agent (app.js).
+    isTask: path => taskSpaces.has(path),
+    // taskTitle is the title of a task space's task (TASK.md's first heading), '' for none
+    taskTitle: path => taskSpaces.get(path) || '',
+    // markTask makes a workspace a task space before GET /api/taskspaces lists it, for one just made
+    // (taskwork.js), with the title of its task.
+    markTask(path, title = '') {
+      if (typeof path !== 'string' || !path.startsWith('/')) return;
+      taskMarks.set(path, String(title));
+      taskSpaces.set(path, String(title));
+      render();
+    },
+    // isAsk reports whether a workspace is an ask space, a PR or main workspace (askspace.js): its
+    // tab has the ask mark, and the first time it shows the right panel opens on its agent (app.js).
+    isAsk: path => askSpaces.has(path),
+    // askSpace is an ask space's mark as GET /api/askspaces lists it ({kind, url, title, base,
+    // trees…}), null for another workspace.
+    askSpace: path => askSpaces.get(path) || null,
+    // askKnown reports whether the server told which workspaces are ask spaces yet (GET /api/askspaces
+    // answered, or has no such route): until then askSpace's null may be a mark still to come.
+    askKnown: () => askKnown,
+    // markAsk makes a workspace an ask space before GET /api/askspaces lists it, for one just opened
+    // (askspace.js), with its mark.
+    markAsk(path, mark = {}) {
+      if (typeof path !== 'string' || !path.startsWith('/')) return;
+      const m = mark && typeof mark === 'object' ? { ...mark, path } : { path };
+      askMarks.set(path, m);
+      askSpaces.set(path, m);
+      render();
+      emit('askspaces');
+    },
+  };
+
+  reconcile();
+  render();
+})();

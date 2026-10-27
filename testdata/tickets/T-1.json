@@ -1,0 +1,17 @@
+{
+  "key": "T-1",
+  "title": "Add the widget",
+  "jira": "https://example.atlassian.net/browse/T-1",
+  "status": "implementing",
+  "started": "2026-10-10",
+  "updated": "2026-10-15T09:00:00Z",
+  "completed": null,
+  "next": "",
+  "notes": "",
+  "repos": {
+    "web": {"branch": "me/T-1", "worktree": "{SPACES}/T-1/web"},
+    "api": {"branch": "me/T-1"}
+  },
+  "sessions": {},
+  "deploy": {}
+}

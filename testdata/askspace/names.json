@@ -1,0 +1,120 @@
+{
+  "about": "Pull request links and the PR spaces they get, and repos and their worktrees' folders: askspace_test.go and test/askspaceutil.test.js both hold askspace.go and web/askspaceutil.js to them. An empty name is a link neither takes.",
+  "prs": [
+    {
+      "url": "https://github.com/acme/api/pull/175",
+      "name": "pr-api-175",
+      "ref": "api#175"
+    },
+    {
+      "url": "https://github.com/acme/codebrowse/pull/12",
+      "name": "pr-codebrowse-12",
+      "ref": "codebrowse#12"
+    },
+    {
+      "url": "https://github.com/acme/My_Repo.JS/pull/9",
+      "name": "pr-my-repo-js-9",
+      "ref": "My_Repo.JS#9"
+    },
+    {
+      "url": "https://github.com/acme/.github/pull/3",
+      "name": "pr-github-3",
+      "ref": ".github#3"
+    },
+    {
+      "url": "https://GitHub.com/acme/api/pull/0175",
+      "name": "pr-api-175",
+      "ref": "api#175",
+      "canonical": "https://github.com/acme/api/pull/175"
+    },
+    {
+      "url": "https://ghe.example.com/team/svc/pull/12",
+      "name": "pr-svc-12",
+      "ref": "svc#12"
+    },
+    {
+      "url": "https://github.com/acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pull/5",
+      "name": "pr-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-5",
+      "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#5"
+    },
+    {
+      "url": "https://github.com/acme/api/pull/999999999",
+      "name": "pr-api-999999999",
+      "ref": "api#999999999"
+    },
+    {
+      "url": "https://github.com/acme/api/pull/1000000000",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/api/pull/0",
+      "name": ""
+    },
+    {
+      "url": "http://github.com/acme/api/pull/1",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/api/pull/1?w=1",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/api/pull/1#issuecomment-2",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/api/pull/1/files",
+      "name": ""
+    },
+    {
+      "url": "https://me@github.com/acme/api/pull/1",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/api/issues/5",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/___/pull/1",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/../pull/1",
+      "name": ""
+    },
+    {
+      "url": "https://github.com/acme/api/pull/-1",
+      "name": ""
+    },
+    {
+      "url": "github.com/acme/api/pull/1",
+      "name": ""
+    },
+    {
+      "url": "",
+      "name": ""
+    }
+  ],
+  "repos": [
+    {
+      "repo": "api",
+      "dir": "api"
+    },
+    {
+      "repo": "codebrowse",
+      "dir": "codebrowse"
+    },
+    {
+      "repo": "My_Repo.JS",
+      "dir": "my-repo-js"
+    },
+    {
+      "repo": "-x-",
+      "dir": "x"
+    },
+    {
+      "repo": "___",
+      "dir": ""
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+❯ Change the page size defaults.
+
+⏺ I need one decision before I change the defaults.
+
+  Claude has a question for you — it shows once you send or clear what you're typing.
+
+──────────────────────────────────────────────────────────────────────────────────────── ultracode ─
+❯ also rename the
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.42
+  2m
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent

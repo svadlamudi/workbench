@@ -1,0 +1,108 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Walkthrough tab, in a browser</title>
+<!-- The browser tests of the Walkthrough tab following a run another started (run.mjs runs it in
+     headless Chrome): walkthrough.js and its helpers as they are, with stubs of what app.js gives
+     it, and the walkthrough routes answered here as Workbench answers them across a restart, each
+     call kept in CALLS. walkcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/walkthrough.css">
+<style>
+  #rpWalk { width: 560px; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="rpWalk"><div id="wtStatus"></div><div id="tSteps"></div><div id="wtChat" data-own-keys></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which walkcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in harness.html.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+
+// Stubs of what app.js gives walkthrough.js: the workspace WT-1 shown, its Walkthrough tab open.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function showBottom() {}
+function focusEditor() {}
+function endTour() {}
+function goStep() {}
+function openFile() { return Promise.resolve(); }
+function basename(p) { return String(p).split('/').pop(); }
+window.LOADED = []; // the walkthroughs the tab opened, as loadTour was asked to
+function loadTour(encoded) { LOADED.push(encoded); return Promise.resolve(); }
+window.S = { projects: [{ id: 'p1', name: 'WT-1', path: '/ws/WT-1' }], pid: 'p1', tour: null, bottomTab: '' };
+function proj() { return S.projects.find(p => p.id === S.pid) || null; }
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  help: [],
+  rp: { visible: () => true, active: () => 'walkthrough', show() {}, maximized: () => false, maximize() {} },
+};
+
+// The walkthrough routes, as Workbench answers them for WT-1. SERVER.running names the generation it
+// runs for the workspace, which GET current names beside SERVER.current, the walkthrough it has. The
+// run r-lost shows its first event, then its stream drops once a case restarts Workbench (restart),
+// which then no longer knows it; r-again, the run Workbench starts again after the restart, writes
+// WRITTEN.
+window.CALLS = [];
+window.WALK = { title: 'Greeting in app', steps: [{ title: 'The greeting', file: 'app/main.go', lines: '3-5', note: 'Says hello.' }] };
+const WRITTEN = { tour: WALK, encoded: 'enc-WT-1', generatedAt: '2026-10-22T20:00:00Z', fingerprint: '5c0dd6951eccfd18', stale: false,
+  sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', agent: 'claude' };
+window.SERVER = { running: 'r-lost', current: null };
+let drop = null;
+window.restart = () => { SERVER.running = null; if (drop) drop(); };
+const answer = (v, status = 200) => new Response(typeof v === 'string' ? v : JSON.stringify(v), { status, headers: { 'Content-Type': typeof v === 'string' ? 'text/plain' : 'application/json' } });
+const sse = events => new TextEncoder().encode(events.map((ev, i) => `id: ${i + 1}\ndata: ${JSON.stringify(ev)}\n\n`).join(''));
+const stream = start => new Response(new ReadableStream({ start }), { headers: { 'Content-Type': 'text/event-stream' } });
+window.fetch = async (url, opts = {}) => {
+  const u = new URL(url, 'http://wb.test'), path = u.pathname.replace(/^\/api\//, ''), job = u.searchParams.get('job');
+  CALLS.push({ method: opts.method || 'GET', path, query: u.search });
+  if (path === 'walkthrough/current') {
+    const running = SERVER.running ? { running: { job: SERVER.running, kind: 'generate' } } : {};
+    return SERVER.current ? answer({ ...SERVER.current, ...running }) : SERVER.running ? answer(running) : new Response(null, { status: 204 });
+  }
+  if (path === 'walkthrough/events' && job === 'r-lost' && SERVER.running === job) {
+    return stream(c => { c.enqueue(sse([{ type: 'status', text: 'Collecting the changes' }])); drop = () => c.close(); });
+  }
+  if (path === 'walkthrough/events' && job === 'r-again') {
+    Object.assign(SERVER, { running: null, current: WRITTEN });
+    return stream(c => {
+      c.enqueue(sse([{ type: 'status', text: 'Collecting the changes' }, { type: 'status', text: 'Checking the walkthrough' }, { type: 'status', text: 'Saved the walkthrough' },
+        { type: 'done', ok: true, tour: WALK, encoded: WRITTEN.encoded, sessionId: WRITTEN.sessionId, generatedAt: WRITTEN.generatedAt }]));
+      c.close();
+    });
+  }
+  if (path === 'walkthrough/events') return answer('unknown job', 404);
+  return answer('404 page not found', 404);
+};
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/wtutil.js"></script>
+<script src="../../web/walkthrough.js"></script>
+<script src="walkcases.js"></script>
+</body></html>

@@ -1,9 +1,9 @@
 [Unit]
-Description=codebrowse - read-only Go code browser
+Description=Workbench - a web workbench for Go code, tickets, terminals and agents
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/codebrowse
+ExecStart=%h/.local/bin/workbench
 Environment=PATH=%h/go/bin:%h/.local/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=3

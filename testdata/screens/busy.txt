@@ -1,0 +1,21 @@
+
+ ▐▛███▛█▄╱✦  Claude Code v2.1.304
+▝▜██████▘    Opus 5.5 (1M context) with max effort · Claude Team
+ ▝▝   ▝▝     ~/src/demo
+
+❯ Run the tests and fix what fails.
+
+⏺ I'll run the tests first.
+
+⏺ Bash(go test ./...)
+  ⎿  Running… (41s)
+
+✻ Brewing… (1m 12s · ↓ 1.2k tokens)
+
+──────────────────────────────────────────────────────────────────────────────────────── ultracode ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.42
+  2m
+  ⏵⏵ auto mode on · esc to interrupt · ← 1 agent

@@ -1,0 +1,481 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// The ticket ledger, written by the ticket tool (ticket_cli): <KEY>.json per ticket; files named after
+// the dev env (dev_env.name): <name>.json naming what was last deployed to it, <name>.lock who holds
+// its lock and <name>.queue the tickets waiting for it; sessions/<session id> holding the ticket of
+// each registered Claude session, and the ticket-check hook's state under .state/<KEY>. The tool
+// rewrites most files in place (truncate, then write), so a read can catch one empty or half written;
+// the last good parse stands in for it. It replaces the lock and its queue whole instead (a temporary
+// file renamed), the lock first.
+
+// hookTimeout is the ticket-check Stop hook's timeout: a check started longer ago was killed, leaving
+// its started file behind.
+const hookTimeout = 1500 * time.Second
+
+// lockQueueGrace is the ticket tool's grace of a waiter: one in the queue that has not polled for this
+// long has died, unless a revoke still keeps its place (kept) or its ticket has a live Claude session,
+// and the tool drops it and never hands it the lock.
+const lockQueueGrace = 180 * time.Second
+
+// The states of the dev env's lock (devEnvLock.State), and of a ticket's hold on it (dashTicket.DevEnvLock),
+// which is pending while the lock waits for the waiter it was handed to.
+const (
+	lockActive  = "active"
+	lockPending = "pending"
+	lockExpired = "expired" // the next ticket command passes it on
+)
+
+// The ledger statuses, in the board's order.
+const (
+	statusTodo           = "todo" // not started, or back in the backlog
+	statusResearch       = "research"
+	statusImplementing   = "implementing"
+	statusVerifying      = "verifying"
+	statusAwaitingReview = "awaiting-review"
+	statusPROpen         = "pr-open" // draft PRs open
+	statusInReview       = "in-review"
+	statusMerged         = "merged"
+	statusDone           = "done"
+	statusParked         = "parked"
+)
+
+// ledgerReviewPartial is a ticket's review while Workbench approved part of its change: the approval's
+// draft-PR step sets it, then opens the draft PRs of that part, and `ticket board --refresh` leaves the
+// status alone.
+const ledgerReviewPartial = "partial"
+
+type ledgerTicket struct {
+	Key       string                   `json:"key"`
+	Title     string                   `json:"title"`
+	Jira      string                   `json:"jira"` // a browse URL, or free text
+	Status    string                   `json:"status"`
+	Started   string                   `json:"started"` // a local date
+	Updated   string                   `json:"updated"` // RFC 3339; every Stop hook run bumps it
+	Completed *string                  `json:"completed"`
+	Next      string                   `json:"next"`
+	Notes     string                   `json:"notes"`
+	Review    string                   `json:"review"` // ledgerReviewPartial while the draft PRs cover the part of the change approved
+	Repos     map[string]ledgerRepo    `json:"repos"`
+	Sessions  map[string]ledgerSession `json:"sessions"` // never pruned, so no proof of liveness
+	Deploy    map[string]*ledgerDeploy `json:"deploy"`   // by the dev env's name
+	CI        string                   `json:"ci"`       // the worst of the PRs' checks; "unknown" when gh failed
+	Refreshed string                   `json:"refreshed"`
+	JiraSync  *jiraSync                `json:"jira_sync"`
+}
+
+// ledgerDeploy is what a ticket last deployed to a dev env, and when.
+type ledgerDeploy struct {
+	Apps []string `json:"apps"`
+	At   string   `json:"at"`
+}
+
+type ledgerRepo struct {
+	Branch   string  `json:"branch"`
+	Worktree string  `json:"worktree"`
+	PR       string  `json:"pr"`
+	Commit   string  `json:"commit"`
+	State    string  `json:"state"` // OPEN, MERGED or CLOSED
+	CI       string  `json:"ci"`    // red, running, green or none
+	MergedAt *string `json:"merged_at"`
+}
+
+type ledgerSession struct {
+	LastActive string `json:"last_active"` // the end of the last turn the hook saw
+}
+
+type jiraSync struct {
+	Status   string `json:"status"`
+	Category string `json:"category"` // new, indeterminate or done
+	Resolved string `json:"resolved"`
+	Summary  string `json:"summary"`
+	Checked  string `json:"checked"`
+}
+
+// devEnvState is what runs on the dev env, who holds its lock and who waits for it, and what Workbench
+// told the sessions the user took the lock from.
+type devEnvState struct {
+	Deployed *devEnvDeploy  `json:"deployed"`
+	Lock     *devEnvLock    `json:"lock"`
+	Queue    []devEnvWaiter `json:"queue"`             // in the order they get the lock
+	Notices  []devEnvNotice `json:"notices,omitempty"` // the ticket routes' (devenv.go)
+}
+
+type devEnvDeploy struct {
+	Ticket string   `json:"ticket"`
+	Apps   []string `json:"apps"`
+	At     string   `json:"at"`
+}
+
+// devEnvLock is who holds the dev env's lock, why, since when and until when. since is when it was handed
+// over, for a lock handed to a waiter (granted).
+type devEnvLock struct {
+	Ticket  string `json:"ticket"`
+	Reason  string `json:"reason"`
+	Since   string `json:"since"`
+	Expires string `json:"expires"`
+	Granted bool   `json:"granted"` // handed to the first waiter, whose session has not taken it up yet
+	// Idle: handed over while the waiter's wait was not running, its ticket's Claude session alive, for
+	// the longer while that session needs to hear of it (Workbench nudges it, devenv.go); only with
+	// granted, as a ticket tool from before idle hand-overs that takes one up drops granted alone.
+	Idle    bool          `json:"idle"`
+	State   string        `json:"state"`             // active, or expired: the next ticket command passes it on
+	Session *devEnvHolder `json:"session,omitempty"` // how its ticket's Claude session stands, as GET /api/dashboard's sessions say
+}
+
+// hold is the state of its holder's hold on the lock: active, pending while the lock waits for the
+// waiter it was handed to, or expired.
+func (k *devEnvLock) hold() string {
+	if k.State == lockActive && k.Granted {
+		return lockPending
+	}
+	return k.State
+}
+
+// idleGrant reports a lock handed over while its waiter's wait was not running, which still waits for
+// that ticket's session to take it up.
+func (k *devEnvLock) idleGrant() bool { return k.hold() == lockPending && k.Idle }
+
+// holderGone is the state of the holder's session (devEnvHolder) while its ticket has no live Claude
+// session: nothing will release the lock but its running out, or the user.
+const holderGone = "gone"
+
+// devEnvHolder is how the Claude session of the ticket holding the dev env's lock stands, as the board's
+// sessions say it, for the user to judge a Release: its ticket's own session (the one working the
+// ticket, which takes the lock) or else its liveliest claude, its state, what it waits for or does,
+// and since when; gone while the ticket has no live Claude session.
+type devEnvHolder struct {
+	State  string `json:"state"`            // waiting, working, starting or idle, as the board's sessions; gone
+	Detail string `json:"detail,omitempty"` // what it waits for, or does: "permission prompt", "your turn"
+	Since  string `json:"since,omitempty"`  // since when it is in that state
+	ID     string `json:"id,omitempty"`     // the dashboard session's id
+	Name   string `json:"name,omitempty"`   // its name on the board: its tmux session's, else the registry's
+	Tmux   string `json:"tmux,omitempty"`   // its tmux session, while it runs in Workbench's terminals
+}
+
+// devEnvWaiter is a ticket waiting for the dev env's lock (dev_env.wait_cmd): since when, when its waiter
+// last polled, and on the holder a revoke queued again, until when its place is kept without polling,
+// for its session to hear of the revoke and wait again. Its wait runs (polling) while it polls; one
+// whose wait ran out (ended) or stopped keeps its place for as long as its ticket has a live Claude
+// session (session). One that has not polled for lockQueueGrace, is kept no longer and has no session
+// has died: it is not alive, and has no place (pos), as the tool hands it nothing. One the lock was
+// handed to while its session did not take it up in time is passed over, at the back, until its
+// session takes it up again (dev_env.rejoin_cmd, passed): it keeps its place, but the lock goes to
+// the first live waiter not passed over.
+type devEnvWaiter struct {
+	Ticket  string `json:"ticket"`
+	Reason  string `json:"reason"`
+	Since   string `json:"since"`
+	Seen    string `json:"seen"`
+	Kept    string `json:"kept"`    // "" once it passed, and for every waiter a revoke did not queue
+	Ended   string `json:"ended"`   // when its wait ran out, or its hand-over lapsed; "" while it runs
+	Passed  string `json:"passed"`  // when the lock handed to it lapsed; "" for a waiter the lock goes to in turn
+	Session bool   `json:"session"` // its ticket has a live Claude session (liveTickets)
+	Polling bool   `json:"polling"` // its wait runs: it polled within lockQueueGrace, and neither ran out nor waits to again after a revoke
+	Alive   bool   `json:"alive"`
+	Pos     *int   `json:"pos"` // 1 is next; null for a dead waiter
+}
+
+// liveTickets are the tickets that have a live Claude session, as the ticket tool tells them
+// (liveTicketsOf), by which a waiter whose wait is not running keeps its place. nil knows of none, and
+// the heartbeats alone decide, as they do for the tool when it cannot read Claude's sessions.
+type liveTickets map[string]bool
+
+// liveTicketsOf are the tickets with a live Claude session as the ticket tool tells them: a live
+// session of Claude's registry (procs, as claudeRegistry.live reads it, which is the tool's rule too)
+// registered to a ticket (registered: sessions/<session id>) is that ticket's alone, wherever it works;
+// one registered to none is the ticket's whose space it works in (<spaces dir>/<KEY>), or a worktree
+// its ledger file records, or below either, a main checkout aside: a worktree directly in the main
+// clones' dir (clonesDir, "" for none).
+func liveTicketsOf(procs []claudeProc, registered map[string]string, tickets []ledgerTicket, spacesDir, clonesDir string) liveTickets {
+	sep := string(filepath.Separator)
+	within := func(dir, root string) bool { return dir == root || strings.HasPrefix(dir, root+sep) }
+	if clonesDir != "" {
+		clonesDir = filepath.Clean(clonesDir)
+	}
+	live := liveTickets{}
+	for _, p := range procs {
+		if key := registered[p.SessionID]; key != "" {
+			live[key] = true
+			continue
+		}
+		if rel, ok := strings.CutPrefix(p.CWD, spacesDir+sep); ok {
+			if key, _, _ := strings.Cut(rel, sep); safeKey(key) {
+				live[key] = true
+			}
+		}
+		for _, t := range tickets {
+			for _, r := range t.Repos {
+				if wt := r.Worktree; filepath.IsAbs(wt) && filepath.Dir(wt) != clonesDir && within(p.CWD, wt) {
+					live[t.Key] = true
+				}
+			}
+		}
+	}
+	return live
+}
+
+// place is a ticket's place in the queue, 1 next; 0 when it does not wait, or its waiter died.
+func (s *devEnvState) place(key string) int {
+	if s == nil {
+		return 0
+	}
+	for _, w := range s.Queue {
+		if w.Ticket == key && w.Pos != nil {
+			return *w.Pos
+		}
+	}
+	return 0
+}
+
+// hookState is the ticket-check hook's state for a ticket.
+type hookState struct {
+	Paused         bool    `json:"paused"`
+	Checking       bool    `json:"checking"`
+	BlockedAt      *string `json:"blockedAt"` // only a block newer than the last pass
+	BlockedSummary string  `json:"blockedSummary,omitempty"`
+	PassedAt       *string `json:"passedAt"`
+}
+
+// ledger reads the ledger dir, keeping the last good parse of each file between polls.
+type ledger struct {
+	tickets  fileCache[ledgerTicket]
+	deployed fileCache[devEnvDeploy]
+	lock     fileCache[devEnvLock]
+	queue    fileCache[[]devEnvWaiter]
+	keys     fileCache[string] // sessions/<id>
+	reasons  fileCache[string] // .state/<KEY>/blocked.reason
+}
+
+// sweep forgets the files the build did not read.
+func (l *ledger) sweep() {
+	l.tickets.sweep()
+	l.deployed.sweep()
+	l.lock.sweep()
+	l.queue.sweep()
+	l.keys.sweep()
+	l.reasons.sweep()
+}
+
+// read returns the tickets as the ticket tool loads them: the *.json files directly in dir but
+// dot-files, in file name order, each naming its key; the dev env's <name>.json names none.
+func (l *ledger) read(dir string) []ledgerTicket {
+	ents, _ := os.ReadDir(dir)
+	var out []ledgerTicket
+	seen := map[string]bool{}
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		t, ok := l.tickets.load(filepath.Join(dir, name), decodeLoose[ledgerTicket])
+		if ok && safeKey(t.Key) && !seen[t.Key] {
+			seen[t.Key] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// The dev env named name as its files have it, <name>.json, <name>.lock and <name>.queue, its waiters
+// kept alive by their tickets' live Claude sessions (live); nil when none holds anything. An expired
+// lock stays until the next ticket command passes it on, or takes it over.
+func (l *ledger) devEnv(dir, name string, now time.Time, live liveTickets) *devEnvState {
+	s := devEnvState{Queue: []devEnvWaiter{}}
+	if d, ok := l.deployed.load(filepath.Join(dir, name+".json"), decodeLoose[devEnvDeploy]); ok && d.Ticket != "" {
+		s.Deployed = &d
+	}
+	if k, ok := l.lock.load(filepath.Join(dir, name+".lock"), decodeLoose[devEnvLock]); ok && k.Ticket != "" {
+		k.State, k.Idle, k.Session = lockActive, k.Granted && k.Idle, nil
+		if exp, err := time.Parse(time.RFC3339, k.Expires); err != nil || !exp.After(now) {
+			k.State = lockExpired
+		}
+		s.Lock = &k
+	}
+	if q, ok := l.queue.load(filepath.Join(dir, name+".queue"), decodeLockQueue); ok {
+		s.Queue = waitersOf(q, s.Lock, now, live)
+	}
+	if s.Deployed == nil && s.Lock == nil && len(s.Queue) == 0 {
+		return nil
+	}
+	return &s
+}
+
+// decodeLockQueue parses the lock's queue, a JSON array of waiters. An empty file is one caught being
+// written, which the last good parse stands in for; anything else that is no array is an empty queue,
+// as the ticket tool reads one.
+func decodeLockQueue(data []byte) ([]devEnvWaiter, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errors.New("empty")
+	}
+	return decodeLoose[[]devEnvWaiter](data)
+}
+
+// waitersOf is the queue as the ticket tool reads it: its entries naming a ticket, the first of each
+// ticket, those whose waiter polled within lockQueueGrace, whose place is still kept or whose ticket has
+// a live Claude session (live) alive and numbered in order, those passed over among them. The holder
+// of an active lock waits for nothing: it shows in the queue only for the moment between the tool's
+// writes of the lock and the queue.
+func waitersOf(entries []devEnvWaiter, lock *devEnvLock, now time.Time, live liveTickets) []devEnvWaiter {
+	out := []devEnvWaiter{}
+	seen := map[string]bool{}
+	alive := 0
+	for _, w := range entries {
+		holds := lock != nil && lock.State == lockActive && lock.Ticket == w.Ticket
+		if w.Ticket == "" || seen[w.Ticket] || holds {
+			continue
+		}
+		seen[w.Ticket] = true
+		stale := parseRFC3339(w.Seen).Before(now.Add(-lockQueueGrace))
+		w.Polling = !stale && w.Ended == "" && w.Kept == ""
+		if parseRFC3339(w.Kept).Before(now) {
+			w.Kept = ""
+		}
+		w.Session = live[w.Ticket]
+		w.Alive, w.Pos = !stale || w.Kept != "" || w.Session, nil
+		if w.Alive {
+			alive++
+			pos := alive
+			w.Pos = &pos
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// registered maps session ids to ticket keys from sessions/<id>, which `ticket start --session`
+// writes and `ticket clean` removes.
+func (l *ledger) registered(dir string) map[string]string {
+	dir = filepath.Join(dir, "sessions")
+	ents, _ := os.ReadDir(dir)
+	keys := map[string]string{}
+	for _, e := range ents {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if key, ok := l.keys.load(filepath.Join(dir, e.Name()), firstLine); ok && safeKey(key) {
+			keys[e.Name()] = key
+		}
+	}
+	return keys
+}
+
+// hook reads the ticket-check hook's state for key. A passing check removes blocked, but older hook
+// versions left it behind, so only a block newer than the last pass counts.
+func (l *ledger) hook(dir, key string, now time.Time) hookState {
+	var h hookState
+	if !safeKey(key) {
+		return h
+	}
+	state := filepath.Join(dir, ".state", key)
+	_, err := os.Stat(filepath.Join(dir, key+".paused"))
+	h.Paused = err == nil
+	if fi, err := os.Stat(filepath.Join(state, "started")); err == nil {
+		h.Checking = now.Sub(fi.ModTime()) < hookTimeout
+	}
+	passed, perr := os.Stat(filepath.Join(state, "passed"))
+	if perr == nil {
+		at := rfc3339(passed.ModTime())
+		h.PassedAt = &at
+	}
+	if blocked, err := os.Stat(filepath.Join(state, "blocked")); err == nil && (perr != nil || blocked.ModTime().After(passed.ModTime())) {
+		at := rfc3339(blocked.ModTime())
+		h.BlockedAt = &at
+		h.BlockedSummary, _ = l.reasons.load(filepath.Join(state, "blocked.reason"), firstFinding)
+	}
+	return h
+}
+
+// columnStaging is the board column, and lane, of a merged ticket whose issue Jira has in the staged
+// status (boardColumn): the ledger keeps it merged, and nothing of it is written to Jira.
+const columnStaging = "staging"
+
+// boardColumn is a ticket's board column: its status's (ticketColumn), but staging for a merged one
+// whose issue Jira had in the workflow's staged status as the board last read it: the ledger's
+// jira_sync, or what a move read since (withReads).
+func boardColumn(t ledgerTicket, w workflow) string {
+	if t.Status == statusMerged && t.JiraSync != nil && w.isStaged(t.JiraSync.Status) {
+		return columnStaging
+	}
+	return ticketColumn(t.Status)
+}
+
+// ticketColumn is the board column of a ledger status. awaiting-review has a column of its own, as in
+// `ticket board`: the ticket session finished, and its hand-off waits for the user's review.
+// Statuses the board does not know count as in progress.
+func ticketColumn(status string) string {
+	switch status {
+	case "awaiting-review":
+		return "awaiting-review"
+	case "pr-open", "in-review":
+		return "in-review"
+	case statusTodo:
+		return statusTodo
+	case "parked":
+		return "parked"
+	case "merged", "done":
+		return "done"
+	}
+	return "in-progress"
+}
+
+// jiraMismatch says where Jira and the board disagree, by the rules of `ticket board`. A merged or
+// done ticket is in step with an issue Jira has done, in the workflow's merged status or past it
+// (inStep).
+func jiraMismatch(t ledgerTicket, w workflow) string {
+	j := t.JiraSync
+	if j == nil {
+		return ""
+	}
+	finished := ticketColumn(t.Status) == "done"
+	switch {
+	case j.Category == "done" && !finished:
+		on := ""
+		if j.Resolved != "" {
+			on = " on " + j.Resolved
+		}
+		return fmt.Sprintf("Jira %s%s, board says %s", j.Status, on, t.Status)
+	case finished && j.Category != "done" && !w.inStep(j.Status, j.Category):
+		return fmt.Sprintf("board %s, Jira still %s", t.Status, j.Status)
+	case (t.Status == statusTodo || t.Status == statusParked) && j.Category == "indeterminate":
+		return "board " + t.Status + ", Jira " + j.Status
+	}
+	return ""
+}
+
+// safeKey reports whether a ticket key can name a file or directory without leaving its dir.
+func safeKey(key string) bool {
+	return key != "" && key != "." && key != ".." && !strings.ContainsAny(key, "/\\\x00")
+}
+
+func firstLine(data []byte) (string, error) {
+	line, _, _ := strings.Cut(string(data), "\n")
+	if line = strings.TrimSpace(line); line == "" {
+		return "", errors.New("empty")
+	}
+	return line, nil
+}
+
+// firstFinding is the first finding of a blocked.reason: its first "- " item, else its first "## "
+// heading.
+func firstFinding(data []byte) (string, error) {
+	heading := ""
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if item, ok := strings.CutPrefix(line, "- "); ok {
+			return textSnippet(item), nil
+		}
+		if h, ok := strings.CutPrefix(line, "## "); ok && heading == "" {
+			heading = h
+		}
+	}
+	return textSnippet(heading), nil
+}

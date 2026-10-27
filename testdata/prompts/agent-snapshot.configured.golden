@@ -1,0 +1,22 @@
+Board at 2026-10-16 16:45 UTC.
+The last refresh (manual) finished 35m ago, ok, 1 status change, could not close out PROJ-9; one also runs every 30m.
+dev runs PROJ-12 (web), deployed 2h ago; the dev lock is PROJ-7's, handed over by the queue, not taken up yet, until 2026-10-16T16:48:00Z; waiting for it, first come, first served: #1 PROJ-12 (baseline), joined 30m ago, #2 PROJ-30, joined just now (passed over, as the lock handed to it lapsed, until its session runs tix join PROJ-30).
+Lanes: To Do 0, Research 0, Implementing 3, Verifying 0, Awaiting review 0, In Review 1, Ready to Ship 1, Released 1, Done 1, Parked 1.
+Implementing:
+- PROJ-12 "Export links" · status implementing · Jira In Progress · repos: web#244 open CI green · sessions: PROJ-12-claude waiting (permission prompt) · flags: needs-you · runs on dev · queued #1 for the dev lock · next: answer the permission prompt · active 5m ago
+- PROJ-7 "API rate limits" · status implementing · Jira In Progress · repos: worker (branch me/PROJ-7, no PR) · sessions: PROJ-7-claude your turn · active 4d ago
+- PROJ-5 "Old thing" · status implementing · Jira Done · mismatch: Jira Done on 2026-10-15, board says implementing · flags: jira-mismatch · active 2d ago
+In Review:
+- PROJ-6 "Totals" · status pr-open
+Ready to Ship:
+- PROJ-9 "Fix the crash" · status merged · Jira Done · repos: worker#9 merged CI red · auto-clean blocked 35m ago: uncommitted changes in ~/code/spaces/PROJ-9/worker · active 35m ago
+Released:
+- PROJ-4 "Ship the export" · status merged · Jira Released
+Done in the last 14 days (1, 2 older not listed): PROJ-3 "Rename the button" (not cleaned up)
+Parked:
+- nt-fix-login "Fix login" · status parked · no ticket · active 6d ago
+To Do, your Jira issues not on the board (1, fetched 10m ago):
+- PROJ-20 [To Do, High, Story] "Bulk export"
+Terminals of no ticket on the board:
+- web-sh-1 idle, shell, in ~/code/web
+

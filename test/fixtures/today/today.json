@@ -1,0 +1,56 @@
+{
+  "day": "2026-10-19",
+  "now": "2026-10-19T13:12:04Z",
+  "dayStart": "08:00",
+  "zone": "EDT", "utcOffset": "-04:00",
+  "label": "Monday, October 19",
+  "nextDayAt": "2026-10-20T12:00:00Z",
+  "windows": {
+    "today": {"from": "2026-10-19T12:00:00Z", "to": "2026-10-19T13:12:04Z", "label": "Today so far"},
+    "yesterday": {"from": "2026-10-16T12:00:00Z", "to": "2026-10-19T12:00:00Z", "day": "2026-10-16",
+                  "label": "Friday", "extra": ["Sat", "Sun"], "skipped": [], "basis": "activity"}
+  },
+  "recap": {
+    "yesterday": {
+      "groups": [
+        {"kind": "ticket", "key": "DEMO-1003", "title": "Widget export scoping", "onBoard": true,
+         "events": [
+           {"at": "2026-10-19T00:52:19Z", "kind": "round-sent", "key": "DEMO-1003", "text": "Review round 1 sent (changes, 2 comments); typed into its session", "url": "", "approx": false, "source": "reviews"},
+           {"at": "2026-10-19T02:31:00Z", "kind": "doc", "key": "DEMO-1003", "text": "DEMO-1003-plan.md updated", "url": "", "approx": true, "source": "docs"}
+         ],
+         "prompts": 17, "sessions": 3},
+        {"kind": "closeout", "events": [
+          {"at": "2026-10-16T17:54:51Z", "kind": "closeout", "key": "DEMO-1015", "text": "Closed out", "url": "", "approx": true, "source": "ledger"},
+          {"at": "2026-10-16T17:54:51Z", "kind": "closeout", "key": "DEMO-1123", "text": "Closed out", "url": "", "approx": true, "source": "ledger"},
+          {"at": "2026-10-16T17:54:51Z", "kind": "closeout", "key": "DEMO-1124", "text": "Closed out", "url": "", "approx": true, "source": "ledger"},
+          {"at": "2026-10-16T17:54:51Z", "kind": "closeout", "key": "DEMO-1018", "text": "Closed out", "url": "", "approx": true, "source": "ledger"},
+          {"at": "2026-10-16T17:54:51Z", "kind": "closeout", "key": "DEMO-1125", "text": "Closed out", "url": "", "approx": true, "source": "ledger"},
+          {"at": "2026-10-16T17:54:51Z", "kind": "closeout", "key": "DEMO-1126", "text": "Closed out", "url": "", "approx": true, "source": "ledger"}
+        ]},
+        {"kind": "tasks", "days": [{"day": "2026-10-16", "done": 3, "total": 5}]},
+        {"kind": "no-ticket", "project": "~/code/web", "prompts": 36, "sessions": 4}
+      ],
+      "totals": {"tickets": 1, "statusMoves": 0, "prsMerged": 0, "rounds": 1, "closedOut": 6, "tasksDone": 3, "tasksTotal": 5, "prompts": 53, "sessions": 7}
+    },
+    "today": {
+      "groups": [
+        {"kind": "ticket", "key": "DEMO-1003", "title": "Widget export scoping", "onBoard": true,
+         "events": [{"at": "2026-10-19T12:12:00Z", "kind": "status", "key": "DEMO-1003", "text": "implementing → awaiting review", "url": "", "approx": false, "source": "journal"}],
+         "prompts": 4, "sessions": 1}
+      ],
+      "totals": {"tickets": 1, "statusMoves": 1, "prsMerged": 0, "rounds": 0, "closedOut": 0, "tasksDone": 1, "tasksTotal": 5, "prompts": 4, "sessions": 1}
+    }
+  },
+  "statusSince": {"DEMO-1003": {"status": "awaiting-review", "since": "2026-10-19T12:12:00Z", "approx": false}},
+  "lockDay": {"holds": [], "waits": []},
+  "startedAt": {},
+  "stats": {
+    "days": ["2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17", "2026-10-18", "2026-10-19"],
+    "prompts": [41, 58, 63, 34, 3, 16, 4],
+    "shipped": {"n": 2, "prev": 4, "keys": ["DEMO-1017", "DEMO-1126"]},
+    "cycleDays": {"median": 2, "n": 9, "windowDays": 28}
+  },
+  "journal": {"since": "2026-10-19T06:40:11Z"},
+  "sources": {"ledger": "", "journal": "", "reviews": "", "tasks": "", "history": "", "docs": "", "inbox": ""},
+  "generatedAt": "2026-10-19T13:12:04Z"
+}

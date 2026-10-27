@@ -1,0 +1,121 @@
+{
+ "apiVersion": "1",
+ "command": "jira.workitem.query",
+ "request": {
+  "jql": "assignee = currentUser()",
+  "site": "example.atlassian.net",
+  "maxResults": 100
+ },
+ "data": {
+  "issues": [
+   {
+    "expand": "",
+    "id": "111",
+    "self": "https://example.atlassian.net/rest/api/3/issue/111",
+    "key": "DEMO-11",
+    "summary": "Add the widget",
+    "issuetype": {
+     "name": "Story"
+    },
+    "priority": {
+     "name": "High"
+    },
+    "created": "2026-09-28T10:15:00.000-0400",
+    "updated": "2026-10-14T10:27:13.671-0400",
+    "status": {
+     "name": "Open",
+     "statusCategory": {
+      "key": "new"
+     }
+    },
+    "url": "https://example.atlassian.net/browse/DEMO-11"
+   },
+   {
+    "expand": "",
+    "id": "112",
+    "self": "https://example.atlassian.net/rest/api/3/issue/112",
+    "key": "DEMO-12",
+    "summary": "Fix the button",
+    "issuetype": {
+     "name": "Bug"
+    },
+    "priority": {
+     "name": "Medium"
+    },
+    "updated": "2026-10-13T08:00:00.000+0000",
+    "status": {
+     "name": "In Progress",
+     "statusCategory": {
+      "key": "indeterminate"
+     }
+    },
+    "url": "https://example.atlassian.net/browse/DEMO-12"
+   },
+   {
+    "expand": "",
+    "id": "110",
+    "self": "https://example.atlassian.net/rest/api/3/issue/110",
+    "key": "DEMO-10",
+    "summary": "Already on the board",
+    "issuetype": {
+     "name": "Task"
+    },
+    "priority": {
+     "name": "Medium"
+    },
+    "updated": "2026-10-12T08:00:00.000+0000",
+    "status": {
+     "name": "In Progress",
+     "statusCategory": {
+      "key": "indeterminate"
+     }
+    },
+    "url": "https://example.atlassian.net/browse/DEMO-10"
+   },
+   {
+    "expand": "",
+    "id": "113",
+    "self": "https://example.atlassian.net/rest/api/3/issue/113",
+    "key": "DEMO-13",
+    "summary": "Write the docs",
+    "issuetype": {
+     "name": "Subtask"
+    },
+    "priority": {
+     "name": "Low"
+    },
+    "updated": "2026-03-10T12:00:00.000+0100",
+    "status": {
+     "name": "Open",
+     "statusCategory": {
+      "key": "new"
+     }
+    }
+   },
+   {
+    "expand": "",
+    "id": "1ey",
+    "self": "https://example.atlassian.net/rest/api/3/issue/1ey",
+    "key": "not a key",
+    "summary": "Skipped",
+    "issuetype": {
+     "name": "Task"
+    },
+    "priority": {
+     "name": "Low"
+    },
+    "updated": "2026-03-10T12:00:00.000+0100",
+    "status": {
+     "name": "Open",
+     "statusCategory": {
+      "key": "new"
+     }
+    },
+    "url": "https://example.atlassian.net/browse/not a key"
+   }
+  ]
+ },
+ "meta": {
+  "resourceType": "jira.workitem"
+ }
+}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Board's header, in a browser</title>
+<!-- The browser tests of the Board's header (run.mjs runs it in headless Chrome): dashboard.js and its
+     helpers as they are, with stubs of what app.js gives it, on a board as wide as a laptop's or a
+     wide screen's (#dash in #host), GET /api/dashboard answered with a ticket in every stage, the
+     sessions that light the state chips, the dev lock and the Jira chip. boardcases.js writes its
+     findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<style>
+  #host { width: 1240px; height: 640px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="dash" class="hidden"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which boardcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in harness.html, and a ResizeObserver hears of nothing.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives dashboard.js.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+};
+
+// GET /api/dashboard: a ticket in every stage, In Progress's with sessions waiting, at their turn and
+// working, one merged ticket Jira has Released and one it has Ready to Ship, the dev env's
+// lock held and waited for, a To Do issue and two in progress in Jira the board does not track.
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+const session = (id, state, detail = '') => ({ id, agent: 'claude', state, detail, since: ago(5), lastActive: ago(5) });
+const ticket = (key, status, jira, extra = {}) => ({ key, title: 'Work on ' + key, status, column: status === 'merged' && jira === 'Released' ? 'staging' : status,
+  started: '2026-10-20', updated: ago(30), refreshed: ago(12), lastActivity: ago(30), jira: { status: jira, category: 'indeterminate', checked: ago(12) },
+  jiraURL: 'https://example.atlassian.net/browse/' + key, repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, ...extra });
+window.DASHBOARD = {
+  generatedAt: ago(0), refreshEvery: 0, epics: [],
+  tickets: [
+    ticket('SBX-11', 'research', 'In Progress', { sessions: [session('s11', 'working', 'responding')] }),
+    ticket('SBX-12', 'implementing', 'In Progress', { sessions: [session('s12', 'waiting', 'permission prompt')], flags: ['needs-you'] }),
+    ticket('SBX-22', 'implementing', 'In Progress', { sessions: [session('s22', 'idle', 'your turn')] }),
+    ticket('SBX-13', 'verifying', 'In Progress', { sessions: [session('s13', 'idle', 'your turn')] }),
+    ticket('SBX-23', 'verifying', 'In Progress', { sessions: [session('s23', 'working', 'responding')] }),
+    ticket('SBX-14', 'awaiting-review', 'In Progress'),
+    ticket('SBX-15', 'pr-open', 'In Review'),
+    ticket('SBX-16', 'in-review', 'In Review'),
+    ticket('SBX-24', 'in-review', 'In Review', { sessions: [session('s24', 'working', 'responding')] }),
+    ticket('SBX-25', 'merged', 'Ready to Ship', { completed: ago(600) }),
+    ticket('SBX-26', 'merged', 'Ready to Ship', { completed: ago(400) }),
+    ticket('SBX-17', 'merged', 'Released', { completed: ago(1500) }),
+    ticket('SBX-18', 'merged', 'Released', { completed: ago(2900) }),
+    ticket('SBX-10', 'parked', 'In Progress'),
+  ],
+  sessions: [],
+  devEnv: { deployed: { ticket: 'SBX-13', apps: ['api', 'worker', 'web'], at: ago(95) },
+    lock: { ticket: 'SBX-13', reason: 'QA of the totals on dev', since: ago(35), expires: new Date(Date.now() + 85 * 60000).toISOString(), state: 'active' },
+    queue: [{ ticket: 'SBX-23', reason: 'deploy the throttle', since: ago(20), seen: ago(0), alive: true, polling: true, pos: 1 }] },
+  todo: { ok: true, checked: ago(2), issues: [{ key: 'SBX-20', summary: 'Bulk export of the audit log', type: 'Story', status: 'To Do', category: 'new' }] },
+  untracked: { checked: ago(2), issues: [{ key: 'SBX-30', summary: 'Two-factor reset', type: 'Story', status: 'In Progress', category: 'indeterminate' },
+    { key: 'SBX-31', summary: 'Faster invoice search', type: 'Story', status: 'In Progress', category: 'indeterminate' }] },
+};
+const answer = (text, status = 200) => new Response(text, { status, headers: { 'Content-Type': 'application/json' } });
+async function api(path) {
+  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  throw new Error('no route ' + path);
+}
+window.fetch = async () => answer('{}');
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script src="boardcases.js"></script>
+</body></html>

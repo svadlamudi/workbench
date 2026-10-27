@@ -1,0 +1,27 @@
+/* findinfiles.css: Find in Files in the bottom panel's Find tab (findinfiles.js). The results reuse
+   app.css's usages rows (.blist, .urow); colours are app.css tokens. */
+
+.cb-find { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-soft); }
+.cb-find-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 10px; border-bottom: 1px solid var(--border-soft); }
+
+.cb-find-field { flex: 1 1 340px; min-width: 220px; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 3px 0 6px; background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 4px; }
+.cb-find-field:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.cb-find-glass { flex: none; color: var(--text-dim); }
+.cb-find-hist { flex: none; width: 14px; height: 22px; display: grid; place-items: center; color: var(--text-dim); margin-right: 2px; }
+.cb-find-hist:hover { color: var(--text); }
+.cb-find-q { flex: 1; min-width: 0; height: 24px; background: none; border: 0; outline: none; color: var(--text); font: 13px var(--code-font); }
+.cb-find-q::placeholder, .cb-find-mask::placeholder { color: var(--text-dimmer); font-family: var(--ui-font); }
+.cb-find-opt { flex: none; min-width: 24px; height: 22px; padding: 0 4px; border-radius: 3px; color: var(--text-dim); font: 600 11.5px var(--code-font); }
+.cb-find-opt:hover { background: var(--hover); color: var(--text); }
+.cb-find-opt[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+.cb-find-mask { flex: 0 1 230px; min-width: 140px; height: 28px; padding: 0 8px; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; outline: none; font: 12.5px var(--code-font); }
+.cb-find-mask:focus { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.cb-find-scope { flex: 0 1 auto; max-width: 260px; height: 28px; padding: 0 6px; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; font: 12.5px var(--ui-font); outline: none; text-overflow: ellipsis; }
+.cb-find-scope:focus { border-color: var(--focus); }
+.cb-find-sum { flex: 1 0 auto; text-align: right; color: var(--text-dim); white-space: nowrap; font-size: 12.5px; }
+.cb-find-sum.err { color: var(--err); white-space: normal; text-align: left; }
+
+.cb-find-list .urow.item { padding-left: 30px; }
+.cb-find-list .urow.item .cb-find-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cb-find-unsaved { flex: none; padding: 0 6px; border-radius: 8px; font: 500 10.5px/16px var(--ui-font); color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }

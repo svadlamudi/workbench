@@ -1,0 +1,82 @@
+/* groups.css: editor groups (groups.js): split boxes and sashes, tab strips, the empty state, tab
+   dragging, and the small tab menu used while ctxmenu.js is not loaded. Colours are app.css tokens. */
+
+#egRoot { position: absolute; inset: 0; display: flex; min-width: 0; min-height: 0; }
+.eg-split { display: flex; min-width: 0; min-height: 0; }
+.eg-split.eg-h { flex-direction: row; }
+.eg-split.eg-v { flex-direction: column; }
+
+/* A sash is 5px to grab but takes 1px of the layout: the margins overlap its neighbours */
+.eg-sash { position: relative; z-index: 4; flex: 0 0 5px; }
+.eg-h > .eg-sash { margin: 0 -2px; cursor: col-resize; }
+.eg-v > .eg-sash { margin: -2px 0; cursor: row-resize; }
+.eg-h > .eg-sash::after { content: ""; position: absolute; left: 2px; top: 0; bottom: 0; width: 1px; background: var(--sash); }
+.eg-v > .eg-sash::after { content: ""; position: absolute; top: 2px; left: 0; right: 0; height: 1px; background: var(--sash); }
+.eg-sash:hover::after { background: var(--accent); }
+body.eg-resizing-h, body.eg-resizing-h * { cursor: col-resize !important; user-select: none; }
+body.eg-resizing-v, body.eg-resizing-v * { cursor: row-resize !important; user-select: none; }
+
+.eg { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.eg-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.eg-banner:empty { display: none; }
+.eg-stack { position: relative; flex: 1; min-height: 0; }
+.eg-host, .eg-review { position: absolute; inset: 0; }
+
+/* ---------- tab strips ---------- */
+.eg-tabs { height: 38px; flex: none; display: flex; align-items: stretch; background: var(--tabbar-bg); border-bottom: 1px solid var(--tabbar-border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.eg-tabs::-webkit-scrollbar { display: none; }
+.eg-tab { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; white-space: nowrap; color: var(--text); position: relative; cursor: default; user-select: none; flex: none; }
+.eg-tab:hover { background: var(--tab-hover-bg); }
+.eg-tab.active { background: var(--tab-active-bg); color: var(--text-strong); }
+.eg-tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--tab-line-inactive); }
+.eg.active .eg-tab.active::after { background: var(--accent); }
+.eg-tab .ic { width: 16px; height: 16px; flex: none; }
+.eg-tab-name { overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.eg-tab.preview .eg-tab-name { font-style: italic; }
+.eg-tab-kind { color: var(--text-dim); }
+.eg-tab-hint { color: var(--text-dimmer); font-size: 12px; }
+.eg-tab-name.chg-A, .eg-tab-name.chg-U { color: var(--chg-add-text); }
+.eg-tab-name.chg-M { color: var(--chg-mod-text); }
+.eg-tab-name.chg-done::after { content: " \2713"; color: var(--chg-add-text); font-style: normal; }
+.eg-tab.err .eg-tab-name { color: var(--err); text-decoration: underline wavy var(--err); text-decoration-skip-ink: none; text-underline-offset: 3px; }
+.eg-tab.gone .eg-tab-name { text-decoration: line-through; color: var(--text-dim); }
+.eg-tab-lock { display: grid; flex: none; color: var(--text-dim); margin-left: -2px; }
+
+/* the close button: x on hover; a dot while unsaved (x on its hover); a pin on a pinned tab */
+.eg-tab-x { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 3px; color: var(--text-dim); visibility: hidden; font-size: 14px; line-height: 1; }
+.eg-tab-x::before { content: "\00D7"; }
+.eg-tab:hover .eg-tab-x, .eg-tab.active .eg-tab-x, .eg-tab.dirty .eg-tab-x, .eg-tab.pinned .eg-tab-x { visibility: visible; }
+.eg-tab-x:hover { background: var(--border); color: var(--text); }
+.eg-tab.dirty .eg-tab-x::before { content: "\25CF"; font-size: 10px; color: var(--text); }
+.eg-tab.dirty .eg-tab-x:hover::before { content: "\00D7"; font-size: 14px; }
+.eg-tab.pinned .eg-tab-x::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--text-dim); box-sizing: border-box; }
+.eg-tab.pinned.dirty .eg-tab-x::before { background: var(--text); border-color: var(--text); }
+
+/* ---------- empty state, loading ---------- */
+.eg-empty { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; color: var(--text-dim); background: var(--bg); }
+.eg-empty-inner { display: grid; gap: 10px; }
+.eg-empty-inner div { display: flex; gap: 24px; justify-content: space-between; min-width: 280px; }
+.eg-empty-inner kbd { color: var(--info-text); }
+.eg-split .eg-empty-inner { display: none; }
+.eg.eg-loading .eg-stack::before { content: ""; position: absolute; z-index: 3; top: 0; left: 0; height: 2px; width: 40%; background: var(--accent); animation: eg-load 1s ease-in-out infinite; }
+@keyframes eg-load { 0% { left: 0; width: 10%; } 50% { left: 30%; width: 50%; } 100% { left: 90%; width: 10%; } }
+
+/* ---------- dragging tabs ---------- */
+body.eg-dragging, body.eg-dragging * { cursor: grabbing !important; user-select: none; }
+.eg-ghost { position: fixed; z-index: 90; pointer-events: none; padding: 4px 10px; border-radius: 5px; background: var(--popup-bg); border: 1px solid var(--border); color: var(--text); font: 13px var(--ui-font); box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 45%, transparent); opacity: .92; white-space: nowrap; }
+.eg-drop-mark { position: fixed; z-index: 89; width: 2px; pointer-events: none; background: var(--accent); }
+.eg.eg-drop .eg-stack::after { content: ""; position: absolute; inset: 0; z-index: 7; pointer-events: none; background: color-mix(in srgb, var(--accent) 12%, transparent); outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -2px; }
+
+/* ---------- tab menu fallback (ctxmenu.js draws the real one) ---------- */
+.cb-gm { position: fixed; z-index: 80; min-width: 230px; max-width: 460px; padding: 5px; background: var(--menu-bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px color-mix(in srgb, var(--shadow) 50%, transparent); font: 13px var(--ui-font); color: var(--text); }
+.cb-gm-i { display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 10px; border-radius: 4px; white-space: nowrap; cursor: default; }
+.cb-gm-i.on { background: var(--sel); }
+.cb-gm-i.disabled { color: var(--text-disabled); }
+.cb-gm-l { flex: 1; }
+.cb-gm-k { color: var(--text-dim); font-size: 12px; }
+.cb-gm-a::before { content: "\203A"; color: var(--text-dim); }
+.cb-gm-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+
+/* ---------- a pane beside a file tab's editor or a review tab's diff (CB.groups.aside: the markdown preview) ---------- */
+.eg-aside { position: absolute; top: 0; right: 0; bottom: 0; left: 50%; z-index: 1; overflow: hidden; background: var(--bg); border-left: 1px solid var(--border); }
+.eg-aside-div { position: absolute; top: 0; bottom: 0; z-index: 3; width: 6px; cursor: col-resize; display: none; }

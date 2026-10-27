@@ -1,0 +1,5 @@
+# three repos
+Pull origin/main into PROJ-1001: api=rebase,push web=merge worker=skip.
+
+# no repo
+Pull origin/main into PROJ-1001: .

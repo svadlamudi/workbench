@@ -1,0 +1,159 @@
+//go:build darwin || linux
+
+package main
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// A question's conversations, Ask a Question's (askspace.js): a conversation of the Agent tab of kind
+// question, asked in a workspace (the main space at origin/main, a ticket's workspace as it is, or a
+// PR space), whose turns read and explain only. Its claude has reading and searching alone
+// (agentQuestionTools: no shell, so no git, whose --output writes a file, and no ticket CLI) under
+// --permission-mode dontAsk, codex its read-only sandbox with no web search (codexOffline), and
+// both the question's rules (agentQuestionPrompt), in a task space too. Its turn's snapshot is the
+// workspace's. It proposes no actions.
+// A walkthrough of an answer (walkthrough.go's walkModeCode) tours the code the answer is about; the
+// conversations' list says which questions have an answer to tour (agentSummary.Toured).
+
+// agentQuestionPrompt is the system prompt of a question's conversations, with the workspace, its
+// ticket, the agent's tools and the examples' file filled in.
+const agentQuestionPrompt = `You are the code guide of Workbench, the web app in which this user does their ticket work. They asked how some code works, to learn it, not to change it, and they talk to you in the Agent tab beside the workspace {root}{ticket}, which is your working directory. It may hold a folder per repo, so a question may cross repos.
+
+Read the code that answers the question and explain how it works: where the flow starts, what calls what, across the repos it crosses, and why it is so.
+
+Each message from the user comes after a snapshot of the workspace taken just then, in <workspace></workspace>: its ticket, each repo's branch or commit and base, and what changed against the base. The latest snapshot is the truth; older ones are history. {tools}
+
+You only read and explain: you change nothing, propose no actions, and never ask the user to run something that changes anything.
+
+Answer in Markdown, as briefly as the question allows: the answer first, then how the code gets there. Link the code you name as [name](path/to/file.go:42) or [name](path/to/file.go:40-52), its path from the workspace root with its repo's folder first ({example_file}:42): the user can click each one. Name the code in the order that teaches it: the user can turn your answer into a walkthrough that tours it.`
+
+// What each agent may do in a question's turn: claude the tools agentQuestionArgs gives it, codex
+// what its read-only sandbox lets through.
+const (
+	agentQuestionClaudeTools = `You may read and search the workspace (Read, Grep, Glob), and nothing else: you have no shell, so run no commands.`
+	agentQuestionCodexTools  = `You run in a read-only sandbox, with no network and no web search. You may read and search the workspace, and run commands that only look, such as git log, git show, git blame, rg and ls. Never change a file.`
+)
+
+var (
+	// agentQuestionTools are the tools a question's claude has: reading and searching alone, as a
+	// walkthrough's claude has in a PR space; agentQuestionDenied are refused besides, the shell
+	// among them.
+	agentQuestionTools  = slices.Clone(walkPRAllowed)
+	agentQuestionDenied = append(slices.Clone(walkDenied), "Bash")
+)
+
+// agentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
+var agentsBySrv sync.Map // *server -> *agents
+
+// agentsOf is the server's agents, nil where the agent routes are off.
+func agentsOf(s *server) *agents {
+	if a, ok := agentsBySrv.Load(s); ok {
+		return a.(*agents)
+	}
+	return nil
+}
+
+// agentKindOf checks the kind of a conversation POST /api/agent/sessions starts: none, or a
+// question, which is asked in a workspace. A briefing only the briefing route starts.
+func agentKindOf(kind, scope string) (string, error) {
+	switch kind = strings.TrimSpace(kind); {
+	case kind == "":
+		return "", nil
+	case kind != agentKindQuestion:
+		return "", fmt.Errorf("unknown kind %q: question, or none", kind)
+	case fixedScope(scope):
+		return "", errors.New("a question is asked in a workspace")
+	}
+	return kind, nil
+}
+
+// agentQuestionRules is agentQuestionPrompt for the workspace at root, of ticket key ("" for none),
+// with the agent's tools, the paths and the examples' file filled in.
+func agentQuestionRules(cfg *config, agent, root, key string) string {
+	tools, ticket := agentQuestionClaudeTools, ""
+	if agent == agentCodex {
+		tools = agentQuestionCodexTools
+	}
+	if key != "" {
+		ticket = " of " + key
+	}
+	return agentFill(cfg, strings.NewReplacer("{tools}", tools, "{root}", tildePath(root), "{ticket}", ticket,
+		"{example_file}", cfg.examples().File).Replace(agentQuestionPrompt))
+}
+
+// agentQuestionArgs is claude's command line for a question's turn, as agentArgs makes one but with
+// reading and searching alone (agentQuestionTools), and the workspace the one directory it reads.
+func agentQuestionArgs(cfg *config, t agentTurn, rules, prompt string) []string {
+	args := agentClaudeArgs(cfg, t, "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", strings.Join(agentQuestionTools, ","))
+	args = append(append(args, "--add-dir", t.root, "--allowedTools"), agentQuestionTools...)
+	args = append(append(args, "--disallowedTools"), agentQuestionDenied...)
+	return claudePrompt(append(args, "--append-system-prompt", rules), prompt, len(t.question.Images) > 0)
+}
+
+// ---- the answers a walkthrough tours
+
+// agentAnswered is an answer of a conversation and the question it answers, which a walkthrough of
+// code tours (walkthrough.go): the conversation's id, the topic (the question as a title, else the
+// conversation's), the questions and the answers that came whole before them, the question and the
+// answer.
+type agentAnswered struct {
+	conv, topic      string
+	earlier          []agentMessage
+	question, answer agentMessage
+}
+
+// cameWhole reports whether a message came whole: with its text, and no error.
+func (m agentMessage) cameWhole() bool { return m.Error == "" && strings.TrimSpace(m.Text) != "" }
+
+// toured reports whether a walkthrough of code can tour an answer of the conversation: a question's
+// that came whole.
+func (c *agentConv) toured() bool {
+	return c.Kind == agentKindQuestion && slices.ContainsFunc(c.Messages, func(m agentMessage) bool { return m.Role == agentAnswer && m.cameWhole() })
+}
+
+// answered finds the answer of conversation id that a walkthrough of the workspace at root tours:
+// the message msg names, else the last answer that came whole, past those that failed or stopped,
+// and the question before it. The status and error say why there is none: 404 for a conversation of
+// another workspace or none, 409 for no such answer.
+func (a *agents) answered(id, msg, root string) (agentAnswered, int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.conversations()[id]
+	if c == nil || fixedScope(c.Scope) || c.Root != root {
+		return agentAnswered{}, http.StatusNotFound, errors.New("no conversation of this workspace has that id")
+	}
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		m := c.Messages[i]
+		if m.Role != agentAnswer || msg != "" && m.ID != msg {
+			continue
+		}
+		if !m.cameWhole() {
+			if msg == "" {
+				continue
+			}
+			break
+		}
+		for j := i - 1; j >= 0; j-- {
+			q := c.Messages[j]
+			if q.Role != agentUser {
+				continue
+			}
+			var earlier []agentMessage
+			for _, e := range c.Messages[:j] {
+				if (e.Role == agentUser || e.Role == agentAnswer) && e.cameWhole() {
+					earlier = append(earlier, e)
+				}
+			}
+			return agentAnswered{conv: c.ID, topic: cmp.Or(agentTitle(q.Text), c.Title), earlier: earlier, question: q, answer: m}, 0, nil
+		}
+		break
+	}
+	return agentAnswered{}, http.StatusConflict, errors.New("the conversation has no answer that came whole to walk through")
+}

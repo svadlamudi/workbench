@@ -1,0 +1,5 @@
+# one PR
+PROJ-1001: 1 comment on api#7, round 4: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md. Then `/home/me/bin/tix set PROJ-1001 status awaiting-review`.
+
+# two PRs
+PROJ-1001: 3 comments on api#7 and web#9, round 4: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md. Then `/home/me/bin/tix set PROJ-1001 status awaiting-review`.

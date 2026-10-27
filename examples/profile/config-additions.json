@@ -1,0 +1,15 @@
+{
+  "login_shell": "/bin/sh",
+  "clones_dir": "~/code",
+  "spaces_dir": "~/code/spaces",
+  "tickets_dir": "~/tickets",
+  "ticket_cli": "~/bin/tix",
+  "ticket_cwd": "~/code",
+  "docs_dir": "~/notes/docs",
+  "artifact_dirs": ["~/captures"],
+  "jira_rest": {
+    "site": "example.atlassian.net",
+    "email": "you@example.com",
+    "token_command": ["~/bin/jira-token", "{site}", "{email}"]
+  }
+}

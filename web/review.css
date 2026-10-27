@@ -1,0 +1,283 @@
+/* review.css: the review diff tab (review.js) and its comments, the comment markers of the editors
+   (the review's and GitHub reviewers', prs.js) and the cards of GitHub's, and the review bar, repo
+   headers' review progress, comment rows and Submit Review… dialog of the Changes view (changes.js).
+   Colours are app.css tokens; banners build on editor.css's .cb-banner. */
+
+.cb-review { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); outline: none; }
+
+/* Toolbar */
+.cb-rv-bar { flex: none; height: 32px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--border); font: 12.5px var(--ui-font); color: var(--text-dim); white-space: nowrap; overflow: hidden; }
+.cb-rv-btn { flex: none; width: 26px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--text-dim); }
+.cb-rv-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.cb-rv-btn:disabled { opacity: .35; cursor: default; }
+.cb-rv-btn.on { background: var(--sel); color: var(--text); }
+.cb-rv-sep { flex: none; width: 1px; height: 16px; margin: 0 6px; background: var(--border); }
+.cb-rv-files { flex: none; min-width: 84px; padding: 0 2px; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+.cb-rv-seg { flex: none; display: flex; gap: 1px; padding: 1px; margin-right: 2px; border: 1px solid var(--border); border-radius: 5px; }
+.cb-rv-seg button { height: 20px; padding: 0 8px; border-radius: 3px; color: var(--text-dim); font-size: 12px; }
+.cb-rv-seg button:hover { background: var(--hover); color: var(--text); }
+.cb-rv-seg button.on { background: var(--sel); color: var(--text); }
+.cb-rv-chip { flex: none; height: 20px; padding: 0 8px; margin-left: 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); font-size: 11.5px; }
+.cb-rv-chip:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.cb-rv-count { flex: none; margin-left: 10px; font-variant-numeric: tabular-nums; }
+.cb-rv-count.all { color: var(--chg-add-text); }
+/* The mode: Reviewing, or Editing the current version in the tab, its side outlined then */
+.cb-rv-mode { flex: none; height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 5px; border-radius: 4px; color: var(--text-dim); }
+.cb-rv-mode:hover { background: var(--hover); color: var(--text); }
+.cb-rv-mode.on { background: var(--sel); color: var(--text); }
+.cb-rv-mode-text { min-width: 5em; text-align: left; }
+.cb-review.cb-rv-editing .cb-rv-side-cur::after { content: ""; position: absolute; inset: 0; z-index: 6; border: 1px solid var(--accent); opacity: .55; pointer-events: none; }
+
+/* Banners: editor.css styles .cb-banner and its warning tone */
+.cb-rv-banners { flex: none; }
+.cb-rv-banners:empty { display: none; }
+.cb-banner.cb-banner-info { background: var(--info-bg); color: var(--text); border-bottom-color: var(--border); }
+.cb-banner.cb-banner-info button { border-color: var(--border-strong); }
+.cb-banner.cb-banner-error { background: var(--err-bg); color: var(--err-text); border-bottom-color: var(--err-border); }
+.cb-banner.cb-banner-error button { border-color: var(--err-border); }
+
+/* Pane headers: the base version (locked) over the left side, the current version over the right */
+.cb-rv-heads { flex: none; height: 26px; display: flex; align-items: stretch; border-bottom: 1px solid var(--border-soft); background: var(--panel); font: 12px var(--ui-font); color: var(--text-dim); }
+.cb-rv-head { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 10px; overflow: hidden; white-space: nowrap; }
+.cb-rv-head .cb-rv-h { overflow: hidden; text-overflow: ellipsis; }
+.cb-rv-head svg { flex: none; color: var(--text-dimmer); }
+.cb-rv-head em { font-style: normal; color: var(--warn); }
+.cb-rv-head-base { flex: none; box-sizing: border-box; border-right: 1px solid var(--border-soft); }
+.cb-rv-head-cur { flex: 1; color: var(--text); }
+.cb-review[data-layout="unified"] .cb-rv-head-base { flex: 0 1 auto; border-right: 0; }
+.cb-review[data-layout="unified"] .cb-rv-head-cur { flex: 1 1 auto; padding-left: 0; }
+.cb-review[data-layout="unified"] .cb-rv-head-cur::before { content: "\2192"; margin-right: 8px; color: var(--text-dimmer); }
+
+.cb-rv-body { flex: 1; min-height: 0; position: relative; }
+.cb-rv-msg { display: none; flex: 1; place-items: center; color: var(--text-dimmer); font: 13px var(--ui-font); }
+.cb-review.cb-rv-nodiff .cb-rv-heads, .cb-review.cb-rv-nodiff .cb-rv-body { display: none; }
+.cb-review.cb-rv-nodiff .cb-rv-msg { display: grid; }
+
+/* The diff: Monaco's colours give way to IntelliJ's (changed lines blue, added green, deleted
+   grey) and the words changed inside changed lines, which the tab paints per change. */
+.cb-review .monaco-diff-editor, .cb-review .monaco-editor {
+  --vscode-diffEditor-insertedLineBackground: transparent;
+  --vscode-diffEditorGutter-insertedLineBackground: transparent;
+  --vscode-diffEditor-removedLineBackground: transparent;
+  --vscode-diffEditorGutter-removedLineBackground: transparent;
+  --vscode-diffEditor-insertedTextBackground: transparent;
+  --vscode-diffEditor-removedTextBackground: transparent;
+  --vscode-diffEditor-insertedTextBorder: transparent;
+  --vscode-diffEditor-removedTextBorder: transparent;
+  --vscode-diffEditor-diagonalFill: color-mix(in srgb, var(--overlay) 6%, transparent);
+  --vscode-diffEditor-border: var(--border);
+  --vscode-diffEditor-unchangedRegionBackground: var(--panel);
+  --vscode-diffEditor-unchangedRegionForeground: var(--text-dim);
+  --vscode-diffEditor-unchangedRegionShadow: color-mix(in srgb, var(--shadow) 40%, transparent);
+  --vscode-diffEditor-unchangedCodeBackground: transparent;
+}
+/* Unified: Monaco draws the old lines between the current ones; grey, their changed words a shade more */
+.cb-review[data-layout="unified"] .monaco-editor {
+  --vscode-diffEditor-removedLineBackground: var(--diff-uni-del-bg);
+  --vscode-diffEditorGutter-removedLineBackground: var(--diff-uni-del-bg);
+  --vscode-diffEditor-removedTextBackground: var(--diff-uni-del-word-bg);
+}
+.cb-review .monaco-editor .cb-rv-l-mod { background: var(--diff-mod-bg); }
+.cb-review .monaco-editor .cb-rv-l-add { background: var(--diff-add-bg); }
+.cb-review .monaco-editor .cb-rv-l-del { background: var(--diff-del-bg); }
+.cb-review .monaco-editor .cb-rv-l-ok { opacity: .55; }
+.cb-review .monaco-editor .cb-rv-w { background: var(--diff-word-bg); border-radius: 2px; }
+
+/* A reviewed checkbox per change, after the line numbers of the right side */
+.cb-review .monaco-editor .cb-rv-box { cursor: pointer; }
+.cb-review .monaco-editor .cb-rv-box::before { content: ""; position: absolute; left: 4px; top: 50%; width: 12px; height: 12px; margin-top: -6px; box-sizing: border-box; border: 1px solid var(--text-dimmer); border-radius: 3px; background: var(--bg); }
+.cb-review .monaco-editor .cb-rv-box:hover::before { border-color: var(--text); }
+.cb-review .monaco-editor .cb-rv-box.cb-rv-on::before, .cb-review .monaco-editor .cb-rv-box.cb-rv-some::before { border-color: var(--accent); background: var(--accent); }
+/* the tick, or the dash of a change reviewed in part, in the colour of text on the accent */
+.cb-review .monaco-editor .cb-rv-box.cb-rv-on { --rv-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2l2 2 4-4.4' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.cb-review .monaco-editor .cb-rv-box.cb-rv-some { --rv-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 5h5' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.cb-review .monaco-editor .cb-rv-box.cb-rv-on::after, .cb-review .monaco-editor .cb-rv-box.cb-rv-some::after {
+  content: ""; position: absolute; left: 5px; top: 50%; width: 10px; height: 10px; margin-top: -5px; background: var(--on-accent);
+  -webkit-mask: no-repeat center/10px var(--rv-glyph); mask: no-repeat center/10px var(--rv-glyph);
+}
+.cb-review .monaco-editor .cb-rv-box.cb-rv-cur::before { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* Revert: » between the panes (the right side's glyph margin), ⟲ in the unified viewer */
+.cb-review .monaco-editor .cb-rv-rev { cursor: pointer; }
+.cb-review .monaco-editor .cb-rv-rev::before { content: "\00BB"; position: absolute; inset: 0; display: grid; place-items: center; font: 600 15px/1 var(--ui-font); color: var(--icon); }
+.cb-review .monaco-editor .cb-rv-rev.cb-rv-uni::before { content: "\27F2"; font-size: 13px; }
+.cb-review .monaco-editor .cb-rv-rev:hover::before { color: var(--text); }
+
+/* Comment: a '+' after the checkbox on the changed line under the mouse (PLUS_X in review.js) */
+.cb-review .monaco-editor .cb-rv-plus::after { content: "+"; position: absolute; left: 18px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 3px; background: var(--accent); color: var(--on-accent); font: 600 13px/14px var(--ui-font); text-align: center; cursor: pointer; box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 45%, transparent); }
+
+/* Comment threads under their lines: a box over the view zone that keeps their room */
+.cb-rv-thread { position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; font: 13px var(--ui-font); color: var(--text); cursor: default; user-select: text; -webkit-user-select: text; }
+.cb-cm { min-width: 0; padding: 4px 10px 7px; background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--comment); border-radius: 6px; }
+.cb-cm-draft { border-left-color: var(--warn); }
+.cb-cm-outdated { border-left-color: var(--outdated); }
+.cb-cm-resolved { border-left-color: var(--ok); }
+.cb-cm-resolved .cb-cm-body { max-height: 3em; overflow: hidden; opacity: .6; }
+/* a narrow card wraps its head, its actions going to a row of their own rather than out of reach */
+.cb-cm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 22px; color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.cb-cm-chip { padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--comment) 18%, transparent); color: var(--comment-text); font-size: 11px; line-height: 16px; }
+.cb-cm-draft .cb-cm-chip { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.cb-cm-outdated .cb-cm-chip { background: color-mix(in srgb, var(--outdated) 22%, transparent); color: var(--text-dim); }
+.cb-cm-resolved .cb-cm-chip { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--chg-add-text); }
+.cb-cm-where { color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.cb-cm-dim { color: var(--text-dimmer); }
+.cb-cm-act { flex: none; height: 20px; padding: 0 6px; border-radius: 4px; color: var(--text-dim); font-size: 12px; }
+.cb-cm-act:hover { background: var(--hover); color: var(--text); }
+.cb-cm-quote { margin: 0 0 3px; color: var(--text-dim); font-style: italic; line-height: 1.45; overflow-wrap: anywhere; }
+.cb-cm-body { line-height: 1.5; overflow-wrap: anywhere; }
+.cb-cm-body > :first-child { margin-top: 0; }
+.cb-cm-body > :last-child { margin-bottom: 0; }
+.cb-cm-body p, .cb-cm-body ul, .cb-cm-body ol, .cb-cm-body pre, .cb-cm-body blockquote, .cb-cm-body table { margin: 0 0 6px; }
+.cb-cm-body h1, .cb-cm-body h2, .cb-cm-body h3, .cb-cm-body h4, .cb-cm-body h5, .cb-cm-body h6 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.cb-cm-body ul, .cb-cm-body ol { padding-left: 1.6em; }
+.cb-cm-body code { padding: .1em .35em; border-radius: 3px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--code); font: .9em var(--code-font); }
+.cb-cm-body pre { padding: 6px 10px; border-radius: 4px; background: var(--bg); color: var(--code); font: 12px/1.5 var(--code-font); overflow: auto; tab-size: 4; }
+.cb-cm-body pre code { padding: 0; background: none; font-size: inherit; }
+.cb-cm-body a { color: var(--link); text-decoration: none; }
+.cb-cm-body a:hover { text-decoration: underline; }
+.cb-cm-body blockquote { padding-left: .8em; border-left: 3px solid var(--border); color: var(--text-dim); }
+.cb-cm-flash { animation: cb-cm-flash 1.6s ease-out; }
+@keyframes cb-cm-flash { 0%, 35% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--comment) 75%, transparent); } 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--comment) 0%, transparent); } }
+
+/* The box a comment is written or edited in, under its lines or at an editor's selection */
+.cb-cm-edit { display: flex; flex-direction: column; gap: 6px; }
+.cb-cm-hint { overflow: hidden; text-overflow: ellipsis; color: var(--text-dimmer); font-size: 11.5px; }
+.cb-cm-input { box-sizing: border-box; width: 100%; min-height: 58px; padding: 6px 8px; resize: none; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; font: 13px/1.45 var(--ui-font); outline: none; }
+.cb-cm-input:focus { border-color: var(--focus); }
+.cb-cm-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.cb-cm-err { flex: 1; min-width: 0; color: var(--err); font-size: 12px; overflow-wrap: anywhere; }
+.cb-cm-float { position: fixed; z-index: 2500; width: min(560px, calc(100vw - 16px)); border-radius: 8px; box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow) 55%, transparent); font: 13px var(--ui-font); color: var(--text); }
+
+/* Outdated comments: a slim strip above the diff, a line each, whole on a click */
+.cb-rv-outdated { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: 38%; overflow: auto; padding: 0 10px 6px; background: var(--outdated-bg); border-bottom: 1px solid var(--border); font: 12.5px var(--ui-font); }
+.cb-rv-od-head { display: flex; align-items: center; gap: 8px; height: 24px; color: var(--outdated-text); }
+.cb-rv-od-mark { flex: none; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--warn) 20%, transparent); font: 700 10px var(--ui-font); }
+.cb-rv-od-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-rv-od-row { padding: 1px 6px 1px 8px; cursor: pointer; }
+.cb-rv-od-row.open { padding-bottom: 6px; cursor: default; }
+.cb-rv-od-row .cb-cm-where { flex: none; color: var(--text-dim); }
+.cb-rv-od-line { flex: 1; min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; }
+.cb-rv-od-anchor { margin: 2px 0 4px; padding: 4px 8px; overflow: hidden; border-radius: 4px; background: var(--bg); color: var(--text-dim); font: 12px/1.45 var(--code-font); white-space: pre; text-overflow: ellipsis; user-select: text; }
+.cb-rv-od-row .cb-cm-body { user-select: text; }
+
+/* Comment markers in the editors' glyph margin (CB.decor.comments): a bubble, outlined for drafts */
+.monaco-editor .cb-cmt { cursor: pointer; --cmt-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 12'%3E%3Cpath d='M1.5 1h11a.5.5 0 01.5.5v6.5a.5.5 0 01-.5.5H6L3.5 11V8.5h-2A.5.5 0 011 8V1.5a.5.5 0 01.5-.5z' fill='%23000'/%3E%3C/svg%3E"); }
+.monaco-editor .cb-cmt-draft { --cmt-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 12'%3E%3Cpath d='M1.5 1h11a.5.5 0 01.5.5v6.5a.5.5 0 01-.5.5H6L3.5 11V8.5h-2A.5.5 0 011 8V1.5a.5.5 0 01.5-.5z' fill='none' stroke='%23000' stroke-width='1.2'/%3E%3C/svg%3E"); }
+.monaco-editor .cb-cmt::before {
+  content: ""; position: absolute; left: 2px; top: 50%; width: 14px; height: 12px; margin-top: -6px; background: var(--info-soft);
+  -webkit-mask: no-repeat center/14px 12px var(--cmt-glyph); mask: no-repeat center/14px 12px var(--cmt-glyph);
+}
+.monaco-editor .cb-cmt-draft::before { background: var(--warn); }
+
+/* GitHub reviewers' threads (prs.js, the gh layer of CB.decor.comments): the GitHub mark in the
+   feedback colour, dimmer while outdated and grey once resolved, over a tint of its line, the
+   strongest kind winning on a line of several; on a line with a review comment's bubble, a small
+   mark at its corner */
+.monaco-editor .cb-cmt:is(.cb-cmt-gh, .cb-cmt-gh-od, .cb-cmt-gh-done) { --gh-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z' fill='%23000'/%3E%3C/svg%3E"); }
+.monaco-editor .cb-cmt:is(.cb-cmt-gh, .cb-cmt-gh-od, .cb-cmt-gh-done):not(.cb-cmt-open, .cb-cmt-draft) { --cmt-glyph: var(--gh-mark); }
+.monaco-editor .cb-cmt-gh-done:not(.cb-cmt-open, .cb-cmt-draft)::before { background: var(--text-dimmer); }
+.monaco-editor .cb-cmt-gh-od:not(.cb-cmt-open, .cb-cmt-draft)::before { background: color-mix(in srgb, var(--feedback) 55%, transparent); }
+.monaco-editor .cb-cmt-gh:not(.cb-cmt-open, .cb-cmt-draft)::before { background: var(--feedback); }
+.monaco-editor .cb-cmt:is(.cb-cmt-open, .cb-cmt-draft):is(.cb-cmt-gh, .cb-cmt-gh-od, .cb-cmt-gh-done)::after {
+  content: ""; position: absolute; right: 0; bottom: 1px; width: 9px; height: 9px; background: var(--feedback);
+  -webkit-mask: no-repeat center/9px var(--gh-mark); mask: no-repeat center/9px var(--gh-mark);
+}
+.monaco-editor .cb-cmt-line-gh-done { background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+.monaco-editor .cb-cmt-line-gh-od { background: color-mix(in srgb, var(--feedback) 5%, transparent); }
+.monaco-editor .cb-cmt-line-gh { background: color-mix(in srgb, var(--feedback) 10%, transparent); }
+
+/* A GitHub reviewer's card (prs.js), in the PRs tab's list and over an editor: review.js's card in
+   the feedback colour, unless outdated or resolved, its replies under it; floating, several cards of
+   a line in a box of at most 60% of the window's height */
+.cb-cm-gh:not(.cb-cm-outdated, .cb-cm-resolved) { border-left-color: var(--feedback); }
+.cb-cm-gh:not(.cb-cm-outdated, .cb-cm-resolved) .cb-cm-chip { background: color-mix(in srgb, var(--feedback) 18%, transparent); color: var(--feedback); }
+.cb-cm-gh .cb-cm-act { display: inline-flex; align-items: center; text-decoration: none; }
+.cb-cm-reply { margin: 8px 0 0 2px; padding: 0 0 0 10px; border: 0; border-left: 2px solid var(--border-strong); border-radius: 0; background: none; }
+.cb-cm-reply .cb-cm-where { color: var(--text); font-weight: 500; }
+.cb-cm-gh.cb-cm-resolved .cb-cm-body { max-height: none; overflow: visible; }
+.cb-gh-float { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; padding: 6px; overflow: auto; background: var(--popup-bg); border: 1px solid var(--border); }
+
+/* The Changes view: the review bar over the list, comment counts on the file rows, a file's comments under it */
+.cv-rv { flex: none; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 8px 2px 10px; border-bottom: 1px solid var(--border-soft); color: var(--text-dim); font-size: 12px; }
+.cv-rv-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-rv .tbtn { flex: none; height: 22px; }
+/* A repo header's drafts, changes reviewed of all, and Submit… (shown on hover, selected, or with drafts) */
+.cv-rmeta { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; padding-left: 8px; }
+.cv-rmeta .cv-cmt, .cv-rmeta .cv-n { margin-left: 0; padding-left: 0; }
+.cv-rprog { color: var(--text-dimmer); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cv-rprog.all { color: var(--chg-add-text); }
+.trow .cv-rsub { flex: none; display: none; height: 18px; margin-left: 6px; padding: 0 6px; font-size: 11.5px; }
+.trow.cv-repo:hover .cv-rsub, .trow.cv-repo.sel .cv-rsub, .trow .cv-rsub.on { display: inline-flex; }
+.cv-cmt { flex: none; display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 8px; color: var(--info-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cv-cmt.draft { color: var(--warn); }
+.trow.cv-cm { color: var(--text-dim); font-size: 12.5px; }
+.cv-cm-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--comment); }
+.cv-cm-draft .cv-cm-dot { background: var(--warn); }
+.cv-cm-outdated .cv-cm-dot { background: var(--outdated); }
+.cv-cm-where { flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
+.trow.cv-cm .tn { min-width: 0; }
+.cv-cm-outdated .tn, .cv-cm-outdated .cv-cm-where { color: var(--text-dimmer); }
+
+/* Submit Review… (the .modal and .form of app.css), taller than other dialogs for a ticket's kinds of
+   feedback and what each sends */
+.modal.rv-submit { top: 6vh; max-height: 88vh; }
+/* rows keep their content's height: a dialog taller than its room scrolls, where a row with a
+   min-height of its own (the outcome's) would be squeezed and run under the buttons */
+.rv-submit .form { overflow: auto; grid-auto-rows: max-content; }
+.rv-submit .form textarea { width: 100%; box-sizing: border-box; min-height: 70px; padding: 7px 9px; resize: vertical; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; font: 13px/1.45 var(--ui-font); outline: none; }
+.rv-submit .form textarea:focus { border-color: var(--focus); }
+.rs-verdicts { display: grid; gap: 6px; }
+.rv-submit .form .rs-v { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; cursor: pointer; }
+.rv-submit .form .rs-v:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.rv-submit .form .rs-v input { flex: none; width: 14px; height: 14px; margin: 3px 0 0; padding: 0; accent-color: var(--accent); }
+.rs-v b { font-weight: 600; }
+.rs-note { display: block; margin-top: 1px; color: var(--text-dim); font-size: 12px; line-height: 1.45; }
+.rs-plan { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }
+.rs-plan ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.rs-plan li { display: flex; gap: 10px; padding: 1px 0; }
+.rs-plan li span:first-child { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font: 12px var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
+.rs-plan .warn { color: var(--warn); }
+/* What a round covers: everything, a repo, or the files picked by repo */
+.rs-scope { display: grid; gap: 6px; }
+/* a ticket's round asking for changes: the kinds of feedback it covers, each with its counts, and under
+   Code its part of the code */
+.rs-kinds { display: grid; gap: 1px; }
+.rv-submit .form .rs-k { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 1px 2px; color: var(--text); font-size: 12.5px; cursor: pointer; }
+.rv-submit .form .rs-k input { flex: none; width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); }
+.rs-kname { flex: 0 0 190px; min-width: 0; }
+.rs-k .rs-n { flex: 1; min-width: 0; }
+.rv-submit .form .rs-k.off { color: var(--text-dimmer); cursor: default; }
+.rs-code { display: grid; gap: 6px; }
+.rs-code.rs-under { margin: 2px 0 6px 21px; }
+.rv-submit .form .rs-v.off { opacity: .55; cursor: default; }
+.rs-scopes { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.rv-submit .form .rs-s { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border: 1px solid var(--border); border-radius: 12px; color: var(--text); font-size: 12.5px; cursor: pointer; }
+.rv-submit .form .rs-s:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.rv-submit .form .rs-s input, .rv-submit .form .rs-f input { flex: none; width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); }
+.rs-n { color: var(--text-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.rs-n:empty { display: none; }
+.rs-files { max-height: 180px; padding: 4px 8px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.rs-frepo { padding: 4px 0 2px; color: var(--text-dim); font-size: 11.5px; font-weight: 600; }
+.rv-submit .form .rs-f { display: flex; align-items: center; gap: 6px; padding: 1px 0 1px 8px; color: var(--text); font-size: 12px; cursor: pointer; }
+.rs-fname { min-width: 0; overflow: hidden; font-family: var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
+.rs-ok { flex: none; color: var(--chg-add-text); }
+/* An approval's commits already on each branch: a row per repo, and a segmented pair of radios for
+   how they take its changes (the inputs stay focusable under their labels) */
+.rs-update { display: grid; gap: 6px; }
+.rs-urows { display: grid; gap: 2px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.rs-u { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 26px; }
+.rs-uname { flex: none; color: var(--text); font-size: 12.5px; }
+.rs-u .rs-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-useg { flex: none; display: inline-flex; gap: 1px; margin-left: auto; padding: 1px; border: 1px solid var(--border); border-radius: 12px; }
+.rv-submit .form .rs-useg label { position: relative; display: inline-flex; align-items: center; height: 20px; padding: 0 9px; border-radius: 10px; color: var(--text-dim); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.rv-submit .form .rs-useg label:hover { color: var(--text); }
+.rv-submit .form .rs-useg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+.rv-submit .form .rs-useg label:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--focus); }
+.rv-submit .form .rs-useg label:has(input:disabled) { cursor: default; }
+.rv-submit .form .rs-useg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
+.rs-unote { color: var(--text-dimmer); font-size: 11.5px; line-height: 1.45; }
+.rs-out { min-height: 16px; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.rs-out.ok { color: var(--chg-add-text); }
+.rs-out.warn { color: var(--warn); }
+.rs-out.bad { color: var(--err); }
+.rv-submit .btn:disabled { opacity: .5; cursor: default; }

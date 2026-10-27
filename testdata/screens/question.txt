@@ -1,0 +1,21 @@
+ ▐▛███▛█▄╱✦  Claude Code v2.1.304
+▝▜██████▘    Opus 5.5 (1M context) with max effort · Claude Team
+ ▝▝   ▝▝     ~/src/demo
+
+⏺ I need one decision before I change the defaults.
+
+────────────────────────────────────────────────────────────────────────────────
+ ☐ Page size
+
+Which page size should new reports get?
+
+❯ 1. 25 rows
+     A short page
+  2. 50 rows
+     A long page
+  3. Type something.
+
+────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

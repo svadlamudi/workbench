@@ -1,0 +1,397 @@
+// Tests for web/apputil.js, app.js's pure helpers. Run with: node --test test/
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const u = require('../web/apputil.js');
+const minidom = require('./minidom.js');
+
+const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+
+// key builds a keydown: modifiers in a string ('ctrl', 'meta', 'alt', 'shift'), code from the key.
+const key = (k, mods = '', code) => ({
+  key: k, code: code || (/^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k),
+  ctrlKey: mods.includes('ctrl'), metaKey: mods.includes('meta'), altKey: mods.includes('alt'), shiftKey: mods.includes('shift'),
+});
+
+test('outside editors the app keys run', () => {
+  const cases = [
+    [key('g', 'ctrl'), 'usages'], [key('g', 'meta'), 'usages'], [key('b', 'meta'), 'declaration'], [key('B', 'meta shift'), 'typeDefinition'],
+    [key('b', 'meta alt'), 'implementation'], [key('p', 'ctrl'), 'files'], [key('N', 'meta shift'), 'files'], [key('e', 'meta'), 'recent'],
+    [key('F12', 'meta'), 'structure'], [key('s', 'meta'), 'save'], [key('s', 'ctrl'), 'save'], [key('F7'), 'nextChange'], [key('F7', 'shift'), 'prevChange'], [key('ArrowDown', 'alt'), 'nextChange'],
+    [key('ArrowUp', 'alt'), 'prevChange'], [key('ArrowUp', 'ctrl alt shift'), 'prevFileChange'], [key('ArrowDown', 'meta alt shift'), 'nextFileChange'],
+    [key('x'), 'toggleReviewed'], [key('Y', 'shift'), 'toggleFileReviewed'], [key('u'), 'filter'], [key('d'), 'oldCode'],
+    [key('Ç', 'alt shift', 'KeyC'), 'copyLink'], [key('F1', 'alt'), 'locate'], [key('ArrowLeft', 'alt'), 'back'], [key('ArrowRight', 'ctrl alt'), 'forward'],
+    [key('¡', 'alt', 'Digit1'), 'tree'], [key('Escape'), 'escape'],
+  ];
+  for (const [e, want] of cases) assert.strictEqual(u.appKey(e), want, `${e.key} ${e.code} → ${want}`);
+});
+
+test('walkthrough steps, dialogs, fields and the preview zoom', () => {
+  assert.strictEqual(u.appKey(key('F8')), '', 'no walkthrough shown');
+  assert.strictEqual(u.appKey(key('F8'), { tour: true }), 'nextStep');
+  assert.strictEqual(u.appKey(key('F8', 'shift'), { tour: true }), 'prevStep');
+  assert.strictEqual(u.appKey(key('x'), { modal: true }), '', 'letters stay out of a dialog');
+  assert.strictEqual(u.appKey(key('x'), { input: true }), '', 'a field types its letters');
+  assert.strictEqual(u.appKey(key('p', 'meta'), { input: true }), '', 'the finder chord is not taken from a field');
+  assert.strictEqual(u.appKey(key('Escape'), { input: true }), '', 'a field handles its own Esc');
+  assert.strictEqual(u.appKey(key('0', 'meta')), '', 'Cmd+0 zooms the page back elsewhere');
+  assert.strictEqual(u.appKey(key('0', 'meta'), { preview: true }), 'zoomReset');
+});
+
+test('in an editor only the finder chords are the app’s', () => {
+  const edit = { scope: 'edit' };
+  assert.strictEqual(u.appKey(key('p', 'meta'), edit), 'files');
+  assert.strictEqual(u.appKey(key('N', 'ctrl shift'), edit), 'files');
+  assert.strictEqual(u.appKey(key('e', 'meta'), edit), 'recent');
+  for (const e of [key('x'), key('g', 'meta'), key('b', 'meta'), key('F7'), key('F8'), key('ArrowDown', 'alt'), key('ArrowLeft', 'alt'), key('Escape'), key('≈', 'alt', 'KeyX'), key('F12', 'meta')]) {
+    assert.strictEqual(u.appKey(e, { ...edit, tour: true }), '', `${e.key} with ${e.code} is the editor's`);
+  }
+});
+
+test('in a read-only editor the review letters work, by key code', () => {
+  const read = { scope: 'read' };
+  assert.strictEqual(u.appKey(key('x'), read), 'toggleReviewed');
+  assert.strictEqual(u.appKey(key('ч', '', 'KeyX'), read), 'toggleReviewed', 'another keyboard layout');
+  assert.strictEqual(u.appKey(key('Y', 'shift'), read), 'toggleFileReviewed');
+  assert.strictEqual(u.appKey(key('u'), read), 'filter');
+  assert.strictEqual(u.appKey(key('d'), read), 'oldCode');
+  assert.strictEqual(u.appKey(key('D', 'shift'), read), '');
+  assert.strictEqual(u.appKey(key('x', 'alt'), read), '', 'Alt+X is an editor action');
+  assert.strictEqual(u.appKey(key('x'), { ...read, modal: true }), '');
+  assert.strictEqual(u.appKey(key('p', 'meta'), read), 'files');
+  assert.strictEqual(u.appKey(key('F7'), read), '', 'the editor actions step through changes');
+});
+
+test('in the Plan tab\'s and the Report\'s documents the review letters are left alone, beside their comment keys', () => {
+  const doc = { doc: true };
+  for (const e of [key('x'), key('y'), key('X', 'shift'), key('d'), key('u')]) assert.strictEqual(u.appKey(e, doc), '', `${e.key} would act unseen on the editor's review tab`);
+  assert.strictEqual(u.appKey(key('Escape'), doc), 'escape', 'Esc is still the app\'s');
+  assert.strictEqual(u.appKey(key('p', 'meta'), doc), 'files', 'and so are the chords');
+  assert.strictEqual(u.appKey(key('F7'), doc), 'nextChange');
+  assert.strictEqual(u.appKey(key('x')), 'toggleReviewed', 'elsewhere X marks the change reviewed as ever');
+});
+
+test('the lines a link names', () => {
+  const sel = (a, ac, b, bc) => ({ startLineNumber: a, startColumn: ac, endLineNumber: b, endColumn: bc });
+  assert.deepStrictEqual(u.linkRanges(sel(3, 2, 5, 4), null, 0), [[2, 4]]);
+  assert.deepStrictEqual(u.linkRanges(sel(3, 2, 6, 1), [[0, 0]], 0), [[2, 4]], 'a selection ending at the start of a line leaves it out');
+  assert.deepStrictEqual(u.linkRanges(sel(3, 2, 3, 2), [[9, 12], [20, 20]], 2), [[9, 12], [20, 20]], 'no selection: the marks');
+  assert.deepStrictEqual(u.linkRanges(sel(3, 2, 3, 2), null, 2), [[2, 2]], 'else the caret line');
+  assert.deepStrictEqual(u.linkRanges(null, [], 7), [[7, 7]]);
+});
+
+test('status bar details', () => {
+  assert.strictEqual(u.eolLabel('\n'), 'LF');
+  assert.strictEqual(u.eolLabel('\r\n'), 'CRLF');
+  assert.strictEqual(u.indentLabel({ insertSpaces: false, tabSize: 4, indentSize: 4 }), 'Tab');
+  assert.strictEqual(u.indentLabel({ insertSpaces: true, tabSize: 4, indentSize: 2 }), '2 spaces');
+  assert.strictEqual(u.indentLabel(null), '');
+});
+
+test('breadcrumbs: the containers around a line, outermost first', () => {
+  const syms = [
+    { name: 'Server', kind: 23, start: 2, end: 8 }, { name: 'handle', kind: 6, start: 10, end: 30, detail: 'func(w http.ResponseWriter) error' },
+    { name: 'inner', kind: 12, start: 12, end: 14, detail: 'func()' }, { name: 'x', kind: 13, start: 11, end: 11 }, { name: 'Run', kind: 12, start: 40, end: 50, detail: 'func Run()' },
+  ];
+  assert.deepStrictEqual(u.enclosing(syms, 13).map(s => s.name), ['handle', 'inner']);
+  assert.deepStrictEqual(u.enclosing(syms, 11).map(s => s.name), ['handle'], 'variables are no crumbs');
+  assert.deepStrictEqual(u.enclosing(syms, 35), []);
+  assert.deepStrictEqual(u.enclosing(null, 3), []);
+  assert.strictEqual(u.crumbLabel(syms[1]), 'handle(w http.ResponseWriter) error');
+  assert.strictEqual(u.crumbLabel(syms[0]), 'Server');
+  assert.strictEqual(u.crumbLabel(syms[4]), 'Run', 'a detail that is no signature');
+});
+
+test('scroll sync between a Markdown file and its preview', () => {
+  const pts = [[0, 0], [10, 200], [20, 600], [40, 1000]];
+  assert.strictEqual(u.scrollMap(pts, 5, true), 100);
+  assert.strictEqual(u.scrollMap(pts, 15, true), 400);
+  assert.strictEqual(u.scrollMap(pts, 40, true), 1000);
+  assert.strictEqual(u.scrollMap(pts, 400, false), 15);
+  assert.strictEqual(u.scrollMap(pts, 1000, false), 40);
+  assert.strictEqual(u.scrollMap([[0, 0], [5, 0], [9, 300]], 2, true), 0, 'blocks without height');
+  assert.strictEqual(u.scrollMap([[0, 0]], 3, true), 0, 'one point');
+});
+
+test('the line at the top of an editor holds still through a view zone above it', () => {
+  assert.strictEqual(u.scrollLine(11, 210, 200, 20), 10.5, 'half way into line 11');
+  assert.strictEqual(u.scrollLine(11, 200, 200, 20), 10);
+  assert.strictEqual(u.scrollLine(11, 120, 200, 20), 10, 'in a diff’s padding above line 11: its start, not lines before it');
+  assert.strictEqual(u.scrollLine(1, 0, 0, 20), 0);
+});
+
+test('Markdown modes: GoLand’s names in file tabs, the diff’s in review tabs, the same ids', () => {
+  assert.deepStrictEqual(u.mdModeList('file'), [{ id: 'source', title: 'Editor' }, { id: 'split', title: 'Editor and Preview' }, { id: 'preview', title: 'Preview' }]);
+  assert.deepStrictEqual(u.mdModeList('review'), [{ id: 'source', title: 'Diff' }, { id: 'split', title: 'Diff and Preview' }, { id: 'preview', title: 'Preview' }]);
+  assert.deepStrictEqual(u.mdModeList().map(m => m.title), ['Editor', 'Editor and Preview', 'Preview'], 'a file tab’s by default');
+  assert.deepStrictEqual(u.MD_MODE_IDS, ['source', 'split', 'preview'], 'the ids saved choices keep');
+});
+
+test('Markdown modes are remembered per kind of tab, a review starting on its diff', () => {
+  assert.strictEqual(u.mdModeKey('file'), 'mdMode');
+  assert.strictEqual(u.mdModeKey('review'), 'mdReviewMode', 'apart from the file tabs’ default');
+  assert.strictEqual(u.mdModeOf('file', undefined, null), 'split', 'a file tab: Editor and Preview until a pick');
+  assert.strictEqual(u.mdModeOf('review', undefined, null), 'source', 'a review tab: Diff until a pick');
+  assert.strictEqual(u.mdModeOf('review', undefined, 'preview'), 'preview', 'the last pick in review tabs');
+  assert.strictEqual(u.mdModeOf('review', 'split', 'preview'), 'split', 'the file’s own pick first');
+  assert.strictEqual(u.mdModeOf('file', 'Rendered', 'nonsense'), 'split', 'unknown modes fall back to the first');
+  assert.strictEqual(u.mdModeOf('file', null, 'source'), 'source');
+});
+
+test('a Markdown tab keeps the mode it shows a file in: a pick on another file is the default for files shown later', () => {
+  assert.strictEqual(u.mdModeOf('review', undefined, 'source', 'preview'), 'preview', 'the default went to Diff: an open preview stays');
+  assert.strictEqual(u.mdModeOf('review', undefined, 'preview', 'source'), 'source', 'and a tab showing the diff keeps it');
+  assert.strictEqual(u.mdModeOf('review', 'source', 'source', 'preview'), 'source', 'the file’s own pick first');
+  assert.strictEqual(u.mdModeOf('review', undefined, 'preview', ''), 'preview', 'a file the tab shows anew takes the default');
+  assert.strictEqual(u.mdModeOf('file', undefined, null, 'Rendered'), 'split', 'an unknown mode shown counts for nothing');
+});
+
+test('what brings a Markdown tab to its mode', () => {
+  // a review tab moved to another group took its preview along, after another file's pick made Diff the default
+  assert.strictEqual(u.mdStep(u.mdModeOf('review', undefined, 'source', 'preview'), 'preview'), '', 'its preview stays as it is');
+  // its Diff button: the file's pick, Diff, is the default already
+  assert.strictEqual(u.mdStep(u.mdModeOf('review', 'source', 'source', 'preview'), 'preview'), 'close', 'the preview goes all the same');
+  assert.strictEqual(u.mdStep('split', 'preview'), 'set');
+  assert.strictEqual(u.mdStep('preview', ''), 'open');
+  assert.strictEqual(u.mdStep('source', ''), '', 'Diff, and no preview');
+  assert.strictEqual(u.mdStep('preview', 'preview', true), 'open', 'the preview of the file the tab showed before: a new one replaces it');
+  assert.strictEqual(u.mdStep('source', 'split', true), 'close');
+});
+
+test('how a Markdown mode lays the preview out, how it keeps up with the editor or diff, and where it lands', () => {
+  assert.deepStrictEqual(['source', 'split', 'preview'].map(u.mdAsideMode), ['', 'split', 'only']);
+  assert.deepStrictEqual(['source', 'split', 'preview'].map(m => u.mdScrolls('file', m)), ['', 'both', '']);
+  assert.deepStrictEqual(['source', 'split', 'preview'].map(m => u.mdScrolls('review', m)), ['', 'both', 'caret'], 'shown alone over a review’s diff: the diff’s steps move it');
+  assert.strictEqual(u.mdAlign('file', 'source', 'split'), 'source');
+  assert.strictEqual(u.mdAlign('file', 'preview', 'split'), 'source');
+  assert.strictEqual(u.mdAlign('review', 'preview', 'split'), 'preview', 'the diff comes in where the preview was');
+  assert.strictEqual(u.mdAlign('review', 'source', 'preview'), 'source', 'the preview comes in where the diff was');
+  assert.strictEqual(u.mdAlign('review', 'split', 'preview'), '', 'a preview in view stays where it is');
+  assert.strictEqual(u.mdAlign('file', 'source', 'preview'), '');
+  assert.strictEqual(u.mdAlign('review', 'split', 'split'), '');
+  assert.strictEqual(u.mdAlign('review', 'preview', 'source'), '');
+});
+
+test('the blank lines at the ends of a change show in no block of the preview', () => {
+  const blank = l => [0, 3, 4, 7].includes(l);
+  assert.deepStrictEqual(u.mdTrim([0, 3], blank), [1, 3]);
+  assert.deepStrictEqual(u.mdTrim([3, 8], blank), [5, 7]);
+  assert.deepStrictEqual(u.mdTrim([3, 5], blank), [3, 3], 'blank lines alone: empty where they start');
+  assert.deepStrictEqual(u.mdTrim([2, 2], blank), [2, 2]);
+});
+
+test('line ranges land on the preview’s blocks', () => {
+  // a heading on line 0, a paragraph on 2, a quote on 4 holding a paragraph, a tight list on 8, a paragraph on 12
+  const lines = [0, 2, 4, 4, 8, 12];
+  assert.deepStrictEqual(u.mdBlocksOf(lines, [[2, 3]]), [{ first: 1, own: [1] }]);
+  assert.deepStrictEqual(u.mdBlocksOf(lines, [[5, 9]]), [{ first: 3, own: [3, 4] }], 'the quote’s paragraph, not the quote around it, and the list');
+  assert.deepStrictEqual(u.mdBlocksOf(lines, [[9, 10]]), [{ first: 4, own: [4] }], 'an item of a tight list: the list');
+  assert.deepStrictEqual(u.mdBlocksOf(lines, [[12, 12]]), [{ first: 4, own: [] }], 'lines gone after line 11: the block above the gap, none of its own');
+  assert.deepStrictEqual(u.mdBlocksOf(lines, [[0, 0]]), [{ first: 0, own: [] }], 'a gap at the top');
+  assert.deepStrictEqual(u.mdBlocksOf(lines, [[0, 20]])[0].own, [0, 1, 3, 4, 5], 'the whole file');
+  assert.deepStrictEqual(u.mdBlocksOf([3], [[0, 1]]), [{ first: 0, own: [] }], 'lines above the first block: by it, not its own');
+  assert.deepStrictEqual(u.mdBlocksOf([], [[0, 1]]), [{ first: -1, own: [] }]);
+});
+
+// A flowchart Mermaid rendered as id: its ids, the references to them and its style's selectors
+// start with the render's id, its accessible title's too.
+const flowchartSVG = id => `<svg id="${id}" aria-labelledby="chart-title-${id}"><title id="chart-title-${id}">Zone</title>` +
+  `<style>#${id}{fill:#ccc;}#${id} .marker{fill:lightgrey;}</style><marker id="${id}_flowchart-v2-pointEnd" class="marker"></marker>` +
+  `<path id="${id}-L_A_B_0" marker-end="url(#${id}_flowchart-v2-pointEnd)"></path>` +
+  `<g class="node" id="${id}-flowchart-A-0" style="filter:url(#${id}-drop-shadow)"></g><filter id="${id}-drop-shadow"></filter></svg>`;
+// A Sankey diagram, whose nodes and gradients Mermaid names without it.
+const sankeySVG = id => `<svg id="${id}"><style>#${id} .node rect{opacity:1;}</style><g class="node" id="node-1"></g>` +
+  `<linearGradient id="linearGradient-4"></linearGradient><path stroke="url(#linearGradient-4)"></path></svg>`;
+const svgIds = svg => [...svg.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+
+test('each copy of a Mermaid diagram gets ids of its own, its references and style following', () => {
+  assert.strictEqual(u.mermaidCopy(flowchartSVG('cb-mermaid-1'), 'cb-mermaid-1', 'cb-mermaid-7'), flowchartSVG('cb-mermaid-7'));
+  assert.strictEqual(u.mermaidCopy(sankeySVG('cb-mermaid-3'), 'cb-mermaid-3', 'cb-mermaid-8'),
+    '<svg id="cb-mermaid-8"><style>#cb-mermaid-8 .node rect{opacity:1;}</style><g class="node" id="node-1-cb-mermaid-8"></g>' +
+    '<linearGradient id="linearGradient-4-cb-mermaid-8"></linearGradient><path stroke="url(#linearGradient-4-cb-mermaid-8)"></path></svg>',
+    'the ids made without the render\'s take the copy\'s as a suffix, the gradients\' references too');
+  for (const svg of [flowchartSVG('cb-mermaid-1'), sankeySVG('cb-mermaid-1')]) {
+    const a = svgIds(u.mermaidCopy(svg, 'cb-mermaid-1', 'cb-mermaid-2')), b = svgIds(u.mermaidCopy(svg, 'cb-mermaid-1', 'cb-mermaid-3'));
+    assert.deepStrictEqual(a.filter(x => b.includes(x)), [], 'two copies share no id');
+  }
+  assert.strictEqual(u.mermaidCopy('<svg id="cb-mermaid-1"><symbol id="icon"></symbol><use href="#icon"></use><line id="actor0" data-id="actor0"></line><text>cb-mermaid-12</text></svg>', 'cb-mermaid-1', 'cb-mermaid-2'),
+    '<svg id="cb-mermaid-2"><symbol id="icon-cb-mermaid-2"></symbol><use href="#icon-cb-mermaid-2"></use><line id="actor0-cb-mermaid-2" data-id="actor0"></line><text>cb-mermaid-12</text></svg>',
+    'a link follows its id; another attribute and another render\'s id stay');
+});
+
+test('coloured code gets its own text back', () => {
+  const html = '<span><span class="mtk6">if</span><span class="mtk1"> x &lt; y {</span></span>';
+  assert.strictEqual(u.codeHTML(html, 'if x < y {'), '<span><span class="mtk6">if</span><span class="mtk1"> x &lt; y {</span></span>');
+  const tabbed = '<span><span class="mtk1">    </span><span class="mtk6">return</span><span class="mtk1">  x</span></span>';
+  assert.strictEqual(u.codeHTML(tabbed, '\treturn\tx'), '<span><span class="mtk1">\t</span><span class="mtk6">return</span><span class="mtk1">\tx</span></span>', 'tabs expanded to the next stop come back as tabs');
+  assert.strictEqual(u.codeHTML('<span><span>&amp;&#160;b</span></span>', '& b'), '<span><span>&amp; b</span></span>');
+  assert.strictEqual(u.codeHTML('<span></span>', ''), '<span></span>');
+  assert.strictEqual(u.codeHTML('<span>abc</span>', 'ab'), null, 'longer HTML');
+  assert.strictEqual(u.codeHTML('<span>ab</span>', 'abc'), null, 'shorter HTML');
+});
+
+test('a match marked in coloured code', () => {
+  const html = '<span class="a">foo</span><span class="b">(bar)</span>';
+  assert.strictEqual(u.markHTML(html, 0, 3), '<span class="a"><mark>foo</mark></span><span class="b">(bar)</span>');
+  assert.strictEqual(u.markHTML(html, 2, 5), '<span class="a">fo<mark>o</mark></span><span class="b"><mark>(b</mark>ar)</span>', 'across a tag');
+  assert.strictEqual(u.markHTML('<span>a&lt;b</span>', 1, 2), '<span>a<mark>&lt;</mark>b</span>', 'an entity is one character');
+  assert.strictEqual(u.markHTML('<span>ab</span>', 1, 1), '<span>ab</span>', 'an empty match');
+  assert.strictEqual(u.markHTML('<span>x😀y</span>', 1, 3), '<span>x<mark>😀</mark>y</span>', 'UTF-16 offsets, as gopls counts');
+});
+
+test('a reload\'s own address leaves the restored editor alone; a link to lines does not', () => {
+  const spot = { path: '/w/util/strs.go', kind: 'file', line: 6 };
+  const link = { pid: 'w', path: '/w/util/strs.go', ranges: [], caret: 6, tour: null, step: 0 };
+  assert.ok(u.ownLink(link, spot), 'the caret line of the file shown');
+  assert.ok(u.ownLink(link, { ...spot, kind: 'review' }), 'of its review tab too');
+  assert.ok(!u.ownLink({ ...link, caret: 9 }, spot), 'another line: the link was edited');
+  assert.ok(!u.ownLink({ ...link, path: '/w/main.go' }, spot), 'another file');
+  assert.ok(!u.ownLink({ ...link, ranges: [[4, 6]] }, spot), 'highlighted lines');
+  assert.ok(!u.ownLink({ ...link, tour: 'abc' }, spot), 'a walkthrough');
+  assert.ok(!u.ownLink(link, { ...spot, line: null }), 'a tab without its caret');
+  assert.ok(!u.ownLink(link, null) && !u.ownLink(null, spot) && !u.ownLink({ pid: 'w' }, spot));
+});
+
+test('a reload brings its walkthrough back apart from the rest of its address; a link followed shows it', () => {
+  const spot = { path: '/w/util/strs.go', kind: 'file', line: 6 };
+  const link = { pid: 'w', path: '/w/util/strs.go', ranges: [], caret: 6, tour: 'abc', step: 2 };
+  const split = u.reloadLink(link, 'reload');
+  assert.deepStrictEqual(split, { link: { ...link, tour: null }, tour: { raw: 'abc', step: 2 } });
+  assert.ok(u.ownLink(split.link, spot), 'the rest is the reload\'s own address: the layout puts the editor back');
+  assert.deepStrictEqual(u.reloadLink(link, 'back_forward'), split, 'Back or Forward into the page alike');
+  for (const nav of ['navigate', 'prerender', undefined]) assert.deepStrictEqual(u.reloadLink(link, nav), { link, tour: null }, `a link followed (${nav}) keeps its walkthrough`);
+  assert.deepStrictEqual(u.reloadLink({ tour: 'abc', step: 0 }, 'reload'), { link: null, tour: { raw: 'abc', step: 0 } }, 'a walkthrough alone leaves no link');
+  const plain = { pid: 'w', path: '/w/main.go', ranges: [[3, 4]], caret: 0, tour: null, step: 0 };
+  assert.deepStrictEqual(u.reloadLink(plain, 'reload'), { link: plain, tour: null });
+  assert.deepStrictEqual(u.reloadLink(null, 'reload'), { link: null, tour: null });
+});
+
+test('the right panel\'s places come back from storage as each was left, what makes no sense left out', () => {
+  const stored = {
+    board: { tab: 'terminal', shown: true, w: 500, at: 3 },
+    'ws:/h/ws/A': { tab: 'walkthrough', shown: false, w: 700, at: 2 },
+    'ws:/h/ws/B': { tab: 'agent', shown: true },
+    editor: { tab: 'terminal', shown: false, w: 'wide', at: null },
+    'ws:/h/ws/C': { tab: 'walkthrough', shown: 'yes', w: 1, at: 1 },
+    'ws:/h/ws/D': { tab: 'files', shown: true, w: 1, at: 1 },
+    'ws:/h/ws/E': null,
+    'ws:/h/ws/PROJ-1': { tab: 'ticket', shown: true, w: 520, at: 4 },
+  };
+  assert.deepStrictEqual(u.cleanPlaces(stored), {
+    board: { tab: 'terminal', shown: true, w: 500, at: 3 },
+    'ws:/h/ws/A': { tab: 'walkthrough', shown: false, w: 700, at: 2 },
+    'ws:/h/ws/B': { tab: 'agent', shown: true, w: 0, at: 0 },
+    editor: { tab: 'terminal', shown: false, w: 0, at: 0 },
+    'ws:/h/ws/PROJ-1': { tab: 'ticket', shown: true, w: 520, at: 4 },
+  });
+  assert.deepStrictEqual(u.cleanPlaces({ board: { tab: 'walkthrough', shown: true, w: 1, at: 1 } }), {}, 'the board has no Walkthrough tab');
+  assert.deepStrictEqual(u.cleanPlaces({ board: { tab: 'ticket', shown: true, w: 1, at: 1 } }), {}, 'nor a Ticket tab');
+  for (const bad of [null, 'junk', 3, [{ tab: 'agent', shown: true }], undefined]) assert.deepStrictEqual(u.cleanPlaces(bad), {}, JSON.stringify(bad));
+});
+
+test('a place not left yet: the board hidden on its Agent tab, a workspace as the workspace left last', () => {
+  const places = {
+    'ws:/h/ws/A': { tab: 'terminal', shown: true, w: 600, at: 10 },
+    'ws:/h/ws/B': { tab: 'walkthrough', shown: false, w: 0, at: 20 },
+    editor: { tab: 'terminal', shown: false, w: 0, at: 40 },
+    board: { tab: 'agent', shown: true, w: 0, at: 30 },
+  };
+  assert.strictEqual(u.placeState(places, 'ws:/h/ws/A'), places['ws:/h/ws/A'], 'a place left keeps its state');
+  assert.strictEqual(u.placeState(places, 'ws:/h/ws/C'), places['ws:/h/ws/B'], 'not the board or the editor of no workspace, left later');
+  assert.deepStrictEqual(u.placeState({ editor: places.editor }, 'board'), { tab: 'agent', shown: false, w: 0 });
+  assert.deepStrictEqual(u.placeState({ editor: places.editor, board: places.board }, 'ws:/h/ws/C'), { tab: 'terminal', shown: false, w: 0 }, 'no workspace left yet');
+});
+
+test('entering a place shows the tab it left, a board left showing its terminal shows it again', () => {
+  const at = (place, tab, shown, beside = false) => u.placeEntry(place, { tab, shown, w: 0, at: 0 }, beside);
+  assert.deepStrictEqual(at('editor', 'walkthrough', true), { tab: 'walkthrough', shown: true, beside: false });
+  assert.deepStrictEqual(at('editor', 'terminal', false, true), { tab: 'terminal', shown: false, beside: false }, 'beside counts beside the board only');
+  assert.deepStrictEqual(at('board', 'agent', true), { tab: 'agent', shown: true, beside: false });
+  assert.deepStrictEqual(at('board', 'terminal', true), { tab: 'terminal', shown: true, beside: true }, 'a reload on the board brings its terminal back');
+  assert.deepStrictEqual(at('board', 'terminal', false), { tab: 'agent', shown: false, beside: false }, 'a terminal hidden there goes from the board\'s tabs');
+  assert.deepStrictEqual(at('board', 'terminal', false, true), { tab: 'terminal', shown: false, beside: true }, 'unless a session shows beside the board already');
+  assert.deepStrictEqual(at('board', 'walkthrough', true), { tab: 'agent', shown: false, beside: false }, 'a tab the place does not offer hides the panel');
+  assert.deepStrictEqual(u.placeEntry('editor', { tab: 'ticket', shown: true }, false, true), { tab: 'ticket', shown: true, beside: false }, 'a workspace with a ticket');
+  assert.deepStrictEqual(at('editor', 'ticket', true), { tab: 'terminal', shown: false, beside: false }, 'one without hides the panel');
+  assert.deepStrictEqual(u.placeEntry('board', { tab: 'ticket', shown: true }, false, true), { tab: 'agent', shown: false, beside: false }, 'never beside the board');
+  assert.deepStrictEqual(at('editor', 'prs', true), { tab: 'prs', shown: true, beside: false }, 'the PRs tool beside a workspace');
+  assert.deepStrictEqual(at('board', 'prs', true), { tab: 'agent', shown: false, beside: false }, 'the board has no PRs tool');
+});
+
+test('offers the Ticket tab beside the editor while the workspace has a ticket, never beside the board', () => {
+  assert.strictEqual(u.TICKET_TAB, 'ticket');
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'prs', 'plan', 'artifacts']);
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts']);
+  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts'], 'no ticket unless told');
+  assert.deepStrictEqual(u.placeTabs('board', { ticket: true }), ['agent'], 'the board: its Agent');
+  assert.deepStrictEqual(u.placeTabs('board', { beside: true, ticket: true }), ['agent', 'terminal'], 'and the Terminal once a session showed there');
+  assert.ok(u.RP_PLACES.editor.includes('ticket') && !u.RP_PLACES.board.includes('ticket'));
+});
+
+test('a workspace not seen yet takes the panel of the one left last, but not a PRs tab, which may not apply there', () => {
+  const places = { 'ws:/h/ws/DEMO-7': { tab: 'prs', shown: true, w: 700, at: 9 }, 'ws:/h/ws/DEMO-6': { tab: 'agent', shown: false, w: 500, at: 3 } };
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 700, at: 9 }, 'shown and as wide, on the Terminal');
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/DEMO-7'), places['ws:/h/ws/DEMO-7'], 'a workspace seen before keeps its own');
+  assert.deepStrictEqual(u.placeState({ ...places, 'ws:/h/ws/DEMO-7': { ...places['ws:/h/ws/DEMO-7'], tab: 'walkthrough' } }, 'ws:/h/ws/notes').tab, 'walkthrough');
+});
+
+test('a workspace keeps its PRs tab in storage, the board never has one', () => {
+  assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { tab: 'prs', shown: true, w: 640, at: 5 }, board: { tab: 'prs', shown: true, w: 1, at: 1 } }),
+    { 'ws:/h/ws/DEMO-7': { tab: 'prs', shown: true, w: 640, at: 5 } });
+  assert.ok(u.RP_PLACES.editor.includes('prs') && !u.RP_PLACES.board.includes('prs'));
+});
+
+test('the Plan tab: each workspace keeps it, after the PRs tool; a workspace not seen yet takes the Terminal for it; never beside the board', () => {
+  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-3), ['prs', 'plan', 'artifacts'], 'after PRs, before Artifacts, last on the strip');
+  assert.ok(!u.RP_PLACES.board.includes('plan'));
+  assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 5 }, board: { tab: 'plan', shown: true, w: 1, at: 1 } }),
+    { 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 5 } });
+  const places = { 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 9 } };
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 900, at: 9 }, 'shown and as wide, on the Terminal');
+  assert.strictEqual(u.placeState(places, 'ws:/h/ws/DEMO-7'), places['ws:/h/ws/DEMO-7'], 'its own workspace keeps it');
+  assert.deepStrictEqual(u.placeEntry('editor', { tab: 'plan', shown: true }, false, false), { tab: 'plan', shown: true, beside: false }, 'its tool tells whether it applies');
+  assert.deepStrictEqual(u.placeEntry('board', { tab: 'plan', shown: true }, false, true), { tab: 'agent', shown: false, beside: false });
+});
+
+test('a workspace keeps its Artifacts tab like its PRs tab: in storage, but not for a workspace not seen yet', () => {
+  assert.ok(u.RP_PLACES.editor.includes('artifacts') && !u.RP_PLACES.board.includes('artifacts'));
+  const places = u.cleanPlaces({ 'ws:/h/ws/PROJ-1024': { tab: 'artifacts', shown: true, w: 880, at: 9 }, board: { tab: 'artifacts', shown: true, w: 1, at: 1 } });
+  assert.deepStrictEqual(places, { 'ws:/h/ws/PROJ-1024': { tab: 'artifacts', shown: true, w: 880, at: 9 } });
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 880, at: 9 }, 'shown and as wide, on the Terminal');
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/PROJ-1024'), places['ws:/h/ws/PROJ-1024']);
+});
+
+test('the right strip\'s Walkthrough button is titled with the walkthrough loaded and the step shown', () => {
+  const tour = (title, step, n) => ({ title, step, steps: Array.from({ length: n }, (_, i) => ({ rel: `step${i}.go` })) });
+  assert.strictEqual(u.walkTitle(tour('How a request is handled', 2, 7)), 'Walkthrough: How a request is handled · 3/7');
+  assert.strictEqual(u.walkTitle(tour('How a request is handled', 0, 1)), 'Walkthrough: How a request is handled · 1/1');
+  assert.strictEqual(u.walkTitle(tour('Walkthrough', 1, 3)), 'Walkthrough · 2/3', 'an untitled one, which loadTour names Walkthrough');
+  assert.strictEqual(u.walkTitle(tour(' ', 0, 2)), 'Walkthrough · 1/2');
+  for (const none of [null, undefined, tour('No steps', 0, 0), { title: 'No steps' }]) assert.strictEqual(u.walkTitle(none), 'Walkthrough', 'none loaded: the tab\'s name');
+});
+
+test('the walkthrough opens from the right strip\'s button; the status bar has no Walkthroughs item', () => {
+  const page = minidom.document.createElement('template');
+  page.innerHTML = read('web', 'index.html');
+  const [bar] = page.content.querySelectorAll('footer[id="statusbar"]'), [strip] = page.content.querySelectorAll('nav[id="rstrip"]');
+  assert.strictEqual(bar.querySelectorAll('span[id="sbGopls"]').length, 1, 'the status bar parsed');
+  assert.doesNotMatch(bar.outerHTML, /walkthrough|sbTour/i, 'nothing in the status bar names or opens a walkthrough');
+  assert.strictEqual(strip.querySelectorAll('button[data-rtool="walkthrough"]').length, 1, 'the strip\'s button does');
+  assert.doesNotMatch(read('web', 'app.js'), /#sbTour/, 'app.js looks up no status bar item for it');
+  const rpanel = /`rpanel` `\{tab, via\}`[^)]*\)/.exec(read('docs', 'frontend.md'));
+  assert.ok(rpanel, 'docs/frontend.md tells of cb:rpanel');
+  assert.doesNotMatch(rpanel[0], /`status`/, 'whose via is never status');
+});
+
+test('File Structure selects the name typed, its case first, keeping the outline\'s order', () => {
+  const names = ['Server', 'count', 'NewServer', '(*Server).Count', '(*Server).Counter', 'counted'];
+  assert.strictEqual(u.structureBest(names, 'Count'), 3, 'the method named Count, not the field count');
+  assert.strictEqual(u.structureBest(names, 'count'), 1, 'the field, typed in its case');
+  assert.strictEqual(u.structureBest(names, 'COUNT'), 1, 'no case matches: the first whatever the case');
+  assert.strictEqual(u.structureBest(names, 'Counte'), 4, 'a name it starts, in its case');
+  assert.strictEqual(u.structureBest(names, 'srv'), 0, 'only fuzzy matches: the first');
+  assert.strictEqual(u.structureBest(names, 'newserver'), 2);
+  assert.strictEqual(u.structureBest(names, ''), 0);
+  assert.strictEqual(u.structureBest([], 'x'), 0);
+});

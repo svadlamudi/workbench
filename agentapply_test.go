@@ -1,0 +1,327 @@
+//go:build darwin || linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// creates counts the creates twg ran.
+func creates(calls [][]string) int {
+	n := 0
+	for _, c := range calls {
+		if len(c) >= 3 && slices.Equal(c[:3], []string{"jira", "workitem", "create"}) {
+			n++
+		}
+	}
+	return n
+}
+
+// A card applies once, whatever the page does: a second apply of it is refused (409) and runs
+// nothing, in another tab or after a reload alike, whether the first went through or is still on its
+// way. While its write runs, the conversation shows the card being applied, which the agent is told
+// of, and refuses the page's outcome for it; once the write ends the route records how it went
+// itself, though the page that asked left, as the conversation's last message, which the agent's next
+// turn is told.
+func TestWriteCardAppliesOnce(t *testing.T) {
+	e, log := newJiraWriteEnv(t)
+	writeFile(t, filepath.Join(e.root, "space-DEMO"), "")
+	body := map[string]any{"project": "DEMO", "type": "Task", "summary": "Export the board"}
+	card := e.newCard(t, agentScopeBoard)
+	if rec := e.applyCard(t, "/api/jira/create", card, body); rec.Code != http.StatusOK {
+		t.Fatalf("the first apply: %d %s", rec.Code, rec.Body)
+	}
+	writeFile(t, filepath.Join(e.root, "next-key"), "DEMO-22")
+	todo := e.srv.cfg.jiraWorkflow().laneName(statusTodo)
+	rec := e.applyCard(t, "/api/jira/create", card, body)
+	if got := decode[map[string]string](t, rec); rec.Code != http.StatusConflict ||
+		got["error"] != "this card was applied already: Created DEMO-21, in "+todo+": https://example.atlassian.net/browse/DEMO-21" {
+		t.Errorf("applied again: %d %s", rec.Code, rec.Body)
+	}
+	if n := creates(argsOf(standInCalls(t, log))); n != 1 {
+		t.Errorf("one card made %d creates", n)
+	}
+
+	// a slow create, its page gone midway, applied meanwhile from another tab
+	slow := filepath.Join(e.root, "slow-create")
+	writeFile(t, slow, "")
+	card = e.newCard(t, agentScopeBoard)
+	ctx, leave := context.WithCancel(context.Background())
+	req := httptest.NewRequest("POST", "/api/jira/create?"+url.Values{"conv": {card.conv}, "ref": {card.ref}}.Encode(), strings.NewReader(`{"project":"DEMO","type":"Task","summary":"Export the board"}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	first := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); e.mux.ServeHTTP(first, req) }()
+	if !eventually(10*time.Second, func() bool { return e.outcomeOf(t, card).Applying }) {
+		t.Fatal("the card does not show it is being applied")
+	}
+	view := decode[agentView](t, call(t, e.mux, "GET", "/api/agent/session?id="+card.conv, nil))
+	if m := view.Messages[len(view.Messages)-1]; m.Role != agentApplied || m.Ref != card.ref || !m.Applying || !strings.Contains(string(m.Action), `"action":"jira_create"`) {
+		t.Errorf("another tab sees %+v", m)
+	}
+	if got := agentOutcomeLine(e.outcomeOf(t, card)); !strings.HasSuffix(got, ", which Workbench is applying still: a later message says how it went") {
+		t.Errorf("the agent is told %q", got)
+	}
+	rec = e.applyCard(t, "/api/jira/create", card, body)
+	if got := decode[map[string]string](t, rec); rec.Code != http.StatusConflict || got["error"] != "this card is being applied already" {
+		t.Errorf("applied from another tab meanwhile: %d %s", rec.Code, rec.Body)
+	}
+	for _, o := range []map[string]any{{"ok": false, "result": "Workbench did not answer: Failed to fetch"}, {"dismissed": true}} {
+		o["id"], o["ref"], o["action"] = card.conv, card.ref, map[string]any{"action": "jira_create", "project": "DEMO", "type": "Task", "summary": "Export the board"}
+		if rec := call(t, e.mux, "POST", "/api/agent/applied", o); rec.Code != http.StatusConflict {
+			t.Errorf("the page's outcome %v while it is applied: %d %s", o, rec.Code, rec.Body)
+		}
+	}
+	later := agentMessage{ID: randomHex(4), Role: agentAnswer, Text: "Meanwhile, PROJ-1040 is in review.", At: time.Now()}
+	a := agentsOf(e.srv)
+	a.mu.Lock()
+	a.conversations()[card.conv].Messages = append(a.conversations()[card.conv].Messages, later)
+	a.mu.Unlock()
+	leave()
+	if err := os.Remove(slow); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if first.Code != http.StatusOK {
+		t.Errorf("the create whose page left: %d %s", first.Code, first.Body)
+	}
+	a.mu.Lock()
+	c := a.conversations()[card.conv]
+	last, pending := c.Messages[len(c.Messages)-1], c.pending()
+	a.mu.Unlock()
+	if last.Ref != card.ref || last.Applying || last.OK == nil || !*last.OK || last.Text != "Created DEMO-22, in "+todo+": https://example.atlassian.net/browse/DEMO-22" {
+		t.Errorf("the outcome recorded %+v", last)
+	}
+	if len(pending) != 1 || pending[0].Ref != card.ref || !strings.HasSuffix(agentOutcomeLine(pending[0]), ": Created DEMO-22, in "+todo+": https://example.atlassian.net/browse/DEMO-22") {
+		t.Errorf("the agent's next turn is told %+v", pending)
+	}
+	if n := creates(argsOf(standInCalls(t, log))); n != 2 {
+		t.Errorf("two cards made %d creates", n)
+	}
+}
+
+// A write applies a card the query names, of a conversation whose scope offers it, else it is refused
+// before anything runs: no card named (400), a conversation not kept (404), a ref naming no answer of
+// it (400), a workspace's (400), or a card dismissed (409). Where the Agent tab is off, no card can
+// name one (503).
+func TestWriteCardRefusals(t *testing.T) {
+	e, log := newJiraWriteEnv(t)
+	body := map[string]any{"key": "DEMO-11", "body": "Looks good"}
+	ws := e.newCard(t, "proj-12")
+	dismissed := e.newCard(t, agentScopeBoard)
+	if rec := call(t, e.mux, "POST", "/api/agent/applied", map[string]any{"id": dismissed.conv, "ref": dismissed.ref, "dismissed": true,
+		"action": map[string]any{"action": "jira_comment", "key": "DEMO-11", "body": "Looks good"}}); rec.Code != http.StatusOK {
+		t.Fatalf("a dismissal: %d %s", rec.Code, rec.Body)
+	}
+	board := e.newCard(t, agentScopeBoard)
+	for _, c := range []struct {
+		route string
+		code  int
+		error string
+	}{
+		{"/api/jira/comment", http.StatusBadRequest, "name the card the write applies"},
+		{"/api/jira/comment?conv=" + board.conv, http.StatusBadRequest, "name the card the write applies"},
+		{"/api/jira/comment?conv=" + newUUID() + "&ref=" + board.ref, http.StatusNotFound, "unknown conversation"},
+		{"/api/jira/comment?conv=" + board.conv + "&ref=abc", http.StatusBadRequest, "bad ref"},
+		{"/api/jira/comment?conv=" + board.conv + "&ref=0123abcd.0", http.StatusBadRequest, "no proposal of this conversation"},
+		{"/api/jira/comment?conv=" + ws.conv + "&ref=" + ws.ref, http.StatusBadRequest, "proposes no jira_comment"},
+		{"/api/jira/comment?conv=" + dismissed.conv + "&ref=" + dismissed.ref, http.StatusConflict, "this card was dismissed"},
+	} {
+		rec := call(t, e.mux, "POST", c.route, body)
+		if got := decode[map[string]string](t, rec); rec.Code != c.code || !strings.Contains(got["error"], c.error) {
+			t.Errorf("%s: %d %s, want %d naming %q", c.route, rec.Code, rec.Body, c.code, c.error)
+		}
+	}
+	if calls := standInCalls(t, log); len(calls) != 0 {
+		t.Errorf("twg ran: %q", argsOf(calls))
+	}
+	a := agentsOf(e.srv)
+	agentsBySrv.Delete(e.srv)
+	defer agentsBySrv.Store(e.srv, a)
+	if rec := e.applyCard(t, "/api/jira/comment", board, body); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("with the Agent tab off: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The page tells no outcome of a write, which its route records itself: POST /api/agent/applied
+// refuses one (409), and any outcome of a card a write claimed, but takes a dismissal of a write's
+// card no apply claimed; a question's outcomes that it refuses are left out, the question asked all
+// the same.
+func TestAppliedTakesNoWriteOutcome(t *testing.T) {
+	e := newAgentsEnv(t)
+	c := e.create()
+	create := map[string]any{"action": "jira_create", "project": "PROJ", "type": "Task", "summary": "Export the board"}
+	if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": create, "ok": true, "result": "Created PROJ-1045"}); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "Workbench records how a write to Jira or GitHub went itself") {
+		t.Errorf("a write's outcome from the page: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.1", "action": create, "dismissed": true}); rec.Code != http.StatusOK {
+		t.Errorf("a dismissal: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.2", "action": map[string]any{"action": "refresh"}, "ok": true, "result": "Refreshed"}); rec.Code != http.StatusOK {
+		t.Errorf("another action's outcome: %d %s", rec.Code, rec.Body)
+	}
+	e.makeGate()
+	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "And now?", "applied": []map[string]any{
+		{"ref": "0123abcd.3", "action": create, "ok": true, "result": "Created PROJ-1046"},
+		{"ref": "0123abcd.4", "action": map[string]any{"action": "open_ticket", "key": "PROJ-1"}, "ok": true, "result": "Showed PROJ-1's details"},
+	}}), http.StatusAccepted)
+	shut := e.openGate(1)
+	e.stream(c.ID, v.Turn)
+	shut()
+	var refs []string
+	for _, m := range e.session(c.ID).Messages {
+		if m.Role == agentApplied {
+			refs = append(refs, m.Ref)
+		}
+	}
+	if !slices.Equal(refs, []string{"0123abcd.1", "0123abcd.2", "0123abcd.4"}) {
+		t.Errorf("the outcomes kept: %q", refs)
+	}
+
+	// a card that offered no Apply, dismissed, tells the agent why
+	review := map[string]any{"action": "gh_pr_review", "repo": "acme/web", "number": 256, "event": "approve"}
+	rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.5", "action": review, "dismissed": true, "result": "GitHub does not let you approve your own pull request"})
+	if v := decode[agentView](t, rec); rec.Code != http.StatusOK || agentOutcomeLine(v.Messages[len(v.Messages)-1]) !=
+		`dismissed {"action":"gh_pr_review","event":"approve","number":256,"repo":"acme/web"}, whose card offered no Apply: GitHub does not let you approve your own pull request` {
+		t.Errorf("a card refused before Apply, dismissed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A card Workbench was applying when it stopped is read back with its outcome unknown, and that it may
+// have gone through, where to look named, as the conversation's last message, which the agent is told.
+func TestSettleApplying(t *testing.T) {
+	e := newAgentsEnv(t)
+	dir := filepath.Join(e.dir, "cfg", "agent")
+	no := false
+	c := agentConv{ID: newUUID(), Scope: agentScopeBoard, Agent: agentClaude, Messages: []agentMessage{
+		{ID: "aaaa0001", Role: agentAnswer, Text: "Two cards."},
+		{ID: "bbbb0001", Role: agentApplied, Ref: "aaaa0001.1", Action: json.RawMessage(`{"action":"gh_pr_comment","repo":"acme/api","number":175,"body":"x"}`), OK: &no, Applying: true},
+		{ID: "bbbb0002", Role: agentApplied, Ref: "aaaa0001.0", Action: json.RawMessage(`{"action":"jira_comment","key":"PROJ-1040","body":"x"}`), OK: &no, Applying: true},
+		{ID: "aaaa0002", Role: agentAnswer, Text: "Later."},
+	}}
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, c.ID+".json"), string(data))
+	a := e.agents()
+	a.mu.Lock()
+	got := a.conversations()[c.ID].Messages
+	a.mu.Unlock()
+	if len(got) != 4 || got[2].Ref != "aaaa0001.1" || got[3].Ref != "aaaa0001.0" || got[2].Applying || got[3].Applying || *got[2].OK || *got[3].OK ||
+		got[2].Text != "Workbench stopped while applying it, so how it went is unknown: it may have gone through. Look in GitHub before asking for it again" ||
+		got[3].Text != "Workbench stopped while applying it, so how it went is unknown: it may have gone through. Look in Jira before asking for it again" {
+		t.Errorf("settled %+v", got)
+	}
+}
+
+// What a card's write records of its action is its body, the action the route's, the agent's whole
+// up to agentOutcomeMax, its long texts cut past that; a body that is no object records the action
+// alone.
+func TestAgentCardAction(t *testing.T) {
+	for _, c := range []struct {
+		action, body, want string
+	}{
+		{"jira_comment", `{"key":"PROJ-1040","body":"<b>ok</b> & done"}`, `{"action":"jira_comment","body":"<b>ok</b> & done","key":"PROJ-1040"}`},
+		{"jira_comment", `{"action":"jira_update","key":"PROJ-1040"}`, `{"action":"jira_comment","key":"PROJ-1040"}`},
+		{"gh_pr_ready", `not json`, `{"action":"gh_pr_ready"}`},
+		{"jira_comment", `{"key":"PROJ-1040","body":"` + strings.Repeat("x", 2000) + `"}`, `{"action":"jira_comment","body":"` + strings.Repeat("x", 119) + `…","key":"PROJ-1040"}`},
+	} {
+		if got := string(agentCardAction(c.action, []byte(c.body))); got != c.want {
+			t.Errorf("agentCardAction(%s, %.40s) = %.200s\nwant %.200s", c.action, c.body, got, c.want)
+		}
+	}
+}
+
+// How a write went is worded for its card and the agent from its route's answer: a create's key,
+// whether the to-do lane, named as the workflow names it, lists it, what went wrong once it was made
+// and its address last; a transition's statuses; a link as Jira words it, else as its type reads.
+func TestWriteOutcomes(t *testing.T) {
+	yes, no := true, false
+	const browse = "https://example.atlassian.net/browse/DEMO-21"
+	for _, c := range []struct{ got, want string }{
+		{jiraCreated{Key: "DEMO-21", URL: browse, Todo: &yes, lane: "To Do"}.outcome(), "Created DEMO-21, in To Do: " + browse},
+		{jiraCreated{Key: "DEMO-21", URL: browse, Todo: &no, lane: "To Do"}.outcome(), "Created DEMO-21, which To Do does not list: " + browse},
+		{jiraCreated{Key: "DEMO-21"}.outcome(), "Created DEMO-21"},
+		{jiraCreated{Key: "DEMO-21", URL: browse, Todo: &no, lane: "To Do", Warning: "created DEMO-21, but could not set its team: twg jira workitem update: The team does not exist"}.outcome(),
+			"Created DEMO-21, which To Do does not list; could not set its team: twg jira workitem update: The team does not exist: " + browse},
+		{jiraTransitioned{Key: "DEMO-11", From: "Open", To: "In Review", Moved: true}.outcome(), "Moved DEMO-11 from Open to In Review in Jira"},
+		{jiraTransitioned{Key: "DEMO-11", To: "In Review", Moved: true, Warning: "moved by Review, but reading DEMO-11's status again failed: x"}.outcome(),
+			"Moved DEMO-11 to In Review in Jira; moved by Review, but reading DEMO-11's status again failed: x"},
+		{jiraTransitioned{Key: "DEMO-11", From: "Done", To: "Done"}.outcome(), "DEMO-11 is Done already, so it was not moved"},
+		{jiraLinked{Key: "DEMO-11", Target: "DEMO-12", Type: "Blocks", Relation: "is blocked by"}.outcome(), "Linked DEMO-11: is blocked by DEMO-12"},
+		{jiraLinked{Key: "DEMO-11", Target: "DEMO-12", Type: "Duplicate"}.outcome(), "Linked DEMO-11: duplicates DEMO-12"},
+		{jiraLinked{Key: "DEMO-11", Target: "DEMO-12", Type: "Cloners"}.outcome(), "Linked DEMO-11: clones DEMO-12"},
+		{jiraLinked{Key: "DEMO-11", Target: "DEMO-12", Type: "Relates"}.outcome(), "Linked DEMO-11: relates to DEMO-12"},
+		{labelsWords("+", []string{"ui"}) + " " + labelsWords("−", []string{"wip", "old"}), "+ label ui − labels wip, old"},
+		{upperFirst("éclair") + upperFirst(""), "Éclair"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%q\nwant %q", c.got, c.want)
+		}
+	}
+}
+
+// A proposal the page refused is told the agent with the page's reason, whatever JSON the agent wrote,
+// once, then its dismissal, so that it can propose it again rightly: by POST /api/agent/applied or
+// with the next question.
+func TestRefusedProposals(t *testing.T) {
+	e := newAgentsEnv(t)
+	c := e.create()
+	refused := map[string]any{"id": c.ID, "ref": "0123abcd.0", "refused": true, "action": map[string]any{"action": "jira_create", "project": "PROJ", "type": "Task", "summary": "x", "labels": []string{"needs review"}},
+		"result": `Jira labels are single words: "needs review" has a space`}
+	if rec := e.post("applied", refused); rec.Code != http.StatusOK {
+		t.Fatalf("a refusal: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.post("applied", refused); rec.Code != http.StatusConflict {
+		t.Errorf("a refusal told again: %d %s", rec.Code, rec.Body)
+	}
+	refused["dismissed"] = true
+	if rec := e.post("applied", refused); rec.Code != http.StatusOK {
+		t.Errorf("its dismissal: %d %s", rec.Code, rec.Body)
+	}
+	for _, bad := range []map[string]any{
+		{"id": c.ID, "ref": "0123abcd.1", "refused": true, "result": "x"},
+		{"id": c.ID, "ref": "0123abcd.1", "refused": true, "result": "x", "action": strings.Repeat("x", agentMaxAction)},
+		{"id": c.ID, "ref": "nope", "refused": true, "result": "x", "action": "x"},
+	} {
+		if rec := e.post("applied", bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("a refusal %.80v: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+	e.makeGate()
+	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "Try again", "applied": []map[string]any{
+		{"ref": "0123abcd.2", "refused": true, "action": "{\"action\": \"jira_delete\", \"key\": PROJ-1040}", "result": "The proposal is not one JSON object"},
+		{"ref": "0123abcd.3", "refused": true, "action": map[string]any{"action": "jira_delete", "key": "PROJ-1040"}, "result": `Workbench offers no action "jira_delete"`},
+		{"ref": "0123abcd.3", "refused": true, "action": map[string]any{"action": "jira_delete", "key": "PROJ-1040"}, "result": `Workbench offers no action "jira_delete"`},
+	}}), http.StatusAccepted)
+	shut := e.openGate(1)
+	e.stream(c.ID, v.Turn)
+	shut()
+	var lines []string
+	for _, m := range e.session(c.ID).Messages {
+		if m.Role == agentApplied {
+			lines = append(lines, agentOutcomeLine(m))
+		}
+	}
+	want := []string{
+		`proposed {"action":"jira_create","labels":["needs review"],"project":"PROJ","summary":"x","type":"Task"}, which the page refused: Jira labels are single words: "needs review" has a space`,
+		`proposed {"action":"jira_create","labels":["needs review"],"project":"PROJ","summary":"x","type":"Task"}, which the page refused: Jira labels are single words: "needs review" has a space; the user dismissed it`,
+		`proposed "{\"action\": \"jira_delete\", \"key\": PROJ-1040}", which the page refused: The proposal is not one JSON object`,
+		`proposed {"action":"jira_delete","key":"PROJ-1040"}, which the page refused: Workbench offers no action "jira_delete"`,
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the agent is told:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}

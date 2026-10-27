@@ -1,0 +1,87 @@
+{
+ "apiVersion": "1",
+ "command": "jira.workitem.query",
+ "request": {
+  "jql": "text ~ \"widget\" ORDER BY updated DESC",
+  "site": "example.atlassian.net",
+  "maxResults": 20
+ },
+ "data": {
+  "issues": [
+   {
+    "id": "120",
+    "self": "https://example.atlassian.net/rest/api/3/issue/120",
+    "key": "DEMO-20",
+    "summary": "Export the widget report",
+    "issuetype": {
+     "name": "Story"
+    },
+    "status": {
+     "name": "Open",
+     "statusCategory": {
+      "key": "new"
+     }
+    },
+    "assignee": null,
+    "url": "https://example.atlassian.net/browse/DEMO-20"
+   },
+   {
+    "id": "121",
+    "self": "https://example.atlassian.net/rest/api/3/issue/121",
+    "key": "DEMO-21",
+    "summary": "Widget export times out",
+    "issuetype": {
+     "name": "Bug"
+    },
+    "status": {
+     "name": "In Progress",
+     "statusCategory": {
+      "key": "indeterminate"
+     }
+    },
+    "assignee": {
+     "accountId": "grace-1",
+     "displayName": "Grace Example"
+    }
+   },
+   {
+    "id": "110",
+    "self": "https://example.atlassian.net/rest/api/3/issue/110",
+    "key": "DEMO-10",
+    "summary": "Already on the board",
+    "issuetype": {
+     "name": "Task"
+    },
+    "status": {
+     "name": "In Progress",
+     "statusCategory": {
+      "key": "indeterminate"
+     }
+    },
+    "assignee": {
+     "accountId": "me-1",
+     "displayName": "Ada Example"
+    },
+    "url": "https://example.atlassian.net/browse/DEMO-10"
+   },
+   {
+    "id": "1ey",
+    "self": "https://example.atlassian.net/rest/api/3/issue/1ey",
+    "key": "not a key",
+    "summary": "Skipped",
+    "issuetype": {
+     "name": "Task"
+    },
+    "status": {
+     "name": "Open",
+     "statusCategory": {
+      "key": "new"
+     }
+    }
+   }
+  ]
+ },
+ "meta": {
+  "resourceType": "jira.workitem"
+ }
+}

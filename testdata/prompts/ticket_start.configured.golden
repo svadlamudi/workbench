@@ -1,0 +1,15 @@
+# PROJ-1001, extra ""
+/ticket PROJ-1001
+
+# proj-1001, extra "  Look at the export first.\n"
+/ticket PROJ-1001
+
+Look at the export first.
+
+# nt-export-csv, extra ""
+/ticket nt-export-csv
+
+# nt-export-csv, extra "Keep the CSV's columns."
+/ticket nt-export-csv
+
+Keep the CSV's columns.

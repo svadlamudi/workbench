@@ -1,0 +1,14 @@
+❯ Run the tests and fix what fails.
+
+⏺ Bash(go test ./...)
+  ⎿  Running… (2m 41s)
+
+✻ Brewing…
+(3m 12s · ↓ 8.1k tokens)
+
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  me@laptop [~/src/demo]
+  Opus 5.5 (1M context) $0.42
+  ⏵⏵ auto mode on · esc to…

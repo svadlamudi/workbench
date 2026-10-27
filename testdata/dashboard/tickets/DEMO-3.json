@@ -1,0 +1,18 @@
+{
+  "key": "DEMO-3",
+  "title": "Fix the crash",
+  "jira": "a design note, not a link",
+  "status": "merged",
+  "started": "2026-10-05",
+  "updated": "2026-10-14T15:00:00Z",
+  "completed": "2026-10-14",
+  "next": "",
+  "notes": "",
+  "repos": {
+    "worker": {"branch": "me/DEMO-3", "worktree": "{SPACES}/DEMO-3/worker", "pr": "https://github.com/example/worker/pull/9", "commit": "abc1234", "state": "MERGED", "ci": "red", "merged_at": "2026-10-14T14:00:00Z"}
+  },
+  "sessions": {"55555555-5555-4555-8555-555555555555": {"last_active": "2026-10-14T15:00:00Z"}},
+  "deploy": {},
+  "ci": "green",
+  "jira_sync": {"status": "In Progress", "category": "indeterminate", "resolved": "", "summary": "Fix the crash", "checked": "2026-10-14T16:00:00Z"}
+}

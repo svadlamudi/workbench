@@ -1,0 +1,8 @@
+{
+ "data": {
+  "issues": [
+   {"key": "DEMO-20", "status": {"name": "Done", "statusCategory": {"key": "done"}}},
+   {"key": "DEMO-21", "status": {"name": "Done", "statusCategory": {"key": "done"}}}
+  ]
+ }
+}

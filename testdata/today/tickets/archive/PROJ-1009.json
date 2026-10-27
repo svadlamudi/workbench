@@ -1,0 +1,2 @@
+{"key": "PROJ-1009", "title": "Quick one", "status": "merged", "started": "2026-10-05", "updated": "2026-10-07T20:00:00Z", "completed": "2026-10-07",
+ "repos": {"web": {"pr": "https://github.com/acme/web/pull/247", "state": "MERGED"}}}

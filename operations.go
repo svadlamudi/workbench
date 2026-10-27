@@ -1,0 +1,978 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The operations are what Workbench asks a ticket's Claude session to do, in a message it types or
+// starts the session with: start the ticket, act on an approval, address a review round or a round of
+// PR feedback, pull in the latest main. The settings' operations block gives each a skill (a slash
+// command, typed with the ticket's key and what the message is about: a round's file, the repos'
+// choices), a prompt template (inline, or a file of the profile's prompts folder, read each time it
+// is used), or nothing, for Workbench's built-in prompt, which does the job without any skill: the
+// steps with git, gh and the ticket tool, what to record, and when to stop. The board's command is
+// only named to the agents.
+
+// opValue is an operation's value as a file sets it: a string (a skill, @prompts/<name>.md or a
+// template), or a list of skills, which approve alone takes.
+type opValue struct {
+	Text   string
+	Skills []string // set for a list
+}
+
+func (v *opValue) UnmarshalJSON(data []byte) error {
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+		v.Text, v.Skills = "", []string{}
+		return json.Unmarshal(data, &v.Skills)
+	}
+	v.Skills = nil
+	return json.Unmarshal(data, &v.Text)
+}
+
+func (v opValue) MarshalJSON() ([]byte, error) {
+	if v.Skills != nil {
+		return json.Marshal(v.Skills)
+	}
+	return json.Marshal(v.Text)
+}
+
+// operationsConfig is operations, by name.
+type operationsConfig struct {
+	Ticket      opValue `json:"ticket,omitzero"`       // a ticket's first message
+	Approve     opValue `json:"approve,omitzero"`      // an approval: commit and open draft PRs
+	ReviewRound opValue `json:"review_round,omitzero"` // a review round of the ticket's work
+	PRFeedback  opValue `json:"pr_feedback,omitzero"`  // a round of the feedback its PRs got on GitHub
+	PullMain    opValue `json:"pull_main,omitzero"`    // Pull in latest main
+	Board       opValue `json:"board,omitzero"`        // the command that prints the board, named to the agents
+}
+
+// operation is an operation as its value reads: skills, a prompt file or an inline template, or none
+// of them for the built-in prompt.
+type operation struct {
+	skills []string
+	file   string // @prompts/<name>.md
+	tpl    string
+}
+
+func (o operation) skill() bool  { return len(o.skills) > 0 }
+func (o operation) prompt() bool { return o.file != "" || o.tpl != "" }
+
+// operations are the operations as the settings give them.
+type operations struct {
+	ticket, approve, reviewRound, prFeedback, pullMain, board operation
+}
+
+var (
+	// opSkillRe is a skill: a slash command.
+	opSkillRe = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$`)
+	// opFileRe is a prompt file's reference: a file of the profile's prompts folder.
+	opFileRe = regexp.MustCompile(`^@prompts/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$`)
+)
+
+const (
+	maxOpSkills    = 4
+	maxOpMessage   = 8 << 10  // a prompt template, and a message
+	maxTicketStart = 12 << 10 // a ticket's first message with its extra instructions
+)
+
+// opCommon are the placeholders every operation's template takes.
+var opCommon = []string{"key", "key_lower", "space", "docs", "captures", "clones", "ticket_cli", "tool", "twg", "gh", "env", "walkthrough", "local_files", "granular"}
+
+// opPlaceholders are the placeholders each operation's template takes; board takes no template.
+var opPlaceholders = map[string][]string{
+	"ticket":       slices.Concat(opCommon, []string{"issue", "brief", "session_id", "lock_wait", "lock_release"}),
+	"approve":      slices.Concat(opCommon, []string{"round", "approval", "covers"}),
+	"review_round": slices.Concat(opCommon, []string{"read", "round", "path", "covers", "rest", "carries", "before_handoff", "after_handoff", "lock_wait", "lock_release"}),
+	"pr_feedback":  slices.Concat(opCommon, []string{"round", "path", "comments", "prs"}),
+	"pull_main":    slices.Concat(opCommon, []string{"choices"}),
+}
+
+// opNouns name each operation's prompt, as labels say it: "the ticket prompt".
+var opNouns = map[string]string{"ticket": "ticket prompt", "approve": "approval prompt", "review_round": "review round prompt",
+	"pr_feedback": "PR feedback prompt", "pull_main": "pull prompt"}
+
+// parseOperation reads operation name's value, the white space around it left out: "" for the
+// built-in, a list of skills (approve's alone), @prompts/<name>.md, a skill (a slash command without
+// white space), or else a template.
+func parseOperation(name string, v opValue) (operation, error) {
+	if v.Skills != nil {
+		switch {
+		case name != "approve":
+			return operation{}, fmt.Errorf("operations.%s is a list, which only approve takes: give one skill or a prompt", name)
+		case len(v.Skills) == 0 || len(v.Skills) > maxOpSkills:
+			return operation{}, fmt.Errorf("operations.approve lists %d skills: 1 to %d, run in order", len(v.Skills), maxOpSkills)
+		}
+		for i, s := range v.Skills {
+			if !opSkillRe.MatchString(s) || slices.Index(v.Skills, s) != i {
+				return operation{}, fmt.Errorf("operations.approve %q is not a skill such as /commit, once in the list", s)
+			}
+		}
+		return operation{skills: slices.Clone(v.Skills)}, nil
+	}
+	t := strings.TrimSpace(v.Text)
+	switch {
+	case t == "":
+		return operation{}, nil
+	case strings.HasPrefix(t, "@"):
+		if !opFileRe.MatchString(t) {
+			return operation{}, fmt.Errorf("operations.%s %q is not a prompt file such as @prompts/%s.md", name, t, strings.ReplaceAll(name, "_", "-"))
+		}
+		if name == "board" {
+			return operation{}, errBoardTyped
+		}
+		return operation{file: t}, nil
+	case strings.HasPrefix(t, "/") && !strings.ContainsFunc(t, isSpace):
+		if !opSkillRe.MatchString(t) {
+			return operation{}, fmt.Errorf("operations.%s %q is not a skill such as /ticket (a slash, then letters, digits, colons, dots, dashes and underscores)", name, t)
+		}
+		return operation{skills: []string{t}}, nil
+	case name == "board":
+		return operation{}, errBoardTyped
+	}
+	if err := checkOpTemplate(name, t); err != nil {
+		return operation{}, fmt.Errorf("operations.%s: %w", name, err)
+	}
+	return operation{tpl: t}, nil
+}
+
+var errBoardTyped = errors.New("operations.board is only named to the agents, never typed: give a skill or leave it out")
+
+func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
+
+// checkOpTemplate checks a template of operation name: of maxOpMessage bytes at most, and of its
+// placeholders.
+func checkOpTemplate(name, tpl string) error {
+	if len(tpl) > maxOpMessage {
+		return fmt.Errorf("the prompt is %s, more than %s", kib(len(tpl)), kib(maxOpMessage))
+	}
+	return checkText(tpl, opPlaceholders[name])
+}
+
+// kib is a size in KiB, as the caps' errors give it.
+func kib(n int) string {
+	if n%1024 == 0 {
+		return strconv.Itoa(n/1024) + " KiB"
+	}
+	return strconv.FormatFloat(float64(n)/1024, 'f', 1, 64) + " KiB"
+}
+
+// opNames are the operations' names, in their order.
+var opNames = []string{"ticket", "approve", "review_round", "pr_feedback", "pull_main", "board"}
+
+// values are the block's values by operation name.
+func (b *operationsConfig) values() map[string]opValue {
+	return map[string]opValue{"ticket": b.Ticket, "approve": b.Approve, "review_round": b.ReviewRound, "pr_feedback": b.PRFeedback,
+		"pull_main": b.PullMain, "board": b.Board}
+}
+
+// operationsBlock is the operations block the settings give: the files', else the built-in default.
+func (c *config) operationsBlock() *operationsConfig {
+	switch {
+	case c.Operations != nil:
+		return c.Operations
+	case c.sets("operations"):
+		return &operationsConfig{}
+	}
+	return &c.defaults().Operations
+}
+
+// operations are the operations, an operation whose value is wrong (which a start refuses) taking
+// the built-in.
+func (c *config) operations() operations {
+	var ops operations
+	set := map[string]*operation{"ticket": &ops.ticket, "approve": &ops.approve, "review_round": &ops.reviewRound, "pr_feedback": &ops.prFeedback,
+		"pull_main": &ops.pullMain, "board": &ops.board}
+	for name, v := range c.operationsBlock().values() {
+		if o, err := parseOperation(name, v); err == nil {
+			*set[name] = o
+		}
+	}
+	return ops
+}
+
+// checkOperations checks the operations a file sets: each one's value, and its prompt file there;
+// every problem, joined.
+func (c *config) checkOperations() error {
+	if c.Operations == nil {
+		return nil
+	}
+	values := c.Operations.values()
+	var problems []error
+	for _, name := range opNames {
+		o, err := parseOperation(name, values[name])
+		if err == nil && o.file != "" {
+			_, err = c.opTemplate(name, o)
+		}
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// opTemplate is an operation's template: its inline one, or its prompt file read now, and checked as
+// a start checks the settings.
+func (c *config) opTemplate(name string, o operation) (string, error) {
+	if o.file == "" {
+		return o.tpl, nil
+	}
+	dir := c.profileAt
+	if dir == "" {
+		return "", fmt.Errorf("operations.%s names %s, but there is no profile folder to hold it", name, o.file)
+	}
+	path := filepath.Join(dir, strings.TrimPrefix(o.file, "@"))
+	data, err := readRegularFile(path, maxOpMessage)
+	if err != nil {
+		return "", fmt.Errorf("operations.%s: %w", name, err)
+	}
+	tpl := strings.TrimSpace(string(data))
+	if err := checkOpTemplate(name, tpl); err != nil {
+		return "", fmt.Errorf("operations.%s: %s: %w", name, path, err)
+	}
+	return tpl, nil
+}
+
+// fillOp fills operation name's template, read now, with vars, the message capped at maxOpMessage.
+func (c *config) fillOp(name, key string, o operation, vars map[string]string) (string, error) {
+	tpl, err := c.opTemplate(name, o)
+	if err != nil {
+		return "", err
+	}
+	return capOp(name, key, fillText(tpl, vars), maxOpMessage)
+}
+
+// capOp is a message no larger than max, else the error that fails its action.
+func capOp(name, key, msg string, max int) (string, error) {
+	if len(msg) > max {
+		return "", fmt.Errorf("operations.%s renders %s for %s, more than %s", name, kib(len(msg)), key, kib(max))
+	}
+	return msg, nil
+}
+
+// ---- the values a message is made of
+
+// opKey is the ticket a message is for: its key, in lower case too, and whether it is a no-ticket
+// item's. A preview's key is a token the page fills in (previewKey).
+type opKey struct {
+	key, lower string
+	noTicket   bool
+}
+
+func keyOf(key string) opKey {
+	return opKey{key: key, lower: strings.ToLower(key), noTicket: isNoTicketKey(key)}
+}
+
+// previewKey is the key of a preview: tokens the page fills in.
+func previewKey(noTicket bool) opKey {
+	return opKey{key: "{key}", lower: "{key_lower}", noTicket: noTicket}
+}
+
+// opEnv is what the messages say of the config, for one ticket.
+type opEnv struct {
+	k                        opKey
+	cli, tool, twg, gh       string // "" without a ticket tool, Jira or GitHub
+	cliWord, twgWord         string // cli and twg as the first word of a command a shell runs (shellWord)
+	space, docs, captures    string
+	clones                   string // clones_dir, the folder of the main clones, "" without one
+	env                      string // the dev env's name, "" without one
+	lockWait, lockRelease    string // how a session waits for the dev env's lock and gives it back
+	walk                     string // how a session writes the walkthrough of its changes, "" when unknown
+	localFiles, smallCommits []string
+}
+
+// opEnvOf is what the messages for ticket k say of the config.
+func (c *config) opEnvOf(k opKey) opEnv {
+	space := filepath.Join(c.spacesDir(), k.key)
+	docs := filepath.Join(space, c.spaceDocsFolder())
+	e := opEnv{k: k, cli: c.ticketCLI(), tool: c.toolName(), space: space, docs: docs, captures: filepath.Join(docs, spaceCapturesFolder),
+		clones: c.clonesDir(), walk: c.walkthroughCommand(k.key), localFiles: c.spaceLocalFiles(), smallCommits: c.granularRepos()}
+	if c.githubOn() {
+		e.gh = "gh"
+	}
+	if c.jiraOn() && !k.noTicket {
+		e.twg = c.twgCLI()
+	}
+	e.cliWord, e.twgWord = commandWord(e.cli), commandWord(e.twg)
+	if env := c.devEnv(); env != nil {
+		e.env = env.Name
+		e.lockWait = env.waitCommand(e.cliWord, k.key, env.fallback().Reason)
+		e.lockRelease = env.releaseCommand(e.cliWord, k.key)
+	}
+	return e
+}
+
+// commandWord is a program's path as the first word of a command a session runs: as a shell reads it
+// (shellWord), "" for none.
+func commandWord(path string) string {
+	if path == "" {
+		return ""
+	}
+	return shellWord(path)
+}
+
+// vars are the values every operation's template takes, with more given as name, value pairs.
+func (e opEnv) vars(more ...string) map[string]string {
+	v := map[string]string{"key": e.k.key, "key_lower": e.k.lower, "space": e.space, "docs": e.docs, "captures": e.captures, "clones": e.clones, "ticket_cli": e.cli,
+		"tool": e.tool, "twg": e.twg, "gh": e.gh, "env": e.env, "walkthrough": e.walk, "local_files": strings.Join(e.localFiles, ", "),
+		"granular": strings.Join(e.smallCommits, ", ")}
+	for i := 0; i+1 < len(more); i += 2 {
+		v[more[i]] = more[i+1]
+	}
+	return v
+}
+
+// walkthroughCommand is how a ticket's session writes the walkthrough of its changes, waiting for it:
+// `workbench walkthrough KEY`, the running binary, with the config's path when it is not the default
+// one; "" when the binary is not known.
+func (c *config) walkthroughCommand(key string) string {
+	if c.binary == "" {
+		return ""
+	}
+	cmd := shellWord(c.binary) + " walkthrough " + key + " --wait --timeout 9m"
+	if path, err := filepath.Abs(c.path); err == nil && c.path != "" && path != defaultConfigPath(os.Getenv) {
+		cmd = agentConfigEnv + "=" + shellWord(path) + " " + cmd
+	}
+	return cmd
+}
+
+// shellWordRe is a word a shell reads as it is.
+var shellWordRe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellWord is s as a shell word: as it is, else in single quotes.
+func shellWord(s string) string {
+	if shellWordRe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ---- the ticket's first message
+
+// ticketMessage is the first message of ticket key's session: the ticket operation's skill and the
+// key, its prompt filled in, or the built-in; then, with extra instructions, a blank line and them.
+func (c *config) ticketMessage(key, extra, sessionID string) (string, error) {
+	return c.ticketStart(keyOf(key), extra, sessionID)
+}
+
+func (c *config) ticketStart(k opKey, extra, sessionID string) (string, error) {
+	e := c.opEnvOf(k)
+	o := c.operations().ticket
+	var msg string
+	var err error
+	switch {
+	case o.skill():
+		msg = o.skills[0] + " " + k.key
+	case o.prompt():
+		issue, brief := k.key, ""
+		if k.noTicket {
+			issue, brief = "", c.briefPath(k.key)
+		}
+		msg, err = c.fillOp("ticket", k.key, o, e.vars("issue", issue, "brief", brief, "session_id", sessionID, "lock_wait", e.lockWait,
+			"lock_release", e.lockRelease))
+	default:
+		msg, err = capOp("ticket", k.key, e.builtinTicket(c.briefPath(k.key), sessionID), maxOpMessage)
+	}
+	if err != nil {
+		return "", err
+	}
+	if extra = strings.TrimSpace(extra); extra != "" {
+		msg += "\n\n" + extra
+	}
+	return capOp("ticket", k.key, msg, maxTicketStart)
+}
+
+// ---- approvals
+
+// approvalMessage is what a ticket's session is told once its work is approved: of everything with no
+// file (round 0: the board's Commit & Open Draft PRs, Submit Review approving all with nothing to add),
+// of everything with the approval file of round n, or of what covers says only.
+func (c *config) approvalMessage(key string, n int, path, covers string) (string, error) {
+	round := ""
+	if n > 0 {
+		round = strconv.Itoa(n)
+	}
+	return c.approval(keyOf(key), round, path, covers)
+}
+
+func (c *config) approval(k opKey, round, path, covers string) (string, error) {
+	ops := c.operations()
+	o, key := ops.approve, k.key
+	if o.skill() {
+		steps := make([]string, len(o.skills))
+		for i, s := range o.skills {
+			steps[i] = s + " " + key
+		}
+		switch {
+		case round == "":
+			return key + " has been reviewed and approved. Run " + strings.Join(steps, ", then ") + ".", nil
+		case covers == "":
+			return key + " has been reviewed and approved, round " + round + ": read " + path + ", then run " + strings.Join(steps, ", then ") + ".", nil
+		}
+		tail := ""
+		if ops.ticket.skill() {
+			tail = ", as " + ops.ticket.skills[0] + "'s Review rounds say"
+		}
+		return key + " has been approved in part, round " + round + " (covers " + covers + "): read " + path + ", then run " + andList(steps) +
+			" for what it covers only" + tail + ".", nil
+	}
+	head := key + " has been reviewed and approved."
+	switch {
+	case round != "" && covers == "":
+		head = key + " has been reviewed and approved, round " + round + ": read " + path + " first."
+	case round != "":
+		head = key + " has been approved in part, round " + round + " (covers " + covers + "): read " + path + " first, and act on what it covers only."
+	}
+	e := c.opEnvOf(k)
+	body := e.builtinApprove(round, path, covers)
+	if o.prompt() {
+		var err error
+		if body, err = c.fillOp("approve", key, o, e.vars("round", round, "approval", path, "covers", covers)); err != nil {
+			return "", err
+		}
+	}
+	return capOp("approve", key, head+"\n\n"+body, maxOpMessage)
+}
+
+// ---- review rounds
+
+// reviewRoundMessage is what ticket key's session is told to address the review feedback of round n
+// in its file at path: the review round's skill, its prompt, or, without them, the Review rounds of
+// the ticket operation's skill, else the built-in, before or after the hand-off (ask.Early).
+func (c *config) reviewRoundMessage(key string, n int, path string, ask feedbackAsk) (string, error) {
+	return c.reviewRound(keyOf(key), strconv.Itoa(n), path, ask)
+}
+
+// roundHead is a round's first words: which round of which ticket, what it covers, and the file to
+// read, with what it carries comments on.
+func roundHead(key, round, path string, ask feedbackAsk) string {
+	head := key + " review feedback, round " + round
+	if ask.Covers != "" {
+		head += " (covers " + ask.Covers + ")"
+	}
+	head += ": read " + path
+	if ask.Carries != "" {
+		head += ", with comments on " + ask.Carries + ","
+	}
+	return head
+}
+
+func (c *config) reviewRound(k opKey, round, path string, ask feedbackAsk) (string, error) {
+	ops := c.operations()
+	o, key := ops.reviewRound, k.key
+	e := c.opEnvOf(k)
+	switch {
+	case o.skill():
+		return o.skills[0] + " " + key + " " + path, nil
+	case o.prompt():
+		before, after := "", "after the hand-off"
+		if ask.Early {
+			before, after = "before the hand-off", ""
+		}
+		return c.fillOp("review_round", key, o, e.vars("read", roundHead(key, round, path, ask), "round", round, "path", path, "covers", ask.Covers,
+			"rest", ask.Rest, "carries", ask.Carries, "before_handoff", before, "after_handoff", after, "lock_wait", e.lockWait, "lock_release", e.lockRelease))
+	case ops.ticket.skill():
+		return deferredReviewRound(ops.ticket.skills[0], key, round, path, ask), nil
+	}
+	return capOp("review_round", key, e.builtinReviewRound(round, path, ask), maxOpMessage)
+}
+
+// deferredReviewRound is the built-in round that hands its protocol to the Review rounds of the ticket
+// operation's skill, ticket, for a round before the hand-off too.
+func deferredReviewRound(ticket, key, round, path string, ask feedbackAsk) string {
+	read := roundHead(key, round, path, ask)
+	var where, prompt string
+	if ask.Early {
+		where, prompt = "where you answer the comments", read+" and address every comment as "+ticket+"'s Review rounds say for a round "+
+			"before the hand-off (in Phase 1: revise the plan and build nothing before the gate), keep the reviewer's own edits, then answer each "+
+			"comment in the hand-off's \"Review round "+round+"\" section if it is written by then, else in your report of the round, and set the status "+
+			"as those Review rounds say"
+	} else {
+		where, prompt = "in the hand-off", read+" and address every comment (research, implement, QA as "+ticket+" does), "+
+			"keep the reviewer's own edits, then update the hand-off with a \"Review round "+round+"\" section answering each comment and set the ticket awaiting-review again"
+	}
+	if ask.Rest != "" {
+		prompt += "; the reviewer is still reviewing " + ask.Rest + ": leave those files alone unless a fix here needs them, and say so " + where
+	}
+	return prompt + "."
+}
+
+// ---- PR feedback
+
+// prFeedbackMessage is what ticket key's session is told to address round n of its PRs' feedback on
+// GitHub, in its file at path: comments counts them ("3 comments"), prs names the PRs they are on.
+func (c *config) prFeedbackMessage(key string, n int, path, comments, prs string) (string, error) {
+	return c.prFeedback(keyOf(key), strconv.Itoa(n), path, comments, prs)
+}
+
+func (c *config) prFeedback(k opKey, round, path, comments, prs string) (string, error) {
+	ops := c.operations()
+	o, key := ops.prFeedback, k.key
+	e := c.opEnvOf(k)
+	switch {
+	case o.skill():
+		return o.skills[0] + " " + key + " " + path, nil
+	case o.prompt():
+		return c.fillOp("pr_feedback", key, o, e.vars("round", round, "path", path, "comments", comments, "prs", prs))
+	case ops.ticket.skill():
+		t := ops.ticket.skills[0]
+		return key + " review feedback, round " + round + " (from GitHub: " + comments + " on " + prs + "): read " + path + " and address every comment in code " +
+			"(research, implement, QA as " + t + " does), keep the reviewer's own edits, and write nothing to GitHub: no reply, comment, review, " +
+			"reaction, resolve, label, or PR title or body edit (not even the gh pr edit " + t + " asks for), which the user does; " +
+			"then update the hand-off with a \"Review round " + round + "\" section answering each comment and set the ticket awaiting-review again.", nil
+	}
+	return capOp("pr_feedback", key, e.builtinPRFeedback(round, path, comments, prs), maxOpMessage)
+}
+
+// ---- Pull in latest main
+
+// pullMainMessage is what ticket key's session is told to pull the latest main in: choices are the
+// repos' words, repo=strategy[,push], sorted.
+func (c *config) pullMainMessage(key, choices string) (string, error) {
+	return c.pullMain(keyOf(key), choices)
+}
+
+func (c *config) pullMain(k opKey, choices string) (string, error) {
+	o, key := c.operations().pullMain, k.key
+	e := c.opEnvOf(k)
+	switch {
+	case o.skill():
+		return strings.TrimSpace(o.skills[0] + " " + key + " " + choices), nil
+	case o.prompt():
+		return c.fillOp("pull_main", key, o, e.vars("choices", choices))
+	}
+	return capOp("pull_main", key, e.builtinPullMain(choices), maxOpMessage)
+}
+
+// pullChoices names what carries the repos' choices of Pull in latest main, as a repo whose name
+// cannot go there is told: S's arguments, else the pull prompt's choices.
+func (o operations) pullChoices() string {
+	if o.pullMain.skill() {
+		return o.pullMain.skills[0] + "'s arguments"
+	}
+	return "the pull prompt's choices"
+}
+
+// ---- the built-in prompts: each clause on its condition
+
+func when(on bool, s string) string {
+	if on {
+		return s
+	}
+	return ""
+}
+
+func (e opEnv) builtinTicket(brief, sessionID string) string {
+	key, cli, docs := e.k.key, e.cliWord, e.docs
+	var task string
+	switch {
+	case e.k.noTicket:
+		task = "It has no Jira issue: its brief, " + brief + ", stands in for one, with its acceptance criteria (R-01…) and its guidance. Leave the brief as it is."
+	case e.twg != "":
+		task = "It is the Jira issue " + key + ": read it with its comments, parent and linked issues, `" + e.twgWord + " jira workitem get " + key + " --full -o json`."
+	default:
+		task = "It is the Jira issue " + key + ", which cannot be read from here: ask me for what it says when its key is not enough."
+	}
+	if cli != "" && e.k.noTicket {
+		task += " Register this session with it: `" + cli + " start " + key + " --session " + sessionID + "`."
+	} else if cli != "" {
+		task += " Put it on the board: `" + cli + " start " + key + " --title \"<the issue's summary>\" --session " + sessionID + "`."
+	}
+	research := "Research the code it touches, in the main clones under " + e.clones + ", a folder per repo"
+	if e.clones == "" {
+		research = "Find the repos it touches (ask me where they are when the issue does not say) and research the code"
+	}
+	var space string
+	if cli != "" {
+		space = "Make the workspace with `" + cli + " space " + key + " <repo>…`" + when(e.clones != "", ", each <repo> the name of a clone under "+e.clones) +
+			": a worktree of each repo the change touches, under " + e.space + ", on the ticket's branch; add repos the same way as the work grows."
+	} else {
+		space = "Work in a git worktree of each repo the change touches" + when(e.clones != "", ", made from its clone under "+e.clones) + ", under " + e.space +
+			", on a new branch " + key + " from a freshly fetched origin/main."
+	}
+	space += " Edit only in those worktrees, and keep the ticket's documents in " + docs + "."
+	// Without a ticket tool no ledger entry is made, so Workbench's Approve tells no session: the
+	// approval is the user's own message in the session's terminal.
+	later, approved := "a later message approves the work", "a message approves the work"
+	if cli == "" {
+		later, approved = "I approve the work in a message here", "I approve the work in a message here"
+	}
+	lines := []string{
+		"Work on " + key + " until it is ready for review, then stop. Commits, pushes and pull requests wait until " + later + ".",
+		"",
+		"1. " + task,
+		"2. " + research + ", then write the plan as " + docs + "/" + key + "-<topic>-plan.md: the problem, the approach with the files to change, " +
+			"the acceptance criteria (R-01, R-02…), the tests, the risks and the open questions with your recommendation. Unless the change is trivial " +
+			"(one repo, a few files, no open question), ask me to approve the plan with AskUserQuestion before you change any code" +
+			when(cli != "", ", after `"+cli+" set "+key+" next \"gate: <the questions, comma-separated>\"`, and clear the gate with `"+cli+" set "+key+
+				" next \"\"` once I approve it") +
+			". An answer \"Read review round N first: <file>\" hands you that round's comments: handle them as step 7 says, then come back to your question.",
+		"3. " + space,
+		"4. " + when(cli != "", "Run `"+cli+" set "+key+" status implementing`, then implement") + when(cli == "", "Implement") +
+			": a failing test first where the change allows it, then the change, then each repo's own build, linters and tests. Read your diff before you go on.",
+		"5. " + when(cli != "", "Run `"+cli+" set "+key+" status verifying`, then verify") + when(cli == "", "Verify") +
+			" every acceptance criterion on a running build." +
+			when(e.lockWait != "", " The shared environment "+e.env+" takes one ticket at a time: before you deploy there, wait for its lock in the "+
+				"background with `"+e.lockWait+"` and go on with other work meanwhile, and release it with `"+e.lockRelease+"` as soon as "+
+				"your checks there end. When Workbench tells you the lock was taken from you, stop using "+e.env+" at once and wait for it again; "+
+				"its notices call the ticket tool `"+e.tool+"`, which is "+cli+".") +
+			" For a change you can see, save screenshots as " + e.captures + "/" + e.k.lower + "_before_<state>.png before the change and " +
+			e.captures + "/" + e.k.lower + "_after_<state>.png after it, the same <state> words for a pair. Write each verification run as " +
+			docs + "/" + key + "-qa-<N>.md, N one more than the last one, never changing an earlier one: " + qaShape(key) + ". A failure goes back to step 4.",
+		"6. Write the hand-off, " + docs + "/" + key + "-review.md: what changed in each repo and why, each criterion with its verdict and evidence, " +
+			"the screenshots, how to see the change, the tests run and what was not tested, and anything left for me." +
+			when(e.walk != "", " Then run `"+e.walk+"`, with your shell tool's timeout at 10 minutes, so the walkthrough of the changes is "+
+				"ready for my review; if it does not end with \"ready\" or \"already current\", say so in the hand-off.") +
+			when(cli != "", " Then run `"+cli+" set "+key+" status awaiting-review`.") +
+			" Report the hand-off's path and stop.",
+		"7. I review in Workbench. A message \"" + key + " review feedback, round N: read <file> …\" asks for changes: do what it says. Never commit, push, " +
+			"open pull requests or write to Jira or GitHub until " + approved + ".",
+	}
+	return strings.Join(lines, "\n")
+}
+
+// qaShape is the shape of a QA report, as the Artifacts tab reads one: its title and verdict, then the
+// table of its criteria, each with its verdict, evidence and captures.
+func qaShape(key string) string {
+	return "the title `# " + key + " QA <N>`, then the plain line (not bold) `Verdict: PASS`, `FAIL` or `UNVERIFIED` before any ## heading " +
+		"(FAIL when a criterion fails, else UNVERIFIED when one is unverified), then `## Criteria` with the table `| ID | Criterion | Verdict | Evidence | Artifacts |`, " +
+		"a row per criterion (R-01…), each verdict starting with PASS, FAIL or UNVERIFIED and Artifacts naming the screenshots that show it"
+}
+
+func (e opEnv) builtinApprove(round, approval, covers string) string {
+	key, cli, docs, nt := e.k.key, e.cliWord, e.docs, e.k.noTicket
+	commit := "1. In each worktree under " + e.space + " that has changes, commit the changes that belong to the work"
+	if len(e.localFiles) > 0 {
+		commit += ", never " + strings.Join(e.localFiles, ", ") + " or anything under " + docs + "."
+	} else {
+		commit += ", never anything under " + docs + "."
+	}
+	if covers != "" {
+		commit += " This approval covers " + covers + " only: commit only the files its file lists, and leave the rest uncommitted."
+	}
+	if len(e.smallCommits) > 0 {
+		commit += " In " + andList(e.smallCommits) + ", make small self-contained commits that each build; in every other repo, one commit for the work."
+	} else {
+		commit += " Make one commit per repo for the work."
+	}
+	commit += " Write each message as the repo's history does (`git log --oneline -n 20`): a short subject" + when(!nt, " starting with "+key) +
+		" and a few lines on why."
+	if approval != "" {
+		commit += " Where the approval file marks a repo's commits amend, amend them instead of adding one."
+	}
+	if cli != "" {
+		commit += " Record each repo's newest commit: `" + cli + " repo " + key + " <repo> --commit <sha>`."
+	}
+	push := "2. Push each repo's branch: `git push -u origin HEAD`" + when(approval != "", ", with --force-with-lease --force-if-includes where you amended") +
+		". Never push to main or force-push otherwise, and stop at a push that is refused and report it."
+	var prs string
+	if e.gh != "" {
+		prs = "3. For each pushed repo" + when(covers != "", " the approval covers") + ", open a draft pull request with `" + e.gh + " pr create --draft`, " +
+			"titled with the work's summary" + when(!nt, " after \""+key+": \"") + ", its body from the hand-off " + docs + "/" + key + "-review.md " +
+			"(what changed and why, how it was tested, the screenshots); for a repo that has one, update its body (`" + e.gh + " pr edit --body-file`) " +
+			"when the change no longer matches it." + when(cli != "", " Record each: `"+cli+" repo "+key+" <repo> --pr <url>`.")
+	} else {
+		prs = "3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests."
+	}
+	report := "Report the pull requests' links and stop."
+	if e.gh == "" {
+		report = "Report the branches you pushed and stop."
+	}
+	end := "4. " + when(approval != "", "Add an \"Approval round "+round+"\" section to the hand-off with the commits, the pushes and the pull requests. ") +
+		report + " Workbench moves the ticket on the board: do not set its status."
+	return strings.Join([]string{"Commit the work and open draft pull requests:", commit, push, prs, end}, "\n")
+}
+
+func (e opEnv) builtinReviewRound(round, path string, ask feedbackAsk) string {
+	key, cli, docs := e.k.key, e.cliWord, e.docs
+	read := roundHead(key, round, path, ask)
+	rest := when(ask.Rest != "", " The reviewer is still reviewing "+ask.Rest+": leave those files alone unless a fix here needs them, and say where you answer the comments when one does.")
+	if ask.Early {
+		return strings.Join([]string{
+			strings.TrimSuffix(read, ",") + ", a round that comes before the hand-off. Address every comment for where the work stands:",
+			"1. While you are still planning (no code yet), revise the plan in place, with a line per change in a \"## Revisions\" section at its end, " +
+				"change no code, and go on to ask for the plan's approval as before.",
+			"2. While you are implementing, take each comment as a change request or a question, build on the reviewer's own edits and never revert them, " +
+				"then go on where you were." + rest,
+			"3. Answer each comment in the \"Review round " + round + "\" section of " + docs + "/" + key + "-review.md if the hand-off is written by then, " +
+				"else in your report of the round. Leave the ticket's status as it is.",
+		}, "\n")
+	}
+	return strings.Join([]string{
+		read + " and address every comment:",
+		"1. Answer each question, and change the code where the answer shows it should change; build on the reviewer's own edits and never revert them. " +
+			"For a comment on the plan, revise the plan in place, with a line per change in a \"## Revisions\" section at its end. For a comment on a " +
+			"screenshot, open its annotated copy, fix what it points at and take that screenshot again under the same name." + rest,
+		"2. Verify what you changed as you did before the hand-off: the tests, then the criteria the change touches" +
+			when(e.lockWait != "", ", on "+e.env+" under its lock") + ", in a new " + docs + "/" + key + "-qa-<N>.md: " + qaShape(key) + ".",
+		"3. Add a \"Review round " + round + "\" section to " + docs + "/" + key + "-review.md listing each comment (where it is and a short quote) with " +
+			"what you did: changed (where), answered (the answer) or declined (why); bring the rest of the hand-off up to date.",
+		"4. " + when(e.walk != "", "Run `"+e.walk+"` again, then ") + when(cli != "", "run `"+cli+" set "+key+" status awaiting-review`, ") +
+			"report the round briefly and stop. Commit and push nothing: that waits for an approval.",
+	}, "\n")
+}
+
+func (e opEnv) builtinPRFeedback(round, path, comments, prs string) string {
+	key, cli, docs := e.k.key, e.cliWord, e.docs
+	return key + " review feedback, round " + round + " (from GitHub: " + comments + " on " + prs + "): read " + path + " and address every comment in code: " +
+		"change what it asks, building on the reviewer's own edits, and verify the change as you did before the hand-off. Write nothing to GitHub " +
+		"(no reply, comment, review, reaction, resolve, label, or pull request title or body edit): I do that. Then add a \"Review round " + round +
+		"\" section to " + docs + "/" + key + "-review.md answering each comment, " + when(e.walk != "", "run `"+e.walk+"`, ") +
+		when(cli != "", "run `"+cli+" set "+key+" status awaiting-review`, ") + "report briefly and stop. Commit and push nothing: that waits for an approval."
+}
+
+func (e opEnv) builtinPullMain(choices string) string {
+	key, cli, docs := e.k.key, e.cliWord, e.docs
+	keep := "anything under " + docs
+	if len(e.localFiles) > 0 {
+		keep = strings.Join(e.localFiles, ", ") + " or " + keep
+	}
+	return strings.Join([]string{
+		"Pull the latest origin/main into " + key + "'s repos, each as chosen: " + choices + ". Leave any repo not named alone. In each named repo's worktree under " + e.space + ":",
+		"1. Check that it is on the ticket's branch with no rebase, merge or cherry-pick in progress, then run `git fetch origin main`. Stash the uncommitted " +
+			"changes that belong to the work (never " + keep + ") and bring them back at the end, still uncommitted.",
+		"2. rebase: `git rebase origin/main`, each conflict fix folded into the commit being replayed. squash: rebase, then squash the branch's commits into one " +
+			"with the first one's message. merge: `git merge origin/main`, the conflict fixes in the merge commit. update, for a branch with no commits of its own: " +
+			"`git merge --ff-only origin/main`. skip: nothing.",
+		"3. Resolve each conflict by what both sides meant, reading the ticket's plan and hand-off in " + docs + ". At a conflict you cannot resolve with " +
+			"confidence, put the repo back as it was and say what decision it needs.",
+		"4. Run the repo's quick checks (its build, and the tests of the packages the branch changes) before any push.",
+		"5. With ,push: push once done, with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create " +
+			"a branch on origin, and stop at a refused push.",
+		"Then " + when(cli != "", "record the head of each repo you rebased, squashed or merged with `"+cli+" repo "+key+" <repo> --commit <sha>` (not of one you updated), ") +
+			"add a dated entry for this pull to a \"Main pulled in\" section at the end of " + docs + "/" + key + "-review.md if the hand-off is written, and report per repo " +
+			"what moved, each conflict and how you resolved it, the checks and the push.",
+	}, "\n")
+}
+
+// ---- what the agents' prompts say of the operations
+
+// ticketSession is how the agents' prompts name a ticket session's work: the ticket operation's skill
+// run on KEY, else the ticket prompt.
+func (o operations) ticketSession() string {
+	if o.ticket.skill() {
+		return o.ticket.skills[0] + " KEY"
+	}
+	return "the ticket prompt"
+}
+
+// ship is how the agents' prompts say an approved ticket's work is committed: by the approve skills,
+// else by its session.
+func (o operations) ship() string {
+	if !o.approve.skill() {
+		return "its session commits the work and opens draft PRs"
+	}
+	if len(o.approve.skills) == 1 {
+		return o.approve.skills[0] + " KEY commits and opens draft PRs"
+	}
+	return o.approveSkills() + " commit and open draft PRs"
+}
+
+// boardCmd is the sentence that names the board's command, "" without one.
+func (o operations) boardCmd() string {
+	if o.board.skill() {
+		return " " + o.board.skills[0] + " prints the board."
+	}
+	return ""
+}
+
+// ticketSkill, approveSkills, pullSkill and boardSkill are the skills as the agents' texts take them,
+// each "" when the operation is not a skill.
+func (o operations) ticketSkill() string { return o.ticket.skillName() }
+func (o operations) pullSkill() string   { return o.pullMain.skillName() }
+func (o operations) boardSkill() string  { return o.board.skillName() }
+
+// approveSkills are the approve skills, each on KEY: "A KEY and B KEY".
+func (o operations) approveSkills() string {
+	steps := make([]string, len(o.approve.skills))
+	for i, s := range o.approve.skills {
+		steps[i] = s + " KEY"
+	}
+	return andList(steps)
+}
+
+func (o operation) skillName() string {
+	if len(o.skills) == 1 {
+		return o.skills[0]
+	}
+	return ""
+}
+
+// ---- what the page and the flags say of them
+
+// opInfo is an operation as GET /api/profile tells the page: its mode (skill, prompt or builtin), its
+// skills, the label the page names it by, its prompt file, and for a built-in round, the skill of the
+// ticket operation whose Review rounds it hands the round to.
+type opInfo struct {
+	Mode     string   `json:"mode"`
+	Skills   []string `json:"skills"`
+	Label    string   `json:"label"`
+	File     string   `json:"file,omitempty"`
+	DefersTo string   `json:"defersTo,omitempty"`
+}
+
+// byName are the operations by name.
+func (o operations) byName() map[string]operation {
+	return map[string]operation{"ticket": o.ticket, "approve": o.approve, "review_round": o.reviewRound, "pr_feedback": o.prFeedback,
+		"pull_main": o.pullMain, "board": o.board}
+}
+
+// info are the operations as GET /api/profile tells them, by the page's names.
+func (o operations) info() map[string]opInfo {
+	pageNames := map[string]string{"ticket": "ticket", "approve": "approve", "review_round": "reviewRound", "pr_feedback": "prFeedback",
+		"pull_main": "pullMain", "board": "board"}
+	out := map[string]opInfo{}
+	for name, op := range o.byName() {
+		i := opInfo{Mode: "builtin", Skills: []string{}}
+		switch {
+		case op.skill():
+			i.Mode, i.Skills, i.Label = "skill", slices.Clone(op.skills), strings.Join(op.skills, " and ")
+		case op.prompt():
+			i.Mode, i.Label, i.File = "prompt", "the "+opNouns[name], strings.TrimPrefix(op.file, "@")
+		case name != "board":
+			i.Label = "the built-in " + opNouns[name]
+			if (name == "review_round" || name == "pr_feedback") && o.ticket.skill() {
+				i.DefersTo = o.ticket.skills[0]
+			}
+		}
+		out[pageNames[name]] = i
+	}
+	return out
+}
+
+// modes are the operations as -print-config prints them: each one's mode and what it is.
+func (o operations) modes() map[string]string {
+	out := map[string]string{}
+	for name, op := range o.byName() {
+		switch {
+		case op.skill():
+			out[name] = "skill " + strings.Join(op.skills, ", ")
+		case op.file != "":
+			out[name] = "prompt " + op.file
+		case op.tpl != "":
+			out[name] = "prompt (inline)"
+		case name == "board":
+			out[name] = "none"
+		case (name == "review_round" || name == "pr_feedback") && o.ticket.skill():
+			out[name] = "builtin (defers to " + o.ticket.skills[0] + ")"
+		default:
+			out[name] = "builtin"
+		}
+	}
+	return out
+}
+
+// previews are the messages the page shows before it sends one, rendered with tokens it fills in:
+// {key}, {key_lower}, {session_id} and {choices}. A message that cannot be rendered previews as why.
+func (c *config) previews() map[string]string {
+	out := map[string]string{}
+	set := func(name, msg string, err error) {
+		if err != nil {
+			msg = err.Error()
+		}
+		out[name] = msg
+	}
+	msg, err := c.ticketStart(previewKey(false), "", "{session_id}")
+	set("ticketStart", msg, err)
+	msg, err = c.ticketStart(previewKey(true), "", "{session_id}")
+	set("ticketStartNoTicket", msg, err)
+	msg, err = c.approval(previewKey(false), "", "", "")
+	set("submit", msg, err)
+	msg, err = c.pullMain(previewKey(false), "{choices}")
+	set("pullMain", msg, err)
+	return out
+}
+
+// printPrompt is -print-prompt's output for operation name: each message it types, rendered with
+// the values of each call as tokens, under a line naming the case.
+func (c *config) printPrompt(name string) (string, error) {
+	type form struct {
+		what   string
+		render func() (string, error)
+	}
+	var forms []form
+	switch name {
+	case "ticket":
+		forms = []form{{"a Jira key", func() (string, error) { return c.ticketStart(previewKey(false), "", "{session_id}") }},
+			{"a no-ticket item", func() (string, error) { return c.ticketStart(previewKey(true), "", "{session_id}") }}}
+	case "approve":
+		forms = []form{{"everything, no approval file", func() (string, error) { return c.approval(previewKey(false), "", "", "") }},
+			{"everything, with an approval file", func() (string, error) { return c.approval(previewKey(false), "{round}", "{approval}", "") }},
+			{"in part", func() (string, error) { return c.approval(previewKey(false), "{round}", "{approval}", "{covers}") }}}
+	case "review_round":
+		ask := feedbackAsk{Covers: "{covers}", Rest: "{rest}", Carries: "{carries}"}
+		early := ask
+		early.Early = true
+		forms = []form{{"after the hand-off", func() (string, error) { return c.reviewRound(previewKey(false), "{round}", "{path}", ask) }},
+			{"before the hand-off", func() (string, error) { return c.reviewRound(previewKey(false), "{round}", "{path}", early) }}}
+	case "pr_feedback":
+		forms = []form{{"a round", func() (string, error) {
+			return c.prFeedback(previewKey(false), "{round}", "{path}", "{comments}", "{prs}")
+		}}}
+	case "pull_main":
+		forms = []form{{"a pull", func() (string, error) { return c.pullMain(previewKey(false), "{choices}") }}}
+	case "board":
+		if skill := c.operations().board.skillName(); skill != "" {
+			return skill + "\n", nil
+		}
+		return "", errors.New("operations.board is not set: the agents name no board command")
+	default:
+		return "", fmt.Errorf("%q is no operation: give one of %s", name, strings.Join(opNames, ", "))
+	}
+	var b strings.Builder
+	for i, f := range forms {
+		msg, err := f.render()
+		if err != nil {
+			return "", err
+		}
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "# %s, %s\n%s\n", name, f.what, msg)
+	}
+	return b.String(), nil
+}
+
+// ---- typing a message into a live claude
+
+// asPaste reports a message a session's claude takes as a paste rather than as typed keys: one of
+// more than a line, as the built-in prompts are, or with a tab, which typed would drive claude's
+// input.
+func asPaste(msg string) bool { return strings.ContainsAny(msg, "\n\t") }
+
+// errNoPaste is a message the session's pane did not take as a paste: its claude asks for no
+// bracketed paste right now (still starting, or busy in a command), or the pane is in a tmux mode
+// that would take it. Nothing was typed.
+var errNoPaste = errors.New("the session takes no paste right now")
+
+// pasteMessage puts a multi-line message into session name's claude as one bracketed paste, without
+// Enter: through a tmux buffer of its own, in the one tmux call that checks the pane takes the paste
+// (pasteCommands); raw as pasteRaw tells. A pane that takes none gets nothing, and errNoPaste.
+func pasteMessage(t *tmuxCtl, name, msg string, raw bool) error {
+	buf := "cbmsg-" + randomHex(8)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxTimeout)
+	defer cancel()
+	load := t.command(ctx, "load-buffer", "-b", buf, "-")
+	load.Stdin = strings.NewReader(sanitizePaste(msg))
+	if out, err := load.CombinedOutput(); err != nil {
+		return tmuxError("load-buffer", strings.TrimSpace(string(out)), err)
+	}
+	out, err := t.run(pasteCommands(name, buf, raw)...)
+	if err != nil {
+		_, _ = t.run([]string{"delete-buffer", "-b", buf})
+		return err
+	}
+	if strings.HasPrefix(strings.TrimSpace(out), "cb-nopaste ") {
+		return errNoPaste
+	}
+	return nil
+}

@@ -1,0 +1,33 @@
+{
+  "day": "2026-10-19",
+  "items": [
+    {"id": "t3f9a01c", "text": "Get the RFC doc for SAML support scoping", "ref": {"ticket": "PROJ-1003", "pr": "https://github.com/acme/api/pull/175"},
+     "source": "typed", "suggestion": "", "done": false, "doneAt": "", "created": "2026-10-19T12:20:00Z", "carriedFrom": "", "carried": 0,
+     "due": "2026-10-28T15:00",
+     "resources": [
+       {"id": "r1a2b3c4", "kind": "link", "title": "RFC draft [v2]", "url": "https://docs.example.com/rfc?draft=2#scope", "added": "2026-10-19T12:21:00Z"},
+       {"id": "r2b3c4d5", "kind": "note", "title": "Meeting notes", "text": "Identity provider base URL:\r\n\r\n# not a heading\nuse the EU one  \n", "added": "2026-10-19T12:22:00Z"},
+       {"id": "r3c4d5e6", "kind": "file", "title": "spec.pdf", "file": {"name": "spec.pdf", "size": 11, "type": "application/pdf"}, "added": "2026-10-19T12:23:00Z"},
+       {"id": "r4d5e6f7", "kind": "file", "title": "evil", "file": {"name": "../../evil.sh", "size": 5, "type": "text/x-sh"}, "added": "2026-10-19T12:24:00Z"},
+       {"id": "r5e6f7a8", "kind": "file", "title": "gone.txt", "file": {"name": "gone.txt", "size": 3, "type": "text/plain"}, "added": "2026-10-19T12:25:00Z"},
+       {"id": "r6f7a8b9", "kind": "link", "title": "Sneaky", "url": "javascript:alert(1)", "added": "2026-10-19T12:26:00Z"},
+       {"id": "../r7", "kind": "file", "title": "escape", "file": {"name": "x", "size": 1, "type": ""}, "added": "2026-10-19T12:27:00Z"},
+       {"id": "r8a9b0c1", "kind": "file", "title": "SPEC.pdf", "file": {"name": "SPEC.pdf", "size": 4, "type": "application/pdf"}, "added": "2026-10-19T12:28:00Z"},
+       {"id": "r9a0b1c2", "kind": "file", "title": "link.txt", "file": {"name": "link.txt", "size": 6, "type": "text/plain"}, "added": "2026-10-19T12:29:00Z"}
+     ]},
+    {"id": "t81c2d4e", "text": "Approve or park PROJ-1016", "ref": {"ticket": "PROJ-1016", "pr": ""},
+     "source": "suggested", "suggestion": "gate:PROJ-1016", "done": false, "doneAt": "", "created": "2026-10-16T13:00:00Z", "carriedFrom": "2026-10-16", "carried": 1,
+     "resources": [],
+     "work": {"kind": "research", "path": "/nowhere/ws/task-approve-or-park-proj-1016", "started": "2026-10-19T09:00:00Z"}},
+    {"id": "t0b7e5aa", "text": "Fix the flaky dashboard test", "ref": {"ticket": "", "pr": ""},
+     "source": "typed", "suggestion": "", "done": false, "doneAt": "", "created": "2026-10-19T12:40:00Z", "carriedFrom": "", "carried": 0,
+     "resources": [
+       {"id": "rb1c2d3e", "kind": "file", "title": "trace.log", "file": {"name": "trace.log", "size": 9, "type": "text/plain"}, "added": "2026-10-19T12:41:00Z"}
+     ]}
+  ],
+  "hidden": [],
+  "carriedFrom": "2026-10-16",
+  "updated": "2026-10-19T12:41:00Z",
+  "readOnly": false,
+  "duplicate": ""
+}

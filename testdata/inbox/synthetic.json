@@ -1,0 +1,1324 @@
+{
+ "data": {
+  "viewer": {
+   "login": "me"
+  },
+  "rateLimit": {
+   "cost": 9,
+   "remaining": 4900,
+   "resetAt": "2026-10-19T04:01:43Z"
+  },
+  "requested": {
+   "issueCount": 8,
+   "nodes": [
+    {
+     "url": "https://github.com/example/app/pull/1",
+     "number": 1,
+     "title": "Direct request",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 1,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "alice/change-1",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "alice"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-17T10:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/2",
+     "number": 2,
+     "title": "Re-requested after my review",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 2,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-2",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-15T09:00:00Z",
+      "commit": {
+       "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-14T08:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       },
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-18T08:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/3",
+     "number": 3,
+     "title": "Team request",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 3,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "carol/change-3",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "carol"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "core",
+       "organization": {
+        "login": "example"
+       }
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-16T12:00:00Z",
+        "requestedReviewer": {
+         "__typename": "Team",
+         "slug": "core"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/4",
+     "number": 4,
+     "title": "Code owner request on a draft",
+     "state": "OPEN",
+     "isDraft": true,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 4,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "dave/change-4",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "dave"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": true,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-16T13:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/5",
+     "number": 5,
+     "title": "Ready for review after the request",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 5,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "erin/change-5",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "erin"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-12T09:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       },
+       {
+        "__typename": "ReadyForReviewEvent",
+        "createdAt": "2026-10-16T15:00:00Z"
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/6",
+     "number": 6,
+     "title": "Request withdrawn",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 6,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "frank/change-6",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "frank"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null,
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-16T09:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/7",
+     "number": 7,
+     "title": "My own PR",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 7,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/change-7",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-16T09:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/8",
+     "number": 8,
+     "title": "Also in the reviewing search",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 8,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-8",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "timelineItems": {
+      "nodes": [
+       {
+        "__typename": "ReviewRequestedEvent",
+        "createdAt": "2026-10-16T16:00:00Z",
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "me"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "mine": {
+   "issueCount": 12,
+   "nodes": [
+    {
+     "url": "https://github.com/example/app/pull/50",
+     "number": 50,
+     "title": "Ready to merge",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "APPROVED",
+     "additions": 50,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/feature-x",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null,
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        }
+       }
+      ]
+     },
+     "latestReviews": {
+      "nodes": [
+       {
+        "state": "APPROVED",
+        "submittedAt": "2026-10-17T11:00:00Z",
+        "author": {
+         "__typename": "User",
+         "login": "alice"
+        },
+        "commit": {
+         "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+       }
+      ]
+     },
+     "reviewRequests": {
+      "nodes": []
+     },
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/51",
+     "number": 51,
+     "title": "Waiting on reviewers",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 51,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/DEMO-2",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null,
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "BLOCKED",
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": {
+          "state": "PENDING"
+         }
+        }
+       }
+      ]
+     },
+     "latestReviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "__typename": "User",
+         "login": "carol"
+        }
+       },
+       {
+        "requestedReviewer": {
+         "__typename": "Team",
+         "slug": "web",
+         "organization": {
+          "login": "example"
+         }
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/52",
+     "number": 52,
+     "title": "Draft with nothing for me",
+     "state": "OPEN",
+     "isDraft": true,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 52,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/nt-flaky-test",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null,
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "DRAFT",
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": null
+        }
+       }
+      ]
+     },
+     "latestReviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": []
+     },
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/53",
+     "number": 53,
+     "title": "DEMO-4: Approved on an older commit, behind its base",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "APPROVED",
+     "additions": 53,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/misc",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null,
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "BEHIND",
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": {
+          "state": "SUCCESS"
+         }
+        }
+       }
+      ]
+     },
+     "latestReviews": {
+      "nodes": [
+       {
+        "state": "APPROVED",
+        "submittedAt": "2026-10-16T08:00:00Z",
+        "author": {
+         "__typename": "User",
+         "login": "bob"
+        },
+        "commit": {
+         "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+       }
+      ]
+     },
+     "reviewRequests": {
+      "nodes": []
+     },
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/54",
+     "number": 54,
+     "title": "Changes requested, a new comment and red checks",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "CHANGES_REQUESTED",
+     "additions": 54,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/fixes",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null,
+     "mergeable": "MERGEABLE",
+     "mergeStateStatus": "BLOCKED",
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "statusCheckRollup": {
+          "state": "FAILURE"
+         }
+        }
+       }
+      ]
+     },
+     "latestReviews": {
+      "nodes": [
+       {
+        "state": "CHANGES_REQUESTED",
+        "submittedAt": "2026-10-16T09:00:00Z",
+        "author": {
+         "__typename": "User",
+         "login": "dave"
+        },
+        "commit": {
+         "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+       }
+      ]
+     },
+     "reviewRequests": {
+      "nodes": []
+     },
+     "reviewThreads": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "isResolved": false,
+        "isOutdated": false,
+        "comments": {
+         "totalCount": 2,
+         "nodes": [
+          {
+           "createdAt": "2026-10-16T09:30:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "User",
+            "login": "dave"
+           }
+          },
+          {
+           "createdAt": "2026-10-16T10:00:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "Bot",
+            "login": "linter"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "isResolved": false,
+        "isOutdated": false,
+        "comments": {
+         "totalCount": 2,
+         "nodes": [
+          {
+           "createdAt": "2026-10-16T09:00:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "User",
+            "login": "dave"
+           }
+          },
+          {
+           "createdAt": "2026-10-16T09:45:00Z",
+           "viewerDidAuthor": true,
+           "author": {
+            "__typename": "User",
+            "login": "me"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "isResolved": true,
+        "isOutdated": false,
+        "comments": {
+         "totalCount": 1,
+         "nodes": [
+          {
+           "createdAt": "2026-10-16T08:00:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "User",
+            "login": "alice"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "isResolved": false,
+        "isOutdated": false,
+        "comments": {
+         "totalCount": 1,
+         "nodes": [
+          {
+           "createdAt": "2026-10-16T08:30:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "Bot",
+            "login": "scanner"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "createdAt": "2026-10-16T10:00:00Z",
+        "viewerDidAuthor": false,
+        "author": {
+         "__typename": "User",
+         "login": "alice"
+        }
+       },
+       {
+        "createdAt": "2026-10-16T11:00:00Z",
+        "viewerDidAuthor": true,
+        "author": {
+         "__typename": "User",
+         "login": "me"
+        }
+       },
+       {
+        "createdAt": "2026-10-16T12:00:00Z",
+        "viewerDidAuthor": false,
+        "author": {
+         "__typename": "User",
+         "login": "dave"
+        }
+       },
+       {
+        "createdAt": "2026-10-16T13:00:00Z",
+        "viewerDidAuthor": false,
+        "author": {
+         "__typename": "Bot",
+         "login": "github-actions"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "reviewing": {
+   "issueCount": 6,
+   "nodes": [
+    {
+     "url": "https://github.com/example/app/pull/60",
+     "number": 60,
+     "title": "[DEMO-9] The author commented after my review",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 60,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "erin/change-60",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "erin"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-14T10:00:00Z",
+      "commit": {
+       "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     },
+     "viewerLatestReviewRequest": null,
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 3,
+      "nodes": [
+       {
+        "createdAt": "2026-10-13T08:00:00Z",
+        "viewerDidAuthor": false,
+        "author": {
+         "__typename": "User",
+         "login": "erin"
+        }
+       },
+       {
+        "createdAt": "2026-10-16T08:00:00Z",
+        "viewerDidAuthor": false,
+        "author": {
+         "__typename": "User",
+         "login": "erin"
+        }
+       },
+       {
+        "createdAt": "2026-10-16T09:00:00Z",
+        "viewerDidAuthor": false,
+        "author": {
+         "__typename": "User",
+         "login": "erin"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/61",
+     "number": 61,
+     "title": "Only a bot answered my thread",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 61,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-61",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-14T09:00:00Z",
+      "commit": {
+       "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     },
+     "viewerLatestReviewRequest": null,
+     "reviewThreads": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "isResolved": false,
+        "isOutdated": false,
+        "comments": {
+         "totalCount": 2,
+         "nodes": [
+          {
+           "createdAt": "2026-10-14T09:00:00Z",
+           "viewerDidAuthor": true,
+           "author": {
+            "__typename": "User",
+            "login": "me"
+           }
+          },
+          {
+           "createdAt": "2026-10-15T09:00:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "Bot",
+            "login": "dependabot"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/62",
+     "number": 62,
+     "title": "My approval was dismissed",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 62,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-62",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": {
+      "state": "DISMISSED",
+      "submittedAt": "2026-10-13T09:00:00Z",
+      "commit": {
+       "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     "viewerLatestReviewRequest": null,
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/8",
+     "number": 8,
+     "title": "Also in the reviewing search",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 8,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-8",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-12T09:00:00Z",
+      "commit": {
+       "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     "viewerLatestReviewRequest": null,
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/63",
+     "number": 63,
+     "title": "A request stands, the requested search lagging",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 63,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-63",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-12T09:00:00Z",
+      "commit": {
+       "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     "viewerLatestReviewRequest": {
+      "asCodeOwner": false,
+      "requestedReviewer": {
+       "__typename": "User"
+      }
+     },
+     "reviewThreads": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    },
+    {
+     "url": "https://github.com/example/app/pull/64",
+     "number": 64,
+     "title": "A teammate answered my thread",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-10T12:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 64,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-64",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-14T09:00:00Z",
+      "commit": {
+       "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     },
+     "viewerLatestReviewRequest": null,
+     "reviewThreads": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "isResolved": false,
+        "isOutdated": false,
+        "comments": {
+         "totalCount": 3,
+         "nodes": [
+          {
+           "createdAt": "2026-10-14T08:59:00Z",
+           "viewerDidAuthor": true,
+           "author": {
+            "__typename": "User",
+            "login": "me"
+           }
+          },
+          {
+           "createdAt": "2026-10-15T11:00:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "User",
+            "login": "carol"
+           }
+          },
+          {
+           "createdAt": "2026-10-15T12:00:00Z",
+           "viewerDidAuthor": false,
+           "author": {
+            "__typename": "User",
+            "login": "bob"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     },
+     "comments": {
+      "totalCount": 0,
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "recent": {
+   "issueCount": 7,
+   "nodes": [
+    {
+     "url": "https://github.com/example/app/pull/70",
+     "number": 70,
+     "title": "Opened this week",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-17T10:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 70,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/change-70",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null
+    },
+    {
+     "url": "https://github.com/example/app/pull/71",
+     "number": 71,
+     "title": "Merged this week, opened before",
+     "state": "MERGED",
+     "isDraft": false,
+     "createdAt": "2026-10-01T10:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": "2026-10-16T10:00:00Z",
+     "closedAt": "2026-10-16T10:00:00Z",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 71,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/change-71",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null
+    },
+    {
+     "url": "https://github.com/example/app/pull/72",
+     "number": 72,
+     "title": "Opened and closed this week",
+     "state": "CLOSED",
+     "isDraft": false,
+     "createdAt": "2026-10-12T09:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": "2026-10-12T10:00:00Z",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 72,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/change-72",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null
+    },
+    {
+     "url": "https://github.com/example/app/pull/73",
+     "number": 73,
+     "title": "Merged before the lookback",
+     "state": "MERGED",
+     "isDraft": false,
+     "createdAt": "2026-09-30T10:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": "2026-10-05T10:00:00Z",
+     "closedAt": "2026-10-05T10:00:00Z",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 73,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "me/change-73",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "me"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null
+    },
+    {
+     "url": "https://github.com/example/app/pull/74",
+     "number": 74,
+     "title": "Reviewed this week",
+     "state": "MERGED",
+     "isDraft": false,
+     "createdAt": "2026-10-09T10:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": "2026-10-14T10:00:00Z",
+     "closedAt": "2026-10-14T10:00:00Z",
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 74,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "alice/change-74",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "alice"
+     },
+     "viewerLatestReview": {
+      "state": "APPROVED",
+      "submittedAt": "2026-10-13T10:00:00Z",
+      "commit": {
+       "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     },
+     "viewerLatestReviewRequest": null
+    },
+    {
+     "url": "https://github.com/example/app/pull/75",
+     "number": 75,
+     "title": "Reviewed before the lookback",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-09-29T10:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 75,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "alice/change-75",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "alice"
+     },
+     "viewerLatestReview": {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-02T10:00:00Z",
+      "commit": {
+       "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     },
+     "viewerLatestReviewRequest": null
+    },
+    {
+     "url": "https://github.com/example/app/pull/76",
+     "number": 76,
+     "title": "Involved without a review",
+     "state": "OPEN",
+     "isDraft": false,
+     "createdAt": "2026-10-15T10:00:00Z",
+     "updatedAt": "2026-10-17T12:00:00Z",
+     "mergedAt": null,
+     "closedAt": null,
+     "reviewDecision": "REVIEW_REQUIRED",
+     "additions": 76,
+     "deletions": 1,
+     "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "headRefName": "bob/change-76",
+     "repository": {
+      "nameWithOwner": "example/app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "bob"
+     },
+     "viewerLatestReview": null,
+     "viewerLatestReviewRequest": null
+    }
+   ]
+  }
+ }
+}

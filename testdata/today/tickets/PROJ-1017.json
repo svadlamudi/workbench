@@ -1,0 +1,5 @@
+{"key": "PROJ-1017", "title": "Hide archived invoices", "status": "merged", "started": "2026-10-11", "updated": "2026-10-16T14:40:00Z",
+ "completed": "2026-10-16",
+ "repos": {"web": {"branch": "alice/PROJ-1017", "pr": "https://github.com/acme/web/pull/249", "state": "MERGED", "ci": "green",
+   "merged_at": "2026-10-16T14:16:38Z"}},
+ "sessions": {}}

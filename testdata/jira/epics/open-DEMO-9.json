@@ -1,0 +1,23 @@
+{
+ "data": {
+  "issues": [
+   {
+    "key": "DEMO-40",
+    "summary": "Export the legacy report",
+    "issuetype": {"name": "Story"},
+    "customfield_10200": "DEMO-9",
+    "assignee": {"displayName": "Ada Example"},
+    "status": {"name": "In Review", "statusCategory": {"key": "indeterminate"}},
+    "url": "https://example.atlassian.net/browse/DEMO-40"
+   },
+   {
+    "key": "DEMO-42",
+    "summary": "Report filters",
+    "issuetype": {"name": "Story"},
+    "customfield_10200": "DEMO-9",
+    "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-42"
+   }
+  ]
+ }
+}

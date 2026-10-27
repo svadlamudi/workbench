@@ -1,0 +1,8 @@
+# covers "", rest "", carries "", before the hand-off false
+proj review feedback, round 2: read /home/me/notes/docs/proj-feedback-2.md and address every comment, keep the reviewer's own edits, then answer each comment.
+
+# covers "a.go", rest "the workspace root (1 file)", carries "", before the hand-off false
+proj review feedback, round 2 (covers a.go): read /home/me/notes/docs/proj-feedback-2.md and address every comment, keep the reviewer's own edits, then answer each comment; the reviewer is still reviewing the workspace root (1 file): leave those files alone unless a fix here needs them, and say so in your answer.
+
+# covers "", rest "", carries "the notes", before the hand-off false
+proj review feedback, round 2: read /home/me/notes/docs/proj-feedback-2.md, with comments on the notes, and address every comment, keep the reviewer's own edits, then answer each comment.

@@ -1,0 +1,32 @@
+{
+  "fill": [
+    {"name": "placeholders", "tpl": "{a} and {b}", "vars": {"a": "x", "b": "y"}, "want": "x and y"},
+    {"name": "a placeholder without a value", "tpl": "{a}-{b}", "vars": {"a": "x"}, "want": "x-"},
+    {"name": "a segment kept", "tpl": "{cli} lock {key} --wait forever[[ --reason \"{reason}\"]]", "vars": {"cli": "tix", "key": "PROJ-1", "reason": "deploy + test"}, "want": "tix lock PROJ-1 --wait forever --reason \"deploy + test\""},
+    {"name": "a segment dropped", "tpl": "{cli} lock {key} --wait forever[[ --reason \"{reason}\"]]", "vars": {"cli": "tix", "key": "PROJ-1", "reason": ""}, "want": "tix lock PROJ-1 --wait forever"},
+    {"name": "a segment of two, one empty", "tpl": "a[[ {x} and {y}]] b", "vars": {"x": "1"}, "want": "a b"},
+    {"name": "a segment of two, both set", "tpl": "a[[ {x} and {y}]] b", "vars": {"x": "1", "y": "2"}, "want": "a 1 and 2 b"},
+    {"name": "values are not read again", "tpl": "{a} {b}", "vars": {"a": "{b}", "b": "[[{a}]]"}, "want": "{b} [[{a}]]"},
+    {"name": "JSON is text", "tpl": "{\"action\": \"refresh\"} {key}", "vars": {"key": "PROJ-1"}, "want": "{\"action\": \"refresh\"} PROJ-1"},
+    {"name": "trimmed", "tpl": "  {a}  \n", "vars": {"a": "x"}, "want": "x"},
+    {"name": "trimmed after a value left empty", "tpl": "/ticket {key} {choices}", "vars": {"key": "PROJ-1"}, "want": "/ticket PROJ-1"},
+    {"name": "names that are no placeholders", "tpl": "{1a} {a-b} {} {a_b}", "vars": {"a_b": "y"}, "want": "{1a} {a-b} {} y"},
+    {"name": "brackets and braces alone", "tpl": "a [b] {c ]d[ e}", "vars": {"c": "x"}, "want": "a [b] {c ]d[ e}"},
+    {"name": "adjacent placeholders", "tpl": "{a}{b}", "vars": {"a": "1", "b": "2"}, "want": "12"},
+    {"name": "text beyond ASCII", "tpl": "→ {a} ←", "vars": {"a": "é"}, "want": "→ é ←"},
+    {"name": "lines kept", "tpl": "1. {a}\n2. {b}", "vars": {"a": "x", "b": "y"}, "want": "1. x\n2. y"}
+  ],
+  "check": [
+    {"name": "valid", "tpl": "{a}[[ {b}]]", "allowed": ["a", "b"], "error": ""},
+    {"name": "plain text", "tpl": "no placeholder at all", "allowed": [], "error": ""},
+    {"name": "a placeholder not taken", "tpl": "{kee}", "allowed": ["key"], "error": "{kee} is not a placeholder here; it takes {key}"},
+    {"name": "a placeholder not taken, of several", "tpl": "{x}", "allowed": ["key", "title", "url"], "error": "it takes {key}, {title} and {url}"},
+    {"name": "none taken", "tpl": "{x}", "allowed": [], "error": "it takes none"},
+    {"name": "inside a segment", "tpl": "[[ {kee}]]", "allowed": ["key"], "error": "{kee} is not a placeholder here"},
+    {"name": "a segment not closed", "tpl": "[[{a}", "allowed": ["a"], "error": "[[ without its ]]"},
+    {"name": "a segment not opened", "tpl": "{a}]]", "allowed": ["a"], "error": "]] without its [["},
+    {"name": "nested segments", "tpl": "[[ [[{a}]] ]]", "allowed": ["a"], "error": "segments do not nest"},
+    {"name": "a segment without a placeholder", "tpl": "a[[ b]]", "allowed": [], "error": "without a placeholder"},
+    {"name": "NUL", "tpl": "a\u0000b", "allowed": [], "error": "NUL"}
+  ]
+}

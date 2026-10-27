@@ -1,0 +1,10 @@
+{
+ "id": "10040",
+ "self": "https://api.example.com/ex/jira/0000/rest/api/3/issue/10040",
+ "key": "DEMO-40",
+ "summary": "Export the legacy report",
+ "issuetype": {"name": "Story", "subtask": false},
+ "customfield_10200": "DEMO-9",
+ "status": {"name": "In Review", "statusCategory": {"id": 4, "key": "indeterminate", "name": "In Progress"}},
+ "url": "https://example.atlassian.net/browse/DEMO-40"
+}

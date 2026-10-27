@@ -1,0 +1,18 @@
+{
+  "key": "T-3",
+  "title": "In review, docs from a mirror",
+  "jira": "https://example.atlassian.net/browse/T-3",
+  "status": "in-review",
+  "started": "2026-10-05",
+  "updated": "2026-10-14T09:00:00Z",
+  "completed": null,
+  "next": "",
+  "notes": "",
+  "repos": {
+    "worker": {"branch": "me/T-3", "pr": "https://github.com/example/worker/pull/5", "state": "OPEN", "ci": "green"},
+    "docs": {"branch": "me/T-3"},
+    "app": {"branch": "me/T-3"}
+  },
+  "sessions": {},
+  "deploy": {}
+}

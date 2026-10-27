@@ -1,0 +1,306 @@
+{
+ "apiVersion": "1",
+ "command": "jira.workitem.get",
+ "request": {
+  "issueIdOrKey": "DEMO-11",
+  "site": "example.atlassian.net"
+ },
+ "data": [
+  {
+   "id": "10011",
+   "self": "https://example.atlassian.net/rest/api/3/issue/10011",
+   "key": "DEMO-11",
+   "summary": "Add the widget",
+   "issuetype": {
+    "name": "Story"
+   },
+   "priority": {
+    "name": "High"
+   },
+   "status": {
+    "name": "Open",
+    "statusCategory": {
+     "key": "new",
+     "name": "To Do"
+    }
+   },
+   "assignee": {
+    "displayName": "Ada Example",
+    "emailAddress": "ada@example.com"
+   },
+   "reporter": {
+    "displayName": "Grace Example"
+   },
+   "labels": [
+    "backend",
+    "ui"
+   ],
+   "parent": {
+    "id": "10001",
+    "key": "DEMO-1",
+    "fields": {
+     "summary": "Widgets",
+     "status": {
+      "name": "In Progress",
+      "statusCategory": {
+       "key": "indeterminate"
+      }
+     }
+    }
+   },
+   "issuelinks": [
+    {
+     "id": "1",
+     "type": {
+      "name": "Blocks",
+      "inward": "is blocked by",
+      "outward": "blocks"
+     },
+     "outwardIssue": {
+      "key": "DEMO-20",
+      "fields": {
+       "summary": "Ship the widget",
+       "status": {
+        "name": "Open"
+       }
+      }
+     }
+    },
+    {
+     "id": "2",
+     "type": {
+      "name": "Cloners",
+      "inward": "is cloned by",
+      "outward": "clones"
+     },
+     "inwardIssue": {
+      "key": "DEMO-21",
+      "fields": {
+       "summary": "Widget, again",
+       "status": {
+        "name": "Done"
+       }
+      }
+     }
+    },
+    {
+     "id": "3",
+     "type": {
+      "name": "Relates"
+     }
+    }
+   ],
+   "created": "2026-10-01T09:30:00.000-0400",
+   "updated": "2026-10-14T10:27:13.671-0400",
+   "description": {
+    "type": "doc",
+    "version": 1,
+    "content": [
+     {
+      "type": "heading",
+      "attrs": {
+       "level": 3
+      },
+      "content": [
+       {
+        "type": "text",
+        "text": "What"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "content": [
+       {
+        "type": "text",
+        "text": "Add the "
+       },
+       {
+        "type": "text",
+        "text": "widget",
+        "marks": [
+         {
+          "type": "strong"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": " to the "
+       },
+       {
+        "type": "text",
+        "text": "settings page",
+        "marks": [
+         {
+          "type": "link",
+          "attrs": {
+           "href": "https://example.com/settings"
+          }
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": ", behind "
+       },
+       {
+        "type": "text",
+        "text": "demo_flag",
+        "marks": [
+         {
+          "type": "code"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "."
+       }
+      ]
+     },
+     {
+      "type": "heading",
+      "attrs": {
+       "level": 3
+      },
+      "content": [
+       {
+        "type": "text",
+        "text": "Acceptance"
+       }
+      ]
+     },
+     {
+      "type": "bulletList",
+      "content": [
+       {
+        "type": "listItem",
+        "content": [
+         {
+          "type": "paragraph",
+          "content": [
+           {
+            "type": "text",
+            "text": "Shows for admins"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "listItem",
+        "content": [
+         {
+          "type": "paragraph",
+          "content": [
+           {
+            "type": "text",
+            "text": "Hidden for others"
+           }
+          ]
+         },
+         {
+          "type": "bulletList",
+          "content": [
+           {
+            "type": "listItem",
+            "content": [
+             {
+              "type": "paragraph",
+              "content": [
+               {
+                "type": "text",
+                "text": "including guests"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "panel",
+      "attrs": {
+       "panelType": "info"
+      },
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "Ask "
+         },
+         {
+          "type": "mention",
+          "attrs": {
+           "text": "@Grace Example"
+          }
+         },
+         {
+          "type": "text",
+          "text": " before shipping."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "comments": [
+    {
+     "id": "c1",
+     "author": {
+      "displayName": "Grace Example"
+     },
+     "created": "2026-10-02T07:41:14.564-0400",
+     "body": {
+      "type": "doc",
+      "version": 1,
+      "content": [
+       {
+        "type": "paragraph",
+        "content": [
+         {
+          "type": "text",
+          "text": "Looks good; see "
+         },
+         {
+          "type": "text",
+          "text": "the mock",
+          "marks": [
+           {
+            "type": "link",
+            "attrs": {
+             "href": "https://example.com/mock"
+            }
+           }
+          ]
+         },
+         {
+          "type": "text",
+          "text": "."
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "c2",
+     "created": "2026-10-03T10:00:00.000+0000",
+     "body": "Plain *text* comment"
+    }
+   ],
+   "url": "https://example.atlassian.net/browse/DEMO-11"
+  }
+ ],
+ "meta": {
+  "resourceType": "jira.workitem"
+ }
+}

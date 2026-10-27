@@ -1,0 +1,74 @@
+/* plan.css: the Plan tab of the right panel (plan.js): its head (the plan's name, which picks another
+   of several, its age and size or that it changed on disk, the chip of its comments, the outline's
+   toggle, Open in editor), the outline of its headings above the plan or, in a wide tab, beside it,
+   each with its comments, and the plan rendered as the Markdown preview renders (app.css's .md-body),
+   its lines kept to a readable width; its comments are doccomments.css's. Colours are app.css tokens. */
+
+#rpPlan { overflow: hidden; outline: none; font-size: 12.5px; container: plan / inline-size; }
+
+/* the head: the plan's name or its picker, a brief's chip, its age and size, the outline, Open in editor */
+.pl-head { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.pl-head > svg { flex: none; color: var(--text-dim); }
+.pl-one, .pl-pick { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.pl-pick { margin-left: -5px; padding: 2px 5px; border-radius: 4px; }
+.pl-pick:hover, .pl-pick:focus-visible { background: var(--hover); outline: none; }
+.pl-pick svg { flex: none; color: var(--text-dim); }
+.pl-name { min-width: 0; overflow: hidden; color: var(--text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.pl-chip { flex: none; padding: 0 6px; border-radius: 8px; background: var(--muted-bg); color: var(--text-dim); font-size: 10.5px; line-height: 16px; }
+.pl-meta { flex: none; color: var(--text-dimmer); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pl-meta.held { color: var(--warn); }
+.pl-head .pl-show { height: 20px; padding: 0 7px; font-size: 12px; }
+.pl-head .icon-btn { flex: none; }
+.pl-head .icon-btn[aria-pressed="true"] { background: var(--active-bg); color: var(--text); }
+.pl-head .tbtn { flex: none; white-space: nowrap; }
+.pl-open svg { display: none; }
+.pl-head .pl-err { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a narrow tab leaves the age and size out of its head, and Open in editor is an icon */
+@container plan (max-width: 400px) {
+  .pl-meta { display: none; }
+  .pl-open { width: 24px; padding: 0; justify-content: center; }
+  .pl-open svg { display: block; }
+  .pl-open-label { display: none; }
+}
+
+/* the outline above the plan, or beside it in a wide tab; its toggle hides it */
+.pl-main { flex: 1; min-height: 0; display: grid; grid-template: "outline" auto "doc" minmax(0, 1fr) / minmax(0, 1fr); }
+.pl-main.no-outline { grid-template: "doc" minmax(0, 1fr) / minmax(0, 1fr); }
+.pl-main.no-outline .pl-outline { display: none; }
+.pl-outline { grid-area: outline; max-height: 26vh; overflow: auto; padding: 6px 6px 8px; border-bottom: 1px solid var(--border-soft); }
+.pl-outline::-webkit-scrollbar { width: 8px; }
+.pl-outline::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--overlay) 12%, transparent); border: 2px solid transparent; border-radius: 4px; background-clip: padding-box; }
+@container plan (min-width: 960px) {
+  .pl-main { grid-template: "outline doc" minmax(0, 1fr) / 260px minmax(0, 1fr); }
+  .pl-main.no-outline { grid-template: "doc" minmax(0, 1fr) / minmax(0, 1fr); }
+  .pl-outline { max-height: none; padding-top: 14px; border-right: 1px solid var(--border-soft); border-bottom: 0; }
+}
+.pl-ohead { display: flex; align-items: center; gap: 6px; padding: 2px 8px 6px; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.pl-n { font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.pl-onone { padding: 2px 8px; color: var(--text-dim); }
+.pl-olist { margin: 0; padding: 0; list-style: none; }
+.pl-oh { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 8px; overflow: hidden; border-radius: 4px; color: var(--text-dim); line-height: 18px; text-align: left; white-space: nowrap; }
+.pl-ot { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* an entry's open comments, the warning colour while one is a draft */
+.pl-oc { flex: none; min-width: 16px; padding: 0 5px; border-radius: 8px; background: color-mix(in srgb, var(--comment) 16%, transparent); color: var(--comment-text);
+  font-size: 10.5px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+.pl-oc.draft { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.pl-oh[data-depth="1"] { padding-left: 22px; }
+.pl-oh[data-depth="2"] { padding-left: 36px; font-size: 12px; }
+.pl-oh:hover { background: var(--row-hover); color: var(--text); }
+.pl-oh:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.pl-oh.cur { background: var(--sel-inactive); box-shadow: inset 2px 0 var(--accent); color: var(--text-strong); }
+
+/* the plan, as the Markdown preview renders, its lines at most as wide as a page */
+.pl-doc { grid-area: doc; position: relative; min-height: 0; overflow: auto; outline: none; background: var(--bg); }
+.pl-doc::-webkit-scrollbar { width: 12px; height: 12px; }
+.pl-doc::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 6px; border: 3px solid var(--bg); }
+.md-body.pl-body { max-width: 880px; padding: 22px 32px 40vh; }
+@container plan (max-width: 480px) { .md-body.pl-body { padding-left: 16px; padding-right: 16px; } }
+.pl-body a.pl-nolink { color: inherit; text-decoration: underline dotted var(--text-dimmer); cursor: help; }
+
+/* loading, nothing to show, too large to read, a failure */
+.pl-state { flex: 1; min-height: 0; overflow: auto; padding: 28px 20px; color: var(--text-dim); line-height: 1.5; text-align: center; }
+.pl-state .tbtn { margin-top: 10px; }
+.pl-state code { color: var(--code-inline); font: 12px var(--code-font); }
+.pl-err { color: var(--err); overflow-wrap: anywhere; }

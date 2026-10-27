@@ -1,0 +1,35 @@
+# everything, no approval file
+DEMO-7 has been reviewed and approved.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/.local/share/workbench/spaces/DEMO-7 that has changes, commit the changes that belong to the work, never anything under /home/me/.local/share/workbench/spaces/DEMO-7/ticket-docs. Make one commit per repo for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with DEMO-7 and a few lines on why.
+2. Push each repo's branch: `git push -u origin HEAD`. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests.
+4. Report the branches you pushed and stop. Workbench moves the ticket on the board: do not set its status.
+
+# everything, round 3's approval file
+DEMO-7 has been reviewed and approved, round 3: read /home/me/.local/share/workbench/spaces/DEMO-7/ticket-docs/DEMO-7-approval-3.md first.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/.local/share/workbench/spaces/DEMO-7 that has changes, commit the changes that belong to the work, never anything under /home/me/.local/share/workbench/spaces/DEMO-7/ticket-docs. Make one commit per repo for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with DEMO-7 and a few lines on why. Where the approval file marks a repo's commits amend, amend them instead of adding one.
+2. Push each repo's branch: `git push -u origin HEAD`, with --force-with-lease --force-if-includes where you amended. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests.
+4. Add an "Approval round 3" section to the hand-off with the commits, the pushes and the pull requests. Report the branches you pushed and stop. Workbench moves the ticket on the board: do not set its status.
+
+# in part, round 3
+DEMO-7 has been approved in part, round 3 (covers web and worker/api.go): read /home/me/.local/share/workbench/spaces/DEMO-7/ticket-docs/DEMO-7-approval-3.md first, and act on what it covers only.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/.local/share/workbench/spaces/DEMO-7 that has changes, commit the changes that belong to the work, never anything under /home/me/.local/share/workbench/spaces/DEMO-7/ticket-docs. This approval covers web and worker/api.go only: commit only the files its file lists, and leave the rest uncommitted. Make one commit per repo for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject starting with DEMO-7 and a few lines on why. Where the approval file marks a repo's commits amend, amend them instead of adding one.
+2. Push each repo's branch: `git push -u origin HEAD`, with --force-with-lease --force-if-includes where you amended. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests.
+4. Add an "Approval round 3" section to the hand-off with the commits, the pushes and the pull requests. Report the branches you pushed and stop. Workbench moves the ticket on the board: do not set its status.
+
+# everything, a no-ticket item
+nt-fix-export has been reviewed and approved.
+
+Commit the work and open draft pull requests:
+1. In each worktree under /home/me/.local/share/workbench/spaces/nt-fix-export that has changes, commit the changes that belong to the work, never anything under /home/me/.local/share/workbench/spaces/nt-fix-export/ticket-docs. Make one commit per repo for the work. Write each message as the repo's history does (`git log --oneline -n 20`): a short subject and a few lines on why.
+2. Push each repo's branch: `git push -u origin HEAD`. Never push to main or force-push otherwise, and stop at a push that is refused and report it.
+3. GitHub's gh is not on this machine's PATH: list the branches you pushed, for me to open their pull requests.
+4. Report the branches you pushed and stop. Workbench moves the ticket on the board: do not set its status.

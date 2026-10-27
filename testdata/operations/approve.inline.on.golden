@@ -1,0 +1,19 @@
+# everything, no file
+PROJ-1001 has been reviewed and approved.
+
+Commit PROJ-1001's work, never anything under /home/me/code/spaces/PROJ-1001/ticket-docs nor web/node_modules, go.work, go.work.sum; push with gh.
+
+# everything, no file, a no-ticket item
+nt-export-csv has been reviewed and approved.
+
+Commit nt-export-csv's work, never anything under /home/me/code/spaces/nt-export-csv/ticket-docs nor web/node_modules, go.work, go.work.sum; push with gh.
+
+# everything, round 3
+PROJ-1001 has been reviewed and approved, round 3: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first.
+
+Commit PROJ-1001's work as round 3's file /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md says, never anything under /home/me/code/spaces/PROJ-1001/ticket-docs nor web/node_modules, go.work, go.work.sum; push with gh.
+
+# in part, round 3
+PROJ-1001 has been approved in part, round 3 (covers api and the plan): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md first, and act on what it covers only.
+
+Commit PROJ-1001's work as round 3's file /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-approval-3.md says, only api and the plan, never anything under /home/me/code/spaces/PROJ-1001/ticket-docs nor web/node_modules, go.work, go.work.sum; push with gh.

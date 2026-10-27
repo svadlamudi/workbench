@@ -26,13 +26,15 @@ import (
 const (
 	maxFileSize    = 8 << 20
 	maxRawSize     = 32 << 20
-	maxGopls       = 2
 	goplsIdleLimit = 45 * time.Minute
-	cookieName     = "codebrowse"
+	cookieName     = "workbench"
+	// legacyNameCookie is the session cookie's name before the rename to Workbench: auth still takes a
+	// valid one and issues it again as cookieName, so that the rename sends nobody to the login page.
+	legacyNameCookie = "codebrowse"
 )
 
 // rawTypes are the file types /api/raw serves, so Markdown previews can show images. Anything
-// else (HTML in particular) is refused, since it would run in codebrowse's origin.
+// else (HTML in particular) is refused, since it would run in Workbench's origin.
 var rawTypes = map[string]string{
 	".png":  "image/png",
 	".jpg":  "image/jpeg",
@@ -45,16 +47,30 @@ var rawTypes = map[string]string{
 	".svg":  "image/svg+xml",
 }
 
+// loginFailDelay is how long a wrong password holds up the login attempts after it.
+var loginFailDelay = time.Second
+
+// changesIndexWait is how long GET /api/changes waits for its project's first index, which finds
+// the repos the changes are in.
+var changesIndexWait = 5 * time.Second
+
 type server struct {
 	cfg       *config
 	mu        sync.Mutex
 	projects  map[string]*project
 	readRoots []string
+	loginMu   sync.Mutex // a login attempt's turn
 }
+
+// monacoVendor is the URL prefix of the vendored Monaco build. Its version is in the path, so
+// browsers may keep its files for good.
+const monacoVendor = "/vendor/monaco-0.57.0/"
 
 func (s *server) routes(mux *http.ServeMux, static http.Handler) {
 	mux.Handle("GET /", static)
+	mux.Handle("GET "+monacoVendor, cacheForever(static))
 	mux.HandleFunc("POST /login", s.handleLogin)
+	mux.HandleFunc("GET /api/session", s.handleSession)
 	mux.HandleFunc("GET /api/projects", s.handleProjects)
 	mux.HandleFunc("POST /api/projects", s.handleAddProject)
 	mux.HandleFunc("DELETE /api/projects", s.handleRemoveProject)
@@ -80,6 +96,12 @@ func (s *server) routes(mux *http.ServeMux, static http.Handler) {
 	mux.HandleFunc("GET /api/tours", s.handleTours)
 	mux.HandleFunc("DELETE /api/tours", s.handleDeleteTour)
 	mux.HandleFunc("GET /api/highlights", s.handleHighlights)
+	for _, reg := range routeRegistrars {
+		reg(s, mux)
+	}
+	for _, start := range featureStarters {
+		start(s)
+	}
 }
 
 // ---- auth ----
@@ -90,32 +112,70 @@ func (s *server) sessionToken() string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// signedIn reports whether the request carries the session cookie, under its name or its old one.
+func (s *server) signedIn(r *http.Request) bool {
+	return s.hasSessionCookie(r, cookieName) || s.hasSessionCookie(r, legacyNameCookie)
+}
+
+// hasSessionCookie reports whether the request's cookie of that name holds the session token.
+func (s *server) hasSessionCookie(r *http.Request, name string) bool {
+	c, err := r.Cookie(name)
+	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.sessionToken())) == 1
+}
+
 func (s *server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/login" || r.URL.Path == "/login.html" || r.URL.Path == "/favicon.svg" {
+		if r.URL.Path == "/login" || r.URL.Path == "/login.html" || r.URL.Path == "/favicon.svg" || r.URL.Path == "/api/session" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if c, err := r.Cookie(cookieName); err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.sessionToken())) == 1 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		switch {
+		case s.hasSessionCookie(r, cookieName):
+		case s.hasSessionCookie(r, legacyNameCookie):
+			s.setSessionCookie(w)
+		case strings.HasPrefix(r.URL.Path, "/api/"):
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
+		default:
+			http.Redirect(w, r, "/login.html", http.StatusFound)
+			return
 		}
-		http.Redirect(w, r, "/login.html", http.StatusFound)
+		next.ServeHTTP(w, r)
 	})
 }
 
+// setSessionCookie gives the browser the session cookie. Strict, so no navigation from another site
+// carries it, neither to Workbench nor to a listener on another port of this host, which gets it too.
+// A link from another site lands on login.html, which offers to go on when the session is still good.
+func (s *server) setSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.sessionToken(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 90 * 24 * 3600})
+}
+
+// handleLogin checks the password. Attempts take turns and a wrong one keeps the turn for
+// loginFailDelay, so passwords are tried one per delay however many requests arrive at once. A right
+// one is not delayed unless wrong ones are ahead of it.
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if subtle.ConstantTimeCompare([]byte(r.FormValue("password")), []byte(s.cfg.Password)) != 1 {
-		time.Sleep(time.Second)
+	password := r.FormValue("password") // read before taking a turn, so a slow body cannot hold it
+	s.loginMu.Lock()
+	ok := subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) == 1
+	if !ok {
+		time.Sleep(loginFailDelay)
+	}
+	s.loginMu.Unlock()
+	if !ok {
 		http.Redirect(w, r, "/login.html?failed=1", http.StatusFound)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.sessionToken(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 90 * 24 * 3600})
+	s.setSessionCookie(w)
+	// No fragment here, so the browser keeps the deep link login.html posted to (/login#p=…)
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// handleSession tells login.html whether the session is still good. A link from another site arrives
+// without the cookie although the browser has it; the page's own request sends it. It needs no login,
+// and another origin cannot read the answer.
+func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]bool{"signedIn": s.signedIn(r)})
 }
 
 // ---- helpers ----
@@ -124,6 +184,17 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// cacheForever lets browsers cache the files next serves for a year without asking again. Directory
+// listings are left alone, and the file server drops the header from its error answers.
+func cacheForever(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func httpErr(w http.ResponseWriter, code int, err error) {
@@ -144,7 +215,8 @@ func (s *server) project(r *http.Request) (*project, error) {
 	return p, nil
 }
 
-// allowed resolves path and checks it lies inside a project, GOROOT or the module cache.
+// allowed resolves path and checks it lies inside a project, GOROOT or the module cache, or is a
+// document of docs_dir or of a ticket space's docs folder (sharedDoc).
 func (s *server) allowed(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", errors.New("path must be absolute")
@@ -172,7 +244,34 @@ func (s *server) allowed(path string) (string, error) {
 			return clean, nil
 		}
 	}
+	if s.sharedDoc(real) {
+		return clean, nil
+	}
 	return "", errors.New("path outside of projects")
+}
+
+// sharedDoc reports whether path, its symlinks resolved, is a Markdown file right in docs_dir, or right
+// in the docs of a ticket's space (isSpaceDocs): a ticket's plan, hand-off, QA report, review feedback
+// or brief, which every workspace opens and edits as one of its own files (the Plan tab's Open in
+// editor). A file not there yet resolves through its folder.
+func (s *server) sharedDoc(path string) bool {
+	const ext = ".md"
+	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ext) {
+		return false
+	}
+	real, err := resolveExisting(path)
+	if err != nil || !strings.EqualFold(filepath.Ext(real), ext) {
+		return false
+	}
+	folder := filepath.Dir(real)
+	dir, err := os.Stat(folder)
+	if err != nil {
+		return false
+	}
+	if docsDir, err := os.Stat(s.cfg.docsDir()); err == nil && os.SameFile(dir, docsDir) {
+		return true
+	}
+	return isSpaceDocs(s.cfg, folder, dir)
 }
 
 func posParams(r *http.Request) (path string, line, char int, err error) {
@@ -192,7 +291,9 @@ func isGoFile(path string) bool {
 	return strings.HasSuffix(path, ".go")
 }
 
-// lspFor returns the project's gopls and the validated path, or writes an error.
+// lspFor returns the project's gopls and the validated path, or writes an error. A request about an
+// unsaved buffer names the client and its version (v); 409 means Workbench holds another version,
+// and the client sends its buffer again before retrying (prepareDoc).
 func (s *server) lspFor(w http.ResponseWriter, r *http.Request) (*lspClient, string, bool) {
 	p, err := s.project(r)
 	if err != nil {
@@ -202,6 +303,9 @@ func (s *server) lspFor(w http.ResponseWriter, r *http.Request) (*lspClient, str
 	path, err := s.allowed(r.FormValue("path"))
 	if err != nil {
 		httpErr(w, http.StatusForbidden, err)
+		return nil, "", false
+	}
+	if !s.prepareDoc(w, r, p, path) {
 		return nil, "", false
 	}
 	l, err := p.gopls()
@@ -430,13 +534,21 @@ func (s *server) handleFind(w http.ResponseWriter, r *http.Request) {
 // ---- files ----
 
 type fileResp struct {
-	Path    string `json:"path"`
-	Rel     string `json:"rel"`
-	Content string `json:"content"`
-	Branch  string `json:"branch,omitempty"`
-	Size    int64  `json:"size"`
-	Binary  bool   `json:"binary,omitempty"`
-	Mtime   int64  `json:"mtime"`
+	Path       string `json:"path"`
+	Rel        string `json:"rel"`
+	Content    string `json:"content"`
+	Branch     string `json:"branch,omitempty"`
+	Size       int64  `json:"size"`
+	Binary     bool   `json:"binary,omitempty"`
+	Mtime      int64  `json:"mtime"`
+	Stamp      string `json:"stamp"`                // changes whenever the file does; compare with /api/stat
+	Hash       string `json:"hash,omitempty"`       // sha256 of the content, the base of a save (text files only)
+	EOL        string `json:"eol,omitempty"`        // "lf", "crlf" or "mixed"
+	BOM        bool   `json:"bom,omitempty"`        // the content starts with a UTF-8 byte order mark
+	Writable   bool   `json:"writable,omitempty"`   // PUT /api/file may replace it
+	ReadOnly   string `json:"readonly,omitempty"`   // why a text file is not writable
+	Generated  bool   `json:"generated,omitempty"`  // a Go file marked "Code generated ... DO NOT EDIT."
+	ImportPath string `json:"importPath,omitempty"` // a Go file's package import path
 }
 
 func (s *server) handleFile(w http.ResponseWriter, r *http.Request) {
@@ -455,7 +567,9 @@ func (s *server) handleFile(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, err)
 		return
 	}
-	resp := fileResp{Path: path, Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Rel: s.displayPath(p, path), Branch: gitBranch(filepath.Dir(path))}
+	// The stamp comes from the stat before the read: content newer than its stamp only costs the
+	// client a needless reload, while the reverse would hide a change.
+	resp := fileResp{Path: path, Size: fi.Size(), Mtime: fi.ModTime().UnixMilli(), Stamp: fileStamp(fi), Rel: s.displayPath(p, path), Branch: gitBranch(filepath.Dir(path))}
 	if fi.IsDir() {
 		httpErr(w, http.StatusBadRequest, errors.New("is a directory"))
 		return
@@ -476,18 +590,24 @@ func (s *server) handleFile(w http.ResponseWriter, r *http.Request) {
 		resp.Content = fmt.Sprintf("Binary file (%d bytes)", fi.Size())
 	} else {
 		resp.Content = string(data)
+		s.editMeta(p, path, data, &resp)
 	}
 	writeJSON(w, resp)
 }
 
-// handleRaw serves an image file as-is, for <img> tags in rendered Markdown.
+// handleChanges answers the project's changes. A request before the project's first index, which
+// finds the repos, waits for it a little, as a search does; an answer made before it anyway says so.
 func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
 	p, err := s.project(r)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, p.changes(r.FormValue("base")))
+	waitFirstIndex(r.Context(), p, changesIndexWait)
+	pc := p.changes(r.FormValue("base"))
+	state, version, _ := p.status()
+	pc.Indexing = version == 0 && !strings.HasPrefix(state, "error")
+	writeJSON(w, pc)
 }
 
 func (s *server) handleBranches(w http.ResponseWriter, r *http.Request) {
@@ -499,6 +619,7 @@ func (s *server) handleBranches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, p.branches())
 }
 
+// handleRaw serves an image file as-is, for <img> tags in rendered Markdown.
 func (s *server) handleRaw(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.project(r); err != nil {
 		httpErr(w, http.StatusBadRequest, err)
@@ -525,9 +646,10 @@ func (s *server) handleRaw(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, errors.New("not a servable file"))
 		return
 	}
-	// SVGs can carry scripts; sandbox them in case one is opened directly rather than via <img>
+	// SVGs can carry scripts; sandbox them in case one is opened directly rather than via <img>. Added
+	// to the frame-ancestors policy every answer carries, both apply.
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Add("Content-Security-Policy", "sandbox")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, "", fi.ModTime(), f)
@@ -602,7 +724,12 @@ func (s *server) handleSemantic(w http.ResponseWriter, r *http.Request) {
 	var res struct {
 		Data []int `json:"data"`
 	}
-	if err := l.call(ctx, path, "textDocument/semanticTokens/full", map[string]any{"textDocument": map[string]any{"uri": pathToURI(path)}}, &res); err != nil {
+	method, params, err := s.semanticRequest(r, path)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := l.call(ctx, path, method, params, &res); err != nil {
 		httpErr(w, http.StatusBadGateway, err)
 		return
 	}
@@ -627,7 +754,7 @@ func (s *server) handleHints(w http.ResponseWriter, r *http.Request) {
 		PaddingLeft  bool            `json:"paddingLeft"`
 		PaddingRight bool            `json:"paddingRight"`
 	}
-	data, err := os.ReadFile(path)
+	data, err := s.goplsText(r, path)
 	if err != nil {
 		httpErr(w, http.StatusNotFound, err)
 		return
@@ -929,7 +1056,7 @@ func (s *server) handleWorkspaceSymbols(w http.ResponseWriter, r *http.Request) 
 
 // ---- gopls lifecycle ----
 
-// limitGopls stops the least recently used gopls instances beyond maxGopls.
+// limitGopls stops the least recently used gopls instances beyond max_gopls.
 func (s *server) limitGopls(keep *project) {
 	s.mu.Lock()
 	var running []*project
@@ -940,7 +1067,7 @@ func (s *server) limitGopls(keep *project) {
 	}
 	s.mu.Unlock()
 	sort.Slice(running, func(i, j int) bool { return running[i].goplsIfRunning().idle() > running[j].goplsIfRunning().idle() })
-	for len(running) >= maxGopls {
+	for len(running) >= s.cfg.maxGopls() {
 		running[0].stopGopls()
 		running = running[1:]
 	}

@@ -1,0 +1,19 @@
+{
+  "key": "DEMO-2",
+  "title": "",
+  "jira": "https://example.atlassian.net/browse/DEMO-2",
+  "status": "in-review",
+  "started": "2026-10-01",
+  "updated": "2026-10-10T09:00:00Z",
+  "completed": null,
+  "next": "",
+  "notes": "waiting on review",
+  "repos": {
+    "web": {"branch": "me/DEMO-2", "worktree": "/nonexistent/web/.claude/worktrees/DEMO-2", "pr": "https://github.com/example/web/pull/7", "state": "OPEN", "ci": "red"}
+  },
+  "sessions": {},
+  "deploy": {},
+  "ci": "red",
+  "refreshed": "2026-10-10T09:00:00Z",
+  "jira_sync": {"status": "In Review", "category": "indeterminate", "resolved": null, "summary": "Rename the button", "checked": "2026-10-10T09:00:00Z"}
+}

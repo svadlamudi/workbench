@@ -1,0 +1,382 @@
+{
+  "day": "2026-10-19",
+  "now": "2026-10-19T13:12:04Z",
+  "dayStart": "08:00",
+  "zone": "EDT",
+  "utcOffset": "-04:00",
+  "label": "Monday, October 19",
+  "nextDayAt": "2026-10-20T12:00:00Z",
+  "windows": {
+    "today": {
+      "from": "2026-10-19T12:00:00Z",
+      "to": "2026-10-19T13:12:04Z",
+      "label": "Today so far"
+    },
+    "yesterday": {
+      "from": "2026-10-16T12:00:00Z",
+      "to": "2026-10-19T12:00:00Z",
+      "day": "2026-10-16",
+      "label": "Friday",
+      "extra": [
+        "Sat",
+        "Sun"
+      ],
+      "skipped": [],
+      "basis": "activity"
+    }
+  },
+  "recap": {
+    "yesterday": {
+      "groups": [
+        {
+          "kind": "ticket",
+          "key": "PROJ-1003",
+          "title": "Invoice export scoping",
+          "onBoard": true,
+          "events": [
+            {
+              "at": "2026-10-19T00:52:19Z",
+              "kind": "round-sent",
+              "key": "PROJ-1003",
+              "text": "Review round 1 sent (changes, 2 comments); typed into its session",
+              "url": "",
+              "approx": false,
+              "source": "reviews"
+            },
+            {
+              "at": "2026-10-19T02:31:00Z",
+              "kind": "doc",
+              "key": "PROJ-1003",
+              "text": "PROJ-1003-export-plan.md updated",
+              "url": "",
+              "approx": true,
+              "source": "docs"
+            },
+            {
+              "at": "2026-10-19T07:05:00Z",
+              "kind": "status",
+              "key": "PROJ-1003",
+              "text": "research → implementing",
+              "url": "",
+              "approx": true,
+              "source": "journal"
+            }
+          ],
+          "prompts": 5,
+          "sessions": 3
+        },
+        {
+          "kind": "ticket",
+          "key": "PROJ-1017",
+          "title": "Hide archived invoices",
+          "onBoard": true,
+          "events": [
+            {
+              "at": "2026-10-16T14:16:38Z",
+              "kind": "pr-merged",
+              "key": "PROJ-1017",
+              "text": "Merged web#249",
+              "url": "https://github.com/acme/web/pull/249",
+              "approx": false,
+              "source": "ledger"
+            }
+          ],
+          "prompts": 0,
+          "sessions": 0
+        },
+        {
+          "kind": "ticket",
+          "key": "PROJ-1021",
+          "title": "Look into reports service limits",
+          "onBoard": true,
+          "events": [
+            {
+              "at": "2026-10-16T12:00:00Z",
+              "kind": "started",
+              "key": "PROJ-1021",
+              "text": "Started",
+              "url": "",
+              "approx": true,
+              "source": "ledger"
+            }
+          ],
+          "prompts": 0,
+          "sessions": 0
+        },
+        {
+          "kind": "closeout",
+          "events": [
+            {
+              "at": "2026-10-16T17:54:51Z",
+              "kind": "closeout",
+              "key": "PROJ-1015",
+              "text": "Closed out",
+              "url": "",
+              "approx": true,
+              "source": "ledger"
+            }
+          ]
+        },
+        {
+          "kind": "tasks",
+          "days": [
+            {
+              "day": "2026-10-16",
+              "done": 3,
+              "total": 5
+            }
+          ]
+        },
+        {
+          "kind": "no-ticket",
+          "project": "/opt/work/web",
+          "prompts": 2,
+          "sessions": 2
+        }
+      ],
+      "totals": {
+        "tickets": 3,
+        "statusMoves": 1,
+        "prsMerged": 1,
+        "rounds": 1,
+        "closedOut": 1,
+        "tasksDone": 3,
+        "tasksTotal": 5,
+        "prompts": 7,
+        "sessions": 5
+      }
+    },
+    "today": {
+      "groups": [
+        {
+          "kind": "ticket",
+          "key": "nt-flaky-test",
+          "title": "Flaky test",
+          "onBoard": true,
+          "events": [
+            {
+              "at": "2026-10-19T12:58:00Z",
+              "kind": "doc",
+              "key": "nt-flaky-test",
+              "text": "nt-flaky-test-brief.md updated",
+              "url": "",
+              "approx": true,
+              "source": "docs"
+            },
+            {
+              "at": "2026-10-19T12:58:41Z",
+              "kind": "added",
+              "key": "nt-flaky-test",
+              "text": "Added to the board",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            }
+          ],
+          "prompts": 2,
+          "sessions": 1
+        },
+        {
+          "kind": "ticket",
+          "key": "PROJ-1019",
+          "title": "",
+          "onBoard": false,
+          "events": [
+            {
+              "at": "2026-10-19T12:57:40Z",
+              "kind": "jira",
+              "key": "PROJ-1019",
+              "text": "Jira: In Progress → Ready to Ship",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            }
+          ],
+          "prompts": 0,
+          "sessions": 0
+        },
+        {
+          "kind": "ticket",
+          "key": "PROJ-1003",
+          "title": "Invoice export scoping",
+          "onBoard": true,
+          "events": [
+            {
+              "at": "2026-10-19T12:10:00Z",
+              "kind": "doc",
+              "key": "PROJ-1003",
+              "text": "PROJ-1003-review.md updated",
+              "url": "",
+              "approx": true,
+              "source": "docs"
+            },
+            {
+              "at": "2026-10-19T12:12:00Z",
+              "kind": "next",
+              "key": "PROJ-1003",
+              "text": "Next: review round 1 (api): reports service base URL config",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            },
+            {
+              "at": "2026-10-19T12:12:00Z",
+              "kind": "status",
+              "key": "PROJ-1003",
+              "text": "implementing → awaiting review",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            },
+            {
+              "at": "2026-10-19T12:40:00Z",
+              "kind": "pr-opened",
+              "key": "PROJ-1003",
+              "text": "Opened api#189",
+              "url": "https://github.com/acme/api/pull/189",
+              "approx": false,
+              "source": "journal"
+            },
+            {
+              "at": "2026-10-19T12:50:12Z",
+              "kind": "ci",
+              "key": "PROJ-1003",
+              "text": "CI running → red on api#189",
+              "url": "https://github.com/acme/api/pull/189",
+              "approx": false,
+              "source": "journal"
+            },
+            {
+              "at": "2026-10-19T12:55:02Z",
+              "kind": "deploy",
+              "key": "PROJ-1003",
+              "text": "Deployed api, worker to dev",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            },
+            {
+              "at": "2026-10-19T12:56:00Z",
+              "kind": "lock",
+              "key": "PROJ-1003",
+              "text": "dev lock taken",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            }
+          ],
+          "prompts": 0,
+          "sessions": 0
+        },
+        {
+          "kind": "closeout",
+          "events": [
+            {
+              "at": "2026-10-19T13:02:00Z",
+              "kind": "closeout",
+              "key": "PROJ-1044",
+              "text": "Closed out",
+              "url": "",
+              "approx": false,
+              "source": "journal"
+            }
+          ]
+        },
+        {
+          "kind": "tasks",
+          "days": [
+            {
+              "day": "2026-10-19",
+              "done": 1,
+              "total": 2
+            }
+          ]
+        },
+        {
+          "kind": "no-ticket",
+          "project": "/opt/work/web",
+          "prompts": 1,
+          "sessions": 1
+        }
+      ],
+      "totals": {
+        "tickets": 3,
+        "statusMoves": 1,
+        "prsMerged": 0,
+        "rounds": 0,
+        "closedOut": 1,
+        "tasksDone": 1,
+        "tasksTotal": 2,
+        "prompts": 3,
+        "sessions": 2
+      }
+    }
+  },
+  "statusSince": {
+    "PROJ-1003": {
+      "status": "awaiting-review",
+      "since": "2026-10-19T12:12:00Z",
+      "approx": false
+    }
+  },
+  "startedAt": {
+    "nt-flaky-test": "2026-10-19T12:58:41Z"
+  },
+  "lockDay": {
+    "holds": [
+      {
+        "key": "PROJ-1003",
+        "from": "2026-10-19T12:56:00Z",
+        "to": "2026-10-19T13:12:04Z",
+        "end": "held"
+      }
+    ],
+    "waits": []
+  },
+  "stats": {
+    "days": [
+      "2026-10-13",
+      "2026-10-14",
+      "2026-10-15",
+      "2026-10-16",
+      "2026-10-17",
+      "2026-10-18",
+      "2026-10-19"
+    ],
+    "prompts": [
+      2,
+      1,
+      0,
+      2,
+      1,
+      4,
+      3
+    ],
+    "shipped": {
+      "n": 2,
+      "prev": 3,
+      "keys": [
+        "PROJ-1015",
+        "PROJ-1017"
+      ]
+    },
+    "cycleDays": {
+      "median": 6,
+      "n": 4,
+      "windowDays": 28
+    }
+  },
+  "journal": {
+    "since": "2026-10-19T06:40:11Z"
+  },
+  "sources": {
+    "ledger": "",
+    "journal": "",
+    "reviews": "",
+    "tasks": "",
+    "history": "",
+    "docs": "",
+    "inbox": ""
+  },
+  "generatedAt": "2026-10-19T13:12:04Z"
+}

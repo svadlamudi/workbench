@@ -1,0 +1,20 @@
+{
+ "id": "10030",
+ "self": "https://api.example.com/ex/jira/0000/rest/api/3/issue/10030",
+ "key": "DEMO-30",
+ "summary": "Widget API",
+ "issuetype": {"name": "Story", "subtask": false, "hierarchyLevel": 0},
+ "parent": {
+  "id": "10001",
+  "key": "DEMO-1",
+  "self": "https://api.example.com/ex/jira/0000/rest/api/3/issue/10001",
+  "fields": {
+   "summary": "Widgets",
+   "status": {"name": "In Progress", "statusCategory": {"id": 4, "key": "indeterminate", "name": "In Progress"}},
+   "priority": {"name": "Medium"},
+   "issuetype": {"name": "Epic", "subtask": false, "hierarchyLevel": 1}
+  }
+ },
+ "status": {"name": "In Progress", "statusCategory": {"id": 4, "key": "indeterminate", "name": "In Progress"}},
+ "url": "https://example.atlassian.net/browse/DEMO-30"
+}

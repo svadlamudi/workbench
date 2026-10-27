@@ -1,0 +1,60 @@
+{
+ "apiVersion": "v2",
+ "command": "jira.workitem.query",
+ "data": {
+  "issues": [
+   {
+    "key": "DEMO-11",
+    "summary": "Add the widget",
+    "issuetype": {"name": "Story", "subtask": false, "hierarchyLevel": 0},
+    "priority": {"name": "High"},
+    "updated": "2026-10-14T10:27:13.671-0400",
+    "parent": {
+     "key": "DEMO-1",
+     "fields": {
+      "summary": "Widgets",
+      "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+      "issuetype": {"name": "Epic", "subtask": false, "hierarchyLevel": 1}
+     }
+    },
+    "status": {"name": "Open", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-11"
+   },
+   {
+    "key": "DEMO-13",
+    "summary": "Write the docs",
+    "issuetype": {"name": "Subtask", "subtask": true, "hierarchyLevel": -1},
+    "priority": {"name": "Low"},
+    "updated": "2026-10-10T09:00:00.000+0000",
+    "parent": {
+     "key": "DEMO-32",
+     "fields": {
+      "summary": "Widget UI",
+      "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+      "issuetype": {"name": "Story", "subtask": false, "hierarchyLevel": 0}
+     }
+    },
+    "status": {"name": "Open", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-13"
+   },
+   {
+    "key": "DEMO-2",
+    "summary": "Exports",
+    "issuetype": {"name": "Epic", "subtask": false, "hierarchyLevel": 1},
+    "priority": {"name": "Medium"},
+    "updated": "2026-10-09T09:00:00.000+0000",
+    "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-2"
+   },
+   {
+    "key": "DEMO-12",
+    "summary": "Fix the button",
+    "issuetype": {"name": "Bug", "subtask": false, "hierarchyLevel": 0},
+    "priority": {"name": "Medium"},
+    "updated": "2026-10-13T08:00:00.000+0000",
+    "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+    "url": "https://example.atlassian.net/browse/DEMO-12"
+   }
+  ]
+ }
+}

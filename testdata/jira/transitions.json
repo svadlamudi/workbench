@@ -1,0 +1,29 @@
+{
+ "apiVersion": "1",
+ "command": "jira.workitem.transition",
+ "request": {
+  "idOrKey": "DEMO-11"
+ },
+ "data": {
+  "transitions": [
+   {
+    "id": "51",
+    "name": "Won't Do",
+    "toName": "Won't Do",
+    "category": "Done"
+   },
+   {
+    "id": "21",
+    "name": "In Progress",
+    "toName": "In Progress",
+    "category": "In Progress"
+   },
+   {
+    "id": "31",
+    "name": "Done",
+    "toName": "Done",
+    "category": "Done"
+   }
+  ]
+ }
+}

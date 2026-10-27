@@ -1,0 +1,77 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// configuration.md quotes the built-in rounds that hand their protocol to the ticket operation's skill
+// in the words Workbench types them, so that a skill's author knows what the skill is handed.
+func TestDocsQuoteTheDeferredRounds(t *testing.T) {
+	c := exampleConfig(t)
+	pr, err := c.prFeedbackMessage("PROJ-123", 2, "<path>", "3 comments", "api#7 and web#9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := readText(t, "docs/configuration.md")
+	for _, msg := range []string{
+		deferredReviewRound("/ticket", "PROJ-123", "2", "<path>", feedbackAsk{}),
+		deferredReviewRound("/ticket", "PROJ-123", "2", "<path>", feedbackAsk{Early: true}),
+		pr,
+	} {
+		if !strings.Contains(doc, "`"+msg+"`") {
+			t.Errorf("configuration.md does not quote %s", msg)
+		}
+	}
+}
+
+// The README never sends a contributor to `make hooks` without the deny-list it needs: its hook fails
+// closed, and without one refuses every push.
+func TestReadmeHooksNeedADenyList(t *testing.T) {
+	for i, line := range strings.Split(readText(t, "README.md"), "\n") {
+		if strings.Contains(line, "make hooks") && !strings.Contains(line, "deny-list") {
+			t.Errorf("README.md:%d sends you to make hooks without naming the deny-list it needs: %s", i+1, line)
+		}
+	}
+}
+
+// make install checks the config and the profile with the new binary before it restarts the service,
+// and says the service runs only once systemd says so.
+func TestMakeInstallChecksTheConfig(t *testing.T) {
+	var recipe []string
+	in := false
+	for _, line := range strings.Split(readText(t, "Makefile"), "\n") {
+		switch {
+		case strings.HasPrefix(line, "install:"):
+			in = true
+		case in && strings.HasPrefix(line, "\t"):
+			recipe = append(recipe, line)
+		case in:
+			in = false
+		}
+	}
+	at := func(s string) int {
+		return slices.IndexFunc(recipe, func(l string) bool { return strings.Contains(l, s) })
+	}
+	check, restart, active, running := at("-check-config"), at("systemctl --user restart workbench"), at("is-active"), at("Workbench is running")
+	if check < 0 || restart < 0 || active < 0 || running < 0 || check > restart || active < restart || active > running {
+		t.Errorf("make install's recipe checks the config at line %d, restarts at %d, checks the service at %d and says it runs at %d:\n%s",
+			check, restart, active, running, strings.Join(recipe, "\n"))
+	}
+}
+
+// contracts.md tells a ticket tool's author that Workbench passes the tool none of its folders, which
+// the tool's own settings name, and what of the ledger `space` records.
+func TestContractsSayTheToolKeepsItsOwnSettings(t *testing.T) {
+	doc := readText(t, "docs/contracts.md")
+	runs := doc[strings.Index(doc, "### How Workbench runs it"):strings.Index(doc, "### The commands Workbench runs")]
+	for _, want := range []string{"**With none of its settings.**", "`tickets_dir`", "`spaces_dir`", "`clones_dir`", "`docs_dir`"} {
+		if !strings.Contains(runs, want) {
+			t.Errorf("How Workbench runs it does not say %s", want)
+		}
+	}
+	if !strings.Contains(doc, "records each repo's `branch` and `worktree` in the ticket's entry") {
+		t.Error("the space command's row does not say it records each repo's branch and worktree")
+	}
+}

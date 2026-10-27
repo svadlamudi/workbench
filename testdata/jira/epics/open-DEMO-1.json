@@ -1,0 +1,44 @@
+{
+ "apiVersion": "v2",
+ "command": "jira.workitem.query",
+ "data": {
+  "issues": [
+   {
+    "key": "DEMO-30",
+    "summary": "Widget API",
+    "issuetype": {"name": "Story", "hierarchyLevel": 0},
+    "parent": {"key": "DEMO-1", "fields": {"summary": "Widgets", "issuetype": {"name": "Epic", "hierarchyLevel": 1}}},
+    "assignee": {"accountId": "a-1", "displayName": "Ada Example", "active": true},
+    "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+    "url": "https://example.atlassian.net/browse/DEMO-30"
+   },
+   {
+    "key": "DEMO-11",
+    "summary": "Add the widget",
+    "issuetype": {"name": "Story", "hierarchyLevel": 0},
+    "parent": {"key": "DEMO-1", "fields": {"summary": "Widgets", "issuetype": {"name": "Epic", "hierarchyLevel": 1}}},
+    "assignee": {"accountId": "a-1", "displayName": "Ada Example", "active": true},
+    "status": {"name": "Open", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-11"
+   },
+   {
+    "key": "DEMO-32",
+    "summary": "Widget UI",
+    "issuetype": {"name": "Story", "hierarchyLevel": 0},
+    "parent": {"key": "DEMO-1", "fields": {"summary": "Widgets", "issuetype": {"name": "Epic", "hierarchyLevel": 1}}},
+    "assignee": null,
+    "status": {"name": "To Do", "statusCategory": {"key": "new"}},
+    "url": "https://example.atlassian.net/browse/DEMO-32"
+   },
+   {
+    "key": "DEMO-33",
+    "summary": "Widget metrics",
+    "issuetype": {"name": "Task", "hierarchyLevel": 0},
+    "parent": {"key": "DEMO-1", "fields": {"summary": "Widgets", "issuetype": {"name": "Epic", "hierarchyLevel": 1}}},
+    "assignee": {"accountId": "a-2", "displayName": "Grace Example", "active": true},
+    "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+    "url": "https://example.atlassian.net/browse/DEMO-33"
+   }
+  ]
+ }
+}

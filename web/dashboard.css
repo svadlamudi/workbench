@@ -1,0 +1,694 @@
+/* dashboard.css: the Dashboard (#dash), its tabs, the hosts of Today and the Queue and the board, and
+   its Clean Up, back to the to-do lane and New Ticket Session dialogs. Its placement over the top bar and main
+   area lives in app.css; what fills Today's host, in today.css, and the Queue's, in queue.css. */
+
+/* session state dots, also on the terminal's session tabs; "turn" is a claude session whose turn
+   ended, which waits for a reply unlike an idle shell */
+.cb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-dimmer); }
+.cb-dot[data-state="waiting"] { background: var(--warn); }
+.cb-dot[data-state="turn"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); }
+.cb-dot[data-state="working"] { background: var(--info); animation: cb-pulse 1.2s ease-in-out infinite; }
+.cb-dot[data-state="starting"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--info); }
+.cb-dot[data-state="exited"] { background: var(--err); }
+@keyframes cb-pulse { 50% { opacity: .35; } }
+
+#dash { outline: none; }
+.board { --lane-min: 256px; --strip-w: 38px; --ep-head-h: 44px; --lane-head-h: 38px; --ls-pin-h: 160px; position: relative; height: 100%; display: flex; flex-direction: column; min-width: 0; container: board / inline-size; }
+
+/* ---- header: the tabs of Today and the Board, then the Board's search box and filter chips, the dev
+   env's line, refresh. One row of 48px, which the drawer's top (.dd) lines up under, holds it all on a board
+   2300px wide or more, and on Today and the Queue; on a narrower Board, down to the narrow board's
+   772px (a header of 740px), the chips, what a pressed one shows and the Jira chip take a second row,
+   under the tabs, the search box, the dev env's and refresh lines and the buttons, and the drawer lines up
+   under both. As the header narrows, the stage chips take their short names, the refreshed age goes,
+   then the Jira chip's words, the state chips' and Ask a question's; on a narrow board, in one row
+   again, the dev env's line, the tabs' labels with Refresh's, then the chips go, in that order, the search
+   box narrowing as they do. The chips shrink only once the dev env's line has nothing left to give, and are
+   clipped rather than push the button out. */
+.bd-head { flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-soft); min-width: 0; container: bd-head / inline-size; }
+.bd-headx { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; height: 100%; }
+.bd-head .tbtn { height: 26px; flex: none; }
+.bd-chips { display: flex; align-items: center; gap: 6px; flex: 0 .001 auto; min-width: 0; overflow: clip; overflow-clip-margin: 4px; }
+.bd-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; background: color-mix(in srgb, var(--overlay) 5%, transparent); color: var(--text); font-size: 12px; white-space: nowrap; }
+.bd-chip:hover { background: var(--hover); }
+.bd-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.bd-chip.zero { color: var(--text-dimmer); cursor: default; }
+.bd-chip.zero:hover { background: color-mix(in srgb, var(--overlay) 5%, transparent); }
+.bd-chip.zero .cb-dot { opacity: .45; animation: none; }
+/* a chip filtering the board */
+.bd-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+/* the stage chips: the Jira board's stages, each marked in the colour of its lanes */
+.bd-stages { padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--overlay) 14%, transparent); }
+.bd-stage::before { content: ''; flex: none; width: 3px; height: 12px; border-radius: 2px; background: var(--lane, var(--icon)); }
+.bd-stage.zero::before { opacity: .45; }
+.bd-stage[data-stage="progress"] { --lane: var(--info); }
+.bd-stage[data-stage="review"] { --lane: var(--lane-review); }
+.bd-stage[data-stage="deploy"] { --lane: var(--lane-merged); }
+.bd-stage[data-stage="staging"] { --lane: color-mix(in srgb, var(--lane-merged) 45%, var(--ok)); }
+.bd-stage-n { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bd-stage .bd-short { display: none; }
+.bd-chip.jira { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+/* what a filter shows, "1 of 19 cards", and ✕ to show them all */
+.bd-filter { flex: none; display: inline-flex; align-items: center; gap: 2px; padding-left: 2px; color: var(--text-dim); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bd-filter-x { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; color: var(--text-dim); }
+.bd-filter-x:hover { background: var(--hover); color: var(--text); }
+.bd-filter-x:focus-visible { outline: 1px solid var(--accent); }
+/* the Board's search: a box between the tabs and the chips, which / focuses, narrower as the header
+   narrows; its ✕ shows while it holds something */
+.bd-search { flex: 0 1 220px; min-width: 120px; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 3px 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg); color: var(--text-dimmer); cursor: text; }
+.bd-search:focus-within { border-color: var(--focus); color: var(--text-dim); }
+.bd-search > svg { flex: none; }
+.bd-search-in { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: 12.5px var(--ui-font); }
+.bd-search-in::placeholder { color: var(--text-dimmer); }
+.bd-search-x { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; color: var(--text-dim); }
+.bd-search-x:hover { background: var(--hover); color: var(--text); }
+.bd-search-x:focus-visible { outline: 1px solid var(--accent); }
+/* what the search and the filter show, for a screen reader, which the chips' count shows the eye */
+.bd-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dash-devenv { color: var(--text-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.dash-devenv b { color: var(--text); font-weight: 500; }
+.bd-when { color: var(--text-dimmer); font-size: 12px; white-space: nowrap; flex: none; }
+.bd-refresh { min-width: 104px; justify-content: center; }
+.bd-refresh svg { color: var(--text-dim); }
+.bd-refresh .spin { width: 11px; height: 11px; margin-right: 2px; }
+.bd-refresh:disabled { opacity: 1; color: var(--text-dim); }
+/* Ask a question, at the header's end */
+.bd-ask svg { color: var(--text-dim); }
+.bd-ask:hover svg { color: var(--text); }
+/* the tabs: the drawer's, an accent line under the one shown; Today's badge counts what needs you,
+   in the warning colour of the workspace strip's Dashboard badge */
+.bd-tabs { flex: none; align-self: stretch; display: flex; gap: 2px; margin: 0 4px 0 -6px; }
+.bd-tab { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 100%; padding: 0 8px; color: var(--text-dim); font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.bd-tab svg { flex: none; }
+.bd-tab:hover { color: var(--text); }
+.bd-tab[aria-selected="true"] { color: var(--text-strong); font-weight: 600; }
+.bd-tab[aria-selected="true"]::after { content: ""; position: absolute; right: 6px; bottom: -1px; left: 6px; height: 2px; border-radius: 1px; background: var(--accent); }
+.bd-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -8px; border-radius: 6px; }
+.bd-tab-badge { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--on-bright); font: 600 10.5px/16px var(--ui-font); text-align: center; }
+/* the Queue's counts who waits, which needs nothing of you */
+.bd-tab-badge.bd-queue-badge { background: color-mix(in srgb, var(--info) 22%, transparent); color: var(--info-soft); }
+@container board (772px < width < 2300px) {
+  .bd-head:has(.bd-chips) { height: auto; flex-wrap: wrap; row-gap: 0; padding-bottom: 10px; }
+  .bd-head:has(.bd-chips) .bd-tabs { height: 48px; }
+  .bd-head:has(.bd-chips) .bd-headx { display: contents; }
+  .bd-head:has(.bd-chips) .bd-headx::after { content: ''; flex: 0 0 100%; order: 1; }
+  .bd-head .bd-chips, .bd-filter, .bd-chip.jira { order: 2; margin-top: 2px; }
+  .bd-head:has(.bd-chips) .dash-devenv { flex: 1 1 0; }
+  .bd-head:has(.bd-chips) .dash-devenv + .spacer { display: none; }
+}
+@container bd-head (max-width: 1200px) { .bd-stage .bd-label { display: none; } .bd-stage .bd-short { display: inline; } }
+@container bd-head (max-width: 1100px) { .bd-when { display: none; } }
+@container bd-head (max-width: 1020px) { .bd-chip.jira .bd-label { display: none; } }
+@container bd-head (max-width: 900px) { .bd-chip .bd-label { display: none; } }
+@container bd-head (max-width: 880px) { .bd-ask .bd-label { display: none; } .bd-search { flex-basis: 170px; } }
+@container bd-head (max-width: 740px) { .dash-devenv { display: none; } }
+@container bd-head (max-width: 560px) { .bd-tab-label, .bd-refresh .bd-label { display: none; } .bd-refresh { min-width: 0; } .bd-search { flex-basis: 130px; min-width: 96px; } }
+@container bd-head (max-width: 430px) { .bd-chips { display: none; } }
+
+/* ---- Today's host, which today.js fills; a container of its own, which today.css lays out by */
+.bd-today { flex: 1; min-height: 0; overflow: auto; outline: none; container: today / inline-size; }
+.bd-today-wait { padding: 16px; color: var(--text-dimmer); font-size: 12.5px; }
+.bd-today > .bd-today-wait:not(:only-child) { display: none; }
+
+/* ---- the last refresh's warnings or error */
+.bd-banner { flex: none; padding: 10px 16px 0; }
+.bb { display: flex; align-items: flex-start; gap: 10px; padding: 8px 8px 8px 12px; border: 1px solid; border-radius: 6px; font-size: 12.5px; }
+.bb > svg { flex: none; margin-top: 1px; }
+.bb.warn { background: color-mix(in srgb, var(--warn) 7%, transparent); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.bb.warn > svg { color: var(--warn); }
+.bb.err { background: color-mix(in srgb, var(--err) 7%, transparent); border-color: color-mix(in srgb, var(--err) 35%, transparent); }
+.bb.err > svg { color: var(--err); }
+.bb-text { flex: 1; min-width: 0; }
+.bb-text b { font-weight: 600; }
+.bb-text .dash-time { margin-left: 4px; }
+.bb-text ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-dim); }
+.bb-text li { font: 12px/1.5 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb .icon-btn { flex: none; width: 22px; height: 22px; }
+.bd-msg { flex: none; padding: 10px 16px 0; color: var(--text-dim); }
+.bd-msg .err { color: var(--err); }
+
+/* ---- lanes: Jira's columns, panels a shade darker than the board that share the width and scroll on
+   their own under a header that stays; the board scrolls sideways only once they would be narrower
+   than a card stays readable */
+.bd-secs::-webkit-scrollbar { width: 10px; height: 10px; }
+.bd-secs::-webkit-scrollbar-corner { background: transparent; }
+.bd-secs::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--overlay) 12%, transparent); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+.lane { --lane: var(--text-dimmer); position: relative; min-width: var(--lane-min); display: flex; flex-direction: column; min-height: 0; background: var(--col-bg); border: 1px solid transparent; border-radius: 8px; }
+/* lane colours, also on the details drawer's status chip */
+[data-lane="todo"] { --lane: var(--icon); }
+[data-lane="sessions"] { --lane: var(--info); }
+[data-lane="research"] { --lane: var(--lane-research); }
+[data-lane="implementing"] { --lane: var(--info); }
+[data-lane="verifying"] { --lane: var(--lane-verifying); }
+[data-lane="awaiting-review"] { --lane: var(--warn); }
+[data-lane="in-review"] { --lane: var(--lane-review); }
+[data-lane="merged"] { --lane: var(--lane-merged); }
+[data-lane="staging"] { --lane: color-mix(in srgb, var(--lane-merged) 45%, var(--ok)); }
+[data-lane="done"] { --lane: var(--ok); }
+.lane-head { flex: none; display: flex; align-items: center; gap: 7px; height: var(--lane-head-h); padding: 0 6px 0 12px; color: var(--code); font-size: 12.5px; font-weight: 600; }
+.lane-mark { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--lane); }
+.lane-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane-count { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+.lane-note { color: var(--text-dimmer); font-size: 11.5px; font-weight: 400; white-space: nowrap; }
+/* Collapse, over the right end of its head, which pins it along, while the pointer is on the lane */
+.lane-fold { position: absolute; top: 8px; right: 6px; width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; background: var(--col-bg); color: var(--text-dimmer); opacity: 0; }
+.lane:hover .lane-fold, .lane-fold:focus-visible { opacity: 1; }
+.lane-fold:hover { background: var(--hover); color: var(--text); }
+/* the section of no epic's to-do lane: + adds a no-ticket item to it */
+.lane-add { flex: none; width: 20px; height: 20px; border-radius: 4px; display: grid; place-items: center; color: var(--text-dimmer); }
+.lane-add:hover { background: var(--hover); color: var(--text); }
+.lane-add:focus-visible { outline: 1px solid var(--accent); }
+.lane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 6px 8px; overflow-x: hidden; overflow-y: auto; }
+.lane-body > * { flex: none; }
+.lane-empty { padding: 2px 6px; color: var(--text-dimmer); font-size: 12px; }
+.lane-older { align-self: flex-start; padding: 2px 6px; border-radius: 4px; color: var(--link); font-size: 12px; }
+.lane-older:hover { background: var(--hover); }
+/* a folded lane: a narrow strip with its mark, its name down it, then its count, as Jira folds a
+   column; that label (.ls-pin) stays in view at the strip's top as its section scrolls, pinned as the
+   lanes' heads are, the whole strip one button still. The strip's end clips the label rather than
+   push it up under the section's head, so that it keeps its mark and the start of its name as the
+   heads beside it do: a margin lets it run past the strip's end by the height of the tallest label
+   (--ls-pin-h, over Awaiting review's 149px), which a spacer after it gives back to the strip */
+.lane-strip { display: none; }
+.lane.folded { width: var(--strip-w); min-width: var(--strip-w); }
+.lane.folded > .lane-head, .lane.folded > .lane-body { display: none; }
+.lane.folded > .lane-strip { flex: 1; display: flex; flex-direction: column; align-items: center; padding-bottom: 12px; overflow-y: clip; border-radius: 7px; color: var(--code); font-size: 12.5px; font-weight: 600; }
+.ls-pin { position: sticky; top: var(--ep-head-h); display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: calc(-1 * var(--ls-pin-h)); padding-top: 12px; }
+.lane-strip::after { content: ""; flex: none; height: var(--ls-pin-h); }
+.lane-strip:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.lane-strip:disabled { cursor: default; color: var(--text-dim); }
+.lane-strip:disabled .lane-mark { opacity: .5; }
+.ls-count { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ls-name { writing-mode: vertical-rl; white-space: nowrap; }
+
+/* ---- cards: Jira's, a shade lighter than their column, the title first, then the parent pill and a
+   footer: the issue type and key on the left, the marks on the right */
+.bcard { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; background: var(--card-bg); border: 1px solid transparent; border-radius: 6px; box-shadow: 0 1px 1px color-mix(in srgb, var(--shadow) 28%, transparent), 0 0 1px color-mix(in srgb, var(--shadow) 40%, transparent); cursor: pointer; outline: none; }
+.bcard:hover { background: var(--card-hover); }
+.bcard:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); }
+/* the left edge: the state of its most urgent live session, so the cards that need you stand out */
+.bcard.st-waiting { box-shadow: inset 3px 0 0 var(--warn), 0 1px 1px color-mix(in srgb, var(--shadow) 28%, transparent); }
+.bcard.st-turn { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--warn) 60%, transparent), 0 1px 1px color-mix(in srgb, var(--shadow) 28%, transparent); }
+.bcard.st-working { box-shadow: inset 3px 0 0 var(--info), 0 1px 1px color-mix(in srgb, var(--shadow) 28%, transparent); }
+.bcard.st-starting { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--info) 60%, transparent), 0 1px 1px color-mix(in srgb, var(--shadow) 28%, transparent); }
+.bcard.moving { opacity: .55; }
+.bcard.flash { animation: bc-flash 1.2s ease-in-out 4; }
+@keyframes bc-flash { 50% { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .bcard.flash { animation: none; box-shadow: inset 0 0 0 2px var(--accent); } }
+.bcard.dd-open { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card-bg)); }
+.bc-title { padding-right: 16px; color: var(--text); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bc-meta { margin-top: -4px; color: var(--text-dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Actions, on hover in the corner */
+.bc-more { position: absolute; top: 6px; right: 6px; z-index: 1; width: 22px; height: 20px; border-radius: 4px; display: grid; place-items: center; background: var(--card-hover); color: var(--text-dim); opacity: 0; }
+.bcard:hover .bc-more, .bcard:focus-within .bc-more, .bc-more:focus-visible { opacity: 1; }
+.bc-more:hover { background: var(--hover); color: var(--text); }
+/* the parent: bordered in its epic's tint, which its square shows */
+.bc-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 22px; padding: 0 4px 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: 12px; white-space: nowrap; }
+.bc-pill.epic { border-color: color-mix(in srgb, var(--tint) 55%, transparent); }
+.bc-pill:hover { background: var(--hover); }
+.bc-pill:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.bc-pill svg { flex: none; color: var(--text-dim); }
+.bc-sq { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--tint); }
+.bc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; min-height: 22px; }
+.bc-id { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--code); font-size: 12px; font-weight: 500; }
+.bc-type { flex: none; display: inline-grid; place-items: center; }
+.bc-type svg { display: block; width: 16px; height: 16px; }
+.bc-key { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-key.bc-none { color: var(--text-dim); font-weight: 400; }
+/* a session of no ticket: its state and why, above its footer */
+.bc-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.bc-id .spin { width: 10px; height: 10px; margin: 0; }
+.bc-id .dash-chip { flex: 0 1 auto; min-width: 0; }
+.bc-status { min-width: 0; height: 17px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--text-dim); font-size: 11px; font-weight: 400; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-marks { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.bc-marks:empty { display: none; }
+/* the PRs: coloured by state, their checks beside, how many when several */
+.bf-pr { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 3px; border-radius: 4px; color: var(--text-dim); font-size: 11px; font-weight: 600; text-decoration: none; }
+.bf-pr:hover { background: var(--hover); }
+.bf-pr[data-state="open"] { color: var(--ok); }
+.bf-pr[data-state="merged"] { color: var(--lane-merged); }
+.bf-pr[data-state="closed"] { color: var(--err); }
+.bf-pr svg { display: block; }
+.bf-ci { display: inline-grid; place-items: center; width: 12px; }
+.bf-ci[data-ci="green"] { color: var(--ok); }
+.bf-ci[data-ci="red"] { color: var(--err); }
+.bf-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); animation: cb-pulse 1.2s ease-in-out infinite; }
+.bf-n { font-variant-numeric: tabular-nums; }
+/* the review in short, a button while it waits for you */
+.bf-rev { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info-soft); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.bf-rev[data-tone="ok"] { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok-text); }
+.bf-rev[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.bf-rev.go { box-shadow: inset 0 0 0 1px currentColor; }
+.bf-rev.go:hover { background: color-mix(in srgb, var(--info) 28%, transparent); }
+/* the note of an awaiting-review ticket's walkthrough, a mark as the flags are: green once ready,
+   pulsing while it is written; it opens the workspace's Walkthrough tab */
+.bf-walk { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--text-dim); cursor: pointer; }
+.bf-walk svg { display: block; width: 14px; height: 14px; }
+.bf-walk[data-state="ready"] { color: var(--ok-text); }
+.bf-walk[data-state="writing"] { color: var(--info-soft); animation: cb-pulse 1.2s ease-in-out infinite; }
+.bf-walk:hover { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) { .bf-walk[data-state="writing"] { animation: none; } }
+/* the lock chip: the ticket's place in the queue for the dev env's lock, or the lock while it holds it, dashed
+   while handed over and not taken up yet, amber once it ran out; it shows the Queue view */
+.bf-devenv { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--overlay) 8%, transparent);
+  color: var(--text-dim); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bf-devenv svg { display: block; flex: none; }
+.bf-devenv[data-state="active"] { background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info-soft); }
+.bf-devenv[data-state="pending"] { padding: 0 5px; background: transparent; border: 1px dashed currentColor; color: var(--info-soft); }
+.bf-devenv[data-state="expired"] { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.bf-devenv:hover { filter: brightness(1.2); }
+.bf-flag { flex: none; display: inline-grid; place-items: center; color: var(--text-dim); cursor: default; }
+.bf-flag svg { display: block; width: 14px; height: 14px; }
+.bf-flag[data-tone="bad"] { color: var(--err); }
+.bf-flag[data-tone="warn"] { color: var(--warn); }
+.bf-flag[data-tone="ok"] { color: var(--ok-text); }
+.bf-flag[data-tone="info"] { color: var(--info-soft); }
+/* the Jira mark of a merged ticket Jira lags behind: its menu moves the issue on, spinning meanwhile */
+button.bf-flag { width: 18px; height: 18px; border-radius: 4px; cursor: pointer; }
+button.bf-flag:hover { background: var(--hover); }
+button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover { cursor: progress; background: none; }
+.bf-flag .spin { width: 10px; height: 10px; margin: 0; }
+/* the sessions, in an avatar's place: the most urgent one's state, how many when several */
+.bf-sess { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--active-bg); color: var(--text-dim); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bf-sess[data-state="waiting"] { background: var(--warn); color: var(--on-bright); }
+.bf-sess[data-state="turn"] { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); box-shadow: inset 0 0 0 1.5px var(--warn); }
+.bf-sess[data-state="working"] { background: var(--info); color: var(--on-accent); }
+.bf-sess[data-state="starting"] { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info-soft); box-shadow: inset 0 0 0 1.5px var(--info); }
+.bf-sess[data-state="exited"] { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--err) 55%, transparent); }
+.bf-sess:hover { filter: brightness(1.15); }
+.bf-sess:focus-visible, .bf-pr:focus-visible, .bf-rev:focus-visible, .bf-walk:focus-visible, .bf-devenv:focus-visible, button.bf-flag:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* an epic child's assignee: their initials in their tint, a dashed ring for none */
+.bf-avatar { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--tint); color: var(--on-bright); font-size: 10px; font-weight: 700; cursor: default; }
+.bf-avatar.none { background: transparent; color: var(--text-dim); border: 1px dashed var(--border-strong); }
+.dash-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 18px; padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; }
+.dash-chip svg { flex: none; }
+/* a chip's text gives way with an ellipsis, keeping the age after it */
+.dc-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dash-chip.ok { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok-text); }
+.dash-chip.warn { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.dash-chip.bad { background: color-mix(in srgb, var(--err) 13%, transparent); color: var(--err); }
+.dash-chip.info { background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info-soft); }
+.dash-time { flex: none; color: var(--text-dimmer); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* how long ago the ledger synced a chip's state (Jira, CI) */
+.dash-chip .dash-time { margin-left: 2px; color: inherit; font-size: 10.5px; opacity: .7; }
+
+/* sessions in the details drawer: Attach and Resume beside their age */
+.bc-sessions { display: flex; flex-direction: column; margin: 0 -4px; }
+.bs-row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px; border-radius: 4px; min-width: 0; font-size: 12px; }
+.bs-row:hover { background: color-mix(in srgb, var(--overlay) 4.5%, transparent); }
+.bs-state { flex: none; color: var(--text-dim); font-size: 12px; font-weight: 500; }
+.bs-state[data-state="waiting"], .bs-state[data-state="turn"] { color: var(--warn); }
+.bs-state[data-state="working"], .bs-state[data-state="starting"] { color: var(--info-soft); }
+.bs-state[data-state="exited"] { color: var(--err); }
+.bs-detail { flex: 1; min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bs-acts { display: flex; flex: none; gap: 4px; }
+.bs-acts .tbtn { height: 18px; padding: 0 7px; font-size: 11.5px; }
+.bs-more { padding: 1px 4px 0; color: var(--text-dimmer); font-size: 11.5px; }
+/* the session's name leads its row, a drawer's and a Sessions card's: its tmux session's, else
+   Claude's own; it gives way first in a narrow lane */
+.bs-name { flex: 0 1 auto; min-width: 0; max-width: 60%; color: var(--text); font: 11.5px var(--code-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bs-sep { flex: none; color: var(--text-dimmer); }
+/* a card's session menu: a row per session, its state and age, then its actions */
+.mi .mcheck .cb-dot { display: block; margin: 0 3px; }
+.mi .sm-name { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; font: 12px var(--code-font); }
+.mi .sm-age { flex: none; color: var(--text-dimmer); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.mi .sm-act { flex: none; height: 20px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text); font-size: 11.5px; line-height: 18px; cursor: pointer; }
+.mi .sm-act:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* the Jira chip's menu: a row per issue on two lines, as the menu is too narrow for one: its type, key
+   and summary, the summaries lined up, over its Jira status and its actions, a session menu's */
+.mi:has(> .um-sum) { display: grid; grid-template-columns: 14px minmax(76px, max-content) minmax(0, 1fr); align-items: center; gap: 4px 8px; height: auto; padding: 5px 10px; }
+.mi .um-type svg { display: block; }
+.mi .um-sum { overflow: hidden; text-overflow: ellipsis; }
+.mi .um-foot { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.mi .um-foot .msub { margin-right: auto; }
+/* a card menu's item that cannot be done now, its tooltip saying why */
+.mi:has(> .bm-off), .mi:has(> .bm-off):hover { background: transparent; color: var(--text-dimmer); }
+
+/* pull requests in the details drawer: number coloured by state, a dot for CI */
+.pr-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 20px; padding: 0 7px; border-radius: 4px; background: color-mix(in srgb, var(--overlay) 5%, transparent); color: var(--text-dim); font-size: 11.5px; white-space: nowrap; text-decoration: none; }
+.pr-chip:hover { background: var(--hover); color: var(--text); }
+.pr-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pr-num { flex: none; color: var(--link); font-weight: 500; }
+.pr-chip[data-state="open"] .pr-num { color: var(--ok); }
+.pr-chip[data-state="merged"] .pr-num { color: var(--lane-merged); }
+.pr-chip[data-state="closed"] .pr-num { color: var(--text-dimmer); text-decoration: line-through; }
+.ci-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--text-dimmer); }
+.ci-dot[data-ci="green"] { background: var(--ok); }
+.ci-dot[data-ci="red"] { background: var(--err); }
+.ci-dot[data-ci="running"] { background: var(--warn); animation: cb-pulse 1.2s ease-in-out infinite; }
+
+/* ---- Jira's icons and chips: issue types and priorities, on cards, in the drawer and the dialogs */
+.bj-type, .bj-prio, .dd-ic { flex: none; display: inline-grid; place-items: center; }
+.bj-type svg, .bj-prio svg, .dd-ic svg { display: block; }
+.dash-chip.jira-st { height: 17px; padding: 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.dash-chip.jira-st[data-cat="indeterminate"] { background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info-soft); }
+.dash-chip.jira-st[data-cat="done"] { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok-text); }
+.dash-chip.draft { flex: none; height: 17px; padding: 0 6px; background: transparent; border: 1px dashed color-mix(in srgb, var(--overlay) 28%, transparent); color: var(--text-dim); }
+/* a no-ticket item: its brief stands in for a Jira issue */
+.dash-chip.nt { flex: none; background: color-mix(in srgb, var(--lane-verifying) 13%, transparent); color: var(--lane-verifying); }
+.lane-warn { flex: none; display: inline-grid; place-items: center; color: var(--warn); }
+.lane-warn svg { width: 13px; height: 13px; }
+
+/* ---- grouped by epic: a section per epic, the board scrolling down through them; each its head,
+   which stays at the top while its cards scroll under it, over its own columns, which scroll
+   sideways when they do not fit */
+.bd-secs { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
+.ep-sec { min-width: min-content; }
+.ep-sec + .ep-sec { margin-top: 14px; }
+.ep-head { position: sticky; top: 0; left: 0; z-index: 3; display: flex; align-items: center; gap: 8px; width: var(--secs-w, 100%); min-width: 0; height: var(--ep-head-h); background: var(--bg); box-shadow: -16px 0 0 var(--bg), 16px 0 0 var(--bg); color: var(--code); font-size: 13px; }
+.ep-cols { display: grid; align-items: stretch; gap: 8px; }
+.ep-col { min-height: 108px; }
+.ep-col > .lane-body { flex: 1 0 auto; overflow: visible; }
+/* a lane's head stays in view under its section's while its cards scroll under it, in the lane's
+   colour (a drop's tint too), over the cards' Actions (z-index 1) and under the section's head (3),
+   until the lane's end takes it along, rounded as that end is, and the next section's heads take
+   over. It pins a pixel under the section's head, which a zoom that maps CSS pixels to no whole
+   number of device pixels (110%, a 125% display) would otherwise part from it by a line of cards */
+.ep-col > .lane-head { position: sticky; top: calc(var(--ep-head-h) - 1px); z-index: 2; border-radius: 7px; background: inherit; }
+/* the keyboard brings a card, or a control on it, in below the pinned heads rather than under them:
+   a margin on what the lanes hold, not a padding on the board, which would count the heads' own
+   controls, pinned in it, as hidden too and scroll the board away from them */
+.ep-col > .lane-body * { scroll-margin-top: calc(var(--ep-head-h) + var(--lane-head-h)); }
+.ep-fold { flex: none; width: 24px; height: 24px; border-radius: 4px; display: grid; place-items: center; color: var(--text-dim); }
+.ep-fold:hover { background: var(--hover); color: var(--text); }
+.ep-fold:disabled { color: var(--text-dimmer); cursor: default; }
+.ep-fold:disabled:hover { background: none; }
+/* a search or a filter that shows no card says so, with the ways back to the cards, over Jira's
+   issues for a search no card matches */
+.bd-nomatch { padding: 24px 2px; color: var(--text-dim); font-size: 13px; }
+.bd-nm-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bd-sep { color: var(--text-dimmer); }
+.bd-link { color: var(--link); font-size: inherit; }
+.bd-link:hover { text-decoration: underline; }
+.bd-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+/* the search of Jira: Searching Jira…, then a row per issue found, its type, key, summary, Jira
+   status and assignee, then what it offers */
+.bd-jira { max-width: 1000px; margin-top: 18px; }
+.bj-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--text-dim); font-size: 12.5px; }
+.bj-head .spin { width: 11px; height: 11px; margin: 0; }
+.bj-err { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--err); font-size: 12.5px; }
+.bj-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.bj-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding: 4px 6px 4px 10px; border: 1px solid transparent; border-radius: 6px; background: var(--card-bg); }
+.bj-row:hover { background: var(--card-hover); }
+.bj-row.dd-open { border-color: var(--accent); }
+.bj-sum { flex: 1; min-width: 0; color: var(--text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bj-sum:hover { text-decoration: underline; }
+.bj-sum:focus-visible, .bj-row .dd-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.bj-row .dd-who { max-width: 22%; }
+.bj-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+.bj-acts .tbtn { height: 24px; font-size: 12px; white-space: nowrap; }
+/* Assign to me on its way: off, as a disabled button looks, yet it keeps the keyboard */
+.tbtn[aria-disabled="true"], .tbtn[aria-disabled="true"]:hover { opacity: .4; cursor: default; background: none; }
+.bj-open { text-decoration: none; }
+.bj-open svg { color: var(--text-dim); }
+.ep-sec.folded .ep-fold svg { transform: rotate(-90deg); }
+.ep-type { flex: none; display: inline-grid; place-items: center; }
+.ep-type svg { display: block; width: 16px; height: 16px; }
+.ep-title { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 4px; border-radius: 4px; color: var(--code); font-size: 13.5px; text-align: left; }
+.ep-title:hover { background: var(--hover); color: var(--text); }
+.ep-key { flex: none; font-weight: 600; white-space: nowrap; }
+.ep-sum { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-sec.dd-open .ep-title { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); box-shadow: inset 0 0 0 1px var(--accent); }
+/* its Jira status as Jira shows it, a pill in its category's colour */
+.ep-status { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: color-mix(in srgb, var(--overlay) 4%, transparent); color: var(--code); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ep-status[data-cat="indeterminate"] { border-color: color-mix(in srgb, var(--info) 50%, transparent); background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info-text); }
+.ep-status[data-cat="done"] { border-color: color-mix(in srgb, var(--ok) 50%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok-text); }
+.ep-name { font-weight: 600; }
+.ep-count { flex: none; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--text-dim); font-size: 11.5px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.ep-note { color: var(--text-dimmer); font-size: 11.5px; white-space: nowrap; }
+.ep-prog { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ep-prog.ep-unread { color: var(--text-dimmer); }
+.ep-bar { flex: none; display: block; width: 64px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--overlay) 9%, transparent); overflow: hidden; }
+.ep-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.ep-jira { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; border-radius: 4px; color: var(--text-dim); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.ep-jira:hover { background: var(--hover); color: var(--text); }
+
+/* ---- drag and drop: the lanes a card can land on, each saying what a drop there does; grouped by
+   epic the columns of its own section */
+.lane { transition: border-color .12s, background-color .12s, opacity .12s; }
+.board.dragging .lane-strip { pointer-events: none; }
+.board.dragging .dd { opacity: .25; pointer-events: none; }
+.bcard.dragged { opacity: .4; }
+.lane.drop-ok { border-style: dashed; border-color: color-mix(in srgb, var(--info) 60%, transparent); }
+.lane.drop-over { border-style: solid; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--col-bg)); }
+.lane.drop-no { opacity: .38; }
+/* what a drop does, under the lane's head or over its strip's name, which keep it in view (data-drop) */
+.lane.drop-over > .lane-head::after, .lane.drop-over .ls-pin::after { content: attr(data-drop); position: absolute; top: 44px; left: 50%; z-index: 2; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 4px 10px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow) 45%, transparent); }
+/* a strip's is wider than the strip: over the lanes beside it, their strips' labels too */
+.lane.folded.drop-over .ls-pin { z-index: 2; }
+.lane.folded.drop-over .ls-pin::after { max-width: none; }
+/* a lane that refuses the card, saying why: a drop there only says so again */
+.lane.drop-refused { border-style: dashed; border-color: color-mix(in srgb, var(--err) 50%, transparent); }
+.lane.drop-refused.drop-over { border-style: solid; border-color: var(--err); background: color-mix(in srgb, var(--err) 7%, var(--col-bg)); }
+.lane.drop-refused.drop-over > .lane-head::after, .lane.drop-refused.drop-over .ls-pin::after { background: var(--danger); color: var(--on-danger); }
+
+/* ---- details drawer: a ticket's Jira issue, local state, hand-off and plans, over the board */
+.dd { position: absolute; top: 49px; right: 0; bottom: 0; z-index: 20; width: min(640px, calc(100% - 40px)); max-width: calc(100% - 40px); display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); box-shadow: -14px 0 36px color-mix(in srgb, var(--shadow) 45%, transparent); outline: none; animation: dd-in .16s ease-out; }
+@keyframes dd-in { from { transform: translateX(32px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .dd { animation: none; } }
+@container board (772px < width < 2300px) { .board:has(> .bd-head .bd-chips) .dd { top: 86px; } }
+.dd-grip { position: absolute; top: 0; bottom: 0; left: -4px; z-index: 1; width: 8px; cursor: col-resize; }
+/* the details docked in the right panel's Ticket tab (mountDetails): filling the pane, which resizes
+   itself, with no overlay, shadow or slide-in */
+.dd.dd-pane { position: static; flex: 1; width: auto; max-width: none; min-height: 0; border-left: 0; box-shadow: none; animation: none; }
+.dd-head { flex: none; display: grid; gap: 6px; padding: 10px 12px 12px 18px; border-bottom: 1px solid var(--border-soft); container: dd-head / inline-size; }
+.dd-row { display: flex; align-items: center; gap: 8px; min-width: 0; height: 28px; }
+.dd-key { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.dd-row .spin { width: 11px; height: 11px; margin: 0; }
+.dd-row .icon-btn { flex: none; width: 26px; height: 26px; }
+.dd-jira { flex: none; height: 26px; gap: 5px; text-decoration: none; }
+/* Copy Ticket and its ▾, one split button beside Open in Jira */
+.dd-copy { flex: none; display: inline-flex; }
+.dd-copy .tbtn { height: 26px; }
+.dd-copy .tbtn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.dd-copy .dd-copy-more { margin-left: -1px; padding: 0 6px; border-top-left-radius: 0; border-bottom-left-radius: 0; color: var(--text-dim); }
+.dd-copy .dd-copy-more:hover { color: var(--text); }
+.dd-copy-ic { display: none; }
+/* a narrow details view keeps their icons, their names in their tooltips */
+@container dd-head (max-width: 520px) {
+  .dd-copy .dd-label, .dd-jira .dd-label { display: none; }
+  .dd-copy-ic { display: block; }
+  .dd-copy .tbtn:first-child, .dd-jira { padding: 0 7px; }
+}
+.dd-title { margin: 2px 0 0; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.dd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--text-dim); font-size: 12px; }
+.dd-meta > span { display: inline-flex; align-items: center; gap: 4px; }
+.dd-meta .dash-time { font-size: 12px; }
+.dd-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.dd-acts:empty { display: none; }
+.dd-acts .tbtn { height: 26px; }
+.dash-chip.dd-lane { gap: 5px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--text); }
+.dash-chip.dd-lane::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--lane, var(--text-dimmer)); }
+.dd-tabs { flex: none; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border-soft); }
+.dd-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; color: var(--text-dim); font-size: 12.5px; }
+.dd-tab:hover, .dd-tab[aria-selected="true"] { color: var(--text); }
+.dd-tab[aria-selected="true"]::after { content: ""; position: absolute; right: 6px; bottom: -1px; left: 6px; height: 2px; border-radius: 1px; background: var(--accent); }
+.dd-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -4px; border-radius: 4px; }
+.dd-n { min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: color-mix(in srgb, var(--overlay) 8%, transparent); color: var(--text-dim); font-size: 10.5px; line-height: 16px; text-align: center; }
+.dd-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.dd-body { flex: 1; min-height: 0; overflow: auto; padding: 0 18px 32px; }
+.dd-sec { padding: 14px 0; border-bottom: 1px solid var(--border-soft); }
+.dd-sec:last-child { border-bottom: 0; }
+.dd-sec h3 { margin: 0 0 10px; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.dd-grid { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 7px 12px; margin: 0; align-items: baseline; font-size: 12.5px; }
+.dd-grid dt { color: var(--text-dim); }
+.dd-grid dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.dd-pre { white-space: pre-wrap; }
+.dd-repos { display: grid; gap: 4px; width: 100%; }
+.dd-repo { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dd-rname { flex: none; min-width: 64px; font-weight: 500; }
+.dd-branch { min-width: 0; color: var(--text-dim); font: 11.5px var(--code-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dd-sessions { width: 100%; }
+.dd-link { flex: none; color: var(--link); font-weight: 500; }
+.dd-link:hover { text-decoration: underline; }
+.dd-sum { min-width: 0; }
+.dd-links { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.dd-links li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dd-links .dd-sum { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* an epic's children: how many are done, then a row each with its assignee and lane, Start or Show */
+.dd-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 12px; color: var(--text-dim); font-size: 12.5px; }
+.dd-progress .ep-bar { width: 120px; }
+.dd-children { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.dd-children li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
+.dd-children .dd-sum { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dd-children .tbtn { flex: none; height: 22px; font-size: 12px; }
+.dd-who { flex: 0 1 auto; max-width: 28%; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dd-who.none { color: var(--text-dimmer); font-style: italic; }
+.dd-rel { flex: none; width: 104px; color: var(--text-dim); }
+.dd-empty, .dd-loading { padding: 14px 0; color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }
+.dd-empty code { font: 12px var(--code-font); color: var(--code-inline); }
+.dd-loading .spin { width: 11px; height: 11px; margin-right: 6px; }
+.dd-err { padding: 14px 0; color: var(--err); font-size: 12.5px; }
+.dd-err .tbtn { margin-left: 8px; }
+.dd-bad { color: var(--err); }
+.dd-warn { color: var(--warn); }
+.dd-tried { color: var(--text-dim); }
+.dd-tried .dash-time { color: inherit; font-size: inherit; }
+.dd-file { color: var(--text-dimmer); font: 11.5px var(--code-font); font-weight: 400; }
+.dd-docfile { padding: 14px 0 6px; }
+.dd-file .dash-time { font: inherit; }
+.dd-doc { border-bottom: 1px solid var(--border-soft); }
+.dd-doc > summary { display: flex; align-items: baseline; gap: 10px; padding: 12px 0; font-weight: 600; list-style: none; cursor: pointer; }
+.dd-doc > summary::-webkit-details-marker { display: none; }
+.dd-doc > summary::before { content: "▸"; color: var(--text-dim); font-size: 11px; transition: transform .1s; }
+.dd-doc[open] > summary::before { transform: rotate(90deg); }
+.dd-doc > .dd-md { padding-bottom: 14px; }
+.dd-brief .dd-docfile { padding-top: 0; }
+/* the review rounds sent back for changes, under the hand-off */
+.dd-feedback { margin-top: 18px; border-top: 1px solid var(--border-soft); }
+.dd-feedback h3 { margin: 14px 0 2px; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.dd-comment { padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
+.dd-chead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 12.5px; }
+.dd .md-body { max-width: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.6; zoom: 1; }
+.dd .md-body h1, .dd .md-body h2, .dd .md-body h3 { margin: 18px 0 10px; }
+.dd .md-body h1 { font-size: 1.4em; }
+.dd .md-body h2 { font-size: 1.2em; }
+.dd .md-body h3 { font-size: 1.05em; }
+.dd .md-body pre { font-size: 12px; background: var(--bg); }
+.dd .md-body a.dd-nolink { color: inherit; text-decoration: underline dotted var(--text-dimmer); cursor: help; }
+
+/* ---- pull requests on GitHub, above the drawer's tabs and in the session panel: a row each, its
+   state and title, then its review, comments, unresolved threads, checks, size and last update */
+.dd-prs { flex: none; max-height: 40%; overflow: auto; padding: 10px 18px 12px; border-bottom: 1px solid var(--border-soft); }
+.pr-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pr-head h3 { margin: 0; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.pr-head .icon-btn { width: 22px; height: 22px; }
+.pr-rows { display: grid; gap: 6px; }
+.pr-row { display: grid; gap: 4px; min-width: 0; padding: 7px 8px 7px 10px; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 3.5%, transparent); font-size: 12.5px; }
+.pr-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pr-link { flex: none; color: var(--link); font-weight: 500; white-space: nowrap; text-decoration: none; }
+.pr-link:hover { text-decoration: underline; }
+.pr-title { flex: 1; min-width: 0; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-title.pr-note { color: var(--text-dim); }
+.pr-st { flex: none; height: 17px; padding: 0 6px; border-radius: 9px; font-size: 10.5px; font-weight: 600; line-height: 17px; }
+.pr-st[data-st="open"] { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok-text); }
+.pr-st[data-st="draft"] { line-height: 15px; border: 1px dashed color-mix(in srgb, var(--overlay) 28%, transparent); color: var(--text-dim); }
+.pr-st[data-st="merged"] { background: color-mix(in srgb, var(--lane-merged) 18%, transparent); color: var(--lane-merged); }
+.pr-st[data-st="closed"] { background: color-mix(in srgb, var(--err) 13%, transparent); color: var(--err); }
+.pr-again { flex: none; width: 22px; height: 22px; }
+.pr-again .spin { width: 10px; height: 10px; margin: 0; }
+.pr-again:disabled { cursor: default; }
+/* Open PR workspace, beside the refresh button where the page has PR workspaces */
+.pr-space { flex: none; height: 20px; padding: 0 7px; font-size: 11.5px; white-space: nowrap; }
+.pr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; color: var(--text-dim); font-size: 11.5px; }
+.pr-meta > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.pr-meta [data-tone="ok"] { color: var(--ok-text); }
+.pr-meta [data-tone="bad"] { color: var(--err); }
+.pr-meta [data-tone="warn"] { color: var(--warn); }
+.pr-meta .dash-time { font-size: inherit; }
+.pr-add { color: var(--ok-text); }
+.pr-del { color: var(--err); }
+.pr-err { color: var(--err); }
+
+/* ---- the session panel: a session's state, where it runs, its PRs and its latest turns, in the
+   drawer's place */
+.sd-detail { min-width: 0; color: var(--text-dim); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-where { color: var(--text-dim); font-size: 12.5px; overflow-wrap: anywhere; }
+.sd-where b { color: var(--text); font-weight: 500; }
+.sd-dir { font: 12px var(--code-font); }
+.sd-ticket { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
+.sd-ticket .dd-sum { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-label { flex: none; color: var(--text-dim); }
+.sd-msgs { display: grid; gap: 12px; }
+.sd-msg { min-width: 0; }
+.sd-msg.user { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--info) 24%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--info) 8%, transparent); }
+.sd-msg.note { display: flex; justify-content: center; gap: 8px; color: var(--text-dimmer); font-size: 11.5px; }
+.sd-who { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 11.5px; }
+.sd-who b { color: var(--text-dim); font-weight: 600; }
+.sd-cut, .sd-note { color: var(--text-dimmer); font-size: 11.5px; }
+.sd-more { margin-bottom: 10px; }
+.sd-tools { display: grid; gap: 1px; margin-top: 6px; }
+.sd-tool { display: flex; gap: 8px; min-width: 0; padding: 1px 6px; border-left: 2px solid var(--border); color: var(--text-dim); font: 11.5px/1.6 var(--code-font); }
+.sd-tool b { flex: none; color: var(--text); font-weight: 500; }
+.sd-tool span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-tool.more { color: var(--text-dimmer); }
+/* why a claude running in another app shows here and not in a terminal, and the /cd that moves it
+   into its ticket's workspace, which only that session can run */
+.sd-why { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }
+.sd-why b { color: var(--text); font-weight: 500; }
+.sd-cd { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--warn) 6%, transparent); color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }
+.sd-cd code { font: 12px var(--code-font); color: var(--code-inline); overflow-wrap: anywhere; }
+.sd-cd-btns { display: flex; gap: 6px; }
+
+/* ---- Start Ticket Session (a to-do issue) and Commit & Open Draft PRs dialogs */
+.dash-new .form .ds-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+.dash-new .form .ds-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+.dash-new .form .ds-check:has(input:disabled) { color: var(--text-dimmer); cursor: default; }
+.ds-note { margin-left: 4px; color: var(--text-dimmer); font-size: 12px; }
+.ds-note.warn { color: var(--warn); }
+.ds-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--text-dim); }
+.ds-who { margin-left: 4px; }
+.dash-submit .form { overflow: auto; }
+.dsub-prompt { padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--code); font: 12px/1.55 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsub-note { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }
+.dsub-note .warn { color: var(--warn); }
+.dash-submit .btn:disabled { opacity: .5; cursor: default; }
+
+/* ---- Clean Up and back to the to-do lane dialogs (the .modal and .form of app.css) */
+.dash-clean .form { overflow: auto; }
+.dash-clean code { font: 12px var(--code-font); color: var(--code-inline); }
+.dc-title { margin-top: -8px; color: var(--text-dim); font-size: 12.5px; }
+.dc-out { min-height: 60px; max-height: 240px; overflow: auto; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--code); font: 12px/1.55 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
+.dc-out.bad { border-color: color-mix(in srgb, var(--err) 55%, transparent); }
+.dc-out:focus-visible { border-color: var(--accent); }
+.dc-step + .dc-step { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.dc-cmd { display: flex; justify-content: space-between; gap: 12px; color: var(--text-dim); }
+.dc-exit { flex: none; }
+.dc-exit.pass { color: var(--ok-text); }
+.dc-exit.fail { color: var(--err); }
+.dc-text { margin-top: 2px; }
+.dc-opts { display: grid; gap: 8px; margin-top: 2px; }
+.dash-clean .form .dc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+.dash-clean .form .dc-check.off { color: var(--text-dimmer); cursor: default; }
+.dash-clean .form .dc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+.dc-note { display: block; color: var(--text-dimmer); font-size: 12px; }
+.dc-note.warn { color: var(--warn); }
+/* what happens with no box to tick (the terminals the move back to the to-do lane ends), and what a step could not do */
+.dc-line { color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.dc-warn { color: var(--warn); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+.dash-clean .btn:disabled { opacity: .45; cursor: default; }
+.dash-clean .btn.danger:disabled:hover { background: var(--danger); border-color: var(--danger); }
+
+/* ---- New Ticket Session dialog */
+.dash-new .form { overflow: auto; }
+/* the No ticket side's fields make it the tallest dialog: it may reach nearer the bottom */
+.modal.dash-new { max-height: 84vh; }
+.dash-new .form textarea, .dash-new .form select { width: 100%; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text); padding: 7px 9px; font: 13px var(--code-font); outline: none; }
+.dash-new .form textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
+.dash-new .form select { height: 33px; padding: 0 6px; }
+.dash-new .form textarea:focus, .dash-new .form select:focus { border-color: var(--accent); }
+.dn-row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 12px; }
+.dn-field { display: grid; gap: 6px; align-content: start; }
+.dn-hint { margin-top: -4px; color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+.dn-hint code { font: 12px var(--code-font); color: var(--code-inline); background: color-mix(in srgb, var(--overlay) 4%, transparent); padding: 0 3px; border-radius: 3px; }
+.dn-title { color: var(--text); }
+.dn-warn { color: var(--warn); }
+.dn-modelwarn { margin-top: -4px; color: var(--warn); font-size: 12px; line-height: 1.45; }
+.dash-new .btn:disabled { opacity: .5; cursor: default; }
+.dn-title .dash-chip { vertical-align: 1px; }
+
+/* its Jira ticket | No ticket switch; a side's fields sit in the form's grid as if unwrapped */
+.dn-mode { justify-self: start; display: inline-flex; gap: 1px; margin-top: -2px; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.dn-mode button { height: 24px; padding: 0 12px; border-radius: 4px; color: var(--text-dim); font-size: 12.5px; white-space: nowrap; }
+.dn-mode button:hover { color: var(--text); }
+.dn-mode button[aria-checked="true"] { background: var(--active-bg); color: var(--text); }
+.dn-mode button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.dn-part { display: contents; }
+.dn-sub { margin-left: 4px; color: var(--text-dimmer); }
+/* the acceptance criteria as the brief numbers them, R-01…, scrolling past a few; the box around the
+   list keeps a dialog taller than the window from squeezing it, the form scrolling instead */
+.nt-acs-box { margin-top: -4px; }
+.nt-preview { display: grid; gap: 2px; max-height: 128px; overflow: auto; margin: 0; padding: 6px 8px; list-style: none; background: color-mix(in srgb, var(--overlay) 3%, transparent); border-radius: 4px; font-size: 12px; line-height: 1.45; }
+.nt-preview li { display: flex; gap: 8px; min-width: 0; color: var(--text-dim); }
+.nt-preview li.warn { color: var(--warn); }
+.nt-r { flex: none; color: var(--code-inline); font: 11.5px/1.6 var(--code-font); }
+.nt-ac { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Create Workspace dialog: New Ticket Session's look (.dash-new), its fields in the form's grid,
+   the repos to pick in columns */
+.dash-cw .cw-body { display: contents; }
+.cw-repos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px 12px; max-height: 160px; overflow: auto; padding: 2px 0; }
+.cw-status { color: var(--text-dim); font-size: 12px; }
+.cw-status .spin { width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }

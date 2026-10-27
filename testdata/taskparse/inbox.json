@@ -1,0 +1,8 @@
+{"login": "alice", "fetchedAt": "2026-10-16T13:10:00Z", "lookback": "2026-10-09T09:10:00-04:00",
+ "mine": [{"url": "https://github.com/acme/api/pull/175", "repo": "acme/api", "number": 175, "title": "PROJ-1031: Export invoices as CSV",
+   "ticket": "PROJ-1031", "titleKey": "PROJ-1031"}],
+ "requested": [],
+ "replied": [{"url": "https://github.com/acme/lib/pull/236", "repo": "acme/lib", "number": 236, "title": "[PROJ-1011] add pagination",
+   "ticket": "", "titleKey": "PROJ-1011"}],
+ "quiet": [],
+ "activity": []}

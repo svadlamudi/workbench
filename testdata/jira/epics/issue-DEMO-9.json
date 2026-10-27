@@ -1,0 +1,9 @@
+{
+ "id": "10009",
+ "self": "https://api.example.com/ex/jira/0000/rest/api/3/issue/10009",
+ "key": "DEMO-9",
+ "summary": "Legacy reports",
+ "issuetype": {"name": "Epic", "subtask": false},
+ "status": {"name": "In Progress", "statusCategory": {"id": 4, "key": "indeterminate", "name": "In Progress"}},
+ "url": "https://example.atlassian.net/browse/DEMO-9"
+}

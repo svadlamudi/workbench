@@ -1,0 +1,9 @@
+{"data":{"rateLimit":{"cost":1,"remaining":4989,"resetAt":"2026-10-20T16:00:00Z"},"repository":{"pullRequest":{"url":"https://github.com/example/worker/pull/7","number":7,"title":"DEMO-7: Serve the export","state":"OPEN","isDraft":true,
+"reviewThreads":{"totalCount":2,"nodes":[
+{"id":"PRRT_worker_1","isResolved":false,"isOutdated":false,"path":"api.go","line":3,"originalLine":3,"startLine":2,"originalStartLine":2,"diffSide":"RIGHT","comments":{"totalCount":1,"nodes":[
+ {"id":"PRRC_worker_1a","url":"https://github.com/example/worker/pull/7#discussion_r201","body":"Return the error here:\n\n```suggestion\nfunc API() error { return serve() }\n```","createdAt":"2026-10-18T08:00:00Z","viewerDidAuthor":false,"author":{"__typename":"User","login":"dave"},"diffHunk":"@@ -1,3 +1,3 @@\n package worker\n \n-func API() {}\n+func API() { serve() }","state":"SUBMITTED"}]}},
+{"id":"PRRT_worker_2","isResolved":false,"isOutdated":false,"path":"api.go","line":3,"originalLine":3,"startLine":null,"originalStartLine":null,"diffSide":"LEFT","comments":{"totalCount":1,"nodes":[
+ {"id":"PRRC_worker_2a","url":"https://github.com/example/worker/pull/7#discussion_r202","body":"Why was the empty API kept until now?","createdAt":"2026-10-18T08:10:00Z","viewerDidAuthor":false,"author":{"__typename":"User","login":"dave"},"diffHunk":"@@ -1,3 +1,3 @@\n package worker\n \n-func API() {}","state":"SUBMITTED"}]}}]},
+"reviews":{"totalCount":1,"nodes":[
+{"id":"PRR_worker_1","url":"https://github.com/example/worker/pull/7#pullrequestreview-401","state":"COMMENTED","body":"Two small things.","submittedAt":"2026-10-18T08:15:00Z","viewerDidAuthor":false,"author":{"__typename":"User","login":"dave"}}]},
+"comments":{"totalCount":0,"nodes":[]}}}}}

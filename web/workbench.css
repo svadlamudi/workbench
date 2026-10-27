@@ -1,0 +1,157 @@
+/* workbench.css: the workspace strip (#wsbar), the tool strip (#toolstrip) and the Changes view
+   (#viewChanges). Their grid and flex layout lives in app.css. */
+
+/* ---------- workspace strip: a pinned Dashboard tab, the workspace tabs, "+" ---------- */
+#wsbar { font-size: 12.5px; user-select: none; }
+.ws-tabs { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ws-tabs::-webkit-scrollbar { display: none; }
+/* The edges that hide tabs fade out */
+.ws-tabs.fade-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); }
+.ws-tabs.fade-r { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); }
+.ws-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.ws-tab { position: relative; flex: none; display: flex; align-items: center; gap: 6px; max-width: 340px; padding: 0 6px 0 10px; color: var(--text-dim); white-space: nowrap; cursor: default; }
+.ws-tab::before { content: ""; position: absolute; right: 0; top: 8px; bottom: 8px; width: 1px; background: var(--border-soft); }
+.ws-tab:hover { color: var(--text); background: var(--row-hover); }
+.ws-tab.active { color: var(--text-strong); background: var(--ws-active-bg); }
+.ws-tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
+.ws-dash { padding: 0 12px 0 10px; }
+.ws-dash svg { flex: none; }
+.ws-name { flex: none; max-width: 180px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.ws-title { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; color: var(--text-dimmer); }
+.ws-tab.active .ws-title, .ws-tab:hover .ws-title { color: var(--text-dim); }
+.ws-count { flex: none; padding: 0 5px; border-radius: 8px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--text-dim); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.ws-close { flex: none; width: 16px; height: 16px; border-radius: 3px; display: grid; place-items: center; color: var(--text-dim); visibility: hidden; }
+.ws-tab:hover .ws-close, .ws-tab.active .ws-close { visibility: visible; }
+.ws-close:hover { background: var(--border); color: var(--text); }
+.ws-badge { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--on-bright); font: 600 10.5px/16px var(--ui-font); text-align: center; }
+
+/* Session status: waiting for the user, a claude session's turn ended (your turn), working, starting, idle, exited */
+.ws-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.ws-dot.waiting { background: var(--warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 20%, transparent); }
+.ws-dot.turn { box-shadow: inset 0 0 0 1.5px var(--warn); }
+.ws-dot.working { background: var(--info); animation: ws-pulse 1.3s ease-in-out infinite; }
+.ws-dot.starting { box-shadow: inset 0 0 0 1.5px var(--info); }
+.ws-dot.idle { background: var(--text-dimmer); }
+.ws-dot.exited { background: var(--err); }
+@keyframes ws-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .ws-dot.working { animation: none; } }
+
+/* A ticket workspace still being created, and one whose directory is gone. The italic name's
+   padding keeps the slant of its last glyph inside the clipping box. */
+.ws-tab.ws-pending, .ws-tab.ws-gone { opacity: .6; }
+.ws-tab.ws-pending .ws-name { font-style: italic; padding-right: 2px; }
+.ws-tab.ws-gone .ws-name { text-decoration: line-through; text-decoration-color: var(--text-dimmer); }
+.ws-tab.dragging { z-index: 1; background: var(--hover); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
+
+.ws-add, .ws-more { flex: none; align-self: center; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); }
+.ws-add { width: 26px; margin: 0 6px 0 4px; }
+.ws-more { width: 22px; margin-left: 4px; }
+.ws-add:hover, .ws-more:hover { background: var(--hover); color: var(--text); }
+.mi .ws-mi { width: 14px; flex: none; display: grid; place-items: center; color: var(--text-dim); }
+.mi .ws-mi-pending { font-style: italic; color: var(--text-dim); }
+.mi .ws-mi-gone { text-decoration: line-through; color: var(--text-dim); }
+
+/* The editor area of a workspace without a project (yet): why, and what can be done */
+.ws-wait { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--text-dim); text-align: center; }
+.ws-wait code, .tree-msg code { font: 12.5px var(--code-font); color: var(--text); }
+.ws-wait-msg { display: grid; justify-items: center; gap: 8px; max-width: 600px; line-height: 1.5; }
+.ws-wait-msg b, .tree-msg b { color: var(--text); font-weight: 600; }
+.ws-wait-sub { color: var(--text-dimmer); font-size: 12.5px; }
+.ws-wait-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.ws-wait-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--warn); vertical-align: 1px; }
+
+/* ---------- tool strip ---------- */
+#toolstrip { gap: 6px; padding: 8px 0; }
+#toolstrip button { width: 28px; height: 28px; flex: none; border-radius: 6px; display: grid; place-items: center; color: var(--text-dim); }
+#toolstrip button:hover { background: var(--hover); color: var(--text); }
+#toolstrip button.active { background: var(--strip-active-bg); color: var(--text-strong); }
+
+/* ---------- Changes view ---------- */
+/* A narrow sidebar moves the header's actions into a ⋮ menu, then the All / Uncommitted switch too */
+#viewChanges { container: changes / inline-size; }
+.cv-head .cv-more { display: none; }
+@container changes (max-width: 299px) {
+  .cv-head [data-act="refresh"], .cv-head [data-act="expand"], .cv-head [data-act="collapse"] { display: none; }
+  .cv-head .cv-more { display: grid; }
+}
+@container changes (max-width: 249px) {
+  .cv-head .cv-seg { display: none; }
+}
+.cv-head { gap: 6px; overflow: hidden; }
+.cv-title { min-width: 0; padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cv-seg { flex: none; display: inline-flex; gap: 1px; height: 22px; padding: 1px; border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg); }
+.cv-seg button { padding: 0 8px; border-radius: 4px; color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.cv-seg button:hover { color: var(--text); }
+.cv-seg button.on { background: var(--active-bg); color: var(--text-strong); }
+.cv-head .panel-actions { flex: none; }
+.icon-btn.busy svg { animation: spin .8s linear infinite; }
+/* The bar names the branch all repos share and the base; the counts move to a line of their own
+   when the bar has no room for them */
+.cv-bar { flex: none; min-height: 26px; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; min-width: 0; padding: 2px 10px 2px 8px; border-bottom: 1px solid var(--border-soft); color: var(--text-dim); font-size: 12px; }
+.cv-base { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 22px; padding: 0 6px; border-radius: 4px; color: var(--text); white-space: nowrap; }
+.cv-base:hover { background: var(--hover); }
+.cv-base svg { flex: none; color: var(--text-dim); }
+.cv-branchname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cv-branchname:empty { display: none; }
+.cv-basename { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cv-dim { flex: none; color: var(--text-dim); }
+.cv-sum { margin-left: auto; padding-left: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-off .cv-seg, .cv-off .cv-bar { opacity: .5; pointer-events: none; }
+/* Pull in latest main, beside the branch and its base in a ticket's workspace, here and in the top bar
+   (#tbPull, which app.css narrows as the bar does), badged with the commits behind origin/main as of
+   the last fetch; a narrow sidebar keeps its icon and badge */
+.cv-pull { flex: 0 1 auto; display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 6px; border-radius: 4px; color: var(--text-dim); white-space: nowrap; }
+.cv-pull:hover { background: var(--hover); color: var(--text); }
+.cv-pull svg { flex: none; }
+.cv-pull-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cv-pull-n { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: color-mix(in srgb, var(--info) 22%, transparent); color: var(--info-soft); font: 600 10.5px/16px var(--ui-font); text-align: center; }
+.cv-pull.queued .cv-pull-label, .tb-pull.queued .cv-pull-label { color: var(--info-soft); }
+.tb-pull { gap: 5px; color: var(--text-dim); }
+.tb-pull:hover { color: var(--text); }
+@container changes (max-width: 299px) { .cv-pull-label { display: none; } }
+/* its dialog, as tall as Submit Review…: a row per repo with its facts, the strategies offered it as a
+   segmented pair of radios (the inputs stay focusable under their labels), Push when done, and what
+   will happen; then what Pull In types. The rows scroll between the title and the buttons, which stay
+   in view; a force-push is marked in the warning colour. */
+.modal.pm-dialog { top: 6vh; max-height: 88vh; }
+.pm-dialog .form { flex: 0 1 auto; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; }
+.pm-dialog .pm-repos { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pm-dialog .btn:disabled { opacity: .5; cursor: default; }
+.pm-repos { color: var(--text-dim); font-size: 12.5px; }
+.pm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pm-row { display: grid; gap: 5px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; }
+.pm-row.pm-refused { border-color: var(--err); }
+.pm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.pm-name { color: var(--text); font-weight: 600; }
+.pm-branch { color: var(--text-dim); font: 12px var(--code-font); }
+.pm-warn, .pm-skip .pm-line { color: var(--warn); }
+.pm-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.pm-seg { flex: none; display: inline-flex; flex-wrap: wrap; gap: 1px; padding: 1px; border: 1px solid var(--border); border-radius: 12px; }
+.pm-dialog .form .pm-seg label { position: relative; display: inline-flex; align-items: center; height: 20px; padding: 0 9px; border-radius: 10px; color: var(--text-dim); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.pm-dialog .form .pm-seg label:hover { color: var(--text); }
+.pm-dialog .form .pm-seg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+.pm-dialog .form .pm-seg label:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--focus); }
+.pm-dialog .form .pm-seg label:has(input:disabled) { cursor: default; }
+.pm-dialog .form .pm-seg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
+.pm-dialog .form .pm-push { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12.5px; cursor: pointer; }
+.pm-dialog .form .pm-push:has(input:disabled) { color: var(--text-dimmer); cursor: default; }
+.pm-dialog .form .pm-push input { flex: none; width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); }
+.pm-dialog .form .pm-push.force, .pm-force { color: var(--warn); }
+.pm-force { font-weight: 600; }
+.pm-line { color: var(--text); line-height: 1.45; overflow-wrap: anywhere; }
+.pm-why { color: var(--err); line-height: 1.45; }
+.pm-note { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.cv-list { flex: 1; min-height: 0; overflow: auto; outline: none; padding: 2px 0 20px; }
+.cv-list:focus .trow.sel { background: var(--sel); color: var(--sel-text); }
+.cv-msg { padding: 10px 16px; color: var(--text-dim); }
+.cv-repo .tn { flex: none; font-weight: 600; }
+.cv-branch { flex: 0 1 auto; min-width: 0; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--text-dim); font-size: 11px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; }
+.cv-vs { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dimmer); font-size: 12px; }
+.cv-n { flex: none; margin-left: auto; padding-left: 8px; color: var(--text-dimmer); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* File names by status, as IntelliJ colours them: added, modified, deleted, unversioned */
+.cv-A .tn { color: var(--chg-add-text); }
+.cv-M .tn { color: var(--chg-mod-text); }
+.cv-D .tn { color: var(--text-dimmer); text-decoration: line-through; }
+.cv-U .tn { color: var(--chg-untracked-text); }
+.cv-done .tn::after { content: " \2713"; color: var(--chg-add-text); }

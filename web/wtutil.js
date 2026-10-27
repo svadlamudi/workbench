@@ -1,0 +1,464 @@
+'use strict';
+// wtutil.js: pure helpers of the generated walkthrough (walkthrough.js): the run's event stream,
+// its progress lines, the file:line references and code links in answers, which the Agent tab's
+// share, what a walkthrough of code tours, and the agents, models and efforts a walkthrough is
+// written with, which the Agent tab's chats share (agentutil.js). No DOM or app.js state, so the node
+// tests load it; the browser sees it as the global wtutil.
+
+const wtutil = (() => {
+  const du = typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js');
+  const LOG_MAX = 400;        // progress lines a run keeps; the oldest go first
+  const TEXT_MAX = 512 << 10; // characters of streamed text a run keeps
+  const DETAIL_MAX = 140;     // characters of a tool's detail on its progress line
+  const ANSWER_KEEP = 64 << 10; // characters of an answer the chat remembers across reloads
+
+  // The agents that write a walkthrough or answer in the Agent tab, as walkthrough.go and agent.go
+  // check them: the efforts each takes (claude's --effort values, the model_reasoning_effort values
+  // of codex's models) and the models offered by name (agent.go's claudeModels); any other model id
+  // can be typed in, and '' leaves the agent's default.
+  const AGENTS = ['claude', 'codex'];
+  const AGENT_LABELS = { claude: 'Claude', codex: 'Codex' };
+  const AGENT_EFFORTS = { claude: du.EFFORTS, codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] };
+  const AGENT_MODELS = {
+    claude: [
+      { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+      { id: 'claude-fable-5-1', label: 'Fable 5.1' },
+      { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+      { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+    ],
+    codex: [],
+  };
+
+  const str = v => (v == null ? '' : String(v));
+  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+
+  // ---- the event stream (GET /api/walkthrough/events)
+
+  // sseParser returns feed(chunk) → the messages {event, data, id} the chunk completes, by the
+  // EventSource rules: lines end in CR, LF or CRLF, data lines join with LF, lines starting with a
+  // colon are comments, and a blank line dispatches the message.
+  function sseParser() {
+    let buf = '', data = null, event = '', id = '';
+    return chunk => {
+      buf += chunk;
+      const out = [];
+      for (;;) {
+        const m = /\r\n|\r|\n/.exec(buf);
+        if (!m || (m[0] === '\r' && m.index === buf.length - 1)) break; // the CR may be half a CRLF
+        const line = buf.slice(0, m.index);
+        buf = buf.slice(m.index + m[0].length);
+        if (!line) {
+          if (data) out.push({ event: event || 'message', data: data.join('\n'), id });
+          data = null;
+          event = '';
+          continue;
+        }
+        if (line[0] === ':') continue;
+        const c = line.indexOf(':');
+        const field = c < 0 ? line : line.slice(0, c);
+        let value = c < 0 ? '' : line.slice(c + 1);
+        if (value[0] === ' ') value = value.slice(1);
+        if (field === 'data') (data = data || []).push(value);
+        else if (field === 'event') event = value;
+        else if (field === 'id' && !value.includes('\0')) id = value;
+      }
+      return out;
+    };
+  }
+
+  // parseEvent decodes a message's JSON event; a named SSE event stands in for a missing type.
+  function parseEvent(msg) {
+    let ev;
+    try { ev = JSON.parse(msg.data); } catch { return null; }
+    if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return null;
+    if (!ev.type && msg.event && msg.event !== 'message') ev.type = msg.event;
+    return typeof ev.type === 'string' ? ev : null;
+  }
+
+  // replayFilter serves one connection to a job's stream. The server replays a job's events to every
+  // new reader, so after a dropped connection the page reads from the start again: fresh() is
+  // false for the messages job.seen counts as handled, and counts the others.
+  function replayFilter(job) {
+    let n = 0;
+    return () => {
+      if (++n <= job.seen) return false;
+      job.seen = n;
+      return true;
+    };
+  }
+
+  // ---- a run (a generation or an answer) folded from its events
+
+  const newRun = () => ({ log: [], dropped: 0, text: '', tools: 0, done: null });
+
+  function addLine(run, entry) {
+    const last = run.log[run.log.length - 1];
+    if (entry.kind === 'status' && last && last.kind === 'status' && last.text === entry.text) return;
+    run.log.push(entry);
+    if (run.log.length > LOG_MAX) { run.log.shift(); run.dropped++; }
+  }
+
+  // fold applies one event to a run: status and tool events become progress lines, text deltas
+  // add up, and done records the outcome, a generation's with the conversation and the time its
+  // walkthrough was recorded with. Nothing changes a finished run.
+  function fold(run, ev) {
+    if (!ev || run.done) return run;
+    if (ev.type === 'status') addLine(run, { kind: 'status', text: str(ev.text) });
+    else if (ev.type === 'tool') { run.tools++; addLine(run, { kind: 'tool', name: str(ev.name), detail: ev.detail, path: str(ev.path), glob: str(ev.glob) }); }
+    else if (ev.type === 'text' && typeof ev.delta === 'string') {
+      if (run.text.length < TEXT_MAX) run.text += ev.delta.slice(0, TEXT_MAX - run.text.length);
+    } else if (ev.type === 'done') {
+      run.done = {
+        ok: ev.ok === true, error: str(ev.error), lost: ev.lost === true, finishable: ev.finishable === true,
+        tour: ev.tour && typeof ev.tour === 'object' ? ev.tour : null, encoded: str(ev.encoded),
+        sessionId: str(ev.sessionId), generatedAt: str(ev.generatedAt), answer: typeof ev.answer === 'string' ? ev.answer : null,
+      };
+    }
+    return run;
+  }
+
+  // ---- progress lines
+
+  // toolDetail is the short form of a tool event's detail: paths inside the project lose its root,
+  // and the root itself becomes ".".
+  function toolDetail(detail, root) {
+    let s = detail;
+    if (s && typeof s === 'object') s = s.file_path || s.pattern || s.command || s.path || s.query || s.url || s.description || '';
+    s = str(s).replace(/\s+/g, ' ').trim();
+    const r = str(root).replace(/\/+$/, '');
+    if (r) s = s.replace(new RegExp(r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/|(?=[\\s"\'`;)]|$))', 'g'), m => (m.endsWith('/') ? '' : '.'));
+    return clip(s, DETAIL_MAX);
+  }
+
+  // searchScope says where a search looked, from a tool event's path and glob: " in *.go files
+  // under api", " in api", or "" for every file of the project.
+  function searchScope(where, root) {
+    const w = where || {}, g = toolDetail(w.glob), p = toolDetail(w.path, root);
+    const dir = p === '.' ? '' : p;
+    if (g) return ` in ${g} files` + (dir ? ' under ' + dir : '');
+    return dir ? ' in ' + dir : '';
+  }
+
+  const TOOL_LINES = {
+    Read: d => (d ? 'Reading ' + d : 'Reading a file'),
+    NotebookRead: d => (d ? 'Reading ' + d : 'Reading a notebook'),
+    Grep: (d, scope) => (d ? `Searching for “${d}”` : 'Searching') + scope,
+    Glob: (d, scope) => (d ? 'Finding files matching ' + d : 'Finding files') + scope,
+    LS: d => (d ? 'Listing ' + d : 'Listing files'),
+    Bash: d => (d ? 'Running ' + d : 'Running a command'),
+  };
+
+  // toolLine says what a tool call does, e.g. "Reading server/x.go", "Running git diff main" or,
+  // with where ({path, glob} of its event), "Searching for “TODO” in *.go files under api".
+  function toolLine(name, detail, root, where) {
+    const d = toolDetail(detail, root);
+    const line = TOOL_LINES[name];
+    return line ? line(d, searchScope(where, root)) : [name || 'Working', d].filter(Boolean).join(': ');
+  }
+
+  // toolSummary sums up an answer's tool calls once it is done: "Read 2 files, searched once".
+  function toolSummary(log) {
+    const read = new Set();
+    let search = 0, run = 0, other = 0;
+    for (const l of log || []) {
+      if (!l || l.kind !== 'tool') continue;
+      if (l.name === 'Read' || l.name === 'NotebookRead') read.add(toolDetail(l.detail));
+      else if (l.name === 'Grep' || l.name === 'Glob' || l.name === 'LS') search++;
+      else if (l.name === 'Bash') run++;
+      else other++;
+    }
+    const parts = [];
+    if (read.size) parts.push('read ' + plural(read.size, 'file'));
+    if (search) parts.push('searched ' + (search === 1 ? 'once' : search + ' times'));
+    if (run) parts.push('ran ' + plural(run, 'command'));
+    if (other) parts.push('used ' + plural(other, 'other tool'));
+    const s = parts.join(', ');
+    return s && s[0].toUpperCase() + s.slice(1);
+  }
+
+  // narration is what a run's text says outside code fences: its last line, and whether the text
+  // is inside a fence now (the walkthrough's JSON being written).
+  function narration(text) {
+    const parts = str(text).split('```');
+    const writing = parts.length % 2 === 0;
+    for (let i = parts.length - (writing ? 2 : 1); i >= 0; i -= 2) {
+      const lines = parts[i].split('\n').map(l => l.trim()).filter(Boolean);
+      if (lines.length) return { line: clip(lines[lines.length - 1], 240), writing };
+    }
+    return { line: '', writing };
+  }
+
+  // closeFence closes a code fence a streaming answer has opened but not closed yet, so the part
+  // shown meanwhile renders as code.
+  const closeFence = md => (((str(md).match(/```/g) || []).length % 2) ? md + '\n```' : str(md));
+
+  // elapsed formats a duration as m:ss.
+  function elapsed(ms) {
+    const s = Math.max(0, Math.floor((+ms || 0) / 1000));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  // ---- references in answers
+
+  // A path with an extension, then :line or #Lline, an optional range end and column:
+  // server/x.go:42, ./a/b.ts:3-9, x.go#L10-L20, /abs/y.go:7:12.
+  const REF = /(^|[\s([{<"'“‘,;=])(\/?(?:[\w.@+~-]+\/)*[\w@+~-][\w.@+~-]*\.[A-Za-z][A-Za-z0-9]{0,9})(?::|#L)(\d+)(?:[-–]L?(\d+))?(?::\d+)?(?![\w/])/g;
+
+  // findRefs finds the file:line references in a text: [{start, end, path, line, endLine, target}],
+  // target in the form the walkthrough's code links use (path:42 or path:42-50).
+  function findRefs(text) {
+    const out = [];
+    for (const m of str(text).matchAll(REF)) {
+      const a = +m[3], b = m[4] ? +m[4] : 0;
+      if (!a) continue;
+      const end = b > a ? b : 0;
+      out.push({ start: m.index + m[1].length, end: m.index + m[0].length, path: m[2], line: a, endLine: end, target: m[2] + ':' + a + (end ? '-' + end : '') });
+    }
+    return out;
+  }
+
+  // normPath resolves . and .. segments.
+  function normPath(p) {
+    const abs = p.startsWith('/'), out = [];
+    for (const s of p.split('/')) {
+      if (!s || s === '.') continue;
+      if (s !== '..') out.push(s);
+      else if (out.length && out[out.length - 1] !== '..') out.pop();
+      else if (!abs) out.push('..');
+    }
+    return (abs ? '/' : '') + out.join('/');
+  }
+
+  // resolveRefs lists the places a code link target ("L42", "L42-L50", "path:42", "path:42-50") may
+  // mean, most likely first, as absolute paths and 0-based lines {path, a, b}: a bare line is in the
+  // step's file, a bare file name next to it or else at the project root (as walkthrough notes
+  // resolve theirs, then the root), any other relative path under the project root.
+  function resolveRefs(target, { root = '', stepPath = '' } = {}) {
+    const m = /^(?:(.+):)?L?(\d+)(?:-L?(\d+))?$/.exec(str(target));
+    if (!m || !+m[2]) return [];
+    const r = root.replace(/\/+$/, '');
+    let paths = [stepPath];
+    if (m[1]) {
+      const f = m[1].replace(/^(?:\.\/)+/, '');
+      if (f.startsWith('/')) paths = [f];
+      else if (!f.includes('/') && stepPath) paths = [stepPath.slice(0, stepPath.lastIndexOf('/')) + '/' + f, r && r + '/' + f];
+      else paths = [r && r + '/' + f];
+    }
+    const a = +m[2] - 1, b = m[3] ? Math.max(a, +m[3] - 1) : a;
+    return [...new Set(paths.filter(Boolean).map(normPath))].map(path => ({ path, a, b }));
+  }
+
+  // resolveRef is the most likely place a code link target means, null for none.
+  const resolveRef = (target, ctx) => resolveRefs(target, ctx)[0] || null;
+
+  // codeTarget is the code a link's href names, as a walkthrough's note or an answer links code
+  // (L42, L40-L52, path/to/file.go:42, path:40-52, x.go#L10-L20), in the form resolveRefs takes; ''
+  // for any other href.
+  function codeTarget(href) {
+    const s = str(href);
+    if (/^(?:[\w./-]+:)?L?\d+(?:-L?\d+)?$/.test(s)) return s;
+    const refs = findRefs(s);
+    return refs.length === 1 && refs[0].start === 0 && refs[0].end === s.length ? refs[0].target : '';
+  }
+
+  // ---- walkthroughs of code (walkthrough.go's mode code), of an answer of a question's chat
+
+  const CODE = 'code';
+
+  // walkTarget is what a walkthrough is of, out of a walkthrough, a generation's job or what the tab
+  // kept: a walkthrough of code's mode, conversation and answer, and its topic, the question that
+  // answer answers, which the page names it by; {} for the walkthrough of the changes. Writing a
+  // walkthrough again asks for its target, and the tab shows the walkthrough of one (wt.view).
+  function walkTarget(cur) {
+    return cur && cur.mode === CODE ? { mode: CODE, conversation: str(cur.conversation), answer: str(cur.answer), topic: str(cur.topic) } : {};
+  }
+
+  // walkAbout names what a walkthrough of code tours: the answer to its topic, the question that
+  // answer answers; '' for a walkthrough of the changes.
+  function walkAbout(cur) {
+    if (!cur || cur.mode !== CODE) return '';
+    const topic = str(cur.topic).trim();
+    return topic ? `the answer to “${topic}”` : 'an answer';
+  }
+
+  // walkQuery is what GET /api/walkthrough/current and POST /api/walkthrough/ask name a walkthrough
+  // by besides its project: a walkthrough of code's mode, conversation and answer; nothing for the
+  // walkthrough of the changes.
+  const walkQuery = cur => (cur && cur.mode === CODE ? { mode: CODE, conversation: str(cur.conversation), answer: str(cur.answer) } : {});
+
+  // sameWalk reports whether two of what walkTarget gives are of one walkthrough, whatever their
+  // topics.
+  const sameWalk = (a, b) => JSON.stringify(walkQuery(a)) === JSON.stringify(walkQuery(b));
+
+  // talksOf are the chats a workspace keeps about its walkthroughs, each its conversation's ({talks},
+  // or the one chat kept before walkthroughs of code): [{session, walk, msgs}], a chat of no
+  // conversation left out.
+  function talksOf(saved) {
+    const s = saved && typeof saved === 'object' ? saved : {};
+    return (Array.isArray(s.talks) ? s.talks : [s]).filter(t => t && typeof t === 'object' && str(t.session))
+      .map(t => ({ session: str(t.session), walk: str(t.walk), msgs: Array.isArray(t.msgs) ? t.msgs : [] }));
+  }
+
+  // ---- the walkthrough shown (app.js's S.tour) and its workspace
+
+  // belongs reports whether a loaded walkthrough's files lie in the project at root.
+  const belongs = (t, root) => !!(t && root && Array.isArray(t.steps) && t.steps.some(s => s && typeof s.path === 'string' && s.path.startsWith(root.replace(/\/+$/, '') + '/')));
+
+  // stepContext is the step a question is about, as POST /api/walkthrough/ask takes it: the shown
+  // step's 0-based index, title, file (as the walkthrough names it) and lines.
+  function stepContext(t) {
+    if (!t || !Array.isArray(t.steps) || !t.steps.length) return null;
+    const index = Math.max(0, Math.min(t.steps.length - 1, Math.floor(+t.step || 0)));
+    const s = t.steps[index] || {};
+    return { index, title: str(s.title), file: str(s.rel), lines: str(s.lines) };
+  }
+
+  // ---- responses
+
+  // jobId takes the job out of {job: id} or {job: {id}}; '' for none.
+  const jobId = body => {
+    const j = body && body.job;
+    return typeof j === 'string' ? j : j && typeof j.id === 'string' ? j.id : '';
+  };
+
+  // runningOf is the generation GET /api/walkthrough/current says runs for the workspace (its
+  // running: the job, its kind and what it writes) when it writes the walkthrough view shows: {id,
+  // target}; null without one, and for one of another walkthrough.
+  function runningOf(body, view) {
+    const r = body && typeof body === 'object' ? body.running : null;
+    const id = jobId(r);
+    if (!id || r.kind !== 'generate') return null;
+    const target = walkTarget(r);
+    return sameWalk(target, view) ? { id, target } : null;
+  }
+
+  // currentOf takes the walkthrough out of GET /api/walkthrough/current's body, or the
+  // {current} of POST /api/walkthrough/generate; null without one.
+  function currentOf(body) {
+    const c = body && body.current && typeof body.current === 'object' ? body.current : body;
+    return c && typeof c === 'object' && typeof c.encoded === 'string' && c.encoded ? c : null;
+  }
+
+  // errorText is a failed request's message, r being {status, json, text}.
+  function errorText(r) {
+    const j = r && r.json;
+    const s = str((j && (j.error || j.detail || j.message)) || (r && r.text)).trim();
+    return s || (r && r.status ? 'HTTP ' + r.status : 'request failed');
+  }
+
+  // keepChat is what a workspace's chat remembers across reloads: the last max questions, their
+  // answers capped, and the job of an answer still streaming, so the page can follow it again.
+  function keepChat(msgs, max = 30) {
+    return (Array.isArray(msgs) ? msgs : []).filter(m => m && typeof m.q === 'string').slice(-max).map(m => ({
+      q: m.q, step: m.step && typeof m.step === 'object' ? m.step : null, stepPath: str(m.stepPath),
+      a: str(m.a).slice(0, ANSWER_KEEP), state: ['sending', 'streaming', 'done', 'error', 'stopped'].includes(m.state) ? m.state : 'done',
+      error: str(m.error), job: str(m.job), tools: str(m.tools),
+    }));
+  }
+
+  // sameConversation reports whether a walkthrough (GET /api/walkthrough/current) goes on with the
+  // conversation a chat was kept for, {session, walk}: it has that conversation id, or it is that
+  // very walkthrough (generatedAt) under the new id an answer continued the conversation under.
+  function sameConversation(kept, cur) {
+    const session = str(cur && cur.sessionId), walk = str(cur && cur.generatedAt);
+    return session === str(kept && kept.session) || (!!walk && walk === str(kept && kept.walk));
+  }
+
+  // ---- agents, models and efforts
+
+  // agentOf is the agent of a chat or a walkthrough: claude unless codex.
+  const agentOf = v => (AGENTS.includes(v) ? v : 'claude');
+  const agentLabel = v => AGENT_LABELS[agentOf(v)];
+  // effortsOf are the efforts agent takes, its own default aside.
+  const effortsOf = agent => AGENT_EFFORTS[agentOf(agent)];
+  // effortOf is an effort agent takes, else '' for its default.
+  const effortOf = (agent, e) => (effortsOf(agent).includes(e) ? e : '');
+  // modelsOf are the models agent is offered by name, {id, label}.
+  const modelsOf = agent => AGENT_MODELS[agentOf(agent)];
+  // modelOf is a model id as a chat or a walkthrough keeps it, trimmed: one validModel takes that
+  // does not read as an option, else '' for the default.
+  const modelOf = v => {
+    const s = typeof v === 'string' ? v.trim() : '';
+    return s && du.validModel(s) && s[0] !== '-' ? s : '';
+  };
+  // modelName names a model id: one offered by name by its label, any other by itself.
+  const modelName = (agent, id) => { const m = modelsOf(agent).find(x => x.id === id); return m ? m.label : str(id); };
+  // modelLabel is what a model picker shows for id: its name, or for the default ('') 'Default', or
+  // 'Default (gpt-6-astra)' when known names the model the default runs.
+  const modelLabel = (agent, id, known = '') => (id ? modelName(agent, id) : known ? `Default (${modelName(agent, known)})` : 'Default');
+
+  // modelChoices are the items of a model menu for agent, model the one picked and known the model
+  // its default runs: {id, label, sub?, on}, the default first, then the models offered by name and
+  // a custom model id picked.
+  function modelChoices(agent, model, known = '') {
+    const m = modelOf(model), named = modelsOf(agent);
+    const out = [{ id: '', label: modelLabel(agent, '', known), on: !m }];
+    for (const n of named) out.push({ id: n.id, label: n.label, sub: n.id, on: m === n.id });
+    if (m && !named.some(n => n.id === m)) out.push({ id: m, label: m, sub: 'custom', on: true });
+    return out;
+  }
+
+  // runOf is what a run asks for, as a generation sends it and a walkthrough's record keeps it:
+  // {agent, model, effort}, each checked.
+  function runOf(v) {
+    const agent = agentOf(v && v.agent);
+    return { agent, model: modelOf(v && v.model), effort: effortOf(agent, v && v.effort) };
+  }
+
+  // runLabel names what writes a walkthrough, or wrote one: "Opus 5.5 · high", "Codex · xhigh",
+  // "Claude"; a model offered by name stands for its agent.
+  function runLabel(v) {
+    const r = runOf(v), named = modelsOf(r.agent).some(m => m.id === r.model);
+    return [...(named ? [modelName(r.agent, r.model)] : [agentLabel(r.agent), r.model]), r.effort].filter(Boolean).join(' · ');
+  }
+
+  // walkSettings reads wt.settings, what the viewer generates walkthroughs with: the agent, and each
+  // agent's model and effort, so that switching agents keeps both picks: {agent, claude: {model,
+  // effort}, codex: {model, effort}}.
+  function walkSettings(stored) {
+    const s = isObj(stored) ? stored : {}, out = { agent: agentOf(s.agent) };
+    for (const a of AGENTS) {
+      const p = isObj(s[a]) ? s[a] : {};
+      out[a] = { model: modelOf(p.model), effort: effortOf(a, p.effort) };
+    }
+    return out;
+  }
+
+  // walkPick is what a generation asks for under settings: {agent, model, effort}.
+  const walkPick = s => { const w = walkSettings(s); return { agent: w.agent, ...w[w.agent] }; };
+
+  // pickWalk is settings with patch applied: {agent}, or {model} or {effort} of the agent picked.
+  function pickWalk(s, patch) {
+    const w = walkSettings(s), p = isObj(patch) ? patch : {};
+    if ('agent' in p) w.agent = agentOf(p.agent);
+    const a = w.agent;
+    if ('model' in p) w[a] = { ...w[a], model: modelOf(p.model) };
+    if ('effort' in p) w[a] = { ...w[a], effort: effortOf(a, p.effort) };
+    return w;
+  }
+
+  // modelDefaults reads GET /api/agent/models: what each agent's default model runs, as far as the
+  // server knows: own, the model its config sets (codex's config.toml), which a walkthrough's default
+  // runs, and agent, the agent_model or codex_model an Agent chat's default asks for instead; each a
+  // model id or ''.
+  function modelDefaults(body) {
+    const out = {};
+    for (const a of AGENTS) {
+      const d = isObj(body) && isObj(body[a]) ? body[a] : {};
+      out[a] = { own: modelOf(d.own), agent: modelOf(d.agent) };
+    }
+    return out;
+  }
+
+  return {
+    LOG_MAX, AGENTS, CODE, sseParser, parseEvent, replayFilter, newRun, fold, toolDetail, toolLine, toolSummary, narration, closeFence, elapsed,
+    findRefs, normPath, resolveRefs, resolveRef, codeTarget, walkTarget, walkAbout, walkQuery, sameWalk, talksOf, belongs, stepContext, jobId, runningOf, currentOf, errorText,
+    keepChat, sameConversation,
+    agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel, modelChoices, runOf, runLabel, walkSettings, walkPick,
+    pickWalk, modelDefaults,
+  };
+})();
+
+if (typeof module !== 'undefined') module.exports = wtutil;

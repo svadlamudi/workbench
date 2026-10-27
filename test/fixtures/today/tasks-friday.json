@@ -1,0 +1,20 @@
+{
+  "day": "2026-10-16",
+  "items": [
+    {"id": "t1111aaa", "text": "Draft the exporter plan", "ref": {"ticket": "", "pr": ""}, "source": "typed", "suggestion": "",
+     "done": true, "doneAt": "2026-10-16T14:00:00Z", "created": "2026-10-16T12:30:00Z", "carriedFrom": "", "carried": 0, "resources": []},
+    {"id": "t2222bbb", "text": "Review the DEMO-1003 plan", "ref": {"ticket": "DEMO-1003", "pr": ""}, "source": "typed", "suggestion": "",
+     "done": true, "doneAt": "2026-10-16T15:00:00Z", "created": "2026-10-16T12:31:00Z", "carriedFrom": "", "carried": 0, "resources": []},
+    {"id": "t3333ccc", "text": "Reply to ops about the retry budget", "ref": {"ticket": "", "pr": ""}, "source": "typed", "suggestion": "",
+     "done": true, "doneAt": "2026-10-16T16:00:00Z", "created": "2026-10-16T12:32:00Z", "carriedFrom": "", "carried": 0, "resources": []},
+    {"id": "t81c2d4e", "text": "Approve or park DEMO-1016", "ref": {"ticket": "DEMO-1016", "pr": ""}, "source": "typed", "suggestion": "",
+     "done": false, "doneAt": "", "created": "2026-10-16T13:00:00Z", "carriedFrom": "", "carried": 0, "due": "2026-10-16", "resources": []},
+    {"id": "t0b7e5aa", "text": "Re-review dave's DEMO-1011 PRs", "ref": {"ticket": "", "pr": ""}, "source": "typed", "suggestion": "",
+     "done": false, "doneAt": "", "created": "2026-10-14T13:00:00Z", "carriedFrom": "2026-10-14", "carried": 2, "resources": []}
+  ],
+  "hidden": [],
+  "carriedFrom": "2026-10-15",
+  "updated": "2026-10-16T16:00:00Z",
+  "readOnly": true,
+  "duplicate": ""
+}

@@ -30,16 +30,16 @@ type tour struct {
 
 var rangeRe = regexp.MustCompile(`^L?(\d+)(?:-L?(\d+))?$`)
 
-// runTour implements `codebrowse tour`: it reads a walkthrough as JSON on stdin, checks that every
+// runTour implements `workbench tour`: it reads a walkthrough as JSON on stdin, checks that every
 // file and line range exists, and prints a link that opens it.
 func runTour(args []string) error {
 	fs := flag.NewFlagSet("tour", flag.ExitOnError)
-	cfgPath := fs.String("config", defaultConfigPath(), "config file")
+	cfgPath := fs.String("config", defaultConfigPath(os.Getenv), "config file")
 	noSave := fs.Bool("no-save", false, "don't add the tour to the Walkthroughs list in the UI")
-	base := fs.String("base", "", "base URL of the codebrowse server (default: public_url from the config)")
+	base := fs.String("base", "", "base URL of the Workbench server (default: public_url from the config)")
 	projectFlag := fs.String("project", "", "project id, name or path (default: the \"project\" field, or inferred from the file paths)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: codebrowse tour [flags] < tour.json\n\nPrints a link that opens the walkthrough in codebrowse.\n\n")
+		fmt.Fprintf(fs.Output(), "Usage: workbench tour [flags] < tour.json\n\nPrints a link that opens the walkthrough in Workbench.\n\n")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
@@ -79,24 +79,29 @@ func runTour(args []string) error {
 	if len(problems) > 0 {
 		return errors.New("invalid tour:\n  " + strings.Join(problems, "\n  "))
 	}
-	data, _ := json.Marshal(t)
-	var buf bytes.Buffer
-	w, _ := flate.NewWriter(&buf, flate.BestCompression)
-	_, _ = w.Write(data)
-	_ = w.Close()
 	baseURL := strings.TrimRight(*base, "/")
 	if baseURL == "" {
 		baseURL = cfg.baseURL()
 	}
-	encoded := base64.RawURLEncoding.EncodeToString(buf.Bytes())
+	encoded := encodeTour(&t)
 	if !*noSave {
-		if _, err := saveTour(cfg, &t, encoded); err != nil {
+		if _, err := saveTour(cfg, p.Path, &t, encoded); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: cannot save tour: %v\n", err)
 		}
 	}
 	fmt.Printf("%s/#tour=%s\n", baseURL, encoded)
 	fmt.Fprintf(os.Stderr, "%q: %d steps in project %s\n", t.Title, len(t.Steps), p.ID)
 	return nil
+}
+
+// encodeTour is the value of #tour= for a walkthrough: its JSON, raw-deflated and base64url-encoded.
+func encodeTour(t *tour) string {
+	data, _ := json.Marshal(t)
+	var buf bytes.Buffer
+	w, _ := flate.NewWriter(&buf, flate.BestCompression)
+	_, _ = w.Write(data)
+	_ = w.Close()
+	return base64.RawURLEncoding.EncodeToString(buf.Bytes())
 }
 
 // tourProject finds the project by id, name or path, else by the absolute file paths.

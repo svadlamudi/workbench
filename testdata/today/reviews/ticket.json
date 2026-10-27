@@ -1,0 +1,3 @@
+{"workspace": "@SPACES@/PROJ-1003", "round": 2, "comments": [], "edited": [], "updated": "2026-10-19T00:52:34Z",
+ "rounds": [{"n": 1, "verdict": "changes", "submitted": "2026-10-19T00:52:19Z", "summary": "", "comments": ["c1", "c2"],
+   "feedback": "PROJ-1003-feedback-1.md", "prompt": "Address review round 1", "delivered": "typed", "deliveredAt": "2026-10-19T00:52:34Z"}]}

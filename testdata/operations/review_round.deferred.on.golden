@@ -1,0 +1,14 @@
+# after the hand-off
+PROJ-1001 review feedback, round 2: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment (research, implement, QA as /ticket does), keep the reviewer's own edits, then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again.
+
+# after the hand-off, covers and rest
+PROJ-1001 review feedback, round 2 (covers api): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment (research, implement, QA as /ticket does), keep the reviewer's own edits, then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again; the reviewer is still reviewing web (2 files): leave those files alone unless a fix here needs them, and say so in the hand-off.
+
+# after the hand-off, carries
+PROJ-1001 review feedback, round 2: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md, with comments on the plan and the hand-off, and address every comment (research, implement, QA as /ticket does), keep the reviewer's own edits, then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again.
+
+# before the hand-off
+PROJ-1001 review feedback, round 2: read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment as /ticket's Review rounds say for a round before the hand-off (in Phase 1: revise the plan and build nothing before the gate), keep the reviewer's own edits, then answer each comment in the hand-off's "Review round 2" section if it is written by then, else in your report of the round, and set the status as those Review rounds say.
+
+# before the hand-off, rest
+PROJ-1001 review feedback, round 2 (covers the plan): read /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-feedback-2.md and address every comment as /ticket's Review rounds say for a round before the hand-off (in Phase 1: revise the plan and build nothing before the gate), keep the reviewer's own edits, then answer each comment in the hand-off's "Review round 2" section if it is written by then, else in your report of the round, and set the status as those Review rounds say; the reviewer is still reviewing api and web: leave those files alone unless a fix here needs them, and say so where you answer the comments.

@@ -1,0 +1,5 @@
+{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"Run the tests"},"uuid":"t1","timestamp":"2026-10-15T11:40:00.000Z","sessionId":"55555555-5555-4555-8555-555555555555","origin":{"kind":"human"}}
+{"parentUuid":"t1","isSidechain":false,"type":"assistant","message":{"id":"msg_t1","role":"assistant","stop_reason":"tool_use","content":[{"type":"thinking","thinking":"Run them."}]},"uuid":"t2","timestamp":"2026-10-15T11:40:03.000Z","sessionId":"55555555-5555-4555-8555-555555555555","session_id":"rt-tool"}
+{"parentUuid":"t2","isSidechain":false,"type":"assistant","message":{"id":"msg_t1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_t1","name":"Bash","input":{"command":"go test ./...","description":"Run the tests"}}]},"uuid":"t3","timestamp":"2026-10-15T11:40:03.000Z","sessionId":"55555555-5555-4555-8555-555555555555","session_id":"rt-tool"}
+{"type":"last-prompt","lastPrompt":"Run the tests","leafUuid":"t3","sessionId":"55555555-5555-4555-8555-555555555555"}
+{"type":"ai-title","aiTitle":"Run the tests","sessionId":"55555555-5555-4555-8555-555555555555"}

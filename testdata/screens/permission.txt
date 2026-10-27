@@ -1,0 +1,18 @@
+ ▐▛███▛█▄╱✦  Claude Code v2.1.304
+▝▜██████▘    Opus 5.5 (1M context) with max effort · Claude Team
+ ▝▝   ▝▝     ~/src/demo
+
+❯ Run the tests and fix what fails.
+
+⏺ Bash(go test ./...)
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   go test ./...
+   Run the tests
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for go test commands in ~/src/demo
+   3. No, and tell Claude what to do differently (esc)

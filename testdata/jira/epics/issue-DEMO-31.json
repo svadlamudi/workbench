@@ -1,0 +1,18 @@
+{
+ "id": "10031",
+ "self": "https://api.example.com/ex/jira/0000/rest/api/3/issue/10031",
+ "key": "DEMO-31",
+ "summary": "Document the widget API",
+ "issuetype": {"name": "Subtask", "subtask": true, "hierarchyLevel": -1},
+ "parent": {
+  "id": "10032",
+  "key": "DEMO-32",
+  "fields": {
+   "summary": "Widget UI",
+   "status": {"name": "To Do", "statusCategory": {"id": 2, "key": "new", "name": "To Do"}},
+   "issuetype": {"name": "Story", "subtask": false, "hierarchyLevel": 0}
+  }
+ },
+ "status": {"name": "To Do", "statusCategory": {"id": 2, "key": "new", "name": "To Do"}},
+ "url": "https://example.atlassian.net/browse/DEMO-31"
+}
