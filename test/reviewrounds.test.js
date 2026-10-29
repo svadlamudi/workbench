@@ -92,6 +92,13 @@ test('opens a repo header\'s dialog on Request changes, any other on the verdict
   assert.strictEqual(r.startVerdict(null, null), 'changes');
 });
 
+test('says why Approve waits before the hand-off: a ticket still being planned, else no hand-off yet', () => {
+  assert.match(r.approveWait('PROJ-123', 'research'), /PROJ-123 is still being planned\. To approve the plan, answer its session's gate/);
+  for (const status of ['implementing', 'verifying', undefined]) {
+    assert.match(r.approveWait('PROJ-123', status), /PROJ-123 has no hand-off yet; it is offered once the work is handed off for review\.$/, String(status));
+  }
+});
+
 test('opens on the repo it was opened for, else on everything, with drafts and reviewed files picked', () => {
   const choices = r.scopeChoices(STATE, GROUPS, { reviewed: path => path === '/ws/worker/store.go', repo: 'worker' });
   const fromRepo = r.scopeStart(choices, { repo: 'worker' });

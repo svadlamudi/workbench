@@ -249,7 +249,8 @@
 .rv-submit .form .rs-k.off { color: var(--text-dimmer); cursor: default; }
 .rs-code { display: grid; gap: 6px; }
 .rs-code.rs-under { margin: 2px 0 6px 21px; }
-.rv-submit .form .rs-v.off { opacity: .55; cursor: default; }
+.rv-submit .form .rs-v.off { cursor: default; }
+.rv-submit .form .rs-v.off > input, .rv-submit .form .rs-v.off b { opacity: .55; }
 .rs-scopes { display: flex; flex-wrap: wrap; gap: 4px 6px; }
 .rv-submit .form .rs-s { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border: 1px solid var(--border); border-radius: 12px; color: var(--text); font-size: 12.5px; cursor: pointer; }
 .rv-submit .form .rs-s:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }

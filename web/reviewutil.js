@@ -794,6 +794,13 @@ const reviewutil = (() => {
   // plan's.
   const startVerdict = (plan, choice, { early = false } = {}) => (early || (choice && choice.code === COVERS_REPO) ? VERDICT_CHANGES : (plan && plan.verdict) || VERDICT_CHANGES);
 
+  // approveWait is why ticket key's Submit Review… offers no Approve before its work is handed off,
+  // shown under the option: the ticket still being planned (its ledger status research), else no
+  // hand-off yet.
+  const approveWait = (key, status) => status === 'research'
+    ? `Approve commits the work and opens draft PRs: ${key} is still being planned. To approve the plan, answer its session's gate in the terminal.`
+    : `Approve commits the work and opens draft PRs: ${key} has no hand-off yet; it is offered once the work is handed off for review.`;
+
   // scopeOnVerdict is the choice left picked as the dialog's verdict changes: the same, its kinds kept
   // for a round asking for changes, as an approval covers its code part alone (scopeOf).
   const scopeOnVerdict = choice => choice;
@@ -1344,7 +1351,7 @@ const reviewutil = (() => {
     commentSide, diffSide, spanLines, changeTarget, changeRef, selectionLines, lineLabel, spanHeader, hunkText, unifiedDiff, runSpan, runAt, runDiff,
     editorTarget, statusLabel, isOpen, isDraft, isNew, fileComments, zoneAfter, commentCounts, kindsText, barText, pendingRound, nextRound, commentMarks, markerHover,
     reviewStart, mergeComment, dropComment, submitPlan, planText, filesText, conflictText, submitOutcome, sendNowOutcome, repoOf, inScope, covers, namesFiles, leavesCode,
-    sameScope, queuedRounds, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, startVerdict, scopeOnVerdict, scopeOf, scopeText, leftOutText,
+    sameScope, queuedRounds, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
     CODE_LEFT_OUT, restAfter, restText, repoProgress, VERDICT_CHANGES, VERDICT_APPROVED, VERDICT_APPROVE, COVERS_ALL, COVERS_REPO, COVERS_FILES, UPDATE_AMEND,
     UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied,
     submitButton, sendNowTitle, MEDIA, MEDIA_WORDS, isMedia, spotPixels, clockText, spotLabel, frameLabel, mediaPlace, DOC, isDoc, isLines, KIND_PLAN, KIND_CODE,

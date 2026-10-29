@@ -521,9 +521,7 @@
     const choice = R.scopeStart(every, { repo: opened, kinded });
     const ticket = kinded && CB.dash && typeof CB.dash.data === 'function' && CB.dash.data() ? (CB.dash.data().tickets || []).find(x => x && x.key === st.key) : null;
     const early = kinded && !!st.beforeHandoff;
-    const earlyWhy = !early ? '' : ticket && ticket.status === 'research'
-      ? `Approve commits the work and opens draft PRs: ${st.key} is still being planned. To approve the plan, answer its session's gate in the terminal.`
-      : `Approve commits the work and opens draft PRs: ${st.key} has no hand-off yet; it is offered once the work is handed off for review.`;
+    const earlyWhy = early ? R.approveWait(st.key, ticket && ticket.status) : '';
     const plan = R.submitPlan(st, { scope: R.scopeOf(choice, { avail }), repoAt });
     document.querySelector('.modal.rv-submit')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
@@ -553,7 +551,13 @@
     const start = R.startVerdict(plan, choice, { early });
     for (const r of radios) r.checked = r.value === start;
     const approveRadio = radios.find(r => r.value === R.VERDICT_APPROVE);
-    if (early) { approveRadio.disabled = true; approveRadio.closest('label').title = earlyWhy; approveRadio.closest('label').classList.add('off'); }
+    if (early) {
+      const label = approveRadio.closest('label');
+      approveRadio.disabled = true;
+      label.title = earlyWhy;
+      label.classList.add('off');
+      $('.rs-note', label).textContent = earlyWhy;
+    }
     const verdict = () => (radios.find(r => r.checked) || {}).value || start;
     // scopeNow is what the round covers as POST /api/reviews/submit takes it (reviewutil.scopeOf)
     const scopeNow = () => R.scopeOf(choice, { verdict: verdict(), avail });
