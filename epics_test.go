@@ -25,7 +25,7 @@ import (
 // fail-children fails every children query and fail-get every get.
 const standInEpicTwg = `#!/bin/sh
 data=@DATA@ log=@LOG@ tmp=@TMP@ todo=@TODO@
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 if [ "$1 $2 $3" = 'whoami -o json' ]; then echo '{"apiVersion":"v2","command":"user.get","data":{"accountId":"a-1","name":"Ada Example"}}'; exit 0; fi
 case "$1 $2 $3" in
 'jira workitem query')

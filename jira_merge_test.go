@@ -58,7 +58,7 @@ func (f jiraFlow) standIn() string {
 		"@MERGE@", f.ids.merge, "@STAGE@", f.ids.stage, "@DONE@", f.ids.done, "@REOPEN@", f.ids.reopen, "@UNREVIEW@", f.ids.unreview,
 		"@UNMERGE@", f.ids.unmerge, "@WONTDO@", f.ids.wontDo).Replace(`#!/bin/sh
 log=@LOG@ tmp=@TMP@
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 refuse() { printf 'ok: false\nerror:\n  code: "TWG_TOOL_EXECUTION_FAILED"\n  message: "%s"\noutput_files:\n  stdout: "/nonexistent.json"\n' "$1"; exit 1; }
 status() { cat "$tmp/status-$1" 2>/dev/null || echo @TODO@; }
 category() {

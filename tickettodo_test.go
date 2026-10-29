@@ -27,7 +27,7 @@ const standInTodo = `#!/bin/sh
 dir=@DIR@ log=@LOG@ spaces=@SPACES@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 case "$1" in
 clean)
 	if [ -e "$dir/.slow" ]; then sleep "$(cat "$dir/.slow")"; fi

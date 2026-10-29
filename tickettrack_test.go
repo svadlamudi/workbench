@@ -24,7 +24,7 @@ const standInTrack = `#!/bin/sh
 dir=@DIR@ log=@LOG@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 save() {
 	repos=$(cat "$dir/.track-$1"/repo-* 2>/dev/null | paste -s -d , -)
 	printf '{"key": "%s", "status": "%s", "repos": {%s}, "sessions": {}}\n' "$1" "$(cat "$dir/.track-$1/status")" "$repos" > "$dir/$1.json"

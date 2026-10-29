@@ -635,7 +635,7 @@ func fakeClaude(t *testing.T, exit string) (cmd []string, record string) {
 	if exit != "" {
 		end = "exit " + exit
 	}
-	script := `printf '%s\n' "$@" >> "$0"; echo ---- >> "$0"; ` + end
+	script := `rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$0"; rm -f "$rec"; ` + end
 	return []string{"/bin/sh", "-c", script, record, "{key}", "{session_id}", "{prompt}"}, record
 }
 

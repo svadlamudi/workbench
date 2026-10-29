@@ -31,7 +31,7 @@ const standInTicket = `#!/bin/sh
 dir=@DIR@ log=@LOG@ gate=@GATE@ web=@WEB@ spaces=@SPACES@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 case "$1" in
 start)
 	key=$2 title= jira=
@@ -73,7 +73,7 @@ esac
 
 // standInGH plays gh pr list for the branches of the fixture tickets, logging its arguments.
 const standInGH = `#!/bin/sh
-{ printf '%s\n' "$@"; echo ----; } >> @LOG@
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> @LOG@; rm -f "$rec"
 repo= head=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -399,7 +399,7 @@ const standInCloseOut = `#!/bin/sh
 dir=@DIR@ log=@LOG@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 case "$1" in
 board)
 	if [ -e "$dir/.board-fails" ]; then echo 'ticket: gh: not logged in' >&2; exit 1; fi

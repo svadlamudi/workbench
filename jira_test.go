@@ -55,7 +55,7 @@ import (
 // as if ticket_cwd went away meanwhile.
 const standInTwg = `#!/bin/sh
 data=@DATA@ log=@LOG@ tmp=@TMP@
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 refuse() { printf 'ok: false\nerror:\n  code: "TWG_TOOL_EXECUTION_FAILED"\n  message: "%s"\noutput_files:\n  stdout: "/nonexistent.json"\n' "$1"; exit 1; }
 issue() {
 	st='"Open","statusCategory":{"key":"new"}' who=null team=null typ='{"name":"Task","hierarchyLevel":0}'

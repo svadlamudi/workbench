@@ -18,7 +18,7 @@ import (
 // DEMO-7 holds the lock and DEMO-8 and DEMO-9 wait for it, and DEMO-7 waits too once revoked, unless
 // revoked to none. It logs each call's arguments, one per line, then ----.
 const standInLockTicket = `#!/bin/sh
-{ printf '%s\n' "$@"; echo ----; } >> @LOG@
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> @LOG@; rm -f "$rec"
 case "$1 $2 $3 $5" in
 "lock revoke DEMO-7 none") echo "dev lock: revoked from DEMO-7; handed to DEMO-8. DEMO-7 leaves the queue, as its session is gone." ;;
 "lock revoke DEMO-7 "*) echo "dev lock: revoked from DEMO-7; handed to DEMO-8. DEMO-7 is queued again at #2 of 2 ($5), its place kept until 2026-10-20T21:30:00Z; its session must stop using dev now, and wait for the lock again." ;;

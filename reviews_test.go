@@ -76,7 +76,7 @@ func checkPromptGoldens(t *testing.T, id string, cases func(c *config) []promptC
 // set KEY review R` are logged.
 const standInReviewTicket = `#!/bin/sh
 dir=@DIR@ log=@LOG@
-{ printf '%s\n' "$@"; echo ----; } >> "$log"
+rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
 case "$1 $3" in
 "set status") sed "s/\"status\": \"[a-z-]*\"/\"status\": \"$4\"/" "$dir/$2.json" > "$dir/$2.tmp" && mv "$dir/$2.tmp" "$dir/$2.json" ;;
 "set next" | "set review") ;;
