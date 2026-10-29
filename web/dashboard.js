@@ -8,7 +8,8 @@
 // Up, back to the to-do lane, Track on board, Assign to me and New Ticket Session flows, and Ask a
 // question at the header's end (A), which opens askspace.js's dialog. It owns the only
 // /api/dashboard poller and emits cb:dashboard, and cb:dash-view as the view changes; CB.dash is the
-// API. What the user's profile names (wbprofile) it reads as it draws, never as it loads.
+// API. What the user's profile names (wbprofile) it reads as it draws, never as it loads. The Board's
+// header has Clean up beside Refresh, which cleans up every finished ticket that keeps a workspace.
 
 (() => {
   const POLL_VISIBLE = 2500, POLL_HIDDEN = 15000; // ms; the slow pace also follows a failed poll
@@ -92,6 +93,7 @@
   const parking = new Map(); // session id → state: a session's mark on its way to the server, shown before it answers
   const flashes = new Map(); // card id → until
   const watch = { known: false, running: false, mine: false, posting: false, finished: '' }; // the refresh job
+  let cleaning = null;       // the Board's Clean up this page runs: {done, total} of its tickets, null while none runs
   let menu = null;           // {id, rect, first} of the card menu last opened
   const scrolls = { [TODAY]: null, [BOARD]: null, [QUEUE]: null }; // each view's scroll positions, kept while it is hidden
   let lanes = [];            // the lanes last drawn
@@ -207,7 +209,7 @@
   function signature() {
     const { generatedAt, ...rest } = data || {};
     if (rest.devEnv) rest.devEnv = { ...rest.devEnv, queue: list(rest.devEnv.queue).map(({ seen, ...w }) => w) };
-    const ui = [error, showOlder, showDismissed, dismissed, watch.posting, [...secFolds].sort(), [...collapsed].sort(), [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
+    const ui = [error, showOlder, showDismissed, dismissed, watch.posting, cleaning, [...secFolds].sort(), [...collapsed].sort(), [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
       [...parking], [...flashes.keys()].sort(), [...starting.keys()].sort(), [...tracking].sort(), [...startTitles], view, [...filters].sort(), stage, query, jira,
       [...assigning].sort(), [...following].sort()];
     return dashutil.hash(JSON.stringify(ui) + JSON.stringify(rest));
@@ -561,14 +563,14 @@
   // ---- header and banner
 
   // head is the header beside the tabs: on the Board its filter chips, what a filter on shows and the
-  // Jira issues the board does not track; then on every view the dev env's line, when the board was
-  // refreshed, and Refresh.
+  // Jira issues the board does not track; then on every view the dev env's line, on the Board Clean up
+  // (cleanupButton), then on every view when the board was refreshed, and Refresh.
   function head() {
     const running = refreshing();
     const last = dashutil.lastRefreshed(data);
     const every = data && data.refreshEvery > 0 ? `\nAlso runs on its own ${dashutil.everyText(data.refreshEvery)}` : '';
     const tip = refreshTip() + every + (running ? '\nRunning…' : last ? `\nLast refreshed ${when(last)}` : '\nNever refreshed');
-    return (view === BOARD ? boardChips() : '') + `${devEnvHead()}<span class="spacer"></span>` +
+    return (view === BOARD ? boardChips() : '') + `${devEnvHead()}<span class="spacer"></span>` + (view === BOARD ? cleanupButton() : '') +
       (last ? `<span class="bd-when">refreshed ${time(last, 'ago')}</span>` : '') +
       `<button class="tbtn bd-refresh" data-act="refresh"${running ? ' disabled' : ''} title="${h(tip)}" aria-label="${running ? 'Refreshing…' : 'Refresh'}">` +
       `${running ? '<span class="spin"></span><span class="bd-label">Refreshing…</span>' : ICON_REFRESH + '<span class="bd-label">Refresh</span>'}</button>`;
@@ -2073,6 +2075,7 @@
 
   const ACTIONS = {
     refresh: () => startRefresh(),
+    cleanup: () => cleanupDialog(),
     ask: () => askQuestion(),
     more: (d, b) => openMenu(d.id, b.getBoundingClientRect()),
     attach: d => attach(d.name),
@@ -2260,6 +2263,164 @@
     parts.splice(at < 0 ? parts.length : at, 0, killedHTML);
     return parts.join('') + notes.map(n => `<div class="dc-step dc-note">${h(n)}</div>`).join('') +
       warnings.map(w => `<div class="dc-step dc-warn">${h(w)}</div>`).join('');
+  }
+
+  // ---- the Board's Clean up
+
+  // cleanupButton is Clean up in the Board's header, while the ticket tool is on, which the cleanup
+  // routes need: it counts the finished tickets that keep a workspace (dashutil.cleanupCandidates), off
+  // at none, and spins while a cleanup runs: the one this page started, the dialog closed or not, or
+  // one the board says has tickets yet to finish (cleaningUp), another page's or one whose answer broke
+  // off.
+  function cleanupButton() {
+    if (!tool()) return '';
+    const away = list(data && data.cleaningUp);
+    if (cleaning || away.length) {
+      const tip = cleaning ? `Cleaning up ${cleaning.done} of ${cleaning.total}…` : `Cleaning up ${away.join(', ')}…`;
+      return `<button class="tbtn bd-cleanup" disabled title="${h(tip)}" aria-label="Cleaning up">` +
+        `<span class="spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${cleaning ? `${cleaning.done}/${cleaning.total}` : away.length}</span></button>`;
+    }
+    const n = dashutil.cleanupCandidates(data, movesNow()).length, l = dashutil.cleanupLabel(n);
+    return `<button class="tbtn bd-cleanup" data-act="cleanup"${n ? '' : ' disabled'} title="${h(l.tip)}" aria-label="${h(l.text)}">` +
+      `${ICON_BROOM}<span class="bd-label">Clean up</span><span class="bd-n">${n}</span></button>`;
+  }
+
+  // postLines posts a board action whose answer is a line of JSON per ticket, written as each lands
+  // (application/x-ndjson), handing each line to each as it comes: {ok, status, text, lines}, a
+  // refusal of the whole request read as answer reads it, or the lines read.
+  async function postLines(path, body, each) {
+    const res = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok || !res.body) return { ...(await answer(res)), lines: [] };
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader(), lines = [];
+    for (let rest = '', end = false; !end;) {
+      const { value, done } = await reader.read();
+      end = done;
+      const got = dashutil.jsonLines(rest + (value || ''), end);
+      rest = got.rest;
+      for (const line of got.lines) { lines.push(line); each(line); }
+    }
+    return { ok: true, status: res.status, text: '', lines };
+  }
+
+  // cleanupDialog is the Board's Clean up: a row per finished ticket that keeps a workspace, in the
+  // Board's order, each checked at first and previewed at once by a dry run of POST
+  // /api/tickets/cleanup, which says what goes (the ticket tool's dry run of its clean and the terminals
+  // killed) and whether it is marked done, or why it cannot be cleaned up now: such a row is unchecked
+  // and off, with its reason. Clean up N, on once every row is known, cleans up the checked ones, one at
+  // a time on the server, each row showing its outcome as it lands, then toasts what it did and reads
+  // the board again. Cancel before it starts changes nothing; closing the dialog while it runs stops
+  // nothing, and the header's button spins until the run ends. An answer that breaks off leaves the
+  // server running (it goes on when its client leaves): the rows it gave no answer for say so, and the
+  // header's button spins while the board says the run has tickets yet to finish.
+  async function cleanupDialog() {
+    const cands = dashutil.cleanupCandidates(data, movesNow());
+    if (!cands.length) { toast('No finished ticket has a workspace left'); return; }
+    if (cleaning || list(data && data.cleaningUp).length) { toast('A cleanup is running already'); return; }
+    closeFinder();
+    document.querySelector('.modal.dash-clean')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-clean dash-cleanup';
+    m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
+    const rowHTML = t => `<label class="cu-row" data-key="${h(t.key)}" data-state="checking"><input type="checkbox" class="cu-pick" checked>` +
+      `<span class="cu-main"><span class="cu-head"><span class="cu-key">${h(t.key)}</span><span class="cu-title" title="${h(t.title || '')}">${h(t.title || '')}</span>` +
+      `<span class="cu-lane">${h(dashutil.cleanupLane(t))}</span></span><span class="cu-plan"><span class="spin"></span>Checking…</span></span></label>`;
+    m.innerHTML = `<div class="form"><h2>Clean up finished tickets</h2><div class="dsub-note cu-what">${h(dashutil.cleanupWhat())}</div>
+      <div class="cu-rows" tabindex="-1">${cands.map(rowHTML).join('')}</div>
+      <div class="err"></div>
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok" disabled>Clean up</button></div></div>`;
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [err, ok, cancel] = ['.err', '.btn.ok', '.btn.cancel'].map(s => $(s, m));
+    const rows = new Map(cands.map(t => [t.key, { t, el: $(`.cu-row[data-key="${CSS.escape(t.key)}"]`, m), line: null }]));
+    let checked = false, running = false, closed = false;
+    const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; keepFocus(opener); };
+    const box = r => $('.cu-pick', r.el);
+    const picked = () => [...rows.values()].filter(r => !box(r).disabled && box(r).checked);
+    const ready = () => {
+      const n = picked().length;
+      ok.disabled = running || !checked || !n;
+      ok.textContent = `Clean up ${n}`;
+    };
+    // holdFocus keeps the keyboard in the dialog while it is open: closing a cleaned-up ticket's
+    // workspace tab hands it to the board behind (workspaces.js)
+    const holdFocus = () => { if (!closed && !m.contains(document.activeElement)) cancel.focus({ preventScroll: true }); };
+    // paint shows a row's state (checking, ready, blocked, running, cleaned, failed, or unknown when the
+    // run's answer broke off before it) and its text: what goes, then on a line of its own what follows,
+    // or why not
+    const paint = (r, state, text, then = '') => {
+      r.el.dataset.state = state;
+      $('.cu-plan', r.el).innerHTML = (state === 'checking' || state === 'running' ? '<span class="spin"></span>' : '') + h(text) +
+        (then ? ` <span class="cu-then">${h(then)}</span>` : '');
+    };
+    back.onclick = close;
+    cancel.onclick = close;
+    ok.onclick = run;
+    m.addEventListener('change', e => { if (e.target.classList.contains('cu-pick')) ready(); });
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+    cancel.focus();
+    ready();
+
+    const preview = await postLines('tickets/cleanup', { keys: [...rows.keys()], dryRun: true }, line => {
+      const r = rows.get(line && line.key);
+      if (!r || closed) return;
+      r.line = line;
+      const p = dashutil.cleanupPlan(r.t, line);
+      if (!p.ok) { box(r).checked = false; box(r).disabled = true; }
+      paint(r, p.ok ? 'ready' : 'blocked', p.goes, p.then);
+      ready();
+    }).catch(failed);
+    if (closed) return;
+    for (const r of rows.values()) {
+      if (r.line) continue;
+      box(r).checked = false;
+      box(r).disabled = true;
+      paint(r, 'blocked', 'Not checked: ' + (preview.ok ? 'the dry run gave no answer for it' : said(preview)));
+    }
+    if (!preview.ok) err.textContent = 'The dry run failed: ' + said(preview);
+    checked = true;
+    ready();
+
+    async function run() {
+      const go = picked();
+      if (!go.length) return;
+      running = true;
+      cleaning = { done: 0, total: go.length };
+      for (const r of rows.values()) box(r).disabled = true;
+      ok.classList.add('hidden');
+      cancel.textContent = 'Close';
+      cancel.classList.add('primary');
+      cancel.focus();
+      err.textContent = '';
+      render();
+      const turn = () => { const next = go.find(r => !r.done); if (next && !closed) paint(next, 'running', 'Cleaning up…'); };
+      turn();
+      const got = [];
+      const res = await postLines('tickets/cleanup', { keys: go.map(r => r.t.key) }, line => {
+        const r = rows.get(line && line.key);
+        if (!r) return;
+        got.push(line);
+        r.done = true;
+        cleaning = { ...cleaning, done: cleaning.done + 1 };
+        const out = dashutil.cleanupOutcome(r.t, line);
+        if (out.ok) { closeWorkspaceTab((r.t.space && r.t.space.path) || ''); holdFocus(); }
+        if (!closed) paint(r, out.ok ? 'cleaned' : 'failed', out.text);
+        turn();
+        render();
+      }).catch(failed);
+      running = false;
+      cleaning = null;
+      // no status: the answer broke off, or never came, and the server may go on; else it refused the
+      // whole request, or answered every ticket it ran
+      const lost = !res.ok && !res.status, left = go.filter(r => !r.done);
+      for (const r of left) {
+        if (!closed) paint(r, lost ? 'unknown' : 'failed', lost ? dashutil.CLEANUP_LOST : 'Not cleaned up: ' + (res.ok ? 'the cleanup gave no answer for it' : said(res)));
+      }
+      toast(res.ok || lost ? dashutil.cleanupSummary(got, lost ? left.length : 0) : 'Clean up failed: ' + said(res), 6000);
+      if (!res.ok && !lost && !closed) err.textContent = 'Clean up failed: ' + said(res);
+      holdFocus();
+      poll();
+    }
   }
 
   // ---- back to the to-do lane

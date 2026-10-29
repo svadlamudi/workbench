@@ -41,6 +41,8 @@ import (
 //     To Do lane and follows Jira alone, and without GitHub it looks for no PR.
 //   - POST /api/tickets/clean runs `clean KEY` (with --force if asked), after marking the ticket done
 //     and killing its terminals if asked, and archives it after if asked.
+//   - POST /api/tickets/cleanup is the Board's Clean up (ticketcleanup.go): the refresh's close-out,
+//     now, for each finished ticket that keeps a workspace, or a dry run of it.
 //   - POST /api/tickets/todo takes a ticket back to To Do (tickettodo.go): its Jira issue back to the
 //     workflow's reopen status, its terminals killed, `clean KEY --reset`, then `archive KEY`, or `set
 //     KEY status todo` for a no-ticket item.
@@ -132,6 +134,7 @@ func registerTickets(s *server, mux *http.ServeMux) {
 	ticketsBySrv.Store(s, o)
 	mux.HandleFunc("POST /api/dashboard/refresh", o.handle(o.handleRefresh))
 	mux.HandleFunc("POST /api/tickets/clean", o.handle(o.needsTool(o.handleClean)))
+	mux.HandleFunc("POST /api/tickets/cleanup", o.handle(o.needsTool(o.handleCleanup)))
 	mux.HandleFunc("POST /api/tickets/todo", o.handle(o.needsTool(o.handleTodo)))
 	mux.HandleFunc("POST /api/tickets/track", o.handle(o.needsTool(o.handleTrack)))
 	mux.HandleFunc("POST /api/tickets/status", o.handle(o.needsTool(o.handleStatus)))
@@ -180,6 +183,7 @@ type ticketOps struct {
 	branches map[string]branchCheck   // by ticket key
 	submits  map[string]string        // by ticket key: the submit or close-out running for it, which keeps a submit out
 	notes    map[string]autoCleanNote // by ticket key: the merged tickets Done in Jira a refresh could not close out
+	cleanups map[string]int           // by ticket key: how many runs of the Board's Clean up have yet to finish it
 }
 
 // branchCheck is a ticket's local branches, as found for a version of its ledger file.
@@ -193,7 +197,8 @@ type branchCheck struct {
 func newTicketOps(s *server) *ticketOps {
 	o := &ticketOps{s: s, term: newTerminals(s), login: s.cfg.loginExec(), env: s.cfg.cliEnvironment(os.Getenv),
 		srcDir: s.cfg.clonesDir(), timeout: ticketCLITimeout, now: time.Now, enterDelay: promptEnterDelay, idleWait: idleWait, idlePoll: idlePoll,
-		cli: make(chan struct{}, 1), branches: map[string]branchCheck{}, submits: map[string]string{}, notes: map[string]autoCleanNote{}}
+		cli: make(chan struct{}, 1), branches: map[string]branchCheck{}, submits: map[string]string{}, notes: map[string]autoCleanNote{},
+		cleanups: map[string]int{}}
 	o.jira = newJiraOps(o)
 	o.prs = newPROps(o)
 	o.merges = &mergeNotes{now: time.Now}
@@ -626,30 +631,69 @@ func withChange(changes []statusChange, c statusChange) []statusChange {
 	return slices.Insert(changes, i, c)
 }
 
-// closeOutSteps closes out a ticket: `ticket clean KEY --dry-run` must find nothing blocking the
-// cleanup, then the ticket's terminals are killed and `ticket clean KEY` and `ticket set KEY status
-// done` run, stopping at the first step that fails. It kills nothing while the cleanup would refuse,
-// something runs in one of the terminals or a claude works on the ticket elsewhere. It returns the
-// terminals it killed and, when the ticket is not closed out, why.
+// closeOutSteps closes out a ticket: cleanUp, marking it done. It returns the terminals it killed
+// and, when the ticket is not closed out, why.
 func (o *ticketOps) closeOutSteps(ctx context.Context, t ledgerTicket) (killed []string, reason string) {
-	if reason = o.cleanBlocked(o.runCLI(ctx, "clean", t.Key, "--dry-run"), t.Key); reason != "" {
-		return nil, reason
-	}
-	names, reason := o.killableTerminals(ctx, t)
-	if reason != "" {
-		return nil, reason
-	}
 	res := cleanResult{Steps: []cliStep{}, Killed: []string{}}
-	if !o.killNamed(names, &res) {
-		return res.Killed, "cannot kill its terminals: " + blockedText(res.Steps[len(res.Steps)-1].Output)
+	reason = o.cleanUp(ctx, t, true, &res)
+	return res.Killed, reason
+}
+
+// cleanUpCheck makes the checks of a close-out, changing nothing: `ticket clean KEY --dry-run` must
+// find nothing blocking the cleanup, and the ticket's terminals must all be killable
+// (killableTerminals). It returns the dry run, the terminals the cleanup kills and, when the ticket
+// cannot be cleaned up now, why.
+func (o *ticketOps) cleanUpCheck(ctx context.Context, t ledgerTicket) (dry cliStep, names []string, reason string) {
+	dry = o.runCLI(ctx, "clean", t.Key, "--dry-run")
+	if reason = o.cleanBlocked(dry, t.Key); reason != "" {
+		return dry, nil, reason
 	}
-	if st := o.runCLI(ctx, "clean", t.Key); !st.ok() {
-		return res.Killed, blockedText(o.failure(st, t.Key))
+	names, reason = o.killableTerminals(ctx, t)
+	return dry, names, reason
+}
+
+// cleanUp cleans a ticket up as a close-out does, the refresh's and the Board's Clean up: once
+// cleanUpCheck finds nothing in the way, the ticket's terminals are killed and `ticket clean KEY`
+// runs (cleanStep), then with markDone `ticket set KEY status done`, stopping at the first step that
+// fails. It kills nothing while the cleanup would refuse, something runs in one of the terminals or a
+// claude works on the ticket elsewhere. It adds the steps it ran and the terminals it killed to res,
+// and answers why the ticket was not cleaned up (and marked done), "" when it was.
+func (o *ticketOps) cleanUp(ctx context.Context, t ledgerTicket, markDone bool, res *cleanResult) string {
+	dry, names, reason := o.cleanUpCheck(ctx, t)
+	res.Steps = append(res.Steps, dry)
+	if reason != "" {
+		return reason
 	}
-	if st := o.runCLI(ctx, "set", t.Key, "status", "done"); !st.ok() {
-		return res.Killed, blockedText("cleaned up, but " + st.Cmd + " failed: " + o.failure(st, t.Key))
+	if !o.killNamed(names, res) {
+		return "cannot kill its terminals: " + blockedText(res.Steps[len(res.Steps)-1].Output)
 	}
-	return res.Killed, ""
+	if st := o.cleanStep(ctx, t.Key, false, res); !st.ok() {
+		return blockedText(o.failure(st, t.Key))
+	}
+	if !markDone {
+		return ""
+	}
+	st := o.runCLI(ctx, "set", t.Key, "status", "done")
+	res.Steps = append(res.Steps, st)
+	if !st.ok() {
+		return blockedText("cleaned up, but " + st.Cmd + " failed: " + o.failure(st, t.Key))
+	}
+	return ""
+}
+
+// cleanStep runs `ticket clean KEY`, with --force when asked, adding its step to res. Once it went
+// through, no note says why a refresh could not close the ticket out.
+func (o *ticketOps) cleanStep(ctx context.Context, key string, force bool, res *cleanResult) cliStep {
+	args := []string{"clean", key}
+	if force {
+		args = append(args, "--force")
+	}
+	st := o.runCLI(ctx, args...)
+	res.Steps = append(res.Steps, st)
+	if st.ok() {
+		o.setNote(key, "")
+	}
+	return st
 }
 
 // blockedText is a reason a ticket was not closed out, trimmed and cut at blockedLen runes: every
@@ -1237,10 +1281,9 @@ func (o *ticketOps) handleClean(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, o.clean(ctx, t, killSessions, markDone, archive, force))
 }
 
-// clean marks the ticket done and kills its sessions when asked, runs `ticket clean` (with --force,
-// which backs up and discards what blocks it, when asked), then archives it when asked, stopping at
-// the first step that fails. Once the ticket is cleaned up, no note says why a refresh could not
-// close it out.
+// clean marks the ticket done and kills its sessions when asked, runs `ticket clean` (cleanStep, with
+// --force, which backs up and discards what blocks it, when asked), then archives it when asked,
+// stopping at the first step that fails.
 func (o *ticketOps) clean(ctx context.Context, t ledgerTicket, killSessions, markDone, archive, force bool) cleanResult {
 	res := cleanResult{Steps: []cliStep{}, Killed: []string{}}
 	run := func(args ...string) bool {
@@ -1254,14 +1297,9 @@ func (o *ticketOps) clean(ctx context.Context, t ledgerTicket, killSessions, mar
 	if killSessions && !o.killSessions(t.Key, &res) {
 		return res
 	}
-	args := []string{"clean", t.Key}
-	if force {
-		args = append(args, "--force")
-	}
-	if !run(args...) {
+	if !o.cleanStep(ctx, t.Key, force, &res).ok() {
 		return res
 	}
-	o.setNote(t.Key, "")
 	if archive && !run("archive", t.Key) {
 		return res
 	}

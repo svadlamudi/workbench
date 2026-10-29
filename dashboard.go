@@ -100,6 +100,7 @@ type dashPayload struct {
 	Todo         *jiraTodo              `json:"todo"`         // the To Do lane; null before the first fetch
 	Epics        []*dashEpic            `json:"epics"`        // the epics of the tickets and To Do issues; null before Jira's hierarchy was read
 	SessionBoard map[string]sessionMark `json:"sessionBoard"` // the sessions of no ticket parked or dismissed, by id; null where the server keeps none
+	CleaningUp   []string               `json:"cleaningUp"`   // the tickets a run of the Board's Clean up has yet to finish, sorted; empty without a ticket tool
 }
 
 // sessionMark is what the board did with a session of no ticket: parked or dismissed it, and when.
@@ -437,6 +438,7 @@ type ticketExtras interface {
 	// tickets' types, too
 	epics(ledger []ledgerTicket, board []*dashTicket, todo *jiraTodo) []*dashEpic
 	devEnvNotices() []devEnvNotice // the notices about the dev env's lock queued, and those settled lately
+	cleaningUp() []string          // the tickets a run of the Board's Clean up has yet to finish, sorted
 }
 
 // devEnvNotice is what the ticket routes type into each of a ticket's Claude sessions in the terminals
@@ -641,8 +643,10 @@ func (d *dashboard) build(ctx context.Context, now time.Time, days int) *dashPay
 			}
 		}
 	}
+	out.CleaningUp = []string{}
 	if ext != nil {
 		out.Refresh = ext.refreshState()
+		out.CleaningUp = ext.cleaningUp()
 		out.RefreshEvery = int(cfg.refreshEvery() / time.Second)
 		out.JiraTeam = cfg.jiraTeam() != ""
 		ext.setLocal(ctx, out.Tickets)
@@ -1136,7 +1140,7 @@ func sortSessions(ss []*dashSession) {
 // also counts the tickets in status done that it left out as completed earlier, which a wider days
 // would list: the board's Done lane tells of them.
 func (b *dashBuild) tickets(ledger []ledgerTicket, sessions []*dashSession, devEnv *devEnvState, days int) ([]*dashTicket, int) {
-	cutoff := b.now.Local().AddDate(0, 0, -days).Format(time.DateOnly)
+	cutoff := dashCutoff(b.now, days)
 	live := map[string][]*dashSession{}
 	for _, s := range sessions {
 		if s.Ticket != "" {
@@ -1149,7 +1153,7 @@ func (b *dashBuild) tickets(ledger []ledgerTicket, sessions []*dashSession, devE
 	for _, t := range ledger {
 		inLedger[t.Key] = true
 		switch {
-		case ticketColumn(t.Status) != "done" || t.Completed == nil || *t.Completed >= cutoff || t.Status == "merged" && b.noted[t.Key]:
+		case dashListed(t, cutoff, b.noted):
 			out = append(out, b.ticketView(t, live[t.Key], devEnv))
 		case t.Status == "done":
 			older++
@@ -1164,6 +1168,19 @@ func (b *dashBuild) tickets(ledger []ledgerTicket, sessions []*dashSession, devE
 		return cmp.Or(y.lastActivity.Compare(x.lastActivity), cmp.Compare(x.Key, y.Key))
 	})
 	return out, older
+}
+
+// dashCutoff is the first day a finished ticket may have been completed on for the dashboard to list
+// it, days back from now.
+func dashCutoff(now time.Time, days int) string {
+	return now.Local().AddDate(0, 0, -days).Format(time.DateOnly)
+}
+
+// dashListed reports whether the dashboard lists a ledger ticket: one not finished, one finished and
+// completed on cutoff or after or without a completed date, and a merged one a refresh could not
+// close out (noted) whatever its age.
+func dashListed(t ledgerTicket, cutoff string, noted map[string]bool) bool {
+	return ticketColumn(t.Status) != "done" || t.Completed == nil || *t.Completed >= cutoff || t.Status == statusMerged && noted[t.Key]
 }
 
 func (b *dashBuild) ticketView(t ledgerTicket, live []*dashSession, devEnv *devEnvState) *dashTicket {
@@ -1211,7 +1228,7 @@ func (b *dashBuild) finishTicket(v *dashTicket) {
 		v.lastActivity = laterOf(v.lastActivity, s.lastActive)
 	}
 	v.LastActivity = rfc3339(v.lastActivity)
-	finished := v.Column == "done" || v.Column == columnStaging
+	finished := finishedColumn(v.Column)
 	v.Flags = []string{}
 	flag := func(on bool, name string) {
 		if on {
@@ -1400,6 +1417,10 @@ func ciRed(v *dashTicket) bool {
 		return r.PR != nil && r.PR.CI == "red" && r.PR.State != "MERGED" && r.PR.State != "CLOSED"
 	})
 }
+
+// finishedColumn reports the board columns of the finished tickets, merged or done: done, and the
+// staged lane's.
+func finishedColumn(column string) bool { return column == "done" || column == columnStaging }
 
 // leftoverWorktree reports an old-style worktree (<repo>/.claude/worktrees/<name>) still on disk.
 func leftoverWorktree(r dashRepo) bool {

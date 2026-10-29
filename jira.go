@@ -2078,20 +2078,38 @@ func (j *jiraOps) withReads(ledger []ledgerTicket) {
 	defer j.mu.Unlock()
 	kept := map[string]issueRead{}
 	for i := range ledger {
-		t := &ledger[i]
-		read, ok := j.reads[t.Key]
-		if !ok || t.JiraSync != nil && !parseRFC3339(t.JiraSync.Checked).Before(read.at) {
-			continue
+		if read, ok := j.reads[ledger[i].Key]; ok && read.setOn(&ledger[i]) {
+			kept[ledger[i].Key] = read
 		}
-		sync := jiraSync{}
-		if t.JiraSync != nil {
-			sync = *t.JiraSync
-		}
-		sync.Status, sync.Category, sync.Checked = read.status, read.category, rfc3339(read.at)
-		t.JiraSync = &sync
-		kept[t.Key] = read
 	}
 	j.reads = kept
+}
+
+// withRead is a ticket with the Jira state a move of it read in Jira (noteRead) after the ledger last
+// read it, as withReads sets it, for a route that goes by the status the board shows; it forgets no
+// read.
+func (j *jiraOps) withRead(t ledgerTicket) ledgerTicket {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if read, ok := j.reads[t.Key]; ok {
+		read.setOn(&t)
+	}
+	return t
+}
+
+// setOn sets the Jira state of t to what the move read, when the ledger last read the issue before
+// it, reporting whether it did.
+func (r issueRead) setOn(t *ledgerTicket) bool {
+	if t.JiraSync != nil && !parseRFC3339(t.JiraSync.Checked).Before(r.at) {
+		return false
+	}
+	sync := jiraSync{}
+	if t.JiraSync != nil {
+		sync = *t.JiraSync
+	}
+	sync.Status, sync.Category, sync.Checked = r.status, r.category, rfc3339(r.at)
+	t.JiraSync = &sync
+	return true
 }
 
 // ---- issue details ----

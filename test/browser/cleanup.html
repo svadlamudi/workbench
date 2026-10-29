@@ -1,0 +1,136 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Board's Clean up, in a browser</title>
+<!-- The browser tests of the Board's Clean up (run.mjs runs it in headless Chrome): dashboard.js and
+     its helpers as they are, with stubs of what app.js gives it, GET /api/dashboard answered with
+     three finished tickets that keep a workspace, one in Released and two in Done, one of which its
+     dry run finds blocked, and a ticket in In Review, and POST /api/tickets/cleanup recorded in POSTS
+     and answered as the server answers it, a line of JSON per ticket as each lands: a run held after
+     its first line until a case lets it go (RUN). cleanupcases.js writes its findings as JSON into
+     #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<style>
+  #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="dash" class="hidden"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which cleanupcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in board.html, and a ResizeObserver hears of nothing.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives dashboard.js: the toasts are kept.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function closeFinder() {}
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+};
+// The workspace strip: closing a tab, kept in CLOSED, hands the keyboard to the board, as workspaces.js
+// does when it shows the Dashboard.
+window.CLOSED = [];
+CB.ws = {
+  close(path) {
+    CLOSED.push(path);
+    const d = document.getElementById('dash');
+    if (!d.contains(document.activeElement)) d.focus({ preventScroll: true });
+  },
+};
+
+// GET /api/dashboard: PROJ-12 merged, its issue Released, PROJ-11 and PROJ-13 done, each keeping its
+// space and flagged cleanup, PROJ-11 with an idle shell; PROJ-14 in In Review.
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+const day = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const ticket = (key, status, extra = {}) => ({ key, title: 'Work on ' + key, status, column: status, started: '2026-10-20', updated: ago(30), refreshed: ago(12),
+  lastActivity: ago(30), completed: day(1), jira: { status: 'Done', category: 'done', checked: ago(12) }, jiraUrl: 'https://example.atlassian.net/browse/' + key,
+  repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, local: { space: false, worktrees: [], branches: [] }, ...extra });
+const kept = key => ({ flags: ['cleanup'], space: { path: '/ws/' + key, exists: true, repos: ['web'] }, local: { space: true, worktrees: ['/ws/' + key + '/web'], branches: [] } });
+window.DASHBOARD = {
+  generatedAt: ago(0), refreshEvery: 0, epics: [], sessions: [], todo: { ok: true, checked: ago(2), issues: [] }, untracked: { checked: ago(2), issues: [] }, cleaningUp: [],
+  tickets: [
+    ticket('PROJ-11', 'done', { ...kept('PROJ-11'), completed: day(1), sessions: [{ id: 'PROJ-11-sh', agent: 'shell', state: 'idle', since: ago(5), lastActive: ago(5),
+      tmux: { session: 'PROJ-11-sh-1', ticket: 'PROJ-11', kind: 'shell', workspace: '/ws/PROJ-11' } }] }),
+    ticket('PROJ-12', 'merged', { ...kept('PROJ-12'), column: 'staging', jira: { status: 'Released', category: 'indeterminate', checked: ago(12) } }),
+    ticket('PROJ-13', 'done', { ...kept('PROJ-13'), completed: day(2) }),
+    ticket('PROJ-14', 'in-review', { jira: { status: 'In Review', category: 'indeterminate', checked: ago(12) } }),
+  ],
+};
+async function api(path) {
+  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  throw new Error('no route ' + path);
+}
+
+// The POSTs, recorded in POSTS as {path, body}. POST /api/tickets/cleanup answers a line per key, a
+// moment apart: its dry run finds PROJ-13 blocked; its run cleans the others up, marking PROJ-12
+// done, and waits after its first line until RUN.go(), or with RUN.broken its answer breaks off
+// there, as a dropped connection's does.
+window.POSTS = [];
+window.RUN = { held: [], broken: false, go() { for (const f of this.held.splice(0)) f(); } };
+const PLAN = key => `${key} clean would:\n  web: remove /ws/${key}/web (wtg delete)\n  web: delete merged branch me/${key}`;
+const preview = key => key === 'PROJ-13'
+  ? { key, ok: false, reason: 'web: uncommitted changes in ~/ws/PROJ-13/web', markDone: false, steps: [{ cmd: `tix clean ${key} --dry-run`, exitCode: 0, output: PLAN(key) + '\nbut is blocked by:\n  web: uncommitted changes in /ws/PROJ-13/web' }], sessions: [], killed: [] }
+  : { key, ok: true, reason: '', markDone: key === 'PROJ-12', steps: [{ cmd: `tix clean ${key} --dry-run`, exitCode: 0, output: PLAN(key) }], sessions: key === 'PROJ-11' ? ['PROJ-11-sh-1'] : [], killed: [] };
+const ran = key => ({ key, ok: true, reason: '', markDone: key === 'PROJ-12', sessions: [], killed: key === 'PROJ-11' ? ['PROJ-11-sh-1'] : [],
+  steps: [{ cmd: `tix clean ${key} --dry-run`, exitCode: 0, output: PLAN(key) }, { cmd: `tix clean ${key}`, exitCode: 0, output: PLAN(key).replace('clean would:', 'cleaned:') }] });
+// lines answers JSON lines, each a moment after the one before, waiting for RUN.go() after the first
+// when held, or breaking off there with RUN.broken
+const lines = (objs, held) => new Response(new ReadableStream({
+  async start(c) {
+    const enc = new TextEncoder();
+    for (const [i, o] of objs.entries()) {
+      await new Promise(r => setTimeout(r, 40));
+      if (held && i === 1 && RUN.broken) { c.error(new TypeError('network error')); return; }
+      if (held && i === 1) await new Promise(go => RUN.held.push(go));
+      c.enqueue(enc.encode(JSON.stringify(o) + '\n'));
+    }
+    c.close();
+  },
+}), { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } });
+window.fetch = async (url, opts = {}) => {
+  const path = String(url).replace(/^\/api\//, ''), body = opts.body ? JSON.parse(opts.body) : null;
+  POSTS.push({ path, body });
+  if (path === 'tickets/cleanup' && body.dryRun) return lines(body.keys.map(preview), false);
+  if (path === 'tickets/cleanup') return lines(body.keys.map(ran), true);
+  return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+};
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script src="cleanupcases.js"></script>
+</body></html>

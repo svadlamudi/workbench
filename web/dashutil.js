@@ -2780,4 +2780,109 @@ Object.assign(dashutil, (() => {
   return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, queueOutcome, removeText, stepPlace, dropPlace, noticeLine };
 })());
 
+// The Board's Clean up: the finished tickets that keep a workspace, those the dashboard flags cleanup,
+// cleaned up after one confirmation as the refresh closes one out (POST /api/tickets/cleanup, whose
+// answer is a line of JSON per ticket): its idle terminals killed, the ticket tool's clean, and a
+// merged one marked done unless it waits for its release.
+Object.assign(dashutil, (() => {
+  const { boardLanes, ticketLane, STAGING } = dashutil;
+  const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
+  const list = v => (Array.isArray(v) ? v : []);
+  const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
+  const firstText = s => String(s || '').split('\n').map(l => l.trim()).find(Boolean) || '';
+  const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+  // cleanupCandidates are the tickets Clean up looks at: those flagged cleanup, in the Board's order,
+  // lane by lane, the Done lane's whatever their age; moves maps the keys a move is taking somewhere to
+  // the status it takes them to.
+  const cleanupCandidates = (data, moves = new Map()) => boardLanes(data, { showOlder: true, moves })
+    .flatMap(l => l.items.filter(t => t && t.key && list(t.flags).includes('cleanup')));
+
+  // cleanupLabel is the header button's {text, tip} for n candidates.
+  function cleanupLabel(n) {
+    if (!n) return { text: 'Clean up 0', tip: 'No finished ticket has a workspace left' };
+    const which = n === 1 ? 'the finished ticket that keeps' : `the ${n} finished tickets that keep`;
+    return { text: `Clean up ${n}`, tip: `Clean up ${which} a workspace, as the refresh closes one out: idle terminals killed, ${P.get().tool} clean, ` +
+      'and a merged one marked done; it shows what goes and asks first' };
+  }
+
+  // cleanupWhat is the dialog's line on what a cleanup removes.
+  const cleanupWhat = () => `Each cleanup kills the ticket's idle terminals, then ${P.get().tool} clean removes its space, the docs and captures in its ` +
+    `${P.get().spaceDocsFolder} with it, its worktrees, and its branches once merged. Nothing is forced: a ticket it would refuse is left as it is.`;
+
+  // cleanupLane names the lane of a candidate, as the Board names it.
+  const cleanupLane = t => { const lane = ticketLane(t); return lane === STAGING ? P.laneName(STAGING) : P.statusLabel(lane); };
+
+  // cleanupStays says where a merged ticket the cleanup does not mark done stays: in its lane, waiting
+  // for its release; '' for a done one, or one marked done.
+  const cleanupStays = (t, line) => (t && t.status === 'merged' && line && !line.markDone ? `stays in ${cleanupLane(t)} until Jira has it done` : '');
+
+  // cleanupPlan is a row's plan from its dry run's line ({ok, reason, steps, sessions, markDone}):
+  // {ok, goes, then}: what the ticket tool's clean would remove, the dry run's lines after its first,
+  // one a line, as the server words them (the home directory as ~), and the terminals killed, then
+  // whether it is marked done or where it stays; for a ticket that cannot be cleaned up now, ok false
+  // and goes its reason.
+  function cleanupPlan(t, line) {
+    if (!line || !line.ok) return { ok: false, goes: (line && line.reason) || 'it cannot be cleaned up now', then: '' };
+    const dry = list(line.steps)[0], items = String((dry && dry.output) || '').split('\n').slice(1).map(s => s.trim()).filter(Boolean);
+    const kills = list(line.sessions);
+    const goes = [...items, ...(kills.length ? [`kills ${kills.join(', ')}`] : [])];
+    return { ok: true, goes: goes.length ? goes.join('\n') : 'nothing to remove', then: line.markDone ? 'marks it done' : cleanupStays(t, line) };
+  }
+
+  // cleanupKilled says which terminals of a ticket not cleaned up its cleanup killed before the step
+  // that failed, '' for none.
+  function cleanupKilled(line) {
+    const killed = list(line && line.killed);
+    if (!killed.length || line.ok) return '';
+    return killed.length === 1 ? `its terminal ${killed[0]} was killed` : `its terminals ${andList(killed)} were killed`;
+  }
+
+  // CLEANUP_LOST is the outcome of a row the run gave no answer for as its answer broke off: the server
+  // goes on with a run whose client left, so it may be cleaning the ticket up still.
+  const CLEANUP_LOST = 'No answer: the connection broke, and the server may still be cleaning it up; the Board shows how it ends';
+
+  // cleanupOutcome is a row's outcome from its line of the run: {ok, text}: cleaned up, and marked done
+  // or where it stays, or why not, in the ticket tool's words, and the terminals killed before it
+  // failed.
+  function cleanupOutcome(t, line) {
+    if (!line) return { ok: false, text: 'Not cleaned up: the cleanup gave no answer for it' };
+    if (!line.ok) return { ok: false, text: [firstText(line.reason) ? line.reason : 'Not cleaned up', cleanupKilled(line)].filter(Boolean).join('; ') };
+    const stays = cleanupStays(t, line);
+    return { ok: true, text: line.markDone ? 'Cleaned up and marked done' : stays ? `Cleaned up; ${stays}` : 'Cleaned up' };
+  }
+
+  // cleanupSummary is the toast of a run's lines: the tickets cleaned up, by key when one or two, and
+  // those not, the one's reason when one, with the terminals killed of those not; then how many it
+  // got no answer for (lost), as its answer broke off.
+  function cleanupSummary(lines, lost = 0) {
+    const ok = list(lines).filter(l => l && l.ok).map(l => l.key), not = list(lines).filter(l => l && !l.ok);
+    const parts = [];
+    if (ok.length) parts.push(`Cleaned up ${ok.length <= 2 ? andList(ok) : plural(ok.length, 'ticket')}`);
+    if (not.length === 1) parts.push([`${not[0].key} not: ${firstText(not[0].reason)}`, cleanupKilled(not[0])].filter(Boolean).join('; '));
+    else if (not.length) {
+      const killed = not.filter(cleanupKilled).map(l => l.key);
+      parts.push(`${not.length} not cleaned up` + (killed.length ? `, the terminals of ${andList(killed)} killed` : ''));
+    }
+    if (lost) parts.push(`no answer for ${plural(lost, 'ticket')}: the connection broke, and the server may still be cleaning ${lost === 1 ? 'it' : 'them'} up`);
+    const text = parts.join('; ');
+    return text ? text[0].toUpperCase() + text.slice(1) : 'Nothing was cleaned up';
+  }
+
+  // jsonLines takes the complete lines of JSON out of what a stream gave so far (text): {lines, rest},
+  // rest the line it has not ended yet, which end (the stream ended) takes too. A line that does not
+  // parse is left out.
+  function jsonLines(text, end = false) {
+    const parts = String(text || '').split('\n'), rest = end ? '' : parts.pop();
+    const lines = [];
+    for (const p of parts) {
+      if (!p.trim()) continue;
+      try { lines.push(JSON.parse(p)); } catch { /* a line cut short or garbled */ }
+    }
+    return { lines, rest };
+  }
+
+  return { CLEANUP_LOST, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines };
+})());
+
 if (typeof module !== 'undefined') module.exports = dashutil;

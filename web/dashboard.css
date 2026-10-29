@@ -21,10 +21,12 @@
    772px (a header of 740px), the chips, what a pressed one shows and the Jira chip take a second row,
    under the tabs, the search box, the dev env's and refresh lines and the buttons, and the drawer lines up
    under both. As the header narrows, the stage chips take their short names, the refreshed age goes,
-   then the Jira chip's words, the state chips' and Ask a question's; on a narrow board, in one row
-   again, the dev env's line, the tabs' labels with Refresh's, then the chips go, in that order, the search
-   box narrowing as they do. The chips shrink only once the dev env's line has nothing left to give, and are
-   clipped rather than push the button out. */
+   then the Jira chip's words, the state chips' and Ask a question's with Clean up's; on a narrow board, in
+   one row again, the dev env's line (Refresh and the search box narrowing with it), the tabs' labels with
+   Refresh's, then the chips go, in that order, the search box narrowing as they do, and below 430px the
+   header's buttons narrow too, so that Clean up, Refresh and Ask a question keep to the row. The chips
+   shrink only once the dev env's line has nothing left to give, and are clipped rather than push the
+   buttons out. */
 .bd-head { flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-soft); min-width: 0; container: bd-head / inline-size; }
 .bd-headx { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; height: 100%; }
 .bd-head .tbtn { height: 26px; flex: none; }
@@ -72,6 +74,10 @@
 .bd-refresh svg { color: var(--text-dim); }
 .bd-refresh .spin { width: 11px; height: 11px; margin-right: 2px; }
 .bd-refresh:disabled { opacity: 1; color: var(--text-dim); }
+/* Clean up, on the Board beside Refresh: how many finished tickets keep a workspace, off at none */
+.bd-cleanup svg { color: var(--text-dim); }
+.bd-cleanup .bd-n { font-variant-numeric: tabular-nums; }
+.bd-cleanup .spin { width: 11px; height: 11px; margin-right: 2px; }
 /* Ask a question, at the header's end */
 .bd-ask svg { color: var(--text-dim); }
 .bd-ask:hover svg { color: var(--text); }
@@ -100,10 +106,10 @@
 @container bd-head (max-width: 1100px) { .bd-when { display: none; } }
 @container bd-head (max-width: 1020px) { .bd-chip.jira .bd-label { display: none; } }
 @container bd-head (max-width: 900px) { .bd-chip .bd-label { display: none; } }
-@container bd-head (max-width: 880px) { .bd-ask .bd-label { display: none; } .bd-search { flex-basis: 170px; } }
-@container bd-head (max-width: 740px) { .dash-devenv { display: none; } }
+@container bd-head (max-width: 880px) { .bd-ask .bd-label, .bd-cleanup .bd-label { display: none; } .bd-search { flex-basis: 170px; } }
+@container bd-head (max-width: 740px) { .dash-devenv { display: none; } .bd-refresh { min-width: 0; } .bd-search { flex-basis: 96px; min-width: 96px; } }
 @container bd-head (max-width: 560px) { .bd-tab-label, .bd-refresh .bd-label { display: none; } .bd-refresh { min-width: 0; } .bd-search { flex-basis: 130px; min-width: 96px; } }
-@container bd-head (max-width: 430px) { .bd-chips { display: none; } }
+@container bd-head (max-width: 430px) { .bd-chips { display: none; } .bd-head .tbtn { padding: 0 6px; } .bd-search { flex-basis: 72px; min-width: 72px; } }
 
 /* ---- Today's host, which today.js fills; a container of its own, which today.css lays out by */
 .bd-today { flex: 1; min-height: 0; overflow: auto; outline: none; container: today / inline-size; }
@@ -650,6 +656,25 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
 .dash-clean .btn:disabled { opacity: .45; cursor: default; }
 .dash-clean .btn.danger:disabled:hover { background: var(--danger); border-color: var(--danger); }
+/* the Board's Clean up: a row per finished ticket that keeps a workspace, its box, key, title and lane,
+   then what goes and, on a line of its own, what follows, or why not, and once it ran its outcome */
+.cu-rows { display: grid; max-height: 46vh; overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); outline: none; }
+.dash-clean .form .cu-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; cursor: pointer; }
+.dash-clean .form .cu-row + .cu-row { border-top: 1px solid var(--border-soft); }
+.dash-clean .form .cu-row input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+.dash-clean .form .cu-row:has(input:disabled) { cursor: default; }
+.cu-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.cu-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cu-key { flex: none; font-weight: 600; }
+.cu-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.cu-lane { flex: none; color: var(--text-dimmer); font-size: 12px; white-space: nowrap; }
+.cu-plan { color: var(--text-dim); font: 12px/1.5 var(--code-font); white-space: pre-line; overflow-wrap: anywhere; }
+.cu-plan .spin { width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+.cu-then { display: block; color: var(--text); font-family: var(--ui-font); }
+.cu-row[data-state="blocked"] .cu-plan, .cu-row[data-state="unknown"] .cu-plan { color: var(--warn); font-family: var(--ui-font); }
+.cu-row[data-state="cleaned"] .cu-plan { color: var(--ok-text); font-family: var(--ui-font); }
+.cu-row[data-state="failed"] .cu-plan { color: var(--err); font-family: var(--ui-font); }
+.cu-row[data-state="blocked"] .cu-key, .cu-row[data-state="blocked"] .cu-title { opacity: .7; }
 
 /* ---- New Ticket Session dialog */
 .dash-new .form { overflow: auto; }
