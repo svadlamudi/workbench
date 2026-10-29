@@ -4,10 +4,12 @@
 // agentcases.js), the Walkthrough tab following a run another started (walkthrough.html and
 // walkcases.js), the Board's header at a laptop's widths and a wide screen's (board.html and
 // boardcases.js), the move of a ticket in review to merged with its Clean Up, and the ticket tool's
-// writes a board without one leaves out (clean.html and cleancases.js), and the whole app's boot on a
-// reload of a page left on the Dashboard (boot.html, bootstub.js and bootcases.js), each page in a Chrome
-// of its own, with its own profile in a temporary folder, removed after, and no debugging port;
-// Chrome dumps the page once its virtual time is spent. Each page sets the example profile,
+// writes a board without one leaves out (clean.html and cleancases.js), the whole app's boot on a
+// reload of a page left on the Dashboard (boot.html, bootstub.js and bootcases.js), and sideways swipes:
+// the page taking none past a pane's end, the Board's sections and a Monaco diff still scrolling
+// sideways (swipe.html and swipecases.js), each page in a Chrome of its own, with its own profile in a
+// temporary folder, removed after, and no debugging port; Chrome dumps the page once its virtual time
+// is spent. Each page sets the example profile,
 // test/fixtures/profile.json, on web/profile.js before the scripts it tests, and marks its <html>
 // data-profile="fixture"; one that does not fails. It prints a line per case and exits 1 when one
 // fails, or 2 when no Chrome is found. Chrome is $CHROME, else macOS's, else google-chrome or
@@ -20,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'boot.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'boot.html', 'swipe.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {

@@ -80,7 +80,9 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; }
+/* The page never scrolls, its panes do. A trackpad's sideways swipe that a pane has no more room for
+   would go on to the page, where Chrome takes it for Back or Forward: none keeps it here */
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior-x: none; }
 body { background: var(--bg); color: var(--text); font: 13px/1.4 var(--ui-font); -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 kbd { font: 12px var(--ui-font); color: var(--text-dim); }

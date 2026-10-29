@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: sideways swipes, in a browser</title>
+<!-- The browser test of sideways swipes (run.mjs runs it in headless Chrome): web/index.html's own head,
+     the stylesheets as the app ships them, read from the file and written in here, over a Board's
+     section whose lanes do not fit and a Monaco diff editor, the review tab's kind, of lines longer
+     than it is wide. swipecases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script>
+'use strict';
+// read is a file of the tree, relative to the page's base (web/).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', rel, false);
+  x.send();
+  return x.responseText;
+}
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+const INDEX = read('index.html').replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+document.write(INDEX.slice(INDEX.indexOf('<head>') + 6, INDEX.indexOf('</head>')));
+</script>
+<style>
+  #board { width: 640px; height: 220px; }
+  #board .ep-cols { grid-template-columns: repeat(5, var(--lane-min)); }
+  #diff { width: 760px; height: 300px; }
+</style>
+</head><body>
+<div class="board" id="board"><div class="bd-secs"><section class="ep-sec"><div class="ep-cols">
+  <div class="lane ep-col"></div><div class="lane ep-col"></div><div class="lane ep-col"></div><div class="lane ep-col"></div><div class="lane ep-col"></div>
+</div></section></div></div>
+<div id="diff"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which swipecases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget (run.mjs) draws one animation frame, at load, and none
+// after: a frame is a timer here, so that Monaco draws its lines and learns how wide they are.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+</script>
+<!-- The profile the app's scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="profile.js"></script>
+<script>wbprofile.set(JSON.parse(read('../test/fixtures/profile.json'))); document.documentElement.dataset.profile = 'fixture';</script>
+<script src="vendor/monaco-0.57.0/vs/loader.js"></script>
+<script src="../test/browser/swipecases.js"></script>
+</body></html>
