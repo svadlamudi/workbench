@@ -46,13 +46,16 @@ test("reads main-status's repos, an offer, a field missing or of another kind re
   const got = w.mainRepos({ repos: [
     { name: 'web', branch: BRANCH, ahead: 1, merges: 1, behind: 3, uncommitted: ['web/a.ts'], uncommittedMore: 2, pushed: true, pr: PR, granular: false, offers: COMMIT_PUSHED, default: 'rebase', fetchError: 'timed out after 1m0s' },
     { name: 'api', ahead: '2', behind: -1, uncommitted: 'x', offers: [{ strategy: 'rebase', push: 'shove' }, { strategy: 'yolo' }, null], default: 'merge' },
+    { name: 'worker', ahead: 0, behind: 42, pushed: true, pr: PR, prMerged: true, offers: UPDATE, default: 'skip' },
     null, 'x',
   ] });
   assert.deepStrictEqual(got, [
-    { repo: 'web', branch: BRANCH, ahead: 1, merges: 1, behind: 3, uncommitted: ['web/a.ts'], more: 2, pushed: true, pr: PR, granular: false,
+    { repo: 'web', branch: BRANCH, ahead: 1, merges: 1, behind: 3, uncommitted: ['web/a.ts'], more: 2, pushed: true, pr: PR, prMerged: false, granular: false,
       offers: [{ strategy: 'rebase', push: 'force' }, { strategy: 'merge', push: 'push' }, { strategy: 'skip', push: '' }], def: 'rebase', note: '', fetchError: 'timed out after 1m0s' },
-    { repo: 'api', branch: '', ahead: 2, merges: 0, behind: 0, uncommitted: [], more: 0, pushed: false, pr: '', granular: false,
+    { repo: 'api', branch: '', ahead: 2, merges: 0, behind: 0, uncommitted: [], more: 0, pushed: false, pr: '', prMerged: false, granular: false,
       offers: [{ strategy: 'rebase', push: '' }, { strategy: 'skip', push: '' }], def: 'skip', note: '', fetchError: '' },
+    { repo: 'worker', branch: '', ahead: 0, merges: 0, behind: 42, uncommitted: [], more: 0, pushed: true, pr: PR, prMerged: true, granular: false,
+      offers: [{ strategy: 'update', push: '' }, { strategy: 'skip', push: '' }], def: 'skip', note: '', fetchError: '' },
   ]);
   assert.deepStrictEqual(w.mainRepos(null), []);
   assert.deepStrictEqual(w.mainRepos({ repos: 'x' }), []);
@@ -208,6 +211,25 @@ test("the badge shows the commits behind origin/main as of the last fetch, with 
   assert.deepStrictEqual(w.behindBadge([repo('web', { ahead: 0, behind: 1, offers: UPDATE, default: 'update' })]),
     { n: 1, commits: 1, text: '1 behind', label: '1 commit behind in 1 repo', tip: 'web is 1 commit behind origin/main, as of the last fetch' });
   assert.deepStrictEqual(w.behindBadge([worker, infra]), { n: 0, commits: 0, text: '', tip: '', label: '' });
+});
+
+test('a repo whose PR is merged starts on Skip, which says why, its row naming the PR merged; the badge leaves it out', () => {
+  // api's PR merged into origin/main, 42 commits ago; worker's squashed, its commits left out of main
+  const shipped = repo('api', { ahead: 0, behind: 42, pushed: true, pr: 'https://github.com/acme/api/pull/318', prMerged: true, offers: UPDATE, default: 'skip' });
+  const squashed = repo('worker', { ahead: 2, behind: 5, pushed: true, pr: 'https://github.com/acme/worker/pull/77', prMerged: true, offers: COMMITS_PUSHED, default: 'skip' });
+  assert.strictEqual(w.repoFacts(shipped), '0 ahead · 42 behind · nothing uncommitted · pushed · PR #318 merged');
+  assert.strictEqual(w.repoFacts(squashed), '2 ahead · 5 behind · nothing uncommitted · pushed · PR #77 merged');
+  assert.deepStrictEqual(w.pullChoices([shipped, squashed, web]), { api: { strategy: 'skip', push: false }, worker: { strategy: 'skip', push: true }, web: { strategy: 'rebase', push: true } });
+  assert.strictEqual(w.choiceLine(shipped), 'leave it as it is: PR #318 is merged, 42 behind origin/main');
+  assert.strictEqual(w.choiceLine(squashed, { strategy: 'skip', push: true }), 'leave it as it is: PR #77 is merged, 5 behind origin/main');
+  assert.strictEqual(w.choiceLine(shipped, { strategy: 'update' }), 'move the branch to origin/main (42 behind)', 'another choice says what it does');
+  assert.strictEqual(w.choiceLine(repo('api', { pushed: true, pr: PR, prMerged: true, offers: COMMIT_PUSHED, default: 'skip' })), 'already up to date');
+  assert.deepStrictEqual(w.pullButton([shipped, squashed, web], w.pullChoices([shipped, squashed, web])),
+    { label: 'Pull In 1 Repo (1 Force-Pushed)', title: 'Force-pushes web with the lease, rewriting its branch on origin', can: true, repos: 1, forced: 1 });
+  assert.deepStrictEqual(w.pullView([shipped, worker]), { behind: 1, can: true, note: '' }, 'a pull can still update it');
+  assert.deepStrictEqual(w.behindBadge([shipped, web, squashed, docs]),
+    { n: 2, commits: 5, text: '5 behind', label: '5 commits behind in 2 repos', tip: 'web is 3 commits behind origin/main, docs 2, as of the last fetch' });
+  assert.deepStrictEqual(w.behindBadge([shipped, squashed, worker]), { n: 0, commits: 0, text: '', tip: '', label: '' }, 'no badge while only repos whose PR merged are behind');
 });
 
 test('says how a queued pull left the queue, once the status has it no more', () => {

@@ -901,9 +901,9 @@
   }
 
   // renderPull shows Pull in latest main in a ticket's workspace, badged with the commits its repos
-  // are behind origin/main as of the last fetch, and Pull queued while its pull waits for the
-  // ticket's claude, whose status it then reads again (watchQueue); a server without it, or a
-  // workspace it says is no ticket's, shows none.
+  // are behind origin/main as of the last fetch, but those whose PR is merged (wbutil.behindBadge),
+  // and Pull queued while its pull waits for the ticket's claude, whose status it then reads again
+  // (watchQueue); a server without it, or a workspace it says is no ticket's, shows none.
   function renderPull() {
     const ws = pullSpace(), on = !!ws && pullable(ws.path), l = on && lags.get(ws.path);
     const badge = wbutil.behindBadge(l ? l.repos : []), q = l && l.queued;
@@ -924,19 +924,19 @@
 
   // pullDialog is Pull in latest main for a ticket's workspace (path). It fetches origin main in each
   // of its repos (GET /api/workspace/main-status: read-only, with a timeout) and shows a row per repo:
-  // its branch, its commits ahead and behind, its uncommitted files, whether it was pushed and its PR
-  // (wbutil.repoFacts); the strategies offered it, its choice starting on the queued pull's, else the
-  // one remembered for the workspace while what the repo is offered and starts on has not changed,
-  // else its default (wbutil.pullChoices); Push when done where the branch was pushed before, off for
-  // update and skip; and what will happen (wbutil.choiceLine). Pull In, naming how many repos its
-  // choices do something to and how many are force-pushed (wbutil.pullButton), off while they do
-  // nothing, sends the choices (POST /api/workspace/pull-main), which the server checks against the
-  // repos, and the ticket's Claude session gets the command naming them (wbutil.pullCommand) as Send
-  // to agent reaches it: typed, resumed or started, or queued while its claude works or waits for an
-  // answer, with Send Now, which types it into a claude at work too. It says where it went, with Show
-  // Terminal. While a pull is queued, Send Now stands in for Pull In as long as the rows keep its
-  // choices. A choice refused, the repos having changed since, marks its row, with Look Again. With no
-  // repo behind it says so.
+  // its branch, its commits ahead and behind, its uncommitted files, whether it was pushed and its PR,
+  // merged once it is (wbutil.repoFacts); the strategies offered it, its choice starting on the queued
+  // pull's, else the one remembered for the workspace while what the repo is offered and starts on has
+  // not changed, else its default, Skip where its PR is merged (wbutil.pullChoices); Push when done
+  // where the branch was pushed before, off for update and skip; and what will happen
+  // (wbutil.choiceLine). Pull In, naming how many repos its choices do something to and how many are
+  // force-pushed (wbutil.pullButton), off while they do nothing, sends the choices (POST
+  // /api/workspace/pull-main), which the server checks against the repos, and the ticket's Claude
+  // session gets the command naming them (wbutil.pullCommand) as Send to agent reaches it: typed,
+  // resumed or started, or queued while its claude works or waits for an answer, with Send Now, which
+  // types it into a claude at work too. It says where it went, with Show Terminal. While a pull is
+  // queued, Send Now stands in for Pull In as long as the rows keep its choices. A choice refused, the
+  // repos having changed since, marks its row, with Look Again. With no repo behind it says so.
   async function pullDialog(path) {
     const key = ticketSpace(path);
     if (!key) { toast('Pull in latest main is for a ticket\'s workspace'); return; }

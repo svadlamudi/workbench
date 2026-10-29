@@ -9,14 +9,14 @@ package main
 // pushed before goes to origin after where Push when done is checked, with a lease after a rebase.
 //   - GET /api/workspace/main-status?workspace=[&fetch=0] is how each repo the ticket's ledger entry
 //     records stands against origin/main, the strategies Pull in offers it and the one its row starts
-//     on (mainOffers), for a repo behind merge in one of granular_repos and rebase in any other. First
-//     `git fetch origin main` in each, side by side, through the ticket routes' login shell as the ask
-//     spaces fetch, its hooks off, within mainFetchTimeout: it updates refs/remotes/origin/main alone,
-//     never the branch, its index or its files, nor the branch's ref of origin, which a lease compares
-//     with. fetch=0 reads the refs as the last fetch left them, for the badge. A fetch that fails says
-//     why on its repo, read as the last fetch left it. A pull queued for the ticket's claude shows as
-//     queued; one whose choices no longer fit the repos, or do nothing, is dropped; and the last one to
-//     leave the queue, typed or dropped, shows as last.
+//     on (mainOffers), for a repo behind merge in one of granular_repos and rebase in any other, skip
+//     where its PR is merged. First `git fetch origin main` in each, side by side, through the ticket
+//     routes' login shell as the ask spaces fetch, its hooks off, within mainFetchTimeout: it updates
+//     refs/remotes/origin/main alone, never the branch, its index or its files, nor the branch's ref of
+//     origin, which a lease compares with. fetch=0 reads the refs as the last fetch left them, for the
+//     badge. A fetch that fails says why on its repo, read as the last fetch left it. A pull queued for
+//     the ticket's claude shows as queued; one whose choices no longer fit the repos, or do nothing, is
+//     dropped; and the last one to leave the queue, typed or dropped, shows as last.
 //   - POST /api/workspace/pull-main {workspace, repos, now?, cols?, rows?} checks each repo's choice,
 //     {strategy, push}, against the repos as the last fetch left them (checkChoices), then sends
 //     the pull_main operation's message of every repo's <repo>=<strategy>[,push] (pullMainPrompt) to the
@@ -221,6 +221,7 @@ type mainRepo struct {
 	UncommittedMore int         `json:"uncommittedMore,omitempty"` // those past them
 	Pushed          bool        `json:"pushed"`                    // origin has the branch, as its last push or fetch left its ref, or the ledger records its PR
 	PR              string      `json:"pr,omitempty"`              // the ledger's
+	PRMerged        bool        `json:"prMerged,omitempty"`        // its PR is merged: the ledger's state says so, or, the PR recorded and not closed, origin/main holds the branch, behind it, and its ref of origin where the clone has one (readMainRepo)
 	Offers          []mainOffer `json:"offers"`                    // the strategies Pull in offers it, in mainStrategies' order (mainOffers)
 	Default         string      `json:"default"`                   // the strategy its row starts on
 	Note            string      `json:"note,omitempty"`            // why the pull leaves it alone
@@ -458,9 +459,9 @@ func (pm *pullMain) send(ctx context.Context, rv *reviews, o *ticketOps, ws stri
 // mainOffers are the strategies Pull in offers a repo, and the one its row starts on. A repo left
 // alone, its note saying why, has skip alone. A branch with no commit of its own is offered update; one
 // with commits of its own rebase, squash once it has two, and merge; skip is always offered. A repo up
-// to date starts on skip; one behind on update, on merge in a repo of granular_repos, its granular
-// history never rewritten, or else on rebase. Push when done comes with the rebases and the merge of a
-// branch pushed before, never making a branch on origin.
+// to date, or whose PR is merged, starts on skip; one behind on update, on merge in a repo of
+// granular_repos, its granular history never rewritten, or else on rebase. Push when done comes with
+// the rebases and the merge of a branch pushed before, never making a branch on origin.
 func mainOffers(r mainRepo) ([]mainOffer, string) {
 	skip := mainOffer{Strategy: mainSkip}
 	if r.Note != "" {
@@ -481,7 +482,7 @@ func mainOffers(r mainRepo) ([]mainOffer, string) {
 			def = mainMerge
 		}
 	}
-	if r.Behind == 0 {
+	if r.Behind == 0 || r.PRMerged {
 		def = mainSkip
 	}
 	return offers, def
@@ -790,12 +791,14 @@ func (pm *pullMain) rules() mainRules {
 	return mainRules{merge: cfg.granularRepos(), local: cfg.spaceLocalFiles(), unnamed: "its name cannot go in " + cfg.operations().pullChoices()}
 }
 
-// mainRepoOf is a repo of the ticket as its worktree has it, and what Pull in offers it. A repo whose
-// name the message cannot carry is left alone.
+// mainRepoOf is a repo of the ticket as its worktree has it, and what Pull in offers it. Its PR is
+// merged where the ledger's state says so, as a refresh reads it from GitHub; a squash or a rebase
+// merge leaves the branch's own commits out of origin/main, which the worktree cannot tell. A repo
+// whose name the message cannot carry is left alone.
 func mainRepoOf(ctx context.Context, o *ticketOps, name string, lr ledgerRepo, rules mainRules, fetch bool) mainRepo {
-	r := mainRepo{Name: name, Worktree: lr.Worktree, PR: lr.PR, Uncommitted: []string{}}
+	r := mainRepo{Name: name, Worktree: lr.Worktree, PR: lr.PR, PRMerged: lr.State == ledgerPRMerged, Uncommitted: []string{}}
 	if mainRepoNameRe.MatchString(name) {
-		r.Note = readMainRepo(ctx, o, &r, lr.Branch, rules, fetch)
+		r.Note = readMainRepo(ctx, o, &r, lr, rules, fetch)
 	} else {
 		r.Note = rules.unnamed
 	}
@@ -803,11 +806,16 @@ func mainRepoOf(ctx context.Context, o *ticketOps, name string, lr ledgerRepo, r
 	return r
 }
 
-// readMainRepo fills r in from its worktree, fetching origin main into it first when fetch, and
-// answers why the pull leaves it alone, "" when it does not: its checkout is gone or in the middle of
-// an operation, its HEAD detached, on main or on another branch than the ledger's, or origin/main
-// unknown there.
-func readMainRepo(ctx context.Context, o *ticketOps, r *mainRepo, recorded string, rules mainRules, fetch bool) string {
+// readMainRepo fills r in from its worktree and the ledger's lr, fetching origin main into it first
+// when fetch, and answers why the pull leaves it alone, "" when it does not: its checkout is gone or
+// in the middle of an operation, its HEAD detached, on main or on another branch than the ledger's, or
+// origin/main unknown there. A PR the ledger records, and not as closed, is merged too once the
+// branch, behind origin/main, has nothing origin/main lacks, neither a commit nor a merge (HEAD an
+// ancestor of origin/main), and origin/main holds its ref of origin, the PR's head as the last push or
+// fetch left it, where the clone has one: as after a merge commit, though no refresh read that yet. A
+// branch started again from origin/main has nothing of its own either, but its PR's head stays out of
+// origin/main.
+func readMainRepo(ctx context.Context, o *ticketOps, r *mainRepo, lr ledgerRepo, rules mainRules, fetch bool) string {
 	dir := r.Worktree
 	switch {
 	case dir == "":
@@ -830,8 +838,8 @@ func readMainRepo(ctx context.Context, o *ticketOps, r *mainRepo, recorded strin
 	switch {
 	case r.Branch == mainBranch:
 		return "on " + mainBranch
-	case recorded != "" && r.Branch != recorded:
-		return "on " + r.Branch + ", not " + recorded
+	case lr.Branch != "" && r.Branch != lr.Branch:
+		return "on " + r.Branch + ", not " + lr.Branch
 	}
 	if fetch {
 		r.FetchError = fetchMain(ctx, o, dir)
@@ -855,8 +863,12 @@ func readMainRepo(ctx context.Context, o *ticketOps, r *mainRepo, recorded strin
 	if err != nil {
 		return "git cannot compare it with origin/" + mainBranch + ": " + err.Error()
 	}
-	_, err = mainGit(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+r.Branch)
-	r.Pushed = err == nil || r.PR != ""
+	ref := "refs/remotes/origin/" + r.Branch
+	_, err = mainGit(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
+	hasRef := err == nil
+	r.Pushed = hasRef || r.PR != ""
+	r.PRMerged = r.PRMerged || r.PR != "" && lr.State != ledgerPRClosed && r.Behind > 0 && r.Ahead == 0 && r.Merges == 0 &&
+		(!hasRef || mainHolds(ctx, dir, ref))
 	status, err := mainGit(ctx, dir, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames")
 	if err != nil {
 		return "git cannot read its uncommitted files: " + err.Error()
@@ -906,6 +918,13 @@ func mainGit(ctx context.Context, dir string, args ...string) (string, error) {
 	defer cancel()
 	out, err := gitTool(ctx, dir, nil, args...)
 	return string(out), err
+}
+
+// mainHolds reports whether origin/main holds ref's commit in the worktree dir, as an ancestor; a git
+// that fails says it does not.
+func mainHolds(ctx context.Context, dir, ref string) bool {
+	_, err := mainGit(ctx, dir, "merge-base", "--is-ancestor", ref, mainRef)
+	return err == nil
 }
 
 // sameDir reports whether two paths name one directory.

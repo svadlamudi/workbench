@@ -424,16 +424,17 @@ const wbutil = (() => {
 
   // mainRepos reads GET /api/workspace/main-status's repos: [{repo, branch, ahead (its own commits,
   // its merges of origin/main left out), merges, behind, uncommitted (its files listed), more (those
-  // past them), pushed, pr, granular, offers, def, note (why it is left alone), fetchError}], offers the
-  // strategies offered it, [{strategy, push}], skip always among them, push what Push when done does
-  // after one (force, push, or '' where it is not offered), and def the one its row starts on.
+  // past them), pushed, pr, prMerged (its PR is merged), granular, offers, def, note (why it is left
+  // alone), fetchError}], offers the strategies offered it, [{strategy, push}], skip always among them,
+  // push what Push when done does after one (force, push, or '' where it is not offered), and def the
+  // one its row starts on.
   function mainRepos(j) {
     return list(j && j.repos).filter(r => r && typeof r === 'object').map(r => {
       const offers = list(r.offers).filter(o => o && Object.hasOwn(STRATEGIES, o.strategy)).map(o => ({ strategy: o.strategy, push: PUSHES.includes(o.push) ? o.push : '' }));
       if (!offers.some(o => o.strategy === 'skip')) offers.push({ strategy: 'skip', push: '' });
       return {
         repo: str(r.name), branch: str(r.branch), ahead: count(r.ahead), merges: count(r.merges), behind: count(r.behind), uncommitted: list(r.uncommitted).map(str), more: count(r.uncommittedMore),
-        pushed: !!r.pushed, pr: str(r.pr), granular: !!r.granular, offers, def: offers.some(o => o.strategy === r.default) ? r.default : 'skip', note: str(r.note), fetchError: str(r.fetchError),
+        pushed: !!r.pushed, pr: str(r.pr), prMerged: !!r.prMerged, granular: !!r.granular, offers, def: offers.some(o => o.strategy === r.default) ? r.default : 'skip', note: str(r.note), fetchError: str(r.fetchError),
       };
     });
   }
@@ -444,9 +445,13 @@ const wbutil = (() => {
     return m ? `PR #${m[1]}` : s ? 'a PR' : '';
   }
 
+  // mergedPR names a repo's PR once it is merged, PR #42; '' while it is not.
+  const mergedPR = r => (r.prMerged ? prLabel(r.pr) || 'its PR' : '');
+
   const offerOf = (r, strategy) => r.offers.find(o => o.strategy === strategy) || null;
-  // movable reports a repo a pull can move: behind origin/main and not left alone.
-  const movable = r => r.def !== 'skip';
+  // movable reports a repo a pull can move: behind origin/main and not left alone (pullmain.go's
+  // mainRepo.movable), though its row starts on Skip where its PR is merged.
+  const movable = r => !r.note && r.behind > 0;
   const uncommittedOf = r => r.uncommitted.length + r.more;
   // offersKey says what a repo is offered and starts on: a choice remembered for it goes once that
   // changes.
@@ -499,11 +504,11 @@ const wbutil = (() => {
   // default without), for example "rebase 3 commits onto origin/main (7 behind), fold conflict fixes
   // into them, then force-push (lease) to me/PROJ-123, updating PR #42". Of a repo up to date
   // only a squash moves the branch, and a push goes when origin's branch differs; a repo left alone
-  // says why.
+  // says why, and Skip of one whose PR is merged, where its row starts, says so.
   function choiceLine(r, c) {
     if (r.note) return `left alone: ${r.note}`;
-    const ch = c && offerOf(r, c.strategy) ? c : { strategy: r.def, push: true }, s = ch.strategy, offer = offerOf(r, s);
-    if (s === 'skip') return r.behind ? `leave it as it is, ${r.behind} behind origin/main` : 'already up to date';
+    const ch = c && offerOf(r, c.strategy) ? c : { strategy: r.def, push: true }, s = ch.strategy, offer = offerOf(r, s), merged = mergedPR(r);
+    if (s === 'skip') return !r.behind ? 'already up to date' : merged ? `leave it as it is: ${merged} is merged, ${r.behind} behind origin/main` : `leave it as it is, ${r.behind} behind origin/main`;
     const moves = r.behind > 0 || s === 'squash', n = moves ? uncommittedOf(r) : 0;
     if (!moves && !pushes(r, ch)) return `already up to date: nothing to ${s}`;
     const one = r.ahead === 1, commits = one ? 'its commit' : plural(r.ahead, 'commit');
@@ -571,13 +576,13 @@ const wbutil = (() => {
   }
 
   // repoFacts is a repo's row in the dialog: its commits ahead of and behind origin/main, its merges of
-  // origin/main, its uncommitted files, and whether its branch was pushed, with its PR; '' for a repo
-  // left alone.
+  // origin/main, its uncommitted files, and whether its branch was pushed, with its PR, merged once it
+  // is; '' for a repo left alone.
   function repoFacts(r) {
     if (r.note) return '';
-    const n = uncommittedOf(r);
+    const n = uncommittedOf(r), merged = mergedPR(r);
     return [`${r.ahead} ahead`, r.merges && `${plural(r.merges, 'merge')} of main`, `${r.behind} behind`, n ? plural(n, 'uncommitted file') : 'nothing uncommitted',
-      r.pushed ? 'pushed' : 'never pushed', prLabel(r.pr)].filter(Boolean).join(' · ');
+      r.pushed ? 'pushed' : 'never pushed', merged ? `${merged} merged` : prLabel(r.pr)].filter(Boolean).join(' · ');
   }
 
   // pullNote says what Pull In does: it types cmd, which sends the rows' choices (picked, pullRepos'),
@@ -597,10 +602,11 @@ const wbutil = (() => {
   }
 
   // behindBadge is the badge of Pull in latest main: {n, commits, text, tip, label}, the repos a pull
-  // can move, those behind origin/main as of the last fetch, 0 for none; the commits they are behind,
-  // which the badge shows with its unit; each one's lag; and what it says to a screen reader.
+  // can move, those behind origin/main as of the last fetch, but those whose PR is merged, which start
+  // on Skip, 0 for none; the commits they are behind, which the badge shows with its unit; each one's
+  // lag; and what it says to a screen reader.
   function behindBadge(repos) {
-    const rs = list(repos).filter(movable), [first, ...rest] = rs;
+    const rs = list(repos).filter(r => movable(r) && !r.prMerged), [first, ...rest] = rs;
     if (!first) return { n: 0, commits: 0, text: '', tip: '', label: '' };
     const commits = rs.reduce((sum, r) => sum + r.behind, 0);
     return {

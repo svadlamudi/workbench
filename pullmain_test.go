@@ -102,6 +102,22 @@ func (m *mainEnv) moveMain(t *testing.T, origin, file string, n int) {
 	git(t, up, "push", "-q", "origin", "main")
 }
 
+// mergePR merges the ticket's branch on origin into origin's main, as GitHub merges its pull request:
+// with a merge commit, after which main holds the branch, or squashed into a commit of main's own,
+// which leaves the branch's commits out of main.
+func (m *mainEnv) mergePR(t *testing.T, origin string, squash bool) {
+	t.Helper()
+	up := filepath.Join(m.up, origin)
+	git(t, up, "fetch", "-q", "origin", mainTestBranch)
+	if squash {
+		git(t, up, "merge", "-q", "--squash", "FETCH_HEAD")
+		git(t, up, "commit", "-q", "-m", "Squashed "+mainTestBranch)
+	} else {
+		git(t, up, "merge", "-q", "--no-ff", "--no-edit", "FETCH_HEAD")
+	}
+	git(t, up, "push", "-q", "origin", "main")
+}
+
 // pushBranch pushes the ticket's branch of a worktree to origin, as an approval's session does.
 func pushBranch(t *testing.T, wt string) {
 	t.Helper()
@@ -363,6 +379,110 @@ func TestMainStatusMerges(t *testing.T) {
 	}
 }
 
+// A repo whose PR is merged starts on skip, offered what it would be otherwise: origin/main holds the
+// branch whose PR the ledger records, as after a merge commit, before a refresh read the PR's state;
+// or the ledger's state says it merged, as after a squash, which leaves the branch's commits out of
+// main. A branch with no PR and no commit of its own still starts on update, and one whose PR is open
+// on rebase, or on merge in a repo of granular_repos. Each counts among the repos a pull can move, and
+// a merged one can still be updated or merged.
+func TestMainStatusPRMerged(t *testing.T) {
+	m := newMainEnv(t)
+	opened := func(name string, commits int, state string) {
+		wt := m.repo(t, name, name)
+		mainCommits(t, wt, "work.txt", name+" work", commits)
+		pushBranch(t, wt)
+		m.repos[name] = ledgerRepo{Branch: mainTestBranch, Worktree: wt, PR: "https://github.com/acme/" + name + "/pull/318", State: state}
+	}
+	opened("web", 1, ledgerPROpen)
+	m.mergePR(t, "web", false)
+	m.moveMain(t, "web", "main.txt", 2)
+	opened("api", 2, ledgerPRMerged)
+	m.mergePR(t, "api", true)
+	m.moveMain(t, "api", "main.txt", 1)
+	opened("worker", 1, ledgerPROpen)
+	m.moveMain(t, "worker", "main.txt", 1)
+	opened("jobs", 1, ledgerPROpen)
+	m.moveMain(t, "jobs", "main.txt", 1)
+	m.repo(t, "docs", "docs")
+	m.moveMain(t, "docs", "main.txt", 1)
+	m.writeLedger(t)
+
+	st := m.status(t, nil)
+	got := reposOf(st.Repos)
+	for _, want := range []mainRepo{
+		{Name: "web", Behind: 3, Pushed: true, PRMerged: true, Offers: offersUpdate, Default: mainSkip},
+		{Name: "api", Granular: true, Ahead: 2, Behind: 2, Pushed: true, PRMerged: true, Offers: offersCommitsPushed, Default: mainSkip},
+		{Name: "worker", Ahead: 1, Behind: 1, Pushed: true, Offers: offersCommitPushed, Default: mainRebase},
+		{Name: "jobs", Granular: true, Ahead: 1, Behind: 1, Pushed: true, Offers: offersCommitPushed, Default: mainMerge},
+		{Name: "docs", Behind: 1, Offers: offersUpdate, Default: mainUpdate},
+	} {
+		r := got[want.Name]
+		if r.Ahead != want.Ahead || r.Behind != want.Behind || r.Pushed != want.Pushed || r.Granular != want.Granular || r.PRMerged != want.PRMerged ||
+			!reflect.DeepEqual(r.Offers, want.Offers) || r.Default != want.Default || r.Note != "" {
+			t.Errorf("%s: %+v\nwant %+v", want.Name, r, want)
+		}
+	}
+	if st.ReposBehind != 5 {
+		t.Errorf("%d repos a pull can move, want 5", st.ReposBehind)
+	}
+	if c := checkChoices(st, map[string]mainChoice{"web": {Strategy: mainUpdate}, "api": {Strategy: mainMerge, Push: true}}); c != nil {
+		t.Errorf("an update and a merge of the merged repos: %+v", c)
+	}
+	if c := checkChoices(st, map[string]mainChoice{"web": {Strategy: mainSkip}, "api": {Strategy: mainSkip}}); c == nil || c.Reason != conflictAllSkipped {
+		t.Errorf("every repo skipped: %+v", c)
+	}
+	rec := call(t, m.mux, "GET", "/api/workspace/main-status?"+url.Values{"workspace": {m.space}, "fetch": {"0"}}.Encode(), nil)
+	if body := rec.Body.String(); strings.Count(body, `"prMerged":true`) != 2 || strings.Contains(body, `"prMerged":false`) {
+		t.Errorf("prMerged as the status answers it: %s", body)
+	}
+}
+
+// A branch with nothing origin/main lacks is a merged PR only where origin/main also holds its ref of
+// origin, the PR's head as the last push left it, and the ledger does not say the PR closed. A branch
+// started again from origin/main while its PR is open, or after it closed, starts on update as any
+// branch with no commit of its own. Once GitHub deleted a merged branch and a fetch pruned its ref of
+// origin, HEAD alone tells.
+func TestMainStatusPRMergedByOrigin(t *testing.T) {
+	m := newMainEnv(t)
+	opened := func(name, state string) string {
+		wt := m.repo(t, name, name)
+		mainCommits(t, wt, "work.txt", name+" work", 1)
+		pushBranch(t, wt)
+		m.repos[name] = ledgerRepo{Branch: mainTestBranch, Worktree: wt, PR: "https://github.com/acme/" + name + "/pull/318", State: state}
+		return wt
+	}
+	web := opened("web", ledgerPROpen)
+	git(t, web, "reset", "-q", "--hard", mainRef)
+	m.moveMain(t, "web", "main.txt", 2)
+	api := opened("api", ledgerPRClosed)
+	git(t, api, "push", "-q", "origin", "--delete", mainTestBranch)
+	git(t, api, "reset", "-q", "--hard", mainRef)
+	m.moveMain(t, "api", "main.txt", 1)
+	opened("worker", ledgerPROpen)
+	m.mergePR(t, "worker", false)
+	git(t, filepath.Join(m.up, "worker"), "push", "-q", "origin", "--delete", mainTestBranch)
+	git(t, filepath.Join(m.src, "worker"), "fetch", "-q", "--prune", "origin")
+	m.moveMain(t, "worker", "main.txt", 1)
+	m.writeLedger(t)
+
+	st := m.status(t, nil)
+	got := reposOf(st.Repos)
+	for _, want := range []mainRepo{
+		{Name: "web", Behind: 2, Pushed: true, Offers: offersUpdate, Default: mainUpdate},
+		{Name: "api", Granular: true, Behind: 1, Pushed: true, Offers: offersUpdate, Default: mainUpdate},
+		{Name: "worker", Behind: 2, Pushed: true, PRMerged: true, Offers: offersUpdate, Default: mainSkip},
+	} {
+		r := got[want.Name]
+		if r.Ahead != want.Ahead || r.Merges != want.Merges || r.Behind != want.Behind || r.Pushed != want.Pushed || r.Granular != want.Granular ||
+			r.PRMerged != want.PRMerged || !reflect.DeepEqual(r.Offers, want.Offers) || r.Default != want.Default || r.Note != "" {
+			t.Errorf("%s: %+v\nwant %+v", want.Name, r, want)
+		}
+	}
+	if st.ReposBehind != 3 {
+		t.Errorf("%d repos a pull can move, want 3", st.ReposBehind)
+	}
+}
+
 // A fetch that fails, or runs out of time, says why on its repo, whose status stays as the last fetch
 // left origin/main.
 func TestMainStatusFetchFails(t *testing.T) {
@@ -616,7 +736,8 @@ func TestPullMainChoices(t *testing.T) {
 	}
 }
 
-// The offers of a repo by its state, and the one its row starts on.
+// The offers of a repo by its state, and the one its row starts on: skip for one whose PR is merged,
+// offered what it would be otherwise.
 func TestMainOffers(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -638,6 +759,11 @@ func TestMainOffers(t *testing.T) {
 		{"no commit of its own", mainRepo{Behind: 5}, offersUpdate, mainUpdate},
 		{"no commit of its own, pushed", mainRepo{Behind: 5, Pushed: true}, offersUpdate, mainUpdate},
 		{"granular, no commit of its own", mainRepo{Granular: true, Behind: 5, Pushed: true}, offersUpdate, mainUpdate},
+		{"its PR merged into main", mainRepo{Behind: 42, Pushed: true, PRMerged: true}, offersUpdate, mainSkip},
+		{"its PR squashed into main", mainRepo{Ahead: 1, Behind: 42, Pushed: true, PRMerged: true}, offersCommitPushed, mainSkip},
+		{"granular, its PR squashed into main", mainRepo{Granular: true, Ahead: 2, Behind: 5, Pushed: true, PRMerged: true}, offersCommitsPushed, mainSkip},
+		{"its PR merged, up to date", mainRepo{Pushed: true, PRMerged: true}, offersUpdate, mainSkip},
+		{"its PR merged, left alone", mainRepo{Note: "a rebase is in progress", Behind: 3, PRMerged: true}, offersSkip, mainSkip},
 	} {
 		if offers, def := mainOffers(tc.r); !reflect.DeepEqual(offers, tc.offers) || def != tc.def {
 			t.Errorf("%s: %v, %s; want %v, %s", tc.name, offers, def, tc.offers, tc.def)
