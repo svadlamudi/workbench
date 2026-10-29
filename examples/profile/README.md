@@ -22,8 +22,13 @@ To Do → In Progress → In Review → Ready to Ship, then Released.
    from the copy. Its `jira_rest.token_command` names a script of yours that prints your Jira API
    token; on a Mac, a Keychain item can hold the token instead (README › Jira writes). Its
    `operations` name Acme's skills: unless you have skills of those names, delete `operations`, or
-   an entry of it, to have Workbench type its built-in prompts, which need no skill.
-3. Check both: `workbench -check-config` prints `ok`, or each problem with its file and key.
+   an entry of it, to have Workbench type its built-in prompts, which need no skill. Its
+   `agent_plugins` gives every Claude agent Acme's Claude Code plugin `acme-observability`, whose
+   skill and MCP servers read the logs: name the plugins you installed with Claude Code whose tools
+   only read, or delete the key.
+3. Check both: `workbench -check-config` prints `ok`, or each problem with its file and key; then,
+   for `agent_plugins`, what each plugin comes to: `acme-observability` shows as left out until you
+   install a plugin of that name, or delete the key.
 4. Restart Workbench: it reads the profile as it starts.
 
 `workbench -print-config` prints every setting in effect and where it comes from (`default`,

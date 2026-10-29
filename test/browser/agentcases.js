@@ -8,7 +8,8 @@
 // page), a write being applied elsewhere shown as Applying… until its outcome is in, a write whose
 // answer got lost, the cards that offer no Apply where GitHub or Workbench would refuse them, the
 // proposals the page refuses, told the agent with the next question, the page told to read again
-// what changed, and the overseer's cards beside Today. It writes {cases: [{label, ok, got, want}],
+// what changed, and the overseer's cards beside Today, with its answer's tool calls: its reads
+// through Workbench's gate, a skill and an MCP tool. It writes {cases: [{label, ok, got, want}],
 // error} into #out.
 (async () => {
   const OUT = { cases: [] };
@@ -269,6 +270,12 @@
     await until(() => cards().length === 1 && /bob/.test(text(card(0).querySelector('.ag-rows'))));
     check('beside Today the overseer\'s writes are cards too', [text(card(0).querySelector('.ag-card-title')), tags(card(0)), buttons(card(0))],
       ['Comment on acme/api#175', ['GitHub'], ['Add Comment', 'Dismiss']]);
+    const tools = pane.querySelector('.ag-tools');
+    check('an answer sums up its reads of GitHub and Jira, the skills it loaded and the MCP tools it queried', text(tools && tools.querySelector('summary')),
+      'Read Jira once, read GitHub twice, loaded 1 skill, queried 1 tool');
+    check('each call says what it did, a read through the gate without the gate\'s path', [...pane.querySelectorAll('.ag-tool-list .wt-tool')].map(text), [
+      'Reading GitHub: search prs \'review-requested:@me is:open\'', 'Reading GitHub: pr view 175 -R acme/api --comments', 'Reading Jira: jira workitem get PROJ-1040',
+      'Loading the skill acme-observability:logs', 'search on logs (acme-observability): “error 502 api”']);
   }
 
   // write puts the findings so far in #out, so that a page stopped short shows where

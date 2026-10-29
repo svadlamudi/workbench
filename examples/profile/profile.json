@@ -4,6 +4,7 @@
   "space_local_files": ["web/node_modules", "go.work", "go.work.sum"],
   "brief_ref": "notes/{key}-brief.md",
   "granular_repos": ["api", "worker"],
+  "agent_plugins": ["acme-observability"],
   "operations": {
     "ticket": "/ticket",
     "approve": ["/commit", "/draft-pr"],

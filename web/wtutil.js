@@ -125,11 +125,56 @@ const wtutil = (() => {
   // and the root itself becomes ".".
   function toolDetail(detail, root) {
     let s = detail;
-    if (s && typeof s === 'object') s = s.file_path || s.pattern || s.command || s.path || s.query || s.url || s.description || '';
+    if (s && typeof s === 'object') s = s.file_path || s.pattern || s.command || s.skill || s.path || s.query || s.url || s.description || '';
     s = str(s).replace(/\s+/g, ' ').trim();
     const r = str(root).replace(/\/+$/, '');
     if (r) s = s.replace(new RegExp(r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/|(?=[\\s"\'`;)]|$))', 'g'), m => (m.endsWith('/') ? '' : '.'));
     return clip(s, DETAIL_MAX);
+  }
+
+  // mcpTool reads an MCP tool's name, mcp__<server>__<tool>, a plugin's server being
+  // plugin_<plugin>_<server> as agentplugins.go's agentMCPRule names it, the plugin's name taken to
+  // hold no _ (Claude Code's plugins are named in kebab-case): {tool, server, plugin}, plugin '' for
+  // a server of no plugin; null for any other name.
+  function mcpTool(name) {
+    const m = /^mcp__(.+?)__(.+)$/.exec(str(name));
+    if (!m) return null;
+    const p = /^plugin_([^_]+)_(.+)$/.exec(m[1]);
+    return p ? { tool: m[2], server: p[2], plugin: p[1] } : { tool: m[2], server: m[1], plugin: '' };
+  }
+
+  // MCP_FIELDS are the fields of an MCP tool's input that tell best what a call asks, the most telling
+  // first, as walkthrough.go's mcpDetail picks them; MCP_SHORT is the longest value taken for want of
+  // them.
+  const MCP_FIELDS = ['query', 'jql', 'sql', 'q', 'key', 'id', 'number', 'repo', 'path'];
+  const MCP_SHORT = 80;
+
+  // mcpDetail is what an MCP tool's call asks, out of its input: the first of MCP_FIELDS it gives a
+  // string or a number, else the first short one; '' for none.
+  function mcpDetail(input) {
+    if (!isObj(input)) return '';
+    const scalar = v => (typeof v === 'string' ? v.trim() : typeof v === 'number' && isFinite(v) ? String(v) : '');
+    const told = MCP_FIELDS.map(k => scalar(input[k])).find(Boolean);
+    return told || Object.values(input).map(scalar).find(s => s && [...s].length <= MCP_SHORT) || '';
+  }
+
+  // mcpLine says what an MCP tool's call does: "search on logs (acme-observability): “error 502 api”",
+  // the plugin left out when it is named as its server.
+  function mcpLine(t, d) {
+    const plugin = t.plugin && t.plugin !== t.server ? ` (${t.plugin})` : '';
+    return `${t.tool} on ${t.server}${plugin}` + (d ? `: “${d}”` : '');
+  }
+
+  // GATE_SYSTEMS name what a read through Workbench's gate reads, by the program it runs.
+  const GATE_SYSTEMS = { twg: 'Jira', gh: 'GitHub' };
+
+  // gateRead reads a command that runs a read through Workbench's gate, <workbench> agent-read twg|gh
+  // <read> (agentreads.go): {system, read}, the read without the binary's path; null for any other
+  // command.
+  function gateRead(detail) {
+    const s = str(detail && typeof detail === 'object' ? detail.command : detail).replace(/\s+/g, ' ').trim();
+    const m = /^(?:"[^"]*"|'[^']*'|\S+) agent-read (twg|gh)(?: (.*))?$/.exec(s);
+    return m ? { system: GATE_SYSTEMS[m[1]], read: m[2] || '' } : null;
   }
 
   // searchScope says where a search looked, from a tool event's path and glob: " in *.go files
@@ -148,30 +193,49 @@ const wtutil = (() => {
     Glob: (d, scope) => (d ? 'Finding files matching ' + d : 'Finding files') + scope,
     LS: d => (d ? 'Listing ' + d : 'Listing files'),
     Bash: d => (d ? 'Running ' + d : 'Running a command'),
+    Skill: d => (d ? 'Loading the skill ' + d : 'Loading a skill'),
   };
 
-  // toolLine says what a tool call does, e.g. "Reading server/x.go", "Running git diff main" or,
-  // with where ({path, glob} of its event), "Searching for “TODO” in *.go files under api".
+  // toolLine says what a tool call does, e.g. "Reading server/x.go", "Running git diff main",
+  // "Reading Jira: jira workitem get PROJ-123" (a read through Workbench's gate), "search on logs
+  // (acme-observability): “error 502 api”" (an MCP tool's call, its detail what the server picked out
+  // of its input, or the input itself) or, with where ({path, glob} of its event), "Searching for
+  // “TODO” in *.go files under api".
   function toolLine(name, detail, root, where) {
+    const mcp = mcpTool(name);
+    if (mcp) return mcpLine(mcp, toolDetail(isObj(detail) ? mcpDetail(detail) : detail, root));
+    const gate = name === 'Bash' ? gateRead(detail) : null;
+    if (gate) return `Reading ${gate.system}` + (gate.read ? ': ' + toolDetail(gate.read, root) : '');
     const d = toolDetail(detail, root);
     const line = TOOL_LINES[name];
     return line ? line(d, searchScope(where, root)) : [name || 'Working', d].filter(Boolean).join(': ');
   }
 
-  // toolSummary sums up an answer's tool calls once it is done: "Read 2 files, searched once".
+  // times words how often something was done: once, twice, 3 times.
+  const times = n => (n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times');
+
+  // toolSummary sums up an answer's tool calls once it is done: "Read 2 files, searched once, read
+  // Jira twice, loaded 1 skill, queried 3 tools", the files, skills and MCP tools each counted once.
   function toolSummary(log) {
-    const read = new Set();
+    const read = new Set(), skills = new Set(), queried = new Set(), gate = { Jira: 0, GitHub: 0 };
     let search = 0, run = 0, other = 0;
     for (const l of log || []) {
       if (!l || l.kind !== 'tool') continue;
+      const g = l.name === 'Bash' ? gateRead(l.detail) : null;
       if (l.name === 'Read' || l.name === 'NotebookRead') read.add(toolDetail(l.detail));
       else if (l.name === 'Grep' || l.name === 'Glob' || l.name === 'LS') search++;
+      else if (g) gate[g.system]++;
       else if (l.name === 'Bash') run++;
+      else if (l.name === 'Skill') skills.add(toolDetail(l.detail));
+      else if (mcpTool(l.name)) queried.add(l.name);
       else other++;
     }
     const parts = [];
     if (read.size) parts.push('read ' + plural(read.size, 'file'));
-    if (search) parts.push('searched ' + (search === 1 ? 'once' : search + ' times'));
+    if (search) parts.push('searched ' + times(search));
+    for (const [system, n] of Object.entries(gate)) if (n) parts.push(`read ${system} ${times(n)}`);
+    if (skills.size) parts.push('loaded ' + plural(skills.size, 'skill'));
+    if (queried.size) parts.push('queried ' + plural(queried.size, 'tool'));
     if (run) parts.push('ran ' + plural(run, 'command'));
     if (other) parts.push('used ' + plural(other, 'other tool'));
     const s = parts.join(', ');
@@ -453,7 +517,7 @@ const wtutil = (() => {
   }
 
   return {
-    LOG_MAX, AGENTS, CODE, sseParser, parseEvent, replayFilter, newRun, fold, toolDetail, toolLine, toolSummary, narration, closeFence, elapsed,
+    LOG_MAX, AGENTS, CODE, sseParser, parseEvent, replayFilter, newRun, fold, toolDetail, mcpTool, mcpDetail, gateRead, toolLine, toolSummary, narration, closeFence, elapsed,
     findRefs, normPath, resolveRefs, resolveRef, codeTarget, walkTarget, walkAbout, walkQuery, sameWalk, talksOf, belongs, stepContext, jobId, runningOf, currentOf, errorText,
     keepChat, sameConversation,
     agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel, modelChoices, runOf, runLabel, walkSettings, walkPick,

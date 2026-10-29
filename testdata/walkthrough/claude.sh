@@ -1,6 +1,7 @@
 #!/bin/sh
 # A stand-in for claude -p --output-format stream-json. It logs its directory and arguments to
-# $WT_LOG (fields end in \037, calls in \036) and its pid to $WT_PIDS, then plays the canned stream
+# $WT_LOG (fields end in \037, calls in \036), its pid to $WT_PIDS and its ENABLE_CLAUDEAI_MCP_SERVERS
+# to $WT_LOG.connectors, then plays the canned stream
 # next to it that its prompt asks for, with @SESSION@ and @ROOT@ filled in. Like claude started by
 # an interactive login shell, it prints terminal escapes before its first line and a warning on stderr.
 #   WT_GENERATE, WT_FIX, WT_FINISH  the stream for a new walkthrough, for fixing one and for finishing
@@ -13,6 +14,7 @@
 here=$(dirname "$0")
 { printf 'cwd=%s\037' "$PWD"; printf '%s\037' "$@"; printf '\036'; } >> "$WT_LOG"
 if [ -n "${WT_PIDS:-}" ]; then echo $$ >> "$WT_PIDS"; fi
+printf '%s' "${ENABLE_CLAUDEAI_MCP_SERVERS-unset}" > "$WT_LOG.connectors"
 session= resume= prompt=
 while [ $# -gt 0 ]; do
 	case "$1" in

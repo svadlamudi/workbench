@@ -1,7 +1,8 @@
 #!/bin/sh
 # A stand-in for claude -p --output-format stream-json, for the agent's tests. It logs its
-# directory and arguments to $AG_LOG (fields end in \037, calls in \036), and the GH_BROWSER the
-# commands it runs would get to $AG_LOG.browser, then plays a canned stream next to it with
+# directory and arguments to $AG_LOG (fields end in \037, calls in \036), the GH_BROWSER the
+# commands it runs would get to $AG_LOG.browser and its ENABLE_CLAUDEAI_MCP_SERVERS to
+# $AG_LOG.connectors, then plays a canned stream next to it with
 # @SESSION@ and @ROOT@ filled in. Like claude started by an interactive shell, it prints terminal
 # escapes before its first line and a warning on stderr.
 #   AG_STREAM       the stream to play: answer (the default), error, or crash (fail at once)
@@ -11,6 +12,7 @@
 here=$(dirname "$0")
 { printf 'cwd=%s\037' "$PWD"; printf '%s\037' "$@"; printf '\036'; } >> "$AG_LOG"
 printf '%s' "${GH_BROWSER-unset}" > "$AG_LOG.browser"
+printf '%s' "${ENABLE_CLAUDEAI_MCP_SERVERS-unset}" > "$AG_LOG.connectors"
 session= resume=
 while [ $# -gt 0 ]; do
 	case "$1" in

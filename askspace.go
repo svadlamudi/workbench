@@ -269,7 +269,7 @@ func askspaceRoot(spaces, root string) (askspaceMark, bool) {
 }
 
 // askspacePR reports whether root is a PR space of spaces (askspaceRoot), whose code is the PR
-// author's: a walkthrough's claude gets no shell there (walkthrough.go).
+// author's: a walkthrough's claude runs no git there (walkthrough.go).
 func askspacePR(spaces, root string) bool {
 	m, ok := askspaceRoot(spaces, root)
 	return ok && m.Kind == askspaceKindPR

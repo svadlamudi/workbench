@@ -64,7 +64,7 @@ func TestLoadConfig_CreatesTheFile(t *testing.T) {
 	text := readText(t, path)
 	for _, key := range []string{"hosts", "max_gopls", "tmux_socket", "ticket_cwd", "spaces_dir", "tickets_dir", "claude_sessions_dir", "claude_projects_dir", "allow_remote_terminals", "ticket_command", "refresh_every", "terminal_claude_cmd", "terminal_codex_cmd", "day_start", "task_model", "jira_rest", "artifact_dirs", "granular_repos",
 		"docs_dir", "ticket_cli", "login_shell", "clones_dir", "ticket_reads", "space_docs_folder", "space_local_files", "brief_ref", "texts", "operations", "dev_env",
-		"jira_workflow", "jira_fields", "pr_announce", "examples", "profile_dir"} {
+		"jira_workflow", "jira_fields", "pr_announce", "examples", "profile_dir", "agent_plugins", "claude_config_dir"} {
 		if strings.Contains(text, `"`+key+`"`) {
 			t.Errorf("new config has %s:\n%s", key, text)
 		}

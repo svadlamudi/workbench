@@ -15,10 +15,11 @@ import (
 	"syscall"
 )
 
-// The reads of Jira and GitHub that the board's and the Today page's agent may run while each is
-// on, beside the ticket tool's reads (agentAllowed): twg's commands that only read (agentJiraReads,
-// none of them a write by twg help describe) and gh's (agentGitHubReads). The agent runs neither
-// program itself, only Workbench's gate, the running binary's agent-read (runAgentRead):
+// The reads of Jira and GitHub that every claude agent with tools may run while each is on (the
+// board's and the Today page's beside the ticket tool's reads, agentAllowed; agentKitOf): twg's
+// commands that only read (agentJiraReads, none of them a write by twg help describe) and gh's
+// (agentGitHubReads). The agent runs neither program itself, only Workbench's gate, the running
+// binary's agent-read (runAgentRead):
 // <workbench> agent-read twg <read words> [options], or gh. Claude gets the gate with each read's
 // program and words as the Bash rule of a prefix, any arguments after it (agentReadRules), and no
 // rule runs twg or gh. A rule matches a

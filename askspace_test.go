@@ -574,7 +574,7 @@ func TestAskspacePRRef(t *testing.T) {
 }
 
 // A space made before the rename to Workbench, its marker and its PR's ref under their names of then,
-// is a space all the same: a PR space, whose walkthroughs get no shell and whose fork is its base, and
+// is a space all the same: a PR space, whose walkthroughs run no git and whose fork is its base, and
 // whose head the old ref holds, so that it cleans up without Force, taking its marker and that ref
 // along. Opened again, it is brought up to date under the new names, and its clean up takes both refs.
 func TestAskspaceLegacyNames(t *testing.T) {

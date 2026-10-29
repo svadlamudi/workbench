@@ -763,6 +763,7 @@ func (s *server) printedConfig() map[string]configEntry {
 			PastMerged: w.past, StagedStatus: w.staged},
 		"profile_dir": c.profileAt, "walkthrough_timeout": c.walkthroughTimeout().String(), "auto_walkthrough": c.autoWalkthrough(),
 		"day_start": c.dayStartText(), "task_model": c.taskModel(), "jira_rest": c.jiraREST(),
+		"agent_plugins": orEmpty(c.AgentPlugins), "claude_config_dir": c.claudeConfigDir(""),
 	}
 	out := map[string]configEntry{}
 	v := reflect.ValueOf(c).Elem()

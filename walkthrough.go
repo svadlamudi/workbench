@@ -42,13 +42,13 @@ import (
 //     answer?, topic?}, what that one writes. mode code tours the code an answer of a question's
 //     conversation of the workspace is about (question.go), with no diff: conversation names it and
 //     answer its message, else its last answer that came whole; 404 for a conversation of another
-//     workspace or none, 409 for one with no such answer. Its claude reads and searches alone, no
-//     shell, and codex searches no web; its job's answers name the answer and its topic, the question
-//     it answers, and it answers 200 {current} while that answer's walkthrough has its steps' files
-//     unchanged. Each answer's walkthrough of code is recorded apart from the changes' and from the
-//     other answers', so that none replaces another. Asked with changed, as `workbench walkthrough`
-//     asks (walkcmd.go), it writes a walkthrough of the changes alone: 409 {error} for a workspace
-//     without changes, which would get a tour of its code.
+//     workspace or none, 409 for one with no such answer. Its claude reads and searches, its shell
+//     the gate's reads of Jira and GitHub alone, and codex searches no web; its job's answers name
+//     the answer and its topic, the question it answers, and it answers 200 {current} while that
+//     answer's walkthrough has its steps' files unchanged. Each answer's walkthrough of code is
+//     recorded apart from the changes' and from the other answers', so that none replaces another.
+//     Asked with changed, as `workbench walkthrough` asks (walkcmd.go), it writes a walkthrough of the
+//     changes alone: 409 {error} for a workspace without changes, which would get a tour of its code.
 //   - POST /api/walkthrough/finish {project} has the project's run that walkthrough_timeout cut off
 //     last write its walkthrough now, from what it read, in its conversation: 202 {job, kind}, a
 //     generation's job; 409 {error} without such a run, 409 {job, kind} while a generation runs.
@@ -161,11 +161,15 @@ var (
 	// that only look. With --permission-mode dontAsk everything else is refused.
 	walkAllowed = []string{"Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
 		"Bash(git status:*)", "Bash(git merge-base:*)", "Bash(git rev-parse:*)"}
-	// walkPRAllowed are the tools of claude in a PR space (askspace.go), its only ones: reading and
-	// searching, no shell. Its code, CLAUDE.md files among it, is the PR author's, and git diff, log
-	// and show write any file their --output names; the PR's diff is in the prompt.
+	// walkPRAllowed are the tools of claude in a PR space (askspace.go): reading and searching, and no
+	// git, its shell the gate's reads of Jira and GitHub alone (walkKit). Its code, CLAUDE.md files
+	// among it, is the PR author's, and git diff, log and show write any file their --output names; the
+	// PR's diff is in the prompt.
 	walkPRAllowed = []string{"Read", "Grep", "Glob"}
 	walkDenied    = []string{"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"}
+	// walkPRDenied are refused in a walkthrough without a shell: walkDenied's, and the shell, which a
+	// skill's grant would otherwise run, but for the gate's reads (walkKit).
+	walkPRDenied = append(slices.Clone(walkDenied), "Bash")
 	// walkScript starts claude, or codex, as the ticket sessions start claude, from an interactive
 	// login shell, whose files may export CLAUDE_CONFIG_DIR, without which claude reads another
 	// config. Its stdout may carry the shell's terminal escapes ahead of the agent's first line.
@@ -1328,6 +1332,10 @@ type walkTurn struct {
 	timeout time.Duration
 	started string // the status once the agent is up
 	noShell bool   // a PR space's turn, or a walkthrough of code's: claude's tools are walkPRAllowed
+	// What claude's turn loads (agentplugins.go): the plugins of agent_plugins, and the file of the
+	// settings it forwards ("" for none).
+	plugins  []agentPlugin
+	settings string
 }
 
 // walkResult is how a turn ended: the conversation's id and the final answer, and what claude's
@@ -1353,29 +1361,59 @@ func (e walkTimeout) Error() string {
 }
 
 // walkArgs is claude's command line for a turn: print mode streaming JSON with partial messages,
-// read-only tools (no shell in a PR space, nor for a walkthrough of code), no MCP servers, no
-// permission prompts, the run's model and effort, and the walkthrough rules of its mode. The model
-// and effort go before the tool lists, which would take them for theirs, and the prompt last as
-// claudePrompt puts it.
+// restricted, read-only tools (no shell in a PR space, nor for a walkthrough of code, but for the
+// reads of Jira and GitHub through the gate) and the plugins (walkKit), no permission prompts, the
+// run's model, effort and settings, and claude's walkthrough rules of its mode (walkClaudeRules). The
+// model and effort go before the lists of folders and tools, which would take them for theirs, and the
+// prompt last as claudePrompt puts it.
 func walkArgs(cfg *config, t walkTurn) []string {
 	session := "--session-id"
 	if t.resume {
 		session = "--resume"
 	}
-	tools, allowed := "Read,Grep,Glob,Bash", walkAllowed
-	if t.noShell {
-		tools, allowed = strings.Join(walkPRAllowed, ","), walkPRAllowed
-	}
-	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", session, t.sessionID,
-		"--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", tools}
+	k := walkKit(cfg, t.noShell, t.plugins)
+	args := append([]string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", session, t.sessionID},
+		k.permissions("--permission-mode", "dontAsk")...)
 	if t.model != "" {
 		args = append(args, "--model", t.model)
 	}
-	args = append(args, effortArgs(t.effort)...)
-	args = append(append(args, "--allowedTools"), allowed...)
-	args = append(append(args, "--disallowedTools"), walkDenied...)
-	return claudePrompt(append(args, "--append-system-prompt", walkSystemPromptOf(cfg, t.Mode)), t.prompt, len(t.images) > 0)
+	args = append(append(args, agentEffortArgs(t.effort, t.settings)...), k.pluginArgs()...)
+	args = append(append(args, "--allowedTools"), k.allowed...)
+	args = append(append(args, "--disallowedTools"), k.denied...)
+	return claudePrompt(append(args, "--append-system-prompt", walkClaudeRules(cfg, t.Mode, t.noShell, k)), t.prompt, len(t.images) > 0)
 }
+
+// walkKit is what a walkthrough's claude may use: reading, searching and git's reads (walkAllowed), or
+// without a shell (noShell) reading and searching alone (walkPRAllowed, walkPRDenied); the reads of
+// Jira and GitHub through the gate while either is on, which bring the shell for the gate alone; and
+// the plugins.
+func walkKit(cfg *config, noShell bool, plugins []agentPlugin) agentKit {
+	if noShell {
+		return agentKitOf(walkPRAllowed, walkPRAllowed, walkPRDenied, agentGateRules(cfg), plugins)
+	}
+	return agentKitOf([]string{"Read", "Grep", "Glob", "Bash"}, walkAllowed, walkDenied, agentGateRules(cfg), plugins)
+}
+
+// walkClaudeRules are claude's walkthrough rules of mode (walkSystemPromptOf, which codex gets as
+// they are), with what else its kit lets it read: Jira and GitHub through the gate while either is on
+// (agentGateText), and the plugins (agentPluginsText).
+func walkClaudeRules(cfg *config, mode string, noShell bool, k agentKit) string {
+	rules := walkSystemPromptOf(cfg, mode)
+	before, nothingElse := walkGitReads, "anything else"
+	if noShell {
+		before, nothingElse = "", "any other command: no git"
+	}
+	if gate := agentGateText(agentReachOf(cfg), before, nothingElse); gate != "" {
+		rules += "\n\nBesides reading the code, you may " + agentFill(cfg, gate)
+	}
+	if text := agentPluginsText(k); text != "" {
+		rules += "\n\n" + text
+	}
+	return rules
+}
+
+// walkGitReads are the commands of walkAllowed as walkClaudeRules names them.
+const walkGitReads = "git diff, git log, git show, git status, git merge-base and git rev-parse, which only look"
 
 // turn runs a turn in the project's directory with the run's agent, claude without a shell in a PR
 // space and for a walkthrough of code, which only reads. A conversation it resumed has begun,
@@ -1394,14 +1432,16 @@ func (wt *walkthroughs) turn(ctx context.Context, j *walkJob, t walkTurn) (walkR
 }
 
 // claude runs a turn with claude -p, walkthroughCmd in its place, its images read again and sent on
-// stdin with the prompt.
+// stdin with the prompt, restricted with the plugins and the settings agentplugins.go gives it.
 func (wt *walkthroughs) claude(ctx context.Context, j *walkJob, t walkTurn) (walkResult, error) {
-	stdin, err := agentClaudeInput(wt.s.cfg, t.prompt, t.images)
+	cfg := wt.s.cfg
+	stdin, err := agentClaudeInput(cfg, t.prompt, t.images)
 	if err != nil {
 		return walkResult{}, err
 	}
-	return runClaude(ctx, j, claudeRun{argv: slices.Concat(wt.launch, wt.s.cfg.walkthroughCmd(), walkArgs(wt.s.cfg, t)), dir: t.root,
-		env: wt.env, timeout: t.timeout, started: t.started, sessionID: t.sessionID, stdin: stdin})
+	t.plugins, t.settings = agentReachLoad(cfg, wt.env, t.effort)
+	return runClaude(ctx, j, claudeRun{argv: slices.Concat(wt.launch, cfg.walkthroughCmd(), walkArgs(cfg, t)), dir: t.root,
+		env: agentTurnEnv(wt.env, cfg.path), timeout: t.timeout, started: t.started, sessionID: t.sessionID, stdin: stdin})
 }
 
 // codex runs a turn as the agent's Codex turns run: codex exec in its read-only sandbox, codex_cmd
@@ -1682,16 +1722,22 @@ func (st *walkStream) text(message, s string) {
 	st.job.emit(walkEvent{Type: "text", Delta: s})
 }
 
-// toolEvent sums up a tool call for the progress list: its detail is the file read, the command run
-// or the pattern searched for, and a search also tells where it looked, from the workspace root (not
-// for the root itself), and its glob.
+// toolEvent sums up a tool call for the progress list: its detail is the file read, the command run,
+// the pattern searched for, the skill loaded or what an MCP tool is asked (mcpDetail), and a search
+// also tells where it looked, from the workspace root (not for the root itself), and its glob.
 func toolEvent(root, name string, input json.RawMessage) walkEvent {
+	ev := walkEvent{Type: "tool", Name: name}
+	if strings.HasPrefix(name, "mcp__") {
+		ev.Detail = textSnippet(mcpDetail(input))
+		return ev
+	}
 	var in struct {
 		FilePath string `json:"file_path"`
 		Command  string `json:"command"`
 		Pattern  string `json:"pattern"`
 		Path     string `json:"path"`
 		Glob     string `json:"glob"`
+		Skill    string `json:"skill"`
 	}
 	_ = json.Unmarshal(input, &in)
 	rel := func(path string) string {
@@ -1700,8 +1746,9 @@ func toolEvent(root, name string, input json.RawMessage) walkEvent {
 		}
 		return path
 	}
-	ev := walkEvent{Type: "tool", Name: name}
 	switch {
+	case name == "Skill": // the skill's name, which some versions of Claude Code call its command
+		ev.Detail = textSnippet(cmp.Or(in.Skill, in.Command))
 	case in.FilePath != "":
 		ev.Detail = textSnippet(rel(in.FilePath))
 	case in.Command != "":
@@ -1713,6 +1760,56 @@ func toolEvent(root, name string, input json.RawMessage) walkEvent {
 		}
 	}
 	return ev
+}
+
+// mcpFields are the fields of an MCP tool's input that tell best what a call asks, the most telling
+// first; web/wtutil.js picks by the same.
+var mcpFields = []string{"query", "jql", "sql", "q", "key", "id", "number", "repo", "path"}
+
+// mcpShort is the most runes of a value that mcpDetail takes for want of mcpFields.
+const mcpShort = 80
+
+// mcpDetail is what an MCP tool's call asks, out of its input: the first of mcpFields it gives a
+// string or a number, else the first short one in the input's order; "" for none. Objects, lists,
+// booleans and empty strings say nothing.
+func mcpDetail(input json.RawMessage) string {
+	dec := json.NewDecoder(bytes.NewReader(input))
+	dec.UseNumber()
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return ""
+	}
+	fields, first := map[string]string{}, ""
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			break
+		}
+		var v any
+		if dec.Decode(&v) != nil {
+			break
+		}
+		var s string
+		switch v := v.(type) {
+		case string:
+			s = strings.TrimSpace(v)
+		case json.Number:
+			s = v.String()
+		}
+		if s == "" {
+			continue
+		}
+		key, _ := t.(string)
+		fields[key] = s
+		if first == "" && utf8.RuneCountInString(s) <= mcpShort {
+			first = s
+		}
+	}
+	for _, k := range mcpFields {
+		if s, ok := fields[k]; ok {
+			return s
+		}
+	}
+	return first
 }
 
 // lineWriter calls line with each line written to it, without the newline.

@@ -178,6 +178,12 @@ type config struct {
 	DayStart string `json:"day_start,omitempty"`
 	// The model claude tidies a task typed on the Today page with, at low effort; "" is Haiku 5.5.
 	TaskModel string `json:"task_model,omitempty"`
+	// The Claude Code plugins every claude agent of the Agent tab and of the walkthroughs loads: an
+	// installed plugin's name, name@marketplace, or a plugin's folder (agentplugins.go).
+	AgentPlugins []string `json:"agent_plugins,omitzero"`
+	// Claude Code's config folder, which holds its installed plugins and the settings whose model the
+	// agents keep; "" is ~/.claude. It matches the CLAUDE_CONFIG_DIR the login shell exports, if any.
+	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
 	// The Jira site whose REST API a start moves issues onto their board through itself, as twg has no
 	// command for it since 1.3.8, and how it gets the API token it signs in with; nil stops a start
 	// at an issue in its board's backlog.
@@ -675,12 +681,13 @@ func (c *config) checkSettings() []error {
 	check("granular_repos", err)
 	check("login_shell", checkLoginShell(c.LoginShell))
 	for _, p := range [][2]string{{"clones_dir", c.ClonesDir}, {"spaces_dir", c.SpacesDir}, {"ticket_cwd", c.TicketCwd}, {"tickets_dir", c.TicketsDir},
-		{"docs_dir", c.DocsDir}, {"ticket_cli", c.TicketCLI}} {
+		{"docs_dir", c.DocsDir}, {"ticket_cli", c.TicketCLI}, {"claude_config_dir", c.ClaudeConfigDir}} {
 		if key, value := p[0], p[1]; value != "" && !filepath.IsAbs(expandHome(value)) {
 			check(key, fmt.Errorf("%s %q is not an absolute path (~ for the home folder)", key, value))
 		}
 	}
 	check("ticket_reads", c.checkTicketReads())
+	check("agent_plugins", checkAgentPlugins(c.AgentPlugins))
 	check("space_docs_folder", checkSpaceDocsFolder(c.SpaceDocsFolder))
 	check("space_local_files", checkSpaceLocalFiles(c.SpaceLocalFiles))
 	check("brief_ref", checkTemplate("brief_ref", c.BriefRef, 200, "key", "brief"))
@@ -761,6 +768,35 @@ func (c *config) checkTicketReads() error {
 		return errors.New("ticket_reads needs ticket_cli: set it, or leave ticket_reads out")
 	}
 	return nil
+}
+
+// agentPluginNameRe is a plugin agent_plugins names as installed: its name, or name@marketplace.
+var agentPluginNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
+
+// agentPluginPath reports whether an entry of agent_plugins names a plugin's folder rather than an
+// installed plugin.
+func agentPluginPath(entry string) bool { return strings.ContainsAny(entry, "/~") }
+
+// checkAgentPlugins checks agent_plugins: each entry once, an installed plugin's name or
+// name@marketplace, or a plugin's folder as an absolute path (~ for the home folder). Whether a plugin
+// is there is no problem of the setting: plugins come and go, and -check-config reports them.
+func checkAgentPlugins(entries []string) error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		switch {
+		case strings.TrimSpace(entry) == "":
+			errs = append(errs, errors.New("agent_plugins holds an empty entry: name a plugin, name@marketplace, or a plugin's folder"))
+		case seen[entry]:
+			errs = append(errs, fmt.Errorf("agent_plugins names %q more than once", entry))
+		case agentPluginPath(entry) && !filepath.IsAbs(expandHome(entry)):
+			errs = append(errs, fmt.Errorf("agent_plugins %q is not an absolute path (~ for the home folder)", entry))
+		case !agentPluginPath(entry) && !agentPluginNameRe.MatchString(entry):
+			errs = append(errs, fmt.Errorf("agent_plugins %q is not a plugin's name, such as acme-observability or acme-observability@acme-plugins, nor a plugin's folder", entry))
+		}
+		seen[entry] = true
+	}
+	return errors.Join(errs...)
 }
 
 // spaceDocsFolderRe is a name space_docs_folder takes: one folder's.
@@ -1054,6 +1090,15 @@ func (c *config) claudeSessionsDir() string {
 }
 func (c *config) claudeProjectsDir() string {
 	return expandHome(cmp.Or(c.ClaudeProjectsDir, defaultClaudeProjectsDir))
+}
+
+// claudeConfigDir is Claude Code's config folder, claude_config_dir with ~ expanded, else .claude in
+// home, the home folder of the agents' environment ("" for this process's).
+func (c *config) claudeConfigDir(home string) string {
+	if c.ClaudeConfigDir != "" {
+		return filepath.Clean(expandHome(c.ClaudeConfigDir))
+	}
+	return filepath.Join(cmp.Or(home, os.Getenv("HOME")), ".claude")
 }
 
 // settleTmuxSocket picks the terminals' tmux socket as Workbench starts, and logs which and why:

@@ -32,9 +32,9 @@ func (e *agentsEnv) mainSpace() string {
 }
 
 // A question's conversation (Ask a Question) is asked in a workspace: its turns read and explain
-// only, with reading and searching alone (no shell, so no git and no ticket CLI), the question's
-// rules and the workspace's snapshot. It proposes nothing, and the questions of every workspace
-// list together.
+// only, with reading and searching, and a shell for the reads of Jira and GitHub through the gate
+// alone (no git and no ticket CLI), restricted, with the question's rules and the workspace's
+// snapshot. It proposes nothing, and the questions of every workspace list together.
 func TestAgentQuestion(t *testing.T) {
 	e := newAgentsEnv(t)
 	e.cfg.Examples = &examplesConfig{File: "worker/jobs/run.go"}
@@ -54,20 +54,24 @@ func TestAgentQuestion(t *testing.T) {
 		t.Errorf("titled %q", v.Title)
 	}
 	args := e.calls()[0]
-	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || !slices.Contains(args, "--strict-mcp-config") {
+	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || !slices.Contains(args, "--strict-mcp-config") || !slices.Contains(args, "--restricted") {
 		t.Errorf("ran %q", args)
 	}
-	if got := argAfter(args, "--tools"); got != "Read,Grep,Glob" {
+	if got := argAfter(args, "--tools"); got != "Read,Grep,Glob,Bash" {
 		t.Errorf("--tools %q", got)
 	}
-	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, []string{"Read", "Grep", "Glob"}) {
+	gate := agentGateRules(e.cfg)
+	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, slices.Concat([]string{"Read", "Grep", "Glob"}, gate)) || len(gate) == 0 {
 		t.Errorf("allowed %q", got)
 	}
-	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, []string{"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Bash"}) {
+	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, slices.Concat([]string{"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"}, agentReadDenied,
+		[]string{"Bash(git:*)", "Bash(gh:*)", "Bash(rm:*)", "Bash(rmdir:*)", "Bash(mv:*)", "Bash(cp:*)", "Bash(sed:*)", "Bash(mkdir:*)", "Bash(touch:*)"})) {
 		t.Errorf("disallowed %q", got)
 	}
-	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "Bash(") || strings.HasPrefix(a, "Write(") }) {
-		t.Errorf("a question's claude may run or write something: %q", args)
+	if slices.ContainsFunc(valuesAfter(args, "--allowedTools"), func(a string) bool {
+		return strings.HasPrefix(a, "Bash(") && !slices.Contains(gate, a) || strings.HasPrefix(a, "Write(")
+	}) {
+		t.Errorf("a question's claude may run or write something besides the gate's reads: %q", args)
 	}
 	var dirs []string
 	for i, a := range args {
@@ -80,7 +84,8 @@ func TestAgentQuestion(t *testing.T) {
 	}
 	rules := argAfter(args, "--append-system-prompt")
 	for _, want := range []string{"code guide of Workbench", "the workspace " + root + ", which is your working directory", "You only read and explain",
-		"propose no actions", "[name](path/to/file.go:42)", "with its repo's folder first (worker/jobs/run.go:42)", "you have no shell"} {
+		"propose no actions", "[name](path/to/file.go:42)", "with its repo's folder first (worker/jobs/run.go:42)", "and run only these commands, each on its own: the reads of Jira and GitHub",
+		"Never run a command that changes Jira or GitHub, nor any other command: no git."} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the rules lack %q:\n%s", want, rules)
 		}
@@ -150,8 +155,8 @@ func TestAgentQuestionInTaskSpace(t *testing.T) {
 	c := e.view(e.post("sessions", map[string]any{"scope": pid, "kind": "question"}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "What does the RFC say?").Turn)
 	args := e.calls()[0]
-	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || argAfter(args, "--tools") != "Read,Grep,Glob" ||
-		slices.Contains(args, "--restricted") || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "Write(") }) {
+	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || argAfter(args, "--tools") != "Read,Grep,Glob,Bash" ||
+		slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "Write(") || strings.HasPrefix(a, "Edit(") }) {
 		t.Errorf("a question in a task space ran %q", args)
 	}
 	if rules := argAfter(args, "--append-system-prompt"); !strings.Contains(rules, "code guide") || strings.Contains(rules, "task assistant") {
@@ -235,12 +240,12 @@ func TestAgentAnswered(t *testing.T) {
 }
 
 // A question's rules render as their goldens in testdata/prompts, for claude and for codex:
-// question_rules.configured.golden with the example profile's examples,
-// question_rules.default.golden with none.
+// question_rules.configured.golden with the example profile's examples, Jira and GitHub on,
+// question_rules.default.golden with none. The gate, the test binary's agent-read, reads <gate>.
 func TestAgentQuestionRulesGoldens(t *testing.T) {
 	for name, cfg := range map[string]*config{"configured": exampleConfig(t), "default": bareConfig(t)} {
 		root := filepath.Join(fakeHome, "code", "spaces", "PROJ-1001")
 		got := "# claude\n" + agentQuestionRules(cfg, agentClaude, root, "PROJ-1001") + "\n\n# codex\n" + agentQuestionRules(cfg, agentCodex, root, "PROJ-1001") + "\n"
-		checkGolden(t, filepath.Join("prompts", "question_rules."+name+".golden"), got)
+		checkGolden(t, filepath.Join("prompts", "question_rules."+name+".golden"), strings.ReplaceAll(got, agentGate(), "<gate>"))
 	}
 }

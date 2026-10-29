@@ -91,10 +91,67 @@ test('says what a tool call does, with paths relative to the project', () => {
     ['LS', '/h/ws/ABC-1', 'Listing .'],
     ['Read', '/h/ws/ABC-1.bak/x', 'Reading /h/ws/ABC-1.bak/x'],
     ['WebFetch', 'https://x.test/a', 'WebFetch: https://x.test/a'],
+    ['Skill', 'acme-observability:logs', 'Loading the skill acme-observability:logs'],
+    ['Skill', { skill: 'acme-standards:styleguide', args: 'api' }, 'Loading the skill acme-standards:styleguide'],
+    ['Skill', '', 'Loading a skill'],
     ['', '', 'Working'],
   ]) assert.strictEqual(w.toolLine(name, detail, root), want, JSON.stringify([name, detail]));
   assert.strictEqual(w.toolLine('Read', 'x/'.repeat(200)).length, 140 + 'Reading '.length);
   assert.ok(w.toolLine('Read', 'x/'.repeat(200)).endsWith('…'));
+});
+
+test('says what an MCP tool\'s call asks, on which server of which plugin', () => {
+  const root = '/h/ws/ABC-1';
+  for (const [name, detail, want] of [
+    ['mcp__plugin_acme-observability_logs__search', 'error 502 api', 'search on logs (acme-observability): “error 502 api”'],
+    ['mcp__plugin_acme-observability_logs-stage__search', 'error  502\n api', 'search on logs-stage (acme-observability): “error 502 api”'],
+    ['mcp__plugin_acme-observability_logs__search', '', 'search on logs (acme-observability)'], // a call recorded before its detail was kept
+    ['mcp__plugin_acme-observability_logs__search', undefined, 'search on logs (acme-observability)'],
+    ['mcp__plugin_acme-tracker_acme-tracker__get_issue', 'PROJ-123', 'get_issue on acme-tracker: “PROJ-123”'],
+    ['mcp__tracker__get_issue', 'PROJ-123', 'get_issue on tracker: “PROJ-123”'],
+    ['mcp__files__read_file', '/h/ws/ABC-1/api/main.go', 'read_file on files: “api/main.go”'],
+    ['mcp__plugin_acme-observability_logs__search', { index: 'logs-*', query: 'error 502 api', size: 50 }, 'search on logs (acme-observability): “error 502 api”'],
+    ['mcp__tracker__search', { limit: 20, jql: 'project = PROJ', q: 'x' }, 'search on tracker: “project = PROJ”'],
+    ['mcp__db__run', { sql: 'SELECT id\n  FROM agents' }, 'run on db: “SELECT id FROM agents”'],
+    ['mcp__github__get_pull', { owner: 'acme', repo: 'api', number: 175 }, 'get_pull on github: “175”'],
+    ['mcp__chat__thread', { verbose: true, body: 'é'.repeat(81), filter: { a: 'b' }, channel: 'C123', ts: '1700000000.000100' }, 'thread on chat: “C123”'],
+    ['mcp__chat__thread', { title: 'é'.repeat(80) }, `thread on chat: “${'é'.repeat(80)}”`],
+    ['mcp__logs__search', { query: { match: { message: '502' } } }, 'search on logs'],
+    ['mcp__logs__search', {}, 'search on logs'],
+    ['mcp____x', 'y', 'mcp____x: y'],
+    ['mcp__x', 'y', 'mcp__x: y'],
+  ]) assert.strictEqual(w.toolLine(name, detail, root), want, JSON.stringify([name, detail]));
+  const long = w.toolLine('mcp__db__run', 'SELECT ' + 'x, '.repeat(100));
+  assert.ok(long.startsWith('run on db: “SELECT x, ') && long.endsWith('…”'), long);
+  assert.strictEqual(long.length, 'run on db: “”'.length + 140);
+  assert.deepStrictEqual(w.mcpTool('mcp__plugin_acme-observability_logs_stage__search'), { tool: 'search', server: 'logs_stage', plugin: 'acme-observability' });
+  assert.deepStrictEqual(w.mcpTool('mcp__logs__search__all'), { tool: 'search__all', server: 'logs', plugin: '' });
+  assert.strictEqual(w.mcpTool('Read'), null);
+  assert.strictEqual(w.mcpDetail('query'), '');
+  assert.strictEqual(w.mcpDetail({ query: '  ', limit: 20 }), '20');
+});
+
+test('says what a read through Workbench\'s gate reads, never the gate\'s path', () => {
+  const root = '/h/ws/ABC-1';
+  for (const [detail, want] of [
+    ['/opt/workbench/bin/workbench agent-read twg jira workitem get PROJ-123 --fields summary,status', 'Reading Jira: jira workitem get PROJ-123 --fields summary,status'],
+    ['/opt/workbench/bin/workbench agent-read gh pr view 175 -R acme/api', 'Reading GitHub: pr view 175 -R acme/api'],
+    ['~/.local/bin/workbench  agent-read\ttwg jira workitem query --jql \'project = PROJ\'\n -n 20', 'Reading Jira: jira workitem query --jql \'project = PROJ\' -n 20'],
+    ['"/opt/my tools/workbench" agent-read gh search prs \'is:open author:@me\'', 'Reading GitHub: search prs \'is:open author:@me\''],
+    ['/opt/workbench/bin/workbench agent-read twg whoami', 'Reading Jira: whoami'],
+    ['/opt/workbench/bin/workbench agent-read gh', 'Reading GitHub'],
+    [{ command: '/opt/workbench/bin/workbench agent-read gh pr checks 9 -R acme/web', description: 'Checks' }, 'Reading GitHub: pr checks 9 -R acme/web'],
+    // anything else runs as any command does
+    ['/opt/workbench/bin/workbench agent-read curl https://x.test', 'Running /opt/workbench/bin/workbench agent-read curl https://x.test'],
+    ['/opt/workbench/bin/workbench agent-read twgx whoami', 'Running /opt/workbench/bin/workbench agent-read twgx whoami'],
+    ['cd /h/ws/ABC-1 && /opt/workbench/bin/workbench agent-read gh pr view 1', 'Running cd . && /opt/workbench/bin/workbench agent-read gh pr view 1'],
+    ['gh pr view 175 -R acme/api', 'Running gh pr view 175 -R acme/api'],
+    ['agent-read twg whoami', 'Running agent-read twg whoami'],
+  ]) assert.strictEqual(w.toolLine('Bash', detail, root), want, JSON.stringify(detail));
+  assert.strictEqual(w.toolLine('Read', '/opt/workbench/bin/workbench agent-read gh pr view 1'), 'Reading /opt/workbench/bin/workbench agent-read gh pr view 1', 'a Bash call alone');
+  const long = w.toolLine('Bash', '/opt/workbench/bin/workbench agent-read twg jira workitem search ' + 'word '.repeat(60));
+  assert.ok(long.startsWith('Reading Jira: jira workitem search word') && long.endsWith('…'), long);
+  assert.strictEqual(long.length, 'Reading Jira: '.length + 140);
 });
 
 test('says where a search looked: its glob and its path, the project root left out', () => {
@@ -115,10 +172,28 @@ test('says where a search looked: its glob and its path, the project root left o
 
 test('sums up the tool calls of an answer', () => {
   const log = [['Read', 'a.go'], ['Read', 'a.go'], ['Read', 'b.go'], ['Grep', 'x'], ['Glob', '*.go'], ['Bash', 'git log'], ['Task', 'y']].map(([name, detail]) => ({ kind: 'tool', name, detail }));
-  assert.strictEqual(w.toolSummary([...log, { kind: 'status', text: 's' }]), 'Read 2 files, searched 2 times, ran 1 command, used 1 other tool');
+  assert.strictEqual(w.toolSummary([...log, { kind: 'status', text: 's' }]), 'Read 2 files, searched twice, ran 1 command, used 1 other tool');
   assert.strictEqual(w.toolSummary([{ kind: 'tool', name: 'Grep', detail: 'x' }]), 'Searched once');
+  assert.strictEqual(w.toolSummary(['Grep', 'Glob', 'LS'].map(name => ({ kind: 'tool', name, detail: 'x' }))), 'Searched 3 times');
   assert.strictEqual(w.toolSummary([]), '');
   assert.strictEqual(w.toolSummary(null), '');
+});
+
+test('sums up the reads of Jira and GitHub, the skills loaded and the MCP tools queried', () => {
+  const gate = '/opt/workbench/bin/workbench agent-read ';
+  const log = [
+    ['Skill', 'acme-observability:logs'], ['Skill', 'acme-observability:logs'], ['Skill', 'acme-standards:styleguide'],
+    ['mcp__plugin_acme-observability_logs__search', 'error 502'], ['mcp__plugin_acme-observability_logs__search', 'timeout'],
+    ['mcp__plugin_acme-observability_logs-stage__search', 'error 502'], ['mcp__tracker__get_issue', 'PROJ-123'],
+    ['Bash', gate + 'twg jira workitem get PROJ-123'], ['Bash', '~/.local/bin/workbench agent-read twg jira workitem search \'502\''],
+    ['Bash', gate + 'gh pr view 175 -R acme/api'], ['Bash', 'git log -3'], ['Read', 'a.go'], ['Grep', 'x'], ['WebFetch', 'https://x.test'],
+  ].map(([name, detail]) => ({ kind: 'tool', name, detail }));
+  assert.strictEqual(w.toolSummary(log), 'Read 1 file, searched once, read Jira twice, read GitHub once, loaded 2 skills, queried 3 tools, ran 1 command, used 1 other tool');
+  assert.strictEqual(w.toolSummary(log.filter(l => l.name.startsWith('mcp__'))), 'Queried 3 tools');
+  assert.strictEqual(w.toolSummary([log[0]]), 'Loaded 1 skill');
+  assert.strictEqual(w.toolSummary([log[3]]), 'Queried 1 tool');
+  assert.strictEqual(w.toolSummary([log[9], log[9], log[9]]), 'Read GitHub 3 times');
+  assert.strictEqual(w.toolSummary([log[7]]), 'Read Jira once');
 });
 
 test('shows what the model says outside its code fences', () => {

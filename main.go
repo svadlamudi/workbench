@@ -101,19 +101,36 @@ func logProfile(c *config) {
 	slog.Info("profile", "file", c.profileFile)
 }
 
+// checkReports are what -check-config reports of the settings besides their problems, each feature
+// adding its own from init: lines that say what a setting comes to on this machine, never a problem.
+var checkReports []func(c *config) []string
+
 // runCheckConfig is -check-config: it reads the config and the profile as a start does, writing
-// nothing, and prints ok, or each problem on a line of its own and exits 1.
+// nothing, and prints ok, or each problem on a line of its own and exits 1; then what checkReports
+// say of the settings.
 func runCheckConfig(path string, out io.Writer) int {
 	problems, err := checkProblems(path)
 	if err != nil {
 		problems = []string{err.Error()}
 	}
+	code := 0
 	if len(problems) == 0 {
 		fmt.Fprintln(out, "ok")
-		return 0
+	} else {
+		fmt.Fprintln(out, strings.Join(problems, "\n"))
+		code = 1
 	}
-	fmt.Fprintln(out, strings.Join(problems, "\n"))
-	return 1
+	if err != nil {
+		return code
+	}
+	if c, cerr := readConfig(path); cerr == nil {
+		for _, report := range checkReports {
+			if lines := report(c); len(lines) > 0 {
+				fmt.Fprintln(out, strings.Join(lines, "\n"))
+			}
+		}
+	}
+	return code
 }
 
 // runPrintConfig is -print-config: every setting in effect as JSON, after the start probe.

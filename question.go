@@ -14,11 +14,12 @@ import (
 
 // A question's conversations, Ask a Question's (askspace.js): a conversation of the Agent tab of kind
 // question, asked in a workspace (the main space at origin/main, a ticket's workspace as it is, or a
-// PR space), whose turns read and explain only. Its claude has reading and searching alone
-// (agentQuestionTools: no shell, so no git, whose --output writes a file, and no ticket CLI) under
-// --permission-mode dontAsk, codex its read-only sandbox with no web search (codexOffline), and
-// both the question's rules (agentQuestionPrompt), in a task space too. Its turn's snapshot is the
-// workspace's. It proposes no actions.
+// PR space), whose turns read and explain only. Its claude has reading and searching (agentQuestionTools)
+// under --restricted and --permission-mode dontAsk, and a shell only for the reads of Jira and GitHub
+// through the gate, while either is on (agentQuestionKit): never git, whose --output writes a file,
+// nor the ticket CLI; with the plugins of agent_plugins (agentplugins.go). Codex has its read-only
+// sandbox with no web search (codexOffline), and both the question's rules (agentQuestionPrompt), in a
+// task space too. Its turn's snapshot is the workspace's. It proposes no actions.
 // A walkthrough of an answer (walkthrough.go's walkModeCode) tours the code the answer is about; the
 // conversations' list says which questions have an answer to tour (agentSummary.Toured).
 
@@ -34,17 +35,19 @@ You only read and explain: you change nothing, propose no actions, and never ask
 
 Answer in Markdown, as briefly as the question allows: the answer first, then how the code gets there. Link the code you name as [name](path/to/file.go:42) or [name](path/to/file.go:40-52), its path from the workspace root with its repo's folder first ({example_file}:42): the user can click each one. Name the code in the order that teaches it: the user can turn your answer into a walkthrough that tours it.`
 
-// What each agent may do in a question's turn: claude the tools agentQuestionArgs gives it, codex
-// what its read-only sandbox lets through.
+// What each agent may do in a question's turn: claude the tools agentQuestionArgs gives it, while
+// Jira and GitHub are off; while either is on, agentQuestionClaudeGate followed by the gate's reads
+// (agentGateText); codex what its read-only sandbox lets through.
 const (
-	agentQuestionClaudeTools = `You may read and search the workspace (Read, Grep, Glob), and nothing else: you have no shell, so run no commands.`
+	agentQuestionClaudeTools = `You may read and search the workspace (Read, Grep, Glob); you have no shell, so run no commands.`
+	agentQuestionClaudeGate  = `You may read and search the workspace (Read, Grep, Glob), and `
 	agentQuestionCodexTools  = `You run in a read-only sandbox, with no network and no web search. You may read and search the workspace, and run commands that only look, such as git log, git show, git blame, rg and ls. Never change a file.`
 )
 
 var (
-	// agentQuestionTools are the tools a question's claude has: reading and searching alone, as a
+	// agentQuestionTools are the tools a question's claude has: reading and searching, as a
 	// walkthrough's claude has in a PR space; agentQuestionDenied are refused besides, the shell
-	// among them.
+	// among them but for the gate's reads (agentQuestionKit).
 	agentQuestionTools  = slices.Clone(walkPRAllowed)
 	agentQuestionDenied = append(slices.Clone(walkDenied), "Bash")
 )
@@ -78,6 +81,9 @@ func agentKindOf(kind, scope string) (string, error) {
 // with the agent's tools, the paths and the examples' file filled in.
 func agentQuestionRules(cfg *config, agent, root, key string) string {
 	tools, ticket := agentQuestionClaudeTools, ""
+	if gate := agentGateText(agentReachOf(cfg), "", "any other command: no git"); gate != "" {
+		tools = agentQuestionClaudeGate + gate + " Never change a file."
+	}
 	if agent == agentCodex {
 		tools = agentQuestionCodexTools
 	}
@@ -89,12 +95,21 @@ func agentQuestionRules(cfg *config, agent, root, key string) string {
 }
 
 // agentQuestionArgs is claude's command line for a question's turn, as agentArgs makes one but with
-// reading and searching alone (agentQuestionTools), and the workspace the one directory it reads.
+// what agentQuestionKit gives, and the workspace the one directory it reads beside the plugins'.
 func agentQuestionArgs(cfg *config, t agentTurn, rules, prompt string) []string {
-	args := agentClaudeArgs(cfg, t, "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", strings.Join(agentQuestionTools, ","))
-	args = append(append(args, "--add-dir", t.root, "--allowedTools"), agentQuestionTools...)
-	args = append(append(args, "--disallowedTools"), agentQuestionDenied...)
+	k := agentQuestionKit(cfg, t.plugins)
+	args := agentClaudeArgs(cfg, t, k.permissions("--permission-mode", "dontAsk")...)
+	args = append(append(args, "--add-dir", t.root), k.pluginArgs()...)
+	args = append(append(args, "--allowedTools"), k.allowed...)
+	args = append(append(args, "--disallowedTools"), k.denied...)
 	return claudePrompt(append(args, "--append-system-prompt", rules), prompt, len(t.question.Images) > 0)
+}
+
+// agentQuestionKit is what a question's claude may use: reading and searching (agentQuestionTools),
+// the reads of Jira and GitHub through the gate, which bring the shell for the gate alone, and the
+// plugins.
+func agentQuestionKit(cfg *config, plugins []agentPlugin) agentKit {
+	return agentKitOf(agentQuestionTools, agentQuestionTools, agentQuestionDenied, agentGateRules(cfg), plugins)
 }
 
 // ---- the answers a walkthrough tours

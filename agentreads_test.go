@@ -860,7 +860,7 @@ func TestAgentNoBrowser(t *testing.T) {
 	e := newAgentsEnv(t)
 	a := newAgents(serverWith(e.cfg))
 	a.launch, a.board, a.now = e.a.launch, e.a.board, e.a.now
-	a.env = append(a.env, "AG_LOG="+e.log, "AG_GATE="+e.gate)
+	a.env = append(a.env, "AG_LOG="+e.log, "AG_GATE="+e.gate, "HOME="+e.dir)
 	mux := http.NewServeMux()
 	a.routes(mux)
 	t.Cleanup(func() { a.stop(time.Now().Add(10 * time.Second)) })

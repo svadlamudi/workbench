@@ -304,22 +304,24 @@ func TestAgentProjects(t *testing.T) {
 	}
 }
 
-// A workspace's turn keeps its own tools: the ticket tool's reads and no reads of Jira or GitHub, nor
-// their deny rules. Every turn's gh opens no browser.
+// A workspace's turn has its own tools, the ticket tool's reads, and the reads of Jira and GitHub
+// through the gate with their deny rules, as the board's turn has them; it proposes no change there,
+// and its rules offer none. Every turn's gh opens no browser.
 func TestAgentWorkspaceKeepsItsTools(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, _ := e.addWorkspace()
 	c := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "Summarize my changes").Turn)
 	args := e.calls()[0]
-	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, agentAllowed(e.cfg.ticketCLI(), e.cfg.ticketReads())) {
-		t.Errorf("a workspace's allowed tools %q", got)
+	if got, want := valuesAfter(args, "--allowedTools"), slices.Concat(agentAllowed(e.cfg.ticketCLI(), e.cfg.ticketReads()), agentGateRules(e.cfg)); !slices.Equal(got, want) {
+		t.Errorf("a workspace's allowed tools %q, want %q", got, want)
 	}
-	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, agentDenied) {
+	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, agentBoardDenied()) {
 		t.Errorf("a workspace's denied tools %q", got)
 	}
-	if rules := argAfter(args, "--append-system-prompt"); strings.Contains(rules, "jira_create") || strings.Contains(rules, "gh pr view") {
-		t.Errorf("a workspace's rules offer Jira or GitHub:\n%s", rules)
+	if rules := argAfter(args, "--append-system-prompt"); strings.Contains(rules, "jira_create") || !strings.Contains(rules, agentGate()+" gh pr view 175 -R acme/api") ||
+		!strings.Contains(rules, "Never run a command that changes Jira or GitHub, nor anything else: the diff is in the snapshot.") {
+		t.Errorf("a workspace's rules offer a write, or not the reads:\n%s", rules)
 	}
 	if a := newAgents(serverWith(&config{})); !slices.Contains(a.env, agentNoBrowser) {
 		t.Errorf("the agents' environment %q", a.env)

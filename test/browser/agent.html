@@ -1,10 +1,11 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Workbench: the Agent tab's writes, in a browser</title>
-<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub (run.mjs runs it in
-     headless Chrome): agent.js and its helpers as they are, with stubs of what app.js and the
-     dashboard give it, and the routes answered here as Workbench answers them, each call kept in
-     CALLS: a write route applies a card once, records how it went in its conversation as the
-     server does, and answers. agentcases.js writes its findings as JSON into #out. -->
+<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub, and of an answer's
+     tool calls (run.mjs runs it in headless Chrome): agent.js and its helpers as they are, with
+     stubs of what app.js and the dashboard give it, and the routes answered here as Workbench
+     answers them, each call kept in CALLS: a write route applies a card once, records how it went
+     in its conversation as the server does, and answers. agentcases.js writes its findings as JSON
+     into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/walkthrough.css">
 <link rel="stylesheet" href="../../web/agent.css">
@@ -91,6 +92,16 @@ window.PROPOSED = [
 window.REFUSED = ['{"action": "jira_delete", "key": "PROJ-1040"}', JSON.stringify({ action: 'jira_create', project: 'PROJ', type: 'Task', summary: 'x', labels: ['needs review'] })];
 const ANSWER = 'PROJ-1040 waits on review, and the CSV export has no issue yet.\n\n' + PROPOSED.map(block).join('\n\n') + '\n\n' + REFUSED.map(block).join('\n\n') + '\n';
 const at = '2026-10-22T09:00:00Z';
+// The tool calls of the overseer's answer: reads of GitHub and Jira through Workbench's gate, by the
+// binary's absolute path, and a plugin's skill and MCP tool.
+const GATE = '/home/you/.local/bin/workbench agent-read';
+const TOOLS = [
+  { name: 'Bash', detail: `${GATE} gh search prs 'review-requested:@me is:open'` },
+  { name: 'Bash', detail: `${GATE} gh pr view 175 -R acme/api --comments` },
+  { name: 'Bash', detail: `${GATE} twg jira workitem get PROJ-1040` },
+  { name: 'Skill', detail: 'acme-observability:logs' },
+  { name: 'mcp__plugin_acme-observability_logs__search', detail: 'error 502 api' },
+];
 window.CONVS = {
   c0ffee01: { id: 'c0ffee01', title: 'File the CSV export', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'board', root: '', kind: '', messages: [
     { id: 'aaaa0001', role: 'user', text: 'File the CSV export, and move PROJ-1040 along', at },
@@ -98,7 +109,7 @@ window.CONVS = {
   ], running: false },
   c0ffee02: { id: 'c0ffee02', title: 'Which PRs need me?', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'today', root: '', kind: '', messages: [
     { id: 'aaaa0002', role: 'user', text: 'Which PRs need me?', at },
-    { id: 'bbbb0002', role: 'assistant', text: 'api#175 has a question for you.\n\n' + block({ action: 'gh_pr_comment', repo: 'acme/api', number: 175, body: 'Answered in the thread.' }), at },
+    { id: 'bbbb0002', role: 'assistant', text: 'api#175 has a question for you.\n\n' + block({ action: 'gh_pr_comment', repo: 'acme/api', number: 175, body: 'Answered in the thread.' }), at, tools: TOOLS },
   ], running: false },
 };
 const summary = c => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, agent: c.agent, model: '', effort: '', scope: c.scope, root: '', messages: c.messages.length, running: false });

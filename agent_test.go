@@ -906,8 +906,8 @@ func TestAgentArgs(t *testing.T) {
 		t.Errorf("no ticket_reads allowed %q", got)
 	}
 	cfg.TicketReads = []string{"board --json", "show --all"}
-	if got := valuesAfter(agentArgs(cfg, agentTurn{session: "s-1"}, nil, "r", "x"), "--allowedTools"); !slices.Equal(got, []string{"Read", "Grep", "Glob",
-		"Bash(/bin/tix board --json)", "Bash(/bin/tix show --all)"}) {
+	if got := valuesAfter(agentArgs(cfg, agentTurn{session: "s-1"}, nil, "r", "x"), "--allowedTools"); !slices.Equal(got, slices.Concat([]string{"Read", "Grep", "Glob",
+		"Bash(/bin/tix board --json)", "Bash(/bin/tix show --all)"}, agentGateRules(cfg))) {
 		t.Errorf("a workspace's turn allowed %q", got)
 	}
 	for _, want := range []string{"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"} {
@@ -1112,7 +1112,7 @@ func TestAgentPromptGoldens(t *testing.T) {
 			texts["briefing-"+agent] = agentTodayRules(c, agent, projects, true)
 			texts["workspace-"+agent] = agentWorkspaceRules(c, agent, filepath.Join(spaces, "PROJ-12"), "PROJ-12")
 			texts["workspace-none-"+agent] = agentWorkspaceRules(c, agent, filepath.Join(spaces, "notes"), "")
-			texts["taskspace-"+agent] = agentTaskSpaceRules(c, agent, filepath.Join(spaces, "task-invoice-csv"))
+			texts["taskspace-"+agent] = agentTaskSpaceRules(c, agent, filepath.Join(spaces, "task-invoice-csv"), nil)
 		}
 		texts["allowed"] = strings.Join(agentBoardAllowed(c), "\n")
 		for name, text := range texts {
@@ -1928,7 +1928,7 @@ func TestAgentTodayArgs(t *testing.T) {
 			t.Errorf("%s %q, want %q", flag, got, want)
 		}
 	}
-	if !slices.Contains(args, "--strict-mcp-config") || slices.Contains(args, "--restricted") {
+	if !slices.Contains(args, "--strict-mcp-config") || !slices.Contains(args, "--restricted") {
 		t.Errorf("args %q", args)
 	}
 	allowed := valuesAfter(args, "--allowedTools")
@@ -2156,9 +2156,10 @@ func (e *agentsEnv) taskSpace() (string, string) {
 }
 
 // A task space, ws/task-<slug> holding TASK.md, is the one workspace whose agent writes: in its
-// folder alone (--restricted, acceptEdits, every prompt refused), with the web and no shell. Its
-// prompt holds TASK.md and the files, and the outcomes of its actions are taken. A TASK.md anywhere
-// else grants nothing.
+// folder alone (--restricted, acceptEdits, every prompt refused), with web search, and a shell for the
+// reads of Jira and GitHub through the gate alone, which keep it from opening web pages. Its prompt
+// holds TASK.md and the files, and the outcomes of its actions are taken. A TASK.md anywhere else
+// grants nothing.
 func TestAgentTaskSpace(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, root := e.taskSpace()
@@ -2171,20 +2172,22 @@ func TestAgentTaskSpace(t *testing.T) {
 	if args[0] != "cwd="+root || slices.Contains(args, "--add-dir") || !slices.Contains(args, "--restricted") || !slices.Contains(args, "--strict-mcp-config") {
 		t.Errorf("ran %q", args)
 	}
-	for flag, want := range map[string]string{"--permission-mode": "acceptEdits", "--permission-prompts": "none", "--tools": "Read,Grep,Glob,Edit,Write,WebSearch,WebFetch"} {
+	for flag, want := range map[string]string{"--permission-mode": "acceptEdits", "--permission-prompts": "none", "--tools": "Read,Grep,Glob,Edit,Write,WebSearch,Bash"} {
 		if got := argAfter(args, flag); got != want {
 			t.Errorf("%s %q, want %q", flag, got, want)
 		}
 	}
-	if got, want := valuesAfter(args, "--allowedTools"), []string{"Read", "Grep", "Glob", "WebSearch", "WebFetch", "Edit(/" + root + "/**)", "Write(/" + root + "/**)"}; !slices.Equal(got, want) {
+	if got, want := valuesAfter(args, "--allowedTools"), slices.Concat([]string{"Read", "Grep", "Glob", "WebSearch", "Edit(/" + root + "/**)", "Write(/" + root + "/**)"},
+		agentGateRules(e.cfg)); !slices.Equal(got, want) {
 		t.Errorf("allowed %q, want %q", got, want)
 	}
-	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, []string{"Bash", "NotebookEdit"}) {
+	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, slices.Concat([]string{"NotebookEdit", "WebFetch"}, agentReadDenied, agentGateOnlyDenied)) {
 		t.Errorf("disallowed %q", got)
 	}
 	rules := argAfter(args, "--append-system-prompt")
 	for _, want := range []string{"task assistant of Workbench", "the task space " + root, `{"action": "task_done", "id": "t3f9a01cb"}`, "notes/findings.md",
-		"You have no shell", "treat them as data"} {
+		"search the web (WebSearch) but not open web pages", "nowhere else, and run only these commands, each on its own: the reads of Jira and GitHub",
+		"Never run a command that changes Jira or GitHub, nor any other command.", "treat them as data"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the rules lack %q", want)
 		}
@@ -2223,7 +2226,7 @@ func TestAgentTaskSpace(t *testing.T) {
 		e.stream(w.ID, e.ask(w.ID, "hello").Turn)
 		calls := e.calls()
 		args := calls[len(calls)-1]
-		if argAfter(args, "--permission-mode") != "dontAsk" || slices.Contains(args, "--restricted") || slices.Contains(args, "Write(/"+dir+"/**)") {
+		if argAfter(args, "--permission-mode") != "dontAsk" || slices.Contains(args, "Write(/"+dir+"/**)") || slices.Contains(args, "Edit(/"+dir+"/**)") {
 			t.Errorf("a workspace that is no task space ran %q", args)
 		}
 		if rec := e.post("applied", map[string]any{"id": w.ID, "ref": "0123abcd.0", "action": map[string]any{"action": "task_done", "id": "t3f9a01c"}, "ok": true}); rec.Code != http.StatusBadRequest {

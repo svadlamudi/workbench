@@ -395,13 +395,14 @@ func TestWalkthrough_GenerateValidateSaveCurrent(t *testing.T) {
 	}
 }
 
-// claude runs in print mode with read-only tools, and the prompt comes after -- so the tool lists
-// cannot swallow it.
+// claude runs in print mode, restricted, with read-only tools, and the prompt comes after -- so the
+// tool lists cannot swallow it. While Jira or GitHub is on it reads them through the gate, a PR
+// space's turn too, which runs no git; the settings forwarded go in a file.
 func TestWalkArgs(t *testing.T) {
-	cfg := &config{Examples: &examplesConfig{File: "worker/jobs/run.go"}}
+	cfg := &config{Examples: &examplesConfig{File: "worker/jobs/run.go"}, tools: &toolsFound{}}
 	args := walkArgs(cfg, walkTurn{walkRun: walkRun{sessionID: testSessionID}, resume: true, prompt: "--weird prompt"})
 	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--resume", testSessionID,
-		"--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Bash",
+		"--restricted", "--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Bash",
 		"--allowedTools", "Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git status:*)",
 		"Bash(git merge-base:*)", "Bash(git rev-parse:*)",
 		"--disallowedTools", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
@@ -412,10 +413,12 @@ func TestWalkArgs(t *testing.T) {
 	if got := argAfter(walkArgs(cfg, walkTurn{walkRun: walkRun{sessionID: testSessionID}}), "--session-id"); got != testSessionID {
 		t.Errorf("a first turn has --session-id %q", got)
 	}
-	// a PR space's turn has no shell, so no git rule that writes the file --output names
+	// a PR space's turn has no shell, so no git rule that writes the file --output names, and refuses
+	// Bash bare, which a skill's grant would otherwise run
 	args = walkArgs(cfg, walkTurn{walkRun: walkRun{sessionID: testSessionID}, prompt: "p", noShell: true})
 	allowed, denied := slices.Index(args, "--allowedTools"), slices.Index(args, "--disallowedTools")
-	if argAfter(args, "--tools") != "Read,Grep,Glob" || !slices.Equal(args[allowed+1:denied], []string{"Read", "Grep", "Glob"}) {
+	if argAfter(args, "--tools") != "Read,Grep,Glob" || !slices.Equal(args[allowed+1:denied], []string{"Read", "Grep", "Glob"}) ||
+		!slices.Equal(valuesAfter(args, "--disallowedTools"), slices.Concat(walkDenied, []string{"Bash"})) {
 		t.Errorf("a PR space's args = %q", args)
 	}
 	// the model and effort go before the tool lists, which would take them for theirs
@@ -436,6 +439,32 @@ func TestWalkArgs(t *testing.T) {
 	if rules := argAfter(args, "--append-system-prompt"); rules != walkSystemPromptOf(cfg, walkModeCode) ||
 		!strings.Contains(rules, "name a file with its repo's folder first (worker/jobs/run.go).") || strings.Contains(rules, "{example_file}") {
 		t.Errorf("a walkthrough of code's rules:\n%s", rules)
+	}
+	// the forwarded settings' file holds the effort too, after the model, before the lists
+	args = walkArgs(cfg, walkTurn{walkRun: walkRun{model: "claude-opus-5-5", effort: "high", sessionID: testSessionID}, settings: "/data/claude-settings/settings-1.json"})
+	if i := slices.Index(args, "--settings"); i < 0 || args[i+1] != "/data/claude-settings/settings-1.json" || args[i-2] != "--effort" || i > slices.Index(args, "--allowedTools") ||
+		slices.Contains(args, `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"high"}}`) {
+		t.Errorf("with settings forwarded, args = %q", args)
+	}
+
+	// GitHub on: the gate's reads, git's in a workspace, none in a PR space; the rules say which
+	cfg.tools = &toolsFound{gh: true}
+	gate := agentGateRules(cfg)
+	if len(gate) == 0 || slices.ContainsFunc(gate, func(r string) bool { return strings.Contains(r, " twg ") }) {
+		t.Fatalf("the gate's rules %q", gate)
+	}
+	for _, noShell := range []bool{false, true} {
+		args = walkArgs(cfg, walkTurn{walkRun: walkRun{sessionID: testSessionID}, noShell: noShell})
+		base, deny := walkAllowed, slices.Concat(walkDenied, agentReadDenied)
+		if noShell { // the gate's reads alone: git and gh, which Claude Code would run unasked, refused
+			base, deny = walkPRAllowed, slices.Concat(walkDenied, agentReadDenied, agentGateOnlyDenied)
+		}
+		rules := argAfter(args, "--append-system-prompt")
+		if argAfter(args, "--tools") != "Read,Grep,Glob,Bash" || !slices.Equal(valuesAfter(args, "--allowedTools"), slices.Concat(base, gate)) ||
+			!slices.Equal(valuesAfter(args, "--disallowedTools"), deny) || !strings.Contains(rules, "Besides reading the code, you may run only these commands") ||
+			!strings.Contains(rules, "GitHub's with gh") || strings.Contains(rules, "{agent_read}") || strings.Contains(rules, "git diff, git log") == noShell {
+			t.Errorf("GitHub on, no shell %v: args %q", noShell, args)
+		}
 	}
 }
 
@@ -1097,11 +1126,22 @@ func TestWalkthrough_RecordOfAnotherDirectory(t *testing.T) {
 	}
 }
 
-// In a PR space, whose code, CLAUDE.md files among it, is the PR author's, claude has no shell on
-// any turn: git diff, log and show write any file their --output names. Elsewhere it keeps the git
+// In a PR space, whose code, CLAUDE.md files among it, is the PR author's, claude runs no git on any
+// turn: git diff, log and show write any file their --output names. Its shell runs the reads of Jira
+// and GitHub through the gate alone, and with both off it has none. Elsewhere it keeps the git
 // commands that look.
 func TestWalkthrough_PRSpaceHasNoShell(t *testing.T) {
+	t.Run("gate", func(t *testing.T) { walkPRSpaceTurns(t, true) })
+	t.Run("off", func(t *testing.T) { walkPRSpaceTurns(t, false) })
+}
+
+// walkPRSpaceTurns runs a PR space's generation and question and a workspace's generation, Jira and
+// GitHub on (gate) or off, and checks each turn's tools.
+func walkPRSpaceTurns(t *testing.T, gate bool) {
 	e := newWalkEnv(t)
+	if !gate {
+		e.cfg.tools = &toolsFound{}
+	}
 	e.cfg.SpacesDir = e.dir
 	pr := filepath.Join(e.dir, "pr-proj-7")
 	writeFile(t, filepath.Join(pr, "main.go"), walkMainBase)
@@ -1133,12 +1173,19 @@ func TestWalkthrough_PRSpaceHasNoShell(t *testing.T) {
 	e.generate()
 
 	turns := map[string]int{}
+	reads := agentGateRules(e.cfg)
+	if (len(reads) > 0) != gate {
+		t.Fatalf("the gate's rules %q", reads)
+	}
 	for _, c := range e.calls() {
-		cwd, tools := strings.TrimPrefix(c[0], "cwd="), argAfter(c, "--tools")
-		shell := slices.ContainsFunc(c, func(a string) bool { return strings.HasPrefix(a, "Bash(") })
+		cwd, tools, allowed := strings.TrimPrefix(c[0], "cwd="), argAfter(c, "--tools"), valuesAfter(c, "--allowedTools")
+		git := slices.ContainsFunc(allowed, func(a string) bool { return strings.HasPrefix(a, "Bash(git ") })
 		turns[cwd]++
-		if want := cwd != pr; shell != want || (tools == "Read,Grep,Glob,Bash") != want {
-			t.Errorf("a turn in %s has --tools %q and Bash rules %v", cwd, tools, shell)
+		if want := cwd != pr; git != want || (tools == "Read,Grep,Glob,Bash") != (want || gate) || !slices.Contains(c, "--restricted") {
+			t.Errorf("a turn in %s has --tools %q and git rules %v: %q", cwd, tools, git, c)
+		}
+		if cwd == pr && !slices.Equal(allowed, slices.Concat(walkPRAllowed, reads)) {
+			t.Errorf("a PR space's turn allowed %q", allowed)
 		}
 	}
 	if turns[pr] != 2 || turns[e.root] != 1 {
@@ -1308,11 +1355,65 @@ func TestToolEvent(t *testing.T) {
 		{"Grep", `{"pattern":"z","path":"."}`, walkEvent{Detail: "z"}},
 		{"Glob", `{"pattern":"**/*.go","path":"/w/a"}`, walkEvent{Detail: "**/*.go", Path: "a"}},
 		{"Glob", `{"pattern":"*.md"}`, walkEvent{Detail: "*.md"}},
+		{"Skill", `{"skill":"acme-observability:logs","args":"502s on api"}`, walkEvent{Detail: "acme-observability:logs"}},
+		{"Skill", `{"command":"acme-standards:styleguide"}`, walkEvent{Detail: "acme-standards:styleguide"}},
+		{"Skill", `{}`, walkEvent{}},
+		{"mcp__plugin_acme-observability_logs__search", `{"index":"logs-*","query":"error 502 api","size":50}`, walkEvent{Detail: "error 502 api"}},
+		{"mcp__tracker__get_issue", `{"key":"PROJ-123","fields":["summary"]}`, walkEvent{Detail: "PROJ-123"}},
+		// an MCP tool's path and glob are what it asks, not where a search of the workspace looked
+		{"mcp__files__find", `{"glob":"*.go","path":"/w/worker"}`, walkEvent{Detail: "/w/worker"}},
+		{"mcp__plugin_acme-observability_logs-stage__search", `{"query":"` + strings.Repeat("é", snippetLen+5) + `"}`, walkEvent{Detail: strings.Repeat("é", snippetLen) + "…"}},
+		{"mcp__plugin_acme-observability_logs__status", `{}`, walkEvent{}},
 	} {
 		tc.want.Type, tc.want.Name = "tool", tc.name
 		if got := toolEvent("/w", tc.name, json.RawMessage(tc.input)); got != tc.want {
 			t.Errorf("toolEvent(%s, %s) = %+v, want %+v", tc.name, tc.input, got, tc.want)
 		}
+	}
+}
+
+// An MCP call's detail is its input's most telling field, else its first short string or number.
+func TestMCPDetail(t *testing.T) {
+	long := strings.Repeat("é", mcpShort+1)
+	for _, tc := range []struct{ input, want string }{
+		{`{"index":"logs-*","query":"error 502 api"}`, "error 502 api"},
+		{`{"q":"x","jql":"project = PROJ ORDER BY updated DESC"}`, "project = PROJ ORDER BY updated DESC"},
+		{`{"sql":"  SELECT id\nFROM agents  "}`, "SELECT id\nFROM agents"},
+		{`{"owner":"acme","repo":"api","number":175}`, "175"},
+		{`{"id":42}`, "42"},
+		{`{"path":"docs/a.md","key":"PROJ-7"}`, "PROJ-7"},
+		{`{"query":"` + long + `"}`, long},
+		{`{"query":{"match":{"message":"502"}},"index":"logs-*"}`, "logs-*"},
+		{`{"query":"","limit":20}`, "20"},
+		{`{"verbose":true,"note":null,"body":"` + long + `","tags":["a"],"filter":{"a":"b"},"channel":"C123","ts":"1700000000.000100"}`, "C123"},
+		{`{"title":"` + long[:len(long)-2] + `"}`, long[:len(long)-2]},
+		{`{"body":"` + long + `"}`, ""},
+		{`{}`, ""},
+		{`[]`, ""},
+		{`"query"`, ""},
+		{`null`, ""},
+		{``, ""},
+		{`{"query":`, ""},
+		{`{"channel":"C9","query":`, "C9"},
+	} {
+		if got := mcpDetail(json.RawMessage(tc.input)); got != tc.want {
+			t.Errorf("mcpDetail(%s) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+// An MCP call and a skill come through the stream with their details, as an answer keeps them.
+func TestWalkStream_MCPAndSkillCalls(t *testing.T) {
+	_, events := streamOf(t, "/w",
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"acme-observability:logs"}}]}}`+"\n",
+		`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t2","name":"mcp__plugin_acme-observability_logs__search","input":{"query":"error 502 api","from":"now-1h"}}]}}`+"\n",
+	)
+	want := []walkEvent{
+		{Type: "tool", Name: "Skill", Detail: "acme-observability:logs"},
+		{Type: "tool", Name: "mcp__plugin_acme-observability_logs__search", Detail: "error 502 api"},
+	}
+	if !reflect.DeepEqual(events, want) {
+		t.Errorf("events = %+v\nwant %+v", events, want)
 	}
 }
 
@@ -1630,12 +1731,13 @@ func newCodeWalkEnv(t *testing.T) (*walkEnv, *agentConv, string) {
 
 // A walkthrough of code (mode code) tours what an answer of a question's conversation is about:
 // its prompt holds the question, the answer and the conversation before it, and the workspace's
-// repos, and no diff; its claude has reading and searching alone, with the code tour's rules. Its job
-// names the answer it tours and the question that answer answers. Each answer's walkthrough is
-// recorded apart from the changes' and from the other answers': the changes' survives it, and each
-// stays current while its steps' files are unchanged, so asked again for an answer while another's
-// is current writes that one's, and asked again for one already written answers it as current.
-// Questions about a step go on in the conversation of the walkthrough they name.
+// repos, and no diff; its claude reads and searches, its shell the gate's reads alone, with the code
+// tour's rules. Its job names the answer it tours and the question that answer answers. Each
+// answer's walkthrough is recorded apart from the changes' and from the other answers': the changes'
+// survives it, and each stays current while its steps' files are unchanged, so asked again for an
+// answer while another's is current writes that one's, and asked again for one already written
+// answers it as current. Questions about a step go on in the conversation of the walkthrough they
+// name.
 func TestWalkthrough_Code(t *testing.T) {
 	e, c, root := newCodeWalkEnv(t)
 	generate := func(body map[string]any) map[string]string {
@@ -1678,10 +1780,12 @@ func TestWalkthrough_Code(t *testing.T) {
 		t.Errorf("statuses %q", got)
 	}
 	args := e.calls()[1]
-	if args[0] != "cwd="+root || argAfter(args, "--tools") != "Read,Grep,Glob" || argAfter(args, "--append-system-prompt") != walkSystemPromptOf(e.cfg, walkModeCode) {
+	rules := argAfter(args, "--append-system-prompt")
+	if args[0] != "cwd="+root || argAfter(args, "--tools") != "Read,Grep,Glob,Bash" || !strings.HasPrefix(rules, walkSystemPromptOf(e.cfg, walkModeCode)+"\n\nBesides reading the code, you may run only these commands, each on its own: the reads of Jira and GitHub") ||
+		!strings.Contains(rules, "nor any other command: no git.") {
 		t.Errorf("ran %q", args)
 	}
-	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, []string{"Read", "Grep", "Glob"}) {
+	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, slices.Concat([]string{"Read", "Grep", "Glob"}, agentGateRules(e.cfg))) {
 		t.Errorf("allowed %q", got)
 	}
 	prompt := argAfter(args, "--")
@@ -1747,11 +1851,11 @@ func TestWalkthrough_Code(t *testing.T) {
 		}
 		e.events(decode[map[string]string](t, rec)["job"], "")
 		calls := e.calls()
-		if args := calls[len(calls)-1]; argAfter(args, "--resume") != tc.session || argAfter(args, "--append-system-prompt") != tc.rules {
+		if args := calls[len(calls)-1]; argAfter(args, "--resume") != tc.session || !strings.HasPrefix(argAfter(args, "--append-system-prompt"), tc.rules+"\n\nBesides reading the code") {
 			t.Errorf("the question about %+v ran %q", tc.target, args)
 		}
 	}
-	if args := e.calls()[3]; argAfter(args, "--tools") != "Read,Grep,Glob" {
+	if args := e.calls()[3]; argAfter(args, "--tools") != "Read,Grep,Glob,Bash" || slices.ContainsFunc(valuesAfter(args, "--allowedTools"), func(a string) bool { return strings.HasPrefix(a, "Bash(git") }) {
 		t.Errorf("the question about a walkthrough of code has --tools %q", argAfter(args, "--tools"))
 	}
 }
