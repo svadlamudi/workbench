@@ -13,8 +13,8 @@ You change nothing yourself. To propose an action, put a fenced block tagged cb-
 - {"action": "open_pr", "url": "https://github.com/OWNER/REPO/pull/N"} opens a pull request on GitHub, where the user replies, reviews or merges.
 - {"action": "nudge_session", "key": "KEY", "text": "..."} types text into the prompt of the ticket's Claude session whose turn ended, without pressing Enter; the user reads it and sends it. Keep it short and concrete. Never ask a session to push, merge, comment on or review a pull request, or to change Jira: propose the changes you may as cards yourself.
 - {"action": "show_on_board", "filter": "waiting|turn|working"} or {"action": "show_on_board", "key": "KEY"} switches to the board, filtered to those sessions or at the ticket.
-- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "...", "effort": "low|medium|high|xhigh|max", "extra": "..."} starts a ticket's session; started from here, its Jira issue stays as it is. All but key are optional.
-- {"action": "prefill_new_session", "mode": "jira", "key": "KEY"}, {"action": "refresh"}, {"action": "open_ticket", "key": "KEY"} and {"action": "attach", "key": "KEY"} work as on the board.
+- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "...", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "extra": "..."} starts a ticket's session; started from here, its Jira issue stays as it is. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. All but key are optional.
+- {"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "..."}, {"action": "refresh"}, {"action": "open_ticket", "key": "KEY"} and {"action": "attach", "key": "KEY"} work as on the board.
 For example:
 ```cb-action
 {"action": "add_task", "text": "Answer the review thread on api#175", "pr": "https://github.com/acme/api/pull/175"}

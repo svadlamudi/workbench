@@ -60,6 +60,8 @@ const (
 	// noDirectory is the error of a resume of a conversation whose directory is gone: claude --resume
 	// only continues a conversation from the directory it lives in.
 	noDirectory = "no-directory"
+	// reviewAuto is the review effort the ticket operation picks itself, as none does.
+	reviewAuto = "auto"
 )
 
 var (
@@ -68,6 +70,9 @@ var (
 	uuidRe    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// effortLevels are the values claude --help lists for --effort.
 	effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+	// reviewEfforts are the review efforts a ticket session starts with: auto, which leaves the review
+	// to the ticket operation's own judgment, then the levels, lightest first.
+	reviewEfforts = []string{reviewAuto, "light", "medium", "high", "max"}
 	// kindSuffix lists the kinds of ad-hoc sessions, and names shells and codex <base>-<suffix>-<n>;
 	// claude sessions are <base>-<n> (sessionnames.go).
 	kindSuffix = map[string]string{sessionShell: "sh", sessionClaude: "claude", sessionCodex: "codex"}
@@ -389,6 +394,7 @@ type ticketInput struct {
 	Ticket string // a Jira key or link, or a no-ticket key (nt-<slug>)
 	Model  string // optional, claude --model
 	Effort string // optional, claude --effort
+	Review string // optional, the review effort (reviewEfforts); "" is auto
 	Extra  string // optional instructions after the ticket operation's message
 }
 
@@ -401,10 +407,10 @@ type ticketLaunch struct {
 // file gone or wrong, or its message over its cap.
 var errTicketPrompt = errors.New("the ticket operation cannot word the first prompt")
 
-// newTicketLaunch checks the dialog's input, the key, the model and effort and the extra
-// instructions, and words the first prompt of the session sessionID: the ticket operation's message
-// (ticketMessage), then the extra instructions. A message the extra instructions alone make too
-// long is the input's error; any other the config's, errTicketPrompt.
+// newTicketLaunch checks the dialog's input, the key, the model and effort, the review effort and
+// the extra instructions, and words the first prompt of the session sessionID: the ticket operation's
+// message (ticketMessage), its review effort's line, then the extra instructions. A message the extra
+// instructions alone make too long is the input's error; any other the config's, errTicketPrompt.
 func newTicketLaunch(cfg *config, in ticketInput, sessionID string) (ticketLaunch, error) {
 	key, ok := parseTicketKey(in.Ticket)
 	if !ok {
@@ -414,16 +420,20 @@ func newTicketLaunch(cfg *config, in ticketInput, sessionID string) (ticketLaunc
 	if err != nil {
 		return ticketLaunch{}, err
 	}
+	review, err := reviewOption(in.Review)
+	if err != nil {
+		return ticketLaunch{}, err
+	}
 	extra := strings.TrimSpace(in.Extra)
 	if len(extra) > maxExtra || strings.ContainsRune(extra, 0) || !utf8.ValidString(extra) {
 		return ticketLaunch{}, fmt.Errorf("extra instructions must be UTF-8 text of at most %d bytes", maxExtra)
 	}
-	prompt, err := cfg.ticketMessage(key, extra, sessionID)
+	prompt, err := cfg.ticketMessage(key, review, extra, sessionID)
 	switch {
 	case err == nil:
 		return ticketLaunch{key: key, model: model, effort: effort, prompt: prompt}, nil
 	case extra != "":
-		if _, alone := cfg.ticketMessage(key, "", sessionID); alone == nil {
+		if _, alone := cfg.ticketMessage(key, review, "", sessionID); alone == nil {
 			return ticketLaunch{}, err
 		}
 	}
@@ -490,6 +500,16 @@ func launchOptions(model, effort string) (string, string, error) {
 	return model, effort, nil
 }
 
+// reviewOption checks a ticket session's review effort, optional, and returns it trimmed, in lower
+// case: "", auto or a level of reviewEfforts.
+func reviewOption(review string) (string, error) {
+	review = strings.ToLower(strings.TrimSpace(review))
+	if review != "" && !slices.Contains(reviewEfforts, review) {
+		return "", fmt.Errorf("invalid review effort %q, want one of %s", review, strings.Join(reviewEfforts, ", "))
+	}
+	return review, nil
+}
+
 // fillTicketCommand is a ticket_command with its placeholders filled in.
 func fillTicketCommand(cmd []string, key, sessionID, prompt string) []string {
 	fill := strings.NewReplacer("{key}", key, "{session_id}", sessionID, "{prompt}", prompt)
@@ -535,11 +555,11 @@ func parseJiraKey(s string) (string, bool) {
 	return key, jiraKeyRe.MatchString(key) && len(key) <= maxNoTicketKey
 }
 
-// handleTicket is POST /api/sessions/ticket {ticket, cols, rows, model?, effort?, extra?, replace?}:
-// Claude Code on the ticket's first prompt in a new session <KEY>-<n>, from ticket_cwd. When the
-// ticket has its own session already it answers 409 {name, error, dead} with that session's name,
-// dead telling whether its claude exited; with replace, one whose claude exited starts again with
-// the new options in its pane, keeping its name.
+// handleTicket is POST /api/sessions/ticket {ticket, cols, rows, model?, effort?, review?, extra?,
+// replace?}: Claude Code on the ticket's first prompt in a new session <KEY>-<n>, from ticket_cwd.
+// When the ticket has its own session already it answers 409 {name, error, dead} with that session's
+// name, dead telling whether its claude exited; with replace, one whose claude exited starts again
+// with the new options in its pane, keeping its name.
 func (tm *terminals) handleTicket(w http.ResponseWriter, r *http.Request) {
 	v, err := requestValues(r)
 	if err != nil {
@@ -548,7 +568,8 @@ func (tm *terminals) handleTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	replace, _ := strconv.ParseBool(v.Get("replace"))
 	cols, rows := termSize(v.Get("cols"), v.Get("rows"))
-	started, code, err := tm.startTicket(ticketInput{v.Get("ticket"), v.Get("model"), v.Get("effort"), v.Get("extra")}, replace, cols, rows)
+	in := ticketInput{Ticket: v.Get("ticket"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Extra: v.Get("extra")}
+	started, code, err := tm.startTicket(in, replace, cols, rows)
 	if err != nil {
 		writeStartError(w, code, err)
 		return

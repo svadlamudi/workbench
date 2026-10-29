@@ -8,3 +8,15 @@ Look at the export first.
 
 # a no-ticket item
 Start nt-export-csv from the brief /home/me/.local/share/workbench/docs/nt-export-csv-brief.md in /home/me/.local/share/workbench/spaces/nt-export-csv.
+
+# a Jira key, review effort light, extra instructions
+Start PROJ-1001 (the issue PROJ-1001) in /home/me/.local/share/workbench/spaces/PROJ-1001.
+
+Review effort: light
+
+Look at the export first.
+
+# a no-ticket item, review effort max
+Start nt-export-csv from the brief /home/me/.local/share/workbench/docs/nt-export-csv-brief.md in /home/me/.local/share/workbench/spaces/nt-export-csv.
+
+Review effort: max

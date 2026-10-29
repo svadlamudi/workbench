@@ -363,7 +363,15 @@ Each operation's value is one of:
 | `pr_feedback` | `S KEY PATH`, `PATH` the round's feedback file | the template, or the built-in |
 | `pull_main` | `S KEY CHOICES`, `CHOICES` the repos' sorted `repo=strategy[,push]` words | the template, or the built-in |
 
-A ticket's first message is followed, when New Ticket Session gives extra instructions, by a blank line and them.
+A ticket's first message is followed, when the session starts with a review effort other than Auto (New Ticket Session's or Start Ticket Session's Review row, a no-ticket item's brief, the agents' start cards), by a blank line and the line `Review effort: light` (or `medium`, `high`, `max`), unless the `ticket` prompt places `{review}` itself; then, when New Ticket Session gives extra instructions, by a blank line and them. The skill or prompt decides what each level runs; Auto adds nothing, leaving it to the operation's own judgment. With `/ticket`:
+
+```text
+/ticket PROJ-123
+
+Review effort: light
+
+<extra instructions>
+```
 
 An approval with skills `S1 … Sn` is one message:
 
@@ -399,6 +407,7 @@ A template takes these placeholders; any other is refused as Workbench starts, a
 | `{local_files}`, `{granular}` | `space_local_files` and `granular_repos`, joined with `, ` | all |
 | `{issue}`, `{brief}` | the Jira key, `""` for a no-ticket item; the item's brief, `<docs_dir>/<key>-brief.md`, `""` for a Jira key | `ticket` |
 | `{session_id}` | the conversation the session starts on | `ticket` |
+| `{review}` | the review effort the session starts with, `light`, `medium`, `high` or `max`, else `auto`; a template whose fill places it gets no `Review effort:` line, which one in an optional segment the fill drops still gets | `ticket` |
 | `{lock_wait}`, `{lock_release}` | `dev_env.wait_cmd` with the full path as `{cli}` (in single quotes when a shell would not read it as one word, as the built-in prompts give their commands), the key and the fallback window's reason; `dev_env.release_cmd` likewise; `""` without a dev env | `ticket`, `review_round` |
 | `{round}`, `{approval}`, `{covers}` | the approval's round and its file, both `""` for an approval without a file; what a partial approval covers, `""` for everything | `approve` |
 | `{read}` | the round's head: `KEY review feedback, round N[ (covers …)]: read PATH[, with comments on …,]` | `review_round` |
@@ -417,7 +426,7 @@ For example, `examples/profile/prompts/review-round.md`:
 
 The built-in prompts are written for a session with no skills: each gives the steps, the tools (git, gh, twg and the ticket tool, by full path, in single quotes when a shell would not read the path as one word), what to record and when to stop, its clauses on what is configured. `workbench -print-prompt OP` prints them as your settings render them, and `testdata/operations/<op>.builtin.on.golden` and `.off.golden` hold them rendered with everything on and everything off.
 
-- **`ticket`**: work on the ticket until it is ready for review, then stop, committing nothing. 1. Read the Jira issue with twg (or ask for what it says while Jira is off), or the no-ticket item's brief, and put the ticket on the board with the ticket tool's `start`. 2. Research the code in the main clones under `clones_dir` (without it, find the repos, asking where they are), then write the plan, `{docs}/KEY-<topic>-plan.md`, and unless the change is trivial ask for its approval with AskUserQuestion before any code, after `set KEY next "gate: …"`, clearing the gate with `set KEY next ""` once it is approved; an answer `Read review round N first: <file>` hands over a round to handle first. 3. Make the workspace with `space KEY <repo>…` (without a ticket tool, a worktree of each repo on a new branch from `origin/main`). 4. `set KEY status implementing`, then implement, a failing test first, then the repos' builds, linters and tests. 5. `set KEY status verifying`, then verify each criterion on a running build, under the dev env's lock when there is one (`{lock_wait}`, then `{lock_release}`), saving before and after screenshots in `{captures}` and each run's report as `KEY-qa-<N>.md` in the QA report's shape the Artifacts tab reads (its title `# KEY QA <N>`, a plain `Verdict:` line, and a `## Criteria` table with `ID` and `Verdict` columns, [contracts.md › Ticket docs](contracts.md#4-ticket-docs-and-captures)). 6. Write the hand-off, `KEY-review.md`, run `{walkthrough}`, then `set KEY status awaiting-review` and stop. 7. Review feedback comes as `KEY review feedback, round N: read <file> …`; commits wait for an approval, which without a ticket tool is your own message in the session's terminal, as Approve tells no session then.
+- **`ticket`**: work on the ticket until it is ready for review, then stop, committing nothing. 1. Read the Jira issue with twg (or ask for what it says while Jira is off), or the no-ticket item's brief, and put the ticket on the board with the ticket tool's `start`. 2. Research the code in the main clones under `clones_dir` (without it, find the repos, asking where they are), then write the plan, `{docs}/KEY-<topic>-plan.md`, and unless the change is trivial ask for its approval with AskUserQuestion before any code, after `set KEY next "gate: …"`, clearing the gate with `set KEY next ""` once it is approved; an answer `Read review round N first: <file>` hands over a round to handle first. 3. Make the workspace with `space KEY <repo>…` (without a ticket tool, a worktree of each repo on a new branch from `origin/main`). 4. `set KEY status implementing`, then implement, a failing test first, then the repos' builds, linters and tests; a `Review effort: <level>` line after the steps says how thoroughly to review the change before the hand-off, and without one the session judges by the change's risk. 5. `set KEY status verifying`, then verify each criterion on a running build, under the dev env's lock when there is one (`{lock_wait}`, then `{lock_release}`), saving before and after screenshots in `{captures}` and each run's report as `KEY-qa-<N>.md` in the QA report's shape the Artifacts tab reads (its title `# KEY QA <N>`, a plain `Verdict:` line, and a `## Criteria` table with `ID` and `Verdict` columns, [contracts.md › Ticket docs](contracts.md#4-ticket-docs-and-captures)). 6. Write the hand-off, `KEY-review.md`, run `{walkthrough}`, then `set KEY status awaiting-review` and stop. 7. Review feedback comes as `KEY review feedback, round N: read <file> …`; commits wait for an approval, which without a ticket tool is your own message in the session's terminal, as Approve tells no session then.
 - **`approve`**: commit the work in each worktree with changes, never `space_local_files` or the docs; in small commits in `granular_repos` and one per repo elsewhere, in the repo's style, the key first; amend where the approval file says so; record each commit (`repo KEY <repo> --commit <sha>`); push with `git push -u origin HEAD`, with a lease after an amend; open each repo's draft PR with `gh pr create --draft`, its body from the hand-off, and record it (`repo KEY <repo> --pr <url>`), or without gh list the branches; with an approval file, add an "Approval round N" section to the hand-off; report and stop, leaving the ticket's status to Workbench. A partial approval commits only what its file lists.
 - **`review_round`**, after the hand-off: answer each comment and change the code where it should change, building on the reviewer's edits; revise a commented plan in place with a "## Revisions" line per change; fix what a comment on a screenshot points at and take it again; leave the files still under review alone; verify in a new QA report, of the same shape; add a "Review round N" section to the hand-off; run the walkthrough again, `set KEY status awaiting-review`, and stop, committing nothing. **Before the hand-off**: revise the plan while still planning, take comments as change requests while implementing, answer them in the hand-off's "Review round N" section if it is written, else in the report of the round, and leave the status as it is.
 - **`pr_feedback`**: address every comment in code, building on the reviewer's edits, and verify; write nothing to GitHub; add a "Review round N" section to the hand-off, run the walkthrough, `set KEY status awaiting-review`, report and stop, committing nothing.
@@ -458,6 +467,11 @@ A text is wording Workbench has a built-in for, which you may replace. Its repla
 | `ui.status_exited` | none | Its session exited before it added the ticket to the ledger |
 | `ui.approve_partial_note` | none | The ticket stays in review until you approve Everything: its PRs stay drafts. |
 | `ui.approve_finish_note` | none | Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review. |
+| `ui.review_auto` | none | The session picks the review from the change's risk |
+| `ui.review_light` | none | The lightest review, for trivial changes such as copy or a colour |
+| `ui.review_medium` | none | A moderate review |
+| `ui.review_high` | none | A thorough review |
+| `ui.review_max` | none | The most thorough review |
 | `agent.workflow` | the values the agents' prompts are filled with, below | built by code: the board's and Today's agents' "How their workflow runs" |
 | `agent.workspace_workflow` | as `agent.workflow` | built by code: the workspace agent's |
 
@@ -525,6 +539,7 @@ The page reads the settings it words itself by and the features it shows from `G
     "board": {"mode": "skill", "skills": ["/board"], "label": "/board"}
   },
   "previews": {"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
+    "ticketStartReview": "/ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
     "submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.", "pullMain": "Bring {key}'s branches up to date …"},
   "prAnnounce": {"label": "Copy for chat", "tip": "Copy the PR links for chat, in merge order:", "copied": "{links} of {key} for chat",
     "header": "[{key}]:[[ {title}]]", "line": "{Repo}: {url}", "order": ["lib", "infra", "api"], "last": ["web"],
@@ -533,7 +548,9 @@ The page reads the settings it words itself by and the features it shows from `G
   "texts": {"ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs",
     "ui.status_exited": "Its session exited before /ticket added it to the ledger",
     "ui.approve_partial_note": "The ticket stays in review until you approve Everything: its PRs stay drafts.",
-    "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review."}
+    "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review.",
+    "ui.review_auto": "The session picks the review from the change's risk", "ui.review_light": "The lightest review, for trivial changes such as copy or a colour",
+    "ui.review_medium": "A moderate review", "ui.review_high": "A thorough review", "ui.review_max": "The most thorough review"}
 }
 ```
 
@@ -545,8 +562,8 @@ The page reads the settings it words itself by and the features it shows from `G
 | `devEnv` | the dev env, `null` without one: its name, its commands' templates, and the lock's timings ([contracts.md](contracts.md#3-the-dev-envs-lock)) |
 | `jira`, `lanes`, `stages` | the workflow, the lanes' labels and the stage chips of [`jira_workflow`](#jira_workflow) |
 | `operations` | per operation: `mode` (`skill`, `prompt` or `builtin`), `skills`, the `label` the page names it by, the prompt `file`, and `defersTo`, the `ticket` operation's skill that a built-in round hands its protocol to |
-| `previews` | the messages Workbench would type, with `{key}`, `{key_lower}`, `{session_id}` and `{choices}` left as tokens for the page to fill: a Jira ticket's start, a no-ticket item's, an approval of everything, a pull |
-| `prAnnounce`, `examples`, `texts` | the PR announcement's wording, the example key and its project, and the four `ui.*` texts, resolved |
+| `previews` | the messages Workbench would type, with `{key}`, `{key_lower}`, `{session_id}`, `{review}` and `{choices}` left as tokens for the page to fill: a Jira ticket's start, a no-ticket item's, each again with a review effort (`ticketStartReview`, `ticketStartNoTicketReview`), an approval of everything, a pull |
+| `prAnnounce`, `examples`, `texts` | the PR announcement's wording, the example key and its project, and the `ui.*` texts, resolved |
 
 The page loads it before it draws anything, and tries again after 1, 2 and 4 seconds; once those fail too it shows `Cannot start Workbench: GET /api/profile answered …` with a Reload button, rather than a page worded without your settings.
 
@@ -558,7 +575,7 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
 | `workbench -print-password` | prints the login password |
 | `workbench -check-config` | reads the config and the profile as a start does, writing nothing, and prints `ok`, or each problem on a line of its own (the file, the key and what would do; a key of `config.json` no setting has, and a setting it writes twice, among them) and exits 1; then, with `agent_plugins` set, what each plugin comes to ([`agent_plugins`](#agent_plugins)), which is never a problem |
 | `workbench -print-config` | prints every setting in effect as JSON, `{"<key>": {"value": …, "source": "default" \| "profile" \| "config"}}`, with the password and the secret as `"<set>"`, each operation as its mode (`skill /commit, /draft-pr`, `prompt @prompts/pull-main.md`, `builtin (defers to /ticket)`), and the derived values (`shell`, `tool`, `docs_name`, `docs_label`, `features`, `lanes`, `stages`) with source `derived` |
-| `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
+| `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
 | `workbench tour` | reads a walkthrough's JSON on stdin, checks it and prints its link (README › Walkthroughs) |
 | `workbench walkthrough KEY [--wait] [--timeout D]` | has the running Workbench write the walkthrough of a ticket's changes ([contracts.md › Walkthroughs](contracts.md#walkthroughs)) |
 | `workbench captures [KEY… \| --all] --from FOLDER [--dry-run]` | moves tickets' QA captures out of a folder into their workspaces ([contracts.md › Ticket docs](contracts.md#4-ticket-docs-and-captures)) |

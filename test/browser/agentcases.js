@@ -8,9 +8,10 @@
 // page), a write being applied elsewhere shown as Applying… until its outcome is in, a write whose
 // answer got lost, the cards that offer no Apply where GitHub or Workbench would refuse them, the
 // proposals the page refuses, told the agent with the next question, the page told to read again
-// what changed, and the overseer's cards beside Today, with its answer's tool calls: its reads
-// through Workbench's gate, a skill and an MCP tool. It writes {cases: [{label, ok, got, want}],
-// error} into #out.
+// what changed, the overseer's cards beside Today, with its answer's tool calls: its reads through
+// Workbench's gate, a skill and an MCP tool, and the cards that start a ticket session or fill in its
+// dialog passing their review effort on to the board's flows. It writes {cases: [{label, ok, got,
+// want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -278,10 +279,27 @@
       'Loading the skill acme-observability:logs', 'search on logs (acme-observability): “error 502 api”']);
   }
 
+  // ---- the cards that start a ticket session, or fill in its dialog, pass their review effort on
+  async function starts() {
+    window.VIEW = 'board';
+    CB.emit('dash-view', { view: 'board' });
+    await until(() => cards().length === 21);
+    const proposals = [{ action: 'start_ticket', key: 'PROJ-1036', model: 'opus', review: 'light' },
+      { action: 'start_no_ticket', title: 'Fix the copy', review: 'medium', start: false }, { action: 'prefill_new_session', mode: 'jira', key: 'PROJ-1040', review: 'max' }];
+    CONVS.c0ffee03 = { id: 'c0ffee03', title: 'Start the copy fix', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'board', root: '', kind: '', messages: [
+      { id: 'aaaa0003', role: 'user', text: 'Start the copy fix', at }, { id: 'bbbb0003', role: 'assistant', text: proposals.map(block).join('\n\n'), at }], running: false };
+    CB.agent.open('c0ffee03');
+    await until(() => cards().length === 3);
+    for (const i of [0, 1, 2]) await apply(i);
+    check('Apply runs the board\'s flow with the review effort the card names', STARTS.map(([flow, a, b]) => (flow === 'createItem' ? [flow, a.title, a.review] : [flow, a, b.review])),
+      [['startSession', 'PROJ-1036', 'light'], ['createItem', 'Fix the copy', 'medium'], ['newTicketSession', 'PROJ-1040', 'max']]);
+    check('and each card says it went', cards().map(c => c.dataset.state), ['done', 'done', 'done']);
+  }
+
   // write puts the findings so far in #out, so that a page stopped short shows where
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [shown, previews, links, create, refused, once, jira, github, refusals, refusedProposals, elsewhere, dismiss, today]) {
+    for (const phase of [shown, previews, links, create, refused, once, jira, github, refusals, refusedProposals, elsewhere, dismiss, today, starts]) {
       OUT.phase = phase.name;
       await phase();
       write();

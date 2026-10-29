@@ -26,6 +26,18 @@ func TestDocsQuoteTheDeferredRounds(t *testing.T) {
 	}
 }
 
+// configuration.md's summary of the built-in ticket prompt says what the prompt makes of the review
+// effort's line, as the prompt's step 4 does.
+func TestDocsSayWhatTheBuiltinTicketMakesOfAReviewEffort(t *testing.T) {
+	doc := readText(t, "docs/configuration.md")
+	_, summary, ok := strings.Cut(doc, "\n- **`ticket`**:")
+	summary, _, _ = strings.Cut(summary, "\n")
+	want := "a `" + reviewLine("<level>") + "` line after the steps says how thoroughly to review the change before the hand-off"
+	if !ok || !strings.Contains(summary, want) {
+		t.Errorf("configuration.md's summary of the built-in ticket prompt does not say %q:\n%s", want, summary)
+	}
+}
+
 // The README never sends a contributor to `make hooks` without the deny-list it needs: its hook fails
 // closed, and without one refuses every push.
 func TestReadmeHooksNeedADenyList(t *testing.T) {

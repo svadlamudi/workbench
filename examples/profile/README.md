@@ -12,7 +12,7 @@ To Do → In Progress → In Review → Ready to Ship, then Released.
 | `profile.json` | the workflow's settings, each with a value |
 | `config-additions.json` | the machine's paths, the shell and the Jira token's command, which belong in `config.json` |
 | `prompts/` | prompt templates: `pull-main.md`, which `profile.json` uses, and a starting point for each other operation |
-| `texts/` | a text that replaces a built-in one, by its ID (`ui.status_exited.md`) |
+| `texts/` | a text that replaces a built-in one, by its ID (`ui.status_exited.md`); `ui.review_auto.md` … `ui.review_max.md` would word the tips of the Review row's stops as `/ticket` runs each review effort |
 
 ## Use it
 
@@ -43,7 +43,9 @@ Each operation is a skill (a slash command, such as `"/ticket"`), a prompt templ
 without any skill. `approve` takes a list of skills, run in order. Here a ticket starts on `/ticket`,
 an approval runs `/commit` then `/draft-pr`, Pull in latest main types `prompts/pull-main.md`, and
 review rounds and PR feedback are left to the built-in prompts, which hand them to `/ticket`'s Review
-rounds; `/board` is only named to the agents. To try another prompt of `prompts/`, point its operation
+rounds; `/board` is only named to the agents. A session started with a review effort other than Auto
+gets the line `Review effort: light` (or `medium`, `high`, `max`) after `/ticket PROJ-123`, which
+`/ticket` acts on; a prompt places it itself with `{review}`. To try another prompt of `prompts/`, point its operation
 at it, as in `"review_round": "@prompts/review-round.md"`.
 
 Every key, its default and what it does: [docs/configuration.md](../../docs/configuration.md). What

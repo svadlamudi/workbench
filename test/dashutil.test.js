@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   parseTicketKey, validModel, ticketPrompt, stateRank, bestState, relTime, ago, sessionLabel, groupByTicket,
-  tmuxStates, chunkText, backoff, EFFORTS, MODELS, modelNote,
+  tmuxStates, chunkText, backoff, EFFORTS, REVIEW_EFFORTS, MODELS, modelNote,
   TICKET_STATUSES, lanes, isFinished, laneOf, recentDone, boardLanes, cardSessions, prChips, prSummary, localOf, localSummary,
   killable, busyKillable, resumeCommand, refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, autoCleanText, autoCleanTip,
   lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
@@ -59,6 +59,20 @@ test('appends extra instructions to the ticket prompt after a blank line', () =>
   assert.strictEqual(ticketPrompt('ABC-1', '  \n '), '/ticket ABC-1');
   assert.strictEqual(ticketPrompt('ABC-1', ' use the new API\nand test it\n'), '/ticket ABC-1\n\nuse the new API\nand test it');
   assert.strictEqual(ticketPrompt('nt-fix-login'), '/ticket nt-fix-login', 'a no-ticket item\'s, from its own preview');
+});
+
+test('says a review effort other than auto in the ticket prompt, before the extra instructions, as the server types it', () => {
+  assert.deepStrictEqual(REVIEW_EFFORTS, ['auto', 'light', 'medium', 'high', 'max']);
+  assert.strictEqual(ticketPrompt('ABC-1', '', 'light'), '/ticket ABC-1\n\nReview effort: light');
+  assert.strictEqual(ticketPrompt('nt-fix-login', ' be quick ', 'max'), '/ticket nt-fix-login\n\nReview effort: max\n\nbe quick');
+  assert.strictEqual(ticketPrompt('ABC-1', 'be quick', 'auto'), '/ticket ABC-1\n\nbe quick', 'auto adds nothing');
+  withProfile({ ...PROFILE, previews: { ...PROFILE.previews, ticketStart: 'Take {key} up at review {review}', ticketStartReview: 'Take {key} up at review {review}' } }, () => {
+    assert.strictEqual(ticketPrompt('ABC-1', '', 'high'), 'Take ABC-1 up at review high', 'a prompt that places {review} takes no line');
+    assert.strictEqual(ticketPrompt('ABC-1'), 'Take ABC-1 up at review auto');
+  });
+  withProfile(PROFILE_OFF, () => {
+    assert.match(ticketPrompt('ABC-1', 'x', 'medium'), /judge that by the change's risk\.\n5\. [^]*\n\nReview effort: medium\n\nx$/);
+  });
 });
 
 test('words the ticket prompt as the server previews it for the key\'s kind, the built-in one with no skill to run', () => {
@@ -1188,6 +1202,8 @@ test('checks a new item as the server does', () => {
   assert.strictEqual(field({ guidance: 'x'.repeat(16 << 10) }), undefined);
   assert.strictEqual(field({ guidance: 'é'.repeat(8 << 10) + 'x' }), 'guidance', 'bytes of UTF-8');
   assert.strictEqual(field({ model: 'opus 4' }), 'model');
+  for (const review of ['', ...REVIEW_EFFORTS]) assert.strictEqual(field({ review }), undefined, review);
+  assert.deepStrictEqual(noTicketProblem({ ...ok, review: 'thorough' }), { field: 'review', message: 'A review effort is one of auto, light, medium, high, max' });
 });
 
 test('builds the body of a new item\'s request', () => {
@@ -1195,6 +1211,10 @@ test('builds the body of a new item\'s request', () => {
     { title: 'Fix', acs: ['a', 'b'], guidance: 'g', start: true, model: 'opus', effort: 'high' });
   assert.deepStrictEqual(localRequest({ title: 'Fix', criteria: [], guidance: '', model: '', effort: '', start: false }),
     { title: 'Fix', acs: [], guidance: '', start: false });
+  assert.deepStrictEqual(localRequest({ title: 'Fix', criteria: [], guidance: '', review: 'light', start: false }),
+    { title: 'Fix', acs: [], guidance: '', start: false, review: 'light' });
+  assert.deepStrictEqual(localRequest({ title: 'Fix', criteria: [], guidance: '', review: 'auto' }), { title: 'Fix', acs: [], guidance: '', start: true },
+    'auto goes as no review effort');
 });
 
 test('starts a parked or research no-ticket item without a live session from Research and Implementing', () => {

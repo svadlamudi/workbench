@@ -947,7 +947,7 @@ func TestJiraStart(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(e.root, "backlog-DEMO-11"), "")
 
-	rec, calls := e.startJira(t, twgLog, map[string]any{"key": "DEMO-11", "transition": true, "model": "opus", "cols": 100, "rows": 30})
+	rec, calls := e.startJira(t, twgLog, map[string]any{"key": "DEMO-11", "transition": true, "model": "opus", "review": "medium", "cols": 100, "rows": 30})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("start: %d %s", rec.Code, rec.Body)
 	}
@@ -969,7 +969,7 @@ func TestJiraStart(t *testing.T) {
 	}
 	if !eventually(5*time.Second, func() bool {
 		data, _ := os.ReadFile(record)
-		return strings.HasPrefix(string(data), "DEMO-11\n"+got.SessionID+"\n")
+		return strings.HasPrefix(string(data), "DEMO-11\n"+got.SessionID+"\n") && strings.Contains(string(data), "\n\nReview effort: medium\n")
 	}) {
 		data, _ := os.ReadFile(record)
 		t.Errorf("the session runs %q", data)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,7 +91,7 @@ var opCommon = []string{"key", "key_lower", "space", "docs", "captures", "clones
 
 // opPlaceholders are the placeholders each operation's template takes; board takes no template.
 var opPlaceholders = map[string][]string{
-	"ticket":       slices.Concat(opCommon, []string{"issue", "brief", "session_id", "lock_wait", "lock_release"}),
+	"ticket":       slices.Concat(opCommon, []string{"issue", "brief", "session_id", "lock_wait", "lock_release", "review"}),
 	"approve":      slices.Concat(opCommon, []string{"round", "approval", "covers"}),
 	"review_round": slices.Concat(opCommon, []string{"read", "round", "path", "covers", "rest", "carries", "before_handoff", "after_handoff", "lock_wait", "lock_release"}),
 	"pr_feedback":  slices.Concat(opCommon, []string{"round", "path", "comments", "prs"}),
@@ -359,16 +360,19 @@ func shellWord(s string) string {
 // ---- the ticket's first message
 
 // ticketMessage is the first message of ticket key's session: the ticket operation's skill and the
-// key, its prompt filled in, or the built-in; then, with extra instructions, a blank line and them.
-func (c *config) ticketMessage(key, extra, sessionID string) (string, error) {
-	return c.ticketStart(keyOf(key), extra, sessionID)
+// key, its prompt filled in, or the built-in; then, with a review effort other than auto, a blank line
+// and the line saying it (reviewLine), unless the prompt filled in places {review} itself (fillPlaces);
+// then, with extra instructions, a blank line and them.
+func (c *config) ticketMessage(key, review, extra, sessionID string) (string, error) {
+	return c.ticketStart(keyOf(key), review, extra, sessionID)
 }
 
-func (c *config) ticketStart(k opKey, extra, sessionID string) (string, error) {
+func (c *config) ticketStart(k opKey, review, extra, sessionID string) (string, error) {
 	e := c.opEnvOf(k)
 	o := c.operations().ticket
 	var msg string
 	var err error
+	placed := false
 	switch {
 	case o.skill():
 		msg = o.skills[0] + " " + k.key
@@ -377,19 +381,31 @@ func (c *config) ticketStart(k opKey, extra, sessionID string) (string, error) {
 		if k.noTicket {
 			issue, brief = "", c.briefPath(k.key)
 		}
-		msg, err = c.fillOp("ticket", k.key, o, e.vars("issue", issue, "brief", brief, "session_id", sessionID, "lock_wait", e.lockWait,
-			"lock_release", e.lockRelease))
+		var tpl string
+		if tpl, err = c.opTemplate("ticket", o); err != nil {
+			return "", err
+		}
+		vars := e.vars("issue", issue, "brief", brief, "session_id", sessionID, "lock_wait", e.lockWait, "lock_release", e.lockRelease,
+			"review", cmp.Or(review, reviewAuto))
+		placed = fillPlaces(tpl, "review", vars)
+		msg, err = capOp("ticket", k.key, fillText(tpl, vars), maxOpMessage)
 	default:
 		msg, err = capOp("ticket", k.key, e.builtinTicket(c.briefPath(k.key), sessionID), maxOpMessage)
 	}
 	if err != nil {
 		return "", err
 	}
+	if review != "" && review != reviewAuto && !placed {
+		msg += "\n\n" + reviewLine(review)
+	}
 	if extra = strings.TrimSpace(extra); extra != "" {
 		msg += "\n\n" + extra
 	}
 	return capOp("ticket", k.key, msg, maxTicketStart)
 }
+
+// reviewLine is the line of a ticket's first message that gives its session the review effort.
+func reviewLine(review string) string { return "Review effort: " + review }
 
 // ---- approvals
 
@@ -618,7 +634,9 @@ func (e opEnv) builtinTicket(brief, sessionID string) string {
 			". An answer \"Read review round N first: <file>\" hands you that round's comments: handle them as step 7 says, then come back to your question.",
 		"3. " + space,
 		"4. " + when(cli != "", "Run `"+cli+" set "+key+" status implementing`, then implement") + when(cli == "", "Implement") +
-			": a failing test first where the change allows it, then the change, then each repo's own build, linters and tests. Read your diff before you go on.",
+			": a failing test first where the change allows it, then the change, then each repo's own build, linters and tests. Read your diff before you go on. " +
+			"A line `" + reviewLine("<light, medium, high or max>") + "` after these steps says how thoroughly to review the change before you hand it off; " +
+			"without one, judge that by the change's risk.",
 		"5. " + when(cli != "", "Run `"+cli+" set "+key+" status verifying`, then verify") + when(cli == "", "Verify") +
 			" every acceptance criterion on a running build." +
 			when(e.lockWait != "", " The shared environment "+e.env+" takes one ticket at a time: before you deploy there, wait for its lock in the "+
@@ -872,7 +890,9 @@ func (o operations) modes() map[string]string {
 }
 
 // previews are the messages the page shows before it sends one, rendered with tokens it fills in:
-// {key}, {key_lower}, {session_id} and {choices}. A message that cannot be rendered previews as why.
+// {key}, {key_lower}, {session_id}, {review} and {choices}. A ticket's start previews with no review
+// effort, and with one (ticketStartReview, ticketStartNoTicketReview). A message that cannot be
+// rendered previews as why.
 func (c *config) previews() map[string]string {
 	out := map[string]string{}
 	set := func(name, msg string, err error) {
@@ -881,10 +901,14 @@ func (c *config) previews() map[string]string {
 		}
 		out[name] = msg
 	}
-	msg, err := c.ticketStart(previewKey(false), "", "{session_id}")
+	msg, err := c.ticketStart(previewKey(false), "", "", "{session_id}")
 	set("ticketStart", msg, err)
-	msg, err = c.ticketStart(previewKey(true), "", "{session_id}")
+	msg, err = c.ticketStart(previewKey(true), "", "", "{session_id}")
 	set("ticketStartNoTicket", msg, err)
+	msg, err = c.ticketStart(previewKey(false), "{review}", "", "{session_id}")
+	set("ticketStartReview", msg, err)
+	msg, err = c.ticketStart(previewKey(true), "{review}", "", "{session_id}")
+	set("ticketStartNoTicketReview", msg, err)
 	msg, err = c.approval(previewKey(false), "", "", "")
 	set("submit", msg, err)
 	msg, err = c.pullMain(previewKey(false), "{choices}")
@@ -902,8 +926,9 @@ func (c *config) printPrompt(name string) (string, error) {
 	var forms []form
 	switch name {
 	case "ticket":
-		forms = []form{{"a Jira key", func() (string, error) { return c.ticketStart(previewKey(false), "", "{session_id}") }},
-			{"a no-ticket item", func() (string, error) { return c.ticketStart(previewKey(true), "", "{session_id}") }}}
+		forms = []form{{"a Jira key", func() (string, error) { return c.ticketStart(previewKey(false), "", "", "{session_id}") }},
+			{"a Jira key, with a review effort", func() (string, error) { return c.ticketStart(previewKey(false), "{review}", "", "{session_id}") }},
+			{"a no-ticket item", func() (string, error) { return c.ticketStart(previewKey(true), "", "", "{session_id}") }}}
 	case "approve":
 		forms = []form{{"everything, no approval file", func() (string, error) { return c.approval(previewKey(false), "", "", "") }},
 			{"everything, with an approval file", func() (string, error) { return c.approval(previewKey(false), "{round}", "{approval}", "") }},

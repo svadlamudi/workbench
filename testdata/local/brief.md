@@ -22,3 +22,4 @@ The ticket's session reads this brief instead of a Jira issue.
 
 - Model: opus
 - Effort: high
+- Review effort: light

@@ -16,7 +16,7 @@ const agentutil = (() => {
   const du = typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js');
   const wu = typeof wtutil !== 'undefined' ? wtutil : require('./wtutil.js');
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
-  const { TODO, TICKET_STATUSES, EFFORTS } = du;
+  const { TODO, TICKET_STATUSES, EFFORTS, REVIEW_EFFORTS } = du;
   const KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/;
   // An item of today's list, as tasks.go makes its id.
   const TASK_ID = /^t[0-9a-f]{8}$/;
@@ -367,8 +367,10 @@ const agentutil = (() => {
   // agentTodayPrompt, the overseer's beside Today, and TASK_SPACE_SPECS those of agentTaskSpacePrompt,
   // a task space's agent's. The writes to Jira and GitHub are the board's and Today's alike.
   const SPECS = {
-    start_ticket: [['key', key, true], ['lane', oneOf(START_LANES)], ['model', model], ['effort', oneOf(EFFORTS)], ['extra', text(MAX_EXTRA)]],
-    start_no_ticket: [['title', title, true], ['acs', criteria], ['guidance', text(MAX_TEXT)], ['model', model], ['effort', oneOf(EFFORTS)], ['start', bool]],
+    start_ticket: [['key', key, true], ['lane', oneOf(START_LANES)], ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)],
+      ['extra', text(MAX_EXTRA)]],
+    start_no_ticket: [['title', title, true], ['acs', criteria], ['guidance', text(MAX_TEXT)], ['model', model], ['effort', oneOf(EFFORTS)],
+      ['review', oneOf(REVIEW_EFFORTS)], ['start', bool]],
     set_status: [['key', key, true], ['status', oneOf(TICKET_STATUSES), true]],
     refresh: [],
     clean_up: [['key', key, true]],
@@ -376,7 +378,7 @@ const agentutil = (() => {
     open_ticket: [['key', key, true]],
     attach: [['key', key, true]],
     prefill_new_session: [['mode', oneOf(['jira', 'local'])], ['key', key], ['title', title], ['acs', criteria], ['guidance', text(MAX_TEXT)],
-      ['model', model], ['effort', oneOf(EFFORTS)], ['extra', text(MAX_EXTRA)]],
+      ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)], ['extra', text(MAX_EXTRA)]],
     jira_create: [['project', project, true], ['type', jiraName, true], ['summary', oneLineOf(SUMMARY_MAX), true], ['description', markdownOf(JIRA_TEXT_MAX)],
       ['parent', parentOf(false)], ['assignee', assignee], ['priority', jiraName], ['labels', labelsOf('jira', LABELS_MAX)], ['team', teamOf(false)], ['fields', fields]],
     jira_update: [['key', jiraKey, true], ['summary', oneLineOf(SUMMARY_MAX)], ['description', markdownOf(JIRA_TEXT_MAX)], ['assignee', assignee], ['priority', jiraName],
@@ -810,11 +812,12 @@ const agentutil = (() => {
   // moved to the merged lane, or to the review lane, says it moves its issue to their status first
   // (wbprofile.jiraGoal); Ready for review says that the ticket, and with the review follow on its
   // issue, follow. The ticket tool's commands are named as its name. A nudge's text shows whole. A
-  // task space's check-off names its task as ctx.taskName(id) does, else by its id. A write lists
-  // what its title leaves out: a summary cut short; the person, the team and the custom fields it
-  // sets by their names once the page read them (ctx.namesOf), their IDs in the tips; a pull
-  // request's new title; what a review does; and the pull request as the page read it
-  // (ctx.targetOf); its Markdown is its preview's (actionPreview).
+  // task space's check-off names its task as ctx.taskName(id) does, else by its id. A session's review
+  // effort shows by its name, what the profile says it runs in its tip. A write lists what its title
+  // leaves out: a summary cut short; the person, the team and the custom fields it sets by their names
+  // once the page read them (ctx.namesOf), their IDs in the tips; a pull request's new title; what a
+  // review does; and the pull request as the page read it (ctx.targetOf); its Markdown is its
+  // preview's (actionPreview).
   function actionDetails(a, ctx = {}) {
     const rows = [];
     const add = (name, value, tip) => {
@@ -916,6 +919,7 @@ const agentutil = (() => {
     add('Lane', a.lane && label(a.lane));
     add('Model', a.model);
     add('Effort', a.effort);
+    add('Review', a.review, a.review && P.text('ui.review_' + a.review));
     add('Criteria', list(a.acs).map((c, i) => `${du.criterionId(i)} ${c}`));
     add('Guidance', a.guidance && clip(oneLine(a.guidance), DETAIL_MAX));
     add('Instructions', a.extra && clip(oneLine(a.extra), DETAIL_MAX));

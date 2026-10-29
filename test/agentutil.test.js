@@ -36,6 +36,26 @@ test('picks the side of the dialog to fill in', () => {
   assert.strictEqual(a.checkAction({ action: 'prefill_new_session', mode: 'local', key: 'PROJ-1' }).action.mode, 'local');
 });
 
+test('takes a review effort on the actions that start a ticket session or fill in its dialog', () => {
+  for (const action of ['start_ticket', 'start_no_ticket', 'prefill_new_session']) {
+    const raw = { action, key: 'PROJ-1', title: 'Fix login' };
+    if (action === 'start_ticket') delete raw.title;
+    if (action === 'start_no_ticket') delete raw.key;
+    for (const review of ['auto', 'light', 'medium', 'high', 'max']) assert.strictEqual(a.checkAction({ ...raw, review }).action.review, review, `${action} ${review}`);
+    assert.strictEqual(a.checkAction({ ...raw, review: '' }).action.review, undefined, `${action}: none`);
+    assert.strictEqual(a.checkAction({ ...raw, review: 'thorough' }).error, 'review "thorough" is not one of auto, light, medium, high, max', action);
+    assert.ok(a.checkAction({ ...raw, review: 'xhigh' }).error, `${action}: an effort is no review effort`);
+  }
+  const rows = a.actionDetails({ action: 'start_ticket', key: 'PROJ-1', model: 'opus', review: 'light' });
+  assert.deepStrictEqual(rows.slice(-2), [['Model', 'opus'], ['Review', 'light', 'The lightest review, for trivial changes such as copy or a colour']]);
+  P.set({ ...ON, texts: { ...ON.texts, 'ui.review_max': 'Every check on the whole change' } });
+  assert.deepStrictEqual(a.actionDetails({ action: 'start_no_ticket', title: 'Fix login', review: 'max' }).at(-1), ['Review', 'max', 'Every check on the whole change'],
+    'the profile words what a level runs');
+  assert.deepStrictEqual(a.actionDetails({ action: 'prefill_new_session', mode: 'jira', review: 'auto' }).at(-1),
+    ['Review', 'auto', "The session picks the review from the change's risk"]);
+  assert.ok(!a.actionDetails({ action: 'start_ticket', key: 'PROJ-1' }).some(([k]) => k === 'Review'), 'no row without one');
+});
+
 test('refuses what is no known action, or lacks or botches a field', () => {
   const bad = [
     null, [], 'set_status', {}, { action: 'rm_rf' }, { action: 'toString' }, { action: '__proto__' },

@@ -14,3 +14,19 @@ Look at the export first.
 Work on nt-export-csv until it is ready for review, then stop. Its brief, /home/me/notes/docs/nt-export-csv-brief.md, stands in for an issue. Register this session first: `/home/me/bin/tix start nt-export-csv --session 11111111-2222-4333-8444-555555555555`.
 
 Write the plan as /home/me/code/spaces/nt-export-csv/ticket-docs/nt-export-csv-<topic>-plan.md and ask me to approve it before you change any code. Work in a worktree of each repo the change touches, under /home/me/code/spaces/nt-export-csv. Verify every acceptance criterion, and save screenshots of what changes in /home/me/code/spaces/nt-export-csv/ticket-docs/qa as nt-export-csv_before_<state>.png and nt-export-csv_after_<state>.png. Wait for the lock of dev before you deploy there, `/home/me/bin/tix lock nt-export-csv --wait forever --reason "deploy + test"`, and give it back with `/home/me/bin/tix unlock nt-export-csv` once your checks there end. Write the hand-off as /home/me/code/spaces/nt-export-csv/ticket-docs/nt-export-csv-review.md, then run `/home/me/bin/workbench walkthrough nt-export-csv --wait --timeout 9m`. Then run `/home/me/bin/tix set nt-export-csv status awaiting-review`. Commit nothing until a message approves the work.
+
+# a Jira key, review effort light, extra instructions
+Work on PROJ-1001 until it is ready for review, then stop. It is the Jira issue PROJ-1001: read it with `twg jira workitem get PROJ-1001 --full -o json`. Register this session first: `/home/me/bin/tix start PROJ-1001 --session 11111111-2222-4333-8444-555555555555`.
+
+Write the plan as /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-<topic>-plan.md and ask me to approve it before you change any code. Work in a worktree of each repo the change touches, under /home/me/code/spaces/PROJ-1001. Verify every acceptance criterion, and save screenshots of what changes in /home/me/code/spaces/PROJ-1001/ticket-docs/qa as proj-1001_before_<state>.png and proj-1001_after_<state>.png. Wait for the lock of dev before you deploy there, `/home/me/bin/tix lock PROJ-1001 --wait forever --reason "deploy + test"`, and give it back with `/home/me/bin/tix unlock PROJ-1001` once your checks there end. Write the hand-off as /home/me/code/spaces/PROJ-1001/ticket-docs/PROJ-1001-review.md, then run `/home/me/bin/workbench walkthrough PROJ-1001 --wait --timeout 9m`. Then run `/home/me/bin/tix set PROJ-1001 status awaiting-review`. Commit nothing until a message approves the work.
+
+Review effort: light
+
+Look at the export first.
+
+# a no-ticket item, review effort max
+Work on nt-export-csv until it is ready for review, then stop. Its brief, /home/me/notes/docs/nt-export-csv-brief.md, stands in for an issue. Register this session first: `/home/me/bin/tix start nt-export-csv --session 11111111-2222-4333-8444-555555555555`.
+
+Write the plan as /home/me/code/spaces/nt-export-csv/ticket-docs/nt-export-csv-<topic>-plan.md and ask me to approve it before you change any code. Work in a worktree of each repo the change touches, under /home/me/code/spaces/nt-export-csv. Verify every acceptance criterion, and save screenshots of what changes in /home/me/code/spaces/nt-export-csv/ticket-docs/qa as nt-export-csv_before_<state>.png and nt-export-csv_after_<state>.png. Wait for the lock of dev before you deploy there, `/home/me/bin/tix lock nt-export-csv --wait forever --reason "deploy + test"`, and give it back with `/home/me/bin/tix unlock nt-export-csv` once your checks there end. Write the hand-off as /home/me/code/spaces/nt-export-csv/ticket-docs/nt-export-csv-review.md, then run `/home/me/bin/workbench walkthrough nt-export-csv --wait --timeout 9m`. Then run `/home/me/bin/tix set nt-export-csv status awaiting-review`. Commit nothing until a message approves the work.
+
+Review effort: max

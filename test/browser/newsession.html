@@ -1,0 +1,101 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: New Ticket Session's review effort, in a browser</title>
+<!-- The browser tests of the Review row of New Ticket Session and Start Ticket Session, and of the
+     review effort the Agent tab's starts pass on (run.mjs runs it in headless Chrome): dashboard.js
+     and its helpers as they are, with stubs of what app.js gives it, GET /api/dashboard answered with
+     a ticket in progress and an issue to do, and the POSTs that start sessions recorded in POSTS and
+     answered as the server answers a start. newsessioncases.js writes its findings as JSON into
+     #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<style>
+  #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="dash" class="hidden"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which newsessioncases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in board.html, and a ResizeObserver hears of nothing.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives dashboard.js: the toasts are kept, and confirm() answers CONFIRM, keeping
+// its question in CONFIRMS.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+const S = { projects: [] };
+window.TOASTS = [];
+window.CONFIRMS = [];
+window.CONFIRM = false;
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function closeFinder() {}
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
+window.confirm = q => { CONFIRMS.push(q); return CONFIRM; };
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+};
+
+// GET /api/dashboard: PROJ-5 in progress, no session, and PROJ-11 to do in Jira.
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+window.DASHBOARD = {
+  generatedAt: ago(0), refreshEvery: 0, epics: [], sessions: [], untracked: { checked: ago(2), issues: [] },
+  todo: { ok: true, checked: ago(2), issues: [{ key: 'PROJ-11', summary: 'Ship the invoices', type: 'Task', status: 'To Do', category: 'new', url: 'https://example.atlassian.net/browse/PROJ-11' }] },
+  tickets: [{ key: 'PROJ-5', title: 'Export invoices as CSV', status: 'implementing', column: 'in-progress', started: '2026-10-20', updated: ago(30),
+    refreshed: ago(12), lastActivity: ago(30), jira: { status: 'In Progress', category: 'indeterminate', checked: ago(12) }, jiraUrl: 'https://example.atlassian.net/browse/PROJ-5',
+    repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, local: { space: false, worktrees: [], branches: [] } }],
+};
+async function api(path) {
+  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  throw new Error('no route ' + path);
+}
+
+// The POSTs, recorded in POSTS as {path, body} (the query of POST /api/sessions/ticket left out), each
+// start answered as the server answers one: PROJ-6's session died, so a start without replace is a 409.
+window.POSTS = [];
+const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+window.fetch = async (url, opts = {}) => {
+  const path = String(url).replace(/^\/api\//, '').replace(/\?.*$/, '');
+  if ((opts.method || 'GET') !== 'POST') return json({});
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  POSTS.push({ path, body });
+  const key = body.ticket || body.key || 'nt-fix-the-copy';
+  if (path === 'sessions/ticket' && key === 'PROJ-6' && !body.replace) return json({ name: 'PROJ-6-1', error: 'session PROJ-6-1 already exists and its claude exited', dead: true }, 409);
+  if (path === 'sessions/local' && !body.key) return json({ key: 'nt-fix-the-copy', title: body.title, brief: '/notes/docs/nt-fix-the-copy-brief.md', started: false, workspace: '/ws/nt-fix-the-copy' });
+  return json({ name: key + '-1', key, sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', workspace: '/ws/' + key, started: true });
+};
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script src="newsessioncases.js"></script>
+</body></html>

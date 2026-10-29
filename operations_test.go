@@ -167,14 +167,14 @@ func TestOperationCaps(t *testing.T) {
 	if _, err := c.pullMainMessage("PROJ-1", strings.Repeat("x", 9<<10)); err == nil || err.Error() != "operations.pull_main renders 9.0 KiB for PROJ-1, more than 8 KiB" {
 		t.Errorf("a pull over 8 KiB: %v", err)
 	}
-	if _, err := c.ticketMessage("PROJ-1", strings.Repeat("e", 8<<10), "id"); err != nil {
+	if _, err := c.ticketMessage("PROJ-1", "", strings.Repeat("e", 8<<10), "id"); err != nil {
 		t.Errorf("8 KiB of extra instructions: %v", err)
 	}
-	if _, err := c.ticketMessage("PROJ-1", strings.Repeat("e", 12<<10), "id"); err == nil || !strings.Contains(err.Error(), "more than 12 KiB") {
+	if _, err := c.ticketMessage("PROJ-1", "", strings.Repeat("e", 12<<10), "id"); err == nil || !strings.Contains(err.Error(), "more than 12 KiB") {
 		t.Errorf("12 KiB of extra instructions: %v", err)
 	}
 	c.Operations = nil
-	if msg, err := c.ticketMessage("PROJ-1", "  Look at the export first.\n\nThen the totals.  ", "id"); err != nil ||
+	if msg, err := c.ticketMessage("PROJ-1", "", "  Look at the export first.\n\nThen the totals.  ", "id"); err != nil ||
 		!strings.HasSuffix(msg, "until I approve the work in a message here.\n\nLook at the export first.\n\nThen the totals.") {
 		t.Errorf("the built-in and the extra: %q, %v", msg, err)
 	}
@@ -207,13 +207,19 @@ var operationRenders = map[string][]struct {
 }{
 	"ticket": {
 		{"a Jira key", func(c *config) (string, error) {
-			return c.ticketMessage("PROJ-1001", "", "11111111-2222-4333-8444-555555555555")
+			return c.ticketMessage("PROJ-1001", "", "", "11111111-2222-4333-8444-555555555555")
 		}},
 		{"a Jira key, extra instructions", func(c *config) (string, error) {
-			return c.ticketMessage("PROJ-1001", "Look at the export first.", "11111111-2222-4333-8444-555555555555")
+			return c.ticketMessage("PROJ-1001", "", "Look at the export first.", "11111111-2222-4333-8444-555555555555")
 		}},
 		{"a no-ticket item", func(c *config) (string, error) {
-			return c.ticketMessage("nt-export-csv", "", "11111111-2222-4333-8444-555555555555")
+			return c.ticketMessage("nt-export-csv", "", "", "11111111-2222-4333-8444-555555555555")
+		}},
+		{"a Jira key, review effort light, extra instructions", func(c *config) (string, error) {
+			return c.ticketMessage("PROJ-1001", "light", "Look at the export first.", "11111111-2222-4333-8444-555555555555")
+		}},
+		{"a no-ticket item, review effort max", func(c *config) (string, error) {
+			return c.ticketMessage("nt-export-csv", "max", "", "11111111-2222-4333-8444-555555555555")
 		}},
 	},
 	"approve": {
@@ -299,6 +305,56 @@ func TestOperationGoldens(t *testing.T) {
 	}
 }
 
+// A review effort other than auto is a line of the first message, after the ticket operation's
+// message and a blank line, before the extra instructions: for a skill, a prompt and the built-in
+// alike; a prompt whose fill places {review}, auto for none, takes no line, one whose {review} is in
+// an optional segment the fill drops takes it. Auto adds nothing.
+func TestTicketReviewEffort(t *testing.T) {
+	c := exampleConfig(t)
+	writeFile(t, filepath.Join(c.profileAt, "prompts", "ticket.md"), "Work on {key}, its review {review}.\n")
+	const builtinEnd = "until a message approves the work."
+	for _, tc := range []struct {
+		op, review, extra, want string
+	}{
+		{"/ticket", "", "", "/ticket PROJ-1"},
+		{"/ticket", "auto", "Be brief.", "/ticket PROJ-1\n\nBe brief."},
+		{"/ticket", "light", "", "/ticket PROJ-1\n\nReview effort: light"},
+		{"/ticket", "medium", "Be brief.", "/ticket PROJ-1\n\nReview effort: medium\n\nBe brief."},
+		{"Start {key}.", "high", "Be brief.", "Start PROJ-1.\n\nReview effort: high\n\nBe brief."},
+		{"Start {key}.", "auto", "", "Start PROJ-1."},
+		{"Start {key}, review {review}.", "max", "Be brief.", "Start PROJ-1, review max.\n\nBe brief."},
+		{"Start {key}, review {review}.", "", "", "Start PROJ-1, review auto."},
+		{"Start {key}.[[ Review {review}.]]", "light", "", "Start PROJ-1. Review light."},
+		{"@prompts/ticket.md", "medium", "", "Work on PROJ-1, its review medium."},
+		{"", "max", "Be brief.", builtinEnd + "\n\nReview effort: max\n\nBe brief."},
+		{"", "", "", builtinEnd},
+	} {
+		c.Operations = &operationsConfig{Ticket: opValue{Text: tc.op}}
+		got, err := c.ticketMessage("PROJ-1", tc.review, tc.extra, "id")
+		if err != nil || (tc.op == "" && !strings.HasSuffix(got, tc.want)) || (tc.op != "" && got != tc.want) {
+			t.Errorf("%q, review %q, extra %q: %q, %v; want %q", tc.op, tc.review, tc.extra, got, err, tc.want)
+		}
+	}
+	// {review} in an optional segment the fill drops, another of its placeholders having no value
+	// ({issue} of a no-ticket item, {brief} of a Jira ticket), places nothing: the line says the level.
+	for key, tpl := range map[string]string{
+		"nt-fix-the-copy": "Work on {key}.[[ Its Jira issue is {issue}; review effort {review}.]]",
+		"PROJ-1":          "Work on {key}.[[ Its brief is {brief}; review effort {review}.]]",
+	} {
+		c.Operations = &operationsConfig{Ticket: opValue{Text: tpl}}
+		if got, err := c.ticketMessage(key, "light", "", "id"); err != nil || got != "Work on "+key+".\n\nReview effort: light" {
+			t.Errorf("%q for %s, review light: %q, %v", tpl, key, got, err)
+		}
+	}
+	vars := map[string]string{"key": "PROJ-1", "review": "auto"}
+	for tpl, want := range map[string]bool{"{review}": true, "a[[ {review}]]": true, "[[{key} {review}]]": true, "[[{issue} {review}]]": false,
+		"{reviews} {key}": false, "[[ {review}": true, "": false} {
+		if got := fillPlaces(tpl, "review", vars); got != want {
+			t.Errorf("fillPlaces(%q) = %v", tpl, got)
+		}
+	}
+}
+
 // The built-in prompts say what a session without skills needs to know: the main clones, when it is
 // to clear the plan's gate, the QA report's shape the Artifacts tab reads, and, without a ticket tool,
 // that the approval is the user's message; a command they have the session run quotes its program as
@@ -306,7 +362,7 @@ func TestOperationGoldens(t *testing.T) {
 func TestBuiltinPromptWording(t *testing.T) {
 	on := exampleConfig(t)
 	on.Operations = &operationsConfig{}
-	ticket, err := on.ticketMessage("PROJ-1", "", "id")
+	ticket, err := on.ticketMessage("PROJ-1", "", "", "id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +379,8 @@ func TestBuiltinPromptWording(t *testing.T) {
 		"`## Criteria` with the table `| ID | Criterion | Verdict | Evidence | Artifacts |`",
 		"wait until a later message approves the work.",
 		"until a message approves the work.",
+		"Read your diff before you go on. A line `Review effort: <light, medium, high or max>` after these steps says how thoroughly to review the change " +
+			"before you hand it off; without one, judge that by the change's risk.",
 	} {
 		if !strings.Contains(ticket, want) {
 			t.Errorf("the ticket prompt lacks %q:\n%s", want, ticket)
@@ -333,7 +391,7 @@ func TestBuiltinPromptWording(t *testing.T) {
 	}
 
 	off := bareConfig(t)
-	ticket, err = off.ticketMessage("PROJ-1", "", "id")
+	ticket, err = off.ticketMessage("PROJ-1", "", "", "id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +413,7 @@ func TestBuiltinPromptWording(t *testing.T) {
 	}
 
 	on.TicketCLI = "/home/me/My Tools/tix"
-	ticket, err = on.ticketMessage("PROJ-1", "", "id")
+	ticket, err = on.ticketMessage("PROJ-1", "", "", "id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +434,7 @@ func TestBuiltinPromptWording(t *testing.T) {
 		}
 	}
 	on.Operations = &operationsConfig{Ticket: opValue{Text: "Run {ticket_cli} on {key}; wait with {lock_wait}."}}
-	if got, err := on.ticketMessage("PROJ-1", "", "id"); err != nil || got != `Run /home/me/My Tools/tix on PROJ-1; wait with '/home/me/My Tools/tix' lock PROJ-1 --wait forever --reason "deploy + test".` {
+	if got, err := on.ticketMessage("PROJ-1", "", "", "id"); err != nil || got != `Run /home/me/My Tools/tix on PROJ-1; wait with '/home/me/My Tools/tix' lock PROJ-1 --wait forever --reason "deploy + test".` {
 		t.Errorf("a template: %q, %v", got, err)
 	}
 }
@@ -444,6 +502,7 @@ func TestOperationsInfo(t *testing.T) {
 	previews := exampleConfig(t).previews()
 	for name, want := range map[string]string{
 		"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
+		"ticketStartReview": "/ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
 		"submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.",
 	} {
 		if previews[name] != want {
@@ -467,7 +526,8 @@ func TestOperationsInfo(t *testing.T) {
 func TestPrintPrompt(t *testing.T) {
 	c := exampleConfig(t)
 	got, err := c.printPrompt("ticket")
-	if err != nil || got != "# ticket, a Jira key\n/ticket {key}\n\n# ticket, a no-ticket item\n/ticket {key}\n" {
+	if err != nil || got != "# ticket, a Jira key\n/ticket {key}\n\n# ticket, a Jira key, with a review effort\n/ticket {key}\n\nReview effort: {review}\n\n"+
+		"# ticket, a no-ticket item\n/ticket {key}\n" {
 		t.Errorf("ticket: %q, %v", got, err)
 	}
 	if got, err := c.printPrompt("board"); err != nil || got != "/board\n" {

@@ -854,8 +854,10 @@
   // refresh, which takes it to the merged status, one moved to the review lane its issue as it is
   // (leaveJira, remember false).
   const APPLY = {
-    start_ticket: (a, c) => board('startSession', a.key, { model: a.model, effort: a.effort, extra: a.extra, lane: a.lane, ...(c.scope === TODAY ? { transition: false } : {}) }),
-    start_no_ticket: a => board('createItem', { title: a.title, acs: a.acs, guidance: a.guidance, model: a.model, effort: a.effort, start: a.start !== false }),
+    start_ticket: (a, c) => board('startSession', a.key, { model: a.model, effort: a.effort, review: a.review, extra: a.extra, lane: a.lane,
+      ...(c.scope === TODAY ? { transition: false } : {}) }),
+    start_no_ticket: a => board('createItem', { title: a.title, acs: a.acs, guidance: a.guidance, model: a.model, effort: a.effort, review: a.review,
+      start: a.start !== false }),
     set_status: (a, c) => board('move', a.key, a.status, c.scope === TODAY ? { leaveJira: true, remember: false } : {}),
     refresh: () => board('refreshNow'),
     archive: a => archive(a.key),

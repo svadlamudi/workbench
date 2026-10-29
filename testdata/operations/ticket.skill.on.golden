@@ -8,3 +8,15 @@ Look at the export first.
 
 # a no-ticket item
 /ticket nt-export-csv
+
+# a Jira key, review effort light, extra instructions
+/ticket PROJ-1001
+
+Review effort: light
+
+Look at the export first.
+
+# a no-ticket item, review effort max
+/ticket nt-export-csv
+
+Review effort: max

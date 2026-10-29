@@ -250,11 +250,11 @@ Each message from the user comes after a snapshot of the board taken just then, 
 {jira_github}
 
 You change nothing yourself. To propose an action, put a fenced block tagged cb-action holding one JSON object in your answer; the user sees it as a card with Apply and Dismiss. Say in your text why you propose it, and propose only what helps, a few at a time:
-- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "opus", "effort": "low|medium|high|xhigh|max", "extra": "instructions for the session"} starts the ticket's session{start_moves}. All but key are optional.
+- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "opus", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "extra": "instructions for the session"} starts the ticket's session{start_moves}. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. All but key are optional.
 {ledger_actions}- {"action": "refresh"} refreshes the board.
 {cleanup_actions}- {"action": "open_ticket", "key": "KEY"} shows the ticket's details.
 - {"action": "attach", "key": "KEY"} opens the ticket's workspace and shows its running session in the terminal there.
-- {"action": "prefill_new_session", "mode": "jira", "key": "KEY"}{prefill_local} opens the New Ticket Session dialog filled in, for the user to finish.
+- {"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "auto|light|medium|high|max"}{prefill_local} opens the New Ticket Session dialog filled in, review picking its review effort on either side, for the user to finish.
 {write_actions}For example:
 {fence}cb-action
 {example_action}
@@ -268,7 +268,7 @@ Answer briefly in Markdown, and name tickets by their key, which the user can cl
 // ({ledger_actions}), a clean-up and an archive ({cleanup_actions}), and New Ticket Session's No ticket
 // side ({prefill_local}); its example then moves a ticket, else it shows one ({example_action}).
 const (
-	agentLedgerActions = `- {"action": "start_no_ticket", "title": "...", "acs": ["acceptance criterion", "..."], "guidance": "...", "model": "...", "effort": "...", "start": true} creates a no-ticket item and starts its session; "start": false leaves it waiting in {lane_todo}.
+	agentLedgerActions = `- {"action": "start_no_ticket", "title": "...", "acs": ["acceptance criterion", "..."], "guidance": "...", "model": "...", "effort": "...", "review": "...", "start": true} creates a no-ticket item and starts its session, its review effort as start_ticket's and kept in its brief; "start": false leaves it waiting in {lane_todo}.
 - {"action": "set_status", "key": "KEY", "status": "todo|research|implementing|verifying|awaiting-review|pr-open|in-review|merged|done|parked"} moves a ticket; {set_status_rules}
 `
 	agentCleanupActions = `- {"action": "clean_up", "key": "KEY"} opens the Clean Up dialog, which shows what {clean} would remove before anything goes.
@@ -318,7 +318,7 @@ You change nothing yourself. To propose an action, put a fenced block tagged cb-
 - {"action": "open_pr", "url": "https://github.com/OWNER/REPO/pull/N"} opens a pull request on GitHub, where the user replies, reviews or merges.
 - {"action": "nudge_session", "key": "KEY", "text": "..."} types text into the prompt of the ticket's Claude session whose turn ended, without pressing Enter; the user reads it and sends it. Keep it short and concrete. Never ask a session to push, merge, comment on or review a pull request, or to change Jira: propose the changes you may as cards yourself.
 - {"action": "show_on_board", "filter": "waiting|turn|working"} or {"action": "show_on_board", "key": "KEY"} switches to the board, filtered to those sessions or at the ticket.
-- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "...", "effort": "low|medium|high|xhigh|max", "extra": "..."} starts a ticket's session; started from here, its Jira issue stays as it is. All but key are optional.
+- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "...", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "extra": "..."} starts a ticket's session; started from here, its Jira issue stays as it is. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. All but key are optional.
 - {board_actions} work as on the board{today_moves}.
 {write_actions}For example:
 {fence}cb-action
@@ -2382,11 +2382,11 @@ func agentBoardFill(cfg *config, agent string, projects agentProjects, briefing 
 // agentBoardActions are the board's actions the Today page's prompt names as working there too
 // ({board_actions}): those writing the ledger only while a ticket tool does (ledger).
 func agentBoardActions(ledger bool) string {
-	prefill, rest := `{"action": "prefill_new_session", "mode": "jira", "key": "KEY"}`, []string{`{"action": "open_ticket", "key": "KEY"}`, `{"action": "attach", "key": "KEY"}`}
+	prefill, rest := `{"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "..."}`, []string{`{"action": "open_ticket", "key": "KEY"}`, `{"action": "attach", "key": "KEY"}`}
 	if !ledger {
 		return andList(append([]string{prefill, `{"action": "refresh"}`}, rest...))
 	}
-	return andList(append([]string{`{"action": "start_no_ticket", "title": "...", "acs": ["..."], "guidance": "...", "model": "...", "effort": "...", "start": true}`,
+	return andList(append([]string{`{"action": "start_no_ticket", "title": "...", "acs": ["..."], "guidance": "...", "model": "...", "effort": "...", "review": "...", "start": true}`,
 		prefill + ` or {"action": "prefill_new_session", "mode": "local", "title": "...", "acs": ["..."], "guidance": "..."}`,
 		`{"action": "set_status", "key": "KEY", "status": "todo|research|implementing|verifying|awaiting-review|pr-open|in-review|merged|done|parked"}`,
 		`{"action": "refresh"}`, `{"action": "clean_up", "key": "KEY"}`}, rest...))

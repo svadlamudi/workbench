@@ -29,14 +29,14 @@ import (
 
 // POST /api/sessions/local tracks work with no Jira issue, a no-ticket item, through the ticket
 // lifecycle. A new item gets a key, nt-<slug of its title>, and a brief standing in for the issue,
-// <docs_dir>/<key>-brief.md: its title, acceptance criteria (R-01…), guidance, and the model and
-// effort it starts with. Unlike the item's other docs (ticketdocs.go) the brief stays in docs_dir, as
-// it outlives the item's space: it comes before the space, and Back to To Do takes the space and
-// keeps the brief, which `ticket clean --reset` brings back to docs_dir should the space's docs folder
-// hold one; a plain `ticket clean`, of the finished item, removes it. `ticket start <key> --title T
-// --jira <brief_ref>` puts it on the board; its session then starts on the ticket's first prompt in
-// <key>-<n> through the launcher of every ticket session, or, not started now, it waits in the to-do
-// lane. An item's key alone starts it later, from its brief as its docs folders hold it
+// <docs_dir>/<key>-brief.md: its title, acceptance criteria (R-01…), guidance, and the model, effort
+// and review effort it starts with. Unlike the item's other docs (ticketdocs.go) the brief stays in
+// docs_dir, as it outlives the item's space: it comes before the space, and Back to To Do takes the
+// space and keeps the brief, which `ticket clean --reset` brings back to docs_dir should the space's
+// docs folder hold one; a plain `ticket clean`, of the finished item, removes it. `ticket start <key>
+// --title T --jira <brief_ref>` puts it on the board; its session then starts on the ticket's first
+// prompt in <key>-<n> through the launcher of every ticket session, or, not started now, it waits in
+// the to-do lane. An item's key alone starts it later, from its brief as its docs folders hold it
 // (findTicketDoc).
 
 const (
@@ -61,11 +61,11 @@ func briefName(key string) string { return key + briefSuffix }
 
 // localInput is what POST /api/sessions/local takes: a new item, or the key of one to start.
 type localInput struct {
-	key                            string
-	title, guidance, model, effort string
-	criteria                       []string
-	start, replace                 bool
-	cols, rows                     int
+	key                                    string
+	title, guidance, model, effort, review string
+	criteria                               []string
+	start, replace                         bool
+	cols, rows                             int
 }
 
 // localItem is what POST /api/sessions/local answers.
@@ -82,17 +82,17 @@ type localItem struct {
 	Error string `json:"error,omitempty"`
 }
 
-// handleLocal is POST /api/sessions/local {title, acs, guidance, model?, effort?, start?, cols,
-// rows}, or {key, model?, effort?, replace?, cols, rows} for an item created before.
+// handleLocal is POST /api/sessions/local {title, acs, guidance, model?, effort?, review?, start?,
+// cols, rows}, or {key, model?, effort?, review?, replace?, cols, rows} for an item created before.
 //
 // A new item gets the first free key of nt-<slug>, nt-<slug>-2…, and its brief, never written over
 // an existing one, in docs_dir, which the first brief makes; `ticket start` registers it. With start
 // (the default) its session starts as a ticket session does; otherwise, or should the session not
 // start, `ticket set <key> status todo` leaves it waiting in the to-do lane. A key starts its item's
-// session, which needs the ledger entry and the brief; the model and effort default to the brief's,
-// an existing session answers 409 {name, error, dead} as POST /api/sessions/ticket does, replace
-// included, and an item in the to-do lane or parked moves to research. The answer is {key, title,
-// brief, started, name?, sessionId?, workspace, error?}.
+// session, which needs the ledger entry and the brief; the model, effort and review effort default to
+// the brief's, an existing session answers 409 {name, error, dead} as POST /api/sessions/ticket does,
+// replace included, and an item in the to-do lane or parked moves to research. The answer is {key,
+// title, brief, started, name?, sessionId?, workspace, error?}.
 func (o *ticketOps) handleLocal(w http.ResponseWriter, r *http.Request) {
 	in, err := readLocalInput(r)
 	if err != nil {
@@ -149,7 +149,7 @@ func (o *ticketOps) createLocal(w http.ResponseWriter, r *http.Request, in local
 		return
 	}
 	if in.start {
-		started, _, err := o.term.startTicket(ticketInput{Ticket: key, Model: in.model, Effort: in.effort}, false, in.cols, in.rows)
+		started, _, err := o.term.startTicket(ticketInput{Ticket: key, Model: in.model, Effort: in.effort, Review: in.review}, false, in.cols, in.rows)
 		if err == nil {
 			item.Started, item.Name, item.SessionID, item.Workspace = true, started.Name, started.SessionID, started.Workspace
 			writeJSON(w, item)
@@ -193,8 +193,8 @@ func (o *ticketOps) startLocal(w http.ResponseWriter, r *http.Request, in localI
 		httpErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	model, effort := briefOptions(brief)
-	launch := ticketInput{Ticket: in.key, Model: cmp.Or(in.model, model), Effort: cmp.Or(in.effort, effort)}
+	model, effort, review := briefOptions(brief)
+	launch := ticketInput{Ticket: in.key, Model: cmp.Or(in.model, model), Effort: cmp.Or(in.effort, effort), Review: cmp.Or(in.review, review)}
 	started, code, err := o.term.startTicket(launch, in.replace, in.cols, in.rows)
 	if err != nil {
 		writeStartError(w, code, err)
@@ -243,6 +243,9 @@ func readLocalInput(r *http.Request) (localInput, error) {
 		return localInput{}, err
 	}
 	if in.model, in.effort, err = launchOptions(v.Get("model"), v.Get("effort")); err != nil {
+		return localInput{}, err
+	}
+	if in.review, err = reviewOption(v.Get("review")); err != nil {
 		return localInput{}, err
 	}
 	in.cols, in.rows = termSize(v.Get("cols"), v.Get("rows"))
@@ -429,6 +432,9 @@ func briefMarkdown(key string, in localInput) string {
 	if in.effort != "" {
 		opts = append(opts, "- Effort: "+in.effort)
 	}
+	if in.review != "" && in.review != reviewAuto {
+		opts = append(opts, "- "+reviewLine(in.review))
+	}
 	if len(opts) > 0 {
 		parts = append(parts, "## Options", strings.Join(opts, "\n"))
 	}
@@ -454,9 +460,9 @@ func briefTitle(md string) string {
 	return ""
 }
 
-// briefOptions reads the "- Model:" and "- Effort:" lines of a brief's last ## Options section,
-// leaving out values claude would refuse.
-func briefOptions(md string) (model, effort string) {
+// briefOptions reads the "- Model:", "- Effort:" and "- Review effort:" lines of a brief's last
+// ## Options section, leaving out values claude would refuse and review efforts unknown.
+func briefOptions(md string) (model, effort, review string) {
 	lines := strings.Split(md, "\n")
 	start := -1
 	for i, line := range lines {
@@ -465,7 +471,7 @@ func briefOptions(md string) (model, effort string) {
 		}
 	}
 	if start < 0 {
-		return "", ""
+		return "", "", ""
 	}
 	for _, line := range lines[start:] {
 		if strings.HasPrefix(line, "#") {
@@ -479,9 +485,11 @@ func briefOptions(md string) (model, effort string) {
 			model = value
 		case name == "effort" && slices.Contains(effortLevels, strings.ToLower(value)):
 			effort = strings.ToLower(value)
+		case name == "review effort" && slices.Contains(reviewEfforts, strings.ToLower(value)):
+			review = strings.ToLower(value)
 		}
 	}
-	return model, effort
+	return model, effort, review
 }
 
 // writeNewFile writes a file that must not exist yet, whole or not at all: a temporary file in the

@@ -105,7 +105,7 @@ func fillText(tpl string, vars map[string]string) string {
 		for _, p := range parts {
 			switch {
 			case p.segment != nil:
-				if !slices.ContainsFunc(p.segment, func(q textPart) bool { return q.name != "" && vars[q.name] == "" }) {
+				if segmentKept(p.segment, vars) {
 					emit(p.segment)
 				}
 			case p.name != "":
@@ -117,6 +117,28 @@ func fillText(tpl string, vars map[string]string) string {
 	}
 	emit(parts)
 	return strings.TrimSpace(b.String())
+}
+
+// segmentKept reports whether fillText keeps an optional segment, filled with vars: every placeholder
+// in it has a value.
+func segmentKept(segment []textPart, vars map[string]string) bool {
+	return !slices.ContainsFunc(segment, func(p textPart) bool { return p.name != "" && vars[p.name] == "" })
+}
+
+// fillPlaces reports whether fillText, filling a template with vars, places the placeholder name:
+// outside an optional segment, or in one it keeps.
+func fillPlaces(tpl, name string, vars map[string]string) bool {
+	parts, err := parseText(tpl)
+	if err != nil {
+		return strings.Contains(tpl, "{"+name+"}")
+	}
+	var places func([]textPart) bool
+	places = func(parts []textPart) bool {
+		return slices.ContainsFunc(parts, func(p textPart) bool {
+			return p.name == name || p.segment != nil && segmentKept(p.segment, vars) && places(p.segment)
+		})
+	}
+	return places(parts)
 }
 
 // checkText checks a template: valid UTF-8 of at most maxTemplate bytes without NUL, segments as
@@ -188,10 +210,17 @@ var textIDs = map[string]textSpec{
 	"ui.status_exited":         {builtin: "Its session exited before it added the ticket to the ledger"},
 	"ui.approve_partial_note":  {builtin: "The ticket stays in review until you approve Everything: its PRs stay drafts."},
 	"ui.approve_finish_note":   {builtin: "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review."},
+	"ui.review_auto":           {builtin: "The session picks the review from the change's risk"},
+	"ui.review_light":          {builtin: "The lightest review, for trivial changes such as copy or a colour"},
+	"ui.review_medium":         {builtin: "A moderate review"},
+	"ui.review_high":           {builtin: "A thorough review"},
+	"ui.review_max":            {builtin: "The most thorough review"},
 }
 
-// uiTexts are the texts the page shows, which GET /api/profile serves resolved.
-var uiTexts = []string{"ui.status_starting", "ui.status_exited", "ui.approve_partial_note", "ui.approve_finish_note"}
+// uiTexts are the texts the page shows, which GET /api/profile serves resolved: the review efforts'
+// are the tips of New Ticket Session's Review stops.
+var uiTexts = []string{"ui.status_starting", "ui.status_exited", "ui.approve_partial_note", "ui.approve_finish_note",
+	"ui.review_auto", "ui.review_light", "ui.review_medium", "ui.review_high", "ui.review_max"}
 
 // textsFolder is the folder of the profile whose <id>.md files replace texts.
 const textsFolder = "texts"

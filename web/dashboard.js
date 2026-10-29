@@ -2481,15 +2481,52 @@
   let translit = {};
   fetch('translit.json').then(r => r.json()).then(t => { translit = t; }).catch(() => {});
 
+  // reviewRow is the Review row of New Ticket Session and Start Ticket Session: the review effort the
+  // session starts with, a radio group read left to right like a slider, Auto set apart as it is no
+  // level; each stop's tip is the profile's text of it (ui.review_<stop>).
+  const reviewRow = () => `<div class="dn-field"><label>Review</label><div class="dn-review" role="radiogroup" aria-label="Review effort">${
+    dashutil.REVIEW_EFFORTS.map(r => `<button type="button" role="radio" data-review="${r}" title="${h(P.text('ui.review_' + r))}">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div></div>`;
+
+  // reviewPicker runs a Review row's group: a click picks a stop, the arrow keys move along the stops
+  // and Home and End to the ends, the stop picked the one Tab reaches; Auto is picked to begin with,
+  // and onPick hears of each pick. It answers {value(), set(stop)}, an unknown stop setting Auto.
+  function reviewPicker(group, onPick = () => {}) {
+    const stops = [...group.querySelectorAll('[data-review]')];
+    let value = 'auto';
+    const set = to => {
+      value = dashutil.REVIEW_EFFORTS.includes(to) ? to : 'auto';
+      for (const b of stops) { const on = b.dataset.review === value; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
+    };
+    const pick = to => {
+      set(to);
+      $(`[data-review="${value}"]`, group).focus();
+      onPick(value);
+    };
+    group.addEventListener('click', e => {
+      const b = e.target.closest('[data-review]');
+      if (b) pick(b.dataset.review);
+    });
+    group.addEventListener('keydown', e => {
+      const at = stops.findIndex(b => b.dataset.review === value), last = stops.length - 1;
+      const to = { ArrowLeft: at - 1, ArrowUp: at - 1, ArrowRight: at + 1, ArrowDown: at + 1, Home: 0, End: last }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      pick(stops[Math.max(0, Math.min(last, to))].dataset.review);
+    });
+    set(value);
+    return { value: () => value, set };
+  }
+
   // newTicketSession asks for a ticket (its key or Jira link) and, optionally, the model, the effort and
   // extra instructions for the prompt; it then starts claude on the ticket operation for the key in a
   // tmux session and opens the ticket's workspace tab and the session's terminal. When the ticket's
   // session died, Start becomes Replace, which kills it and starts again with these options. Its No
   // ticket side makes a no-ticket item instead: a title, acceptance criteria and guidance become its
-  // brief, and its session starts the same way unless it is to wait in the to-do lane. The side last used
-  // comes back, but a ticket to start (prefill) opens the Jira ticket side. fill, the Agent tab's
-  // proposal, picks the side (mode jira or local) and fills in its fields: {title, acs, guidance, model,
-  // effort, extra, start}. Without a ticket tool the dialog has the Jira ticket side alone.
+  // brief, and its session starts the same way unless it is to wait in the to-do lane. Both sides take
+  // the review effort, Auto whenever the dialog opens. The side last used comes back, but a ticket to
+  // start (prefill) opens the Jira ticket side. fill, the Agent tab's proposal, picks the side (mode jira
+  // or local) and fills in its fields: {title, acs, guidance, model, effort, review, extra, start}.
+  // Without a ticket tool the dialog has the Jira ticket side alone.
   function newTicketSession(prefill = '', fill = null) {
     closeFinder();
     document.querySelector('.modal.dash-new')?.remove();
@@ -2518,6 +2555,7 @@
         <div class="dn-field"><label>Effort</label><select class="effort" aria-label="Effort"><option value="">default</option>${dashutil.EFFORTS.map(x => `<option>${x}</option>`).join('')}</select></div>
       </div>
       <div class="dn-modelwarn hidden"></div>
+      ${reviewRow()}
       <div class="dn-part" data-part="jira"><label>Extra instructions</label><textarea class="extra" rows="4" spellcheck="false" placeholder="Optional; added to the prompt after the ticket key" aria-label="Extra instructions"></textarea></div>
       <div class="dn-part" data-part="local"><label class="ds-check"><input type="checkbox" class="nt-start" checked><span>Start a session now <span class="ds-note"></span></span></label></div>
       <div class="err"></div>
@@ -2529,12 +2567,13 @@
     const [ntTitle, ntHint, ntAcs, ntBox, ntPreview, ntGuide, ntStart, ntNote] = ['.nt-title', '.nt-hint', '.nt-acs', '.nt-acs-box', '.nt-preview', '.nt-guide', '.nt-start', '.ds-note'].map(s => $(s, m));
     for (const [box, kind] of [[ntGuide, 'guidance'], [extra, 'instructions']]) CB.attach?.textarea(box, { kind });
     const modes = $('.dn-mode', m);
+    const review = reviewPicker($('.dn-review', m), () => update());
     let mode = fill && fill.mode ? (fill.mode === 'local' ? 'local' : 'jira') : !prefill && store.get('board.newMode', 'jira') === 'local' ? 'local' : 'jira';
     if (!sides.some(([id]) => id === mode)) mode = 'jira';
     let conflict = null; // {key, name, detail} of a dead session a Start ran into (409)
     let dead = null;     // the dead session Start replaces, for the key typed
-    const dirty = () => tk.value.trim() !== String(prefill || '').trim() || !!model.value.trim() || !!effort.value || !!extra.value.trim() ||
-      !!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim();
+    const dirty = () => tk.value.trim() !== String(prefill || '').trim() || !!model.value.trim() || !!effort.value || review.value() !== 'auto' ||
+      !!extra.value.trim() || !!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim();
     const close = () => { m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; };
     const cancel = () => { close(); keepFocus(opener); };
     // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was typed.
@@ -2542,9 +2581,9 @@
     const update = () => {
       const key = dashutil.parseTicketKey(tk.value);
       dead = key ? dashutil.deadPane(data, key) || (conflict && conflict.key === key ? conflict : null) : null;
-      hint.innerHTML = ticketHint(key, extra.value, dead);
+      hint.innerHTML = ticketHint(key, extra.value, dead, review.value());
       const criteria = dashutil.criteriaLines(ntAcs.value);
-      ntHint.innerHTML = localHint(ntTitle.value, ntStart.checked);
+      ntHint.innerHTML = localHint(ntTitle.value, ntStart.checked, review.value());
       ntPreview.innerHTML = criteriaPreview(criteria);
       ntBox.classList.toggle('hidden', !criteria.length);
       ntNote.textContent = ntStart.checked ? '' : `it waits in ${P.laneName(TODO)} until you start it`;
@@ -2592,9 +2631,9 @@
     async function submitLocal() {
       err.textContent = '';
       const fields = { title: ntTitle.value.trim(), criteria: dashutil.criteriaLines(ntAcs.value), guidance: ntGuide.value.replace(/^\s*\n/, '').trimEnd(),
-        model: model.value.trim(), effort: effort.value, start: ntStart.checked };
+        model: model.value.trim(), effort: effort.value, review: review.value(), start: ntStart.checked };
       const bad = dashutil.noTicketProblem(fields);
-      if (bad) { err.textContent = bad.message; ({ title: ntTitle, criteria: ntAcs, guidance: ntGuide, model })[bad.field].focus(); return; }
+      if (bad) { err.textContent = bad.message; ({ title: ntTitle, criteria: ntAcs, guidance: ntGuide, model, review: $('.dn-review [tabindex="0"]', m) })[bad.field].focus(); return; }
       ok.disabled = true;
       try {
         const res = await startLocal(dashutil.localRequest(fields));
@@ -2624,7 +2663,7 @@
       ok.disabled = true;
       keepTitles(key, summaryOf(key));
       try {
-        const res = await startTicket(key, mdl, effort.value, extra.value.trim(), replace);
+        const res = await startTicket(key, mdl, effort.value, extra.value.trim(), replace, review.value());
         if (res.dead) { // its session died meanwhile: keep everything typed and offer Replace
           conflict = { key, name: res.name, detail: 'exited' };
           update();
@@ -2647,6 +2686,7 @@
     if (fill) {
       model.value = fill.model || '';
       effort.value = dashutil.EFFORTS.includes(fill.effort) ? fill.effort : '';
+      review.set(fill.review);
       extra.value = fill.extra || '';
       ntTitle.value = fill.title || '';
       ntAcs.value = list(fill.acs).join('\n');
@@ -2660,8 +2700,9 @@
 
   // ticketHint says what Start will do with the key, and warns when the ticket's session died (Start
   // replaces it), runs already, or the ticket is done, and points to Resume for a conversation that
-  // ended outside Workbench. A no-ticket item the board lacks has no brief to work from, maybe.
-  function ticketHint(key, extra, dead) {
+  // ended outside Workbench. A no-ticket item the board lacks has no brief to work from, maybe. Its
+  // tip is the first message, with the review effort picked.
+  function ticketHint(key, extra, dead, review = '') {
     if (!key) return `Paste a key such as ${h(P.get().examples.issueKey)}, or a Jira link`;
     const t = data && tickets().find(x => x.key === key);
     const g = data && dashutil.groupByTicket(data).find(x => x.key === key && x.state);
@@ -2678,16 +2719,16 @@
     else if (ended && dashutil.resumableOutside(ended)) note = `The last session of ${h(key)} ended; Start begins a new conversation, Resume on its card continues that one.`;
     else if (nt && data && !t) note = `${h(key)} is not on the board. The session works from its brief, <code>${h(briefPath(key))}</code>; No ticket makes a new item with one.`;
     const title = t && t.title ? `<div class="dn-title">${h(t.title)}${nt ? ' ' + ntChip(key) : ''}</div>` : nt ? `<div class="dn-title">${ntChip(key)}</div>` : '';
-    return `Runs <code title="${h(dashutil.ticketPrompt(key, extra))}">${h(P.opLabel('ticket', key))}</code>${extra.trim() ? ' and your instructions' : ''} in a new tmux session, <code>${h(key)}-<i>n</i></code>` +
+    return `Runs <code title="${h(dashutil.ticketPrompt(key, extra, review))}">${h(P.opLabel('ticket', key))}</code>${extra.trim() ? ' and your instructions' : ''} in a new tmux session, <code>${h(key)}-<i>n</i></code>` +
       title + (note ? `<div class="dn-warn">${note}</div>` : '');
   }
 
   // localHint says what creating a no-ticket item does: the key it gets (the server makes it from
   // the title, adding -2, -3… while one is taken), its brief, and its session or the to-do lane.
-  function localHint(title, start) {
+  function localHint(title, start, review = '') {
     if (!title.trim()) return 'Work with no Jira issue: its brief, made of what you type here, stands in for one, and its card goes through the board like a ticket\'s';
     const key = dashutil.noTicketKey(title, dashutil.boardKeys(data), translit);
-    const then = start ? `then runs <code title="${h(dashutil.ticketPrompt(key))}">${h(P.opLabel('ticket', key))}</code> in a new tmux session, <code>${h(key)}-<i>n</i></code>` : `and puts it in ${h(P.laneName(TODO))}`;
+    const then = start ? `then runs <code title="${h(dashutil.ticketPrompt(key, '', review))}">${h(P.opLabel('ticket', key))}</code> in a new tmux session, <code>${h(key)}-<i>n</i></code>` : `and puts it in ${h(P.laneName(TODO))}`;
     return `Creates <code title="The key is made of the title; -2, -3… are added while one is taken">${h(key)}</code> with its brief, <code>${h(briefPath(key))}</code>, ${then}`;
   }
 
@@ -2705,12 +2746,13 @@
   // replace, the ticket's own session whose claude exited takes it in its pane, keeping its name. A
   // 409 means the ticket has its own session: {name, existing: true} while it runs, {name, dead:
   // true} once its pane died. The fields go as JSON and, for a route reading form values like the
-  // core ones do, as query parameters too.
-  async function startTicket(key, model, effort, extra, replace) {
+  // core ones do, as query parameters too; a review effort of auto goes as none, which it is.
+  async function startTicket(key, model, effort, extra, replace, review = '') {
     const { cols, rows } = CB.term ? CB.term.size() : { cols: 120, rows: 32 };
     const body = { ticket: key, cols, rows };
     if (model) body.model = model;
     if (effort) body.effort = effort;
+    if (review && review !== 'auto') body.review = review;
     if (extra) body.extra = extra;
     if (replace) body.replace = true;
     const res = await fetch('/api/sessions/ticket?' + new URLSearchParams(body), {
@@ -3298,12 +3340,14 @@
 
   // ---- starting a to-do issue
 
-  // startDialog starts a to-do issue's ticket session, as New Ticket Session does (ticket, model, effort
-  // and extra instructions), after readying the issue in Jira when asked, which the issues Jira still has
-  // in its To Do category are by default: assigned to you, on the board and in the workflow's start
-  // status (POST /api/jira/start). A step in Jira that fails starts nothing: the dialog stays open with
-  // the error, and the card in the to-do lane, to start again or without Jira. The board stays, with the
-  // session beside it. A no-ticket item has no issue to move: New Ticket Session starts it.
+  // startDialog starts a to-do issue's ticket session, as New Ticket Session does (ticket, model,
+  // effort, review effort and extra instructions), after readying the issue in Jira when asked, which
+  // the issues Jira still has in its To Do category are by default: assigned to you, on the board and
+  // in the workflow's start status (POST /api/jira/start). A step in Jira that fails starts nothing:
+  // the dialog stays open with the error, and the card in the to-do lane, to start again or without
+  // Jira. The board stays, with the session beside it. A click beside it asks before it drops the
+  // extra instructions typed or a review effort picked. A no-ticket item has no issue to move: New
+  // Ticket Session starts it.
   function startDialog(prefill = '') {
     const pre = dashutil.parseTicketKey(prefill);
     if (dashutil.isNoTicketKey(pre)) { newTicketSession(pre); return; }
@@ -3320,6 +3364,7 @@
         <div class="dn-field"><label>Model</label><input class="model" spellcheck="false" autocomplete="off" placeholder="default" list="dsModels" aria-label="Model"></div>
         <div class="dn-field"><label>Effort</label><select class="effort" aria-label="Effort"><option value="">default</option>${dashutil.EFFORTS.map(x => `<option>${x}</option>`).join('')}</select></div>
       </div>
+      ${reviewRow()}
       <label>Extra instructions</label><textarea class="extra" rows="3" spellcheck="false" placeholder="Optional; added to the prompt after the ticket key" aria-label="Extra instructions"></textarea>
       <label class="ds-check${P.feature('jira') ? '' : ' hidden'}"><input type="checkbox" class="jira"><span>Move to ${h(dashutil.jiraWorkflow().startStatus)} in Jira <span class="ds-note"></span></span></label>
       <div class="err"></div>
@@ -3329,6 +3374,7 @@
     back.classList.remove('hidden');
     const [tk, model, effort, extra, hint, jira, note, err, ok] = ['.tk', '.model', '.effort', '.extra', '.dn-hint', '.jira', '.ds-note', '.err', '.ok'].map(s => $(s, m));
     CB.attach?.textarea(extra, { kind: 'instructions' });
+    const review = reviewPicker($('.dn-review', m), () => update());
     let key = null, touched = false, dead = null, lookTimer = 0, theirs = false;
     let seen = null; // {key, st}: what a start that found the issue someone else's read of it in Jira
     const looked = new Set();
@@ -3344,12 +3390,12 @@
       if (dead && dead.key !== key) dead = null;
       const pane = !dead && key && dashutil.deadPane ? dashutil.deadPane(data, key) : null;
       if (pane) dead = { key, name: pane.name };
-      hint.innerHTML = ticketHint(key, extra.value) + issueLine(key) +
+      hint.innerHTML = ticketHint(key, extra.value, null, review.value()) + issueLine(key) +
         (dead ? `<div class="dn-warn">${h(dead.name)} exited; Replace kills it and starts again with these options.</div>` : '');
       ok.textContent = dead ? 'Replace Session' : 'Start Session';
       syncJira();
     };
-    back.onclick = () => { if (!extra.value.trim() || confirm('Discard this ticket session? What you typed is lost.')) close(); };
+    back.onclick = () => { if ((!extra.value.trim() && review.value() === 'auto') || confirm('Discard this ticket session? What you typed is lost.')) close(); };
     tk.addEventListener('input', update);
     extra.addEventListener('input', update);
     jira.addEventListener('change', () => { touched = true; });
@@ -3404,8 +3450,8 @@
       if (transition) ok.textContent = 'Updating Jira…';
       try {
         const replace = !!dead && dead.key === k;
-        const res = dashutil.isNoTicketKey(k) ? await startTicket(k, mdl, effort.value, extra.value.trim(), replace)
-          : await startFromJira(k, { model: mdl, effort: effort.value, extra: extra.value.trim(), transition, reassign, replace });
+        const res = dashutil.isNoTicketKey(k) ? await startTicket(k, mdl, effort.value, extra.value.trim(), replace, review.value())
+          : await startFromJira(k, { model: mdl, effort: effort.value, review: review.value(), extra: extra.value.trim(), transition, reassign, replace });
         if (res.dead) { // its session died meanwhile: keep everything typed and offer Replace
           dead = { key: k, name: res.name };
           update();
@@ -3453,16 +3499,17 @@
   // which replace starts again. When a step in Jira failed nothing started: the error thrown carries
   // the server's jira, which names the step, and whose the issue is when that stopped it. A server
   // without the route starts the session alone.
-  async function startFromJira(key, { model, effort, extra, transition, reassign, replace }) {
+  async function startFromJira(key, { model, effort, review, extra, transition, reassign, replace }) {
     const { cols, rows } = CB.term ? CB.term.size() : { cols: 120, rows: 32 };
     const body = { key, transition: !!transition, cols, rows };
     if (model) body.model = model;
     if (effort) body.effort = effort;
+    if (review && review !== 'auto') body.review = review;
     if (extra) body.extra = extra;
     if (reassign) body.reassign = true;
     if (replace) body.replace = true;
     const r = await post('jira/start', body);
-    if (r.status === 404 && /page not found/i.test(r.text)) return { ...(await startTicket(key, model, effort, extra, replace)), jira: null };
+    if (r.status === 404 && /page not found/i.test(r.text)) return { ...(await startTicket(key, model, effort, extra, replace, review)), jira: null };
     if (r.status === 409 && r.json && r.json.name) return r.json.dead === true ? { ...r.json, dead: true } : { ...r.json, existing: true };
     if (!r.ok) throw Object.assign(new Error(said(r) || `Cannot start ${key}`), { jira: (r.json && r.json.jira) || null });
     return r.json || {};
@@ -4875,26 +4922,27 @@
   // which leaves Jira as it is, so that a step in Jira that fails starts nothing and says why in a toast
   // too; a no-ticket item through POST /api/sessions/local, any other ticket through POST
   // /api/sessions/ticket. A ticket on the board then moves to lane, when one is given, and a filter that
-  // would hide its card goes. A session that died opens the New Ticket Session dialog, whose Replace
-  // starts it again.
-  async function startSession(key, { model = '', effort = '', extra = '', lane = '', transition } = {}) {
+  // would hide its card goes. A session that died opens the New Ticket Session dialog filled in with
+  // these options, whose Replace starts it again with them. A no-ticket item's review effort is its
+  // brief's unless review names one, auto too.
+  async function startSession(key, { model = '', effort = '', review = '', extra = '', lane = '', transition } = {}) {
     const k = dashutil.parseTicketKey(key);
     if (!k) return { ok: false, text: `${key} is not a ticket key` };
     const t = ticket(k), issue = !t && todoIssue(k);
     let res;
     try {
-      if (dashutil.isNoTicketKey(k)) res = await startLocal({ key: k, start: true, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      if (dashutil.isNoTicketKey(k)) res = await startLocal({ key: k, start: true, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(review ? { review } : {}) });
       else if (issue) {
         keepTitles(k, issue.summary || '');
-        res = await startFromJira(k, { model, effort, extra, transition: transition !== false && issue.category === 'new' });
-      } else res = await startTicket(k, model, effort, extra, false);
+        res = await startFromJira(k, { model, effort, review, extra, transition: transition !== false && issue.category === 'new' });
+      } else res = await startTicket(k, model, effort, extra, false, review);
     } catch (e) {
       if (e.jira) toast(`Cannot start ${k}: ${e.message}`, 8000);
       return { ok: false, text: `Cannot start ${k}: ${e.message}` };
     }
     const name = res.name || '';
     if (res.dead) {
-      newTicketSession(k);
+      newTicketSession(k, { mode: 'jira', model, effort, review, extra });
       return { ok: false, text: `${name || k + "'s session"} exited; Replace Session in the dialog starts it again` };
     }
     if (issue) started(k, res);
@@ -4917,9 +4965,10 @@
 
   // createItem creates a no-ticket item as the No ticket side of New Ticket Session does, starting its
   // session unless start is false; a session that started shows beside the board, as a launch's does.
-  async function createItem({ title = '', acs = [], guidance = '', model = '', effort = '', start = true } = {}) {
+  async function createItem({ title = '', acs = [], guidance = '', model = '', effort = '', review = '', start = true } = {}) {
     const fields = { title: String(title).trim(), criteria: dashutil.criteriaLines(list(acs).join('\n')), guidance: String(guidance || '').trimEnd(),
-      model: String(model || '').trim(), effort: dashutil.EFFORTS.includes(effort) ? effort : '', start: start !== false };
+      model: String(model || '').trim(), effort: dashutil.EFFORTS.includes(effort) ? effort : '', review: dashutil.REVIEW_EFFORTS.includes(review) ? review : '',
+      start: start !== false };
     const bad = dashutil.noTicketProblem(fields);
     if (bad) return { ok: false, text: bad.message };
     try {

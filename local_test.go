@@ -206,12 +206,12 @@ func TestBriefMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := localInput{title: "Fix the export copy", criteria: []string{"The dialog says Export CSV", "No user-facing text says download link"},
-		guidance: guidance, model: "opus", effort: "high"}
+		guidance: guidance, model: "opus", effort: "high", review: "light"}
 	if got := briefMarkdown("nt-fix-the-export-copy", in); got != want {
 		t.Errorf("brief:\n%s\nwant:\n%s", got, want)
 	}
-	if m, e := briefOptions(want); m != "opus" || e != "high" {
-		t.Errorf("briefOptions = %q, %q", m, e)
+	if m, e, r := briefOptions(want); m != "opus" || e != "high" || r != "light" {
+		t.Errorf("briefOptions = %q, %q, %q", m, e, r)
 	}
 	if got := briefTitle(want); got != "Fix the export copy" {
 		t.Errorf("briefTitle = %q", got)
@@ -220,14 +220,14 @@ func TestBriefMarkdown(t *testing.T) {
 	if bare != "# T\n\nKey: nt-t (no Jira ticket)\n\n## Acceptance criteria\n\n## Guidance\n" {
 		t.Errorf("a bare brief: %q", bare)
 	}
-	if m, e := briefOptions(bare); m != "" || e != "" {
-		t.Errorf("briefOptions of a brief without options = %q, %q", m, e)
+	if m, e, r := briefOptions(bare); m != "" || e != "" || r != "" {
+		t.Errorf("briefOptions of a brief without options = %q, %q, %q", m, e, r)
 	}
-	if m, e := briefOptions("## Options\n\n- Model: `sonnet`\n- Effort: ultracode\n- Colour: red\n"); m != "sonnet" || e != "" {
-		t.Errorf("briefOptions keeps only what claude takes: %q, %q", m, e)
+	if m, e, r := briefOptions("## Options\n\n- Model: `sonnet`\n- Effort: ultracode\n- Review effort: thorough\n- Colour: red\n"); m != "sonnet" || e != "" || r != "" {
+		t.Errorf("briefOptions keeps only what claude takes, and the review efforts it knows: %q, %q, %q", m, e, r)
 	}
-	if m, e := briefOptions("## Options\n- Model: a b\n- effort: MAX\n## Later\n- Model: opus\n"); m != "" || e != "max" {
-		t.Errorf("briefOptions reads its own section: %q, %q", m, e)
+	if m, e, r := briefOptions("## Options\n- Model: a b\n- effort: MAX\n- review effort: `Medium`\n## Later\n- Model: opus\n- Review effort: max\n"); m != "" || e != "max" || r != "medium" {
+		t.Errorf("briefOptions reads its own section: %q, %q, %q", m, e, r)
 	}
 }
 
@@ -257,7 +257,7 @@ func TestLocalCreateStarts(t *testing.T) {
 	e := newLocalEnv(t)
 	got := e.item(t, map[string]any{"title": "Fix the export copy", "acs": []string{"The dialog says Export CSV", "- R-02: No user-facing text says download link"},
 		"guidance": "Keep the change to the export dialog.\r\n\r\n## Background\r\nThe ticket's session reads this brief instead of a Jira issue.\n\n```md\n# not a heading of the brief\n```\n",
-		"model":    "opus", "effort": "HIGH", "cols": 100, "rows": 30})
+		"model":    "opus", "effort": "HIGH", "review": "Light", "cols": 100, "rows": 30})
 	key := "nt-fix-the-export-copy"
 	brief := filepath.Join(e.docsDir, key+"-brief.md")
 	if got.Key != key || got.Title != "Fix the export copy" || got.Brief != brief || !got.Started || got.Name != key+"-1" ||
@@ -270,7 +270,7 @@ func TestLocalCreateStarts(t *testing.T) {
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"start " + key + " --title Fix the export copy --jira notes/" + key + "-brief.md"}) {
 		t.Errorf("ticket calls %q", calls)
 	}
-	want := key + "\n" + got.SessionID + "\n/ticket " + key + "\n----\n"
+	want := key + "\n" + got.SessionID + "\n/ticket " + key + "\n\nReview effort: light\n----\n"
 	if !eventually(5*time.Second, func() bool { data, _ := os.ReadFile(e.record); return string(data) == want }) {
 		data, _ := os.ReadFile(e.record)
 		t.Errorf("the stand-in got %q, want %q", data, want)
@@ -404,7 +404,8 @@ func TestLocalValidation(t *testing.T) {
 		{}, {"title": "  "}, {"title": strings.Repeat("a", maxLocalTitle+1)}, {"title": "a\u0007b"},
 		{"title": "ok", "acs": strings.Repeat("c\n", maxLocalCriteria+1)}, {"title": "ok", "acs": []string{strings.Repeat("x", maxLocalCriterion+1)}},
 		{"title": "ok", "acs": 5}, {"title": "ok", "acs": []any{"a", 1}}, {"title": "ok", "guidance": strings.Repeat("g", maxLocalGuidance+1)},
-		{"title": "ok", "model": "a b"}, {"title": "ok", "effort": "ultracode"}, {"title": "ok", "start": "maybe"}, {"title": "ok", "replace": "maybe"},
+		{"title": "ok", "model": "a b"}, {"title": "ok", "effort": "ultracode"}, {"title": "ok", "review": "thorough"}, {"key": "nt-fix-login", "review": "xhigh"},
+		{"title": "ok", "start": "maybe"}, {"title": "ok", "replace": "maybe"},
 		{"key": "NT-FIX-LOGIN"}, {"key": "nt-2026"}, {"key": "PROJ-1"}, {"key": "nt-fix-login", "title": "x"},
 		{"key": "nt-fix-login", "acs": []string{"x"}}, {"key": "nt-fix-login", "guidance": "x"}, {"key": "nt-fix-login", "start": false},
 	} {
@@ -494,6 +495,39 @@ func TestLocalStartExisting(t *testing.T) {
 	for _, key := range []string{"nt-nope", "nt-no-brief", "nt-linked"} {
 		if rec := e.post(t, map[string]any{"key": key}); rec.Code != http.StatusNotFound {
 			t.Errorf("%s: %d %s", key, rec.Code, rec.Body)
+		}
+	}
+}
+
+// An item left waiting in To Do keeps its review effort in its brief's ## Options, auto leaving it out,
+// and its later launch from the board starts on it, the request's own winning when it gives one.
+func TestLocalReviewEffortKept(t *testing.T) {
+	e := newLocalEnv(t)
+	waiting := e.item(t, map[string]any{"title": "Fix the totals", "start": false, "review": "Medium"})
+	if b := readString(t, waiting.Brief); waiting.Started || !strings.HasSuffix(b, "## Guidance\n\n## Options\n\n- Review effort: medium\n") {
+		t.Errorf("item %+v, brief %q", waiting, b)
+	}
+	if b := readString(t, e.item(t, map[string]any{"title": "Fix the header", "start": false, "review": "auto"}).Brief); strings.Contains(b, "Options") {
+		t.Errorf("a brief of review effort auto: %q", b)
+	}
+	other := e.item(t, map[string]any{"title": "Fix the footer", "start": false, "review": "light"})
+	for _, tc := range []struct {
+		body map[string]any
+		want string
+	}{
+		{map[string]any{"key": waiting.Key}, "/ticket nt-fix-the-totals\n\nReview effort: medium\n----\n"},
+		{map[string]any{"key": other.Key, "review": "max"}, "/ticket nt-fix-the-footer\n\nReview effort: max\n----\n"},
+	} {
+		got := e.item(t, tc.body)
+		if !got.Started || got.Error != "" {
+			t.Fatalf("%v: %+v", tc.body, got)
+		}
+		if !eventually(5*time.Second, func() bool {
+			data, _ := os.ReadFile(e.record)
+			return strings.Contains(string(data), got.SessionID+"\n"+tc.want)
+		}) {
+			data, _ := os.ReadFile(e.record)
+			t.Errorf("%v: the stand-in got %q, want %q", tc.body, data, tc.want)
 		}
 	}
 }

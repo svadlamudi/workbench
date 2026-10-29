@@ -207,6 +207,18 @@ func TestNewTicketLaunch(t *testing.T) {
 			argv:   sh("-n", "PROJ-1-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"},"teammateMode":"in-process"}`, "--effort", "max", "/ticket PROJ-1"),
 		},
 		{
+			name:   "review effort, after the message and before the extra instructions",
+			in:     ticketInput{Ticket: "PROJ-9", Review: " Light ", Extra: "Only the copy."},
+			prompt: "/ticket PROJ-9\n\nReview effort: light\n\nOnly the copy.",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9\n\nReview effort: light\n\nOnly the copy."),
+		},
+		{
+			name:   "review effort auto, which adds nothing",
+			in:     ticketInput{Ticket: "PROJ-9", Review: "auto"},
+			prompt: "/ticket PROJ-9",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9"),
+		},
+		{
 			name:   "browse link",
 			in:     ticketInput{Ticket: "https://example.atlassian.net/browse/PROJ-77", Model: "opus"},
 			prompt: "/ticket PROJ-77",
@@ -275,6 +287,8 @@ func TestNewTicketLaunchRejects(t *testing.T) {
 		{"model too long", ticketInput{Ticket: "PROJ-1", Model: strings.Repeat("a", 65)}},
 		{"unknown effort", ticketInput{Ticket: "PROJ-1", Effort: "extreme"}},
 		{"effort claude does not list", ticketInput{Ticket: "PROJ-1", Effort: "ultracode"}},
+		{"unknown review effort", ticketInput{Ticket: "PROJ-1", Review: "thorough"}},
+		{"an effort for a review effort", ticketInput{Ticket: "PROJ-1", Review: "xhigh"}},
 		{"extra too long", ticketInput{Ticket: "PROJ-1", Extra: strings.Repeat("x", maxExtra+1)}},
 		{"extra with NUL", ticketInput{Ticket: "PROJ-1", Extra: "a\x00b"}},
 		{"extra not UTF-8", ticketInput{Ticket: "PROJ-1", Extra: "\xff"}},
@@ -632,7 +646,7 @@ func TestSessionsAPI_Ticket(t *testing.T) {
 	_, mux := newTestTerminals(t, cfg)
 
 	rec := call(t, mux, "POST", "/api/sessions/ticket", map[string]any{"ticket": "https://example.atlassian.net/browse/proj-42",
-		"cols": 120, "rows": 40, "model": "opus", "effort": "high", "extra": "Backend only;"})
+		"cols": 120, "rows": 40, "model": "opus", "effort": "high", "review": "Light", "extra": "Backend only;"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code %d, %s", rec.Code, rec.Body)
 	}
@@ -640,7 +654,7 @@ func TestSessionsAPI_Ticket(t *testing.T) {
 	if got["name"] != "PROJ-42-1" || got["key"] != "PROJ-42" || got["workspace"] != filepath.Join(spaces, "PROJ-42") || !uuidRe.MatchString(got["sessionId"]) {
 		t.Fatalf("response %v", got)
 	}
-	want := "PROJ-42\n" + got["sessionId"] + "\n/ticket PROJ-42\n\nBackend only;\n----\n"
+	want := "PROJ-42\n" + got["sessionId"] + "\n/ticket PROJ-42\n\nReview effort: light\n\nBackend only;\n----\n"
 	if !eventually(5*time.Second, func() bool { data, _ := os.ReadFile(record); return string(data) == want }) {
 		data, _ := os.ReadFile(record)
 		t.Fatalf("the stand-in got %q, want %q", data, want)
@@ -663,6 +677,10 @@ func TestSessionsAPI_Ticket(t *testing.T) {
 		if rec := call(t, mux, "POST", "/api/sessions/ticket", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%v: %d %s", body, rec.Code, rec.Body)
 		}
+	}
+	if rec := call(t, mux, "POST", "/api/sessions/ticket", map[string]any{"ticket": "PROJ-43", "review": "thorough"}); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), `invalid review effort "thorough", want one of auto, light, medium, high, max`) {
+		t.Errorf("a review effort it does not take: %d %s", rec.Code, rec.Body)
 	}
 	if rec := call(t, mux, "POST", "/api/sessions/resume?name=PROJ-42-1", nil); rec.Code != http.StatusConflict {
 		t.Errorf("resume of a running session: %d %s", rec.Code, rec.Body)

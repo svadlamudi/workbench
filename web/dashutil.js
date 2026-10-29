@@ -13,6 +13,10 @@ const dashutil = (() => {
   const DISPLAY_STATES = ['waiting', 'turn', 'working', 'starting', 'idle', 'exited'];
   // claude --effort levels (claude --help); no effort leaves claude's default.
   const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+  // The review efforts a ticket session starts with, as the server takes them: auto, which leaves the
+  // review to the ticket operation's judgment of the change's risk, then the levels, lightest first.
+  const REVIEW_EFFORTS = ['auto', 'light', 'medium', 'high', 'max'];
+  const isReviewLevel = r => REVIEW_EFFORTS.includes(r) && r !== 'auto';
   // claude --model aliases (claude 2.1.301 takes these, sonnet, opus and fable also with [1m]); full
   // model names work too.
   const MODELS = ['fable', 'opus', 'sonnet', 'haiku', 'opusplan', 'best'];
@@ -65,12 +69,16 @@ const dashutil = (() => {
   }
 
   // previewVars fill the tokens of what GET /api/profile previews for a key: the key, in lower case
-  // too, and the session id the server picks once the session starts.
-  const previewVars = key => ({ key, key_lower: String(key).toLowerCase(), session_id: '<its session id>' });
+  // too, the session id the server picks once the session starts, and the review effort, auto for
+  // none.
+  const previewVars = (key, review = '') => ({ key, key_lower: String(key).toLowerCase(), session_id: '<its session id>', review: review || 'auto' });
 
   // ticketPrompt is the prompt a ticket session starts claude with, as the server words it: the
-  // preview of the ticket operation for the key's kind, then the extra instructions after a blank line.
-  const ticketPrompt = (key, extra = '') => P.preview(isNoTicketKey(key) ? 'ticketStartNoTicket' : 'ticketStart', previewVars(key)) +
+  // preview of the ticket operation for the key's kind, with the review effort when it is a level
+  // (the line the server adds, or where the ticket prompt places it), then the extra instructions after
+  // a blank line.
+  const ticketPrompt = (key, extra = '', review = '') =>
+    P.preview((isNoTicketKey(key) ? 'ticketStartNoTicket' : 'ticketStart') + (isReviewLevel(review) ? 'Review' : ''), previewVars(key, review)) +
     (extra.trim() ? '\n\n' + extra.trim() : '');
 
   const stateRank = st => { const i = STATES.indexOf(st); return i < 0 ? STATES.length : i; };
@@ -611,7 +619,7 @@ const dashutil = (() => {
   }
 
   return {
-    STATES, DISPLAY_STATES, EFFORTS, MODELS, parseTicketKey, isNoTicketKey, isNoTicket, validModel, modelNote, previewVars, ticketPrompt, stateRank, bestState,
+    STATES, DISPLAY_STATES, EFFORTS, REVIEW_EFFORTS, MODELS, parseTicketKey, isNoTicketKey, isNoTicket, validModel, modelNote, previewVars, ticketPrompt, stateRank, bestState,
     displayState, stateLabel, bestDisplayState, relTime, ago, sessionLabel, sessionName, ownsTicket, groupByTicket, tmuxStates, chunkText, backoff,
     TODO, STAGING, TICKET_STATUSES, jiraWorkflow, lanes, isFinished, sameStatus, staged, laneOf, ticketLane, recentDone, needsYou, boardLanes, cardSessions, hasLive, hasSpace,
     ticketStatus, openAction, paneAction, resumableOutside, projectSlug, sessionCwd, shellQuote, resumeLine, deadPane,
@@ -996,7 +1004,7 @@ Object.assign(dashutil, (() => {
 // whose brief (<key>-brief.md in the docs dir: title, acceptance criteria R-01…, guidance) stands in
 // for the issue. The New Ticket Session dialog creates them through POST /api/sessions/local.
 Object.assign(dashutil, (() => {
-  const { TODO, isNoTicket, isNoTicketKey, validModel, hasLive } = dashutil;
+  const { TODO, isNoTicket, isNoTicketKey, validModel, hasLive, REVIEW_EFFORTS } = dashutil;
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
   const list = v => (Array.isArray(v) ? v : []);
   // The statuses of a no-ticket item waiting for its session, which moves it to research once it starts.
@@ -1060,9 +1068,9 @@ Object.assign(dashutil, (() => {
   // criterionId is the id the brief gives the criterion at index i: R-01, R-02…
   const criterionId = i => 'R-' + String(i + 1).padStart(2, '0');
 
-  // noTicketProblem checks a new item ({title, criteria, guidance, model}) as the server does:
+  // noTicketProblem checks a new item ({title, criteria, guidance, model, review}) as the server does:
   // {field, message} of the first problem, null when there is none.
-  function noTicketProblem({ title = '', criteria = [], guidance = '', model = '' }) {
+  function noTicketProblem({ title = '', criteria = [], guidance = '', model = '', review = '' }) {
     const t = String(title).trim();
     if (!t) return { field: 'title', message: 'Give the work a title' };
     if (chars(t) > MAX_TITLE) return { field: 'title', message: `A title has at most ${MAX_TITLE} characters` };
@@ -1071,14 +1079,17 @@ Object.assign(dashutil, (() => {
     if (long >= 0) return { field: 'criteria', message: `${criterionId(long)} is longer than ${MAX_CRITERION} characters` };
     if (utf8(String(guidance)) > MAX_GUIDANCE) return { field: 'guidance', message: 'The guidance has at most 16 KiB' };
     if (model && !validModel(model)) return { field: 'model', message: 'A model is an alias such as opus, or a full model name' };
+    if (review && !REVIEW_EFFORTS.includes(review)) return { field: 'review', message: `A review effort is one of ${REVIEW_EFFORTS.join(', ')}` };
     return null;
   }
 
-  // localRequest is the body of POST /api/sessions/local for a new item, but for the terminal size.
-  function localRequest({ title, criteria, guidance, model, effort, start }) {
+  // localRequest is the body of POST /api/sessions/local for a new item, but for the terminal size:
+  // a review effort of auto goes as none, which it is.
+  function localRequest({ title, criteria, guidance, model, effort, review, start }) {
     const body = { title: String(title).trim(), acs: list(criteria), guidance: String(guidance || ''), start: start !== false };
     if (model) body.model = model;
     if (effort) body.effort = effort;
+    if (review && review !== 'auto') body.review = review;
     return body;
   }
 

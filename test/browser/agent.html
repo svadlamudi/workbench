@@ -1,11 +1,11 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Workbench: the Agent tab's writes, in a browser</title>
-<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub, and of an answer's
-     tool calls (run.mjs runs it in headless Chrome): agent.js and its helpers as they are, with
-     stubs of what app.js and the dashboard give it, and the routes answered here as Workbench
-     answers them, each call kept in CALLS: a write route applies a card once, records how it went
-     in its conversation as the server does, and answers. agentcases.js writes its findings as JSON
-     into #out. -->
+<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub, of an answer's tool
+     calls, and of the cards that start a ticket session (run.mjs runs it in headless Chrome):
+     agent.js and its helpers as they are, with stubs of what app.js and the dashboard give it, the
+     board's flows kept in STARTS, and the routes answered here as Workbench answers them, each call
+     kept in CALLS: a write route applies a card once, records how it went in its conversation as the
+     server does, and answers. agentcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/walkthrough.css">
 <link rel="stylesheet" href="../../web/agent.css">
@@ -56,9 +56,13 @@ window.CB = {
 };
 window.VIEW = 'board';
 window.DETAILS = []; // the keys whose details the board was asked to show
+window.STARTS = []; // the board's flows a card that starts a ticket session ran: [flow, ...its arguments]
 window.BOARD = { tickets: [{ key: 'PROJ-1036', status: 'implementing' }], todo: { issues: [{ key: 'PROJ-1040', category: 'indeterminate' }] }, untracked: { issues: [] }, jiraTeam: true };
 CB.rp = { place: () => 'board', visible: () => true, active: () => 'agent', show() {}, ticket: () => '' };
-CB.dash = { data: () => BOARD, view: () => VIEW, visible: () => true, details: key => { DETAILS.push(key); return { ok: true }; }, refresh() {}, setView() {} };
+CB.dash = { data: () => BOARD, view: () => VIEW, visible: () => true, details: key => { DETAILS.push(key); return { ok: true }; }, refresh() {}, setView() {},
+  startSession: async (key, opts) => { STARTS.push(['startSession', key, opts]); return { ok: true, text: `Started ${key}` }; },
+  createItem: async opts => { STARTS.push(['createItem', opts]); return { ok: true, text: 'Created nt-fix-the-copy' }; },
+  newTicketSession: (prefill, fill) => { STARTS.push(['newTicketSession', prefill, fill]); } };
 store.set('agent.open', { board: 'c0ffee01', today: 'c0ffee02' });
 
 // The conversations, as GET /api/agent/session answers them.

@@ -828,8 +828,8 @@ type jiraNotStarted struct {
 	Jira  jiraStep `json:"jira"`
 }
 
-// handleStart is POST /api/jira/start {key, model?, effort?, extra?, transition, reassign?, cols,
-// rows, replace?}: the ticket session, started and refused as POST /api/sessions/ticket starts and
+// handleStart is POST /api/jira/start {key, model?, effort?, review?, extra?, transition, reassign?,
+// cols, rows, replace?}: the ticket session, started and refused as POST /api/sessions/ticket starts and
 // refuses it. With transition the issue is readied in Jira first (readyIssue), reassign saying you
 // agreed to take it over from someone else: a start the session would refuse is refused before Jira
 // is touched, and when a step in Jira fails no session starts and it answers 502 {key, error, jira},
@@ -860,7 +860,7 @@ func (j *jiraOps) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	in := ticketInput{Ticket: v.Get("key"), Model: v.Get("model"), Effort: v.Get("effort"), Extra: v.Get("extra")}
+	in := ticketInput{Ticket: v.Get("key"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Extra: v.Get("extra")}
 	replace, _ := strconv.ParseBool(v.Get("replace"))
 	cols, rows := termSize(v.Get("cols"), v.Get("rows"))
 	ctx := context.WithoutCancel(r.Context()) // a client that leaves does not stop a start halfway
