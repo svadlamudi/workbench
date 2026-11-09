@@ -121,7 +121,17 @@
       if (giveBack && opener && opener.isConnected) opener.focus({ preventScroll: true });
     };
     // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was changed.
-    const dismiss = () => { if (!busy && (!dirty() || confirm('Discard this? What you changed is lost.'))) close(true); };
+    let asking = false;
+    const dismiss = async () => {
+      if (busy || asking) return;
+      if (dirty()) {
+        asking = true;
+        const yes = await CB.confirm({ title: 'Discard this?', text: 'What you changed is lost.', ok: 'Discard', danger: true });
+        asking = false;
+        if (!yes || busy || !m.isConnected) return;
+      }
+      close(true);
+    };
 
     // shown is the agent the work runs on: a Code task's ticket session runs Claude, whatever was picked.
     const shown = () => (kind === CODE ? wtutil.AGENTS[0] : agent);

@@ -275,8 +275,19 @@
     }
   }
 
-  // discardable tells whether a composer may close: nothing typed, or the user says so.
-  const discardable = state => !String(state.text || '').trim() || String(state.text).trim() === String(state.orig || '').trim() || confirm('Discard this comment?');
+  // discardable runs then once a composer may close: at once with nothing typed, or only the text it
+  // opened with, else once the user said Discard (CB.confirm); Cancel keeps the box as it is, and a
+  // second close of it meanwhile does nothing.
+  function discardable(state, then) {
+    const text = String(state.text || '').trim();
+    if (!text || text === String(state.orig || '').trim()) { then(); return; }
+    if (state.asking) return;
+    state.asking = true;
+    CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => {
+      state.asking = false;
+      if (yes) then();
+    });
+  }
 
   // composer is a box to write a comment in outside the review tabs, a comment on a QA capture
   // (artifacts.js): composerEl's, titled title, holding text, a draft's button reading Save Draft.
@@ -296,7 +307,7 @@
         for (const b of state.el.querySelectorAll('button')) b.disabled = false;
       }
     };
-    return composerEl(state, { save, cancel: () => { if (!state.busy && discardable(state)) onCancel(); } });
+    return composerEl(state, { save, cancel: () => { if (!state.busy) discardable(state, onCancel); } });
   }
 
   // focusSoon focuses a textarea once it shows (a view zone's box shows on the editor's next render).
@@ -338,11 +349,21 @@
     return el;
   }
 
-  // commentAction runs a card's Edit, Delete, Resolve or Reopen; edit(c) starts editing in place.
+  // commentAction runs a card's Edit, Delete (once confirmed: CB.confirm; a second Delete of the
+  // comment meanwhile does nothing), Resolve or Reopen; edit(c) starts editing in place.
+  const deleting = new Set();
   async function commentAction(ws, c, action, edit) {
     try {
       if (action === 'edit') edit(c);
-      else if (action === 'delete') { if (confirm('Delete this draft comment?')) await deleteComment(ws, c.id); }
+      else if (action === 'delete') {
+        if (deleting.has(c.id)) return;
+        deleting.add(c.id);
+        try {
+          if (await CB.confirm({ title: 'Delete this draft comment?', ok: 'Delete', danger: true })) await deleteComment(ws, c.id);
+        } finally {
+          deleting.delete(c.id);
+        }
+      }
       else if (action === 'resolve' || action === 'reopen') await updateComment(ws, c.id, { status: action === 'resolve' ? 'resolved' : 'open' });
     } catch (err) { notify(`Cannot ${action} the comment: ${err.message || err}`, 5000); }
   }
@@ -1110,7 +1131,14 @@
       const s = this.spans[i == null ? this.current() : i];
       if (!s) { notify('No change at the caret'); return; }
       const f = this.file, model = this.diff.getModel();
-      if (f.dirty() && !confirm(`${fileName(f.path)} has unsaved changes. Revert this change and save the file with them?`)) return;
+      if (f.dirty()) {
+        if (this.askingRevert) return;
+        this.askingRevert = true;
+        const yes = await CB.confirm({ title: `${fileName(f.path)} has unsaved changes`, text: 'Revert this change and save the file with them?', ok: 'Revert' });
+        this.askingRevert = false;
+        if (!yes) return;
+        if (!this.diff || this.busy || this.file !== f || this.diff.getModel() !== model || !this.spans.includes(s)) { notify('The diff changed meanwhile: try again'); return; }
+      }
       const before = f.model.getLinesContent();
       const next = R.revertedLines(before, model.original.getLinesContent(), s);
       this.busy = true;
@@ -1172,7 +1200,8 @@
 
     async discardFile() {
       const f = this.file;
-      if (!f || !f.dirty() || !confirm(`Discard the unsaved changes to ${fileName(f.path)}? They cannot be undone.`)) return;
+      if (!f || !f.dirty()) return;
+      if (!(await CB.confirm({ title: `Discard the unsaved changes to ${fileName(f.path)}?`, text: 'They cannot be undone.', ok: 'Discard', danger: true })) || !f.dirty()) return;
       try { await f.discard(); } catch (err) { notify(err.message || String(err)); }
     }
 
@@ -1352,12 +1381,13 @@
     }
 
     closeComposer(state) {
-      if (!discardable(state)) return;
-      const had = !!(state.el && state.el.contains(document.activeElement));
-      if (this.compose === state) this.compose = null;
-      if (this.editing === state) this.editing = null;
-      this.renderZones();
-      if (had) this.focus();
+      discardable(state, () => {
+        const had = !!(state.el && state.el.contains(document.activeElement));
+        if (this.compose === state) this.compose = null;
+        if (this.editing === state) this.editing = null;
+        this.renderZones();
+        if (had) this.focus();
+      });
     }
 
     // openComposer starts a comment on lines start..end (1-based) of a side ('old' or 'new') under
@@ -1391,12 +1421,16 @@
       focusSoon(state.el && state.el.querySelector('textarea'));
     }
 
-    // editComment edits a comment of the tab in place.
+    // editComment edits a comment of the tab in place, once the edit of another one may close.
     editComment(c) {
-      if (this.editing && this.editing.id !== c.id && !discardable(this.editing)) return;
-      this.editing = { seq: ++composeSeq, id: c.id, draft: !c.round, side: R.commentSide(c.side), start: c.start, end: c.end, text: c.body || '', orig: c.body || '' };
-      this.renderZones();
-      this.showComposer(this.editing);
+      const prev = this.editing;
+      const go = () => {
+        if (this.editing !== prev) return;
+        this.editing = { seq: ++composeSeq, id: c.id, draft: !c.round, side: R.commentSide(c.side), start: c.start, end: c.end, text: c.body || '', orig: c.body || '' };
+        this.renderZones();
+        this.showComposer(this.editing);
+      };
+      if (prev && prev.id !== c.id) discardable(prev, go); else go();
     }
 
     onThreadClick(e) {
@@ -2035,7 +2069,7 @@
     const close = () => { if (floating && floating.state === state) closeFloating(); ed.focus(); };
     box.appendChild(composerEl(state, {
       save: async () => { if (await saveComposed(t.ws, state)) { close(); notify(`Saved a draft comment on ${fileName(t.path)}:${R.lineLabel(state.start, state.end).slice(1)}`, 2500); } },
-      cancel: () => { if (discardable(state)) close(); },
+      cancel: () => discardable(state, close),
     }));
     floatAt(ed, t, box, { state, keep: () => !!String(state.text || '').trim() });
     focusSoon(box.querySelector('textarea'));

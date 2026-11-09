@@ -40,6 +40,7 @@
   const st = {
     host: null, page: null, parts: null,
     busy: new Set(),   // the keys whose move, remove or revoke is on its way
+    asking: new Set(), // the keys whose Remove asks first
     msg: null,         // what the last change did: {tone, lines, copy}
     lit: null,         // the row a reveal lights up: {key, until}
     drag: null,        // the waiter being dragged: {key, pos}
@@ -308,10 +309,15 @@
   }
 
   // remove takes a ticket out of the queue, once confirmed for a live waiter (dashutil.removeText),
-  // whose wait then ends.
-  function remove(key, stale) {
-    if (st.busy.has(key)) return;
-    if (!stale && !confirm(u.removeText(dashData(), key))) return;
+  // whose wait then ends; no other change of it goes while that is asked.
+  async function remove(key, stale) {
+    if (st.busy.has(key) || st.asking.has(key)) return;
+    if (!stale) {
+      st.asking.add(key);
+      const yes = await CB.confirm({ ...u.removeText(dashData(), key), ok: 'Remove', danger: true });
+      st.asking.delete(key);
+      if (!yes || st.busy.has(key)) return;
+    }
     change(key, 'devenv/queue/remove', { key }, 'remove');
   }
 
@@ -349,7 +355,7 @@
     const plan = () => u.revokePlan(dashData(), key, picked(), n ? n.value : 0);
     const show = () => { planEl.textContent = plan().text; };
     let running = false;
-    const keepIn = e => { if (!m.contains(e.target)) cancel.focus(); };
+    const keepIn = e => { if (!m.contains(e.target) && !(e.target.closest && e.target.closest('.cf-dialog'))) cancel.focus(); };
     // close gives the keyboard back to Release… once the dialog goes: the button that opened it, or
     // the one drawn in its place while the release ran, else the ticket's row.
     const close = () => {

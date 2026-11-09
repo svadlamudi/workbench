@@ -106,7 +106,10 @@
   let jira = null;           // the search of Jira for a query no card matches: {q, busy, sent, issues, error, retry}
   let jiraTimer = 0, jiraSeq = 0;
   const assigning = new Set(); // the keys whose Assign to me is on its way
+  const takingOver = new Set(); // the keys whose Assign to me asks whether to take the issue over
   const following = new Set(); // the keys whose Move Jira to the merged status is on its way
+  const archiving = new Set(); // the keys whose Archive is asked or on its way
+  const askingMove = new Map(); // key → {status, until}: a move Jira refused, asked whether to make anyway
   let badgeN = 0, badgeTip = ''; // Today's badge: how many things need you, and what, as today.js tells it
   let announced = null;      // the Today host cb:dash-view told of last
   let switching = false;     // a switch of views is drawing, and tells cb:dash-view itself
@@ -152,9 +155,9 @@
   }
   const cwdOf = (s, t) => dashutil.sessionCwd(s, dirsFor(s, t || ticket(s.ticket)));
 
-  // onItsWay says why a ticket takes no other move while one of it waits for the server
-  // (dashutil.moveOnItsWay), '' when it takes one.
-  const onItsWay = key => dashutil.moveOnItsWay(key, moves.get(key));
+  // onItsWay says why a ticket takes no other move while one of it waits for the server, or for the
+  // answer to whether to make it anyway (dashutil.moveOnItsWay), '' when it takes one.
+  const onItsWay = key => dashutil.moveOnItsWay(key, moves.get(key) || askingMove.get(key));
 
   // settleMoves forgets the moves the ledger now agrees with, or that waited too long.
   function settleMoves() {
@@ -1301,7 +1304,8 @@
   // the workflow's merged status in Jira first, and moved to the review lane to its review status
   // (wbprofile.jiraGoal), which takes a few twg calls, and the toast says what Jira did
   // (dashutil.moveOutcome); when Jira cannot, the card goes back and the user is asked whether to move
-  // it anyway, leaving Jira as it is (dashutil.mergeAnyway), else it stays, to be dragged again.
+  // it anyway, leaving Jira as it is (dashutil.mergeAnyway, CB.confirm; no other move of it goes while
+  // that is asked), else it stays, to be dragged again.
   // Moving it anyway sends leaveJira, and the refresh leaves the issue as it is too; with remember
   // false, as the Today overseer's move sends it, the next refresh takes a merged one's issue to
   // the merged status (dashutil.statusBody). One move of a ticket goes at a time: until the server
@@ -1334,8 +1338,11 @@
         toast(out.text, 6000);
         return { ok: false, text: out.text };
       }
-      await painted();
-      if (confirm(dashutil.mergeAnyway(key, out.refused, status))) return moveTo(key, status, { leaveJira: true });
+      const asked = { status, until: Infinity };
+      askingMove.set(key, asked);
+      const anyway = await CB.confirm({ ...dashutil.mergeAnyway(key, out.refused, status), ok: 'Move Anyway' });
+      if (askingMove.get(key) === asked) askingMove.delete(key);
+      if (anyway) return moveTo(key, status, { leaveJira: true });
       return { ok: false, text: out.text };
     }
     move.until = Date.now() + MOVE_WAIT;
@@ -1343,10 +1350,6 @@
     poll();
     return { ok: true, text: out.text };
   }
-
-  // painted resolves once the browser painted what was drawn, so that a confirm() shows over the board
-  // as it is now.
-  const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
 
   // moveJira takes a merged ticket's issue to the merged status in Jira (POST
   // /api/tickets/jira-merged), as the refresh does, its Jira mark spinning meanwhile, and toasts
@@ -1364,12 +1367,20 @@
     poll();
   }
 
+  // archive archives a ticket (POST /api/tickets/archive) once confirmed.
   async function archive(key) {
-    if (!confirm(`Archive ${key}? Its ledger entry moves to the archive and the card leaves the board. Clean up first: ${tool()} clean needs the entry.`)) return;
-    const r = await post('tickets/archive', { key }).catch(failed);
-    if (!r.ok || (r.json && r.json.ok === false)) toast(`Cannot archive ${key}: ${said(r)}`, 6000);
-    else toast(said(r) || `${key} archived`);
-    poll();
+    if (archiving.has(key)) return;
+    archiving.add(key);
+    try {
+      if (!(await CB.confirm({ title: `Archive ${key}?`, text: `Its ledger entry moves to the archive and the card leaves the board. Clean up first: ${tool()} clean needs the entry.`,
+        ok: 'Archive', danger: true }))) return;
+      const r = await post('tickets/archive', { key }).catch(failed);
+      if (!r.ok || (r.json && r.json.ok === false)) toast(`Cannot archive ${key}: ${said(r)}`, 6000);
+      else toast(said(r) || `${key} archived`);
+      poll();
+    } finally {
+      archiving.delete(key);
+    }
   }
 
   // openTicket shows a ticket's workspace tab: its space when it exists, else a tab waiting for the space
@@ -1817,7 +1828,7 @@
   // (dashutil.takeOver), and taking it over sends reassign. The issue then shows as yours where the
   // board showed whose it is (markAssigned), and the to-do lane lists it once Jira was read again.
   async function assignToMe(key, reassign = false) {
-    if (!key || assigning.has(key)) return;
+    if (!key || assigning.has(key) || takingOver.has(key)) return;
     assigning.add(key);
     assignChanged(key);
     const r = await post('jira/assign', reassign ? { key, reassign: true } : { key }).catch(failed);
@@ -1826,7 +1837,10 @@
     if (out.ok) markAssigned(key);
     assignChanged(key);
     if (out.theirs && !reassign) {
-      if (confirm(dashutil.takeOver(out.theirs))) assignToMe(key, true);
+      takingOver.add(key);
+      const yes = await CB.confirm({ ...dashutil.takeOver(out.theirs), ok: 'Take Over' });
+      takingOver.delete(key);
+      if (yes) assignToMe(key, true);
       return;
     }
     toast(out.text, out.ok ? 4000 : 8000);
@@ -2678,6 +2692,10 @@
     return { value: () => value, set };
   }
 
+  // DISCARD_SESSION is what New Ticket Session and Start Ticket Session ask before a click beside them,
+  // or Esc in New Ticket Session, drops what was typed (CB.confirm).
+  const DISCARD_SESSION = { title: 'Discard this ticket session?', text: 'What you typed is lost.', ok: 'Discard', danger: true };
+
   // newTicketSession asks for a ticket (its key or Jira link) and, optionally, the model, the effort and
   // extra instructions for the prompt; it then starts claude on the ticket operation for the key in a
   // tmux session and opens the ticket's workspace tab and the session's terminal. When the ticket's
@@ -2738,7 +2756,17 @@
     const close = () => { m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; };
     const cancel = () => { close(); keepFocus(opener); };
     // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was typed.
-    const dismiss = () => { if (!dirty() || confirm('Discard this ticket session? What you typed is lost.')) cancel(); };
+    let asking = false;
+    const dismiss = async () => {
+      if (asking) return;
+      if (dirty()) {
+        asking = true;
+        const yes = await CB.confirm(DISCARD_SESSION);
+        asking = false;
+        if (!yes || !m.isConnected) return;
+      }
+      cancel();
+    };
     const update = () => {
       const key = dashutil.parseTicketKey(tk.value);
       dead = key ? dashutil.deadPane(data, key) || (conflict && conflict.key === key ? conflict : null) : null;
@@ -3556,7 +3584,17 @@
       ok.textContent = dead ? 'Replace Session' : 'Start Session';
       syncJira();
     };
-    back.onclick = () => { if ((!extra.value.trim() && review.value() === 'auto') || confirm('Discard this ticket session? What you typed is lost.')) close(); };
+    let asking = false;
+    back.onclick = async () => {
+      if (asking) return;
+      if (extra.value.trim() || review.value() !== 'auto') {
+        asking = true;
+        const yes = await CB.confirm(DISCARD_SESSION);
+        asking = false;
+        if (!yes || !m.isConnected) return;
+      }
+      close();
+    };
     tk.addEventListener('input', update);
     extra.addEventListener('input', update);
     jira.addEventListener('change', () => { touched = true; });

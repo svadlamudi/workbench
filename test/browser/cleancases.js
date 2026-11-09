@@ -6,7 +6,8 @@
 // Archive, and Cancel, Just Move and Move & Clean Up, the last off until the dry run answered, Just
 // Move working meanwhile. Move & Clean Up moves (POST /api/tickets/status) and only then cleans
 // (POST /api/tickets/clean, the terminal killed), showing the move and the steps; a move Jira refuses
-// and the confirm declines, or one that fails, cleans nothing and says so, the buttons back; Just Move
+// and the confirm declines (the confirmation dialog, over Clean Up, which it leaves as it was), or one
+// that fails, cleans nothing and says so, the buttons back; Just Move
 // moves alone; Cancel does nothing, and the dialog closed while the move runs, by Cancel, Escape or a
 // click beside it, cleans nothing; a ticket the refresh closed out while the dialog was open stays in
 // Done. Move to ▸ Ready to Ship… opens the same dialog, a ticket that keeps nothing here moves at
@@ -30,6 +31,15 @@
   const laneOf = (key, lane) => $(`.ep-col[data-sec="${CSS.escape(card(key).closest('.ep-col').dataset.sec)}"][data-lane="${lane}"]`);
   // buttons are the dialog's buttons shown, with whether each is off.
   const buttons = () => [...dialog().querySelectorAll('.row-btns .btn')].filter(shown).map(b => [b.textContent, b.disabled]);
+  // answer waits for the confirmation dialog (CB.confirm) and takes its action, or Cancel, answering
+  // the question it showed.
+  async function answer(yes) {
+    await until(() => CB.confirm.showing());
+    const q = CB.confirm.showing();
+    $(yes ? '.cf-dialog .cf-ok' : '.cf-dialog .cf-cancel').click();
+    await until(() => !CB.confirm.showing());
+    return q;
+  }
 
   // drag drags a ticket's card onto a lane: dragstart, what the lane's head says the drop does, then
   // the drop.
@@ -93,7 +103,7 @@
     check('the dialog shows the move, then the steps, and Close', [[...d.querySelectorAll('.dc-step .dc-cmd')].map(c => [...c.children].map(text).join(' ')), buttons()],
       [['SBX-41 moved to Ready to Ship · Jira: In Review → Ready to Ship', '$ tmux -L dtk kill-session -t SBX-41-claude exit 0', 'Killed SBX-41-claude', '$ tix clean SBX-41 exit 0'],
         [['Close', false]]]);
-    check('no confirm was asked', CONFIRMS, []);
+    check('no confirm was asked', ASKED, []);
     $('.btn.cancel', d).click();
     await until(() => card('SBX-41') && card('SBX-41').closest('.ep-col').dataset.lane === 'merged');
     check('the card is in Ready to Ship', card('SBX-41').closest('.ep-col').dataset.lane, 'merged');
@@ -105,20 +115,28 @@
       ['SBX-43', 'a move Jira refuses, the confirm declined,', 'Nothing was cleaned: Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress); the card stays where it was'],
       ['SBX-45', 'a move that fails', 'Nothing was cleaned: Cannot move SBX-45: tix: the ledger is locked']]) {
       POSTS.length = 0;
-      CONFIRMS.length = 0;
-      CONFIRM = false;
+      ASKED.length = 0;
       await drag(key, 'merged');
       await until(() => dialog());
       const d = dialog();
       DRY.go();
       await until(() => !$('.btn.ok', d).disabled);
       $('.btn.ok', d).click();
+      if (key === 'SBX-43') {
+        await until(() => CB.confirm.showing());
+        const over = $('.cf-dialog'), back = $('.cf-back');
+        check('the confirm shows over Clean Up, on a backdrop of its own, Clean Up and its backdrop as they were',
+          [+getComputedStyle(over).zIndex > +getComputedStyle(d).zIndex, +getComputedStyle(back).zIndex > +getComputedStyle(d).zIndex, !!dialog(),
+            $('#modalBack').classList.contains('hidden'), document.elementFromPoint(d.getBoundingClientRect().left + 4, d.getBoundingClientRect().top + 4) === back],
+          [true, true, true, false, true]);
+        check('the confirm asked whether to move it anyway', await answer(false), { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?',
+          text: 'Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress).', ok: 'Move Anyway', cancel: 'Cancel', danger: false });
+      }
       await until(() => text($('.err', d)).startsWith('Nothing was cleaned'));
       check(`${label} cleans nothing`, posts(), [['tickets/clean', key, 'dry run'], ['tickets/status', key, 'merged']]);
       check(`${label} says so in the dialog, its plan and buttons back`, [text($('.err', d)), text($('.dc-out', d)).startsWith(`${key} clean would:`), buttons()],
         [said, true, [['Cancel', false], ['Just Move', false], ['Move & Clean Up', false]]]);
       check(`${label} leaves the card where it was`, card(key).closest('.ep-col').dataset.lane, 'in-review');
-      if (key === 'SBX-43') check('the confirm asked whether to move it anyway', CONFIRMS, ['Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress). Move the card to Ready to Ship anyway and leave Jira as it is?']);
       $('.btn.cancel', d).click();
       check(`Cancel closes it, ${label} changing nothing more`, [!!dialog(), posts().length], [false, 2]);
     }

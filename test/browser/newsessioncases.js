@@ -3,9 +3,12 @@
 // Session opens with Auto picked on both sides, whatever was picked before, each stop's tip the
 // profile's text; a click picks a stop, the arrow keys move along the stops without wrapping and Home
 // and End go to the ends, the stop picked the one Tab reaches, its focus ring showing; a pick other
-// than Auto makes a click beside the dialog ask before it drops what was picked; the session's request
-// carries the level picked, Auto none, on the Jira ticket side (POST /api/sessions/ticket) and the No
-// ticket side (POST /api/sessions/local); the hint's tip says the line the first message gets; the
+// than Auto makes a click beside the dialog ask in the confirmation dialog before it drops what was
+// picked, Cancel keeping it and Discard dropping it; a press beside New Ticket Session or Start Ticket
+// Session with something typed leaves the keyboard in the field typed in, which Cancel gives it back
+// to, Esc reaching the dialog again; the session's request carries the level picked,
+// Auto none, on the Jira ticket side (POST /api/sessions/ticket) and the No ticket side (POST
+// /api/sessions/local); the hint's tip says the line the first message gets; the
 // Agent tab's fill picks its stop; Start Ticket Session has the row too, a pick other than Auto making
 // a click beside it ask, its level going to POST /api/jira/start; the starts the Agent tab's cards
 // apply (CB.dash.startSession and createItem) send the level to each route, Auto none; and a start
@@ -25,6 +28,16 @@
     tabbable: stops().filter(b => b.tabIndex === 0).map(b => b.dataset.review), focused: document.activeElement && document.activeElement.dataset.review || '' });
   const key = name => group().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
   const posted = path => POSTS.filter(p => p.path === path).map(p => p.body);
+  // answer waits for the confirmation dialog (CB.confirm) and takes its action, or Cancel, answering
+  // the question it showed.
+  async function answer(yes) {
+    await until(() => CB.confirm.showing());
+    const q = CB.confirm.showing();
+    $(yes ? '.cf-dialog .cf-ok' : '.cf-dialog .cf-cancel').click();
+    await until(() => !CB.confirm.showing());
+    return q;
+  }
+  const DISCARD = { title: 'Discard this ticket session?', text: 'What you typed is lost.', ok: 'Discard', cancel: 'Cancel', danger: true };
 
   async function open(prefill = '', fill = null) {
     CB.dash.newTicketSession(prefill, fill);
@@ -79,21 +92,57 @@
   // ---- dirty: a pick other than Auto asks before a click beside the dialog drops it; Auto does not
   async function dirty() {
     await open();
-    CONFIRMS.length = 0;
+    ASKED.length = 0;
     stops()[3].click();
-    CONFIRM = false;
     $('#modalBack').click();
-    check('with High picked, a click beside the dialog asks first, and stays when told no', [CONFIRMS, !!dialog()],
-      [['Discard this ticket session? What you typed is lost.'], true]);
+    const told = await answer(false);
+    check('with High picked, a click beside the dialog asks first, and stays when told no', [told, !!dialog(), picked().checked], [DISCARD, true, ['high']]);
     key('Home');
     $('#modalBack').click();
-    check('back on Auto, a click beside it closes it at once', [CONFIRMS.length, !!dialog()], [1, false]);
+    check('back on Auto, a click beside it closes it at once', [ASKED.length, !!dialog()], [1, false]);
     await open();
     stops()[1].click();
-    CONFIRM = true;
     dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    check('Esc with Light picked asks too', [CONFIRMS.length, !!dialog()], [2, false]);
-    CONFIRM = false;
+    check('Esc with Light picked asks too, the dialog staying until it is answered', [await answer(true), ASKED.length], [DISCARD, 2]);
+    await until(() => !dialog());
+    check('Discard closes it', !!dialog(), false);
+  }
+
+  // press presses the mouse on el and lets it go, a click; a press the page leaves be takes the keyboard
+  // to the page's body, as the browser does on a press on what takes no keyboard
+  function press(el) {
+    if (el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 })) && document.activeElement) document.activeElement.blur();
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, detail: 1 }));
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+  }
+
+  // ---- a press beside a dialog something was typed in leaves the keyboard in the field typed in:
+  // Cancel gives it back there, and Esc, typed where the keyboard is, reaches the dialog again
+  async function pressBeside() {
+    const esc = () => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await open('', { mode: 'jira' });
+    const tk = $('.tk', dialog());
+    tk.focus();
+    document.execCommand('insertText', false, 'PROJ-12');
+    press($('#modalBack'));
+    check('typed in New Ticket Session, a press beside it asks first; Cancel gives the keyboard back to the field',
+      [await answer(false), !!dialog(), document.activeElement === tk], [DISCARD, true, true]);
+    esc();
+    const again = await until(() => CB.confirm.showing(), 2000);
+    check('Esc then reaches the dialog, which asks again', again, true);
+    if (again) await answer(true); else close();
+    await until(() => !dialog());
+    CB.dash.start('PROJ-9');
+    await until(() => $('.modal.dash-start'));
+    const m = $('.modal.dash-start'), extra = $('.extra', m);
+    extra.focus();
+    document.execCommand('insertText', false, 'Only the copy.');
+    press($('#modalBack'));
+    check('typed in Start Ticket Session, a press beside it asks first; Cancel gives the keyboard back to the field',
+      [await answer(false), m.isConnected, document.activeElement === extra], [DISCARD, true, true]);
+    esc();
+    check('Esc then reaches the dialog, which closes', m.isConnected, false);
+    if (m.isConnected) $('.btn.cancel', m).click();
   }
 
   // ---- the requests: the level picked goes with the session's start, Auto none, on each side
@@ -143,17 +192,15 @@
     await until(() => $('.modal.dash-start'));
     let m = $('.modal.dash-start');
     check('Start Ticket Session opens on Auto too', [!!$('.dn-review', m), $('.dn-review [aria-checked="true"]', m).dataset.review], [true, 'auto']);
-    CONFIRMS.length = 0;
+    ASKED.length = 0;
     $('#modalBack').click();
-    check('on Auto with nothing typed, a click beside it closes it at once', [CONFIRMS.length, !!$('.modal.dash-start')], [0, false]);
+    check('on Auto with nothing typed, a click beside it closes it at once', [ASKED.length, !!$('.modal.dash-start')], [0, false]);
     CB.dash.start('PROJ-9');
     await until(() => $('.modal.dash-start'));
     m = $('.modal.dash-start');
     $('.dn-review [data-review="high"]', m).click();
-    CONFIRM = false;
     $('#modalBack').click();
-    check('with High picked, a click beside it asks first, and stays when told no', [CONFIRMS, !!$('.modal.dash-start')],
-      [['Discard this ticket session? What you typed is lost.'], true]);
+    check('with High picked, a click beside it asks first, and stays when told no', [await answer(false), !!$('.modal.dash-start')], [DISCARD, true]);
     POSTS.length = 0;
     $('.ok', m).click();
     await until(() => posted('jira/start').length);
@@ -204,7 +251,7 @@
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, row, keys, dirty, requests, fill, startDialog, flows, deadStart]) {
+    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart]) {
       OUT.phase = phase.name;
       await phase();
       write();

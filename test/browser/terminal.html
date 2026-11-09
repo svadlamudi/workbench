@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the terminal's Close dialog, in a browser</title>
+<!-- The browser tests of the Terminal tab's Close dialog (run.mjs runs it in headless Chrome):
+     web/terminal.js as it is, with stubs of what app.js gives it, the right panel open on the
+     Terminal tab beside a workspace whose sessions GET /api/sessions answers with SESSIONS, xterm.js
+     never loading, so that no terminal starts, and the sessions DELETE /api/sessions ends kept in
+     ENDED. terminalcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<style>
+  #host { width: 640px; height: 480px; display: flex; flex-direction: column; }
+  #bTerm { flex: 1; position: relative; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="bTermTabs"></div><div id="bTerm"></div></div>
+<nav id="rstrip"><button data-rtool="terminal"></button></nav>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which terminalcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in board.html, and a ResizeObserver hears of nothing.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives terminal.js: the toasts are kept.
+const WS = '/ws/PROJ-5';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const basename = p => String(p).replace(/\/+$/, '').split('/').pop();
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {},
+  rp: { visible: () => true, active: () => 'terminal', place: () => 'editor' },
+  ws: { active: () => ({ path: WS }), list: () => [] },
+  loadScript: () => new Promise(() => {}),
+};
+
+// The workspace's sessions, a shell and a claude session, as GET /api/sessions lists them; DELETE
+// /api/sessions ends one, ENDED keeping its name.
+window.SESSIONS = [{ name: 'api-sh', kind: 'shell', workspace: WS, created: 1761000000, title: '' },
+  { name: 'PROJ-5-1', kind: 'claude', workspace: WS, created: 1761000060, title: '' }];
+window.ENDED = [];
+async function api(path, params = {}, opts = {}) {
+  const method = opts.method || 'GET';
+  if (path === 'sessions' && method === 'GET') return SESSIONS.filter(s => s.workspace === params.workspace);
+  if (path === 'sessions' && method === 'DELETE') { ENDED.push(params.name); SESSIONS = SESSIONS.filter(s => s.name !== params.name); return {}; }
+  throw new Error(`no route ${method} ${path}`);
+}
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/confirm.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/terminal.js"></script>
+<script src="terminalcases.js"></script>
+</body></html>

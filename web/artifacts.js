@@ -1517,8 +1517,10 @@
       this.el.focus({ preventScroll: true });
     }
 
+    // close closes the lightbox, once the comment being written is dropped; closed, it does nothing.
     close() {
-      if (this.writing && !this.discardWriting()) return;
+      if (!this.el.isConnected) return;
+      if (this.writing) { this.discardWriting(() => this.close()); return; }
       if (this.drag) this.drag.cancel();
       for (const s of this.stages || []) s.stopMotion();
       document.removeEventListener('focusin', this.onFocus);
@@ -1564,7 +1566,7 @@
     // show shows a capture, or its pair compared, in the stages: a capture gone, the annotated copy of
     // its newest comment.
     show(name) {
-      if (this.writing && !this.discardWriting()) return;
+      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.show(name)); return; }
       if (this.drag) this.drag.cancel();
       const a = this.capture(name);
       if (!a) { this.close(); return; }
@@ -1832,11 +1834,22 @@
     composing() { return !!this.writing && !!String(this.writing.el.querySelector('textarea').value || '').trim(); }
     flashComposer() { const ta = this.writing && this.writing.el.querySelector('textarea'); if (ta) ta.focus(); }
 
-    discardWriting() {
-      const ta = this.writing && this.writing.el.querySelector('textarea');
-      if (ta && ta.value.trim() && ta.value.trim() !== (this.writing.orig || '') && !confirm('Discard this comment?')) { ta.focus(); return false; }
-      this.endWriting();
-      return true;
+    // discardWriting closes the box being written, then runs then: at once when it holds no text typed,
+    // else once the reviewer said Discard (CB.confirm). Another close of the box asked for while the
+    // question shows (relist or refresh closing the lightbox on a capture gone) waits for the same
+    // answer: Discard runs each in turn once the box is gone, whether this question or the composer's
+    // own (review.js asks the same) ended it; Cancel runs none and gives the box the keyboard back.
+    discardWriting(then = () => {}) {
+      const w = this.writing, ta = w && w.el.querySelector('textarea');
+      if (!ta || !ta.value.trim() || ta.value.trim() === (w.orig || '')) { this.endWriting(); then(); return; }
+      (w.after = w.after || []).push(then);
+      if (w.after.length > 1) return;
+      CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => {
+        const after = w.after.splice(0);
+        if (!yes) { if (this.writing === w) ta.focus(); return; }
+        if (this.writing === w) this.endWriting();
+        if (!this.writing) for (const f of after) f();
+      });
     }
 
     endWriting() {
@@ -1860,7 +1873,7 @@
     // composer (CB.reviews.composer): a draft of kind media saved in the review of the ticket's space.
     // clicked: a click dropped its point, which a double-click takes back (dropClickedPoint).
     compose(stage, region, { clicked = false } = {}) {
-      if (this.writing && !this.discardWriting()) return;
+      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.compose(stage, region, { clicked })); return; }
       const a = stage.a, size = stage.size, firstOnly = a.kind === KINDS.animation && (!stage.motion || stage.motion.kind === 'img-gif');
       const el = CB.reviews.composer({
         title: R.spotLabel({ ...region, width: size.w, height: size.h }) + (stage.now() && !firstOnly ? ` · ${R.frameLabel(this.frameOf(stage))}` : ''),
@@ -1881,7 +1894,7 @@
 
     // edit opens the box of a comment's body, beside its region.
     edit(c) {
-      if (this.writing && !this.discardWriting()) return;
+      if (this.writing) { this.discardWriting(() => this.el.isConnected && this.edit(c)); return; }
       const s = this.stages.find(x => x.a && x.a.name === c.media.name) || this.stages[0], space = spaceOf(this.t.key);
       const el = CB.reviews.composer({
         title: `Edit comment · ${R.mediaPlace(c)}`, placeholder: '', text: c.body, draft: c.status === 'draft' && !c.round,

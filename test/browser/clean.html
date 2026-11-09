@@ -5,8 +5,9 @@
      answered with tickets in In Review, some keeping a space, a worktree and a session on this
      machine and one keeping nothing, and the POSTs of the moves and the cleans recorded in POSTS and
      answered as the server answers them: a dry run held until a case lets it go (DRY), a move that
-     goes through, one held so too (HELD), one Jira refuses, whose confirm CONFIRM answers, and one
-     that fails. cleancases.js writes its findings as JSON into #out. -->
+     goes through, one held so too (HELD), one Jira refuses, whose confirm the cases answer in the
+     confirmation dialog (web/confirm.js), and one that fails. cleancases.js writes its findings as
+     JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
 <style>
@@ -31,7 +32,8 @@ window.cancelAnimationFrame = id => clearTimeout(id);
 window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 
 // Stubs of what app.js gives dashboard.js: the toasts and the menus shown are kept, a menu's items
-// in MENUS, and confirm() answers CONFIRM, keeping its question in CONFIRMS.
+// in MENUS. The questions asked go to the confirmation dialog (web/confirm.js), which the cases
+// answer, ASKED keeping each.
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mem = new Map();
@@ -39,15 +41,12 @@ const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { m
 const S = { projects: [] };
 window.TOASTS = [];
 window.MENUS = [];
-window.CONFIRMS = [];
-window.CONFIRM = false;
 function toast(m) { TOASTS.push(m); }
 function showMenu(anchor, items) { MENUS.push(items); }
 function hideMenu() {}
 function closeFinder() {}
 const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
 const inRightPanel = () => false;
-window.confirm = q => { CONFIRMS.push(q); return CONFIRM; };
 window.CB = {
   emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
@@ -124,6 +123,12 @@ function read(rel) {
 }
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/confirm.js"></script>
+<script>
+// ASKED keeps every question asked of the confirmation dialog, as CB.confirm took it
+window.ASKED = [];
+(() => { const ask = CB.confirm; CB.confirm = Object.assign(q => { ASKED.push(q); return ask(q); }, { showing: ask.showing }); })();
 </script>
 <script src="../../web/wbutil.js"></script>
 <script src="../../web/dashutil.js"></script>

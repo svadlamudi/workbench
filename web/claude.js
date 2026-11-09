@@ -146,8 +146,11 @@
   }
 
   // deliver pastes text(session) into the claude session of the workspace ws (target's rules),
-  // offering to start one when none runs, and shows that terminal.
+  // offering to start one when none runs (CB.confirm; another send to ws meanwhile does nothing), and
+  // shows that terminal.
+  const offering = new Set();
   async function deliver(ws, text, { what, label }) {
+    if (offering.has(ws)) return null;
     let s;
     try { s = await target({ root: ws }); } catch (err) {
       say(L.off ? 'There are no terminals here, so no Claude Code sessions either' : 'Cannot list the terminal sessions: ' + err.message, 6000);
@@ -155,7 +158,11 @@
     }
     let started = false;
     if (!s) {
-      if (!confirm(`No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}. Start one and send ${what} to it?`)) return null;
+      if (offering.has(ws)) return null;
+      offering.add(ws);
+      const start = await CB.confirm({ title: `No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}`, text: `Start one and send ${what} to it?`, ok: 'Start and Send' });
+      offering.delete(ws);
+      if (!start) return null;
       const name = await startClaude(ws);
       if (!name) return null;
       s = { name, kind: 'claude', cwd: ws, workspace: ws };

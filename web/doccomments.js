@@ -393,7 +393,7 @@
     // ---- boxes
 
     // openBox opens the box for a new comment on a passage of the document shown ({start, end,
-    // anchor, quote}, 1-based), after asking about a box with typed text on it.
+    // anchor, quote}, 1-based), once a box with typed text on it was discarded (discard).
     function openBox(p) {
       const d = opts.doc();
       if (!d || !p) return;
@@ -403,7 +403,7 @@
       if (p.start - 1 > limit) { notify('The document is cut short there: its last line may be partial, so it takes no comment', 4000); return; }
       if (p.end - 1 > limit) Object.assign(p, { end: limit + 1, anchor: docLines(d.markdown).slice(p.start - 1, limit + 1).join('\n') });
       const k = boxKey(d), was = boxes.get(k);
-      if (was && !discard(was)) return;
+      if (was) { discard(was, () => openBox(p)); return; }
       const b = { seq: ++seq, ws: d.ws, key: d.key, name: d.name, start: p.start, end: p.end, anchor: p.anchor, quote: p.quote || '', id: '', draft: true,
         heading: D.docHeading(docLines(d.markdown), p.start), markdown: d.markdown, lost: false, text: '', el: null };
       b.el = composerOf(b);
@@ -426,7 +426,7 @@
       const d = opts.doc();
       if (!d || !c) return;
       const k = boxKey(d), was = boxes.get(k);
-      if (was && !discard(was)) return;
+      if (was) { discard(was, () => editBox(c)); return; }
       const b = { seq: ++seq, ws: d.ws, key: d.key, name: d.name, start: c.start, end: c.end, anchor: c.anchor, quote: (c.doc && c.doc.quote) || '', id: c.id,
         draft: c.status === 'draft' && !c.round, heading: (c.doc && c.doc.heading) || '', markdown: d.markdown, lost: false, text: c.body || '', el: null };
       b.el = composerOf(b);
@@ -450,11 +450,20 @@
     // than the comment's body.
     const unsaved = b => { const t = textOf(b).trim(); return !!t && t !== String(b.id ? commentOf(b.id) && commentOf(b.id).body : '').trim(); };
 
-    // discard asks before a box with typed text goes, and closes it; false when the reviewer keeps it.
-    function discard(b) {
-      if (unsaved(b) && !confirm('Discard this comment?')) { focusBox(b); return false; }
-      closeBox(b);
-      return true;
+    // discard closes a box, then runs then: at once when it holds no typed text, else once the
+    // reviewer said Discard (CB.confirm); Cancel keeps the box and gives it the keyboard back, and a
+    // second discard of it meanwhile does nothing.
+    function discard(b, then = () => {}) {
+      if (!unsaved(b)) { closeBox(b); then(); return; }
+      if (b.asking) return;
+      b.asking = true;
+      CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => {
+        b.asking = false;
+        if (boxes.get(boxKey(b)) !== b) return;
+        if (!yes) { focusBox(b); return; }
+        closeBox(b);
+        then();
+      });
     }
 
     // the boxes holding text not saved, put aside ones too, as a ticket's comments being written

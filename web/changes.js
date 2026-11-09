@@ -705,11 +705,12 @@
       out.innerHTML = '<span class="spin"></span>Submitting…';
       const v = verdict(), scope = scopeNow(), next = R.nextRound(st, summary.value, scope, repoAt), round = v === R.VERDICT_CHANGES && next.again ? next.n : 0;
       const r = await RV.submit(root, R.submitBody({ verdict: v, summary: summary.value, scope, updates: updateRows, force }));
-      busy = false;
-      ok.disabled = alt.disabled = false;
       const o = R.submitOutcome(r.json, r.status, { key: plan.key, error: r.error, verdict: v, scope, repoName: repoLabel, round,
         waiting: CB.docComments ? CB.docComments.waiting(root) : '', queued: R.queuedRounds(st) });
-      if (o.confirm && confirm(o.text)) return send(true);
+      // an approval held back asks first, the dialog busy until it is answered
+      if (o.confirm && await CB.confirm({ title: o.text, ok: 'Approve Anyway' })) return send(true);
+      busy = false;
+      ok.disabled = alt.disabled = false;
       out.textContent = o.text;
       out.classList.add(o.warn ? 'warn' : o.ok ? 'ok' : 'bad');
       alt.classList.add('hidden');
@@ -746,9 +747,16 @@
     }
 
     // a click outside or Esc asks before throwing away a summary typed and not sent
-    const dismiss = () => {
-      if (busy) return;
-      if (!sent && summary.value.trim() && !confirm('Discard this review? The summary you typed is lost.')) { summary.focus(); return; }
+    let asking = false;
+    const dismiss = async () => {
+      if (busy || asking) return;
+      if (!sent && summary.value.trim()) {
+        asking = true;
+        const yes = await CB.confirm({ title: 'Discard this review?', text: 'The summary you typed is lost.', ok: 'Discard', danger: true });
+        asking = false;
+        if (!yes) { summary.focus(); return; }
+        if (busy || !m.isConnected) return;
+      }
       close();
     };
     back.onclick = dismiss;

@@ -1733,7 +1733,7 @@ test('words whose an issue Jira found is, and what a search of Jira found', () =
 });
 
 test('says what Assign to me did, or why not, and asks before taking an issue over', () => {
-  assert.strictEqual(takeOver('Grace Example'), 'Assigned to Grace Example in Jira. Take it over?');
+  assert.deepStrictEqual(takeOver('Grace Example'), { title: 'Take it over?', text: 'Assigned to Grace Example in Jira.' });
   const r = (status, json, text = '') => ({ ok: status >= 200 && status < 300, status, json, text });
   assert.deepStrictEqual(assignOutcome('DEMO-11', r(200, { key: 'DEMO-11', assigned: true })), { ok: true, theirs: '', text: 'Assigned DEMO-11 to you' });
   assert.strictEqual(assignOutcome('demo-11', r(200, { key: 'DEMO-11', assigned: true, team: '00000000-0000-4000-8000-000000000001' })).text,
@@ -1861,8 +1861,8 @@ test('says how a move went, what Jira did first, and why Jira could not', () => 
   const refused = moveOutcome('PROJ-1003', 'merged', r(502, { key: 'PROJ-1003', error: `could not move PROJ-1003 to Ready to Ship: ${stuck}; the ticket was not moved`,
     jira: step(1, stuck, ['In Progress', 'In Review']) }));
   assert.deepStrictEqual(refused, { ok: false, refused: stuck, text: `Jira could not move PROJ-1003 to Ready to Ship: ${stuck}; the card stays where it was` });
-  assert.strictEqual(mergeAnyway('PROJ-1003', refused.refused),
-    `Jira could not move PROJ-1003 to Ready to Ship: ${stuck}. Move the card to Ready to Ship anyway and leave Jira as it is?`);
+  assert.deepStrictEqual(mergeAnyway('PROJ-1003', refused.refused),
+    { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?', text: `Jira could not move PROJ-1003 to Ready to Ship: ${stuck}.` });
   assert.strictEqual(moveOutcome('PROJ-1003', 'merged', r(502, { jira: step(1, 'twg jira workitem transition: The transition is not valid for the issue.\n', []) })).refused,
     'twg jira workitem transition: The transition is not valid for the issue', 'its end left to the question');
 
@@ -1895,10 +1895,10 @@ test('moves Jira to In Review with a Jira ticket moved to in-review, and asks to
   const refused = moveOutcome('PROJ-1034', 'in-review', r(502, { key: 'PROJ-1034', error: `could not move PROJ-1034 to In Review: ${stuck}; the ticket was not moved`,
     jira: step(1, stuck, ['Blocked']) }));
   assert.deepStrictEqual(refused, { ok: false, refused: stuck, text: `Jira could not move PROJ-1034 to In Review: ${stuck}; the card stays where it was` });
-  assert.strictEqual(mergeAnyway('PROJ-1034', refused.refused, 'in-review'),
-    `Jira could not move PROJ-1034 to In Review: ${stuck}. Move the card to In Review anyway and leave Jira as it is?`);
-  assert.strictEqual(mergeAnyway('PROJ-1003', 'it failed', 'merged'),
-    'Jira could not move PROJ-1003 to Ready to Ship: it failed. Move the card to Ready to Ship anyway and leave Jira as it is?');
+  assert.deepStrictEqual(mergeAnyway('PROJ-1034', refused.refused, 'in-review'),
+    { title: 'Move the card to In Review anyway and leave Jira as it is?', text: `Jira could not move PROJ-1034 to In Review: ${stuck}.` });
+  assert.deepStrictEqual(mergeAnyway('PROJ-1003', 'it failed', 'merged'),
+    { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?', text: 'Jira could not move PROJ-1003 to Ready to Ship: it failed.' });
 });
 
 test('takes no other move of a ticket while one waits for the server, as a move to Merged does while Jira walks', () => {

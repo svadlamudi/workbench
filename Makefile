@@ -33,8 +33,8 @@ test:
 	@if $(HAS_CHROME); then $(MAKE) --no-print-directory test-web; else echo "test-web: no Chrome found, skipped"; fi
 
 # test-web runs the browser tests in headless Chrome (test/browser/): the comments on documents, the
-# PRs tab's head and Ready for review, the Agent tab's writes to Jira and GitHub and the Walkthrough
-# tab following a run another started.
+# PRs tab's head and Ready for review, the Agent tab's writes to Jira and GitHub, the Walkthrough
+# tab following a run another started, the confirmation dialog and the Terminal tab's Close dialog.
 test-web:
 	node test/browser/run.mjs
 

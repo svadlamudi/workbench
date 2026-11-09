@@ -516,7 +516,7 @@
     }
 
     ok.onclick = remove;
-    ok.focus();
+    $('.cancel', d.m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
   }
 
   window.CB.askSpace = {

@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the confirmation dialog, in a browser</title>
+<!-- The browser tests of the confirmation dialog (run.mjs runs it in headless Chrome): web/confirm.js
+     as it is, on app.css, with what app.js gives it (window.CB, #modalBack), a dialog of the app's to
+     stack over (#below), and the keys that reach the page after it, as app.js's window key handler
+     sees them, kept in REACHED. confirmcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<style>.hidden { display: none !important; }</style>
+</head><body>
+<button id="opener">Delete…</button><input id="field" aria-label="A field outside">
+<div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which confirmcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+};
+</script>
+<!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/confirm.js"></script>
+<script>
+// REACHED keeps the keys that reach the page after confirm.js, as app.js's window key handler and a
+// dialog's own handler would get them; CHORDS the chords that ran, as app.js runs them first.
+window.REACHED = [];
+window.CHORDS = [];
+CB.chords.push({ match: e => e.altKey && e.code === 'KeyW', run: () => CHORDS.push('Alt+W') });
+addEventListener('keydown', e => {
+  if (CB.chords.some(c => c.match(e))) { CB.chords.find(c => c.match(e)).run(e); return; }
+  REACHED.push(e.key);
+}, true);
+document.addEventListener('keydown', e => REACHED.push('document ' + e.key));
+</script>
+<script src="confirmcases.js"></script>
+</body></html>

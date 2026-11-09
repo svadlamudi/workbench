@@ -364,6 +364,17 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 .btn { height: 28px; padding: 0 14px; border-radius: 4px; border: 1px solid var(--border-strong); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { background: var(--accent-hover); }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+/* the confirmation dialog (confirm.js): over everything, another dialog and a comment box floating
+   over an editor too, on a backdrop of its own; the button Enter takes shows its ring */
+.modal-back.cf-back { z-index: 3000; }
+.modal.cf-dialog { z-index: 3001; top: 18vh; width: min(440px, calc(100vw - 32px)); outline: none; }
+.cf-dialog .form { overflow: auto; }
+.cf-dialog .cf-title { overflow-wrap: anywhere; }
+.cf-text { margin: 0; color: var(--text); font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.cf-dialog .row-btns { flex-wrap: wrap; }
+.cf-dialog .btn:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 .form .sugg { max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
 .form .sugg div { padding: 3px 9px; font: 12.5px var(--code-font); cursor: default; }
 .form .sugg div.sel, .form .sugg div:hover { background: var(--sel); }

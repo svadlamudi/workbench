@@ -472,13 +472,22 @@
     openConv('');
   }
 
+  // remove deletes a chat once confirmed; a second Delete of it meanwhile does nothing.
+  const removing = new Set();
   async function remove(id) {
+    if (removing.has(id)) return;
     const s = convs.get(id) || (here() && here().list.find(x => x.id === id));
-    if (!confirm(`Delete the chat “${agentutil.titleOf(s)}”? Its messages go for good${s && s.running ? ', and its answer stops' : ''}.`)) return;
-    const r = await request('POST', 'agent/delete', { id }).catch(failed);
-    if (!r.ok && r.status !== 404) { toast('Cannot delete the chat: ' + wtutil.errorText(r)); return; }
-    drop(id);
-    loadList();
+    removing.add(id);
+    try {
+      if (!(await CB.confirm({ title: `Delete the chat “${agentutil.titleOf(s)}”?`, text: `Its messages go for good${s && s.running ? ', and its answer stops' : ''}.`,
+        ok: 'Delete', danger: true }))) return;
+      const r = await request('POST', 'agent/delete', { id }).catch(failed);
+      if (!r.ok && r.status !== 404) { toast('Cannot delete the chat: ' + wtutil.errorText(r)); return; }
+      drop(id);
+      loadList();
+    } finally {
+      removing.delete(id);
+    }
   }
 
   async function rename(c, title) {

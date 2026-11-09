@@ -715,12 +715,20 @@
     }
   }
 
-  // kill ends a tmux session and everything running in it, after asking.
+  // kill ends a tmux session and everything running in it, after asking (CB.confirm); a second Kill
+  // of it meanwhile does nothing.
+  const killing = new Set();
   async function kill(name) {
-    if (!confirm(`Kill the terminal session “${name}”? The programs running in it stop.`)) return false;
-    try { await api('sessions', { name }, { method: 'DELETE' }); } catch (err) { toast(`Cannot kill ${name}: ${err.message}`); return false; }
-    forget(name);
-    return true;
+    if (killing.has(name)) return false;
+    killing.add(name);
+    try {
+      if (!(await CB.confirm({ title: `Kill the terminal session “${name}”?`, text: 'The programs running in it stop.', ok: 'Kill', danger: true }))) return false;
+      try { await api('sessions', { name }, { method: 'DELETE' }); } catch (err) { toast(`Cannot kill ${name}: ${err.message}`); return false; }
+      forget(name);
+      return true;
+    } finally {
+      killing.delete(name);
+    }
   }
 
   // forget drops what the page keeps of a session that was killed.
@@ -763,8 +771,9 @@
     return { m, close };
   }
 
-  // askClose closes a session's tab, by default ending the session too; unchecked, the session keeps
-  // running and the + menu can reopen it.
+  // askClose closes a session's tab, by default ending the session too, a destructive action: Close in
+  // the danger style, the keyboard starting on Cancel. Unchecked, the session keeps running, the + menu
+  // can reopen it, and Close Tab Only is the dialog's primary action.
   function askClose(name) {
     const info = infoOf(name);
     if (!info) { closeTab(name); return; }
@@ -774,9 +783,13 @@
     const { m, close } = modal('term-close', `<h2>Close ${esc(dashutil.sessionLabel(info))}?</h2>
       <label class="tc-check"><input type="checkbox" class="end" checked><span>Also end the session <span class="tc-note">${esc(note)}</span></span></label>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Close</button></div>`);
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">Close</button></div>`);
     const ok = $('.ok', m), end = $('.end', m);
-    end.addEventListener('change', () => { ok.textContent = end.checked ? 'Close' : 'Close Tab Only'; });
+    end.addEventListener('change', () => {
+      ok.textContent = end.checked ? 'Close' : 'Close Tab Only';
+      ok.classList.toggle('danger', end.checked);
+      ok.classList.toggle('primary', !end.checked);
+    });
     ok.onclick = async () => {
       if (!end.checked) { close(); closeTab(name); return; }
       ok.disabled = true;
@@ -785,7 +798,7 @@
       close();
     };
     m.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.target.closest('button')) { e.preventDefault(); ok.click(); } });
-    ok.focus();
+    $('.cancel', m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
   }
 
   // askEnd lists this workspace's sessions, open or not, to end any of them: the idle and exited ones
@@ -822,7 +835,7 @@
       ready();
     };
     ready();
-    ok.focus();
+    $('.cancel', m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
   }
 
   // endSessions ends the sessions one at a time, forgetting each one ended (one already gone counts),
@@ -841,11 +854,20 @@
   }
 
   // resume restarts claude in a session whose claude exited, continuing its conversation. When
-  // claude exited before one began, there is none: it offers to restart claude instead.
+  // claude exited before one began, there is none: it offers to restart claude instead (CB.confirm),
+  // which a second Resume meanwhile leaves to that question.
+  const restarting = new Set();
   async function resume(name) {
+    if (restarting.has(name)) return;
     const r = await postJSON('sessions/resume', { name }).catch(failed);
     if (r.status === 409 && r.json && r.json.error === 'no-conversation') {
-      if (confirm(`Claude exited in “${name}” before a conversation began, so there is nothing to resume. Restart claude in a new conversation?`)) await restart(name);
+      if (restarting.has(name)) return;
+      restarting.add(name);
+      try {
+        if (await CB.confirm({ title: 'Restart claude in a new conversation?', text: `Claude exited in “${name}” before a conversation began, so there is nothing to resume.`, ok: 'Restart' })) await restart(name);
+      } finally {
+        restarting.delete(name);
+      }
       return;
     }
     if (!r.ok) { toast('Cannot resume: ' + ((r.json && r.json.detail) || said(r)), 6000); return; }

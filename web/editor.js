@@ -37,6 +37,10 @@
   const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const escMd = s => String(s).replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
   const fileName = p => p.slice(p.lastIndexOf('/') + 1);
+  // unsavedTitle is the title of the question asked before files with unsaved edits close: the first
+  // four by name, then how many more.
+  const unsavedTitle = dirty => dirty.slice(0, 4).map(f => fileName(f.path)).join(', ') + (dirty.length > 4 ? ` and ${dirty.length - 4} more` : '') +
+    (dirty.length === 1 ? ' has' : ' have') + ' unsaved changes';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const emit = (name, detail) => CB.emit(name, detail);
   const notify = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.warn(msg));
@@ -257,6 +261,7 @@
   const files = new Map();      // path -> FileState
   const loads = new Map();      // path -> in-flight load
   const projectGen = new Map(); // pid -> bumped by disposeProject, so loads started before drop their result
+  const disposing = new Map();  // pid -> what disposeProject answers, while it asks about the project's unsaved edits
   let useClock = 0;
   // drafts: lists, pid -> promise of a project's drafts (path -> {path, base, client, updated, size,
   // live}), read once per visit of the project; off once the server has no draft routes; restored,
@@ -1786,26 +1791,31 @@
     peek: path => { const f = files.get(path); return f && !f._disposed ? f : undefined; },
     all: () => [...files.values()],
     dirty: () => [...files.values()].filter(f => f.dirty()),
-    // confirmClose asks before closing the last tabs of files with unsaved edits; OK discards them.
+    // confirmClose asks before closing the last tabs of files with unsaved edits (CB.confirm); Discard
+    // discards them.
     async confirmClose(paths) {
       const dirty = paths.map(p => files.get(p)).filter(f => f && f.dirty());
       if (!dirty.length) return true;
-      const names = dirty.slice(0, 4).map(f => fileName(f.path)).join(', ') + (dirty.length > 4 ? ` and ${dirty.length - 4} more` : '');
-      if (!confirm(`${names} ${dirty.length === 1 ? 'has' : 'have'} unsaved changes. Close and discard them?`)) return false;
-      await Promise.all(dirty.map(f => f.discard().catch(() => {})));
+      if (!(await CB.confirm({ title: unsavedTitle(dirty), text: 'Close and discard them?', ok: 'Discard', danger: true }))) return false;
+      await Promise.all(dirty.filter(f => f.dirty()).map(f => f.discard().catch(() => {})));
       return true;
     },
-    // disposeProject drops the models of a project (a project switch). With unsaved edits it asks:
-    // OK discards them, Cancel keeps those models (they come back with the project's tabs).
-    async disposeProject(pid) {
-      projectGen.set(pid, (projectGen.get(pid) || 0) + 1);
-      const mine = [...files.values()].filter(f => f.pid === pid), dirty = mine.filter(f => f.dirty());
-      const names = dirty.slice(0, 4).map(f => fileName(f.path)).join(', ') + (dirty.length > 4 ? ` and ${dirty.length - 4} more` : '');
-      const discard = !dirty.length || confirm(`${names} ${dirty.length === 1 ? 'has' : 'have'} unsaved changes. Discard them?`);
-      for (const ep of [...held.keys()]) holdTargets(ep, []);
-      for (const f of mine) if (discard || !f.dirty()) f.dispose();
-      if (diag.pid === pid) { if (diag.ctrl) diag.ctrl.abort(); resetDiag(null); }
-      return discard;
+    // disposeProject drops the models of a project (a project switch). With unsaved edits it asks
+    // (CB.confirm): Discard discards them, Cancel keeps those models (they come back with the
+    // project's tabs). A call for a project being asked about meanwhile answers with that one.
+    disposeProject(pid) {
+      if (disposing.has(pid)) return disposing.get(pid);
+      const done = (async () => {
+        projectGen.set(pid, (projectGen.get(pid) || 0) + 1);
+        const dirty = [...files.values()].filter(f => f.pid === pid && f.dirty());
+        const discard = !dirty.length || await CB.confirm({ title: unsavedTitle(dirty), text: 'Discard them?', ok: 'Discard', danger: true });
+        for (const ep of [...held.keys()]) holdTargets(ep, []);
+        for (const f of [...files.values()].filter(x => x.pid === pid)) if (discard || !f.dirty()) f.dispose();
+        if (diag.pid === pid) { if (diag.ctrl) diag.ctrl.abort(); resetDiag(null); }
+        return discard;
+      })().finally(() => disposing.delete(pid));
+      disposing.set(pid, done);
+      return done;
     },
     async saveAll() {
       const res = await Promise.all(CB.files.dirty().filter(f => f.writable).map(f => f.save()));

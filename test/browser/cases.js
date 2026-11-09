@@ -6,14 +6,17 @@
 // attribute left in the DOM; every text node of both views owned or derived; a comment made, its
 // thread, highlight and the zebra under it; one saved outdated, in the strip; a re-render held by a
 // selection and by a box, its sign saying what changed; a box across a document switch, and its
-// report kept shown once it is saved; the boxes being written, which Submit Review… asks for first;
+// report kept shown once it is saved; another passage commented on while a box holds typed text,
+// which asks first in the confirmation dialog; the boxes being written, which Submit Review… asks for first;
 // typing in a box while the document is read again, and Show giving the box the keyboard back, its
 // passage gone too; the pointer taking over from the block cursor; a thread's order, a bar's extent
-// and the strip as the plans listed change; the Report left for the Gallery; the Artifacts tool's
-// button on the strip following the ticket as the board sees it move on; J and K while comments
-// are off; the PRs tab's head at every width of the panel up to its default; Ready for review on a
-// draft's entry, its confirm, its busy button and how it went; and the page's docLocate on the
-// fixture the Go tests read too. It writes {cases: [{label, ok, got, want}], error} into #out.
+// and the strip as the plans listed change; the Report left for the Gallery; the capture the lightbox
+// shows gone from its folder while the comment being written asks whether to discard it, the lightbox
+// closing once Discard is answered; the Artifacts tool's button on the strip following the ticket as
+// the board sees it move on; J and K while comments are off; the PRs tab's head at every width of the
+// panel up to its default; Ready for review on a draft's entry, its confirm (the confirmation dialog),
+// its busy button and how it went; and the page's docLocate on the fixture the Go tests read too. It
+// writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -251,6 +254,39 @@
     if (back) back.querySelector('[data-c="cancel"]').click();
     await sleep(50);
     check('a box: cancelled, after asking', !!boxOf($('#rpArtifacts .af-report')), false);
+  }
+
+  // ---- another passage commented on while a box holds typed text: the confirmation dialog asks first;
+  // Cancel keeps the box, its text and the keyboard, Discard opens the other passage's box in its place
+  async function discardAsk() {
+    const root = $('#rpArtifacts .af-report');
+    getSelection().removeAllRanges();
+    select(textRange(root, 'No CSV export is on dev'));
+    key(root, 'c');
+    await until(() => boxOf(root));
+    await frame();
+    await type(boxOf(root).querySelector('textarea'), 'Keep this?');
+    select(textRange(root, 'Pre-setup statuses'));
+    key(root, 'c');
+    await until(() => CB.confirm.showing());
+    check('a box holding typed text: commenting on another passage asks first', [CB.confirm.showing(), $('.cf-dialog .cf-ok').textContent],
+      [{ title: 'Discard this comment?', text: '', ok: 'Discard', cancel: 'Cancel', danger: true }, 'Discard']);
+    $('.cf-dialog .cf-cancel').click();
+    await until(() => !CB.confirm.showing());
+    await frame();
+    await frame();
+    const kept = boxOf(root);
+    check('Cancel keeps the box, its text and the keyboard', [kept.querySelector('.cb-cm-where').textContent, kept.querySelector('textarea').value, document.activeElement === kept.querySelector('textarea')],
+      ['Comment on L33', 'Keep this?', true]);
+    select(textRange(root, 'Pre-setup statuses'));
+    key(root, 'c');
+    await until(() => CB.confirm.showing());
+    $('.cf-dialog .cf-ok').click();
+    await until(() => boxOf(root) && boxOf(root).querySelector('textarea').value === '');
+    check('Discard drops it and opens the other passage\'s box', [root.querySelectorAll('.dc-box').length, boxOf(root).querySelector('.cb-cm-where').textContent !== 'Comment on L33'], [1, true]);
+    boxOf(root).querySelector('[data-c="cancel"]').click();
+    await sleep(50);
+    getSelection().removeAllRanges();
   }
 
   // ---- typing in a box while a capture is saved: the re-render waits, the letters go in the box;
@@ -533,6 +569,54 @@
     check('the Report left for the Gallery: a size changed throws nothing', thrown, '');
   }
 
+  // ---- the capture the lightbox shows gone from its folder while it asks whether to discard the
+  // comment being written: the close the listing's poll asks for (relist) waits for the answer, and
+  // Discard closes the lightbox, whether the lightbox's question (Esc on the box's Cancel) or the
+  // box's own (review.js's composer asks the same, its Discard ending the box) was answered
+  async function lightboxGone() {
+    showPane('artifacts');
+    await until(() => $('#rpArtifacts .af-tile'));
+    const lightbox = () => CB.artifacts.lightbox(), gone = () => TOASTS.filter(m => m.endsWith('is gone from its folder')).length;
+    const [first, second] = [NAMES[3], NAMES[4]];
+    async function write(name, text) {
+      CB.artifacts.open(name);
+      await until(() => lightbox() && lightbox().stages && lightbox().stages[0].size);
+      const lb = lightbox();
+      lb.compose(lb.stages[0], { shape: 'point', x: 0.5, y: 0.5, w: 0, h: 0 });
+      await until(() => lb.writing && lb.writing.el.querySelector('textarea'));
+      await type(lb.writing.el.querySelector('textarea'), text);
+      return lb;
+    }
+    // leave takes a capture out of its folder and waits for the listing's poll to find it gone
+    async function leave(name) {
+      const n = gone();
+      NAMES.splice(NAMES.indexOf(name), 1);
+      return until(() => gone() > n, 30000);
+    }
+
+    let lb = await write(first, 'Keep this?');
+    const cancel = $('[data-c="cancel"]', lb.writing.el);
+    cancel.focus();
+    key(cancel, 'Escape');
+    await until(() => CB.confirm.showing());
+    check('Esc on the box\'s Cancel asks whether to discard the comment', (CB.confirm.showing() || {}).title, 'Discard this comment?');
+    check('the capture shown gone from its folder meanwhile, the lightbox waits for the answer', [await leave(first), !!lightbox(), !!CB.confirm.showing()], [true, true, true]);
+    $('.cf-dialog .cf-ok').click();
+    await until(() => !lightbox());
+    check('Discard closes it, as the listing asked', [!!lightbox(), !!$('.af-lb'), !!$('.cf-dialog')], [false, false, false]);
+
+    lb = await write(second, 'And this?');
+    CB.confirm({ title: 'Discard this comment?', ok: 'Discard', danger: true }).then(yes => { if (yes) lb.endWriting(); });
+    await until(() => CB.confirm.showing());
+    check('the box\'s own question showing, the capture gone too: the lightbox waits for the answer', [await leave(second), !!lightbox()], [true, true]);
+    $('.cf-dialog .cf-ok').click();
+    await until(() => !lightbox());
+    check('its Discard ends the box, and the lightbox closes as the listing asked', [!!lightbox(), !!$('.af-lb'), !!$('.cf-dialog')], [false, false, false]);
+
+    NAMES.splice(3, 0, first, second);
+    await until(() => $(`#rpArtifacts .af-tile[data-name="${second}"]`), 30000);
+  }
+
   // ---- the Artifacts tool's button on the strip, its tab hidden: the board seeing the ticket move on
   // (its ledger's updated) has the listing read again at once, and while the ticket verifies with
   // nothing listed, at its polls FRESH apart, so that the button shows once the ticket's session saved
@@ -621,7 +705,7 @@
   }
 
   // ---- Ready for review: on a draft's entry alone, its icon alone in a narrow tab; its confirm, which
-  // asks first; busy while it runs, asking once however often it is clicked; done, the entry says Open
+  // asks first in the confirmation dialog (CB.confirm); busy while it runs, asking once however often it is clicked; done, the entry says Open
   // at once and once its details are read again, a read begun before keeping nothing; failed, the
   // entry says why in gh's words, the button back; no answer, the entry says it may be ready for review
   // all the same, no failure, and the page reads it again
@@ -631,7 +715,7 @@
     const entry = url => pane.querySelector(`.pp-pr[data-url="${CSS.escape(url)}"]`);
     const badge = url => ((entry(url) && entry(url).querySelector('.pr-st')) || {}).textContent || '';
     const button = url => entry(url) && entry(url).querySelector('[data-pp="ready"]');
-    const modal = () => $('.modal.pp-confirm');
+    const modal = () => $('.modal.cf-dialog');
     const asked = () => ASKED.filter(a => a.route === 'ready');
     const readsOf = url => ASKED.filter(a => a.route === 'prs' && a.urls.includes(url)).length;
     const refresh = () => $('[data-pp="refresh"]', pane).click();
@@ -656,9 +740,9 @@
 
     button(API).click();
     await until(() => modal());
-    check('its confirm asks first, Ready for review the default button', [$('h2', modal()).textContent, $('.pp-confirm-note', modal()).textContent,
-      [...modal().querySelectorAll('.row-btns button')].map(b => b.textContent), document.activeElement === $('.ok', modal())],
-    ['Mark acme/api#189 ready for review?', 'Its reviewers will be notified.', ['Cancel', 'Ready for review'], true]);
+    check('its confirm asks first, Ready for review the default button', [$('h2', modal()).textContent, $('.cf-text', modal()).textContent,
+      [...modal().querySelectorAll('.row-btns button')].map(b => b.textContent), document.activeElement === $('.ok', modal()), modal().getAttribute('role')],
+    ['Mark acme/api#189 ready for review?', 'Its reviewers will be notified.', ['Cancel', 'Ready for review'], true, 'alertdialog']);
     key(modal(), 'Escape');
     button(API).click();
     await until(() => modal());
@@ -801,7 +885,7 @@
   // write puts the findings so far in #out, so that a page stopped short shows where
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [plan, edges, reportQA, keepOnSave, switchBox, typingReport, commentRow, handoff, planHeld, typingPlan, pointerCursor, planKeep, planMarks, toGallery, stripFollows, commentsOff, prsHead, prsReady, prsAnnounce, prsOffline, anchors]) {
+    for (const phase of [plan, edges, reportQA, keepOnSave, switchBox, discardAsk, typingReport, commentRow, handoff, planHeld, typingPlan, pointerCursor, planKeep, planMarks, toGallery, lightboxGone, stripFollows, commentsOff, prsHead, prsReady, prsAnnounce, prsOffline, anchors]) {
       OUT.phase = phase.name;
       await phase();
       write();

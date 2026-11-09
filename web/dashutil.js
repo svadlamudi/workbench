@@ -2208,8 +2208,9 @@ Object.assign(dashutil, (() => {
     return `${plural(n, 'issue')} in Jira${order}`;
   }
 
-  // takeOver asks before Assign to me takes an issue over from its assignee.
-  const takeOver = name => `Assigned to ${name} in Jira. Take it over?`;
+  // takeOver asks before Assign to me takes an issue over from its assignee: {title, text}, as
+  // CB.confirm takes them.
+  const takeOver = name => ({ title: 'Take it over?', text: `Assigned to ${name} in Jira.` });
 
   // assignOutcome is what an answer of POST /api/jira/assign for key (r: {ok, status, json, text})
   // comes to: {ok, text, theirs}, text its toast, theirs whose the issue is when that left it alone
@@ -2318,9 +2319,9 @@ Object.assign(dashutil, (() => {
 
   // mergeAnyway asks, once Jira could not take a ticket's issue to the Jira status of the lane of
   // status (why, moveOutcome's refused), whether to move its card there all the same, leaving Jira as
-  // it is.
-  const mergeAnyway = (key, why, status = MERGED) => `Jira could not move ${key}${toGoal(status)}: ${why}. ` +
-    `Move the card to ${P.statusLabel(status)} anyway and leave Jira as it is?`;
+  // it is: {title, text}, as CB.confirm takes them.
+  const mergeAnyway = (key, why, status = MERGED) => ({ title: `Move the card to ${P.statusLabel(status)} anyway and leave Jira as it is?`,
+    text: `Jira could not move ${key}${toGoal(status)}: ${why}.` });
 
   // toGoal names where a move to status walks a Jira ticket's issue, ' to <status>'; '' for nowhere.
   const toGoal = status => (goalOf(status) ? ' to ' + goalOf(status) : '');
@@ -2743,18 +2744,19 @@ Object.assign(dashutil, (() => {
       note: dropped.length ? `The notice still waiting for ${dropped.join(', ')} was dropped, so ${key}'s session is not told to wait for the lock again.` : '' };
   }
 
-  // removeText is what Remove asks before taking key out of the queue: its session's wait ends, saying
-  // so, and it waits again only once told to; the holder a revoke queued again, whose session has not
-  // waited since, loses the place kept for it. A revoke notice already typed into its session told it
-  // to wait again, so it may join again; one still waiting to be typed is dropped.
+  // removeText is what Remove asks before taking key out of the queue, {title, text} as CB.confirm
+  // takes them: its session's wait ends, saying so, and it waits again only once told to; the holder a
+  // revoke queued again, whose session has not waited since, loses the place kept for it. A revoke
+  // notice already typed into its session told it to wait again, so it may join again; one still
+  // waiting to be typed is dropped.
   function removeText(data, key) {
     const w = waitersOf(data).find(x => x.ticket === key), notices = list(devEnvOf(data).notices).filter(n => n && n.ticket === key && kindOf(n) === 'revoke');
     const told = notices.some(n => n.state === 'delivered'), waiting = notices.some(n => n.state === 'queued');
-    return `Take ${key} out of the ${env().name} queue? ` +
-      (w && w.kept ? `It loses the place kept for its session to wait again after the lock was taken from it.`
+    return { title: `Take ${key} out of the ${env().name} queue?`,
+      text: (w && w.kept ? `It loses the place kept for its session to wait again after the lock was taken from it.`
         : `Its session's wait ends, saying ${key} is no longer in the queue, and it waits again only once told to.`) +
-      (told ? ` Workbench's notice told its session to wait for the lock again, so it may join the queue again: tell it not to.` : '') +
-      (waiting ? ' The notice still waiting for its session is dropped.' : '');
+        (told ? ` Workbench's notice told its session to wait for the lock again, so it may join the queue again: tell it not to.` : '') +
+        (waiting ? ' The notice still waiting for its session is dropped.' : '') };
   }
 
   // stepPlace is the place ↑ (delta -1) or ↓ (+1) moves a waiter at pos to among n; 0 when it is at

@@ -596,35 +596,12 @@
   // ---- Ready for review
 
   // confirmReady asks before Ready for review marks a draft ready, as GitHub notifies its reviewers
-  // (prsutil.readyText): Ready for review is the default button; Esc, Cancel and a click outside
-  // cancel.
-  function confirmReady(sp, url) {
+  // (prsutil.readyText), in the confirmation dialog (CB.confirm): Ready for review is the default
+  // button; Esc, Cancel and a click outside cancel.
+  async function confirmReady(sp, url) {
     if (sp.readying.has(url)) return;
     const words = U.readyText(url);
-    document.querySelector('.modal.pp-confirm')?.remove();
-    const back = $('#modalBack'), opener = document.activeElement;
-    const m = document.createElement('div');
-    m.className = 'modal pp-confirm';
-    m.setAttribute('data-own-keys', '');
-    m.setAttribute('role', 'dialog');
-    m.setAttribute('aria-modal', 'true');
-    m.setAttribute('aria-labelledby', 'ppConfirmHead');
-    m.setAttribute('aria-describedby', 'ppConfirmNote');
-    m.innerHTML = `<div class="form"><h2 id="ppConfirmHead">${esc(words.question)}</h2><div class="pp-confirm-note" id="ppConfirmNote">${esc(words.note)}</div>` +
-      '<div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Ready for review</button></div></div>';
-    document.body.appendChild(m);
-    back.classList.remove('hidden');
-    const close = () => {
-      m.remove();
-      if (!document.querySelector('.modal')) back.classList.add('hidden');
-      back.onclick = null;
-      if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
-    };
-    back.onclick = close;
-    $('.cancel', m).onclick = close;
-    $('.ok', m).onclick = () => { if (!m.isConnected) return; close(); markReady(sp, url); };
-    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
-    $('.ok', m).focus();
+    if (await CB.confirm({ title: words.question, text: words.note, ok: 'Ready for review' })) markReady(sp, url);
   }
 
   // markReady marks a draft ready for review (POST /api/prs/ready, as the agent's card does, refusing

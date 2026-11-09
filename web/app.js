@@ -313,7 +313,8 @@ async function openProjectMenu(anchor, refresh = true) {
     } });
     items.push({ html: '<span class="mcheck">⟳</span><span>Reindex Project</span>', action: async () => { await api('projects/reindex', { project: p.id }, { method: 'POST' }); toast('Reindexing ' + p.name + '…'); setTimeout(() => refreshTree(true), 1500); } });
     items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from List</span>`, action: async () => {
-      if (!confirm(`${p.auto ? 'Hide' : 'Remove'} project "${p.name}" from the list? Files on disk are not touched.`)) return;
+      const verb = p.auto ? 'Hide' : 'Remove';
+      if (!(await CB.confirm({ title: `${verb} project "${p.name}" from the list?`, text: 'Files on disk are not touched.', ok: verb }))) return;
       await api('projects', { project: p.id }, { method: 'DELETE' });
       store.set('tabs.' + p.id, []);
       CB.groups.forget(p.id);
@@ -2296,7 +2297,7 @@ function initTour() {
     const i = +it.dataset.i;
     if (e.target.closest('.tdel')) {
       const t = tourItems[i];
-      if (!confirm(`Delete walkthrough "${t.title}"?`)) return;
+      if (!(await CB.confirm({ title: `Delete walkthrough "${t.title}"?`, ok: 'Delete', danger: true }))) return;
       await api('tours', { id: t.id }, { method: 'DELETE' }).catch(err => toast(err.message));
       renderTourList();
       return;

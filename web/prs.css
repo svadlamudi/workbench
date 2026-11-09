@@ -102,6 +102,3 @@
 .pp-send .rs-plan b { color: var(--text); font-weight: 600; }
 .pp-send .btn:disabled { opacity: .5; cursor: default; }
 
-/* Ready for review's confirm */
-.modal.pp-confirm { width: min(440px, calc(100vw - 32px)); }
-.pp-confirm-note { color: var(--text-dim); font-size: 12.5px; line-height: 1.5; }

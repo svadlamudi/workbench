@@ -7,15 +7,17 @@
 // writes a board without one leaves out (clean.html and cleancases.js), the Board's Clean up of every
 // finished ticket that keeps a workspace (cleanup.html and cleanupcases.js), the Review row of New Ticket
 // Session and Start Ticket Session (newsession.html and newsessioncases.js), the whole app's boot on a
-// reload of a page left on the Dashboard (boot.html, bootstub.js and bootcases.js), and sideways swipes:
+// reload of a page left on the Dashboard (boot.html, bootstub.js and bootcases.js), sideways swipes:
 // the page taking none past a pane's end, the Board's sections and a Monaco diff still scrolling
-// sideways (swipe.html and swipecases.js), each page in a Chrome of its own, with its own profile in a
-// temporary folder, removed after, and no debugging port; Chrome dumps the page once its virtual time
-// is spent. Each page sets the example profile,
-// test/fixtures/profile.json, on web/profile.js before the scripts it tests, and marks its <html>
-// data-profile="fixture"; one that does not fails. It prints a line per case and exits 1 when one
-// fails, or 2 when no Chrome is found. Chrome is $CHROME, else macOS's, else google-chrome or
-// chromium on PATH. Usage: node test/browser/run.mjs, or make test-web.
+// sideways (swipe.html and swipecases.js), the confirmation dialog every question before an action
+// asks in (confirm.html and confirmcases.js), and the Terminal tab's Close dialog (terminal.html and
+// terminalcases.js), each page in a Chrome of its own, with its own profile in a temporary folder,
+// removed after, and no debugging port; Chrome dumps the page once its virtual time is spent.
+// Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
+// scripts it tests, and marks its <html> data-profile="fixture"; one that does not fails. It prints
+// a line per case and exits 1 when one fails, or 2 when no Chrome is found. Chrome is $CHROME, else
+// macOS's, else google-chrome or chromium on PATH. Usage: node test/browser/run.mjs, or make
+// test-web.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {

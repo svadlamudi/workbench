@@ -2305,7 +2305,7 @@
     const [input, save, note, err] = ['#tdSettingsStart', '.td-start-save', '.td-start-note', '.err'].map(s => $(s, m));
     const change = () => u.dayStartChange(input.value, current, input.validity.badInput);
     const ready = () => { save.disabled = off || busy || !change(); };
-    const keepIn = e => { if (!m.contains(e.target)) m.querySelector('[data-opt]').focus(); };
+    const keepIn = e => { if (!m.contains(e.target) && !(e.target.closest && e.target.closest('.cf-dialog'))) m.querySelector('[data-opt]').focus(); };
 
     const close = giveBack => {
       document.removeEventListener('focusin', keepIn);

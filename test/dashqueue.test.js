@@ -122,13 +122,14 @@ test('the Release confirm says where the lock goes and where its holder queues a
 
 test('the Remove confirm says what becomes of the waiter\'s session, and of a revoke\'s notice to it', () => {
   const b = board(), wait = "Its session's wait ends, saying PROJ-1036 is no longer in the queue, and it waits again only once told to.";
-  assert.strictEqual(removeText(b, 'PROJ-1036'), `Take PROJ-1036 out of the dev queue? ${wait}`);
+  assert.deepStrictEqual(removeText(b, 'PROJ-1036'), { title: 'Take PROJ-1036 out of the dev queue?', text: wait });
   b.devEnv.queue[2].kept = at(55);
   b.devEnv.notices = [{ ticket: 'PROJ-1036', session: 'PROJ-1036-1', state: 'delivered' }, { ticket: 'PROJ-1035', session: 'PROJ-1035-1', state: 'queued' }];
-  assert.strictEqual(removeText(b, 'PROJ-1036'), 'Take PROJ-1036 out of the dev queue? It loses the place kept for its session to wait again after the lock was taken from it. ' +
-    "Workbench's notice told its session to wait for the lock again, so it may join the queue again: tell it not to.");
-  assert.strictEqual(removeText(b, 'PROJ-1035'), "Take PROJ-1035 out of the dev queue? Its session's wait ends, saying PROJ-1035 is no longer in the queue, and it waits again only once told to. " +
-    'The notice still waiting for its session is dropped.');
+  assert.deepStrictEqual(removeText(b, 'PROJ-1036'), { title: 'Take PROJ-1036 out of the dev queue?',
+    text: 'It loses the place kept for its session to wait again after the lock was taken from it. ' +
+      "Workbench's notice told its session to wait for the lock again, so it may join the queue again: tell it not to." });
+  assert.deepStrictEqual(removeText(b, 'PROJ-1035'), { title: 'Take PROJ-1035 out of the dev queue?',
+    text: "Its session's wait ends, saying PROJ-1035 is no longer in the queue, and it waits again only once told to. The notice still waiting for its session is dropped." });
 });
 
 test('what a revoke, a move and a removal answer comes to, in the ticket tool\'s words', () => {
@@ -270,8 +271,8 @@ test('a nudge in the notices, and the Remove confirm reading only a revoke\'s', 
     { tone: 'warn', text: "PROJ-1035 · nudge: PROJ-1035 has no live Claude session in Workbench's terminals to tell (1m ago)" });
   assert.strictEqual(noticeLine(b.devEnv.notices[0], NOW).text, 'PROJ-1024 · PROJ-1024-1: typed into its idle claude (10m ago)');
   b.devEnv.notices.push({ kind: 'nudge', ticket: 'PROJ-1036', session: 'PROJ-1036-1', state: 'delivered' });
-  assert.strictEqual(removeText(b, 'PROJ-1036'), "Take PROJ-1036 out of the dev queue? Its session's wait ends, saying PROJ-1036 is no longer in the queue, and it waits again only once told to.",
-    'a nudge told it nothing of waiting again');
+  assert.deepStrictEqual(removeText(b, 'PROJ-1036'), { title: 'Take PROJ-1036 out of the dev queue?',
+    text: "Its session's wait ends, saying PROJ-1036 is no longer in the queue, and it waits again only once told to." }, 'a nudge told it nothing of waiting again');
 });
 
 test('a holder whose session is gone: since when its last claude ended, and a Release that takes it out of the queue, telling nobody', () => {
@@ -309,7 +310,7 @@ test('names the lock by the dev env, and reads none without one: no chip, nobody
   withProfile(envWith({ name: 'qa' }), () => {
     const b = board();
     assert.deepStrictEqual([devEnvMark(b.tickets[0], b.devEnv, NOW).text, devEnvMark(b.tickets[2], b.devEnv, NOW).text], ['qa', 'qa #2']);
-    assert.ok(removeText(b, 'PROJ-1036').startsWith('Take PROJ-1036 out of the qa queue? '));
+    assert.strictEqual(removeText(b, 'PROJ-1036').title, 'Take PROJ-1036 out of the qa queue?');
     assert.strictEqual(revokeOutcome('PROJ-1024', { ok: true, status: 200, json: { ok: true, output: 'qa lock: revoked from PROJ-1024' } }).text, 'Revoked from PROJ-1024');
   });
   withProfile(PROFILE_OFF, () => {

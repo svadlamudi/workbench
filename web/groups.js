@@ -1411,8 +1411,11 @@
     left = left.filter(d => !CB.files.peek(d.path));
     if (!left.length) { setNotice(null); return; }
     const what = left.length === 1 ? fileName(left[0].path) : `${left.length} files`;
-    if (!confirm(`Discard the unsaved changes of ${what}? They cannot be brought back.`)) return;
+    if (!(await CB.confirm({ title: `Discard the unsaved changes of ${what}?`, text: 'They cannot be brought back.', ok: 'Discard', danger: true }))) return;
+    if (P.pid !== pid) return;
+    left = left.filter(d => !CB.files.peek(d.path));
     setNotice(null);
+    if (!left.length) return;
     await CB.files.discardDrafts(pid, left.map(d => d.path));
     notify(`Discarded the unsaved changes of ${what}`);
   }

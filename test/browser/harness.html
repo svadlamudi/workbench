@@ -65,8 +65,6 @@ const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { m
 window.TOASTS = [];
 window.MENU = [];
 window.REVEALED = []; // the elements reveal was asked to scroll into view
-window.CONFIRM = true;
-window.confirm = () => window.CONFIRM;
 function reveal(el) { REVEALED.push(el); }
 function toast(m) { TOASTS.push(m); }
 function showMenu(anchor, items) { MENU = items; }
@@ -204,6 +202,7 @@ window.fetch = async (url, opts = {}) => {
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
 <script src="../../web/profile.js"></script>
 <script>wbprofile.set(JSON.parse(read('../fixtures/profile.json'))); document.documentElement.dataset.profile = 'fixture';</script>
+<script src="../../web/confirm.js"></script>
 <script src="../../web/dashutil.js"></script>
 <script src="../../web/markdown.js"></script>
 <script src="../../web/reviewutil.js"></script>

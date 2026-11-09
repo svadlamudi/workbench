@@ -652,8 +652,6 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 /* what happens with no box to tick (the terminals the move back to the to-do lane ends), and what a step could not do */
 .dc-line { color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
 .dc-warn { color: var(--warn); }
-.btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
-.btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
 .dash-clean .btn:disabled { opacity: .45; cursor: default; }
 .dash-clean .btn.danger:disabled:hover { background: var(--danger); border-color: var(--danger); }
 /* the Board's Clean up: a row per finished ticket that keeps a workspace, its box, key, title and lane,
