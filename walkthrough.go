@@ -423,6 +423,19 @@ func (wt *walkthroughs) job(id string) *walkJob {
 	return wt.jobs[id]
 }
 
+// jobsOf lists the jobs running for a project: its generation, then its question.
+func (wt *walkthroughs) jobsOf(project string) []*walkJob {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	var out []*walkJob
+	for _, kind := range []string{walkGenerate, walkAsk} {
+		if j := wt.running[project+"\x00"+kind]; j != nil {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
 func (wt *walkthroughs) runningJob(project, kind string) *walkJob {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()

@@ -2142,17 +2142,23 @@
 
   // ---- Clean Up
 
-  // cleanDialog shows what the ticket tool's clean KEY would remove (its dry run) and runs it, after
-  // killing the ticket's terminal sessions and marking it done when asked, and archives it after if
-  // asked. With markDone (a drop on Done) it is Mark Done & Clean Up, which marks a merged ticket done
-  // too. With merge (a move to the merged lane from the Board, moveClean) it is the move there & Clean
-  // Up: Move & Clean Up moves the ticket first as moveTo does, Jira and its confirm included, as the
-  // tool's clean cleans only merged tickets, and cleans it once it moved (dashutil.cleanRun), a move
-  // that does not happen, or one the dialog is closed during, cleaning nothing; Just Move, which works
-  // while the dry run runs, moves it alone. Neither moves a ticket back that went on to the merged lane
+  // cleanDialog shows what the ticket tool's clean KEY would remove (its dry run) and what else of the
+  // ticket goes with it (the server's belongings: its Agent tab conversations, review, drafts, a queued
+  // pull, its dev env lock…), and runs it, after ending the ticket's terminal sessions and its running
+  // jobs (End sessions, which names what it ends, unticked while one is at work) and marking it done
+  // when asked, and archives it after if asked; its outcome says what went and what stayed, and why.
+  // Opened from the ticket's workspace (fromWorkspace: its Clean Up… button, its tab's menu, the
+  // palette), a clean that went through shows the Board and closes the workspace's tab, the outcome
+  // still in the dialog, and a dialog closed otherwise gives the keyboard back to what opened it. With
+  // markDone (a drop on Done) it is Mark Done & Clean Up, which marks a merged ticket done too. With
+  // merge (a move to the merged lane from the Board, moveClean) it is the move there & Clean Up: Move &
+  // Clean Up moves the ticket first as moveTo does, Jira and its confirm included, as the tool's clean
+  // cleans only merged tickets, and cleans it once it moved (dashutil.cleanRun), a move that does not
+  // happen, or one the dialog is closed during, cleaning nothing; Just Move, which works while the dry
+  // run runs, moves it alone. Neither moves a ticket back that went on to the merged lane
   // or Done after the dialog opened (stays). It offers neither Mark done nor Archive: a merged ticket
   // stays on the board until Jira has it done.
-  async function cleanDialog(key, { markDone = false, merge = false } = {}) {
+  async function cleanDialog(key, { markDone = false, merge = false, fromWorkspace = false } = {}) {
     const t = ticket(key);
     if (!t) { toast(`${key} is not on the board`); return; }
     closeHelp();
@@ -2162,19 +2168,30 @@
     m.className = 'modal dash-clean';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const space = (t.space && t.space.path) || '';
-    const names = dashutil.killable(data, key, space), busy = dashutil.busyKillable(data, names);
+    let names = dashutil.killable(data, key, space), busy = dashutil.busyKillable(data, names);
     const finished = dashutil.isFinished(t.status);
     const status = P.statusLabel(t.status);
     const named = merge ? `Move to ${h(P.laneName(MERGED))} &amp; Clean Up` : markDone ? 'Mark Done &amp; Clean Up' : 'Clean Up';
-    // a session at work is killed only when asked for, as End Sessions… leaves it unchecked
-    const busyNote = busy.length ? ` <span class="dc-note warn">${h(busy.map(b => `${b.name} is ${b.state}`).join(', '))}: killing ${busy.length === 1 ? 'it' : 'them'} stops what ${busy.length === 1 ? 'it is' : 'they are'} doing</span>` : '';
+    // killLabel words End sessions: the terminals it kills (names) and the running jobs it stops (jobs,
+    // the dry run's belonging of them), and what of them is at work, which ending stops and which only
+    // the user's tick ends: the terminals the board shows at work (busy), else what the dry run says
+    // runs in them (work)
+    const killLabel = (jobs = null, work = '') => {
+      const n = names.length, k = jobs ? list(jobs.names).length || 1 : 0;
+      if (!n && !k) return `No terminal sessions for ${h(key)}`;
+      const what = [n ? `kill ${n} terminal session${n === 1 ? '' : 's'}` : '', k ? `stop ${k} running job${k === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+      const atWork = [busy.length ? busy.map(b => `${b.name} is ${b.state}`).join(', ') : work, jobs ? jobs.note || 'at work' : ''].filter(Boolean).join('; ');
+      return `End sessions: ${h(what)} for ${h(key)}` + (atWork ? ` <span class="dc-note warn">${h(atWork)}: ending stops what it does</span>` : '');
+    };
     m.innerHTML = `<div class="form"><h2>${named} ${h(key)}</h2>${t.title ? `<div class="dc-title">${h(t.title)}</div>` : ''}
       ${merge ? `<div class="dsub-note dc-first">${h(dashutil.mergeFirst(t))}</div>` : ''}
       <label>What <code>${h(tool())} clean ${h(key)}</code> removes</label>
       <div class="dc-out" tabindex="0"><span class="spin"></span>Running ${h(tool())} clean ${h(key)} --dry-run…</div>
+      <label class="dc-ends-head hidden">What else of ${h(key)} goes with it</label>
+      <div class="dc-ends hidden" tabindex="0"></div>
       <div class="dc-opts">
-        <label class="dc-check${names.length ? '' : ' off'}"${names.length ? ` title="${h(names.join('\n'))}"` : ''}><input type="checkbox" class="kill"${names.length ? (busy.length ? '' : ' checked') : ' disabled'}>
-          <span>${names.length ? `Kill ${names.length} terminal session${names.length === 1 ? '' : 's'} for ${h(key)}${busyNote}` : `No terminal sessions for ${h(key)}`}</span></label>
+        <label class="dc-check dc-kill${names.length ? '' : ' off'}"${names.length ? ` title="${h(names.join('\n'))}"` : ''}><input type="checkbox" class="kill"${names.length ? (busy.length ? '' : ' checked') : ' disabled'}>
+          <span class="dc-kill-label">${killLabel()}</span></label>
         ${finished || merge ? '' : `<label class="dc-check"><input type="checkbox" class="done"${markDone ? ' checked' : ''}><span>Mark done first <span class="dc-note">${h(key)} is ${h(status)}; ${h(tool())} clean only cleans merged or done tickets</span></span></label>`}
         ${merge ? '' : '<label class="dc-check"><input type="checkbox" class="arch"><span>Archive after cleaning <span class="dc-note">moves the ledger entry out of the board</span></span></label>'}
         <label class="dc-check dc-force hidden"><input type="checkbox" class="force"><span>Force <span class="dc-note">discards what blocks it, after backing the uncommitted changes and unpushed commits up to ${h(P.get().dirs.tickets)}/.backups</span></span></label>
@@ -2183,9 +2200,16 @@
       <div class="row-btns"><button class="btn cancel">Cancel</button>${merge ? '<button class="btn move">Just Move</button>' : ''}<button class="btn danger ok" disabled>${merge ? 'Move &amp; Clean Up' : markDone ? 'Mark Done &amp; Clean Up' : 'Clean Up'}</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
-    const [out, kill, done, arch, force, err, ok, cancel, justMove] = ['.dc-out', '.kill', '.done', '.arch', '.force', '.err', '.btn.ok', '.btn.cancel', '.btn.move'].map(s => $(s, m));
-    let dry = false, blocked = false, retry = false, running = false, closed = false, moved = false, plan = '';
-    const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; keepFocus(opener); };
+    const [out, kill, done, arch, force, err, ok, cancel, justMove, endsHead, endsBox] =
+      ['.dc-out', '.kill', '.done', '.arch', '.force', '.err', '.btn.ok', '.btn.cancel', '.btn.move', '.dc-ends-head', '.dc-ends'].map(s => $(s, m));
+    let dry = false, blocked = false, retry = false, running = false, closed = false, moved = false, plan = '', ends = [];
+    // paintEnds lists what else of the ticket goes, as End sessions stands: its live work stays without it
+    const paintEnds = () => {
+      endsBox.innerHTML = endsHTML(ends, { live: kill.checked && !kill.disabled });
+      for (const el of [endsHead, endsBox]) el.classList.toggle('hidden', !ends.length);
+    };
+    kill.addEventListener('change', paintEnds);
+    const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; giveBack(opener); };
     // stays says why the ticket is not moved: it went on to the merged lane or Done after the dialog
     // opened (a refresh closed it out, say), where it stays; '' otherwise
     const stays = () => { const now = ticket(key); return !finished && now && dashutil.isFinished(now.status) ? `${key} is in ${P.statusLabel(now.status)} already` : ''; };
@@ -2214,6 +2238,9 @@
       plan = (step.output || '').trimEnd() || '(no output)';
       out.textContent = plan;
       dry = true;
+      ends = list(r.json.belongings);
+      offerKill(list(r.json.sessions), ends);
+      paintEnds();
       if (/blocked by:/.test(step.output || '')) {
         blocked = true;
         $('.dc-force', m).classList.remove('hidden');
@@ -2225,6 +2252,24 @@
       err.textContent = 'The dry run failed, so there is nothing to clean up';
     }
     ready();
+
+    // offerKill has End sessions go by what the dry run found (sessions, and its belongings, items): the
+    // terminals it kills, those the board knows of and any other working in the ticket's space, and its
+    // running jobs (an Agent tab answer being written in its workspace, a walkthrough job), which it
+    // stops too. It is unticked while one of them is at work, as a terminal at work leaves it, and
+    // ticked for terminals found idle where there were none to kill.
+    function offerKill(sessions, items) {
+      names = [...new Set([...names, ...sessions.filter(Boolean)])].sort();
+      busy = dashutil.busyKillable(data, names);
+      const jobs = items.find(b => b && b.kind === 'jobs'), terms = items.find(b => b && b.kind === 'terminals');
+      const work = terms && terms.busy ? terms.note || 'at work' : '', row = kill.closest('.dc-check'), was = kill.disabled;
+      kill.disabled = !names.length && !jobs;
+      if (busy.length || work || jobs || kill.disabled) kill.checked = false;
+      else if (was) kill.checked = true;
+      row.classList.toggle('off', kill.disabled);
+      if (names.length) row.title = names.join('\n'); else row.removeAttribute('title');
+      $('.dc-kill-label', m).innerHTML = killLabel(jobs, work);
+    }
 
     async function run() {
       const body = { key, dryRun: false, killSessions: kill.checked && !kill.disabled, markDone: !!(done && done.checked), archive: !!(arch && arch.checked), force: blocked && force.checked };
@@ -2260,10 +2305,18 @@
         justMove.classList.add('hidden');
       }
       const j = res.json || {}, good = res.ok && j.ok === true;
-      if (good) { closeWorkspaceTab(space); if (markDone && t.status === 'merged' && !body.archive) moveTo(key, 'done'); }
+      if (good) {
+        // the Board first: closing the tab shown would show the one beside it, over the Board
+        if (fromWorkspace) showBoard();
+        closeWorkspaceTab(space);
+        if (markDone && t.status === 'merged' && !body.archive) moveTo(key, 'done');
+        // the outcome lists what went in its place
+        endsHead.classList.add('hidden');
+        endsBox.classList.add('hidden');
+      }
       poll();
       if (closed) { toast(good ? `${key} cleaned up` : `Cleaning up ${key} failed: ${said(res)}`, 6000); return; }
-      out.innerHTML = (move ? `<div class="dc-step"><div class="dc-cmd"><span>${h(move.text)}</span></div></div>` : '') + stepsHTML(j, res);
+      out.innerHTML = (move ? `<div class="dc-step"><div class="dc-cmd"><span>${h(move.text)}</span></div></div>` : '') + stepsHTML(j, res, key);
       out.scrollTop = out.scrollHeight;
       if (good) {
         ok.classList.add('hidden');
@@ -2282,11 +2335,12 @@
     }
   }
 
-  // stepsHTML shows each step a clean or a move back to the to-do lane ran, its output and exit code,
-  // then where it kept what it set aside (notes) and what it could not do after them, which did not fail
-  // it (warnings); the killed sessions come before the tool's clean that runs after them, not before a
-  // dry run of it ahead of them.
-  function stepsHTML(j, res) {
+  // stepsHTML shows each step a clean or a move back to the to-do lane of ticket key ran, its output and
+  // exit code, then what else of the ticket ended (ended: what went and what stayed), where it kept
+  // what it set aside (notes) and what it could not do after them, which did not fail it (warnings);
+  // the killed sessions come before the tool's clean that runs after them, not before a dry run of it
+  // ahead of them.
+  function stepsHTML(j, res, key) {
     const steps = list(j.steps), killed = list(j.killed), notes = list(j.notes).filter(Boolean), warnings = list(j.warnings).filter(Boolean);
     if (!steps.length && !killed.length && !notes.length && !warnings.length) return `<div class="dc-text">${h(j.error || res.text || 'No output')}</div>`;
     const stepHTML = s => `<div class="dc-step"><div class="dc-cmd"><span>$ ${h(s.cmd)}</span><span class="dc-exit ${s.exitCode === 0 ? 'pass' : 'fail'}">exit ${h(s.exitCode)}</span></div>` +
@@ -2295,9 +2349,73 @@
     const at = steps.findIndex(s => / clean /.test(` ${s.cmd} `) && !/ --dry-run /.test(` ${s.cmd} `));
     const parts = steps.map(stepHTML);
     parts.splice(at < 0 ? parts.length : at, 0, killedHTML);
-    return parts.join('') + notes.map(n => `<div class="dc-step dc-note">${h(n)}</div>`).join('') +
+    const ended = list(j.ended).length ? `<div class="dc-step"><div class="dc-cmd"><span>What else of ${h(key)} ended</span></div>${endsHTML(j.ended, { outcome: true })}</div>` : '';
+    return parts.join('') + ended + notes.map(n => `<div class="dc-step dc-note">${h(n)}</div>`).join('') +
       warnings.map(w => `<div class="dc-step dc-warn">${h(w)}</div>`).join('');
   }
+
+  // endsHTML lists what else a ticket leaves beyond its tool's clean, a preview's belongings or an
+  // outcome's ended (dashutil.endLines), a row per kind: what goes, marked when it is at work, and what
+  // stays, and why. live false keeps the live work, as End sessions unticked does. An outcome's rows
+  // say of each what became of it (the server's note), or that it stayed, and why.
+  function endsHTML(items, { live = true, outcome = false } = {}) {
+    return dashutil.endLines(items, { live }).map(l => {
+      const said = l.goes ? (outcome ? l.note || 'went' : l.note) : `${outcome ? 'stayed' : 'stays'}: ${l.why || 'kept'}`;
+      return `<div class="dc-end ${l.goes ? 'goes' : 'stays'}${l.busy && !outcome ? ' busy' : ''}">` +
+        `<span class="dc-end-mark" aria-hidden="true">${l.goes ? '•' : '◦'}</span><span class="dc-end-text">${h(l.text)}` +
+        (said ? ` <span class="dc-note${l.busy && !outcome ? ' warn' : ''}">${h(said)}</span>` : '') + '</span></div>';
+    }).join('');
+  }
+
+  // giveBack gives the keyboard back to what had it as a dialog opened (opener) while that is still a
+  // control shown, as the workspace's top bar button; else the board takes it while it shows
+  // (keepFocus).
+  function giveBack(opener) {
+    if (opener && opener !== document.body && opener.isConnected && opener.getClientRects().length && !document.querySelector('.modal')) opener.focus({ preventScroll: true });
+    if (document.activeElement !== opener) keepFocus(opener);
+  }
+
+  // showBoard shows the Board, as a clean from a ticket's workspace ends there.
+  function showBoard() {
+    if (CB.ws && typeof CB.ws.showDashboard === 'function') CB.ws.showDashboard(); else show();
+    setView(BOARD);
+  }
+
+  // ---- Clean Up from a ticket's workspace
+
+  // cleanable is the ticket whose Clean Up a workspace (path) offers: the ticket whose own space it is,
+  // on the Board, while the ticket tool is on; '' for any other workspace, and before the first poll.
+  function cleanable(path) {
+    if (!path || !P.feature('ticketTool') || !data) return '';
+    const ask = CB.ws && typeof CB.ws.askSpace === 'function' ? CB.ws.askSpace(path) : null;
+    const key = dashutil.workspaceTicket(data, path, ask), t = key && ticket(key);
+    return t && t.space && t.space.path === path ? key : '';
+  }
+
+  // cleanWorkspace opens Clean Up for the ticket of a workspace (path), as from that workspace: a clean
+  // that goes through closes its tab and shows the Board.
+  function cleanWorkspace(path) {
+    const key = cleanable(path);
+    if (!key) { toast('Clean Up is for a ticket\'s own workspace on the Board'); return; }
+    cleanDialog(key, { fromWorkspace: true });
+  }
+
+  // renderWsClean shows the top bar's Clean Up… while the workspace shown is a ticket's own (cleanable).
+  function renderWsClean() {
+    const b = $('#tbClean');
+    if (!b) return;
+    if (!b.dataset.bound) {
+      b.dataset.bound = '1';
+      b.addEventListener('click', () => { const ws = CB.ws && CB.ws.active(); if (ws) cleanWorkspace(ws.path); });
+    }
+    const ws = CB.ws && CB.ws.active(), key = ws ? cleanable(ws.path) : '';
+    b.classList.toggle('hidden', !key);
+    if (!key) return;
+    b.title = `Clean Up ${key}: end its sessions and jobs, then ${tool()} clean removes its workspace; shows what goes and asks first`;
+    b.setAttribute('aria-label', `Clean Up ${key}…`);
+  }
+  CB.on('workspace', renderWsClean);
+  CB.on('dashboard', renderWsClean);
 
   // ---- the Board's Clean up
 
@@ -2510,6 +2628,8 @@
       <div class="dsub-note dt-plan"></div>
       <label>What <code>${h(tool())} clean ${h(key)} --reset</code> removes</label>
       <div class="dc-out" tabindex="0"><span class="spin"></span>Running ${h(tool())} clean ${h(key)} --reset --dry-run…</div>
+      <label class="dc-ends-head hidden">What else of ${h(key)} goes with it</label>
+      <div class="dc-ends hidden" tabindex="0"></div>
       <div class="dc-opts">
         <div class="dc-line dt-terms"></div>
         <label class="dc-check dt-stop hidden"><input type="checkbox" class="stop"><span class="dt-stop-label"></span></label>
@@ -2560,6 +2680,9 @@
       paintPlan(j.jira || null);
       blocked = /blocked by:/.test(step.output || '');
       forceRow.classList.toggle('hidden', !blocked);
+      const ends = list(j.belongings), endsBox = $('.dc-ends', m);
+      endsBox.innerHTML = endsHTML(ends);
+      for (const el of [$('.dc-ends-head', m), endsBox]) el.classList.toggle('hidden', !ends.length);
       origin.textContent = dashutil.originKept(step.output);
       origin.classList.toggle('hidden', !origin.textContent);
       err.textContent = halt || (blocked ? dashutil.todoProblem(key, { error: TODO_BLOCKED }) : '');
@@ -2609,7 +2732,7 @@
       poll();
       if (closed) { toast(good ? (nt || P.feature('jira') ? `${key} is back in ${todo}` : `${key} is archived, off the board`) : `${key} did not go back to ${todo}: ${refusal ? dashutil.todoProblem(key, refusal) : said(res)}`, 6000); return; }
       if (good) {
-        out.innerHTML = stepsHTML(k, res);
+        out.innerHTML = stepsHTML(k, res, key);
         out.scrollTop = out.scrollHeight;
         ok.classList.add('hidden');
         cancel.textContent = 'Close';
@@ -2621,7 +2744,7 @@
       ok.textContent = 'Try Again';
       const again = dashutil.todoRetry(key, res);
       if (again.ran) {
-        out.innerHTML = stepsHTML(k, res);
+        out.innerHTML = stepsHTML(k, res, key);
         out.scrollTop = out.scrollHeight;
         out.classList.add('bad');
       } else out.textContent = dryText;
@@ -5273,6 +5396,9 @@
     // for the Agent tab's proposals: each answers {ok, text}; clean opens the Clean Up dialog, nudge
     // types into a ticket's session at its turn without sending it
     startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key), nudge,
+    // Clean Up from a ticket's workspace: the ticket a workspace's Clean Up is for ('' for none), and
+    // the dialog opened as from there, which shows the Board once the clean went through
+    cleanable, cleanWorkspace,
     // a ticket's details docked elsewhere, the right panel's Ticket tab: mountDetails(host, key)
     // shows them and follows the polls, unmountDetails(host) stops that as host hides
     mountDetails, unmountDetails,

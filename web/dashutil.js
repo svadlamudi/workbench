@@ -2810,7 +2810,9 @@ Object.assign(dashutil, (() => {
 
   // cleanupWhat is the dialog's line on what a cleanup removes.
   const cleanupWhat = () => `Each cleanup kills the ticket's idle terminals, then ${P.get().tool} clean removes its space, the docs and captures in its ` +
-    `${P.get().spaceDocsFolder} with it, its worktrees, and its branches once merged. Nothing is forced: a ticket it would refuse is left as it is.`;
+    `${P.get().spaceDocsFolder} with it, its worktrees, and its branches once merged; what else the ticket left goes with it, as each row lists: ` +
+    'its Agent tab conversations, its review (set aside first), its editor drafts, a queued pull, its hold on the dev env. Nothing is forced: ' +
+    'a ticket it would refuse, or with work running, is left as it is.';
 
   // cleanupLane names the lane of a candidate, as the Board names it.
   const cleanupLane = t => { const lane = ticketLane(t); return lane === STAGING ? P.laneName(STAGING) : P.statusLabel(lane); };
@@ -2819,16 +2821,48 @@ Object.assign(dashutil, (() => {
   // for its release; '' for a done one, or one marked done.
   const cleanupStays = (t, line) => (t && t.status === 'merged' && line && !line.markDone ? `stays in ${cleanupLane(t)} until Jira has it done` : '');
 
-  // cleanupPlan is a row's plan from its dry run's line ({ok, reason, steps, sessions, markDone}):
-  // {ok, goes, then}: what the ticket tool's clean would remove, the dry run's lines after its first,
-  // one a line, as the server words them (the home directory as ~), and the terminals killed, then
-  // whether it is marked done or where it stays; for a ticket that cannot be cleaned up now, ok false
-  // and goes its reason.
+  // END_KEPT says why live work stays while End sessions is off, and END_KEPT_BY why what goes with it
+  // stays then, by kind, as the server words them (ticketend.go): the dev env's lock its sessions may
+  // still use, a conversation whose answer is being written, the board's marks of the terminals.
+  const END_KEPT = 'End sessions is off, so it runs on';
+  const END_KEPT_BY = {
+    devenv: 'its sessions run on, and may still use it',
+    answering: 'End sessions is off, so its answer is written on',
+    marks: 'kept with its terminals, which run on',
+  };
+
+  // endLines are the lines of what else a ticket leaves beyond its tool's clean, one per kind, from a
+  // preview's belongings or an outcome's ended ([{kind, what, names, goes, live, busy, note, why}], as
+  // POST /api/tickets/clean, /cleanup and /todo answer them): {kind, text, goes, busy, note, why},
+  // text the kind counted with its names. With live false (End sessions off) a preview's live work,
+  // and what goes with it, stays.
+  function endLines(items, { live = true } = {}) {
+    return list(items).filter(b => b && b.what).map(b => {
+      const kept = !live && !!b.live, goes = !!b.goes && !kept, names = list(b.names).filter(Boolean);
+      return { kind: b.kind || '', text: b.what + (names.length ? ': ' + names.join(', ') : ''), goes, busy: goes && !!b.busy,
+        note: b.note || '', why: kept ? END_KEPT_BY[b.kind] || END_KEPT : b.why || '' };
+    });
+  }
+
+  // endSummary sums an outcome's ended up for a line of text: {went, kept}, what went and what stayed
+  // with why, each as a sentence of its kinds, '' for none.
+  function endSummary(items) {
+    const lines = endLines(items), went = lines.filter(l => l.goes), kept = lines.filter(l => !l.goes);
+    return { went: went.length ? `ended ${andList(went.map(l => l.text.split(': ')[0]))}` : '',
+      kept: kept.length ? `kept ${kept.map(l => l.text.split(': ')[0] + (l.why ? ` (${l.why})` : '')).join('; ')}` : '' };
+  }
+
+  // cleanupPlan is a row's plan from its dry run's line ({ok, reason, steps, sessions, markDone,
+  // belongings}): {ok, goes, then}: what the ticket tool's clean would remove, the dry run's lines
+  // after its first, one a line, as the server words them (the home directory as ~), the terminals
+  // killed and what else of the ticket ends, or stays and why, a line each, then whether it is marked
+  // done or where it stays; for a ticket that cannot be cleaned up now, ok false and goes its reason.
   function cleanupPlan(t, line) {
     if (!line || !line.ok) return { ok: false, goes: (line && line.reason) || 'it cannot be cleaned up now', then: '' };
     const dry = list(line.steps)[0], items = String((dry && dry.output) || '').split('\n').slice(1).map(s => s.trim()).filter(Boolean);
     const kills = list(line.sessions);
-    const goes = [...items, ...(kills.length ? [`kills ${kills.join(', ')}`] : [])];
+    const ends = endLines(line.belongings).filter(l => l.kind !== 'terminals').map(l => (l.goes ? `ends ${l.text}` : `keeps ${l.text}${l.why ? ` (${l.why})` : ''}`));
+    const goes = [...items, ...(kills.length ? [`kills ${kills.join(', ')}`] : []), ...ends];
     return { ok: true, goes: goes.length ? goes.join('\n') : 'nothing to remove', then: line.markDone ? 'marks it done' : cleanupStays(t, line) };
   }
 
@@ -2850,8 +2884,9 @@ Object.assign(dashutil, (() => {
   function cleanupOutcome(t, line) {
     if (!line) return { ok: false, text: 'Not cleaned up: the cleanup gave no answer for it' };
     if (!line.ok) return { ok: false, text: [firstText(line.reason) ? line.reason : 'Not cleaned up', cleanupKilled(line)].filter(Boolean).join('; ') };
-    const stays = cleanupStays(t, line);
-    return { ok: true, text: line.markDone ? 'Cleaned up and marked done' : stays ? `Cleaned up; ${stays}` : 'Cleaned up' };
+    const stays = cleanupStays(t, line), ends = endSummary(line.belongings);
+    const head = line.markDone ? 'Cleaned up and marked done' : stays ? `Cleaned up; ${stays}` : 'Cleaned up';
+    return { ok: true, text: [head, ends.went, ends.kept].filter(Boolean).join('; ') };
   }
 
   // cleanupSummary is the toast of a run's lines: the tickets cleaned up, by key when one or two, and
@@ -2884,7 +2919,7 @@ Object.assign(dashutil, (() => {
     return { lines, rest };
   }
 
-  return { CLEANUP_LOST, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines };
+  return { CLEANUP_LOST, END_KEPT, END_KEPT_BY, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, endLines, endSummary, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines };
 })());
 
 if (typeof module !== 'undefined') module.exports = dashutil;

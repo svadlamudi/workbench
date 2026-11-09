@@ -12,9 +12,12 @@
 // click beside it, cleans nothing; a ticket the refresh closed out while the dialog was open stays in
 // Done. Move to ▸ Ready to Ship… opens the same dialog, a ticket that keeps nothing here moves at
 // once from Move to ▸ Ready to Ship and from a drop, and a drop on Done still opens Mark Done &
-// Clean Up. Without a ticket tool a card's menu, its details and its drops offer none of the tool's
-// writes, and New Ticket Session has its Jira ticket side alone. It writes {cases: [{label, ok, got,
-// want}], error} into #out.
+// Clean Up. Clean Up from a ticket's workspace (CB.dash.cleanWorkspace) gives the keyboard back to
+// what opened it when closed, lists what else of the ticket goes, End sessions naming what it ends,
+// unticked while its job is at work, and once it cleaned says what went and what stayed, and shows the
+// Board before it closes the workspace's tab, which the strip would replace by the tab beside it. Without a ticket tool a card's menu, its details and its drops offer none of
+// the tool's writes, and New Ticket Session has its Jira ticket side alone. It writes {cases: [{label,
+// ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -86,7 +89,7 @@
     });
     check('it offers Kill its terminal session, checked, and neither Mark done nor Archive', {
       kill: [text($('.kill', d).closest('label')), $('.kill', d).checked], done: !!$('.done', d), archive: !!$('.arch', d),
-    }, { kill: ['Kill 1 terminal session for SBX-41', true], done: false, archive: false });
+    }, { kill: ['End sessions: kill 1 terminal session for SBX-41', true], done: false, archive: false });
     check('while the dry run runs, Just Move works and Move & Clean Up waits for it', buttons(), [['Cancel', false], ['Just Move', false], ['Move & Clean Up', true]]);
     check('Move & Clean Up is the danger button, as Clean Up is', $('.btn.ok', d).classList.contains('danger'), true);
     DRY.go();
@@ -257,6 +260,7 @@
     setStatus('SBX-47', 'awaiting-review');
     CB.dash.refresh();
     await until(() => card('SBX-47') && card('SBX-47').closest('.ep-col').dataset.lane === 'awaiting-review');
+    check('without a ticket tool no workspace offers Clean Up', CB.dash.cleanable('/ws/SBX-53'), '');
     const menuOf = key => {
       MENUS.length = 0;
       card(key).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
@@ -299,9 +303,71 @@
     wbprofile.set(on);
   }
 
+  // ---- Clean Up from a ticket's workspace: the keyboard back to its button, what else goes, End sessions
+  // for the job at work, what went and what stayed, the Board after
+  async function fromWorkspace() {
+    // the workspace strip as workspaces.js keeps it: closing the tab shown shows the one beside it, and
+    // again once that one's project loaded, a moment later, over whatever shows by then
+    const calls = [], strip = { shown: '/ws/SBX-53' };
+    const neighbour = () => { strip.shown = '/ws/web'; CB.dash.hide(); };
+    CB.ws = {
+      close: p => { calls.push(['close', p]); if (strip.shown === p) { neighbour(); setTimeout(neighbour, 30); } },
+      showDashboard: () => { calls.push(['dashboard']); strip.shown = 'dash'; CB.dash.show(); },
+      active: () => ({ path: '/ws/SBX-53', key: 'SBX-53' }),
+    };
+    CB.dash.hide();
+    check('a ticket\'s own workspace offers its Clean Up, another none', [CB.dash.cleanable('/ws/SBX-53'), CB.dash.cleanable('/ws/elsewhere'), CB.dash.cleanable('')], ['SBX-53', '', '']);
+    const button = document.createElement('button');
+    button.textContent = 'Clean Up…';
+    document.body.appendChild(button);
+    button.focus();
+    CB.dash.cleanWorkspace('/ws/SBX-53');
+    await until(() => dialog());
+    dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !dialog());
+    check('closed by Escape, it gives the keyboard back to the button that opened it', document.activeElement === button, true);
+    button.remove();
+    DRY.go();
+    POSTS.length = 0;
+    CB.dash.cleanWorkspace('/ws/SBX-53');
+    await until(() => dialog());
+    DRY.go();
+    await until(() => dialog().querySelectorAll('.dc-end').length === ENDS.length);
+    const rows = () => [...dialog().querySelectorAll('.dc-end')].map(e => [e.classList.contains('goes') ? 'goes' : 'stays', text(e)]);
+    const kill = $('.kill', dialog());
+    check('with a job at work End sessions starts unticked, naming the terminal it kills and the job it stops', [kill.checked, kill.disabled, text($('.dc-kill-label', dialog()))],
+      [false, false, 'End sessions: kill 1 terminal session and stop 1 running job for SBX-53 1 Agent tab answer being written in its workspace: ending stops what it does']);
+    check('unticked, the live work, the dev lock and the conversation being answered stay, saying why; the rest goes', rows(), [
+      ['stays', '◦1 terminal: SBX-53-claude stays: End sessions is off, so it runs on'],
+      ['stays', '◦1 running job: Agent tab: Why does the worker retry? stays: End sessions is off, so it runs on'],
+      ['stays', '◦its hold on the dev lock stays: its sessions run on, and may still use it'],
+      ['goes', '•a review of 2 comments (1 draft) set aside in the ticket tool\'s backups first'],
+      ['goes', '•1 Agent tab conversation: Plan the worker change'],
+      ['stays', '◦1 Agent tab conversation being answered: Why does the worker retry? stays: End sessions is off, so its answer is written on'],
+    ]);
+    kill.click();
+    check('ticked, they go too, the job marked at work', rows().map(([state]) => state).concat([dialog().querySelectorAll('.dc-end.busy').length]), ['goes', 'goes', 'goes', 'goes', 'goes', 'goes', 1]);
+    $('.btn.ok', dialog()).click();
+    await until(() => /What else of SBX-53 ended/.test(text(dialog())));
+    check('the clean ends its sessions and jobs, as asked', POSTS.filter(p => p.path === 'tickets/clean' && !p.body.dryRun).map(p => [p.body.key, p.body.killSessions]), [['SBX-53', true]]);
+    check('its outcome says of each kind what became of it, or that it stayed and why', [...dialog().querySelectorAll('.dc-out .dc-end')].map(text), [
+      '•1 terminal: SBX-53-claude killed',
+      '•1 running job: Agent tab: Why does the worker retry? stopped',
+      '◦its hold on the dev lock stayed: tix lock revoke SBX-53 --to none failed: the queue is busy',
+      '•a review of 2 comments (1 draft) set aside in ~/tickets/.backups/SBX-53-review-20261030-120000.json',
+      '•1 Agent tab conversation: Plan the worker change deleted',
+      '•1 Agent tab conversation being answered: Why does the worker retry? its answer stopped, then deleted',
+    ]);
+    await sleep(80);
+    check('the Board shows, then the workspace\'s tab closes, and the Board stays shown with another tab beside it', [calls, CB.dash.visible(), CB.dash.view(), strip.shown],
+      [[['dashboard'], ['close', '/ws/SBX-53']], true, 'board', 'dash']);
+    $('.btn.cancel', dialog()).click();
+    delete CB.ws;
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, noTicketTool]) {
+    for (const phase of [board, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, fromWorkspace, noTicketTool]) {
       OUT.phase = phase.name;
       await phase();
       write();

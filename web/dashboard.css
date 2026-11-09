@@ -644,6 +644,15 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .dc-exit.fail { color: var(--err); }
 .dc-text { margin-top: 2px; }
 .dc-opts { display: grid; gap: 8px; margin-top: 2px; }
+/* what else of the ticket goes with its clean, a row per kind: what goes, what stays and why */
+.dc-ends { max-height: 168px; overflow: auto; padding: 6px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font-size: 12.5px; outline: none; }
+.dc-ends:focus-visible { border-color: var(--accent); }
+.dc-end { display: flex; gap: 6px; align-items: baseline; padding: 1px 0; color: var(--text); overflow-wrap: anywhere; }
+.dc-end.stays { color: var(--text-dim); }
+.dc-end-mark { flex: none; width: 10px; color: var(--text-dimmer); font-weight: 700; text-align: center; }
+.dc-end.goes .dc-end-mark { color: var(--err); }
+.dc-end .dc-note { display: inline; }
+.dc-step .dc-end { font: 12.5px/1.5 var(--ui-font); }
 .dash-clean .form .dc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
 .dash-clean .form .dc-check.off { color: var(--text-dimmer); cursor: default; }
 .dash-clean .form .dc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }

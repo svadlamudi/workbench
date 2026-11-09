@@ -19,6 +19,7 @@
   const ICON_THEME = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M8 2.5a5.5 5.5 0 010 11z" fill="currentColor"/></svg>';
   const ICON_PR = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><path d="M4.5 5v6M11.5 11V6.5a2 2 0 00-2-2H7.5M9 3l-1.5 1.5L9 6"/></svg>';
   const ICON_MAIN = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>';
+  const ICON_BROOM = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 2.3L8.9 7.6"/><path d="M5.6 6.6l4.6 3.3-1.6 3.8c-2 .2-4.4-1.1-6.1-3.2z"/><path d="M5 12.2l1.4-1.6M7.2 13.4l.9-1.9"/></svg>';
   const ICON_PULL = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.5v7M5 6.8L8 9.8l3-3M3.5 13h9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // A page opened on a deep link shows its project. Otherwise the tab shown before returns: the URL
@@ -510,14 +511,17 @@
   }
 
   // tabMenu is a workspace tab's right-click menu: Ticket details for a workspace that has a ticket,
-  // which shows it with its Ticket tab in the right panel (app.js), and Pull In Latest Main… for a
-  // ticket's space (changes.js), then closing tabs.
+  // which shows it with its Ticket tab in the right panel (app.js), Pull In Latest Main… for a
+  // ticket's space (changes.js) and Clean Up… for one on the Board (dashboard.js), then closing tabs.
   function tabMenu(el) {
     const path = el.dataset.ws, paths = open.map(t => t.path);
     const others = paths.filter(p => p !== path), right = paths.slice(paths.indexOf(path) + 1);
     const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
     const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
     if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull In Latest Main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it (${wbprofile.opLabel('pullMain', key)} …)`, action: () => CB.pullMain.open(path) });
+    if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) {
+      items.push({ html: mi(ICON_BROOM, 'Clean Up…'), title: `End ${key}'s sessions and jobs, then remove its workspace (${wbprofile.get().tool} clean); shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
+    }
     if (items.length) items.push('sep');
     items.push({ html: '<span class="mcheck"></span><span>Close Tab</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
     if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close Other Tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });

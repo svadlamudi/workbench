@@ -380,6 +380,12 @@
     effect: 'dialog', when: ctx => workspaceShown(ctx) && has(CB.pullMain, 'applies') && CB.pullMain.applies(wsOf(ctx)),
     run: ctx => quiet(CB.pullMain.open(wsOf(ctx))),
   });
+  command({
+    id: 'workspace.cleanUp', title: 'Clean Up This Ticket…', subtitle: 'End its sessions and jobs, then remove its workspace; shows what goes and asks first', icon: 'ticket',
+    keywords: ['clean', 'remove', 'finish', 'done', 'end sessions', 'kill'],
+    effect: 'dialog', when: ctx => workspaceShown(ctx) && has(CB.dash, 'cleanable') && !!CB.dash.cleanable(wsOf(ctx)),
+    run: ctx => quiet(CB.dash.cleanWorkspace(wsOf(ctx))),
+  });
 
   // ---- the workspace's tools
 

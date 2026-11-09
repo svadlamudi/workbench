@@ -58,6 +58,9 @@ func init() {
 	routeRegistrars = append(routeRegistrars, registerDrafts)
 }
 
+// draftsBySrv holds each server's drafts, which a ticket's clean takes those of its space from.
+var draftsBySrv sync.Map // *server -> *drafts
+
 // registerDrafts adds the draft routes where editing is allowed (they take what PUT /api/file
 // takes) and the server has a config file, whose directory keeps the drafts.
 func registerDrafts(s *server, mux *http.ServeMux) {
@@ -65,6 +68,7 @@ func registerDrafts(s *server, mux *http.ServeMux) {
 		return
 	}
 	d := &drafts{s: s, store: newDraftStore(filepath.Join(filepath.Dir(s.cfg.path), "drafts"))}
+	draftsBySrv.Store(s, d)
 	mux.HandleFunc("GET /api/drafts", d.handle(d.handleList))
 	mux.HandleFunc("PUT /api/drafts", d.handle(d.handlePut))
 	mux.HandleFunc("DELETE /api/drafts", d.handle(d.handleDelete))
@@ -266,6 +270,20 @@ func (st *draftStore) list(project string) []draftMeta {
 	var res []draftMeta
 	for _, m := range st.load() {
 		if m.Project == project {
+			res = append(res, m)
+		}
+	}
+	slices.SortFunc(res, func(a, b draftMeta) int { return strings.Compare(a.Path, b.Path) })
+	return res
+}
+
+// within lists the drafts of the files inside dir, of any project, by path.
+func (st *draftStore) within(dir string) []draftMeta {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var res []draftMeta
+	for _, m := range st.load() {
+		if strings.HasPrefix(m.Path, dir+string(filepath.Separator)) {
 			res = append(res, m)
 		}
 	}

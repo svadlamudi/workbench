@@ -215,10 +215,12 @@ func TestTicketsTodoJira(t *testing.T) {
 	dry := cliStep{Cmd: "ticket clean DEMO-11 --reset --dry-run", Output: plan}
 
 	rec := e.postTodo(t, map[string]any{"key": "DEMO-11", "dryRun": true})
-	wantPreview := todoPreview{cleanPreview: cleanPreview{OK: true, Steps: []cliStep{dry}, Sessions: []string{"DEMO-11-sh-1"}}, InSpace: []string{}, Busy: []string{},
-		Jira: &jiraBack{Status: "In Progress", Category: "indeterminate", Moves: true}}
+	terminal := belonging{Kind: endTerminals, What: "1 terminal", Names: []string{"DEMO-11-sh-1"}, Goes: true, Live: true}
+	review := belonging{Kind: endReview, What: "a review of 1 comment and 1 round (1 queued)", Goes: true, Note: "set aside in the ticket tool's backups first"}
+	wantPreview := todoPreview{cleanPreview: cleanPreview{OK: true, Steps: []cliStep{dry}, Sessions: []string{"DEMO-11-sh-1"}, Belongings: []belonging{terminal, review}},
+		InSpace: []string{}, Busy: []string{}, Jira: &jiraBack{Status: "In Progress", Category: "indeterminate", Moves: true}}
 	if got := decode[todoPreview](t, rec); rec.Code != http.StatusOK || !reflect.DeepEqual(got, wantPreview) {
-		t.Errorf("dry run: %d %+v\nwant %+v", rec.Code, got, wantPreview)
+		t.Errorf("dry run: %d %#v\nwant %#v", rec.Code, got, wantPreview)
 	}
 	if calls := e.twgCalls(t)[fetched:]; !slices.Equal(calls, []string{statusCall("DEMO-11")}) || !isDir(space) || !slices.Equal(e.sessionNames(t), []string{"DEMO-11-sh-1"}) {
 		t.Errorf("the dry run changed things: twg %q, space %v, sessions %v", calls, isDir(space), e.sessionNames(t))
@@ -233,7 +235,9 @@ func TestTicketsTodoJira(t *testing.T) {
 		{Cmd: kill + "DEMO-11-sh-1"},
 		{Cmd: "ticket clean DEMO-11 --reset", Output: strings.Replace(plan, "clean --reset would:", "cleaned:", 1)},
 		{Cmd: "ticket archive DEMO-11", Output: "DEMO-11 archived to " + filepath.Join(e.tickets, "archive", "DEMO-11.json")},
-	}}, Notes: []string{e.o.tilde("The review of " + space + " is set aside in " + aside)}, Warnings: []string{}}
+	}, Ended: []belonging{{Kind: endTerminals, What: "1 terminal", Names: []string{"DEMO-11-sh-1"}, Goes: true, Live: true, Note: "killed"},
+		{Kind: endReview, What: review.What, Goes: true, Note: e.o.tilde("set aside in " + aside)}}},
+		Notes: []string{e.o.tilde("The review of " + space + " is set aside in " + aside)}, Warnings: []string{}}
 	if got := decode[todoResult](t, rec); rec.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
 		t.Errorf("run: %d %+v\nwant %+v", rec.Code, got, want)
 	}

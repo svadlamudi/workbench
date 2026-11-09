@@ -91,7 +91,7 @@ globalThis.CB = {
     active: () => (ui.active ? { path: ui.active, pid: null, key: null } : null), list: () => ui.tabs, open: call('ws.open'), close: call('ws.close'), showDashboard: call('ws.showDashboard'),
     isAsk: p => !!ASKS[p], askSpace: p => ASKS[p] || null, isTask: p => p === TASK.path, taskTitle: p => (p === TASK.path ? 'Tidy the worker logs' : ''),
   },
-  dash: { data: () => DASH, visible: () => ui.dash, view: () => 'board', setView: call('dash.setView') },
+  dash: { data: () => DASH, visible: () => ui.dash, view: () => 'board', setView: call('dash.setView'), cleanable: p => (p === SPACE.path ? 'PROJ-123' : ''), cleanWorkspace: call('dash.cleanWorkspace') },
   groups: {
     activeEditor: () => ED, activePath: () => ui.activePath, closeActive: call('groups.closeActive'), reopenClosed: call('groups.reopenClosed'),
     split: (...a) => { calls.push(['groups.split', ...a]); return Promise.resolve({ id: 2 }); }, focus: call('groups.focus'), list: () => Array.from({ length: ui.groups }, (_, i) => ({ id: i })),
@@ -238,6 +238,24 @@ test('the changes and the review loop: keys in an editor and outside it, each ca
   ui.active = SPACE.path;
   for (const id of ['review.start', 'review.submit', 'review.sendNow', 'workspace.pullMain']) cmd(id).run(SP);
   assert.deepStrictEqual(calls, [['reviewMode.start', SPACE.path], ['reviewMode.submit', SPACE.path], ['reviewMode.sendNow', SPACE.path], ['pullMain.open', SPACE.path]]);
+});
+
+test('Clean Up This Ticket… is a dialog in a ticket\'s own workspace alone, opening its ticket\'s Clean Up from there', () => {
+  ui.active = SPACE.path;
+  const SP = ctx('workspace');
+  assert.ok(applies('workspace.cleanUp', SP));
+  const row = pal.row('workspace.cleanUp', SP);
+  assert.deepStrictEqual([row.title, row.effect], ['Clean Up This Ticket…', 'dialog']);
+  cmd('workspace.cleanUp').run(SP);
+  assert.deepStrictEqual(calls, [['dash.cleanWorkspace', SPACE.path]]);
+  for (const p of [API.path, PR.path, TASK.path]) {
+    ui.active = p;
+    assert.ok(!applies('workspace.cleanUp', ctx('workspace')), p);
+  }
+  ui.active = SPACE.path;
+  ui.dash = true;
+  assert.ok(!applies('workspace.cleanUp', ctx('board')), 'not over the Dashboard');
+  ui.dash = false;
 });
 
 test('the terminals\' commands: new ones in the workspace, Clear History a write and Kill… a dialog on the one shown', () => {

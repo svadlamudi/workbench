@@ -3,7 +3,8 @@
 // run's toast and the lines of JSON its answers stream. Run with: node --test test/
 const test = require('node:test');
 const assert = require('node:assert');
-const { CLEANUP_LOST, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines } = require('../web/dashutil.js');
+const { CLEANUP_LOST, END_KEPT, END_KEPT_BY, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, endLines, endSummary, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines } =
+  require('../web/dashutil.js');
 const wbprofile = require('../web/profile.js');
 const PROFILE = require('./fixtures/profile.json');
 // The profile the helpers read: the example's, everything on, its tool tix, its merged lane Ready
@@ -46,7 +47,65 @@ test('the button says how many tickets it looks at, and why it is off at none', 
 
 test('the dialog says what a cleanup removes, in the profile\'s words for the docs folder', () => {
   assert.strictEqual(cleanupWhat(), 'Each cleanup kills the ticket\'s idle terminals, then tix clean removes its space, the docs and captures in its ticket-docs with it, ' +
-    'its worktrees, and its branches once merged. Nothing is forced: a ticket it would refuse is left as it is.');
+    'its worktrees, and its branches once merged; what else the ticket left goes with it, as each row lists: its Agent tab conversations, its review (set aside first), ' +
+    'its editor drafts, a queued pull, its hold on the dev env. Nothing is forced: a ticket it would refuse, or with work running, is left as it is.');
+});
+
+// BELONGINGS are what a preview of PROJ-1 lists beyond its tool's clean, as the server words them:
+// each kind a thing the ticket holds.
+const BELONGINGS = [
+  { kind: 'terminals', what: '2 terminals', names: ['PROJ-1-1', 'PROJ-1-sh-1'], goes: true, live: true },
+  { kind: 'outside', what: 'a claude outside its terminals', names: ['claude (pid 42) works on PROJ-1 outside Workbench, in ~/ws/PROJ-1'], goes: false, why: 'Workbench never ends it: end it where it runs' },
+  { kind: 'jobs', what: '1 running job', names: ['Agent tab: Plan the worker change'], goes: true, live: true, busy: true, note: '1 Agent tab answer being written in its workspace' },
+  { kind: 'devenv', what: 'its hold on the dev lock', goes: true, live: true, note: 'the lock goes to the next waiter' },
+  { kind: 'chats', what: '1 Agent tab conversation', names: ['Why does the API retry?'], goes: true },
+  { kind: 'answering', what: '1 Agent tab conversation being answered', names: ['Plan the worker change'], goes: true, live: true, note: 'its answer is stopped first' },
+  { kind: 'review', what: 'a review of 3 comments (1 draft) and 1 round (1 queued)', goes: true, note: 'set aside in the ticket tool\'s backups first' },
+  { kind: 'marks', what: '1 board mark of its terminals', names: ['tmux:PROJ-1-sh-1'], goes: true, live: true },
+];
+
+test('what else a ticket leaves shows a line per kind, its names after its count, and live work stays while End sessions is off', () => {
+  assert.deepStrictEqual(endLines(BELONGINGS).map(l => [l.kind, l.goes, l.busy, l.why]), [
+    ['terminals', true, false, ''], ['outside', false, false, 'Workbench never ends it: end it where it runs'], ['jobs', true, true, ''],
+    ['devenv', true, false, ''], ['chats', true, false, ''], ['answering', true, false, ''], ['review', true, false, ''], ['marks', true, false, ''],
+  ]);
+  assert.strictEqual(endLines(BELONGINGS)[0].text, '2 terminals: PROJ-1-1, PROJ-1-sh-1');
+  assert.strictEqual(endLines(BELONGINGS)[6].text, 'a review of 3 comments (1 draft) and 1 round (1 queued)');
+  const kept = endLines(BELONGINGS, { live: false });
+  assert.deepStrictEqual(kept.filter(l => !l.goes).map(l => [l.kind, l.why]), [
+    ['terminals', END_KEPT], ['outside', 'Workbench never ends it: end it where it runs'], ['jobs', END_KEPT],
+    ['devenv', 'its sessions run on, and may still use it'], ['answering', 'End sessions is off, so its answer is written on'],
+    ['marks', 'kept with its terminals, which run on'],
+  ], 'what End sessions keeps says why, kind by kind; the other conversations go all the same');
+  assert.deepStrictEqual(Object.keys(END_KEPT_BY), ['devenv', 'answering', 'marks']);
+  assert.deepStrictEqual(endLines(null), []);
+  assert.deepStrictEqual(endLines([{ kind: 'x' }]), [], 'a kind without words shows nothing');
+});
+
+test('an outcome sums up what went, and what stayed with why, each kind one item of the list', () => {
+  const ended = BELONGINGS.map(b => (b.kind === 'devenv' ? { ...b, goes: false, why: 'tix lock revoke PROJ-1 --to none failed: the queue is busy' }
+    : b.kind === 'answering' ? { ...b, goes: false, why: 'End sessions is off, so its answer is written on' } : b));
+  assert.deepStrictEqual(endSummary(ended), {
+    went: 'ended 2 terminals, 1 running job, 1 Agent tab conversation, a review of 3 comments (1 draft) and 1 round (1 queued) and 1 board mark of its terminals',
+    kept: 'kept a claude outside its terminals (Workbench never ends it: end it where it runs); its hold on the dev lock (tix lock revoke PROJ-1 --to none failed: ' +
+      'the queue is busy); 1 Agent tab conversation being answered (End sessions is off, so its answer is written on)',
+  });
+  const waits = [{ kind: 'devenv', what: 'its place in the dev lock\'s queue (#1)', goes: true }, { kind: 'names', what: 'the numbering of its session names (PROJ-1-N)', goes: true }];
+  assert.strictEqual(endSummary(waits).went, 'ended its place in the dev lock\'s queue (#1) and the numbering of its session names (PROJ-1-N)',
+    'no comma inside a kind breaks the list');
+  assert.deepStrictEqual(endSummary([]), { went: '', kept: '' });
+});
+
+test('a row\'s plan and outcome list what else of the ticket goes, or stays and why', () => {
+  const dry = [{ cmd: 'tix clean PROJ-1 --dry-run', exitCode: 0, output: 'PROJ-1 clean would:\n  nothing to remove' }];
+  const line = { key: 'PROJ-1', ok: true, steps: dry, sessions: ['PROJ-1-1'], markDone: false, belongings: BELONGINGS.filter(b => b.kind !== 'jobs') };
+  assert.strictEqual(cleanupPlan(ticket('PROJ-1', 'done'), line).goes, 'nothing to remove\nkills PROJ-1-1\n' +
+    'keeps a claude outside its terminals: claude (pid 42) works on PROJ-1 outside Workbench, in ~/ws/PROJ-1 (Workbench never ends it: end it where it runs)\n' +
+    'ends its hold on the dev lock\nends 1 Agent tab conversation: Why does the API retry?\n' +
+    'ends 1 Agent tab conversation being answered: Plan the worker change\nends a review of 3 comments (1 draft) and 1 round (1 queued)\n' +
+    'ends 1 board mark of its terminals: tmux:PROJ-1-sh-1');
+  assert.strictEqual(cleanupOutcome(ticket('PROJ-1', 'done'), { key: 'PROJ-1', ok: true, markDone: true, belongings: [BELONGINGS[3], BELONGINGS[4]] }).text,
+    'Cleaned up and marked done; ended its hold on the dev lock and 1 Agent tab conversation');
 });
 
 test('a row names its lane as the Board does', () => {

@@ -292,6 +292,23 @@ func (a *walkAuto) follow(j *walkJob, key, fingerprint string) {
 	a.poke()
 }
 
+// has reports whether ticket key waits in the queue, or was tried.
+func (a *walkAuto) has(key string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, tried := a.state.Tried[key]
+	return tried || slices.Contains(a.state.Queue, key)
+}
+
+// forget takes ticket key out of the queue and forgets its tries, as for a ticket cleaned up.
+func (a *walkAuto) forget(key string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.state.Queue = slices.DeleteFunc(a.state.Queue, func(k string) bool { return k == key })
+	delete(a.state.Tried, key)
+	a.save()
+}
+
 // drop takes ticket key out of the queue.
 func (a *walkAuto) drop(key string) {
 	a.mu.Lock()

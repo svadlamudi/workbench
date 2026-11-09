@@ -57,7 +57,8 @@
       ['Clean up finished tickets', [['PROJ-12', 'checking', true, false], ['PROJ-11', 'checking', true, false], ['PROJ-13', 'checking', true, false]], true]);
     check('its line says what a cleanup removes, in the profile\'s words', text($('.cu-what', dialog())),
       'Each cleanup kills the ticket\'s idle terminals, then tix clean removes its space, the docs and captures in its ticket-docs with it, its worktrees, ' +
-      'and its branches once merged. Nothing is forced: a ticket it would refuse is left as it is.');
+      'and its branches once merged; what else the ticket left goes with it, as each row lists: its Agent tab conversations, its review (set aside first), ' +
+      'its editor drafts, a queued pull, its hold on the dev env. Nothing is forced: a ticket it would refuse, or with work running, is left as it is.');
     check('each row names its lane', rows().map(r => text($('.cu-lane', r))), ['Released', 'Done', 'Done']);
     await until(() => rows().every(r => r.dataset.state !== 'checking') && !ok().disabled);
     check('one dry run previews them all', sent(), [{ keys: ['PROJ-12', 'PROJ-11', 'PROJ-13'], dryRun: true }]);

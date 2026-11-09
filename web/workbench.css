@@ -109,6 +109,9 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
 .cv-pull.queued .cv-pull-label, .tb-pull.queued .cv-pull-label { color: var(--info-soft); }
 .tb-pull { gap: 5px; color: var(--text-dim); }
 .tb-pull:hover { color: var(--text); }
+/* Clean Up… in a ticket's workspace, at the right of the top bar: the ticket's Clean Up dialog */
+.tb-clean { gap: 5px; color: var(--text-dim); }
+.tb-clean:hover { color: var(--text); }
 @container changes (max-width: 299px) { .cv-pull-label { display: none; } }
 /* its dialog, as tall as Submit Review…: a row per repo with its facts, the strategies offered it as a
    segmented pair of radios (the inputs stay focusable under their labels), Push when done, and what

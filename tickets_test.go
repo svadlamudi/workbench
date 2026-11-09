@@ -1315,8 +1315,10 @@ func TestTicketsClean(t *testing.T) {
 	}
 
 	rec := call(t, e.mux, "POST", "/api/tickets/clean", map[string]any{"key": "T-4", "dryRun": true, "killSessions": true, "archive": true})
+	terminals := belonging{Kind: endTerminals, What: "2 terminals", Names: []string{"T-4-claude", "t-4-sh-1"}, Goes: true, Live: true, Busy: true,
+		Note: "T-4-claude is running sleep; t-4-sh-1 is running sleep"}
 	wantPreview := cleanPreview{OK: true, Steps: []cliStep{{Cmd: "ticket clean T-4 --dry-run", Output: "T-4 clean would:\n  web: delete merged branch me/T-4"}},
-		Sessions: []string{"T-4-claude", "t-4-sh-1"}}
+		Sessions: []string{"T-4-claude", "t-4-sh-1"}, Belongings: []belonging{terminals}}
 	if got := decode[cleanPreview](t, rec); !reflect.DeepEqual(got, wantPreview) {
 		t.Errorf("dry run = %+v", got)
 	}
@@ -1331,7 +1333,7 @@ func TestTicketsClean(t *testing.T) {
 		{Cmd: kill + "t-4-sh-1"},
 		{Cmd: "ticket clean T-4", Output: "T-4 cleaned:\n  web: delete merged branch me/T-4"},
 		{Cmd: "ticket archive T-4", Output: "T-4 archived to " + filepath.Join(e.tickets, "archive", "T-4.json")},
-	}}
+	}, Ended: []belonging{{Kind: endTerminals, What: "2 terminals", Names: terminals.Names, Goes: true, Live: true, Busy: true, Note: "killed"}}}
 	if got := decode[cleanResult](t, rec); !reflect.DeepEqual(got, want) {
 		t.Errorf("clean = %+v\nwant %+v", got, want)
 	}
@@ -1343,10 +1345,12 @@ func TestTicketsClean(t *testing.T) {
 	}
 
 	rec = call(t, e.mux, "POST", "/api/tickets/clean", map[string]any{"key": "T-1", "markDone": true})
+	// a terminal working in T-1's space stays, End sessions off, and so do the dev env lock and the jobs
 	want = cleanResult{OK: true, Killed: []string{}, Steps: []cliStep{
 		{Cmd: "ticket set T-1 status done", Output: "T-1: status=done"},
 		{Cmd: "ticket clean T-1", Output: "T-1 cleaned:\n  web: delete merged branch me/T-1"},
-	}}
+	}, Ended: []belonging{{Kind: endTerminals, What: "1 terminal", Names: []string{"other-sh-1"}, Live: true, Busy: true, Note: "other-sh-1 is running sleep",
+		Why: "End sessions is off, so it runs on"}}}
 	if got := decode[cleanResult](t, rec); !reflect.DeepEqual(got, want) {
 		t.Errorf("clean T-1 = %+v", got)
 	}

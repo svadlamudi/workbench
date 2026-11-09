@@ -59,8 +59,9 @@ type todoRefusal struct {
 
 // todoPreview is POST /api/tickets/todo's dry run: what `ticket clean KEY --reset --dry-run` says,
 // the terminals that end (todoTerminals), those of them not the ticket's but working in its space
-// (inSpace) and those at work (busy), which only stopBusy lets it kill, and a Jira ticket's issue as
-// Jira says it is now, while Jira is on; a no-ticket item has none.
+// (inSpace) and those at work (busy), which only stopBusy lets it kill, what else the ticket leaves,
+// which goes with it (belongings, ticketEnds.preview), and a Jira ticket's issue as Jira says it is
+// now, while Jira is on; a no-ticket item has none.
 type todoPreview struct {
 	cleanPreview
 	InSpace []string  `json:"inSpace"`
@@ -189,12 +190,17 @@ func todoRefused(t ledgerTicket, w workflow) *todoRefusal {
 	return nil
 }
 
-// previewTodo previews taking a ticket back to To Do, changing nothing.
+// previewTodo previews taking a ticket back to To Do, changing nothing. Its jobs at work count among
+// busy, as only stopBusy stops them.
 func (o *ticketOps) previewTodo(ctx context.Context, t ledgerTicket) todoPreview {
 	st := o.runCLI(ctx, "clean", t.Key, "--reset", "--dry-run")
 	sessions, inSpace, _ := o.todoTerminals(t.Key)
-	busy, _ := o.busyTerminals(ctx, sessions)
-	p := todoPreview{cleanPreview: cleanPreview{OK: st.ok(), Steps: []cliStep{st}, Sessions: append([]string{}, sessions...)},
+	ends := o.endsOf(ctx, t, sessions, inSpace, true)
+	busy := append(slices.Clone(ends.busy), ends.jobNames()...)
+	if busy == nil {
+		busy = []string{}
+	}
+	p := todoPreview{cleanPreview: cleanPreview{OK: st.ok(), Steps: []cliStep{st}, Sessions: append([]string{}, sessions...), Belongings: ends.preview(true)},
 		InSpace: append([]string{}, inSpace...), Busy: busy}
 	if !isNoTicketKey(t.Key) && o.jira.enabled() {
 		p.Jira = o.jira.openPreview(ctx, t.Key)
@@ -205,12 +211,15 @@ func (o *ticketOps) previewTodo(ctx context.Context, t ledgerTicket) todoPreview
 // backToTodo takes a ticket back to To Do, from its ledger entry as read under the CLI lock, which the
 // caller holds with the ticket's submit slot. Its steps, stopping at the first that fails:
 //  1. `clean KEY --reset --dry-run` again, then a look at what runs in the terminals that end
-//     (todoTerminals): a cleanup blocked without force, or a terminal at work without stopBusy, is a
-//     refusal, and nothing changed;
+//     (todoTerminals) and at its jobs (endsOf): a cleanup blocked without force, or a terminal or a
+//     job at work without stopBusy, is a refusal, and nothing changed;
 //  2. for a Jira key, while Jira is on, its issue back to the reopen status (toOpen); with Jira off
 //     the issue is left as it is;
-//  3. those terminals killed, as listed then, as their space goes;
-//  4. `clean KEY --reset`, with --force when asked and blocked;
+//  3. its jobs stopped, which res tells of at once, and those terminals killed, as listed then, as
+//     their space goes;
+//  4. `clean KEY --reset`, with --force when asked and blocked, then the rest of what the ticket
+//     leaves ended (endRest; the review set aside, which res's notes say, and what the reset left of
+//     the dev env lock given up);
 //  5. `archive KEY`, or for an nt- key `set KEY status todo`.
 //
 // Then it forgets what it kept of the ticket (forgetTodo), and of a Jira key the issue as read, the To
@@ -232,13 +241,14 @@ func (o *ticketOps) backToTodo(ctx context.Context, t ledgerTicket, force, stopB
 	if blocked && !force {
 		return res, &todoRefusal{Reason: todoBlocked, Detail: dry.Output}
 	}
-	names, _, err := o.todoTerminals(t.Key)
+	names, inSpace, err := o.todoTerminals(t.Key)
 	if err != nil {
 		step(cliStep{Cmd: "tmux list-panes -a", ExitCode: 1, Output: err.Error()})
 		return res, nil
 	}
-	if busy, detail := o.busyTerminals(ctx, names); len(busy) > 0 && !stopBusy {
-		return res, &todoRefusal{Reason: todoBusy, Detail: detail}
+	ends := o.endsOf(ctx, t, names, inSpace, true)
+	if work := ends.atWork(); (len(ends.busy) > 0 || work != "") && !stopBusy {
+		return res, &todoRefusal{Reason: todoBusy, Detail: strings.Join(slices.DeleteFunc([]string{ends.busyWhy, work}, func(s string) bool { return s == "" }), "; ")}
 	}
 	jira := !isNoTicketKey(t.Key)
 	if jira {
@@ -247,6 +257,7 @@ func (o *ticketOps) backToTodo(ctx context.Context, t ledgerTicket, force, stopB
 			return res, nil
 		}
 	}
+	res.Ended = o.stopJobs(ends)
 	if !o.killTodoTerminals(t.Key, &res.cleanResult) {
 		return res, nil
 	}
@@ -256,6 +267,15 @@ func (o *ticketOps) backToTodo(ctx context.Context, t ledgerTicket, force, stopB
 	}
 	if !run(clean...) {
 		return res, nil
+	}
+	o.endRest(ctx, ends, true, &res.cleanResult)
+	for _, b := range res.Ended {
+		switch {
+		case b.Kind == endReview && b.Note != "":
+			res.Notes = append(res.Notes, "The review of "+o.tilde(ends.space)+" is "+b.Note)
+		case b.Kind == endReview && b.Why != "":
+			res.Warnings = append(res.Warnings, "cannot forget the review of "+o.tilde(ends.space)+": "+b.Why)
+		}
 	}
 	off := []string{"set", t.Key, "status", statusTodo}
 	if jira {
@@ -341,28 +361,15 @@ func (o *ticketOps) killTodoTerminals(key string, res *cleanResult) bool {
 	return o.killNamed(names, res)
 }
 
-// forgetTodo forgets what Workbench kept of a ticket back in To Do, noting in res what it could not:
-// why a refresh could not close it out, and the review of its space, so that the ticket started again
-// begins a review of its own. A review holding comments or rounds is first set aside beside the
-// ticket tool's backups (<tickets_dir>/.backups/<KEY>-review-<time>.json), drafts never sent
-// included, which res's notes say. Then it tells the journal the ticket went back to To Do, which
-// tells its archive apart from a finished ticket's.
+// forgetTodo forgets what Workbench kept of a ticket back in To Do that endRest did not: why a refresh
+// could not close it out. Then it tells the journal the ticket went back to To Do, which tells its
+// archive apart from a finished ticket's, noting in res when it could not.
 func (o *ticketOps) forgetTodo(key string, res *todoResult) {
 	warn := func(what string, err error) {
 		slog.Warn(what, "ticket", key, "error", err)
 		res.Warnings = append(res.Warnings, o.tilde(what+": "+err.Error()))
 	}
 	o.setNote(key, "")
-	space := filepath.Join(filepath.Clean(o.s.cfg.spacesDir()), key)
-	if rv, ok := reviewsBySrv.Load(o.s); ok {
-		aside := filepath.Join(o.s.cfg.ticketsDir(), ticketBackups, key+"-review-"+o.now().Format(backupStamp)+".json")
-		switch kept, err := rv.(*reviews).forget(space, aside); {
-		case err != nil:
-			warn("cannot forget the review of "+space, err)
-		case kept:
-			res.Notes = append(res.Notes, o.tilde("The review of "+space+" is set aside in "+aside))
-		}
-	}
 	line := journalLine{At: rfc3339(o.now()), Kind: journalKindTicket, Key: journalStr(key), To: journalToDo}
 	if err := journalAppend(journalDir(o.s.cfg), line); err != nil {
 		warn("cannot write to the journal", err)

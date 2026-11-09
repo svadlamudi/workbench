@@ -108,7 +108,7 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 #topbar { grid-area: topbar; background: var(--toolbar-bg); border-bottom: 1px solid var(--divider); display: flex; align-items: center; justify-content: space-between; padding: 0 8px; gap: 8px; min-width: 0; container: topbar / inline-size; }
 /* A top bar the right panel narrows keeps its buttons: the project and branch names shrink, and the
    counts, the branch, the file's change buttons with the filter, then the base go, in that order */
-@container topbar (max-width: 1080px) { #chgCount, #chgReviewed, #tbStatus, #tbPull .cv-pull-label { display: none; } }
+@container topbar (max-width: 1080px) { #chgCount, #chgReviewed, #tbStatus, #tbPull .cv-pull-label, #tbClean .tb-clean-label { display: none; } }
 @container topbar (max-width: 760px) { #tbBranch { display: none; } }
 @container topbar (max-width: 640px) { #chgFile, #chgFilter { display: none; } }
 @container topbar (max-width: 440px) { #tbBase, #tbPull { display: none; } }

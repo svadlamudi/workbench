@@ -50,6 +50,9 @@ type cleanupLine struct {
 	Steps    []cliStep `json:"steps"`    // the dry run, or the cleanup's steps up to the first that failed
 	Sessions []string  `json:"sessions"` // a dry run's: the terminals its cleanup kills
 	Killed   []string  `json:"killed"`   // the terminals its cleanup killed, also when a later step failed
+	// a dry run's: what else the ticket leaves, which goes with it (ticketEnds.preview); a run's: what
+	// became of it, once the ticket tool's clean went through
+	Belongings []belonging `json:"belongings"`
 }
 
 // handleCleanup is POST /api/tickets/cleanup {keys, dryRun?}, as JSON (else 415; 400 for a body that
@@ -140,7 +143,7 @@ func (o *ticketOps) cleaningUp() []string {
 // holds the ticket's submit slot too, as a close-out does, and leaves the ticket alone while a submit
 // of it holds the slot.
 func (o *ticketOps) cleanupTicket(ctx context.Context, key string, dryRun bool) cleanupLine {
-	line := cleanupLine{Key: key, Steps: []cliStep{}, Sessions: []string{}, Killed: []string{}}
+	line := cleanupLine{Key: key, Steps: []cliStep{}, Sessions: []string{}, Killed: []string{}, Belongings: []belonging{}}
 	_ = o.lockCLI(ctx) // ctx does not end
 	defer o.unlockCLI()
 	t, _, err := o.ledgerEntry(key)
@@ -155,10 +158,13 @@ func (o *ticketOps) cleanupTicket(ctx context.Context, key string, dryRun bool) 
 	}
 	line.MarkDone = w.cleanupMarksDone(t)
 	if dryRun {
-		dry, names, reason := o.cleanUpCheck(ctx, t)
+		dry, ends, reason := o.cleanUpCheck(ctx, t)
 		line.OK, line.Reason, line.Steps = reason == "", reason, o.tildeSteps([]cliStep{dry})
-		if names != nil {
-			line.Sessions = names
+		if ends.terminals != nil {
+			line.Sessions = ends.terminals
+		}
+		if ends.key != "" {
+			line.Belongings = ends.preview(true)
 		}
 		return line
 	}
@@ -171,6 +177,9 @@ func (o *ticketOps) cleanupTicket(ctx context.Context, key string, dryRun bool) 
 	res := cleanResult{Steps: []cliStep{}, Killed: []string{}}
 	line.Reason = o.cleanUp(ctx, t, line.MarkDone, &res)
 	line.OK, line.Steps, line.Killed = line.Reason == "", o.tildeSteps(res.Steps), res.Killed
+	if res.Ended != nil {
+		line.Belongings = res.Ended
+	}
 	if line.OK {
 		slog.Info("cleaned up a finished ticket", "ticket", key, "marked done", line.MarkDone, "killed", res.Killed)
 	}

@@ -221,6 +221,39 @@ func (sb *sessionBoard) view() map[string]sessionMark {
 	return out
 }
 
+// marksOf lists the marks of the terminals named, by their ids tmux:<name>, sorted: those that end
+// with them, never another session's working where they did.
+func (sb *sessionBoard) marksOf(names []string) []string {
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	sb.load()
+	var ids []string
+	for _, name := range names {
+		if _, ok := sb.marks["tmux:"+name]; ok {
+			ids = append(ids, "tmux:"+name)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// unmark drops the marks of ids, as for the sessions of a ticket cleaned up, saving the file; a change
+// the file does not take is undone.
+func (sb *sessionBoard) unmark(ids []string) error {
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	sb.load()
+	was := maps.Clone(sb.marks)
+	for _, id := range ids {
+		delete(sb.marks, id)
+	}
+	if err := sb.save(); err != nil {
+		sb.marks = was
+		return err
+	}
+	return nil
+}
+
 // load reads the marks, once. A file that does not parse counts as none, and so does a mark of any
 // other state.
 func (sb *sessionBoard) load() {

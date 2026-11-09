@@ -680,6 +680,50 @@ func (a *agents) forget(c *agentConv) {
 	}
 }
 
+// ofWorkspace lists the conversations of the workspace at root, whose turn runs being running, the one
+// updated last first.
+func (a *agents) ofWorkspace(root string) []agentSummary {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []agentSummary{}
+	for _, c := range a.conversations() {
+		if !fixedScope(c.Scope) && c.Root == root {
+			out = append(out, c.summary(a.running[c.ID] != nil))
+		}
+	}
+	slices.SortFunc(out, func(x, y agentSummary) int { return cmp.Or(y.Updated.Compare(x.Updated), strings.Compare(x.ID, y.ID)) })
+	return out
+}
+
+// stopTurns stops the turns running in the conversations ids, as POST /api/agent/stop does.
+func (a *agents) stopTurns(ids []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, id := range ids {
+		if j := a.running[id]; j != nil {
+			j.cancel()
+		}
+	}
+}
+
+// drop deletes the conversations ids, a turn running in one stopped first, as POST /api/agent/delete
+// does.
+func (a *agents) drop(ids []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	convs := a.conversations()
+	for _, id := range ids {
+		c := convs[id]
+		if c == nil {
+			continue
+		}
+		if j := a.running[id]; j != nil {
+			j.cancel()
+		}
+		a.forget(c)
+	}
+}
+
 // prune deletes the conversations updated longest ago beyond maxConvs in a scope and beyond maxKept
 // in all, leaving those whose turn runs. The caller holds a.mu.
 func (a *agents) prune() {

@@ -79,6 +79,28 @@ func (c *nameCounts) next(base string, inUse []string) (string, error) {
 	return name, nil
 }
 
+// has reports whether a count is kept for base.
+func (c *nameCounts) has(base string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	_, ok := c.counts[nameStem(base)]
+	return ok
+}
+
+// forget drops the count of base, as for a ticket cleaned up, saving the counts.
+func (c *nameCounts) forget(base string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	stem := nameStem(base)
+	if _, ok := c.counts[stem]; !ok {
+		return nil
+	}
+	delete(c.counts, stem)
+	return c.save()
+}
+
 // load reads the counts, once. A file that does not parse counts as none: the names in use still
 // keep a name from being given out twice while its session lives.
 func (c *nameCounts) load() {

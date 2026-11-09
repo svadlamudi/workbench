@@ -531,6 +531,23 @@ func (rv *reviews) forget(ws, aside string) (kept bool, err error) {
 	return kept, nil
 }
 
+// count is what a workspace's review holds, nil when it has none or one holding nothing.
+func (rv *reviews) count(ws string) *reviewCount {
+	rv.mu.Lock()
+	defer rv.mu.Unlock()
+	r := rv.load(ws)
+	if r == nil || len(r.Comments) == 0 && len(r.Rounds) == 0 {
+		return nil
+	}
+	c := &reviewCount{comments: len(r.Comments), rounds: len(r.Rounds), queued: len(r.queuedRounds())}
+	for _, cm := range r.Comments {
+		if cm.Status == reviewDraft {
+			c.drafts++
+		}
+	}
+	return c
+}
+
 func (rv *reviews) stamp() time.Time { return rv.now().UTC().Truncate(time.Second) }
 
 // clone copies a review to change, sharing nothing the copy's changes touch.

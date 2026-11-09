@@ -640,36 +640,43 @@ func (o *ticketOps) closeOutSteps(ctx context.Context, t ledgerTicket) (killed [
 }
 
 // cleanUpCheck makes the checks of a close-out, changing nothing: `ticket clean KEY --dry-run` must
-// find nothing blocking the cleanup, and the ticket's terminals must all be killable
-// (killableTerminals). It returns the dry run, the terminals the cleanup kills and, when the ticket
-// cannot be cleaned up now, why.
-func (o *ticketOps) cleanUpCheck(ctx context.Context, t ledgerTicket) (dry cliStep, names []string, reason string) {
+// find nothing blocking the cleanup, the ticket's terminals must all be killable (killableTerminals)
+// and none of its jobs at work (ticketEnds.atWork). It returns the dry run, what the ticket leaves
+// (endsOf: its terminals the cleanup kills among it) and, when the ticket cannot be cleaned up now,
+// why.
+func (o *ticketOps) cleanUpCheck(ctx context.Context, t ledgerTicket) (dry cliStep, ends ticketEnds, reason string) {
 	dry = o.runCLI(ctx, "clean", t.Key, "--dry-run")
 	if reason = o.cleanBlocked(dry, t.Key); reason != "" {
-		return dry, nil, reason
+		return dry, ticketEnds{}, reason
 	}
-	names, reason = o.killableTerminals(ctx, t)
-	return dry, names, reason
+	names, reason := o.killableTerminals(ctx, t)
+	if reason != "" {
+		return dry, ticketEnds{}, reason
+	}
+	ends = o.endsOf(ctx, t, names, nil, false)
+	return dry, ends, ends.atWork()
 }
 
 // cleanUp cleans a ticket up as a close-out does, the refresh's and the Board's Clean up: once
 // cleanUpCheck finds nothing in the way, the ticket's terminals are killed and `ticket clean KEY`
-// runs (cleanStep), then with markDone `ticket set KEY status done`, stopping at the first step that
-// fails. It kills nothing while the cleanup would refuse, something runs in one of the terminals or a
-// claude works on the ticket elsewhere. It adds the steps it ran and the terminals it killed to res,
-// and answers why the ticket was not cleaned up (and marked done), "" when it was.
+// runs (cleanStep), then the rest of what the ticket leaves ends (endRest), then with markDone `ticket
+// set KEY status done`, stopping at the first step that fails. It kills nothing while the cleanup would
+// refuse, something runs in one of the terminals or its jobs, or a claude works on the ticket
+// elsewhere. It adds the steps it ran, the terminals it killed and what else ended to res, and answers
+// why the ticket was not cleaned up (and marked done), "" when it was.
 func (o *ticketOps) cleanUp(ctx context.Context, t ledgerTicket, markDone bool, res *cleanResult) string {
-	dry, names, reason := o.cleanUpCheck(ctx, t)
+	dry, ends, reason := o.cleanUpCheck(ctx, t)
 	res.Steps = append(res.Steps, dry)
 	if reason != "" {
 		return reason
 	}
-	if !o.killNamed(names, res) {
+	if !o.killNamed(ends.terminals, res) {
 		return "cannot kill its terminals: " + blockedText(res.Steps[len(res.Steps)-1].Output)
 	}
 	if st := o.cleanStep(ctx, t.Key, false, res); !st.ok() {
 		return blockedText(o.failure(st, t.Key))
 	}
+	o.endRest(ctx, ends, true, res)
 	if !markDone {
 		return ""
 	}
@@ -753,13 +760,7 @@ func (o *ticketOps) killableTerminals(ctx context.Context, t ledgerTicket) ([]st
 		return nil, work[i]
 	}
 	if p := o.outsideClaude(procs, own, t, reg.parent); p != nil {
-		where := "outside Workbench"
-		if i := slices.IndexFunc(panes, func(pane tmuxPane) bool {
-			return pane.PanePID > 1 && (pane.PanePID == p.PID || pane.PanePID == reg.parent(p.PID))
-		}); i >= 0 {
-			where = "in " + panes[i].Session
-		}
-		return nil, fmt.Sprintf("claude (pid %d) works on %s %s, in %s", p.PID, t.Key, where, o.tilde(p.CWD))
+		return nil, o.claudeElsewhere(p, panes, t.Key, reg.parent)
 	}
 	return names, ""
 }
@@ -1228,19 +1229,24 @@ func (o *ticketOps) invalidate() {
 
 // ---- cleanup, status and archive ----
 
-// cleanResult is what POST /api/tickets/clean did, in order, stopping at the first step that failed.
+// cleanResult is what POST /api/tickets/clean did, in order, stopping at the first step that failed,
+// and what else of the ticket ended: once the ticket tool's clean went through, all it left (endRest),
+// else the jobs it stopped before the step that failed (stopJobs).
 type cleanResult struct {
-	OK     bool      `json:"ok"`
-	Steps  []cliStep `json:"steps"`
-	Killed []string  `json:"killed"` // the tmux sessions killed
+	OK     bool        `json:"ok"`
+	Steps  []cliStep   `json:"steps"`
+	Killed []string    `json:"killed"`          // the tmux sessions killed
+	Ended  []belonging `json:"ended,omitempty"` // what else the ticket left, and what became of it
 }
 
-// cleanPreview is a dry run: what `ticket clean --dry-run` would do, and the tmux sessions
-// killSessions would kill.
+// cleanPreview is a dry run: what `ticket clean --dry-run` would do, the tmux sessions killSessions
+// would kill (todoTerminals: its own and any other working in its space), and what else the ticket
+// leaves, which goes with it (ticketEnds.preview).
 type cleanPreview struct {
-	OK       bool      `json:"ok"`
-	Steps    []cliStep `json:"steps"`
-	Sessions []string  `json:"sessions"`
+	OK         bool        `json:"ok"`
+	Steps      []cliStep   `json:"steps"`
+	Sessions   []string    `json:"sessions"`
+	Belongings []belonging `json:"belongings"`
 }
 
 func (o *ticketOps) handleClean(w http.ResponseWriter, r *http.Request) {
@@ -1273,17 +1279,28 @@ func (o *ticketOps) handleClean(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := context.WithoutCancel(r.Context()) // a client that leaves does not stop a cleanup halfway
 	if dryRun {
-		sessions, _ := o.ticketSessions(t.Key)
+		sessions, inSpace, _ := o.todoTerminals(t.Key)
 		st := o.runCLI(ctx, "clean", t.Key, "--dry-run")
-		writeJSON(w, cleanPreview{OK: st.ok(), Steps: []cliStep{st}, Sessions: append([]string{}, sessions...)})
+		ends := o.endsOf(ctx, t, sessions, inSpace, false)
+		writeJSON(w, cleanPreview{OK: st.ok(), Steps: []cliStep{st}, Sessions: append([]string{}, sessions...), Belongings: ends.preview(true)})
 		return
 	}
+	held, free := o.claimSubmit(t.Key, t.Key+" is being cleaned up")
+	if !free {
+		httpErr(w, http.StatusConflict, errors.New(held))
+		return
+	}
+	defer o.releaseSubmit(t.Key)
 	writeJSON(w, o.clean(ctx, t, killSessions, markDone, archive, force))
 }
 
-// clean marks the ticket done and kills its sessions when asked, runs `ticket clean` (cleanStep, with
-// --force, which backs up and discards what blocks it, when asked), then archives it when asked,
-// stopping at the first step that fails.
+// clean marks the ticket done and, when asked, ends its live work (its terminals, its own and any
+// other working in its space as todoTerminals lists them, and its jobs, at work or not, which the
+// answer tells of at once), runs `ticket clean` (cleanStep, with --force, which backs up and discards
+// what blocks it, when asked), ends the rest of what the ticket leaves (endRest: its dev env lock too
+// once nothing of it is live), then archives it when asked, stopping at the first step that fails. The
+// caller holds the ticket's submit slot, so that no review round or pull is sent to its sessions
+// meanwhile.
 func (o *ticketOps) clean(ctx context.Context, t ledgerTicket, killSessions, markDone, archive, force bool) cleanResult {
 	res := cleanResult{Steps: []cliStep{}, Killed: []string{}}
 	run := func(args ...string) bool {
@@ -1294,12 +1311,23 @@ func (o *ticketOps) clean(ctx context.Context, t ledgerTicket, killSessions, mar
 	if markDone && t.Status != "merged" && t.Status != "done" && !run("set", t.Key, "status", "done") {
 		return res
 	}
-	if killSessions && !o.killSessions(t.Key, &res) {
+	names, inSpace, err := o.todoTerminals(t.Key)
+	if err != nil {
+		res.Steps = append(res.Steps, cliStep{Cmd: "tmux list-panes -a", ExitCode: 1, Output: err.Error()})
 		return res
+	}
+	ends := o.endsOf(ctx, t, names, inSpace, false)
+	live := killSessions || ends.quiet()
+	if killSessions {
+		if !o.killNamed(ends.terminals, &res) {
+			return res
+		}
+		res.Ended = o.stopJobs(ends)
 	}
 	if !o.cleanStep(ctx, t.Key, force, &res).ok() {
 		return res
 	}
+	o.endRest(ctx, ends, live, &res)
 	if archive && !run("archive", t.Key) {
 		return res
 	}
@@ -1326,17 +1354,6 @@ func (o *ticketOps) ticketSessions(key string) ([]string, error) {
 	}
 	slices.Sort(names)
 	return names, nil
-}
-
-// killSessions kills the ticket's tmux sessions, adding a step for each; false when one could not
-// be killed.
-func (o *ticketOps) killSessions(key string, res *cleanResult) bool {
-	names, err := o.ticketSessions(key)
-	if err != nil {
-		res.Steps = append(res.Steps, cliStep{Cmd: "tmux list-panes -a", ExitCode: 1, Output: err.Error()})
-		return false
-	}
-	return o.killNamed(names, res)
 }
 
 // killNamed kills the named tmux sessions, adding a step for each, until one cannot be killed; one

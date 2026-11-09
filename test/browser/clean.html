@@ -56,7 +56,9 @@ window.CB = {
 // GET /api/dashboard: tickets in In Review, each but SBX-42 keeping its space, a worktree and its
 // claude's terminal on this machine, SBX-42 nothing; SBX-46 for a drop on Done, SBX-48, SBX-50 and
 // SBX-51 for a dialog closed while the move runs, SBX-49 and SBX-52 for one left open as the refresh
-// closes the ticket out.
+// closes the ticket out; SBX-53, done, for Clean Up from its workspace, whose dry run lists what else
+// it leaves (ENDS), an Agent tab answer being written among it, and whose clean says what went and what
+// stayed (ENDED), its dev env lock left as its command failed.
 const ago = min => new Date(Date.now() - min * 60000).toISOString();
 const kept = key => ({ space: { path: '/ws/' + key, exists: true, repos: ['web'] }, local: { space: true, worktrees: ['/ws/' + key + '/web'], branches: ['web:me/' + key] },
   repos: [{ name: 'web', branch: 'me/' + key, worktree: '/ws/' + key + '/web', worktreeExists: true, inSpace: true, pr: { url: 'https://github.com/acme/web/pull/7', number: 7, state: 'OPEN' } }],
@@ -67,8 +69,25 @@ const ticket = (key, extra = {}) => ({ key, title: 'Work on ' + key, status: 'in
   repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, local: { space: false, worktrees: [], branches: [] }, ...extra });
 window.DASHBOARD = {
   generatedAt: ago(0), refreshEvery: 0, epics: [], sessions: [], todo: { ok: true, checked: ago(2), issues: [] }, untracked: { checked: ago(2), issues: [] },
-  tickets: ['SBX-41', 'SBX-43', 'SBX-44', 'SBX-45', 'SBX-46', 'SBX-47', 'SBX-48', 'SBX-49', 'SBX-50', 'SBX-51', 'SBX-52'].map(k => ticket(k, kept(k))).concat([ticket('SBX-42')]),
+  tickets: ['SBX-41', 'SBX-43', 'SBX-44', 'SBX-45', 'SBX-46', 'SBX-47', 'SBX-48', 'SBX-49', 'SBX-50', 'SBX-51', 'SBX-52'].map(k => ticket(k, kept(k))).concat([ticket('SBX-42'),
+    ticket('SBX-53', { ...kept('SBX-53'), status: 'done', column: 'done', completed: '2026-10-29', flags: ['cleanup'] })]),
 };
+window.ENDS = [
+  { kind: 'terminals', what: '1 terminal', names: ['SBX-53-claude'], goes: true, live: true },
+  { kind: 'jobs', what: '1 running job', names: ['Agent tab: Why does the worker retry?'], goes: true, live: true, busy: true, note: '1 Agent tab answer being written in its workspace' },
+  { kind: 'devenv', what: 'its hold on the dev lock', goes: true, live: true, note: 'the lock goes to the next waiter' },
+  { kind: 'review', what: 'a review of 2 comments (1 draft)', goes: true, note: 'set aside in the ticket tool\'s backups first' },
+  { kind: 'chats', what: '1 Agent tab conversation', names: ['Plan the worker change'], goes: true },
+  { kind: 'answering', what: '1 Agent tab conversation being answered', names: ['Why does the worker retry?'], goes: true, live: true, note: 'its answer is stopped first' },
+];
+window.ENDED = [
+  { kind: 'terminals', what: '1 terminal', names: ['SBX-53-claude'], goes: true, live: true, note: 'killed' },
+  { kind: 'jobs', what: '1 running job', names: ['Agent tab: Why does the worker retry?'], goes: true, live: true, busy: true, note: 'stopped' },
+  { kind: 'devenv', what: 'its hold on the dev lock', goes: false, why: 'tix lock revoke SBX-53 --to none failed: the queue is busy' },
+  { kind: 'review', what: 'a review of 2 comments (1 draft)', goes: true, note: 'set aside in ~/tickets/.backups/SBX-53-review-20261030-120000.json' },
+  { kind: 'chats', what: '1 Agent tab conversation', names: ['Plan the worker change'], goes: true, note: 'deleted' },
+  { kind: 'answering', what: '1 Agent tab conversation being answered', names: ['Why does the worker retry?'], goes: true, live: true, note: 'its answer stopped, then deleted' },
+];
 async function api(path) {
   if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
   throw new Error('no route ' + path);
@@ -90,12 +109,15 @@ window.fetch = async (url, opts = {}) => {
   POSTS.push({ path, body });
   if (path === 'tickets/clean' && body.dryRun) {
     await new Promise(go => DRY.held.push(go));
-    return json({ ok: true, steps: [{ cmd: `tix clean ${body.key} --dry-run`, exitCode: 0, output: PLAN(body.key) }], sessions: [body.key + '-claude'] });
+    return json({ ok: true, steps: [{ cmd: `tix clean ${body.key} --dry-run`, exitCode: 0, output: PLAN(body.key) }], sessions: [body.key + '-claude'],
+      ...(body.key === 'SBX-53' ? { belongings: ENDS } : {}) });
   }
   if (path === 'tickets/clean') {
     return json({ ok: true, killed: body.killSessions ? [body.key + '-claude'] : [],
+      ...(body.key === 'SBX-53' ? { ended: ENDED } : {}),
       steps: [...(body.killSessions ? [{ cmd: `tmux -L dtk kill-session -t ${body.key}-claude`, exitCode: 0, output: '' }] : []),
-        { cmd: `tix clean ${body.key}`, exitCode: 0, output: PLAN(body.key).replace('clean would:', 'cleaned:') }] });
+        { cmd: `tix clean ${body.key}`, exitCode: 0, output: PLAN(body.key).replace('clean would:', 'cleaned:') },
+        ...(body.key === 'SBX-53' ? [{ cmd: 'tix lock revoke SBX-53 --to none', exitCode: 1, output: 'tix: the queue is busy' }] : [])] });
   }
   if (path === 'tickets/status') {
     const how = MOVES[body.key] || 'ok', step = (exitCode, output, statuses) => ({ cmd: `twg jira workitem get ${body.key} --fields status -o json`, exitCode, output, statuses });
