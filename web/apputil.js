@@ -11,7 +11,8 @@ const apputil = (() => {
 
   // appKey is the action app.js's window key handler runs for a keydown outside terminals and the
   // dashboard (CB.chords and double Shift had their turn), '' for a key it leaves alone. scope is
-  // CB.editor.keyScope of the target: in an editor ('edit') only the finder's chords are the app's,
+  // CB.editor.keyScope of the target: in an editor ('edit') only the keys that open the palette on a
+  // scope are the app's (Go to File and Recent Files: 'files' and 'recent'; Go to Symbol: 'symbols'),
   // Monaco and the editor actions take the rest; in the text of a read-only editor ('read') the
   // single-letter review keys work as well, as nothing types there. input: the target is a field
   // that types; modal: a dialog is open; tour: a walkthrough shows; preview: the focus is in a
@@ -22,9 +23,9 @@ const apputil = (() => {
   function appKey(e, { scope = '', input = false, modal = false, tour = false, preview = false, doc = false } = {}) {
     const mod = !!(e.ctrlKey || e.metaKey), alt = !!e.altKey, shift = !!e.shiftKey;
     const key = String(e.key || ''), k = key.toLowerCase(), dir = ARROWS[key];
-    const finder = mod && !alt && (k === 'p' || (shift && k === 'n')) ? 'files' : mod && !alt && !shift && k === 'e' ? 'recent' : '';
+    const palette = !mod || alt ? '' : k === 'p' ? 'files' : shift && k === 'n' ? 'symbols' : !shift && k === 'e' ? 'recent' : '';
     if (scope) {
-      if (finder) return finder;
+      if (palette) return palette;
       if (scope !== 'read' || mod || alt || modal) return '';
       if (e.code === 'KeyX' || e.code === 'KeyY') return shift ? 'toggleFileReviewed' : 'toggleReviewed';
       if (!shift && e.code === 'KeyU') return 'filter';
@@ -36,7 +37,7 @@ const apputil = (() => {
     if (mod && alt && k === 'b') return 'implementation';
     if (mod && shift && k === 'b') return 'typeDefinition';
     if (mod && k === 'b') return 'declaration';
-    if (finder) return finder;
+    if (palette) return palette;
     if (mod && !alt && !shift && k === 's') return 'save';
     if (mod && key === 'F12') return 'structure';
     if (key === 'F8' && !mod && !alt && tour) return shift ? 'prevStep' : 'nextStep';
@@ -325,9 +326,10 @@ const apputil = (() => {
     return title && title !== 'Walkthrough' ? `Walkthrough: ${title} · ${at}` : `Walkthrough · ${at}`;
   }
 
-  // structureBest is the entry of the File Structure list a query selects, names being those it
-  // shows, in outline order: the name typed, or a method's name after its receiver, in the case
-  // typed, then in any case; then a name it starts, alike; the first of the best, else the first.
+  // structureBest is the entry of the File Structure list (the palette's @ scope) a query selects,
+  // names being those it shows, in outline order: the name typed, or a method's name after its
+  // receiver, in the case typed, then in any case; then a name it starts, alike; the first of the
+  // best, else the first.
   function structureBest(names, query) {
     const q = String(query || ''), ql = q.toLowerCase();
     let best = 0, top = 0;

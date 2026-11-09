@@ -340,7 +340,11 @@ test('chips: the board\'s, and a workspace\'s by what it has', () => {
   assert.deepStrictEqual(a.chips('web', { file: 'x.go' }).map(c => c.ask), ['Summarize my changes', 'Review my changes', 'Explain this file']);
 });
 
-test('says what a new chat\'s agent reads beside the board and Today: Jira and GitHub while each is on', () => {
+test('says what a new chat\'s agent reads beside the board, Today and a workspace: Jira and GitHub while each is on, but in a task space', () => {
+  assert.strictEqual(a.emptyText('proj-12', 'Claude'),
+    "Claude reads the workspace's changes, its ticket, the file you have open, Jira and GitHub, and proposes actions as cards, there too. Nothing changes until you apply one.");
+  assert.strictEqual(a.emptyText('task-rfc', 'Codex', { taskSpace: true }),
+    "Codex reads the workspace's changes, its ticket and the file you have open, and proposes actions as cards. Nothing changes until you apply one.");
   assert.strictEqual(a.emptyText('board', 'Claude'),
     'Claude reads the board, the ledger and the plans behind it, Jira and GitHub, and proposes changes as cards, there too. Nothing changes until you apply one.');
   assert.strictEqual(a.emptyText('today', 'Codex'),
@@ -354,6 +358,10 @@ test('says what a new chat\'s agent reads beside the board and Today: Jira and G
   assert.ok(a.emptyText('today', 'Claude').startsWith('Claude reads the Today page as you see it, the board and Jira, tells you'));
   P.set({ ...ON, features: { ...ON.features, jira: false } });
   assert.strictEqual(a.emptyText('board', 'Claude'), 'Claude reads the board, the ledger, the plans behind it and GitHub, and proposes changes as cards, there too. Nothing changes until you apply one.');
+  assert.strictEqual(a.emptyText('proj-12', 'Claude'),
+    "Claude reads the workspace's changes, its ticket, the file you have open and GitHub, and proposes actions as cards, there too. Nothing changes until you apply one.");
+  P.set(OFF);
+  assert.strictEqual(a.emptyText('proj-12', 'Claude'), "Claude reads the workspace's changes, its ticket and the file you have open, and proposes actions as cards. Nothing changes until you apply one.");
 });
 
 test('checks a workspace\'s actions against its root and its ticket', () => {
@@ -374,6 +382,9 @@ test('checks a workspace\'s actions against its root and its ticket', () => {
   for (const raw of bad) assert.ok(a.checkAction(raw, ws).error, JSON.stringify(raw));
   assert.strictEqual(a.checkAction({ action: 'attach', key: 'PROJ-12' }, { ...ws, key: '' }).error, 'This workspace has no ticket');
   assert.strictEqual(a.checkAction({ action: 'set_status', key: 'PROJ-13', status: 'parked' }, ws).error, "PROJ-13 is not this workspace's ticket, PROJ-12");
+  // its writes may name another issue, as the board's do, in a workspace of no ticket too
+  assert.deepStrictEqual(a.checkAction({ action: 'jira_link', key: 'proj-12', target: 'PROJ-13', type: 'Blocks' }, ws), { action: { action: 'jira_link', key: 'PROJ-12', target: 'PROJ-13', type: 'Blocks' } });
+  assert.deepStrictEqual(a.checkAction({ action: 'jira_comment', key: 'PROJ-7', body: 'Blocked by PROJ-12' }, { ...ws, key: '' }).action, { action: 'jira_comment', key: 'PROJ-7', body: 'Blocked by PROJ-12' });
   // the board takes none of them
   assert.ok(a.checkAction({ action: 'open_file', path: 'a.go' }).error);
   assert.ok(a.checkAction({ action: 'open_review', path: 'a.go' }, { scope: 'board' }).error);
@@ -688,7 +699,7 @@ test('a question proposes nothing: its cb-action blocks stay code', () => {
   assert.deepStrictEqual(a.checkAction({ action: 'open_file', path: 'api/main.go' }, ctx), { error: 'Workbench offers no action "open_file" in this chat' });
 });
 
-// ---- writes to Jira and GitHub, which the board's and Today's agents propose
+// ---- writes to Jira and GitHub, which the board's, Today's and a workspace's agents propose
 
 const WRITES = ['jira_create', 'jira_update', 'jira_transition', 'jira_comment', 'jira_link',
   'gh_pr_comment', 'gh_pr_ready', 'gh_pr_reviewers', 'gh_pr_edit', 'gh_run_rerun', 'gh_pr_review'];
@@ -846,7 +857,7 @@ test('checks and normalizes the GitHub actions, and refuses what botches them, s
   }
 });
 
-test('offers the writes beside the board and Today only: never in a workspace, a task space or a question', () => {
+test('offers the writes beside the board, Today and a workspace alike: never in a task space or a question', () => {
   const someOf = { jira_create: { project: 'PROJ', type: 'Task', summary: 'x' }, jira_update: { key: 'PROJ-1', priority: 'High' }, jira_transition: { key: 'PROJ-1', to: 'Done' },
     jira_comment: { key: 'PROJ-1', body: 'x' }, jira_link: { key: 'PROJ-1', target: 'PROJ-2', type: 'Relates' }, gh_pr_comment: { repo: 'o/r', number: 1, body: 'x' },
     gh_pr_ready: { repo: 'o/r', number: 1 }, gh_pr_reviewers: { repo: 'o/r', number: 1, add: ['alice'] }, gh_pr_edit: { repo: 'o/r', number: 1, title: 't' },
@@ -854,8 +865,10 @@ test('offers the writes beside the board and Today only: never in a workspace, a
   assert.deepStrictEqual(Object.keys(someOf), WRITES);
   for (const name of WRITES) {
     const raw = { action: name, ...someOf[name] };
-    for (const ctx of [{}, { scope: 'board' }, { scope: 'today' }]) assert.ok(a.checkAction(raw, ctx).action, `${name} beside ${ctx.scope || 'the board'}`);
-    for (const ctx of [{ scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-1' }, { scope: 'task-rfc', root: '/w/task-rfc', key: '', taskSpace: true }, { scope: 'board', question: true }]) {
+    for (const ctx of [{}, { scope: 'board' }, { scope: 'today' }, { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12' }, { scope: 'web', root: '/src/web', key: '' }]) {
+      assert.deepStrictEqual(a.checkAction(raw, ctx).action, a.checkAction(raw).action, `${name} beside ${ctx.scope || 'the board'}`);
+    }
+    for (const ctx of [{ scope: 'task-rfc', root: '/w/task-rfc', key: '', taskSpace: true }, { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12', question: true }, { scope: 'board', question: true }]) {
       assert.strictEqual(a.checkAction(raw, ctx).error, `Workbench offers no action "${name}" in this chat`, `${name} in ${JSON.stringify(ctx)}`);
     }
     assert.strictEqual(a.isWrite({ action: name }), true);
@@ -968,6 +981,11 @@ test('a card offers no Apply where GitHub or Workbench would refuse it, saying w
     [{ action: 'jira_comment', key: 'PROJ-1', body: 'x' }, ''],
   ];
   for (const [action, want] of cases) assert.strictEqual(a.cardRefusal(action, ctx), want, JSON.stringify(action));
+  const ws = { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12', targetOf };
+  assert.strictEqual(a.cardRefusal({ action: 'gh_pr_comment', repo: 'acme/website', number: 12, body: 'x' }, ws),
+    "From a workspace's Agent tab, Workbench only writes to that workspace's repos: those of the pull requests its ticket's ledger entry records and of the clones it works in; acme/website is neither",
+    'a workspace\'s card, in ghwrite.go\'s words');
+  assert.strictEqual(a.cardRefusal(cases[0][0], ws), 'GitHub does not let you approve your own pull request');
   const own = cases[0][0];
   for (const t of [{ pending: true }, { error: 'gh: no' }, { known: true, pr: { error: 'gh: no' } }]) assert.strictEqual(a.cardRefusal(own, { targetOf: () => t }), '', 'nothing read refuses nothing');
   assert.strictEqual(a.cardRefusal(own), '', 'nor where nothing reads');

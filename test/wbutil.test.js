@@ -449,3 +449,19 @@ test('the + menu offers a PR\'s workspace while GitHub is on, and work with no t
     assert.strictEqual(w.newTicketTitle(), 'Start Claude Code on the built-in ticket prompt for a Jira ticket', 'no ticket tool: no work with no ticket');
   } finally { P.reset(); }
 });
+
+test('the terminal\'s Clear History is Ctrl+L, by the key code xterm.js sends as Ctrl+L, with no other modifier, never while composing', () => {
+  // k is a keydown of the key at QWERTY's code place typing key, its keyCode as Chrome gives it
+  const k = (code, mods = {}, key = code.slice(-1).toLowerCase()) => ({ code, key, keyCode: /^[a-z]$/.test(key) ? key.toUpperCase().charCodeAt(0) : code.slice(-1).charCodeAt(0), ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
+  assert.strictEqual(w.clearKey(k('KeyL', { ctrlKey: true })), true);
+  assert.strictEqual(w.clearKey(k('KeyL', { ctrlKey: true }, 'д')), true, 'a layout of other letters: the key in QWERTY\'s L place, as xterm.js takes it');
+  assert.strictEqual(w.clearKey(k('KeyP', { ctrlKey: true }, 'l')), true, 'Dvorak\'s L, in QWERTY\'s P place: its Ctrl+L, which xterm.js sends as \\x0c');
+  assert.strictEqual(w.clearKey(k('KeyL', { ctrlKey: true }, 'n')), false, 'Dvorak\'s N, in QWERTY\'s L place: a shell\'s Ctrl+N, which empties no history');
+  for (const e of [k('KeyL'), k('KeyL', { metaKey: true }), k('KeyL', { ctrlKey: true, shiftKey: true }), k('KeyL', { ctrlKey: true, altKey: true }), k('KeyL', { ctrlKey: true, metaKey: true }), k('KeyK', { ctrlKey: true }), k('KeyL', { ctrlKey: true, isComposing: true })]) {
+    assert.strictEqual(w.clearKey(e), false, JSON.stringify(e));
+  }
+  assert.strictEqual(w.clearKey(null), false);
+  // xterm.js, as vendored, sends Ctrl and a letter by the key code (keyCode − 64: 76 is \x0c)
+  const xterm = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'web', 'vendor', 'xterm-6.0.0.js'), 'utf8');
+  assert.match(xterm, /(\w)\.keyCode>=65&&\1\.keyCode<=90\?(\w)\.key=String\.fromCharCode\(\1\.keyCode-64\)/, 'the vendored xterm.js maps Ctrl+letter by keyCode');
+});

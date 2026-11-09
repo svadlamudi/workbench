@@ -337,24 +337,9 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 .msep { height: 1px; background: var(--border); margin: 5px 4px; }
 .toast { position: fixed; z-index: 60; left: 50%; bottom: 40px; transform: translateX(-50%); background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); color: var(--text); padding: 8px 14px; border-radius: 6px; box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 50%, transparent); }
 
-/* modal (finder, add project, help) */
+/* modal (add project, help, the dialogs) */
 .modal-back { position: fixed; inset: 0; z-index: 45; background: color-mix(in srgb, var(--shadow) 25%, transparent); }
 .modal { position: fixed; z-index: 46; left: 50%; top: 12vh; transform: translateX(-50%); width: min(720px, calc(100vw - 32px)); background: var(--popup-bg); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 48px color-mix(in srgb, var(--shadow) 60%, transparent); overflow: hidden; display: flex; flex-direction: column; max-height: 70vh; }
-.modal-tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--border); }
-.modal-tabs .mt { padding: 6px 10px 8px; color: var(--text-dim); position: relative; }
-.modal-tabs .mt.active { color: var(--text); }
-.modal-tabs .mt.active::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; background: var(--accent); }
-.modal-tabs .hint-r { margin-left: auto; color: var(--text-dimmer); font-size: 12px; align-self: center; }
-.modal input.q { margin: 10px; width: calc(100% - 20px); background: var(--input-bg); border: 1px solid var(--focus); border-radius: 5px; color: var(--text); padding: 7px 10px; font: 13.5px var(--ui-font); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 25%, transparent); }
-.fres { overflow: auto; padding: 0 5px 6px; min-height: 0; }
-.fr { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-radius: 4px; white-space: nowrap; cursor: default; }
-.fr.sel { background: var(--sel); }
-.fr .fn-name { color: var(--text); }
-.fr .fn-name b { color: var(--hit-text); font-weight: 600; }
-.fr .fn-path { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-.fr .ic { width: 16px; height: 16px; flex: none; }
-.fr .sk { width: 16px; height: 16px; border-radius: 50%; font-size: 9px; font-weight: 700; display: grid; place-items: center; color: var(--on-bright); flex: none; }
-.fmsg { padding: 8px 14px 12px; color: var(--text-dim); }
 .form { padding: 18px 18px 16px; display: grid; gap: 10px; }
 .form h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .form label { color: var(--text-dim); font-size: 12px; }

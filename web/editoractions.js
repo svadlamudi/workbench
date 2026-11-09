@@ -630,6 +630,14 @@ if (typeof document !== 'undefined') (() => {
     ed.trigger('cb', id, null);
   }
 
+  // palette opens the ⌘K palette (palette.js) on a scope with ed in front: the keyboard goes to ed
+  // first, as the palette takes the editor it opens from as its context.
+  function palette(ed, scope) {
+    if (!CB.palette) { say('The palette is not loaded'); return; }
+    ed.focus();
+    CB.palette.open({ scope });
+  }
+
   const groupsApi = () => (CB.groups && typeof CB.groups.split === 'function' ? CB.groups : null);
   // groupIdOf is the id of the editor group showing ed: CB.groups' own lookup when it has one, else
   // the group whose editor or element holds it, else the active one.
@@ -669,7 +677,7 @@ if (typeof document !== 'undefined') (() => {
       { id: 'cb.gotoTypeDefinition', label: 'Go to Type Declaration', kbd: 'Mod+Shift+B', keys: [M.CtrlCmd | M.Shift | C.KeyB], run: ed => builtin(ed, 'editor.action.goToTypeDefinition') },
       { id: 'cb.peekDefinition', label: 'Quick Definition (Peek)', kbd: 'Alt+Space', keys: [ctrl | M.Shift | C.KeyI, M.Alt | C.Space], run: ed => builtin(ed, 'editor.action.peekDefinition') },
       { id: 'cb.gotoLine', label: 'Go to Line/Column…', kbd: 'Mod+L', menuOnly: true, run: ed => builtin(ed, 'editor.action.gotoLine') },
-      { id: 'cb.fileStructure', label: 'File Structure', kbd: 'Mod+F12', keys: [M.CtrlCmd | C.F12], run: ed => (appFn('openFinder') ? callApp('openFinder', 'structure') : builtin(ed, 'editor.action.quickOutline')) },
+      { id: 'cb.fileStructure', label: 'File Structure', kbd: 'Mod+F12', keys: [M.CtrlCmd | C.F12], run: ed => palette(ed, '@') },
       { id: 'cb.nextChange', label: 'Next Change', kbd: 'F7', keys: [M.Alt | C.DownArrow, C.F7], when: TEXT + ' && !parameterHintsVisible && !suggestWidgetVisible', run: () => callApp('goChange', 1) },
       { id: 'cb.prevChange', label: 'Previous Change', kbd: 'Shift+F7', keys: [M.Alt | C.UpArrow, M.Shift | C.F7], when: TEXT + ' && !parameterHintsVisible && !suggestWidgetVisible', run: () => callApp('goChange', -1) },
       { id: 'cb.nextFileChange', label: 'Next Change in This File', kbd: 'Ctrl+Alt+Shift+Down', keys: [ctrl | M.Alt | M.Shift | C.DownArrow], run: () => callApp('goFileChange', 1) },
@@ -825,7 +833,7 @@ if (typeof document !== 'undefined') (() => {
       item(ed, 'cb.askSelection', { hidden: !CB.claude || !askAvailable() }),
       '-',
       { label: 'Split Right', hidden: !groupsApi(), action: () => split(ed, 'right', false) },
-      { label: 'Command Palette', kbd: 'F1', action: () => builtin(ed, 'editor.action.quickCommand') },
+      { label: 'Command Palette', kbd: 'F1', action: () => palette(ed, '>') },
     ];
   }
 

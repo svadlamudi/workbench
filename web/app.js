@@ -2314,115 +2314,24 @@ function initTour() {
   $('#tNote').addEventListener('click', e => { const a = e.target.closest('a.goto'); if (a) { e.preventDefault(); revealEditor(); gotoTarget(a.dataset.goto); } });
 }
 
-// ---------------------------------------------------------------- finder (search everywhere)
+// ---------------------------------------------------------------- the palette's keys, the shortcuts
 
-const SYM_KIND = { 5: ['c', '#E5C07B'], 6: ['m', '#F07178'], 7: ['f', '#C77DBB'], 8: ['f', '#C77DBB'], 10: ['e', '#E5C07B'], 11: ['I', '#5FB865'], 12: ['f', '#56A8F5'], 13: ['v', '#C77DBB'], 14: ['c', '#C77DBB'], 23: ['s', '#E5C07B'], 26: ['T', '#16BAAC'] };
-
-function openFinder(mode = 'files') {
-  closeFinder();
-  const back = $('#modalBack');
-  const m = document.createElement('div');
-  m.className = 'modal finder';
-  m.innerHTML = `<div class="modal-tabs"><span class="mt" data-m="files">Files</span><span class="mt" data-m="symbols">Symbols</span><span class="mt" data-m="structure">Structure</span><span class="hint-r">Tab to switch · name:line · :line</span></div><input class="q" spellcheck="false" autocomplete="off"><div class="fres"></div>`;
-  document.body.appendChild(m);
-  back.classList.remove('hidden');
-  back.onclick = closeFinder;
-  const q = $('.q', m), res = $('.fres', m);
-  let items = [], sel = 0, seq = 0, timer;
-  const setMode = md => {
-    mode = md;
-    m.querySelectorAll('.mt').forEach(t => t.classList.toggle('active', t.dataset.m === mode));
-    q.placeholder = { files: 'Type file name…', symbols: 'Type symbol name (functions, types, methods)…', structure: 'Filter symbols in this file…' }[mode];
-    run();
-  };
-  m.querySelectorAll('.mt').forEach(t => t.onclick = () => { setMode(t.dataset.m); q.focus(); });
-  const render = (msg) => {
-    if (msg) { res.innerHTML = `<div class="fmsg">${msg}</div>`; return; }
-    res.innerHTML = items.map((it, i) => `<div class="fr ${i === sel ? 'sel' : ''}" data-i="${i}">${it.icon}<span class="fn-name">${it.name}</span><span class="fn-path">${esc(it.sub || '')}</span></div>`).join('') || '<div class="fmsg">Nothing found</div>';
-    reveal(res.querySelector('.fr.sel'), res);
-  };
-  const hiName = (name, query) => {
-    const ql = query.toLowerCase(); let qi = 0, out = '';
-    for (const ch of name) { if (qi < ql.length && ch.toLowerCase() === ql[qi]) { out += '<b>' + esc(ch) + '</b>'; qi++; } else out += esc(ch); }
-    return out;
-  };
-  async function run() {
-    const my = ++seq;
-    let raw = q.value.trim();
-    const lm = /^(.*?):(\d+)$/.exec(raw);
-    const lineNo = lm ? +lm[2] - 1 : null;
-    if (lm) raw = lm[1];
-    const p = proj();
-    if (!p) { render('No project'); return; }
-    const active = S.active;
-    if (mode === 'files') {
-      if (lm && !raw) {
-        items = active ? [{ icon: fileIcon(basename(active)), name: `Go to line ${lineNo + 1}`, sub: basename(active), path: active, line: lineNo }] : [];
-        sel = 0; render(); return;
-      }
-      if (!raw) {
-        items = S.recent.filter(r => r !== active).slice(0, 30).concat(active ? [active] : []).map(path => ({ icon: fileIcon(basename(path)), name: esc(basename(path)), sub: relInProject(path) != null ? dirname(relInProject(path)) : path, path }));
-        sel = 0; render(items.length ? null : 'Type to search files'); return;
-      }
-      const r = await api('find', { project: p.id, q: raw }).catch(() => []);
-      if (my !== seq) return;
-      items = r.map(x => ({ icon: fileIcon(basename(x.rel)), name: hiName(basename(x.rel), raw.includes('/') ? '' : raw), sub: dirname(x.rel), path: p.path + '/' + x.rel, line: lineNo }));
-      sel = 0; render();
-    } else if (mode === 'symbols') {
-      if (!raw) { items = []; render('Type to search symbols across the workspace (needs gopls)'); return; }
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        render('<span class="spin"></span>Searching…');
-        const r = await api('wsymbols', { project: p.id, q: raw }).catch(e => { if (my === seq) render(esc(e.message)); return null; });
-        if (!r || my !== seq) return;
-        const local = r.filter(x => x.path.startsWith(p.path + '/')), ext = r.filter(x => !x.path.startsWith(p.path + '/'));
-        items = local.concat(ext).map(x => { const k = SYM_KIND[x.kind] || ['•', '#868A91']; return { icon: `<span class="sk" style="background:${k[1]}">${k[0]}</span>`, name: hiName(x.name, raw), sub: (x.container ? x.container + ' · ' : '') + x.rel, path: x.path, line: x.line, col: x.char }; });
-        sel = 0; render();
-      }, 150);
-    } else {
-      // The outline the editor keeps of the text as it is (editor.js), else gopls's of it now
-      const f = active ? CB.files.peek(active) || await CB.files.get(active).catch(() => null) : null;
-      if (my !== seq) return;
-      if (!f) { items = []; render('No file open'); return; }
-      const kept = f.symbols && f.symbols.version === f.model.getVersionId() ? f.symbols.list : null;
-      let syms = kept && kept.length ? kept : null;
-      if (!syms && f.language === 'go' && CB.actions) syms = await CB.actions.gopls(f, 'symbols', {}).catch(() => null);
-      if (my !== seq) return;
-      syms = syms || kept || [];
-      const ql = raw.toLowerCase(), shown = syms.filter(s => !ql || fuzzy(s.name.toLowerCase(), ql));
-      items = shown.map(s => { const k = SYM_KIND[s.kind] || ['•', '#868A91']; return { icon: `<span class="sk" style="background:${k[1]};margin-left:${s.depth * 14}px">${k[0]}</span>`, name: hiName(s.name, raw), sub: (s.detail || '').slice(0, 120), path: f.path, line: s.line, col: s.char }; });
-      sel = apputil.structureBest(shown.map(s => s.name), raw); render(syms.length ? null : 'No symbols (gopls may still be loading)');
-    }
-  }
-  const choose = (it) => {
-    if (!it) return;
-    closeFinder();
-    openFile(it.path, it.line != null ? { line: it.line, col: it.col || 0, center: true } : {}).catch(() => {});
-  };
-  q.addEventListener('input', run);
-  q.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); render(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
-    else if (e.key === 'PageDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 10); render(); }
-    else if (e.key === 'PageUp') { e.preventDefault(); sel = Math.max(0, sel - 10); render(); }
-    else if (e.key === 'Enter') { e.preventDefault(); choose(items[sel]); }
-    else if (e.key === 'Tab') { e.preventDefault(); const ms = ['files', 'symbols', 'structure']; setMode(ms[(ms.indexOf(mode) + (e.shiftKey ? 2 : 1)) % 3]); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFinder(); focusEditor(); }
-  });
-  res.addEventListener('click', e => { const r = e.target.closest('.fr'); if (r) choose(items[+r.dataset.i]); });
-  setMode(mode);
-  q.focus();
+// openPalette opens the ⌘K palette (palette.js) on a scope, for the keys that search: Go to File and
+// Recent Files on the files ('/'), Go to Symbol and File Structure on the symbols ('@'), double Shift
+// (Search Everywhere) on everything (''); over the keyboard shortcuts it closes them first.
+function openPalette(scope = '') {
+  closeHelp();
+  if (CB.palette) CB.palette.open({ scope });
 }
 
-function fuzzy(t, q) { let i = 0; for (const c of t) if (c === q[i]) i++; return i === q.length; }
-
-function closeFinder() {
-  document.querySelectorAll('.modal.finder, .modal.helpm').forEach(m => m.remove());
+// closeHelp closes the keyboard shortcuts dialog, and the backdrop once no dialog is left.
+function closeHelp() {
+  document.querySelectorAll('.modal.helpm').forEach(m => m.remove());
   if (!document.querySelector('.modal')) { $('#modalBack').classList.add('hidden'); $('#modalBack').onclick = null; }
 }
 
 function openHelp() {
-  closeFinder();
+  closeHelp();
   // Keys Monaco binds to Cmd on macOS and Ctrl elsewhere show as the menus show them
   const k = spec => (typeof actionutil !== 'undefined' ? actionutil.kbdLabel(spec, !!(CB.actions && CB.actions.isMac)) : spec.replace(/Mod/g, 'Ctrl'));
   const m = document.createElement('div');
@@ -2430,13 +2339,14 @@ function openHelp() {
   const rows = [
     [k('Mod+Click'), 'Go to declaration (on a declaration: show usages)'], [`${k('Mod+B')} / F12`, 'Go to declaration at caret'],
     [k('Mod+Alt+B'), 'Go to implementation(s)'], ['Alt+← / Alt+→', 'Navigate back / forward (also the mouse buttons, and Ctrl+Alt+← / → outside editors)'],
-    ['Double Shift / Ctrl+P', 'Search files (Tab: symbols, structure; name:line or :line goes to a line)'],
-    ['Ctrl+E', 'Recent files'], [k('Mod+F12'), 'File structure'], ['Alt+F1', 'Select opened file in project tree'],
+    ['Double Shift', 'Search everywhere: the palette on everything, as ' + k('Mod+K')],
+    ['Ctrl+P', 'Go to file: the palette on the files (/; name:line or :line goes to a line)'], [k('Mod+Shift+N'), 'Go to symbol: the palette on the symbols (@), the file\'s outline, then the workspace\'s'],
+    ['Ctrl+E', 'Recent files: the palette on the files, which lists the recent ones before anything is typed'], [k('Mod+F12'), 'File structure: the palette on the symbols of the file (@)'], ['Alt+F1', 'Select opened file in project tree'],
     ['Click / Shift+Click line number', 'Highlight a line / range (Ctrl+Click adds a range); the URL becomes a deep link'],
     ['Alt+Shift+C', 'Copy deep link to the selection, highlighted lines or caret line'], ['F8 / Shift+F8', 'Next / previous walkthrough step'],
     ['Alt+1', 'Project view: the file tree (again: hide the sidebar)'], ['Esc', 'Close popup / usages pane, clear the highlighted lines, back to the editor'],
     [k('Mod+S'), 'Save the file (a Go file is formatted and its imports organized first)'], [`${k('Mod+F')} / ${k('Mod+Alt+F')}`, 'Find / replace in the file'],
-    [`${k('Mod+Z')} / ${k('Mod+Shift+Z')}`, 'Undo / redo'], ['F1', 'Command palette (in an editor)'],
+    [`${k('Mod+Z')} / ${k('Mod+Shift+Z')}`, 'Undo / redo'], ['F1', 'In an editor: the palette on the commands (>), the editor\'s actions first'],
     ['Alt+W / middle-click a tab', 'Close the tab (Cmd+W is the browser’s)'], [k('Alt+Shift+T'), 'Reopen the last closed tab (in an editor)'],
     [`${k('Ctrl+Backslash')} / ${k('Ctrl+Shift+Backslash')}`, 'Split the editor right / down (in an editor; the tab menu also moves the tab)'],
     [`${k('Ctrl+Alt+.')} / ${k('Ctrl+Alt+,')}`, 'Next / previous editor group (in an editor)'],
@@ -2450,7 +2360,7 @@ function openHelp() {
   m.innerHTML = `<div class="help"><h2>Keyboard shortcuts</h2>${rows.concat(CB.help).map(r => `<kbd>${esc(r[0])}</kbd><span>${esc(r[1])}</span>`).join('')}</div>`;
   document.body.appendChild(m);
   $('#modalBack').classList.remove('hidden');
-  $('#modalBack').onclick = closeFinder;
+  $('#modalBack').onclick = closeHelp;
 }
 
 // ---------------------------------------------------------------- status
@@ -2546,7 +2456,7 @@ const dashShown = () => !$('#dash').classList.contains('hidden');
 // bottom panel, the highlighted lines; then the editor has the keyboard again.
 function escapeKey() {
   if (!$('#menu').classList.contains('hidden')) { hideMenu(); return; }
-  if (document.querySelector('.modal')) { closeFinder(); return; }
+  if (document.querySelector('.modal')) { closeHelp(); return; }
   if (!$('#bottom').classList.contains('hidden')) { closeBottom(); focusEditor(); return; }
   const f = activeFile();
   if (f && f.marks) { setMarks(f, null); recordHistory(true); }
@@ -2555,13 +2465,14 @@ function escapeKey() {
 
 // KEYS runs the actions of the window key handler (apputil.appKey).
 const KEYS = {
-  files: () => openFinder('files'),
-  recent: () => openFinder('files'),
+  files: () => openPalette('/'),
+  recent: () => openPalette('/'),
+  symbols: () => openPalette('@'),
   usages: () => editorAction('cb.findUsages'),
   declaration: () => editorAction('cb.gotoDeclaration'),
   typeDefinition: () => editorAction('cb.gotoTypeDefinition'),
   implementation: () => editorAction('cb.gotoImplementation'),
-  structure: () => openFinder('structure'),
+  structure: () => openPalette('@'),
   save: () => { const f = S.active && CB.files.peek(S.active); if (f) f.save(); },
   nextStep: () => goStep(S.tour.step + 1),
   prevStep: () => goStep(S.tour.step - 1),
@@ -2594,15 +2505,16 @@ function initKeys() {
     if (e.key === 'Shift' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (!e.repeat) {
         const now = Date.now();
-        // Not over a dialog other than the finder and help, which the finder would stack on
-        if (shiftClean && now - lastShift < 400 && !document.querySelector('.modal:not(.finder):not(.helpm)')) { e.preventDefault(); lastShift = 0; openFinder('files'); return; }
+        // Search Everywhere: the palette on everything, not over a dialog but the shortcuts, which it closes
+        if (shiftClean && now - lastShift < 400 && !document.querySelector('.modal:not(.helpm)')) { e.preventDefault(); lastShift = 0; openPalette(''); return; }
         lastShift = now; shiftClean = true;
       }
       return;
     }
     shiftClean = false;
     // Inside an editor (its widgets and menus too) the keys are Monaco's and the editor actions',
-    // but for the finder's chords, and the review letters where nothing types (keyboard policy)
+    // but for the palette's (Go to File, Go to Symbol, Recent Files), and the review letters where
+    // nothing types (keyboard policy)
     const scope = CB.editor ? CB.editor.keyScope(e.target) : '';
     const input = !scope && !!(e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'));
     const doc = !!(e.target.closest && e.target.closest('.pl-doc, .af-report')); // the Plan tab's and the Report's documents (doccomments.js)
@@ -2688,7 +2600,8 @@ async function boot() {
   $('#chgFileDown').addEventListener('click', () => goFileChange(1));
   $('#chgMark').addEventListener('click', toggleReviewed);
   $('#chgFilter').addEventListener('click', e => openReviewMenu(e.currentTarget));
-  $('#tbSearch').addEventListener('click', () => openFinder('files'));
+  $('#tbSearch').addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays where it was: the palette's context
+  $('#tbSearch').addEventListener('click', () => openPalette(''));
   $('#tbHelp').addEventListener('click', openHelp);
   $('#sbLink').addEventListener('click', copyLink);
   await document.fonts.ready.catch(() => {});

@@ -523,3 +523,84 @@ func TestGitHubWritesOff(t *testing.T) {
 		t.Errorf("the target while GitHub is off: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A workspace's cards write to GitHub as the board's do, through the same routes and checks, applied
+// once, but only to the workspace's own repos: those of the pull requests its ticket's ledger entry
+// records and of the clones it works in (its repos, each worktree the entry records and the clone it
+// belongs to), never another repo Workbench knows, which the refusal says in the user's words before
+// gh runs; GET /api/github/target says so of a card of the workspace's conversation, and refuses a
+// conversation not kept.
+func TestWorkspaceWriteCards(t *testing.T) {
+	e, log := newGitHubWriteEnv(t)
+	ticket := filepath.Join(e.spaces, "T-1") // web's worktree of example/web, and api, of no worktree, whose clone is example/api
+	recorded := filepath.Join(e.spaces, "T-9")
+	project := filepath.Join(e.o.srcDir, "infra") // a project of no ledger entry, a clone of example/infra
+	apply := func(card writeCard, route string, body map[string]any) (*httptest.ResponseRecorder, []standInCall) {
+		before := len(standInCalls(t, log))
+		rec := e.applyCard(t, "/api/github/"+route, card, body)
+		return rec, standInCalls(t, log)[before:]
+	}
+	comment := func(repo string) map[string]any {
+		return map[string]any{"repo": repo, "number": 175, "body": "Rebased on main"}
+	}
+	for _, c := range []struct {
+		scope, root, repo string
+		ok                bool
+	}{
+		{"t-1", ticket, "example/web", true},
+		{"t-1", ticket, "EXAMPLE/API", true},
+		{"t-9", recorded, "example/worker", true},
+		{"infra", project, "example/infra", true},
+		{"t-1", ticket, "example/infra", false},
+		{"t-1", ticket, "acme/api", false},
+		{"t-1", ticket, "example/worker", false},
+		{"t-9", recorded, "example/web", false},
+		{"infra", project, "example/web", false},
+		{"gone", filepath.Join(e.spaces, "T-404"), "example/web", false},
+	} {
+		card := e.newCardIn(t, c.scope, c.root, "")
+		rec, calls := apply(card, "pr/comment", comment(c.repo))
+		said := e.outcomeOf(t, card)
+		if c.ok {
+			if rec.Code != http.StatusOK || len(calls) != 1 || said.OK == nil || !*said.OK {
+				t.Errorf("%s's card to %s: %d %s, gh calls %q, outcome %+v", c.scope, c.repo, rec.Code, rec.Body, argsOf(calls), said)
+			}
+			if rec, _ := apply(card, "pr/comment", comment(c.repo)); rec.Code != http.StatusConflict {
+				t.Errorf("%s's card to %s applied again: %d %s", c.scope, c.repo, rec.Code, rec.Body)
+			}
+			continue
+		}
+		want := "From a workspace's Agent tab, Workbench only writes to that workspace's repos: those of the pull requests its ticket's ledger entry records and of the clones it works in; " + c.repo + " is neither"
+		if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadRequest || got["error"] != want || len(calls) != 0 || said.Text != want {
+			t.Errorf("%s's card to %s: %d %s, gh calls %q, outcome %q", c.scope, c.repo, rec.Code, rec.Body, argsOf(calls), said.Text)
+		}
+	}
+	rerun := e.newCardIn(t, "t-1", ticket, "")
+	if rec, calls := apply(rerun, "run/rerun", map[string]any{"repo": "acme/web", "run": 18234567890}); rec.Code != http.StatusBadRequest || len(calls) != 0 {
+		t.Errorf("a rerun in a repo the history knows, from a workspace: %d %s", rec.Code, rec.Body)
+	}
+	if rec, calls := e.githubWrite(t, log, "pr/comment", comment("example/infra")); rec.Code != http.StatusOK || len(calls) != 1 {
+		t.Errorf("the board's card to example/infra: %d %s", rec.Code, rec.Body)
+	}
+
+	ws := e.newCardIn(t, "t-1", ticket, "")
+	board := e.newCard(t, agentScopeBoard)
+	for _, c := range []struct {
+		query string
+		known bool
+	}{
+		{"repo=example/infra", true},
+		{"repo=example/infra&conv=" + board.conv, true},
+		{"repo=example/infra&conv=" + ws.conv, false},
+		{"repo=example/web&conv=" + ws.conv, true},
+		{"repo=acme/api&conv=" + ws.conv, false},
+	} {
+		rec := call(t, e.mux, "GET", "/api/github/target?"+c.query, nil)
+		if got := decode[ghTargetView](t, rec); rec.Code != http.StatusOK || got.Known != c.known {
+			t.Errorf("target %s: %d %s, want known %v", c.query, rec.Code, rec.Body, c.known)
+		}
+	}
+	if rec := call(t, e.mux, "GET", "/api/github/target?repo=example/web&conv="+newUUID(), nil); rec.Code != http.StatusNotFound {
+		t.Errorf("a target of a conversation not kept: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -740,5 +740,11 @@
     // next and prev walk the unresolved comments, as Next and Previous do
     next: () => step(1),
     prev: () => step(-1),
+    // for the ⌘K palette: ready(url) and send() ask first, as Ready for review and Send to agent do,
+    // for the workspace shown; list() is its PRs as the tab has them, [{url, ref, draft}], draft null
+    // until GitHub was read
+    ready: url => { const sp = here(); if (sp) confirmReady(sp, url); },
+    send: () => { const sp = here(); return sp ? confirmSend(sp) : Promise.resolve(); },
+    list: () => { const sp = here(); return sp ? U.toolOf(sp.info).prs.map(url => { const d = sp.details.get(url); return { url, ref: U.refOf(url), draft: d && d.row ? U.readyOf(url, d.row) : null }; }) : []; },
   };
 })();

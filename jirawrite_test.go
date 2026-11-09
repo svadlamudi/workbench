@@ -213,6 +213,32 @@ func (e *ticketEnv) newCard(t *testing.T, scope string) writeCard {
 	return writeCard{conv: c.ID, ref: m.ID + ".0"}
 }
 
+// newCardIn is a card of a write the agent proposed in a conversation of a workspace's scope, at root,
+// of kind ("" for a chat, agentKindQuestion for a question's), in an answer of its own: that
+// conversation, made the first time.
+func (e *ticketEnv) newCardIn(t *testing.T, scope, root, kind string) writeCard {
+	t.Helper()
+	a := agentsOf(e.srv)
+	if a == nil {
+		t.Fatal("the agent's routes are off")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var c *agentConv
+	for _, x := range a.conversations() {
+		if x.Scope == scope && x.Root == root && x.Kind == kind {
+			c = x
+		}
+	}
+	if c == nil {
+		c = &agentConv{ID: newUUID(), Scope: scope, Root: root, Kind: kind, Agent: agentClaude, Messages: []agentMessage{}}
+		a.convs[c.ID] = c
+	}
+	m := agentMessage{ID: randomHex(4), Role: agentAnswer, Text: "Here it is.\n\n```cb-action\n{}\n```", At: time.Now()}
+	c.Messages = append(c.Messages, m)
+	return writeCard{conv: c.ID, ref: m.ID + ".0"}
+}
+
 // applyCard posts a write's route for a card.
 func (e *ticketEnv) applyCard(t *testing.T, route string, card writeCard, body any) *httptest.ResponseRecorder {
 	t.Helper()

@@ -10,9 +10,15 @@
 // reload of a page left on the Dashboard (boot.html, bootstub.js and bootcases.js), sideways swipes:
 // the page taking none past a pane's end, the Board's sections and a Monaco diff still scrolling
 // sideways (swipe.html and swipecases.js), the confirmation dialog every question before an action
-// asks in (confirm.html and confirmcases.js), and the Terminal tab's Close dialog (terminal.html and
-// terminalcases.js), each page in a Chrome of its own, with its own profile in a temporary folder,
-// removed after, and no debugging port; Chrome dumps the page once its virtual time is spent.
+// asks in (confirm.html and confirmcases.js), the Terminal tab's Close dialog (terminal.html and
+// terminalcases.js), the ⌘K palette's keys, from the page, an editor and a terminal, its drilling,
+// arguments, its one gesture one run, its live region and its phone width (palette.html and
+// palettecases.js), its IDE and places: the editor's actions, the files, a line, the symbols, the
+// workspaces and the terminals (paletteide.html and paletteidecases.js), its tickets, Jira, asks and
+// hand-offs on the real Board (palettework.html and paletteworkcases.js), and F1 on the real Monaco:
+// Monaco's own keys in its list, the Compare dialog keeping F1 (paletteeditor.html and
+// paletteeditorcases.js), each page in a Chrome of its own, with its own profile in a temporary
+// folder, removed after, and no debugging port; Chrome dumps the page once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
 // scripts it tests, and marks its <html> data-profile="fixture"; one that does not fails. It prints
 // a line per case and exits 1 when one fails, or 2 when no Chrome is found. Chrome is $CHROME, else
@@ -26,7 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {

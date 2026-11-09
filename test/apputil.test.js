@@ -17,7 +17,7 @@ const key = (k, mods = '', code) => ({
 test('outside editors the app keys run', () => {
   const cases = [
     [key('g', 'ctrl'), 'usages'], [key('g', 'meta'), 'usages'], [key('b', 'meta'), 'declaration'], [key('B', 'meta shift'), 'typeDefinition'],
-    [key('b', 'meta alt'), 'implementation'], [key('p', 'ctrl'), 'files'], [key('N', 'meta shift'), 'files'], [key('e', 'meta'), 'recent'],
+    [key('b', 'meta alt'), 'implementation'], [key('p', 'ctrl'), 'files'], [key('N', 'meta shift'), 'symbols'], [key('e', 'meta'), 'recent'],
     [key('F12', 'meta'), 'structure'], [key('s', 'meta'), 'save'], [key('s', 'ctrl'), 'save'], [key('F7'), 'nextChange'], [key('F7', 'shift'), 'prevChange'], [key('ArrowDown', 'alt'), 'nextChange'],
     [key('ArrowUp', 'alt'), 'prevChange'], [key('ArrowUp', 'ctrl alt shift'), 'prevFileChange'], [key('ArrowDown', 'meta alt shift'), 'nextFileChange'],
     [key('x'), 'toggleReviewed'], [key('Y', 'shift'), 'toggleFileReviewed'], [key('u'), 'filter'], [key('d'), 'oldCode'],
@@ -33,17 +33,18 @@ test('walkthrough steps, dialogs, fields and the preview zoom', () => {
   assert.strictEqual(u.appKey(key('F8', 'shift'), { tour: true }), 'prevStep');
   assert.strictEqual(u.appKey(key('x'), { modal: true }), '', 'letters stay out of a dialog');
   assert.strictEqual(u.appKey(key('x'), { input: true }), '', 'a field types its letters');
-  assert.strictEqual(u.appKey(key('p', 'meta'), { input: true }), '', 'the finder chord is not taken from a field');
+  assert.strictEqual(u.appKey(key('p', 'meta'), { input: true }), '', 'Go to File is not taken from a field');
   assert.strictEqual(u.appKey(key('Escape'), { input: true }), '', 'a field handles its own Esc');
   assert.strictEqual(u.appKey(key('0', 'meta')), '', 'Cmd+0 zooms the page back elsewhere');
   assert.strictEqual(u.appKey(key('0', 'meta'), { preview: true }), 'zoomReset');
 });
 
-test('in an editor only the finder chords are the app’s', () => {
+test('in an editor only the keys that open the palette on a scope are the app’s', () => {
   const edit = { scope: 'edit' };
   assert.strictEqual(u.appKey(key('p', 'meta'), edit), 'files');
-  assert.strictEqual(u.appKey(key('N', 'ctrl shift'), edit), 'files');
+  assert.strictEqual(u.appKey(key('N', 'ctrl shift'), edit), 'symbols');
   assert.strictEqual(u.appKey(key('e', 'meta'), edit), 'recent');
+  assert.strictEqual(u.appKey(key('E', 'meta shift'), edit), '', 'Cmd+Shift+E is the editor\'s');
   for (const e of [key('x'), key('g', 'meta'), key('b', 'meta'), key('F7'), key('F8'), key('ArrowDown', 'alt'), key('ArrowLeft', 'alt'), key('Escape'), key('≈', 'alt', 'KeyX'), key('F12', 'meta')]) {
     assert.strictEqual(u.appKey(e, { ...edit, tour: true }), '', `${e.key} with ${e.code} is the editor's`);
   }

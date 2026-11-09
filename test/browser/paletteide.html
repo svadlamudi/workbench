@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Workbench: the ⌘K palette's IDE and places, in a browser</title>
+<!-- The browser tests of the ⌘K palette's IDE and its places (run.mjs runs it in headless Chrome):
+     paletteutil.js, palette.js, palette-ide-nav.js and palettecmds.js as they are, with stubs of what
+     app.js and the other scripts give them: the window key handler running CB.chords first as
+     app.js's does, an element standing for an editor (CB.editor.keyScope 'edit') whose editor lists
+     its actions as Monaco's getSupportedActions does and records the ones run, a terminal pane,
+     GET /api/find, /api/wsymbols, /api/findinfiles and /api/sessions answering from fixtures when
+     the test says, and the workspaces of a made-up acme. paletteidecases.js drives the flows and writes its findings as
+     JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/workbench.css">
+<link rel="stylesheet" href="../../web/palette.css">
+<style>
+  #edhost, #rpTerm { width: 400px; height: 60px; }
+  #edhost textarea, #rpTerm textarea { width: 100%; height: 100%; }
+</style>
+</head><body>
+<div id="app" style="display: block; height: auto;">
+  <nav id="wsbar" style="height: 32px;"><div class="ws-tab ws-dash">Dashboard</div><div class="ws-tabs"></div><button class="ws-add" data-menu title="Open a workspace">+</button></nav>
+  <div id="dash" class="hidden" tabindex="-1" data-own-keys></div>
+  <div id="tree" tabindex="0">the project tree</div>
+  <div id="edhost"><textarea id="ed" aria-label="editor"></textarea></div>
+  <div id="rpTerm" data-own-keys><div class="bterm" id="bTerm" data-own-keys><textarea id="term" aria-label="terminal"></textarea></div></div>
+</div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which paletteidecases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+
+// CALLS records what the stubs were asked to do, as [name, ...args]
+window.CALLS = [];
+const rec = name => (...args) => { CALLS.push([name, ...args]); };
+const $ = (s, el = document) => el.querySelector(s);
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? JSON.parse(mem.get(k)) : d; }, set(k, v) { mem.set(k, JSON.stringify(v)); } };
+
+// The world: acme's api project shown, PROJ-123's workspace and a PR space as tabs, a project
+// without one, the api project's recent files and the file in front.
+const HOME = '/home/you/code';
+window.W = {
+  api: { id: 'api', name: 'api', path: HOME + '/api' }, web: { id: 'web', name: 'web', path: HOME + '/web' },
+  space: { id: 'proj-123', name: 'PROJ-123', path: HOME + '/spaces/PROJ-123' }, pr: { id: 'acme-api-12', name: 'acme-api-12', path: HOME + '/spaces/ask/acme-api-12' },
+};
+window.ASKS = { [W.pr.path]: { kind: 'pr', path: W.pr.path, url: 'https://github.com/acme/api/pull/12', title: 'Retry the upload' } };
+const S = { projects: [W.api, W.web, W.space, W.pr], pid: 'api', recent: [HOME + '/api/worker/retry.go', HOME + '/api/main.go'], changes: { files: [{ path: 'x' }] }, chgFilter: 'all' };
+let ACTIVE_PATH = HOME + '/api/worker/retry.go';
+let ACTIVE_WS = W.api.path;
+const TABS = [{ path: W.space.path, pid: 'proj-123', key: 'PROJ-123', name: 'PROJ-123', state: 'open' }, { path: W.api.path, pid: 'api', key: null, name: 'api', state: 'open' }, { path: W.pr.path, pid: 'acme-api-12', key: null, name: 'acme-api-12', state: 'open' }];
+const DASH = { tickets: [{ key: 'PROJ-123', title: 'Retry the upload worker', status: 'In Progress', space: { path: W.space.path } }], sessions: [], spaces: [] };
+
+// SERVER answers GET /api/find, /api/wsymbols, /api/findinfiles and /api/sessions: at once, or (hold) when
+// SERVER.release() says, the newest ask first
+window.SERVER = {
+  hold: false, held: [],
+  find: [{ rel: 'upload/handler.go' }, { rel: 'worker/handler_test.go' }, { rel: 'cmd/handlers.go' }],
+  wsymbols: [{ name: 'RetryPolicy', kind: 23, path: HOME + '/api/policy/retry.go', rel: 'policy/retry.go', line: 9, char: 5, container: 'policy' }],
+  sessions: [{ name: 'api-sh', kind: 'shell', workspace: HOME + '/api', title: '' }, { name: 'PROJ-123-1', kind: 'claude', role: 'ticket', ticket: 'PROJ-123', workspace: HOME + '/spaces/PROJ-123', dead: true }],
+  findinfiles: { matches: [{ path: HOME + '/api/worker/retry.go', rel: 'worker/retry.go', line: 41, col: 6, text: '\tfor retry := 0; retry < max; retry++ {' }], files: 1, truncated: false },
+  release() { const h = this.held.splice(0); h.forEach(f => f()); },
+};
+function api(route, params = {}, opts = {}) {
+  CALLS.push(['api', route, params.q || '']);
+  const answer = SERVER[route];
+  if (!answer) return Promise.reject(new Error('no route ' + route));
+  return new Promise((resolve, reject) => {
+    const go = () => (opts.signal && opts.signal.aborted ? reject(new DOMException('aborted', 'AbortError')) : resolve(JSON.parse(JSON.stringify(answer))));
+    if (SERVER.hold) SERVER.held.push(go); else setTimeout(go, 5);
+  });
+}
+function toast(m) { CALLS.push(['toast', m]); }
+function hideMenu() { $('#menu').classList.add('hidden'); }
+function focusMain() { CALLS.push(['focusMain']); }
+function openHelp() { CALLS.push(['openHelp']); }
+function revealEditor() { CALLS.push(['revealEditor']); }
+function openFile(path, opts) { CALLS.push(['openFile', path, opts]); return Promise.resolve({}); }
+function locateInTree() { CALLS.push(['locateInTree']); return Promise.resolve(); }
+function goChange(d) { CALLS.push(['goChange', d]); }
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: { plan: { offered: () => true }, prs: { offered: () => true }, artifacts: { offered: () => true } },
+};
+// The editor standing in for Monaco's: keyScope as editor.js answers it, its actions as Monaco's
+// getSupportedActions lists them (its own Command Palette among them), recording those run on it
+const ED_ACTIONS = [['editor.action.addCommentLine', 'Add Line Comment'], ['editor.action.removeCommentLine', 'Remove Line Comment'], ['editor.action.formatDocument', 'Format Document'],
+  ['cb.findUsages', 'Find Usages'], ['cb.save', 'Save File'], ['cb.sendToClaude', 'Send to Claude Code'], ['editor.foldAll', 'Fold All'], ['editor.action.quickCommand', 'Command Palette']];
+window.ED = {
+  focus() { $('#ed').focus(); },
+  trigger(source, id) { CALLS.push(['trigger', source, id]); },
+  getSupportedActions: () => ED_ACTIONS.map(([id, label]) => ({ id: id.startsWith('cb.') ? 'vs.editor.ICodeEditor:1:' + id : id, label, alias: label })),
+  getAction: id => ({ run: () => { CALLS.push(['ed.run', id, document.activeElement === $('#ed')]); return Promise.resolve(); } }),
+};
+const FILE = { path: HOME + '/api/worker/retry.go', pid: 'api', language: 'go', dirty: () => false, save: rec('f.save'), model: { getVersionId: () => 1, getLineCount: () => 80 },
+  symbols: { version: 1, list: [{ name: 'Retry', kind: 12, line: 40, char: 5, detail: 'func(ctx)', depth: 0 }, { name: 'backoff', kind: 13, line: 12, char: 6, depth: 1 }] } };
+CB.editor = { keyScope: el => (el && el.closest && el.closest('#edhost') ? 'edit' : ''), focused: () => ED, fileOf: ed => (ed === ED ? FILE : null) };
+CB.files = { peek: p => (p === FILE.path ? FILE : undefined), dirty: () => [], saveAll: rec('files.saveAll') };
+CB.groups = { activeEditor: () => ED, activePath: () => ACTIVE_PATH, closeActive: rec('groups.closeActive'), reopenClosed: rec('groups.reopenClosed'), split: (...a) => { CALLS.push(['groups.split', ...a]); return Promise.resolve({ id: 2 }); }, focus: rec('groups.focus'), list: () => [{ id: 1 }] };
+CB.actions = { list: () => [{ id: 'cb.findUsages', label: 'Find Usages', kbd: 'Ctrl+G' }], run: rec('actions.run'), copyText: rec('copyText'), copyPathItems: () => [], openInItems: () => [] };
+CB.term = { shown: () => 'api-sh', clear: rec('term.clear'), input: rec('term.input'), open: rec('term.open'), show: rec('term.show'), newSession: rec('term.newSession'), kill: rec('term.kill'), resume: rec('term.resume'), restart: rec('term.restart') };
+const dashShown = () => !$('#dash').classList.contains('hidden');
+CB.dash = { visible: dashShown, view: () => 'board', setView: rec('dash.setView'), data: () => DASH };
+CB.ws = {
+  showDashboard: rec('ws.showDashboard'), active: () => ({ path: ACTIVE_WS, pid: null, key: null }), list: () => TABS,
+  open: path => { CALLS.push(['ws.open', path]); ACTIVE_WS = path; }, close: rec('ws.close'),
+  isAsk: p => !!ASKS[p], askSpace: p => ASKS[p] || null, isTask: () => false, taskTitle: () => '',
+};
+CB.rp = { place: () => (dashShown() ? 'board' : 'editor'), ticket: () => '', show: rec('rp.show'), hide: rec('rp.hide'), visible: () => false, active: () => 'terminal', maximized: () => false, maximize: rec('rp.maximize') };
+CB.views = { show: rec('views.show') };
+CB.agent = { open: rec('agent.open') };
+CB.reviewMode = { start: rec('reviewMode.start'), submit: rec('reviewMode.submit'), sendNow: rec('reviewMode.sendNow') };
+CB.askSpace = { openPR: rec('askSpace.openPR'), openMain: rec('askSpace.openMain'), cleanUp: rec('askSpace.cleanUp') };
+CB.find = { open: rec('find.open') };
+let theme = 'material-darker';
+CB.theme = { current: () => theme, set: id => { theme = id; CALLS.push(['theme.set', id]); } };
+
+// The window key handler of app.js, as far as the palette meets it: CB.chords first, stopped there
+window.addEventListener('keydown', e => {
+  const chord = CB.chords.find(c => { try { return c.match(e); } catch { return false; } });
+  if (!chord) return;
+  e.preventDefault(); e.stopPropagation();
+  chord.run(e);
+}, true);
+$('#term').addEventListener('keydown', e => CALLS.push(['term.key', e.key]));
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/theme.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/askspaceutil.js"></script>
+<script src="../../web/paletteutil.js"></script>
+<script src="../../web/palette.js"></script>
+<script src="../../web/palette-ide-nav.js"></script>
+<script src="../../web/palettecmds.js"></script>
+<script src="paletteidecases.js"></script>
+</body></html>

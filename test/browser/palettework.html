@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the ⌘K palette's tickets, Jira and asks, in a browser</title>
+<!-- The browser tests of the ⌘K palette's work (run.mjs runs it in headless Chrome): dashboard.js,
+     paletteutil.js, palette.js and palette-work.js as they are, with stubs of what app.js and the
+     other scripts give them: GET /api/dashboard answered with PROJ-123 in its workspace with a session
+     at its turn and a PR, PROJ-124 with none, PROJ-125 at its turn in a terminal app of its own with
+     its own pane dead, PROJ-127 working in its own pane and at its turn in a second, and a To Do issue;
+     GET /api/jira/search answered from JIRA, the board's POSTs recorded in POSTS and answered ok, a
+     request aborted before it went never sent, as fetch does; the Agent tab, Ask a Question, the
+     terminals and the workspace strip recording what they are asked in CALLS. paletteworkcases.js drives the palette
+     with its keys and writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/workbench.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/palette.css">
+<style>
+  #host { width: 1240px; height: 640px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="app" style="display: block; height: auto;">
+  <nav id="wsbar" style="height: 32px;"><div class="ws-tab ws-dash">Dashboard</div><div class="ws-tabs"></div><button class="ws-add" data-menu title="Open a workspace">+</button></nav>
+  <div id="host"><div id="dash" class="hidden"></div></div>
+</div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which paletteworkcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// CALLS records what the stubs were asked to do, as [name, ...args]; TOASTS what was toasted
+window.CALLS = [];
+window.TOASTS = [];
+const rec = name => (...args) => { CALLS.push([name, ...args]); };
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? JSON.parse(mem.get(k)) : d; }, set(k, v) { mem.set(k, JSON.stringify(v)); } };
+const S = { projects: [], recent: [] };
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() { $('#menu').classList.add('hidden'); }
+function closeHelp() {}
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
+function focusMain() { CALLS.push(['focusMain']); }
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {},
+};
+// the workspace strip, the right panel, the Agent tab, Ask a Question and the clipboard, recording
+// WORKSPACE is the workspace below the Dashboard, null for none
+window.WORKSPACE = null;
+CB.ws = { showDashboard: () => { CALLS.push(['ws.showDashboard']); CB.dash.show(); }, open: rec('ws.open'), openTicket: rec('ws.openTicket'), active: () => WORKSPACE, list: () => [], askSpace: () => null,
+  isTask: () => false };
+CB.rp = { place: () => (CB.dash.visible() ? 'board' : 'editor'), ticket: () => (!CB.dash.visible() && WORKSPACE && WORKSPACE.key) || '', show: rec('rp.show') };
+CB.agent = { ask: async (text, o) => { CALLS.push(['agent.ask', text, CB.dash.visible() && CB.dash.view(), ...(o ? [o] : [])]); return true; }, newChat: async o => { CALLS.push(['agent.newChat', o]); return true; } };
+CB.askSpace = { ask: rec('askSpace.ask'), openPR: rec('askSpace.openPR') };
+CB.actions = { copyText: rec('copy') };
+CB.term = { show: (...a) => { CALLS.push(['term.show', ...a]); return Promise.resolve(true); } };
+// The window key handler of app.js, as far as the palette meets it: CB.chords first, stopped there
+window.addEventListener('keydown', e => {
+  const chord = CB.chords.find(c => { try { return c.match(e); } catch { return false; } });
+  if (!chord) return;
+  e.preventDefault(); e.stopPropagation();
+  chord.run(e);
+}, true);
+
+// GET /api/dashboard: PROJ-123 in its workspace, its claude at its turn, a PR; PROJ-124 in Research
+// with nothing; a To Do issue
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+const SPACE = '/home/you/code/spaces/PROJ-123';
+const ticket = (key, title, status, extra = {}) => ({ key, title, status, column: status, started: '2026-10-20', updated: ago(30), refreshed: ago(12), lastActivity: ago(30),
+  jira: { status: 'In Progress', category: 'indeterminate', checked: ago(12) }, jiraUrl: 'https://example.atlassian.net/browse/' + key, repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, ...extra });
+window.DASHBOARD = {
+  generatedAt: ago(0), refreshEvery: 0, epics: [], sessions: [],
+  tickets: [
+    ticket('PROJ-123', 'Retry the upload worker', 'implementing', { space: { exists: true, path: SPACE }, local: { space: true, worktrees: [], branches: [] },
+      sessions: [{ id: 's1', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(4), lastActive: ago(4), tmux: { session: 'claude-PROJ-123', role: 'ticket', ticket: 'PROJ-123' } }],
+      repos: [{ name: 'api', branch: 'proj-123', pr: { url: 'https://github.com/acme/api/pull/12', number: 12, state: 'OPEN', ci: 'green' } }] }),
+    ticket('PROJ-124', 'Export as CSV', 'research'),
+    ticket('PROJ-125', 'Archive the old exports', 'implementing', { space: { exists: true, path: '/home/you/code/spaces/PROJ-125' }, local: { space: true, worktrees: [], branches: [] },
+      sessions: [{ id: '11111111-2222-3333-4444-555555555555', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(10), lastActive: ago(10), host: { app: 'Terminal' } },
+        { id: '66666666-7777-8888-9999-000000000000', agent: 'claude', state: 'exited', resume: true, since: ago(60), lastActive: ago(60), tmux: { session: 'claude-PROJ-125', dead: true, kind: 'claude', role: 'ticket', ticket: 'PROJ-125' } }] }),
+    ticket('PROJ-127', 'Speed up the worker', 'implementing', { space: { exists: true, path: '/home/you/code/spaces/PROJ-127' }, local: { space: true, worktrees: [], branches: [] },
+      sessions: [{ id: 'bbbbbbbb-2222-3333-4444-555555555555', agent: 'claude', state: 'working', since: ago(1), lastActive: ago(1), tmux: { session: 'claude-PROJ-127', kind: 'claude', role: 'ticket', ticket: 'PROJ-127' } },
+        { id: 'cccccccc-2222-3333-4444-555555555555', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(6), lastActive: ago(6), tmux: { session: 'claude-PROJ-127-2', kind: 'claude', ticket: 'PROJ-127' } }] }),
+  ],
+  todo: { ok: true, checked: ago(2), issues: [{ key: 'PROJ-200', summary: 'Bulk export of the audit log', type: 'Story', status: 'To Do', category: 'new', url: 'https://example.atlassian.net/browse/PROJ-200' }] },
+  untracked: { checked: ago(2), issues: [] },
+};
+// GET /api/jira/search answers JIRA[q] (none found otherwise), POSTs go to POSTS and answer ok
+window.JIRA = { 'audit trail': [{ key: 'PROJ-300', summary: 'Audit trail of the exports', status: 'In Progress', category: 'indeterminate', type: 'Bug', assignee: 'Alex Doe', mine: false, url: 'https://example.atlassian.net/browse/PROJ-300', trackable: false }] };
+window.POSTS = [];
+window.SEARCHES = [];
+const answer = (body, status = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+async function api(path) {
+  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  throw new Error('no route ' + path);
+}
+window.fetch = async (url, opts = {}) => {
+  if (opts.signal && opts.signal.aborted) throw new DOMException('aborted', 'AbortError');
+  const u = new URL(url, location.href);
+  if (opts.method === 'POST') { POSTS.push([u.pathname.replace(/^.*\/api\//, ''), JSON.parse(opts.body || '{}')]); return answer({ ok: true }); }
+  if (/\/api\/jira\/search$/.test(u.pathname)) { const q = u.searchParams.get('q'); SEARCHES.push(q); return answer({ issues: JIRA[q] || [] }); }
+  if (/\/api\/jira\/issue$/.test(u.pathname)) return answer({ key: u.searchParams.get('key'), summary: 'An issue', status: 'To Do', comments: [] });
+  return answer({});
+};
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/theme.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script src="../../web/paletteutil.js"></script>
+<script src="../../web/palette.js"></script>
+<script src="../../web/palette-work.js"></script>
+<script src="paletteworkcases.js"></script>
+</body></html>

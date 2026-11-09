@@ -14,8 +14,12 @@
   const PERSIST_MS = 400; // caret and scroll changes are saved once they pause this long
   const DRAG_PX = 5;      // a pressed tab moves this far before it is dragged rather than clicked
 
-  const EMPTY_HTML = '<div class="eg-empty-inner">' + [['Search Everywhere', 'Double Shift'], ['Go to File', 'Ctrl+P'], ['Recent Files', 'Ctrl+E'],
-    ['Go to Declaration', 'Ctrl+Click'], ['Show Usages', 'Ctrl+G']].map(([a, k]) => `<div><span>${a}</span><kbd>${k}</kbd></div>`).join('') + '</div>';
+  // EMPTY_HTML is what an empty editor area lists: the palette's keys, each opening it on its scope,
+  // then the editor's own
+  const EMPTY_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const EMPTY_HTML = '<div class="eg-empty-inner">' + [['Search and Do Anything', EMPTY_MAC ? '⌘K' : 'Ctrl+K', 'Double Shift'], ['Go to File', 'Ctrl+P'], ['Go to Symbol', EMPTY_MAC ? '⇧⌘N' : 'Ctrl+Shift+N'],
+    ['Recent Files', 'Ctrl+E'], ['Run a Command', EMPTY_MAC ? '⇧⌘P' : 'Ctrl+Shift+P'], ['Go to Declaration', 'Ctrl+Click'], ['Show Usages', 'Ctrl+G']]
+    .map(([a, ...keys]) => `<div><span>${a}</span><span>${keys.map(k => `<kbd>${k}</kbd>`).join(' / ')}</span></div>`).join('') + '</div>';
   const DIFF_ICON = '<svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="#AFB1B3" stroke-width="1"/><rect x="9" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="#AFB1B3" stroke-width="1"/><path d="M3 6h2.5M10.5 6h2.5M10.5 8.5h2.5M3 11h2.5" stroke="#6CA0DC" stroke-width="1.1"/></svg>';
   const LOCK_ICON = '<span class="eg-tab-lock"><svg viewBox="0 0 16 16" width="11" height="11"><rect x="3.5" y="7" width="9" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></span>';
 

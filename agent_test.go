@@ -1110,8 +1110,8 @@ func TestAgentPromptGoldens(t *testing.T) {
 			texts["board-"+agent] = agentRules(c, agent, projects)
 			texts["today-"+agent] = agentTodayRules(c, agent, projects, false)
 			texts["briefing-"+agent] = agentTodayRules(c, agent, projects, true)
-			texts["workspace-"+agent] = agentWorkspaceRules(c, agent, filepath.Join(spaces, "PROJ-12"), "PROJ-12")
-			texts["workspace-none-"+agent] = agentWorkspaceRules(c, agent, filepath.Join(spaces, "notes"), "")
+			texts["workspace-"+agent] = agentWorkspaceRules(c, agent, filepath.Join(spaces, "PROJ-12"), "PROJ-12", projects)
+			texts["workspace-none-"+agent] = agentWorkspaceRules(c, agent, filepath.Join(spaces, "notes"), "", projects)
 			texts["taskspace-"+agent] = agentTaskSpaceRules(c, agent, filepath.Join(spaces, "task-invoice-csv"), nil)
 		}
 		texts["allowed"] = strings.Join(agentBoardAllowed(c), "\n")
@@ -1157,7 +1157,7 @@ func TestAgentLedgerActionsNeedATicketTool(t *testing.T) {
 		if !strings.Contains(texts["board"], "```cb-action\n"+example+"\n```") {
 			t.Errorf("with %s, the board's example is not %s:\n%s", tc.with, example, texts["board"])
 		}
-		if ws := agentWorkspaceRules(tc.cfg, agentClaude, "/w/PROJ-12", "PROJ-12"); strings.Contains(ws, `{"action": "set_status", "key": "PROJ-12"`) != tc.want ||
+		if ws := agentWorkspaceRules(tc.cfg, agentClaude, "/w/PROJ-12", "PROJ-12", projects); strings.Contains(ws, `{"action": "set_status", "key": "PROJ-12"`) != tc.want ||
 			!strings.Contains(ws, `{"action": "attach", "key": "PROJ-12"}`) {
 			t.Errorf("with %s, the workspace's ticket actions:\n%s", tc.with, ws)
 		}
@@ -1180,7 +1180,7 @@ func TestAgentWorkflowTexts(t *testing.T) {
 		strings.Contains(board, "How their workflow runs") {
 		t.Errorf("the board's rules:\n%s", board)
 	}
-	if ws := agentWorkspaceRules(cfg, agentClaude, "/w/PROJ-1", "PROJ-1"); !strings.Contains(ws, "\n\nDocs in ticket-docs, with the board command /board on dev.\n\n") {
+	if ws := agentWorkspaceRules(cfg, agentClaude, "/w/PROJ-1", "PROJ-1", agentProjects{}); !strings.Contains(ws, "\n\nDocs in ticket-docs, with the board command /board on dev.\n\n") {
 		t.Errorf("the workspace's rules:\n%s", ws)
 	}
 	cfg.DevEnv, cfg.JiraWorkflow.StagedStatus = nil, ""
@@ -1432,7 +1432,7 @@ func TestAgentWorkspaceSnapshot(t *testing.T) {
 		"diff --git a/web/b.go b/web/b.go\nnew file mode 100644\n+b\n" +
 		"diff --git a/web/d.go b/web/d.go\ndeleted file mode 100644\n-d\n"
 	line := agentTicketLine(ticket, "dev", agentNow)
-	got := agentWorkspaceSnapshot("PROJ-12", "/w/PROJ-12", pc, line, diff, false, agentNow)
+	got := agentWorkspaceSnapshot("PROJ-12", "/w/PROJ-12", pc, nil, line, diff, false, agentNow)
 	want := `Workspace PROJ-12 in /w/PROJ-12, at 2026-10-16 16:45 UTC.
 Its ticket: ` + line + `
 Repos:
@@ -1465,7 +1465,7 @@ The diff of each repo against its base, with paths from the workspace root (file
 		many.Files = append(many.Files, &fileDiff{Rel: fmt.Sprintf("f%02d.go", i), Status: "M"})
 	}
 	many.Files = append(many.Files, &fileDiff{Rel: "new.go", Status: "A", Untracked: true})
-	got = agentWorkspaceSnapshot("w", "/w", many, "", big.String(), false, agentNow)
+	got = agentWorkspaceSnapshot("w", "/w", many, nil, "", big.String(), false, agentNow)
 	body := got[strings.Index(got, "<diff>\n")+len("<diff>\n") : strings.Index(got, "</diff>")]
 	if len(body) > agentMaxDiff || !strings.HasSuffix(body, "x\n") || !strings.Contains(got, "It is the workspace of no ticket on the board.\n") {
 		t.Errorf("the cut diff took %d bytes, ending %q", len(body), body[max(0, len(body)-40):])
@@ -1481,11 +1481,11 @@ The diff of each repo against its base, with paths from the workspace root (file
 	for i := range agentMaxChanged {
 		many.Files = append(many.Files, &fileDiff{Rel: fmt.Sprintf("g%03d.go", i), Status: "M"})
 	}
-	got = agentWorkspaceSnapshot("w", "/w", many, "", "diff --git a/f00.go b/f00.go\n+x\n", true, agentNow)
+	got = agentWorkspaceSnapshot("w", "/w", many, nil, "", "diff --git a/f00.go b/f00.go\n+x\n", true, agentNow)
 	if !strings.Contains(got, "\n- and 41 more\n") || !strings.Contains(got, "[The diff is cut here at 30 KB: it leaves out the rest of f00.go and the diffs of 139 more files (f01.go,") {
 		t.Errorf("snapshot:\n%s", got)
 	}
-	if got := agentWorkspaceSnapshot("w", "/w", &projectChanges{}, "", "", false, agentNow); !strings.HasSuffix(got, "It has no git repo.\n") {
+	if got := agentWorkspaceSnapshot("w", "/w", &projectChanges{}, nil, "", "", false, agentNow); !strings.HasSuffix(got, "It has no git repo.\n") {
 		t.Errorf("no repo: %q", got)
 	}
 	if got := agentDiffFiles("diff --git a/a b/c b/a b/c\ndiff --git a/x\n"); !slices.Equal(got, []string{"a b/c"}) {
@@ -2622,7 +2622,7 @@ func TestAgentStagingLane(t *testing.T) {
 		}
 	}
 	if want := "to merged it moves a Jira ticket's issue to Ready to Ship in Jira first, and to in-review to In Review."; !strings.Contains(rules, want) ||
-		!strings.Contains(agentWorkspaceRules(cfg, agentClaude, "/w/PROJ-1", "PROJ-1"), want) {
+		!strings.Contains(agentWorkspaceRules(cfg, agentClaude, "/w/PROJ-1", "PROJ-1", agentProjects{}), want) {
 		t.Errorf("set_status does not say %q", want)
 	}
 	cfg.JiraWorkflow.StagedStatus = ""

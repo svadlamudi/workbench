@@ -9,9 +9,9 @@
 // answer got lost, the cards that offer no Apply where GitHub or Workbench would refuse them, the
 // proposals the page refuses, told the agent with the next question, the page told to read again
 // what changed, the overseer's cards beside Today, with its answer's tool calls: its reads through
-// Workbench's gate, a skill and an MCP tool, and the cards that start a ticket session or fill in its
-// dialog passing their review effort on to the board's flows. It writes {cases: [{label, ok, got,
-// want}], error} into #out.
+// Workbench's gate, a skill and an MCP tool, the cards that start a ticket session or fill in its
+// dialog passing their review effort on to the board's flows, and a workspace's cards, its GitHub
+// ones to its own repos alone. It writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -296,10 +296,38 @@
     check('and each card says it went', cards().map(c => c.dataset.state), ['done', 'done', 'done']);
   }
 
+  // ---- beside a workspace: its agent's writes are cards too, applied through the same routes, its
+  // GitHub ones to the workspace's repos alone, which its card's reads ask with its chat
+  async function workspace() {
+    window.PLACE = 'editor';
+    window.ACTIVE = { path: WS_ROOT, pid: 'proj-12', key: null };
+    CB.emit('workspace');
+    await until(() => text(pane.querySelector('.ag-empty-title')) === 'Ask about PROJ-12');
+    check('a workspace\'s new chat says its agent reads Jira and GitHub too, and proposes cards there', text(pane.querySelector('.ag-empty-text')),
+      "Claude reads the workspace's changes, its ticket, the file you have open, Jira and GitHub, and proposes actions as cards, there too. Nothing changes until you apply one.");
+    CB.agent.open('c0ffee04');
+    await until(() => cards().length === 4 && state(1) === 'refused' && /bob/.test(text(card(0).querySelector('.ag-rows'))));
+    check('a workspace\'s writes are cards, each saying what it does and where it writes', cards().map(c => [text(c.querySelector('.ag-card-title')), tags(c)]),
+      [['Comment on acme/api#175', ['GitHub']], ['Comment on acme/web#255', ['GitHub']], ['Comment on PROJ-1040', ['Jira']], ['Create a PROJ Task: Follow up the retry', ['Jira']]]);
+    check('each offers its action but a repo not of the workspace, refused in its words before Apply', [cards().map(buttons), text(card(1).querySelector('.ag-out'))],
+      [[['Add Comment', 'Dismiss'], ['Dismiss'], ['Add Comment', 'Dismiss'], ['Create Issue', 'Dismiss']],
+        "From a workspace's Agent tab, Workbench only writes to that workspace's repos: those of the pull requests its ticket's ledger entry records and of the clones it works in; acme/web is neither"]);
+    check('its cards read what they write to with its chat, which Workbench writes from to its repos alone', CALLS.filter(x => x.path === 'github/target' && /conv=/.test(x.query)).map(x => x.query).sort(),
+      ['?repo=acme%2Fapi&number=175&conv=c0ffee04', '?repo=acme%2Fweb&number=255&conv=c0ffee04']);
+    const gh = await apply(0), jira = await apply(2);
+    check('Apply asks the same routes as the board\'s cards, naming the workspace\'s card', [posts('github/pr/comment').slice(-1).map(x => [x.query, x.body]), posts('jira/comment').slice(-1).map(x => [x.query, x.body])],
+      [[[`?conv=c0ffee04&ref=${gh}`, { repo: 'acme/api', number: 175, body: 'Rebased on main.' }]], [[`?conv=c0ffee04&ref=${jira}`, { key: 'PROJ-1040', body: 'Blocked by PROJ-12.' }]]]);
+    check('and shows what the route recorded', [state(0), text(card(0).querySelector('.ag-out')), state(2), text(card(2).querySelector('.ag-out'))],
+      ['done', 'Commented on acme/api#175', 'done', 'Commented on PROJ-1040']);
+    window.PLACE = 'board';
+    window.ACTIVE = null;
+    CB.emit('workspace');
+  }
+
   // write puts the findings so far in #out, so that a page stopped short shows where
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [shown, previews, links, create, refused, once, jira, github, refusals, refusedProposals, elsewhere, dismiss, today, starts]) {
+    for (const phase of [shown, previews, links, create, refused, once, jira, github, refusals, refusedProposals, elsewhere, dismiss, today, starts, workspace]) {
       OUT.phase = phase.name;
       await phase();
       write();

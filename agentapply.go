@@ -25,7 +25,9 @@ import (
 // message, so that the agent's next turn is told of it. Workbench stopping meanwhile leaves it
 // unknown, which the conversation says once Workbench loads it again (settleApplying). POST
 // /api/agent/applied records no outcome of a write but a dismissal of a card no apply claimed, and
-// none for a card a write claimed (agentConv.takes).
+// none for a card a write claimed (agentConv.takes). A write runs knowing whose card it applies
+// (writeScopeOf): a workspace's GitHub write goes to that workspace's repos alone (ghwrite.go's
+// checkRepo).
 
 // writeDone is how a write went: its route's status and answer, and what became of its card, in
 // words, as the card shows it and as the agent's next turn is told it.
@@ -45,8 +47,9 @@ func writeFail(code int, key string, err error) writeDone {
 }
 
 // applyWrite runs a write route for the card it applies, named by conv and ref in the query: a JSON
-// body, the card claimed (claimCard), then write, handed the body, whose answer the route sends and
-// whose outcome the card records, though the page that asked left (finishCard).
+// body, the card claimed (claimCard), then write, handed the body and a context that tells whose card
+// it is (writeScopeOf), whose answer the route sends and whose outcome the card records, though the
+// page that asked left (finishCard).
 func applyWrite(w http.ResponseWriter, r *http.Request, s *server, action string, write func(ctx context.Context, body []byte) writeDone) {
 	a := agentsOf(s)
 	q := r.URL.Query()
@@ -68,7 +71,7 @@ func applyWrite(w http.ResponseWriter, r *http.Request, s *server, action string
 		writeFailure(w, http.StatusBadRequest, "", fmt.Errorf("cannot read the request: %w", err))
 		return
 	}
-	finish, code, err := a.claimCard(conv, ref, action, body)
+	finish, scope, code, err := a.claimCard(conv, ref, action, body)
 	if err != nil {
 		writeFailure(w, code, "", err)
 		return
@@ -77,7 +80,8 @@ func applyWrite(w http.ResponseWriter, r *http.Request, s *server, action string
 	if len(body) > maxWriteBody {
 		done = writeFail(http.StatusBadRequest, "", fmt.Errorf("the request is larger than %d bytes", maxWriteBody))
 	} else {
-		done = write(context.WithoutCancel(r.Context()), body) // a client that leaves does not stop a write halfway
+		ctx := context.WithValue(context.WithoutCancel(r.Context()), writeScopeKey{}, scope) // a client that leaves does not stop a write halfway
+		done = write(ctx, body)
 	}
 	finish(done.code == http.StatusOK, done.text)
 	if done.code >= http.StatusInternalServerError {
@@ -107,21 +111,21 @@ func decodeWrite[T interface{ actionName() string }](body []byte, action string)
 // claimCard marks a card of a conversation as being applied, its write action asked with body: 404
 // for a conversation not kept; 400 for a ref that names no answer of it, or a write its scope does
 // not offer; 409 for a card applied, being applied, dismissed or refused. It answers how to record the
-// write's end.
-func (a *agents) claimCard(convID, ref, action string, body []byte) (finish func(ok bool, text string), code int, err error) {
+// write's end, and whose card it is (scopeOf).
+func (a *agents) claimCard(convID, ref, action string, body []byte) (finish func(ok bool, text string), scope writeScope, code int, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	c := a.conversations()[convID]
 	switch {
 	case c == nil:
-		return nil, http.StatusNotFound, errors.New("unknown conversation")
+		return nil, scope, http.StatusNotFound, errors.New("unknown conversation")
 	case !agentRefRe.MatchString(ref) || !c.answers(ref):
-		return nil, http.StatusBadRequest, fmt.Errorf("bad ref %q: no proposal of this conversation", ref)
+		return nil, scope, http.StatusBadRequest, fmt.Errorf("bad ref %q: no proposal of this conversation", ref)
 	case !slices.Contains(a.actions(c), action):
-		return nil, http.StatusBadRequest, fmt.Errorf("this conversation's agent proposes no %s", action)
+		return nil, scope, http.StatusBadRequest, fmt.Errorf("this conversation's agent proposes no %s", action)
 	}
 	if prior := c.outcomeOf(ref); prior != nil {
-		return nil, http.StatusConflict, cardTaken(*prior)
+		return nil, scope, http.StatusConflict, cardTaken(*prior)
 	}
 	no := false
 	m := agentMessage{ID: randomHex(4), Role: agentApplied, At: a.now().UTC(), Ref: ref, Action: agentCardAction(action, body), OK: &no, Applying: true}
@@ -131,7 +135,32 @@ func (a *agents) claimCard(convID, ref, action string, body []byte) (finish func
 	if err := a.save(c); err != nil {
 		slog.Warn("cannot keep an agent conversation", "conversation", c.ID, "error", err)
 	}
-	return func(ok bool, text string) { a.finishCard(convID, m, ok, text) }, 0, nil
+	return func(ok bool, text string) { a.finishCard(convID, m, ok, text) }, c.scopeOf(), 0, nil
+}
+
+// writeScope is whose card a write applies: a workspace's, at root, or the board's or the Today page's
+// (workspace false), which write to any repo Workbench knows.
+type writeScope struct {
+	workspace bool
+	root      string
+}
+
+// writeScopeKey keys a write's writeScope in its context.
+type writeScopeKey struct{}
+
+// writeScopeOf is whose card a write's context applies; the board's for a context that names none.
+func writeScopeOf(ctx context.Context) writeScope {
+	s, _ := ctx.Value(writeScopeKey{}).(writeScope)
+	return s
+}
+
+// scopeOf is whose cards a conversation's are: a workspace's, at its root, or the board's or the
+// Today page's.
+func (c *agentConv) scopeOf() writeScope {
+	if fixedScope(c.Scope) {
+		return writeScope{}
+	}
+	return writeScope{workspace: true, root: c.Root}
 }
 
 // finishCard records how a card's write went in place of the outcome claimCard recorded, m, as the

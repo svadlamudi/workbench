@@ -1,7 +1,7 @@
 'use strict';
 // wbutil.js: pure helpers of the workspace strip and the Changes view (workspaces.js, changes.js),
-// and of what the terminal remembers per workspace (terminal.js). No DOM or app.js state, so the
-// node tests load it; the browser sees it as the global wbutil.
+// and of the terminal (terminal.js): what it remembers per workspace, its Clear History key. No DOM
+// or app.js state, so the node tests load it; the browser sees it as the global wbutil.
 
 const wbutil = (() => {
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
@@ -712,8 +712,14 @@ const wbutil = (() => {
     return out(true, said(), { session: s });
   }
 
+  // clearKey reports whether a key event is the terminal's Clear History, Ctrl+L: the Control key
+  // alone with the key xterm.js sends the program as Ctrl+L, which it tells by the key code (76: the
+  // L of a Latin layout, wherever it lies, as Dvorak's; the key in QWERTY's L place on a layout of
+  // other letters), never while an IME composes.
+  const clearKey = e => !!e && e.keyCode === 76 && !!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing;
+
   return {
-    isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, reconcileTabs, storedTabs, storedShown, addMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
+    clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, reconcileTabs, storedTabs, storedShown, addMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
     aggregate, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
     repoOf, groupChanges, sharedBranch, changesSummary, inRepo, reviewCounts, changeRows, filesUnder, stepRow, sideStep, noChangesText,
     STRATEGIES, FORCE, mainRepos, prLabel, pullChoices, rememberChoices, pullRepos, choiceLine, pushLabel, pushTip, pullButton, pullCommand, repoFacts, pullNote, pullView, behindBadge,

@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="plan.css">
 <link rel="stylesheet" href="doccomments.css">
 <link rel="stylesheet" href="artifacts.css">
+<link rel="stylesheet" href="palette.css">
 </head>
 <body>
 <div id="app">
@@ -58,7 +59,7 @@
         <span class="tb-status chg-reviewed" id="chgReviewed"></span>
       </div>
       <span class="tb-status" id="tbStatus"></span>
-      <button class="tb-icon" id="tbSearch" title="Search Everywhere (Double Shift / Ctrl+P)"><svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4l3.6 3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+      <button class="tb-icon" id="tbSearch" title="Search Everywhere: the palette on everything (Double Shift)"><svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4l3.6 3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
       <button class="tb-icon" id="tbHelp" title="Keyboard shortcuts"><svg viewBox="0 0 16 16" width="16" height="16"><rect x="1.5" y="4" width="13" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h1M7 7h1M10 7h2M4 9.7h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
     </div>
   </header>
@@ -220,5 +221,11 @@
 <script src="plan.js"></script>
 <script src="artifactsutil.js"></script>
 <script src="artifacts.js"></script>
+<!-- The ⌘K palette: its helpers, the palette and its registry, its IDE and places, the built-in commands, its tickets, Jira and the agent -->
+<script src="paletteutil.js"></script>
+<script src="palette.js"></script>
+<script src="palette-ide-nav.js"></script>
+<script src="palettecmds.js"></script>
+<script src="palette-work.js"></script>
 </body>
 </html>

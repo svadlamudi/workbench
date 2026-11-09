@@ -1112,7 +1112,7 @@
       },
     });
     // Symbols drive sticky scroll (stickyScroll.defaultModel 'outlineModel') and the quick outline;
-    // the flat list stays on the file for breadcrumbs and the finder's structure tab.
+    // the flat list stays on the file for breadcrumbs and the palette's File Structure (its @ scope).
     L.registerDocumentSymbolProvider('go', {
       displayName: 'gopls',
       async provideDocumentSymbols(model) {

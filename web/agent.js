@@ -13,12 +13,14 @@
 // question as its images, or as the question alone, which its bubble shows as thumbnails. The day's
 // briefing (CB.agent.brief, POST /api/agent/briefing) is a today chat of its own. The actions the
 // agent proposes in cb-action blocks show as cards (agentutil.js) that apply them through the
-// board's own flows (CB.dash), today's list or the editor once the user says so; beside the board
-// and Today, its writes to Jira and GitHub preview the Markdown they post, name what they set as Jira
-// and GitHub name it (GET /api/jira/names, /api/github/target), and go through Workbench's routes
-// (POST /api/jira/…, /api/github/…?conv=&ref=), which apply each card once, whichever tab asks, and
-// record how it went themselves, Applying… meanwhile in every tab. A proposal the page refuses shows
-// as a card saying why, which the agent is told with the next question. What applying did goes
+// board's own flows (CB.dash), today's list or the editor once the user says so; beside the board,
+// Today and a workspace but a task space, its writes to Jira and GitHub preview the Markdown they
+// post, name what they set as Jira and GitHub name it (GET /api/jira/names, /api/github/target, which
+// a workspace's card asks with its chat, as Workbench writes to that workspace's repos alone from it),
+// and go through Workbench's routes (POST /api/jira/…, /api/github/…?conv=&ref=), which apply each card
+// once, whichever tab asks, and record how it went themselves, Applying… meanwhile in every tab. A
+// proposal the page refuses shows as a card saying why, which the agent is told with the next
+// question. What applying did goes
 // back to the conversation (POST /api/agent/applied, but for a write's), which tells the agent on the
 // next turn. Each answer says what it cost. A question's chat (kind question, which Ask a Question starts, askspace.js) reads
 // and explains only: it proposes nothing, and each of its answers offers Walkthrough, a tour of the
@@ -237,14 +239,14 @@
   // viewKey names the composer's chat among the views.
   const viewKey = () => { const c = current(); return c ? c.id : here() ? agentutil.newKey(here().id) : ''; };
   // actx is what checking and wording a conversation's proposals needs to know of its scope
-  // (agentutil): beside the board and Today, whether jira_team is set (the board's jiraTeam), what
-  // the page read of what a write to GitHub writes to (targetOf) and of the names a write to Jira
-  // shows (namesOf); in a workspace, its directory, its ticket, whether it is a task space
+  // (agentutil): whether jira_team is set (the board's jiraTeam), what the page read of what a write to
+  // GitHub writes to (targetOf, a workspace's asked with its chat) and of the names a write to Jira
+  // shows (namesOf); and in a workspace, its directory, its ticket, whether it is a task space
   // (CB.ws.isTask), what names a task of today's list there (taskName), and whether the chat is a
   // question's, which proposes nothing.
   const actx = c => (fixed(c.scope) ? { scope: c.scope, jiraTeam: jiraTeam(), targetOf, namesOf }
     : { scope: c.scope, root: c.root, key: agentutil.workspaceKey(boardData(), c.root), taskSpace: !!(CB.ws && typeof CB.ws.isTask === 'function' && CB.ws.isTask(c.root)),
-      taskName: id => taskName(c.root, id), question: c.kind === agentutil.QUESTION });
+      taskName: id => taskName(c.root, id), question: c.kind === agentutil.QUESTION, jiraTeam: jiraTeam(), targetOf: (repo, number) => targetOf(repo, number, c), namesOf });
   // jiraTeam says whether jira_team is set, as the board says; undefined before it loaded.
   const jiraTeam = () => { const d = boardData(); return d ? d.jiraTeam === true : undefined; };
 
@@ -263,17 +265,23 @@
     }
     return e.pending ? { pending: true } : e.error ? { error: e.error } : e.value;
   }
-  // targetOf is what a write to GitHub writes to (GET /api/github/target): whether Workbench knows
-  // the repo, and the pull request numbered, as GitHub has it.
-  const targetPath = (repo, number) => 'github/target?' + new URLSearchParams({ repo, ...(number ? { number } : {}) });
-  const targetOf = (repo, number) => readOf(targetPath(repo, number));
+  // targetOf is what a write to GitHub of chat c writes to (GET /api/github/target): whether Workbench
+  // writes to the repo from it, one it knows, or a workspace's chat's own (conv), and the pull request
+  // numbered, as GitHub has it. forgetTarget forgets every chat's read of a pull request.
+  const targetBase = (repo, number) => 'github/target?' + new URLSearchParams({ repo, ...(number ? { number } : {}) });
+  const targetPath = (repo, number, c) => targetBase(repo, number) + (c && !fixed(c.scope) ? '&' + new URLSearchParams({ conv: c.id }) : '');
+  const targetOf = (repo, number, c) => readOf(targetPath(repo, number, c));
+  function forgetTarget(repo, number) {
+    const base = targetBase(repo, number);
+    for (const path of [...reads.keys()]) if (path === base || path.startsWith(base + '&conv=')) reads.delete(path);
+  }
   // namesOf is what Jira calls the people, the teams and the custom fields a write to Jira names by
   // ID (GET /api/jira/names, its query agentutil.namesQuery's).
   const namesOf = q => readOf('jira/names?' + new URLSearchParams(q));
-  // readSig changes as what a write's card shows of its reads does.
-  function readSig(a) {
+  // readSig changes as what a write's card of chat c shows of its reads does.
+  function readSig(a, c) {
     const q = agentutil.namesQuery(a);
-    return [a.repo ? targetPath(a.repo, a.number) : '', q ? 'jira/names?' + new URLSearchParams(q) : ''].map(path => {
+    return [a.repo ? targetPath(a.repo, a.number, c) : '', q ? 'jira/names?' + new URLSearchParams(q) : ''].map(path => {
       const e = path && reads.get(path);
       return !e ? '' : e.pending ? 'p' : e.error ? 'e' + e.error : JSON.stringify(e.value);
     }).join('/');
@@ -705,14 +713,17 @@
 
   // askHere asks a question from elsewhere on the page (CB.agent.ask), the Agent tab showing: in the
   // chat it shows, or in its scope's new chat while that one answers (the day's briefing being
-  // written, say). It answers whether the tab took the question.
-  async function askHere(text) {
+  // written, say), or, for a question whose answer is to be a card (cards: a hand-off of the palette's),
+  // while it is a question's, which proposes nothing; the new chat then is no question's. It answers
+  // whether the tab took the question.
+  async function askHere(text, { cards = false } = {}) {
     if (CB.rp) CB.rp.show('agent');
     syncScope();
     const p = here();
     if (p) await begin(p);
     const c = current();
-    if (c && (c.running || c.asking)) openConv('', { focus: false });
+    if (c && (c.running || c.asking || (cards && c.kind === agentutil.QUESTION))) openConv('', { focus: false });
+    if (cards && p && !current()) p.blank.kind = '';
     return send(text);
   }
 
@@ -909,7 +920,7 @@
     if (!r.ok || !o.ok) return;
     if (agentutil.writeTarget(a) === 'Jira') CB.emit('jira-changed', { keys: [...agentutil.actionKeys(a), agentutil.createdKey(o.text)].filter(Boolean), created: a.action === 'jira_create' });
     else {
-      if (a.number) reads.delete(targetPath(a.repo, a.number));
+      if (a.number) forgetTarget(a.repo, a.number);
       CB.emit('github-changed', { url: agentutil.prOfAction(a), repo: a.repo });
     }
   }
@@ -1120,7 +1131,7 @@
           return (s.kind === 'action' ? stateOf(c, ref, s.action) : agentutil.cardState(o, false)) + (o ? o.text : lost.get(c.id + ':' + ref) || '');
         });
         const tasks = ctx.taskName ? segs.filter(s => s.kind === 'action' && s.action.action === 'task_done').map(s => ctx.taskName(s.action.id)) : [];
-        const writes = segs.filter(s => s.kind === 'action' && agentutil.isWrite(s.action)).map(s => readSig(s.action));
+        const writes = segs.filter(s => s.kind === 'action' && agentutil.isWrite(s.action)).map(s => readSig(s.action, c));
         out.push({ id: m.id, sig: [m.text.length, m.error || '', retry, keys.size, ctx.key || '', [...openTodo].join(), agentutil.costLine(m), attachPrefix(), ctx.jiraTeam,
           ...states, ...tasks, ...writes].join('\u0001'),
           build: () => answerEl(m, segs, outcomes, retry, ctx) });
@@ -1471,10 +1482,9 @@
     const chips = agentutil.chips(scope, ws ? { key: ws.key, file: !!(edit && edit.file), selection: !!(edit && edit.from) } : {});
     lastChips = chips;
     const title = ws ? `Ask about ${ws.name}` : today ? 'Ask about your day' : 'Ask about your board';
-    const text = ws ? `${label} reads the workspace's changes, its ticket and the file you have open, and proposes actions as cards. Nothing changes until you apply one.`
-      : agentutil.emptyText(scope, label);
+    const text = agentutil.emptyText(scope, label, { taskSpace: !!(ws && CB.ws && typeof CB.ws.isTask === 'function' && CB.ws.isTask(ws.root)) });
     const pick = canPick(h);
-    const sig = [scope, h.agent, pick, title, ...chips.map(ch => ch.label || ch.ask)].join('\u0001');
+    const sig = [scope, h.agent, pick, title, text, ...chips.map(ch => ch.label || ch.ask)].join('\u0001');
     return {
       sig,
       build: () => div('ag-empty', `<div class="ag-empty-ic">${svg(SPARK, 24)}</div><div class="ag-empty-title">${esc(title)}</div>` +
@@ -2011,8 +2021,9 @@
     // project id, shows first, the panel maximized if asked; it answers whether the chat showed
     openIn: ({ scope = '', id = '', maximize = false } = {}) => (id ? startChat({ scope, open: id, maximize }) : Promise.resolve(false)),
     // ask asks a question in the Agent tab's scope: in the chat it shows, or in a new chat while that
-    // one answers; it answers whether the tab took it
-    ask: askHere,
+    // one answers, or with {cards: true}, a question whose answer is to be a card, while it is a
+    // question's; it answers whether the tab took it
+    ask: (text, opts) => askHere(text, opts),
     // attach puts images pasted or dropped elsewhere into the composer, {from}: the box they came from,
     // whose text moves with them into an empty composer; it answers whether the tab took them
     attach: attachFrom,

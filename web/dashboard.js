@@ -830,7 +830,7 @@
   // there, off while it runs.
   function moveJiraItem(t) {
     if (following.has(t.key)) return offItem(moveJiraLabel(), movingJira(t.key));
-    return { html: mi('', moveJiraLabel(), 'from ' + ((t.jira && t.jira.status) || 'Jira')), title: moveJiraTip(), action: () => { moveJira(t.key); } };
+    return { html: mi('', moveJiraLabel(), 'from ' + ((t.jira && t.jira.status) || 'Jira')), title: moveJiraTip(), write: ['Jira'], action: () => { moveJira(t.key); } };
   }
 
   // jiraMenu is the menu of a ticket card's Jira mark: Move Jira to the merged status.
@@ -1048,7 +1048,7 @@
     if (ended && dashutil.resumableOutside(ended) && cwdOf(ended, t)) items.push(resumeOutsideItem(ended, t));
     for (const s of dashutil.cardSessions(t, CARD_SESSIONS).rows.filter(x => dashutil.moveOffer(x, t))) items.push(moveItem(s, t));
     const toolOn = P.feature('ticketTool'), writes = [];
-    if (toolOn) writes.push({ html: mi('', 'Move to', '▸'), action: () => { showAt(moveItems(key)); return true; } });
+    if (toolOn) writes.push({ html: mi('', 'Move to', '▸'), items: () => moveMenu(key), action: () => { showAt(moveItems(key)); return true; } });
     if (dashutil.jiraBehind(t)) writes.push(moveJiraItem(t));
     if (toolOn) writes.push({ html: mi('', 'Clean Up…'), title: `Remove the workspace, worktrees and merged branches (${tool()} clean)`, action: () => { cleanDialog(key); } });
     const back = backRule(key);
@@ -1067,20 +1067,20 @@
   function paneItem(s, act, t) {
     const name = s.tmux.session;
     if (act === 'attach') return { html: mi('', 'Attach', name), title: dashutil.attachTip(s, t), action: () => { attach(name); } };
-    if (act === 'resume') return { html: mi('', 'Resume', name), title: dashutil.resumeTip(s, t), action: () => { resume(name); } };
+    if (act === 'resume') return { html: mi('', 'Resume', name), title: dashutil.resumeTip(s, t), write: ['terminal'], action: () => { resume(name); } };
     return { html: mi('', 'Restart…', name), title: RESTART_TIP, action: () => { restart(s.ticket || s.tmux.ticket); } };
   }
 
   // resumeOutsideItem resumes an exited session outside Workbench's tmux in a new terminal.
   function resumeOutsideItem(s, t) {
     const cwd = cwdOf(s, t);
-    return { html: mi('', 'Resume in Terminal', tilde(cwd)), title: `${dashutil.resumeTip(s, t)}:\n${dashutil.resumeLine(s, cwd)}`, action: () => { resumeClaude(s, t && t.key); } };
+    return { html: mi('', 'Resume in Terminal', tilde(cwd)), title: `${dashutil.resumeTip(s, t)}:\n${dashutil.resumeLine(s, cwd)}`, write: ['terminal'], action: () => { resumeClaude(s, t && t.key); } };
   }
 
   // moveItem moves a session's conversation into its ticket's workspace (moveSession).
   function moveItem(s, t) {
     const name = dashutil.sessionName(s) || sid(s).slice(0, 8);
-    return { html: mi('', `Move into ${t.key}'s workspace`, name), title: moveTip(s, t), action: () => { moveSession(s, t); } };
+    return { html: mi('', `Move into ${t.key}'s workspace`, name), title: moveTip(s, t), write: ['terminal'], action: () => { moveSession(s, t); } };
   }
 
   // moveTip says how a session's conversation moves into ticket t's workspace, or why it cannot now.
@@ -1109,9 +1109,12 @@
     if (now === TODO) return [...head, ...waitingMoves(key)];
     const asks = st => st === MERGED && st !== now && !dashutil.keepsNothing(t, data); // moveClean's dialog opens first
     const item = st => (waiting ? offItem(P.statusLabel(st), waiting, st === now ? '✓' : '')
-      : { html: mi(st === now ? '✓' : '', P.statusLabel(st) + (asks(st) ? '…' : '')), title: dashutil.moveTip(t, st, { clean: asks(st) }), action: () => { if (st !== now) moveOn(key, st); } });
+      : { html: mi(st === now ? '✓' : '', P.statusLabel(st) + (asks(st) ? '…' : '')), title: dashutil.moveTip(t, st, { clean: asks(st) }), write: asks(st) ? undefined : dashutil.jiraFollows(t, st) ? ['ledger', 'Jira'] : ['ledger'], action: () => { if (st !== now) moveOn(key, st); } });
     return [...head, ...TICKET_STATUSES.filter(st => st !== TODO || back).map(st => (st === TODO ? backItem(key, back, `${P.statusLabel(TODO)}…`) : item(st)))];
   }
+
+  // moveMenu is the Move to submenu without its head, the lanes alone, for the palette.
+  const moveMenu = key => moveItems(key).slice(2);
 
   // waitingMoves are the Move to items of a card waiting in the to-do lane: that lane, ticked, then the
   // lanes a drop takes it to (dashutil.dropRule), each doing what that drop does, a launch, the start
@@ -1120,7 +1123,7 @@
     const card = cardInfo('t:' + key), items = [{ html: mi('✓', P.statusLabel(TODO)), title: `${key} waits in ${P.laneName(TODO)}`, action: () => {} }];
     for (const l of dashutil.lanes().filter(x => x.id !== TODO && TICKET_STATUSES.includes(x.id))) {
       const rule = card && dashutil.dropRule(card, l.id);
-      if (rule && !rule.refuse) items.push({ html: mi('', l.name), title: dashutil.dropLabel(rule, l.name), action: () => { perform(rule, card); } });
+      if (rule && !rule.refuse) items.push({ html: mi('', l.name), title: dashutil.dropLabel(rule, l.name), write: ['start', 'submit', TODO].includes(rule.act) ? undefined : ['ledger'], action: () => { perform(rule, card); } });
     }
     return items;
   }
@@ -1821,7 +1824,24 @@
   }
 
   // assignItem is Assign to me in a card's menu, for an issue whose assignee is who.
-  const assignItem = (key, who) => ({ html: mi('', dashutil.HIT_ACTS.assign, who || 'unassigned'), title: assignTip(who), action: () => { assignToMe(key); } });
+  const assignItem = (key, who) => ({ html: mi('', dashutil.HIT_ACTS.assign, who || 'unassigned'), title: assignTip(who), write: ['Jira'], action: () => { assignToMe(key); } });
+
+  // issueMenu is what the row of an issue a search of Jira found offers (dashutil.hitActs), as menu
+  // items, for the palette's rows of such issues (hit: as GET /api/jira/search answers it).
+  function issueMenu(hit) {
+    const key = hit && hit.key;
+    if (!key) return [];
+    const section = yourEpicSet().has(key) && !ticket(key), shown = !section && !!(ticket(key) || jiraIssue(key));
+    const item = {
+      assign: () => assignItem(key, hit.assignee || ''),
+      show: () => ({ html: mi('', dashutil.HIT_ACTS.show), title: section ? 'Show its section on the board' : 'Show its card on the board', action: () => { withDashboard(() => showCard(key)); } }),
+      [dashutil.TRACK]: () => ({ html: mi('', dashutil.HIT_ACTS[dashutil.TRACK]), title: TRACK_TIP, write: ['ledger'], action: () => { trackIssue(key); } }),
+      start: () => ({ html: mi('', dashutil.HIT_ACTS.start), title: startTip(key), action: () => { startDialog(key); } }),
+      jira: () => ({ html: mi('', dashutil.HIT_ACTS.jira), title: hit.url, action: () => { window.open(hit.url, '_blank', 'noopener'); } }),
+      copy: () => ({ html: mi('', dashutil.HIT_ACTS.copy, 'Markdown'), title: 'Its fields, description and comments, with rich text that keeps the link', action: () => { copyTicket(key); } }),
+    };
+    return dashutil.hitActs(hit, shown, section).map(a => item[a]());
+  }
 
   // assignToMe assigns an issue to you in Jira (POST /api/jira/assign), its buttons off while that
   // runs, and toasts how it went (dashutil.assignOutcome): an issue someone else has asks first
@@ -2135,7 +2155,7 @@
   async function cleanDialog(key, { markDone = false, merge = false } = {}) {
     const t = ticket(key);
     if (!t) { toast(`${key} is not on the board`); return; }
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-clean')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -2330,7 +2350,7 @@
     const cands = dashutil.cleanupCandidates(data, movesNow());
     if (!cands.length) { toast('No finished ticket has a workspace left'); return; }
     if (cleaning || list(data && data.cleaningUp).length) { toast('A cleanup is running already'); return; }
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-clean')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -2478,7 +2498,7 @@
     const todo = P.laneName(TODO), backLabel = dashutil.backLabel();
     if (!rule) { toast(t.status === TODO ? `${key} is in ${todo} already` : `${key} does not go back to ${todo}`); return; }
     if (rule.refuse) { toast(`${key}: ${rule.refuse}`, 5000); return; }
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-clean')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -2707,7 +2727,7 @@
   // or local) and fills in its fields: {title, acs, guidance, model, effort, review, extra, start}.
   // Without a ticket tool the dialog has the Jira ticket side alone.
   function newTicketSession(prefill = '', fill = null) {
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-new')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -3304,7 +3324,7 @@
     const top = [{ html: mi('', 'Details…', 'Space'), title: what, action: () => { withDashboard(() => openDrawer(key)); } }];
     if (dashutil.canReview(t)) top.push({ html: mi('', 'Review'), title: REVIEW_TIP, action: () => { startReview(t.space.path); } });
     if (P.feature('ticketTool') && t && t.status === 'awaiting-review' && !dashutil.bareTicket(t)) top.push({ html: mi('', 'Commit & Open Draft PRs…'), title: 'Approve the work: its own Claude session commits it and opens draft PRs', action: () => { submitDialog(key); } });
-    if (dashutil.retrackable(t)) top.push({ html: mi('', dashutil.TRACK_LABEL), title: RETRACK_TIP, action: () => { trackIssue(key); } });
+    if (dashutil.retrackable(t)) top.push({ html: mi('', dashutil.TRACK_LABEL), title: RETRACK_TIP, write: ['ledger'], action: () => { trackIssue(key); } });
     return [...top, 'sep', ...items];
   }
 
@@ -3314,9 +3334,9 @@
   function todoItems(key) {
     const i = jiraIssue(key);
     if (!i) return [];
-    const items = [{ html: mi('', 'Details…', 'Space'), action: () => { openDrawer(key); } }];
+    const items = [{ html: mi('', 'Details…', 'Space'), action: () => { withDashboard(() => openDrawer(key)); } }];
     if (!todoIssue(key) && i.mine === false) items.push(assignItem(key, i.assignee || ''));
-    if (dashutil.trackable(todoIssue(key))) items.push({ html: mi('', dashutil.TRACK_LABEL), title: TRACK_TIP, action: () => { trackIssue(key); } });
+    if (dashutil.trackable(todoIssue(key))) items.push({ html: mi('', dashutil.TRACK_LABEL), title: TRACK_TIP, write: ['ledger'], action: () => { trackIssue(key); } });
     items.push({ html: mi('', 'Start Session…'), title: startTip(key), action: () => { startDialog(key); } }, 'sep');
     if (isURL(i.url)) items.push({ html: mi('', 'Open in Jira'), title: i.url, action: () => { window.open(i.url, '_blank', 'noopener'); } });
     items.push(...copyItems(key), { html: mi('', 'Copy Key'), action: () => { copy(key); } });
@@ -3540,7 +3560,7 @@
   function startDialog(prefill = '') {
     const pre = dashutil.parseTicketKey(prefill);
     if (dashutil.isNoTicketKey(pre)) { newTicketSession(pre); return; }
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-new')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -3779,7 +3799,7 @@
   function submitDialog(key) {
     const t = ticket(key);
     if (!t) { toast(`${key} is not on the board`); return; }
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-submit')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -3875,7 +3895,7 @@
   async function createDialog(id) {
     const s = session(id);
     if (!s) return;
-    closeFinder();
+    closeHelp();
     document.querySelector('.modal.dash-cw')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
@@ -5256,5 +5276,12 @@
     // a ticket's details docked elsewhere, the right panel's Ticket tab: mountDetails(host, key)
     // shows them and follows the polls, unmountDetails(host) stops that as host hides
     mountDetails, unmountDetails,
+    // for the ⌘K palette: a card's menu (t:KEY, j:KEY or s:ID) and a ticket's Move to lanes as their
+    // items, those that write at once naming what (write), the items of an issue a search of Jira
+    // found, Clean up's dialog, what Refresh does, a session's terminal shown as its card's Attach
+    // shows it, and the header's chips: a state's or a stage's pressed or let go, every card shown
+    // again, and those pressed now with the search
+    cardMenu: id => cardItems(id), moveMenu, issueMenu, cleanup: () => cleanupDialog(), refreshTip, attachSession: name => attach(name),
+    filter: toggleFilter, stage: toggleStage, showAll: () => showEvery(), filters: () => ({ states: [...filters], stage, query }),
   };
 })();

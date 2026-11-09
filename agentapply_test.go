@@ -112,12 +112,15 @@ func TestWriteCardAppliesOnce(t *testing.T) {
 
 // A write applies a card the query names, of a conversation whose scope offers it, else it is refused
 // before anything runs: no card named (400), a conversation not kept (404), a ref naming no answer of
-// it (400), a workspace's (400), or a card dismissed (409). Where the Agent tab is off, no card can
-// name one (503).
+// it (400), a task space's or a question's (400), or a card dismissed (409). Where the Agent tab is
+// off, no card can name one (503).
 func TestWriteCardRefusals(t *testing.T) {
 	e, log := newJiraWriteEnv(t)
 	body := map[string]any{"key": "DEMO-11", "body": "Looks good"}
-	ws := e.newCard(t, "proj-12")
+	taskRoot := filepath.Join(e.spaces, "task-invoice-csv")
+	writeFile(t, filepath.Join(taskRoot, agentTaskFile), "# Get the CSV spec for invoices\n")
+	task := e.newCardIn(t, "task-invoice-csv", taskRoot, "")
+	question := e.newCardIn(t, "t-1", filepath.Join(e.spaces, "T-1"), agentKindQuestion)
 	dismissed := e.newCard(t, agentScopeBoard)
 	if rec := call(t, e.mux, "POST", "/api/agent/applied", map[string]any{"id": dismissed.conv, "ref": dismissed.ref, "dismissed": true,
 		"action": map[string]any{"action": "jira_comment", "key": "DEMO-11", "body": "Looks good"}}); rec.Code != http.StatusOK {
@@ -134,7 +137,8 @@ func TestWriteCardRefusals(t *testing.T) {
 		{"/api/jira/comment?conv=" + newUUID() + "&ref=" + board.ref, http.StatusNotFound, "unknown conversation"},
 		{"/api/jira/comment?conv=" + board.conv + "&ref=abc", http.StatusBadRequest, "bad ref"},
 		{"/api/jira/comment?conv=" + board.conv + "&ref=0123abcd.0", http.StatusBadRequest, "no proposal of this conversation"},
-		{"/api/jira/comment?conv=" + ws.conv + "&ref=" + ws.ref, http.StatusBadRequest, "proposes no jira_comment"},
+		{"/api/jira/comment?conv=" + task.conv + "&ref=" + task.ref, http.StatusBadRequest, "proposes no jira_comment"},
+		{"/api/jira/comment?conv=" + question.conv + "&ref=" + question.ref, http.StatusBadRequest, "proposes no jira_comment"},
 		{"/api/jira/comment?conv=" + dismissed.conv + "&ref=" + dismissed.ref, http.StatusConflict, "this card was dismissed"},
 	} {
 		rec := call(t, e.mux, "POST", c.route, body)
@@ -150,6 +154,29 @@ func TestWriteCardRefusals(t *testing.T) {
 	defer agentsBySrv.Store(e.srv, a)
 	if rec := e.applyCard(t, "/api/jira/comment", board, body); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("with the Agent tab off: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A workspace's Jira card applies as the board's does, once, its outcome recorded in its conversation.
+func TestWorkspaceJiraCard(t *testing.T) {
+	e, log := newJiraWriteEnv(t)
+	card := e.newCardIn(t, "t-1", filepath.Join(e.spaces, "T-1"), "")
+	body := map[string]any{"key": "DEMO-11", "body": "Looks good"}
+	rec := e.applyCard(t, "/api/jira/comment", card, body)
+	if said := e.outcomeOf(t, card); rec.Code != http.StatusOK || said.OK == nil || !*said.OK || said.Text != "Commented on DEMO-11" {
+		t.Errorf("a workspace's Jira card: %d %s, outcome %+v", rec.Code, rec.Body, said)
+	}
+	if rec := e.applyCard(t, "/api/jira/comment", card, body); rec.Code != http.StatusConflict {
+		t.Errorf("applied again: %d %s", rec.Code, rec.Body)
+	}
+	comments := 0
+	for _, c := range argsOf(standInCalls(t, log)) {
+		if slices.Equal(c[:min(4, len(c))], []string{"jira", "workitem", "comment", "create"}) {
+			comments++
+		}
+	}
+	if comments != 1 {
+		t.Errorf("one card made %d comments", comments)
 	}
 }
 

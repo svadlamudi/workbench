@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
@@ -12,8 +13,8 @@ import (
 	"testing"
 )
 
-// The board's and the Today page's agents propose the Jira and GitHub writes alike, a workspace's and
-// a task space's none. Their cards' outcomes the routes record (agentapply.go); the page tells a
+// The board's, the Today page's and a workspace's agents propose the Jira and GitHub writes alike, a
+// task space's none. Their cards' outcomes the routes record (agentapply.go); the page tells a
 // dismissal of one, an action as large as an answer's card can be, and the agent is told its long
 // texts cut.
 func TestAgentWriteActions(t *testing.T) {
@@ -22,33 +23,36 @@ func TestAgentWriteActions(t *testing.T) {
 	if !slices.Equal(agentWriteActions, writes) {
 		t.Errorf("agentWriteActions %q", agentWriteActions)
 	}
-	for name, actions := range map[string][]string{"board": agentActions, "today": agentTodayActions} {
+	for name, actions := range map[string][]string{"board": agentActions, "today": agentTodayActions, "workspace": agentWorkspaceActions} {
 		for _, w := range writes {
 			if !slices.Contains(actions, w) {
 				t.Errorf("the %s's actions lack %s", name, w)
 			}
 		}
 	}
-	for name, actions := range map[string][]string{"workspace": agentWorkspaceActions, "task space": agentTaskSpaceActions} {
-		if slices.ContainsFunc(actions, func(a string) bool { return slices.Contains(writes, a) }) {
-			t.Errorf("a %s's actions %q write to Jira or GitHub", name, actions)
-		}
+	if slices.ContainsFunc(agentTaskSpaceActions, func(a string) bool { return slices.Contains(writes, a) }) {
+		t.Errorf("a task space's actions %q write to Jira or GitHub", agentTaskSpaceActions)
 	}
 
 	e := newAgentsEnv(t)
 	board, today := e.create(), e.view(e.post("sessions", map[string]any{"scope": agentScopeToday}), http.StatusOK)
 	pid, _ := e.addWorkspace()
 	ws := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
+	task, _ := e.taskSpace()
+	inTask := e.view(e.post("sessions", map[string]any{"scope": task}), http.StatusOK)
+	question := e.view(e.post("sessions", map[string]any{"scope": pid, "kind": agentKindQuestion}), http.StatusOK)
 	description := strings.Repeat("Markdown ", (maxJiraText-100)/9)
 	create := map[string]any{"action": "jira_create", "project": "PROJ", "type": "Task", "summary": "Export the board", "description": description}
-	for _, c := range []agentView{board, today} {
+	for _, c := range []agentView{board, today, ws} {
 		rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": create, "dismissed": true})
 		if rec.Code != http.StatusOK {
 			t.Errorf("jira_create dismissed beside %s: %d %s", c.Scope, rec.Code, rec.Body)
 		}
 	}
-	if rec := e.post("applied", map[string]any{"id": ws.ID, "ref": "0123abcd.0", "action": create, "dismissed": true}); rec.Code != http.StatusBadRequest {
-		t.Errorf("jira_create in a workspace: %d", rec.Code)
+	for _, c := range []agentView{inTask, question} {
+		if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": create, "dismissed": true}); rec.Code != http.StatusBadRequest {
+			t.Errorf("jira_create in %s (%s): %d", c.Scope, c.Kind, rec.Code)
+		}
 	}
 	tooLong := map[string]any{"action": "gh_pr_comment", "repo": "acme/api", "number": 175, "body": strings.Repeat("x", agentMaxAnswer)}
 	if rec := e.post("applied", map[string]any{"id": board.ID, "ref": "0123abcd.1", "action": tooLong, "dismissed": true}); rec.Code != http.StatusBadRequest {
@@ -305,11 +309,14 @@ func TestAgentProjects(t *testing.T) {
 }
 
 // A workspace's turn has its own tools, the ticket tool's reads, and the reads of Jira and GitHub
-// through the gate with their deny rules, as the board's turn has them; it proposes no change there,
-// and its rules offer none. Every turn's gh opens no browser.
+// through the gate with their deny rules, as the board's turn has them; it runs no command that
+// changes Jira or GitHub, and its rules offer the board's cards for those changes, in the board's
+// words but for where they are: what the workspace shows needs doing, and a GitHub card's repo one of
+// the workspace's, which its snapshot names on each repo's line. Every turn's gh opens no browser.
 func TestAgentWorkspaceKeepsItsTools(t *testing.T) {
 	e := newAgentsEnv(t)
-	pid, _ := e.addWorkspace()
+	pid, root := e.addWorkspace()
+	git(t, root, "remote", "add", "origin", "git@github.com:acme/api.git")
 	c := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "Summarize my changes").Turn)
 	args := e.calls()[0]
@@ -319,9 +326,27 @@ func TestAgentWorkspaceKeepsItsTools(t *testing.T) {
 	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, agentBoardDenied()) {
 		t.Errorf("a workspace's denied tools %q", got)
 	}
-	if rules := argAfter(args, "--append-system-prompt"); strings.Contains(rules, "jira_create") || !strings.Contains(rules, agentGate()+" gh pr view 175 -R acme/api") ||
-		!strings.Contains(rules, "Never run a command that changes Jira or GitHub, nor anything else: the diff is in the snapshot.") {
-		t.Errorf("a workspace's rules offer a write, or not the reads:\n%s", rules)
+	rules := argAfter(args, "--append-system-prompt")
+	for _, want := range []string{agentGate() + " gh pr view 175 -R acme/api", "Never run a command that changes Jira or GitHub, nor anything else: the diff is in the snapshot.",
+		"and propose actions for them to apply, in Jira and on GitHub too.", "each repo's branch and base, and its repository on GitHub,",
+		"In Jira and on GitHub you read for yourself, and you propose every change as a card", `{"action": "jira_create", "project": "PROJ"`,
+		`{"action": "gh_pr_review", "repo": "OWNER/REPO"`, "propose only what the user asks for or what the workspace shows needs doing",
+		"A GitHub card's repo is OWNER/REPO, one of this workspace's (of a pull request its ticket's ledger entry records, or of a clone it works in): take it from the snapshot, which names each repo's repository on GitHub, or from the pull request's address in the ledger (" + e.cfg.ticketsDir() + "/KEY.json), and never guess the owner."} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("a workspace's rules lack %q:\n%s", want, rules)
+		}
+	}
+	for _, lack := range []string{"what the board shows needs doing", "one Workbench knows (of a pull request on the board"} {
+		if strings.Contains(rules, lack) {
+			t.Errorf("a workspace's rules hold %q:\n%s", lack, rules)
+		}
+	}
+	if ph := regexp.MustCompile(`\{[a-z_]+\}`).FindString(rules); ph != "" {
+		t.Errorf("a workspace's rules keep %s:\n%s", ph, rules)
+	}
+	snapshot, _, err := e.a.workspaceSnapshot(context.Background(), e.a.projectAt(root), "")
+	if err != nil || !strings.Contains(snapshot, "- .: branch me/PROJ-12, compared with main, GitHub acme/api\n") {
+		t.Errorf("a workspace's snapshot (%v):\n%s", err, snapshot)
 	}
 	if a := newAgents(serverWith(&config{})); !slices.Contains(a.env, agentNoBrowser) {
 		t.Errorf("the agents' environment %q", a.env)

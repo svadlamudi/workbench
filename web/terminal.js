@@ -36,6 +36,11 @@
   const KEYMAP = { 'S Enter': '\x1b\r', 'A ArrowLeft': '\x1bb', 'A ArrowRight': '\x1bf', 'M ArrowLeft': '\x01', 'M ArrowRight': '\x05', 'M Backspace': '\x15' };
   const KINDS = [['shell', 'Shell'], ['claude', 'Claude'], ['codex', 'Codex']];
   const SHELLS = /^-?(zsh|bash|sh|fish)$/;
+  // CLEAR_AFTER is how long after a program got its Ctrl+L the session's history is emptied: tmux
+  // keeps a screen its program clears in the history (scroll-on-clear), so it goes once the program
+  // has redrawn.
+  const CLEAR_AFTER = 300;
+  const CTRL_L = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌃L' : 'Ctrl+L';
   const MODIFIER_KEYS = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|FnLock|Hyper|Super|OS|NumLock|ScrollLock)$/;
   const X_ICON = '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   const enc = new TextEncoder();
@@ -491,29 +496,40 @@
     try { v.fit.fit(); } catch (err) { console.warn('terminal fit:', err.message); }
   }
 
-  // keyHandler sends the KEYMAP keys and clears the history on Cmd+K. It stops every event of such a
-  // key (keydown, keypress, keyup), or xterm.js would send the key's own bytes as well. Any key that
-  // types (not a lone modifier, not a Cmd shortcut of the browser's) goes through typed first.
+  // keyHandler sends the KEYMAP keys. It stops every event of such a key (keydown, keypress, keyup),
+  // or xterm.js would send the key's own bytes as well. Any key that types (not a lone modifier, not a
+  // Cmd shortcut of the browser's) goes through typed first. Ctrl+L is Clear History: the program
+  // gets it as typed (a shell clears its screen and redraws its prompt), and the session's history is
+  // emptied after it. Cmd+K (Ctrl+K off the Mac) never gets here: it is the palette's chord
+  // (palette.js).
   function keyHandler(v) {
     const swallow = (e, act) => { if (e.type === 'keydown') { typed(v); act(); } e.preventDefault(); return false; };
     return e => {
       if (e.type === 'keydown' && !e.metaKey && !MODIFIER_KEYS.test(e.key)) typed(v);
       if (e.isComposing || e.keyCode === 229) return true;
+      if (e.type === 'keydown' && !e.repeat && wbutil.clearKey(e)) emptyHistory(v.name, CLEAR_AFTER);
       const mods = (e.shiftKey ? 'S' : '') + (e.altKey ? 'A' : '') + (e.ctrlKey ? 'C' : '') + (e.metaKey ? 'M' : '');
       const seq = KEYMAP[mods + ' ' + e.key];
       if (seq) return swallow(e, () => v.term.input(seq));
-      if (mods === 'M' && e.code === 'KeyK') return swallow(e, () => clear(v.name));
       return true;
     };
   }
 
-  // clear empties a session's tmux history; a shell also gets Ctrl+L to clear its screen (claude
-  // binds Ctrl+L to clearing its prompt, so other programs keep their screen).
+  // emptyHistory empties a session's tmux history, after wait ms.
+  function emptyHistory(name, wait = 0) {
+    const go = () => post('sessions/clear', { name }).catch(err => toast('Cannot clear the history: ' + err.message));
+    if (wait > 0) setTimeout(go, wait); else go();
+  }
+
+  // clear is Clear History from a menu or the palette: a shell gets Ctrl+L to clear its screen, as the
+  // key would type it (claude binds Ctrl+L to clearing its prompt, so other programs keep their
+  // screen), then the session's tmux history is emptied.
   function clear(name) {
-    post('sessions/clear', { name }).catch(err => toast('Cannot clear the history: ' + err.message));
     const h = current && hosts.get(current), v = h && h.views.get(name);
     const info = h && h.infos.find(s => s.name === name);
-    if (v && v.term && info && SHELLS.test(info.command || '')) v.term.input('\x0c');
+    const shell = !!(v && v.term && info && SHELLS.test(info.command || ''));
+    if (shell) v.term.input('\x0c');
+    emptyHistory(name, shell ? CLEAR_AFTER : 0);
   }
 
   // osc52 copies what a program, or tmux's copy mode, sends with OSC 52 (any target) to the
@@ -617,7 +633,7 @@
         ? { html: '<span class="mcheck">⟳</span><span>Restart Claude</span>', title: 'Claude exited before a conversation began: start it again', action: () => { restart(name); } }
         : { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', action: () => { resume(name); } });
     }
-    items.push({ html: '<span class="mcheck"></span><span>Clear History</span><span class="msub">Cmd+K</span>', action: () => clear(name) });
+    items.push({ html: `<span class="mcheck"></span><span>Clear History</span><span class="msub">${CTRL_L}</span>`, action: () => clear(name) });
     items.push('sep', { html: '<span class="mcheck"></span><span>Kill Session…</span>', action: () => { kill(name); } });
     showMenu(tab, items);
   }
@@ -903,10 +919,13 @@
       CB.rp.hide();
       focusMain();
       return;
-    } else if (panelOpen()) {
-      showActive(true);
-      return;
     }
+    open();
+  }
+
+  // open shows the terminal, its shown session taking the keyboard.
+  function open() {
+    if (panelOpen()) { showActive(true); return; }
     wantFocus = true;
     CB.rp.show('terminal');
   }
@@ -944,7 +963,8 @@
 
   CB.chords.push({ match: e => e.code === 'F12' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey, run: () => toggle(true) });
   CB.help.push(['Alt+F12', 'Show / hide the terminal (focuses a shown one first)'],
-    ['Shift+Enter', 'In the terminal: new line in claude (sends Esc+Enter)'], ['Cmd+K', 'In the terminal: clear the session history']);
+    ['Shift+Enter', 'In the terminal: new line in claude (sends Esc+Enter)'], ['Ctrl+L', 'In the terminal: clear the session history; the program gets its Ctrl+L too (a shell clears its screen and redraws its prompt)'],
+    ...(/Mac|iPhone|iPad/.test(navigator.platform || '') ? [] : [['Ctrl+K Ctrl+K', 'In the terminal: the program\'s own Ctrl+K (a shell\'s kill to the end of the line); Ctrl+K alone opens the palette']]));
 
   // relayout redraws the current workspace's tabs and empty state, as its tab's state changed (a
   // pending workspace appeared, an open one went).
@@ -1049,5 +1069,12 @@
   // shown is the session of the terminal the right panel shows, or null.
   const shown = () => { const v = visibleView(); return v ? v.name : null; };
 
-  window.CB.term = { show, newSession, kill, toggle: () => toggle(false), size, shown };
+  // input types a sequence into a session's terminal of the workspace shown, as its keys would.
+  function input(name, seq) {
+    const h = current && hosts.get(current), v = h && h.views.get(name);
+    if (v && v.term) v.term.input(seq);
+  }
+
+  // resume and restart bring back a claude that exited, as the tab menu's Resume and Restart Claude do
+  window.CB.term = { show, newSession, kill, toggle: () => toggle(false), open, size, shown, clear, input, resume, restart };
 })();

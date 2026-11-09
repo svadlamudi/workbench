@@ -470,6 +470,9 @@
     { match: e => document.activeElement === list && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && /^[xy]$/i.test(e.key), run: toggleReviewedSel },
   );
   CB.help.push(['Alt+0', 'Changes view: the changed files by repo (again: hide the sidebar)'], ['X or Y in the Changes view', 'Mark the selected file, or all files under the selected header, as reviewed (again to clear)']);
+  // CB.views: the sidebar's views, for the palette: show(view, {focus}) ('' hides the sidebar),
+  // toggle(view) as Alt+1 and Alt+0 do, current() the one shown.
+  CB.views = { show: showView, toggle: toggleView, current: () => view };
 
   // ---- the review loop: Submit Review… and CB.reviewMode
 

@@ -1,7 +1,8 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Workbench: the Agent tab's writes, in a browser</title>
-<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub, of an answer's tool
-     calls, and of the cards that start a ticket session (run.mjs runs it in headless Chrome):
+<!-- The browser tests of the Agent tab's cards of writes to Jira and GitHub, beside the board, Today
+     and a workspace, of an answer's tool calls, and of the cards that start a ticket session (run.mjs
+     runs it in headless Chrome):
      agent.js and its helpers as they are, with stubs of what app.js and the dashboard give it, the
      board's flows kept in STARTS, and the routes answered here as Workbench answers them, each call
      kept in CALLS: a write route applies a card once, records how it went in its conversation as the
@@ -47,7 +48,10 @@ function recordHistory() {}
 function basename(p) { return String(p).split('/').pop(); }
 function highlightFence(code) { return esc(code); }
 function colorFences() {}
-window.S = { projects: [], pid: '', base: '' };
+// WS_ROOT is a workspace's directory, the project proj-12, whose Agent tab shows while PLACE is the
+// editor's and ACTIVE is it.
+window.WS_ROOT = '/home/you/code/spaces/PROJ-12';
+window.S = { projects: [{ id: 'proj-12', path: WS_ROOT, name: 'PROJ-12' }], pid: '', base: '' };
 window.EMITTED = []; // the events the page emitted: [name, detail]
 window.CB = {
   emit(n, d) { EMITTED.push([n, d]); document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
@@ -58,7 +62,10 @@ window.VIEW = 'board';
 window.DETAILS = []; // the keys whose details the board was asked to show
 window.STARTS = []; // the board's flows a card that starts a ticket session ran: [flow, ...its arguments]
 window.BOARD = { tickets: [{ key: 'PROJ-1036', status: 'implementing' }], todo: { issues: [{ key: 'PROJ-1040', category: 'indeterminate' }] }, untracked: { issues: [] }, jiraTeam: true };
-CB.rp = { place: () => 'board', visible: () => true, active: () => 'agent', show() {}, ticket: () => '' };
+window.PLACE = 'board';
+window.ACTIVE = null;
+CB.rp = { place: () => PLACE, visible: () => true, active: () => 'agent', show() {}, ticket: () => '' };
+CB.ws = { active: () => ACTIVE, isTask: () => false, askSpace: () => null };
 CB.dash = { data: () => BOARD, view: () => VIEW, visible: () => true, details: key => { DETAILS.push(key); return { ok: true }; }, refresh() {}, setView() {},
   startSession: async (key, opts) => { STARTS.push(['startSession', key, opts]); return { ok: true, text: `Started ${key}` }; },
   createItem: async opts => { STARTS.push(['createItem', opts]); return { ok: true, text: 'Created nt-fix-the-copy' }; },
@@ -92,6 +99,14 @@ window.PROPOSED = [
   { action: 'jira_comment', key: 'PROJ-1042', body: 'Its answer gets lost.' },
   { action: 'jira_comment', key: 'PROJ-1043', body: 'QA notes: opened the widget report, exported it as CSV, opened the file, and checked the header, a row of data, the quotes around the fields with commas, and the dates in ISO form. All of it looked right, and the export of the report of 400 widgets took under a second.' },
 ];
+// WS_PROPOSED are a workspace's agent's writes: to a repo of the workspace, to a repo Workbench knows
+// but not of the workspace, on an issue not its ticket, and a new issue.
+window.WS_PROPOSED = [
+  { action: 'gh_pr_comment', repo: 'acme/api', number: 175, body: 'Rebased on main.' },
+  { action: 'gh_pr_comment', repo: 'acme/web', number: 255, body: 'Not this workspace\'s.' },
+  { action: 'jira_comment', key: 'PROJ-1040', body: 'Blocked by PROJ-12.' },
+  { action: 'jira_create', project: 'PROJ', type: 'Task', summary: 'Follow up the retry' },
+];
 // REFUSED are proposals the page refuses, after the cards: no such action, and labels Jira refuses.
 window.REFUSED = ['{"action": "jira_delete", "key": "PROJ-1040"}', JSON.stringify({ action: 'jira_create', project: 'PROJ', type: 'Task', summary: 'x', labels: ['needs review'] })];
 const ANSWER = 'PROJ-1040 waits on review, and the CSV export has no issue yet.\n\n' + PROPOSED.map(block).join('\n\n') + '\n\n' + REFUSED.map(block).join('\n\n') + '\n';
@@ -115,6 +130,10 @@ window.CONVS = {
     { id: 'aaaa0002', role: 'user', text: 'Which PRs need me?', at },
     { id: 'bbbb0002', role: 'assistant', text: 'api#175 has a question for you.\n\n' + block({ action: 'gh_pr_comment', repo: 'acme/api', number: 175, body: 'Answered in the thread.' }), at, tools: TOOLS },
   ], running: false },
+  c0ffee04: { id: 'c0ffee04', title: 'Wrap up PROJ-12', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'proj-12', root: WS_ROOT, kind: '', messages: [
+    { id: 'aaaa0004', role: 'user', text: 'Tell the reviewers, and note what blocks PROJ-1040', at },
+    { id: 'bbbb0004', role: 'assistant', text: 'Both are cards.\n\n' + WS_PROPOSED.map(block).join('\n\n'), at },
+  ], running: false },
 };
 const summary = c => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, agent: c.agent, model: '', effort: '', scope: c.scope, root: '', messages: c.messages.length, running: false });
 
@@ -127,6 +146,8 @@ window.PRS = {
   'acme/api#189': { title: 'Ready already', author: 'alice', state: 'OPEN', draft: false, viewerDidAuthor: false },
 };
 const KNOWN = ['acme/api', 'acme/web'];
+// The repos of each workspace's conversation, which Workbench writes to from its cards alone.
+const WS_REPOS = { c0ffee04: ['acme/api'] };
 // What GET /api/jira/names reads.
 window.NAMES = { accounts: { [ALICE]: 'Alice Example' }, teams: { default: 'Widgets team' }, fields: { customfield_12345: { name: 'Story points' }, customfield_10050: { name: 'Component', values: { 10001: 'Backend' } } } };
 
@@ -163,9 +184,10 @@ window.fetch = async (url, opts = {}) => {
   if (path === 'agent/sessions') return answer(Object.values(CONVS).filter(c => c.scope === u.searchParams.get('scope')).map(summary));
   if (path === 'agent/session') return CONVS[u.searchParams.get('id')] ? answer(CONVS[u.searchParams.get('id')]) : answer('no such conversation', 404);
   if (path === 'github/target') {
-    const repo = u.searchParams.get('repo'), number = u.searchParams.get('number');
+    const repo = u.searchParams.get('repo'), number = u.searchParams.get('number'), conv = u.searchParams.get('conv');
     const pr = number && PRS[`${repo}#${number}`];
-    return answer({ repo, known: KNOWN.includes(repo), ...(KNOWN.includes(repo) && number ? { pr: pr ? { url: `https://github.com/${repo}/pull/${number}`, ...pr } : { error: 'GraphQL: Could not resolve to a PullRequest' } } : {}) });
+    const known = conv ? (WS_REPOS[conv] || []).includes(repo) : KNOWN.includes(repo);
+    return answer({ repo, known, ...(known && number ? { pr: pr ? { url: `https://github.com/${repo}/pull/${number}`, ...pr } : { error: 'GraphQL: Could not resolve to a PullRequest' } } : {}) });
   }
   if (path === 'jira/names') return answer(NAMES);
   if (path === 'agent/applied') {

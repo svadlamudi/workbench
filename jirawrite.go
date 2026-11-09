@@ -24,7 +24,7 @@ import (
 )
 
 // The Jira writes of the agent's cards (agent.go's jira_* actions), which the user applies with a
-// click on the Agent tab beside the board or the Today page, never the agent itself: POST
+// click on the Agent tab beside the board, the Today page or a workspace, never the agent itself: POST
 // /api/jira/create, /update, /transition, /comment and /link?conv=<conversation>&ref=<proposal>,
 // registered with the Jira routes. A route per action, as POST /api/jira/start and /assign are, keeps
 // each request's shape fixed and checked on its own; the page names the route after the action. Each

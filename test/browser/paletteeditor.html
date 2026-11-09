@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the palette and the real Monaco, in a browser</title>
+<!-- The browser test of the ⌘K palette on the real Monaco (run.mjs runs it in headless Chrome): the
+     whole app as boot.html loads it (web/index.html's head, markup and scripts, on bootstub.js's
+     stand-in server), the Dashboard hidden, an editor CB.editor.create makes and the Compare dialog
+     as editor.js's compare() builds it, F1 pressed in each. paletteeditorcases.js writes its findings
+     as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/bootstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/paletteeditorcases.js"></script>
+</body></html>

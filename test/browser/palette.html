@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Workbench: the ⌘K palette, in a browser</title>
+<!-- The browser tests of the ⌘K palette (run.mjs runs it in headless Chrome): paletteutil.js,
+     palette.js and palettecmds.js as they are, with stubs of what app.js and the other scripts give
+     them: the window key handler running CB.chords first as app.js's does, an element standing for an
+     editor (CB.editor.keyScope 'edit', its editor recording what it is asked to run), one for a
+     terminal pane (data-own-keys), a Board card that opens on Enter, and the workspace strip with
+     its + for the ⌘K button. palettecases.js registers a command, a provider of tickets with their
+     actions, a Jira search that answers when the test says, the agent's Ask row and many files, as
+     the next providers will, and writes its findings as JSON into #out. With ?phone, the page is the
+     iframe the phone case measures. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/workbench.css">
+<link rel="stylesheet" href="../../web/palette.css">
+<style>
+  #edhost, #rpTerm { width: 400px; height: 60px; }
+  #edhost textarea, #rpTerm textarea { width: 100%; height: 100%; }
+</style>
+</head><body>
+<div id="app" style="display: block; height: auto;">
+  <nav id="wsbar" style="height: 32px;"><div class="ws-tab ws-dash">Dashboard</div><div class="ws-tabs"></div><button class="ws-add" data-menu title="Open a workspace">+</button></nav>
+  <div id="dash" class="hidden" tabindex="-1" data-own-keys><div class="bcard" tabindex="0" data-id="t:PROJ-123">PROJ-123 Retry the upload worker</div></div>
+  <div id="edhost"><textarea id="ed" aria-label="editor"></textarea></div>
+  <div id="rpTerm" data-own-keys><div class="bterm" id="bTerm" data-own-keys><textarea id="term" aria-label="terminal"></textarea></div></div>
+</div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which palettecases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+
+// CALLS records what the stubs were asked to do, as [name, ...args]
+window.CALLS = [];
+const rec = name => (...args) => { CALLS.push([name, ...args]); };
+
+// Stubs of what app.js gives the palette.
+const $ = (s, el = document) => el.querySelector(s);
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? JSON.parse(mem.get(k)) : d; }, set(k, v) { mem.set(k, JSON.stringify(v)); } };
+const S = { projects: [], recent: [] };
+function toast(m) { CALLS.push(['toast', m]); }
+function hideMenu() { $('#menu').classList.add('hidden'); }
+function focusMain() { CALLS.push(['focusMain']); }
+function openHelp() { CALLS.push(['openHelp']); }
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {},
+};
+// The editor standing in for Monaco's: keyScope as editor.js answers it, its editor recording the
+// commands triggered on it
+window.ED = { focus() { $('#ed').focus(); }, trigger(source, id) { CALLS.push(['trigger', source, id]); } };
+CB.editor = { keyScope: el => (el && el.closest && el.closest('#edhost') ? 'edit' : ''), focused: () => ED };
+CB.term = { shown: () => 'shell-1', clear: rec('term.clear'), input: rec('term.input'), open: rec('term.open') };
+const dashShown = () => !$('#dash').classList.contains('hidden');
+CB.dash = { visible: dashShown, view: () => 'board', setView: rec('dash.setView') };
+CB.ws = { showDashboard: rec('ws.showDashboard'), active: () => ({ path: '/home/you/code/spaces/PROJ-123', pid: 'proj-123', key: 'PROJ-123' }) };
+CB.rp = { place: () => (dashShown() ? 'board' : 'editor'), ticket: () => 'PROJ-123', show: rec('rp.show'), hide: rec('rp.hide'), visible: () => false, active: () => 'terminal', maximized: () => false, maximize: rec('rp.maximize') };
+CB.views = { show: rec('views.show') };
+CB.agent = { open: rec('agent.open') };
+let theme = 'material-darker';
+CB.theme = { current: () => theme, set: id => { theme = id; CALLS.push(['theme.set', id]); } };
+
+// The window key handler of app.js, as far as the palette meets it: CB.chords first, stopped there
+window.addEventListener('keydown', e => {
+  const chord = CB.chords.find(c => { try { return c.match(e); } catch { return false; } });
+  if (!chord) return;
+  e.preventDefault(); e.stopPropagation();
+  chord.run(e);
+}, true);
+// A Board card opens on Enter (dashboard.js), a terminal sends every key to its program
+$('#dash').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('bcard')) CALLS.push(['openCard', e.target.dataset.id, e.type]); });
+$('#term').addEventListener('keydown', e => CALLS.push(['term.key', e.key]));
+$('#term').addEventListener('keyup', e => CALLS.push(['term.keyup', e.key]));
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/theme.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/paletteutil.js"></script>
+<script src="../../web/palette.js"></script>
+<script src="../../web/palettecmds.js"></script>
+<script src="palettecases.js"></script>
+</body></html>

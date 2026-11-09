@@ -1,0 +1,114 @@
+'use strict';
+// palettecmds.js: the palette's built-in commands (CB.palette.register; palette.js documents the
+// API): the Dashboard and its views, the workspace's sidebar views, the right panel's tools and the
+// panel itself, the theme and the keyboard shortcuts. Each calls what its tab, button or key calls.
+// The editor's actions and files, the places (workspaces, terminals, chats), the Board's tickets and
+// Jira, and the agent's asks register beside these through the same API: a command with
+// register(command), the things to find with provide(provider), each in its section.
+
+(() => {
+  const CB = window.CB;
+  if (!CB || !CB.palette) { console.error('palettecmds.js: load it after palette.js'); return; }
+  const { register } = CB.palette;
+  const has = (o, k) => !!(o && typeof o[k] === 'function');
+  const dashViews = () => (typeof dashutil !== 'undefined' ? dashutil.dashViews() : []);
+  // offered reports whether a right panel tool offers itself where the panel is
+  const offered = tab => !!(CB.rpTabs && CB.rpTabs[tab] && typeof CB.rpTabs[tab].offered === 'function' && CB.rpTabs[tab].offered());
+  // beside is the workspace's own place: its editor, not the Dashboard over it
+  const beside = ctx => !ctx.dashboard && ctx.place !== 'board';
+
+  // ---- the Dashboard and its views
+
+  register({
+    id: 'dash.show', title: 'Dashboard', verb: 'Show', subtitle: 'Today, the Board and the Queue', section: 'Places', icon: 'home', keywords: ['home', 'sessions', 'tickets'],
+    when: () => has(CB.ws, 'showDashboard'), here: ctx => ctx.dashboard, suggest: { editor: 90, terminal: 90, panel: 90, workspace: 90 },
+    run: () => CB.ws.showDashboard(),
+  });
+  const VIEWS = [
+    ['today', 'Today', 'T', 'today', 'Dashboard: your day, who waits on you and your list', { board: 85, queue: 85 }],
+    ['board', 'Board', 'B', 'board', 'Dashboard: the tickets and their sessions', { today: 85, queue: 85 }],
+    ['queue', 'Queue', 'Q', 'queue', 'Dashboard: the dev env\'s lock and who waits for it', { today: 86, board: 86 }],
+  ];
+  for (const [view, title, keys, icon, subtitle, suggest] of VIEWS) {
+    register({
+      id: 'view.' + view, title, subtitle, section: 'Places', icon, keys, keywords: ['dashboard'], suggest, verb: 'Show',
+      when: () => has(CB.dash, 'setView') && dashViews().includes(view),
+      here: ctx => ctx.dashboard && ctx.view === view,
+      run: () => {
+        if (has(CB.ws, 'showDashboard')) CB.ws.showDashboard();
+        CB.dash.setView(view);
+      },
+    });
+  }
+
+  // ---- the workspace's sidebar views (the tool strip)
+
+  register({
+    id: 'view.project', title: 'Project', verb: 'Show', subtitle: 'Sidebar: the file tree', section: 'Places', icon: 'folder', keys: 'Alt+1', keywords: ['tree', 'files', 'sidebar'],
+    when: ctx => has(CB.views, 'show') && beside(ctx), origins: ['editor'],
+    run: () => CB.views.show('project', { focus: true }),
+  });
+  register({
+    id: 'view.changes', title: 'Changes', verb: 'Show', subtitle: 'Sidebar: the changed files by repo, and the review', section: 'Places', icon: 'changes', keys: 'Alt+0', keywords: ['diff', 'review', 'sidebar'],
+    when: ctx => has(CB.views, 'show') && beside(ctx), origins: ['editor'], suggest: { editor: 88 },
+    run: () => CB.views.show('changes', { focus: true }),
+  });
+
+  // ---- the right panel's tools
+
+  // showTool shows a tool of the right panel and gives it the keyboard, as its strip button and its
+  // key do.
+  function showTool(tab) {
+    CB.rp.show(tab, 'api');
+    const pane = document.querySelector(`#rpanel .rp-body[data-rp-pane="${tab}"]`);
+    if (pane && !pane.contains(document.activeElement)) pane.focus({ preventScroll: true });
+  }
+  register({
+    id: 'tool.terminal', title: 'Terminal', verb: 'Show', subtitle: 'The workspace\'s sessions', section: 'Places', icon: 'terminal', keys: 'Alt+F12', keywords: ['shell', 'claude', 'session', 'tmux'],
+    when: () => has(CB.term, 'open'), origins: ['terminal'], suggest: { editor: 86 },
+    run: () => CB.term.open(),
+  });
+  const TOOLS = [
+    ['ticket', 'Ticket', 'Alt+2', 'ticket', ctx => `${ctx.ticket}: its details beside the code`, ctx => !!ctx.ticket, ['ticket', 'details', 'jira']],
+    ['plan', 'Plan', 'Alt+3', 'plan', () => 'The ticket\'s plan', () => offered('plan'), ['brief', 'doc']],
+    ['artifacts', 'Artifacts', 'Alt+4', 'image', () => 'The ticket\'s QA captures and report', () => offered('artifacts'), ['qa', 'screenshots', 'captures', 'report']],
+    ['prs', 'PRs', '', 'pr', () => 'The workspace\'s pull requests and their reviewers\' comments', () => offered('prs'), ['pull requests', 'github', 'feedback']],
+    ['walkthrough', 'Walkthrough', '', 'walk', () => 'The workspace\'s changes, step by step', () => true, ['tour', 'steps']],
+  ];
+  for (const [tab, title, keys, icon, subtitle, offers, keywords] of TOOLS) {
+    register({
+      id: 'tool.' + tab, title, subtitle, section: 'Places', icon, keys, keywords, verb: 'Show',
+      when: ctx => has(CB.rp, 'show') && beside(ctx) && offers(ctx),
+      here: ctx => ctx.origin === 'panel' && has(CB.rp, 'active') && CB.rp.active() === tab,
+      run: () => showTool(tab),
+    });
+  }
+  register({
+    id: 'tool.agent', title: 'Agent', verb: 'Show', subtitle: ctx => (ctx.dashboard ? 'Ask about the board' : 'Ask about this workspace'), section: 'Places', icon: 'agent', keywords: ['chat', 'claude', 'codex', 'ask'],
+    when: () => has(CB.agent, 'open'), here: ctx => ctx.origin === 'panel' && has(CB.rp, 'active') && CB.rp.active() === 'agent',
+    run: () => CB.agent.open(),
+  });
+  register({
+    id: 'panel.maximize', title: () => (CB.rp.maximized() ? 'Restore the Right Panel' : 'Maximize the Right Panel'), subtitle: 'As a double click on its header', icon: 'panel', keywords: ['zoom', 'full', 'tool window'],
+    when: () => has(CB.rp, 'visible') && CB.rp.visible(),
+    run: () => CB.rp.maximize(!CB.rp.maximized()),
+  });
+  register({
+    id: 'panel.hide', title: 'Hide the Right Panel', icon: 'panel', keywords: ['close', 'tool window'],
+    when: () => has(CB.rp, 'visible') && CB.rp.visible(),
+    run: () => { CB.rp.hide(); if (typeof focusMain === 'function') focusMain(); },
+  });
+
+  // ---- the theme and the keyboard shortcuts
+
+  register({
+    id: 'theme', title: 'Theme', subtitle: () => (typeof themes !== 'undefined' ? themes.name(CB.theme.current()) : ''), icon: 'theme', keywords: ['colour', 'color', 'dark'],
+    when: () => !!(CB.theme && typeof themes !== 'undefined'),
+    choices: () => themes.LIST.map(t => ({ id: 'theme:' + t.id, kind: 'action', title: t.name, checked: t.id === CB.theme.current(), run: () => CB.theme.set(t.id) })),
+  });
+  register({
+    id: 'help.shortcuts', title: 'Keyboard Shortcuts', subtitle: 'Every key, in one list', icon: 'keyboard', keywords: ['keys', 'help', 'keymap', 'bindings'],
+    when: () => typeof openHelp === 'function', suggest: { editor: 99, terminal: 99, board: 99, today: 99, queue: 99, panel: 99, workspace: 99 },
+    run: () => openHelp(),
+  });
+})();

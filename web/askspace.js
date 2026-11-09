@@ -259,7 +259,7 @@
   // for a ticket's workspace), shows it beside its agent, the panel maximized, and asks the question
   // in a new chat of kind question (CB.agent.newChat), which reads and explains only; the question
   // stays the dialog's until the chat took it.
-  async function ask() {
+  async function ask({ question = '' } = {}) {
     const wheres = u.wheres();
     let busy = false, where = store.get(ASK_WHERE, u.MAIN), clones = [], held = [], recent = [], draftTimer = 0;
     if (!wheres.includes(where)) where = u.MAIN;
@@ -457,7 +457,7 @@
       submit();
     });
     ok.onclick = submit;
-    box.value = store.get(ASK_DRAFT, '');
+    box.value = String(question || '').trim() || store.get(ASK_DRAFT, '');
     drawTickets();
     setWhere(where, false);
     drawRun();
@@ -526,7 +526,8 @@
     // openMain shows the dialog that opens the main space with the repos picked.
     openMain,
     // ask shows Ask a Question: a question to ask in the main space, a ticket's workspace or a PR's
-    // space, in a chat that reads and explains only, and the questions asked lately
+    // space, in a chat that reads and explains only, and the questions asked lately; {question}
+    // fills its box (the palette's Ask a question about the code)
     ask,
     // cleanUp asks before removing the ask space at path: its worktrees, then its folder.
     cleanUp,

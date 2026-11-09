@@ -4,9 +4,9 @@
 // proposes in cb-action blocks, about the board, about the day beside Today or about a workspace
 // (finding, checking and wording them), none in a question's chat, whose answers offer a walkthrough
 // of their code instead, and why the page refuses a proposal, in the words its card shows and the
-// agent is told; the writes to Jira and GitHub the board's and Today's agents propose (the route
-// each asks, naming its card, the Markdown it posts, what its card names by the names Jira and
-// GitHub give, why its card offers no Apply, what an outcome tells the agent of it, and what its
+// agent is told; the writes to Jira and GitHub the board's, Today's and a workspace's agents propose
+// (the route each asks, naming its card, the Markdown it posts, what its card names by the names Jira
+// and GitHub give, why its card offers no Apply, what an outcome tells the agent of it, and what its
 // card links), what became of them, how a conversation's last turn ended,
 // what an answer cost, its title and an answer's topic, the ticket keys in answers, what a workspace's editor shows or the
 // change a question is about, and what the page keeps of its chats across reloads. No DOM or app.js
@@ -155,10 +155,16 @@ const agentutil = (() => {
     return out;
   }
 
-  // emptyText is what a new chat beside the board or Today says its agent, named label, reads and does:
-  // Jira and GitHub among what it reads while each is on.
-  function emptyText(scope, label) {
+  // emptyText is what a new chat says its agent, named label, reads and does: beside the board, beside
+  // Today, or in a workspace (ws: {taskSpace}), Jira and GitHub among what it reads while each is on,
+  // but in a task space, whose agent proposes no change there.
+  function emptyText(scope, label, ws = {}) {
     const reach = [P.feature('jira') && 'Jira', P.feature('github') && 'GitHub'].filter(Boolean);
+    if (inWorkspace({ scope })) {
+      const more = ws.taskSpace ? [] : reach;
+      return `${label} reads ${andList(["the workspace's changes", 'its ticket', 'the file you have open', ...more])}, and proposes actions as cards${more.length ? ', there too' : ''}. ` +
+        'Nothing changes until you apply one.';
+    }
     if (inToday({ scope })) {
       return `${label} reads ${andList(['the Today page as you see it', 'the board', ...reach])}, tells you how your day stands and proposes what to do as cards. ` +
         'Nothing changes until you apply one.';
@@ -365,7 +371,8 @@ const agentutil = (() => {
   // SPECS are the actions agentSystemPrompt (agent.go) describes, each with its fields: [name, check,
   // required]; WORKSPACE_SPECS those agentWorkspacePrompt describes, TODAY_SPECS those of
   // agentTodayPrompt, the overseer's beside Today, and TASK_SPACE_SPECS those of agentTaskSpacePrompt,
-  // a task space's agent's. The writes to Jira and GitHub are the board's and Today's alike.
+  // a task space's agent's. The writes to Jira and GitHub (WRITE_SPECS) are the board's, Today's and a
+  // workspace's alike.
   const SPECS = {
     start_ticket: [['key', key, true], ['lane', oneOf(START_LANES)], ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)],
       ['extra', text(MAX_EXTRA)]],
@@ -395,12 +402,14 @@ const agentutil = (() => {
     gh_run_rerun: [['repo', repo, true], ['run', runID, true]],
     gh_pr_review: [['repo', repo, true], ['number', prNumber, true], ['event', reviewEvent, true], ['body', markdownOf(GH_TEXT_MAX)]],
   };
+  const WRITE_SPECS = Object.fromEntries(WRITES.map(name => [name, SPECS[name]]));
   const WORKSPACE_SPECS = {
     open_file: [['path', path, true], ['line', lineNo]],
     open_review: [['path', path, true]],
     set_status: SPECS.set_status,
     attach: SPECS.attach,
     refresh: SPECS.refresh,
+    ...WRITE_SPECS,
   };
   const TODAY_SPECS = {
     ...Object.fromEntries(Object.entries(SPECS).filter(([name]) => name !== 'archive')),
@@ -437,9 +446,9 @@ const agentutil = (() => {
   // chat's scope (ctx.scope): the board's, Today's (beside Today, which add to today's list, open a
   // pull request, type into a ticket's session or show the board, and never archive), or in a
   // workspace's chat (ctx {scope, root, key, taskSpace}: its project's id, its directory, its ticket
-  // and whether it is a task space) the workspace's: its paths are from its root and stay inside, and
-  // its ticket's actions are about its ticket only; a task space's open its files, add to today's
-  // list and check its task off. A New Ticket Session to fill in is a no-ticket item's (mode local)
+  // and whether it is a task space) the workspace's: its paths are from its root and stay inside, its
+  // ticket's actions are about its ticket only, and its writes to Jira and GitHub are the board's; a
+  // task space's open its files, add to today's list and check its task off. A New Ticket Session to fill in is a no-ticket item's (mode local)
   // when it has a title but no key, else a Jira ticket's; the board to show is filtered or at a
   // ticket, not both. A field left empty, an empty list or object too, is none; a write must change
   // something (writeProblem), and goes to Jira or GitHub only while that is on (writeOff).
@@ -462,7 +471,7 @@ const agentutil = (() => {
       if (ok === undefined) return { error: check.why ? check.why(v) : `${field} ${quoted(v)} is not ${check.what}` };
       a[field] = ok;
     }
-    if (inWorkspace(ctx) && a.key && a.key !== ctx.key) return { error: ctx.key ? `${a.key} is not this workspace's ticket, ${ctx.key}` : 'This workspace has no ticket' };
+    if (inWorkspace(ctx) && !Object.hasOwn(WRITE_ROUTES, a.action) && a.key && a.key !== ctx.key) return { error: ctx.key ? `${a.key} is not this workspace's ticket, ${ctx.key}` : 'This workspace has no ticket' };
     if (a.action === 'show_on_board' && !a.filter === !a.key) return { error: a.key ? 'It shows the board at a ticket or filtered, not both' : 'It names no ticket or filter to show' };
     if (a.action === 'prefill_new_session') a.mode = a.mode || (a.title && !a.key ? 'local' : 'jira');
     if (a.action === 'start_ticket' && !P.feature('ticketTool')) delete a.lane; // the move to a lane is the ticket tool's
@@ -779,13 +788,16 @@ const agentutil = (() => {
   }
 
   // cardRefusal says why a write's card offers no Apply, its fields right as they are, from what the
-  // page read of what it writes to (ctx.targetOf): a repository Workbench does not write to; an
-  // approval of your own pull request, or a request for changes on it, which GitHub refuses; a pull
-  // request ready for review already, or merged or closed, to mark ready. '' for none, or nothing
-  // read yet.
+  // page read of what it writes to (ctx.targetOf): a repository Workbench does not write to from the
+  // card's chat, a workspace's writing to its own repos alone, in ghwrite.go's words; an approval of
+  // your own pull request, or a request for changes on it, which GitHub refuses; a pull request ready
+  // for review already, or merged or closed, to mark ready. '' for none, or nothing read yet.
   function cardRefusal(a, ctx = {}) {
     const t = a ? targetInfo(a, ctx) : undefined;
     if (!t || t.pending || t.error) return '';
+    if (t.known === false && inWorkspace(ctx)) {
+      return `From a workspace's Agent tab, Workbench only writes to that workspace's repos: those of the pull requests its ticket's ledger entry records and of the clones it works in; ${a.repo} is neither`;
+    }
     if (t.known === false) return `Workbench only writes to the repos of the pull requests it tracks and of the clones it works in; ${a.repo} is neither`;
     const p = t.pr;
     if (!p || p.error) return '';

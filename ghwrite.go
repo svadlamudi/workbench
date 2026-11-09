@@ -23,13 +23,14 @@ import (
 )
 
 // The GitHub writes of the agent's cards (agent.go's gh_* actions), which the user applies with a
-// click on the Agent tab beside the board or the Today page, never the agent itself, registered with
-// the ticket routes beside GET /api/prs: a route per action, named after it as the Jira writes are
-// (jirawrite.go), ?conv=<conversation>&ref=<proposal> naming the card it applies, once (applyWrite,
-// agentapply.go), each taking the card's action as a JSON object of its fields alone and recording how
-// it went as the card's outcome, in words. A route checks every field before gh runs, refusing the
-// request whole (400 {error}): the repo is OWNER/NAME on github.com, in GitHub's shapes, and one
-// Workbench knows (knownRepo), else the refusal says so in the user's words; a number or a run is a
+// click on the Agent tab beside the board, the Today page or a workspace, never the agent itself,
+// registered with the ticket routes beside GET /api/prs: a route per action, named after it as the
+// Jira writes are (jirawrite.go), ?conv=<conversation>&ref=<proposal> naming the card it applies, once
+// (applyWrite, agentapply.go), each taking the card's action as a JSON object of its fields alone and
+// recording how it went as the card's outcome, in words. A route checks every field before gh runs,
+// refusing the request whole (400 {error}): the repo is OWNER/NAME on github.com, in GitHub's shapes,
+// and one Workbench knows (knownRepo), or for a workspace's card one of that workspace's
+// (workspaceRepos), else the refusal says so in the user's words; a number or a run is a
 // positive integer; logins, teams and labels have GitHub's shapes; a text is UTF-8 of at most 64 KiB;
 // and a review that approves the user's own pull request, or requests changes on it, which GitHub
 // refuses, is refused first. gh runs as Workbench runs it (prOps.command's login shell), with exec
@@ -54,9 +55,11 @@ import (
 //     {url, repo, run}, url the run's.
 //   - POST /api/github/pr/review {repo, number, event, body?}: gh pr review N -R … --approve,
 //     --request-changes or --comment, the body (needed but to approve) by --body-file -; {…, event}.
-//   - GET /api/github/target?repo=OWNER/NAME&number=N: what a card of a write tells before Apply:
-//     {repo, known, pr?}, known whether Workbench knows the repo, and for one it knows, pr the pull
-//     request's row as GET /api/prs reads it, viewerDidAuthor saying it is the user's own.
+//   - GET /api/github/target?repo=OWNER/NAME&number=N&conv=: what a card of a write tells before
+//     Apply: {repo, known, pr?}, known whether Workbench writes to the repo from that card, one it
+//     knows, or of the workspace for a card of a workspace's conversation (conv, which the board's
+//     cards need not name; 404 for one not kept), and for one it writes to, pr the pull request's row
+//     as GET /api/prs reads it, viewerDidAuthor saying it is the user's own.
 
 const (
 	maxGitHubText   = 64 << 10 // bytes of a body
@@ -546,14 +549,29 @@ type ghOut struct {
 	stdout, stderr []byte
 }
 
-// checkRepo refuses a write to a repository Workbench does not know (knownRepo), in the user's words;
-// nil for one it knows.
+// checkRepo refuses a write to a repository Workbench does not write to from the card the write
+// applies (writeScopeOf): one it does not know (knownRepo), or for a workspace's card one not of that
+// workspace (workspaceRepos), in the user's words; nil for one it writes to.
 func (p *prOps) checkRepo(ctx context.Context, repo string) *writeDone {
-	if p.knownRepo(ctx, repo) {
+	scope := writeScopeOf(ctx)
+	if p.writesTo(ctx, scope, repo) {
 		return nil
 	}
-	done := writeFail(http.StatusBadRequest, "", fmt.Errorf("Workbench only writes to the repos of the pull requests it tracks and of the clones it works in; %s is neither", repo))
+	err := fmt.Errorf("Workbench only writes to the repos of the pull requests it tracks and of the clones it works in; %s is neither", repo)
+	if scope.workspace {
+		err = fmt.Errorf("From a workspace's Agent tab, Workbench only writes to that workspace's repos: those of the pull requests its ticket's ledger entry records and of the clones it works in; %s is neither", repo)
+	}
+	done := writeFail(http.StatusBadRequest, "", err)
 	return &done
+}
+
+// writesTo reports whether Workbench writes to a repository from a card of scope: one it knows, or
+// for a workspace's card one of that workspace's, whatever its case.
+func (p *prOps) writesTo(ctx context.Context, scope writeScope, repo string) bool {
+	if !scope.workspace {
+		return p.knownRepo(ctx, repo)
+	}
+	return slices.ContainsFunc(p.workspaceRepos(ctx, scope.root), func(r string) bool { return strings.EqualFold(r, repo) })
 }
 
 // gitHubOff refuses a write while GitHub is off (errGitHubOff, 503); nil while it is on.
@@ -620,9 +638,10 @@ type ghTargetView struct {
 	PR    *prStatus `json:"pr,omitempty"`
 }
 
-// handleTarget tells a card of a write what it writes to before Apply: whether Workbench knows the
-// repository, which a write to one it does not is refused for, and the pull request as GitHub has it,
-// whose author and whether it is the user's own, a draft or open. 503 while GitHub is off.
+// handleTarget tells a card of a write what it writes to before Apply: whether Workbench writes to the
+// repository from that card (writesTo: one it knows, or of the workspace for a workspace's card, which
+// conv names), which a write is refused for otherwise, and the pull request as GitHub has it, whose
+// author and whether it is the user's own, a draft or open. 503 while GitHub is off.
 func (p *prOps) handleTarget(w http.ResponseWriter, r *http.Request) {
 	if !p.o.s.cfg.githubOn() {
 		httpErr(w, http.StatusServiceUnavailable, errGitHubOff)
@@ -640,7 +659,23 @@ func (p *prOps) handleTarget(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err)
 		return
 	}
-	view := ghTargetView{Repo: repo, Known: p.knownRepo(r.Context(), repo)}
+	var scope writeScope
+	if conv := q.Get("conv"); conv != "" {
+		a := agentsOf(p.o.s)
+		var c *agentConv
+		if a != nil {
+			a.mu.Lock()
+			if c = a.conversations()[conv]; c != nil {
+				scope = c.scopeOf()
+			}
+			a.mu.Unlock()
+		}
+		if c == nil {
+			httpErr(w, http.StatusNotFound, errors.New("unknown conversation"))
+			return
+		}
+	}
+	view := ghTargetView{Repo: repo, Known: p.writesTo(r.Context(), scope, repo)}
 	if view.Known && number > 0 {
 		row := p.get(r.Context(), ghTarget{repo: repo, number: number}.url(), false)
 		view.PR = &row
@@ -741,18 +776,81 @@ func (p *prOps) cloneRepos(ctx context.Context) []string {
 		dirs[pr.cfg.Path] = true
 	}
 	p.o.s.mu.Unlock()
+	return originRepos(ctx, dirs)
+}
+
+// workspaceRepos are the repositories of the workspace at root, OWNER/NAME on github.com: those of the
+// pull requests its ticket's ledger entry records (workspaceOf: a ticket's space, or a PR space's
+// own), and those of the clones it works in, as their origin names them: root when it is a repo, each
+// repo of the project at root, each worktree the ledger entry records and the clone it belongs to
+// (cloneOf). None for a root that is no workspace's.
+func (p *prOps) workspaceRepos(ctx context.Context, root string) []string {
+	if root == "" {
+		return nil
+	}
+	root = filepath.Clean(root)
+	var out []string
+	dirs := map[string]bool{}
+	w, _ := p.workspaceOf(root)
+	for _, name := range slices.Sorted(maps.Keys(w.repos)) {
+		r := w.repos[name]
+		if validPRURL(r.PR) {
+			if host, owner, repo, _ := prParts(r.PR); host == inboxHost {
+				out = append(out, owner+"/"+repo)
+			}
+		}
+		if wt := expandHome(r.Worktree); wt != "" {
+			dirs[wt] = true
+		}
+		if safeKey(name) {
+			dirs[p.o.cloneOf(ctx, name, expandHome(r.Worktree))] = true
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+		dirs[root] = true
+	}
+	var here []*project
+	p.o.s.mu.Lock()
+	for _, pr := range p.o.s.projects {
+		if pr.cfg.Path == root {
+			here = append(here, pr)
+		}
+	}
+	p.o.s.mu.Unlock()
+	for _, pr := range here {
+		pr.mu.RLock()
+		for rel := range pr.git {
+			dirs[filepath.Join(root, rel)] = true
+		}
+		pr.mu.RUnlock()
+	}
+	return append(out, originRepos(ctx, dirs)...)
+}
+
+// originRepos are the repositories on github.com, OWNER/NAME, that the origins of dirs name, those that
+// are directories ("" is none).
+func originRepos(ctx context.Context, dirs map[string]bool) []string {
 	var out []string
 	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
-		if !isDir(dir) {
-			continue
-		}
-		origin, err := gitRead(ctx, dir, "remote", "get-url", "origin")
-		if err != nil {
-			continue
-		}
-		if slug, err := repoSlug(origin); err == nil && strings.Count(slug, "/") == 1 {
+		if slug, ok := originRepo(ctx, dir); ok {
 			out = append(out, slug)
 		}
 	}
 	return out
+}
+
+// originRepo is the repository on github.com, OWNER/NAME, that the origin of the git repo at dir
+// names; false for a directory that is no repo, a repo with no origin, or an origin elsewhere.
+func originRepo(ctx context.Context, dir string) (string, bool) {
+	if dir == "" || !isDir(dir) {
+		return "", false
+	}
+	origin, err := gitRead(ctx, dir, "remote", "get-url", "origin")
+	if err != nil {
+		return "", false
+	}
+	if slug, err := repoSlug(origin); err == nil && strings.Count(slug, "/") == 1 {
+		return slug, true
+	}
+	return "", false
 }
