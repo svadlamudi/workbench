@@ -170,7 +170,8 @@ type devEnvHolder struct {
 // has died: it is not alive, and has no place (pos), as the tool hands it nothing. One the lock was
 // handed to while its session did not take it up in time is passed over, at the back, until its
 // session takes it up again (dev_env.rejoin_cmd, passed): it keeps its place, but the lock goes to
-// the first live waiter not passed over.
+// the first live waiter not passed over. One the user parked is held apart from the line until they
+// resume it (parked): never handed the lock and never dropped as dead, it has no place.
 type devEnvWaiter struct {
 	Ticket  string `json:"ticket"`
 	Reason  string `json:"reason"`
@@ -179,10 +180,12 @@ type devEnvWaiter struct {
 	Kept    string `json:"kept"`    // "" once it passed, and for every waiter a revoke did not queue
 	Ended   string `json:"ended"`   // when its wait ran out, or its hand-over lapsed; "" while it runs
 	Passed  string `json:"passed"`  // when the lock handed to it lapsed; "" for a waiter the lock goes to in turn
+	Parked  string `json:"parked"`  // when the user parked it, apart from the line until they resume it; "" for one in line
 	Session bool   `json:"session"` // its ticket has a live Claude session (liveTickets)
 	Polling bool   `json:"polling"` // its wait runs: it polled within lockQueueGrace, and neither ran out nor waits to again after a revoke
+	Lives   bool   `json:"lives"`   // it polled within lockQueueGrace, its place is kept or its ticket has a live session, as a waiter in line must: a parked one without is resumed only once it does
 	Alive   bool   `json:"alive"`
-	Pos     *int   `json:"pos"` // 1 is next; null for a dead waiter
+	Pos     *int   `json:"pos"` // 1 is next; null for a dead waiter, and for a parked one
 }
 
 // liveTickets are the tickets that have a live Claude session, as the ticket tool tells them
@@ -224,7 +227,8 @@ func liveTicketsOf(procs []claudeProc, registered map[string]string, tickets []l
 	return live
 }
 
-// place is a ticket's place in the queue, 1 next; 0 when it does not wait, or its waiter died.
+// place is a ticket's place in the queue, 1 next; 0 when it does not wait, its waiter died or it is
+// parked.
 func (s *devEnvState) place(key string) int {
 	if s == nil {
 		return 0
@@ -235,6 +239,19 @@ func (s *devEnvState) place(key string) int {
 		}
 	}
 	return 0
+}
+
+// parked is since when the user parked a ticket in the queue; "" while it is in line, or not there.
+func (s *devEnvState) parked(key string) string {
+	if s == nil {
+		return ""
+	}
+	for _, w := range s.Queue {
+		if w.Ticket == key {
+			return w.Parked
+		}
+	}
+	return ""
 }
 
 // hookState is the ticket-check hook's state for a ticket.
@@ -322,7 +339,9 @@ func decodeLockQueue(data []byte) ([]devEnvWaiter, error) {
 
 // waitersOf is the queue as the ticket tool reads it: its entries naming a ticket, the first of each
 // ticket, those whose waiter polled within lockQueueGrace, whose place is still kept or whose ticket has
-// a live Claude session (live) alive and numbered in order, those passed over among them. The holder
+// a live Claude session (live) alive and numbered in order, those passed over among them; a parked one
+// alive whatever its polls, and out of the numbering, as it is out of the line, and living as one in
+// line must (lives) only by those, as the tool resumes it only then. The holder
 // of an active lock waits for nothing: it shows in the queue only for the moment between the tool's
 // writes of the lock and the queue.
 func waitersOf(entries []devEnvWaiter, lock *devEnvLock, now time.Time, live liveTickets) []devEnvWaiter {
@@ -341,8 +360,9 @@ func waitersOf(entries []devEnvWaiter, lock *devEnvLock, now time.Time, live liv
 			w.Kept = ""
 		}
 		w.Session = live[w.Ticket]
-		w.Alive, w.Pos = !stale || w.Kept != "" || w.Session, nil
-		if w.Alive {
+		w.Lives = !stale || w.Kept != "" || w.Session
+		w.Alive, w.Pos = w.Lives || w.Parked != "", nil
+		if w.Alive && w.Parked == "" {
 			alive++
 			pos := alive
 			w.Pos = &pos

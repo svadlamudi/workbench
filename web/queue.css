@@ -1,8 +1,8 @@
 /* queue.css: the Dashboard's Queue view (queue.js) in the board's host (.bd-queue): the message line,
    the holder's card with how its session stands, the nudge of a lock handed over while its wait wasn't
-   running and Release…, the waiters in turn with their grips, places, ↑/↓ and Remove and where a drag
-   would drop one, the stale ones, the notices told, and the Release confirm. A card's lock chip is
-   dashboard.css's; the session dots are the board's (.cb-dot). */
+   running, Park… and Release…, the waiters in turn with their grips, places, ↑/↓, Park and Remove and
+   where a drag would drop one, the stale ones, the parked ones, the notices told, and the Release
+   confirm. A card's lock chip is dashboard.css's; the session dots are the board's (.cb-dot). */
 
 .bd-queue { flex: 1; min-height: 0; overflow: auto; outline: none; container: queue / inline-size; }
 .q-page { display: flex; flex-direction: column; gap: 12px; max-width: 980px; min-width: 0; padding: 12px 16px 24px; }
@@ -41,6 +41,7 @@
 .q-kept { color: var(--warn); } /* the holder a revoke queued again, whose session has not waited since */
 .q-note { color: var(--text-dim); font-style: italic; } /* a waiter whose wait isn't running, kept by its session */
 .q-note[data-passed] { color: var(--warn); font-style: normal; } /* passed over until its session waits for the lock again */
+.q-note[data-stuck] { color: var(--warn); font-style: normal; } /* parked, its wait not running and no live session of its ticket: the ticket tool keeps it parked */
 .q-sep { margin: 0 6px; color: var(--text-dimmer); }
 .q-acts { flex: none; display: flex; align-items: center; gap: 4px; }
 .q-acts .spin { width: 11px; height: 11px; margin: 0 4px 0 0; }
@@ -98,6 +99,13 @@ button.q-sess:focus-visible { outline: 1px solid var(--accent); outline-offset: 
 .q-notice[data-tone="warn"]::before { background: var(--warn); }
 .q-notice[data-tone="bad"]::before { background: var(--err); }
 
+/* ---- the parked: apart from the line, a pause mark in place of a place */
+.q-parked { margin: 0; padding: 4px 0; list-style: none; }
+.q-parkedrow { outline: none; }
+.q-parkedrow:hover { background: var(--hover); }
+.q-parkedrow:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.q-pause { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: 12px; border-radius: 6px; border: 1px dashed var(--border-strong); color: var(--text-dim); }
+
 /* ---- the Release confirm */
 .q-release-dialog { width: min(560px, calc(100vw - 32px)); }
 .q-plan { margin: 0; color: var(--text); font-size: 13px; line-height: 1.5; }
@@ -108,3 +116,5 @@ button.q-sess:focus-visible { outline: 1px solid var(--accent); outline-offset: 
 .q-release-dialog .form .q-place-n { width: 64px; padding: 3px 6px; font: 13px var(--ui-font); }
 
 @container queue (max-width: 560px) { .q-hint, .q-grip, .q-title { display: none; } .q-row { gap: 8px; } }
+/* a parked row's three actions go under it on a narrow view, leaving its words the row's width */
+@container queue (max-width: 680px) { .q-parkedrow { flex-wrap: wrap; } .q-parkedrow .q-acts { flex-basis: 100%; justify-content: flex-end; } }

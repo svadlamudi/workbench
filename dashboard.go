@@ -188,8 +188,9 @@ type dashTicket struct {
 	JiraMerge    *jiraMergeNote  `json:"jiraMerge,omitempty"` // what the refresh keeps of its issue's move to the merged status, while it is merged
 	Review       *reviewSummary  `json:"review,omitempty"`    // the review of its space, when it has one
 	Deploy       *dashDeploy     `json:"deploy"`
-	DevEnvLock   string          `json:"devEnvLock,omitempty"`  // active, pending or expired, when the ticket holds the dev env's lock (devEnvLock.hold)
-	DevEnvQueue  int             `json:"devEnvQueue,omitempty"` // its place in the dev env's queue, 1 next, while its waiter is alive
+	DevEnvLock   string          `json:"devEnvLock,omitempty"`   // active, pending or expired, when the ticket holds the dev env's lock (devEnvLock.hold)
+	DevEnvQueue  int             `json:"devEnvQueue,omitempty"`  // its place in the dev env's queue, 1 next, while its waiter is alive
+	DevEnvParked string          `json:"devEnvParked,omitempty"` // since when the user parked it in the dev env's queue, apart from the line
 	Hook         hookState       `json:"hook"`
 	Flags        []string        `json:"flags"`
 	LastActivity string          `json:"lastActivity"`
@@ -1198,7 +1199,7 @@ func (b *dashBuild) ticketView(t ledgerTicket, live []*dashSession, devEnv *devE
 	}
 	v.Repos = b.repos(t, v.Space.Path)
 	v.Deploy, v.DevEnvLock = deployOf(t, devEnv, b.env)
-	v.DevEnvQueue = devEnv.place(t.Key)
+	v.DevEnvQueue, v.DevEnvParked = devEnv.place(t.Key), devEnv.parked(t.Key)
 	v.Sessions = b.ticketSessions(t, live)
 	v.lastActivity = parseRFC3339(t.Updated)
 	for _, ls := range t.Sessions {

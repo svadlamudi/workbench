@@ -7,15 +7,22 @@
 // session; with Release…, whose confirm says what happens before POST /api/devenv/revoke takes the lock
 // (it goes to the first waiter not passed over, the holder queues again where the confirm picks, and
 // its session is told to stop using the dev env and to wait again, or, its session gone, the holder
-// leaves the queue); then the tickets waiting for the lock in turn, those
-// whose wait isn't running or that were passed over said so, ↑/↓ (Alt+↑/↓ on a row, or a drag)
-// moving one (POST /api/devenv/queue/move; one passed over is back in line) and Remove taking it out
-// (POST /api/devenv/queue/remove), its wait ending, and after them those whose wait stopped polling; and
-// the notices of the last minutes. It draws from the board's poll (cb:dashboard) and has the board
-// poll again after each change; what a change did, or why it did nothing, shows in its message line.
-// The board's flows run through their data-act names (a ticket's details, attaching a session), its
-// own controls through data-q. Pure helpers live in dashutil.js. CB.queue is the API: Today's
-// Release… runs this view's.
+// leaves the queue), and Park…, which asks the same before the revoke parks the holder instead; then
+// the tickets waiting for the lock in turn, those whose wait isn't running or that were passed over
+// said so, ↑/↓ (Alt+↑/↓ on a row, or a drag) moving one (POST /api/devenv/queue/move; one passed over
+// is back in line), Park (P) holding it apart from the line (POST /api/devenv/queue/park) and Remove
+// taking it out (POST /api/devenv/queue/remove), its wait ending, and after them those whose wait
+// stopped polling; the Parked, apart from the line, each since when, with Resume… (R), which asks
+// before it rejoins the line at the back, Resume at the front (Shift+R; POST /api/devenv/queue/resume),
+// both off, saying why, for one whose wait isn't running and whose ticket has no live Claude session,
+// which the ticket tool keeps parked, and Remove; and the notices of the last minutes. A park, a resume
+// and a revoke tell the ticket's sessions, and the message line says how that went, with the notice to
+// copy for a session Workbench could not tell. It draws from the board's poll (cb:dashboard) and has the
+// board poll again after each change; what a change did, or why it did nothing, shows in its message
+// line, and in a toast for a change asked for while the view is not on screen. The board's flows run
+// through their data-act names (a ticket's details, attaching a session), its own controls through
+// data-q. Pure helpers live in dashutil.js. CB.queue is the API: Today's Release… runs this view's, and
+// a Board card's Park in Queue and Resume in Queue… this view's Park and Resume….
 
 (() => {
   const VIEW = 'queue';
@@ -27,6 +34,7 @@
     lock: svg('<rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/>'),
     grip: svg('<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.2"/>'),
     x: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+    pause: svg('<path d="M6 4.5v7M10 4.5v7" stroke-width="1.8"/>'),
   };
   const HOLDS = { active: 'active', pending: 'handed over, not taken up yet', expired: 'ran out' };
   const HOLDS_IDLE = 'handed over while its wait isn\'t running';
@@ -39,8 +47,8 @@
 
   const st = {
     host: null, page: null, parts: null,
-    busy: new Set(),   // the keys whose move, remove or revoke is on its way
-    asking: new Set(), // the keys whose Remove asks first
+    busy: new Set(),   // the keys whose move, remove, park, resume or revoke is on its way
+    asking: new Set(), // the keys whose Remove, Park… or Resume… asks first
     msg: null,         // what the last change did: {tone, lines, copy}
     lit: null,         // the row a reveal lights up: {key, until}
     drag: null,        // the waiter being dragged: {key, pos}
@@ -70,16 +78,18 @@
 
   const div = (cls, html = '') => { const n = document.createElement('div'); n.className = cls; if (html) n.innerHTML = html; return n; };
 
-  // build makes the page once: the message line, the holder's card, the waiters' card and the
-  // notices' card, whose insides render patches.
+  // build makes the page once: the message line, the holder's card, the waiters' card, the parked
+  // ones' card and the notices' card, whose insides render patches.
   function build() {
     const page = div('q-page');
     page.innerHTML = '<div class="q-msg hidden" role="status"></div>' +
       `<section class="q-card" aria-labelledby="qHolderHead"><div class="q-head"><h2 id="qHolderHead">Holds the ${h(envName())} lock</h2></div><div class="q-holder"></div></section>` +
       '<section class="q-card" aria-labelledby="qWaitHead"><div class="q-head"><h2 id="qWaitHead">Waiting, in turn</h2><span class="q-count"></span><span class="spacer"></span>' +
       '<span class="q-hint">↑ ↓, Alt+↑/↓ or drag to reorder</span></div><ol class="q-list" aria-labelledby="qWaitHead"></ol><div class="q-stale"></div></section>' +
+      '<section class="q-card q-parkcard hidden" aria-labelledby="qParkHead"><div class="q-head"><h2 id="qParkHead">Parked</h2><span class="q-count q-parkcount"></span><span class="spacer"></span>' +
+      '<span class="q-hint">Apart from the line: no turn until resumed</span></div><ul class="q-parked" aria-labelledby="qParkHead"></ul></section>' +
       '<section class="q-card q-told hidden" aria-labelledby="qToldHead"><div class="q-head"><h2 id="qToldHead">Told the sessions</h2></div><ul class="q-notices"></ul></section>';
-    st.parts = Object.fromEntries(['msg', 'holder', 'count', 'hint', 'list', 'stale', 'told', 'notices'].map(n => [n, page.querySelector('.q-' + n)]));
+    st.parts = Object.fromEntries(['msg', 'holder', 'count', 'hint', 'list', 'stale', 'parkcard', 'parkcount', 'parked', 'told', 'notices'].map(n => [n, page.querySelector('.q-' + n)]));
     page.addEventListener('click', onClick);
     page.addEventListener('keydown', onKey);
     page.addEventListener('dragstart', onDragStart);
@@ -149,8 +159,9 @@
 
   const patchHTML = (node, html) => { if (node._html !== html) { node.innerHTML = html; node._html = html; } };
 
-  // render draws the view from the board's last poll: the holder, the waiters, the stale and the
-  // notices. It waits while a button is pressed or a row is dragged, so a poll never swallows a click.
+  // render draws the view from the board's last poll: the holder, the waiters, the stale, the parked
+  // and the notices. It waits while a button is pressed or a row is dragged, so a poll never swallows a
+  // click.
   function render() {
     if (!st.page) return;
     if (st.pointerDown || st.drag) { st.stale = true; return; }
@@ -165,12 +176,17 @@
     p.hint.classList.toggle('hidden', v.waiters.length < 2);
     patchList(p.list, v.waiters.length ? v.waiters.map(w => waiterItem(w, v.waiters.length)) : [{ id: '~none', html: `<li class="q-empty" data-id="~none">${emptyText(v)}</li>` }]);
     patchList(p.stale, v.stale.map(staleItem));
+    p.parkcard.classList.toggle('hidden', !v.parked.length);
+    p.parkcount.textContent = v.parked.length ? String(v.parked.length) : '';
+    patchList(p.parked, v.parked.map(parkedItem));
     p.told.classList.toggle('hidden', !v.notices.length);
     patchList(p.notices, v.notices.map(n => { const l = u.noticeLine(n); return { id: `n:${n.session}:${n.at}`, html: `<li class="q-notice" data-id="${h(`n:${n.session}:${n.at}`)}" data-tone="${h(l.tone)}">${h(l.text)}</li>` }; }));
   }
 
-  // emptyText says that nobody waits, and how a session waits: the dev env's wait command.
-  const emptyText = v => (v.holder ? 'Nobody waits for the lock.' : `Nobody holds the ${h(envName())} lock, and nobody waits for it.`) +
+  // emptyText says that nobody waits, those parked getting no turn, and how a session waits: the dev
+  // env's wait command.
+  const emptyText = v => (v.parked.length ? 'Nobody waits in line for the lock: the parked get no turn until you resume them.'
+    : v.holder ? 'Nobody waits for the lock.' : `Nobody holds the ${h(envName())} lock, and nobody waits for it.`) +
     ` <span class="q-dim">A session waits for it with <code>${h(P.fill((P.get().devEnv || {}).waitCmd, { cli: P.get().tool, key: '<KEY>', reason: '…' }))}</code>, and gets it in turn.</span>`;
 
   // keyButton is a ticket's key, which opens its details, then its title.
@@ -181,7 +197,8 @@
   // holds it, handed over and not taken up yet, or that it ran out, and its build on the dev env; how its
   // session stands and since when (sessionLine), and for a lock handed over while its wait wasn't
   // running, the nudge (nudgeLines); else that nobody holds it. Its session gone, Release stands out, and
-  // takes it out of the queue rather than queue it again.
+  // takes it out of the queue rather than queue it again, and Park… is not offered, as no session is left
+  // to keep a wait running.
   function holderItem(v, data) {
     const x = v.holder;
     if (!x) return { id: 'holder', html: `<div class="q-empty" data-id="holder">Nobody holds the ${h(envName())} lock.</div>` };
@@ -195,7 +212,10 @@
       `<span class="q-lock" data-hold="${h(x.hold)}" title="${h(u.devEnvMark({ key: x.key, devEnvLock: x.hold }, data && data.devEnv).tip)}">${ICON.lock}</span>` +
       `<div class="q-main"><div class="q-line">${keyButton(x.key, x.title)}<span class="q-state" data-hold="${h(x.hold)}">${h(x.idle ? HOLDS_IDLE : HOLDS[x.hold] || x.hold)}</span></div>` +
       `<div class="q-meta">${meta}</div>${sessionLine(x)}${nudgeLines(x)}</div>` +
-      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}<button class="tbtn q-release${gone ? ' q-obvious' : ''}" data-q="release" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
+      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}` +
+      (gone ? '' : `<button class="tbtn" data-q="park-holder" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
+        `title="${h(`Take the lock from ${x.key} and park it: the lock goes to the first waiter, and ${x.key} waits apart from the line, with no turn until you resume it`)}">Park…</button>`) +
+      `<button class="tbtn q-release${gone ? ' q-obvious' : ''}" data-q="release" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
       `title="${h(gone ? `Take the lock from ${x.key}: it goes to the first waiter, and ${x.key}, whose session is gone, leaves the queue`
         : `Take the lock from ${x.key}: it goes to the first waiter, and ${x.key}'s session is told to stop using ${envName()} and to wait again`)}">Release…</button></span></div>` };
   }
@@ -236,8 +256,8 @@
 
   // waiterItem is a waiter's row: its place, ticket, reason and how long it has waited, and why it
   // keeps its place though its wait isn't running (kept after a revoke, its session's, passed over),
-  // then ↑, ↓ and Remove, off while a change of it is on its way (aria-disabled, so that it keeps the
-  // keyboard).
+  // then ↑, ↓, Park and Remove, off while a change of it is on its way (aria-disabled, so that it keeps
+  // the keyboard).
   function waiterItem(w, n) {
     const busy = st.busy.has(w.key), lit = st.lit && st.lit.key === w.key, off = c => (busy || c ? ' aria-disabled="true"' : '');
     const label = `#${w.pos} ${w.key}${w.title ? ', ' + w.title : ''}${w.reason ? ', ' + w.reason : ''}${w.kept ? ', its place kept for its session' : w.note ? ', ' + w.note : ''}`;
@@ -250,7 +270,27 @@
       `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}` +
       `<button class="icon-btn" data-q="up" data-key="${h(w.key)}"${off(w.pos === 1)} title="Move up (Alt+↑)" aria-label="${h(`Move ${w.key} up`)}">${ICON.up}</button>` +
       `<button class="icon-btn" data-q="down" data-key="${h(w.key)}"${off(w.pos === n)} title="Move down (Alt+↓)" aria-label="${h(`Move ${w.key} down`)}">${ICON.down}</button>` +
+      `<button class="tbtn" data-q="park" data-key="${h(w.key)}"${off(false)} title="Hold it apart from the line: it gets no turn until you resume it, and its session keeps its wait running (P)">Park</button>` +
       `<button class="tbtn" data-q="remove" data-key="${h(w.key)}"${off(false)} title="Take it out of the queue: its wait ends (Del)">Remove</button></span></li>` };
+  }
+
+  // parkedItem is a ticket the user parked, apart from the line: its ticket, reason, since when it is
+  // parked and since when it waits, and why the ticket tool would not resume it now (stuck), then
+  // Resume…, Resume at the front and Remove, off while a change of it is on its way, and the Resumes off
+  // too, saying why, while it is stuck.
+  function parkedItem(w) {
+    const busy = st.busy.has(w.key), lit = st.lit && st.lit.key === w.key, off = busy ? ' aria-disabled="true"' : '', stuck = w.stuck ? ' aria-disabled="true"' : off;
+    const label = `${w.key}${w.title ? ', ' + w.title : ''}, parked${w.reason ? ', ' + w.reason : ''}${w.note ? ', ' + w.note : ''}`;
+    const resumeTip = tip => (w.stuck ? `It can't be resumed now: ${w.note}` : tip);
+    return { id: 'p:' + w.key, html: `<li class="q-row q-parkedrow${lit ? ' lit' : ''}" data-id="${h('p:' + w.key)}" data-key="${h(w.key)}" tabindex="0" aria-label="${h(label)}"` +
+      `${busy ? ' aria-busy="true"' : ''}><span class="q-pause" aria-hidden="true">${ICON.pause}</span>` +
+      `<div class="q-main"><div class="q-line">${keyButton(w.key, w.title)}</div>` +
+      `<div class="q-meta">${[w.reason && `<span class="q-reason">${h(w.reason)}</span>`, `parked ${time(w.parked, 'ago', 'Parked')}`, w.since && `joined ${time(w.since, 'ago', 'Joined')}`,
+        w.note && `<span class="q-note" data-stuck>${h(w.note)}</span>`].filter(Boolean).join('<span class="q-sep">·</span>')}</div></div>` +
+      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}` +
+      `<button class="tbtn" data-q="resume" data-key="${h(w.key)}"${stuck} title="${h(resumeTip('Put it back in line at the back, after those who waited meanwhile; its session is told (R)'))}">Resume…</button>` +
+      `<button class="tbtn" data-q="resume-front" data-key="${h(w.key)}"${stuck} title="${h(resumeTip('Put it back in line next; its session is told (Shift+R)'))}">Resume at the front</button>` +
+      `<button class="tbtn" data-q="remove" data-key="${h(w.key)}"${off} title="Take it out of the queue: its wait ends (Del)">Remove</button></span></li>` };
   }
 
   // staleItem is a waiter whose wait stopped polling, its ticket with no live Claude session to keep
@@ -274,26 +314,40 @@
       `<button class="icon-btn" data-q="dismiss" title="Dismiss" aria-label="Dismiss">${ICON.x}</button></div>`;
   }
 
-  // say shows what a change did in the message line, which a screen reader reads out (role=status).
+  // say shows what a change did in the message line, which a screen reader reads out (role=status); asked
+  // for while the view is not on screen (a Board card's menu, the palette, Today), a toast says it too
+  // (toastText).
   function say(msg) {
     st.msg = msg;
     render();
+    if (msg && !shown()) toast(toastText(msg), 8000);
   }
+
+  // toastText is a message of the message line as a toast says it: its lines, a sentence each, and where
+  // to copy the notice for a session Workbench could not tell.
+  const toastText = m => [...m.lines.map(l => (/[.!?]$/.test(l.text) ? l.text : l.text + '.')), m.copy ? 'Copy the notice from the Queue view.' : ''].filter(Boolean).join(' ');
 
   // ---- the changes
 
   const waiters = () => u.queueView(dashData()).waiters;
 
   // change runs a change of key's place (POST to path with body), its row's controls off while it is
-  // on its way, then has the board poll again, and says how it went.
+  // on its way, then has the board poll again, and says how it went: for a park or a resume, how its
+  // notice reached the ticket's sessions too, with the notice to copy for one it could not reach.
   async function change(key, path, body, verb) {
     if (st.busy.has(key)) return;
     st.busy.add(key);
     render();
     const r = await request(path, body).catch(failed);
     st.busy.delete(key);
-    const out = u.queueOutcome(verb, key, r);
-    say({ tone: out.ok ? 'ok' : 'bad', lines: [{ text: out.text }, ...(out.note ? [{ text: out.note, tone: 'warn' }] : [])] });
+    if (verb === 'park' || verb === 'resume') {
+      const out = u.parkOutcome(verb, key, r), n = out.notice;
+      say(!out.ok ? { tone: 'bad', lines: [{ text: out.text }] } : n ? { tone: n.tone, lines: [{ text: out.text, tone: 'ok' }, { text: n.text, tone: n.tone }], copy: n.copy }
+        : { tone: 'ok', lines: [{ text: out.text }] });
+    } else {
+      const out = u.queueOutcome(verb, key, r);
+      say({ tone: out.ok ? 'ok' : 'bad', lines: [{ text: out.text }, ...(out.note ? [{ text: out.note, tone: 'warn' }] : [])] });
+    }
     if (CB.dash && CB.dash.refresh) CB.dash.refresh();
   }
 
@@ -319,6 +373,37 @@
       if (!yes || st.busy.has(key)) return;
     }
     change(key, 'devenv/queue/remove', { key }, 'remove');
+  }
+
+  // ask runs a change of key once CB.confirm's question (q: {title, text}, its action ok, danger for
+  // one that takes the lock) is answered yes, no other change of it going while that is asked.
+  async function ask(key, q, ok, run, danger = false) {
+    if (st.busy.has(key) || st.asking.has(key)) return;
+    st.asking.add(key);
+    const yes = await CB.confirm({ ...q, ok, danger });
+    st.asking.delete(key);
+    if (yes && !st.busy.has(key)) run();
+  }
+
+  // park parks key: a waiter at once (POST /api/devenv/queue/park); the holder once asked, as the lock
+  // goes to the next waiter (the revoke to parked); a ticket neither does is said so.
+  function park(key) {
+    const data = dashData(), v = u.queueView(data);
+    if (v.holder && v.holder.key === key) {
+      if (goneHolder(v.holder)) { toast(`${key}'s session is gone: Release… hands its lock on`); return; }
+      ask(key, u.parkText(data, key), 'Park', () => change(key, 'devenv/revoke', { key, to: 'parked' }, 'park'), true);
+    } else if (v.waiters.some(w => w.key === key)) change(key, 'devenv/queue/park', { key }, 'park');
+    else toast(v.parked.some(w => w.key === key) ? `${key} is parked already` : `${key} neither holds the ${envName()} lock nor waits for it`);
+  }
+
+  // resume puts the parked key back in line: at the front at once, at the back once asked (Resume…); one
+  // the ticket tool would not resume (stuck) is said so, with nothing asked or sent.
+  function resume(key, front = false) {
+    const data = dashData(), w = u.queueView(data).parked.find(x => x.key === key);
+    if (!w) { toast(`${key} is not parked in the ${envName()} queue`); return; }
+    if (w.stuck) { say({ tone: 'bad', lines: [{ text: `Cannot resume ${key} yet: ${w.note}` }] }); return; }
+    if (front) change(key, 'devenv/queue/resume', { key, to: 'front' }, 'resume');
+    else ask(key, u.resumeText(data, key), 'Resume', () => change(key, 'devenv/queue/resume', { key, to: 'back' }, 'resume'));
   }
 
   // ---- Release: the confirm, then POST /api/devenv/revoke
@@ -427,6 +512,9 @@
       case 'up': step(key, -1); break;
       case 'down': step(key, 1); break;
       case 'remove': remove(key, b.hasAttribute('data-stale')); break;
+      case 'park': case 'park-holder': park(key); break;
+      case 'resume': resume(key); break;
+      case 'resume-front': resume(key, true); break;
       case 'copy': copyText(st.msg && st.msg.copy, 'Copied the notice'); break;
       case 'copy-nudge': { const x = u.queueView(dashData()).holder; copyText(x && x.nudge && x.nudge.copy, 'Copied the nudge'); break; }
       case 'dismiss': st.msg = null; render(); break;
@@ -441,20 +529,25 @@
     navigator.clipboard.writeText(text).then(() => toast(done), () => toast(text, 8000));
   }
 
-  // onKey takes a waiter's keys, on its row or a control in it: Alt+↑/↓ moves it, Del removes it and
-  // Enter on the row opens its details; ↑/↓ on a row go to the row above or below.
+  // onKey takes a waiter's keys, on its row or a control in it: Alt+↑/↓ moves it, P parks it, Del
+  // removes it and Enter on the row opens its details; a parked one's: R resumes it (asking), Shift+R
+  // at the front, Del removes it and Enter opens its details; ↑/↓ on a row go to the row above or below
+  // in its list.
   function onKey(e) {
-    const row = e.target.closest && e.target.closest('.q-waiter');
+    const row = e.target.closest && e.target.closest('.q-waiter, .q-parkedrow');
     if (!row || e.ctrlKey || e.metaKey) return;
-    const key = row.dataset.key, onRow = e.target === row;
-    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); step(key, e.key === 'ArrowUp' ? -1 : 1); return; }
+    const key = row.dataset.key, onRow = e.target === row, parked = row.classList.contains('q-parkedrow');
+    const take = fn => { e.preventDefault(); fn(); };
+    if (e.altKey && !parked && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { take(() => step(key, e.key === 'ArrowUp' ? -1 : 1)); return; }
     if (e.altKey) return;
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(key, false); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { take(() => remove(key, false)); return; }
+    if (!parked && (e.key === 'p' || e.key === 'P') && !e.shiftKey) { take(() => park(key)); return; }
+    if (parked && (e.key === 'r' || e.key === 'R')) { take(() => resume(key, e.shiftKey)); return; }
     if (!onRow) return;
     if (e.key === 'Enter') { e.preventDefault(); if (CB.dash && CB.dash.details) CB.dash.details(key); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       const to = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
-      if (to && to.classList.contains('q-waiter')) { e.preventDefault(); to.focus(); }
+      if (to && to.classList.contains(parked ? 'q-parkedrow' : 'q-waiter')) { e.preventDefault(); to.focus(); }
     }
   }
 
@@ -508,7 +601,7 @@
     const row = st.page && [...st.page.querySelectorAll('.q-row')].find(r => r.dataset.key === key);
     if (!row) { toast(`${key} neither holds the ${envName()} lock nor waits for it`); return; }
     row.scrollIntoView({ block: 'nearest' });
-    (row.classList.contains('q-waiter') ? row : row.querySelector('.q-key') || row).focus({ preventScroll: true });
+    (row.classList.contains('q-waiter') || row.classList.contains('q-parkedrow') ? row : row.querySelector('.q-key') || row).focus({ preventScroll: true });
   }
 
   CB.on('dash-view', () => sync());
@@ -522,6 +615,8 @@
 
   // reveal(key) shows the queue at a ticket's row; release(key, opener) asks before taking the lock
   // from key, as Release… does here (Today's lock popover and lock row run it), the keyboard going back
-  // to opener after
-  window.CB.queue = { reveal, release: releaseDialog };
+  // to opener after; park(key) parks a waiter, or the holder once asked, as Park and Park… do here;
+  // resume(key, front) puts a parked ticket back in line, at the front at once, else at the back once
+  // asked, as Resume at the front and Resume… do here (a Board card's menu runs them)
+  window.CB.queue = { reveal, release: releaseDialog, park, resume };
 })();

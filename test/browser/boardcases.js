@@ -6,8 +6,9 @@
 // all of it is one row of 48px. Each time, with no chip pressed and with a stage chip or a state chip
 // pressed, no part covers another, is clipped or reaches past the header, every chip takes a click at
 // its middle, a pressed chip's count sits after the chips, and the drawer's top lines up under the
-// header; Today's header, which has no chips, stays one row on a laptop. It writes {cases: [{label,
-// ok, got, want}], error} into #out.
+// header; Today's header, which has no chips, stays one row on a laptop; and the dev env's line counts a
+// parked ticket, its tooltip holding the whole line, which a narrow header cuts. It writes {cases:
+// [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -150,9 +151,26 @@
     CB.dash.setView('board');
   }
 
+  // ---- the dev env's line with a ticket parked: its count after those waiting, and the whole line in its
+  // tooltip, the lock's reason first and the times as clock times, as a header too narrow for the line
+  // cuts its end
+  async function devEnvLine() {
+    width(1240);
+    DASHBOARD.devEnv.queue.push({ ticket: 'SBX-26', reason: 'deploy + test', since: ago(40), seen: ago(0), parked: ago(10), alive: true, polling: true, lives: true, pos: null });
+    CB.dash.refresh();
+    await until(() => / · 1 parked$/.test($('.dash-devenv').textContent));
+    const clock = /(\w{3} \d+ )?\d\d:\d\d$/;
+    check('the dev line counts the parked after those waiting, and its tooltip says the whole line',
+      [/ · 1 waiting · 1 parked$/.test($('.dash-devenv').textContent), $('.dash-devenv').title.split('\n').map(l => l.replace(clock, 'HH:MM'))],
+      [true, ['Lock: QA of the totals on dev', 'dev runs SBX-13 (api, worker, web), deployed HH:MM', 'lock SBX-13 expires HH:MM', '1 waiting', '1 parked']]);
+    DASHBOARD.devEnv.queue.pop();
+    CB.dash.refresh();
+    await until(() => !/parked/.test($('.dash-devenv').textContent));
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [beforeTheProfile, board, laptop, twoRows, oneRow, today]) {
+    for (const phase of [beforeTheProfile, board, laptop, twoRows, oneRow, today, devEnvLine]) {
       OUT.phase = phase.name;
       await phase();
       write();

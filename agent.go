@@ -2758,7 +2758,8 @@ func agentVars(cfg *config) map[string]string {
 	if env := cfg.devEnv(); env != nil {
 		v["env"] = env.Name
 		v["dev_env_deploy"] = "a deploy to the shared dev VM " + env.Name + " (one ticket holds its lock at a time; the others wait in its queue, first come, " +
-			"first served, and the user can take the lock from a ticket or reorder the queue in the Dashboard's Queue view), "
+			"first served, and the user can take the lock from a ticket, reorder the queue, or park a ticket in it, apart from the line with no turn " +
+			"until they resume it, in the Dashboard's Queue view), "
 		v["dev_env_deploys"] = "deploys to the shared dev VM " + env.Name + ", "
 	}
 	return v
@@ -3478,6 +3479,9 @@ func agentTicketLine(t *dashTicket, env string, now time.Time) string {
 		if t.DevEnvQueue > 0 {
 			parts = append(parts, fmt.Sprintf("queued #%d for the %s lock", t.DevEnvQueue, env))
 		}
+		if t.DevEnvParked != "" {
+			parts = append(parts, fmt.Sprintf("parked in the %s queue by the user %s, with no turn until they resume it", env, agentAge(now, t.DevEnvParked)))
+		}
 	}
 	if t.Next != "" {
 		parts = append(parts, "next: "+agentLine(t.Next, 120))
@@ -3700,8 +3704,9 @@ const agentHolderGone = ", so only the lock running out or the user releasing it
 // stands, and which wait for it, in turn: the holder a revoke queued again with its place kept for
 // its session, a waiter whose wait is not running kept by its ticket's live Claude session, one
 // passed over after the lock handed to it lapsed until its session takes the lock up again (env's
-// rejoin_cmd, for the ticket tool named tool); a waiter whose poll stopped with no session is stale,
-// out of the turns. Without a dev env it tells nothing.
+// rejoin_cmd, for the ticket tool named tool); then those the user parked, apart from the line until
+// they resume them; a waiter whose poll stopped with no session is stale, out of the turns. Without a
+// dev env it tells nothing.
 func agentDevEnvLine(s *devEnvState, env *devEnvConfig, tool string, now time.Time) string {
 	if s == nil || env == nil {
 		return ""
@@ -3730,8 +3735,12 @@ func agentDevEnvLine(s *devEnvState, env *devEnvConfig, tool string, now time.Ti
 		}
 		parts = append(parts, lock)
 	}
-	var turns, stale []string
+	var turns, parked, stale []string
 	for _, w := range s.Queue {
+		if w.Parked != "" {
+			parked = append(parked, w.Ticket+" (parked "+agentAge(now, w.Parked)+")")
+			continue
+		}
 		if w.Pos == nil {
 			stale = append(stale, w.Ticket)
 			continue
@@ -3755,6 +3764,9 @@ func agentDevEnvLine(s *devEnvState, env *devEnvConfig, tool string, now time.Ti
 	}
 	if len(turns) > 0 {
 		parts = append(parts, "waiting for it, first come, first served: "+strings.Join(turns, ", "))
+	}
+	if len(parked) > 0 {
+		parts = append(parts, "parked in its queue by the user, apart from the line, with no turn until the user resumes them: "+strings.Join(parked, ", "))
 	}
 	if len(stale) > 0 {
 		parts = append(parts, "stale in its queue (their wait stopped): "+strings.Join(stale, ", "))

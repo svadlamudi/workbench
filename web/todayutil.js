@@ -95,7 +95,7 @@ const todayutil = (() => {
   // lockData is the dev env's lock as the dashboard's poll has it; {} without a dev env.
   const lockData = data => (envName() ? obj(data && data.devEnv) : {});
   // holdTag is the tag of a ticket's hold on the lock (dashutil.devEnvMark's states), as dev lock pending;
-  // a place in its queue reads as the Board's chip does, dev #2.
+  // a place in its queue, or a parked one, reads as the Board's chip does, dev #2, dev parked.
   const holdTag = state => ({ active: `${envName()} lock`, pending: `${envName()} lock pending`, expired: `${envName()} lock expired` }[state]);
   // holdWords are the overseer's words of a ticket's hold on the lock.
   const holdWords = state => ({ active: `holds the ${envName()} lock`, pending: `was handed the ${envName()} lock, not taken up yet`, expired: `its ${envName()} lock expired` }[state]);
@@ -832,7 +832,8 @@ const todayutil = (() => {
   // session lock.session names, gone while its ticket has no live Claude session; null from an older
   // server), gone, idle (the holder waits on you: that session waits for you or is at its turn; from an
   // older server, every live agent of its ticket does), queue (the live waiters in their order, each with
-  // its words, placeWords; none before the Queue view work), next (the first not passed over, whom the
+  // its words, placeWords; none before the Queue view work), parked (those the user parked, apart from the
+  // line, in the queue's order), next (the first not passed over, whom the
   // lock goes to; null for none), waiting and passed (how many of them are not passed over, and are), why
   // (what the holder sits on it by while next waits, sitsBy), deployed (the build the dev env runs, null
   // for none), holds and waits (today's, GET /api/today's lockDay with their times in ms, those still
@@ -848,13 +849,14 @@ const todayutil = (() => {
     const idle = session ? STOPPED.includes(session.state) : agents.length > 0 && agents.every(s => STOPPED.includes(displayState(s)));
     const nudge = idleGrant ? du.nudgeOf(list(devEnv.notices).filter(n => n && n.ticket), { key: lock.ticket, since: str(lock.since), idle: true }) : null;
     const queue = liveWaiters(data).map(w => ({ ...w, words: placeWords(w, now) })), next = queue.find(w => !str(w.passed)) || null;
+    const parked = list(devEnv.queue).filter(w => w && w.ticket && str(w.parked));
     const why = next && hold !== 'expired' ? sitsBy(session, idle, idleGrant, nudge) : '', passed = queue.filter(w => str(w.passed)).length;
     const spans = xs => list(xs).filter(x => x && x.key).map(x => ({ key: x.key, from: ms(x.from), to: OPEN_ENDS.includes(x.end) ? Math.max(ms(x.to), now) : ms(x.to), end: str(x.end),
       approx: x.approx === true }));
     const holds = spans(obj(lockDay).holds), length = s => s.to - s.from, ended = holds.filter(s => s.end !== 'held');
     return {
       state: !lock ? 'free' : hold === 'expired' ? 'expired' : !next ? 'held' : why ? 'blocking' : 'contended',
-      lock, hold, idleGrant, nudge, session, gone: !!session && session.state === 'gone', idle, queue, next, waiting: queue.length - passed, passed, why,
+      lock, hold, idleGrant, nudge, session, gone: !!session && session.state === 'gone', idle, queue, parked, next, waiting: queue.length - passed, passed, why,
       deployed: obj(devEnv.deployed).ticket ? devEnv.deployed : null, holds, waits: spans(obj(lockDay).waits),
       held: holds.reduce((n, s) => n + length(s), 0), longest: holds.reduce((best, s) => (!best || length(s) > length(best) ? s : best), null),
       expired: holds.filter(s => s.end === 'expired').length, lapsed: holds.filter(s => s.end === 'lapsed').length, tickets: [...new Set(holds.map(s => s.key))],
@@ -1057,7 +1059,7 @@ const todayutil = (() => {
   // progressRows lists the tickets in progress (ACTIVE_LANES) as In progress shows them, blocked
   // first, then those waiting on you, the stale ones, then by lane and the latest activity: {key,
   // title, status, lane, waits, next, inStatus (inStatusOf), lastActivity, dot, prs, health, onDevEnv,
-  // devEnvLock, devEnvQueue}; and its footer: the tickets waiting for release and the parked ones (with what
+  // devEnvLock, devEnvQueue, devEnvParked}; and its footer: the tickets waiting for release and the parked ones (with what
   // blocks those the ticket check blocked, checkBlock), how many Jira issues are not on the board, and
   // up to three to-do issues while fewer than two tickets are in progress.
   function progressRows(data, { inbox = null, statusSince = {}, journalSince = '', now = Date.now() } = {}) {
@@ -1067,7 +1069,8 @@ const todayutil = (() => {
       const waits = waitsOn(t, { inboxByTicket: byTicket });
       return { key: t.key, title: str(t.title), status: t.status, lane: laneOf(t.status), waits, next: oneLine(t.next), inStatus: inStatusOf(t, statusSince, journalSince), lastActivity: str(t.lastActivity),
         dot: bestDot(t), prs: list(t.repos).filter(r => r && r.pr && r.pr.url).map(r => ({ repo: r.name, url: r.pr.url, number: r.pr.number, state: str(r.pr.state), ci: str(r.pr.ci) })),
-        health: health(t, now, waits.who), onDevEnv: !!(t.deploy && t.deploy.onDevEnv), devEnvLock: str(t.devEnvLock), devEnvQueue: +t.devEnvQueue || 0 };
+        health: health(t, now, waits.who), onDevEnv: !!(t.deploy && t.deploy.onDevEnv), devEnvLock: str(t.devEnvLock), devEnvQueue: +t.devEnvQueue || 0,
+        devEnvParked: str(t.devEnvParked) };
     });
     const rank = r => [r.health.includes('blocked') ? 0 : 1, r.waits.who === 'you' ? 0 : 1, r.health.includes('stale') ? 0 : 1, ACTIVE_LANES.indexOf(r.lane), -ms(r.lastActivity)];
     rows.sort((a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return a.key.localeCompare(b.key); });
@@ -2514,7 +2517,8 @@ const todayutil = (() => {
       const next = r.next ? ` · next ${quote(level >= 6 ? clip(r.next, NEXT_CUT) : r.next)}` : '';
       const inStatus = r.inStatus && r.inStatus.since ? ` · in status ${ageOf(r.inStatus.since, now)}${r.inStatus.approx ? ' ≈' : ''}` : r.inStatus ? ` · in status ≥ ${ageOf(r.inStatus.atLeast, now)}` : '';
       const waits = r.waits.who === 'nobody' ? ' · waits on nobody' : ` · waits on ${r.waits.who === 'you' ? 'you' : r.waits.who}${r.waits.why ? ` (${r.waits.why})` : ''}`;
-      const name = envName(), devEnv = !name ? '' : [r.onDevEnv && `on ${name}`, holdWords(r.devEnvLock), r.devEnvQueue > 0 && `queued #${r.devEnvQueue} for the ${name} lock`]
+      const name = envName(), devEnv = !name ? '' : [r.onDevEnv && `on ${name}`, holdWords(r.devEnvLock), r.devEnvQueue > 0 && `queued #${r.devEnvQueue} for the ${name} lock`,
+        r.devEnvParked && `parked in the ${name} queue since ${du.clockAt(r.devEnvParked, now)}, no turn until you resume it`]
         .filter(Boolean).map(w => ' · ' + w).join('');
       out.push(`- ${r.key} ${quote(r.title)} ${P.statusLabel(r.status).toLowerCase()}${inStatus}${waits}${next}${devEnv}${r.health.length ? ' · ' + r.health.join(', ') : ''}`);
     }
@@ -2631,8 +2635,9 @@ const todayutil = (() => {
   // devEnvLine is the dev env's lock as the overseer reads it, under the dev env's name: who holds it, or
   // was handed it (while its wait wasn't running too), and what it sits on it by while someone waits
   // (devEnvView's why), or since when it is free; who waits, those passed over, their places kept or their
-  // waits not running said so; and with today's lockDay (hasDay) today's holds, how long they were in
-  // all, those that ran out and the hand-overs not taken up in time.
+  // waits not running said so, and who the user parked, apart from the line; and with today's lockDay
+  // (hasDay) today's holds, how long they were in all, those that ran out and the hand-overs not taken
+  // up in time.
   function devEnvLine(devEnv, hasDay, now, level) {
     const l = devEnv.lock, at = t => du.clockAt(t, now), ran = devEnv.holds.filter(s => s.end === 'expired'), lapsed = devEnv.holds.filter(s => s.end === 'lapsed');
     const holds = !l ? '' : devEnv.hold === 'pending' ? `was handed it${l.since ? ' at ' + at(l.since) : ''}${devEnv.idleGrant ? " while its wait wasn't running" : ''}` : `holds it${l.since ? ' since ' + at(l.since) : ''}`;
@@ -2640,10 +2645,11 @@ const todayutil = (() => {
       : `${l.ticket} ${holds}${devEnv.why ? SITS[devEnv.why][0] : ''}`;
     const queue = devEnv.queue.length ? `${devEnv.waiting} waiting${devEnv.passed ? `, ${devEnv.passed} passed over` : ''}: ` +
       clipList(devEnv.queue.map(w => `#${w.pos} ${w.ticket} ${waitAge(w.since, now)}${w.words ? ` (${w.words})` : ''}`), level) : 'queue empty';
+    const parked = list(devEnv.parked).length ? `; parked, no turn until you resume them: ${clipList(devEnv.parked.map(w => `${w.ticket} since ${at(w.parked)}`), level)}` : '';
     const day = !hasDay ? '' : !devEnv.holds.length ? '; no holds today' : `; today ${plural(devEnv.holds.length, 'hold')}, ${spanWords(devEnv.held)} held` +
       (ran.length ? `, ${ran.length} ran out (${clipList(ran.map(s => `${s.key} ${spanWords(s.to - s.from)}, ${hhmm(s.from)}–${hhmm(s.to)}`), level, '; ')})` : '') +
       (lapsed.length ? `, ${lapsed.length} handed over and not taken up (${clipList(lapsed.map(s => `${s.key} ${hhmm(s.from)}–${hhmm(s.to)}`), level, '; ')})` : '');
-    return `${envName()}: ${lock}, ${queue}${day}`;
+    return `${envName()}: ${lock}, ${queue}${parked}${day}`;
   }
 
   // How am I doing?'s periods as the stats line names them: its head, and what the counts in

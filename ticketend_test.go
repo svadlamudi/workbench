@@ -827,3 +827,68 @@ func TestCleanKeepsTheWorkspaceStateWhileTheSpaceStays(t *testing.T) {
 		t.Errorf("once the space went: %+v", res.Ended)
 	}
 }
+
+// The clean step names a parked place in the queue as one, which it gives up as a waiter's, and a
+// waiter's place as the line counts it, without the parked that the ticket tool leaves where they were
+// in its queue.
+func TestTicketEndParkedPlace(t *testing.T) {
+	x := newEndEnv(t)
+	now := rfc3339(time.Now().UTC())
+	writeFile(t, filepath.Join(x.tickets, "dev.lock"), fmt.Sprintf(`{"ticket": "PROJ-1", "reason": "deploy + test", "since": %q, "expires": %q}`,
+		now, rfc3339(time.Now().UTC().Add(time.Hour))))
+	writeFile(t, filepath.Join(x.tickets, "dev.queue"), fmt.Sprintf(`[{"ticket": "PROJ-2", "reason": "deploy + test", "since": %[1]q, "seen": %[1]q, "parked": %[1]q},
+		{"ticket": "PROJ-3", "reason": "deploy + test", "since": %[1]q, "seen": %[1]q},
+		{"ticket": "PROJ-4", "reason": "deploy + test", "since": %[1]q, "seen": %[1]q, "parked": %[1]q},
+		{"ticket": "PROJ-5", "reason": "deploy + test", "since": %[1]q, "seen": %[1]q}]`, now))
+	for key, want := range map[string]string{
+		"PROJ-1": "its hold on the dev lock",
+		"PROJ-2": "its parked place in the dev lock's queue",
+		"PROJ-3": "its place in the dev lock's queue (#1)",
+		"PROJ-4": "its parked place in the dev lock's queue",
+		"PROJ-5": "its place in the dev lock's queue (#2)",
+	} {
+		e := ticketEnds{key: key, devName: "dev"}
+		e.devEnv, e.place = x.o.devEnvOf("dev", key)
+		if got := e.devEnvWhat(); got != want {
+			t.Errorf("%s: %q, want %q", key, got, want)
+		}
+	}
+}
+
+// Clean Up gives up a parked place in the queue whatever runs on, as the ticket tool's clean, a plain
+// one of a finished ticket too, takes it out: the preview says so, and once the tool took it out nothing
+// else runs; a tool from before parking leaves it, and it goes as a waiter's place does.
+func TestCleanGivesUpAParkedPlace(t *testing.T) {
+	for _, toolTakesIt := range []bool{true, false} {
+		x := newEndEnv(t)
+		script := strings.Replace(readText(t, x.srv.cfg.TicketCLI), `	printf '%s cleaned:\n  nothing to remove\n' "$2" ;;`,
+			`	[ ! -e "$dir/dev.queue.cleaned" ] || mv "$dir/dev.queue.cleaned" "$dir/dev.queue"
+	printf '%s cleaned:\n  nothing to remove\n' "$2" ;;`, 1)
+		writeScript(t, x.srv.cfg.TicketCLI, script)
+		x.terminal(t, x.tc, "PROJ-1-sh-1", "PROJ-1", sessionShell, sleeper...)
+		now := rfc3339(time.Now().UTC())
+		waiting := fmt.Sprintf(`{"ticket": "PROJ-2", "reason": "deploy + test", "since": %[1]q, "seen": %[1]q}`, now)
+		writeFile(t, filepath.Join(x.tickets, "dev.queue"), fmt.Sprintf(`[{"ticket": "PROJ-1", "reason": "deploy + test", "since": %[1]q, "seen": %[1]q, "parked": %[1]q}, %[2]s]`, now, waiting))
+		if toolTakesIt {
+			writeFile(t, filepath.Join(x.tickets, "dev.queue.cleaned"), "["+waiting+"]")
+		}
+
+		preview := decode[cleanPreview](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "dryRun": true}))
+		want := belonging{Kind: endDevEnv, What: "its parked place in the dev lock's queue", Goes: true, Note: "clean gives it up"}
+		if b, _ := endOf(preview.Belongings, endDevEnv); !reflect.DeepEqual(b, want) {
+			t.Errorf("tool takes it %v: the preview, with a terminal of PROJ-1 running: %+v", toolTakesIt, b)
+		}
+		res := decode[cleanResult](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1"}))
+		calls := []string{"clean PROJ-1 --dry-run", "clean PROJ-1"}
+		want.Note = "given up by clean"
+		if !toolTakesIt {
+			want.Note, calls = "given up, its wait ending", append(calls, "queue remove PROJ-1")
+		}
+		if b, _ := endOf(res.Ended, endDevEnv); !res.OK || !reflect.DeepEqual(b, want) {
+			t.Errorf("tool takes it %v: the outcome %+v", toolTakesIt, b)
+		}
+		if got := joined(invocations(t, x.cliLog)); !slices.Equal(got, calls) {
+			t.Errorf("tool takes it %v: ticket calls %q, want %q", toolTakesIt, got, calls)
+		}
+	}
+}

@@ -16,16 +16,20 @@ import (
 
 // standInLockTicket plays the ticket tool tix's commands of the dev env dev's lock as tix answers them:
 // DEMO-7 holds the lock and DEMO-8 and DEMO-9 wait for it, and DEMO-7 waits too once revoked, unless
-// revoked to none. It logs each call's arguments, one per line, then ----.
+// revoked to none, parked when revoked to parked, and resumes then; DEMO-8 and DEMO-9 park and resume.
+// It logs each call's arguments, one per line, then ----.
 const standInLockTicket = `#!/bin/sh
 rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> @LOG@; rm -f "$rec"
 case "$1 $2 $3 $5" in
 "lock revoke DEMO-7 none") echo "dev lock: revoked from DEMO-7; handed to DEMO-8. DEMO-7 leaves the queue, as its session is gone." ;;
+"lock revoke DEMO-7 parked") echo "dev lock: revoked from DEMO-7; handed to DEMO-8. DEMO-7 is parked in the queue, apart from the line, until the user resumes it; its session must stop using dev now." ;;
 "lock revoke DEMO-7 "*) echo "dev lock: revoked from DEMO-7; handed to DEMO-8. DEMO-7 is queued again at #2 of 2 ($5), its place kept until 2026-10-20T21:30:00Z; its session must stop using dev now, and wait for the lock again." ;;
 "lock revoke "*) echo "tix: $3 does not hold the dev lock (DEMO-7 since 2026-10-20T20:00:00Z, expires 2026-10-20T21:30:00Z (deploy + test) [active])" >&2; exit 1 ;;
 "queue move DEMO-8 " | "queue move DEMO-9 ") echo "dev queue: $3 is #$4 of 2" ;;
 "queue remove DEMO-7 " | "queue remove DEMO-8 " | "queue remove DEMO-9 ") echo "dev queue: $3 removed; 1 waiting" ;;
 "queue settle  ") echo "dev lock: handed to DEMO-8, first in the queue" ;;
+"queue park DEMO-8 " | "queue park DEMO-9 ") echo "dev queue: $3 parked, apart from the line, until ticket queue resume $3" ;;
+"queue resume DEMO-7 "* | "queue resume DEMO-8 "* | "queue resume DEMO-9 "*) echo "dev queue: $3 resumed, back in line at #2 of 2 ($5)" ;;
 "queue "*) echo "tix: $3 is not in the dev queue" >&2; exit 1 ;;
 *) echo "tix: unknown command $1" >&2; exit 1 ;;
 esac
@@ -751,8 +755,9 @@ func writeLockQueue(t *testing.T, e *reviewEnv, now time.Time, passed bool) {
 
 // A lock that ran out while a ticket waits whose wait is not running, kept only by its session, which
 // polls no more to pass it on: the dispatcher has the CLI do it, once per lock, again only a while
-// later; never for a lock still held, nor for a queue of tickets passed over alone, nor at its first
-// look after a gap longer than the grace, the machine most likely asleep and the waiters yet to poll.
+// later; never for a lock still held, nor for a queue of tickets passed over or parked alone, nor at its
+// first look after a gap longer than the grace, the machine most likely asleep and the waiters yet to
+// poll.
 func TestDevEnvPassesOnALockRunOut(t *testing.T) {
 	e, _ := newLockEnv(t)
 	clock := e.clock()
@@ -786,6 +791,12 @@ func TestDevEnvPassesOnALockRunOut(t *testing.T) {
 	e.o.devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 2 {
 		t.Errorf("only a ticket passed over waits: %d calls, want 2", n)
+	}
+	writeParkQueue(t, e, clock.now(), time.Minute, time.Minute)
+	clock.add(passOnRetry)
+	e.o.devEnv.dispatchOnce(ctx)
+	if n := settles(); n != 2 {
+		t.Errorf("only tickets parked wait: %d calls, want 2", n)
 	}
 }
 
@@ -840,7 +851,7 @@ func TestDevEnvRoutesWithoutADevEnv(t *testing.T) {
 	devEnvOn(t, e)
 	e.srv.cfg.DevEnv = &devEnvConfig{}
 	routes := map[string]map[string]any{"/api/devenv/revoke": {"key": "DEMO-7"}, "/api/devenv/queue/move": {"key": "DEMO-8", "pos": 1},
-		"/api/devenv/queue/remove": {"key": "DEMO-8"}}
+		"/api/devenv/queue/remove": {"key": "DEMO-8"}, "/api/devenv/queue/park": {"key": "DEMO-8"}, "/api/devenv/queue/resume": {"key": "DEMO-8"}}
 	for path, body := range routes {
 		if rec := call(t, e.mux, "POST", path, body); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "set dev_env.name") {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
@@ -860,5 +871,249 @@ func TestDevEnvRoutesWithoutADevEnv(t *testing.T) {
 	}
 	if calls := invocations(t, e.cliLog); len(calls) != 0 {
 		t.Errorf("the tool ran: %q", joined(calls))
+	}
+}
+
+// The notices of a park, a resume and a revoke that parks have the session wait on in the window it
+// waits for, the commands those of the ticket tool tix: parked, a waiter keeping its wait running and
+// the holder, which has none, waiting for the lock again, either started again whenever it ends, never
+// requeueing, removing or resuming the ticket itself; resumed, waiting in line. Told to sessions that
+// may not be the one waiting, they say only that one acts on them. Their goldens hold them for the
+// example profile and for a dev env of a name alone.
+func TestDevEnvParkTexts(t *testing.T) {
+	cfg := withExampleProfile(t, &config{TicketCLI: "/home/me/bin/tix"})
+	env := cfg.devEnv()
+	wait := "in the background (`tix lock DEMO-8 --wait forever --reason \"deploy + test\"`), starting the wait again whenever it ends: DEMO-8 gets no turn until the user resumes it. "
+	never := "do not requeue, remove or resume DEMO-8 yourself."
+	park := parkText(env, "tix", "DEMO-8", "deploy + test", false)
+	if !strings.HasPrefix(park, "The user parked DEMO-8 in the dev queue, apart from the line. Keep its wait for the lock running "+wait) ||
+		!strings.Contains(park, never) || strings.Contains(park, "Only the session") {
+		t.Errorf("park: %s", park)
+	}
+	if got := parkText(env, "tix", "DEMO-8", "deploy + test", true); got != park+" Only the session of DEMO-8 that waits for the dev lock does this; any other carries on." {
+		t.Errorf("park, conditional: %s", got)
+	}
+	revoked := parkedRevokeText(env, "tix", "DEMO-8", "deploy + test", false)
+	if !strings.HasPrefix(revoked, "The user took the dev lock from DEMO-8 and parked DEMO-8 in its queue, apart from the line. Stop deploying and testing on dev now. "+
+		"Wait for the lock again "+wait) || strings.Contains(revoked, "Keep its wait") || !strings.Contains(revoked, never) ||
+		!strings.HasSuffix(revoked, "Once the lock is DEMO-8's, redeploy your build and redo the affected tests.") {
+		t.Errorf("a revoke that parks, to a holder with no wait running: %s", revoked)
+	}
+	resume := resumeText(env, "tix", "DEMO-8", "baseline", false)
+	if !strings.HasPrefix(resume, "The user resumed DEMO-8 in the dev queue: it is back in line, and gets the lock in its turn. Keep its wait for the lock running "+
+		"in the background (`tix lock DEMO-8 --wait forever --reason \"baseline\"`), starting it again if it ended, and once the lock is DEMO-8's, ") {
+		t.Errorf("resume: %s", resume)
+	}
+	texts := []struct {
+		name string
+		text func(*devEnvConfig, string, string, string, bool) string
+	}{{"park", parkText}, {"resume", resumeText}, {"revoke to parked", parkedRevokeText}}
+	for form, cfg := range noticeConfigs(t) {
+		var b strings.Builder
+		for _, x := range texts {
+			for _, reason := range []string{"deploy + test", "baseline", ""} {
+				for _, conditional := range []bool{false, true} {
+					fmt.Fprintf(&b, "%s, reason %q, conditional %v:\n%s\n", x.name, reason, conditional, x.text(cfg.devEnv(), cfg.toolName(), "PROJ-1031", reason, conditional))
+				}
+			}
+		}
+		checkGolden(t, "prompts/park."+form+".golden", b.String())
+	}
+}
+
+// parkCall sends POST /api/devenv/queue/park or /resume (verb), to "" leaving it out.
+func parkCall(t *testing.T, e *reviewEnv, verb, key, to string) devEnvRevoked {
+	t.Helper()
+	body := map[string]any{"key": key}
+	if to != "" {
+		body["to"] = to
+	}
+	rec := call(t, e.mux, "POST", "/api/devenv/queue/"+verb, body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s %v: %d %s", verb, body, rec.Code, rec.Body)
+	}
+	return decode[devEnvRevoked](t, rec)
+}
+
+// writeParkQueue writes dev.queue: DEMO-8 waiting for the window deploy + test and DEMO-9 for the
+// baseline, each parked since parked ago unless 0.
+func writeParkQueue(t *testing.T, e *reviewEnv, now time.Time, parked8, parked9 time.Duration) {
+	t.Helper()
+	at := func(d time.Duration) string { return rfc3339(now.Add(-d)) }
+	mark := func(d time.Duration) string {
+		if d == 0 {
+			return ""
+		}
+		return fmt.Sprintf(`,"parked":%q`, at(d))
+	}
+	writeFile(t, filepath.Join(e.tickets, "dev.queue"), fmt.Sprintf(`[{"ticket":"DEMO-8","reason":"deploy + test","since":%q,"seen":%q%s},`+
+		`{"ticket":"DEMO-9","reason":"baseline","since":%q,"seen":%q%s}]`, at(time.Hour), at(0), mark(parked8), at(time.Hour), at(0), mark(parked9)))
+}
+
+// Park and resume run the tool's commands as they are, refusing a bad key or place; once one went
+// through for a ticket in line, or parked, its sessions are told (none here: the notice says so, for
+// the user to give), in the window the ticket waits for; parking a ticket parked already, resuming one
+// in line, or a command the tool refused tells nobody. A revoke to parked tells the holder's sessions
+// to stop using dev and wait on, parked.
+func TestDevEnvParkAndResume(t *testing.T) {
+	e := newReviewEnv(t)
+	devEnvOn(t, e)
+	for _, tc := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/devenv/queue/park", map[string]any{"key": "../DEMO-8"}},
+		{"/api/devenv/queue/park", map[string]any{"key": ""}},
+		{"/api/devenv/queue/resume", map[string]any{"key": "-x"}},
+		{"/api/devenv/queue/resume", map[string]any{"key": "DEMO-8", "to": "middle"}},
+		{"/api/devenv/queue/resume", map[string]any{"key": "DEMO-8", "to": "0"}},
+		{"/api/devenv/queue/resume", map[string]any{"key": "DEMO-8", "to": "none"}},
+		{"/api/devenv/queue/resume", map[string]any{"key": "DEMO-8", "to": "parked"}},
+		{"/api/devenv/revoke", map[string]any{"key": "DEMO-7", "to": "park"}},
+	} {
+		if rec := call(t, e.mux, "POST", tc.path, tc.body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s %v: %d %s, want 400", tc.path, tc.body, rec.Code, rec.Body)
+		}
+	}
+	now := time.Now()
+	writeParkQueue(t, e, now, 0, 10*time.Minute)
+	none := "DEMO-8 has no live Claude session in Workbench's terminals to tell"
+	res := parkCall(t, e, "park", "DEMO-8", "")
+	if n := res.Notice; !res.OK || res.Output != "dev queue: DEMO-8 parked, apart from the line, until ticket queue resume DEMO-8" || n == nil ||
+		n.State != noticeNone || n.Detail != none || n.Text != parkText(e.srv.cfg.devEnv(), "tix", "DEMO-8", "deploy + test", false) {
+		t.Errorf("a park: %+v, notice %+v", res, res.Notice)
+	}
+	if res := parkCall(t, e, "park", "DEMO-9", ""); !res.OK || res.Notice != nil {
+		t.Errorf("a park of a ticket parked already: %+v", res)
+	}
+	if res := parkCall(t, e, "park", "DEMO-1", ""); res.OK || res.Notice != nil || res.Output != "tix: DEMO-1 is not in the dev queue" {
+		t.Errorf("a park the tool refuses: %+v", res)
+	}
+	res = parkCall(t, e, "resume", "DEMO-9", "front")
+	if n := res.Notice; !res.OK || res.Output != "dev queue: DEMO-9 resumed, back in line at #2 of 2 (front)" || n == nil ||
+		n.Text != resumeText(e.srv.cfg.devEnv(), "tix", "DEMO-9", "baseline", false) {
+		t.Errorf("a resume: %+v, notice %+v", res, res.Notice)
+	}
+	if res := parkCall(t, e, "resume", "DEMO-8", ""); !res.OK || res.Notice != nil {
+		t.Errorf("a resume of a ticket in line: %+v", res)
+	}
+	devEnvLockOf(t, e, now, "DEMO-7", "deploy + test", false)
+	res = revoke(t, e, "DEMO-7", "parked")
+	if n := res.Notice; !res.OK || !strings.Contains(res.Output, "DEMO-7 is parked in the queue") || n == nil ||
+		n.Text != parkedRevokeText(e.srv.cfg.devEnv(), "tix", "DEMO-7", "deploy + test", false) {
+		t.Errorf("a revoke to parked: %+v, notice %+v", res, res.Notice)
+	}
+	want := []string{"queue park DEMO-8", "queue park DEMO-9", "queue park DEMO-1", "queue resume DEMO-9 --to front", "queue resume DEMO-8 --to back",
+		"lock revoke DEMO-7 --to parked"}
+	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, want) {
+		t.Errorf("ticket calls:\n%q\nwant %q", calls, want)
+	}
+}
+
+// A park is typed into the ticket's session as a revoke is; one queued while the session waits for an
+// answer is dropped once the user resumes the ticket, whose own notice then waits its turn, and that
+// one is dropped once the ticket took the lock up.
+func TestDevEnvParkNoticeDeliveredQueuedAndDropped(t *testing.T) {
+	e, tc := newLockEnv(t)
+	clock := e.clock()
+	ctx := context.Background()
+	writeParkQueue(t, e, clock.now(), 0, 0)
+	_, typed := e.drawn(t, tc, "DEMO-8-1", "DEMO-8", filepath.Join(e.spaces, "DEMO-8"), "idle.txt", claudeIdle, clock.now())
+	res := parkCall(t, e, "park", "DEMO-8", "")
+	if n := res.Notice; n.State != noticeDelivered || !slices.Equal(noticeRows(n.Sessions), []string{"DEMO-8 DEMO-8-1 delivered: typed into its idle claude"}) {
+		t.Fatalf("notice %+v", n)
+	}
+	if got := typedLines(t, typed, 1); got[0] != parkText(e.srv.cfg.devEnv(), "tix", "DEMO-8", "deploy + test", false) {
+		t.Errorf("claude got %q", got[0])
+	}
+
+	mustTmux(t, tc, "kill-session", "-t", targetSession("DEMO-8-1"))
+	e.drawn(t, tc, "DEMO-8-1", "DEMO-8", filepath.Join(e.spaces, "DEMO-8"), "permission.txt", claudeWaiting, clock.now())
+	writeParkQueue(t, e, clock.now(), 0, 0)
+	if res := parkCall(t, e, "park", "DEMO-8", ""); res.Notice.State != noticeQueued {
+		t.Fatalf("a park while the session asks: %+v", res.Notice)
+	}
+	writeParkQueue(t, e, clock.now(), time.Minute, 0)
+	if res := parkCall(t, e, "resume", "DEMO-8", ""); res.Notice.State != noticeQueued {
+		t.Fatalf("a resume while the session asks: %+v", res.Notice)
+	}
+	want := []string{"DEMO-8 DEMO-8-1 dropped: dropped, as the user resumed DEMO-8 in the dev queue",
+		"DEMO-8 DEMO-8-1 queued: queued while it waits for an answer (permission prompt)"}
+	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+		t.Fatalf("notices %q\nwant %q", got, want)
+	}
+	devEnvLockOf(t, e, clock.now(), "DEMO-8", "deploy + test", false)
+	writeParkQueue(t, e, clock.now(), 0, 0)
+	e.o.devEnv.dispatchOnce(ctx)
+	if got := noticeRows(e.o.devEnvNotices()); got[1] != "DEMO-8 DEMO-8-1 dropped: dropped, as DEMO-8 holds the dev lock" {
+		t.Errorf("once DEMO-8 took the lock up: %q", got)
+	}
+}
+
+// A park's notice no longer applies once its ticket is back in line or out of the queue; a resume's
+// once its ticket took the lock up, was parked again or left the queue, but not while the lock is only
+// handed to it in its turn; a revoke's to parked as a revoke's.
+func TestDevEnvParkNoticesMoot(t *testing.T) {
+	parked := devEnvWaiter{Ticket: "DEMO-8", Parked: "2026-10-20T20:00:00Z"}
+	inLine := devEnvWaiter{Ticket: "DEMO-8"}
+	held := func(granted bool) *devEnvLock {
+		return &devEnvLock{Ticket: "DEMO-8", Since: "2026-10-20T20:00:00Z", State: lockActive, Granted: granted}
+	}
+	park, resume, revoked := devEnvNotice{Kind: noticePark, Ticket: "DEMO-8"}, devEnvNotice{Kind: noticeResume, Ticket: "DEMO-8"}, devEnvNotice{Kind: noticeRevoke, Ticket: "DEMO-8"}
+	for _, tc := range []struct {
+		n    devEnvNotice
+		s    *devEnvState
+		want string
+	}{
+		{park, &devEnvState{Queue: []devEnvWaiter{parked}}, ""},
+		{park, &devEnvState{Queue: []devEnvWaiter{inLine}}, "dropped, as DEMO-8 is no longer parked in the dev queue"},
+		{park, nil, "dropped, as DEMO-8 is no longer parked in the dev queue"},
+		{resume, &devEnvState{Queue: []devEnvWaiter{inLine}}, ""},
+		{resume, &devEnvState{Lock: held(true)}, ""},
+		{resume, &devEnvState{Lock: held(false)}, "dropped, as DEMO-8 holds the dev lock"},
+		{resume, &devEnvState{Queue: []devEnvWaiter{parked}}, "dropped, as DEMO-8 is parked in the dev queue again"},
+		{resume, &devEnvState{Queue: []devEnvWaiter{{Ticket: "DEMO-9"}}}, "dropped, as DEMO-8 is no longer in the dev queue"},
+		{revoked, &devEnvState{Queue: []devEnvWaiter{parked}}, ""},
+		{revoked, &devEnvState{Lock: held(false)}, "dropped, as DEMO-8 holds the dev lock again"},
+	} {
+		if got := moot(tc.n, tc.s, "dev"); got != tc.want {
+			t.Errorf("%s in %+v: %q, want %q", tc.n.Kind, tc.s, got, tc.want)
+		}
+	}
+}
+
+// Park… on the holder while its session waits for an answer queues the notice of the revoke that parks
+// it. Resumed before that session heard of it, the ticket's session is told the revoke as one in line
+// hears it, in place of both: to stop using dev and to wait for the lock again, and never after that
+// that it is parked.
+func TestDevEnvResumeAfterAQueuedParkedRevoke(t *testing.T) {
+	e, tc := newLockEnv(t)
+	clock := e.clock()
+	devEnvLockOf(t, e, clock.now(), "DEMO-7", "deploy + test", false)
+	e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "permission.txt", claudeWaiting, clock.now())
+	if res := revoke(t, e, "DEMO-7", "parked"); res.Notice == nil || res.Notice.State != noticeQueued {
+		t.Fatalf("a revoke to parked while the session asks: %+v", res.Notice)
+	}
+	queue := filepath.Join(e.tickets, "dev.queue")
+	devEnvLockOf(t, e, clock.now(), "DEMO-8", "deploy + test", true)
+	writeFile(t, queue, fmt.Sprintf(`[{"ticket":"DEMO-7","reason":"deploy + test","since":%[1]q,"seen":%[1]q,"parked":%[1]q}]`, rfc3339(clock.now())))
+
+	// The user answers the session, which works on, and resumes DEMO-7.
+	mustTmux(t, tc, "kill-session", "-t", targetSession("DEMO-7-claude"))
+	_, typed := e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "busy.txt", claudeBusy, clock.now())
+	inputLogOf(e.srv).note("DEMO-7-claude", clock.now())
+	inLine := revokeOf(e, "DEMO-7", "deploy + test", false)
+	if res := parkCall(t, e, "resume", "DEMO-7", ""); !res.OK || res.Notice == nil || res.Notice.State != noticeDelivered || res.Notice.Text != inLine {
+		t.Fatalf("the resume: %+v", res.Notice)
+	}
+	writeFile(t, queue, fmt.Sprintf(`[{"ticket":"DEMO-7","reason":"deploy + test","since":%[1]q,"seen":%[1]q}]`, rfc3339(clock.now())))
+	clock.add(reviewQuiet + time.Second)
+	e.o.devEnv.dispatchOnce(context.Background())
+	if got := typedLines(t, typed, 1); !slices.Equal(got, []string{inLine}) {
+		t.Errorf("the session was told %q, want only %q", got, inLine)
+	}
+	want := []string{"DEMO-7 DEMO-7-claude delivered: typed while it works: Claude Code runs it once its turn ends"}
+	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+		t.Errorf("notices %q, want %q", got, want)
 	}
 }

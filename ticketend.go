@@ -88,10 +88,12 @@ var endedNotes = map[string]string{
 // workspaceKinds are the kinds of the workspace's state, which end only once its space is gone.
 var workspaceKinds = []string{endReview, endChats, endAnswering, endDrafts, endWalks}
 
-// How a ticket stands with the dev env's lock.
+// How a ticket stands with the dev env's lock: it holds it, waits in line for it, or is parked in its
+// queue, apart from the line.
 const (
-	devEnvHolds = "holds"
-	devEnvWaits = "waits"
+	devEnvHolds  = "holds"
+	devEnvWaits  = "waits"
+	devEnvParked = "parked"
 )
 
 // belonging is a kind of what a ticket leaves, as a preview lists it and an outcome tells what became
@@ -132,7 +134,7 @@ type ticketEnds struct {
 	marks      []string       // the board's marks of its terminals, by session id
 	names      bool           // a count of its sessions' names is kept
 	registered []string       // the sessions the ledger registered to it
-	devEnv     string         // devEnvHolds, devEnvWaits or ""
+	devEnv     string         // devEnvHolds, devEnvWaits, devEnvParked or ""
 	devName    string         // the dev env's name
 	place      int            // its place in the queue, from 1, while it waits
 	project    string         // its space's project id; "" for none
@@ -185,7 +187,8 @@ func (o *ticketOps) endsOf(ctx context.Context, t ledgerTicket, names, inSpace [
 }
 
 // devEnvOf says how ticket key stands with the lock of the dev env named env: devEnvHolds,
-// devEnvWaits with its place in the queue from 1, or "" for neither.
+// devEnvWaits with its place in line from 1, as the ticket tool counts it (the parked, which stay
+// where they were in its queue, out of it), devEnvParked, or "" for none of them.
 func (o *ticketOps) devEnvOf(env, key string) (string, int) {
 	st := o.devEnv.read(env)
 	switch {
@@ -194,8 +197,18 @@ func (o *ticketOps) devEnvOf(env, key string) (string, int) {
 	case st.Lock != nil && st.Lock.Ticket == key:
 		return devEnvHolds, 0
 	}
-	if i := slices.IndexFunc(st.Queue, func(w devEnvWaiter) bool { return w.Ticket == key }); i >= 0 {
-		return devEnvWaits, i + 1
+	place := 0
+	for _, w := range st.Queue {
+		if w.Parked == "" {
+			place++
+		}
+		switch {
+		case w.Ticket != key:
+		case w.Parked != "":
+			return devEnvParked, 0
+		default:
+			return devEnvWaits, place
+		}
 	}
 	return "", 0
 }
@@ -362,12 +375,14 @@ func (e ticketEnds) preview(live bool) []belonging {
 // devEnvBelonging is the ticket's hold on the dev env's lock, or its place in the queue, as a
 // belonging: it goes with live or with nothing of the ticket live, and stays while a claude on the
 // ticket works outside its terminals, which may still use the dev env. Back to To Do's `clean
-// --reset` gives it up itself.
+// --reset` gives it up itself, and any clean a parked place, which nothing else would drop.
 func (e ticketEnds) devEnvBelonging(live bool) belonging {
 	b := belonging{Kind: endDevEnv, What: e.devEnvWhat()}
 	switch {
 	case e.reset:
 		b.Goes, b.Note = true, "clean --reset gives it up"
+	case e.devEnv == devEnvParked:
+		b.Goes, b.Note = true, "clean gives it up"
 	case e.outside != "":
 		b.Why = "a claude on " + e.key + " outside its terminals runs on and may still use " + e.devName
 	case !live && !e.quiet():
@@ -401,8 +416,11 @@ func pullChoices(repos map[string]mainChoice) []string {
 
 // devEnvWhat words how the ticket stands with the dev env's lock, as a thing it holds.
 func (e ticketEnds) devEnvWhat() string {
-	if e.devEnv == devEnvHolds {
+	switch e.devEnv {
+	case devEnvHolds:
 		return "its hold on the " + e.devName + " lock"
+	case devEnvParked:
+		return "its parked place in the " + e.devName + " lock's queue"
 	}
 	return "its place in the " + e.devName + " lock's queue (#" + strconv.Itoa(e.place) + ")"
 }
@@ -575,16 +593,17 @@ func (o *ticketOps) dropChats(chats []agentSummary) {
 
 // endDevEnv gives up what the ticket holds of the dev env's lock, when b, its belonging, goes: its hold
 // or its place in the queue (leaveDevEnv), the command's step added to res, and says in b what became
-// of it. After Back to To Do's `clean --reset`, which gives them up itself, it reads the lock again and
-// gives up what the reset left, as when the lock stayed busy.
+// of it. After Back to To Do's `clean --reset`, and after any clean of a parked ticket, which give them
+// up themselves, it reads the lock again and gives up what the clean left, as when the lock stayed busy
+// or a ticket tool from before parking left a parked place.
 func (o *ticketOps) endDevEnv(ctx context.Context, e ticketEnds, b *belonging, res *cleanResult) {
 	if !b.Goes {
 		return
 	}
 	state := e.devEnv
-	if e.reset {
+	if e.reset || state == devEnvParked {
 		if state, _ = o.devEnvOf(e.devName, e.key); state == "" {
-			b.Note = "given up by clean --reset"
+			b.Note = "given up by clean" + map[bool]string{true: " --reset"}[e.reset]
 			return
 		}
 	}

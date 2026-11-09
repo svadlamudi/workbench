@@ -160,7 +160,7 @@ func TestDefaultsNoDevEnv(t *testing.T) {
 	e := newTicketEnv(t)
 	writeFile(t, filepath.Join(e.tickets, "dev.lock"), `{"ticket": "T-1", "reason": "deploy + test", "since": "2026-10-16T17:38:00Z"}`)
 	for path, body := range map[string]map[string]any{"/api/devenv/revoke": {"key": "T-1"}, "/api/devenv/queue/move": {"key": "T-2", "pos": 1},
-		"/api/devenv/queue/remove": {"key": "T-2"}} {
+		"/api/devenv/queue/remove": {"key": "T-2"}, "/api/devenv/queue/park": {"key": "T-2"}, "/api/devenv/queue/resume": {"key": "T-2"}} {
 		if rec := call(t, e.mux, "POST", path, body); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "set dev_env.name") {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
 		}

@@ -2510,11 +2510,13 @@ Object.assign(dashutil, (() => {
 })());
 
 // The dev env's lock and its queue (GET /api/dashboard's devEnv: {deployed, lock, queue, notices}; a
-// ticket's devEnvLock and devEnvQueue), named as the profile names the dev env: the Queue view's holder, how
-// its session stands and the nudge of a lock handed over while its waiter's wait wasn't running, and
-// the waiters; a ticket's lock chip on its Board card and tag on Today, what the Release confirm and
-// the Remove confirm say, and what the answers of POST /api/devenv/revoke, /api/devenv/queue/move and
-// /api/devenv/queue/remove come to. The lock handed to the first waiter is pending until that ticket's
+// ticket's devEnvLock, devEnvQueue and devEnvParked), named as the profile names the dev env: the Queue
+// view's holder, how its session stands and the nudge of a lock handed over while its waiter's wait
+// wasn't running, the waiters and the parked; a ticket's lock chip on its Board card and tag on Today,
+// what the Release, Park, Resume and Remove confirms say, and what the answers of POST
+// /api/devenv/revoke, /api/devenv/queue/move, /remove, /park and /resume come to. A waiter the user
+// parked is held apart from the line, with no place, until they resume it (parked): the lock skips it,
+// and the ticket tool never drops it. The lock handed to the first waiter is pending until that ticket's
 // session takes it up, for the profile's grantIdleMinutes when its wait wasn't running (idle), which
 // Workbench tells the session of; the holder a revoke queued again keeps its place for a while (kept)
 // for its session to wait again, and a waiter whose wait isn't running keeps it while its ticket has
@@ -2556,6 +2558,7 @@ Object.assign(dashutil, (() => {
   const waitersOf = data => list(devEnvOf(data).queue).filter(w => w && w.ticket);
   const live = w => w.pos > 0;
   const passedOver = w => !!str(w.passed);
+  const parkedOf = w => !!str(w && w.parked);
   // A notice of before notices had kinds is a revoke's.
   const kindOf = n => str(n && n.kind) || 'revoke';
 
@@ -2591,12 +2594,19 @@ Object.assign(dashutil, (() => {
     return `its wait ran out: it keeps its place if its session waits again within ${env().queueGraceMinutes} minutes`;
   }
 
-  // devEnvMark is a ticket's lock chip on its Board card and its tag on Today, read off its devEnvLock and
-  // devEnvQueue, and the dashboard's lock (optional) for the lock's reason and times and who waits ahead:
-  // {state, text, tone, label, tip}, state its hold on the lock (active, pending or expired) or
-  // queued, text the dev env's name for the lock (with a lock beside it) and with a place, as dev #2;
-  // null for a ticket neither holding the lock nor waiting for it, and without a dev env. The tip's
-  // times are clock times (clockAt), as a card is drawn again only when it changes.
+  // stuckOf reports a parked waiter the ticket tool would not resume: it lives as one in line must by
+  // neither its wait, a place kept nor its ticket's session (lives false), so that the line would drop
+  // it as dead; parkedNote says so, the end of a sentence, '' for one it resumes.
+  const stuckOf = w => !!w && parkedOf(w) && w.lives === false;
+  const parkedNote = w => (stuckOf(w) ? 'its wait isn\'t running and its ticket has no live Claude session: it can be resumed once its session waits again' : '');
+
+  // devEnvMark is a ticket's lock chip on its Board card and its tag on Today, read off its devEnvLock,
+  // devEnvQueue and devEnvParked, and the dashboard's lock (optional) for the lock's reason and times and
+  // who waits ahead: {state, text, tone, label, tip}, state its hold on the lock (active, pending or
+  // expired), queued or parked, text the dev env's name for the lock (with a lock beside it), with a
+  // place, as dev #2, or parked, as dev parked; null for a ticket neither holding the lock, waiting for
+  // it nor parked, and without a dev env. The tip's times are clock times (clockAt), as a card is drawn
+  // again only when it changes.
   function devEnvMark(t, devEnv = null, now = Date.now()) {
     const name = env().name;
     if (!t || !t.key || !name) return null;
@@ -2611,9 +2621,14 @@ Object.assign(dashutil, (() => {
       case 'expired': return { state: 'expired', text: name, tone: 'warn', label: `${t.key}'s ${name} lock expired`,
         tip: `Its ${name} lock${why} ran out${l && l.expires ? ' at ' + at(l.expires) : ''}; Workbench hands it to the first waiter, and while nobody waits its session may still extend it` };
     }
-    const pos = +t.devEnvQueue || 0;
+    const pos = +t.devEnvQueue || 0, w = list(devEnv && devEnv.queue).find(x => x && x.ticket === t.key);
+    if (str(t.devEnvParked)) {
+      const wait = !w ? '' : stuckOf(w) ? '; ' + parkedNote(w) : w.polling === false ? '; its wait isn\'t running' : ', and its session keeps its wait running';
+      return { state: 'parked', text: `${name} parked`, tone: 'dim', label: `${t.key} is parked in the ${name} queue`,
+        tip: `Parked in the ${name} queue at ${at(t.devEnvParked)}${w && w.reason ? ` (${w.reason})` : ''}: apart from the line, it gets no turn until you resume it${wait}` };
+    }
     if (pos < 1) return null;
-    const w = list(devEnv && devEnv.queue).find(x => x && x.ticket === t.key), behind = ahead(devEnv, pos), note = waitNote(w);
+    const behind = ahead(devEnv, pos), note = waitNote(w);
     return { state: 'queued', text: `${name} #${pos}`, tone: 'dim', label: `${t.key} is #${pos} in the ${name} queue`,
       tip: `#${pos} in the ${name} queue${w && w.reason ? ` (${w.reason})` : ''}${w && w.since ? `, waiting since ${at(w.since)}` : ''}${behind ? ', behind ' + behind : ''}` +
         (w && w.kept ? `; the lock was taken from it, and its place is kept until ${at(w.kept)} for its session to wait again` : note ? '; ' + note : '') };
@@ -2662,26 +2677,30 @@ Object.assign(dashutil, (() => {
     return { lines: mine.map(line), copy: unreached ? str(unreached.text) : '' };
   }
 
-  // queueView is what the Queue view shows: {holder, waiters, stale, deployed, notices}. holder is the
+  // queueView is what the Queue view shows: {holder, waiters, stale, parked, deployed, notices}. holder is the
   // lock, {key, title, reason, since, expires, hold, idle, onDevEnv, session, nudge} (idle: handed over
   // while its wait wasn't running; onDevEnv: its ticket's build is what runs on the dev env; session: how
   // its session stands, holderSession; nudge: what became of the nudge, nudgeOf), null while nobody holds
   // it; waiters are the live ones in their order and stale those whose wait stopped with no session, each
   // {key, title, reason, since, seen, kept, passed, note, pos} (kept: until when the place of a holder a
   // revoke queued again is kept for its session, '' for any other; passed: when the lock handed to it
-  // lapsed; note: why it keeps its place with no wait running, waitNote; pos 0 for a stale one); deployed
-  // is the build the dev env runs, {ticket, apps, at}, null when none was recorded; notices are the
-  // notices of revokes and nudges.
+  // lapsed; note: why it keeps its place with no wait running, waitNote; pos 0 for a stale one); parked
+  // are those the user parked, apart from the line, each with since when (parked), in the queue's order,
+  // stuck when the ticket tool would not resume it, its note saying why (parkedNote); deployed is the
+  // build the dev env runs, {ticket, apps, at}, null when none was recorded; notices are the notices of
+  // revokes, nudges, parks and resumes.
   function queueView(data) {
     const tickets = new Map(list(data && data.tickets).filter(t => t && t.key).map(t => [t.key, t]));
     const title = key => { const t = tickets.get(key); return str(t && (t.title || (t.jira && t.jira.summary))); };
     const l = lockOf(data), d = devEnvOf(data).deployed, deployed = d && d.ticket ? d : null, notices = list(devEnvOf(data).notices).filter(n => n && n.ticket);
     const rows = waitersOf(data).map(w => ({ key: w.ticket, title: title(w.ticket), reason: str(w.reason), since: str(w.since), seen: str(w.seen),
-      kept: str(w.kept), passed: str(w.passed), note: live(w) ? waitNote(w) : '', pos: live(w) ? w.pos : 0 }));
+      kept: str(w.kept), passed: str(w.passed), parked: str(w.parked), stuck: stuckOf(w), note: parkedOf(w) ? parkedNote(w) : live(w) ? waitNote(w) : '',
+      pos: live(w) && !parkedOf(w) ? w.pos : 0 }));
     const holder = l && { key: l.ticket, title: title(l.ticket), reason: str(l.reason), since: str(l.since), expires: str(l.expires), hold: holdOf(l), idle: idleOf(l),
       onDevEnv: !!deployed && deployed.ticket === l.ticket, session: holderSession(l.session) };
     if (holder) holder.nudge = nudgeOf(notices, holder);
-    return { holder, waiters: rows.filter(w => w.pos).sort((a, b) => a.pos - b.pos), stale: rows.filter(w => !w.pos), deployed, notices };
+    return { holder, waiters: rows.filter(w => w.pos).sort((a, b) => a.pos - b.pos), stale: rows.filter(w => !w.pos && !w.parked), parked: rows.filter(w => w.parked),
+      deployed, notices };
   }
 
   // revokePlan is what the Release confirm says of taking key's lock and queueing it again at place
@@ -2691,7 +2710,8 @@ Object.assign(dashutil, (() => {
   // key queues again among of waiters then, and text saying so, and that the next one's session has
   // the profile's grantIdleMinutes to take it up, as Workbench tells it, when its wait isn't running
   // and no revoke keeps its place.
-  // Place 'none', for a holder whose session is gone, has it leave the queue (at 0) with nobody told.
+  // Place 'none', for a holder whose session is gone, has it leave the queue (at 0) with nobody told;
+  // 'parked' has it wait apart from the line (at 0), its session told, until you resume it.
   function revokePlan(data, key, place = 'back', n = 0) {
     const others = waitersOf(data).filter(w => live(w) && w.ticket !== key).sort((a, b) => a.pos - b.pos);
     const first = others.find(w => !passedOver(w)), next = first ? first.ticket : '', of = others.length - (first ? 1 : 0) + 1;
@@ -2701,6 +2721,10 @@ Object.assign(dashutil, (() => {
     const goes = next ? `The lock goes to ${next}, next in the queue${idle},` : others.length ? 'Every other waiter was passed over, so the lock goes free,' : 'Nobody else waits, so the lock goes free,';
     if (place === 'none') {
       return { to: 'none', next, at: 0, of: of - 1, text: `${goes} and ${key} leaves the queue: it has no live Claude session to tell, or to wait for the lock again.` };
+    }
+    if (place === 'parked') {
+      return { to: 'parked', next, at: 0, of: of - 1,
+        text: `${goes} and ${key} is parked in the queue, apart from the line: its session is told to stop using ${env().name} and to keep waiting, and it gets no turn until you resume it.` };
     }
     const [to, at] = place === 'front' ? ['front', 1] : place === 'place' && p >= 1 ? [String(p), Math.min(p, of)] : ['back', of];
     return { to, next, at, of,
@@ -2716,21 +2740,49 @@ Object.assign(dashutil, (() => {
 
   // revokeOutcome is what an answer of POST /api/devenv/revoke for key (r: {ok, status, json, text}) comes
   // to: {ok, text, notice}, text the tool's words of what it did, else why it did nothing, and notice how
-  // the notice reached the ticket's sessions, {state, tone, text, copy}: delivered, queued or none, in
-  // words, ok only once every claude on the ticket was told, with copy the notice itself for the user
-  // to give one that could not be: one waiting, one Workbench could not reach, or one outside its
-  // terminals ('' once every one was told); null when nobody was to be told (a holder whose session is
-  // gone, released to none).
+  // the notice reached the ticket's sessions (toldOf); null when nobody was to be told (a holder whose
+  // session is gone, released to none).
   function revokeOutcome(key, r) {
     const j = (r && r.json) || {};
-    const said = () => firstUp(unprefixed(cliWords(j.output), `${env().name} lock: `));
     if (!r || !r.ok || j.ok !== true) return { ok: false, text: `Cannot revoke ${key}'s ${env().name} lock: ${why(r)}`, notice: null };
-    if (!j.notice) return { ok: true, text: said(), notice: null };
-    const n = j.notice, state = ['delivered', 'queued'].includes(n.state) ? n.state : 'none', told = state === 'delivered' && n.outside !== true;
+    return { ok: true, text: firstUp(unprefixed(cliWords(j.output), `${env().name} lock: `)), notice: j.notice ? toldOf(key, j.notice) : null };
+  }
+
+  // toldOf is how a notice of the routes (n: their answer's notice) reached key's sessions, {state, tone,
+  // text, copy}: delivered, queued or none, in words, ok only once every claude on the ticket was told,
+  // with copy the notice itself for the user to give one that could not be: one waiting, one Workbench
+  // could not reach, or one outside its terminals ('' once every one was told).
+  function toldOf(key, n) {
+    const state = ['delivered', 'queued'].includes(n.state) ? n.state : 'none', told = state === 'delivered' && n.outside !== true;
     const head = { delivered: told ? `Told ${key}'s session` : `Told ${key}'s session in the terminals, but not the claude outside them`,
       queued: `The notice to ${key}'s session waits`, none: `Could not tell ${key}'s session` }[state];
-    return { ok: true, text: said(),
-      notice: { state, tone: told ? 'ok' : 'warn', text: `${head}${n.detail ? ': ' + n.detail : ''}`, copy: told ? '' : str(n.text) } };
+    return { state, tone: told ? 'ok' : 'warn', text: `${head}${n.detail ? ': ' + n.detail : ''}`, copy: told ? '' : str(n.text) };
+  }
+
+  // parkOutcome is what an answer of POST /api/devenv/queue/park or /resume (verb: park, resume), or of
+  // the revoke that parks the holder (verb park), for key comes to, as revokeOutcome: {ok, text, notice},
+  // notice null when its sessions were told nothing (it was parked already, or not parked).
+  function parkOutcome(verb, key, r) {
+    const j = (r && r.json) || {};
+    if (!r || !r.ok || j.ok !== true) return { ok: false, text: `Cannot ${verb} ${key}: ${why(r)}`, notice: null };
+    const said = [`${env().name} queue: `, `${env().name} lock: `].reduce(unprefixed, cliWords(j.output));
+    return { ok: true, text: firstUp(said), notice: j.notice ? toldOf(key, j.notice) : null };
+  }
+
+  // parkText is what Park asks before parking the holder key, {title, text} as CB.confirm takes them: the
+  // lock goes to the next waiter, as Release's does (revokePlan), and key waits apart from the line.
+  function parkText(data, key) {
+    return { title: `Park ${key} in the ${env().name} queue?`, text: revokePlan(data, key, 'parked').text };
+  }
+
+  // resumeText is what Resume… asks before putting the parked key back in line at the back, {title, text}
+  // as CB.confirm takes them: its place, after those who waited meanwhile, its session told, and the lock
+  // going to the first waiter when nobody holds it.
+  function resumeText(data, key) {
+    const at = waitersOf(data).filter(w => live(w) && !parkedOf(w) && w.ticket !== key).length + 1, free = !lockOf(data);
+    return { title: `Resume ${key} in the ${env().name} queue?`,
+      text: `It rejoins the line at the back, #${at} of ${at}${at > 1 ? ', after those who waited meanwhile' : ''}, and its session is told it is back in line.` +
+        (free ? ` Nobody holds the lock, so it goes to the first waiter${at === 1 ? `, ${key}` : ''}.` : '') };
   }
 
   // queueOutcome is what an answer of POST /api/devenv/queue/move or /remove (verb: move, remove) for key
@@ -2750,11 +2802,12 @@ Object.assign(dashutil, (() => {
   // notice already typed into its session told it to wait again, so it may join again; one still
   // waiting to be typed is dropped.
   function removeText(data, key) {
-    const w = waitersOf(data).find(x => x.ticket === key), notices = list(devEnvOf(data).notices).filter(n => n && n.ticket === key && kindOf(n) === 'revoke');
+    const w = waitersOf(data).find(x => x.ticket === key), notices = list(devEnvOf(data).notices).filter(n => n && n.ticket === key && ['revoke', 'park', 'resume'].includes(kindOf(n)));
     const told = notices.some(n => n.state === 'delivered'), waiting = notices.some(n => n.state === 'queued');
     return { title: `Take ${key} out of the ${env().name} queue?`,
       text: (w && w.kept ? `It loses the place kept for its session to wait again after the lock was taken from it.`
-        : `Its session's wait ends, saying ${key} is no longer in the queue, and it waits again only once told to.`) +
+        : w && parkedOf(w) ? `It loses its parked place: its session's wait ends, saying ${key} is no longer in the queue, and it waits again only once told to.`
+          : `Its session's wait ends, saying ${key} is no longer in the queue, and it waits again only once told to.`) +
         (told ? ` Workbench's notice told its session to wait for the lock again, so it may join the queue again: tell it not to.` : '') +
         (waiting ? ' The notice still waiting for its session is dropped.' : '') };
   }
@@ -2771,15 +2824,16 @@ Object.assign(dashutil, (() => {
   }
 
   // noticeLine is a notice as the Queue view lists it, {tone, text}: delivered, waiting, failed,
-  // dropped, or none for a nudge Workbench could tell no session of; its ticket, a nudge said so, its
-  // session and how it went, and when.
+  // dropped, or none for a nudge Workbench could tell no session of; its ticket, a nudge, a park or a
+  // resume said so, its session and how it went, and when.
   function noticeLine(n, now = Date.now()) {
     const tone = { delivered: 'ok', queued: 'warn', failed: 'bad', none: 'warn' }[n && n.state] || 'dim';
-    const when = ago(n && n.updated, now), who = [kindOf(n) === 'nudge' ? 'nudge' : '', str(n && n.session)].filter(Boolean).join(' to ');
+    const when = ago(n && n.updated, now), who = [kindOf(n) === 'revoke' ? '' : kindOf(n), str(n && n.session)].filter(Boolean).join(' to ');
     return { tone, text: `${str(n && n.ticket)} · ${who}: ${str(n && n.detail)}${when ? ` (${when})` : ''}` };
   }
 
-  return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, queueOutcome, removeText, stepPlace, dropPlace, noticeLine };
+  return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, parkOutcome, parkText,
+    resumeText, queueOutcome, removeText, stepPlace, dropPlace, noticeLine };
 })());
 
 // The Board's Clean up: the finished tickets that keep a workspace, those the dashboard flags cleanup,

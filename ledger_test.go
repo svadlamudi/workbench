@@ -155,6 +155,36 @@ func waiterRows(ws []devEnvWaiter) []string {
 	return out
 }
 
+// A waiter the user parked is alive whatever its polls, as the CLI never drops it, and out of the
+// numbering, as it is out of the line; it says since when it is parked, and whether it lives as one
+// in line must, which the CLI resumes it only while it does.
+func TestLedgerDevEnvQueueParked(t *testing.T) {
+	dir := t.TempDir()
+	var l ledger
+	seen := func(ago time.Duration) string { return rfc3339(ledgerNow.Add(-ago)) }
+	writeFile(t, filepath.Join(dir, "dev.queue"), fmt.Sprintf(`[{"ticket":"A-1","since":%q,"seen":%q,"parked":%q},`+
+		`{"ticket":"A-2","since":%q,"seen":%q},{"ticket":"A-3","since":%q,"seen":%q,"parked":%q}]`,
+		seen(time.Hour), seen(time.Hour), seen(50*time.Minute), seen(40*time.Minute), seen(0), seen(30*time.Minute), seen(0), seen(time.Minute)))
+	s := l.devEnv(dir, "dev", ledgerNow, nil)
+	if want := []string{`A-1 "" alive=true #-`, `A-2 "" alive=true #1`, `A-3 "" alive=true #-`}; !slices.Equal(waiterRows(s.Queue), want) {
+		t.Fatalf("queue %q, want %q", waiterRows(s.Queue), want)
+	}
+	if s.place("A-1") != 0 || s.place("A-2") != 1 || s.parked("A-1") != seen(50*time.Minute) || s.parked("A-2") != "" || s.parked("B-1") != "" ||
+		(*devEnvState)(nil).parked("A-1") != "" {
+		t.Errorf("places %d %d, parked %q %q", s.place("A-1"), s.place("A-2"), s.parked("A-1"), s.parked("A-2"))
+	}
+	if s.Queue[0].Polling || !s.Queue[2].Polling {
+		t.Errorf("a parked waiter's wait runs as it polls: %+v", s.Queue)
+	}
+	if s.Queue[0].Lives || !s.Queue[1].Lives || !s.Queue[2].Lives {
+		t.Errorf("a parked waiter lives as one in line must only while it polls, its place is kept or its ticket has a live session: %+v", s.Queue)
+	}
+	s = l.devEnv(dir, "dev", ledgerNow, liveTickets{"A-1": true})
+	if !s.Queue[0].Lives || !s.Queue[0].Alive {
+		t.Errorf("A-1 with a live session: %+v", s.Queue[0])
+	}
+}
+
 // dev.queue reads as the CLI reads it: the entries naming a ticket, once each, the live ones (polled
 // within lockQueueGrace) numbered in order, the holder of an active lock left out; a file caught
 // being written keeps the last good parse, and a missing one is an empty queue.

@@ -1,13 +1,13 @@
-// Tests for web/dashutil.js's helpers of the dev lock and its queue: the Queue view's holder and
-// waiters, the Queue tab's count, a ticket's dev chip on the Board (and its tag on Today, todayutil),
-// what the Release and Remove confirms say, what the answers of the Queue view's routes come to, and
-// where ↑, ↓ and a drop move a waiter. Run with: node --test test/
+// Tests for web/dashutil.js's helpers of the dev lock and its queue: the Queue view's holder, waiters
+// and parked, the Queue tab's count, a ticket's dev chip on the Board (and its tag on Today, todayutil),
+// what the Release, Park, Resume and Remove confirms say, what the answers of the Queue view's routes
+// come to, and where ↑, ↓ and a drop move a waiter. Run with: node --test test/
 process.env.TZ = 'America/New_York'; // the chips' clock times; before any Date
 const test = require('node:test');
 const assert = require('node:assert');
 const {
   REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, queueOutcome, removeText, stepPlace, dropPlace,
-  noticeLine,
+  noticeLine, parkOutcome, parkText, resumeText,
 } = require('../web/dashutil.js');
 const todayutil = require('../web/todayutil.js');
 const wbprofile = require('../web/profile.js');
@@ -63,7 +63,7 @@ test('the Queue view: the holder with its build on dev, the waiters in turn with
   assert.strictEqual(queueView(revoked).waiters[1].kept, at(55), 'a holder a revoke queued again: until when its place is kept');
   assert.deepStrictEqual(v.deployed, board().devEnv.deployed);
   assert.deepStrictEqual(queueView({ devEnv: { lock: { ticket: 'A-1', state: 'expired', granted: true }, queue: [] } }).holder.hold, 'expired');
-  assert.deepStrictEqual(queueView(null), { holder: null, waiters: [], stale: [], deployed: null, notices: [] }, 'nothing on dev: an empty view');
+  assert.deepStrictEqual(queueView(null), { holder: null, waiters: [], stale: [], parked: [], deployed: null, notices: [] }, 'nothing on dev: an empty view');
 });
 
 test('the dev chip: the lock while a ticket holds it, pending while handed over, amber once it ran out; else its place, behind whom', () => {
@@ -316,6 +316,76 @@ test('names the lock by the dev env, and reads none without one: no chip, nobody
   withProfile(PROFILE_OFF, () => {
     const b = board();
     assert.deepStrictEqual([devEnvMark(b.tickets[0], b.devEnv, NOW), devEnvMark(b.tickets[1], b.devEnv, NOW), queueCount(b)], [null, null, 0]);
-    assert.deepStrictEqual(queueView(b), { holder: null, waiters: [], stale: [], deployed: null, notices: [] });
+    assert.deepStrictEqual(queueView(b), { holder: null, waiters: [], stale: [], parked: [], deployed: null, notices: [] });
   });
+});
+
+// parkedBoard is board() with PROJ-1036 parked ten minutes ago, apart from the line, with no place, and
+// PROJ-1038 second in line.
+const parkedBoard = (lock = {}) => {
+  const b = board(lock);
+  b.tickets[2] = { ...b.tickets[2], devEnvQueue: 0, devEnvParked: at(-10) };
+  b.tickets.push({ key: 'PROJ-1038', title: 'Retry the export', devEnvQueue: 2 });
+  b.devEnv.queue[2] = { ...b.devEnv.queue[2], parked: at(-10), pos: null };
+  b.devEnv.queue[3] = { ...b.devEnv.queue[3], pos: 2 };
+  return b;
+};
+
+test('the parked: apart from the line, in the queue\'s order with since when, neither waiting nor stale, and no count on the Queue tab', () => {
+  const b = parkedBoard(), v = queueView(b);
+  assert.deepStrictEqual(v.waiters.map(w => [w.pos, w.key]), [[1, 'PROJ-1035'], [2, 'PROJ-1038']]);
+  assert.deepStrictEqual(v.parked.map(w => [w.key, w.title, w.reason, w.parked, w.pos, w.note]), [['PROJ-1036', 'Widget scoping', 'deploy + test', at(-10), 0, '']]);
+  assert.deepStrictEqual(v.stale.map(w => w.key), ['PROJ-1037']);
+  assert.strictEqual(queueCount(b), 2);
+  assert.deepStrictEqual(devEnvMark(b.tickets[2], b.devEnv, NOW), { state: 'parked', text: 'dev parked', tone: 'dim', label: 'PROJ-1036 is parked in the dev queue',
+    tip: 'Parked in the dev queue at 16:50 (deploy + test): apart from the line, it gets no turn until you resume it, and its session keeps its wait running' });
+  assert.strictEqual(devEnvMark(b.tickets[3], b.devEnv, NOW).tip, '#2 in the dev queue, waiting since 16:59, behind PROJ-1024 (holder) and PROJ-1035', 'none waits behind a parked one');
+  assert.strictEqual(removeText(b, 'PROJ-1036').text, 'It loses its parked place: its session\'s wait ends, saying PROJ-1036 is no longer in the queue, and it waits again only once told to.');
+});
+
+test('what Park and Resume… ask: the holder\'s lock goes to the next waiter and it waits parked; a resumed one rejoins at the back', () => {
+  const b = parkedBoard();
+  assert.deepStrictEqual(parkText(b, 'PROJ-1024'), { title: 'Park PROJ-1024 in the dev queue?',
+    text: 'The lock goes to PROJ-1035, next in the queue, and PROJ-1024 is parked in the queue, apart from the line: its session is told to stop using dev and to keep waiting, and it gets no turn until you resume it.' });
+  assert.deepStrictEqual(revokePlan(b, 'PROJ-1024', 'parked'), { to: 'parked', next: 'PROJ-1035', at: 0, of: 1, text: parkText(b, 'PROJ-1024').text });
+  assert.deepStrictEqual(resumeText(b, 'PROJ-1036'), { title: 'Resume PROJ-1036 in the dev queue?',
+    text: 'It rejoins the line at the back, #3 of 3, after those who waited meanwhile, and its session is told it is back in line.' });
+  const free = parkedBoard();
+  free.devEnv.lock = null;
+  free.devEnv.queue = [free.devEnv.queue[2]];
+  assert.strictEqual(resumeText(free, 'PROJ-1036').text, 'It rejoins the line at the back, #1 of 1, and its session is told it is back in line. Nobody holds the lock, so it goes to the first waiter, PROJ-1036.');
+});
+
+test('what a park\'s and a resume\'s answers come to: the tool\'s words without its prefix, how the notice went, or why nothing was done', () => {
+  const ok = json => ({ ok: true, status: 200, json, text: '' });
+  const told = { state: 'delivered', outside: false, detail: 'PROJ-1036-1: typed into its idle claude', text: 'The user parked…' };
+  assert.deepStrictEqual(parkOutcome('park', 'PROJ-1036', ok({ ok: true, output: 'dev queue: PROJ-1036 parked, apart from the line', notice: told })), { ok: true,
+    text: 'PROJ-1036 parked, apart from the line', notice: { state: 'delivered', tone: 'ok', text: "Told PROJ-1036's session: PROJ-1036-1: typed into its idle claude", copy: '' } });
+  assert.deepStrictEqual(parkOutcome('park', 'PROJ-1024', ok({ ok: true, output: 'dev lock: revoked from PROJ-1024; handed to PROJ-1035', notice: { ...told, state: 'none', detail: 'x', text: 'N' } })),
+    { ok: true, text: 'Revoked from PROJ-1024; handed to PROJ-1035', notice: { state: 'none', tone: 'warn', text: "Could not tell PROJ-1024's session: x", copy: 'N' } });
+  assert.deepStrictEqual(parkOutcome('resume', 'PROJ-1036', ok({ ok: true, output: 'dev queue: PROJ-1036 is not parked' })), { ok: true, text: 'PROJ-1036 is not parked', notice: null });
+  assert.deepStrictEqual(parkOutcome('park', 'PROJ-1', ok({ ok: false, output: 'tix: PROJ-1 is not in the dev queue' })), { ok: false, text: 'Cannot park PROJ-1: PROJ-1 is not in the dev queue', notice: null });
+  assert.strictEqual(parkOutcome('resume', 'A-1', { ok: false, status: 400, json: null, text: 'bad to "x": back, front or a place from 1' }).text, 'Cannot resume A-1: bad to "x": back, front or a place from 1');
+  assert.deepStrictEqual(['park', 'resume', 'revoke', 'nudge'].map(kind => noticeLine({ kind, ticket: 'PROJ-1036', session: 'PROJ-1036-1', state: 'delivered', detail: 'typed into its idle claude' }, NOW).text),
+    ['PROJ-1036 · park to PROJ-1036-1: typed into its idle claude', 'PROJ-1036 · resume to PROJ-1036-1: typed into its idle claude', 'PROJ-1036 · PROJ-1036-1: typed into its idle claude',
+      'PROJ-1036 · nudge to PROJ-1036-1: typed into its idle claude']);
+});
+
+test('a parked ticket the ticket tool would not resume, its wait not running and no live session of it: its row says why, and its chip does not say its wait runs', () => {
+  const b = parkedBoard(), w = b.devEnv.queue[2], tip = () => devEnvMark(b.tickets[2], b.devEnv, NOW).tip;
+  Object.assign(w, { seen: at(-120), ended: at(-120), polling: false, session: false, lives: false });
+  const why = 'its wait isn\'t running and its ticket has no live Claude session: it can be resumed once its session waits again';
+  assert.deepStrictEqual(queueView(b).parked.map(x => [x.key, x.stuck, x.note]), [['PROJ-1036', true, why]]);
+  assert.strictEqual(tip(), `Parked in the dev queue at 16:50 (deploy + test): apart from the line, it gets no turn until you resume it; ${why}`);
+  Object.assign(w, { session: true, lives: true });
+  assert.deepStrictEqual(queueView(b).parked.map(x => [x.stuck, x.note]), [[false, '']], 'its session lives: the tool resumes it');
+  assert.strictEqual(tip(), 'Parked in the dev queue at 16:50 (deploy + test): apart from the line, it gets no turn until you resume it; its wait isn\'t running');
+  Object.assign(w, { seen: at(0), ended: '', polling: true });
+  assert.ok(tip().endsWith('it gets no turn until you resume it, and its session keeps its wait running'), tip());
+  assert.strictEqual(devEnvMark(b.tickets[2], null, NOW).tip, 'Parked in the dev queue at 16:50: apart from the line, it gets no turn until you resume it', 'nothing of a wait not read');
+});
+
+test('Today says a parked ticket is parked, as its Board chip does', () => {
+  const b = parkedBoard();
+  assert.deepStrictEqual(todayutil.ticketTags(b.tickets[2], [], NOW, b.devEnv).map(t => [t.text, t.tone]), [['dev parked', 'dim']]);
 });

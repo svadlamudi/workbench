@@ -31,11 +31,21 @@ import (
 //     the dev env acts on it. A session that cannot take the notice now gets it queued; a claude on
 //     the ticket outside the terminals is the user's to tell. The answer adds notice, how it went
 //     (noticeReport). To none, for a holder whose session is gone, the holder leaves the queue
-//     instead: nobody is told, and the ticket's queued notices are dropped.
+//     instead: nobody is told, and the ticket's queued notices are dropped. To parked, the holder
+//     waits again parked (below), which its notice says (parkedRevokeText).
 //   - POST /api/devenv/queue/move {key, pos} runs `queue move KEY POS`.
 //   - POST /api/devenv/queue/remove {key} runs `queue remove KEY`. Once it went through, the ticket's
 //     queued notices are dropped, as its session is to wait no more, and the answer adds dropped, the
 //     sessions they were for.
+//   - POST /api/devenv/queue/park {key} runs `queue park KEY`: the waiter is held apart from the line,
+//     never handed the lock nor dropped as dead, until the user resumes it; a ticket the lock was being
+//     handed to passes it on first. POST /api/devenv/queue/resume {key, to} runs `queue resume KEY
+//     --to TO`: back in line, at the back (the default), the front or a place. Once either went
+//     through for a ticket that was in line, or parked, the ticket's sessions are told as a revoke's
+//     are, to keep their wait running and never to requeue, remove or resume the ticket themselves
+//     (parkText), or that it is back in line (resumeText), and the answer adds notice. A revoke's
+//     notice still queued for them when the ticket is resumed gives way to the revoke as a session in
+//     line hears it (revokeText), as they have yet to stop using the dev env.
 //
 // None needs a ledger entry, as the tool's commands do not: an archived ticket can still hold the lock
 // or wait for it. Without a dev env each answers 503 naming the setting to set, and the dispatcher
@@ -56,7 +66,9 @@ import (
 // hand-over was taken up, ran out or went on; either once the user took the ticket out of the queue,
 // or once its session ended. A notice that told no session, or whose typing failed, is dropped too
 // once it no longer applies, so that it no longer has the user tell a session. They live in memory,
-// and GET /api/dashboard lists them, with those settled within noticeShown, among the dev env's.
+// and GET /api/dashboard lists them, with those settled within noticeShown, among the dev env's. A park's
+// is moot once its ticket is in line again or out of the queue, a resume's once its ticket holds the
+// lock, is parked again or left the queue.
 
 const (
 	noticeEvery = 5 * time.Second  // how often the dispatcher reads the lock and tries the queued notices again
@@ -69,11 +81,14 @@ const (
 	lockGrantIdle = 15 * time.Minute
 )
 
-// The kinds of notice about the dev env's lock: the user took the lock from the ticket (revoke), or the
-// ticket tool handed it to the ticket while its wait was not running (nudge).
+// The kinds of notice about the dev env's lock: the user took the lock from the ticket (revoke), the
+// ticket tool handed it to the ticket while its wait was not running (nudge), the user parked the
+// ticket in the queue (park) or put it back in line (resume).
 const (
 	noticeRevoke = "revoke"
 	noticeNudge  = "nudge"
+	noticePark   = "park"
+	noticeResume = "resume"
 )
 
 // The states of a notice for a session: queued until it can take it, then delivered, failed (typing
@@ -93,17 +108,20 @@ const (
 // servers.
 var devEnvNudges = true
 
-// Where `lock revoke` queues the holder again: at the back by default, or for a holder whose
-// session is gone nowhere, as nothing of it is left to wait again.
+// Where `lock revoke` queues the holder again: at the back by default, parked apart from the line, or
+// for a holder whose session is gone nowhere, as nothing of it is left to wait again.
 const (
-	revokeToBack = "back"
-	revokeToNone = "none"
+	revokeToBack   = "back"
+	revokeToNone   = "none"
+	revokeToParked = "parked"
 )
 
 var (
-	// revokeToRe is the places `lock revoke --to` takes: the back, the front, a place from 1, or
-	// none.
-	revokeToRe = regexp.MustCompile(`^(back|front|none|[1-9][0-9]{0,5})$`)
+	// revokeToRe is the places `lock revoke --to` takes: the back, the front, a place from 1, parked,
+	// or none.
+	revokeToRe = regexp.MustCompile(`^(back|front|none|parked|[1-9][0-9]{0,5})$`)
+	// resumeToRe is the places `queue resume --to` takes: the back, the front or a place from 1.
+	resumeToRe = regexp.MustCompile(`^(back|front|[1-9][0-9]{0,5})$`)
 	// queuePosRe is the places `queue move` takes, from 1; one past the end is the back.
 	queuePosRe = regexp.MustCompile(`^[1-9][0-9]{0,5}$`)
 )
@@ -121,6 +139,56 @@ func revokeText(env *devEnvConfig, tool, key, reason string, conditional bool) s
 		"(`" + env.waitCommand(tool, key, w.Reason) + "`), then " + env.say(w.Redo, key)
 	if conditional {
 		text += " Only the session of " + key + " that was using " + env.Name + " does this; any other carries on, and does not wait for the lock."
+	}
+	return text
+}
+
+// parkedRevokeText is revokeText for a holder the user parked as they took the lock from it: stop using
+// the dev env, and wait for the lock again, as the holder has no wait running, parked (parkedWait),
+// redoing the window's work once the lock is the ticket's again.
+func parkedRevokeText(env *devEnvConfig, tool, key, reason string, conditional bool) string {
+	w := env.window(reason)
+	text := "The user took the " + env.Name + " lock from " + key + " and parked " + key + " in its queue, apart from the line. " + env.say(w.Stop, key) +
+		parkedWait(env, tool, key, w, "Wait for the lock again", env.say(w.Redo, key))
+	if conditional {
+		text += " Only the session of " + key + " that was using " + env.Name + " does this; any other carries on, and does not wait for the lock."
+	}
+	return text
+}
+
+// parkText is what the ticket's Claude sessions are told once the user parked the ticket, a waiter of the
+// dev env's lock for a window (reason), in its queue: it keeps its wait running, parked (parkedWait),
+// and goes on in that window once the lock is its own. When it may reach a session that is not the one
+// waiting for the lock (conditional), it says only that one acts on it.
+func parkText(env *devEnvConfig, tool, key, reason string, conditional bool) string {
+	w := env.window(reason)
+	text := "The user parked " + key + " in the " + env.Name + " queue, apart from the line." + parkedWait(env, tool, key, w, "Keep its wait for the lock running", env.say(w.GoOn, key))
+	if conditional {
+		text += " Only the session of " + key + " that waits for the " + env.Name + " lock does this; any other carries on."
+	}
+	return text
+}
+
+// parkedWait is how the session of a parked ticket waits, after a sentence: wait, the words that have
+// its wait for the lock (window w's) run, in the background, started again whenever it ends, as the
+// ticket gets no turn until the user resumes it, while it does what needs no dev env, and never
+// requeues, removes or resumes the ticket itself; once the lock is the ticket's, then.
+func parkedWait(env *devEnvConfig, tool, key string, w devEnvWindow, wait, then string) string {
+	return " " + wait + " in the background (`" + env.waitCommand(tool, key, w.Reason) + "`), starting the wait again whenever it ends: " + key +
+		" gets no turn until the user resumes it. Carry on meanwhile with work that does not need " + env.Name + "; do not requeue, remove or resume " +
+		key + " yourself. Once the lock is " + key + "'s, " + then
+}
+
+// resumeText is what the ticket's Claude sessions are told once the user put the parked ticket back in
+// line in the dev env's queue, a waiter for a window (reason): it gets the lock in its turn, its wait
+// running on, and goes on in that window once the lock is its own. When it may reach a session that is
+// not the one waiting for the lock (conditional), it says only that one acts on it.
+func resumeText(env *devEnvConfig, tool, key, reason string, conditional bool) string {
+	w := env.window(reason)
+	text := "The user resumed " + key + " in the " + env.Name + " queue: it is back in line, and gets the lock in its turn. Keep its wait for the lock running " +
+		"in the background (`" + env.waitCommand(tool, key, w.Reason) + "`), starting it again if it ended, and once the lock is " + key + "'s, " + env.say(w.GoOn, key)
+	if conditional {
+		text += " Only the session of " + key + " that waits for the " + env.Name + " lock does this; any other carries on."
 	}
 	return text
 }
@@ -175,6 +243,8 @@ func (q *devEnvOps) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/devenv/revoke", q.o.handle(q.o.needsTool(q.needsEnv(q.handleRevoke))))
 	mux.HandleFunc("POST /api/devenv/queue/move", q.o.handle(q.o.needsTool(q.needsEnv(q.handleMove))))
 	mux.HandleFunc("POST /api/devenv/queue/remove", q.o.handle(q.o.needsTool(q.needsEnv(q.handleRemove))))
+	mux.HandleFunc("POST /api/devenv/queue/park", q.o.handle(q.o.needsTool(q.needsEnv(q.handlePark))))
+	mux.HandleFunc("POST /api/devenv/queue/resume", q.o.handle(q.o.needsTool(q.needsEnv(q.handleResume))))
 	if q.o.s.cfg.devEnv() == nil {
 		return
 	}
@@ -195,8 +265,8 @@ func (q *devEnvOps) needsEnv(h http.HandlerFunc) http.HandlerFunc {
 
 func (q *devEnvOps) stopDispatch() { q.stopOnce.Do(func() { close(q.stop) }) }
 
-// devEnvRevoked is what POST /api/devenv/revoke answers: how `lock revoke` went, and once it went
-// through, how its notice reached the ticket's sessions.
+// devEnvRevoked is what POST /api/devenv/revoke, /queue/park and /queue/resume answer: how the tool's
+// command went, and once it went through, how its notice reached the ticket's sessions.
 type devEnvRevoked struct {
 	OK     bool          `json:"ok"`
 	Output string        `json:"output"`
@@ -231,7 +301,7 @@ func (q *devEnvOps) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad ticket key %q", key))
 		return
 	case !revokeToRe.MatchString(to):
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad to %q: back, front, none or a place from 1", to))
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad to %q: back, front, parked, none or a place from 1", to))
 		return
 	}
 	env := q.o.s.cfg.devEnv()
@@ -249,8 +319,13 @@ func (q *devEnvOps) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	default:
 		q.revoked(key)
 		q.drop(key, noticeNudge, "dropped, as the user took the "+env.Name+" lock from "+key)
+		say := revokeText
+		if to == revokeToParked {
+			q.drop(key, noticeResume, "dropped, as the user parked "+key+" in the "+env.Name+" queue")
+			say = parkedRevokeText
+		}
 		n := q.notify(context.WithoutCancel(r.Context()), noticeRevoke, key, rfc3339(q.o.now()), false, func(conditional bool) string {
-			return revokeText(env, q.o.s.cfg.toolName(), key, reason, conditional)
+			return say(env, q.o.s.cfg.toolName(), key, reason, conditional)
 		})
 		res.Notice = &n
 	}
@@ -309,6 +384,97 @@ func (q *devEnvOps) handleRemove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, res)
+}
+
+// handlePark parks a waiter, or the ticket the lock is being handed to, and tells its sessions to keep
+// their wait running, parked (parkText), unless it was parked already.
+func (q *devEnvOps) handlePark(w http.ResponseWriter, r *http.Request) {
+	v, err := requestValues(r)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	key := v.Get("key")
+	if !ticketKeyRe.MatchString(key) {
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad ticket key %q", key))
+		return
+	}
+	env := q.o.s.cfg.devEnv()
+	reason, parked := q.waitOf(env.Name, key)
+	st, ok := q.o.runLocked(w, r, "queue", "park", key)
+	if !ok {
+		return
+	}
+	res := devEnvRevoked{OK: st.ok(), Output: st.Output}
+	if st.ok() && parked == "" {
+		why := "dropped, as the user parked " + key + " in the " + env.Name + " queue"
+		q.drop(key, noticeResume, why)
+		q.drop(key, noticeNudge, why)
+		n := q.notify(context.WithoutCancel(r.Context()), noticePark, key, rfc3339(q.o.now()), false, func(conditional bool) string {
+			return parkText(env, q.o.s.cfg.toolName(), key, reason, conditional)
+		})
+		res.Notice = &n
+	}
+	writeJSON(w, res)
+}
+
+// handleResume puts a parked waiter back in line where to says, and tells its sessions it is (resumeText);
+// one that was not parked is left as it is, its sessions told nothing. A revoke's notice still queued for
+// them, as of Park… on the holder, which they have yet to hear and which would tell them they are parked,
+// is dropped, and they are told the revoke as a session in line hears it (revokeText) instead: to stop
+// using the dev env and wait for the lock again.
+func (q *devEnvOps) handleResume(w http.ResponseWriter, r *http.Request) {
+	v, err := requestValues(r)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	key, to := v.Get("key"), cmp.Or(v.Get("to"), revokeToBack)
+	switch {
+	case !ticketKeyRe.MatchString(key):
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad ticket key %q", key))
+		return
+	case !resumeToRe.MatchString(to):
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad to %q: back, front or a place from 1", to))
+		return
+	}
+	env := q.o.s.cfg.devEnv()
+	reason, parked := q.waitOf(env.Name, key)
+	st, ok := q.o.runLocked(w, r, "queue", "resume", key, "--to", to)
+	if !ok {
+		return
+	}
+	res := devEnvRevoked{OK: st.ok(), Output: st.Output}
+	if st.ok() && parked != "" {
+		why := "dropped, as the user resumed " + key + " in the " + env.Name + " queue"
+		q.drop(key, noticePark, why)
+		kind, say := noticeResume, resumeText
+		if len(q.drop(key, noticeRevoke, why+": its session hears of the revoke in line instead")) > 0 {
+			kind, say = noticeRevoke, revokeText
+		}
+		n := q.notify(context.WithoutCancel(r.Context()), kind, key, rfc3339(q.o.now()), false, func(conditional bool) string {
+			return say(env, q.o.s.cfg.toolName(), key, reason, conditional)
+		})
+		res.Notice = &n
+	}
+	writeJSON(w, res)
+}
+
+// waitOf is why the ticket waits for the lock of the dev env named env, the window it waits for (the
+// lock's reason while the lock is being handed to it), and since when it is parked; "" for either it
+// lacks.
+func (q *devEnvOps) waitOf(env, key string) (reason, parked string) {
+	s := q.read(env)
+	if s == nil {
+		return "", ""
+	}
+	if i := slices.IndexFunc(s.Queue, func(w devEnvWaiter) bool { return w.Ticket == key }); i >= 0 {
+		return s.Queue[i].Reason, s.Queue[i].Parked
+	}
+	if s.Lock != nil && s.Lock.Ticket == key {
+		return s.Lock.Reason, ""
+	}
+	return "", ""
 }
 
 // revoked records in the journal that the user took the lock from the ticket: the watcher sees a
@@ -532,7 +698,7 @@ func (q *devEnvOps) dispatchOnce(ctx context.Context) {
 	if q.nudges {
 		q.nudge(ctx, lock)
 	}
-	q.dropMoot(lock, env)
+	q.dropMoot(devEnv, env)
 	queued := q.queued()
 	if len(queued) == 0 {
 		return
@@ -546,7 +712,7 @@ func (q *devEnvOps) dispatchOnce(ctx context.Context) {
 	for _, n := range queued {
 		was := n
 		pane := sessionPane(panes, n.Session)
-		if why := moot(n, lock, env); why != "" {
+		if why := moot(n, devEnv, env); why != "" {
 			n.State, n.Detail, n.Updated = noticeDropped, why, rfc3339(o.now())
 		} else if pane == nil || pane.Dead || paneAgent(pane) != sessionClaude {
 			n.State, n.Detail, n.Updated = noticeDropped, "dropped, as its session ended", rfc3339(o.now())
@@ -558,14 +724,39 @@ func (q *devEnvOps) dispatchOnce(ctx context.Context) {
 }
 
 // moot is why a notice, queued or the user's to give a session, no longer applies by the lock of the
-// dev env named env as it is now, "" while it does. A revoke's is moot once its ticket took the lock up
-// again, which its session then holds rightly; a lock only handed to the ticket in its turn keeps it
-// going, as its session has yet to hear of the revoke, and the notice's wait is what takes that lock
-// up. A nudge's is moot once its hand-over was taken up, ran out, or ended: the lock went on, or went
-// free.
-func moot(n devEnvNotice, lock *devEnvLock, env string) string {
-	if n.Kind != noticeNudge {
-		if lock != nil && lock.Ticket == n.Ticket && lock.hold() == lockActive {
+// dev env named env and its queue as they are now (s), "" while it does. A revoke's is moot once its
+// ticket took the lock up again, which its session then holds rightly; a lock only handed to the
+// ticket in its turn keeps it going, as its session has yet to hear of the revoke, and the notice's
+// wait is what takes that lock up. A nudge's is moot once its hand-over was taken up, ran out, or
+// ended: the lock went on, or went free. A park's is moot once its ticket is no longer parked: back in
+// line, or out of the queue; a resume's once its ticket took the lock up, was parked again, or is
+// neither in the queue nor handed the lock.
+func moot(n devEnvNotice, s *devEnvState, env string) string {
+	var lock *devEnvLock
+	if s != nil {
+		lock = s.Lock
+	}
+	holds := lock != nil && lock.Ticket == n.Ticket
+	switch n.Kind {
+	case noticePark:
+		if s.parked(n.Ticket) == "" {
+			return "dropped, as " + n.Ticket + " is no longer parked in the " + env + " queue"
+		}
+		return ""
+	case noticeResume:
+		waits := s != nil && slices.ContainsFunc(s.Queue, func(w devEnvWaiter) bool { return w.Ticket == n.Ticket })
+		switch {
+		case holds && lock.hold() == lockActive:
+			return "dropped, as " + n.Ticket + " holds the " + env + " lock"
+		case s.parked(n.Ticket) != "":
+			return "dropped, as " + n.Ticket + " is parked in the " + env + " queue again"
+		case !waits && !holds:
+			return "dropped, as " + n.Ticket + " is no longer in the " + env + " queue"
+		}
+		return ""
+	case noticeNudge:
+	default:
+		if holds && lock.hold() == lockActive {
 			return "dropped, as " + n.Ticket + " holds the " + env + " lock again"
 		}
 		return ""
@@ -589,13 +780,13 @@ func (q *devEnvOps) read(env string) *devEnvState {
 }
 
 // passOn has the ticket tool pass on a lock that ran out, or a hand-over that lapsed, while a ticket
-// that was not passed over waits for it (`queue settle`), as that waiter's poll would: one whose wait
+// neither passed over nor parked waits for it (`queue settle`), as that waiter's poll would: one whose wait
 // is not running, kept only by its ticket's session, polls no more. The tool judges which waiters live.
 // It asks once per lock, again only after passOnRetry, waiting at most noticeEvery for another command
 // of the tool to end; true once the tool ran. A failure is logged once, naming the dev env, env.
 func (q *devEnvOps) passOn(ctx context.Context, env string, devEnv *devEnvState) bool {
 	if devEnv == nil || devEnv.Lock == nil || devEnv.Lock.State != lockExpired ||
-		!slices.ContainsFunc(devEnv.Queue, func(w devEnvWaiter) bool { return w.Ticket != devEnv.Lock.Ticket && w.Passed == "" }) {
+		!slices.ContainsFunc(devEnv.Queue, func(w devEnvWaiter) bool { return w.Ticket != devEnv.Lock.Ticket && w.Passed == "" && w.Parked == "" }) {
 		return false
 	}
 	o := q.o
@@ -678,16 +869,17 @@ func (q *devEnvOps) open() bool {
 }
 
 // dropMoot drops the notices the user is to give a session (unsettled) once they no longer apply by the
-// lock of the dev env named env as it is now (moot), so that none has the user tell a session of a
-// hand-over that ended, or a revoke of a lock its ticket took up again.
-func (q *devEnvOps) dropMoot(lock *devEnvLock, env string) {
+// lock of the dev env named env and its queue as they are now (s, moot), so that none has the user tell
+// a session of a hand-over that ended, a revoke of a lock its ticket took up again, or a park or a
+// resume undone since.
+func (q *devEnvOps) dropMoot(s *devEnvState, env string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for i, n := range q.notices {
 		if !unsettled(n) {
 			continue
 		}
-		if why := moot(n, lock, env); why != "" {
+		if why := moot(n, s, env); why != "" {
 			q.notices[i].State, q.notices[i].Detail, q.notices[i].Updated = noticeDropped, why, rfc3339(q.o.now())
 		}
 	}

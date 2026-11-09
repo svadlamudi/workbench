@@ -1076,6 +1076,17 @@ func TestAgentSnapshotDevEnvSessions(t *testing.T) {
 	if got := agentSnapshot(cfg, p, agentNow); !strings.Contains(got, "until its session runs tix join PROJ-30 --now).") {
 		t.Errorf("the passed-over note does not name rejoin_cmd:\n%s", got)
 	}
+	p.DevEnv.Queue = append(p.DevEnv.Queue, devEnvWaiter{Ticket: "PROJ-41", Since: "2026-10-16T14:10:00Z", Parked: "2026-10-16T15:45:00Z", Alive: true})
+	p.Tickets[1].DevEnvParked = "2026-10-16T15:45:00Z"
+	got = agentSnapshot(cfg, p, agentNow)
+	for _, want := range []string{"#2 PROJ-30, joined just now (passed over, as the lock handed to it lapsed, until its session runs tix join PROJ-30 --now); " +
+		"parked in its queue by the user, apart from the line, with no turn until the user resumes them: PROJ-41 (parked 1h ago).",
+		" · parked in the dev queue by the user 1h ago, with no turn until they resume it · "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the snapshot lacks %q:\n%s", want, got)
+		}
+	}
+	p.DevEnv.Queue, p.Tickets[1].DevEnvParked = p.DevEnv.Queue[:2], ""
 	p.DevEnv.Lock = &devEnvLock{Ticket: "PROJ-7", Since: "2026-10-16T16:43:00Z", Expires: "2026-10-16T18:13:00Z", State: lockActive, Session: &devEnvHolder{State: holderGone}}
 	if got := agentSnapshot(cfg, p, agentNow); !strings.Contains(got, "the dev lock is PROJ-7's, active until 2026-10-16T18:13:00Z, and its session is gone, so only the lock running out or the user releasing it frees dev;") {
 		t.Errorf("a holder whose session is gone:\n%s", got)

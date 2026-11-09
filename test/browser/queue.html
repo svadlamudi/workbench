@@ -1,0 +1,92 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Queue view's Park and Resume, in a browser</title>
+<!-- The browser tests of the Queue view's parking (run.mjs runs it in headless Chrome): web/queue.js and
+     its helpers as they are, on the board's poll as a stub of CB.dash gives it (BOARD: PROJ-1024 holds
+     the dev lock, its session idle, PROJ-1035 and PROJ-1036 wait in turn, PROJ-1037 is parked), its
+     questions asked in the confirmation dialog (web/confirm.js), which the cases answer, and the POSTs
+     of its routes recorded in POSTS and answered as the server answers them, a park's and a resume's
+     notice telling no session. queuecases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/queue.css">
+<style>.hidden { display: none !important; } #dashQueue { width: 980px; }</style>
+</head><body>
+<div id="dashQueue"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which queuecases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Stubs of what app.js and dashboard.js give queue.js: the toasts shown are kept, and the board's poll
+// is BOARD; REFRESHES counts the polls asked for, DETAILS the drawers opened, and VIEW is the
+// Dashboard's view, the Queue until a case shows another.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+window.TOASTS = [];
+window.REFRESHES = 0;
+window.DETAILS = [];
+window.VIEW = 'queue';
+function toast(m) { TOASTS.push(m); }
+const NOW = Date.now(), at = min => new Date(NOW + min * 60000).toISOString();
+window.BOARD = {
+  tickets: [
+    { key: 'PROJ-1024', title: 'Export links', devEnvLock: 'active' },
+    { key: 'PROJ-1035', title: 'Rename the button', devEnvQueue: 1 },
+    { key: 'PROJ-1036', title: 'Widget scoping', devEnvQueue: 2 },
+    { key: 'PROJ-1037', title: 'Retry the export', devEnvParked: at(-10) },
+  ],
+  devEnv: {
+    deployed: null,
+    lock: { ticket: 'PROJ-1024', reason: 'deploy + test', since: at(-30), expires: at(40), granted: false, state: 'active', session: { state: 'idle', detail: 'your turn', since: at(-5) } },
+    queue: [
+      { ticket: 'PROJ-1035', reason: 'baseline', since: at(-31), seen: at(0), parked: '', alive: true, polling: true, pos: 1 },
+      { ticket: 'PROJ-1037', reason: 'deploy + test', since: at(-40), seen: at(0), parked: at(-10), alive: true, polling: true, pos: null },
+      { ticket: 'PROJ-1036', reason: 'deploy + test', since: at(-12), seen: at(0), parked: '', alive: true, polling: true, pos: 2 },
+    ],
+    notices: [],
+  },
+};
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+  dash: { data: () => BOARD, queueHost: () => document.getElementById('dashQueue'), view: () => VIEW, visible: () => true,
+    refresh() { REFRESHES++; }, details(key) { DETAILS.push(key); } },
+};
+// POSTS are the routes' requests, {path, body}, each answered as the server answers it: the tool's line,
+// and for a park, a resume and a revoke the notice, which told no session; a resume of a key REFUSE
+// holds the tool's refusal of is answered as the server answers a refusal, ok false with its words.
+window.POSTS = [];
+window.REFUSE = {};
+window.fetch = async (url, opts = {}) => {
+  const path = String(url), body = JSON.parse(opts.body || '{}');
+  POSTS.push({ path, body });
+  const notice = { state: 'none', outside: false, detail: `${body.key} has no live Claude session in Workbench's terminals to tell`, text: `The notice to ${body.key}`, sessions: [] };
+  const answers = {
+    '/api/devenv/queue/park': { ok: true, output: `dev queue: ${body.key} parked, apart from the line`, notice },
+    '/api/devenv/queue/resume': REFUSE[body.key] ? { ok: false, output: REFUSE[body.key] } : { ok: true, output: `dev queue: ${body.key} resumed (${body.to})`, notice },
+    '/api/devenv/revoke': { ok: true, output: `dev lock: revoked from ${body.key}; handed to PROJ-1035`, notice },
+    '/api/devenv/queue/remove': { ok: true, output: `dev queue: ${body.key} removed; 2 waiting` },
+  };
+  const json = answers[path] || { error: 'unknown route' };
+  return new Response(JSON.stringify(json), { status: answers[path] ? 200 : 404, headers: { 'Content-Type': 'application/json' } });
+};
+</script>
+<!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/confirm.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/queue.js"></script>
+<script src="queuecases.js"></script>
+</body></html>

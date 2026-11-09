@@ -641,8 +641,10 @@ func (e opEnv) builtinTicket(brief, sessionID string) string {
 			" every acceptance criterion on a running build." +
 			when(e.lockWait != "", " The shared environment "+e.env+" takes one ticket at a time: before you deploy there, wait for its lock in the "+
 				"background with `"+e.lockWait+"` and go on with other work meanwhile, and release it with `"+e.lockRelease+"` as soon as "+
-				"your checks there end. When Workbench tells you the lock was taken from you, stop using "+e.env+" at once and wait for it again; "+
-				"its notices call the ticket tool `"+e.tool+"`, which is "+cli+".") +
+				"your checks there end. When Workbench tells you the lock was taken from you, stop using "+e.env+" at once and wait for it again. "+
+				"When it tells you the user parked the ticket in the queue, keep that wait running, starting it again whenever it ends, and do other "+
+				"work until the user resumes it, never requeueing, removing or resuming the ticket yourself. Its notices call the ticket tool `"+e.tool+
+				"`, which is "+cli+".") +
 			" For a change you can see, save screenshots as " + e.captures + "/" + e.k.lower + "_before_<state>.png before the change and " +
 			e.captures + "/" + e.k.lower + "_after_<state>.png after it, the same <state> words for a pair. Write each verification run as " +
 			docs + "/" + key + "-qa-<N>.md, N one more than the last one, never changing an earlier one: " + qaShape(key) + ". A failure goes back to step 4.",

@@ -60,8 +60,9 @@ import (
 //     (ticketmerge.go), as the refresh does, on demand.
 //   - POST /api/tickets/submit tells a reviewed ticket's Claude session to commit and open draft PRs
 //     (the approve operation), then runs `set KEY status pr-open`.
-//   - POST /api/devenv/revoke, /api/devenv/queue/move and /api/devenv/queue/remove change the dev env's lock
-//     and its queue for the Dashboard's Queue view (devenv.go): a revoke tells the ticket's sessions.
+//   - POST /api/devenv/revoke, /api/devenv/queue/move, /remove, /park and /resume change the dev env's
+//     lock and its queue for the Dashboard's Queue view (devenv.go): a revoke, a park and a resume tell
+//     the ticket's sessions.
 //   - POST /api/sessions/local creates a no-ticket item (local.go): its brief, then `start`, then its
 //     ticket session or `set KEY status todo`.
 //   - POST /api/sessions/move moves a conversation into its ticket's workspace with /cd, and GET and

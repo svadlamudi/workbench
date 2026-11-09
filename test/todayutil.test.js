@@ -1680,3 +1680,13 @@ test('the band asks Which PRs need me? only while GitHub is on, which reads the 
   withProfile(PROFILE_OFF, () => assert.deepStrictEqual(u.quickAsks(), ['Plan my day', 'What did I do yesterday?'], 'GitHub off'));
   assert.strictEqual(u.QUICK_ASKS[0], 'Plan my day', 'the empty list\'s own quick question');
 });
+
+test('tells the overseer of a ticket parked in the queue: on its row, and on the lock line apart from those waiting', () => {
+  const t = { key: 'DEMO-921', title: 'Retry the export', status: 'implementing', devEnvParked: '2026-10-19T12:50:00Z' };
+  const d = { tickets: [t], sessions: [], devEnv: { lock: { ticket: 'DEMO-920', since: '2026-10-19T12:30:00Z', expires: '2026-10-19T14:00:00Z', state: 'active' },
+    queue: [{ ticket: 'DEMO-921', since: '2026-10-19T12:40:00Z', seen: '2026-10-19T13:12:00Z', parked: '2026-10-19T12:50:00Z', alive: true, pos: null }] } };
+  const lines = u.agentContext({ now: NOW, data: d }).split('\n'), at = require('../web/dashutil.js').clockAt('2026-10-19T12:50:00Z', NOW);
+  assert.ok(lines.some(l => l.startsWith('dev: DEMO-920 holds it') && l.includes(`, queue empty; parked, no turn until you resume them: DEMO-921 since ${at}`)), lines.join('\n'));
+  assert.ok(lines.some(l => l.startsWith('- DEMO-921 ') && l.includes(` · parked in the dev queue since ${at}, no turn until you resume it`)), lines.join('\n'));
+  assert.deepStrictEqual(u.devEnvView(d, null, { now: NOW }).parked.map(w => w.ticket), ['DEMO-921']);
+});

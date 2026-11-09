@@ -910,7 +910,7 @@
     : `${s.session.name || 'Its session'} ${s.session.text}${s.session.since ? ' since ' + u.hhmm(s.session.since) : ''}`);
 
   // devEnvTip is the lock chip's tooltip: the lock now (handed over), its holder's session, the build on
-  // the dev env, who waits and what the holder sits on it by, and today's holds.
+  // the dev env, who waits and what the holder sits on it by, who is parked, and today's holds.
   function devEnvTip(s) {
     const l = s.lock, d = s.deployed, name = envName();
     const head = !l ? `${name} is free${s.freeSince ? ' since ' + u.hhmm(s.freeSince) : ''}` : s.state === 'expired' ? `${l.ticket}'s hold on the ${name} lock ran out${l.expires ? ' at ' + u.hhmm(l.expires) : ''}`
@@ -918,7 +918,8 @@
         : `${l.ticket} holds the ${name} lock${l.since ? ' since ' + u.hhmm(l.since) : ''}${l.expires ? ', until ' + u.hhmm(l.expires) : ''}`;
     const waits = s.queue.length ? `${s.waiting} waiting${s.next ? `, next ${s.next.ticket}` : ''}${s.passed ? `, ${s.passed} passed over` : ''}${s.why ? `; ${SITS_SAY[s.why](l.ticket)}` : ''}` : '';
     const today = lockDay() ? `Today: ${plural(s.holds.length, 'hold')}, ${u.spanWords(s.held)} held, ${s.expired} ran out${s.lapsed ? `, ${s.lapsed} handed over and not taken up` : ''}` : '';
-    return [`${head}${d ? `; ${buildWords(d)} runs on it (deployed ${u.hhmm(d.at)})` : ''}.`, l && s.state !== 'expired' ? sessionWords(s) : '', waits, today, "Click: today's holds and the queue"]
+    const parked = list(s.parked).length ? `${s.parked.length} parked: ${s.parked.map(w => w.ticket).join(', ')}` : '';
+    return [`${head}${d ? `; ${buildWords(d)} runs on it (deployed ${u.hhmm(d.at)})` : ''}.`, l && s.state !== 'expired' ? sessionWords(s) : '', waits, parked, today, "Click: today's holds and the queue"]
       .filter(Boolean).join('\n');
   }
 
@@ -1019,6 +1020,7 @@
     if (lapsed.length) rows.push(['Passed on', lapsed.join('\n')]);
     if (s.waits.length) rows.push(['Waited', s.waits.map(w => `${w.key} ${u.spanWords(w.to - w.from)}${w.end === 'waiting' ? ' so far' : ''}`).join(', ')]);
     rows.push(['Waiting', s.queue.length ? s.queue.map(w => `#${w.pos} ${w.ticket} · ${u.waitAge(w.since, now)}${w.words ? ` (${w.words})` : ''}`).join(', ') : 'nobody: the queue is empty']);
+    if (list(s.parked).length) rows.push(['Parked', `${s.parked.map(w => `${w.ticket} since ${dashutil.clockAt(w.parked, now)}`).join(', ')}: apart from the line, no turn until you resume them`]);
     return `<dl class="tq-pop-facts">${rows.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join('')}</dl>`;
   }
 

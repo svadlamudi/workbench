@@ -262,6 +262,7 @@
 .bf-devenv[data-state="active"] { background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info-soft); }
 .bf-devenv[data-state="pending"] { padding: 0 5px; background: transparent; border: 1px dashed currentColor; color: var(--info-soft); }
 .bf-devenv[data-state="expired"] { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.bf-devenv[data-state="parked"] { padding: 0 5px; background: transparent; border: 1px dashed var(--border-strong); }
 .bf-devenv:hover { filter: brightness(1.2); }
 .bf-flag { flex: none; display: inline-grid; place-items: center; color: var(--text-dim); cursor: default; }
 .bf-flag svg { display: block; width: 14px; height: 14px; }

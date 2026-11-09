@@ -651,16 +651,27 @@
   }
 
   // The dev env's line tells which ticket runs on the dev env, who holds its lock (handed over while
-  // the waiter it went to has not taken it up) and how many wait for it; nothing without a dev env.
+  // the waiter it went to has not taken it up), how many wait for it and how many are parked; nothing
+  // without a dev env. Its tooltip says the lock's reason, then the whole line, its times as clock
+  // times, for a header too narrow for it, which cuts its end.
   function devEnvHead() {
-    const s = data && data.devEnv, waiting = dashutil.queueCount(data);
-    if (!envName() || !s || (!s.deployed && !s.lock && !waiting)) return '';
-    const parts = [];
-    const d = s.deployed, l = s.lock;
-    if (d) parts.push(`${h(envName())} runs <b>${h(d.ticket)}</b>${list(d.apps).length ? ` (${h(d.apps.join(', '))})` : ''} ${time(d.at, 'ago')}`);
-    if (l) parts.push(`lock <b>${h(l.ticket)}</b> ${{ expired: 'expired', pending: 'handed over, expires' }[dashutil.holdOf(l)] || 'expires'} ${time(l.expires, 'ago')}`);
-    if (waiting) parts.push(`${waiting} waiting`);
-    return `<span class="dash-devenv"${l && l.reason ? ` title="${h('Lock: ' + l.reason)}"` : ''}>${parts.join(' · ')}</span>`;
+    const s = data && data.devEnv, waiting = dashutil.queueCount(data), parked = dashutil.queueView(data).parked.length;
+    if (!envName() || !s || (!s.deployed && !s.lock && !waiting && !parked)) return '';
+    const parts = [], words = [];
+    const d = s.deployed, l = s.lock, at = t => dashutil.clockAt(t);
+    if (d) {
+      const apps = list(d.apps).length ? ` (${d.apps.join(', ')})` : '';
+      parts.push(`${h(envName())} runs <b>${h(d.ticket)}</b>${h(apps)} ${time(d.at, 'ago')}`);
+      words.push(`${envName()} runs ${d.ticket}${apps}${at(d.at) ? ', deployed ' + at(d.at) : ''}`);
+    }
+    if (l) {
+      const how = { expired: 'expired', pending: 'handed over, expires' }[dashutil.holdOf(l)] || 'expires';
+      parts.push(`lock <b>${h(l.ticket)}</b> ${how} ${time(l.expires, 'ago')}`);
+      words.push(`lock ${l.ticket} ${how}${at(l.expires) ? ' ' + at(l.expires) : ''}`);
+    }
+    for (const part of [waiting && `${waiting} waiting`, parked && `${parked} parked`].filter(Boolean)) { parts.push(part); words.push(part); }
+    const tip = [l && l.reason ? 'Lock: ' + l.reason : '', ...words].filter(Boolean).join('\n');
+    return `<span class="dash-devenv" title="${h(tip)}">${parts.join(' · ')}</span>`;
   }
 
   // banner reports the warnings or the error of the last refresh until it is dismissed; a background
@@ -774,13 +785,14 @@
   }
 
   // devEnvChip is a ticket's lock chip (dashutil.devEnvMark): its place in the queue for the dev env's lock,
-  // as dev #2, or a lock beside the dev env's name while it holds the lock, dashed while the lock waits
-  // for its session to take it up and amber once it ran out; it shows the Queue view at the ticket's row.
+  // as dev #2, dev parked while the user parked it there, or a lock beside the dev env's name while it
+  // holds the lock, dashed while the lock waits for its session to take it up and amber once it ran out;
+  // it shows the Queue view at the ticket's row.
   function devEnvChip(t) {
     const m = dashutil.devEnvMark(t, data && data.devEnv);
     if (!m) return '';
     return `<button class="bf-devenv" data-state="${h(m.state)}" data-act="queue-show" data-key="${h(t.key)}" title="${h(m.tip + '\nShow the queue')}" ` +
-      `aria-label="${h(m.label + '; show the queue')}">${m.state === 'queued' ? '' : ICON_LOCK}<span>${h(m.text)}</span></button>`;
+      `aria-label="${h(m.label + '; show the queue')}">${m.state === 'queued' || m.state === 'parked' ? '' : ICON_LOCK}<span>${h(m.text)}</span></button>`;
   }
 
   // flagMarks are a ticket's flags, an icon each that its tooltip explains: the ticket check blocked
@@ -1050,6 +1062,7 @@
     const toolOn = P.feature('ticketTool'), writes = [];
     if (toolOn) writes.push({ html: mi('', 'Move to', '▸'), items: () => moveMenu(key), action: () => { showAt(moveItems(key)); return true; } });
     if (dashutil.jiraBehind(t)) writes.push(moveJiraItem(t));
+    if (toolOn) writes.push(...queueItems(t));
     if (toolOn) writes.push({ html: mi('', 'Clean Up…'), title: `Remove the workspace, worktrees and merged branches (${tool()} clean)`, action: () => { cleanDialog(key); } });
     const back = backRule(key);
     if (back) writes.push(backItem(key, back, `${dashutil.backLabel()}…`));
@@ -1061,6 +1074,29 @@
     items.push(...copyItems(key));
     if (resumeCmd) items.push({ html: mi('', 'Copy Resume Command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
     return items;
+  }
+
+  // queueItems are a ticket's items of the dev env's queue (the Queue view's Park and Resume…, CB.queue):
+  // Park in Queue for a waiter, Park in Queue… for the holder (it asks, as the lock goes to the next
+  // waiter), Resume in Queue… for one parked (it asks, as it rejoins the line at the back); none for a
+  // ticket of none of them, a holder whose session is gone, or without a dev env.
+  function queueItems(t) {
+    const name = envName(), q = CB.queue;
+    if (!name || !q || typeof q.park !== 'function') return [];
+    const v = dashutil.queueView(data), holds = v.holder && v.holder.key === t.key;
+    if (t.devEnvParked) {
+      return [{ html: mi('', 'Resume in Queue…'), title: `Put ${t.key} back in the ${name} queue's line, at the back; its session is told (asks first)`, write: ['ledger'],
+        action: () => { q.resume(t.key); } }];
+    }
+    if (holds && !(v.holder.session && v.holder.session.state === 'gone')) {
+      return [{ html: mi('', 'Park in Queue…'), title: `Take the ${name} lock from ${t.key} and park it: the lock goes to the next waiter, and ${t.key} waits apart from the line until you resume it (asks first)`,
+        write: ['ledger'], action: () => { q.park(t.key); } }];
+    }
+    if (t.devEnvQueue > 0) {
+      return [{ html: mi('', 'Park in Queue'), title: `Hold ${t.key} apart from the ${name} queue's line: it gets no turn until you resume it, and its session keeps its wait running`,
+        write: ['ledger'], action: () => { q.park(t.key); } }];
+    }
+    return [];
   }
 
   // paneItem is the menu item of a session's pane action (dashutil.paneAction), for ticket t.
@@ -4663,8 +4699,8 @@
   }
 
   // devEnvLine is what a ticket's drawer says of the dev env: its build running there, or the one it last
-  // deployed, its hold on the lock, or its place in the queue for it, which shows the Queue view;
-  // nothing without a dev env.
+  // deployed, its hold on the lock, or its place in the queue for it, or that it is parked there, which
+  // shows the Queue view; nothing without a dev env.
   function devEnvLine(t) {
     const d = t.deploy, parts = [], name = h(envName());
     if (!name) return '';
@@ -4672,6 +4708,9 @@
     const hold = { active: `holds the ${name} lock`, pending: `was handed the ${name} lock, not taken up yet`, expired: `its ${name} lock expired` }[t.devEnvLock];
     if (hold) parts.push(`<span title="${h(lockTip(t))}">${hold}</span>`);
     if (t.devEnvQueue > 0) parts.push(`<button class="dd-link" data-act="queue-show" data-key="${h(t.key)}" title="Show the queue">#${+t.devEnvQueue} in the ${name} queue</button>`);
+    else if (t.devEnvParked) {
+      parts.push(`<button class="dd-link" data-act="queue-show" data-key="${h(t.key)}" title="${h(dashutil.devEnvMark(t, data && data.devEnv).tip + '\nShow the queue')}">parked in the ${name} queue</button>`);
+    }
     return parts.join(' · ');
   }
 

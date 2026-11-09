@@ -917,9 +917,31 @@ func TestDashboardDevEnvQueue(t *testing.T) {
 	}
 	data, err := json.Marshal(got.DevEnv)
 	if err != nil || !strings.Contains(string(data), `"granted":true,"idle":false,"state":"active","session":{"state":"gone"}},"queue":[{"ticket":"DEMO-3","reason":"","since":"2026-10-15T11:00:00Z",`+
-		`"seen":"2026-10-15T11:00:00Z","kept":"","ended":"","passed":"","session":false,"polling":false,"alive":false,"pos":null}`) ||
+		`"seen":"2026-10-15T11:00:00Z","kept":"","ended":"","passed":"","parked":"","session":false,"polling":false,"lives":false,"alive":false,"pos":null}`) ||
 		strings.Contains(string(data), "notices") {
 		t.Errorf("JSON %s, %v", data, err)
+	}
+}
+
+// A ticket the user parked in the queue has no place there, whatever its waiter's polls, and its card
+// says since when it is parked; the waiters behind it are numbered as though it were not there.
+func TestDashboardDevEnvQueueParked(t *testing.T) {
+	e := newDashEnv(t).profiled(t)
+	at := func(d time.Duration) string { return rfc3339(dashNow.Add(d)) }
+	writeFile(t, filepath.Join(e.tickets, "dev.lock"), fmt.Sprintf(`{"ticket":"DEMO-2","reason":"deploy + test","since":%q,"expires":%q}`, at(-time.Minute), at(time.Hour)))
+	writeFile(t, filepath.Join(e.tickets, "dev.queue"), fmt.Sprintf(`[{"ticket":"DEMO-3","reason":"","since":%q,"seen":%q,"parked":%q},`+
+		`{"ticket":"DEMO-1","reason":"baseline","since":%q,"seen":%q}]`, at(-time.Hour), at(-time.Hour), at(-50*time.Minute), at(-30*time.Minute), at(-2*time.Second)))
+	got := e.build(dashDays)
+	for key, want := range map[string]struct {
+		queue  int
+		parked string
+	}{"DEMO-3": {0, at(-50 * time.Minute)}, "DEMO-1": {1, ""}} {
+		if tk := findTicket(got.Tickets, key); tk == nil || tk.DevEnvQueue != want.queue || tk.DevEnvParked != want.parked {
+			t.Errorf("%s: %+v, want place %d, parked %q", key, tk, want.queue, want.parked)
+		}
+	}
+	if q := waiterRows(got.DevEnv.Queue); !slices.Equal(q, []string{`DEMO-3 "" alive=true #-`, `DEMO-1 "baseline" alive=true #1`}) {
+		t.Errorf("queue %q", q)
 	}
 }
 
