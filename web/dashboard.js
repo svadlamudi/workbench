@@ -4,11 +4,14 @@
 // the sessions of no ticket, over a column per ticket status, whose header chips filter it to the
 // cards with sessions waiting for you, at your turn or working, and whose search box to the cards that
 // match what is typed, searching Jira when none does; and with a dev env the Queue, the host queue.js
-// fills (#dashQueue) with who holds the dev env's lock and who waits for it. With the Refresh, Clean
-// Up, back to the to-do lane, Track on board, Assign to me and New Ticket Session flows, and Ask a
-// question at the header's end (A), which opens askspace.js's dialog. It owns the only
-// /api/dashboard poller and emits cb:dashboard, and cb:dash-view as the view changes; CB.dash is the
-// API. What the user's profile names (wbprofile) it reads as it draws, never as it loads. The Board's
+// fills (#dashQueue) with who holds the dev env's lock and who waits for it; and with GitHub the
+// Reviews, the host reviews.js fills (#dashReviews) with the open PRs of others to review; with GitHub
+// too the Board has two modes, Implementation (the board above) and Review, the host reviewboard.js
+// fills (#dashReviewBoard) with the PRs you review in lanes, which a segmented control leading the
+// header switches. With the Refresh, Clean Up, back to the to-do lane, Track on board, Assign to me
+// and New Ticket Session flows, and Ask a question at the header's end (A), which opens askspace.js's
+// dialog. It owns the only /api/dashboard poller and emits cb:dashboard, and cb:dash-view as the view
+// or the Board's mode changes; CB.dash is the API. What the user's profile names (wbprofile) it reads as it draws, never as it loads. The Board's
 // header has Clean up beside Refresh, which cleans up every finished ticket that keeps a workspace.
 
 (() => {
@@ -19,8 +22,8 @@
   const FLASH = 6000;          // how long the cards a refresh moved, or a start or a reveal brought, stay lit
   const CARD_SESSIONS = 8;     // sessions a ticket card's session mark lists
   const SEARCH_WAIT = 400;     // ms a search no card matches waits for the typing to stop before Jira is searched
-  const TODAY = 'today', BOARD = 'board', QUEUE = 'queue'; // the Dashboard's views (dashutil.dashViews)
-  const VIEW_KEYS = { t: TODAY, b: BOARD, q: QUEUE }; // the keys that show them
+  const TODAY = 'today', BOARD = 'board', QUEUE = 'queue', REVIEWS = 'reviews'; // the Dashboard's views (dashutil.dashViews)
+  const VIEW_KEYS = { t: TODAY, b: BOARD, q: QUEUE, r: REVIEWS }; // the keys that show them
   const ASK_KEY = 'a';         // opens Ask a Question, on any view
   const ICON_REFRESH = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M13 8a5 5 0 11-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICON_MORE = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>';
@@ -50,11 +53,20 @@
   const ICON_SUN = markSVG('<circle cx="8" cy="8" r="2.9"/><path d="M8 1.6v1.7M8 12.7v1.7M1.6 8h1.7M12.7 8h1.7M3.5 3.5l1.2 1.2M11.3 11.3l1.2 1.2M3.5 12.5l1.2-1.2M11.3 4.7l1.2-1.2"/>', 15);
   const ICON_COLUMNS = markSVG('<rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M6 2.5v11M10 2.5v11"/>', 15);
   const ICON_QUEUE = markSVG('<rect x="2" y="2.5" width="12" height="3.2" rx="1"/><path d="M2.8 9h10.4M2.8 12.6h10.4"/>', 15);
+  // and an eye over a pull request for the Reviews
+  const ICON_REVIEWS = markSVG('<path d="M1.6 8s2.4-4.3 6.4-4.3S14.4 8 14.4 8s-2.4 4.3-6.4 4.3S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="1.9"/>', 15);
   // Ask a question's: a speech bubble holding a question mark
   const ICON_ASK = markSVG('<path d="M2.5 3h11v7.5H8l-3 2.5v-2.5H2.5z"/><path d="M6.6 5.5a1.45 1.45 0 112.1 1.3c-.45.24-.7.55-.7 1.05v.2"/><path d="M8 9.35v.01" stroke-width="1.6"/>', 14);
   const P = wbprofile;
   const { TICKET_STATUSES, TODO, briefPath } = dashutil;
   const MERGED = 'merged'; // the merged lane's status
+  // The Board's modes: the implementation board of your tickets, and the review board of the PRs you
+  // review (reviewboard.js), which needs GitHub.
+  const IMPLEMENTATION = 'implementation', REVIEW_MODE = 'review';
+  const BOARD_TIPS = {
+    [IMPLEMENTATION]: 'Board: your tickets and sessions by status (B)',
+    [REVIEW_MODE]: 'Board, Review mode: the pull requests you review, by where they stand (B)',
+  };
   const tool = () => P.get().tool;
   // envName is the dev env's name, which every word of its lock says; '' without one.
   const envName = () => (P.get().devEnv || {}).name || '';
@@ -94,11 +106,12 @@
   const watch = { known: false, running: false, mine: false, posting: false, finished: '' }; // the refresh job
   let cleaning = null;       // the Board's Clean up this page runs: {done, total} of its tickets, null while none runs
   let menu = null;           // {id, rect, first} of the card menu last opened
-  const scrolls = { [TODAY]: null, [BOARD]: null, [QUEUE]: null }; // each view's scroll positions, kept while it is hidden
+  const scrolls = { [TODAY]: null, [BOARD]: null, [QUEUE]: null, [REVIEWS]: null }; // each view's scroll positions, kept while it is hidden
   let lanes = [];            // the lanes last drawn
   let sections = [];         // the sections last drawn, unfiltered
   const lastView = store.get('board.view', null);
-  let view = lastView && [TODAY, BOARD, QUEUE].includes(lastView.view) ? lastView.view : BOARD; // the view shown, which a show picks anew (morning)
+  let view = lastView && [TODAY, BOARD, QUEUE, REVIEWS].includes(lastView.view) ? lastView.view : BOARD; // the view shown, which a show picks anew (morning)
+  let boardMode = store.get('board.mode', IMPLEMENTATION) === REVIEW_MODE ? REVIEW_MODE : IMPLEMENTATION; // the Board's mode picked, kept per browser
   const filters = new Set(); // the states the Board shows the cards of (its pressed chips), in memory only
   let query = '';            // what the Board's search box holds, in memory only as the filters are
   let stage = '';            // the stage of the Jira board the Board shows the cards of (its pressed stage chip), in memory only
@@ -110,9 +123,10 @@
   const archiving = new Set(); // the keys whose Archive is asked or on its way
   const askingMove = new Map(); // key → {status, until}: a move Jira refused, asked whether to make anyway
   let badgeN = 0, badgeTip = ''; // Today's badge: how many things need you, and what, as today.js tells it
+  let reviewsN = 0, reviewsTip = ''; // the Reviews tab's: the PRs needing your review, as reviews.js tells it
   let announced = null;      // the Today host cb:dash-view told of last
   let switching = false;     // a switch of views is drawing, and tells cb:dash-view itself
-  let tabsEl, searchEl, searchIn, liveEl, headEl, bannerEl, msgEl, secsEl, todayEl, queueEl; // headEl: the header's patched part, beside the tabs and the search box
+  let tabsEl, modeEl, searchEl, searchIn, liveEl, headEl, bannerEl, msgEl, secsEl, todayEl, queueEl, reviewsEl, rbEl; // headEl: the header's patched part, beside the tabs and the search box
 
   // ---- polling
 
@@ -213,7 +227,7 @@
     if (rest.devEnv) rest.devEnv = { ...rest.devEnv, queue: list(rest.devEnv.queue).map(({ seen, ...w }) => w) };
     const ui = [error, showOlder, showDismissed, dismissed, watch.posting, cleaning, [...secFolds].sort(), [...collapsed].sort(), [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
       [...parking], [...flashes.keys()].sort(), [...starting.keys()].sort(), [...tracking].sort(), [...startTitles], view, [...filters].sort(), stage, query, jira,
-      [...assigning].sort(), [...following].sort()];
+      [...assigning].sort(), [...following].sort(), mode()];
     return dashutil.hash(JSON.stringify(ui) + JSON.stringify(rest));
   }
 
@@ -241,7 +255,23 @@
     `${ICON_COLUMNS}<span class="bd-tab-label">Board</span></button>` +
     (dashutil.dashViews().includes(QUEUE) ? `<button class="bd-tab" id="bdTabQueue" role="tab" data-act="view" data-view="${QUEUE}" aria-controls="dashQueue" ` +
       `title="${h(`Queue: who holds the ${envName()} lock and who waits for it, in turn (Q)`)}">` +
-      `${ICON_QUEUE}<span class="bd-tab-label">Queue</span><span class="bd-tab-badge bd-queue-badge hidden"></span></button>` : '') + '</div>';
+      `${ICON_QUEUE}<span class="bd-tab-label">Queue</span><span class="bd-tab-badge bd-queue-badge hidden"></span></button>` : '') +
+    (dashutil.dashViews().includes(REVIEWS) ? `<button class="bd-tab" id="bdTabReviews" role="tab" data-act="view" data-view="${REVIEWS}" aria-controls="dashReviews" ` +
+      'title="Reviews: the open pull requests of others to review, by ticket or team (R)">' +
+      `${ICON_REVIEWS}<span class="bd-tab-label">Reviews</span><span class="bd-tab-badge bd-reviews-badge hidden"></span></button>` : '') + '</div>';
+
+  // mode is the Board's mode shown: Review only with GitHub on, which the review board reads.
+  const mode = () => (boardMode === REVIEW_MODE && P.feature('github') ? REVIEW_MODE : IMPLEMENTATION);
+  const reviewing = () => view === BOARD && mode() === REVIEW_MODE;
+
+  // modeHTML is the Board's mode switch, Implementation | Review, leading its header: built once with
+  // the frame and never patched, as the tabs are, shown on the Board with GitHub on (syncView). A
+  // crowded header shows its icons alone, the columns of the board and a pull request.
+  const modeHTML = () => '<span class="bd-mode hidden" role="group" aria-label="Board mode">' +
+    `<button class="bd-mode-opt" data-act="board-mode" data-mode="${IMPLEMENTATION}" aria-pressed="false" aria-label="Implementation" title="Implementation: your tickets and sessions by status">` +
+    `${ICON_COLUMNS}<span class="bd-mode-l">Implementation</span></button>` +
+    `<button class="bd-mode-opt" data-act="board-mode" data-mode="${REVIEW_MODE}" aria-pressed="false" aria-label="Review" title="Review: the pull requests you review, in lanes by where your review stands">` +
+    `${ICON_PR}<span class="bd-mode-l">Review</span></button></span>`;
 
   // searchHTML is the Board's search box, between the tabs and the chips: built once with the frame
   // and never patched, as the tabs are, so that a poll never takes the keyboard or the caret from it. /
@@ -262,12 +292,14 @@
   // position and unchanged cards their elements. It answers whether it built the frame.
   function skeleton() {
     if (secsEl && el.contains(secsEl)) return false;
-    el.innerHTML = `<div class="board"><div class="bd-head">${tabsHTML()}${searchHTML()}<span class="bd-live" role="status"></span><div class="bd-headx"></div>${ASK_HTML}</div>` +
+    el.innerHTML = `<div class="board"><div class="bd-head">${tabsHTML()}${modeHTML()}${searchHTML()}<span class="bd-live" role="status"></span><div class="bd-headx"></div>${ASK_HTML}</div>` +
       '<div class="bd-banner hidden"></div><div class="bd-msg hidden"></div><div class="bd-secs" id="dashBoard" role="tabpanel" aria-labelledby="bdTabBoard"></div>' +
+      '<div class="bd-rb hidden" id="dashReviewBoard" role="tabpanel" aria-labelledby="bdTabBoard" tabindex="-1"><div class="bd-today-wait">The review board loads here</div></div>' +
       '<div class="bd-today" id="dashToday" role="tabpanel" aria-labelledby="bdTabToday" tabindex="-1"><div class="bd-today-wait">Today loads here</div></div>' +
-      '<div class="bd-queue" id="dashQueue" role="tabpanel" aria-labelledby="bdTabQueue" tabindex="-1"><div class="bd-today-wait">The queue loads here</div></div></div>';
-    [tabsEl, searchEl, liveEl, headEl, bannerEl, msgEl, secsEl, todayEl, queueEl] =
-      ['.bd-tabs', '.bd-search', '.bd-live', '.bd-headx', '.bd-banner', '.bd-msg', '.bd-secs', '.bd-today', '.bd-queue'].map(s => $(s, el));
+      '<div class="bd-queue" id="dashQueue" role="tabpanel" aria-labelledby="bdTabQueue" tabindex="-1"><div class="bd-today-wait">The queue loads here</div></div>' +
+      '<div class="bd-reviews" id="dashReviews" role="tabpanel" aria-labelledby="bdTabReviews" tabindex="-1"><div class="bd-today-wait">The reviews load here</div></div></div>';
+    [tabsEl, modeEl, searchEl, liveEl, headEl, bannerEl, msgEl, secsEl, todayEl, queueEl, reviewsEl, rbEl] =
+      ['.bd-tabs', '.bd-mode', '.bd-search', '.bd-live', '.bd-headx', '.bd-banner', '.bd-msg', '.bd-secs', '.bd-today', '.bd-queue', '.bd-reviews', '.bd-rb'].map(s => $(s, el));
     searchIn = $('.bd-search-in', searchEl);
     searchIn.addEventListener('input', () => setQuery(searchIn.value));
     searchIn.addEventListener('keydown', searchBoxKey);
@@ -319,7 +351,7 @@
       : error ? `<span class="err">Cannot update the board: ${h(error)}</span>` : '';
     msgEl.classList.toggle('hidden', !msg);
     patch(msgEl, msg);
-    if (view === BOARD) patchSections(sections);
+    if (view === BOARD && !reviewing()) patchSections(sections);
     const live = liveNote();
     if (liveEl.textContent !== live) liveEl.textContent = live;
     refocus(spot);
@@ -568,11 +600,11 @@
   // Jira issues the board does not track; then on every view the dev env's line, on the Board Clean up
   // (cleanupButton), then on every view when the board was refreshed, and Refresh.
   function head() {
-    const running = refreshing();
+    const running = refreshing(), board = view === BOARD && !reviewing();
     const last = dashutil.lastRefreshed(data);
     const every = data && data.refreshEvery > 0 ? `\nAlso runs on its own ${dashutil.everyText(data.refreshEvery)}` : '';
     const tip = refreshTip() + every + (running ? '\nRunning…' : last ? `\nLast refreshed ${when(last)}` : '\nNever refreshed');
-    return (view === BOARD ? boardChips() : '') + `${devEnvHead()}<span class="spacer"></span>` + (view === BOARD ? cleanupButton() : '') +
+    return (board ? boardChips() : '') + `${devEnvHead()}<span class="spacer"></span>` + (board ? cleanupButton() : '') +
       (last ? `<span class="bd-when">refreshed ${time(last, 'ago')}</span>` : '') +
       `<button class="tbtn bd-refresh" data-act="refresh"${running ? ' disabled' : ''} title="${h(tip)}" aria-label="${running ? 'Refreshing…' : 'Refresh'}">` +
       `${running ? '<span class="spin"></span><span class="bd-label">Refreshing…</span>' : ICON_REFRESH + '<span class="bd-label">Refresh</span>'}</button>`;
@@ -618,7 +650,7 @@
   // they show (shownText), else that none matches (dashutil.noMatchText) and what the search of Jira
   // came to; '' while neither is on, or on Today.
   function liveNote() {
-    if (view !== BOARD || !data || !narrowed()) return '';
+    if (view !== BOARD || reviewing() || !data || !narrowed()) return '';
     if (narrow(sections).length) return shownText();
     const found = !jira ? '' : jira.busy ? 'Searching Jira…' : jira.error ? `Cannot search Jira: ${firstText(jira.error)}` : dashutil.jiraFound(jira.q, jira.issues.length);
     return [dashutil.noMatchText(query, filters, stage), found].filter(Boolean).join('. ');
@@ -1754,11 +1786,12 @@
 
   // slashKey takes the search box on /, typed anywhere on the Board but in a box, the drawer, the
   // session panel, an open menu or a dialog, and never with Ctrl, Alt or Cmd, as / on Today goes to
-  // its Ask box.
+  // its Ask box; on the Reviews it takes their ticket box (CB.reviewsView.focusFilter).
   function slashKey(e) {
-    if (e.key !== '/' || view !== BOARD || !searchIn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
+    if (e.key !== '/' || ![BOARD, REVIEWS].includes(view) || reviewing() || !searchIn || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
     if (typing(e.target) || inDrawer(e.target) || inPanel(e.target) || menuShown() || document.querySelector('.modal')) return false;
     e.preventDefault();
+    if (view === REVIEWS) { if (CB.reviewsView) CB.reviewsView.focusFilter(); return true; }
     searchIn.focus({ preventScroll: true });
     searchIn.select();
     return true;
@@ -1972,7 +2005,7 @@
     secsEl.scrollTop += sec.getBoundingClientRect().top - secsEl.getBoundingClientRect().top;
   }
 
-  // ---- the views: Today, the Board and the Queue, under one header
+  // ---- the views: Today, the Board, the Queue and the Reviews, under one header
 
   // dayNow is the day it is by the clock, days starting at day_start as the Today page last heard it
   // from the server (today.dayStart).
@@ -1982,10 +2015,17 @@
   // keyboard's stop in the tablist (a roving tabindex).
   function syncView() {
     if (!tabsEl) return;
-    secsEl.classList.toggle('hidden', view !== BOARD);
-    searchEl.classList.toggle('hidden', view !== BOARD);
+    const review = reviewing();
+    secsEl.classList.toggle('hidden', view !== BOARD || review);
+    searchEl.classList.toggle('hidden', view !== BOARD || review);
+    rbEl.classList.toggle('hidden', !review);
+    modeEl.classList.toggle('hidden', view !== BOARD || !P.feature('github'));
+    for (const b of modeEl.querySelectorAll('.bd-mode-opt')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode()));
+    const boardTab = $('#bdTabBoard', tabsEl);
+    if (boardTab) boardTab.title = BOARD_TIPS[mode()];
     todayEl.classList.toggle('hidden', view !== TODAY);
     queueEl.classList.toggle('hidden', view !== QUEUE);
+    reviewsEl.classList.toggle('hidden', view !== REVIEWS);
     for (const b of tabsEl.querySelectorAll('.bd-tab')) {
       const on = b.dataset.view === view;
       b.setAttribute('aria-selected', String(on));
@@ -1993,6 +2033,7 @@
     }
     syncBadge();
     syncQueueBadge();
+    syncReviewsBadge();
   }
 
   // syncQueueBadge shows the Queue tab's badge, the tickets waiting for the dev env's lock
@@ -2017,18 +2058,47 @@
     n.classList.toggle('hidden', !badgeN);
   }
 
-  // badge sets the count a view's tab shows and its tooltip: Today's, which today.js sets on every poll.
+  // badge sets the count a view's tab shows and its tooltip: Today's, which today.js sets on every poll,
+  // and the Reviews', which reviews.js sets as its list loads.
   function badge(which, n, tip = '') {
+    const count = Math.max(0, Math.floor(+n) || 0), words = count ? String(tip || '') : '';
+    if (which === REVIEWS) { [reviewsN, reviewsTip] = [count, words]; syncReviewsBadge(); return; }
     if (which !== TODAY) return;
-    badgeN = Math.max(0, Math.floor(+n) || 0);
-    badgeTip = badgeN ? String(tip || '') : '';
+    [badgeN, badgeTip] = [count, words];
     syncBadge();
   }
 
-  // tellView tells the other scripts the view shown and the host of Today (cb:dash-view).
+  // syncReviewsBadge shows the Reviews tab's badge, the PRs needing your review, hidden at 0.
+  function syncReviewsBadge() {
+    const n = tabsEl && $('.bd-reviews-badge', tabsEl), text = reviewsN ? String(reviewsN) : '';
+    if (!n) return;
+    if (n.textContent !== text) n.textContent = text;
+    if (n.title !== reviewsTip) n.title = reviewsTip;
+    n.classList.toggle('hidden', !reviewsN);
+  }
+
+  // tellView tells the other scripts the view shown, the Board's mode and the host of Today (cb:dash-view).
   function tellView() {
     announced = todayEl && el.contains(todayEl) ? todayEl : null;
-    CB.emit('dash-view', { view, host: announced });
+    CB.emit('dash-view', { view, mode: mode(), host: announced });
+  }
+
+  // setBoardMode switches the Board between Implementation and Review (with GitHub on), keeping the
+  // mode in the store (board.mode), and shows the Board; the other scripts hear of it as of a switch
+  // of views (cb:dash-view), so that reviewboard.js draws or stops.
+  function setBoardMode(next) {
+    if (![IMPLEMENTATION, REVIEW_MODE].includes(next) || (next === REVIEW_MODE && !P.feature('github'))) return;
+    const was = view === BOARD ? mode() : '';
+    if (was) keepScroll();
+    boardMode = next;
+    store.set('board.mode', next);
+    if (!was) { setView(BOARD); return; }
+    if (was === mode()) return;
+    if (ours()) hideMenu();
+    switching = true;
+    try { syncView(); render(true); } finally { switching = false; }
+    restoreScroll();
+    tellView();
   }
 
   // announce tells of a frame built anew while the Dashboard shows, whose host of Today is new, as a
@@ -2111,7 +2181,7 @@
     else toast('Ask a Question is not available here');
   }
 
-  // viewKey shows Today on T, the Board on B and the Queue on Q, typed anywhere on the Dashboard but in
+  // viewKey shows Today on T, the Board on B, the Queue on Q and the Reviews on R, typed anywhere on the Dashboard but in
   // a box, the drawer, the session panel, a menu or a dialog, and never with Ctrl, Alt or Cmd; the
   // keyboard goes to the tab of the view shown.
   function viewKey(e) {
@@ -2157,6 +2227,7 @@
     'show-dismissed': () => toggleDismissed(),
     dismiss: () => dismiss(),
     view: d => setView(d.view, d.filter ? { filter: d.filter.split(',') } : {}),
+    'board-mode': d => setBoardMode(d.mode),
     filter: d => toggleFilter(d.state),
     stage: d => toggleStage(d.stage),
     'filter-clear': () => clearFilter(),
@@ -3268,22 +3339,25 @@
 
   // viewBox is the scrolling box of the view shown: the Board's sections, or the host of Today or the
   // Queue.
-  const viewBox = () => ({ [BOARD]: secsEl, [TODAY]: todayEl, [QUEUE]: queueEl })[view];
+  const viewBox = () => ({ [BOARD]: reviewing() ? rbEl : secsEl, [TODAY]: todayEl, [QUEUE]: queueEl, [REVIEWS]: reviewsEl })[view];
+
+  // scrollKey names the scroll kept of the view shown, the Board's in each of its modes.
+  const scrollKey = () => (reviewing() ? BOARD + '.' + REVIEW_MODE : view);
 
   // keepScroll keeps where the view shown is scrolled to, which display: none forgets: the Board's
   // sections down and sideways, Today and the Queue down.
   function keepScroll() {
     const box = viewBox();
-    if (box) scrolls[view] = { top: box.scrollTop, left: box.scrollLeft };
+    if (box) scrolls[scrollKey()] = { top: box.scrollTop, left: box.scrollLeft };
   }
 
   // restoreScroll scrolls the view shown back to where it was kept, once the Dashboard shows.
   function restoreScroll() {
-    const box = viewBox(), s = scrolls[view];
+    const box = viewBox(), s = scrolls[scrollKey()];
     if (!s || !box || el.classList.contains('hidden')) return;
     box.scrollLeft = s.left;
     box.scrollTop = s.top;
-    scrolls[view] = null;
+    scrolls[scrollKey()] = null;
   }
 
   // show puts the Dashboard over the top bar and main area, taking the keyboard from the editor or a
@@ -4506,11 +4580,14 @@
     return navigator.clipboard.writeText(text).then(() => { toast('Copied ' + what); return true; }, () => { toast(failed || text, 8000); return false; });
   }
 
-  // drawerActs are a details view's buttons: Start Session… for an issue the board does not track,
-  // else what its ticket offers (the ticket tool's writes only while there is one), Open Workspace but
-  // in a dock beside that workspace, and Assign to me once its Jira issue (issue) says it is not yours.
+  // drawerActs are a details view's buttons: in a dock beside a review space Run Reviewer first, then
+  // Start Session… for an issue the board does not track, else what its ticket offers (the ticket
+  // tool's writes only while there is one), Open Workspace but in a dock beside that workspace, and
+  // Assign to me once its Jira issue (issue) says it is not yours.
   function drawerActs(v, t, issue = null) {
     const key = v.key, b = [], assign = issue && issue.mine === false ? assignButton(key, issue.assignee || '') : '';
+    const review = reviewSpaceBeside(v);
+    if (review) b.push(button('run-reviewer', 'Run Reviewer', { path: review }, `Claude reviews the PRs in a terminal at the space's root (${P.opLabel('reviewPrs')})`));
     if (!t) b.push(button('start', 'Start Session…', { key }, startTip(key), 'tbtn primary'), assign);
     else {
       if (dashutil.canReview(t)) b.push(button('review', 'Review', { path: t.space.path }, REVIEW_TIP));
@@ -4521,6 +4598,13 @@
       b.push(assign, `<button class="tbtn" data-act="more" data-id="t:${h(key)}" data-menu title="${toolOn ? 'Move to, sessions and more' : 'Sessions and more'}">More ▾</button>`);
     }
     return `<div class="dd-acts">${b.join('')}</div>`;
+  }
+
+  // reviewSpaceBeside is the review space a dock shows beside (the Ticket tab of one, whose key it
+  // shows), whose reviewer Run Reviewer starts; '' for none.
+  function reviewSpaceBeside(v) {
+    const ws = v.docked && CB.ws && CB.ws.active(), mark = ws && typeof CB.ws.askSpace === 'function' ? CB.ws.askSpace(ws.path) : null;
+    return mark && mark.kind === 'review' && CB.askSpace && typeof CB.askSpace.runReviewer === 'function' ? ws.path : '';
   }
 
   // besideSpace reports whether a dock shows beside the workspace of its ticket (t), which Open
@@ -5242,6 +5326,7 @@
     start: d => startDialog(d.key),
     submit: d => submitDialog(d.key),
     review: d => startReview(d.path),
+    'run-reviewer': d => CB.askSpace.runReviewer(d.path),
     walkthrough: d => openWalkthrough(d.path),
     'dd-close': () => closeDrawer(),
     'dd-reload': (d, b) => { const v = viewOf(b); if (v) loadDrawer(v, true); },
@@ -5273,7 +5358,7 @@
   el.addEventListener('keydown', e => {
     if (e.key === 'Escape' && dr && !menuShown() && !inDrawer(e.target)) { e.preventDefault(); closeDrawer(); return; }
     if (e.key === 'Escape' && sp && !menuShown() && !inPanel(e.target)) { e.preventDefault(); closeSession(); return; }
-    if (e.key === 'Escape' && view === BOARD && narrowed() && !e.defaultPrevented && !menuShown() && !typing(e.target)) { e.preventDefault(); showEvery(); return; }
+    if (e.key === 'Escape' && view === BOARD && !reviewing() && narrowed() && !e.defaultPrevented && !menuShown() && !typing(e.target)) { e.preventDefault(); showEvery(); return; }
     const c = e.target.classList && e.target.classList.contains('bcard') ? e.target : null;
     if (!c || e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || !/^[jts]:/.test(c.dataset.id)) return;
     e.preventDefault();
@@ -5392,16 +5477,25 @@
   CB.on('dashboard', () => { settleStarting(); settleReveals(); settleMarks(); keepTitles(); refreshDrawer(); refreshSession(); planJira(); });
   // helpRow is a row of the help that the profile words, [keys, what they do] read as the help opens.
   const helpRow = row => ({ get 0() { return row()[0]; }, get 1() { return row()[1]; } });
-  const queued = () => dashutil.dashViews().includes(QUEUE);
-  CB.help.push(helpRow(() => (queued() ? ['T / B / Q', 'Dashboard: Today / Board / Queue'] : ['T / B', 'Dashboard: Today / Board'])), ['A', 'Dashboard: ask a question about how code works'],
+  // the views' keys and names, as the help lists those the profile has (dashutil.dashViews)
+  const VIEW_HELP = { [TODAY]: ['T', 'Today'], [BOARD]: ['B', 'Board'], [QUEUE]: ['Q', 'Queue'], [REVIEWS]: ['R', 'Reviews'] };
+  CB.help.push(helpRow(() => {
+    const views = dashutil.dashViews().map(v => VIEW_HELP[v]);
+    return [views.map(v => v[0]).join(' / '), `Dashboard: ${views.map(v => v[1]).join(' / ')}`];
+  }), ['A', 'Dashboard: ask a question about how code works'],
     helpRow(() => ['/', `Board: search the tickets${P.feature('jira') ? ', and Jira when no card matches' : ''}`]), ['Esc', 'Board: clear the search and the filter']);
 
   window.CB.dash = {
     show, hide, newTicketSession, refresh: poll, data: () => data,
     details: key => openDrawer(dashutil.parseTicketKey(key)), start: key => startDialog(key || ''), visible: () => !el.classList.contains('hidden'),
-    // the views: the one shown, 'today', 'board' or 'queue'; a switch, {filter, key}; the hosts of
-    // Today for today.js and of the Queue for queue.js (null before the frame exists); a tab's badge
+    // the views: the one shown, 'today', 'board', 'queue' or 'reviews'; a switch, {filter, key}; the
+    // hosts of Today for today.js, of the Queue for queue.js and of the Reviews for reviews.js (null
+    // before the frame exists); a tab's badge, Today's or the Reviews'
     view: () => view, setView, todayHost: () => (todayEl && el.contains(todayEl) ? todayEl : null), queueHost: () => (queueEl && el.contains(queueEl) ? queueEl : null), badge,
+    reviewsHost: () => (reviewsEl && el.contains(reviewsEl) ? reviewsEl : null),
+    // the Board's mode, 'implementation' or 'review', and a switch to one, which shows the Board; the
+    // host of the review board for reviewboard.js (null before the frame exists)
+    boardMode: mode, setBoardMode, reviewBoardHost: () => (rbEl && el.contains(rbEl) ? rbEl : null),
     // for the Agent tab's proposals: each answers {ok, text}; clean opens the Clean Up dialog
     startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key),
     // Clean Up from a ticket's workspace: the ticket a workspace's Clean Up is for ('' for none), and

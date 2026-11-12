@@ -99,6 +99,8 @@ func (p *prOps) writeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/github/run/rerun", p.o.handle(p.handleRunRerun))
 	mux.HandleFunc("POST /api/github/pr/review", p.o.handle(p.handlePRReview))
 	mux.HandleFunc("GET /api/github/target", p.o.handle(p.handleTarget))
+	mux.HandleFunc("POST /api/github/pr/thread/reply", p.o.handle(p.handleThreadReply))
+	mux.HandleFunc("POST /api/github/pr/thread/resolve", p.o.handle(p.handleThreadResolve))
 }
 
 // ---- requests
@@ -558,7 +560,10 @@ func (p *prOps) checkRepo(ctx context.Context, repo string) *writeDone {
 		return nil
 	}
 	err := fmt.Errorf("Workbench only writes to the repos of the pull requests it tracks and of the clones it works in; %s is neither", repo)
-	if scope.workspace {
+	switch {
+	case scope.tab:
+		err = fmt.Errorf("Workbench only writes to the repos of the pull requests it tracks, of the clones it works in and of this workspace; %s is none of them", repo)
+	case scope.workspace:
 		err = fmt.Errorf("From a workspace's Agent tab, Workbench only writes to that workspace's repos: those of the pull requests its ticket's ledger entry records and of the clones it works in; %s is neither", repo)
 	}
 	done := writeFail(http.StatusBadRequest, "", err)
@@ -566,12 +571,19 @@ func (p *prOps) checkRepo(ctx context.Context, repo string) *writeDone {
 }
 
 // writesTo reports whether Workbench writes to a repository from a card of scope: one it knows, or
-// for a workspace's card one of that workspace's, whatever its case.
+// for a workspace's card one of that workspace's, whatever its case; from a workspace's PRs tab
+// (tab), either.
 func (p *prOps) writesTo(ctx context.Context, scope writeScope, repo string) bool {
-	if !scope.workspace {
+	ours := func() bool {
+		return slices.ContainsFunc(p.workspaceRepos(ctx, scope.root), func(r string) bool { return strings.EqualFold(r, repo) })
+	}
+	switch {
+	case scope.tab:
+		return p.knownRepo(ctx, repo) || ours()
+	case !scope.workspace:
 		return p.knownRepo(ctx, repo)
 	}
-	return slices.ContainsFunc(p.workspaceRepos(ctx, scope.root), func(r string) bool { return strings.EqualFold(r, repo) })
+	return ours()
 }
 
 // gitHubOff refuses a write while GitHub is off (errGitHubOff, 503); nil while it is on.

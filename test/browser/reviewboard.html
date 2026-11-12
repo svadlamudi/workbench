@@ -1,0 +1,101 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the Board's Review mode, in a browser</title>
+<!-- The browser tests of the Board's Review mode (run.mjs runs it in headless Chrome): dashboard.js,
+     reviews.js and reviewboard.js with their helpers as they are, with stubs of what app.js gives
+     them, GET /api/dashboard answered with one ticket, GET /api/prs/reviews with
+     testdata/reviews/list.json and a PR merged a day ago (reads counted in READS, ?fresh=1 in
+     FRESH), GET /api/askspaces with the review space of ABC-14 (counted in SPACE_READS), POST
+     /api/askspaces recorded in POSTS, and the workspace strip, the ask spaces, the menus and the
+     clipboard recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES).
+     reviewboardcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/reviews.css">
+<link rel="stylesheet" href="../../web/reviewboard.css">
+<style>
+  #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="dash" class="hidden"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which reviewboardcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives the scripts.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, JSON.parse(JSON.stringify(v))); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+const REVIEW_SPACE = '/home/you/code/spaces/review-abc-14';
+window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged: [{
+  url: 'https://github.com/acme/web/pull/30', repo: 'acme/web', number: 30, title: 'PROJ-200: Cache the totals', author: 'erin', created: ago(9000), updated: ago(1440),
+  additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
+}] };
+window.MARKS = [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }];
+Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [] });
+window.DASHBOARD = { generatedAt: ago(0), refreshEvery: 0, epics: [], tickets: [], sessions: [], todo: { ok: true, checked: ago(2), issues: [] } };
+const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+async function api(path, params = {}) {
+  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  if (path === 'prs/reviews') {
+    READS++;
+    if (params.fresh) FRESH++;
+    return JSON.parse(JSON.stringify(LIST));
+  }
+  throw new Error('no route ' + path);
+}
+window.fetch = async (url, opts = {}) => {
+  const path = String(url);
+  if (path === '/api/askspaces' && !opts.method) { SPACE_READS++; return json(MARKS); }
+  if (!opts.method) return json({}); // what else the scripts read (dashutil's translit.json)
+  const body = JSON.parse(opts.body || '{}');
+  POSTS.push({ path, body });
+  return json({ kind: body.kind, key: body.key, path: '/home/you/code/spaces/review-' + String(body.key || 'x').toLowerCase(), project: '', new: true, results: [], prs: (body.urls || []).map(url => ({ url })) });
+};
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+  ws: { open: p => OPENED.push(p), markAsk: (p, m) => MARKED.push([p, m.kind]), isAsk: () => false, askSpace: () => null, active: () => null },
+  askSpace: { follow: async a => { FOLLOWED.push(a.path); }, runReviewer: async p => { RUNS.push(p); return 'review-run'; } },
+  menu: { openAt: (anchor, items) => MENUS.push(items) },
+  actions: { copyText: async (text, what) => { COPIES.push([text, what]); } },
+};
+</script>
+<!-- The profile the scripts read (web/profile.js): the example's, GitHub on -->
+<script src="../../web/profile.js"></script>
+<script>
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script src="../../web/reviewsutil.js"></script>
+<script src="../../web/reviewboardutil.js"></script>
+<script src="../../web/reviews.js"></script>
+<script src="../../web/reviewboard.js"></script>
+<script src="reviewboardcases.js"></script>
+</body></html>

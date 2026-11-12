@@ -269,3 +269,64 @@ test('a question reads a pull request\'s space only while GitHub is on, which fe
   P.set(OFF);
   assert.deepStrictEqual(u.wheres(), [u.MAIN, u.TICKET], 'GitHub off: no A pull request to pick');
 });
+
+// ---- a review space
+
+const WEB = 'https://github.com/acme/web/pull/12';
+// reviewAnswer is POST /api/askspaces's answer for ABC-12's review space of api#175 and web#12.
+const reviewAnswer = (fresh, results) => ({ kind: 'review', key: 'ABC-12', title: 'Retry the export', path: '/Users/me/code/spaces/review-abc-12', project: 'review-abc-12', new: fresh,
+  prs: [{ url: LINK, repo: 'acme/api', number: 175, title: 'Bound the token refresh', base: 'origin/main', fork: FORK, dir: 'api-175', head: HEAD },
+    { url: WEB, repo: 'acme/web', number: 12, title: 'Show the retry', base: 'origin/release/2', fork: '', dir: 'web-12', head: HEAD2 }],
+  trees: [{ name: 'api', dir: 'api-175', branch: 'main', head: HEAD }, { name: 'web', dir: 'web-12', branch: 'release/2', head: HEAD2 }],
+  results });
+
+test('names a ticket\'s review space and its PRs\' worktrees as reviewspace.go does, and refuses the keys it refuses', () => {
+  for (const c of names.reviews) {
+    assert.strictEqual(u.reviewName(c.key), c.name, c.key);
+    assert.strictEqual(u.reviewKey(c.key), c.name ? (c.canonical || c.key) : '', c.key);
+  }
+  for (const c of names.reviewDirs) assert.strictEqual(u.reviewDir(c.url), c.dir, c.url);
+  assert.strictEqual(u.reviewDir(LINK + '/files'), 'api-175');
+  assert.strictEqual(u.reviewDir('nope'), '');
+  assert.deepStrictEqual(['abc-12', ' proj2-7 ', 'nt-fix', 'nt-12', 'NT-FIX', ''].map(u.typedKey), ['ABC-12', 'PROJ2-7', 'nt-fix', 'NT-12', '', ''], 'typed: a Jira key in any case');
+});
+
+test('reads a review space\'s links out of what was pasted, and its request as reviewspace.go would take it', () => {
+  assert.deepStrictEqual(u.reviewLinks(`${LINK}/files\n  ${WEB}, acme/api#175\n\n`), { urls: [LINK, WEB], bad: [] });
+  assert.deepStrictEqual(u.reviewLinks([LINK, ' ', 'api#175']), { urls: [LINK], bad: ['api#175'] });
+  assert.deepStrictEqual(u.reviewRequest({ key: ' abc-12 ', urls: `${LINK}\n${WEB}` }), { body: { kind: 'review', key: 'ABC-12', urls: [LINK, WEB] } });
+  assert.deepStrictEqual(u.reviewRequest({ key: 'nt-fix-export', urls: [WEB] }), { body: { kind: 'review', key: 'nt-fix-export', urls: [WEB] } });
+  const many = Array.from({ length: 41 }, (_, i) => `https://github.com/acme/api/pull/${i + 1}`);
+  for (const [req, want] of [
+    [{ key: '', urls: [LINK] }, /Give the ticket's key/],
+    [{ key: '../x', urls: [LINK] }, /Give the ticket's key/],
+    [{ key: 'ABC-12', urls: '' }, /Paste the ticket's pull requests' links/],
+    [{ key: 'ABC-12', urls: `${LINK} https://github.com/acme/api/issues/3` }, /Not a pull request's link: https:\/\/github.com\/acme\/api\/issues\/3/],
+    [{ key: 'ABC-12', urls: many }, /41 pull requests, at most 40/],
+    [{ key: 'ABC-12', urls: [LINK, 'https://github.com/other/api/pull/175'] }, /would share the folder api-175/],
+  ]) assert.match(u.reviewRequest(req).message || '', want, JSON.stringify(req).slice(0, 60));
+  assert.match(u.reviewPlan(u.reviewRequest({ key: 'ABC-12', urls: [LINK, WEB] }), false), /^Start makes review-abc-12: 2 worktrees \(api-175, web-12\) at the PRs' heads/);
+  assert.match(u.reviewPlan(u.reviewRequest({ key: 'ABC-12', urls: [LINK] }), true), /^review-abc-12 is there: Start adds the PRs it lacks/);
+  assert.match(u.reviewPlan(null), /A worktree of each pull request/);
+});
+
+test('names a review space by its ticket and PRs: its tab\'s tooltip, its Default base, its first question, its outcome and its clean up', () => {
+  const a = reviewAnswer(true, [{ name: 'api-175', head: HEAD, outcome: 'created' }, { name: 'web-12', head: HEAD2, outcome: 'created' }]);
+  const s = u.spaceOf(a);
+  assert.deepStrictEqual([s.kind, s.key, s.name, s.repos, s.prs.map(p => `${p.ref} ${p.dir} ${p.base} ${u.short(p.fork)}`)],
+    ['review', 'ABC-12', 'review-abc-12', ['api-175', 'web-12'], ['api#175 api-175 origin/main 9f8e7d6', 'web#12 web-12 origin/release/2 ']]);
+  assert.strictEqual(u.tip(a), 'Review space: ABC-12 “Retry the export”, 2 pull requests: api#175 and web#12');
+  const lots = { ...a, prs: Array.from({ length: 8 }, (_, i) => ({ url: `https://github.com/acme/api/pull/${i + 1}`, dir: `api-${i + 1}` })) };
+  assert.strictEqual(u.tip(lots), 'Review space: ABC-12 “Retry the export”, 8 pull requests: api#1, api#2, api#3, api#4, api#5, api#6 and 2 more');
+  assert.strictEqual(u.tip({ kind: 'review', path: '/w/review-abc-12' }), 'Review space: review-abc-12, 0 pull requests');
+  assert.strictEqual(u.defaultNote(a), 'where each PR forked from its base');
+  assert.strictEqual(u.reviewNote(a), 'This workspace holds the pull requests of ABC-12, “Retry the export”, each checked out at its head: api#175 “Bound the token refresh” in api-175/, '
+    + 'compared with origin/main at 9f8e7d6; web#12 “Show the retry” in web-12/, compared with origin/release/2. Give me a short overview of what they change together and how, then I\'ll ask about the details.');
+  assert.strictEqual(u.outcomeText(a), 'Made review-abc-12: api-175 and web-12 at their PRs\' heads');
+  assert.strictEqual(u.outcomeText(reviewAnswer(false, [{ name: 'api-175', head: HEAD2, outcome: 'updated' }, { name: 'web-12', head: HEAD2, outcome: 'kept', note: 'has uncommitted changes' },
+    { name: 'db-3', outcome: 'created', head: HEAD }, { name: 'ui-4', outcome: 'failed', note: 'cannot fetch' }])),
+  'review-abc-12: db-3 added, api-175 brought to their PRs\' latest heads; web-12 has uncommitted changes, so it stays at 5d6e7f8; ui-4 failed: cannot fetch');
+  assert.strictEqual(u.outcomeText(reviewAnswer(false, [{ name: 'api-175', head: HEAD, outcome: 'current' }])), 'review-abc-12 is up to date');
+  assert.match(u.cleanupText(a), /^Removes the worktrees of api-175 and web-12 with git worktree remove, the refs of the PRs' heads Workbench fetched \(but one another space holds still\), then the folder\. /);
+  assert.strictEqual(u.whereOf(a.path, a, ''), 'ABC-12\'s PRs');
+});

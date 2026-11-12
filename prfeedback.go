@@ -27,7 +27,8 @@ package main
 // which then reads no GitHub, find or not, still names the PRs the ledger records.
 //
 // Nothing here writes to GitHub: no reply, no resolve, no review, no PR edit, and the round tells the
-// agent to write nothing there either. The items' words are the reviewers': the page renders them
+// agent to write nothing there either. The PRs tab's Reply and Resolve go through the GitHub write
+// gate (ghthread.go). The items' words are the reviewers': the page renders them
 // through its sanitizing Markdown, and the feedback file quotes them as data.
 
 import (
@@ -73,6 +74,7 @@ const (
 const (
 	prWorkspaceTicket = "ticket" // a ticket's space, <spaces_dir>/<KEY>, a no-ticket item's too
 	prWorkspacePR     = "pr"     // a PR space, <spaces_dir>/pr-<repo>-<n>
+	prWorkspaceReview = "review" // a review space, <spaces_dir>/review-<key>: others' PRs of a ticket, a worktree each
 )
 
 // GitHub's words for review states, a comment of a review not submitted, a thread's side of the
@@ -134,8 +136,8 @@ const prThreadsQuery = `query($owner: String!, $repo: String!, $number: Int!, $a
 // entry.
 type prWorkspace struct {
 	Path     string            `json:"workspace"`
-	Kind     string            `json:"kind"`    // prWorkspaceTicket, prWorkspacePR, or "" for a workspace of no PRs
-	Key      string            `json:"key"`     // a ticket space's ticket
+	Kind     string            `json:"kind"`    // prWorkspaceTicket, prWorkspacePR, prWorkspaceReview, or "" for a workspace of no PRs
+	Key      string            `json:"key"`     // a ticket space's ticket, a review space's
 	Title    string            `json:"title"`   // the ticket's title (ticketTitle), which the PR announcement names it by
 	Session  string            `json:"session"` // the ticket's Claude session in the terminals, which Send to agent goes to; "" for none, when a send resumes its conversation or starts one
 	PRs      []string          `json:"prs"`
@@ -332,11 +334,22 @@ func (p *prOps) workspacePRsOf(path string) prWorkspace {
 
 // workspaceOf is the workspace at path as the PR routes see it: a ticket's space, <spaces_dir>/<KEY>
 // of a ticket the ledger has, with its repos and the ticket of each PR the ledger records (claims,
-// by address in lower case); a PR space, with its worktree and PR; else a workspace of no PRs.
+// by address in lower case); a PR space, with its worktree and PR; a review space, with its ticket
+// and a worktree per PR, as its marker has them, each repo named by its folder; else a workspace of
+// no PRs.
 func (p *prOps) workspaceOf(path string) (prWorkspace, map[string]string) {
 	w := prWorkspace{Path: path, PRs: []string{}, Heads: map[string]prHead{}, Recorded: []prRecorded{}}
 	spaces := filepath.Clean(p.o.s.cfg.spacesDir())
 	if filepath.Dir(path) != spaces {
+		return w, nil
+	}
+	if key, prs, ok := reviewSpacePRs(spaces, path); ok {
+		w.Kind, w.Key, w.repos = prWorkspaceReview, key, map[string]ledgerRepo{}
+		for _, pr := range prs {
+			if validPRURL(pr.URL) && pr.Dir != "" && filepath.IsLocal(pr.Dir) {
+				w.repos[pr.Dir] = ledgerRepo{Worktree: filepath.Join(path, pr.Dir), PR: pr.URL}
+			}
+		}
 		return w, nil
 	}
 	if mark, ok := askspaceRoot(spaces, path); ok {

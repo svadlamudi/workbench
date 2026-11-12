@@ -470,6 +470,17 @@
     run: () => quiet(CB.askSpace.openPR()),
   });
   command({
+    id: 'ws.openReview', title: 'Open Review Workspace…', subtitle: 'A ticket\'s pull requests, a worktree each, beside an agent that answers questions about them', icon: 'pr',
+    keywords: ['pull request', 'github', 'review', 'ask', 'space', 'ticket'], effect: 'dialog', when: () => has(CB.askSpace, 'openReview') && wbprofile.feature('github'),
+    run: () => quiet(CB.askSpace.openReview()),
+  });
+  command({
+    id: 'ws.runReviewer', title: 'Run Reviewer', subtitle: ctx => `Claude reviews ${(askOf(wsOf(ctx)) || {}).key || base(wsOf(ctx))}'s PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, icon: 'pr',
+    keywords: ['review', 'pull request', 'claude', 'reviewer', 'ask space'],
+    when: ctx => workspaceShown(ctx) && (askOf(wsOf(ctx)) || {}).kind === 'review' && has(CB.askSpace, 'runReviewer'), suggest: { workspace: 70 },
+    run: ctx => quiet(CB.askSpace.runReviewer(wsOf(ctx))),
+  });
+  command({
     id: 'ws.cleanUp', title: 'Clean Up Space…', subtitle: ctx => `Remove ${base(wsOf(ctx))}'s worktrees and its folder; the clones stay`, icon: 'folder', keywords: ['ask space', 'remove', 'worktree'],
     effect: 'dialog', when: ctx => workspaceShown(ctx) && !!askOf(wsOf(ctx)) && has(CB.askSpace, 'cleanUp'),
     run: ctx => quiet(CB.askSpace.cleanUp(wsOf(ctx))),

@@ -37,7 +37,7 @@ import (
 // the task's own, an unknown kind; a link written in the text the answer left out is added. A
 // failure, or no answer within tidyTimeout, answers 502 {error}, and the page keeps the task as
 // typed. What a call cost counts in the overseer's spend: <config dir>/agent/tidy.jsonl keeps the
-// costs of the last agentSpendDays days.
+// costs of the last agentSpendDays days, a review comment's rewording's too (reviewreword.go).
 
 const (
 	tidyTimeout          = 20 * time.Second
@@ -207,27 +207,52 @@ func (a *agents) handleTidy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// tidyRun asks the tidying claude: no tools, no MCP servers, no conversation kept, task_model at
-// tidyEffort, tidyRules as its whole system prompt, at most tidyTimeout.
+// tidyRun asks the tidying claude: task_model at tidyEffort, tidyRules as its whole system prompt,
+// at most tidyTimeout.
 func (a *agents) tidyRun(ctx context.Context, prompt string) (walkResult, error) {
-	cfg := a.s.cfg
-	j := &walkJob{id: randomHex(8), kind: "tidy", cancel: func() {}, changed: make(chan struct{})}
-	argv := slices.Concat(a.launch, cfg.agentCmd(), tidyArgs(cfg.taskModel(), prompt))
-	return runClaude(ctx, j, claudeRun{argv: argv, dir: a.tidyDir(), env: a.env, timeout: a.tidyTimeout, started: "Tidying the task"})
+	return a.textRun(ctx, textCall{kind: "tidy", started: "Tidying the task", model: a.s.cfg.taskModel(), effort: tidyEffort, rules: tidyRules,
+		prompt: prompt, timeout: a.tidyTimeout})
 }
 
-// tidyArgs is the tidying claude's command line: print mode streaming JSON, which runClaude reads,
-// no session kept, nothing it may use (--tools "", --permission-mode dontAsk, no MCP server), the
-// model at tidyEffort, and tidyRules in place of claude's own system prompt. The prompt goes after
-// --.
-func tidyArgs(model, prompt string) []string {
+// textCall is one short call of claude that reads text and answers text: what it is for (kind,
+// started its first status), the model ("" for claude's own) and effort, its whole system prompt,
+// the message, and how long it may take.
+type textCall struct {
+	kind, started, model, effort, rules, prompt string
+	timeout                                     time.Duration
+}
+
+// textRun asks claude once, as tidying a task and rewording a review comment (reviewreword.go) do:
+// no tools, no MCP servers, no conversation kept, in tidyDir, which loads no project's CLAUDE.md or
+// memory.
+func (a *agents) textRun(ctx context.Context, c textCall) (walkResult, error) {
+	if c.model != "" && !modelRe.MatchString(c.model) {
+		return walkResult{}, fmt.Errorf("%q is not a model name", c.model)
+	}
+	j := &walkJob{id: randomHex(8), kind: c.kind, cancel: func() {}, changed: make(chan struct{})}
+	argv := slices.Concat(a.launch, a.s.cfg.agentCmd(), textArgs(c.model, c.effort, c.rules, c.prompt))
+	return runClaude(ctx, j, claudeRun{argv: argv, dir: a.tidyDir(), env: a.env, timeout: c.timeout, started: c.started})
+}
+
+// tidyArgs is the tidying claude's command line (textArgs).
+func tidyArgs(model, prompt string) []string { return textArgs(model, tidyEffort, tidyRules, prompt) }
+
+// textArgs is the command line of a call textRun makes: print mode streaming JSON, which runClaude
+// reads, no session kept, nothing it may use (--tools "", --permission-mode dontAsk, no MCP server),
+// the model, unless claude's own, at the effort, and rules in place of claude's own system prompt.
+// The prompt goes after --.
+func textArgs(model, effort, rules, prompt string) []string {
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--permission-mode", "dontAsk",
-		"--strict-mcp-config", "--tools", "", "--model", model}
-	return append(append(args, effortArgs(tidyEffort)...), "--system-prompt", tidyRules, "--", prompt)
+		"--strict-mcp-config", "--tools", ""}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return append(append(args, effortArgs(effort)...), "--system-prompt", rules, "--", prompt)
 }
 
-// tidyDir is where the tidying claude runs: the config file's directory, which is no project and so
-// loads no project's CLAUDE.md or memory; ticket_cwd on a server without a config file.
+// tidyDir is where the claude of textRun runs, the tidying one's among them: the config file's
+// directory, which is no project and so loads no project's CLAUDE.md or memory; ticket_cwd on a
+// server without a config file.
 func (a *agents) tidyDir() string {
 	if a.s.cfg.path != "" {
 		if dir := filepath.Dir(a.s.cfg.path); isDir(dir) {
@@ -601,7 +626,8 @@ func (a *agents) tidyCosts() []agentTidyCost {
 	return a.tidied
 }
 
-// noteTidy records what tidying a task cost: in memory, for the spend, and in tidy.jsonl.
+// noteTidy records what a call of textRun cost, tidying a task or rewording a review comment: in
+// memory, for the spend, and in tidy.jsonl.
 func (a *agents) noteTidy(at time.Time, cost float64) {
 	if cost <= 0 {
 		return

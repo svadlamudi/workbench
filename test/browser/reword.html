@@ -1,0 +1,110 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: Reword… of review comments, in a browser</title>
+<!-- The browser tests of Reword… (run.mjs runs it in headless Chrome): web/review.js and
+     reviewutil.js as they are, with what app.js and editor.js give them (window.CB, S, toast,
+     #modalBack), a review tab's thread drawn as the tab draws it (#thread: the cards of CB.reviews.cardOf
+     with the workspace, drawn again on cb:reviews and cb:reword, their buttons running CB.reviews.act),
+     and the review routes answered by fetch from REVIEW, the reword route as each case says
+     (REWORDS). rewordcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/review.css">
+<style>.hidden { display: none !important; } #thread { width: 640px; }</style>
+</head><body>
+<div id="thread" class="cb-rv-thread" style="position: static"></div>
+<div id="menu" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which rewordcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget (run.mjs) draws one animation frame, at load, and none
+// after: a frame is a timer here, as review.js waits for one to give the keyboard away.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+  confirm: () => Promise.resolve(true),
+};
+const WS = '/ws/review-abc-12';
+window.S = { pid: 'p1', projects: [{ id: 'p1', path: WS, name: 'review-abc-12' }] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+
+// The review as the server keeps it, and the calls made: each route's body, by its path.
+const at = '2026-11-12T09:00:00Z';
+const draft = (id, start, body, more = {}) => ({ id, file: 'svc-175/pkg/x.go', side: 'new', start, end: start, anchor: 'x', body, status: 'draft', round: 0, created: at, updated: at, ...more });
+window.REVIEW = { workspace: WS, key: 'ABC-12', round: 1, rounds: [], edited: [], comments: [
+  draft('r1', 12, 'Blocking: this retries forever, consider perhaps adding a cap.', { author: 'reviewer' }),
+  draft('r2', 30, 'Nit: the name could maybe be clearer.', { author: 'reviewer' }),
+  draft('u1', 40, 'Why here?'),
+  draft('s1', 50, 'Sent already.', { status: 'submitted', round: 1 }),
+] };
+window.CALLS = [];
+// REWORDS answers the reword route: each call takes the next answer, {text}, {status, error}, or
+// 'wait' to answer only once RELEASE(text) is called (or the call is cancelled)
+window.REWORDS = [];
+window.WAITING = [];
+window.RELEASE = text => { const w = WAITING.shift(); if (w) w(text); };
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+window.fetch = async (url, opts = {}) => {
+  const path = String(url).replace(/^\/api\//, '').replace(/\?.*$/, ''), body = opts.body ? JSON.parse(opts.body) : null;
+  CALLS.push({ path, body, signal: opts.signal || null });
+  if (path === 'reviews') return json(200, REVIEW);
+  if (path === 'reviews/comments/update') {
+    REVIEW = { ...REVIEW, comments: REVIEW.comments.map(c => (c.id === body.id ? { ...c, body: body.body ?? c.body, updated: new Date().toISOString() } : c)) };
+    return json(200, REVIEW.comments.find(c => c.id === body.id));
+  }
+  if (path === 'reviews/comments/reword') {
+    const a = REWORDS.shift() || { text: 'Reworded.' };
+    if (a === 'wait') {
+      const text = await new Promise((resolve, reject) => {
+        WAITING.push(resolve);
+        if (opts.signal) opts.signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+      });
+      return json(200, { text });
+    }
+    return a.status ? json(a.status, { error: a.error }) : json(200, a);
+  }
+  return json(404, { error: 'no route ' + path });
+};
+</script>
+<!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/editorutil.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/review.js"></script>
+<script>
+// The thread a review tab shows of r1, r2 and u1: their cards (CB.reviews.cardOf with the
+// workspace), drawn again as the review or a rewording changes, or in place of a card the edit box
+// EDITED records (the tab's editComment), its buttons run as the tab runs them (CB.reviews.act).
+window.EDITED = [];
+window.SHOWN = new Set(['r1', 'r2', 'u1']);
+const thread = document.getElementById('thread');
+window.drawThread = () => {
+  const st = CB.reviews.state(WS);
+  thread.replaceChildren(...(st ? st.comments : []).filter(c => SHOWN.has(c.id)).map(c => CB.reviews.cardOf(c, WS)));
+};
+CB.on('reviews', drawThread);
+CB.on('reword', drawThread);
+thread.addEventListener('click', e => {
+  const b = e.target.closest('button[data-c]'), card = b && b.closest('.cb-cm[data-id]');
+  const c = card && CB.reviews.state(WS).comments.find(x => x.id === card.dataset.id);
+  if (c) CB.reviews.act(WS, c, b.dataset.c, (x, proposed) => EDITED.push({ id: x.id, proposed: proposed || null }), b);
+});
+</script>
+<script src="rewordcases.js"></script>
+</body></html>

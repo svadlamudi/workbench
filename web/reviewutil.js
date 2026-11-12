@@ -6,7 +6,8 @@
 // review comments (GET /api/reviews): their lines on the diff's sides, the spots of those on QA
 // captures (the Artifacts tool's), the words of those on a ticket's docs (the Plan tab's and the
 // Report's), the kinds of feedback a round carries, threads, counts, the change's unified diff, the
-// Submit Review… dialog and the review bars' buttons.
+// Submit Review… dialog and the review bars' buttons, in a review space Submit to GitHub…, its
+// drafts as reviews of others' pull requests, and Reword…, a draft rewritten by Claude.
 // No DOM and no Monaco, so the node tests load it. It loads before app.js.
 
 // changeStops turns /api/changes files into one stop per changed line run, in path and line order.
@@ -1296,6 +1297,194 @@ const reviewutil = (() => {
     return `Send round ${q.n} to the agent now, without waiting for its terminal to be idle and quiet`;
   }
 
+  // ---- Submit to GitHub…: a review space's drafts as reviews of others' PRs
+
+  // The events of a review on GitHub, as POST /api/reviews/github takes them, with their words; and
+  // what GitHub refuses on the user's own PR, as ghwrite.go's ghReviewWords has it.
+  const GH_COMMENT = 'comment', GH_APPROVE = 'approve', GH_REQUEST_CHANGES = 'request_changes';
+  const GH_EVENTS = [[GH_COMMENT, 'Comment'], [GH_APPROVE, 'Approve'], [GH_REQUEST_CHANGES, 'Request changes']];
+  const GH_OWN = { [GH_APPROVE]: 'approve', [GH_REQUEST_CHANGES]: 'request changes on' };
+
+  // githubRef names a PR of a review space as GitHub does: OWNER/NAME#N.
+  const githubRef = pr => `${String((pr && pr.repo) || '')}#${(pr && pr.number) || ''}`;
+
+  // isGitHubDraft reports whether a comment is a draft Submit to GitHub… posts: on lines of code, never
+  // sent, not outdated.
+  const isGitHubDraft = c => isLines(c) && c.status === 'draft' && !c.round;
+
+  // githubGroups groups a review space's drafts by PR (prs, its marker's, in their order: {url, repo,
+  // number, title, dir}), a draft going to the PR whose folder holds its file: {groups: [{url, ref,
+  // title, dir, drafts}], other}, every PR a group (a PR without drafts may still be approved), its
+  // drafts by file and line; other the drafts no PR takes, on captures, documents or files of no PR's
+  // folder.
+  function githubGroups(comments, prs) {
+    const groups = list(prs).filter(p => p && p.url && p.dir).map(p => ({ url: p.url, ref: githubRef(p), title: String(p.title || ''), dir: String(p.dir), drafts: [] }));
+    const other = [];
+    for (const c of list(comments)) {
+      if (!c || c.status !== 'draft' || c.round) continue;
+      const g = isGitHubDraft(c) ? groups.find(x => String(c.file || '').startsWith(x.dir + '/')) : null;
+      if (g) g.drafts.push(c); else other.push(c);
+    }
+    for (const g of groups) g.drafts.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) || (a.side === b.side ? 0 : a.side === 'new' ? -1 : 1) || a.start - b.start);
+    return { groups, other };
+  }
+
+  // githubStart is what the dialog starts with: every draft ticked, each PR's event a comment and its
+  // body empty. {picked: Set of ids, events: Map url → event, bodies: Map url → text}.
+  function githubStart(groups) {
+    return { picked: new Set(list(groups).flatMap(g => g.drafts.map(c => c.id))), events: new Map(list(groups).map(g => [g.url, GH_COMMENT])), bodies: new Map(list(groups).map(g => [g.url, ''])) };
+  }
+
+  // githubEvents are a PR's choices of event, {value, label, disabled, title}: on the user's own PR
+  // (own), approving and requesting changes are off, as GitHub refuses them.
+  function githubEvents(own = false) {
+    return GH_EVENTS.map(([value, label]) => {
+      const off = !!own && !!GH_OWN[value];
+      return { value, label, disabled: off, title: off ? `GitHub does not let you ${GH_OWN[value]} your own pull request` : '' };
+    });
+  }
+
+  // githubPRPlan is what a PR's review does with the choices made (choice, githubStart's) and what GET
+  // /api/reviews/github planned for it (plan, null while unread): {going, ticked, inline, folded,
+  // why}. It goes with drafts ticked, or an event other than a comment, or a body; inline and folded
+  // count the drafts ticked that go on the diff and into the body (null while the plan is unread, all
+  // inline where the plan names none); why says what keeps it from going: GitHub not read or the PR
+  // closed, its head moved since the space took it, an approval or a request for changes on your own
+  // PR, a comment or a request for changes with neither words nor drafts.
+  function githubPRPlan(group, choice, plan = null) {
+    const g = group || { drafts: [] }, ch = choice || {}, picked = ch.picked || new Set();
+    const ticked = list(g.drafts).filter(c => picked.has(c.id)).map(c => c.id);
+    const event = (ch.events && ch.events.get(g.url)) || GH_COMMENT, body = String((ch.bodies && ch.bodies.get(g.url)) || '').trim();
+    const going = ticked.length > 0 || event !== GH_COMMENT || !!body;
+    const folds = new Set(list(plan && plan.folded));
+    const folded = plan ? ticked.filter(id => folds.has(id)).length : null, inline = plan ? ticked.length - folded : null;
+    let why = '';
+    if (going && plan && plan.error) why = plan.error;
+    else if (going && plan && plan.moved) why = `Its head moved since this space took it (${String(plan.head || '').slice(0, 7)}, now ${String(plan.moved).slice(0, 7)}): open the review space again to bring it up to date first`;
+    else if (going && plan && plan.own && GH_OWN[event]) why = `GitHub does not let you ${GH_OWN[event]} your own pull request`;
+    else if (going && event !== GH_APPROVE && !body && !ticked.length) why = 'Write a few words: a review that comments or requests changes needs words or comments';
+    return { going, ticked, event, body, inline, folded, why };
+  }
+
+  // githubCountText words what a PR's review carries: its drafts inline and folded into its body, or
+  // that GitHub is being read for it.
+  function githubCountText(p) {
+    if (!p || !p.going) return 'Left out: tick drafts, pick an event or write a few words';
+    if (!p.ticked.length) return 'No drafts: the review alone';
+    if (p.inline == null) return `${plural(p.ticked.length, 'draft')}: reading the diff on GitHub…`;
+    const parts = [];
+    if (p.inline) parts.push(`${p.inline.toLocaleString()} inline`);
+    if (p.folded) parts.push(`${p.folded.toLocaleString()} outside the diff, folded into the body`);
+    return parts.join(' · ');
+  }
+
+  // githubBody is what Submit to GitHub… posts (POST /api/reviews/github, the workspace aside): the
+  // drafts ticked of the PRs going without a why, and a review of each: {ids, reviews: [{url, event,
+  // body}]}, plans by PR address (GET /api/reviews/github's).
+  function githubBody(groups, choice, plans = new Map()) {
+    const ids = [], reviews = [];
+    for (const g of list(groups)) {
+      const p = githubPRPlan(g, choice, plans.get(g.url) || null);
+      if (!p.going || p.why) continue;
+      ids.push(...p.ticked);
+      reviews.push({ url: g.url, event: p.event, body: p.body });
+    }
+    return { ids, reviews };
+  }
+
+  // githubOutcomes reads POST /api/reviews/github's answer, or its refusal with its status: a toast
+  // per PR, {url, ok, text}, refs naming each PR by address; one {ok: false, text} for a refusal of the
+  // whole, unknown where the request got no answer, which may have posted all the same.
+  function githubOutcomes(j, status, { error = '', refs = new Map() } = {}) {
+    if (status !== 200 || !j) {
+      if (!status) return [{ ok: false, unknown: true, url: '', text: `Workbench did not answer (${error || 'no answer'}): the reviews may have been posted all the same; look on GitHub` }];
+      return [{ ok: false, url: '', text: String((j && j.error) || error || `HTTP ${status}`) }];
+    }
+    const done = { [GH_APPROVE]: 'Approved', [GH_REQUEST_CHANGES]: 'Requested changes on', [GH_COMMENT]: 'Reviewed' };
+    return list(j.results).map(r => {
+      const name = refs.get(r.url) || r.url;
+      if (!r.ok) return { ok: false, url: r.url, text: `${name}: ${r.error || 'not posted'}` };
+      const parts = [];
+      if (r.posted) parts.push(`${plural(r.posted, 'comment')} inline`);
+      if (r.folded) parts.push(`${r.folded.toLocaleString()} in its body`);
+      return { ok: true, url: r.url, reviewURL: r.review_url || r.url, text: `${done[r.event] || done[GH_COMMENT]} ${name}${parts.length ? `: ${parts.join(', ')}` : ''}` };
+    });
+  }
+
+  // githubButton is what the Changes view's review bar shows in a review space, Submit to GitHub… in
+  // place of Submit Review…: a badge of the drafts on the space's PRs, primary while there are any,
+  // its title saying what it does. {label, badge, primary, title}.
+  function githubButton(state, prs) {
+    const { groups } = githubGroups(state && state.comments, prs), n = groups.reduce((x, g) => x + g.drafts.length, 0);
+    const on = groups.filter(g => g.drafts.length).map(g => g.ref);
+    return { label: 'Submit to GitHub…', badge: n, primary: n > 0,
+      title: n ? `Post your ${plural(n, 'draft comment')} to GitHub as a review of ${on.length === 1 ? on[0] : `each of ${on.length} pull requests`} (asks first: pick the drafts, the event and the words)`
+        : 'Submit to GitHub…: review the space\'s pull requests on GitHub, approve or request changes' };
+  }
+
+  // ---- Reword…: a draft's words rewritten by Claude (POST /api/reviews/comments/reword)
+
+  // REWORD_PRESETS are the ways Reword… offers at a click, each with the instruction the route is
+  // sent; REWORD_MAX is the most bytes an instruction may have, as the server takes it.
+  const REWORD_PRESETS = [
+    { id: 'shorter', label: 'Shorter', instruction: 'Make it shorter: keep the point and what to change, cut the rest.' },
+    { id: 'softer', label: 'Softer', instruction: 'Make it softer: friendlier and less absolute, the same point and the same ask.' },
+    { id: 'direct', label: 'More direct', instruction: 'Make it more direct: say what is wrong and what to do about it, without hedging.' },
+    { id: 'question', label: 'As a question', instruction: 'Turn it into a question to the author that makes the same point.' },
+    { id: 'voice', label: 'In my voice (plain, no AI tone)', instruction: 'Rewrite it in my voice: plain and brief, as a colleague would type it, with no AI tone: no filler, no flattery, no headings or bullet lists it does not need.' },
+  ];
+  const REWORD_MAX = 1024;
+  const utf8Bytes = s => new TextEncoder().encode(s).length;
+
+  // rewordable reports whether Reword… is offered on a comment: a draft on lines of code, never sent
+  // nor posted to GitHub. agentDrafts are those an agent wrote, which Reword Reviewer Drafts… takes.
+  const rewordable = c => isLines(c) && c.status === 'draft' && !c.round && !c.github;
+  const agentDrafts = comments => list(comments).filter(c => c && rewordable(c) && !!authorOf(c));
+
+  // rewordAsk is what Reword… sends for a preset (its id, or none) and the words typed: {instruction,
+  // label}, the preset's instruction and the words on a line of their own, the label naming them for
+  // the card; or {error} for neither, or more than REWORD_MAX bytes.
+  function rewordAsk(presetId, text) {
+    const p = REWORD_PRESETS.find(x => x.id === presetId), words = String(text || '').trim();
+    const instruction = [p ? p.instruction : '', words].filter(Boolean).join('\n');
+    if (!instruction) return { error: 'Pick a way to reword it, or say how' };
+    const bytes = utf8Bytes(instruction);
+    if (bytes > REWORD_MAX) return { error: `That is ${bytes.toLocaleString()} bytes to say how: at most ${REWORD_MAX.toLocaleString()}` };
+    const said = words.length > 40 ? `“${words.slice(0, 39).trimEnd()}…”` : `“${words}”`;
+    return { instruction, label: p && words ? `${p.label}, ${said}` : p ? p.label : said };
+  }
+
+  // A draft's rewording, as the page stages it: {state: 'running', 'ready' or 'failed', label, from
+  // (the body it rewords), text (ready), error (failed)}. stagedFresh reports whether a proposal still
+  // fits its comment: the comment's words are those it reworded; stageSig is what a card shows of it,
+  // which redraws the card as it changes.
+  const stagedFresh = (s, c) => !!s && !!c && s.from === c.body;
+  const stageSig = s => (s ? [s.state, s.label, String(s.text || '').length, s.error || ''].join(':') : '');
+
+  // rewordCounts counts a workspace's rewordings by state; rewordText says them, as Reword Reviewer
+  // Drafts… shows them: "2 ready · 1 rewording · 1 failed", '' for none.
+  function rewordCounts(staged) {
+    const n = { running: 0, ready: 0, failed: 0 };
+    for (const s of list(staged)) if (s && s.state in n) n[s.state]++;
+    return n;
+  }
+  const rewordText = n => [n.ready && `${n.ready.toLocaleString()} ready`, n.running && `${n.running.toLocaleString()} rewording`, n.failed && `${n.failed.toLocaleString()} failed`].filter(Boolean).join(' · ');
+
+  // eachLimited runs fn on each item, at most limit at once, in their order; it resolves once all
+  // are done, with what each resolved to (null for one that threw).
+  async function eachLimited(items, limit, fn) {
+    const all = list(items), out = new Array(all.length).fill(null);
+    let next = 0;
+    const worker = async () => {
+      while (next < all.length) {
+        const i = next++;
+        try { out[i] = await fn(all[i], i); } catch { out[i] = null; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, all.length)) }, worker));
+    return out;
+  }
+
   // ---- keys
 
   // reviewKey names the review tab action a keydown runs, or null: X/Y toggle the reviewed mark of
@@ -1370,6 +1559,9 @@ const reviewutil = (() => {
     UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied,
     submitButton, sendNowTitle, MEDIA, MEDIA_WORDS, isMedia, spotPixels, clockText, spotLabel, frameLabel, mediaPlace, DOC, isDoc, isLines, KIND_PLAN, KIND_CODE,
     KIND_MEDIA, KIND_REPORTS, KINDS, KIND_WORDS, KIND_ON, PLAN_WORDS, CODE_WORDS, REPORTS_WORDS, commentKind, docPlace, docLabel,
+    GH_COMMENT, GH_APPROVE, GH_REQUEST_CHANGES, githubRef, isGitHubDraft, githubGroups, githubStart, githubEvents, githubPRPlan, githubCountText,
+    githubBody, githubOutcomes, githubButton, REWORD_PRESETS, REWORD_MAX, rewordable, agentDrafts, rewordAsk, stagedFresh, stageSig, rewordCounts,
+    rewordText, eachLimited,
   };
 })();
 

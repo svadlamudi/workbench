@@ -114,7 +114,7 @@ globalThis.CB = {
   reviewMode: { start: call('reviewMode.start'), submit: call('reviewMode.submit'), sendNow: call('reviewMode.sendNow') },
   reviews: { available: () => true, state: () => (ui.queued ? { rounds: [{ n: 1, queuedAt: '2026-10-29T10:00:00Z' }] } : { rounds: [] }), editorTarget: () => ({ start: 1 }) },
   pullMain: { applies: p => ui.pull && p === SPACE.path, open: call('pullMain.open') },
-  askSpace: { openPR: call('askSpace.openPR'), openMain: call('askSpace.openMain'), cleanUp: call('askSpace.cleanUp') },
+  askSpace: { openPR: call('askSpace.openPR'), openMain: call('askSpace.openMain'), cleanUp: call('askSpace.cleanUp'), openReview: call('askSpace.openReview'), runReviewer: call('askSpace.runReviewer') },
   walk: { generate: call('walk.generate') },
   prs: { feedback: call('prs.feedback'), next: call('prs.next'), prev: call('prs.prev') },
   find: { open: call('find.open') },
@@ -299,6 +299,24 @@ test('over the Dashboard, the commands of the workspace hidden under it do not a
   assert.ok(applies('ws.cleanUp', ctx('workspace')) && applies('ws.close', ctx('workspace')), 'beside it they do');
   ui.active = SPACE.path;
   assert.ok(applies('workspace.pullMain', ctx('workspace')));
+});
+
+test('a review space\'s commands: Open Review Workspace… anywhere while GitHub is on, Run Reviewer beside a review space', () => {
+  const REVIEW = HOME + '/spaces/review-abc-12';
+  ASKS[REVIEW] = { kind: 'review', path: REVIEW, key: 'ABC-12', prs: [{ url: 'https://github.com/acme/api/pull/175', dir: 'api-175' }] };
+  try {
+    assert.ok(applies('ws.openReview', ctx('board')) && applies('ws.openReview', ctx('workspace')));
+    ui.active = PR.path;
+    assert.ok(!applies('ws.runReviewer', ctx('workspace')), 'not in a PR space');
+    ui.active = REVIEW;
+    assert.ok(applies('ws.runReviewer', ctx('workspace')) && !applies('ws.runReviewer', ctx('board')), 'beside the review space, not over the Board');
+    assert.match(pal.row('ws.runReviewer', ctx('workspace')).subtitle, /^Claude reviews ABC-12's PRs in a terminal at the space's root \(the built-in reviewer prompt\)$/);
+    cmd('ws.openReview').run(ctx('workspace'));
+    cmd('ws.runReviewer').run(ctx('workspace'));
+    assert.deepStrictEqual(calls, [['askSpace.openReview'], ['askSpace.runReviewer', REVIEW]]);
+  } finally {
+    delete ASKS[REVIEW];
+  }
 });
 
 test('Find in files: “…”, beside a workspace, a fallback of the Ask section that opens Find in Files on the words typed', () => {

@@ -42,7 +42,7 @@ func main() {
 	printPassword := flag.Bool("print-password", false, "print the login password and exit")
 	checkConfig := flag.Bool("check-config", false, "check the config and the profile beside it, print ok or each problem, and exit")
 	printConfig := flag.Bool("print-config", false, "print every setting in effect as JSON, each with where it comes from, and exit")
-	printPrompt := flag.String("print-prompt", "", "print the message Workbench types for an operation (ticket, approve, review_round, pr_feedback, pull_main or board) and exit")
+	printPrompt := flag.String("print-prompt", "", "print the message Workbench types for an operation (ticket, approve, review_round, pr_feedback, pull_main, review_prs or board) and exit")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	switch {

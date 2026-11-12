@@ -490,6 +490,7 @@ func TestOperationsInfo(t *testing.T) {
 		"reviewRound": {Mode: "builtin", Skills: []string{}, Label: "the built-in review round prompt", DefersTo: "/ticket"},
 		"prFeedback":  {Mode: "builtin", Skills: []string{}, Label: "the built-in PR feedback prompt", DefersTo: "/ticket"},
 		"pullMain":    {Mode: "prompt", Skills: []string{}, Label: "the pull prompt", File: "prompts/pull-main.md"},
+		"reviewPrs":   {Mode: "builtin", Skills: []string{}, Label: "the built-in reviewer prompt"},
 		"board":       {Mode: "skill", Skills: []string{"/board"}, Label: "/board"},
 	}
 	if !reflect.DeepEqual(info, want) {

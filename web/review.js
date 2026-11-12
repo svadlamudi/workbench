@@ -89,9 +89,10 @@
   const emptyState = ws => ({ workspace: ws, key: '', round: 1, comments: [], rounds: [], edited: [] });
   const normalize = (st, ws) => ({ ...emptyState(ws), ...(st || {}), workspace: (st && st.workspace) || ws, comments: listOf(st && st.comments), rounds: listOf(st && st.rounds), edited: listOf(st && st.edited) });
 
-  // reviewCall calls a review route with a JSON body. Errors carry the HTTP status and the JSON body.
-  async function reviewCall(method, path, body) {
-    const res = await fetch('/api/' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+  // reviewCall calls a review route with a JSON body, signal (an AbortSignal) cancelling it. Errors
+  // carry the HTTP status and the JSON body.
+  async function reviewCall(method, path, body, signal) {
+    const res = await fetch('/api/' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal });
     if (res.status === 401) { location.href = '/login.html' + location.hash; throw Object.assign(new Error('unauthorized'), { status: 401 }); }
     const text = await res.text();
     let data = null;
@@ -178,6 +179,21 @@
     return roundCall(ws, 'pr-feedback', { ...(ids && ids.length ? { ids } : {}), ...(prs && prs.length ? { prs } : {}) });
   }
 
+  // githubPlan and postToGitHub are Submit to GitHub… of a review space (changes.js): what posting
+  // its drafts would do, by PR (GET /api/reviews/github), and the drafts picked posted as a review per
+  // PR (POST /api/reviews/github {ids, reviews}), which answers {status, json, error} whatever came
+  // back, the comments asked for again after.
+  const githubPlan = ws => reviewCall('GET', 'reviews/github?' + new URLSearchParams({ workspace: ws }));
+  async function postToGitHub(ws, body) {
+    try {
+      return { status: 200, json: await mutate(ws, 'github', body) };
+    } catch (err) {
+      return { status: err.status || 0, json: err.data || null, error: err.message || String(err) };
+    } finally {
+      loadReviews(ws).catch(() => {});
+    }
+  }
+
   async function roundCall(ws, path, body) {
     const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
     try {
@@ -196,6 +212,286 @@
     if (!A || typeof A.askAbout !== 'function') { notify('The Agent tab cannot take questions about changes here'); return false; }
     Promise.resolve().then(() => A.askAbout(ctx)).catch(err => notify(err.message || String(err)));
     return true;
+  }
+
+  // ---- review comments: Reword…, a draft's words rewritten by Claude
+
+  // RW.staged holds the drafts being reworded or reworded, by workspace and id (stageKey), each as
+  // reviewutil stages one ({state, label, from, text, error}; one running also has its
+  // AbortController, ctrl, and the promise of its end, done). A change tells cb:reword {workspace,
+  // id}: the review tabs draw it on the draft's card, Reword Reviewer Drafts… in its list. Nothing of
+  // it is saved: Accept saves the words proposed as the comment's (POST /api/reviews/comments/update).
+  const RW = { staged: new Map(), pop: null };
+  const stageKey = (ws, id) => ws + '\n' + id;
+  const stagedOf = (ws, id) => RW.staged.get(stageKey(ws, id)) || null;
+  const stagedIn = ws => [...RW.staged].filter(([k]) => k.startsWith(ws + '\n')).map(([k, s]) => ({ id: k.slice(ws.length + 1), s }));
+
+  function setStaged(ws, id, s) {
+    if (s) RW.staged.set(stageKey(ws, id), s); else RW.staged.delete(stageKey(ws, id));
+    CB.emit('reword', { workspace: ws, id });
+  }
+
+  // rewordDraft asks for a draft reworded as ask says ({instruction, label}: reviewutil.rewordAsk),
+  // staging it as it runs and once it is done. onReady(ready) may take the words proposed (answering
+  // true), which then are not staged; a draft already being reworded goes on as it is. It resolves to
+  // the proposal, or null when it failed or was cancelled.
+  function rewordDraft(ws, c, ask, onReady = null) {
+    const was = stagedOf(ws, c.id);
+    if (was && was.state === 'running') return was.done;
+    const s = { state: 'running', label: ask.label, from: c.body, ctrl: new AbortController() };
+    s.done = (async () => {
+      try {
+        const r = await reviewCall('POST', 'reviews/comments/reword', { workspace: ws, id: c.id, instruction: ask.instruction }, s.ctrl.signal);
+        if (stagedOf(ws, c.id) !== s) return null;
+        const ready = { state: 'ready', label: s.label, from: s.from, text: String((r && r.text) || '').trim() };
+        setStaged(ws, c.id, onReady && onReady(ready) ? null : ready);
+        return ready;
+      } catch (err) {
+        if (stagedOf(ws, c.id) !== s) return null;
+        setStaged(ws, c.id, err.name === 'AbortError' ? null : { state: 'failed', label: s.label, from: s.from, error: err.message || String(err) });
+        return null;
+      }
+    })();
+    setStaged(ws, c.id, s);
+    return s.done;
+  }
+
+  // dropReword forgets a draft's rewording, cancelling it while it runs.
+  function dropReword(ws, id) {
+    const s = stagedOf(ws, id);
+    if (!s) return;
+    if (s.ctrl) s.ctrl.abort();
+    setStaged(ws, id, null);
+  }
+
+  // acceptReword saves the words proposed as the draft's, unless the draft changed since it was
+  // reworded (reviewutil.stagedFresh), which leaves the proposal for the user to look at again.
+  async function acceptReword(ws, c) {
+    const s = stagedOf(ws, c.id);
+    if (!s || s.state !== 'ready') return false;
+    if (!R.stagedFresh(s, c)) { notify('The comment changed since it was reworded: edit it, or reword it again', 5000); return false; }
+    await updateComment(ws, c.id, { body: s.text });
+    if (stagedOf(ws, c.id) === s) setStaged(ws, c.id, null);
+    return true;
+  }
+
+  // rewordPop is Reword… on a draft's card: a popover under its button (from) with the presets, which
+  // reword at a click, and a box to say how (Enter or Reword; Shift+Enter a new line). Once the
+  // rewording starts it closes, the card showing it running, with Cancel, which the keyboard goes to;
+  // the words proposed then open in the card's edit box (edit(c, {text, label})), the original a click
+  // away there, while that card still shows; else they wait on the card, staged. Esc or a click
+  // outside closes it.
+  function rewordPop(ws, c, from, edit) {
+    closeRewordPop();
+    const pop = document.createElement('div');
+    pop.className = 'cb-rw-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'Reword comment');
+    pop.setAttribute('data-own-keys', '');
+    pop.innerHTML = '<div class="cb-rw-title">Reword with Claude</div><div class="cb-rw-presets">'
+      + R.REWORD_PRESETS.map(p => `<button class="tbtn cb-rw-preset" data-p="${escHtml(p.id)}" title="${escHtml(p.instruction)}">${escHtml(p.label)}</button>`).join('') + '</div>'
+      + '<textarea class="cb-cm-input cb-rw-how" rows="2" spellcheck="true" aria-label="How to reword it" placeholder="Or say how, e.g. name the retry cap and drop the aside"></textarea>'
+      + '<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="go">Reword</button></div>';
+    document.body.appendChild(pop);
+    const ta = pop.querySelector('textarea'), err = pop.querySelector('.cb-cm-err');
+    const back = () => { if (from && from.isConnected) from.focus({ preventScroll: true }); };
+    const go = preset => {
+      const ask = R.rewordAsk(preset, preset ? '' : ta.value);
+      if (ask.error) { err.textContent = ask.error; ta.focus(); return; }
+      closeRewordPop();
+      rewordDraft(ws, c, ask, ready => {
+        const cur = (RV.states.get(ws) || emptyState(ws)).comments.find(x => x.id === c.id);
+        if (!cur || !R.stagedFresh(ready, cur) || !cardShown(c.id)) return false;
+        edit(cur, { text: ready.text, label: ready.label });
+        return true;
+      });
+      requestAnimationFrame(() => { const b = document.querySelector(`.cb-rv-thread .cb-cm[data-id="${CSS.escape(c.id)}"] [data-c="reword-cancel"]`); if (b) b.focus({ preventScroll: true }); });
+    };
+    pop.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.p) go(b.dataset.p);
+      else if (b.dataset.c === 'go') go('');
+      else if (b.dataset.c === 'cancel') { closeRewordPop(); back(); }
+    });
+    pop.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeRewordPop(); back(); } else if (e.key === 'Enter' && e.target === ta && !e.shiftKey) { e.preventDefault(); go(''); }
+    });
+    const onDown = e => { if (!pop.contains(e.target)) closeRewordPop(); };
+    addEventListener('mousedown', onDown, true);
+    RW.pop = { el: pop, onDown };
+    placePop(pop, from);
+    requestAnimationFrame(() => { const first = pop.querySelector('.cb-rw-preset'); if (first) first.focus({ preventScroll: true }); });
+  }
+
+  function closeRewordPop() {
+    const p = RW.pop;
+    if (!p) return;
+    RW.pop = null;
+    removeEventListener('mousedown', p.onDown, true);
+    p.el.remove();
+  }
+
+  // placePop puts a popover under the button it opened from, or above it where it does not fit,
+  // within the window.
+  function placePop(el, from) {
+    const r = from && from.isConnected ? from.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
+    const w = el.offsetWidth, h = el.offsetHeight;
+    let top = r.bottom + 4;
+    if (top + h > innerHeight - 8 && r.top - 4 - h >= 8) top = r.top - 4 - h;
+    el.style.left = Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8))) + 'px';
+    el.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px';
+  }
+
+  // REWORD_AT_ONCE is how many drafts Reword Reviewer Drafts… rewords at once (the server takes 4).
+  const REWORD_AT_ONCE = 3;
+
+  // rewordRows are the drafts Reword Reviewer Drafts… lists in a workspace: its agents' drafts
+  // (reviewutil.agentDrafts) and any other draft with a rewording staged; rewordCount counts them, 0
+  // hiding it.
+  const rewordRows = ws => {
+    const staged = new Set(stagedIn(ws).map(x => x.id));
+    return ((RV.states.get(ws) || {}).comments || []).filter(c => R.rewordable(c) && (R.authorOf(c) || staged.has(c.id)));
+  };
+  const rewordCount = ws => (ws ? rewordRows(ws).length : 0);
+
+  // rewordDialog is Reword Reviewer Drafts…: the drafts the agents left in the workspace, each ticked,
+  // a preset (In my voice first) and words to say how. Reword runs them REWORD_AT_ONCE at a time, each
+  // staged on its card as it ends (stagedEl), its row saying how it stands; Accept All saves those
+  // ready that still fit their drafts, Discard All drops them all, those running cancelled. Closing it
+  // (Close, Esc, a click outside) leaves the rewordings going and staged: opened again, it lists them.
+  function rewordDialog(ws = currentRoot()) {
+    if (!ws) return;
+    document.querySelector('.modal.rv-reword')?.remove();
+    const back = document.getElementById('modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal rv-submit rv-reword';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-labelledby', 'rvRewordHead');
+    m.innerHTML = '<div class="form"><h2 id="rvRewordHead">Reword reviewer drafts</h2><div class="dc-title"></div>'
+      + '<div class="rs-scopes rw-presets" role="radiogroup" aria-label="How to reword them">' + R.REWORD_PRESETS.map((p, i) => `<label class="rs-s" title="${escHtml(p.instruction)}"><input type="radio" name="rwPreset" value="${escHtml(p.id)}"${i === R.REWORD_PRESETS.length - 1 ? ' checked' : ''}>${escHtml(p.label)}</label>`).join('')
+      + '<label class="rs-s"><input type="radio" name="rwPreset" value="">Only my words</label></div>'
+      + '<textarea class="rw-how" rows="2" spellcheck="true" aria-label="How to reword them" placeholder="And say how, if you like: e.g. no &quot;consider&quot;, name the function"></textarea>'
+      + '<div class="rs-files rw-list"></div><div class="rs-out"></div>'
+      + '<div class="row-btns"><button class="btn" data-rw="discard">Discard All</button><span class="spacer"></span><button class="btn cancel" data-rw="close">Close</button><button class="btn" data-rw="accept">Accept All</button><button class="btn primary" data-rw="go">Reword</button></div></div>';
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [title, how, listEl, out, discard, accept, ok] = ['.dc-title', '.rw-how', '.rw-list', '.rs-out', '[data-rw="discard"]', '[data-rw="accept"]', '[data-rw="go"]'].map(sel => m.querySelector(sel));
+    const picked = new Set(R.agentDrafts((RV.states.get(ws) || {}).comments).filter(c => !stagedOf(ws, c.id)).map(c => c.id));
+    let busy = false;
+    const comments = () => (RV.states.get(ws) || emptyState(ws)).comments;
+    const rows = () => rewordRows(ws);
+    const stateText = s => (!s ? '' : s.state === 'running' ? 'rewording…' : s.state === 'failed' ? 'failed' : 'reworded');
+    const render = () => {
+      if (!m.isConnected) return;
+      const cs = rows(), n = R.rewordCounts(stagedIn(ws).map(x => x.s)), authors = [...new Set(cs.map(c => R.authorOf(c)).filter(Boolean))];
+      title.textContent = [cs.length ? `${cs.length.toLocaleString()} draft${cs.length === 1 ? '' : 's'}${authors.length ? ` by ${authors.join(', ')}` : ''}` : 'No drafts by an agent', R.rewordText(n)].filter(Boolean).join(' · ');
+      const focus = m.contains(document.activeElement) && document.activeElement.closest('.rw-list') ? document.activeElement.value : null;
+      listEl.innerHTML = cs.map(c => {
+        const s = stagedOf(ws, c.id), st = stateText(s);
+        return `<label class="rs-f rw-row" title="${escHtml(s && s.state === 'failed' ? s.error : String(c.body || ''))}"><input type="checkbox" value="${escHtml(c.id)}"${picked.has(c.id) ? ' checked' : ''}>`
+          + `<span class="rs-fname">${escHtml(c.file)}:${escHtml(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
+          + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' ? '<span class="spin"></span>' : ''}${escHtml(st)}</span>` : '')
+          + `<span class="rs-n rg-words">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
+      }).join('') || '<div class="rs-n">Nothing to reword: the agents left no drafts here.</div>';
+      if (focus != null) { const again = [...listEl.querySelectorAll('input')].find(x => x.value === focus); if (again) again.focus(); }
+      const going = [...picked].filter(id => cs.some(c => c.id === id)).length;
+      ok.textContent = going ? `Reword ${going.toLocaleString()}` : 'Reword';
+      ok.disabled = busy || !going;
+      accept.disabled = !n.ready;
+      accept.classList.toggle('primary', !!n.ready && !n.running);
+      ok.classList.toggle('primary', !n.ready || !!n.running);
+      discard.disabled = !(n.ready + n.running + n.failed);
+    };
+    const off = CB.on('reword', d => { if (d && d.workspace === ws) render(); });
+    const offReviews = CB.on('reviews', d => { if (d && d.workspace === ws) render(); });
+    const close = () => {
+      off(); offReviews();
+      m.remove();
+      if (!document.querySelector('.modal')) back.classList.add('hidden');
+      back.onclick = null;
+      if (opener && document.contains(opener)) opener.focus();
+    };
+    const go = async () => {
+      const ask = R.rewordAsk(m.querySelector('input[name="rwPreset"]:checked')?.value || '', how.value);
+      if (ask.error) { out.className = 'rs-out warn'; out.textContent = ask.error; how.focus(); return; }
+      const cs = rows().filter(c => picked.has(c.id));
+      if (!cs.length || busy) return;
+      busy = true;
+      out.className = 'rs-out';
+      out.textContent = `Rewording ${cs.length.toLocaleString()} draft${cs.length === 1 ? '' : 's'}, ${REWORD_AT_ONCE} at a time: each shows on its card as it is done.`;
+      for (const c of cs) picked.delete(c.id);
+      render();
+      const done = await R.eachLimited(cs, REWORD_AT_ONCE, c => rewordDraft(ws, c, ask));
+      busy = false;
+      const ready = done.filter(Boolean).length, failed = cs.length - ready;
+      if (m.isConnected) {
+        out.className = 'rs-out' + (failed ? ' warn' : ' ok');
+        out.textContent = `Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()}${failed ? `; ${failed.toLocaleString()} failed or were cancelled` : ''}. Accept All saves them, or look at each on its card.`;
+        render();
+        if (!accept.disabled) accept.focus();
+      } else notify(`Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()} drafts: accept or discard each on its card`, 5000);
+    };
+    const acceptAll = async () => {
+      let saved = 0, stale = 0;
+      for (const { id, s } of stagedIn(ws)) {
+        const c = comments().find(x => x.id === id);
+        if (s.state !== 'ready' || !c) continue;
+        if (!R.stagedFresh(s, c)) { stale++; continue; }
+        try { if (await acceptReword(ws, c)) saved++; } catch (err) { out.className = 'rs-out bad'; out.textContent = `Cannot save ${c.file}:${R.lineLabel(c.start, c.end).slice(1)}: ${err.message || err}`; return; }
+      }
+      out.className = 'rs-out' + (stale ? ' warn' : ' ok');
+      out.textContent = `Saved ${saved.toLocaleString()} reworded draft${saved === 1 ? '' : 's'}${stale ? `; ${stale.toLocaleString()} changed since they were reworded and wait on their cards` : ''}.`;
+      render();
+    };
+    m.addEventListener('click', e => {
+      const b = e.target.closest('button[data-rw]');
+      if (!b || b.disabled) return;
+      if (b.dataset.rw === 'close') close();
+      else if (b.dataset.rw === 'go') go();
+      else if (b.dataset.rw === 'accept') acceptAll();
+      else if (b.dataset.rw === 'discard') { for (const { id } of stagedIn(ws)) dropReword(ws, id); out.className = 'rs-out'; out.textContent = 'Discarded the rewordings: the drafts keep their words.'; }
+    });
+    listEl.addEventListener('change', e => {
+      if (!e.target.matches('input[type="checkbox"]')) return;
+      if (e.target.checked) picked.add(e.target.value); else picked.delete(e.target.value);
+      render();
+    });
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !ok.disabled) { e.preventDefault(); go(); }
+    });
+    back.onclick = close;
+    render();
+    (m.querySelector('input[name="rwPreset"]:checked') || ok).focus();
+  }
+
+  // cardShown reports whether a review tab shows the card of comment id.
+  const cardShown = id => !!document.querySelector(`.cb-rv-thread .cb-cm[data-id="${CSS.escape(id)}"]`);
+
+  // stagedEl is what a draft's card shows of its rewording (c the draft): running, with Cancel;
+  // reworded, the words proposed with Accept (while the draft is as it was reworded), Edit, which
+  // opens them in the edit box, and Discard; failed, why, with Dismiss.
+  function stagedEl(s, c) {
+    const el = document.createElement('div');
+    el.className = 'cb-rw cb-rw-' + s.state;
+    const what = `<span class="cb-rw-what" title="${escHtml(s.label)}">`;
+    if (s.state === 'running') {
+      el.innerHTML = `<div class="cb-rw-head"><span class="spin"></span>${what}Rewording · ${escHtml(s.label)}…</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-cancel">Cancel</button></div>`;
+    } else if (s.state === 'failed') {
+      el.innerHTML = `<div class="cb-rw-head">${what}${escHtml(s.error || 'Claude did not answer')}</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-discard">Dismiss</button></div>`;
+    } else {
+      const fresh = R.stagedFresh(s, c);
+      el.innerHTML = `<div class="cb-rw-head">${what}Reworded · ${escHtml(s.label)}</span><span class="spacer"></span>`
+        + (fresh ? '<button class="cb-cm-act cb-rw-ok" data-c="reword-accept" title="Save these words as the comment\'s">Accept</button>' : '')
+        + '<button class="cb-cm-act" data-c="reword-edit" title="Open these words in the edit box">Edit</button><button class="cb-cm-act" data-c="reword-discard">Discard</button></div>'
+        + (fresh ? '' : '<div class="cb-rw-note">The comment changed since it was reworded: Edit to compare, or Discard.</div>') + '<div class="cb-cm-body"></div>';
+      el.querySelector('.cb-cm-body').appendChild(mdFragment(s.text));
+    }
+    return el;
   }
 
   // ---- review comments: their Markdown and their boxes
@@ -225,16 +521,19 @@
 
   // composerEl is the box a comment is written or edited in: Markdown, ⌘↩ (Ctrl+Enter) saves, Esc
   // cancels. state: {seq, id (the comment edited), draft, side, start, end, text; title and
-  // placeholder for a box that writes no comment on lines}; the box is kept with it, so redrawing what
-  // is around it keeps what was typed.
+  // placeholder for a box that writes no comment on lines; for words Reword… proposed, reworded,
+  // their label, and original, the comment's words, which Show original shows under the box}; the
+  // box is kept with it, so redrawing what is around it keeps what was typed.
   function composerEl(state, { save, cancel }) {
     if (state.el) return state.el;
     const el = state.el = document.createElement('div');
     el.className = 'cb-cm cb-cm-edit';
     el.setAttribute('data-own-keys', '');
-    const title = state.title || (state.id ? 'Edit comment' : `Comment on ${R.lineLabel(state.start, state.end)}${state.side === 'old' ? ' (base)' : ''}`);
+    const title = state.title || (state.id ? (state.reworded ? `Edit comment · reworded: ${state.reworded}` : 'Edit comment') : `Comment on ${R.lineLabel(state.start, state.end)}${state.side === 'old' ? ' (base)' : ''}`);
     const placeholder = state.placeholder != null ? state.placeholder : state.id ? '' : 'Feedback for the agent';
-    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">${escHtml(title)}</span><span class="spacer"></span><span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels</span></div>` +
+    const orig = state.reworded ? '<button class="cb-cm-act" data-c="orig" aria-expanded="false" title="The comment\'s words before Claude reworded them">Show original</button>' : '';
+    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where" title="${escHtml(title)}">${escHtml(title)}</span><span class="spacer"></span>${orig}<span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels</span></div>` +
+      (state.reworded ? '<div class="cb-rw-orig cb-cm-body hidden"></div>' : '') +
       `<textarea class="cb-cm-input" rows="3" spellcheck="true" placeholder="${escHtml(placeholder)}"></textarea>` +
       `<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="save">${state.id && !state.draft ? 'Save' : 'Save Draft'}</button></div>`;
     const ta = el.querySelector('textarea');
@@ -245,9 +544,15 @@
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
     });
+    if (state.reworded) el.querySelector('.cb-rw-orig').appendChild(mdFragment(state.original || ''));
     el.addEventListener('click', e => {
       const b = e.target.closest('button[data-c]');
       if (b && b.dataset.c === 'save') save(); else if (b && b.dataset.c === 'cancel') cancel();
+      else if (b && b.dataset.c === 'orig') {
+        const shown = el.querySelector('.cb-rw-orig').classList.toggle('hidden') === false;
+        b.textContent = shown ? 'Hide original' : 'Show original';
+        b.setAttribute('aria-expanded', String(shown));
+      }
     });
     requestAnimationFrame(() => grow(ta));
     return el;
@@ -322,14 +627,22 @@
   // for the user's own), where it is (its lines, a spot on a capture: R.mediaPlace, or lines of a doc
   // and their headings: R.docPlace) and age, its actions, the words selected of a doc's passage, its
   // Markdown. The user edits, resolves, reopens and deletes an agent's comment as their own.
-  function cardEl(c) {
-    const acts = [['edit', 'Edit'], ...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
+  // A draft of a review space posted to GitHub (github, the review's address) is resolved there: it
+  // links to its review instead of Reopen. In a review tab (ws, its workspace) a draft on lines also
+  // has Reword… (R.rewordable), and under its words its rewording (stagedEl).
+  function cardEl(c, ws = '') {
+    const posted = !!c.github, reword = !!ws && R.rewordable(c);
+    const acts = [['edit', 'Edit'], ...(reword ? [['reword', 'Reword…']] : []), ...(!c.round ? [['delete', 'Delete']] : []), posted ? null : c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
     const where = R.isMedia(c) ? R.mediaPlace(c) : R.isDoc(c) ? R.docPlace(c) : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' · base' : '');
-    return commentCard({
-      cls: `cb-cm-${c.status}`, id: c.id, chip: R.statusLabel(c.status), author: R.authorLabel(c), where,
+    const el = commentCard({
+      cls: `cb-cm-${c.status}`, id: c.id, chip: posted ? 'On GitHub' : R.statusLabel(c.status), author: R.authorLabel(c), where,
       notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), { text: timeAgo(c.updated || c.created), title: fullTime(c.updated || c.created) }],
-      acts: acts.map(([c, label]) => ({ c, label })), quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: c.body,
+      acts: [...acts.map(([c, label]) => ({ c, label })), ...(posted ? [{ href: c.github, label: 'Open review', title: 'Open the review it was posted with on GitHub' }] : [])],
+      quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: c.body,
     });
+    const s = reword ? stagedOf(ws, c.id) : null;
+    if (s) el.appendChild(stagedEl(s, c));
+    return el;
   }
 
   // commentCard is a comment's card, the review's own (cardEl) or a GitHub reviewer's (prs.js): its
@@ -354,11 +667,21 @@
   }
 
   // commentAction runs a card's Edit, Delete (once confirmed: CB.confirm; a second Delete of the
-  // comment meanwhile does nothing), Resolve or Reopen; edit(c) starts editing in place.
+  // comment meanwhile does nothing), Resolve or Reopen; edit(c) starts editing in place. A review
+  // tab's cards also have Reword… (from, the button: rewordPop) and their rewording's Cancel, Accept,
+  // Edit, which edits the comment in place with the words proposed (edit(c, {text, label})), and
+  // Discard or Dismiss.
   const deleting = new Set();
-  async function commentAction(ws, c, action, edit) {
+  async function commentAction(ws, c, action, edit, from = null) {
     try {
       if (action === 'edit') edit(c);
+      else if (action === 'reword') rewordPop(ws, c, from, edit);
+      else if (action === 'reword-cancel' || action === 'reword-discard') dropReword(ws, c.id);
+      else if (action === 'reword-accept') await acceptReword(ws, c);
+      else if (action === 'reword-edit') {
+        const s = stagedOf(ws, c.id);
+        if (s && s.state === 'ready') { setStaged(ws, c.id, null); edit(c, { text: s.text, label: s.label }); }
+      }
       else if (action === 'delete') {
         if (deleting.has(c.id)) return;
         deleting.add(c.id);
@@ -369,7 +692,7 @@
         }
       }
       else if (action === 'resolve' || action === 'reopen') await updateComment(ws, c.id, { status: action === 'resolve' ? 'resolved' : 'open' });
-    } catch (err) { notify(`Cannot ${action} the comment: ${err.message || err}`, 5000); }
+    } catch (err) { notify(`${action === 'reword-accept' ? 'Cannot save the reworded comment' : `Cannot ${action} the comment`}: ${err.message || err}`, 5000); }
   }
 
   // fetchBase asks GET /api/file/base for the file's version in the commit its changes are against,
@@ -605,6 +928,7 @@
         CB.on('file-dirty', d => { if (d && d.path === this.path) { this.remap(); this.renderMarks(); this.renderHeads(); this.renderBanners(); } }),
         CB.on('file-disposed', d => { if (d && d.path === this.path && this.file) this.onDisposed(); }),
         CB.on('reviews', d => { if (d && (d.off || d.workspace === this.ws())) this.renderComments(); }),
+        CB.on('reword', d => { if (d && d.workspace === this.ws()) this.renderZones(); }),
       );
     }
 
@@ -1322,7 +1646,7 @@
     fillZone(z, sp) {
       const want = sp.comments.map(c => (this.editing && this.editing.id === c.id
         ? ['e' + this.editing.seq, () => this.composer(this.editing)]
-        : [`c:${c.id}:${c.status}:${c.updated || ''}:${c.start}-${c.end}:${c.round || 0}`, () => cardEl(c)]));
+        : [`c:${c.id}:${c.status}:${c.updated || ''}:${c.start}-${c.end}:${c.round || 0}:${R.stageSig(stagedOf(this.ws(), c.id))}`, () => cardEl(c, this.ws())]));
       if (sp.compose) want.push(['n' + sp.compose.seq, () => this.composer(sp.compose)]);
       const keys = new Set(want.map(([key]) => key));
       // what goes first, so that what stays is not moved (moving a box would take its focus)
@@ -1425,12 +1749,16 @@
       focusSoon(state.el && state.el.querySelector('textarea'));
     }
 
-    // editComment edits a comment of the tab in place, once the edit of another one may close.
-    editComment(c) {
+    // editComment edits a comment of the tab in place, once the edit of another one may close; with
+    // words Reword… proposed ({text, label}), the box holds them, its original a click away, and
+    // Cancel throws them away without asking while they are as proposed.
+    editComment(c, proposed = null) {
       const prev = this.editing;
       const go = () => {
         if (this.editing !== prev) return;
-        this.editing = { seq: ++composeSeq, id: c.id, draft: !c.round, side: R.commentSide(c.side), start: c.start, end: c.end, text: c.body || '', orig: c.body || '' };
+        const text = proposed ? proposed.text : c.body || '';
+        this.editing = { seq: ++composeSeq, id: c.id, draft: !c.round, side: R.commentSide(c.side), start: c.start, end: c.end, text, orig: text,
+          ...(proposed ? { reworded: proposed.label, original: c.body || '' } : {}) };
         this.renderZones();
         this.showComposer(this.editing);
       };
@@ -1440,7 +1768,7 @@
     onThreadClick(e) {
       const b = e.target.closest('button[data-c]'), card = b && b.closest('.cb-cm[data-id]');
       const st = this.reviewState(), c = card && st ? st.comments.find(x => x.id === card.dataset.id) : null;
-      if (c) commentAction(this.ws(), c, b.dataset.c, x => this.editComment(x));
+      if (c) commentAction(this.ws(), c, b.dataset.c, (x, proposed) => this.editComment(x, proposed), b);
     }
 
     // commentLine comments on a changed line under the gutter's '+', or on the lines selected around
@@ -1679,6 +2007,7 @@
         { label: 'Ask the Agent', disabled: i < 0 || !agent, title: agent ? 'Ask about this change in the Agent tab' : 'The Agent tab is not loaded', action: () => this.askAgent(i) },
         { label: 'Send to Claude Code', disabled: i < 0 || !claude, title: "Paste this change's diff into the workspace's Claude Code prompt", action: () => this.sendClaude(i) },
         { label: 'Submit Review…', hidden: RV.off || !CB.reviewMode, action: () => CB.reviewMode.submit(this.ws()) },
+        { label: 'Reword Reviewer Drafts…', hidden: RV.off || !rewordCount(this.ws()), action: () => rewordDialog(this.ws()) },
         '-',
         { label: 'Next Difference', kbd: kbd('next'), action: () => this.step(1) },
         { label: 'Previous Difference', kbd: kbd('prev'), action: () => this.step(-1) },
@@ -2203,6 +2532,12 @@
     submit: submitReview,
     sendNow: sendQueued,
     sendPRFeedback,
+    githubPlan,
+    postToGitHub,
+    // Reword Reviewer Drafts… (changes.js's menu): rewordCount(ws) is what it has to do there (0 hides
+    // it), rewordDrafts(ws) opens it
+    rewordCount: (ws = currentRoot()) => rewordCount(ws),
+    rewordDrafts: (ws = currentRoot()) => rewordDialog(ws),
     open: openComment,
     askAgent,
     // the cards and the floating box the editors show comments in, for GitHub reviewers' (prs.js):

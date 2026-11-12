@@ -7,7 +7,9 @@
 // captures and on the QA reports and the hand-off, each kind one the reviewer can leave out), each
 // repo's drafts, review progress and Submit…, each file's comment count and, unfolded, its comments
 // (review.js's CB.reviews). CB.reviewMode starts reviewing a workspace, and opens Submit Review… and
-// Send Now for the review bars of the Plan tab and the Artifacts tab.
+// Send Now for the review bars of the Plan tab and the Artifacts tab. In a review space, others' PRs
+// a worktree each, the bar's button is Submit to GitHub…, which posts the drafts picked as one GitHub
+// review per PR (POST /api/reviews/github) instead of sending a round to an agent.
 
 (() => {
   const VIEWS = ['project', 'changes'];
@@ -136,6 +138,9 @@
     const on = !!(CB.reviews && CB.reviews.available() && S.pid);
     rvBar.classList.toggle('hidden', !on);
     if (!on) return;
+    const space = reviewSpace(CB.reviews.workspace()), label = $('[data-act="submit"]', rvBar).firstChild;
+    label.nodeValue = space ? 'Submit to GitHub… ' : 'Submit Review… ';
+    if (space) { renderGitHubBar(space); return; }
     const st = CB.reviews.state(), text = $('.cv-rv-text', rvBar), queued = st ? R.queuedRounds(st) : [];
     const next = st && (queued.length ? { n: Math.max(1, st.round || 1), again: false } : R.nextRound(st)), n = st ? R.commentCounts(st.comments) : null;
     text.textContent = st ? R.barText(next.n, n, next.again, queued.map(r => r.n)) : 'Review';
@@ -148,6 +153,27 @@
     submit.title = sb.title;
     badge.textContent = sb.badge ? sb.badge.toLocaleString() : '';
     badge.classList.toggle('hidden', !sb.badge);
+  }
+
+  // reviewSpace is a review space's mark (CB.ws.askSpace) where the workspace at path is one, else null.
+  function reviewSpace(path) {
+    const mark = path && CB.ws && typeof CB.ws.askSpace === 'function' ? CB.ws.askSpace(path) : null;
+    return mark && mark.kind === 'review' ? mark : null;
+  }
+
+  // renderGitHubBar is the review bar of a review space: its drafts and those posted, and Submit to
+  // GitHub… (reviewutil.githubButton), with no rounds to send.
+  function renderGitHubBar(space) {
+    const st = CB.reviews.state(), text = $('.cv-rv-text', rvBar), b = R.githubButton(st, space.prs);
+    const posted = st ? st.comments.filter(c => c && c.github).length : 0;
+    text.textContent = `${b.badge ? plural(b.badge, 'draft') : 'No drafts'}${posted ? ` · ${posted.toLocaleString()} on GitHub` : ''}`;
+    text.title = 'Your comments here are drafts of a review on GitHub: Submit to GitHub… posts them, one review per pull request';
+    $('[data-act="sendnow"]', rvBar).classList.add('hidden');
+    const submit = $('[data-act="submit"]', rvBar), badge = $('.n', submit);
+    submit.classList.toggle('primary', b.primary);
+    submit.title = b.title;
+    badge.textContent = b.badge ? b.badge.toLocaleString() : '';
+    badge.classList.toggle('hidden', !b.badge);
   }
 
   // repoLabel names a repo of the Changes view: its directory, or for the root the project's name.
@@ -317,7 +343,8 @@
     CB.groups.open(path, { kind: 'review', preview: true, focus, push }).catch(() => {});
   }
 
-  // openMoreMenu holds the header's actions its width has no room for.
+  // openMoreMenu holds the header's actions its width has no room for, Pull In Latest Main… and, while
+  // agents left drafts in the review, Reword Reviewer Drafts… (review.js).
   function openMoreMenu(anchor) {
     const item = (label, action, check = '') => ({ html: `<span class="mcheck">${check}</span><span>${label}</span>`, action });
     const items = [];
@@ -328,6 +355,7 @@
     items.push(item('Refresh', () => { refresh(); }), item('Expand All', () => { collapsed().clear(); render(); }), item('Collapse All', () => collapseAll()));
     const ws = pullSpace();
     if (ws && pullable(ws.path)) items.push('sep', item('Pull In Latest Main…', () => { pullDialog(ws.path); }));
+    if (CB.reviews && CB.reviews.available() && CB.reviews.rewordCount()) items.push('sep', item('Reword Reviewer Drafts…', () => { CB.reviews.rewordDrafts(); }));
     showMenu(anchor, items);
   }
 
@@ -438,6 +466,7 @@
   CB.on('project', () => { sel = null; render(); });
   CB.on('workspace', render);
   CB.on('reviews', d => { if (d && (d.off || !CB.reviews || d.workspace === CB.reviews.workspace())) render(); });
+  CB.on('askspaces', () => renderReviewBar()); // a review space known now has Submit to GitHub…
   // The root repo's branch arrives with the status; it names the root group on an older backend
   CB.on('status', () => {
     const b = (S.status && S.status.branch) || '';
@@ -503,6 +532,8 @@
     const RV = CB.reviews;
     root = root || (RV && RV.workspace());
     if (!RV || !RV.available() || !root) { toast('Reviews are not available here'); return; }
+    const space = reviewSpace(root);
+    if (space) { await githubDialog(root, space); return; }
     let st = RV.state(root);
     try { st = await RV.load(root, { maxAge: 3000 }); } catch (err) { if (!st) { toast('Cannot load the review: ' + err.message, 5000); return; } }
     // a comment still being written on the ticket's documents or captures would not go with the round:
@@ -797,6 +828,171 @@
     renderScopes();
     renderPlan();
     summary.focus();
+  }
+
+  // githubDialog is Submit to GitHub… of a review space (its directory root, its mark space): its
+  // drafts on code grouped by pull request (reviewutil.githubGroups), each with a tick (all ticked),
+  // and per PR the review's event, Comment, Approve or Request changes (those two off on your own PR,
+  // which GitHub refuses), and its words. What GitHub has of each PR (GET /api/reviews/github) tells
+  // which drafts go inline and which, on lines outside its diff, fold into the review's body, and keeps
+  // a PR whose head moved or that is closed from going, saying why. Submit posts a review per PR going
+  // (POST /api/reviews/github), toasts how each went, tells the board and the PRs tab they changed
+  // (cb:github-changed), and closes once all went; else it says which did not and why.
+  async function githubDialog(root, space) {
+    const RV = CB.reviews;
+    let st = RV.state(root);
+    try { st = await RV.load(root, { maxAge: 3000 }); } catch (err) { if (!st) { toast('Cannot load the review: ' + err.message, 5000); return; } }
+    const { groups, other } = R.githubGroups(st && st.comments, space.prs);
+    if (!groups.length) { toast('This review space names no pull requests', 4000); return; }
+    const choice = R.githubStart(groups), plans = new Map(), refs = new Map(groups.map(g => [g.url, g.ref]));
+    let planState = 'reading', planErr = '', busy = false, done = false;
+    document.querySelector('.modal.rv-submit')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal rv-submit rv-github';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-labelledby', 'rvGitHubHead');
+    m.innerHTML = `<div class="form"><h2 id="rvGitHubHead">Submit to GitHub</h2><div class="dc-title"></div>
+      <div class="rg-prs"></div><div class="rs-plan rg-note"></div><div class="rs-out"></div>
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Submit</button></div></div>`;
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [title, prsEl, note, out, ok, cancel] = ['.dc-title', '.rg-prs', '.rg-note', '.rs-out', '.ok', '.cancel'].map(sel => $(sel, m));
+    const nDrafts = groups.reduce((n, g) => n + g.drafts.length, 0);
+    title.textContent = [space.key || basename(root), plural(groups.length, 'pull request'), plural(nDrafts, 'draft')].join(' · ');
+    const close = () => {
+      m.remove();
+      if (!document.querySelector('.modal')) back.classList.add('hidden');
+      back.onclick = null;
+      if (opener && document.contains(opener)) opener.focus();
+    };
+
+    // draftHTML is a draft's row: its tick, its file in its repo and lines, where it goes once GitHub
+    // was read (inline, or folded into the body), its words
+    const draftHTML = (g, c) => {
+      const plan = plans.get(g.url), where = plan ? (plan.folded || []).includes(c.id) ? 'folded' : 'inline' : '';
+      const tip = where === 'folded' ? 'Its lines are outside the pull request\'s diff on GitHub: it goes into the review\'s body, quoted' : where ? 'Goes on its lines in the diff' : '';
+      return `<label class="rs-f rg-draft"><input type="checkbox" value="${esc(c.id)}"${choice.picked.has(c.id) ? ' checked' : ''}${done ? ' disabled' : ''}>`
+        + `<span class="rs-fname">${esc(wbutil.inRepo(c.file, g.dir))}:${esc(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
+        + (where ? `<span class="rg-where" data-where="${where}" title="${esc(tip)}">${where}</span>` : '')
+        + `<span class="rs-n rg-words">${esc(String(c.body || '').split('\n')[0].slice(0, 80))}</span></label>`;
+    };
+    // prHTML is a PR's part: its ref and title (yours, when it is), its drafts, its event and words,
+    // and what its review carries or why it does not go (countHTML)
+    const prHTML = g => {
+      const plan = plans.get(g.url), own = !!(plan && plan.own), ev = choice.events.get(g.url);
+      const events = R.githubEvents(own).map(e => `<option value="${e.value}"${e.value === ev ? ' selected' : ''}${e.disabled ? ' disabled' : ''}${e.title ? ` title="${esc(e.title)}"` : ''}>${esc(e.label)}</option>`).join('');
+      return `<section class="rg-pr" data-url="${esc(g.url)}"><div class="rg-head"><a class="rg-ref" href="${esc(g.url)}" target="_blank" rel="noopener noreferrer">${esc(g.ref)}</a>`
+        + `<span class="rg-title" title="${esc(g.title)}">${esc(g.title)}</span>${own ? '<span class="rg-own" title="You opened it: GitHub takes a comment from you on it, no approval">yours</span>' : ''}</div>`
+        + (g.drafts.length ? `<div class="rg-drafts">${g.drafts.map(c => draftHTML(g, c)).join('')}</div>` : '<div class="rs-n">No drafts on it: its review goes alone, if you pick an event or write a few words</div>')
+        + `<div class="rg-ev"><select class="rg-event" aria-label="${esc(`${g.ref}'s review`)}"${done ? ' disabled' : ''}>${events}</select>`
+        + `<textarea class="rg-body" rows="2" spellcheck="true" placeholder="The review's words (Markdown, optional for an approval or with drafts)"${done ? ' disabled' : ''}></textarea></div>`
+        + '<div class="rg-count"></div></section>';
+    };
+    const renderAll = () => {
+      prsEl.innerHTML = groups.map(prHTML).join('');
+      for (const sec of prsEl.querySelectorAll('.rg-pr')) $('.rg-body', sec).value = choice.bodies.get(sec.dataset.url) || '';
+      renderCounts();
+    };
+    // renderCounts says what each PR's review carries, or why it does not go, and what Submit posts
+    const renderCounts = () => {
+      for (const sec of prsEl.querySelectorAll('.rg-pr')) {
+        const g = groups.find(x => x.url === sec.dataset.url), p = R.githubPRPlan(g, choice, plans.get(g.url) || null), el = $('.rg-count', sec);
+        el.textContent = p.why || R.githubCountText(p);
+        el.className = 'rg-count' + (p.why ? ' warn' : p.going ? '' : ' dim');
+      }
+      const body = R.githubBody(groups, choice, plans), n = body.reviews.length;
+      const notes = [];
+      if (planState === 'reading') notes.push('<div><span class="spin"></span>Reading the pull requests\' diffs on GitHub…</div>');
+      if (planErr) notes.push(`<div class="warn">Cannot read the pull requests on GitHub (${esc(planErr)}): GitHub checks each review as it goes</div>`);
+      if (other.length) notes.push(`<div>${esc(plural(other.length, 'draft'))} on captures, documents or files of no pull request stay${other.length === 1 ? 's' : ''} here.</div>`);
+      notes.push('<div>Each pull request gets one review, posted as you on GitHub, where its author is notified. A draft posted leaves the drafts here, linking to its review.</div>');
+      note.innerHTML = notes.join('');
+      if (done) return;
+      ok.textContent = n ? `Submit ${plural(n, 'review')}` : 'Submit';
+      ok.disabled = busy || !n || planState === 'reading';
+      ok.title = !n ? 'Nothing goes: tick drafts, pick an event or write a few words' : planState === 'reading' ? 'Reading the pull requests on GitHub first' : '';
+    };
+
+    async function send() {
+      const body = R.githubBody(groups, choice, plans);
+      if (!body.reviews.length || busy) return;
+      busy = true;
+      ok.disabled = true;
+      out.className = 'rs-out';
+      out.innerHTML = '<span class="spin"></span>Posting to GitHub…';
+      const r = await RV.postToGitHub(root, body);
+      busy = false;
+      const outcomes = R.githubOutcomes(r.json, r.status, { error: r.error, refs });
+      for (const o of outcomes) toast(o.text, o.ok ? 4000 : 8000);
+      const changed = outcomes.some(o => o.unknown) ? body.reviews.map(x => x.url) : outcomes.filter(o => o.ok).map(o => o.url);
+      for (const url of changed) {
+        const { owner, repo } = dashutil.prRef(url);
+        CB.emit('github-changed', { url, repo: `${owner}/${repo}` });
+      }
+      if (outcomes.length && outcomes.every(o => o.ok)) { close(); return; }
+      done = changed.length > 0 || r.status === 200;
+      out.innerHTML = outcomes.map(o => `<div class="${o.ok ? 'ok' : 'bad'}">${esc(o.text)}</div>`).join('');
+      if (done) {
+        ok.textContent = 'Close';
+        ok.disabled = false;
+        ok.onclick = close;
+        renderAll();
+      } else renderCounts();
+      ok.focus();
+    }
+
+    // a click outside or Esc asks before throwing away words typed and not posted
+    let asking = false;
+    const dismiss = async () => {
+      if (busy || asking) return;
+      if (!done && [...choice.bodies.values()].some(b => b.trim())) {
+        asking = true;
+        const yes = await CB.confirm({ title: 'Discard these reviews?', text: 'The words you typed are lost; your drafts stay.', ok: 'Discard', danger: true });
+        asking = false;
+        if (!yes || busy || !m.isConnected) return;
+      }
+      close();
+    };
+    back.onclick = dismiss;
+    cancel.onclick = () => { if (!busy) dismiss(); };
+    ok.onclick = send;
+    prsEl.addEventListener('change', e => {
+      const sec = e.target.closest('.rg-pr');
+      if (!sec) return;
+      if (e.target.matches('.rg-draft input')) { if (e.target.checked) choice.picked.add(e.target.value); else choice.picked.delete(e.target.value); }
+      else if (e.target.matches('.rg-event')) choice.events.set(sec.dataset.url, e.target.value);
+      renderCounts();
+    });
+    prsEl.addEventListener('input', e => {
+      const sec = e.target.closest('.rg-pr');
+      if (sec && e.target.matches('.rg-body')) { choice.bodies.set(sec.dataset.url, e.target.value); renderCounts(); }
+    });
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.stopPropagation(); dismiss(); } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !ok.disabled && !busy) { e.preventDefault(); ok.click(); }
+    });
+    renderAll();
+    ($('.rg-draft input', m) || $('.rg-event', m)).focus();
+    try {
+      const view = await RV.githubPlan(root);
+      for (const p of (view && view.prs) || []) plans.set(p.url, p);
+      planState = 'read';
+    } catch (err) {
+      planState = 'failed';
+      planErr = err.message || String(err);
+    }
+    if (!m.isConnected) return;
+    // what GitHub says of a PR may turn its event off: yours, approving it is not offered
+    for (const g of groups) { const p = plans.get(g.url); if (p && p.own && choice.events.get(g.url) !== R.GH_COMMENT) choice.events.set(g.url, R.GH_COMMENT); }
+    const focused = m.contains(document.activeElement) ? document.activeElement : null, key = focused && focused.closest('.rg-pr') ? [focused.closest('.rg-pr').dataset.url, focused.className, focused.value] : null;
+    renderAll();
+    if (key) {
+      const sec = [...prsEl.querySelectorAll('.rg-pr')].find(x => x.dataset.url === key[0]);
+      const again = sec && ([...sec.querySelectorAll('input, select, textarea')].find(x => x.className === key[1] && (x.value === key[2] || x.tagName !== 'INPUT')));
+      if (again) again.focus();
+    }
   }
 
   // changesOf waits until the project pid shows its changes (S.changes), START_WAIT at most. A

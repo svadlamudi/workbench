@@ -467,6 +467,7 @@
       workspace: { html: mi(ICON_FOLDER, 'Open Workspace', '▸'), action: () => { openWorkspaceMenu(anchor); return true; } },
       main: { html: mi(ICON_MAIN, 'Open Main Workspace…'), title: 'The latest main of the repos you pick, beside an agent that answers how the code works', action: () => callAsk('openMain') },
       pr: { html: mi(ICON_PR, 'Open PR Workspace…'), title: 'A pull request at its head, compared with its base, beside an agent that answers questions about it', action: () => callAsk('openPR') },
+      review: { html: mi(ICON_PR, 'Open Review Workspace…'), title: 'A ticket\'s pull requests, a worktree each at its head compared with its own base, beside an agent that answers questions about them', action: () => callAsk('openReview') },
       ticket: { html: mi(ICON_TICKET, 'New Ticket Session…'), title: wbutil.newTicketTitle(), action: () => callOut('dash', 'newTicketSession') },
       terminal: { html: mi(ICON_TERM, 'New Terminal'), title: 'A shell in the current workspace', action: () => callOut('term', 'newSession', 'shell') },
       theme: { html: mi(ICON_THEME, 'Theme', esc(themes.name(themes.current())) + ' ▸'), title: 'The colours of Workbench, its editors and its terminals', action: () => { openThemeMenu(anchor); return true; } },
@@ -526,6 +527,7 @@
     items.push({ html: '<span class="mcheck"></span><span>Close Tab</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
     if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close Other Tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });
     if (right.length) items.push({ html: '<span class="mcheck"></span><span>Close Tabs to the Right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) });
+    if ((askSpaces.get(path) || {}).kind === 'review') items.push('sep', { html: mi(ICON_PR, 'Run Reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, action: () => callAsk('runReviewer', path) });
     if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean Up Space…</span>', title: 'Remove its worktrees and its folder; the clones stay', action: () => callAsk('cleanUp', path) });
     showMenu(el, items);
   }
@@ -696,11 +698,11 @@
       taskSpaces.set(path, String(title));
       render();
     },
-    // isAsk reports whether a workspace is an ask space, a PR or main workspace (askspace.js): its
+    // isAsk reports whether a workspace is an ask space, a PR, review or main workspace (askspace.js): its
     // tab has the ask mark, and the first time it shows the right panel opens on its agent (app.js).
     isAsk: path => askSpaces.has(path),
     // askSpace is an ask space's mark as GET /api/askspaces lists it ({kind, url, title, base,
-    // trees…}), null for another workspace.
+    // trees…}, a review space's {kind: 'review', key, prs…}), null for another workspace.
     askSpace: path => askSpaces.get(path) || null,
     // askKnown reports whether the server told which workspaces are ask spaces yet (GET /api/askspaces
     // answered, or has no such route): until then askSpace's null may be a mark still to come.

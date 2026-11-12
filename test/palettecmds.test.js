@@ -150,6 +150,26 @@ test('the Dashboard\'s views apply as the profile has them, and show the Dashboa
   assert.deepStrictEqual(calls, [['ws.showDashboard'], ['dash.setView', 'board']]);
 });
 
+test('Board: Implementation and Board: Review switch the Board\'s mode, Review only with GitHub on', () => {
+  let mode = 'implementation';
+  CB.dash.boardMode = () => mode;
+  CB.dash.setBoardMode = m => { calls.push(['dash.setBoardMode', m]); mode = m; };
+  try {
+    assert.ok(applies('board.mode.implementation', EDITOR) && applies('board.mode.review', BOARD));
+    assert.deepStrictEqual(['implementation', 'review'].map(m => pal.row('board.mode.' + m, BOARD).title), ['Board: Implementation', 'Board: Review']);
+    const review = pal.commands().find(c => c.id === 'board.mode.review');
+    assert.strictEqual(review.here(BOARD), false, 'not the mode shown');
+    review.run(EDITOR);
+    assert.deepStrictEqual(calls, [['ws.showDashboard'], ['dash.setBoardMode', 'review']]);
+    assert.strictEqual(review.here(BOARD), true);
+    P.set(OFF);
+    assert.ok(!applies('board.mode.review', BOARD) && !applies('board.mode.implementation', BOARD), 'no modes without GitHub');
+  } finally {
+    delete CB.dash.boardMode;
+    delete CB.dash.setBoardMode;
+  }
+});
+
 test('the sidebar views and the tools apply beside a workspace, each as its strip or key shows it', () => {
   assert.ok(applies('view.changes', EDITOR) && !applies('view.changes', BOARD));
   assert.ok(applies('tool.ticket', EDITOR) && !applies('tool.ticket', ctx('editor')), 'Ticket only for a workspace with one');

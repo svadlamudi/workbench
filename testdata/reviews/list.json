@@ -1,0 +1,135 @@
+{
+  "me": "octocat",
+  "myTeam": {"id": "team-red", "name": "Team Red"},
+  "teams": [
+    {"id": "team-red", "name": "Team Red", "count": 6},
+    {"id": "team-blue", "name": "Team Blue", "count": 2},
+    {"id": "", "name": "No team", "count": 2}
+  ],
+  "fetched": "2026-10-20T15:00:00Z",
+  "stale": false,
+  "error": "",
+  "jira": true,
+  "prs": [
+    {
+      "url": "https://github.com/acme/api/pull/175", "repo": "acme/api", "number": 175,
+      "title": "ABC-12: Page the export", "author": "alice", "authorBot": false,
+      "created": "2026-10-16T09:00:00Z", "updated": "2026-10-19T12:00:00Z",
+      "additions": 120, "deletions": 4, "files": 6,
+      "draft": false, "head": "alice/ABC-12-page-export", "base": "main",
+      "ci": "pass", "decision": "REVIEW_REQUIRED", "labels": ["high"],
+      "key": "ABC-12", "ticket": {"summary": "Page the export", "status": "In Review"},
+      "team": {"id": "team-red", "name": "Team Red"},
+      "requested": true, "mine": false, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
+      "section": "needs"
+    },
+    {
+      "url": "https://github.com/acme/web/pull/12", "repo": "acme/web", "number": 12,
+      "title": "ABC-12: Show the export's pages", "author": "alice", "authorBot": false,
+      "created": "2026-10-17T10:00:00Z", "updated": "2026-10-20T08:00:00Z",
+      "additions": 40, "deletions": 10, "files": 3,
+      "draft": false, "head": "alice/ABC-12-pages-ui", "base": "main",
+      "ci": "fail", "decision": "REVIEW_REQUIRED", "labels": [],
+      "key": "ABC-12", "ticket": {"summary": "Page the export", "status": "In Review"},
+      "team": {"id": "team-red", "name": "Team Red"},
+      "requested": true, "mine": false, "myReview": "COMMENTED", "myReviewAt": "2026-10-18T10:00:00Z", "pushedSinceMyReview": true, "participating": true,
+      "section": "needs"
+    },
+    {
+      "url": "https://github.com/acme/worker/pull/7", "repo": "acme/worker", "number": 7,
+      "title": "Bump the queue client", "author": "dependabot", "authorBot": true,
+      "created": "2026-10-20T06:00:00Z", "updated": "2026-10-20T06:30:00Z",
+      "additions": 2, "deletions": 2, "files": 1,
+      "draft": false, "head": "dependabot/go_modules/queue-1.2.3", "base": "main",
+      "ci": "pending", "decision": "", "labels": ["dependencies"],
+      "key": "", "ticket": null,
+      "team": {"id": "", "name": ""},
+      "requested": true, "mine": false, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
+      "section": "needs"
+    },
+    {
+      "url": "https://github.com/acme/api/pull/180", "repo": "acme/api", "number": 180,
+      "title": "ABC-14: Retry the upload", "author": "bob", "authorBot": false,
+      "created": "2026-10-10T09:00:00Z", "updated": "2026-10-19T09:00:00Z",
+      "additions": 300, "deletions": 120, "files": 12,
+      "draft": false, "head": "bob/ABC-14-retry", "base": "main",
+      "ci": "pass", "decision": "REVIEW_REQUIRED", "labels": ["low"],
+      "key": "ABC-14", "ticket": {"summary": "Retry the upload", "status": "In Review"},
+      "team": {"id": "team-red", "name": "Team Red"},
+      "requested": false, "mine": false, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
+      "section": "team"
+    },
+    {
+      "url": "https://github.com/acme/web/pull/15", "repo": "acme/web", "number": 15,
+      "title": "ABC-16: Draft the settings page", "author": "carol", "authorBot": false,
+      "created": "2026-10-19T09:00:00Z", "updated": "2026-10-19T09:00:00Z",
+      "additions": 60, "deletions": 0, "files": 2,
+      "draft": true, "head": "carol/ABC-16-settings", "base": "main",
+      "ci": "pass", "decision": "", "labels": [],
+      "key": "ABC-16", "ticket": {"summary": "Settings page", "status": "In Progress"},
+      "team": {"id": "team-red", "name": "Team Red"},
+      "requested": false, "mine": false, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
+      "section": "team"
+    },
+    {
+      "url": "https://github.com/acme/api/pull/170", "repo": "acme/api", "number": 170,
+      "title": "PROJ-123: Rename the field", "author": "dave", "authorBot": false,
+      "created": "2026-10-14T09:00:00Z", "updated": "2026-10-18T09:00:00Z",
+      "additions": 30, "deletions": 30, "files": 4,
+      "draft": false, "head": "dave/PROJ-123-rename", "base": "main",
+      "ci": "fail", "decision": "CHANGES_REQUESTED", "labels": [],
+      "key": "PROJ-123", "ticket": {"summary": "Rename the field", "status": "In Review"},
+      "team": {"id": "team-blue", "name": "Team Blue"},
+      "requested": false, "mine": false, "myReview": "CHANGES_REQUESTED", "myReviewAt": "2026-10-18T10:00:00Z", "pushedSinceMyReview": false, "participating": true,
+      "section": "waiting"
+    },
+    {
+      "url": "https://github.com/acme/worker/pull/9", "repo": "acme/worker", "number": 9,
+      "title": "ABC-12: Queue the export", "author": "alice", "authorBot": false,
+      "created": "2026-10-15T09:00:00Z", "updated": "2026-10-18T11:00:00Z",
+      "additions": 15, "deletions": 5, "files": 2,
+      "draft": false, "head": "alice/ABC-12-queue", "base": "main",
+      "ci": "pass", "decision": "APPROVED", "labels": [],
+      "key": "ABC-12", "ticket": {"summary": "Page the export", "status": "In Review"},
+      "team": {"id": "team-red", "name": "Team Red"},
+      "requested": false, "mine": false, "myReview": "APPROVED", "myReviewAt": "2026-10-18T12:00:00Z", "pushedSinceMyReview": false, "participating": true,
+      "section": "approved"
+    },
+    {
+      "url": "https://github.com/acme/api/pull/181", "repo": "acme/api", "number": 181,
+      "title": "ABC-20: Trim the logs", "author": "octocat", "authorBot": false,
+      "created": "2026-10-19T14:00:00Z", "updated": "2026-10-20T09:00:00Z",
+      "additions": 8, "deletions": 40, "files": 3,
+      "draft": false, "head": "octocat/ABC-20-logs", "base": "main",
+      "ci": "pass", "decision": "REVIEW_REQUIRED", "labels": [],
+      "key": "ABC-20", "ticket": {"summary": "Trim the logs", "status": "In Review"},
+      "team": {"id": "team-red", "name": "Team Red"},
+      "requested": false, "mine": true, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": true,
+      "section": "mine"
+    },
+    {
+      "url": "https://github.com/acme/web/pull/20", "repo": "acme/web", "number": 20,
+      "title": "PROJ-124: Theme the footer", "author": "erin", "authorBot": false,
+      "created": "2026-10-18T09:00:00Z", "updated": "2026-10-19T15:00:00Z",
+      "additions": 25, "deletions": 3, "files": 2,
+      "draft": false, "head": "erin/PROJ-124-footer", "base": "main",
+      "ci": "pass", "decision": "REVIEW_REQUIRED", "labels": [],
+      "key": "PROJ-124", "ticket": {"summary": "Theme the footer", "status": "In Review"},
+      "team": {"id": "team-blue", "name": "Team Blue"},
+      "requested": false, "mine": false, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
+      "section": "other"
+    },
+    {
+      "url": "https://github.com/acme/worker/pull/11", "repo": "acme/worker", "number": 11,
+      "title": "Fix a typo in the README", "author": "frank", "authorBot": false,
+      "created": "2026-10-19T20:00:00Z", "updated": "2026-10-19T20:00:00Z",
+      "additions": 1, "deletions": 1, "files": 1,
+      "draft": false, "head": "frank/readme", "base": "main",
+      "ci": "", "decision": "", "labels": [],
+      "key": "", "ticket": null,
+      "team": {"id": "", "name": ""},
+      "requested": false, "mine": false, "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
+      "section": "other"
+    }
+  ]
+}

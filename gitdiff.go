@@ -94,13 +94,16 @@ type projectChanges struct {
 }
 
 // changes collects the changes of every repo in the project against base; "" compares with the base
-// a feature names for the workspace (server.workspaceBase: a PR space's fork from its PR's base),
-// answered under that base's label, else with the default bases. Each repo also says how many
-// commits its HEAD has since it forked from the default base.
+// a feature names for the repo (server.workspaceRepoBases: a review space's PR's fork) or for the
+// workspace (server.workspaceBase: a PR space's fork from its PR's base), answered under that base's
+// label, else with the default bases. Each repo also says how many commits its HEAD has since it
+// forked from the default base.
 func (p *project) changes(base string) *projectChanges {
 	label := ""
+	var named map[string]namedBase
 	if base == "" {
 		base, label = p.srv.workspaceBase(p.cfg.Path)
+		named = p.srv.workspaceRepoBases(p.cfg.Path)
 	}
 	p.mu.RLock()
 	repos := make([]repoInfo, 0, len(p.git))
@@ -114,16 +117,20 @@ func (p *project) changes(base string) *projectChanges {
 		repo := &repos[i]
 		dir := filepath.Join(p.cfg.Path, repo.Path)
 		repo.Branch = gitBranch(dir)
-		rc := gitRepoChanges(dir, base)
+		rbase, rlabel := base, label
+		if nb, ok := named[repo.Path]; ok {
+			rbase, rlabel = nb.Base, nb.Label
+		}
+		rc := gitRepoChanges(dir, rbase)
 		if rc == nil {
 			continue
 		}
 		repo.Base, repo.commit = rc.Base, rc.Commit
-		if label != "" && rc.Base == base {
-			repo.Base = label
+		if rlabel != "" && rc.Base == rbase {
+			repo.Base = rlabel
 		}
 		fork := rc.Commit
-		if base != "" {
+		if rbase != "" {
 			fork, _ = gitBase(dir, "")
 		}
 		repo.Ahead = commitsSince(dir, fork)

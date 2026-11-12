@@ -40,6 +40,7 @@ Times are RFC 3339 in UTC (`2026-10-19T14:02:11Z`) unless a field says it is a l
 | [Ask spaces](#ask-spaces) | `<spaces_dir>/pr-<repo>-<n>/`, `<spaces_dir>/main/` | Workbench | worktrees, `.workbench-askspace.json` | until Clean Up Space |
 | [Parked sessions](#parked-sessions) | `<config dir>/sessions-board.json` | Workbench | JSON, `{<session id>: {state, at, seen}}` | a mark until its session shows activity or is restored, or 30 days after the Board last listed it |
 | [GitHub inbox](#github-inbox) | `<cache dir>/workbench/inbox.json` | Workbench | the last `GET /api/inbox` | replaced by each fetch |
+| [Reviews list](#reviews-list) | `<cache dir>/workbench/reviewlist.json` | Workbench | the last good `GET /api/prs/reviews` | replaced by each fetch |
 | [GitHub history](#github-history) | `<cache dir>/workbench/history.json` | Workbench | JSON, `{login, from, to, fetchedAt, merged, reviews}` | the last 401 days |
 | [Merge notes](#merge-notes) | `<cache dir>/workbench/jira-merge.json` | Workbench | JSON, `{<KEY>: {leave, reached, tries, error, at}}` | a note while its ticket is merged, at most |
 | [Review notes](#merge-notes) | `<cache dir>/workbench/jira-review.json` | Workbench | as the merge notes | a note while its ticket is in review, at most |
@@ -95,7 +96,7 @@ The journal is the history of every work item: one JSON object per line, appende
 | `task` | the task routes | `key` (the task id), `day`, `to`, `text`, and as they apply `from`, `due`, `ref`, `work`, `resource` | see below |
 | `briefing` | when a briefing finishes | `day`, `model`, `cost` (USD), `path` (its text) | |
 | `taskspace` | when Work on this starts a task's work | `to`, `task` (the task id), `day`, `work`, and `key` (a code task's no-ticket item) or `path` (a task space) | `created` |
-| `askspace` | when an ask space is made, brought up to date or cleaned up | `to`, `path` (the space), `url` (a PR space's pull request) | `created`, `refreshed`, `removed` |
+| `askspace` | when an ask space is made, brought up to date or cleaned up | `to`, `path` (the space), `url` (a PR space's pull request), `key` (a review space's ticket) | `created`, `refreshed`, `removed` |
 
 ```jsonc
 {"at":"2026-10-19T14:02:11Z","kind":"status","key":"PROJ-123","from":"implementing","to":"awaiting-review"}
@@ -171,7 +172,7 @@ Work on this ▸ for a research or other task makes `<spaces_dir>/task-<slug>/`:
 
 ## Ask spaces
 
-An ask space is a folder in `spaces_dir` holding detached worktrees of your main clones, those in `clones_dir`: `pr-<repo>-<n>/<repo>` at a pull request's head, or `main/<repo>` at a repo's latest main. Its `.workbench-askspace.json` says what it is (`kind`, and for a PR space `url`, `repo`, `number`, `title`, `state`, `base`, and `fork`, the commit its changes are compared with), each worktree with the commit Workbench put it at (`trees`), `created` and `refreshed`; a PR space's clone holds the PR's head as `refs/workbench/pr/<n>` until Clean Up Space removes it. The folder stays until Clean Up Space removes it, and the journal's `askspace` lines say when each was made, brought up to date and removed. See [askspaces.md](askspaces.md).
+An ask space is a folder in `spaces_dir` holding detached worktrees of your main clones, those in `clones_dir`: `pr-<repo>-<n>/<repo>` at a pull request's head, `review-<key>/<repo>-<n>` at each of a ticket's pull requests' heads (its marker's `key` and `prs` naming them), or `main/<repo>` at a repo's latest main. Its `.workbench-askspace.json` says what it is (`kind`, and for a PR space `url`, `repo`, `number`, `title`, `state`, `base`, and `fork`, the commit its changes are compared with), each worktree with the commit Workbench put it at (`trees`), `created` and `refreshed`; a PR space's clone holds the PR's head as `refs/workbench/pr/<n>` until Clean Up Space removes it. The folder stays until Clean Up Space removes it, and the journal's `askspace` lines say when each was made, brought up to date and removed. See [askspaces.md](askspaces.md).
 
 ## Parked sessions
 
@@ -186,6 +187,10 @@ With a review status (`review_status`, In Review here), `<cache dir>/workbench/j
 ## GitHub inbox
 
 `<cache dir>/workbench/inbox.json` is the last successful `GET /api/inbox`: your open PRs and their reasons, review requests, replies to your reviews, and eight days of `activity` (PRs you opened, merged or closed, and your latest review of others'). Each fetch replaces it, so it is a recent view, not history; the journal's `pr` lines and the ledger keep the lasting record of your own PRs, and the [GitHub history](#github-history) keeps its merges and reviews as it rolls forward.
+
+## Reviews list
+
+`<cache dir>/workbench/reviewlist.json` is the last good `GET /api/prs/reviews`: the open PRs of the orgs you review in, with their tickets' teams and your part in each, and the PRs of others you reviewed merged in the last 14 days ([reviews.md](reviews.md)). Each fetch replaces it; it is a recent view, never history.
 
 ## GitHub history
 

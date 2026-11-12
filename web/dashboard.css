@@ -65,6 +65,17 @@
 .bd-search-x { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; color: var(--text-dim); }
 .bd-search-x:hover { background: var(--hover); color: var(--text); }
 .bd-search-x:focus-visible { outline: 1px solid var(--accent); }
+/* the Board's mode switch, Implementation | Review, leading its header with GitHub on: segmented as the
+   Reviews view's choices are, the mode shown pressed, in words; where the chips crowd the header (one
+   narrower than 1100px, and a row of 48px short of 200px to spare, 2268px to 2467px) its icons alone,
+   so that the first row keeps its parts, the search box narrower up to 1300px for its words */
+.bd-mode { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--overlay) 5%, transparent); }
+.bd-mode.hidden { display: none; }
+.bd-mode-opt { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 5px; color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.bd-mode-opt svg { display: none; flex: none; width: 14px; height: 14px; }
+.bd-mode-opt:hover { color: var(--text); }
+.bd-mode-opt[aria-pressed="true"] { background: var(--card-bg); color: var(--text-strong); box-shadow: 0 0 0 1px var(--border-soft); }
+.bd-mode-opt:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 /* what the search and the filter show, for a screen reader, which the chips' count shows the eye */
 .bd-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dash-devenv { color: var(--text-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
@@ -103,12 +114,15 @@
   .bd-head:has(.bd-chips) .dash-devenv + .spacer { display: none; }
 }
 @container bd-head (max-width: 1200px) { .bd-stage .bd-label { display: none; } .bd-stage .bd-short { display: inline; } }
+@container bd-head (880px < width <= 1300px) { .bd-head:has(.bd-mode:not(.hidden)) .bd-search { flex-basis: 160px; } }
+@container bd-head (max-width: 1100px) { .bd-head:has(.bd-chips) .bd-mode-opt { padding: 0 6px; } .bd-head:has(.bd-chips) .bd-mode-opt svg { display: block; } .bd-head:has(.bd-chips) .bd-mode-l { display: none; } }
+@container bd-head (2268px <= width < 2468px) { .bd-head:has(.bd-chips) .bd-mode-opt { padding: 0 6px; } .bd-head:has(.bd-chips) .bd-mode-opt svg { display: block; } .bd-head:has(.bd-chips) .bd-mode-l { display: none; } }
 @container bd-head (max-width: 1100px) { .bd-when { display: none; } }
 @container bd-head (max-width: 1020px) { .bd-chip.jira .bd-label { display: none; } }
 @container bd-head (max-width: 900px) { .bd-chip .bd-label { display: none; } }
 @container bd-head (max-width: 880px) { .bd-ask .bd-label, .bd-cleanup .bd-label { display: none; } .bd-search { flex-basis: 170px; } }
 @container bd-head (max-width: 740px) { .dash-devenv { display: none; } .bd-refresh { min-width: 0; } .bd-search { flex-basis: 96px; min-width: 96px; } }
-@container bd-head (max-width: 560px) { .bd-tab-label, .bd-refresh .bd-label { display: none; } .bd-refresh { min-width: 0; } .bd-search { flex-basis: 130px; min-width: 96px; } }
+@container bd-head (max-width: 560px) { .bd-tab-label, .bd-refresh .bd-label { display: none; } .bd-mode-opt { padding: 0 6px; } .bd-refresh { min-width: 0; } .bd-search { flex-basis: 130px; min-width: 96px; } }
 @container bd-head (max-width: 430px) { .bd-chips { display: none; } .bd-head .tbtn { padding: 0 6px; } .bd-search { flex-basis: 72px; min-width: 72px; } }
 
 /* ---- Today's host, which today.js fills; a container of its own, which today.css lays out by */

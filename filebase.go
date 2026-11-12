@@ -214,6 +214,9 @@ func fileBaseOf(ctx context.Context, f toolFile, working bool, base string) (*fi
 	named := ""
 	if base == "" {
 		base, named = f.p.srv.workspaceBase(f.p.cfg.Path)
+		if nb, ok := f.p.srv.workspaceRepoBases(f.p.cfg.Path)[repoRel]; ok {
+			base, named = nb.Base, nb.Label
+		}
 	}
 	commit, label := gitBase(repo, base)
 	if named != "" && label == base {

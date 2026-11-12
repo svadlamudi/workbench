@@ -17,7 +17,7 @@ import (
 
 // The operations are what Workbench asks a ticket's Claude session to do, in a message it types or
 // starts the session with: start the ticket, act on an approval, address a review round or a round of
-// PR feedback, pull in the latest main. The settings' operations block gives each a skill (a slash
+// PR feedback, pull in the latest main; and what a review space's reviewer is asked (review_prs). The settings' operations block gives each a skill (a slash
 // command, typed with the ticket's key and what the message is about: a round's file, the repos'
 // choices), a prompt template (inline, or a file of the profile's prompts folder, read each time it
 // is used), or nothing, for Workbench's built-in prompt, which does the job without any skill: the
@@ -54,6 +54,7 @@ type operationsConfig struct {
 	ReviewRound opValue `json:"review_round,omitzero"` // a review round of the ticket's work
 	PRFeedback  opValue `json:"pr_feedback,omitzero"`  // a round of the feedback its PRs got on GitHub
 	PullMain    opValue `json:"pull_main,omitzero"`    // Pull in latest main
+	ReviewPRs   opValue `json:"review_prs,omitzero"`   // Run reviewer: review a review space's pull requests
 	Board       opValue `json:"board,omitzero"`        // the command that prints the board, named to the agents
 }
 
@@ -70,7 +71,7 @@ func (o operation) prompt() bool { return o.file != "" || o.tpl != "" }
 
 // operations are the operations as the settings give them.
 type operations struct {
-	ticket, approve, reviewRound, prFeedback, pullMain, board operation
+	ticket, approve, reviewRound, prFeedback, pullMain, reviewPRs, board operation
 }
 
 var (
@@ -96,11 +97,14 @@ var opPlaceholders = map[string][]string{
 	"review_round": slices.Concat(opCommon, []string{"read", "round", "path", "covers", "rest", "carries", "before_handoff", "after_handoff", "lock_wait", "lock_release"}),
 	"pr_feedback":  slices.Concat(opCommon, []string{"round", "path", "comments", "prs"}),
 	"pull_main":    slices.Concat(opCommon, []string{"choices"}),
+	// review_prs runs in a review space, no ticket's: its space is the review space, and it takes none
+	// of a ticket session's folders or tools
+	"review_prs": {"key", "key_lower", "space", "urls", "prs", "dirs", "title", "gh", "twg", "drafts"},
 }
 
 // opNouns name each operation's prompt, as labels say it: "the ticket prompt".
 var opNouns = map[string]string{"ticket": "ticket prompt", "approve": "approval prompt", "review_round": "review round prompt",
-	"pr_feedback": "PR feedback prompt", "pull_main": "pull prompt"}
+	"pr_feedback": "PR feedback prompt", "pull_main": "pull prompt", "review_prs": "reviewer prompt"}
 
 // parseOperation reads operation name's value, the white space around it left out: "" for the
 // built-in, a list of skills (approve's alone), @prompts/<name>.md, a skill (a slash command without
@@ -168,12 +172,12 @@ func kib(n int) string {
 }
 
 // opNames are the operations' names, in their order.
-var opNames = []string{"ticket", "approve", "review_round", "pr_feedback", "pull_main", "board"}
+var opNames = []string{"ticket", "approve", "review_round", "pr_feedback", "pull_main", "review_prs", "board"}
 
 // values are the block's values by operation name.
 func (b *operationsConfig) values() map[string]opValue {
 	return map[string]opValue{"ticket": b.Ticket, "approve": b.Approve, "review_round": b.ReviewRound, "pr_feedback": b.PRFeedback,
-		"pull_main": b.PullMain, "board": b.Board}
+		"pull_main": b.PullMain, "review_prs": b.ReviewPRs, "board": b.Board}
 }
 
 // operationsBlock is the operations block the settings give: the files', else the built-in default.
@@ -192,7 +196,7 @@ func (c *config) operationsBlock() *operationsConfig {
 func (c *config) operations() operations {
 	var ops operations
 	set := map[string]*operation{"ticket": &ops.ticket, "approve": &ops.approve, "review_round": &ops.reviewRound, "pr_feedback": &ops.prFeedback,
-		"pull_main": &ops.pullMain, "board": &ops.board}
+		"pull_main": &ops.pullMain, "review_prs": &ops.reviewPRs, "board": &ops.board}
 	for name, v := range c.operationsBlock().values() {
 		if o, err := parseOperation(name, v); err == nil {
 			*set[name] = o
@@ -288,6 +292,7 @@ type opEnv struct {
 	env                      string // the dev env's name, "" without one
 	lockWait, lockRelease    string // how a session waits for the dev env's lock and gives it back
 	walk                     string // how a session writes the walkthrough of its changes, "" when unknown
+	workbench                string // how a session runs the running workbench, `workbench` when its path is unknown
 	localFiles, smallCommits []string
 }
 
@@ -296,7 +301,8 @@ func (c *config) opEnvOf(k opKey) opEnv {
 	space := filepath.Join(c.spacesDir(), k.key)
 	docs := filepath.Join(space, c.spaceDocsFolder())
 	e := opEnv{k: k, cli: c.ticketCLI(), tool: c.toolName(), space: space, docs: docs, captures: filepath.Join(docs, spaceCapturesFolder),
-		clones: c.clonesDir(), walk: c.walkthroughCommand(k.key), localFiles: c.spaceLocalFiles(), smallCommits: c.granularRepos()}
+		clones: c.clonesDir(), walk: c.walkthroughCommand(k.key), workbench: cmp.Or(c.workbenchCommand(), "workbench"), localFiles: c.spaceLocalFiles(),
+		smallCommits: c.granularRepos()}
 	if c.githubOn() {
 		e.gh = "gh"
 	}
@@ -333,13 +339,21 @@ func (e opEnv) vars(more ...string) map[string]string {
 }
 
 // walkthroughCommand is how a ticket's session writes the walkthrough of its changes, waiting for it:
-// `workbench walkthrough KEY`, the running binary, with the config's path when it is not the default
-// one; "" when the binary is not known.
+// `workbench walkthrough KEY` as workbenchCommand runs it; "" when the binary is not known.
 func (c *config) walkthroughCommand(key string) string {
+	if wb := c.workbenchCommand(); wb != "" {
+		return wb + " walkthrough " + key + " --wait --timeout 9m"
+	}
+	return ""
+}
+
+// workbenchCommand is how a session runs the running binary, the first words of its commands: its
+// path, with the config's path when it is not the default one; "" when the binary is not known.
+func (c *config) workbenchCommand() string {
 	if c.binary == "" {
 		return ""
 	}
-	cmd := shellWord(c.binary) + " walkthrough " + key + " --wait --timeout 9m"
+	cmd := shellWord(c.binary)
 	if path, err := filepath.Abs(c.path); err == nil && c.path != "" && path != defaultConfigPath(os.Getenv) {
 		cmd = agentConfigEnv + "=" + shellWord(path) + " " + cmd
 	}
@@ -578,6 +592,56 @@ func (o operations) pullChoices() string {
 	return "the pull prompt's choices"
 }
 
+// ---- Run reviewer
+
+// reviewPRLine is a pull request as the reviewer's message names it: its link, repo#n, title, the
+// worktree's folder in the space, its base as origin's ref, and its fork, "" when git found none.
+type reviewPRLine struct {
+	url, ref, title, dir, base, fork string
+}
+
+// reviewPRs is what the reviewer of the review space at space is told, ticket k's pull requests prs
+// (title the space's): the review_prs operation's skill with their links, then a blank line and the
+// drafts note; its prompt filled in, the note its {drafts}; or the built-in, which ends with the note
+// (reviewspace.go's reviewPRsMessage).
+func (c *config) reviewPRs(k opKey, space, title string, prs []reviewPRLine) (string, error) {
+	o := c.operations().reviewPRs
+	e := c.opEnvOf(k)
+	urls, refs, dirs := make([]string, len(prs)), make([]string, len(prs)), make([]string, len(prs))
+	for i, pr := range prs {
+		urls[i], refs[i], dirs[i] = pr.url, pr.ref, pr.dir
+	}
+	switch {
+	case o.skill():
+		return capOp("review_prs", k.key, o.skills[0]+" "+strings.Join(urls, " ")+"\n\n"+e.draftsNote(space, prs), maxOpMessage)
+	case o.prompt():
+		return c.fillOp("review_prs", k.key, o, map[string]string{"key": k.key, "key_lower": k.lower, "space": space, "urls": strings.Join(urls, " "),
+			"prs": andList(refs), "dirs": strings.Join(dirs, ", "), "title": title, "gh": e.gh, "twg": e.twg, "drafts": e.draftsNote(space, prs)})
+	}
+	return capOp("review_prs", k.key, e.builtinReviewPRs(space, title, prs), maxOpMessage)
+}
+
+// draftsNote is what the reviewer of the review space at space is told to do once its review is
+// done: leave each finding and question as a draft review comment of Workbench's, the reviewer's,
+// on its line of its pull request's folder, worded as it would go on GitHub, since the user may post
+// it as it is (reviewgithub.go); never repeat an open comment, and resolve its own the code now
+// fixes; then sum up in the terminal. It reaches Workbench through `workbench review` (reviewcmd.go).
+func (e opEnv) draftsNote(space string, prs []reviewPRLine) string {
+	cmd := e.workbench + " " + reviewCmdName + " " + shellWord(space)
+	folders := make([]string, len(prs))
+	for i, pr := range prs {
+		folders[i] = pr.ref + " in " + pr.dir + "/"
+	}
+	return "Then leave your findings as drafts in Workbench for me to edit and post. First list the comments open there, `" + cmd + " --open`: " +
+		"repeat none of mine (no author) or of your own earlier ones (author " + reviewCmdAuthor + "), and resolve each of yours the code now fixes, `" +
+		cmd + " --author " + reviewCmdAuthor + " --resolve <id>,<id>`. Then write each verified finding and question not there yet to a JSON array in a " +
+		"new file under $TMPDIR, never in this space, as {\"file\": \"<PR folder>/<path in its repo>\", \"side\": \"new\", \"start\": <line>, " +
+		"\"end\": <last line>, \"body\": \"<comment>\"}, side \"old\" with the base's line for a removed line; the PR folders: " + andList(folders) + ". " +
+		"A body is the comment exactly as it would go on GitHub, in your house voice, its severity in words (a leading \"Blocking:\") only where it " +
+		"matters: I may post it as it is. Post them with `" + cmd + " --author " + reviewCmdAuthor + " --comments <file>`; one refused posts none, so fix " +
+		"it and run that again. End with a short summary here: the verdict per pull request and how many drafts you left. Write nothing to GitHub or Jira."
+}
+
 // ---- the built-in prompts: each clause on its condition
 
 func when(on bool, s string) string {
@@ -774,6 +838,39 @@ func (e opEnv) builtinPullMain(choices string) string {
 	}, "\n")
 }
 
+func (e opEnv) builtinReviewPRs(space, title string, prs []reviewPRLine) string {
+	key := e.k.key
+	lines := []string{"Review the pull requests of " + key + when(title != "", " (“"+title+"”)") + ", someone else's work, in this workspace, " + space +
+		", where each is checked out at its head:"}
+	for _, pr := range prs {
+		against := "compared with " + pr.base + ": its diff is `git -C " + pr.dir + " diff " + pr.base + "...HEAD`"
+		if pr.fork != "" {
+			against = "compared with " + pr.base + " at " + pr.fork + ", where it forked: its diff is `git -C " + pr.dir + " diff " + pr.fork + "`"
+		}
+		lines = append(lines, "- "+pr.ref+when(pr.title != "", " “"+pr.title+"”")+" ("+pr.url+") in "+pr.dir+"/, "+against)
+	}
+	var read string
+	switch {
+	case e.twg != "" && e.gh != "":
+		read = "1. Learn what the change should do: the Jira issue, `" + e.twgWord + " jira workitem get " + key + " -o json`, and each pull request's description and discussion, `" + e.gh + " pr view <link> --comments`."
+	case e.twg != "":
+		read = "1. Learn what the change should do: the Jira issue, `" + e.twgWord + " jira workitem get " + key + " -o json`."
+	case e.gh != "":
+		read = "1. Learn what the change should do from each pull request's description and discussion, `" + e.gh + " pr view <link> --comments`."
+	default:
+		read = "1. Learn what the change should do from the pull requests' titles and their commits' messages."
+	}
+	return strings.Join(append(lines,
+		read,
+		"2. Read each diff and the code around it: correctness, edge cases, error handling, security, tests that are missing or do not test the change, "+
+			"and where the pull requests meet (an API one adds and another calls), whether they agree.",
+		"3. Report your findings, the most severe first, each with where it is as a link from this folder, [<folder>/<file>:<line>](<folder>/<file>:<line>), "+
+			"what is wrong, why it matters and a fix; then a verdict per pull request: approve, comment or request changes, and why.",
+		"4. "+e.draftsNote(space, prs),
+		"This is a review only: change no file of this space, commit or push nothing, and write nothing to GitHub or Jira (no comment, review, approval, "+
+			"label or status), which I do myself."), "\n")
+}
+
 // ---- what the agents' prompts say of the operations
 
 // ticketSession is how the agents' prompts name a ticket session's work: the ticket operation's skill
@@ -843,13 +940,13 @@ type opInfo struct {
 // byName are the operations by name.
 func (o operations) byName() map[string]operation {
 	return map[string]operation{"ticket": o.ticket, "approve": o.approve, "review_round": o.reviewRound, "pr_feedback": o.prFeedback,
-		"pull_main": o.pullMain, "board": o.board}
+		"pull_main": o.pullMain, "review_prs": o.reviewPRs, "board": o.board}
 }
 
 // info are the operations as GET /api/profile tells them, by the page's names.
 func (o operations) info() map[string]opInfo {
 	pageNames := map[string]string{"ticket": "ticket", "approve": "approve", "review_round": "reviewRound", "pr_feedback": "prFeedback",
-		"pull_main": "pullMain", "board": "board"}
+		"pull_main": "pullMain", "review_prs": "reviewPrs", "board": "board"}
 	out := map[string]opInfo{}
 	for name, op := range o.byName() {
 		i := opInfo{Mode: "builtin", Skills: []string{}}
@@ -947,6 +1044,10 @@ func (c *config) printPrompt(name string) (string, error) {
 		}}}
 	case "pull_main":
 		forms = []form{{"a pull", func() (string, error) { return c.pullMain(previewKey(false), "{choices}") }}}
+	case "review_prs":
+		forms = []form{{"a review space", func() (string, error) {
+			return c.reviewPRs(previewKey(false), "{space}", "{title}", []reviewPRLine{{url: "{url}", ref: "{repo}#{n}", title: "{pr_title}", dir: "{dir}", base: "{base}", fork: "{fork}"}})
+		}}}
 	case "board":
 		if skill := c.operations().board.skillName(); skill != "" {
 			return skill + "\n", nil

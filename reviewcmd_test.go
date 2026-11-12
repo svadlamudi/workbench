@@ -219,3 +219,70 @@ func TestReviewCmdRefusals(t *testing.T) {
 		t.Errorf("--help: %d %s", code, out.String())
 	}
 }
+
+// reviewSpace makes DEMO-7's review space in the env's spaces, review-demo-7, holding the worktree
+// of acme/widget#7, widget-7, whose head changed main.go's sixth line since its fork, which its marker
+// names; Workbench discovers it as a project, as it does every space. It answers the space's path.
+func (e *reviewEnv) reviewSpace(t *testing.T) string {
+	t.Helper()
+	space := filepath.Join(e.spaces, "review-demo-7")
+	repo := filepath.Join(space, "widget-7")
+	writeFile(t, filepath.Join(repo, "main.go"), reviewBaseGo)
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "base")
+	fork := revParse(t, repo, "HEAD")
+	writeFile(t, filepath.Join(repo, "main.go"), reviewNewGo)
+	git(t, repo, "commit", "-q", "-am", "the change")
+	head := revParse(t, repo, "HEAD")
+	mark, err := json.Marshal(askspaceMark{Kind: askspaceKindReview, Key: "DEMO-7", Title: "Review me", Created: "2026-11-01T09:00:00Z",
+		PRs: []askspaceReviewPR{{URL: "https://github.com/acme/widget/pull/7", Repo: "acme/widget", Number: 7, Title: "Log it", State: "OPEN",
+			Base: "origin/main", Fork: fork, Dir: "widget-7", Head: head}},
+		Trees: []askspaceTree{{Name: "widget", Dir: "widget-7", Branch: "main", Head: head}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(space, askspaceMarker), string(mark))
+	e.srv.discover()
+	if e.rv.projectAt(space) == nil {
+		t.Fatalf("Workbench did not discover %s", space)
+	}
+	return space
+}
+
+// The reviewer of a review space leaves its findings by the space's path, or a path in a PR's
+// worktree: they are the reviewer's drafts on lines of the PR's folder, new and old, the old side's
+// anchor the fork's line; --open lists them beside the user's draft, and Submit to GitHub would post
+// them all.
+func TestReviewCmdReviewSpace(t *testing.T) {
+	e := newReviewEnv(t)
+	e.serveReviews(t)
+	space := e.reviewSpace(t)
+	users := e.comment(t, map[string]any{"workspace": space, "file": "widget-7/main.go", "side": "new", "start": 7, "end": 7, "body": "The user's."})
+	comments := `[{"file": "widget-7/main.go", "side": "new", "start": 6, "end": 7, "body": "Blocking: this logs twice."},
+		{"file": "widget-7/main.go", "side": "old", "start": 6, "end": 6, "body": "Why drop fmt?"}]`
+	r := e.reviewCmd(t, comments, space, "--author", "reviewer", "--comments", "-", "--open")
+	if r.code != reviewExitOK || r.out.Workspace != space || len(r.out.Created) != 2 || r.out.Open == nil || len(*r.out.Open) != 3 {
+		t.Fatalf("a run on the space: %+v\n%s", r, r.raw)
+	}
+	v := e.get(t, space)
+	newSide, oldSide := commentOf(t, v, r.out.Created[0]), commentOf(t, v, r.out.Created[1])
+	if newSide.Author != "reviewer" || newSide.Status != reviewDraft || newSide.Round != 0 || newSide.File != "widget-7/main.go" ||
+		newSide.Anchor != "\tslog.Info(\"hi\")\n\tslog.Info(\"bye\")" {
+		t.Errorf("the new side's draft: %+v", newSide)
+	}
+	if oldSide.Author != "reviewer" || oldSide.Status != reviewDraft || oldSide.Side != sideOld || oldSide.Anchor != "\tfmt.Println(\"hi\")" {
+		t.Errorf("the old side's draft: %+v", oldSide)
+	}
+	drafts, other := e.rv.spaceDrafts(space)
+	for _, id := range append([]string{users.ID}, r.out.Created...) {
+		if d, ok := drafts[id]; !ok || d.pr.Number != 7 || d.inRepo != "main.go" {
+			t.Errorf("draft %s is not one Submit to GitHub posts: %+v, other %+v", id, d, other)
+		}
+	}
+
+	r = e.reviewCmd(t, "", filepath.Join(space, "widget-7"), "--resolve", r.out.Created[1], "--open")
+	if r.code != reviewExitOK || r.out.Workspace != space || len(r.out.Resolved) != 1 || len(*r.out.Open) != 2 {
+		t.Errorf("a run from a PR's worktree: %+v\n%s", r, r.raw)
+	}
+}

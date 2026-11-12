@@ -6,9 +6,10 @@
 // looks for there (markersOf), the order Next and Previous walk the unresolved feedback in, a file's
 // threads as their markers show (walkList, walkStep), what Send to agent sends and how it went
 // (sendPlan, sendOutcome), the PR announcement the profile words (prAnnounce): its message (announceText),
-// its button and its toast, and which entries offer Ready for review, its confirm and how it went
-// (readyOf, readyText, readyOutcome). No DOM or prs.js state, so the node tests load it; the browser
-// sees it as the global prsutil.
+// its button and its toast, which entries offer Ready for review, its confirm and how it went
+// (readyOf, readyText, readyOutcome), and a review thread's Reply, Resolve and Unresolve, what they
+// send and how they went (threadActs, threadBody, threadOutcome). No DOM or prs.js state, so the node
+// tests load it; the browser sees it as the global prsutil.
 
 const prsutil = (() => {
   const du = typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js');
@@ -451,6 +452,47 @@ const prsutil = (() => {
     return { ok: false, text: str((j && j.error) || error) || `HTTP ${status}` };
   }
 
+  // ---- answering a thread on GitHub
+
+  // The actions of a review thread's card in the PRs tab, as threadActs names them.
+  const THREAD_REPLY = 'reply', THREAD_RESOLVE = 'resolve', THREAD_UNRESOLVE = 'unresolve';
+
+  // threadActs are the buttons a review thread's card has in the PRs tab (POST
+  // /api/github/pr/thread/reply and /resolve): Reply on any thread, Resolve on an unresolved one,
+  // Unresolve on a resolved one, as card buttons {c, label, title}; none for a review's summary or a
+  // conversation comment, with GitHub off, or while a write of the thread runs (busy).
+  function threadActs(it, { github = true, busy = false } = {}) {
+    if (!github || busy || !it || it.kind !== THREAD) return [];
+    return [{ c: THREAD_REPLY, label: 'Reply', title: 'Reply in this thread on GitHub (⌘/Ctrl+Enter sends)' },
+      it.resolved ? { c: THREAD_UNRESOLVE, label: 'Unresolve', title: 'Unresolve this thread on GitHub' }
+        : { c: THREAD_RESOLVE, label: 'Resolve', title: 'Resolve this thread on GitHub' }];
+  }
+
+  // threadBody is what a thread's write sends: the workspace whose tab asks, the pull request, the
+  // thread's id, and a reply's text (act reply) or the state to put it in.
+  function threadBody(ws, url, it, act, text = '') {
+    const base = { ws: str(ws), url: str(url), thread: str(it && it.id) };
+    return act === THREAD_REPLY ? { ...base, body: str(text) } : { ...base, resolved: act === THREAD_RESOLVE };
+  }
+
+  // threadRoute is the route of a thread's write, after /api/.
+  const threadRoute = act => (act === THREAD_REPLY ? 'github/pr/thread/reply' : 'github/pr/thread/resolve');
+
+  // threadOutcome reads a thread write's answer, or its refusal with its status: {ok, text, unknown?},
+  // text the toast of a reply sent or a thread resolved or unresolved, else why not, in gh's words
+  // where gh failed (error: the request's own words); unknown where the request got no answer, which
+  // may have gone through all the same.
+  function threadOutcome(j, status, { act = THREAD_REPLY, url = '', error = '' } = {}) {
+    const name = nameOf(url);
+    const done = { [THREAD_REPLY]: `Replied on ${name}`, [THREAD_RESOLVE]: `Resolved a thread of ${name}`, [THREAD_UNRESOLVE]: `Unresolved a thread of ${name}` };
+    if (status === 200 && j) return { ok: true, text: done[act] || done[THREAD_REPLY] };
+    if (!status) return { ok: false, unknown: true, text: `Workbench did not answer (${error || 'no answer'}): it may have reached GitHub all the same; get ${name}'s feedback again to see` };
+    return { ok: false, text: str((j && j.error) || error) || `HTTP ${status}` };
+  }
+
+  // sendKey reports whether a key sends a reply being written: ⌘+Enter, or Ctrl+Enter.
+  const sendKey = e => !!e && e.key === 'Enter' && (!!e.metaKey || !!e.ctrlKey) && !e.altKey && !e.shiftKey;
+
   // ---- words
 
   // ago words a time for a list: "just now", "5 min ago", "3 h ago", "2 d ago", else its date.
@@ -474,6 +516,7 @@ const prsutil = (() => {
     THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
     excerpt, placeOf, chipsOf, walkList, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, ago, budgetText, webURL,
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,
+    THREAD_REPLY, THREAD_RESOLVE, THREAD_UNRESOLVE, threadActs, threadBody, threadRoute, threadOutcome, sendKey,
   };
 })();
 

@@ -35,7 +35,9 @@ import (
 //     and kept in its marker, so that the Changes view, a review tab and a walkthrough show the
 //     PR's diff while origin/<base> moves on, the PR merged into it too;
 //   - the main space, <spaces_dir>/main/<repo>, at each chosen clone's freshly fetched origin/main
-//     (the branch origin's HEAD names), to ask how the code works now.
+//     (the branch origin's HEAD names), to ask how the code works now;
+//   - a review space, <spaces_dir>/review-<key>/<repo>-<n>, a worktree per pull request of a ticket,
+//     each fetched and compared with its own fork as a PR space's is (reviewspace.go).
 //
 // Opening one again brings it up to date: a PR space to the PR's latest head, the main space's
 // worktrees to the new origin/main, each worktree only while that loses nothing (clean, detached,
@@ -45,37 +47,41 @@ import (
 // what it is; a folder without it is none, and the routes leave it alone.
 //   - GET /api/askspaces/pr?url= looks a pull request up for the page's confirm dialog: its repo,
 //     title, state and base, the clone and the space it gets, and whether that exists already.
-//   - POST /api/askspaces {kind: "pr", url} or {kind: "main", repos} makes or refreshes a space.
+//   - POST /api/askspaces {kind: "pr", url}, {kind: "main", repos} or {kind: "review", key, urls}
+//     makes or refreshes a space.
 //   - GET /api/askspaces lists the ask spaces Workbench has as workspaces.
 //   - GET /api/askspaces/repos names the main clones a main space may hold.
 //   - POST /api/askspaces/remove {path, force} cleans a space up: git worktree remove of each of
 //     its worktrees, then its folder; refused while one has uncommitted changes or commits no ref
 //     holds, or the folder holds anything else, unless forced.
 //
-// gh runs only to read a pull request (gh pr view), so a PR space takes GitHub on (503 while it is
-// off), and git, through the user's login shell as the ticket routes run it and with its hooks off,
-// only fetches into a clone and adds, moves and removes the worktrees of a space and its PR's ref.
-// Nothing outside <spaces_dir>/pr-*/ and <spaces_dir>/main/ is written but the fetched refs and the
-// worktrees' records in the clones, and the journal's line. Without clones_dir there are no main
+// gh runs only to read a pull request (gh pr view), so a PR space and a review space take GitHub on
+// (503 while it is off), and git, through the user's login shell as the ticket routes run it and with
+// its hooks off, only fetches into a clone and adds, moves and removes the worktrees of a space and
+// its PRs' refs. Nothing outside <spaces_dir>/pr-*/, <spaces_dir>/review-*/ and <spaces_dir>/main/ is
+// written but the fetched refs and the worktrees' records in the clones, and the journal's line. Without clones_dir there are no main
 // clones, so no space to make.
 
 const (
-	askspacePRPrefix  = "pr-"                      // a PR space's folder, pr-<repo>-<n>
-	askspaceMainName  = "main"                     // the main space's folder
-	askspaceMarker    = ".workbench-askspace.json" // at a space's root: what the space is, which makes the folder one
-	askspaceKindPR    = "pr"
-	askspaceKindMain  = "main"
-	askspaceRemote    = "origin"
-	askspaceMainRef   = "main"              // the branch a main space follows when origin's HEAD names none
-	askspacePRRefs    = "refs/workbench/pr" // a clone's PR heads, <askspacePRRefs>/<n>: refs no fetch of origin's branches updates or prunes
-	askspaceMerged    = "MERGED"            // gh's state of a merged pull request
-	maxAskspaceBody   = 16 << 10
-	maxAskspaceRepos  = 20
-	maxAskspaceSlug   = 60       // characters of a repo's name in a folder name
-	maxAskspaceTitle  = 200      // characters of a PR's title kept
-	maxAskspaceMarker = 64 << 10 // bytes of a marker read
-	maxAskspacePR     = 999999999
-	askspaceGHTimeout = 30 * time.Second
+	askspacePRPrefix   = "pr-"                      // a PR space's folder, pr-<repo>-<n>
+	askspaceRevPrefix  = "review-"                  // a review space's folder, review-<key in lower case>
+	askspaceMainName   = "main"                     // the main space's folder
+	askspaceMarker     = ".workbench-askspace.json" // at a space's root: what the space is, which makes the folder one
+	askspaceKindPR     = "pr"
+	askspaceKindMain   = "main"
+	askspaceKindReview = "review"
+	askspaceRemote     = "origin"
+	askspaceMainRef    = "main"              // the branch a main space follows when origin's HEAD names none
+	askspacePRRefs     = "refs/workbench/pr" // a clone's PR heads, <askspacePRRefs>/<n>: refs no fetch of origin's branches updates or prunes
+	askspaceMerged     = "MERGED"            // gh's state of a merged pull request
+	maxAskspaceBody    = 16 << 10
+	maxAskspaceRepos   = 20
+	maxAskspacePRs     = 40       // pull requests of a review space
+	maxAskspaceSlug    = 60       // characters of a repo's name in a folder name
+	maxAskspaceTitle   = 200      // characters of a PR's title kept
+	maxAskspaceMarker  = 64 << 10 // bytes of a marker read
+	maxAskspacePR      = 999999999
+	askspaceGHTimeout  = 30 * time.Second
 	// askspaceGitTimeout bounds each git command: a fetch, or a checkout of a large repo.
 	askspaceGitTimeout = 3 * time.Minute
 )
@@ -110,6 +116,8 @@ const (
 var (
 	// askspacePRNameRe is a PR space's folder name: pr-<repo>-<n>, its repo's name in kebab case.
 	askspacePRNameRe = regexp.MustCompile(`^pr-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{1,9}$`)
+	// askspaceRevNameRe is a review space's folder name: review-<key>, its ticket's key in lower case.
+	askspaceRevNameRe = regexp.MustCompile(`^review-[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	// askspaceOidRe is a commit's id as gh and git print it, SHA-1 or SHA-256.
 	askspaceOidRe = regexp.MustCompile(`^[0-9a-f]{40}(?:[0-9a-f]{24})?$`)
 	// askspaceBranchRe is a branch name that is safe as git's argument; askspaceBranch checks the
@@ -138,6 +146,7 @@ func registerAskspaces(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/askspaces", a.handle(a.handleList))
 	mux.HandleFunc("GET /api/askspaces/repos", a.handle(a.handleRepos))
 	mux.HandleFunc("POST /api/askspaces/remove", a.handle(a.handleRemove))
+	mux.HandleFunc("POST /api/askspaces/review/run", a.handle(a.handleRunReviewer))
 }
 
 // askspaces makes, refreshes and removes a server's ask spaces.
@@ -194,17 +203,19 @@ func (a *askspaces) release(name string) {
 
 // askspaceMark is what an ask space's marker says of it, and what GET /api/askspaces lists.
 type askspaceMark struct {
-	Kind      string         `json:"kind"`
-	URL       string         `json:"url,omitempty"`    // a PR space's pull request
-	Repo      string         `json:"repo,omitempty"`   // its repo as gh names it: OWNER/REPO, HOST/OWNER/REPO off github.com
-	Number    int            `json:"number,omitempty"` // its number
-	Title     string         `json:"title,omitempty"`
-	State     string         `json:"state,omitempty"` // OPEN, CLOSED or MERGED, as gh read it last
-	Base      string         `json:"base,omitempty"`  // its base branch as origin's ref, origin/<base branch>, which names its fork
-	Fork      string         `json:"fork,omitempty"`  // the commit its changes are compared with: where its head left the base, found as it was opened last
-	Trees     []askspaceTree `json:"trees"`
-	Created   string         `json:"created"`
-	Refreshed string         `json:"refreshed,omitempty"`
+	Kind      string             `json:"kind"`
+	URL       string             `json:"url,omitempty"`    // a PR space's pull request
+	Repo      string             `json:"repo,omitempty"`   // its repo as gh names it: OWNER/REPO, HOST/OWNER/REPO off github.com
+	Number    int                `json:"number,omitempty"` // its number
+	Title     string             `json:"title,omitempty"`
+	State     string             `json:"state,omitempty"` // OPEN, CLOSED or MERGED, as gh read it last
+	Base      string             `json:"base,omitempty"`  // its base branch as origin's ref, origin/<base branch>, which names its fork
+	Fork      string             `json:"fork,omitempty"`  // the commit its changes are compared with: where its head left the base, found as it was opened last
+	Key       string             `json:"key,omitempty"`   // a review space's ticket
+	PRs       []askspaceReviewPR `json:"prs,omitempty"`   // a review space's pull requests, each with its worktree
+	Trees     []askspaceTree     `json:"trees"`
+	Created   string             `json:"created"`
+	Refreshed string             `json:"refreshed,omitempty"`
 }
 
 // askspaceTree is a worktree of a space.
@@ -242,19 +253,21 @@ type askspaceListed struct {
 }
 
 // askspaceKindOf is the kind of space a folder name may hold: pr for pr-<repo>-<n>, main for main,
-// "" for any other name.
+// review for review-<key>, "" for any other name.
 func askspaceKindOf(name string) string {
 	switch {
 	case name == askspaceMainName:
 		return askspaceKindMain
 	case askspacePRNameRe.MatchString(name):
 		return askspaceKindPR
+	case askspaceRevNameRe.MatchString(name):
+		return askspaceKindReview
 	}
 	return ""
 }
 
 // askspaceRoot reports whether root is an ask space of spaces (spaces_dir): a real folder directly
-// in it, named pr-<repo>-<n> or main, holding a marker of that kind as a plain file. Only such a
+// in it, named pr-<repo>-<n>, review-<key> or main, holding a marker of that kind as a plain file. Only such a
 // folder is refreshed or removed.
 func askspaceRoot(spaces, root string) (askspaceMark, bool) {
 	if root == "" || spaces == "" || filepath.Dir(root) != filepath.Clean(spaces) {
@@ -268,11 +281,11 @@ func askspaceRoot(spaces, root string) (askspaceMark, bool) {
 	return m, err == nil && m.Kind == kind
 }
 
-// askspacePR reports whether root is a PR space of spaces (askspaceRoot), whose code is the PR
-// author's: a walkthrough's claude runs no git there (walkthrough.go).
+// askspacePR reports whether root is a PR space or a review space of spaces (askspaceRoot), whose
+// code is the PRs' authors': a walkthrough's claude runs no git there (walkthrough.go).
 func askspacePR(spaces, root string) bool {
 	m, ok := askspaceRoot(spaces, root)
-	return ok && m.Kind == askspaceKindPR
+	return ok && (m.Kind == askspaceKindPR || m.Kind == askspaceKindReview)
 }
 
 // askspaceBase is the base of the PR space at root (workspaceBaseHooks): its fork, labelled with
@@ -745,9 +758,12 @@ type askspaceRequest struct {
 	Kind  string   `json:"kind"`
 	URL   string   `json:"url"`
 	Repos []string `json:"repos"`
+	Key   string   `json:"key"`  // a review space's ticket
+	URLs  []string `json:"urls"` // a review space's pull requests
 }
 
-// handleOpen is POST /api/askspaces {kind: "pr", url} or {kind: "main", repos}: makes the space, or
+// handleOpen is POST /api/askspaces {kind: "pr", url}, {kind: "main", repos} or {kind: "review", key,
+// urls} (reviewspace.go): makes the space, or
 // brings the one there up to date, and answers it with what became of each worktree asked for
 // (askspaceAnswer). 400 for bad input, 404 for a PR whose repo has no clone, 409 for a clone whose
 // origin is another repo, a folder of the space's name that is none, or a space being made,
@@ -766,8 +782,12 @@ func (a *askspaces) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	if in.Kind == askspaceKindPR {
+	switch in.Kind {
+	case askspaceKindPR:
 		a.openPR(ctx, w, spaces, in.URL)
+		return
+	case askspaceKindReview:
+		a.openReview(ctx, w, spaces, in.Key, in.URLs)
 		return
 	}
 	repos, err := askspaceRepos(in.Repos, a.clones(), clonesFolder(a.s))
@@ -778,14 +798,14 @@ func (a *askspaces) handleOpen(w http.ResponseWriter, r *http.Request) {
 	a.openMain(ctx, w, spaces, repos)
 }
 
-// readAskspaceRequest reads a request as JSON: a kind of pr or main.
+// readAskspaceRequest reads a request as JSON: a kind of pr, main or review.
 func readAskspaceRequest(r *http.Request) (askspaceRequest, error) {
 	var in askspaceRequest
 	if err := askspaceDecode(r, &in); err != nil {
 		return in, err
 	}
-	if in.Kind != askspaceKindPR && in.Kind != askspaceKindMain {
-		return in, fmt.Errorf("bad kind %q: pr or main", in.Kind)
+	if in.Kind != askspaceKindPR && in.Kind != askspaceKindMain && in.Kind != askspaceKindReview {
+		return in, fmt.Errorf("bad kind %q: pr, main or review", in.Kind)
 	}
 	return in, nil
 }
@@ -860,12 +880,7 @@ func (a *askspaces) openPR(ctx context.Context, w http.ResponseWriter, spaces, r
 		askspaceFail(w, code, err)
 		return
 	}
-	pr, err := a.viewPR(ctx, t)
-	if err != nil {
-		askspaceFail(w, http.StatusBadGateway, err)
-		return
-	}
-	head, fork, err := a.fetchPR(ctx, clone, t.number, pr)
+	pr, head, fork, err := a.readPR(ctx, clone, t)
 	if err != nil {
 		askspaceFail(w, http.StatusBadGateway, err)
 		return
@@ -897,6 +912,16 @@ func (a *askspaces) openPR(ctx context.Context, w http.ResponseWriter, spaces, r
 		mark.setTree(askspaceTree{Name: filepath.Base(clone), Dir: filepath.Base(dir), Branch: pr.BaseRefName, Head: res.Head})
 	}
 	a.finish(w, root, mark, !exists, []askspaceResult{res})
+}
+
+// readPR reads pull request t with gh and fetches it into clone (viewPR, fetchPR): what a PR space,
+// and each pull request of a review space, gets before its worktree is placed.
+func (a *askspaces) readPR(ctx context.Context, clone string, t askspaceTarget) (pr askspaceGHPR, head, fork string, err error) {
+	if pr, err = a.viewPR(ctx, t); err != nil {
+		return askspaceGHPR{}, "", "", err
+	}
+	head, fork, err = a.fetchPR(ctx, clone, t.number, pr)
+	return pr, head, fork, err
 }
 
 // openMain makes or refreshes the main space: for each repo, its default branch is fetched into its
@@ -1011,7 +1036,7 @@ func (a *askspaces) finish(w http.ResponseWriter, root string, mark askspaceMark
 	if created {
 		to = askspaceCreated
 	}
-	a.record(to, root, mark.URL)
+	a.record(to, root, mark)
 	a.s.discover()
 	writeJSON(w, askspaceAnswer{askspaceMark: mark, Path: root, Project: a.projectOf(root), New: created, Results: results})
 }
@@ -1151,8 +1176,9 @@ type askspaceHeld struct {
 }
 
 // handleRemove is POST /api/askspaces/remove {path, force}: cleans the ask space at path up. Each of
-// its worktrees goes with git worktree remove (--force when forced), then a PR space's ref of its
-// PR's head in their clones, then the folder. Without force it answers 409 {error, dirty, commits,
+// its worktrees goes with git worktree remove (--force when forced), then the ref of its PR's head in
+// its clone (a PR space's, each of a review space's) unless another space holds that PR's worktree
+// still, then the folder. Without force it answers 409 {error, dirty, commits,
 // unreadable, others} and removes nothing while a worktree has uncommitted changes or commits no
 // ref holds, or git cannot read it (its clone gone), or the folder holds anything but its
 // worktrees and marker; forced, those go too. 400 for a path that is no ask space, 409 while the
@@ -1200,15 +1226,17 @@ func (a *askspaces) handleRemove(w http.ResponseWriter, r *http.Request) {
 			askspaceFail(w, http.StatusBadGateway, err)
 			return
 		}
-		if mark.Kind == askspaceKindPR {
-			a.dropPRRef(ctx, h.clone, mark.Number)
+		for _, n := range mark.prsOf(filepath.Base(h.dir)) {
+			if !a.prRefHeld(spaces, root, h.clone, n) {
+				a.dropPRRef(ctx, h.clone, n)
+			}
 		}
 	}
 	if err := askspaceRemoveRoot(root, in.Force); err != nil {
 		askspaceFail(w, http.StatusBadGateway, fmt.Errorf("the worktrees are gone, but not %s: %w", tildePath(root), err))
 		return
 	}
-	a.record(askspaceRemoved, root, mark.URL)
+	a.record(askspaceRemoved, root, mark)
 	a.s.discover()
 	writeJSON(w, map[string]string{"path": root})
 }
@@ -1330,11 +1358,14 @@ func askspaceList(names []string) []string {
 
 // ---- the journal ----
 
-// record appends the journal's line of a space made, refreshed or removed: kind askspace, its path
-// and a PR space's pull request. A server without a config file keeps no journal; a line that
-// cannot be written is logged.
-func (a *askspaces) record(to, path, url string) {
-	line := journalLine{At: rfc3339(a.now()), Kind: askspaceJournalKind, To: to, Path: path, URL: url}
+// record appends the journal's line of a space made, refreshed or removed: kind askspace, its path,
+// a PR space's pull request and a review space's ticket. A server without a config file keeps no
+// journal; a line that cannot be written is logged.
+func (a *askspaces) record(to, path string, mark askspaceMark) {
+	line := journalLine{At: rfc3339(a.now()), Kind: askspaceJournalKind, To: to, Path: path, URL: mark.URL}
+	if mark.Key != "" {
+		line.Key = &mark.Key
+	}
 	if err := journalAppend(journalDir(a.s.cfg), line); err != nil {
 		slog.Warn("cannot write the journal's line", "kind", askspaceJournalKind, "path", path, "error", err)
 	}

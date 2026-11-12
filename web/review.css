@@ -148,6 +148,29 @@
 .cb-cm-input:focus { border-color: var(--focus); }
 .cb-cm-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .cb-cm-err { flex: 1; min-width: 0; color: var(--err); font-size: 12px; overflow-wrap: anywhere; }
+/* Reword…: the popover under a draft's button, its presets and words to say how; under the draft's
+   words, its rewording as it runs, the words proposed with Accept, Edit and Discard, or why it failed;
+   the original under an edit box holding the words proposed */
+.cb-rw-pop { position: fixed; z-index: 2600; display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100vw - 16px)); padding: 10px; background: var(--popup-bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow) 55%, transparent); font: 13px var(--ui-font); color: var(--text); }
+.cb-rw-title { color: var(--text-dim); font-size: 12px; font-weight: 600; }
+.cb-rw-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.cb-rw-preset { height: 24px; padding: 0 9px; font-size: 12px; }
+.cb-rw { margin-top: 6px; padding: 4px 8px 6px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 5px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.cb-rw-head { display: flex; align-items: center; gap: 6px; min-height: 22px; color: var(--text-dim); font-size: 12px; }
+.cb-rw-head .spin { width: 10px; height: 10px; margin: 0; flex: none; }
+.cb-rw-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-rw-failed { border-color: color-mix(in srgb, var(--err) 45%, var(--border)); background: color-mix(in srgb, var(--err) 5%, transparent); }
+.cb-rw-failed .cb-rw-what { color: var(--err); white-space: normal; overflow-wrap: anywhere; }
+.cb-rw-ok { color: var(--accent-text); font-weight: 600; }
+.cb-rw-note { margin: 0 0 4px; color: var(--warn); font-size: 12px; }
+.cb-rw-orig { padding: 4px 8px; border-left: 3px solid var(--border-strong); background: var(--bg); color: var(--text-dim); font-size: 12.5px; }
+/* Reword Reviewer Drafts…: Submit Review…'s dialog, each draft's row saying how its rewording stands */
+.rv-reword .rw-list { max-height: 260px; }
+.rv-reword .row-btns .spacer { flex: 1; }
+.rw-st .spin { width: 8px; height: 8px; margin-right: 4px; border-width: 1.5px; }
+.rw-st[data-st="ready"] { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--chg-add-text); }
+.rw-st[data-st="failed"] { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+
 .cb-cm-float { position: fixed; z-index: 2500; width: min(560px, calc(100vw - 16px)); border-radius: 8px; box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow) 55%, transparent); font: 13px var(--ui-font); color: var(--text); }
 
 /* Outdated comments: a slim strip above the diff, a line each, whole on a click */
@@ -285,3 +308,24 @@
 .rs-out.warn { color: var(--warn); }
 .rs-out.bad { color: var(--err); }
 .rv-submit .btn:disabled { opacity: .5; cursor: default; }
+/* Submit to GitHub…: a part per pull request, its drafts ticked, where each goes, its event and words */
+.rg-prs { display: grid; gap: 10px; }
+.rg-pr { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.rg-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rg-ref { flex: none; color: var(--text); font: 600 12.5px var(--code-font); text-decoration: none; }
+.rg-ref:hover { text-decoration: underline; }
+.rg-title { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dim); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.rg-own { flex: none; padding: 0 6px; border-radius: 8px; background: var(--muted-bg); color: var(--text-dim); font-size: 10.5px; line-height: 16px; }
+.rg-drafts { display: grid; gap: 1px; max-height: 160px; overflow: auto; }
+.rv-submit .form .rg-draft { padding-left: 0; }
+.rg-where { flex: none; padding: 0 5px; border-radius: 8px; font-size: 10.5px; line-height: 15px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-dim); }
+.rg-where[data-where="folded"] { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+.rg-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rg-ev { display: grid; grid-template-columns: max-content 1fr; gap: 8px; align-items: start; }
+.rg-event { height: 26px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--input-bg); color: var(--text); font: 12.5px var(--ui-font); }
+.rv-submit .form .rg-body { min-height: 34px; }
+.rg-count { color: var(--text-dim); font-size: 12px; }
+.rg-count.warn { color: var(--warn); }
+.rg-count.dim { color: var(--text-dimmer); }
+.rs-out .ok { color: var(--chg-add-text); }
+.rs-out .bad { color: var(--err); }

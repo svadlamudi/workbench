@@ -139,10 +139,13 @@ func (a *agents) claimCard(convID, ref, action string, body []byte) (finish func
 }
 
 // writeScope is whose card a write applies: a workspace's, at root, or the board's or the Today page's
-// (workspace false), which write to any repo Workbench knows.
+// (workspace false), which write to any repo Workbench knows; or, with tab, no card's but a click on
+// the PRs tab of the workspace at root, which writes to any repo Workbench knows and to the
+// workspace's own (ghthread.go, reviewgithub.go).
 type writeScope struct {
 	workspace bool
 	root      string
+	tab       bool
 }
 
 // writeScopeKey keys a write's writeScope in its context.

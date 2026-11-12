@@ -15,7 +15,7 @@
       const first = LOG.find(e => e.what === 'cb:dash-view');
       check('the Dashboard a reload brings back shows its first view with the profile in', first ? { view: first.view, profileLoaded: first.profileLoaded } : 'no view shown',
         { view: 'today', profileLoaded: true });
-      check('its tabs are the profile\'s, the Queue among them', [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view), ['today', 'board', 'queue']);
+      check('its tabs are the profile\'s, the Queue and the Reviews among them', [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view), ['today', 'board', 'queue', 'reviews']);
       check('Today read the PR inbox', CALLS.some(c => c.startsWith('GET /api/inbox')), true);
       const chip = document.querySelector('#dashToday .tq-gh');
       check('Today\'s GitHub chip is not "off here"', chip ? chip.dataset.state !== 'off' && !/GitHub off here/.test(chip.textContent) : 'no chip', true);

@@ -442,10 +442,10 @@ test('the + menu offers a PR\'s workspace while GitHub is on, and work with no t
   const P = require('../web/profile.js');
   try {
     P.set(ON);
-    assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'pr', 'sep', 'ticket', 'terminal', 'sep', 'theme']);
+    assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'pr', 'review', 'sep', 'ticket', 'terminal', 'sep', 'theme']);
     assert.strictEqual(w.newTicketTitle(), 'Start Claude Code on /ticket for a Jira ticket, or for work with no ticket');
     P.set(OFF);
-    assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'sep', 'ticket', 'terminal', 'sep', 'theme'], 'GitHub off: no Open PR Workspace…');
+    assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'sep', 'ticket', 'terminal', 'sep', 'theme'], 'GitHub off: no Open PR Workspace… nor Open Review Workspace…');
     assert.strictEqual(w.newTicketTitle(), 'Start Claude Code on the built-in ticket prompt for a Jira ticket', 'no ticket tool: no work with no ticket');
   } finally { P.reset(); }
 });

@@ -32,6 +32,7 @@ const wbprofile = (() => {
       reviewRound: { mode: 'builtin', skills: [], label: 'the built-in review round prompt' },
       prFeedback: { mode: 'builtin', skills: [], label: 'the built-in PR feedback prompt' },
       pullMain: { mode: 'builtin', skills: [], label: 'the built-in pull prompt' },
+      reviewPrs: { mode: 'builtin', skills: [], label: 'the built-in reviewer prompt' },
       board: { mode: 'builtin', skills: [], label: '' },
     },
     previews: { ticketStart: '', ticketStartNoTicket: '', ticketStartReview: '', ticketStartNoTicketReview: '', submit: '', pullMain: '' },
@@ -168,7 +169,7 @@ const wbprofile = (() => {
   const text = (id, vars) => fill((get().texts || {})[id] ?? DEFAULTS.texts[id] ?? '', vars);
 
   // op is operation name as the page names it (ticket, approve, reviewRound, prFeedback, pullMain,
-  // board): {mode, skills, label}, with file for a prompt file and defersTo for a built-in round
+  // reviewPrs, board): {mode, skills, label}, with file for a prompt file and defersTo for a built-in round
   // that hands its protocol to the ticket operation's skill.
   const op = name => (get().operations || {})[name] || DEFAULTS.operations[name] || { mode: 'builtin', skills: [], label: '' };
 

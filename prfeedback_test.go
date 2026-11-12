@@ -863,7 +863,7 @@ func TestPRFeedbackWorkspaceTakesTheInboxsPRs(t *testing.T) {
 }
 
 // No query a gh call sends writes to GitHub: every one is a read-only query, and no code builds a
-// mutation.
+// mutation but the PRs tab's thread writes (ghthread.go), which go through the write gate.
 func TestPRQueriesAreReadOnly(t *testing.T) {
 	for name, q := range map[string]string{"prQuery": prQuery, "prFeedbackQuery": prFeedbackQuery, "prThreadsQuery": prThreadsQuery, "inboxQuery": inboxQuery,
 		"trackSearchQuery": trackSearchQuery, "findArgs": strings.TrimPrefix(findArgs("DEMO-7", []string{"me/DEMO-7"})[4], "query=")} {
@@ -877,7 +877,7 @@ func TestPRQueriesAreReadOnly(t *testing.T) {
 	}
 	mutation := regexp.MustCompile(`(?i)\bmutation\b`)
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
+		if strings.HasSuffix(f, "_test.go") || f == "ghthread.go" { // the PRs tab's thread writes, through the write gate alone
 			continue
 		}
 		data, err := os.ReadFile(f)

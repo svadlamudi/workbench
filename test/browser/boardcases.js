@@ -6,7 +6,8 @@
 // all of it is one row of 48px. Each time, with no chip pressed and with a stage chip or a state chip
 // pressed, no part covers another, is clipped or reaches past the header, every chip takes a click at
 // its middle, a pressed chip's count sits after the chips, and the drawer's top lines up under the
-// header; Today's header, which has no chips, stays one row on a laptop; and the dev env's line counts a
+// header; the mode switch leading the header, in words or its icons alone as the header has room,
+// and Review in place of the sections with none of their chips; Today's header, which has no chips, stays one row on a laptop; and the dev env's line counts a
 // parked ticket, its tooltip holding the whole line, which a narrow header cuts. It writes {cases:
 // [{label, ok, got, want}], error} into #out.
 (async () => {
@@ -15,7 +16,7 @@
   async function until(fn, ms = 8000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(20); } return true; }
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
 
-  const NAMES = [['.bd-tab', e => e.dataset.view], ['.bd-search', () => 'search'], ['.bd-stage', e => e.dataset.stage], ['.bd-chip.jira', () => 'jira'],
+  const NAMES = [['.bd-tab', e => e.dataset.view], ['.bd-mode', () => 'mode'], ['.bd-search', () => 'search'], ['.bd-stage', e => e.dataset.stage], ['.bd-chip.jira', () => 'jira'],
     ['.bd-chip', e => e.dataset.state], ['.bd-filter', () => 'count'], ['.dash-devenv', () => 'devenv'], ['.bd-when', () => 'refreshed'], ['.bd-refresh', () => 'refresh'], ['.bd-ask', () => 'ask']];
   const nameOf = e => NAMES.find(([s]) => e.matches(s))[1](e);
   const head = () => $('.bd-head');
@@ -36,6 +37,7 @@
       }
     }
     for (const e of all) {
+      $('#host').style.marginLeft = ''; // measured where the header is, not where the last chip's check moved it
       const r = e.getBoundingClientRect();
       for (let p = e.parentElement; p !== head().parentElement; p = p.parentElement) {
         const pr = p.getBoundingClientRect();
@@ -61,7 +63,7 @@
   const width = w => { $('#host').style.width = w + 'px'; };
   const press = sel => $(sel).click();
 
-  const ROW1 = ['today', 'board', 'queue', 'search', 'devenv'];
+  const ROW1 = ['today', 'board', 'queue', 'reviews', 'mode', 'search', 'devenv'];
   const CHIPS = ['waiting', 'turn', 'working', 'progress', 'review', 'deploy', 'staging'];
 
   // ---- a show asked before the profile is in, as a page might before GET /api/profile answers,
@@ -74,7 +76,7 @@
     wbprofile.set(profile);
     CB.emit('profile');
     check('the profile in, the Dashboard shows, its tabs the profile\'s, the Queue among them',
-      [$('#dash').classList.contains('hidden'), [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view)], [false, ['today', 'board', 'queue']]);
+      [$('#dash').classList.contains('hidden'), [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view)], [false, ['today', 'board', 'queue', 'reviews']]);
   }
 
   async function board() {
@@ -135,10 +137,35 @@
         const l = layout();
         check(`a ${w}px board holds the header in one row of 48px${sel ? ', a stage chip pressed' : ''}, nothing covered, clipped or past it`,
           { rows: l.rows, height: l.height, ...fit(l) },
-          { rows: [['today', 'board', 'queue', 'search', ...CHIPS, ...(sel ? ['count'] : []), 'jira', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
+          { rows: [['today', 'board', 'queue', 'reviews', 'mode', 'search', ...CHIPS, ...(sel ? ['count'] : []), 'jira', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
         if (sel) press(sel);
       }
     }
+  }
+
+  // ---- the Board's modes: the switch leads the header in words on a laptop, its icons alone on a
+  // 900px board; Review hides the chips, the search box and Clean up and shows the review board's
+  // host in place of the sections, one row of 48px, the Board tab saying the mode, which the store
+  // keeps and Today leaves alone; Implementation brings the chips back
+  async function modes() {
+    const opts = () => [...document.querySelectorAll('.bd-mode-opt')].map(b => [b.dataset.mode, b.getAttribute('aria-pressed'),
+      getComputedStyle(b.querySelector('.bd-mode-l')).display === 'none' ? 'icon' : 'words']);
+    width(900);
+    check('a 900px board shows the mode switch\'s icons alone', opts(), [['implementation', 'true', 'icon'], ['review', 'false', 'icon']]);
+    width(1240);
+    check('a laptop\'s board shows its words, Implementation pressed', opts(), [['implementation', 'true', 'words'], ['review', 'false', 'words']]);
+    const state = () => ({ review: !$('#dashReviewBoard').classList.contains('hidden'), sections: !$('#dashBoard').classList.contains('hidden'), search: !$('.bd-search').classList.contains('hidden'),
+      chips: !!$('.bd-chips'), cleanup: !!$('.bd-cleanup'), rows: layout().height > 48 ? 2 : 1, title: $('#bdTabBoard').title, mode: CB.dash.boardMode(), stored: store.get('board.mode', '') });
+    const impl = state();
+    press('.bd-mode-opt[data-mode="review"]');
+    check('Review shows the review board\'s host in place of the sections, without the chips, the search box or Clean up, in one row of 48px', [impl, state(), opts()], [
+      { review: false, sections: true, search: true, chips: true, cleanup: true, rows: 2, title: 'Board: your tickets and sessions by status (B)', mode: 'implementation', stored: '' },
+      { review: true, sections: false, search: false, chips: false, cleanup: false, rows: 1, title: 'Board, Review mode: the pull requests you review, by where they stand (B)', mode: 'review', stored: 'review' },
+      [['implementation', 'false', 'words'], ['review', 'true', 'words']]]);
+    CB.dash.setView('today');
+    check('Today shows no mode switch, and the Board comes back in Review', [!!$('.bd-mode:not(.hidden)'), (CB.dash.setView('board'), state().review)], [false, true]);
+    CB.dash.setBoardMode('implementation');
+    check('Implementation brings the sections and the chips back', [state().sections, state().chips, store.get('board.mode', '')], [true, true, 'implementation']);
   }
 
   // ---- Today on a laptop: no chips, so one row of 48px, the drawer under it
@@ -147,7 +174,7 @@
     CB.dash.setView('today');
     const l = layout();
     check('on a 1280px laptop Today\'s header, which has no chips, is one row of 48px, the drawer under it',
-      { rows: l.rows, height: l.height, ...fit(l) }, { rows: [['today', 'board', 'queue', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
+      { rows: l.rows, height: l.height, ...fit(l) }, { rows: [['today', 'board', 'queue', 'reviews', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
     CB.dash.setView('board');
   }
 
@@ -170,7 +197,7 @@
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [beforeTheProfile, board, laptop, twoRows, oneRow, today, devEnvLine]) {
+    for (const phase of [beforeTheProfile, board, laptop, twoRows, oneRow, modes, today, devEnvLine]) {
       OUT.phase = phase.name;
       await phase();
       write();

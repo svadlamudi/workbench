@@ -1310,6 +1310,15 @@ test('finds the ticket of a PR space: the one whose repos list the PR, else a ke
   assert.strictEqual(workspaceTicket(data, '/h/ws/pr-x-1', { kind: 'pr' }), '', 'a mark with no PR');
 });
 
+test('a review space\'s ticket is the key its marker names, on the board or not', () => {
+  const data = spacesBoard(), review = key => workspaceTicket(data, '/h/ws/review-x', { kind: 'review', key, prs: [{ url: 'https://github.com/acme/api/pull/175', title: 'PROJ-1031: Fix' }] });
+  assert.strictEqual(review('ABC-12'), 'ABC-12', 'another team\'s ticket, not on the board');
+  assert.strictEqual(review('PROJ-1003'), 'PROJ-1003');
+  assert.strictEqual(review('nt-fix-export'), 'nt-fix-export');
+  assert.strictEqual(review('abc-12'), '', 'no key');
+  assert.strictEqual(review(undefined), '', 'a mark with no key: not its PRs\' tickets');
+});
+
 test('finds a no-ticket item\'s brief, and keeps it out of its plans', () => {
   const brief = { name: 'nt-fix-brief.md', markdown: '# Fix the copy\n\nKey: nt-fix (no Jira ticket)\n' };
   const plan = { name: 'nt-fix-plan.md', markdown: '# Plan' };

@@ -71,6 +71,31 @@ func (s *server) workspaceBase(root string) (base, label string) {
 	return "", ""
 }
 
+// namedBase is a base a feature names, a commit, with the label it is shown by.
+type namedBase struct {
+	Base, Label string
+}
+
+// workspaceRepoBaseHooks name the bases of the repos of a workspace a feature made whose repos each
+// have a base of their own, by the repo's directory relative to the workspace: a review space's PRs'
+// forks (reviewspace.go). Where one names a repo's base, it goes before workspaceBase's; each answers
+// nil for a root none of its own.
+var workspaceRepoBaseHooks []func(s *server, root string) map[string]namedBase
+
+// workspaceRepoBases are the bases features name for the repos of the workspace at root, by the
+// repo's directory relative to it; nil for none.
+func (s *server) workspaceRepoBases(root string) map[string]namedBase {
+	if s == nil {
+		return nil
+	}
+	for _, hook := range workspaceRepoBaseHooks {
+		if bases := hook(s, root); len(bases) > 0 {
+			return bases
+		}
+	}
+	return nil
+}
+
 // allowedHost reports whether a request's Host header names this server: 127.0.0.1, localhost or
 // [::1] on the listen port, the host of the links Workbench prints (public_url), or one of the
 // configured hosts. Any other name is a DNS-rebinding page addressing the server under its own.

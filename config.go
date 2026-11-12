@@ -99,24 +99,26 @@ type config struct {
 	Hidden    []string         `json:"hidden"`   // discovered paths removed by the user
 
 	// Optional workbench settings; the accessors below fill in the defaults of empty ones.
-	Hosts                []string `json:"hosts,omitempty"`                  // more Host names to answer to, e.g. "devbox" or "devbox:7878"
-	MaxGopls             int      `json:"max_gopls,omitempty"`              // gopls processes running at once
-	TmuxSocket           string   `json:"tmux_socket,omitempty"`            // tmux -L name of the terminals' server
-	TicketCwd            string   `json:"ticket_cwd,omitempty"`             // where a ticket session starts
-	SpacesDir            string   `json:"spaces_dir,omitempty"`             // ticket workspaces, <spaces_dir>/<KEY>
-	TicketsDir           string   `json:"tickets_dir,omitempty"`            // the ticket ledger, <KEY>.json
-	ClaudeSessionsDir    string   `json:"claude_sessions_dir,omitempty"`    // Claude Code's live session registry
-	ClaudeProjectsDir    string   `json:"claude_projects_dir,omitempty"`    // Claude Code's transcripts
-	AllowRemoteTerminals bool     `json:"allow_remote_terminals,omitempty"` // terminals even when listening beyond loopback
-	TicketCommand        []string `json:"ticket_command,omitempty"`         // argv run instead of claude for a ticket and for resume-claude; {key}, {session_id} and {prompt} are filled in
-	JiraTodoJQL          string   `json:"jira_todo_jql,omitempty"`          // the Jira issues of the dashboard's to-do lane; its project clause holds the Board's search of Jira to those projects
-	JiraTeam             string   `json:"jira_team,omitempty"`              // the team, an ID or ARI, that a start and Assign to me give an issue that has none; "" leaves teams alone
-	TwgCLI               string   `json:"twg_cli,omitempty"`                // the twg CLI that reads Jira issues and boards, assigns those started and those Assign to me takes, and transitions those started
-	DocsDir              string   `json:"docs_dir,omitempty"`               // the no-ticket items' briefs, and the docs, <KEY>-*.md, of a ticket without a space (ticketdocs.go)
-	ArtifactDirs         []string `json:"artifact_dirs,omitempty"`          // the folders whose QA captures, <key-lowercase>_*, the Artifacts tab lists, in order, after the space's captures; none is /tmp
-	TicketCLI            string   `json:"ticket_cli,omitempty"`             // the ticket tool the dashboard runs to refresh and clean up tickets; "" for none
-	RefreshEvery         string   `json:"refresh_every,omitempty"`          // how often the dashboard refreshes in the background, e.g. "30m"; "" or "0" is never
-	GranularRepos        []string `json:"granular_repos,omitzero"`          // the repos whose row in Pull in latest main starts on merge rather than rebase
+	Hosts                []string            `json:"hosts,omitempty"`                  // more Host names to answer to, e.g. "devbox" or "devbox:7878"
+	MaxGopls             int                 `json:"max_gopls,omitempty"`              // gopls processes running at once
+	TmuxSocket           string              `json:"tmux_socket,omitempty"`            // tmux -L name of the terminals' server
+	TicketCwd            string              `json:"ticket_cwd,omitempty"`             // where a ticket session starts
+	SpacesDir            string              `json:"spaces_dir,omitempty"`             // ticket workspaces, <spaces_dir>/<KEY>
+	TicketsDir           string              `json:"tickets_dir,omitempty"`            // the ticket ledger, <KEY>.json
+	ClaudeSessionsDir    string              `json:"claude_sessions_dir,omitempty"`    // Claude Code's live session registry
+	ClaudeProjectsDir    string              `json:"claude_projects_dir,omitempty"`    // Claude Code's transcripts
+	AllowRemoteTerminals bool                `json:"allow_remote_terminals,omitempty"` // terminals even when listening beyond loopback
+	TicketCommand        []string            `json:"ticket_command,omitempty"`         // argv run instead of claude for a ticket and for resume-claude; {key}, {session_id} and {prompt} are filled in
+	JiraTodoJQL          string              `json:"jira_todo_jql,omitempty"`          // the Jira issues of the dashboard's to-do lane; its project clause holds the Board's search of Jira to those projects
+	JiraTeam             string              `json:"jira_team,omitempty"`              // the team, an ID or ARI, that a start and Assign to me give an issue that has none; "" leaves teams alone
+	TwgCLI               string              `json:"twg_cli,omitempty"`                // the twg CLI that reads Jira issues and boards, assigns those started and those Assign to me takes, and transitions those started
+	DocsDir              string              `json:"docs_dir,omitempty"`               // the no-ticket items' briefs, and the docs, <KEY>-*.md, of a ticket without a space (ticketdocs.go)
+	ArtifactDirs         []string            `json:"artifact_dirs,omitempty"`          // the folders whose QA captures, <key-lowercase>_*, the Artifacts tab lists, in order, after the space's captures; none is /tmp
+	TicketCLI            string              `json:"ticket_cli,omitempty"`             // the ticket tool the dashboard runs to refresh and clean up tickets; "" for none
+	RefreshEvery         string              `json:"refresh_every,omitempty"`          // how often the dashboard refreshes in the background, e.g. "30m"; "" or "0" is never
+	GranularRepos        []string            `json:"granular_repos,omitzero"`          // the repos whose row in Pull in latest main starts on merge rather than rebase
+	ReviewOrgs           []string            `json:"review_orgs,omitzero"`             // the GitHub orgs whose open PRs the Reviews view lists; none is the orgs of the ledger's PRs
+	ReviewTeams          map[string][]string `json:"review_teams,omitzero"`            // the Reviews view's teams by their authors: a team (a Jira team's ID or ARI, or a name) and the GitHub logins whose PRs are its
 
 	// The shell Workbench runs programs through, as a login shell: -lc, and -lic for those that read
 	// the shell's interactive files too.
@@ -161,7 +163,7 @@ type config struct {
 	// await review without one (walkticket.go); nil is true.
 	AutoWalkthrough *bool `json:"auto_walkthrough,omitempty"`
 	// The dashboard's agent runs this argv prefix in place of claude, likewise, and asks claude for
-	// agent_model when it is set.
+	// agent_model when it is set; so does the rewording of a review comment (reviewreword.go).
 	AgentCmd   []string `json:"agent_cmd,omitempty"`
 	AgentModel string   `json:"agent_model,omitempty"`
 	// The terminals run these argv prefixes in place of claude (their Claude and ticket sessions and
@@ -679,6 +681,10 @@ func (c *config) checkSettings() []error {
 	check("jira_rest", checkJiraREST(c.JiraREST))
 	_, err = parseRepoNames(c.GranularRepos)
 	check("granular_repos", err)
+	_, err = parseReviewOrgs(c.ReviewOrgs)
+	check("review_orgs", err)
+	_, err = parseReviewTeams(c.ReviewTeams)
+	check("review_teams", err)
 	check("login_shell", checkLoginShell(c.LoginShell))
 	for _, p := range [][2]string{{"clones_dir", c.ClonesDir}, {"spaces_dir", c.SpacesDir}, {"ticket_cwd", c.TicketCwd}, {"tickets_dir", c.TicketsDir},
 		{"docs_dir", c.DocsDir}, {"ticket_cli", c.TicketCLI}, {"claude_config_dir", c.ClaudeConfigDir}} {
@@ -1295,6 +1301,96 @@ func parseRepoList(key string, names []string) ([]string, error) {
 		}
 	}
 	return repos, nil
+}
+
+// reviewOrgs are the orgs the Reviews view searches, review_orgs, once each; none for the ledger's.
+// loadConfig refuses a value parseReviewOrgs does not take; here it means none.
+func (c *config) reviewOrgs() []string {
+	orgs, err := parseReviewOrgs(c.ReviewOrgs)
+	if err != nil {
+		return nil
+	}
+	return orgs
+}
+
+// githubLoginRe is an account's or an org's login as GitHub allows one.
+var githubLoginRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
+
+// reviewOrgsMax is how many orgs review_orgs may name: each is a qualifier of one search.
+const reviewOrgsMax = 20
+
+// parseReviewOrgs reads review_orgs: GitHub logins, kept once each ignoring case, as GitHub's do.
+func parseReviewOrgs(orgs []string) ([]string, error) {
+	if len(orgs) > reviewOrgsMax {
+		return nil, fmt.Errorf("review_orgs names %d orgs, more than %d", len(orgs), reviewOrgsMax)
+	}
+	out := []string{}
+	for _, o := range orgs {
+		if !githubLoginRe.MatchString(o) || strings.Contains(o, "--") {
+			return nil, fmt.Errorf("review_orgs %q is not a GitHub org's login such as acme (letters, digits and single dashes)", o)
+		}
+		if !slices.ContainsFunc(out, func(x string) bool { return strings.EqualFold(x, o) }) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// reviewTeam is a team of review_teams: its key as written, the Jira team's ID (reviewsTeamID) when
+// the key is one, and the GitHub logins whose PRs are its, once each ignoring case.
+type reviewTeam struct {
+	Key    string
+	ID     string
+	Logins []string
+}
+
+// The most teams review_teams names, and logins a team lists; a team's name.
+const (
+	reviewTeamsMax      = 50
+	reviewTeamLoginsMax = 200
+	reviewTeamNameMax   = 100
+)
+
+// reviewTeams are review_teams' teams, by key; none for a value loadConfig refuses.
+func (c *config) reviewTeams() []reviewTeam {
+	teams, err := parseReviewTeams(c.ReviewTeams)
+	if err != nil {
+		return nil
+	}
+	return teams
+}
+
+// parseReviewTeams reads review_teams: each team a Jira team's ID or ARI, as jira_team takes one, or
+// a name of one line, and GitHub logins. A login may be of several teams.
+func parseReviewTeams(teams map[string][]string) ([]reviewTeam, error) {
+	if len(teams) > reviewTeamsMax {
+		return nil, fmt.Errorf("review_teams names %d teams, more than %d", len(teams), reviewTeamsMax)
+	}
+	out := []reviewTeam{}
+	for _, key := range slices.Sorted(maps.Keys(teams)) {
+		name := strings.TrimSpace(key)
+		if name == "" || len(name) > reviewTeamNameMax || strings.ContainsAny(name, "\r\n") {
+			return nil, fmt.Errorf("review_teams %q is not a team: a Jira team's ID or ARI, or a name of one line, %d characters at most", key, reviewTeamNameMax)
+		}
+		t := reviewTeam{Key: name, Logins: []string{}}
+		if teamRe.MatchString(name) {
+			t.ID = reviewsTeamID(name)
+		}
+		logins := teams[key]
+		if len(logins) > reviewTeamLoginsMax {
+			return nil, fmt.Errorf("review_teams %q lists %d logins, more than %d", key, len(logins), reviewTeamLoginsMax)
+		}
+		for _, l := range logins {
+			if !githubLoginRe.MatchString(l) || strings.Contains(l, "--") {
+				return nil, fmt.Errorf("review_teams %q: %q is not a GitHub login such as octocat (letters, digits and single dashes)", key, l)
+			}
+			if !slices.ContainsFunc(t.Logins, func(x string) bool { return strings.EqualFold(x, l) }) {
+				t.Logins = append(t.Logins, l)
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // walkthroughTimeout is how long generating a walkthrough may take. loadConfig refuses a value

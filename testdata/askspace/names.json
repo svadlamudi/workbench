@@ -1,5 +1,5 @@
 {
-  "about": "Pull request links and the PR spaces they get, and repos and their worktrees' folders: askspace_test.go and test/askspaceutil.test.js both hold askspace.go and web/askspaceutil.js to them. An empty name is a link neither takes.",
+  "about": "Pull request links and the PR spaces they get, repos and their worktrees' folders, and the tickets whose review spaces they name with the folders they get: askspace_test.go, reviewspace_test.go and test/askspaceutil.test.js hold askspace.go, reviewspace.go and web/askspaceutil.js to them. An empty name is a link or a key neither takes.",
   "prs": [
     {
       "url": "https://github.com/acme/api/pull/175",
@@ -115,6 +115,67 @@
     {
       "repo": "___",
       "dir": ""
+    }
+  ],
+  "reviews": [
+    {
+      "key": "ABC-12",
+      "name": "review-abc-12"
+    },
+    {
+      "key": "PROJ2-7",
+      "name": "review-proj2-7"
+    },
+    {
+      "key": "NT-12",
+      "name": "review-nt-12"
+    },
+    {
+      "key": "nt-fix-export",
+      "name": "review-nt-fix-export"
+    },
+    {
+      "key": "abc-12",
+      "name": ""
+    },
+    {
+      "key": "nt-12",
+      "name": ""
+    },
+    {
+      "key": "A-1",
+      "name": ""
+    },
+    {
+      "key": "ABC-12 ",
+      "name": "review-abc-12",
+      "canonical": "ABC-12"
+    },
+    {
+      "key": "../ABC-12",
+      "name": ""
+    },
+    {
+      "key": "nt-Fix",
+      "name": ""
+    },
+    {
+      "key": "",
+      "name": ""
+    }
+  ],
+  "reviewDirs": [
+    {
+      "url": "https://github.com/acme/api/pull/175",
+      "dir": "api-175"
+    },
+    {
+      "url": "https://github.com/acme/My_Repo.JS/pull/9",
+      "dir": "my-repo-js-9"
+    },
+    {
+      "url": "https://github.com/acme/.github/pull/3",
+      "dir": "github-3"
     }
   ]
 }

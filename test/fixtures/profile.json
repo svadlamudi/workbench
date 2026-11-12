@@ -126,6 +126,11 @@
       "label": "the pull prompt",
       "file": "prompts/pull-main.md"
     },
+    "reviewPrs": {
+      "mode": "builtin",
+      "skills": [],
+      "label": "the built-in reviewer prompt"
+    },
     "reviewRound": {
       "mode": "builtin",
       "skills": [],

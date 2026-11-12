@@ -151,7 +151,7 @@ List of repo names. Default none. The repos whose history keeps small commits: P
 
 #### `operations`
 
-Block. Default: every operation's built-in prompt. What Workbench asks a ticket's Claude session to do as the ticket moves: start it, act on an approval, address a review round or a round of PR feedback, pull the latest main in, and the board command the agents name. Each is a skill, a prompt template or Workbench's built-in prompt: [Session operations](#session-operations).
+Block. Default: every operation's built-in prompt. What Workbench asks a ticket's Claude session to do as the ticket moves: start it, act on an approval, address a review round or a round of PR feedback, pull the latest main in, and the board command the agents name; and what a review space's reviewer is asked (`review_prs`). Each is a skill, a prompt template or Workbench's built-in prompt: [Session operations](#session-operations).
 
 ### The dev env
 
@@ -217,7 +217,7 @@ A status is a name of 1 to 100 characters without a quote, a backslash or a cont
 
 Block. Default: none. The custom fields Jira Cloud numbers per site, each `customfield_<n>`:
 
-- `team`: the Team field, which a start and Assign to me read and set. Unset, Workbench neither reads nor sets teams.
+- `team`: the Team field, which a start and Assign to me read and set, and the Reviews view reads to group PRs by their ticket's team. Unset, Workbench neither reads nor sets teams.
 - `epic_link`: the Epic Link field of a company-managed project of old, which named an issue's epic before Jira made epics parents. Unset, an issue's epic is its parent, and an epic's children those of `parent = EPIC`, or of `"Epic Link" = EPIC` where Jira refuses parent.
 
 #### `jira_team`
@@ -262,11 +262,19 @@ api: https://github.com/acme/api/pull/12
 web: https://github.com/acme/web/pull/7
 ```
 
+#### `review_orgs`
+
+List of GitHub org logins, 20 at most. Default: the orgs of the PRs the ledger records, the most frequent first, as Today's PR inbox searches. The orgs whose open PRs the Dashboard's Reviews view lists ([reviews.md](reviews.md)), each a qualifier of one search; the PRs that ask for your review are listed from any org. Each is kept once, ignoring case; a name GitHub would not take (letters, digits and single dashes, not at either end, 39 at most) keeps Workbench from starting. With neither, the view lists only the PRs that ask for your review. Example: `["acme"]`.
+
+#### `review_teams`
+
+Object, team → list of GitHub logins; 50 teams at most, 200 logins a team. Default: none. The Reviews view's teams by their authors ([reviews.md](reviews.md#teams)): a PR whose author a team lists is of that team, whatever its ticket's Team field says, unless the ticket's team is another of theirs; the PRs of other authors keep their ticket's Jira team. A team is a Jira team's ID or ARI (as `jira_team` takes one), or a name of one line, 100 characters at most, which is the Jira team of that name when a ticket names one so, else a team of its own. A login may be on several teams, each kept once ignoring case; a login GitHub would not take keeps Workbench from starting. Without `jira_team`, or without Jira, your team is the first to list your login. Example: `{"Platform": ["alice", "bob"], "00000000-0000-4000-8000-000000000002": ["carol"]}`.
+
 ### Agents and walkthroughs
 
 #### `agent_cmd`, `agent_model`
 
-Argv, model. Defaults `claude`, and claude's own model. `agent_cmd` runs in place of `claude` for the Agent tab's Claude chats, with claude's arguments after it (meant for testing); `agent_model` is the model the Agent tab asks claude for (`--model`) while a chat's model is Default, an alias such as `sonnet` or a full model name.
+Argv, model. Defaults `claude`, and claude's own model. `agent_cmd` runs in place of `claude` for the Agent tab's Claude chats, with claude's arguments after it (meant for testing); `agent_model` is the model the Agent tab asks claude for (`--model`) while a chat's model is Default, an alias such as `sonnet` or a full model name; Reword… of a review comment asks claude for it too, at low effort (`agent_cmd` running in its place), rather than `task_model`, so that a comment you may post as yours is written by the model you chat with.
 
 #### `codex_cmd`, `codex_model`
 
@@ -341,6 +349,7 @@ Workbench asks a ticket's Claude session to do the ticket's work in a message it
 | `review_round` | Submit Review asking for changes, the review queue sending a round, Send Now | address the round's comments |
 | `pr_feedback` | the PRs tab's Send to agent | address the comments the PRs got on GitHub |
 | `pull_main` | Pull in latest main | pull `origin/main` into the ticket's repos as chosen |
+| `review_prs` | Run Reviewer in a review space ([askspaces.md › Run Reviewer](askspaces.md#run-reviewer)): a Claude session of its own at the space's root, not a ticket's | review the ticket's pull requests, changing no file, report the findings with `file:line`, and leave them as draft review comments for you to post |
 | `board` | never sent: the agents name it as the command that prints the board | — |
 
 Each operation's value is one of:
@@ -362,6 +371,7 @@ Each operation's value is one of:
 | `review_round` | `S KEY PATH`, `PATH` the round's feedback file, which names the round, what it covers and what is still under review | the template, or the built-in |
 | `pr_feedback` | `S KEY PATH`, `PATH` the round's feedback file | the template, or the built-in |
 | `pull_main` | `S KEY CHOICES`, `CHOICES` the repos' sorted `repo=strategy[,push]` words | the template, or the built-in |
+| `review_prs` | `S URL URL…`, the links of the review space's pull requests in the marker's order, then a blank line and the drafts note ([askspaces.md › Run Reviewer](askspaces.md#run-reviewer)) | the template, the note its `{drafts}`, or the built-in, which ends with the note |
 
 A ticket's first message is followed, when the session starts with a review effort other than Auto (New Ticket Session's or Start Ticket Session's Review row, a no-ticket item's brief, the agents' start cards), by a blank line and the line `Review effort: light` (or `medium`, `high`, `max`), unless the `ticket` prompt places `{review}` itself; then, when New Ticket Session gives extra instructions, by a blank line and them. The skill or prompt decides what each level runs; Auto adds nothing, leaving it to the operation's own judgment. With `/ticket`:
 
@@ -415,6 +425,10 @@ A template takes these placeholders; any other is refused as Workbench starts, a
 | `{before_handoff}`, `{after_handoff}` | `before the hand-off` or `""`, and `after the hand-off` or `""`, for a segment that holds a clause for one case | `review_round` |
 | `{round}`, `{path}`, `{comments}`, `{prs}` | the round, its file, `3 comments`, `api#7 and web#9` (or `4 PRs` past three) | `pr_feedback` |
 | `{choices}` | the repos' sorted `repo=strategy[,push]` words | `pull_main` |
+| `{key}`, `{key_lower}`, `{space}` | the review space's ticket, in lower case too, and the space's folder, `<spaces_dir>/review-<key>`; `review_prs` takes none of the other placeholders of every operation, which name a ticket session's folders and tools | `review_prs` |
+| `{urls}`, `{prs}`, `{dirs}`, `{title}` | the pull requests' links, space-separated; `api#175 and web#12`; their worktrees' folders, `api-175, web-12`; the space's title (the Jira summary, else the first PR's title) | `review_prs` |
+| `{gh}`, `{twg}` | as for every operation | `review_prs` |
+| `{drafts}` | the drafts note: leave each finding and question as a draft review comment of the reviewer's in the space's review, by `<the running workbench> review <space> --author reviewer --comments <file>`, listing the open comments first, never repeating one, and resolving its own the code now fixes; then sum up the verdicts and the drafts in the terminal ([askspaces.md › Run Reviewer](askspaces.md#run-reviewer)) | `review_prs` |
 
 For example, `examples/profile/prompts/review-round.md`:
 
@@ -430,6 +444,7 @@ The built-in prompts are written for a session with no skills: each gives the st
 - **`approve`**: commit the work in each worktree with changes, never `space_local_files` or the docs; in small commits in `granular_repos` and one per repo elsewhere, in the repo's style, the key first; amend where the approval file says so; record each commit (`repo KEY <repo> --commit <sha>`); push with `git push -u origin HEAD`, with a lease after an amend; open each repo's draft PR with `gh pr create --draft`, its body from the hand-off, and record it (`repo KEY <repo> --pr <url>`), or without gh list the branches; with an approval file, add an "Approval round N" section to the hand-off; report and stop, leaving the ticket's status to Workbench. A partial approval commits only what its file lists.
 - **`review_round`**, after the hand-off: answer each comment and change the code where it should change, building on the reviewer's edits; revise a commented plan in place with a "## Revisions" line per change; fix what a comment on a screenshot points at and take it again; leave the files still under review alone; verify in a new QA report, of the same shape; add a "Review round N" section to the hand-off; run the walkthrough again, `set KEY status awaiting-review`, and stop, committing nothing. **Before the hand-off**: revise the plan while still planning, take comments as change requests while implementing, answer them in the hand-off's "Review round N" section if it is written, else in the report of the round, and leave the status as it is.
 - **`pr_feedback`**: address every comment in code, building on the reviewer's edits, and verify; write nothing to GitHub; add a "Review round N" section to the hand-off, run the walkthrough, `set KEY status awaiting-review`, report and stop, committing nothing.
+- **`review_prs`**: review the ticket's pull requests, someone else's work: each named with its link, its worktree's folder, its base and its diff (`git -C <folder> diff <fork>`, or `<base>...HEAD` where no fork was found); learn what the change should do from the Jira issue (twg) and each PR's description and discussion (`gh pr view <link> --comments`); read each diff and the code around it, and where the PRs meet whether they agree; report the findings, the most severe first, each linked as `[<folder>/<file>:<line>](<folder>/<file>:<line>)`, then a verdict per PR; then leave them as drafts, as the drafts note says; change no file of the space and write nothing to GitHub or Jira. `testdata/prompts/review_prs.configured.golden` and `.default.golden` hold it rendered with the example profile and with none.
 - **`pull_main`**: in each named repo's worktree, check it is on the ticket's branch with nothing in progress, `git fetch origin main`, stash the work's uncommitted changes (never `space_local_files` or the docs); then rebase, squash, merge, update (`git merge --ff-only`) or skip as chosen; resolve conflicts by what both sides meant, reading the plan and hand-off, or put the repo back and say what decision it needs; run the repo's quick checks before any push; push only the repos chosen with `,push`, with `--force-with-lease --force-if-includes` after a rebase or squash; record each new head; add a dated entry to a "Main pulled in" section of the hand-off, and report.
 
 The built-ins never set a status that Workbench sets itself once the message is delivered: an approval of everything makes the ticket pr-open, a round asking for changes makes it implementing ([contracts.md › The session protocol](contracts.md#5-the-session-protocol)).
@@ -494,6 +509,7 @@ A feature is on when the settings it needs are set and the programs it runs are 
 | The stage chips | Jira on and two of the workflow's four statuses set | no chips |
 | Back to To Do moves the issue | Jira on and `reopen_statuses` not empty | the issue is left as it is |
 | Teams on start and Assign to me | Jira on, `jira_team` and `jira_fields.team` | teams are neither read nor set |
+| The Reviews view's teams | Jira on and `jira_fields.team`; your team `jira_team` | every PR is of no team (`jira: false`), and none is your team's |
 | Epic Link | Jira on and `jira_fields.epic_link` | epics from parents alone |
 | Moving an issue onto its board | `jira_rest` | a start stops at an issue in its board's backlog |
 | The agents' ticket reads | `ticket_reads` and `ticket_cli` | the agents run no ticket command |
@@ -536,6 +552,7 @@ The page reads the settings it words itself by and the features it shows from `G
     "reviewRound": {"mode": "builtin", "skills": [], "label": "the built-in review round prompt", "defersTo": "/ticket"},
     "prFeedback": {"mode": "builtin", "skills": [], "label": "the built-in PR feedback prompt", "defersTo": "/ticket"},
     "pullMain": {"mode": "prompt", "skills": [], "label": "the pull prompt", "file": "prompts/pull-main.md"},
+    "reviewPrs": {"mode": "builtin", "skills": [], "label": "the built-in reviewer prompt"},
     "board": {"mode": "skill", "skills": ["/board"], "label": "/board"}
   },
   "previews": {"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
@@ -575,7 +592,7 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
 | `workbench -print-password` | prints the login password |
 | `workbench -check-config` | reads the config and the profile as a start does, writing nothing, and prints `ok`, or each problem on a line of its own (the file, the key and what would do; a key of `config.json` no setting has, and a setting it writes twice, among them) and exits 1; then, with `agent_plugins` set, what each plugin comes to ([`agent_plugins`](#agent_plugins)), which is never a problem |
 | `workbench -print-config` | prints every setting in effect as JSON, `{"<key>": {"value": …, "source": "default" \| "profile" \| "config"}}`, with the password and the secret as `"<set>"`, each operation as its mode (`skill /commit, /draft-pr`, `prompt @prompts/pull-main.md`, `builtin (defers to /ticket)`), and the derived values (`shell`, `tool`, `docs_name`, `docs_label`, `features`, `lanes`, `stages`) with source `derived` |
-| `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
+| `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main`, `review_prs` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
 | `workbench tour` | reads a walkthrough's JSON on stdin, checks it and prints its link (README › Walkthroughs) |
 | `workbench walkthrough KEY [--wait] [--timeout D]` | has the running Workbench write the walkthrough of a ticket's changes ([contracts.md › Walkthroughs](contracts.md#walkthroughs)) |
 | `workbench review KEY [--author NAME] [--comments FILE] [--submit] [--summary TEXT \| --summary-file FILE] [--open] [--resolve IDS]` | leaves an agent's review comments in the running Workbench and sends them as a round of its own ([contracts.md › The session protocol](contracts.md#5-the-session-protocol)) |

@@ -1,7 +1,8 @@
 'use strict';
 // palettecmds.js: the palette's built-in commands (CB.palette.register; palette.js documents the
-// API): the Dashboard and its views, the workspace's sidebar views, the right panel's tools and the
-// panel itself, the theme and the keyboard shortcuts. Each calls what its tab, button or key calls.
+// API): the Dashboard, its views and the Board's modes, the workspace's sidebar views, the right
+// panel's tools and the panel itself, the theme and the keyboard shortcuts. Each calls what its tab,
+// button or key calls.
 // The editor's actions and files, the places (workspaces, terminals, chats), the Board's tickets and
 // Jira, and the agent's asks register beside these through the same API: a command with
 // register(command), the things to find with provide(provider), each in its section.
@@ -20,7 +21,7 @@
   // ---- the Dashboard and its views
 
   register({
-    id: 'dash.show', title: 'Dashboard', verb: 'Show', subtitle: 'Today, the Board and the Queue', section: 'Places', icon: 'home', keywords: ['home', 'sessions', 'tickets'],
+    id: 'dash.show', title: 'Dashboard', verb: 'Show', subtitle: 'Today, the Board, the Queue and the Reviews', section: 'Places', icon: 'home', keywords: ['home', 'sessions', 'tickets'],
     when: () => has(CB.ws, 'showDashboard'), here: ctx => ctx.dashboard, suggest: { editor: 90, terminal: 90, panel: 90, workspace: 90 },
     run: () => CB.ws.showDashboard(),
   });
@@ -28,6 +29,7 @@
     ['today', 'Today', 'T', 'today', 'Dashboard: your day, who waits on you and your list', { board: 85, queue: 85 }],
     ['board', 'Board', 'B', 'board', 'Dashboard: the tickets and their sessions', { today: 85, queue: 85 }],
     ['queue', 'Queue', 'Q', 'queue', 'Dashboard: the dev env\'s lock and who waits for it', { today: 86, board: 86 }],
+    ['reviews', 'Reviews', 'R', 'pr', 'Dashboard: the open pull requests of others to review', { today: 87, board: 87, queue: 87 }],
   ];
   for (const [view, title, keys, icon, subtitle, suggest] of VIEWS) {
     register({
@@ -40,6 +42,36 @@
       },
     });
   }
+
+  // the Board's modes, as the switch leading its header picks them: Implementation, the tickets by
+  // status, and Review, the pull requests you review in lanes, which needs GitHub
+  const MODES = [
+    ['implementation', 'Board: Implementation', 'board', 'Dashboard: the tickets and their sessions by status'],
+    ['review', 'Board: Review', 'pr', 'Dashboard: the pull requests you review, in lanes by where your review stands'],
+  ];
+  for (const [mode, title, icon, subtitle] of MODES) {
+    register({
+      id: 'board.mode.' + mode, title, subtitle, section: 'Places', icon, keywords: ['dashboard', 'board', 'mode', 'review', 'pull requests'], verb: 'Show',
+      when: () => has(CB.dash, 'setBoardMode') && dashViews().includes('board') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
+      here: ctx => ctx.dashboard && ctx.view === 'board' && has(CB.dash, 'boardMode') && CB.dash.boardMode() === mode,
+      suggest: mode === 'review' ? { board: 84, reviews: 86 } : { board: 84 },
+      run: () => {
+        if (has(CB.ws, 'showDashboard')) CB.ws.showDashboard();
+        CB.dash.setBoardMode(mode);
+      },
+    });
+  }
+
+  // the Reviews' own: fetch the pull requests from GitHub again, as their Refresh does
+  register({
+    id: 'reviews.refresh', title: 'Refresh the Reviews', subtitle: 'Fetch the open pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review'],
+    when: () => has(CB.reviewsView, 'refresh') && dashViews().includes('reviews'), origins: ['reviews'], suggest: { reviews: 80 },
+    run: () => {
+      if (has(CB.ws, 'showDashboard')) CB.ws.showDashboard();
+      if (has(CB.dash, 'setView')) CB.dash.setView('reviews');
+      CB.reviewsView.refresh();
+    },
+  });
 
   // ---- the workspace's sidebar views (the tool strip)
 

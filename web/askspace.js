@@ -12,7 +12,12 @@
 // its project before (base.<project>). ask() is Ask a Question, the dashboard header's: a question
 // asked in the main space, a ticket's workspace or a PR space, in a new question's chat that reads
 // and explains only (agent.go's kind question), and the questions asked lately to open again or to
-// tour as a walkthrough of their code.
+// tour as a walkthrough of their code. openReview({key, urls}) opens a ticket's review space, a
+// worktree per pull request each compared with its own fork (reviewspace.go), in a dialog of the
+// ticket's key and the PRs' links, whose Run reviewer when it opens (on unless unticked) starts the
+// reviewer once the space shows; startReview({key, urls}) makes it without the dialog, as the
+// Reviews view does; runReviewer(path) starts its reviewer, claude in a terminal at the space's root
+// on the review_prs operation's message.
 
 (() => {
   const u = askspaceutil;
@@ -202,10 +207,92 @@
     ok.focus();
   }
 
+  // ---- the review space
+
+  // openReview shows the dialog that opens a ticket's review space: its key and its pull requests'
+  // links (prefilled from key and urls), what Start does, Run reviewer when it opens (ticked), then
+  // Start, as startReview does, which with the box ticked starts the reviewer once the space shows.
+  async function openReview({ key = '', urls = [] } = {}) {
+    let busy = false, held = new Set();
+    const d = dialog('as-review', 'asReviewHead', `<h2 id="asReviewHead">Open Review Workspace</h2>
+      <div class="dn-hint">A worktree of each of a ticket's pull requests at its head, each compared with its own base, beside an agent that answers questions about them. Run Reviewer, here, in its tab's menu or on the Board's Review mode, has Claude review them.</div>
+      <label for="asReviewKey">Ticket</label>
+      <input id="asReviewKey" class="as-review-key" spellcheck="false" autocomplete="off" placeholder="ABC-12">
+      <label for="asReviewLinks">Pull requests <span class="dn-sub">one link to a line, ${u.LIMITS.prs} at most</span></label>
+      <textarea id="asReviewLinks" class="as-review-links" rows="5" spellcheck="false" placeholder="https://github.com/OWNER/REPO/pull/N"></textarea>
+      <div class="dn-hint as-plan" aria-live="polite"></div>
+      <label class="ds-check as-run" title="Claude reviews the PRs in a terminal at the space's root (${esc(wbprofile.opLabel('reviewPrs'))}) once the space shows"><input type="checkbox" class="as-review-run" checked><span>Run reviewer when it opens</span></label>
+      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok">Start</button></div>`, () => busy);
+    const [keyIn, links, plan, run, ok] = ['.as-review-key', '.as-review-links', '.as-plan', '.as-review-run', '.ok'].map(x => $(x, d.m));
+    const req = () => u.reviewRequest({ key: keyIn.value, urls: links.value });
+    const update = () => { const r = req(); plan.textContent = u.reviewPlan(r, !!(r.body && held.has(u.reviewName(r.body.key)))); };
+
+    async function start() {
+      if (busy) return;
+      const r = req();
+      if (r.message) { d.error(r.message); return; }
+      busy = true;
+      ok.disabled = true;
+      d.error('');
+      d.status(`Fetching ${r.body.urls.length === 1 ? 'the pull request' : r.body.urls.length + ' pull requests'} into ${u.reviewName(r.body.key)}…`);
+      const res = await request('POST', 'askspaces', r.body);
+      busy = false;
+      ok.disabled = false;
+      d.status('');
+      if (!res.ok || !res.json) { d.error(said(res)); return; }
+      const andRun = run.checked;
+      d.close(false);
+      await follow(res.json);
+      if (andRun) await runReviewer(res.json.path);
+    }
+
+    keyIn.value = String(key || '');
+    links.value = list(urls).join('\n');
+    for (const x of [keyIn, links]) x.addEventListener('input', () => { d.error(''); update(); });
+    d.m.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || e.target.tagName === 'BUTTON' || (e.target === links && !e.metaKey && !e.ctrlKey)) return;
+      e.preventDefault();
+      start();
+    });
+    ok.onclick = start;
+    update();
+    (keyIn.value ? links : keyIn).focus();
+    const spaces = await request('GET', 'askspaces');
+    if (!d.m.isConnected) return;
+    held = new Set(list(spaces.json).filter(x => x && x.kind === u.REVIEW).map(x => u.spaceOf(x).name));
+    update();
+  }
+
+  // startReview makes or refreshes the review space of ticket key with the pull requests urls, without
+  // a dialog (the Reviews view's Open review workspace), then shows it as a start does. It answers
+  // the space as POST /api/askspaces does, or null once a toast said why it could not.
+  async function startReview({ key = '', urls = [] } = {}) {
+    const r = u.reviewRequest({ key, urls });
+    if (r.message) { toast(r.message, 6000); return null; }
+    toast(`Fetching ${r.body.urls.length === 1 ? 'the pull request' : r.body.urls.length + ' pull requests'} of ${r.body.key} into its review space…`);
+    const res = await request('POST', 'askspaces', r.body);
+    if (!res.ok || !res.json) { toast(`Cannot open ${r.body.key}'s review space: ${said(res)}`, 8000); return null; }
+    await follow(res.json);
+    return res.json;
+  }
+
+  // runReviewer starts the reviewer of the review space at path, a Claude session at its root on the
+  // review_prs operation's message (POST /api/askspaces/review/run), and shows its terminal.
+  async function runReviewer(path) {
+    const s = space(path);
+    if (!s || s.kind !== u.REVIEW) { toast(`${tilde(path)} is no review space`); return null; }
+    const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
+    const r = await request('POST', 'askspaces/review/run', { path, cols: size.cols || 0, rows: size.rows || 0 });
+    if (!r.ok || !r.json || !r.json.name) { toast(`Cannot run the reviewer: ${said(r)}`, 8000); return null; }
+    if (CB.term && typeof CB.term.show === 'function') await CB.term.show(r.json.name, { workspace: path });
+    return r.json.name;
+  }
+
   // ---- after a start
 
   // follow shows the space a start made or brought up to date (show); a new space gets a new chat, a
-  // PR space's asking about the PR. A toast says what became of its worktrees.
+  // PR space's asking about the PR, a review space's about its PRs. A toast says what became of its
+  // worktrees.
   async function follow(a) {
     await show(a);
     if (a.new) startChat(a);
@@ -213,22 +300,23 @@
   }
 
   // show shows a space a start made or brought up to date: marked an ask space, so that its tab opens
-  // in the agent layout, a PR space's Changes view back on its Default base, then its tab.
+  // in the agent layout, a PR space's or a review space's Changes view back on its Default base, then
+  // its tab.
   async function show(a) {
     const w = ws();
     if (w && typeof w.markAsk === 'function') w.markAsk(a.path, a);
     try { await loadProjects(); } catch { /* its tab waits for the next reload */ }
     const p = S.projects.find(x => x.path === a.path);
-    if (p && a.kind === u.PR) defaultBase(p.id);
+    if (p && (a.kind === u.PR || a.kind === u.REVIEW)) defaultBase(p.id);
     if (w) await w.open(a.path);
   }
 
   // startChat starts a new space's chat beside it, the panel maximized: a PR space's first question
-  // names the PR; the main space's waits for the user's.
+  // names the PR, a review space's its PRs; the main space's waits for the user's.
   function startChat(a) {
     if (!CB.agent || typeof CB.agent.newChat !== 'function') return;
     try {
-      CB.agent.newChat({ scope: a.path, ask: a.kind === u.PR ? u.prNote(a) : '', maximize: true });
+      CB.agent.newChat({ scope: a.path, ask: a.kind === u.PR ? u.prNote(a) : a.kind === u.REVIEW ? u.reviewNote(a) : '', maximize: true });
     } catch (err) {
       console.error(err);
     }
@@ -531,5 +619,17 @@
     ask,
     // cleanUp asks before removing the ask space at path: its worktrees, then its folder.
     cleanUp,
+    // openReview shows the dialog that opens a ticket's review space ({key, urls} prefill it):
+    // confirmed, it is made, or brought up to date with the PRs it lacks added, and opens.
+    openReview,
+    // startReview makes or refreshes the review space of {key, urls} without the dialog, then opens it;
+    // it answers the space (POST /api/askspaces), or null once a toast said why not.
+    startReview,
+    // runReviewer starts the review space at path's reviewer in a terminal and shows it; it answers
+    // the session's name, or null once a toast said why not.
+    runReviewer,
+    // follow shows a space as POST /api/askspaces answered it, as after a start: marked, on its
+    // Default base, its tab in the agent layout, a new space's first question, the toast.
+    follow,
   };
 })();

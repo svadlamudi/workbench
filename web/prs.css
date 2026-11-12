@@ -103,6 +103,16 @@
 .pp-chip[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
 .pp-chip[data-tone="bad"] { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
 
+/* a thread's Reply and Resolve, shown on its row's hover or focus, and the reply's composer */
+.pp-tacts { display: inline-flex; gap: 2px; align-items: center; }
+.pp-tact { height: 18px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text-dim); font-size: 11px; cursor: pointer; opacity: 0; }
+.pp-item:hover .pp-tact, .pp-item:focus-within .pp-tact, .pp-item.sel .pp-tact { opacity: 1; }
+.pp-tact:hover, .pp-tact:focus-visible { border-color: var(--border); color: var(--text); }
+.pp-reply { display: grid; gap: 4px; margin-top: 4px; cursor: default; }
+.pp-reply textarea { width: 100%; min-height: 56px; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--input-bg); color: var(--text); font: inherit; resize: vertical; }
+.pp-reply textarea:focus { border-color: var(--focus); outline: none; }
+.pp-reply-btns { display: flex; gap: 6px; justify-content: flex-end; }
+
 /* Send to agent's confirm */
 .pp-send .form { overflow: auto; }
 .pp-send .rs-plan b { color: var(--text); font-weight: 600; }

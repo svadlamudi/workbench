@@ -11,7 +11,10 @@
 // to the ticket's Claude session as a review round (POST /api/reviews/pr-feedback). The PR
 // announcement copies the ticket's PRs as its ledger records them, in the words the profile gives it.
 // Ready for review, on a draft's entry, marks it ready for review once confirmed (POST
-// /api/prs/ready), the tool's one write to GitHub. With GitHub off (the profile's github feature) it
+// /api/prs/ready). Each review thread has Reply, an inline composer under its row (⌘/Ctrl+Enter sends),
+// and Resolve or Unresolve, in its row and on its card (POST /api/github/pr/thread/reply and /resolve),
+// after which that PR's feedback is read again: in any workspace whose tab lists the PR, a ticket's, a
+// PR space or a review space (whose PRs its marker names). With GitHub off (the profile's github feature) it
 // reads nothing of GitHub: it lists the PRs the ledger records, with their links and the PR
 // announcement. The pure helpers are prsutil's.
 
@@ -62,12 +65,13 @@
   // error, changed}, changed the change on GitHub told last), its feedback (GET /api/prs/feedback's
   // answer), the requests on their way, the PRs Ready for review is marking (readying) and, for others,
   // why it failed or that it got no answer (readyErr: url → prsutil.readyOutcome's {text, unknown?}),
-  // the comments ticked to send (picked), the one gone to last (cur) and those shown whole in the list
-  // (open).
+  // the comments ticked to send (picked), the one gone to last (cur), those shown whole in the list
+  // (open), the threads being answered (replying: id → {text, err}, a reply being written) and those
+  // whose write runs (threadBusy).
   function spaceOf(path) {
     if (!spaces.has(path)) {
       spaces.set(path, { path, info: null, infoErr: '', infoAt: 0, infoAsk: null, findAsk: null, foundAt: 0, findErr: '', details: new Map(), detailsBusy: false, feedback: null, feedbackErr: '', feedbackBusy: false, readingPR: new Set(),
-        readying: new Set(), readyErr: new Map(), picked: new Set(), cur: '', open: new Set() });
+        readying: new Set(), readyErr: new Map(), picked: new Set(), cur: '', open: new Set(), replying: new Map(), threadBusy: new Set() });
     }
     return spaces.get(path);
   }
@@ -236,6 +240,8 @@
   // focusKey is a selector finding again the element of the tab that has the focus, once it is drawn
   // again.
   function focusKey(el) {
+    const reply = el.closest('.pp-reply');
+    if (reply) return `.pp-reply[data-id="${CSS.escape(reply.dataset.id)}"] textarea`;
     const row = el.closest('[data-id]'), act = el.closest('[data-pp]');
     if (act && act.dataset.pp === 'tick') return `[data-pp="tick"][data-id="${CSS.escape(act.dataset.id)}"]`;
     if (act) return `[data-pp="${CSS.escape(act.dataset.pp)}"]${act.dataset.url ? `[data-url="${CSS.escape(act.dataset.url)}"]` : ''}`;
@@ -420,36 +426,58 @@
   }
 
   // itemHTML is a comment's row: a tick to send it (an unresolved one), who wrote it and where, its
-  // chips and age, an excerpt; shown whole (open), its card under it.
+  // chips and age, a thread's Reply and Resolve or Unresolve (threadActsHTML), an excerpt; shown whole
+  // (open), its card under it; being answered, the reply's composer (replyHTML).
   function itemHTML(sp, it, sent) {
     const chips = U.chipsOf(it, sent).map(c => `<span class="pp-chip"${toneAttr(c.tone)}${c.title ? ` title="${esc(c.title)}"` : ''}>${esc(c.text)}</span>`).join('');
     const tick = it.resolved ? '' : `<input type="checkbox" data-pp="tick" data-id="${esc(it.id)}" title="Send this one to the agent (Send to agent sends those ticked, else every unresolved comment of others)"${sp.picked.has(it.id) ? ' checked' : ''}>`;
     const where = U.placeOf(it), whole = sp.open.has(it.id);
     return `<div class="pp-item${it.id === sp.cur ? ' sel' : ''}${it.resolved ? ' resolved' : ''}${whole ? ' whole' : ''}" data-id="${esc(it.id)}" tabindex="0" role="button" aria-label="${esc(`${it.author} on ${where}`)}">` +
       `<span class="pp-tick">${tick}</span><div class="pp-main"><div class="pp-line"><span class="pp-who">${esc(it.author || 'ghost')}</span><span class="pp-place">${esc(where)}</span>${chips}` +
-      `<span class="pp-age" title="${esc(fullTime(it.at))}">${esc(U.ago(it.at))}</span></div><div class="pp-ex">${esc(U.excerpt(it.body))}</div>` +
-      (whole ? `<div class="pp-whole" data-card="${esc(it.id)}"></div>` : '') + '</div></div>';
+      `<span class="pp-age" title="${esc(fullTime(it.at))}">${esc(U.ago(it.at))}</span>${threadActsHTML(sp, it)}</div><div class="pp-ex">${esc(U.excerpt(it.body))}</div>` +
+      (whole ? `<div class="pp-whole" data-card="${esc(it.id)}"></div>` : '') + replyHTML(sp, it) + '</div></div>';
+  }
+
+  // threadActsHTML is a thread's Reply and Resolve or Unresolve in its row (prsutil.threadActs), a
+  // spinner while one of them runs.
+  function threadActsHTML(sp, it) {
+    if (sp.threadBusy.has(it.id)) return `<span class="pp-tacts">${SPIN}</span>`;
+    const acts = U.threadActs(it, { github: github() });
+    return acts.length ? `<span class="pp-tacts">${acts.map(a => `<button class="pp-tact" data-pp="thread" data-act="${esc(a.c)}" data-id="${esc(it.id)}" title="${esc(a.title)}">${esc(a.label)}</button>`).join('')}</span>` : '';
+  }
+
+  // replyHTML is the composer of a reply being written to a thread: its text as typed so far, why the
+  // last send failed, Cancel and Reply.
+  function replyHTML(sp, it) {
+    const st = sp.replying.get(it.id);
+    if (!st) return '';
+    const busy = sp.threadBusy.has(it.id);
+    return `<div class="pp-reply" data-id="${esc(it.id)}"><textarea rows="3" spellcheck="true" placeholder="Reply on GitHub (Markdown; ⌘/Ctrl+Enter sends)"${busy ? ' disabled' : ''}>${esc(st.text)}</textarea>` +
+      (st.err ? `<div class="pp-err">${esc(st.err)}</div>` : '') +
+      `<div class="pp-reply-btns"><button class="tbtn" data-pp="replycancel" data-id="${esc(it.id)}"${busy ? ' disabled' : ''}>Cancel</button>` +
+      `<button class="tbtn primary" data-pp="replysend" data-id="${esc(it.id)}"${busy || !st.text.trim() ? ' disabled' : ''}>${busy ? SPIN + 'Replying…' : 'Reply'}</button></div></div>`;
   }
 
   // fillCards puts the cards of the comments shown whole into their rows.
   function fillCards(sp) {
     for (const slot of pane.querySelectorAll('.pp-whole[data-card]')) {
       const it = itemOf(sp, slot.dataset.card);
-      if (it && CB.reviews && CB.reviews.card) slot.appendChild(itemCard(it));
+      if (it && CB.reviews && CB.reviews.card) slot.appendChild(itemCard(it, sp));
     }
   }
 
   // itemCard is a comment's card, review.js's (CB.reviews.card): whether it is unresolved, outdated or
-  // resolved, its lines, who wrote it and when, Open on GitHub, its Markdown rendered safely, then its
-  // replies under it alike.
-  function itemCard(it) {
+  // resolved, its lines, who wrote it and when, Open on GitHub and a thread's Reply and Resolve or
+  // Unresolve (cardAct), its Markdown rendered safely, then its replies under it alike.
+  function itemCard(it, sp) {
     const RV = CB.reviews, chip = U.chipsOf(it)[0];
     const lines = it.kind !== U.THREAD ? U.placeOf(it) : +it.line > 0 ? R.lineLabel(+it.startLine || +it.line, +it.line) : 'File';
     const where = lines + (it.side === 'old' ? ' · base' : '') + (it.outdated ? ' · outdated' : '');
     const who = (p, at) => [{ text: p.author + (p.bot ? ' (bot)' : '') + (p.mine ? ' (you)' : '') }, { text: U.ago(at), title: fullTime(at) }];
     const el = RV.card({
       cls: 'cb-cm-gh' + (it.resolved ? ' cb-cm-resolved' : it.outdated ? ' cb-cm-outdated' : ''), id: it.id, chip: chip ? chip.text : '', where,
-      notes: who(it, it.at), acts: it.url ? [{ href: it.url, label: 'Open on GitHub', title: 'Open it on GitHub' }] : [], body: it.body,
+      notes: who(it, it.at), body: it.body,
+      acts: [...(it.url ? [{ href: it.url, label: 'Open on GitHub', title: 'Open it on GitHub' }] : []), ...U.threadActs(it, { github: github(), busy: !!sp && sp.threadBusy.has(it.id) })],
     });
     for (const r of list(it.replies)) {
       el.appendChild(RV.card({ cls: 'cb-cm-gh cb-cm-reply', where: r.author + (r.bot ? ' (bot)' : '') + (r.mine ? ' (you)' : ''), notes: [who(r, r.at)[1]],
@@ -530,7 +558,8 @@
     box.className = 'cb-gh-float';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', 'Review comments on GitHub');
-    for (const it of items) box.appendChild(itemCard(it));
+    for (const it of items) box.appendChild(itemCard(it, here()));
+    box.addEventListener('click', e => { const b = e.target.closest('.cb-cm-act[data-c]'); if (b) cardAct(here(), b); });
     const placed = CB.reviews.float(ed, { side: 'new', start: line + 1, end: line + 1 }, box, { escape: true, onClose: () => { if (card && card.box === box) { clearTimeout(card.timer); card = null; } } });
     if (!placed) { if (pinned) toast('Save or cancel the comment being written first', 2500); return; }
     card = { box, ed, line, pinned, timer: 0 };
@@ -595,7 +624,7 @@
       ${words.note ? `<div>${esc(words.note)}</div>` : ''}
       ${words.more ? `<div>${esc(words.more)}</div>` : ''}
       ${words.again ? `<div class="warn">${esc(words.again)}</div>` : ''}
-      <div>The agent addresses each in code, answers it in the hand-off and sets the ticket awaiting review again. Nothing is written to GitHub, no reply, resolve or PR edit: you answer the reviewers there.</div></div>
+      <div>The agent addresses each in code, answers it in the hand-off and sets the ticket awaiting review again. Nothing is written to GitHub, no reply, resolve or PR edit: you answer the reviewers there, or with Reply and Resolve here.</div></div>
       <div class="rs-out"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok">Send</button></div></div>`;
     document.body.appendChild(m);
@@ -719,6 +748,57 @@
     if (shown() && sp.path === wsPath()) render();
   }
 
+  // ---- answering a thread
+
+  // prOfItem is the address of the PR whose feedback holds an item.
+  const prOfItem = (sp, id) => (list(sp.feedback && sp.feedback.prs).find(p => list(p.items).some(x => x.id === id)) || {}).url || '';
+
+  // startReply opens the composer of a reply to a thread under its row in the tab (shown first), its
+  // textarea focused; a composer open already keeps what was typed in it.
+  function startReply(sp, id) {
+    if (!sp.replying.has(id)) sp.replying.set(id, { text: '', err: '' });
+    setCur(sp, id);
+    if (!shown() && CB.rp) CB.rp.show('prs', 'api');
+    render();
+    const ta = pane.querySelector(`.pp-reply[data-id="${CSS.escape(id)}"] textarea`);
+    if (ta) { ta.focus(); reveal(ta, pane.querySelector('.pp-list')); }
+  }
+
+  // cardAct runs a card's Reply (the composer in the tab: startReply), Resolve or Unresolve, a card
+  // floating over an editor closing for the composer.
+  function cardAct(sp, b) {
+    const card = b.closest('.cb-cm[data-id]'), it = sp && card ? itemOf(sp, card.dataset.id) : null;
+    if (!it) return;
+    if (b.dataset.c === U.THREAD_REPLY) { if (!pane.contains(b)) closeCard(); startReply(sp, it.id); return; }
+    threadWrite(sp, it, b.dataset.c);
+  }
+
+  // threadWrite replies to a thread with text (act reply), or resolves or unresolves it, on GitHub
+  // (POST /api/github/pr/thread/reply or /resolve), its row busy meanwhile. Done, a toast says so,
+  // the composer goes, and that PR's feedback is read again here and its details on the board and
+  // Today (cb:github-changed), as they are where the request got no answer and may have gone; a reply
+  // refused says why in its composer, a resolve in a toast.
+  async function threadWrite(sp, it, act, text = '') {
+    const url = prOfItem(sp, it.id);
+    if (!url || sp.threadBusy.has(it.id)) return;
+    sp.threadBusy.add(it.id);
+    const st = sp.replying.get(it.id);
+    if (st) st.err = '';
+    if (shown() && sp.path === wsPath()) render();
+    const r = await request(U.threadRoute(act), U.threadBody(sp.path, url, it, act, text));
+    sp.threadBusy.delete(it.id);
+    const o = U.threadOutcome(r.json, r.status, { act, url, error: said(r) });
+    if (o.ok && act === U.THREAD_REPLY) sp.replying.delete(it.id);
+    if (!o.ok && act === U.THREAD_REPLY && sp.replying.has(it.id)) sp.replying.get(it.id).err = o.text;
+    else toast(o.text, o.ok ? 3000 : 6000);
+    if (o.ok || o.unknown) {
+      const { owner, repo } = dashutil.prRef(url);
+      CB.emit('github-changed', { url, repo: `${owner}/${repo}` });
+      loadFeedback(sp, [url]);
+    }
+    if (shown() && sp.path === wsPath()) render();
+  }
+
   // ---- wiring
 
   pane.addEventListener('click', e => {
@@ -738,11 +818,16 @@
         announce: () => copyAnnounce(sp),
         ready: () => confirmReady(sp, b.dataset.url),
         space: () => CB.askSpace.openPR(b.dataset.url),
+        thread: () => { const it = itemOf(sp, b.dataset.id); if (!it) return; if (b.dataset.act === U.THREAD_REPLY) startReply(sp, it.id); else threadWrite(sp, it, b.dataset.act); },
+        replysend: () => { const it = itemOf(sp, b.dataset.id), st = sp.replying.get(b.dataset.id); if (it && st && st.text.trim()) threadWrite(sp, it, U.THREAD_REPLY, st.text); },
+        replycancel: () => { sp.replying.delete(b.dataset.id); render(); },
       }[b.dataset.pp] || (() => {}))();
       return;
     }
+    const act = e.target.closest('.cb-cm-act[data-c]');
+    if (act && !act.disabled) { cardAct(sp, act); return; }
     const row = e.target.closest('.pp-item');
-    if (!row || b || e.target.closest('a, input, .cb-cm')) return;
+    if (!row || b || e.target.closest('a, input, .cb-cm, .pp-reply')) return;
     const it = itemOf(sp, row.dataset.id);
     if (!it) return;
     if (it.kind === U.THREAD && !it.missing && it.rel) { goTo(sp, it); return; }
@@ -762,6 +847,21 @@
       if (el.checked) sp.picked.add(el.dataset.id); else sp.picked.delete(el.dataset.id);
       syncPicks(sp);
     }
+  });
+  // a reply being written keeps what is typed, its Reply on while there is text
+  pane.addEventListener('input', e => {
+    const box = e.target.closest('.pp-reply'), sp = here();
+    if (!box || !sp || !sp.replying.has(box.dataset.id)) return;
+    sp.replying.get(box.dataset.id).text = e.target.value;
+    const send = box.querySelector('[data-pp="replysend"]');
+    if (send && !sp.threadBusy.has(box.dataset.id)) send.disabled = !e.target.value.trim();
+  });
+  // in a reply's composer, ⌘/Ctrl+Enter sends it and Esc leaves it (its text kept until Cancel)
+  pane.addEventListener('keydown', e => {
+    const box = e.target.closest && e.target.closest('.pp-reply');
+    if (!box) return;
+    if (U.sendKey(e)) { e.preventDefault(); box.querySelector('[data-pp="replysend"]').click(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); }
   });
   // Enter or Space on a comment's row goes to it, ↑ and ↓ move between the rows
   pane.addEventListener('keydown', e => {

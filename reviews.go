@@ -58,7 +58,8 @@ import (
 //     media?, status?, author?} changes one, media moving the spot of a draft on a capture (one on a
 //     doc keeps its passage), status resolved or open, and POST /api/reviews/comments/delete
 //     {workspace, id, author?} deletes one: without an author any comment, with one that agent's own
-//     alone (403 for another's).
+//     alone (403 for another's). POST /api/reviews/comments/reword {workspace, id, instruction}
+//     answers how a draft would read reworded by Claude, saving nothing (reviewreword.go).
 //   - POST /api/reviews/submit {workspace, verdict, summary?, scope?, updates?, force?, base?, cols?,
 //     rows?, author?} sends a round. Verdict changes writes the round's feedback, <KEY>-feedback-<N>.md (the
 //     workspace's name in place of a key outside a ticket) in the ticket's space's docs folder, or in
@@ -107,6 +108,10 @@ import (
 //     feedback of a ticket's PRs on GitHub as a round asking for changes (prfeedback.go): its file,
 //     <KEY>-feedback-<N>.md where the reviewer's rounds go, quotes the reviewers' comments, and the
 //     round goes out, or waits in the queue, as a submitted one does.
+//   - GET and POST /api/reviews/github, Submit to GitHub… of a review space, whose drafts are review
+//     comments on others' PRs: the drafts picked go to GitHub as one review per PR (reviewgithub.go),
+//     each resolved once posted, the review's address kept with it (github), so that no round carries
+//     it.
 //
 // The dispatcher, started with the routes, looks at the queued rounds every reviewEvery and sends
 // each workspace's oldest once its agent can take it: its claude idle (as Claude's registry says, or
@@ -204,9 +209,12 @@ func registerReviews(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/reviews/comments", rv.handle(rv.handleCreate))
 	mux.HandleFunc("POST /api/reviews/comments/update", rv.handle(rv.handleUpdate))
 	mux.HandleFunc("POST /api/reviews/comments/delete", rv.handle(rv.handleDelete))
+	mux.HandleFunc("POST /api/reviews/comments/reword", rv.handle(rv.handleReword))
 	mux.HandleFunc("POST /api/reviews/submit", rv.handle(rv.handleSubmit))
 	mux.HandleFunc("POST /api/reviews/deliver", rv.handle(rv.handleDeliver))
 	mux.HandleFunc("POST /api/reviews/pr-feedback", rv.handle(rv.handlePRFeedback))
+	mux.HandleFunc("GET /api/reviews/github", rv.handle(rv.handleGitHubPlan))
+	mux.HandleFunc("POST /api/reviews/github", rv.handle(rv.handleGitHubPost))
 	go rv.dispatch(reviewEvery, rv.stop)
 	s.onStop(func(time.Time) { rv.stopDispatch() })
 }
@@ -221,6 +229,9 @@ type reviews struct {
 
 	maxComments, maxFiles int
 
+	rewordTimeout           time.Duration // how long rewording a draft may take (reviewreword.go)
+	rewording, maxRewording int           // the drafts being reworded, and how many may be at once
+
 	stop     chan struct{} // closed to stop the dispatcher
 	stopOnce sync.Once
 	scanOnce sync.Once // the review files are read once for rounds queued before Workbench started
@@ -234,6 +245,7 @@ type reviews struct {
 
 func newReviews(s *server) *reviews {
 	rv := &reviews{s: s, now: time.Now, every: reviewEvery, quiet: reviewQuiet, maxComments: reviewMaxComments, maxFiles: reviewMaxFiles,
+		rewordTimeout: rewordTimeout, maxRewording: rewordMaxRunning,
 		stop: make(chan struct{}), byWS: map[string]*review{}, sending: map[string]bool{}, queued: map[string]bool{}, retryAt: map[string]time.Time{}}
 	if s.cfg.path != "" {
 		rv.dir = filepath.Join(filepath.Dir(s.cfg.path), "reviews")
@@ -288,6 +300,7 @@ type reviewComment struct {
 	Round   int         `json:"round"` // the round it was sent with; 0 for a draft
 	Created time.Time   `json:"created"`
 	Updated time.Time   `json:"updated"`
+	GitHub  string      `json:"github,omitempty"` // a review space's draft posted to GitHub: the review's address, the comment resolved (reviewgithub.go)
 }
 
 // reviewRound is a round sent: its verdict, the comments it sent or resolved, its feedback or
@@ -1312,6 +1325,12 @@ type reviewRequest struct {
 	IDs       []string          `json:"ids"` // the PR feedback items Send to agent sends
 	PRs       []string          `json:"prs"` // the PRs those items are of, which Send to agent reads alone
 
+	// Rewording's (reviewreword.go): how to reword the draft id names
+	Instruction string `json:"instruction"`
+
+	// Submit to GitHub's (reviewgithub.go): the review of each PR; ids then name the drafts it posts
+	Reviews []githubReviewAsk `json:"reviews"`
+
 	// Pull in latest main's (pullmain.go): each repo's choice, and Send Now
 	Repos map[string]mainChoice `json:"repos"`
 	Now   bool                  `json:"now"`
@@ -1623,6 +1642,9 @@ func (rv *reviews) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && req.Status != "" && req.Status != reviewResolved && req.Status != "open" {
 		err = fmt.Errorf("bad status %q: resolved or open", req.Status)
+	}
+	if err == nil && req.Status == "open" && was.GitHub != "" {
+		err = errors.New("the comment was posted to GitHub with a review: answer it there")
 	}
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err)

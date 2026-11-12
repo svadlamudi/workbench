@@ -3,16 +3,23 @@
 // the folders a space and its worktrees get (both as askspace.go makes them), a link copied from a
 // PR's page made the PR's own, the question that opens a PR space's chat, what the page says of a
 // space opened, refreshed or cleaned up and of a PR space's Default base, the repos a main space
-// offers from the clones (under the profile's clones_dir), and the request bodies. No DOM or app.js
+// offers from the clones (under the profile's clones_dir), and the request bodies; a review space's
+// ticket key, its links read from what was pasted, its folders (as reviewspace.go makes them) and its
+// request. No DOM or app.js
 // state, so the node tests load it; the browser sees it as the global askspaceutil.
 
 const askspaceutil = (() => {
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
-  const PR = 'pr', MAIN = 'main';
-  const PR_PREFIX = 'pr-';
+  const PR = 'pr', MAIN = 'main', REVIEW = 'review';
+  const PR_PREFIX = 'pr-', REVIEW_PREFIX = 'review-';
   // What askspace.go takes: a repo's name in a folder name, a pull request's number, the repos of
-  // the main space.
-  const LIMITS = { slug: 60, number: 999999999, repos: 20 };
+  // the main space, the pull requests of a review space.
+  const LIMITS = { slug: 60, number: 999999999, repos: 20, prs: 40 };
+  // A review space's ticket, as reviewspace.go takes it: a Jira key, or a no-ticket key that reads as
+  // no Jira key (nt-12 is NT-12's).
+  const JIRA_KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/, NT_KEY = /^nt-[a-z0-9]+(?:-[a-z0-9]+)*$/, NT_JIRA = /^nt-[0-9]+$/;
+  const MAX_KEY = 64, MAX_NT = 57; // a key's characters, a no-ticket key's (dashboard.go's maxNoTicketKey)
+  const TIP_PRS = 6; // pull requests a review space's tooltip names, the rest counted
   const SHORT = 7; // characters of a commit's id the page shows
   // A pull request's path, as the ticket routes take it (prPathRe), and what may follow it on its
   // page: its tabs (/files, /commits/<id>, /checks).
@@ -74,24 +81,37 @@ const askspaceutil = (() => {
 
   // spaceOf names a space for the page, as an answer or a listing gives it: {kind, path, name, ref,
   // url, title, base, fork, state, repos}, ref the PR's repo#n, base its base branch as origin's ref,
-  // fork the commit its changes are compared with, state open, closed or merged, repos its
-  // worktrees' clones.
+  // fork the commit its changes are compared with, state open, closed or merged, repos its worktrees'
+  // clones (a review space's: their folders); a review space's has its ticket too (key) and its pull
+  // requests (prs), each {url, ref, title, dir, base, fork}.
   function spaceOf(a) {
-    const x = a && typeof a === 'object' ? a : {}, t = x.url ? target(x.url) : null;
-    return { kind: x.kind === PR ? PR : MAIN, path: str(x.path), name: base(x.path), ref: t ? t.ref : '', url: t ? t.url : '', title: str(x.title),
-      base: str(x.base), fork: str(x.fork), state: STATES[x.state] || '', repos: list(x.trees).map(tr => str(tr && tr.name)).filter(Boolean) };
+    const x = a && typeof a === 'object' ? a : {}, t = x.url ? target(x.url) : null, review = x.kind === REVIEW;
+    const s = { kind: review ? REVIEW : x.kind === PR ? PR : MAIN, path: str(x.path), name: base(x.path), ref: t ? t.ref : '', url: t ? t.url : '', title: str(x.title),
+      base: str(x.base), fork: str(x.fork), state: STATES[x.state] || '', repos: list(x.trees).map(tr => str(tr && (review ? tr.dir : tr.name))).filter(Boolean) };
+    if (!review) return s;
+    const prs = list(x.prs).map(p => [p, p && target(p.url)]).filter(([, pt]) => pt)
+      .map(([p, pt]) => ({ url: pt.url, ref: pt.ref, title: str(p.title), dir: str(p.dir), base: str(p.base), fork: str(p.fork) }));
+    return { ...s, key: str(x.key), prs };
   }
 
   // defaultNote says what a PR space's Default base is, for the base menu: where the PR forked from
-  // its base, which askspace.go keeps as the space's base; '' for any other workspace.
+  // its base, which askspace.go keeps as the space's base, and in a review space where each PR forked
+  // from its own; '' for any other workspace.
   function defaultNote(a) {
     const s = spaceOf(a);
+    if (s.kind === REVIEW) return 'where each PR forked from its base';
     return s.kind === PR && s.base ? `where the PR forked from ${s.base}` : '';
   }
 
-  // tip says what an ask space is, for its workspace tab's tooltip.
+  // tip says what an ask space is, for its workspace tab's tooltip: a review space names its ticket,
+  // its title and its pull requests, TIP_PRS of them, the rest counted.
   function tip(a) {
     const s = spaceOf(a);
+    if (s.kind === REVIEW) {
+      const refs = s.prs.map(p => p.ref), more = refs.length - TIP_PRS;
+      const prs = refs.length ? `: ${more > 0 ? refs.slice(0, TIP_PRS).join(', ') + ` and ${more} more` : join(refs)}` : '';
+      return `Review space: ${s.key || s.name}${s.title ? ` “${s.title}”` : ''}, ${refs.length} pull request${refs.length === 1 ? '' : 's'}${prs}`;
+    }
     if (s.kind === PR) return `Ask space: pull request ${s.ref || s.name}${s.title ? ` “${s.title}”` : ''}${s.base ? `, compared with ${s.base}` : ''}`;
     return s.repos.length ? `Ask space: the latest main of ${join(s.repos)}` : 'Ask space: the latest main of the repos picked';
   }
@@ -107,6 +127,15 @@ const askspaceutil = (() => {
     return `This workspace is ${what}: ${where}, so its changes are the PR's diff. Give me a short overview of what it changes and how, then I'll ask about the details.`;
   }
 
+  // reviewNote is the first question of a new review space's chat: which ticket's pull requests it
+  // holds, each in its folder compared with its base, then a short overview asked for.
+  function reviewNote(a) {
+    const s = spaceOf(a);
+    const prs = s.prs.map(p => `${p.ref}${p.title ? ` “${p.title}”` : ''} in ${p.dir}/, compared with ${p.base || 'its base'}${p.fork ? ` at ${short(p.fork)}` : ''}`);
+    return `This workspace holds the pull requests of ${s.key || s.name}${s.title ? `, “${s.title}”` : ''}, each checked out at its head: ${prs.join('; ')}. `
+      + 'Give me a short overview of what they change together and how, then I\'ll ask about the details.';
+  }
+
   // outcomeText says what opening a space did, from askspace.go's answer: made, brought up to date,
   // at the head already, or which worktree stayed as it was or failed, and why.
   function outcomeText(a) {
@@ -116,7 +145,11 @@ const askspaceutil = (() => {
     const names = rs => join(rs.map(x => x.name));
     const parts = [];
     const r = placed[0];
-    if (s.kind === PR && r) {
+    if (s.kind === REVIEW && r) {
+      const what = [added.length && `${names(added)} added`, moved.length && `${names(moved)} brought to their PRs' latest heads`].filter(Boolean);
+      if (fresh) parts.push(`Made ${s.name}: ${names(placed)} at their PRs' heads`);
+      else parts.push(what.length ? `${s.name}: ${what.join(', ')}` : `${s.name} is up to date`);
+    } else if (s.kind === PR && r) {
       if (fresh) parts.push(`Made ${s.name}: ${r.name} at the PR's head ${short(r.head)}`);
       else if (r.outcome === OUTCOMES.updated) parts.push(`Brought ${s.name} to the PR's latest head ${short(r.head)}`);
       else if (r.outcome === OUTCOMES.created) parts.push(`Made the worktree of ${s.name} again at the PR's head ${short(r.head)}`);
@@ -181,12 +214,75 @@ const askspaceutil = (() => {
   }
 
   // cleanupText says what cleaning a space up removes, and what stays: a PR space's ref of the PR's
-  // head goes with its worktree, origin's refs fetched for it stay.
+  // head goes with its worktree (a review space's of each PR's), origin's refs fetched for it stay.
   function cleanupText(a) {
-    const s = spaceOf(a), trees = s.repos, pr = s.kind === PR;
-    const then = pr ? ', the ref of the PR\'s head Workbench fetched, then the folder' : ', then the folder';
+    const s = spaceOf(a), trees = s.repos, pr = s.kind === PR || s.kind === REVIEW;
+    const then = s.kind === REVIEW ? ', the refs of the PRs\' heads Workbench fetched (but one another space holds still), then the folder'
+      : pr ? ', the ref of the PR\'s head Workbench fetched, then the folder' : ', then the folder';
     const what = trees.length ? `the worktree${trees.length === 1 ? '' : 's'} of ${join(trees)} with git worktree remove${then}` : 'the folder';
     return `Removes ${what}. The clones${clonesUnder()}, their branches and ${pr ? 'origin\'s refs' : 'the refs fetched for the space'} stay.`;
+  }
+
+  // ---- a review space (reviewspace.go): a ticket's pull requests, a worktree each
+
+  // reviewKey reads a review space's ticket as reviewspace.go takes it, trimmed: a Jira key, or a
+  // no-ticket key that reads as none; '' for anything else.
+  function reviewKey(text) {
+    const k = str(text).trim();
+    return k.length <= MAX_KEY && (JIRA_KEY.test(k) || (k.length <= MAX_NT && NT_KEY.test(k) && !NT_JIRA.test(k))) ? k : '';
+  }
+
+  // typedKey is a key as the dialog takes it typed: a Jira key in any case made upper case, a
+  // no-ticket key as it is; '' for none.
+  function typedKey(text) {
+    const k = str(text).trim();
+    return reviewKey(k) || reviewKey(k.toUpperCase());
+  }
+
+  // reviewName is the folder of a ticket's review space, review-<key in lower case>; '' for a key it
+  // refuses.
+  const reviewName = key => (reviewKey(key) ? REVIEW_PREFIX + reviewKey(key).toLowerCase() : '');
+
+  // reviewDir is a pull request's worktree folder in a review space, <repo>-<n>; '' for a link that
+  // is none.
+  const reviewDir = link => { const t = target(normalize(link) || link); return t ? `${slug(t.repo)}-${t.number}` : ''; };
+
+  // reviewLinks reads the pull requests' links out of what was pasted, one or more to a line, between
+  // spaces or commas: {urls, bad}, urls each PR's own link once, bad what reads as none.
+  function reviewLinks(text) {
+    const urls = [], bad = [];
+    for (const w of (Array.isArray(text) ? text : str(text).split(/[\s,]+/)).map(x => str(x).trim()).filter(Boolean)) {
+      const n = normalize(w);
+      if (!n) bad.push(w); else if (!urls.includes(n)) urls.push(n);
+    }
+    return { urls, bad };
+  }
+
+  // reviewRequest is the body of POST /api/askspaces for a review space ({key, urls}, urls a list or
+  // the text pasted): {body}, or {message} as reviewspace.go would refuse it.
+  function reviewRequest({ key, urls } = {}) {
+    const k = typedKey(key);
+    if (!k) return { message: 'Give the ticket\'s key: a Jira key such as ABC-12, or nt-<slug>' };
+    const { urls: links, bad } = reviewLinks(urls);
+    if (bad.length) return { message: `Not a pull request's link: ${bad[0]}` };
+    if (!links.length) return { message: 'Paste the ticket\'s pull requests\' links: https://github.com/OWNER/REPO/pull/N' };
+    if (links.length > LIMITS.prs) return { message: `${links.length} pull requests, at most ${LIMITS.prs}` };
+    const dirs = new Map();
+    for (const l of links) {
+      const d = reviewDir(l);
+      if (dirs.has(d)) return { message: `${dirs.get(d)} and ${l} would share the folder ${d}` };
+      dirs.set(d, l);
+    }
+    return { body: { kind: REVIEW, key: k, urls: links } };
+  }
+
+  // reviewPlan says what Start does with a review space's request: the folder made or brought up to
+  // date, with a worktree of each PR at its head.
+  function reviewPlan(req, there) {
+    if (!req || !req.body) return 'A worktree of each pull request at its head, each compared with its own base, beside an agent that answers questions about them.';
+    const n = req.body.urls.length, name = reviewName(req.body.key);
+    return there ? `${name} is there: Start adds the PRs it lacks and brings each to its PR's latest head, then opens it.`
+      : `Start makes ${name}: ${n === 1 ? 'a worktree' : `${n} worktrees`} (${req.body.urls.map(reviewDir).join(', ')}) at the PRs' heads, then opens it.`;
   }
 
   // ---- Ask a Question (askspace.js's ask): where a question reads, the repos, the recent questions
@@ -252,6 +348,7 @@ const askspaceutil = (() => {
     const s = mark && typeof mark === 'object' ? spaceOf({ ...mark, path: root }) : null;
     if (s && s.kind === MAIN && mark.kind === MAIN) return 'origin/main';
     if (s && s.kind === PR && s.ref) return s.ref;
+    if (s && s.kind === REVIEW && s.key) return `${s.key}'s PRs`;
     return str(key) || base(root);
   }
 
@@ -283,9 +380,9 @@ const askspaceutil = (() => {
   }
 
   return {
-    PR, MAIN, TICKET, WHERES, wheres, RECENT, LIMITS, OUTCOMES, slug, target, normalize, treeDir, spaceOf, defaultNote, tip, prNote, outcomeText, lookupText, repoChoices,
+    PR, MAIN, REVIEW, TICKET, WHERES, wheres, RECENT, LIMITS, OUTCOMES, slug, target, normalize, treeDir, spaceOf, defaultNote, tip, prNote, outcomeText, lookupText, repoChoices,
     prRequest, mainRequest, cleanupText, short, repoPicks, keptRepos, ticketSpaces, questionRequest, whereOf, recentQuestions, askPlan, clonesUnder, noClonesText,
-    mainFolder,
+    mainFolder, reviewKey, typedKey, reviewName, reviewDir, reviewLinks, reviewRequest, reviewPlan, reviewNote,
   };
 })();
 

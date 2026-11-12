@@ -1827,10 +1827,10 @@ Object.assign(dashutil, (() => {
   const list = v => (Array.isArray(v) ? v : []);
   const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
   const pad2 = n => String(n).padStart(2, '0');
-  const TODAY = 'today', BOARD = 'board', QUEUE = 'queue';
+  const TODAY = 'today', BOARD = 'board', QUEUE = 'queue', REVIEWS = 'reviews';
   // dashViews are the Dashboard's views, as its tabs list them: the Queue only with a dev env, whose
-  // lock it shows.
-  const dashViews = () => [TODAY, BOARD, ...(P.feature('devEnv') ? [QUEUE] : [])];
+  // lock it shows, and the Reviews only with GitHub, whose pull requests they list.
+  const dashViews = () => [TODAY, BOARD, ...(P.feature('devEnv') ? [QUEUE] : []), ...(P.feature('github') ? [REVIEWS] : [])];
   // The display states the Board filters by, as its chips list them, and what each says of a card.
   const FILTER_STATES = ['waiting', 'turn', 'working'];
   const FILTER_WORDS = { waiting: 'waiting for you', turn: 'at your turn', working: 'working' };
@@ -2042,7 +2042,7 @@ Object.assign(dashutil, (() => {
   // initialView is the view the Dashboard shows on day today (dayKey), as the store keeps it
   // (board.view): {view, day: today}. stored is what the store kept, {view, day}: on a new day Today
   // comes first unless todayFirst is false, else the view shown last does, the Board when none was or
-  // that view is gone (the Queue without a dev env).
+  // that view is gone (the Queue without a dev env, the Reviews without GitHub).
   function initialView({ stored = null, todayFirst = true, today = '' } = {}) {
     const last = stored && dashViews().includes(stored.view) ? stored.view : '';
     const fresh = !stored || stored.day !== today;
@@ -2371,18 +2371,21 @@ Object.assign(dashutil, (() => {
   // A Jira key in a pull request's title, in any case: PROJ-12, [proj-12].
   const KEY_IN_TITLE = /(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]+-[0-9]+)(?![A-Za-z0-9])/g;
   const PR_SPACE = 'pr'; // the kind of an ask space on a pull request (askspaceutil.PR)
+  const REVIEW_SPACE = 'review'; // the kind of an ask space on a ticket's pull requests (askspaceutil.REVIEW)
   const dirOf = path => String(path || '').replace(/(.)\/+$/, '$1');
   const projectOf = key => key.slice(0, key.indexOf('-'));
 
   // workspaceTicket is the ticket of a workspace (path, its directory) by the board's data (GET
   // /api/dashboard), '' for none. An ask space (ask, its mark as CB.ws.askSpace gives it) on a pull
-  // request has the PR's (prTicket), the main space none. Another workspace has the ticket whose
+  // request has the PR's (prTicket), a review space the ticket its marker names (key), the main space
+  // none. Another workspace has the ticket whose
   // space or worktree (main checkouts aside, localOf) it is or sits in, the innermost, else the key
   // a ticket workspace of the spaces dir (data.spaces) is named after; a task space and a project
   // of no ticket have none.
   function workspaceTicket(data, path, ask = null) {
     const dir = dirOf(path);
     if (!data || !dir) return '';
+    if (ask && ask.kind === REVIEW_SPACE) return JIRA_KEY.test(ask.key) || isNoTicketKey(ask.key) ? ask.key : '';
     if (ask) return ask.kind === PR_SPACE ? prTicket(data, ask) : '';
     const holds = root => !!root && (dir === root || dir.startsWith(root + '/'));
     let key = '', depth = -1;

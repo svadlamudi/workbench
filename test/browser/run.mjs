@@ -17,9 +17,13 @@
 // workspaces and the terminals (paletteide.html and paletteidecases.js), its tickets, Jira, asks and
 // hand-offs on the real Board (palettework.html and paletteworkcases.js), and F1 on the real Monaco:
 // Monaco's own keys in its list, the Compare dialog keeping F1 (paletteeditor.html and
-// paletteeditorcases.js), and the Queue view's Park and Resume (queue.html and queuecases.js), each
-// page in a Chrome of its own, with its own profile in a temporary folder, removed after, and no
-// debugging port; Chrome dumps the page once its virtual time is spent.
+// paletteeditorcases.js), the Queue view's Park and Resume (queue.html and queuecases.js), the
+// Reviews view's sections, filters, Dismiss, Open review workspace and Add to review board
+// (reviews.html and reviewscases.js), the Board's Review mode: its lanes, cards, spaces, folds and
+// menu (reviewboard.html and reviewboardcases.js), and Reword… of a draft review comment and Reword
+// Reviewer Drafts… (reword.html and rewordcases.js), each page in a Chrome of its own, with its
+// own profile in a temporary folder, removed after, and no debugging port; Chrome dumps the page
+// once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
 // scripts it tests, and marks its <html> data-profile="fixture"; one that does not fails. It prints
 // a line per case and exits 1 when one fails, or 2 when no Chrome is found. Chrome is $CHROME, else
@@ -33,7 +37,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviews.html', 'reviewboard.html', 'reword.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {
