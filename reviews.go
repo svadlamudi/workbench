@@ -51,12 +51,16 @@ import (
 //     x, y, w?, h?, time?, frame?, still?}, body} adds one on a QA capture of the workspace's ticket
 //     (reviewmedia.go), and {workspace, kind: "doc", doc: {key, name, quote?, heading?}, start, end,
 //     anchor?, body} one on lines of its plan, an nt- item's brief, a QA report or the hand-off
-//     (reviewdocs.go), kept outdated on the text sent when the doc no longer has it. POST
-//     /api/reviews/comments/update {workspace, id, body?, start?, end?, anchor?, media?, status?}
-//     changes one, media moving the spot of a draft on a capture (one on a doc keeps its passage),
-//     status resolved or open, and POST /api/reviews/comments/delete {workspace, id} deletes one.
+//     (reviewdocs.go), kept outdated on the text sent when the doc no longer has it. Each takes an
+//     author?, the name of the agent writing it (reviewAuthorRe, as `workbench review` sends it,
+//     reviewcmd.go), kept as the comment's author, which no update changes; none is the person using
+//     Workbench. POST /api/reviews/comments/update {workspace, id, body?, start?, end?, anchor?,
+//     media?, status?, author?} changes one, media moving the spot of a draft on a capture (one on a
+//     doc keeps its passage), status resolved or open, and POST /api/reviews/comments/delete
+//     {workspace, id, author?} deletes one: without an author any comment, with one that agent's own
+//     alone (403 for another's).
 //   - POST /api/reviews/submit {workspace, verdict, summary?, scope?, updates?, force?, base?, cols?,
-//     rows?} sends a round. Verdict changes writes the round's feedback, <KEY>-feedback-<N>.md (the
+//     rows?, author?} sends a round. Verdict changes writes the round's feedback, <KEY>-feedback-<N>.md (the
 //     workspace's name in place of a key outside a ticket) in the ticket's space's docs folder, or in
 //     docs_dir for a ticket without a space and outside a ticket (newDocsDir, ticketdocs.go), sends
 //     the drafts with the comments still open, and tells the agent to address it: the ticket's
@@ -86,7 +90,16 @@ import (
 //     reach the agent now, its claude working, waiting for an answer or starting, is queued, and so is
 //     a round submitted while others are. An approval answers as it stands once recorded: a try to
 //     send it that failed leaves it queued, conflict failed, and one meeting a claude outside
-//     Workbench is the user's to paste there, not queued.
+//     Workbench is the user's to paste there, not queued. With an author, an agent's round, the
+//     verdict must be changes (an agent never approves) and the round, which records its author,
+//     carries that agent's drafts and comments still open alone: never the user's drafts, open
+//     comments or edits, which wait for the user's own round, nor a list of the files still being
+//     reviewed; its file names the agent ("Reviewer: <author> (agent)."), and it is numbered, queued,
+//     sent and changes the ticket as any round. A round without an author, the user's, carries
+//     every author's comments as ever. In every feedback file a comment an agent wrote says so under
+//     its heading ("By <author> (agent)."). The user's rounds pass over an agent's rounds, as over
+//     those of PR feedback, in naming the files still being reviewed, and never send one again in
+//     place of a new one.
 //   - POST /api/reviews/deliver {workspace, round?, cols?, rows?}, Send Now, sends the oldest queued
 //     round as a submit does, without waiting: into a claude at work too, which runs it once its turn
 //     ends (working), though never into one waiting for an answer.
@@ -159,6 +172,8 @@ const (
 
 var (
 	reviewNameRe = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+	// reviewAuthorRe is the name of an agent leaving review comments, as `workbench review --author` gives it.
+	reviewAuthorRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	// fenceLangs names the code fence language of the extensions that are not one themselves.
 	fenceLangs = map[string]string{"yml": "yaml", "md": "markdown", "py": "python", "rb": "ruby", "rs": "rust", "mjs": "js",
 		"cjs": "js", "h": "c", "cc": "cpp", "hpp": "cpp", "kt": "kotlin", "tf": "hcl"}
@@ -264,10 +279,11 @@ type reviewComment struct {
 	Start   int         `json:"start"` // 1-based
 	End     int         `json:"end"`
 	Anchor  string      `json:"anchor"`
-	Hunk    string      `json:"hunk,omitempty"` // the header of the change it is on
-	Media   reviewMedia `json:"media,omitzero"` // a capture's; the zero value, left out, for lines of a file
-	Doc     reviewDoc   `json:"doc,omitzero"`   // a doc's; the zero value, left out, for the other kinds
-	Body    string      `json:"body"`           // Markdown
+	Hunk    string      `json:"hunk,omitempty"`   // the header of the change it is on
+	Media   reviewMedia `json:"media,omitzero"`   // a capture's; the zero value, left out, for lines of a file
+	Doc     reviewDoc   `json:"doc,omitzero"`     // a doc's; the zero value, left out, for the other kinds
+	Body    string      `json:"body"`             // Markdown
+	Author  string      `json:"author,omitempty"` // the agent that wrote it (reviewAuthor); "" for the person using Workbench
 	Status  string      `json:"status"`
 	Round   int         `json:"round"` // the round it was sent with; 0 for a draft
 	Created time.Time   `json:"created"`
@@ -279,6 +295,7 @@ type reviewComment struct {
 type reviewRound struct {
 	N           int               `json:"n"`
 	Verdict     string            `json:"verdict"`
+	Author      string            `json:"author,omitempty"` // the agent whose drafts alone it sent; "" for the person using Workbench
 	Submitted   time.Time         `json:"submitted"`
 	Summary     string            `json:"summary"`
 	Comments    []string          `json:"comments"`
@@ -303,6 +320,10 @@ func (rd reviewRound) queued() bool {
 // fromGitHub reports whether a round sent the feedback of the PRs on GitHub (prfeedback.go) rather
 // than the reviewer's: it covers none of the changes.
 func (rd reviewRound) fromGitHub() bool { return len(rd.PRFeedback) > 0 }
+
+// byAgent reports whether a round sent an agent's comments alone (its Author) rather than the
+// reviewer's: like a round of PR feedback, it covers none of the files the reviewer reviews.
+func (rd reviewRound) byAgent() bool { return rd.Author != "" }
 
 // reviewScope is what a round covers: the files of repos, their directories in the workspace as the
 // Changes view groups files ("" for its root), and files, from the workspace with slashes, or every
@@ -943,7 +964,8 @@ func (set *changeSet) covered(scope *reviewScope) []string {
 // rest lists the changed files the reviewer is still reviewing, a round with scope going out: those
 // neither it covers nor a round with a scope, asking for changes or approving, sent since the last
 // that covered all of them, a round without a scope or of all the code; the rounds of PR feedback
-// cover none, and are passed over, as are the rounds that leave the code out. None without a scope
+// cover none, and are passed over, as are an agent's rounds (byAgent) and the rounds that leave the
+// code out. None without a scope
 // naming files (a round of captures or docs alone lists no file being reviewed, its file saying the
 // code is), or outside a project.
 func (r *review) rest(scope *reviewScope, set *changeSet) []string {
@@ -951,8 +973,8 @@ func (r *review) rest(scope *reviewScope, set *changeSet) []string {
 		return nil
 	}
 	scopes := []*reviewScope{scope}
-	for i := len(r.Rounds) - 1; i >= 0 && (r.Rounds[i].Scope != nil && !r.Rounds[i].Scope.Code || r.Rounds[i].fromGitHub()); i-- {
-		if r.Rounds[i].Scope != nil {
+	for i := len(r.Rounds) - 1; i >= 0 && (r.Rounds[i].Scope != nil && !r.Rounds[i].Scope.Code || r.Rounds[i].fromGitHub() || r.Rounds[i].byAgent()); i-- {
+		if r.Rounds[i].Scope != nil && !r.Rounds[i].byAgent() {
 			scopes = append(scopes, r.Rounds[i].Scope)
 		}
 	}
@@ -1276,6 +1298,7 @@ type reviewRequest struct {
 	Anchor    *string           `json:"anchor"`
 	Hunk      string            `json:"hunk"`
 	Body      *string           `json:"body"`
+	Author    string            `json:"author"` // the agent a comment or a round is by (reviewAuthor); "" for the person using Workbench
 	Status    string            `json:"status"`
 	Verdict   string            `json:"verdict"`
 	Summary   string            `json:"summary"`
@@ -1287,6 +1310,7 @@ type reviewRequest struct {
 	Cols      int               `json:"cols"`
 	Rows      int               `json:"rows"`
 	IDs       []string          `json:"ids"` // the PR feedback items Send to agent sends
+	PRs       []string          `json:"prs"` // the PRs those items are of, which Send to agent reads alone
 
 	// Pull in latest main's (pullmain.go): each repo's choice, and Send Now
 	Repos map[string]mainChoice `json:"repos"`
@@ -1305,7 +1329,7 @@ func readReviewRequest(r *http.Request) (reviewRequest, error) {
 	return req, nil
 }
 
-// request reads a route's parameters and checks their workspace and base; else it answers.
+// request reads a route's parameters and checks their workspace, base and author; else it answers.
 func (rv *reviews) request(w http.ResponseWriter, r *http.Request) (reviewRequest, string, bool) {
 	req, err := readReviewRequest(r)
 	ws := ""
@@ -1315,11 +1339,36 @@ func (rv *reviews) request(w http.ResponseWriter, r *http.Request) (reviewReques
 	if err == nil {
 		req.Base, err = reviewBase(req.Base)
 	}
+	if err == nil {
+		err = reviewAuthor(req.Author)
+	}
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err)
 		return req, "", false
 	}
 	return req, ws, true
+}
+
+// reviewAuthor checks the agent a request is by: a name of reviewAuthorRe, or "" for the person
+// using Workbench.
+func reviewAuthor(author string) error {
+	if author != "" && !reviewAuthorRe.MatchString(author) {
+		return fmt.Errorf("bad author %q: an agent's name of lower-case letters, digits and dashes, starting with a letter, at most 32", author)
+	}
+	return nil
+}
+
+// othersComment refuses a change an agent asks for to a comment it did not write: an agent, naming
+// itself as author, changes and deletes its own comments alone; the person using Workbench, naming
+// none, any.
+func othersComment(req reviewRequest, c reviewComment) error {
+	if req.Author == "" || req.Author == c.Author {
+		return nil
+	}
+	if c.Author == "" {
+		return fmt.Errorf("comment %s is the user's, not %s's", c.ID, req.Author)
+	}
+	return fmt.Errorf("comment %s is %s's, not %s's", c.ID, c.Author, req.Author)
 }
 
 // reviewText checks a comment's or a summary's Markdown: text of at most max bytes once its line
@@ -1498,7 +1547,7 @@ func (rv *reviews) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	now := rv.stamp()
 	rv.add(w, ws, reviewComment{File: file, Side: req.Side, Start: *req.Start, End: *req.End, Anchor: anchor, Hunk: hunkLine(req.Hunk), Body: body,
-		Status: reviewDraft, Created: now, Updated: now})
+		Author: req.Author, Status: reviewDraft, Created: now, Updated: now})
 }
 
 // add keeps a new comment in ws's review, a resolved one going to make room for it, and answers it.
@@ -1535,6 +1584,10 @@ func (rv *reviews) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	was, ok := rv.find(ws, req.ID)
 	if !ok {
 		httpErr(w, http.StatusNotFound, errors.New("unknown comment"))
+		return
+	}
+	if err := othersComment(req, was); err != nil {
+		httpErr(w, http.StatusForbidden, err)
 		return
 	}
 	var body, anchor string
@@ -1656,6 +1709,10 @@ func (rv *reviews) handleDelete(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, errors.New("unknown comment"))
 		return
 	}
+	if err := othersComment(req, cur.Comments[i]); err != nil {
+		httpErr(w, http.StatusForbidden, err)
+		return
+	}
 	next := cur.clone()
 	next.Comments = slices.Delete(next.Comments, i, i+1)
 	if err := rv.put(next); err != nil {
@@ -1729,6 +1786,9 @@ func (rv *reviews) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	if err == nil && req.Verdict == verdictApprove {
 		err = approvalScopeErr(scope)
 	}
+	if err == nil && req.Verdict == verdictApprove && req.Author != "" {
+		err = fmt.Errorf("%s's round asks for changes: approving is the user's", req.Author)
+	}
 	var updates map[string]string
 	if err == nil {
 		updates, err = updatesOf(req.Updates)
@@ -1768,7 +1828,7 @@ func (rv *reviews) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	if req.Verdict == verdictApprove {
 		res, code, err = rv.approve(ctx, o, ws, t, ticket, summary, scope, updates, req.Force, req.Base, cols, rows)
 	} else {
-		res, code, err = rv.sendChanges(ctx, o, ws, t, ticket, summary, scope, req.Base, cols, rows)
+		res, code, err = rv.sendChanges(ctx, o, ws, t, ticket, req.Author, summary, scope, req.Base, cols, rows)
 	}
 	if err != nil {
 		httpErr(w, code, err)
@@ -1878,12 +1938,12 @@ func (rv *reviews) release(ws string) {
 // round submitted while others are queued joins them. The change set is read for a scope naming files,
 // and for one leaving the code out, whose file says the code is still being reviewed while it has
 // changes.
-func (rv *reviews) sendChanges(ctx context.Context, o *ticketOps, ws string, t ledgerTicket, ticket bool, summary string, scope *reviewScope, base string, cols, rows int) (reviewSent, int, error) {
+func (rv *reviews) sendChanges(ctx context.Context, o *ticketOps, ws string, t ledgerTicket, ticket bool, author, summary string, scope *reviewScope, base string, cols, rows int) (reviewSent, int, error) {
 	var set *changeSet
 	if scope.namesFiles() || scope.leavesCode() {
 		set = rv.changesOf(ctx, ws, base)
 	}
-	round, again, code, err := rv.recordChanges(ws, t.Key, ticket && !rv.handedOff(ws, t), summary, scope, set)
+	round, again, code, err := rv.recordChanges(ws, t.Key, ticket && !rv.handedOff(ws, t), author, summary, scope, set)
 	if err != nil {
 		return reviewSent{}, code, err
 	}
@@ -1945,17 +2005,22 @@ func (o *ticketOps) claudeSession(key string) string {
 // (round 0), a draft whose passage changed or one saved on a passage gone, is new feedback, as a
 // draft is: it makes a round on its own, keeps the last round from being sent again in its place,
 // and takes the round's number. early, a ticket's work not handed off yet (handedOff), words the
-// first prompt and the file's line saying the code is still being reviewed. It answers the status
+// first prompt and the file's line saying the code is still being reviewed. A round by an agent,
+// author, carries that agent's comments alone, never the reviewer's drafts, open comments or edits,
+// which wait for the reviewer's own round, and lists no file as still being reviewed, the reviewer's
+// review being none of its own; the reviewer's round carries every author's. It answers the status
 // code of its error.
-func (rv *reviews) recordChanges(ws, key string, early bool, summary string, scope *reviewScope, set *changeSet) (round reviewRound, again bool, code int, err error) {
+func (rv *reviews) recordChanges(ws, key string, early bool, author, summary string, scope *reviewScope, set *changeSet) (round reviewRound, again bool, code int, err error) {
 	rv.mu.Lock()
 	defer rv.mu.Unlock()
 	cur := rv.load(ws)
 	if cur == nil {
 		cur = rv.fresh(ws)
 	}
-	in := func(file string) bool { return scope.covers(file, set.repoOf) }
-	covered := func(c reviewComment) bool { return scope.coversComment(c, set.repoOf) }
+	in := func(file string) bool { return author == "" && scope.covers(file, set.repoOf) }
+	covered := func(c reviewComment) bool {
+		return (author == "" || c.Author == author) && scope.coversComment(c, set.repoOf)
+	}
 	waiting := map[int]bool{}
 	for _, n := range cur.queuedRounds() {
 		waiting[n] = true
@@ -1977,8 +2042,8 @@ func (rv *reviews) recordChanges(ws, key string, early bool, summary string, sco
 	}
 	edited := slices.DeleteFunc(slices.Clone(cur.Edited), func(f string) bool { return !in(f) })
 	if n := len(cur.Rounds); n > 0 {
-		if last := cur.Rounds[n-1]; last.Verdict == verdictChanges && last.Delivered == "" && !last.fromGitHub() && !drafts && len(edited) == 0 &&
-			(summary == "" || summary == last.Summary) && sameScope(last.Scope, scope) {
+		if last := cur.Rounds[n-1]; last.Verdict == verdictChanges && last.Delivered == "" && !last.fromGitHub() && last.Author == author && !drafts &&
+			len(edited) == 0 && (summary == "" || summary == last.Summary) && sameScope(last.Scope, scope) {
 			return last, true, 0, nil
 		}
 	}
@@ -2000,12 +2065,15 @@ func (rv *reviews) recordChanges(ws, key string, early bool, summary string, sco
 	}
 	n := nextFeedbackRound(rv.roundDirs(ws), stem, cur.Round)
 	next := cur.clone()
-	doc := feedbackDoc{Round: n, Title: cmp.Or(key, stem), Workspace: ws, Summary: summary, Edited: edited,
+	doc := feedbackDoc{Round: n, Title: cmp.Or(key, stem), Workspace: ws, Author: author, Summary: summary, Edited: edited,
 		CodeLeftOut: scope.leavesCode() && set != nil && len(set.files) > 0, Early: early}
 	var ask feedbackAsk
 	if scope != nil {
-		doc.Covers, doc.Rest = coverage(scope, set, false), cur.rest(scope, set)
-		ask.Covers, ask.Rest = coverage(scope, set, true), byRepo(doc.Rest, set)
+		doc.Covers, ask.Covers = coverage(scope, set, false), coverage(scope, set, true)
+		if author == "" {
+			doc.Rest = cur.rest(scope, set)
+			ask.Rest = byRepo(doc.Rest, set)
+		}
 	}
 	ids := []string{}
 	for i, c := range next.Comments {
@@ -2047,8 +2115,8 @@ func (rv *reviews) recordChanges(ws, key string, early bool, summary string, sco
 		}
 		return reviewRound{}, false, http.StatusInternalServerError, err
 	}
-	round = reviewRound{N: n, Verdict: verdictChanges, Submitted: rv.stamp(), Summary: summary, Comments: ids, Feedback: path, Scope: scope,
-		Prompt: prompt, Ask: &ask}
+	round = reviewRound{N: n, Verdict: verdictChanges, Author: author, Submitted: rv.stamp(), Summary: summary, Comments: ids, Feedback: path,
+		Scope: scope, Prompt: prompt, Ask: &ask}
 	next.Rounds = append(next.Rounds, round)
 	next.Round, next.Edited = n+1, slices.DeleteFunc(next.Edited, in)
 	if err := rv.put(next); err != nil {
@@ -2731,6 +2799,7 @@ type feedbackDoc struct {
 	Round           int
 	Title           string // the ticket's key, or the workspace's name
 	Workspace       string
+	Author          string // the agent whose round it is; "" for the reviewer's
 	Covers          string // what a round with a scope covers (coverage)
 	CodeLeftOut     bool   // the round leaves the code out while the workspace has changes: the code is still being reviewed
 	Early           bool   // recorded before the ticket's work was handed off (handedOff)
@@ -2782,10 +2851,14 @@ func (f *feedbackDoc) outdated(c reviewComment) {
 // every open comment on lines by file and line with the lines it is on, every open comment on a
 // capture by capture and spot with the paths the agent opens, every open comment on the QA reports
 // and the hand-off as those on the plan, the outdated ones of each kind, the files the reviewer
-// changed, and those still being reviewed.
+// changed, and those still being reviewed. An agent's round names the agent under the workspace, and
+// each comment an agent wrote names it (authorNote).
 func feedbackMarkdown(f feedbackDoc) string {
 	parts := []string{fmt.Sprintf("# Review feedback, round %d — %s", f.Round, f.Title),
 		"Workspace: `" + f.Workspace + "`; the paths below are relative to it."}
+	if f.Author != "" {
+		parts = append(parts, "Reviewer: "+f.Author+" (agent). These comments are an agent's review, not the user's.")
+	}
 	if f.Covers != "" {
 		parts = append(parts, "This round covers: "+f.Covers+".")
 	}
@@ -2869,7 +2942,7 @@ func editsPart(edited []string) []string {
 // are of and since when it is open when either needs saying, their text, and the comment.
 func feedbackComment(c reviewComment, round int) []string {
 	out := []string{fmt.Sprintf("### %s:%d-%d", c.File, c.Start, c.End)}
-	var notes []string
+	notes := authorNote(c)
 	if c.Side == sideOld {
 		notes = append(notes, "On the lines as they were before the change.")
 	}
@@ -2880,6 +2953,15 @@ func feedbackComment(c reviewComment, round int) []string {
 		out = append(out, "_"+strings.Join(notes, " ")+"_")
 	}
 	return append(out, codeFence(c.Anchor, fenceLang(c.File)), demoteHeadings(c.Body))
+}
+
+// authorNote names the agent that wrote a comment, first among the notes under its heading, so that
+// the heading keeps naming its place alone; none for the reviewer's.
+func authorNote(c reviewComment) []string {
+	if c.Author == "" {
+		return nil
+	}
+	return []string{"By " + c.Author + " (agent)."}
 }
 
 // fenceLang is the code fence language of a file: its extension, or the language fenceLangs maps it

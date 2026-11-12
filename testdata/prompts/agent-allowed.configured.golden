@@ -5,6 +5,8 @@ Bash(/home/me/bin/tix board)
 Bash(/home/me/bin/tix board --json)
 Bash(/home/me/bin/tix ls)
 Bash(/home/me/bin/tix queue)
+WebSearch
+WebFetch
 Bash(<gate> twg jira workitem get:*)
 Bash(<gate> twg jira workitem query:*)
 Bash(<gate> twg jira workitem search:*)

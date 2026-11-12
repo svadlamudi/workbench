@@ -89,15 +89,14 @@ test('splits an answer into Markdown and proposals, counting every block', () =>
   assert.strictEqual(a.actionAt(answer, 3), null);
 });
 
-test('refuses unknown and malformed blocks, saying why; in a question\'s chat they stay code, fenced to fit what they hold', () => {
+test('refuses unknown and malformed blocks, saying why, in a question\'s chat too', () => {
   const answer = block('{"action": "deploy", "key": "AB-1"}') + '\n' + block('not json ``` at all');
   assert.deepStrictEqual(a.parseAnswer(answer), [
     { kind: 'refused', index: 0, raw: '{"action": "deploy", "key": "AB-1"}', parsed: { action: 'deploy', key: 'AB-1' }, name: 'deploy', error: 'Workbench offers no action "deploy" in this chat' },
     { kind: 'refused', index: 1, raw: 'not json ``` at all', parsed: undefined, name: '', error: 'The proposal is not one JSON object' },
   ]);
-  const segs = a.parseAnswer(answer, { question: true });
-  assert.strictEqual(segs.length, 1);
-  assert.strictEqual(segs[0].text, '```json\n{"action": "deploy", "key": "AB-1"}\n```\n````json\nnot json ``` at all\n````');
+  assert.deepStrictEqual(a.parseAnswer(answer, { scope: 'main', root: '/w/main', question: true }).map(s => [s.kind, s.error]),
+    [['refused', 'Workbench offers no action "deploy" in this chat'], ['refused', 'The proposal is not one JSON object']]);
 });
 
 test('leaves other code alone, cb-action blocks inside it too', () => {
@@ -534,7 +533,7 @@ test('checks the overseer\'s own actions beside Today, and refuses archive there
   assert.deepStrictEqual(a.checkAction({ action: 'open_pr', url: pr }, today), { action: { action: 'open_pr', url: pr } });
   assert.deepStrictEqual(a.checkAction({ action: 'nudge_session', key: 'nt-fix-login', text: ' Rebase onto main,\nthen run the tests. ' }, today),
     { action: { action: 'nudge_session', key: 'nt-fix-login', text: 'Rebase onto main,\nthen run the tests.' } });
-  assert.strictEqual(a.checkAction({ action: 'nudge_session', key: 'AB-1', text: 'x'.repeat(2048) }, today).action.text.length, 2048);
+  assert.strictEqual(a.checkAction({ action: 'nudge_session', key: 'AB-1', text: 'x'.repeat(16384) }, today).action.text.length, 16384);
   assert.deepStrictEqual(a.checkAction({ action: 'show_on_board', filter: 'working' }, today), { action: { action: 'show_on_board', filter: 'working' } });
   assert.deepStrictEqual(a.checkAction({ action: 'show_on_board', key: 'proj-1003' }, today), { action: { action: 'show_on_board', key: 'PROJ-1003' } });
   assert.deepStrictEqual(a.checkAction({ action: 'start_ticket', key: 'PROJ-1031', lane: 'research' }, today).action, { action: 'start_ticket', key: 'PROJ-1031', lane: 'research' });
@@ -552,10 +551,10 @@ test('checks the overseer\'s own actions beside Today, and refuses archive there
     [{ action: 'open_pr', url: 'http://github.com/acme/api/pull/175' }],
     [{ action: 'open_pr', url: 'https://github.example.com/acme/api/pull/175' }],
     [{ action: 'open_pr', url: pr + '/files' }],
-    [{ action: 'nudge_session', key: 'AB-1' }, 'It has no "text", which it needs: text of at most 2 KiB'],
+    [{ action: 'nudge_session', key: 'AB-1' }, 'It has no "text", which it needs: text of at most 16 KiB'],
     [{ action: 'nudge_session', text: 'go on' }, 'It has no "key", which it needs: a ticket\'s key: a Jira key such as PROJ-123, or a no-ticket item\'s nt-…'],
-    [{ action: 'nudge_session', key: 'AB-1', text: 'x'.repeat(2049) }],
-    [{ action: 'nudge_session', key: 'AB-1', text: 'é'.repeat(1025) }],
+    [{ action: 'nudge_session', key: 'AB-1', text: 'x'.repeat(16385) }],
+    [{ action: 'nudge_session', key: 'AB-1', text: 'é'.repeat(8193) }],
     [{ action: 'nudge_session', key: 'AB-1', text: ' \n ' }],
     [{ action: 'show_on_board' }, 'It names no ticket or filter to show'],
     [{ action: 'show_on_board', filter: 'waiting', key: 'AB-1' }, 'It shows the board at a ticket or filtered, not both'],
@@ -567,11 +566,16 @@ test('checks the overseer\'s own actions beside Today, and refuses archive there
     assert.ok(got, JSON.stringify(raw));
     if (want) assert.strictEqual(got, want);
   }
-  // the board and the workspaces take none of them
-  for (const action of ['add_task', 'open_pr', 'nudge_session', 'show_on_board']) {
+  // the board and the workspaces take none of them but the message to a ticket's session
+  for (const action of ['add_task', 'open_pr', 'show_on_board']) {
     assert.match(a.checkAction({ action }).error, /^Workbench offers no action/);
     assert.match(a.checkAction({ action }, { scope: 'proj-12', root: '/w', key: '' }).error, /^Workbench offers no action/);
   }
+  const message = { action: 'nudge_session', key: 'PROJ-1031', text: 'Token refresh fails: see api/token.go:42' };
+  for (const ctx of [{}, { scope: 'proj-12', root: '/w', key: '' }, { scope: 'main', root: '/w/main', question: true }]) {
+    assert.deepStrictEqual(a.checkAction(message, ctx), { action: message }, JSON.stringify(ctx));
+  }
+  assert.match(a.checkAction(message, { scope: 'task-rfc', root: '/w/task-rfc', key: '', taskSpace: true }).error, /^Workbench offers no action/);
   assert.deepStrictEqual(a.parseAnswer(block(`{"action": "open_pr", "url": "${pr}"}`), today).map(s => s.kind), ['action']);
   assert.deepStrictEqual(a.parseAnswer(block('{"action": "archive", "key": "AB-1"}'), today).map(s => s.kind), ['refused'], 'archive is refused beside Today');
 });
@@ -583,8 +587,8 @@ test('words the overseer\'s actions, and what a ticket session started does in J
       "Add to today's list: “Answer bob on api#175”", 'Add', [['Ticket', 'PROJ-1031'], ['PR', 'api#175'], ['Does', 'Nothing changes in the ledger or Jira']]],
     [{ action: 'add_task', text: 'Approve or park PROJ-1016' }, "Add to today's list: “Approve or park PROJ-1016”", 'Add', [['Does', 'Nothing changes in the ledger or Jira']]],
     [{ action: 'open_pr', url: 'https://github.com/acme/lib/pull/236' }, 'Open lib#236 on GitHub', 'Open', [['Opens', 'https://github.com/acme/lib/pull/236']]],
-    [{ action: 'nudge_session', key: 'PROJ-1003', text: 'Answer the review:\nround 1' }, "Type into PROJ-1003's session, no Enter", 'Type It',
-      [['Types', 'Answer the review:\nround 1'], ['Then', 'You press Enter in its terminal']]],
+    [{ action: 'nudge_session', key: 'PROJ-1003', text: 'Answer the review:\nround 1' }, "Send a message to PROJ-1003's session", 'Send',
+      [['Sends', 'Answer the review:\nround 1'], ['How', 'Typed into its claude with Enter, which runs it once its turn ends; its conversation resumed on it when no claude runs it']]],
     [{ action: 'show_on_board', filter: 'turn' }, 'Show the board filtered to sessions at your turn', 'Show', [['Shows', 'Only the cards with those sessions; Esc shows them all again']]],
     [{ action: 'show_on_board', key: 'PROJ-1003' }, 'Show PROJ-1003 on the board', 'Show', [['Shows', 'Its card, clearing a filter that would hide it']]],
   ];
@@ -691,12 +695,33 @@ test('names an answer\'s walkthrough by the question it answers, else by the cha
   assert.strictEqual(a.answerTopic(null, 'a1'), 'New chat');
 });
 
-test('a question proposes nothing: its cb-action blocks stay code', () => {
+test('a question proposes opening a file, a message to a session and the writes, nothing of the board\'s or a workspace\'s own', () => {
   const ctx = { scope: 'main', root: '/w/main', question: true };
   const segs = a.parseAnswer('Open it:\n' + block('{"action": "open_file", "path": "api/main.go"}'), ctx);
-  assert.deepStrictEqual(segs.map(s => s.kind), ['md']);
-  assert.match(segs[0].text, /```json\n\{"action": "open_file"/);
-  assert.deepStrictEqual(a.checkAction({ action: 'open_file', path: 'api/main.go' }, ctx), { error: 'Workbench offers no action "open_file" in this chat' });
+  assert.deepStrictEqual(segs.map(s => s.kind), ['md', 'action']);
+  assert.deepStrictEqual(a.checkAction({ action: 'open_file', path: 'api/main.go' }, ctx), { action: { action: 'open_file', path: 'api/main.go' } });
+  for (const action of ['open_review', 'set_status', 'attach', 'refresh', 'start_ticket', 'add_task', 'task_done']) {
+    assert.match(a.checkAction({ action }, ctx).error, /^Workbench offers no action/, action);
+  }
+});
+
+test('says how a message to a ticket\'s session went', () => {
+  const r = (status, json) => ({ ok: status === 200, status, json, text: '' });
+  const cases = [
+    [r(200, { ok: true, name: 'PROJ-1-1', mode: 'typed', working: false }), { ok: true, text: 'Sent to PROJ-1-1' }],
+    [r(200, { ok: true, name: 'PROJ-1-1', mode: 'typed', working: true }), { ok: true, text: 'Sent to PROJ-1-1, which runs it once its turn ends' }],
+    [r(200, { ok: true, name: 'PROJ-1-2', mode: 'resumed', working: false }), { ok: true, text: "Resumed PROJ-1's conversation in PROJ-1-2 on the message" }],
+    [r(409, { error: 'waiting', detail: 'permission prompt', name: 'PROJ-1-1' }), { ok: false, text: 'PROJ-1-1 waits for an answer (permission prompt): answer it, then Retry' }],
+    [r(409, { error: 'busy', detail: 'claude in PROJ-1-1 has not registered yet', name: 'PROJ-1-1' }), { ok: false, text: 'Claude in PROJ-1-1 has not registered yet' }],
+    [r(409, { error: 'external', detail: "claude (pid 12) runs PROJ-1 outside Workbench's terminals, in ~/w" }),
+      { ok: false, text: "Claude (pid 12) runs PROJ-1 outside Workbench's terminals, in ~/w: paste the message there yourself" }],
+    [r(409, { error: 'no-session', detail: 'no conversation of PROJ-1 to resume' }), { ok: false, text: 'PROJ-1 has no Claude session or conversation to send it to' }],
+    [r(409, { error: 'submitting', detail: 'a submit of PROJ-1 is running' }), { ok: false, text: 'A submit of PROJ-1 is running: Retry in a moment' }],
+    [r(409, { error: 'not-entered', name: 'PROJ-1-1' }), { ok: true, text: 'Typed into PROJ-1-1, but its Enter failed: press Enter in its terminal' }],
+    [r(404, null), { ok: false, text: 'PROJ-1 is not in the ledger: nothing was sent' }],
+    [{ ok: false, status: 0, json: null, text: 'Failed to fetch' }, { ok: false, text: 'Not sent: Failed to fetch' }],
+  ];
+  for (const [res, want] of cases) assert.deepStrictEqual(a.sentOutcome('PROJ-1', res), want, JSON.stringify(res.json));
 });
 
 // ---- writes to Jira and GitHub, which the board's, Today's and a workspace's agents propose
@@ -857,7 +882,7 @@ test('checks and normalizes the GitHub actions, and refuses what botches them, s
   }
 });
 
-test('offers the writes beside the board, Today and a workspace alike: never in a task space or a question', () => {
+test('offers the writes beside the board, Today, a workspace and a question alike: never in a task space', () => {
   const someOf = { jira_create: { project: 'PROJ', type: 'Task', summary: 'x' }, jira_update: { key: 'PROJ-1', priority: 'High' }, jira_transition: { key: 'PROJ-1', to: 'Done' },
     jira_comment: { key: 'PROJ-1', body: 'x' }, jira_link: { key: 'PROJ-1', target: 'PROJ-2', type: 'Relates' }, gh_pr_comment: { repo: 'o/r', number: 1, body: 'x' },
     gh_pr_ready: { repo: 'o/r', number: 1 }, gh_pr_reviewers: { repo: 'o/r', number: 1, add: ['alice'] }, gh_pr_edit: { repo: 'o/r', number: 1, title: 't' },
@@ -865,10 +890,11 @@ test('offers the writes beside the board, Today and a workspace alike: never in 
   assert.deepStrictEqual(Object.keys(someOf), WRITES);
   for (const name of WRITES) {
     const raw = { action: name, ...someOf[name] };
-    for (const ctx of [{}, { scope: 'board' }, { scope: 'today' }, { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12' }, { scope: 'web', root: '/src/web', key: '' }]) {
+    for (const ctx of [{}, { scope: 'board' }, { scope: 'today' }, { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12' }, { scope: 'web', root: '/src/web', key: '' },
+      { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12', question: true }]) {
       assert.deepStrictEqual(a.checkAction(raw, ctx).action, a.checkAction(raw).action, `${name} beside ${ctx.scope || 'the board'}`);
     }
-    for (const ctx of [{ scope: 'task-rfc', root: '/w/task-rfc', key: '', taskSpace: true }, { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12', question: true }, { scope: 'board', question: true }]) {
+    for (const ctx of [{ scope: 'task-rfc', root: '/w/task-rfc', key: '', taskSpace: true }]) {
       assert.strictEqual(a.checkAction(raw, ctx).error, `Workbench offers no action "${name}" in this chat`, `${name} in ${JSON.stringify(ctx)}`);
     }
     assert.strictEqual(a.isWrite({ action: name }), true);

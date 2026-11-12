@@ -641,8 +641,8 @@ func TestAgentPluginCommands(t *testing.T) {
 // A task space's claude edits and writes in its folder alone: each plugin's folder, an --add-dir it
 // reads, by its path and through its link, is refused to Edit and Write, which acceptEdits would take
 // without a rule; the shell the gate brings runs the gate's reads alone, git, gh and the commands
-// acceptEdits allows refused; and while it reads Jira, GitHub or a plugin's MCP servers it opens no web
-// page, which could carry what it read to any address, its rules saying so.
+// acceptEdits allows refused; and it searches the web and reads its pages, whatever else it reads, its
+// rules saying so.
 func TestAgentTaskSpaceReach(t *testing.T) {
 	dir := realTempDir(t)
 	read := func(path string) agentPlugin {
@@ -669,9 +669,9 @@ func TestAgentTaskSpaceReach(t *testing.T) {
 	}{
 		{"no plugin, GitHub off", gateOff, nil, true},
 		{"a plugin of skills, GitHub off", gateOff, []agentPlugin{linked}, true},
-		{"a plugin of MCP servers, GitHub off", gateOff, []agentPlugin{obs}, false},
-		{"no plugin, GitHub on", gateOn, nil, false},
-		{"both plugins, GitHub on", gateOn, []agentPlugin{obs, linked}, false},
+		{"a plugin of MCP servers, GitHub off", gateOff, []agentPlugin{obs}, true},
+		{"no plugin, GitHub on", gateOn, nil, true},
+		{"both plugins, GitHub on", gateOn, []agentPlugin{obs, linked}, true},
 	} {
 		args := agentTaskSpaceArgs(c.cfg, agentTurn{session: "s-1", plugins: c.plugins}, root, agentTaskSpaceRules(c.cfg, agentClaude, root, c.plugins), "prompt")
 		tools, allowed, denied := strings.Split(argAfter(args, "--tools"), ","), valuesAfter(args, "--allowedTools"), valuesAfter(args, "--disallowedTools")
@@ -682,7 +682,7 @@ func TestAgentTaskSpaceReach(t *testing.T) {
 			t.Errorf("%s: WebFetch %v; tools %q, allowed %q, denied %q", c.name, c.fetch, tools, allowed, denied)
 		}
 		rules := argAfter(args, "--append-system-prompt")
-		if strings.Contains(rules, "read web pages (WebFetch)") != c.fetch || strings.Contains(rules, "search the web (WebSearch) but not open web pages") == c.fetch {
+		if !strings.Contains(rules, "read web pages (WebFetch)") || strings.Contains(rules, "but not open web pages") {
 			t.Errorf("%s: the rules on the web, WebFetch %v:\n%s", c.name, c.fetch, rules)
 		}
 		var want []string

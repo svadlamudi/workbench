@@ -214,3 +214,28 @@ test('sends a change to Claude Code as its lines over its diff, fenced', () => {
   const mod = r.unifiedDiff(BASE, CUR, SPANS, 1), at1 = r.changeRef(SPANS[1]);
   assert.strictEqual(actionutil.pasteText({ path: '/elsewhere/a.go', cwd: '/ws/K', a: at1.from, b: at1.to, code: mod.replace(/\n$/, ''), language: 'diff' }).split('\n')[0], '/elsewhere/a.go:5');
 });
+
+test('names the agent that wrote a comment or a round, and none for the person using Workbench', () => {
+  const agent = { ...COMMENTS[0], author: 'reviewer' };
+  assert.deepStrictEqual([r.authorOf(agent), r.authorLabel(agent)], ['reviewer', 'reviewer · agent']);
+  assert.deepStrictEqual([COMMENTS[0], { author: '' }, null, undefined].map(r.authorLabel), ['', '', '', ''], 'the user\'s own');
+  assert.deepStrictEqual(['Reviewer', '1bot', 'a'.repeat(33), 'x<b>', 'code-review-2'].map(a => r.authorLabel({ author: a })),
+    ['', '', '', '', 'code-review-2 · agent'], 'a name the server would refuse shows no chip');
+  assert.strictEqual(r.markerHover([{ ...agent, start: 3, end: 4, body: 'Check it' }]), '**Draft** · L3–4 · reviewer · agent\n\nCheck it'.replace('L3–4', r.lineLabel(3, 4)));
+  const n = r.commentCounts([...COMMENTS, agent, { ...COMMENTS[1], id: 'z', author: 'reviewer' }]);
+  const mine = r.commentCounts(COMMENTS);
+  assert.deepStrictEqual([n.drafts, n.open], [mine.drafts + 1, mine.open + 2], 'an agent\'s drafts count among those Submit Review sends');
+  assert.strictEqual(r.submitButton({ round: 2, comments: [agent], rounds: [] }).badge, 1);
+});
+
+test('never takes an agent\'s round for the user\'s to send again', () => {
+  const lost = { n: 8, verdict: 'changes', summary: '', author: 'reviewer', comments: ['a'] };
+  const st = { round: 9, comments: [], rounds: [{ n: 7, verdict: 'changes', delivered: 'typed', summary: '' }, lost], edited: [] };
+  assert.strictEqual(r.pendingRound(st), null);
+  assert.deepStrictEqual(r.nextRound(st), { n: 9, again: false });
+  const when = ms => '@' + new Date(ms).toISOString().slice(11, 19);
+  assert.strictEqual(r.roundsTip({ ...st, rounds: [{ ...lost, submitted: '2026-10-18T10:00:01Z', delivered: 'typed' }] }, x => x, when),
+    'Round 8, by reviewer · agent: changes requested, @10:00:01 · 1 comment');
+  assert.strictEqual(r.roundsTip({ ...st, rounds: [{ ...lost, queuedAt: '2026-10-18T10:00:02Z' }] }), 'Round 8, by reviewer · agent: changes requested, queued · 1 comment');
+  assert.strictEqual(r.roundsTip({ ...st, rounds: [lost] }), 'Round 8, by reviewer · agent: changes requested, not sent yet · 1 comment');
+});

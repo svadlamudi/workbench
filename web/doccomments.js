@@ -692,12 +692,13 @@
       nested.forEach((t, i) => { if (offsets[i] > 0.5) t.style.marginInlineStart = `${-offsets[i]}px`; });
     }
 
-    // rowHTML is a strip row's one line and its buttons.
+    // rowHTML is a strip row's one line, the agent that wrote its comment (R.authorLabel), and its
+    // buttons.
     function rowHTML(r) {
       if (r.kind === 'box') return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span><button class="cb-cm-act" data-dc="copy">Copy</button><button class="cb-cm-act" data-dc="discard">Discard</button></div>`
         + `<div class="dc-row-said">${escHtml(r.box.text || textOf(r.box))}</div>`;
-      const c = r.c, acts = [...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])];
-      return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${acts.map(([a, l]) => `<button class="cb-cm-act" data-dc="${a}">${l}</button>`).join('')}</div>`;
+      const c = r.c, acts = [...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])], by = R.authorLabel(c);
+      return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : ''}${acts.map(([a, l]) => `<button class="cb-cm-act" data-dc="${a}">${l}</button>`).join('')}</div>`;
     }
 
     function rowEl(r) {

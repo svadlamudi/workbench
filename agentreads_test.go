@@ -250,7 +250,7 @@ func TestAgentReadRules(t *testing.T) {
 		}
 	}
 	cfg := &config{TicketCLI: "/bin/tix", TicketReads: []string{"board"}, TwgCLI: "twg", builtin: &settingDefaults{}}
-	if allowed := agentBoardAllowed(cfg); !slices.Equal(allowed, slices.Concat(agentAllowed("/bin/tix", []string{"board"}), agentReadRules(agentGate(), agentReach{jira: true, github: true}))) {
+	if allowed := agentBoardAllowed(cfg); !slices.Equal(allowed, slices.Concat(agentAllowed("/bin/tix", []string{"board"}), agentWebTools, agentReadRules(agentGate(), agentReach{jira: true, github: true}))) {
 		t.Errorf("the board's allowed tools %q", allowed)
 	}
 	cfg.TwgCLI, cfg.tools = "", &toolsFound{gh: true}

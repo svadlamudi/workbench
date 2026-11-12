@@ -142,6 +142,7 @@ func registerTickets(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tickets/jira-merged", o.handle(o.handleJiraMerged))
 	mux.HandleFunc("POST /api/tickets/archive", o.handle(o.needsTool(o.handleArchive)))
 	mux.HandleFunc("POST /api/tickets/submit", o.handle(o.needsTool(o.handleSubmit)))
+	mux.HandleFunc("POST /api/tickets/message", o.handle(o.handleMessage))
 	mux.HandleFunc("POST /api/sessions/local", o.handle(o.needsTool(o.handleLocal)))
 	mux.HandleFunc("POST /api/sessions/move", o.handle(o.handleMove))
 	mux.HandleFunc("GET /api/sessions/workspace", o.handle(o.handleWorkspaceFacts))
@@ -1621,6 +1622,58 @@ func (o *ticketOps) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		res.Output = st.Output
 	}
 	writeJSON(w, res)
+}
+
+// ticketMessageMax bounds the text POST /api/tickets/message sends a ticket's Claude session.
+const ticketMessageMax = 16 << 10
+
+// handleMessage is POST /api/tickets/message {key, text, cols?, rows?}, an Agent tab's card sending a
+// message to the ticket's Claude session, as Send Now sends a round: typed into its live claude with
+// Enter, at work too, which Claude Code runs once its turn ends; when its claude exited, or Workbench
+// runs none for the ticket, its conversation is resumed on the message. It answers {ok, name, mode,
+// working}, or 409 {error, detail, name} as POST /api/tickets/submit does, but for no-session, which
+// it never starts a conversation to escape.
+func (o *ticketOps) handleMessage(w http.ResponseWriter, r *http.Request) {
+	v, err := requestValues(r)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	text := strings.TrimSpace(sanitizePaste(v.Get("text")))
+	switch {
+	case text == "":
+		httpErr(w, http.StatusBadRequest, errors.New("nothing to send"))
+		return
+	case len(text) > ticketMessageMax:
+		httpErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("the message is larger than %d bytes", ticketMessageMax))
+		return
+	}
+	t, code, err := o.ledgerEntry(v.Get("key"))
+	if err != nil {
+		httpErr(w, code, err)
+		return
+	}
+	if held, free := o.claimSubmit(t.Key, "a message to "+t.Key+"'s session is being sent"); !free {
+		writeJSONCode(w, http.StatusConflict, submitConflict{Reason: "submitting", Detail: held})
+		return
+	}
+	defer o.releaseSubmit(t.Key)
+	if err := o.term.ready(); err != nil {
+		httpErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	cols, rows := termSize(v.Get("cols"), v.Get("rows"))
+	name, mode, working, conflict, err := o.deliverPrompt(context.WithoutCancel(r.Context()), t, text, false, true, cols, rows)
+	switch {
+	case errors.Is(err, errNotEntered):
+		writeJSONCode(w, http.StatusConflict, submitConflict{Reason: "not-entered", Detail: "typed, but its Enter failed: press Enter in its terminal", Name: name})
+	case err != nil:
+		httpErr(w, http.StatusInternalServerError, err)
+	case conflict != nil:
+		writeJSONCode(w, http.StatusConflict, conflict)
+	default:
+		writeJSON(w, map[string]any{"ok": true, "name": name, "mode": mode, "working": working})
+	}
 }
 
 // claimSubmit takes the ticket's submit slot for what runs, a submit or a close-out, unless one holds

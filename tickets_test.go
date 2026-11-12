@@ -2325,3 +2325,62 @@ func TestTicketsRefreshWithoutAClonesDir(t *testing.T) {
 		t.Errorf("refresh = %+v", got)
 	}
 }
+
+// A message an Agent tab's card sends goes into the ticket's idle claude with Enter, and is refused,
+// saying why, for a claude waiting for an answer, a ticket with nothing to send it to (no new
+// conversation starts), one whose slot another prompt holds, and a bad request.
+func TestTicketsMessage(t *testing.T) {
+	s := newSubmitEnv(t).profiled(t)
+	typed := filepath.Join(s.root, "typed")
+	pid := s.session(t, "DEMO-7-claude", "DEMO-7", submitPane, "/bin/sh", "-c", `IFS= read -r line; printf '%s\n' "$line" > "$0"; exec sleep 300`, typed)
+	register := func(status, waitingFor string) {
+		writeProc(t, s.srv.cfg.ClaudeSessionsDir, pid, claudeProc{PID: pid, SessionID: submitPane, ProcStart: procStartOf(t, pid),
+			Kind: "interactive", Status: status, WaitingFor: waitingFor})
+	}
+	send := func(body map[string]any) (int, map[string]any) {
+		t.Helper()
+		rec := call(t, s.mux, "POST", "/api/tickets/message", body)
+		return rec.Code, decode[map[string]any](t, rec)
+	}
+
+	register(claudeWaiting, "permission prompt")
+	if code, got := send(map[string]any{"key": "DEMO-7", "text": "Token refresh fails"}); code != http.StatusConflict || got["error"] != "waiting" || got["name"] != "DEMO-7-claude" {
+		t.Errorf("waiting: %d %v", code, got)
+	}
+	if code, got := send(map[string]any{"key": "DEMO-8", "text": "Token refresh fails"}); code != http.StatusConflict || got["error"] != "no-session" {
+		t.Errorf("nothing to send it to: %d %v", code, got)
+	}
+	s.o.claimSubmit("DEMO-7", "a submit of DEMO-7 is running")
+	if code, got := send(map[string]any{"key": "DEMO-7", "text": "Token refresh fails"}); code != http.StatusConflict || got["error"] != "submitting" {
+		t.Errorf("while a submit runs: %d %v", code, got)
+	}
+	s.o.releaseSubmit("DEMO-7")
+	nothingTyped(t, typed, "refused")
+
+	register(claudeIdle, "")
+	code, got := send(map[string]any{"key": "DEMO-7", "text": "  Token refresh fails with 502: see api/token.go:42  "})
+	if code != http.StatusOK || got["ok"] != true || got["name"] != "DEMO-7-claude" || got["mode"] != submitTyped || got["working"] != false {
+		t.Fatalf("idle: %d %v", code, got)
+	}
+	var line []byte
+	if !eventually(5*time.Second, func() bool { line, _ = os.ReadFile(typed); return len(line) > 0 }) || string(line) != "Token refresh fails with 502: see api/token.go:42\n" {
+		t.Errorf("claude got %q", line)
+	}
+	if list, err := s.o.term.sessions(); err != nil || len(list) != 1 {
+		t.Errorf("sessions: %+v, %v", list, err)
+	}
+
+	for _, tc := range []struct {
+		body map[string]any
+		code int
+	}{
+		{map[string]any{"key": "DEMO-7", "text": " \n\t "}, http.StatusBadRequest},
+		{map[string]any{"key": "DEMO-7", "text": strings.Repeat("x", ticketMessageMax+1)}, http.StatusRequestEntityTooLarge},
+		{map[string]any{"key": "DEMO-9", "text": "x"}, http.StatusNotFound},
+		{map[string]any{"key": "../DEMO-7", "text": "x"}, http.StatusBadRequest},
+	} {
+		if rec := call(t, s.mux, "POST", "/api/tickets/message", tc.body); rec.Code != tc.code {
+			t.Errorf("%.40v: %d %s, want %d", tc.body, rec.Code, rec.Body, tc.code)
+		}
+	}
+}

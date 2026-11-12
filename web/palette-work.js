@@ -242,7 +242,7 @@
     rows.push({ id: `pra:gh:${url}`, kind: 'action', icon: 'pr', title: 'Open on GitHub', subtitle: url, run: () => openURL(url) });
     rows.push({ id: `pra:copy:${url}`, kind: 'action', icon: 'pr', title: 'Copy Link', subtitle: url, run: () => copyText(url, `the link to ${ref}`) });
     if (here && has(CB.prs, 'feedback')) {
-      rows.push({ id: `pra:fb:${url}`, kind: 'action', icon: 'pr', title: 'Get PR Feedback', subtitle: 'What its reviewers said, in the PRs tab and the editors', run: () => { showPRs(); CB.prs.feedback(); } });
+      rows.push({ id: `pra:fb:${url}`, kind: 'action', icon: 'pr', title: 'Get PR Feedback', subtitle: 'What its reviewers said, this PR alone, in the PRs tab and the editors', run: () => { showPRs(); CB.prs.feedback(url); } });
       const known = has(CB.prs, 'list') ? CB.prs.list().find(x => x.url === url) : null;
       if (github() && known && known.draft !== false && has(CB.prs, 'ready')) rows.push(readyRow(known));
       if (has(CB.prs, 'send')) rows.push({ id: `pra:send:${url}`, kind: 'action', icon: 'agent', title: 'Send PR Feedback to the Agent…', effect: 'dialog', subtitle: 'To the ticket\'s Claude session, as a review round (asks first)', run: () => CB.prs.send() });

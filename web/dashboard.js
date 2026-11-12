@@ -22,7 +22,6 @@
   const TODAY = 'today', BOARD = 'board', QUEUE = 'queue'; // the Dashboard's views (dashutil.dashViews)
   const VIEW_KEYS = { t: TODAY, b: BOARD, q: QUEUE }; // the keys that show them
   const ASK_KEY = 'a';         // opens Ask a Question, on any view
-  const AT_TURN = 'turn';      // the display state of a claude session whose turn ended, the one a nudge types into
   const ICON_REFRESH = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M13 8a5 5 0 11-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICON_MORE = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>';
   const ICON_FOLD = '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M9.5 4L5.5 8l4 4M13 4v8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -5389,35 +5388,6 @@
     return { ok: true, text: `Resuming ${dead.tmux.session} in ${t.key}'s terminal` };
   }
 
-  // Why a session's terminal took no paste (POST /api/sessions/paste's 409 reason).
-  const PASTE_REFUSALS = {
-    nobracket: name => `${name} is not at its prompt`,
-    mode: name => `${name} is in a tmux mode`,
-    dead: name => `the program in ${name} has exited`,
-  };
-
-  // nudge types text into the prompt of a ticket's Claude session whose turn ended (POST
-  // /api/sessions/paste, one bracketed paste, which nothing sends with Enter): the ticket's own
-  // session (dashutil.ownsTicket), else its first one at its turn in Workbench's terminals; the
-  // session then shows beside the board. It answers {ok, text}, which says why nothing was typed when
-  // nothing was.
-  async function nudge(key, text) {
-    const t = ticket(dashutil.parseTicketKey(key) || key);
-    if (!t) return { ok: false, text: `${key} is not on the board: nothing was typed` };
-    const turn = list(t.sessions).filter(s => s && dashutil.displayState(s) === AT_TURN && dashutil.paneAction(s) === 'attach');
-    const s = turn.find(x => dashutil.ownsTicket(x, t.key)) || turn[0];
-    if (!s) return { ok: false, text: `No Claude session of ${t.key} is at its turn: nothing was typed` };
-    const name = s.tmux.session;
-    const r = await post('sessions/paste', { name, text: String(text || '') }).catch(failed);
-    if (r.ok) {
-      showSession(name, workspaceOf(s, t));
-      return { ok: true, text: `Typed it into ${name}: press Enter there to send it` };
-    }
-    const refused = r.status === 409 && r.json && PASTE_REFUSALS[r.json.reason];
-    const why = refused ? refused(name) : r.status === 404 ? `${name} is gone` : said(r);
-    return { ok: false, text: `${why.charAt(0).toUpperCase() + why.slice(1)}: nothing was typed` };
-  }
-
   keepTitles();
   CB.on('dashboard', () => { settleStarting(); settleReveals(); settleMarks(); keepTitles(); refreshDrawer(); refreshSession(); planJira(); });
   // helpRow is a row of the help that the profile words, [keys, what they do] read as the help opens.
@@ -5432,9 +5402,8 @@
     // the views: the one shown, 'today', 'board' or 'queue'; a switch, {filter, key}; the hosts of
     // Today for today.js and of the Queue for queue.js (null before the frame exists); a tab's badge
     view: () => view, setView, todayHost: () => (todayEl && el.contains(todayEl) ? todayEl : null), queueHost: () => (queueEl && el.contains(queueEl) ? queueEl : null), badge,
-    // for the Agent tab's proposals: each answers {ok, text}; clean opens the Clean Up dialog, nudge
-    // types into a ticket's session at its turn without sending it
-    startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key), nudge,
+    // for the Agent tab's proposals: each answers {ok, text}; clean opens the Clean Up dialog
+    startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key),
     // Clean Up from a ticket's workspace: the ticket a workspace's Clean Up is for ('' for none), and
     // the dialog opened as from there, which shows the Board once the clean went through
     cleanable, cleanWorkspace,

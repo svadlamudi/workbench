@@ -143,7 +143,7 @@ func (rv *reviews) createMedia(w http.ResponseWriter, r *http.Request, req revie
 	}
 	m.Annotated, m.AnnotatedURL = a.Path, a.URL
 	now := rv.stamp()
-	rv.add(w, ws, reviewComment{Kind: commentMedia, Media: m, Body: body, Status: reviewDraft, Created: now, Updated: now})
+	rv.add(w, ws, reviewComment{Kind: commentMedia, Media: m, Body: body, Author: req.Author, Status: reviewDraft, Created: now, Updated: now})
 }
 
 // mediaOf checks a request's comment on a capture of ws's ticket: the ticket's capture found, and
@@ -475,7 +475,7 @@ func (m reviewMedia) sameSpot(o reviewMedia) bool {
 // either needs saying, the paths the agent opens, and the comment.
 func feedbackMediaComment(c reviewComment, round int) []string {
 	m := c.Media
-	note := fmt.Sprintf("%d×%d %s.", m.Width, m.Height, artifactTypes[strings.ToLower(filepath.Ext(m.Name))].label)
+	note := strings.Join(append(authorNote(c), fmt.Sprintf("%d×%d %s.", m.Width, m.Height, artifactTypes[strings.ToLower(filepath.Ext(m.Name))].label)), " ")
 	if c.Round > 0 && c.Round < round {
 		note += fmt.Sprintf(" Still open from round %d.", c.Round)
 	}

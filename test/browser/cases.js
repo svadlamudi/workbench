@@ -523,7 +523,7 @@
       body: id, status: 'draft', round: 0, created, updated: created, doc: { key: KEY, name, role: 'plan', path: `${SPACE}/ticket-docs/${name}`, heading: '', quote } });
     const goal = lineOf('Export the widget report as CSV'), csv = lineOf('Write the CSV');
     const mine = [made('order-b', PLAN.name, goal, goal + 1, { created: '2026-10-21T12:00:00Z' }), made('order-a', PLAN.name, goal, goal, { quote: 'Export the widget report' }),
-      made('bar-c', PLAN.name, csv, csv), made('other-d', OTHER, 3, 3)];
+      made('bar-c', PLAN.name, csv, csv), { ...made('other-d', OTHER, 3, 3), author: 'reviewer' }];
     REVIEW = { ...REVIEW, comments: [...REVIEW.comments, ...mine] };
     CB.emit('reviews', { workspace: SPACE });
     await until(() => doc.querySelector('.dc-bar[data-id="bar-c"]'));
@@ -538,6 +538,8 @@
     check('a bar beside its item\'s own line, not its nested items or its thread', [Math.abs(bar.top - text.top) <= 3, Math.abs(bar.bottom - text.bottom) <= 3], [true, true]);
     const row = () => [...doc.querySelectorAll('.dc-strip .dc-row')].map(r => r.querySelector('.dc-row-text').textContent).find(t => t.includes(OTHER)) || '';
     check('a comment on a plan not listed: no longer there', row().startsWith(`On ${OTHER}, no longer there`), true);
+    const author = id => { const c = doc.querySelector(`.dc-row[data-id="${id}"] .dc-row-head`), a = c && c.querySelector('.cb-cm-author'); return [!!c, a ? a.textContent : '']; };
+    check('a strip row shows the agent that wrote its comment', author('other-d'), [true, 'reviewer · agent']);
     OTHER_PLANS.push({ name: OTHER, modified: '2026-10-01T00:00:00Z' });
     window.dispatchEvent(new Event('focus'));
     await until(() => row().startsWith(`On ${OTHER} · L3`));
@@ -857,6 +859,37 @@
     await until(() => button() && button().textContent === 'Copy for chat' && !$('[data-pp="refresh"]', pane).disabled);
   }
 
+  // ---- a ticket's PRs beyond those its ledger records, as the search on GitHub found them: listed
+  // under a heading for each head branch, with the branches it merges into; their details read in
+  // asks of at most 20 PRs; a search that failed says why, the PRs listed still
+  async function prsGroups() {
+    showPane('prs');
+    const pane = $('#rpPRs'), mark = ASKED.length, own = 'me/' + KEY;
+    const guard = ['lib/pull/300', 'api/pull/301', 'web/pull/302'].map(p => 'https://github.com/acme/' + p);
+    const polish = Array.from({ length: 20 }, (_, i) => `https://github.com/acme/repo${String(i).padStart(2, '0')}/pull/${400 + i}`);
+    const heads = Object.fromEntries([...PRS.prs.map(u => [u, { branch: own }]), ...guard.map((u, i) => [u, { branch: 'me/nt-guard', base: i === 2 ? 'main' : own }]),
+      ...polish.map(u => [u, { branch: 'me/PROJ-2000-polish', base: own }])]);
+    FOUND = { prs: [...guard, ...polish], heads, error: '' };
+    $('[data-pp="refresh"]', pane).click();
+    const all = PRS.prs.length + guard.length + polish.length;
+    const listed = () => pane.querySelectorAll('.pp-pr').length === all && pane.querySelectorAll('.pp-facts:not(.pp-facts-none)').length === all;
+    check('the PRs the search found are listed and read', await until(listed), true);
+    check('a heading for each head branch, with the branches it merges into and its count', [...pane.querySelectorAll('.pp-bgroup-head')].map(h =>
+      [$('.pp-branch', h).textContent, ($('.pp-base', h) || {}).textContent || '', $('.pp-n', h).textContent]),
+    [[own, '', '5'], ['me/nt-guard', `→ ${own}, main`, '3'], ['me/PROJ-2000-polish', `→ ${own}`, '20']]);
+    const asked = ASKED.slice(mark);
+    check('the tab asked for the search, and read the details in asks of at most 20', [asked.some(a => a.route === 'workspace' && a.find === '1'),
+      asked.filter(a => a.route === 'prs').every(a => a.urls.length <= 20), new Set(asked.filter(a => a.route === 'prs').flatMap(a => a.urls)).size], [true, true, all]);
+    FOUND.error = 'gh timed out after 30s';
+    $('[data-pp="refresh"]', pane).click();
+    check('a failed search says why, the PRs listed still', await until(() => /Cannot search GitHub for more of its pull requests: gh timed out after 30s/.test(($('.pp-note', pane) || {}).textContent || '')
+      && pane.querySelectorAll('.pp-pr').length === all), true);
+    FOUND = null;
+    $('[data-pp="refresh"]', pane).click();
+    await until(() => pane.querySelectorAll('.pp-pr').length === PRS.prs.length && !$('.pp-bgroup-head', pane) && !$('[data-pp="refresh"]', pane).disabled);
+    check('back to the PRs the ledger records: no headings', [pane.querySelectorAll('.pp-pr').length, !!$('.pp-bgroup-head', pane), /Cannot search/.test(pane.textContent)], [PRS.prs.length, false, false]);
+  }
+
   // ---- the PRs tab with GitHub off (the profile's github feature): the PRs the ledger records, their
   // links and the PR announcement, nothing read of GitHub and nothing that writes to it
   async function prsOffline() {
@@ -876,6 +909,57 @@
     await until(() => !!$('.pp-bar', pane) && !$('[data-pp="refresh"]', pane).disabled);
   }
 
+  // ---- a PR's own Get feedback: that PR's feedback alone, read again once read, under that PR, the
+  // note saying how many PRs' feedback was read; Get PR feedback then reads every PR's
+  async function prsFeedbackOne() {
+    showPane('prs');
+    const pane = $('#rpPRs'), one = PRS.prs[1], mark = ASKED.length, fbOf = () => ASKED.slice(mark).filter(a => a.route === 'feedback');
+    const button = () => $(`[data-pp="prfeedback"][data-url="${CSS.escape(one)}"]`, pane), note = () => ($('.pp-note', pane) || {}).textContent || '';
+    await until(() => button() && !button().disabled);
+    check('each PR has its own Get feedback', [pane.querySelectorAll('[data-pp="prfeedback"]').length, button().textContent, pane.querySelectorAll('.pp-fb').length], [PRS.prs.length, 'Get feedback', 0]);
+    button().click();
+    await until(() => $(`.pp-pr[data-url="${CSS.escape(one)}"] .pp-fb`, pane) && !button().disabled);
+    check('it reads that PR alone, shown under it, the note saying 1 of them', [fbOf(), pane.querySelectorAll('.pp-fb').length, /Feedback of 1 of 5 PRs read/.test(note()), button().textContent],
+      [[{ route: 'feedback', urls: [one], fresh: '' }], 1, true, 'Feedback again']);
+    check('the walk covers that PR', $('.pp-pos', pane).textContent, '– of 1');
+    button().click();
+    await until(() => fbOf().length === 2 && !button().disabled);
+    check('read once, it reads it again fresh', fbOf()[1], { route: 'feedback', urls: [one], fresh: '1' });
+    $('[data-pp="refresh"]', pane).click();
+    await until(() => fbOf().length === 3 && !$('[data-pp="refresh"]', pane).disabled);
+    check('a refresh reads again the feedback of the PR read alone', fbOf()[2], { route: 'feedback', urls: [one], fresh: '1' });
+    $('[data-pp="feedback"]', pane).click();
+    await until(() => pane.querySelectorAll('.pp-fb').length === PRS.prs.length && !$('[data-pp="feedback"]', pane).disabled);
+    check('Get PR feedback reads every PR\'s', [fbOf()[3], /^Feedback read/.test(note()), $('.pp-pos', pane).textContent], [{ route: 'feedback', urls: [], fresh: '1' }, true, `– of ${PRS.prs.length}`]);
+  }
+
+  // ---- Select all over every PR read, and over one PR's feedback: ticks the unresolved comments of
+  // others, Deselect all once all are, Send to agent counting them; a tick by hand updates them
+  async function prsPickAll() {
+    showPane('prs');
+    const pane = $('#rpPRs'), all = () => $('[data-pp="pickall"]', pane), send = () => $('[data-pp="send"]', pane);
+    const first = PRS.prs[0], prPick = () => $(`[data-pp="pickpr"][data-url="${CSS.escape(first)}"]`, pane);
+    const ticked = () => [...pane.querySelectorAll('[data-pp="tick"]')].filter(t => t.checked).length;
+    const tickOf = url => $(`.pp-pr[data-url="${CSS.escape(url)}"] [data-pp="tick"]`, pane);
+    await until(() => all() && !all().disabled);
+    check('Select all in the bar and on each PR\'s feedback', [all().textContent, pane.querySelectorAll('[data-pp="pickpr"]').length, ticked(), send().textContent],
+      ['Select all', PRS.prs.length, 0, 'Send to agent…']);
+    all().click();
+    check('Select all ticks every PR\'s comments', [ticked(), all().textContent, prPick().textContent, send().textContent],
+      [PRS.prs.length, 'Deselect all', 'Deselect all', `Send ${PRS.prs.length} to agent…`]);
+    prPick().click();
+    check('a PR\'s Deselect all unticks its own alone', [tickOf(first).checked, ticked(), all().textContent, prPick().textContent, send().textContent],
+      [false, PRS.prs.length - 1, 'Select all', 'Select all', `Send ${PRS.prs.length - 1} to agent…`]);
+    prPick().click();
+    check('and its Select all ticks them again', [tickOf(first).checked, all().textContent], [true, 'Deselect all']);
+    tickOf(PRS.prs[2]).click();
+    check('a tick by hand: the buttons follow', [ticked(), all().textContent, $(`[data-pp="pickpr"][data-url="${CSS.escape(PRS.prs[2])}"]`, pane).textContent, prPick().textContent],
+      [PRS.prs.length - 1, 'Select all', 'Select all', 'Deselect all']);
+    all().click();
+    all().click();
+    check('Select all then Deselect all leaves nothing ticked', [ticked(), all().textContent, send().textContent], [0, 'Select all', 'Send to agent…']);
+  }
+
   // ---- the page's docLocate on the shared fixture
   function anchors() {
     const bad = DATA.anchors.filter(c => { const f = doccommentsutil.docLocate(c.lines, c.start, c.anchor, c.heading); return JSON.stringify(f && [f.at, f.end]) !== JSON.stringify(c.want); }).map(c => c.label);
@@ -885,7 +969,7 @@
   // write puts the findings so far in #out, so that a page stopped short shows where
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [plan, edges, reportQA, keepOnSave, switchBox, discardAsk, typingReport, commentRow, handoff, planHeld, typingPlan, pointerCursor, planKeep, planMarks, toGallery, lightboxGone, stripFollows, commentsOff, prsHead, prsReady, prsAnnounce, prsOffline, anchors]) {
+    for (const phase of [plan, edges, reportQA, keepOnSave, switchBox, discardAsk, typingReport, commentRow, handoff, planHeld, typingPlan, pointerCursor, planKeep, planMarks, toGallery, lightboxGone, stripFollows, commentsOff, prsHead, prsReady, prsAnnounce, prsGroups, prsOffline, prsFeedbackOne, prsPickAll, anchors]) {
       OUT.phase = phase.name;
       await phase();
       write();

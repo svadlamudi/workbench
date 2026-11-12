@@ -39,16 +39,16 @@ func TestCodexArgs(t *testing.T) {
 		t.Errorf("a later turn:\n%q\nwant:\n%q", next, want)
 	}
 	// a task space's turn writes in its folder alone: not in /tmp or $TMPDIR, with no network for its
-	// commands, searching the web from codex's cached index
+	// commands, searching the web live
 	task := codexArgs(codexWorkspaceWrite, "", "", "r", "/ws/task-x", codexThread, "p", nil, nil)
 	want = []string{"exec", "--json", "-s", "workspace-write", "-C", "/ws/task-x", "--skip-git-repo-check",
 		"-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-		"-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", `web_search="cached"`, "-c", `developer_instructions="r"`,
+		"-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", `web_search="live"`, "-c", `developer_instructions="r"`,
 		"resume", codexThread, "--", "p"}
 	if !slices.Equal(task, want) {
 		t.Errorf("a task space's turn:\n%q\nwant:\n%q", task, want)
 	}
-	// a turn that only reads and explains searches no web, whatever codex's config says; settings
+	// a walkthrough of code or a briefing searches no web, whatever codex's config says; settings
 	// go after a workspace-write sandbox's own
 	offline := codexArgs(codexReadOnly, "", "", "r", "/w", "", "p", nil, nil, codexOffline...)
 	want = []string{"exec", "--json", "-s", "read-only", "-C", "/w", "--skip-git-repo-check", "-c", `web_search="disabled"`, "-c", `developer_instructions="r"`, "--", "p"}
@@ -56,7 +56,7 @@ func TestCodexArgs(t *testing.T) {
 		t.Errorf("an offline turn:\n%q\nwant:\n%q", offline, want)
 	}
 	if got := codexArgs(codexWorkspaceWrite, "", "", "r", "/w", "", "p", nil, nil, "x=1"); !slices.Equal(got[7:17], []string{"-c", "sandbox_workspace_write.network_access=false",
-		"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", `web_search="cached"`, "-c", "x=1"}) {
+		"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true", "-c", `web_search="live"`, "-c", "x=1"}) {
 		t.Errorf("a task space's turn with a setting: %q", got)
 	}
 	// images go with -i each: exec's before its options, which end its list of images, and resume's

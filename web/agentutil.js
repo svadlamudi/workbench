@@ -1,10 +1,11 @@
 'use strict';
 // agentutil.js: pure helpers of the Agent tab (agent.js): the agents a chat talks to, their models
 // and efforts (wtutil's, which the walkthrough shares), an empty chat's chips, the actions the agent
-// proposes in cb-action blocks, about the board, about the day beside Today or about a workspace
-// (finding, checking and wording them), none in a question's chat, whose answers offer a walkthrough
-// of their code instead, and why the page refuses a proposal, in the words its card shows and the
-// agent is told; the writes to Jira and GitHub the board's, Today's and a workspace's agents propose
+// proposes in cb-action blocks, about the board, about the day beside Today, about a workspace or in a
+// question's chat, whose answers offer a walkthrough of their code too (finding, checking and wording
+// them), and why the page refuses a proposal, in the words its card shows and the agent is told; a
+// message to a ticket's session (sentOutcome); the writes to Jira and GitHub the board's, Today's, a
+// workspace's and a question's agents propose
 // (the route each asks, naming its card, the Markdown it posts, what its card names by the names Jira
 // and GitHub give, why its card offers no Apply, what an outcome tells the agent of it, and what its
 // card links), what became of them, how a conversation's last turn ended,
@@ -32,7 +33,7 @@ const agentutil = (() => {
   const MAX_EXTRA = 8 << 10;      // the extra instructions of a ticket session, as the server takes them
   const MAX_TEXT = 16 << 10;      // a no-ticket item's guidance
   const TASK_MAX = 500;           // characters of an item of today's list, as POST /api/today/tasks takes it
-  const NUDGE_MAX = 2048;         // bytes of what a nudge types into a session
+  const NUDGE_MAX = 16 << 10;     // bytes of a message to a ticket's session, as tickets.go takes it (ticketMessageMax)
   const TODAY_MAX = 16 << 10;     // bytes of the Today page a question takes along, as agent.go takes it
   const TITLE_MAX = 80;           // characters of a title made of a question, as agent.go cuts it
   const DETAIL_MAX = 240;         // characters of a long field on a card
@@ -216,7 +217,7 @@ const agentutil = (() => {
   const taskId = says(v => (typeof v === 'string' && TASK_ID.test(v.trim()) ? v.trim() : undefined), "a task's id from TASK.md's footer, such as t3f9a01cb");
   const prURL = says(v => (typeof v === 'string' && du.isPRURL(v.trim()) ? v.trim() : undefined), "a pull request's address");
   const githubPR = says(v => (typeof v === 'string' && GITHUB_PR.test(v.trim()) ? v.trim() : undefined), "a pull request's address on GitHub, https://github.com/OWNER/REPO/pull/N");
-  // What a nudge types: the text whole, trimmed, of at most NUDGE_MAX bytes.
+  // A message to a ticket's session: the text whole, trimmed, of at most NUDGE_MAX bytes.
   const nudgeText = says(v => {
     const s = typeof v === 'string' ? v.trim() : '';
     return s && bytes(s) <= NUDGE_MAX ? s : undefined;
@@ -370,9 +371,10 @@ const agentutil = (() => {
 
   // SPECS are the actions agentSystemPrompt (agent.go) describes, each with its fields: [name, check,
   // required]; WORKSPACE_SPECS those agentWorkspacePrompt describes, TODAY_SPECS those of
-  // agentTodayPrompt, the overseer's beside Today, and TASK_SPACE_SPECS those of agentTaskSpacePrompt,
-  // a task space's agent's. The writes to Jira and GitHub (WRITE_SPECS) are the board's, Today's and a
-  // workspace's alike.
+  // agentTodayPrompt, the overseer's beside Today, QUESTION_SPECS those of agentQuestionPrompt, a
+  // question's, and TASK_SPACE_SPECS those of agentTaskSpacePrompt, a task space's agent's. The writes
+  // to Jira and GitHub (WRITE_SPECS) and a message to a ticket's session (nudge_session) are the
+  // board's, Today's, a workspace's and a question's alike.
   const SPECS = {
     start_ticket: [['key', key, true], ['lane', oneOf(START_LANES)], ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)],
       ['extra', text(MAX_EXTRA)]],
@@ -386,6 +388,7 @@ const agentutil = (() => {
     attach: [['key', key, true]],
     prefill_new_session: [['mode', oneOf(['jira', 'local'])], ['key', key], ['title', title], ['acs', criteria], ['guidance', text(MAX_TEXT)],
       ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)], ['extra', text(MAX_EXTRA)]],
+    nudge_session: [['key', key, true], ['text', nudgeText, true]],
     jira_create: [['project', project, true], ['type', jiraName, true], ['summary', oneLineOf(SUMMARY_MAX), true], ['description', markdownOf(JIRA_TEXT_MAX)],
       ['parent', parentOf(false)], ['assignee', assignee], ['priority', jiraName], ['labels', labelsOf('jira', LABELS_MAX)], ['team', teamOf(false)], ['fields', fields]],
     jira_update: [['key', jiraKey, true], ['summary', oneLineOf(SUMMARY_MAX)], ['description', markdownOf(JIRA_TEXT_MAX)], ['assignee', assignee], ['priority', jiraName],
@@ -409,13 +412,18 @@ const agentutil = (() => {
     set_status: SPECS.set_status,
     attach: SPECS.attach,
     refresh: SPECS.refresh,
+    nudge_session: SPECS.nudge_session,
+    ...WRITE_SPECS,
+  };
+  const QUESTION_SPECS = {
+    open_file: WORKSPACE_SPECS.open_file,
+    nudge_session: SPECS.nudge_session,
     ...WRITE_SPECS,
   };
   const TODAY_SPECS = {
     ...Object.fromEntries(Object.entries(SPECS).filter(([name]) => name !== 'archive')),
     add_task: [['text', taskText, true], ['ticket', key], ['pr', prURL]],
     open_pr: [['url', githubPR, true]],
-    nudge_session: [['key', key, true], ['text', nudgeText, true]],
     show_on_board: [['filter', oneOf(du.FILTER_STATES)], ['key', key]],
   };
   const TASK_SPACE_SPECS = {
@@ -424,9 +432,9 @@ const agentutil = (() => {
     task_done: [['id', taskId, true]],
   };
 
-  // specsOf are the actions of a chat's scope: none in a question's chat (ctx.question), a task
-  // space's (ctx.taskSpace), another workspace's, Today's or the board's.
-  const specsOf = ctx => (ctx && ctx.question ? {} : inWorkspace(ctx) ? (ctx.taskSpace ? TASK_SPACE_SPECS : WORKSPACE_SPECS) : inToday(ctx) ? TODAY_SPECS : SPECS);
+  // specsOf are the actions of a chat's scope: a question's chat's (ctx.question), a task space's
+  // (ctx.taskSpace), another workspace's, Today's or the board's.
+  const specsOf = ctx => (ctx && ctx.question ? QUESTION_SPECS : inWorkspace(ctx) ? (ctx.taskSpace ? TASK_SPACE_SPECS : WORKSPACE_SPECS) : inToday(ctx) ? TODAY_SPECS : SPECS);
 
   // writeOff names the system an action writes to while Workbench has it off (the profile's jira and
   // github features), which no card then offers; '' for any other action.
@@ -444,10 +452,12 @@ const agentutil = (() => {
   // ledger writes them (Jira keys upper case, nt- keys lower case), or {error} saying what is wrong,
   // in the words a refused proposal's card shows and the agent is told. The actions are those of the
   // chat's scope (ctx.scope): the board's, Today's (beside Today, which add to today's list, open a
-  // pull request, type into a ticket's session or show the board, and never archive), or in a
+  // pull request, message a ticket's session or show the board, and never archive), or in a
   // workspace's chat (ctx {scope, root, key, taskSpace}: its project's id, its directory, its ticket
   // and whether it is a task space) the workspace's: its paths are from its root and stay inside, its
-  // ticket's actions are about its ticket only, and its writes to Jira and GitHub are the board's; a
+  // ticket's actions are about its ticket only, and its writes to Jira and GitHub and its message to a
+  // ticket's session, any ticket's, are the board's; a question's, a workspace's too, opens its files,
+  // sends a message and writes as a workspace's does; a
   // task space's open its files, add to today's list and check its task off. A New Ticket Session to fill in is a no-ticket item's (mode local)
   // when it has a title but no key, else a Jira ticket's; the board to show is filtered or at a
   // ticket, not both. A field left empty, an empty list or object too, is none; a write must change
@@ -471,7 +481,7 @@ const agentutil = (() => {
       if (ok === undefined) return { error: check.why ? check.why(v) : `${field} ${quoted(v)} is not ${check.what}` };
       a[field] = ok;
     }
-    if (inWorkspace(ctx) && !Object.hasOwn(WRITE_ROUTES, a.action) && a.key && a.key !== ctx.key) return { error: ctx.key ? `${a.key} is not this workspace's ticket, ${ctx.key}` : 'This workspace has no ticket' };
+    if (inWorkspace(ctx) && !Object.hasOwn(WRITE_ROUTES, a.action) && a.action !== 'nudge_session' && a.key && a.key !== ctx.key) return { error: ctx.key ? `${a.key} is not this workspace's ticket, ${ctx.key}` : 'This workspace has no ticket' };
     if (a.action === 'show_on_board' && !a.filter === !a.key) return { error: a.key ? 'It shows the board at a ticket or filtered, not both' : 'It names no ticket or filter to show' };
     if (a.action === 'prefill_new_session') a.mode = a.mode || (a.title && !a.key ? 'local' : 'jira');
     if (a.action === 'start_ticket' && !P.feature('ticketTool')) delete a.lane; // the move to a lane is the ticket tool's
@@ -522,7 +532,7 @@ const agentutil = (() => {
   const ACTION_WORDS = {
     start_ticket: 'Start a ticket session', start_no_ticket: 'Create a no-ticket item', set_status: 'Move a ticket', refresh: 'Refresh the board',
     clean_up: 'Clean up a ticket', archive: 'Archive a ticket', open_ticket: "Show a ticket's details", attach: "Attach to a ticket's session",
-    prefill_new_session: 'Open the New Ticket Session dialog', add_task: "Add to today's list", open_pr: 'Open a pull request', nudge_session: "Type into a ticket's session",
+    prefill_new_session: 'Open the New Ticket Session dialog', add_task: "Add to today's list", open_pr: 'Open a pull request', nudge_session: "Send a message to a ticket's session",
     show_on_board: 'Show the board', open_file: 'Open a file', open_review: "Open a file's review", task_done: "Check a task off today's list",
     jira_create: 'Create a Jira issue', jira_update: 'Update a Jira issue', jira_transition: 'Move a Jira issue', jira_comment: 'Comment on a Jira issue',
     jira_link: 'Link two Jira issues', gh_pr_comment: 'Comment on a pull request', gh_pr_ready: 'Mark a pull request ready for review',
@@ -537,19 +547,35 @@ const agentutil = (() => {
   const OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
   const CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
-  // codeBlock fences lines as a code block of lang, with more backticks than the lines hold in a row.
-  function codeBlock(lines, lang) {
-    const runs = lines.join('\n').match(/`+/g) || [];
-    const fence = '`'.repeat(Math.max(3, ...runs.map(r => r.length + 1)));
-    return [fence + lang, ...lines, fence];
+  // sentOutcome is how a message to key's session went, {ok, text}, by the answer r of POST
+  // /api/tickets/message as agent.js's request gives it: typed into its claude, idle or at work, or its
+  // conversation resumed on it; else why it did not go, which Retry tries again. A message typed whose
+  // Enter failed counts as gone, as Retry would type it twice.
+  function sentOutcome(key, r) {
+    const j = (r && r.json) || {};
+    if (r && r.status === 409 && j.error === 'not-entered') return { ok: true, text: `Typed into ${j.name || key + "'s session"}, but its Enter failed: press Enter in its terminal` };
+    if (r && r.ok && j.ok) {
+      if (j.mode === 'resumed') return { ok: true, text: `Resumed ${key}'s conversation in ${j.name} on the message` };
+      return { ok: true, text: j.working ? `Sent to ${j.name}, which runs it once its turn ends` : `Sent to ${j.name}` };
+    }
+    const why = {
+      waiting: `${j.name || key + "'s claude"} waits for an answer (${j.detail || 'input'}): answer it, then Retry`,
+      busy: j.detail || `${key}'s claude takes no message right now`,
+      external: `${j.detail || `claude runs ${key} outside Workbench's terminals`}: paste the message there yourself`,
+      'no-session': `${key} has no Claude session or conversation to send it to`,
+      'no-directory': j.detail || `the directory of ${key}'s conversation is gone`,
+      submitting: `${j.detail || 'another prompt is being sent to it'}: Retry in a moment`,
+    }[r && r.status === 409 ? j.error : ''];
+    if (why) return { ok: false, text: why.charAt(0).toUpperCase() + why.slice(1) };
+    if (r && r.status === 404) return { ok: false, text: `${key} is not in the ledger: nothing was sent` };
+    return { ok: false, text: `Not sent: ${(j && j.error) || (r && r.text) || 'no answer'}` };
   }
 
   // parseAnswer splits an answer into what it shows: Markdown {kind: 'md', text}, and each cb-action
   // block as {kind: 'action', index, action}, index counting every cb-action block of the answer,
   // which a proposal's ref names. A block that is not one JSON object of an action of the chat's
   // scope (ctx, as checkAction takes it) is {kind: 'refused', index, raw, parsed, name, error}: what
-  // the agent wrote, as it parsed, the action it names and why the page refused it; in a question's
-  // chat, which proposes nothing, it stays in the Markdown as a json code block. Fences of other code
+  // the agent wrote, as it parsed, the action it names and why the page refused it. Fences of other code
   // are left alone, cb-action inside them too. While an answer streams, a cb-action block not closed
   // yet is {kind: 'pending'} and ends it; once it is done, a last block left open counts as closed.
   function parseAnswer(answer, { streaming = false, ...ctx } = {}) {
@@ -586,8 +612,7 @@ const agentutil = (() => {
       if (checked.action) {
         flush();
         out.push({ kind: 'action', index, action: checked.action });
-      } else if (ctx.question) md.push(...codeBlock(body, 'json'));
-      else {
+      } else {
         flush();
         out.push({ kind: 'refused', index, raw: body.join('\n'), parsed, name: plain(parsed) && typeof parsed.action === 'string' ? parsed.action : '', error: checked.error });
       }
@@ -753,7 +778,7 @@ const agentutil = (() => {
       case 'add_task': return `Add to today's list: “${a.text}”`;
       case 'task_done': return "Check this task off today's list";
       case 'open_pr': return `Open ${prName(a.url)} on GitHub`;
-      case 'nudge_session': return `Type into ${a.key}'s session, no Enter`;
+      case 'nudge_session': return `Send a message to ${a.key}'s session`;
       case 'show_on_board': return a.key ? `Show ${a.key} on the board` : `Show the board filtered to ${FILTER_TITLES[a.filter]}`;
       case 'jira_create': return `Create ${article(a.project)} ${a.project} ${a.type}: ${cutWords(a.summary, SUMMARY_SHOWN)}`;
       case 'jira_update': return `Update ${a.key}: ${jiraChanges(a, namesInfo(a, ctx)).join(', ')}`;
@@ -857,8 +882,8 @@ const agentutil = (() => {
         add('Opens', a.url);
         break;
       case 'nudge_session':
-        add('Types', a.text);
-        add('Then', 'You press Enter in its terminal');
+        add('Sends', a.text);
+        add('How', 'Typed into its claude with Enter, which runs it once its turn ends; its conversation resumed on it when no claude runs it');
         break;
       case 'show_on_board':
         add('Shows', a.key ? 'Its card, clearing a filter that would hide it' : 'Only the cards with those sessions; Esc shows them all again');
@@ -956,7 +981,7 @@ const agentutil = (() => {
     return {
       start_ticket: 'Start Session', start_no_ticket: a.start === false ? `Add to ${P.laneName(TODO)}` : 'Create & Start', set_status: a.status === TODO ? `Back to ${P.laneName(TODO)}…` : 'Move', refresh: 'Refresh',
       clean_up: 'Clean Up…', archive: 'Archive', open_ticket: 'Show Details', attach: 'Attach', prefill_new_session: 'Open Dialog…',
-      open_file: 'Open', open_review: 'Review', add_task: 'Add', task_done: 'Check Off', open_pr: 'Open', nudge_session: 'Type It', show_on_board: 'Show',
+      open_file: 'Open', open_review: 'Review', add_task: 'Add', task_done: 'Check Off', open_pr: 'Open', nudge_session: 'Send', show_on_board: 'Show',
       jira_create: 'Create Issue', jira_update: 'Update Issue', jira_transition: 'Move in Jira', jira_comment: 'Add Comment', jira_link: 'Link Issues',
       gh_pr_comment: 'Add Comment', gh_pr_ready: 'Mark Ready', gh_pr_reviewers: a.remove ? 'Update Reviewers' : 'Request Review', gh_pr_edit: 'Edit PR',
       gh_run_rerun: 'Rerun Failed Jobs', gh_pr_review: { approve: 'Approve', request_changes: 'Request Changes', comment: 'Submit Review' }[a.event],
@@ -1330,7 +1355,7 @@ const agentutil = (() => {
 
   return {
     FIXED, QUESTION, START_LANES, AGENTS, SELECTION_MAX, TODAY_MAX, questionProblem, agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel,
-    modelChoices, inWorkspace, chips, sessionItems, emptyText, checkAction, workspacePath, parseAnswer, actionAt, actionTitle, actionDetails, applyLabel, isView, costLine, prName,
+    modelChoices, inWorkspace, chips, sessionItems, emptyText, checkAction, workspacePath, parseAnswer, sentOutcome, actionAt, actionTitle, actionDetails, applyLabel, isView, costLine, prName,
     WRITES, isWrite, writeTarget, canApply, actionPreview, writeRequest, NO_ANSWER, compactAction, linkSpans, outcomeParts, createdKey, actionKeys, prOfAction,
     cardRefusal, namesQuery, refusedTitle, refusedOutcome,
     refOf, outcomes, cardState, lastTurn, asked, walkable, titleFromText, titleOf, answerTopic, knownKeys, keySpans, workspaceKey, toolLog, cutBytes, editorContext,

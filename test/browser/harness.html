@@ -170,6 +170,9 @@ PRS.prs = PRS.recorded.map(r => r.url);
 // answer held while PRS_HOLD is; POST /api/prs/ready answers READY, held while READY.hold is, or gets
 // no answer, failing as fetch does in READY.fail's words. ASKED lists what the PR routes and the
 // Artifacts tool's listing were asked.
+// FOUND, once set, is what the search on GitHub found beside PRS ({prs, heads, error}), which GET
+// /api/prs/workspace lists then, find or not, as the server lists what its last search found.
+window.FOUND = null;
 window.PR_ROWS = {};
 window.PRS_HOLD = null;
 window.READY = { status: 200, json: null, hold: null, fail: '' };
@@ -178,7 +181,17 @@ const answer = (text, status = 200) => new Response(text, { status, headers: { '
 window.fetch = async (url, opts = {}) => {
   const u = new URL(url, 'http://wb.test');
   if (u.pathname === '/api/artifacts') { ASKED.push({ route: 'artifacts' }); return answer(JSON.stringify(LISTING())); }
-  if (u.pathname === '/api/prs/workspace') return answer(JSON.stringify(PRS));
+  if (u.pathname === '/api/prs/workspace') {
+    ASKED.push({ route: 'workspace', find: u.searchParams.get('find') || '' });
+    return answer(JSON.stringify(!FOUND ? PRS : { ...PRS, prs: [...PRS.prs, ...FOUND.prs], heads: FOUND.heads, findError: u.searchParams.get('find') ? FOUND.error || '' : '' }));
+  }
+  if (u.pathname === '/api/prs/feedback') {
+    const urls = u.searchParams.getAll('url'), at = '2026-10-20T15:00:00Z';
+    ASKED.push({ route: 'feedback', urls, fresh: u.searchParams.get('fresh') || '' });
+    const prs = (urls.length ? urls : PRS.prs).map((url, i) => ({ url, repo: 'acme/' + url.split('/')[4], number: +url.split('/').pop(), title: PRS.title, state: 'OPEN', draft: false, fetchedAt: at,
+      items: [{ id: 'IC_' + url.split('/').pop(), kind: 'comment', url: url + '#issuecomment-1', author: 'dave', at, body: 'Please rename it.', resolved: false, outdated: false }] }));
+    return answer(JSON.stringify({ workspace: SPACE, kind: 'ticket', key: KEY, fetchedAt: at, rate: { cost: 1, remaining: 4900, resetAt: '2026-10-20T16:00:00Z', low: false }, prs }));
+  }
   if (u.pathname === '/api/prs') {
     const urls = u.searchParams.getAll('url'), rows = JSON.stringify(urls.map(url => ({ url, title: PRS.title, state: 'OPEN', checks: 'green', ...PR_ROWS[url] })));
     ASKED.push({ route: 'prs', urls });

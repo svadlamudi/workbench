@@ -119,6 +119,8 @@
 .cb-cm-draft .cb-cm-chip { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .cb-cm-outdated .cb-cm-chip { background: color-mix(in srgb, var(--outdated) 22%, transparent); color: var(--text-dim); }
 .cb-cm-resolved .cb-cm-chip { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--chg-add-text); }
+/* the agent that wrote a comment, beside its status: the user's own have none */
+.cb-cm-author { flex: none; padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); font-size: 11px; line-height: 16px; }
 .cb-cm-where { color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .cb-cm-dim { color: var(--text-dimmer); }
 .cb-cm-act { flex: none; height: 20px; padding: 0 6px; border-radius: 4px; color: var(--text-dim); font-size: 12px; }
@@ -216,6 +218,7 @@
 .cv-cm-outdated .cv-cm-dot { background: var(--outdated); }
 .cv-cm-where { flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
 .trow.cv-cm .tn { min-width: 0; }
+.cv-cm .cb-cm-author { line-height: 15px; font-size: 10.5px; }
 .cv-cm-outdated .tn, .cv-cm-outdated .cv-cm-where { color: var(--text-dimmer); }
 
 /* Submit Review… (the .modal and .form of app.css), taller than other dialogs for a ticket's kinds of

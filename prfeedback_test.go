@@ -329,17 +329,24 @@ func TestPRFeedbackMapping(t *testing.T) {
 	}
 }
 
-// A ticket's space has the PRs its ledger entry records and the open PRs of yours naming its key, a
-// no-ticket item its recorded PRs only, a PR space its PR, another workspace none.
+// A ticket's space has the PRs its ledger entry records and the open PRs of yours that are its
+// ticket's, grouped by head branch: named by its head branch or its title's first key, whatever the
+// branch's own name, or stacked on its branch; a no-ticket item its recorded PRs and those stacked on
+// its branch; a PR space its PR; another workspace none.
 func TestWorkspacePRs(t *testing.T) {
 	const (
-		apiPR    = "https://github.com/example/api/pull/40"
-		docsPR   = "https://github.com/example/docs/pull/41"
-		otherPR  = "https://github.com/example/api/pull/50"
-		longerPR = "https://github.com/example/api/pull/42"
+		apiPR     = "https://github.com/example/api/pull/40"
+		docsPR    = "https://github.com/example/docs/pull/41"
+		otherPR   = "https://github.com/example/api/pull/50"
+		longerPR  = "https://github.com/example/api/pull/42"
+		guardPR   = "https://github.com/example/web/pull/60"
+		guardAPI  = "https://github.com/example/api/pull/61"
+		stackedPR = "https://github.com/example/web/pull/62"
+		claimedPR = "https://github.com/example/web/pull/63"
+		elsePR    = "https://github.com/example/web/pull/64"
 	)
 	ws := "/home/me/code/spaces/DEMO-7"
-	repos := map[string]ledgerRepo{"web": {PR: prWeb}, "worker": {PR: prWorker}, "api": {Branch: "me/DEMO-7"}, "app": {PR: "not a link"}}
+	repos := map[string]ledgerRepo{"web": {PR: prWeb, Branch: "me/DEMO-7"}, "worker": {PR: prWorker, Branch: "me/DEMO-7"}, "api": {Branch: "me/DEMO-7"}, "app": {PR: "not a link"}}
 	mine := []inboxRow{
 		{URL: apiPR, Title: "API part", Branch: "me/DEMO-7"},
 		{URL: docsPR, Title: "DEMO-7: the docs", Branch: "docs-update"},
@@ -347,29 +354,157 @@ func TestWorkspacePRs(t *testing.T) {
 		{URL: otherPR, Title: "Another", Branch: "me/DEMO-7-follow-up"},
 		{URL: longerPR, Title: "DEMO-70: something else", Branch: "me/DEMO-70"},
 	}
-	claims := map[string]string{otherPR: "DEMO-8", prWeb: "DEMO-7"}
+	found := []prFoundPR{
+		{URL: guardPR, Title: "DEMO-7: Restore the guard", Head: "me/nt-demo7-guard", Base: "me/DEMO-7"},
+		{URL: guardAPI, Title: "DEMO-7: Restore the guard", Head: "me/nt-demo7-guard", Base: "main"},
+		{URL: stackedPR, Title: "DEMO-9: Polish", Head: "me/DEMO-9-polish", Base: "me/DEMO-7"},
+		{URL: claimedPR, Title: "DEMO-8: Mine", Head: "me/DEMO-8", Base: "me/DEMO-7"},
+		{URL: elsePR, Title: "DEMO-9: Unrelated, mentions DEMO-7 in the body", Head: "me/DEMO-9", Base: "main"},
+		{URL: apiPR, Title: "API part", Head: "me/DEMO-7", Base: "main"},
+	}
+	claims := map[string]string{otherPR: "DEMO-8", claimedPR: "DEMO-8", prWeb: "DEMO-7"}
 	ticket := prWorkspace{Path: ws, Kind: prWorkspaceTicket, Key: "DEMO-7", repos: repos}
-	if got, want := workspacePRs(ticket, mine, claims), []string{prWeb, prWorker, apiPR, docsPR}; !slices.Equal(got, want) {
+	got, heads := workspacePRs(ticket, mine, found, claims)
+	if want := []string{apiPR, prWeb, prWorker, docsPR, stackedPR, guardAPI, guardPR}; !slices.Equal(got, want) {
 		t.Errorf("a ticket's space: %q, want %q", got, want)
 	}
-	nt := prWorkspace{Path: "/home/me/code/spaces/nt-fix-export", Kind: prWorkspaceTicket, Key: "nt-fix-export", repos: map[string]ledgerRepo{"web": {PR: prWeb}}}
+	if h := heads[apiPR]; h != (prHead{Branch: "me/DEMO-7", Base: "main"}) {
+		t.Errorf("a PR the inbox and the search both have: %+v", h)
+	}
+	if h := heads[guardPR]; h != (prHead{Branch: "me/nt-demo7-guard", Base: "me/DEMO-7"}) {
+		t.Errorf("a stacked PR: %+v", h)
+	}
+	if _, ok := heads[docsPR]; ok != true || len(heads) != len(got) {
+		t.Errorf("heads %+v", heads)
+	}
+	if got, _ := workspacePRs(ticket, mine, nil, claims); !slices.Equal(got, []string{apiPR, prWeb, prWorker, docsPR}) {
+		t.Errorf("a ticket's space before any search: %q", got)
+	}
+
+	nt := prWorkspace{Path: "/home/me/code/spaces/nt-fix-export", Kind: prWorkspaceTicket, Key: "nt-fix-export", repos: map[string]ledgerRepo{"web": {PR: prWeb, Branch: "me/nt-fix-export"}}}
 	ntMine := []inboxRow{{URL: apiPR, Title: "API part", Branch: "me/nt-fix-export"}}
-	if got := workspacePRs(nt, ntMine, nil); !slices.Equal(got, []string{prWeb}) {
+	ntFound := []prFoundPR{{URL: stackedPR, Title: "Polish", Head: "me/nt-fix-export-polish", Base: "me/nt-fix-export"}, {URL: elsePR, Title: "Else", Head: "me/nt-fix-export-2", Base: "main"}}
+	if got, _ := workspacePRs(nt, ntMine, ntFound, nil); !slices.Equal(got, []string{prWeb, stackedPR}) {
 		t.Errorf("a no-ticket item: %q", got)
 	}
 	space := prWorkspace{Path: "/home/me/code/spaces/pr-web-12", Kind: prWorkspacePR, repos: map[string]ledgerRepo{"web": {Worktree: "/home/me/code/spaces/pr-web-12/web", PR: prWeb}}}
-	if got := workspacePRs(space, mine, claims); !slices.Equal(got, []string{prWeb}) {
+	if got, _ := workspacePRs(space, mine, found, claims); !slices.Equal(got, []string{prWeb}) {
 		t.Errorf("a PR space: %q", got)
 	}
-	if got := workspacePRs(prWorkspace{Path: "/home/me/code/web"}, mine, claims); got == nil || len(got) != 0 {
-		t.Errorf("another workspace: %q", got)
+	if got, heads := workspacePRs(prWorkspace{Path: "/home/me/code/web"}, mine, found, claims); got == nil || len(got) != 0 || heads == nil || len(heads) != 0 {
+		t.Errorf("another workspace: %q %+v", got, heads)
 	}
-	many := map[string]ledgerRepo{}
-	for i := range maxPRs + 5 {
-		many[fmt.Sprintf("repo%02d", i)] = ledgerRepo{PR: fmt.Sprintf("https://github.com/example/repo%02d/pull/1", i)}
+	many := []prFoundPR{}
+	for i := range maxWorkspacePRs + 5 {
+		many = append(many, prFoundPR{URL: fmt.Sprintf("https://github.com/example/repo%02d/pull/1", i), Title: "DEMO-7: part", Head: "me/DEMO-7", Base: "main"})
 	}
-	if got := workspacePRs(prWorkspace{Path: ws, Kind: prWorkspaceTicket, Key: "DEMO-7", repos: many}, nil, nil); len(got) != maxPRs {
-		t.Errorf("%d PRs, want at most %d", len(got), maxPRs)
+	got, heads = workspacePRs(prWorkspace{Path: ws, Kind: prWorkspaceTicket, Key: "DEMO-7"}, nil, many, nil)
+	if len(got) != maxWorkspacePRs || len(heads) != maxWorkspacePRs || got[0] != many[0].URL {
+		t.Errorf("%d PRs (%d heads), want at most %d", len(got), len(heads), maxWorkspacePRs)
+	}
+}
+
+// The search for a ticket's PRs is one read-only query: by key for a Jira key, and for the PRs
+// stacked on each of its branches, the searches as typed fields.
+func TestFindArgs(t *testing.T) {
+	args := findArgs("DEMO-7", []string{"me/DEMO-7", "me/DEMO-7-b"})
+	if !slices.Equal(args[:3], []string{"gh", "api", "graphql"}) || !slices.Contains(args, `named=is:pr is:open archived:false author:@me "DEMO-7" sort:updated-desc`) ||
+		!slices.Contains(args, "stacked0=is:pr is:open archived:false author:@me base:me/DEMO-7") || !slices.Contains(args, "stacked1=is:pr is:open archived:false author:@me base:me/DEMO-7-b") {
+		t.Errorf("args %q", args)
+	}
+	query := args[4]
+	if !strings.HasPrefix(query, "query=query($named: String!, $stacked0: String!, $stacked1: String!)") || strings.Contains(query, "DEMO-7") || strings.Contains(strings.ToLower(query), "mutation") {
+		t.Errorf("query %s", query)
+	}
+	if nt := findArgs("nt-fix-export", []string{"me/nt-fix-export"}); slices.ContainsFunc(nt, func(a string) bool { return strings.HasPrefix(a, "named=") }) || len(nt) != 7 {
+		t.Errorf("a no-ticket item searches its stacked PRs only: %q", nt)
+	}
+	if got := ticketBranches(map[string]ledgerRepo{"a": {Branch: "x"}, "b": {Branch: "x"}, "c": {}, "d": {Branch: "w"}, "e": {Branch: "v"}, "f": {Branch: "u"}, "g": {Branch: "t"}}); !slices.Equal(got, []string{"u", "v", "w", "x"}) {
+		t.Errorf("ticketBranches %q", got)
+	}
+}
+
+// GET /api/prs/workspace?find=1 searches GitHub for a ticket's PRs, keeping the search prTTL, and
+// lists what it found that is the ticket's; without find, and in its feedback, the last search that
+// worked counts, asking no GitHub; a failed search says why and keeps what was found before.
+func TestPRWorkspaceFind(t *testing.T) {
+	const (
+		guardPR   = "https://github.com/example/web/pull/60"
+		stackedPR = "https://github.com/example/worker/pull/61"
+	)
+	e := newPRFeedbackEnv(t)
+	searches := 0
+	answer := `{"data": {"rateLimit": {"cost": 1, "remaining": 4800, "resetAt": "2026-10-19T11:00:00Z"},
+  "named": {"nodes": [{"url": "` + guardPR + `", "title": "DEMO-7: Restore the guard", "headRefName": "me/nt-demo7-guard", "baseRefName": "me/DEMO-7"},
+    {"url": "https://github.com/example/web/pull/70", "title": "DEMO-9: names DEMO-7 in its body", "headRefName": "me/DEMO-9", "baseRefName": "main"}, {}]},
+  "stacked0": {"nodes": [{"url": "` + guardPR + `", "title": "DEMO-7: Restore the guard", "headRefName": "me/nt-demo7-guard", "baseRefName": "me/DEMO-7"},
+    {"url": "` + stackedPR + `", "title": "DEMO-9: Polish", "headRefName": "me/DEMO-9-polish", "baseRefName": "me/DEMO-7"}]}}}`
+	fail := false
+	feedback := e.p.run
+	e.p.run = func(ctx context.Context, argv []string) ([]byte, []byte, error) {
+		if !slices.ContainsFunc(argv, func(a string) bool { return strings.HasPrefix(a, "named=") }) {
+			return feedback(ctx, argv)
+		}
+		searches++
+		if !slices.Contains(argv, "stacked0=is:pr is:open archived:false author:@me base:me/DEMO-7") || len(argv) != 9 {
+			t.Errorf("search %q", argv)
+		}
+		if fail {
+			return nil, []byte("error connecting to api.github.com"), errors.New("exit status 1")
+		}
+		return []byte(answer), nil, nil
+	}
+	workspace := func(query string) prWorkspace {
+		t.Helper()
+		rec := call(t, e.mux, "GET", "/api/prs/workspace?"+url.Values{"ws": {e.ws}}.Encode()+query, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", query, rec.Code, rec.Body)
+		}
+		return decode[prWorkspace](t, rec)
+	}
+	all := []string{prWeb, prWorker, stackedPR, guardPR}
+	if got := workspace(""); !slices.Equal(got.PRs, []string{prWeb, prWorker}) || searches != 0 {
+		t.Fatalf("before a search: %q, %d searches", got.PRs, searches)
+	}
+	got := workspace("&find=1")
+	if !slices.Equal(got.PRs, all) || searches != 1 || got.FindErr != "" ||
+		got.Heads[guardPR] != (prHead{Branch: "me/nt-demo7-guard", Base: "me/DEMO-7"}) || got.Heads[prWeb] != (prHead{Branch: "me/DEMO-7"}) {
+		t.Fatalf("find: %+v, %d searches", got, searches)
+	}
+	if rate, _ := e.p.budget(e.clock.now()); rate.Remaining != 4800 {
+		t.Errorf("the search's rate was not noted: %+v", rate)
+	}
+	if got := workspace("&find=1"); !slices.Equal(got.PRs, all) || searches != 1 {
+		t.Errorf("within %s: %q, %d searches", prTTL, got.PRs, searches)
+	}
+	if got := workspace(""); !slices.Equal(got.PRs, all) || searches != 1 {
+		t.Errorf("without find: %q, %d searches", got.PRs, searches)
+	}
+	if got.Recorded = workspace("").Recorded; len(got.Recorded) != 2 {
+		t.Errorf("the announcement lists the recorded PRs alone: %+v", got.Recorded)
+	}
+	e.gh.answer(guardPR, inboxAnswer{stdout: string(prFixture(t, "feedback-web.json"))})
+	e.gh.answer(stackedPR, inboxAnswer{stdout: string(prFixture(t, "feedback-worker.json"))})
+	if a := e.feedback(t, e.ws, ""); len(a.PRs) != 4 || a.PRs[3].URL != guardPR || a.PRs[3].Checkout != filepath.Join(e.ws, "web") || searches != 1 {
+		t.Errorf("feedback of the found PRs: %d PRs, %d searches", len(a.PRs), searches)
+	}
+
+	e.clock.advance(prTTL)
+	fail = true
+	if got := workspace("&find=1"); !slices.Equal(got.PRs, all) || searches != 2 || !strings.Contains(got.FindErr, "api.github.com") {
+		t.Errorf("a failed search: %q %q, %d searches", got.PRs, got.FindErr, searches)
+	}
+	if got := workspace("&find=1"); searches != 2 || got.FindErr == "" {
+		t.Errorf("within %s of a failure: %d searches", prErrTTL, searches)
+	}
+	for _, ws := range []string{e.proj, filepath.Join(e.spaces, "DEMO-404")} {
+		rec := call(t, e.mux, "GET", "/api/prs/workspace?"+url.Values{"ws": {ws}, "find": {"1"}}.Encode(), nil)
+		if got := decode[prWorkspace](t, rec); len(got.PRs) != 0 || searches != 2 {
+			t.Errorf("%s: %+v, %d searches", ws, got, searches)
+		}
+	}
+	if rec := call(t, e.mux, "GET", "/api/prs/workspace?"+url.Values{"ws": {e.ws}, "find": {"maybe"}}.Encode(), nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("find=maybe: %d", rec.Code)
 	}
 }
 
@@ -433,6 +568,29 @@ func TestPRFeedbackRoutes(t *testing.T) {
 		if rec := call(t, e.mux, "GET", target, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", target, rec.Code, rec.Body)
 		}
+	}
+}
+
+// GET /api/prs/feedback with url reads those of the workspace's PRs alone, in its order; a url it
+// does not list, or too many, is refused before gh runs.
+func TestPRFeedbackOfSomePRs(t *testing.T) {
+	e := newPRFeedbackEnv(t)
+	a := e.feedback(t, e.ws, "&"+url.Values{"url": {prWorker}}.Encode())
+	if len(a.PRs) != 1 || a.PRs[0].URL != prWorker || len(a.PRs[0].Items) != 3 || a.PRs[0].Checkout != filepath.Join(e.ws, "worker") || e.gh.calls() != 1 {
+		t.Fatalf("one PR: %+v, %d gh calls", a.PRs, e.gh.calls())
+	}
+	a = e.feedback(t, e.ws, "&"+url.Values{"url": {prWorker, strings.ToUpper(prWeb[:5]) + prWeb[5:]}}.Encode())
+	if len(a.PRs) != 2 || a.PRs[0].URL != prWeb || a.PRs[1].URL != prWorker || e.gh.calls() != 2 {
+		t.Errorf("two PRs, in the workspace's order, worker's kept: %+v, %d gh calls", a.PRs, e.gh.calls())
+	}
+	for _, q := range []url.Values{{"url": {"https://github.com/example/web/pull/99"}}, {"url": slices.Repeat([]string{prWeb}, maxWorkspacePRs+1)}} {
+		q.Set("ws", e.ws)
+		if rec := call(t, e.mux, "GET", "/api/prs/feedback?"+q.Encode(), nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: %d %s", q["url"][0], rec.Code, rec.Body)
+		}
+	}
+	if n := e.gh.calls(); n != 2 {
+		t.Errorf("refusals ran gh: %d calls", n)
 	}
 }
 
@@ -685,7 +843,8 @@ func TestPRFeedbackReadsEveryPageOfThreads(t *testing.T) {
 }
 
 // The workspace's PRs come from the ledger, then from the open PRs of yours the inbox kept, however
-// old, that name the ticket's key and that the ledger records for no other ticket.
+// old, that name the ticket's key and that the ledger records for no other ticket, grouped by head
+// branch.
 func TestPRFeedbackWorkspaceTakesTheInboxsPRs(t *testing.T) {
 	e := newPRFeedbackEnv(t)
 	writeFile(t, filepath.Join(e.tickets, "DEMO-8.json"), `{"key": "DEMO-8", "status": "implementing", "repos": {"api": {"pr": "https://github.com/example/api/pull/50"}}}`)
@@ -698,7 +857,7 @@ func TestPRFeedbackWorkspaceTakesTheInboxsPRs(t *testing.T) {
 	}}
 	ib.mu.Unlock()
 	rec := call(t, e.mux, "GET", "/api/prs/workspace?"+url.Values{"ws": {e.ws}}.Encode(), nil)
-	if got := decode[prWorkspace](t, rec); !slices.Equal(got.PRs, []string{prWeb, prWorker, "https://github.com/example/api/pull/40"}) {
+	if got := decode[prWorkspace](t, rec); !slices.Equal(got.PRs, []string{"https://github.com/example/api/pull/40", prWeb, prWorker}) {
 		t.Errorf("PRs %q", got.PRs)
 	}
 }
@@ -707,7 +866,7 @@ func TestPRFeedbackWorkspaceTakesTheInboxsPRs(t *testing.T) {
 // mutation.
 func TestPRQueriesAreReadOnly(t *testing.T) {
 	for name, q := range map[string]string{"prQuery": prQuery, "prFeedbackQuery": prFeedbackQuery, "prThreadsQuery": prThreadsQuery, "inboxQuery": inboxQuery,
-		"trackSearchQuery": trackSearchQuery} {
+		"trackSearchQuery": trackSearchQuery, "findArgs": strings.TrimPrefix(findArgs("DEMO-7", []string{"me/DEMO-7"})[4], "query=")} {
 		if !strings.HasPrefix(q, "query(") && !strings.HasPrefix(q, "fragment ") || strings.Contains(strings.ToLower(q), "mutation") {
 			t.Errorf("%s is no read-only query: %.60q", name, q)
 		}
@@ -976,6 +1135,24 @@ func TestReviewSendsPRFeedback(t *testing.T) {
 	}
 }
 
+// Send to agent with prs reads those PRs' feedback alone, and sends theirs only.
+func TestReviewSendsOnePRsFeedback(t *testing.T) {
+	e := newReviewEnv(t)
+	gh := e.prFeedbackTicket(t)
+	tc, _ := e.partialTerminals(t)
+	e.listener(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, claudeIdle)
+	res := e.sendPRFeedback(t, map[string]any{"workspace": e.ws, "prs": []string{strings.ToUpper(prWorker[:5]) + prWorker[5:]}, "cols": 100, "rows": 30})
+	if !res.OK || res.Items != 3 || !strings.Contains(res.Prompt, "3 comments on worker#7)") {
+		t.Fatalf("sent: %+v", res)
+	}
+	if r := roundOf(t, e.get(t, e.ws), 1); !slices.Equal(r.PRFeedback, []string{"PRRT_worker_1", "PRRT_worker_2", "PRR_worker_1"}) {
+		t.Errorf("the round: %+v", r)
+	}
+	if gh.calls() != 1 || gh.asked[0] != prWorker {
+		t.Errorf("gh read %q", gh.asked)
+	}
+}
+
 // A round of PR feedback the agent cannot take is queued as any round is, Send Now sends it, and one
 // sent while it waits queues behind it; picked items go, those resolved or unknown are skipped.
 func TestReviewQueuesPRFeedback(t *testing.T) {
@@ -1026,6 +1203,8 @@ func TestReviewPRFeedbackRefusals(t *testing.T) {
 		{"a bad id", map[string]any{"workspace": e.ws, "ids": []string{"PRRT x"}}, http.StatusBadRequest},
 		{"too many ids", map[string]any{"workspace": e.ws, "ids": slices.Repeat([]string{"PRRT_web_1"}, maxFeedbackSend+1)}, http.StatusBadRequest},
 		{"only resolved items", map[string]any{"workspace": e.ws, "ids": []string{"PRRT_web_3", "IC_web_2"}}, http.StatusBadRequest},
+		{"a PR the workspace does not list", map[string]any{"workspace": e.ws, "prs": []string{"https://github.com/example/web/pull/99"}}, http.StatusBadRequest},
+		{"too many PRs", map[string]any{"workspace": e.ws, "prs": slices.Repeat([]string{prWeb}, maxWorkspacePRs+1)}, http.StatusBadRequest},
 	} {
 		if rec := call(t, e.mux, "POST", "/api/reviews/pr-feedback", tc.body); rec.Code != tc.code {
 			t.Errorf("%s: %d %s, want %d", tc.name, rec.Code, rec.Body, tc.code)

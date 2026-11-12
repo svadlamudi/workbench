@@ -202,10 +202,10 @@ test('the markers of a workspace\'s threads, by file: unresolved ones, resolved 
 test('Send to agent sends the ticked comments, else every unresolved one of others, and says how many and to which session', () => {
   const all = u.sendPlan(PRS);
   assert.deepStrictEqual(all, { ids: ['PRRT_worker_1', 'PRRT_worker_2', 'PRR_worker_1', 'PRRT_web_1', 'PRRT_web_2', 'PRRT_web_4', 'PRR_web_2', 'IC_web_1'],
-    ticked: false, n: 8, prs: [{ ref: 'worker#7', n: 3, more: false }, { ref: 'web#12', n: 5, more: false }], again: 0 },
+    ticked: false, n: 8, prs: [{ url: WORKER, ref: 'worker#7', n: 3, more: false }, { url: WEB, ref: 'web#12', n: 5, more: false }], again: 0 },
   'the ids of those it counts go: what GitHub has since does not');
   const ticked = u.sendPlan(PRS, new Set(['PRRT_web_1', 'PRRT_web_3', 'IC_web_3']));
-  assert.deepStrictEqual(ticked, { ids: ['PRRT_web_1', 'IC_web_3'], ticked: true, n: 2, prs: [{ ref: 'web#12', n: 2, more: false }], again: 0 }, 'your own when ticked; a resolved one never');
+  assert.deepStrictEqual(ticked, { ids: ['PRRT_web_1', 'IC_web_3'], ticked: true, n: 2, prs: [{ url: WEB, ref: 'web#12', n: 2, more: false }], again: 0 }, 'your own when ticked; a resolved one never');
   assert.deepStrictEqual(u.sendPlan(PRS, new Set(['PRRT_web_3'])), all, 'only a resolved one ticked: as with none');
   const sent = u.sentRounds([{ n: 2, delivered: 'typed', prFeedback: ['PRRT_worker_1', 'PRR_worker_1'] }, { n: 3, queuedAt: '2026-10-20T15:00:00Z', prFeedback: ['PRR_worker_1'] }, { n: 4 }]);
   assert.deepStrictEqual([...sent], [['PRRT_worker_1', { n: 2, queued: false }], ['PRR_worker_1', { n: 3, queued: true }]], 'the round each went in last');
@@ -377,4 +377,52 @@ test('says what Ready for review did with the ticket in Jira', () => {
   'Jira refusing leaves GitHub as it is');
   assert.deepStrictEqual(u.readyOutcome(answer({ key: 'nt-fix-login', status: 'in-review' }, true), 200, { url: API }),
     { ok: true, text: 'acme/api#189 was ready for review already' }, 'a no-ticket item: nothing in Jira');
+});
+
+// A workspace's PRs group by head branch in the server's order, each group with the branches its PRs
+// merge into; a PR of no known branch groups under ''. GET /api/prs takes them in chunks.
+test('groupsOf groups PRs by head branch, chunks cuts a list', () => {
+  const A = 'https://github.com/example/api/pull/40', G = 'https://github.com/example/web/pull/60', C = 'https://github.com/example/app/pull/61';
+  const ws = { heads: { [A]: { branch: 'me/DEMO-7' }, [WEB]: { branch: 'me/DEMO-7', base: 'main' }, [G]: { branch: 'me/nt-guard', base: 'me/DEMO-7' }, [C]: { branch: 'me/nt-guard', base: 'main' } } };
+  assert.deepStrictEqual(u.groupsOf(ws, [A, WEB, G, C, WORKER]), [
+    { branch: 'me/DEMO-7', bases: ['main'], prs: [A, WEB] },
+    { branch: 'me/nt-guard', bases: ['me/DEMO-7', 'main'], prs: [G, C] },
+    { branch: '', bases: [], prs: [WORKER] },
+  ]);
+  assert.deepStrictEqual(u.groupsOf(null, [WEB, WORKER]), [{ branch: '', bases: [], prs: [WEB, WORKER] }], 'no heads: one group');
+  assert.deepStrictEqual(u.groupsOf(ws, []), []);
+  assert.deepStrictEqual(u.chunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepStrictEqual(u.chunks([], 20), []);
+});
+
+// A PR's own Get feedback puts its answer beside the feedback read before: that PR's anew, the
+// others' kept, in the workspace's order, one it no longer lists left out, fetchedAt the earliest.
+test('mergeFeedback puts a PR\'s feedback beside the others\'', () => {
+  const GONE = 'https://github.com/example/old/pull/1';
+  const was = { workspace: WS, kind: 'ticket', key: 'DEMO-7', fetchedAt: '2026-10-20T14:00:00Z', rate: { remaining: 4000 },
+    prs: [{ url: WEB, fetchedAt: '2026-10-20T14:00:00Z', items: [] }, { url: GONE, fetchedAt: '2026-10-20T13:00:00Z', items: [] }] };
+  const answer = { workspace: WS, kind: 'ticket', key: 'DEMO-7', fetchedAt: '2026-10-20T15:00:00Z', rate: { remaining: 3990 }, prs: [{ url: WORKER, fetchedAt: '2026-10-20T15:00:00Z', items: [{ id: 'x' }] }] };
+  const got = u.mergeFeedback(was, answer, [WORKER, WEB]);
+  assert.deepStrictEqual(got.prs.map(p => p.url), [WORKER, WEB]);
+  assert.deepStrictEqual([got.fetchedAt, got.rate.remaining, got.key], ['2026-10-20T14:00:00Z', 3990, 'DEMO-7']);
+  const anew = u.mergeFeedback(got, { ...answer, prs: [{ url: WEB, fetchedAt: '2026-10-20T16:00:00Z', items: [{ id: 'y' }] }] }, [WORKER, WEB]);
+  assert.deepStrictEqual(anew.prs.map(p => p.items[0].id), ['x', 'y'], 'read anew, the other kept');
+  assert.strictEqual(anew.fetchedAt, '2026-10-20T15:00:00Z');
+  const first = u.mergeFeedback(null, answer, [WEB, WORKER]);
+  assert.deepStrictEqual([first.prs.length, first.fetchedAt, first.workspace], [1, '2026-10-20T15:00:00Z', WS], 'nothing read before');
+});
+
+// Select all ticks the unresolved comments of others of the PRs it is over; once every one is ticked
+// it is Deselect all, which unticks every unresolved one there, yours too, leaving other PRs' ticks.
+test('pickAll and togglePicks select and deselect a PR\'s comments, or every PR\'s', () => {
+  const a = { url: WEB, items: [{ id: 'a1' }, { id: 'a2', mine: true }, { id: 'a3', resolved: true }] }, b = { url: WORKER, items: [{ id: 'b1' }] };
+  assert.deepStrictEqual(u.pickAll([a]), { ids: ['a1'], all: false, n: 1, clear: ['a1', 'a2'] });
+  const one = u.togglePicks([a], new Set(['b1']));
+  assert.deepStrictEqual([...one], ['b1', 'a1'], 'a PR\'s Select all keeps the other PR\'s ticks');
+  assert.strictEqual(u.pickAll([a], one).all, true);
+  assert.deepStrictEqual([...u.togglePicks([a], new Set([...one, 'a2']))], ['b1'], 'Deselect all unticks yours too, there alone');
+  assert.deepStrictEqual([...u.togglePicks([a, b], new Set(['a1']))].sort(), ['a1', 'b1'], 'across PRs, Select all while some are ticked ticks the rest');
+  assert.deepStrictEqual([...u.togglePicks([a, b], new Set(['a1', 'b1']))], [], 'and once all are, unticks them');
+  assert.deepStrictEqual(u.pickAll([{ url: WEB, items: [{ id: 'x', mine: true }] }]), { ids: [], all: false, n: 0, clear: ['x'] }, 'nothing of others: nothing to tick');
+  assert.strictEqual(u.pickAll(null).n, 0);
 });

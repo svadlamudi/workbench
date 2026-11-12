@@ -183,7 +183,7 @@ func (rv *reviews) createDoc(w http.ResponseWriter, req reviewRequest, ws string
 		httpErr(w, http.StatusBadRequest, err)
 		return
 	}
-	c := reviewComment{Kind: commentDoc, Start: start, End: end, Anchor: anchor, Doc: d, Body: body, Status: reviewDraft}
+	c := reviewComment{Kind: commentDoc, Start: start, End: end, Anchor: anchor, Doc: d, Body: body, Author: req.Author, Status: reviewDraft}
 	if at, to, text, found := docLocate(lines, start, anchor, ""); found {
 		c.Start, c.End, c.Anchor, c.Doc.Heading = at, to, text, docHeading(lines, at)
 	} else {
@@ -692,7 +692,7 @@ func supersedes(reports []qaReport, run int, delivered time.Time) bool {
 // the passage, and the comment.
 func feedbackDocComment(c reviewComment, round, latestQA int) []string {
 	d := c.Doc
-	var notes []string
+	notes := authorNote(c)
 	if d.Heading != "" {
 		notes = append(notes, "Under "+d.Heading+".")
 	}

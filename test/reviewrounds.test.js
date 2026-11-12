@@ -549,3 +549,13 @@ test('words where a comment on a capture is: its spot in pixels, and its frame o
   assert.deepStrictEqual([r.frameLabel({ frame: 0 }), r.frameLabel({}), r.frameLabel({ time: 0 })], ['Frame 0', '', '0:00.0']);
   assert.deepStrictEqual([0, 4.2, 4.25, 64.25, 600, -1].map(r.clockText), ['0:00.0', '0:04.2', '0:04.3', '1:04.3', '10:00.0', '0:00.0']);
 });
+
+test('passes over an agent\'s rounds, which neither cover nor approve files for the reviewer', () => {
+  const agent = { n: 2, verdict: 'changes', delivered: 'typed', author: 'reviewer', comments: ['x'] };
+  const st = { key: 'PROJ-1003', round: 3, comments: [], edited: [], rounds: [{ n: 1, verdict: 'changes', delivered: 'typed', scope: { repos: ['web'] } }, agent] };
+  assert.deepStrictEqual(r.restAfter(st, { repos: ['worker'] }, GROUPS), [], 'web is still under review since round 1');
+  const scoped = { ...st, rounds: [st.rounds[0], { ...agent, scope: { repos: ['worker'] } }] };
+  assert.deepStrictEqual(r.restAfter(scoped, { files: ['web/main.go'] }, GROUPS), [{ repo: 'worker', files: 2 }], 'an agent\'s scope covers none of the reviewer\'s files');
+  const approvals = { ...st, rounds: [{ n: 1, verdict: 'approved', delivered: 'typed', scope: { repos: ['worker'] } }, agent] };
+  assert.strictEqual(r.approvalLines(approvals, { scope: { repos: ['web'] }, groups: GROUPS, repoAt })[1].text, NOTHING_LEFT, 'worker was approved before the agent\'s round');
+});

@@ -1488,7 +1488,7 @@ func TestReviewStoreKeepsDocComments(t *testing.T) {
 	e.plan(t, demoPlanName, demoPlan)
 	c := e.comment(t, e.docBody(map[string]any{"quote": "Println"}, 19, 19, "Println where?"))
 	e.lineComment(t, "Log once.")
-	if _, _, _, err := e.rv.recordChanges(e.ws, "DEMO-7", false, "", &reviewScope{Plan: true}, nil); err != nil {
+	if _, _, _, err := e.rv.recordChanges(e.ws, "DEMO-7", false, "", "", &reviewScope{Plan: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	data := readText(t, e.rv.file(e.ws))

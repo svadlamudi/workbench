@@ -112,8 +112,8 @@ func TestWriteCardAppliesOnce(t *testing.T) {
 
 // A write applies a card the query names, of a conversation whose scope offers it, else it is refused
 // before anything runs: no card named (400), a conversation not kept (404), a ref naming no answer of
-// it (400), a task space's or a question's (400), or a card dismissed (409). Where the Agent tab is
-// off, no card can name one (503).
+// it (400), a task space's (400), or a card dismissed (409); a question's card applies. Where the
+// Agent tab is off, no card can name one (503).
 func TestWriteCardRefusals(t *testing.T) {
 	e, log := newJiraWriteEnv(t)
 	body := map[string]any{"key": "DEMO-11", "body": "Looks good"}
@@ -138,7 +138,6 @@ func TestWriteCardRefusals(t *testing.T) {
 		{"/api/jira/comment?conv=" + board.conv + "&ref=abc", http.StatusBadRequest, "bad ref"},
 		{"/api/jira/comment?conv=" + board.conv + "&ref=0123abcd.0", http.StatusBadRequest, "no proposal of this conversation"},
 		{"/api/jira/comment?conv=" + task.conv + "&ref=" + task.ref, http.StatusBadRequest, "proposes no jira_comment"},
-		{"/api/jira/comment?conv=" + question.conv + "&ref=" + question.ref, http.StatusBadRequest, "proposes no jira_comment"},
 		{"/api/jira/comment?conv=" + dismissed.conv + "&ref=" + dismissed.ref, http.StatusConflict, "this card was dismissed"},
 	} {
 		rec := call(t, e.mux, "POST", c.route, body)
@@ -148,6 +147,9 @@ func TestWriteCardRefusals(t *testing.T) {
 	}
 	if calls := standInCalls(t, log); len(calls) != 0 {
 		t.Errorf("twg ran: %q", argsOf(calls))
+	}
+	if rec := call(t, e.mux, "POST", "/api/jira/comment?conv="+question.conv+"&ref="+question.ref, body); rec.Code != http.StatusOK {
+		t.Errorf("a question's card: %d %s", rec.Code, rec.Body)
 	}
 	a := agentsOf(e.srv)
 	agentsBySrv.Delete(e.srv)

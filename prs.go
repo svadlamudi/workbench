@@ -138,17 +138,19 @@ type prOps struct {
 
 	statuses *prCache[prStatus]   // GET /api/prs's rows
 	feedback *prCache[prFeedback] // the PRs' review feedback
+	found    *prCache[prFound]    // the searches for tickets' PRs (prfind.go), by findKey
 
-	mu       sync.Mutex
-	rate     inboxRate       // GitHub's budget, as the last feedback query reported it
-	readying map[string]bool // the PRs the PRs tab's Ready for review is marking, by address in lower case
+	mu        sync.Mutex
+	rate      inboxRate          // GitHub's budget, as the last feedback query reported it
+	lastFound map[string]prFound // what the last search that worked found, by findKey
+	readying  map[string]bool    // the PRs the PRs tab's Ready for review is marking, by address in lower case
 
 	ledgerMu sync.Mutex
 	ledger   ledger
 }
 
 func newPROps(o *ticketOps) *prOps {
-	p := &prOps{o: o, now: time.Now, ttl: prTTL, errTTL: prErrTTL, timeout: prTimeout, slots: make(chan struct{}, prWorkers), readying: map[string]bool{}}
+	p := &prOps{o: o, now: time.Now, ttl: prTTL, errTTL: prErrTTL, timeout: prTimeout, slots: make(chan struct{}, prWorkers), readying: map[string]bool{}, lastFound: map[string]prFound{}}
 	p.run = p.runGH
 	p.statuses = newPRCache(p, p.query, func(pr prStatus) bool { return pr.Error != "" }, func(url string, err error) prStatus {
 		pr := prRowOf(url)
@@ -159,6 +161,9 @@ func newPROps(o *ticketOps) *prOps {
 		f := feedbackRowOf(url)
 		f.Error, f.FetchedAt = "gave up waiting for gh: "+err.Error(), rfc3339(p.now())
 		return f
+	})
+	p.found = newPRCache(p, p.queryFound, func(f prFound) bool { return f.Error != "" }, func(_ string, err error) prFound {
+		return prFound{Error: "gave up waiting for gh: " + err.Error()}
 	})
 	return p
 }

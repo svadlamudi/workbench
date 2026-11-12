@@ -553,6 +553,15 @@ const reviewutil = (() => {
 
   const STATUS = { draft: 'Draft', submitted: 'Submitted', outdated: 'Outdated', resolved: 'Resolved' };
   const statusLabel = st => STATUS[st] || String(st || '');
+
+  // AGENT_NAME is the name of an agent that wrote a comment or a round, as the server takes it
+  // (`workbench review --author`); the person using Workbench writes with none.
+  const AGENT_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+  // authorOf is the agent that wrote a comment or a round (its author), '' for the person using
+  // Workbench, and for a name the server would not have taken; authorLabel words it for the chip
+  // its card shows, "reviewer · agent", '' for the person's own.
+  const authorOf = x => { const a = String((x && x.author) || ''); return AGENT_NAME.test(a) ? a : ''; };
+  const authorLabel = x => (authorOf(x) ? `${authorOf(x)} · agent` : '');
   const byCreated = (x, y) => (String(x.created || '') < String(y.created || '') ? -1 : String(x.created || '') > String(y.created || '') ? 1 : 0);
   // isOpen: a comment not resolved; isDraft: one not submitted yet (round 0), outdated or not.
   const isOpen = c => !!c && c.status !== 'resolved';
@@ -638,10 +647,11 @@ const reviewutil = (() => {
   const fromGitHub = r => list(r && r.prFeedback).length > 0;
 
   // pendingRound is a review's last round when it asked for changes and its prompt did not go out (no
-  // session took it, or it waits in the queue), unless it came from GitHub; null otherwise.
+  // session took it, or it waits in the queue), unless it came from GitHub or an agent wrote it (its
+  // author: a submit of the person's never sends an agent's round again in its place); null otherwise.
   function pendingRound(st) {
     const rounds = list(st && st.rounds), last = rounds[rounds.length - 1];
-    return last && last.verdict === VERDICT_CHANGES && !last.delivered && !fromGitHub(last) ? last : null;
+    return last && last.verdict === VERDICT_CHANGES && !last.delivered && !fromGitHub(last) && !last.author ? last : null;
   }
 
   // isNew reports whether a comment is this round's to send as new feedback: a draft, or an outdated
@@ -711,21 +721,22 @@ const reviewutil = (() => {
   }
 
   // roundsTip lists the rounds of a review so far, for the Changes view's review bar's tooltip: what
-  // each covered and how it went, a round from GitHub counting its comments as GitHub's. A round
-  // asking for changes whose prompt reached no session is not sent yet, and goes again (one from
-  // GitHub with Send to agent); a queued one, an approval too, goes once the agent can take it, with
-  // why its last try failed; a ticket's approval neither sent nor queued is not sent, its prompt left
-  // to paste. repoName names a repo, when words a round's time.
+  // each covered, the agent that wrote it, and how it went, a round from GitHub counting its comments
+  // as GitHub's. A round asking for changes whose prompt reached no session is not sent yet, and goes
+  // again (one from GitHub with Send to agent, an agent's with its own submit); a queued one, an
+  // approval too, goes once the agent can take it, with why its last try failed; a ticket's approval
+  // neither sent nor queued is not sent, its prompt left to paste. repoName names a repo, when words a
+  // round's time.
   function roundsTip(st, repoName = r => r, when = ms => new Date(ms).toLocaleString()) {
     const rounds = list(st && st.rounds);
     if (!rounds.length) return `Round ${(st && st.round) || 1}: no review submitted yet`;
     const pending = pendingRound(st), ticket = !!(st && st.key);
     return rounds.map(r => {
       const gh = fromGitHub(r), n = gh ? list(r.prFeedback).length : list(r.comments).length, at = Date.parse(r.submitted || ''), queued = !r.delivered && !!r.queuedAt;
-      const approved = r.verdict === VERDICT_APPROVED, covers = r.scope ? scopeText(r.scope, repoName) : '';
+      const approved = r.verdict === VERDICT_APPROVED, covers = r.scope ? scopeText(r.scope, repoName) : '', by = authorOf(r);
       const verdict = approved ? `approved${covers ? ` (covers ${covers})` : ''}${queued ? ', queued' : ticket && !r.delivered ? ', not sent' : ''}`
-        : queued ? 'changes requested, queued' : r === pending || (gh && !r.delivered) ? 'changes requested, not sent yet' : 'changes requested';
-      return `Round ${r.n}${covers && !approved ? ` (${covers})` : ''}: ${verdict}${Number.isNaN(at) ? '' : ', ' + when(at)}`
+        : queued ? 'changes requested, queued' : r === pending || ((gh || r.author) && !r.delivered) ? 'changes requested, not sent yet' : 'changes requested';
+      return `Round ${r.n}${covers && !approved ? ` (${covers})` : ''}${by ? `, by ${authorLabel(r)}` : ''}: ${verdict}${Number.isNaN(at) ? '' : ', ' + when(at)}`
         + `${n ? ` · ${n} comment${n === 1 ? '' : 's'}${gh ? ' from GitHub' : ''}` : ''}${queued && r.lastError ? `\n  last try: ${r.lastError}` : ''}`;
     }).join('\n');
   }
@@ -850,16 +861,19 @@ const reviewutil = (() => {
   // coveringAll reports whether a round's scope covers every file, which ends the walk back of
   // restAfter and unapproved: none, or all of the code.
   const coveringAll = r => !r.scope || !!r.scope.code;
+  // passedOver reports whether a round is none of the reviewer's own walk through the changes: one
+  // from GitHub, or one an agent sent (its author), which neither covers nor approves files for them.
+  const passedOver = r => fromGitHub(r) || !!r.author;
 
   // restAfter lists by repo the changed files a round of scope leaves being reviewed, as the server
   // tells the agent: those neither it nor a round with a scope, of either verdict, sent since the last
-  // that covered every file (a round without a scope, or of all the code; the rounds from GitHub cover
-  // none, and are passed over) covers. [{repo, files}]; none for a round covering every file, or none
-  // of them (the plan, the captures, the reports alone).
+  // that covered every file (a round without a scope, or of all the code; the rounds from GitHub and
+  // the agents' cover none, and are passed over: passedOver) covers. [{repo, files}]; none for a round
+  // covering every file, or none of them (the plan, the captures, the reports alone).
   function restAfter(st, scope, groups) {
     if (!namesFiles(scope)) return [];
     const scopes = [scope], rounds = list(st && st.rounds);
-    for (let i = rounds.length - 1; i >= 0 && rounds[i] && (!coveringAll(rounds[i]) || fromGitHub(rounds[i])); i--) if (rounds[i].scope) scopes.push(rounds[i].scope);
+    for (let i = rounds.length - 1; i >= 0 && rounds[i] && (!coveringAll(rounds[i]) || passedOver(rounds[i])); i--) if (rounds[i].scope && !passedOver(rounds[i])) scopes.push(rounds[i].scope);
     const out = [];
     for (const g of list(groups)) {
       const n = groupFiles(g).filter(f => !scopes.some(sc => inScope(sc, f.rel, () => g.repo))).length;
@@ -914,8 +928,8 @@ const reviewutil = (() => {
     return [...at].sort((x, y) => x[0] - y[0]).map(([line, cs]) => ({ line, kind: cs.some(isDraft) ? 'draft' : 'open', comments: cs.sort(byCreated) }));
   }
 
-  // markerHover is a marker's hover: each comment's status, lines and Markdown.
-  const markerHover = cs => list(cs).map(c => `**${statusLabel(c.status)}** · ${lineLabel(c.start, c.end)}${commentSide(c.side) === 'old' ? ' (base)' : ''}\n\n${String(c.body || '').trim()}`).join('\n\n---\n\n');
+  // markerHover is a marker's hover: each comment's status, lines, agent author and Markdown.
+  const markerHover = cs => list(cs).map(c => `**${statusLabel(c.status)}** · ${lineLabel(c.start, c.end)}${commentSide(c.side) === 'old' ? ' (base)' : ''}${authorOf(c) ? ` · ${authorLabel(c)}` : ''}\n\n${String(c.body || '').trim()}`).join('\n\n---\n\n');
 
   // reviewStart is where reviewing a workspace begins: the first file of the change set with a draft
   // or submitted comment on its lines, at its first one, else the first file. {path, rel, comment} or
@@ -1177,14 +1191,14 @@ const reviewutil = (() => {
 
   // unapproved counts the changed files of groups an approval of scope leaves not approved: those it
   // does not cover whose newest round with a scope since the last covering every file (restAfter's
-  // walk, passing over the rounds from GitHub) asked for changes, or that no such round covers.
+  // walk, passing over the rounds from GitHub and the agents') asked for changes, or that no such round covers.
   function unapproved(st, scope, groups) {
     const rounds = list(st && st.rounds), approved = new Map();
     const files = list(groups).flatMap(g => groupFiles(g).map(f => ({ rel: f.rel, repo: g.repo })));
     const decide = (sc, ok) => { for (const f of files) if (!approved.has(f.rel) && inScope(sc, f.rel, () => f.repo)) approved.set(f.rel, ok); };
     decide(scope, true);
-    for (let i = rounds.length - 1; i >= 0 && rounds[i] && (!coveringAll(rounds[i]) || fromGitHub(rounds[i])); i--) {
-      if (rounds[i].scope) decide(rounds[i].scope, rounds[i].verdict === VERDICT_APPROVED);
+    for (let i = rounds.length - 1; i >= 0 && rounds[i] && (!coveringAll(rounds[i]) || passedOver(rounds[i])); i--) {
+      if (rounds[i].scope && !passedOver(rounds[i])) decide(rounds[i].scope, rounds[i].verdict === VERDICT_APPROVED);
     }
     return files.filter(f => !approved.get(f.rel)).length;
   }
@@ -1349,7 +1363,7 @@ const reviewutil = (() => {
     spanOf, kindOf, anchorLine, spanAt, stepSpan, firstSpan, mapLine, anchors, revertedLines, runSpans, touches, mapRuns, spanStates, counts,
     countText, changeSet, fileText, stepFile, pendingFile, viewOf, eolName, sizeText, banners, baseHeader, reviewKey, modeKey, editRefusal, kbd,
     commentSide, diffSide, spanLines, changeTarget, changeRef, selectionLines, lineLabel, spanHeader, hunkText, unifiedDiff, runSpan, runAt, runDiff,
-    editorTarget, statusLabel, isOpen, isDraft, isNew, fileComments, zoneAfter, commentCounts, kindsText, barText, pendingRound, nextRound, commentMarks, markerHover,
+    editorTarget, statusLabel, AGENT_NAME, authorOf, authorLabel, isOpen, isDraft, isNew, fileComments, zoneAfter, commentCounts, kindsText, barText, pendingRound, nextRound, commentMarks, markerHover,
     reviewStart, mergeComment, dropComment, submitPlan, planText, filesText, conflictText, submitOutcome, sendNowOutcome, repoOf, inScope, covers, namesFiles, leavesCode,
     sameScope, queuedRounds, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
     CODE_LEFT_OUT, restAfter, restText, repoProgress, VERDICT_CHANGES, VERDICT_APPROVED, VERDICT_APPROVE, COVERS_ALL, COVERS_REPO, COVERS_FILES, UPDATE_AMEND,

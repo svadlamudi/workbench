@@ -4,25 +4,27 @@ package main
 
 // prfeedback.go: what reviewers said on GitHub of a workspace's pull requests, for its PRs tool, and
 // Send to agent, which hands it to the ticket's session as a review round.
-//   - GET /api/prs/workspace?ws= names the workspace's PRs without asking GitHub (workspacePRs): a
-//     ticket's space, <spaces_dir>/<KEY>, has those its ledger entry records and, for a Jira key,
-//     the open PRs of yours the inbox kept that name it; a PR space its own; another workspace none.
-//     A ticket's space also names its title and the PRs its ledger entry records, by repo, which the
-//     PR announcement copies (pr_announce).
-//   - GET /api/prs/feedback?ws=[&fresh=1] reads each of them with read-only `gh api graphql`
+//   - GET /api/prs/workspace?ws=[&find=1] names the workspace's PRs (workspacePRs): a ticket's
+//     space, <spaces_dir>/<KEY>, has those its ledger entry records, the open PRs of yours the inbox
+//     kept and the last search on GitHub found (prfind.go) that are its ticket's (workspaceMatcher),
+//     grouped by head branch; a PR space its own; another workspace none. Only find asks GitHub: it
+//     searches again for a ticket's PRs, unless the last search is good still. A ticket's space also
+//     names its title and the PRs its ledger entry records, by repo, which the PR announcement
+//     copies (pr_announce).
+//   - GET /api/prs/feedback?ws=[&url=…][&fresh=1] reads each of them, or those url names, with read-only `gh api graphql`
 //     queries through the PR routes' runner, slots and timeout (prs.go): its review threads, a page
 //     a query, its review summaries with a body and its conversation comments, as items, kept prTTL
 //     (a failure prErrTTL) unless fresh. A thread's file is placed in the workspace: the worktree
 //     the ledger records for its repo, else <workspace>/<repo>. A PR that cannot be read says why in
 //     words; with fewer than inboxRateFloor points of GitHub's budget left, as a query or the
 //     inbox's fetch reported it, none is read until it resets.
-//   - POST /api/reviews/pr-feedback {workspace, ids?, cols?, rows?}, Send to agent, writes the
-//     unresolved items picked, or of others, as a review round's feedback file and sends it as a
+//   - POST /api/reviews/pr-feedback {workspace, ids?, prs?, cols?, rows?}, Send to agent, writes the
+//     unresolved items picked, or of others, of the PRs prs names or all, as a review round's feedback file and sends it as a
 //     round asking for changes goes (reviews.go): into the ticket's session, or queued until it can
 //     take it, then Send Now and the dispatcher.
 //
 // The routes that read GitHub answer 503 while GitHub is off (errGitHubOff); GET /api/prs/workspace,
-// which reads no GitHub, still names the PRs the ledger records.
+// which then reads no GitHub, find or not, still names the PRs the ledger records.
 //
 // Nothing here writes to GitHub: no reply, no resolve, no review, no PR edit, and the round tells the
 // agent to write nothing there either. The items' words are the reviewers': the page renders them
@@ -131,13 +133,15 @@ const prThreadsQuery = `query($owner: String!, $repo: String!, $number: Int!, $a
 // ticket's as its ledger entry has them, a PR space's worktree; entry is a ticket space's ledger
 // entry.
 type prWorkspace struct {
-	Path     string       `json:"workspace"`
-	Kind     string       `json:"kind"`    // prWorkspaceTicket, prWorkspacePR, or "" for a workspace of no PRs
-	Key      string       `json:"key"`     // a ticket space's ticket
-	Title    string       `json:"title"`   // the ticket's title (ticketTitle), which the PR announcement names it by
-	Session  string       `json:"session"` // the ticket's Claude session in the terminals, which Send to agent goes to; "" for none, when a send resumes its conversation or starts one
-	PRs      []string     `json:"prs"`
-	Recorded []prRecorded `json:"recorded"` // the PRs the ticket's ledger entry records (recordedPRs), which the PR announcement lists
+	Path     string            `json:"workspace"`
+	Kind     string            `json:"kind"`    // prWorkspaceTicket, prWorkspacePR, or "" for a workspace of no PRs
+	Key      string            `json:"key"`     // a ticket space's ticket
+	Title    string            `json:"title"`   // the ticket's title (ticketTitle), which the PR announcement names it by
+	Session  string            `json:"session"` // the ticket's Claude session in the terminals, which Send to agent goes to; "" for none, when a send resumes its conversation or starts one
+	PRs      []string          `json:"prs"`
+	Heads    map[string]prHead `json:"heads"`               // the head and base branch of each PR where known, by address
+	Recorded []prRecorded      `json:"recorded"`            // the PRs the ticket's ledger entry records (recordedPRs), which the PR announcement lists
+	FindErr  string            `json:"findError,omitempty"` // why find could not search GitHub
 	repos    map[string]ledgerRepo
 	entry    ledgerTicket
 }
@@ -212,26 +216,39 @@ type prFeedbackAnswer struct {
 
 // ---- the routes
 
-// handleWorkspace is GET /api/prs/workspace?ws=: the workspace's PRs (workspacePRs), for its PRs
-// tool, read from the ledger, the inbox's last fetch and a PR space's marker, never from GitHub; and
+// handleWorkspace is GET /api/prs/workspace?ws=&find=1: the workspace's PRs (workspacePRs), for its
+// PRs tool, read from the ledger, the inbox's last fetch, the last search for its ticket's PRs and a
+// PR space's marker, find searching GitHub again first (prOps.find) while GitHub is on; and
 // a ticket's space's Claude session (claudeSession), and its title (ticketTitle) and the PRs its
 // ledger entry records (recordedPRs), which the PR announcement copies.
 func (p *prOps) handleWorkspace(w http.ResponseWriter, r *http.Request) {
-	ws, err := prWorkspacePath(r.URL.Query().Get("ws"))
+	q := r.URL.Query()
+	ws, err := prWorkspacePath(q.Get("ws"))
+	find := false
+	if err == nil {
+		find, err = boolValue(q, "find")
+	}
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err)
 		return
 	}
+	findErr := ""
+	if find && p.o.s.cfg.githubOn() {
+		if t, _ := p.workspaceOf(ws); t.Kind == prWorkspaceTicket {
+			findErr = p.find(r.Context(), t).Error
+		}
+	}
 	out := p.workspacePRsOf(ws)
+	out.FindErr = findErr
 	if out.Kind == prWorkspaceTicket {
 		out.Session, out.Title, out.Recorded = p.o.claudeSession(out.Key), p.ticketTitle(out.entry), recordedPRs(out.repos)
 	}
 	writeJSON(w, out)
 }
 
-// handleFeedback is GET /api/prs/feedback?ws=&fresh=1: the review feedback of the workspace's PRs
-// (prFeedbackAnswer), fresh reading them again whatever was kept; 503 while GitHub is off (prs.go's
-// gh).
+// handleFeedback is GET /api/prs/feedback?ws=&url=…&fresh=1: the review feedback of the workspace's
+// PRs, or of those url names, each one of them (prFeedbackAnswer), fresh reading them again whatever
+// was kept; 400 for a url the workspace does not list, 503 while GitHub is off (prs.go's gh).
 func (p *prOps) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	ws, err := prWorkspacePath(q.Get("ws"))
@@ -239,11 +256,19 @@ func (p *prOps) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		fresh, err = boolValue(q, "fresh")
 	}
+	if err == nil && len(q["url"]) > maxWorkspacePRs {
+		err = fmt.Errorf("name at most %d pull requests", maxWorkspacePRs)
+	}
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, p.workspaceFeedback(r.Context(), ws, fresh))
+	a, err := p.workspaceFeedback(r.Context(), ws, q["url"], fresh)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, a)
 }
 
 // prWorkspacePath checks a workspace from a request: an absolute path, cleaned.
@@ -254,13 +279,25 @@ func prWorkspacePath(ws string) (string, error) {
 	return filepath.Clean(ws), nil
 }
 
-// workspaceFeedback reads the feedback of a workspace's PRs, all at once (each in a PR slot), and
-// places their threads in the workspace.
-func (p *prOps) workspaceFeedback(ctx context.Context, path string, fresh bool) prFeedbackAnswer {
+// workspaceFeedback reads the feedback of a workspace's PRs, or of those only (each of them one of
+// its PRs, in any case), all at once (each in a PR slot), in the workspace's order, and places their
+// threads in the workspace.
+func (p *prOps) workspaceFeedback(ctx context.Context, path string, only []string, fresh bool) (prFeedbackAnswer, error) {
 	w := p.workspacePRsOf(path)
-	out := prFeedbackAnswer{Workspace: path, Kind: w.Kind, Key: w.Key, PRs: make([]prFeedback, len(w.PRs))}
+	prs := w.PRs
+	if len(only) > 0 {
+		for _, u := range only {
+			if !slices.ContainsFunc(w.PRs, func(x string) bool { return strings.EqualFold(x, u) }) {
+				return prFeedbackAnswer{}, fmt.Errorf("%.200q is not one of this workspace's pull requests", u)
+			}
+		}
+		prs = slices.DeleteFunc(slices.Clone(w.PRs), func(x string) bool {
+			return !slices.ContainsFunc(only, func(u string) bool { return strings.EqualFold(x, u) })
+		})
+	}
+	out := prFeedbackAnswer{Workspace: path, Kind: w.Kind, Key: w.Key, PRs: make([]prFeedback, len(prs))}
 	var wg sync.WaitGroup
-	for i, u := range w.PRs {
+	for i, u := range prs {
 		wg.Go(func() {
 			f := p.getFeedback(ctx, u, fresh)
 			f.Checkout = prCheckout(path, w.repos, u)
@@ -273,7 +310,7 @@ func (p *prOps) workspaceFeedback(ctx context.Context, path string, fresh bool) 
 		out.FetchedAt = inboxEarlier(out.FetchedAt, f.FetchedAt)
 	}
 	out.Rate, _ = p.budget(p.now())
-	return out
+	return out, nil
 }
 
 // ---- a workspace's PRs
@@ -285,7 +322,11 @@ func (p *prOps) workspacePRsOf(path string) prWorkspace {
 	if w.Kind == prWorkspaceTicket && !isNoTicketKey(w.Key) {
 		mine = inboxMineKept(p.o.s)
 	}
-	w.PRs = workspacePRs(w, mine, claims)
+	var found []prFoundPR
+	if w.Kind == prWorkspaceTicket {
+		found = p.keptFound(w)
+	}
+	w.PRs, w.Heads = workspacePRs(w, mine, found, claims)
 	return w
 }
 
@@ -293,7 +334,7 @@ func (p *prOps) workspacePRsOf(path string) prWorkspace {
 // of a ticket the ledger has, with its repos and the ticket of each PR the ledger records (claims,
 // by address in lower case); a PR space, with its worktree and PR; else a workspace of no PRs.
 func (p *prOps) workspaceOf(path string) (prWorkspace, map[string]string) {
-	w := prWorkspace{Path: path, PRs: []string{}, Recorded: []prRecorded{}}
+	w := prWorkspace{Path: path, PRs: []string{}, Heads: map[string]prHead{}, Recorded: []prRecorded{}}
 	spaces := filepath.Clean(p.o.s.cfg.spacesDir())
 	if filepath.Dir(path) != spaces {
 		return w, nil
@@ -360,33 +401,59 @@ func (p *prOps) ledgerTickets() []ledgerTicket {
 	return tickets
 }
 
-// workspacePRs lists the pull requests of a workspace, by address, as its PRs tool shows them: a
-// ticket's space has those its ledger entry records, by repo, and for a Jira key the open PRs of
-// yours (mine, the inbox's) whose head branch or title names it (trackMatcher, claims being the
-// ticket of each PR the ledger records); a no-ticket item has its recorded PRs only; a PR space its
-// own; another workspace none. Each is listed once, at most maxPRs.
-func workspacePRs(w prWorkspace, mine []inboxRow, claims map[string]string) []string {
-	out := []string{}
-	add := func(u string) {
-		if len(out) < maxPRs && validPRURL(u) && !slices.ContainsFunc(out, func(x string) bool { return strings.EqualFold(x, u) }) {
-			out = append(out, u)
+// workspacePRs lists the pull requests of a workspace, by address, as its PRs tool shows them, with
+// the head and base branch of each where known: a ticket's space has those its ledger entry records,
+// by repo, and the open PRs of yours, the inbox's (mine) and those the last search found (found),
+// that are its ticket's (workspaceMatcher, claims being the ticket of each PR the ledger records); a
+// PR space its own; another workspace none. Each is listed once, grouped by head branch (orderPRs),
+// at most maxWorkspacePRs.
+func workspacePRs(w prWorkspace, mine []inboxRow, found []prFoundPR, claims map[string]string) ([]string, map[string]prHead) {
+	out, heads := []string{}, map[string]prHead{}
+	add := func(u string, h prHead) {
+		if !validPRURL(u) {
+			return
 		}
+		i := slices.IndexFunc(out, func(x string) bool { return strings.EqualFold(x, u) })
+		if i < 0 {
+			out = append(out, u)
+		} else {
+			u = out[i]
+		}
+		was := heads[u]
+		heads[u] = prHead{Branch: cmp.Or(was.Branch, h.Branch), Base: cmp.Or(was.Base, h.Base)}
 	}
 	if w.Kind == "" {
-		return out
+		return out, heads
 	}
 	for _, name := range slices.Sorted(maps.Keys(w.repos)) {
-		add(w.repos[name].PR)
+		add(w.repos[name].PR, prHead{Branch: w.repos[name].Branch})
 	}
-	if w.Kind == prWorkspaceTicket && !isNoTicketKey(w.Key) {
-		names := trackMatcher(w.Key, claims)
+	branches := ticketBranches(w.repos)
+	if w.Kind == prWorkspaceTicket {
+		match := workspaceMatcher(w.Key, branches, claims)
 		for _, r := range mine {
-			if names(r.URL, r.Title, r.Branch) != matchNone {
-				add(r.URL)
+			if match(r.URL, r.Title, r.Branch, "") {
+				add(r.URL, prHead{Branch: r.Branch})
+			}
+		}
+		for _, f := range found {
+			if match(f.URL, f.Title, f.Head, f.Base) {
+				add(f.URL, prHead{Branch: f.Head, Base: f.Base})
 			}
 		}
 	}
-	return out
+	for u, h := range heads {
+		if h.Branch == "" {
+			delete(heads, u)
+		}
+	}
+	out = orderPRs(out, heads, branches)
+	for u := range heads {
+		if !slices.Contains(out, u) {
+			delete(heads, u)
+		}
+	}
+	return out, heads
 }
 
 // ---- placing threads in the workspace
@@ -823,8 +890,9 @@ type prFeedbackSent struct {
 	Skipped []string `json:"skipped"` // resolved, or gone from GitHub
 }
 
-// handlePRFeedback is POST /api/reviews/pr-feedback {workspace, ids?, cols?, rows?}, Send to agent:
-// the feedback of the PRs of a ticket's space (workspaceFeedback, what is kept of it), its
+// handlePRFeedback is POST /api/reviews/pr-feedback {workspace, ids?, prs?, cols?, rows?}, Send to
+// agent: the feedback of the PRs of a ticket's space, or of those prs names, each one of them
+// (workspaceFeedback, what is kept of it; 400 for one it does not list), its
 // unresolved items of ids (the page sends those its confirm counted) or else all of others'
 // (pickPRFeedback), becomes a round asking for changes (recordPRFeedback; a round of them that has
 // not reached the agent yet goes again instead) sent as a submit sends one: behind the rounds queued
@@ -847,6 +915,10 @@ func (rv *reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if len(req.PRs) > maxWorkspacePRs {
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("name at most %d pull requests", maxWorkspacePRs))
+		return
+	}
 	o := rv.ops()
 	if o == nil {
 		httpErr(w, http.StatusServiceUnavailable, errors.New("the ticket routes are off"))
@@ -862,7 +934,11 @@ func (rv *reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context()) // a round sent goes with its status change
-	fb := o.prs.workspaceFeedback(ctx, ws, false)
+	fb, err := o.prs.workspaceFeedback(ctx, ws, req.PRs, false)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if err := feedbackUnread(fb.PRs, req.IDs); err != nil {
 		httpErr(w, http.StatusBadGateway, err)
 		return

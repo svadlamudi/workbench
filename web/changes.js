@@ -261,8 +261,9 @@
     if (r.kind === 'comment') {
       const c = r.comment, where = R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' (base)' : '');
       cls.push('cv-cm', 'cv-cm-' + c.status);
-      return `<div class="${cls.join(' ')}" ${start} data-cid="${esc(String(c.id))}" data-cpath="${esc(r.file.path)}" title="${esc(`${R.statusLabel(c.status)} · ${where}\n${c.body || ''}`)}">`
-        + `<span class="tw"></span><span class="cv-cm-dot"></span><span class="cv-cm-where">${esc(R.lineLabel(c.start, c.end))}</span><span class="tn">${esc(String(c.body || '').trim().split('\n')[0])}</span></div>`;
+      const by = R.authorLabel(c);
+      return `<div class="${cls.join(' ')}" ${start} data-cid="${esc(String(c.id))}" data-cpath="${esc(r.file.path)}" title="${esc(`${R.statusLabel(c.status)}${by ? ` · ${by}` : ''} · ${where}\n${c.body || ''}`)}">`
+        + `<span class="tw"></span><span class="cv-cm-dot"></span><span class="cv-cm-where">${esc(R.lineLabel(c.start, c.end))}</span>${by ? `<span class="cb-cm-author">${esc(by)}</span>` : ''}<span class="tn">${esc(String(c.body || '').trim().split('\n')[0])}</span></div>`;
     }
     const f = r.file, rel = wbutil.inRepo(f.rel, r.repo), name = basename(rel), dir = dirname(rel);
     if (r.open) cls.push('open');

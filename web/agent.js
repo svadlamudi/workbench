@@ -891,7 +891,7 @@
     add_task: a => addTask(a),
     task_done: a => taskDone(a),
     open_pr: a => openPR(a.url),
-    nudge_session: a => board('nudge', a.key, a.text),
+    nudge_session: a => sendToSession(a),
     show_on_board: a => showOnBoard(a),
   };
 
@@ -932,6 +932,16 @@
     const elsewhere = [...agentutil.outcomes(c.messages, c.unsent)].some(([ref, o]) => o.applying && !busy.has(c.id + ':' + ref));
     if (!elsewhere) return;
     polls.set(c.id, setTimeout(() => { loadConv(c.id).finally(() => { polls.delete(c.id); schedule(); }); }, APPLY_POLL));
+  }
+
+  // sendToSession sends a proposal's message to its ticket's Claude session (POST /api/tickets/message),
+  // with Enter, as Send Now sends a round, in the terminal's size; the board shows its session's new
+  // state as it polls.
+  async function sendToSession(a) {
+    const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
+    const r = await request('POST', 'tickets/message', { key: a.key, text: a.text, ...size }).catch(failed);
+    if (r.ok && CB.dash) CB.dash.refresh();
+    return agentutil.sentOutcome(a.key, r);
   }
 
   // archive archives a ticket as the card menu's Archive does, which the card confirmed already.

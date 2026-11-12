@@ -14,24 +14,35 @@ import (
 
 // A question's conversations, Ask a Question's (askspace.js): a conversation of the Agent tab of kind
 // question, asked in a workspace (the main space at origin/main, a ticket's workspace as it is, or a
-// PR space), whose turns read and explain only. Its claude has reading and searching (agentQuestionTools)
-// under --restricted and --permission-mode dontAsk, and a shell only for the reads of Jira and GitHub
-// through the gate, while either is on (agentQuestionKit): never git, whose --output writes a file,
-// nor the ticket CLI; with the plugins of agent_plugins (agentplugins.go). Codex has its read-only
-// sandbox with no web search (codexOffline), and both the question's rules (agentQuestionPrompt), in a
-// task space too. Its turn's snapshot is the workspace's. It proposes no actions.
+// PR space), whose turns read and explain only. Its claude has reading and searching and the web
+// (agentQuestionTools) under --restricted and --permission-mode dontAsk, and a shell only for the
+// reads of Jira and GitHub through the gate, while either is on (agentQuestionKit): never git, whose
+// --output writes a file, nor the ticket CLI; with the plugins of agent_plugins (agentplugins.go).
+// Codex has its read-only sandbox with its live web search (codexLive), and both the question's rules (agentQuestionPrompt), in a
+// task space too. Its turn's snapshot is the workspace's. It changes nothing itself: it proposes, as
+// cards the user applies, opening a file, a message to a ticket's Claude session and the writes to Jira
+// and GitHub (agentQuestionActions), a GitHub card's repo one of the workspace's.
 // A walkthrough of an answer (walkthrough.go's walkModeCode) tours the code the answer is about; the
 // conversations' list says which questions have an answer to tour (agentSummary.Toured).
 
 // agentQuestionPrompt is the system prompt of a question's conversations, with the workspace, its
-// ticket, the agent's tools and the examples' file filled in.
-const agentQuestionPrompt = `You are the code guide of Workbench, the web app in which this user does their ticket work. They asked how some code works, to learn it, not to change it, and they talk to you in the Agent tab beside the workspace {root}{ticket}, which is your working directory. It may hold a folder per repo, so a question may cross repos.
+// ticket, the agent's tools, how it goes about Jira and GitHub, the writes it may propose there and
+// the examples' file filled in.
+const agentQuestionPrompt = `You are the code guide of Workbench, the web app in which this user does their ticket work. They asked how some code works, or what happened, to learn it, and they talk to you in the Agent tab beside the workspace {root}{ticket}, which is your working directory. It may hold a folder per repo, so a question may cross repos.
 
 Read the code that answers the question and explain how it works: where the flow starts, what calls what, across the repos it crosses, and why it is so.
 
-Each message from the user comes after a snapshot of the workspace taken just then, in <workspace></workspace>: its ticket, each repo's branch or commit and base, and what changed against the base. The latest snapshot is the truth; older ones are history. {tools}
+Each message from the user comes after a snapshot of the workspace taken just then, in <workspace></workspace>: its ticket, each repo's branch or commit and base, and what changed against the base, then what the user did with your proposals since your last answer. The latest snapshot is the truth; older ones are history. {tools}
 
-You only read and explain: you change nothing, propose no actions, and never ask the user to run something that changes anything.
+{jira_github}
+
+You change nothing yourself, and never ask the user to run something that changes anything. When the user asks you to act on what you found, such as telling another ticket's session about it or commenting in Jira, propose it as an action: put a fenced block tagged cb-action holding one JSON object in your answer; the user sees it as a card with Apply and Dismiss. Say in a sentence why, and propose only what the user asks for or what clearly helps, a few at a time:
+- {"action": "open_file", "path": "path/from/the/workspace/root", "line": 42} opens a file of the workspace in the editor, at the line if you give one.
+` + agentSendSession + `{write_actions}For example:
+{fence}cb-action
+{"action": "nudge_session", "key": "{example_key}", "text": "..."}
+{fence}
+Never claim you did something: you propose it, and the user applies it. The next message tells you what they applied and how it went.
 
 Answer in Markdown, as briefly as the question allows: the answer first, then how the code gets there. Link the code you name as [name](path/to/file.go:42) or [name](path/to/file.go:40-52), its path from the workspace root with its repo's folder first ({example_file}:42): the user can click each one. Name the code in the order that teaches it: the user can turn your answer into a walkthrough that tours it.`
 
@@ -41,15 +52,15 @@ Answer in Markdown, as briefly as the question allows: the answer first, then ho
 const (
 	agentQuestionClaudeTools = `You may read and search the workspace (Read, Grep, Glob); you have no shell, so run no commands.`
 	agentQuestionClaudeGate  = `You may read and search the workspace (Read, Grep, Glob), and `
-	agentQuestionCodexTools  = `You run in a read-only sandbox, with no network and no web search. You may read and search the workspace, and run commands that only look, such as git log, git show, git blame, rg and ls. Never change a file.`
+	agentQuestionCodexTools  = `You run in a read-only sandbox, whose commands have no network. You may read and search the workspace, and run commands that only look, such as git log, git show, git blame, rg and ls. Never change a file.`
 )
 
 var (
 	// agentQuestionTools are the tools a question's claude has: reading and searching, as a
-	// walkthrough's claude has in a PR space; agentQuestionDenied are refused besides, the shell
-	// among them but for the gate's reads (agentQuestionKit).
-	agentQuestionTools  = slices.Clone(walkPRAllowed)
-	agentQuestionDenied = append(slices.Clone(walkDenied), "Bash")
+	// walkthrough's claude has in a PR space, and the web (agentWebTools); agentQuestionDenied are
+	// refused besides, the shell among them but for the gate's reads (agentQuestionKit).
+	agentQuestionTools  = slices.Concat(walkPRAllowed, agentWebTools)
+	agentQuestionDenied = append(slices.Clone(agentDenied), "Bash")
 )
 
 // agentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
@@ -78,20 +89,30 @@ func agentKindOf(kind, scope string) (string, error) {
 }
 
 // agentQuestionRules is agentQuestionPrompt for the workspace at root, of ticket key ("" for none),
-// with the agent's tools, the paths and the examples' file filled in.
-func agentQuestionRules(cfg *config, agent, root, key string) string {
+// with the agent's tools, the paths and the examples' file filled in, and, as a workspace's rules say
+// them, how it goes about Jira and GitHub, the project a new issue goes in (projects) and the writes it
+// may propose there, a GitHub card's repo one of the workspace's, the paragraph left out while both
+// are off.
+func agentQuestionRules(cfg *config, agent, root, key string, projects agentProjects) string {
+	r, prompt := agentReachOf(cfg), agentQuestionPrompt
+	jiraGitHub := agentJiraGitHub(r, agent, agentWorkspacePlace)
+	if jiraGitHub == "" {
+		prompt = strings.Replace(prompt, "\n\n{jira_github}", "", 1)
+	}
+	prompt = strings.ReplaceAll(strings.NewReplacer("{jira_github}", jiraGitHub, "{write_actions}", r.writeText()).Replace(prompt), "{projects}", projects.sentence())
 	tools, ticket := agentQuestionClaudeTools, ""
 	if gate := agentGateText(agentReachOf(cfg), "", "any other command: no git"); gate != "" {
 		tools = agentQuestionClaudeGate + gate + " Never change a file."
 	}
+	tools += agentWebText
 	if agent == agentCodex {
-		tools = agentQuestionCodexTools
+		tools = agentQuestionCodexTools + agentCodexWebText
 	}
 	if key != "" {
 		ticket = " of " + key
 	}
 	return agentFill(cfg, strings.NewReplacer("{tools}", tools, "{root}", tildePath(root), "{ticket}", ticket,
-		"{example_file}", cfg.examples().File).Replace(agentQuestionPrompt))
+		"{example_file}", cfg.examples().File).Replace(prompt))
 }
 
 // agentQuestionArgs is claude's command line for a question's turn, as agentArgs makes one but with

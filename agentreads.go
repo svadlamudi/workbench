@@ -466,9 +466,9 @@ func agentReadRules(gate string, reach agentReach) []string {
 }
 
 // agentBoardAllowed are the tools claude uses without asking in a turn about the board or beside the
-// Today page: agentAllowed's, and the reads through the gate.
+// Today page: agentReadAllowed's, and the reads through the gate.
 func agentBoardAllowed(cfg *config) []string {
-	return append(agentAllowed(cfg.ticketCLI(), cfg.ticketReads()), agentReadRules(agentGate(), agentReachOf(cfg))...)
+	return append(agentReadAllowed(cfg), agentReadRules(agentGate(), agentReachOf(cfg))...)
 }
 
 // agentBoardDenied are the tools refused in those turns: agentDenied's, and agentReadDenied.

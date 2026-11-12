@@ -9,7 +9,7 @@
 /* a narrow tab leaves the PR announcement's words out of its head and Ready for review's out of a
    draft's entry, a narrower one the ticket's key too, and at the narrowest the title shortens rather
    than the buttons */
-@container prs (max-width: 500px) { .pp-announce, .pp-ready { display: none; } }
+@container prs (max-width: 500px) { .pp-announce, .pp-ready, .pp-prfb { display: none; } }
 @container prs (max-width: 420px) { .pp-key { display: none; } .pp-title { overflow: hidden; text-overflow: ellipsis; } }
 
 /* the head: the count, the ticket, the PR announcement, Show resolved and the refresh */
@@ -38,6 +38,11 @@
 
 /* a PR: its ref, state and title, its actions, its details */
 .pp-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 18px; overflow: auto; }
+.pp-bgroup { display: flex; flex-direction: column; gap: 8px; }
+.pp-bgroup + .pp-bgroup { padding-top: 6px; border-top: 1px solid var(--border-soft); }
+.pp-bgroup-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 0 2px; font-size: 11.5px; }
+.pp-branch { min-width: 0; overflow: hidden; color: var(--text-dim); font-family: var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
+.pp-base { flex: none; max-width: 45%; overflow: hidden; color: var(--text-dimmer); text-overflow: ellipsis; white-space: nowrap; }
 .pp-pr { display: grid; gap: 7px; min-width: 0; padding: 9px 10px 10px; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 3.5%, transparent); }
 .pp-pr-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pp-ref { flex: none; color: var(--link); font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -68,6 +73,7 @@
 .pp-fb { display: grid; gap: 4px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 .pp-fb-head { display: flex; align-items: center; gap: 8px; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
 .pp-fb-head .pp-n, .pp-fb-head .pp-dim { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.pp-fb-head .pp-pick-pr { height: 20px; padding: 0 7px; font-size: 11.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .pp-none { color: var(--text-dim); }
 .pp-group { display: grid; gap: 1px; }
 .pp-file { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 2px 2px; color: var(--text-dim); font: 12px var(--code-font); }

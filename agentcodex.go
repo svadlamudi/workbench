@@ -55,13 +55,17 @@ const (
 
 // codexWriteSettings hold a workspace-write sandbox to its directory: not /tmp or $TMPDIR, which it
 // would let codex write in too, and no network for the commands codex runs; codex's own web search
-// stays on, from its cached index, which fetches no page a prompt names.
-var codexWriteSettings = []string{"sandbox_workspace_write.network_access=false", "sandbox_workspace_write.exclude_slash_tmp=true",
-	"sandbox_workspace_write.exclude_tmpdir_env_var=true", "web_search=" + tomlString("cached")}
+// is live, as every Agent tab's is (codexLive).
+var codexWriteSettings = slices.Concat([]string{"sandbox_workspace_write.network_access=false", "sandbox_workspace_write.exclude_slash_tmp=true",
+	"sandbox_workspace_write.exclude_tmpdir_env_var=true"}, codexLive)
 
-// codexOffline turns codex's own web search off, whatever its config says, for the turns that only
-// read the workspace and explain it: a question's (question.go) and a walkthrough of code's. Their
-// read-only sandbox already keeps the commands codex runs off the network.
+// codexLive turns codex's own web search on, live, whatever its config says, for every Agent tab's
+// turn; its sandbox still keeps the commands codex runs off the network.
+var codexLive = []string{"web_search=" + tomlString("live")}
+
+// codexOffline turns codex's own web search off, whatever its config says, for a walkthrough of code,
+// which only reads the workspace and explains it, and a briefing, written from its snapshots alone. Its read-only sandbox already keeps the commands
+// codex runs off the network.
 var codexOffline = []string{"web_search=" + tomlString("disabled")}
 
 // codexCmd is what the agent runs as codex: codex_cmd, else codex.

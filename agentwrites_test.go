@@ -43,13 +43,13 @@ func TestAgentWriteActions(t *testing.T) {
 	question := e.view(e.post("sessions", map[string]any{"scope": pid, "kind": agentKindQuestion}), http.StatusOK)
 	description := strings.Repeat("Markdown ", (maxJiraText-100)/9)
 	create := map[string]any{"action": "jira_create", "project": "PROJ", "type": "Task", "summary": "Export the board", "description": description}
-	for _, c := range []agentView{board, today, ws} {
+	for _, c := range []agentView{board, today, ws, question} {
 		rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": create, "dismissed": true})
 		if rec.Code != http.StatusOK {
 			t.Errorf("jira_create dismissed beside %s: %d %s", c.Scope, rec.Code, rec.Body)
 		}
 	}
-	for _, c := range []agentView{inTask, question} {
+	for _, c := range []agentView{inTask} {
 		if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": create, "dismissed": true}); rec.Code != http.StatusBadRequest {
 			t.Errorf("jira_create in %s (%s): %d", c.Scope, c.Kind, rec.Code)
 		}
@@ -215,8 +215,8 @@ func TestAgentReachOff(t *testing.T) {
 		{name: "neither", tools: &toolsFound{},
 			both: []string{"and run only these commands, each on its own: the ticket CLI's /bin/tix board. Never open a browser, change a file or run anything else."},
 			board: []string{"you read the board and the files behind it, explain what you find, and propose actions for them to apply, on the board.",
-				"or run anything else.\n\nYou change nothing yourself."},
-			today: []string{"or run anything else. Answer from the snapshots; read files only when a question needs detail they lack.\n\nYou change nothing yourself."},
+				"or run anything else." + agentWebText + "\n\nYou change nothing yourself."},
+			today: []string{"or run anything else." + agentWebText + " Answer from the snapshots; read files only when a question needs detail they lack.\n\nYou change nothing yourself."},
 			lack:  []string{"twg ", " gh ", "Workbench's gate", `"action": "jira_`, `"action": "gh_`, "propose such a change as a card", "In Jira", "On GitHub", "A briefing reads nothing"}},
 	} {
 		cfg := &config{TicketCLI: "/bin/tix", TicketReads: []string{"board"}, path: "/c/config.json", tools: c.tools, builtin: &settingDefaults{}}
@@ -320,7 +320,7 @@ func TestAgentWorkspaceKeepsItsTools(t *testing.T) {
 	c := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "Summarize my changes").Turn)
 	args := e.calls()[0]
-	if got, want := valuesAfter(args, "--allowedTools"), slices.Concat(agentAllowed(e.cfg.ticketCLI(), e.cfg.ticketReads()), agentGateRules(e.cfg)); !slices.Equal(got, want) {
+	if got, want := valuesAfter(args, "--allowedTools"), slices.Concat(agentReadAllowed(e.cfg), agentGateRules(e.cfg)); !slices.Equal(got, want) {
 		t.Errorf("a workspace's allowed tools %q, want %q", got, want)
 	}
 	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, agentBoardDenied()) {

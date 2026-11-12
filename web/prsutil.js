@@ -51,6 +51,34 @@ const prsutil = (() => {
     return { on: prs.length > 0, n: prs.length, title: `PRs: ${prs.length}`, prs, ticket: !!ws && ws.kind === WS_TICKET, key: str(ws && ws.key), session: str(ws && ws.session) };
   }
 
+  // groupsOf groups a workspace's PRs (toolOf's prs, in the server's order) by head branch, as GET
+  // /api/prs/workspace's heads name them: [{branch, bases, prs}], bases the branches they merge into,
+  // each once; a PR of no known branch is in a group named ''.
+  function groupsOf(ws, prs) {
+    const heads = (ws && ws.heads) || {}, out = [];
+    for (const url of prs) {
+      const h = heads[url] || {}, branch = str(h.branch), base = str(h.base), last = out[out.length - 1];
+      const g = last && last.branch === branch ? last : out[out.push({ branch, bases: [], prs: [] }) - 1];
+      g.prs.push(url);
+      if (base && !g.bases.includes(base)) g.bases.push(base);
+    }
+    return out;
+  }
+
+  // mergeFeedback puts GET /api/prs/feedback's answer of some PRs (a PR's own Get feedback) into the
+  // feedback read before (was, null for none): those PRs' read anew, the others' kept, in the order
+  // the workspace lists them (order), any it no longer lists left out; fetchedAt the earliest read.
+  function mergeFeedback(was, answer, order) {
+    const got = new Map(list(answer && answer.prs).map(p => [p.url, p]));
+    const old = new Map(list(was && was.prs).map(p => [p.url, p]));
+    const prs = list(order).map(u => got.get(u) || old.get(u)).filter(Boolean);
+    const fetchedAt = prs.map(p => str(p.fetchedAt)).filter(Boolean).sort()[0] || '';
+    return { ...(was || {}), ...answer, prs, fetchedAt };
+  }
+
+  // chunks cuts a list into lists of at most n, as GET /api/prs takes PRs.
+  const chunks = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
   // refOf names a pull request by its address as the pane does: repo#N.
   const refOf = url => { const r = du.prRef(url); return r.number ? `${r.repo}#${r.number}` : str(url); };
 
@@ -281,7 +309,7 @@ const prsutil = (() => {
   // sendPlan is what Send to agent sends of a workspace's feedback (prs): the unresolved items ticked
   // (picked, a Set of ids; ticked while some are), else every unresolved one others wrote. {ids (those
   // items', which POST /api/reviews/pr-feedback sends: what the confirm counted, never what GitHub
-  // has since), ticked, n, prs: [{ref, n, more (GitHub has more of its feedback than was read)}], again
+  // has since), ticked, n, prs: [{url, ref, n, more (GitHub has more of its feedback than was read)}], again
   // (how many of them went to the agent in a round before: sent, sentRounds's)}.
   function sendPlan(prs, picked = new Set(), sent = new Map()) {
     const ticked = list(prs).some(pr => list(pr && pr.items).some(it => it && !it.resolved && picked.has(it.id)));
@@ -290,11 +318,29 @@ const prsutil = (() => {
     for (const pr of list(prs)) {
       const items = list(pr && pr.items).filter(take);
       if (!items.length) continue;
-      out.prs.push({ ref: refOf(pr.url), n: items.length, more: !!pr.more });
+      out.prs.push({ url: pr.url, ref: refOf(pr.url), n: items.length, more: !!pr.more });
       out.n += items.length;
       out.again += items.filter(it => sent.has(it.id)).length;
       out.ids.push(...items.map(it => it.id));
     }
+    return out;
+  }
+
+  // pickAll is Select all over some PRs' feedback (prs, GET /api/prs/feedback's): {ids, all, n}: ids
+  // the unresolved comments of others, which Select all ticks, as Send to agent sends with none
+  // ticked; all whether every one of them is ticked already, when the button deselects every
+  // unresolved one of those PRs instead (clear, yours too); n how many it ticks.
+  function pickAll(prs, picked = new Set()) {
+    const open = list(prs).flatMap(pr => list(pr && pr.items)).filter(it => it && !it.resolved);
+    const ids = open.filter(it => !it.mine).map(it => it.id);
+    return { ids, all: ids.length > 0 && ids.every(id => picked.has(id)), n: ids.length, clear: open.map(it => it.id) };
+  }
+
+  // togglePicks is the ticks once Select all or Deselect all ran over some PRs' feedback (prs): a new
+  // set.
+  function togglePicks(prs, picked = new Set()) {
+    const p = pickAll(prs, picked), out = new Set(picked);
+    if (p.all) p.clear.forEach(id => out.delete(id)); else p.ids.forEach(id => out.add(id));
     return out;
   }
 
@@ -425,8 +471,8 @@ const prsutil = (() => {
   }
 
   return {
-    THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, refOf, prFacts, reviewOf, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
-    excerpt, placeOf, chipsOf, walkList, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, sendText, sendOutcome, ago, budgetText, webURL,
+    THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
+    excerpt, placeOf, chipsOf, walkList, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, ago, budgetText, webURL,
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,
   };
 })();

@@ -57,14 +57,14 @@ func TestAgentQuestion(t *testing.T) {
 	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || !slices.Contains(args, "--strict-mcp-config") || !slices.Contains(args, "--restricted") {
 		t.Errorf("ran %q", args)
 	}
-	if got := argAfter(args, "--tools"); got != "Read,Grep,Glob,Bash" {
+	if got := argAfter(args, "--tools"); got != "Read,Grep,Glob,WebSearch,WebFetch,Bash" {
 		t.Errorf("--tools %q", got)
 	}
 	gate := agentGateRules(e.cfg)
-	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, slices.Concat([]string{"Read", "Grep", "Glob"}, gate)) || len(gate) == 0 {
+	if got := valuesAfter(args, "--allowedTools"); !slices.Equal(got, slices.Concat([]string{"Read", "Grep", "Glob", "WebSearch", "WebFetch"}, gate)) || len(gate) == 0 {
 		t.Errorf("allowed %q", got)
 	}
-	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, slices.Concat([]string{"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"}, agentReadDenied,
+	if got := valuesAfter(args, "--disallowedTools"); !slices.Equal(got, slices.Concat([]string{"Edit", "Write", "NotebookEdit"}, agentReadDenied,
 		[]string{"Bash(git:*)", "Bash(gh:*)", "Bash(rm:*)", "Bash(rmdir:*)", "Bash(mv:*)", "Bash(cp:*)", "Bash(sed:*)", "Bash(mkdir:*)", "Bash(touch:*)"})) {
 		t.Errorf("disallowed %q", got)
 	}
@@ -83,15 +83,15 @@ func TestAgentQuestion(t *testing.T) {
 		t.Errorf("added dirs %q, want %q", dirs, want)
 	}
 	rules := argAfter(args, "--append-system-prompt")
-	for _, want := range []string{"code guide of Workbench", "the workspace " + root + ", which is your working directory", "You only read and explain",
-		"propose no actions", "[name](path/to/file.go:42)", "with its repo's folder first (worker/jobs/run.go:42)", "and run only these commands, each on its own: the reads of Jira and GitHub",
+	for _, want := range []string{"code guide of Workbench", "the workspace " + root + ", which is your working directory", "You change nothing yourself",
+		"```cb-action", `{"action": "nudge_session", "key": "KEY", "text": "..."} sends a message`, `{"action": "jira_comment", "key": "KEY", "body": "..."}`, "[name](path/to/file.go:42)", "with its repo's folder first (worker/jobs/run.go:42)", "and run only these commands, each on its own: the reads of Jira and GitHub",
 		"Never run a command that changes Jira or GitHub, nor any other command: no git."} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the rules lack %q:\n%s", want, rules)
 		}
 	}
-	if strings.Contains(rules, "cb-action") || strings.Contains(rules, e.cfg.TicketCLI) {
-		t.Errorf("a question's rules offer actions or the ticket CLI:\n%s", rules)
+	if strings.Contains(rules, e.cfg.TicketCLI) || strings.Contains(rules, `"action": "set_status"`) || strings.Contains(rules, `"action": "open_review"`) {
+		t.Errorf("a question's rules offer the ticket CLI or a workspace's own actions:\n%s", rules)
 	}
 	prompt := args[len(args)-1]
 	for _, want := range []string{
@@ -104,9 +104,13 @@ func TestAgentQuestion(t *testing.T) {
 		}
 	}
 
-	// it proposes nothing: no outcome of an action is taken
-	if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": map[string]any{"action": "open_file", "path": "api/main.go"}, "ok": true}); rec.Code != http.StatusBadRequest {
-		t.Errorf("an outcome in a question: code %d", rec.Code)
+	// it proposes opening a file, a message to a session and the writes, as cards: their outcomes are
+	// taken, those of the board's and a workspace's own actions not
+	for action, code := range map[string]int{"open_file": http.StatusOK, "nudge_session": http.StatusOK, "set_status": http.StatusBadRequest, "start_ticket": http.StatusBadRequest} {
+		body := map[string]any{"action": action, "path": "api/main.go", "key": "PROJ-1", "text": "x", "status": "parked"}
+		if rec := e.post("applied", map[string]any{"id": c.ID, "ref": "0123abcd.0", "action": body, "ok": true}); rec.Code != code {
+			t.Errorf("an outcome of %s in a question: code %d, want %d", action, rec.Code, code)
+		}
 	}
 
 	// the questions of every workspace list together, newest first; a workspace's other chats do not
@@ -155,7 +159,7 @@ func TestAgentQuestionInTaskSpace(t *testing.T) {
 	c := e.view(e.post("sessions", map[string]any{"scope": pid, "kind": "question"}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "What does the RFC say?").Turn)
 	args := e.calls()[0]
-	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || argAfter(args, "--tools") != "Read,Grep,Glob,Bash" ||
+	if args[0] != "cwd="+root || argAfter(args, "--permission-mode") != "dontAsk" || argAfter(args, "--tools") != "Read,Grep,Glob,WebSearch,WebFetch,Bash" ||
 		slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "Write(") || strings.HasPrefix(a, "Edit(") }) {
 		t.Errorf("a question in a task space ran %q", args)
 	}
@@ -164,7 +168,7 @@ func TestAgentQuestionInTaskSpace(t *testing.T) {
 	}
 }
 
-// Codex answers a question in its read-only sandbox, its own web search off, with the question's
+// Codex answers a question in its read-only sandbox, its own web search live, with the question's
 // rules for codex.
 func TestAgentQuestionCodex(t *testing.T) {
 	e := newAgentsEnv(t)
@@ -174,7 +178,7 @@ func TestAgentQuestionCodex(t *testing.T) {
 		t.Fatalf("done %+v", done[len(done)-1].ev)
 	}
 	args := e.calls()[0]
-	if args[0] != "cwd="+root || argAfter(args, "-s") != "read-only" || !slices.Contains(args, `web_search="disabled"`) {
+	if args[0] != "cwd="+root || argAfter(args, "-s") != "read-only" || !slices.Contains(args, `web_search="live"`) {
 		t.Errorf("codex ran %q", args)
 	}
 	instructions := ""
@@ -245,7 +249,7 @@ func TestAgentAnswered(t *testing.T) {
 func TestAgentQuestionRulesGoldens(t *testing.T) {
 	for name, cfg := range map[string]*config{"configured": exampleConfig(t), "default": bareConfig(t)} {
 		root := filepath.Join(fakeHome, "code", "spaces", "PROJ-1001")
-		got := "# claude\n" + agentQuestionRules(cfg, agentClaude, root, "PROJ-1001") + "\n\n# codex\n" + agentQuestionRules(cfg, agentCodex, root, "PROJ-1001") + "\n"
+		got := "# claude\n" + agentQuestionRules(cfg, agentClaude, root, "PROJ-1001", agentProjects{main: []string{"PROJ"}}) + "\n\n# codex\n" + agentQuestionRules(cfg, agentCodex, root, "PROJ-1001", agentProjects{main: []string{"PROJ"}}) + "\n"
 		checkGolden(t, filepath.Join("prompts", "question_rules."+name+".golden"), strings.ReplaceAll(got, agentGate(), "<gate>"))
 	}
 }

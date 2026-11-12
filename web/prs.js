@@ -19,6 +19,8 @@
   const U = prsutil, R = reviewutil;
   const INFO_FRESH = 5000;     // ms a workspace's PRs listed answer again without asking the server
   const DETAILS_FRESH = 60000; // ms the PRs' details show as the tab comes back without reading GitHub again
+  const FIND_FRESH = 60000;    // ms a ticket's PRs found on GitHub are not searched for again unless asked
+  const PRS_PER_ASK = 20;      // PRs one GET /api/prs names
   const CARD_GRACE = 300;      // ms a card shown on a hover waits for the mouse to come over it
 
   const svg = (d, w = 14) => `<svg viewBox="0 0 16 16" width="${w}" height="${w}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -64,7 +66,7 @@
   // (open).
   function spaceOf(path) {
     if (!spaces.has(path)) {
-      spaces.set(path, { path, info: null, infoErr: '', infoAt: 0, infoAsk: null, details: new Map(), detailsBusy: false, feedback: null, feedbackErr: '', feedbackBusy: false,
+      spaces.set(path, { path, info: null, infoErr: '', infoAt: 0, infoAsk: null, findAsk: null, foundAt: 0, findErr: '', details: new Map(), detailsBusy: false, feedback: null, feedbackErr: '', feedbackBusy: false, readingPR: new Set(),
         readying: new Set(), readyErr: new Map(), picked: new Set(), cur: '', open: new Set() });
     }
     return spaces.get(path);
@@ -104,9 +106,29 @@
       if (r.ok && r.json) sp.info = r.json;
       else if (none) sp.info = noPRs(sp.path);
       if (sp.path === wsPath()) follow();
+      if (r.ok && r.json && r.json.kind === 'ticket') findPRs(sp, force);
       return sp.info;
     });
     return sp.infoAsk;
+  }
+
+  // findPRs has the server search GitHub for more of a ticket's PRs than its ledger records and the
+  // inbox kept (GET /api/prs/workspace?find=1, which keeps a search two minutes), at most once in
+  // FIND_FRESH unless force; what it lists then shows, its details read.
+  function findPRs(sp, force) {
+    if (!github() || sp.findAsk || (!force && Date.now() - (sp.foundAt || 0) < FIND_FRESH)) return;
+    sp.findAsk = request('prs/workspace?' + new URLSearchParams({ ws: sp.path, find: '1' })).then(r => {
+      sp.findAsk = null;
+      sp.foundAt = Date.now();
+      if (!r.ok || !r.json) return;
+      const was = U.toolOf(sp.info).prs.join(' ');
+      sp.info = r.json;
+      sp.infoAt = Date.now();
+      sp.findErr = r.json.findError || '';
+      if (sp.path !== wsPath()) return;
+      follow();
+      if (shown()) { render(); if (U.toolOf(sp.info).prs.join(' ') !== was) loadDetails(sp); }
+    });
   }
 
   // loadDetails reads the PRs' details from GitHub (GET /api/prs, which keeps them two minutes): those
@@ -119,37 +141,45 @@
     if (!urls.length || sp.detailsBusy) return;
     sp.detailsBusy = true;
     if (shown() && sp.path === wsPath()) render();
-    const params = new URLSearchParams(urls.map(u => ['url', u]));
-    if (fresh) params.set('fresh', '1');
-    const seen = changes, r = await request('prs?' + params);
+    const seen = changes, asks = U.chunks(urls, PRS_PER_ASK).map(part => {
+      const params = new URLSearchParams(part.map(u => ['url', u]));
+      if (fresh) params.set('fresh', '1');
+      return request('prs?' + params).then(r => ({ part, r }));
+    });
+    const answers = await Promise.all(asks);
     sp.detailsBusy = false;
-    const rows = new Map(list(r.json).filter(x => x && x.url).map(x => [x.url, x]));
     const changed = urls.filter(u => (sp.details.get(u) || {}).changed > seen);
-    for (const u of urls) {
-      const row = rows.get(u), was = sp.details.get(u) || {};
-      if (changed.includes(u)) continue;
-      sp.details.set(u, { at: Date.now(), row: row && !row.error ? row : was.row || null, error: !r.ok ? said(r) : !row ? 'GitHub said nothing of it' : row.error || '' });
+    for (const { part, r } of answers) {
+      const rows = new Map(list(r.json).filter(x => x && x.url).map(x => [x.url, x]));
+      for (const u of part) {
+        const row = rows.get(u), was = sp.details.get(u) || {};
+        if (changed.includes(u)) continue;
+        sp.details.set(u, { at: Date.now(), row: row && !row.error ? row : was.row || null, error: !r.ok ? said(r) : !row ? 'GitHub said nothing of it' : row.error || '' });
+      }
     }
     if (shown() && sp.path === wsPath()) render();
     if (changed.length && shown() && sp.path === wsPath()) loadDetails(sp);
   }
 
   // loadFeedback is Get PR feedback: what the reviewers of the workspace's PRs said on GitHub (GET
-  // /api/prs/feedback, which keeps it two minutes), read fresh once it was read before. The ticks of
-  // comments resolved or gone since go.
-  async function loadFeedback(sp) {
-    if (sp.feedbackBusy || !github()) return;
-    const fresh = !!sp.feedback;
-    sp.feedbackBusy = true;
+  // /api/prs/feedback, which keeps it two minutes), read fresh once it was read before; with urls, a
+  // PR's own Get feedback, of those PRs alone, put beside what was read of the others
+  // (prsutil.mergeFeedback), so that the list, the walk and Send to agent cover the PRs read. The
+  // ticks of comments resolved or gone since go.
+  async function loadFeedback(sp, urls = null) {
+    if (sp.feedbackBusy || !github() || (urls && urls.some(u => sp.readingPR.has(u)))) return;
+    const readBefore = new Set(list(sp.feedback && sp.feedback.prs).map(p => p.url));
+    const fresh = urls ? urls.some(u => readBefore.has(u)) : !!sp.feedback;
+    if (urls) urls.forEach(u => sp.readingPR.add(u)); else sp.feedbackBusy = true;
     sp.feedbackErr = '';
     if (shown()) render();
-    const params = new URLSearchParams({ ws: sp.path });
+    const params = new URLSearchParams([['ws', sp.path], ...list(urls).map(u => ['url', u])]);
     if (fresh) params.set('fresh', '1');
     const r = await request('prs/feedback?' + params);
-    sp.feedbackBusy = false;
+    if (urls) urls.forEach(u => sp.readingPR.delete(u)); else sp.feedbackBusy = false;
     if (r.ok && r.json) {
-      sp.feedback = r.json;
-      const open = new Set(itemsOf(r.json).filter(it => !it.resolved).map(it => it.id));
+      sp.feedback = urls ? U.mergeFeedback(sp.feedback, r.json, U.toolOf(sp.info).prs) : r.json;
+      const open = new Set(itemsOf(sp.feedback).filter(it => !it.resolved).map(it => it.id));
       for (const id of [...sp.picked]) if (!open.has(id)) sp.picked.delete(id);
     } else sp.feedbackErr = said(r);
     if (CB.reviews && CB.reviews.available()) CB.reviews.load(sp.path, { maxAge: 3000 }).catch(() => {}); // the rounds that sent some
@@ -220,14 +250,25 @@
       (tool.key ? `<span class="pp-key">${esc(tool.key)}</span>` : '') + '<span class="spacer"></span>' + announceButtonHTML(sp, tool) +
       (gh ? `<label class="pp-all" title="Also list the resolved feedback, and mark its threads in the editors"><input type="checkbox" data-pp="all"${showAll ? ' checked' : ''}>Show resolved</label>` : '') +
       `<button class="icon-btn" data-pp="refresh" title="${gh ? `Read these pull requests from GitHub again${fb ? ', and their feedback' : ''}` : 'List the pull requests again'}"${busy ? ' disabled' : ''}>${ICON.refresh}</button></div>`;
-    if (!gh) return head + noteHTML(sp) + `<div class="pp-list">${tool.prs.map(url => prHTML(sp, url)).join('')}</div>`;
-    const bar = `<div class="pp-bar"><button class="tbtn primary" data-pp="feedback" title="Read what their reviewers said on GitHub: the review threads, summaries and comments"${sp.feedbackBusy ? ' disabled' : ''}>` +
+    if (!gh) return head + noteHTML(sp) + listHTML(sp, tool);
+    const bar = `<div class="pp-bar"><button class="tbtn primary" data-pp="feedback" title="${esc(`Read what the reviewers of ${tool.n === 1 ? 'its PR' : `all ${tool.n} PRs`} said on GitHub: the review threads, summaries and comments (a PR's own Get feedback reads that one alone)`)}"${sp.feedbackBusy ? ' disabled' : ''}>` +
       `${sp.feedbackBusy ? SPIN + 'Reading GitHub…' : 'Get PR feedback'}</button>` +
       `<span class="pp-walk"><button class="tbtn" data-pp="prev" title="Previous unresolved comment (Alt+Shift+F9)"${walk.length ? '' : ' disabled'}>${ICON.prev}Previous</button>` +
       `<span class="pp-pos" title="The unresolved comments of others, by PR, file and line">${esc(posText(sp, walk))}</span>` +
       `<button class="tbtn" data-pp="next" title="Next unresolved comment (Alt+F9)"${walk.length ? '' : ' disabled'}>Next${ICON.next}</button></span>` +
-      '<span class="spacer"></span>' + sendButtonHTML(sp, tool) + '</div>';
-    return head + bar + noteHTML(sp) + `<div class="pp-list">${tool.prs.map(url => prHTML(sp, url)).join('')}</div>`;
+      '<span class="spacer"></span>' + pickHTML(sp, null) + sendButtonHTML(sp, tool) + '</div>';
+    return head + bar + noteHTML(sp) + listHTML(sp, tool);
+  }
+
+  // listHTML is the PRs' sections, under a heading for each head branch where they are on more than
+  // one: its name, the branches it merges into and how many PRs it has.
+  function listHTML(sp, tool) {
+    const groups = U.groupsOf(sp.info, tool.prs);
+    if (groups.length < 2) return `<div class="pp-list">${tool.prs.map(url => prHTML(sp, url)).join('')}</div>`;
+    const headHTML = g => `<div class="pp-bgroup-head"><span class="pp-branch" title="${esc(g.branch ? `Head branch ${g.branch}` : 'Head branch unknown')}">${esc(g.branch || 'Other branches')}</span>` +
+      (g.bases.length ? `<span class="pp-base" title="${esc(`Merges into ${g.bases.join(', ')}`)}">→ ${esc(g.bases.join(', '))}</span>` : '') +
+      `<span class="spacer"></span><span class="pp-n">${g.prs.length}</span></div>`;
+    return `<div class="pp-list">${groups.map(g => `<div class="pp-bgroup">${headHTML(g)}${g.prs.map(url => prHTML(sp, url)).join('')}</div>`).join('')}</div>`;
   }
 
   // announceButtonHTML is the PR announcement's button (prsutil.announcementButton): on in a ticket's or
@@ -241,6 +282,33 @@
 
   // posText is the walk's count: "3 of 11", nothing before the feedback was read.
   const posText = (sp, walk) => (!sp.feedback ? '' : U.walkText(walk, sp.cur) || 'None open');
+
+  // pickHTML is Select all, Deselect all once each is ticked: over every PR whose feedback was read
+  // (url null, the bar's), or over one PR's (its feedback's head), ticking the unresolved comments of
+  // others (prsutil.pickAll) or clearing every tick there. Off with none to tick.
+  function pickHTML(sp, url) {
+    const prs = !sp.feedback ? [] : url ? list(sp.feedback.prs).filter(p => p.url === url) : list(sp.feedback.prs);
+    const p = U.pickAll(prs, sp.picked), where = url ? `of ${U.nameOf(url)}` : `of ${prs.length === 1 ? 'the PR read' : `the ${prs.length} PRs read`}`;
+    const tip = !sp.feedback ? 'Get PR feedback first' : !p.n ? `No unresolved comments of others ${where}`
+      : p.all ? `Untick every comment ${where}` : `Tick the ${p.n} unresolved comment${p.n === 1 ? '' : 's'} of others ${where}, for Send to agent`;
+    return `<button class="tbtn${url ? ' pp-pick-pr' : ''}" data-pp="${url ? 'pickpr' : 'pickall'}"${url ? ` data-url="${esc(url)}"` : ''} title="${esc(tip)}"${p.n ? '' : ' disabled'}>` +
+      `${p.all ? 'Deselect all' : 'Select all'}</button>`;
+  }
+
+  // syncPicks draws again what follows the ticks: Send to agent and the Select all buttons.
+  function syncPicks(sp) {
+    const tool = U.toolOf(sp.info);
+    pane.querySelectorAll('[data-pp="send"]').forEach(b => { b.outerHTML = sendButtonHTML(sp, tool); });
+    pane.querySelectorAll('[data-pp="pickall"]').forEach(b => { b.outerHTML = pickHTML(sp, null); });
+    pane.querySelectorAll('[data-pp="pickpr"]').forEach(b => { b.outerHTML = pickHTML(sp, b.dataset.url); });
+  }
+
+  // pick ticks, or unticks, every comment of the PRs read (url null) or of one PR, as Select all does.
+  function pick(sp, url) {
+    const prs = list(sp.feedback && sp.feedback.prs).filter(p => !url || p.url === url);
+    sp.picked = U.togglePicks(prs, sp.picked);
+    render();
+  }
 
   // sendButtonHTML is Send to agent: on in a ticket's space with feedback to send, the ticked comments
   // or else every unresolved one of others; its tooltip says why it is off.
@@ -257,10 +325,12 @@
   function noteHTML(sp) {
     const fb = sp.feedback, parts = [];
     if (sp.feedbackErr) parts.push(`<span class="pp-err">Cannot read the feedback: ${esc(sp.feedbackErr)}</span>`);
-    if (fb && fb.fetchedAt) parts.push(`<span title="${esc(fullTime(fb.fetchedAt))}">Feedback read ${esc(U.ago(fb.fetchedAt))}</span>`);
+    const of = fb ? list(fb.prs).length : 0, all = U.toolOf(sp.info).n;
+    if (fb && fb.fetchedAt) parts.push(`<span title="${esc(fullTime(fb.fetchedAt))}">${of < all ? `Feedback of ${of} of ${all} PRs` : 'Feedback'} read ${esc(U.ago(fb.fetchedAt))}</span>`);
     const low = fb ? U.budgetText(fb.rate) : '';
     if (low) parts.push(`<span class="pp-warn">${esc(low)}</span>`);
     if (sp.infoErr) parts.push(`<span class="pp-err">Cannot list the pull requests again: ${esc(sp.infoErr)}</span>`);
+    if (sp.findErr) parts.push(`<span class="pp-warn">Cannot search GitHub for more of its pull requests: ${esc(sp.findErr)}</span>`);
     return parts.length ? `<div class="pp-note">${parts.join('<span class="pp-sep">·</span>')}</div>` : '';
   }
 
@@ -277,13 +347,30 @@
     const top = `<div class="pp-pr-top"><a class="pp-ref" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">${esc(ref)}</a>` +
       (f && f.state.label ? `<span class="pr-st" data-st="${esc(f.state.key)}">${esc(f.state.label)}</span>` : '') +
       `<span class="pp-pr-title" title="${esc(title)}">${esc(title)}</span></div>`;
-    const acts = `<div class="pp-acts">${link(url, 'Open on GitHub', `Open ${ref} on GitHub`)}${link(url + '/checks', 'Checks', `${ref}'s checks on GitHub`)}${readyHTML(sp, url, pr)}${space}</div>`;
+    const acts = `<div class="pp-acts">${prFeedbackHTML(sp, url, fpr)}${link(url, 'Open on GitHub', `Open ${ref} on GitHub`)}${link(url + '/checks', 'Checks', `${ref}'s checks on GitHub`)}${readyHTML(sp, url, pr)}${space}</div>`;
     const failed = sp.readyErr.get(url);
     const why = !failed ? '' : failed.unknown ? `<div class="pp-warn pp-ready-err">${esc(failed.text)}</div>`
       : `<div class="pp-err pp-ready-err">Cannot mark it ready for review: ${esc(failed.text)}</div>`;
     const facts = !github() ? '' : f ? factsHTML(f, d.error)
       : `<div class="pp-facts pp-facts-none">${d.error ? `<span class="pp-err">Cannot read it: ${esc(d.error)}</span>` : sp.detailsBusy ? SPIN + 'Reading GitHub…' : ''}</div>`;
     return `<section class="pp-pr" data-url="${esc(url)}">${top}${acts}${why}${facts}${feedbackHTML(sp, fpr)}</section>`;
+  }
+
+  // prFeedbackHTML is a PR's own Get feedback: what its reviewers said on GitHub, this PR alone, read
+  // again once read; busy while it, or Get PR feedback, reads. With GitHub off, none.
+  function prFeedbackHTML(sp, url, fpr) {
+    if (!github()) return '';
+    const busy = sp.feedbackBusy || sp.readingPR.has(url), name = U.nameOf(url);
+    const tip = busy ? `Reading ${name}'s feedback…` : fpr ? `Read ${name}'s feedback again, this PR alone` : `Read what ${name}'s reviewers said on GitHub, this PR alone: its review threads, summaries and comments`;
+    return `<button class="tbtn" data-pp="prfeedback" data-url="${esc(url)}" aria-label="Get this PR's feedback" title="${esc(tip)}"${busy ? ' disabled aria-busy="true"' : ''}>` +
+      `${busy && sp.readingPR.has(url) ? SPIN : ICON.talk}<span class="pp-prfb">${busy && sp.readingPR.has(url) ? 'Reading…' : fpr ? 'Feedback again' : 'Get feedback'}</span></button>`;
+  }
+
+  // readSome is the PRs whose feedback a refresh reads again: null for all of them, where it was read
+  // of every PR listed; else those it was read of.
+  function readSome(sp) {
+    const read = list(sp.feedback && sp.feedback.prs).map(p => p.url), all = U.toolOf(sp.info).prs;
+    return all.every(u => read.includes(u)) ? null : read.filter(u => all.includes(u));
   }
 
   // readyHTML is Ready for review on a draft's entry (prsutil.readyOf), busy while it runs; a narrow
@@ -320,7 +407,8 @@
     if (fpr.error) return `<div class="pp-fb"><div class="pp-err">GitHub: ${esc(fpr.error)}</div></div>`;
     const items = list(fpr.items), groups = U.feedbackGroups(fpr, { all: showAll, ws: rootOf(sp), runsOf }), sent = sentOf(sp);
     const head = `<div class="pp-fb-head"><span>Feedback</span><span class="pp-n">${esc(U.feedbackCount(fpr))}</span>` +
-      (fpr.more ? '<span class="pp-dim" title="GitHub has more threads, replies, reviews or comments than were read: see them there">more on GitHub</span>' : '') + '</div>';
+      (fpr.more ? '<span class="pp-dim" title="GitHub has more threads, replies, reviews or comments than were read: see them there">more on GitHub</span>' : '') +
+      (U.pickAll([fpr]).n ? '<span class="spacer"></span>' + pickHTML(sp, fpr.url) : '') + '</div>';
     const none = !items.length ? 'No review comments yet' : `No unresolved feedback: ${items.length.toLocaleString()} resolved`;
     return `<div class="pp-fb">${head}${groups.length ? groups.map(g => groupHTML(sp, g, sent)).join('') : `<div class="pp-none">${none}</div>`}</div>`;
   }
@@ -529,7 +617,7 @@
       ok.disabled = alt.disabled = true;
       out.className = 'rs-out';
       out.innerHTML = SPIN + 'Sending…';
-      const r = await CB.reviews.sendPRFeedback(sp.path, plan.ids);
+      const r = await CB.reviews.sendPRFeedback(sp.path, plan.ids, plan.prs.map(p => p.url));
       busy = false;
       ok.disabled = alt.disabled = false;
       const o = U.sendOutcome(r.json, r.status, { key: tool.key, error: r.error });
@@ -639,8 +727,11 @@
     const b = e.target.closest('[data-pp]');
     if (b && b.tagName === 'BUTTON' && !b.disabled) {
       ({
-        refresh: () => { sp.readyErr.clear(); loadInfo(sp, true).then(() => loadDetails(sp, true)); if (sp.feedback) loadFeedback(sp); },
+        refresh: () => { sp.readyErr.clear(); loadInfo(sp, true).then(() => loadDetails(sp, true)); if (sp.feedback) loadFeedback(sp, readSome(sp)); },
         feedback: () => loadFeedback(sp),
+        prfeedback: () => loadFeedback(sp, [b.dataset.url]),
+        pickall: () => pick(sp, null),
+        pickpr: () => pick(sp, b.dataset.url),
         prev: () => step(-1),
         next: () => step(1),
         send: () => confirmSend(sp),
@@ -669,8 +760,7 @@
       render();
     } else if (el.dataset.pp === 'tick') {
       if (el.checked) sp.picked.add(el.dataset.id); else sp.picked.delete(el.dataset.id);
-      const send = pane.querySelector('[data-pp="send"]');
-      if (send) send.outerHTML = sendButtonHTML(sp, U.toolOf(sp.info));
+      syncPicks(sp);
     }
   });
   // Enter or Space on a comment's row goes to it, ↑ and ↓ move between the rows
@@ -735,8 +825,9 @@
   CB.help.push(['Alt+F9 / Alt+Shift+F9', 'Next / previous unresolved comment of the PRs\' reviewers, opened at its line with its card (once the PRs tab got their feedback)']);
 
   window.CB.prs = {
-    // feedback reads the feedback of the workspace shown, as Get PR feedback does
-    feedback: () => { const sp = here(); return sp ? loadFeedback(sp) : Promise.resolve(); },
+    // feedback reads the feedback of the workspace shown, as Get PR feedback does; with url, that
+    // PR's alone, as its own Get feedback does
+    feedback: url => { const sp = here(); return sp ? loadFeedback(sp, url ? [url] : null) : Promise.resolve(); },
     // next and prev walk the unresolved comments, as Next and Previous do
     next: () => step(1),
     prev: () => step(-1),

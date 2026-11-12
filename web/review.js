@@ -172,9 +172,10 @@
 
   // sendPRFeedback is Send to agent (prs.js, POST /api/reviews/pr-feedback): the feedback of the
   // workspace's PRs on GitHub goes to the ticket's session as a round asking for changes, the items
-  // of ids, or with none every unresolved one others wrote; it answers as submitReview does.
-  async function sendPRFeedback(ws, ids = null) {
-    return roundCall(ws, 'pr-feedback', ids && ids.length ? { ids } : {});
+  // of ids, or with none every unresolved one others wrote, of the PRs prs names or of all, which the
+  // server then reads alone; it answers as submitReview does.
+  async function sendPRFeedback(ws, ids = null, prs = null) {
+    return roundCall(ws, 'pr-feedback', { ...(ids && ids.length ? { ids } : {}), ...(prs && prs.length ? { prs } : {}) });
   }
 
   async function roundCall(ws, path, body) {
@@ -317,32 +318,35 @@
     requestAnimationFrame(() => focusSoon(ta, tries - 1));
   }
 
-  // cardEl is a comment as its thread shows it: status, where it is (its lines, a spot on a capture:
-  // R.mediaPlace, or lines of a doc and their headings: R.docPlace) and age, its actions, the words
-  // selected of a doc's passage, its Markdown.
+  // cardEl is a comment as its thread shows it: status, the agent that wrote it (R.authorLabel; none
+  // for the user's own), where it is (its lines, a spot on a capture: R.mediaPlace, or lines of a doc
+  // and their headings: R.docPlace) and age, its actions, the words selected of a doc's passage, its
+  // Markdown. The user edits, resolves, reopens and deletes an agent's comment as their own.
   function cardEl(c) {
     const acts = [['edit', 'Edit'], ...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : c.status !== 'draft' ? ['resolve', 'Resolve'] : null].filter(Boolean);
     const where = R.isMedia(c) ? R.mediaPlace(c) : R.isDoc(c) ? R.docPlace(c) : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' · base' : '');
     return commentCard({
-      cls: `cb-cm-${c.status}`, id: c.id, chip: R.statusLabel(c.status), where,
+      cls: `cb-cm-${c.status}`, id: c.id, chip: R.statusLabel(c.status), author: R.authorLabel(c), where,
       notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), { text: timeAgo(c.updated || c.created), title: fullTime(c.updated || c.created) }],
       acts: acts.map(([c, label]) => ({ c, label })), quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: c.body,
     });
   }
 
   // commentCard is a comment's card, the review's own (cardEl) or a GitHub reviewer's (prs.js): its
-  // head, a chip, where it is, dim notes {text, title?} and actions (buttons {c, label}, or links
+  // head, a chip, the agent that wrote it (author, its chip's words), where it is, dim notes {text,
+  // title?} and actions (buttons {c, label}, or links
   // {href, label, title?} to a web page, as markdown.js keeps them, which open in a new tab), the words
   // quoted of what it is on (quote), over its Markdown (mdFragment, which keeps what it renders from
   // running or loading anything).
-  function commentCard({ cls = '', id = '', chip = '', where = '', notes = [], acts = [], quote = '', body = '' } = {}) {
+  function commentCard({ cls = '', id = '', chip = '', author = '', where = '', notes = [], acts = [], quote = '', body = '' } = {}) {
     const el = document.createElement('div');
     el.className = 'cb-cm' + (cls ? ' ' + cls : '');
     if (id) el.dataset.id = id;
     const web = href => typeof MD_WEB_LINK !== 'undefined' && MD_WEB_LINK.test(href);
     const act = a => (a.href ? (web(a.href) ? `<a class="cb-cm-act" href="${escHtml(a.href)}" target="_blank" rel="noopener noreferrer"${a.title ? ` title="${escHtml(a.title)}"` : ''}>${escHtml(a.label)}</a>` : '')
       : `<button class="cb-cm-act" data-c="${escHtml(a.c)}">${escHtml(a.label)}</button>`);
-    el.innerHTML = `<div class="cb-cm-head">${chip ? `<span class="cb-cm-chip">${escHtml(chip)}</span>` : ''}${where ? `<span class="cb-cm-where">${escHtml(where)}</span>` : ''}` +
+    el.innerHTML = `<div class="cb-cm-head">${chip ? `<span class="cb-cm-chip">${escHtml(chip)}</span>` : ''}`
+      + `${author ? `<span class="cb-cm-author" title="Left by an agent reviewing the changes">${escHtml(author)}</span>` : ''}${where ? `<span class="cb-cm-where">${escHtml(where)}</span>` : ''}` +
       notes.map(n => `<span class="cb-cm-dim"${n.title ? ` title="${escHtml(n.title)}"` : ''}>${escHtml(n.text)}</span>`).join('') +
       '<span class="spacer"></span>' + acts.map(act).join('') + '</div>' + (quote ? `<div class="cb-cm-quote">“${escHtml(quote)}”</div>` : '') + '<div class="cb-cm-body"></div>';
     el.querySelector('.cb-cm-body').appendChild(mdFragment(body));
@@ -1557,7 +1561,9 @@
         row.className = 'cb-cm cb-cm-outdated cb-rv-od-row' + (open ? ' open' : '');
         row.dataset.id = c.id;
         row.title = open ? '' : 'Show the lines it was about and its whole text';
+        const by = R.authorLabel(c);
         row.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">was ${escHtml(R.lineLabel(c.start, c.end))}${R.commentSide(c.side) === 'old' ? ' · base' : ''}</span>` +
+          (by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : '') +
           `<span class="cb-rv-od-line">${escHtml(String(c.body || '').trim().split('\n')[0])}</span>` +
           (!c.round ? '<button class="cb-cm-act" data-c="delete">Delete</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
         if (open) {
