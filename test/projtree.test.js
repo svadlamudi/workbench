@@ -39,3 +39,10 @@ test('folder nodes carry a stable key for remembering collapsed state', () => {
   const t = projectTree([pr('a', '/h/Code/ws/x/a'), pr('b', '/h/Code/ws/x/b'), pr('c', '/h/Code/c')]);
   assert.strictEqual(t[1].key, '/h/Code/ws/x');
 });
+
+test('leaves out the groups of a ticket\'s stack, which its space\'s tab switches to', () => {
+  const group = (id, path) => ({ ...pr(id, path), stack: { key: 'ACME-12', parent: '/h/ws/ACME-12', group: id } });
+  const t = projectTree([pr('ACME-12', '/h/ws/ACME-12'), group('G2', '/h/ws/ACME-12-stack/G2'), group('G10', '/h/ws/ACME-12-stack/G10'), pr('web', '/h/ws/web')]);
+  assert.deepStrictEqual(shape(t), ['ACME-12', 'web']);
+  assert.deepStrictEqual(projectTree([group('G2', '/h/ws/ACME-12-stack/G2')]), []);
+});

@@ -322,9 +322,9 @@ test('entering a place shows the tab it left, a board left showing its terminal 
 
 test('offers the Ticket tab beside the editor while the workspace has a ticket, never beside the board', () => {
   assert.strictEqual(u.TICKET_TAB, 'ticket');
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'prs', 'plan', 'artifacts']);
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts']);
-  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts'], 'no ticket unless told');
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'prs', 'plan', 'artifacts', 'stacks']);
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts', 'stacks']);
+  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts', 'stacks'], 'no ticket unless told');
   assert.deepStrictEqual(u.placeTabs('board', { ticket: true }), ['agent'], 'the board: its Agent');
   assert.deepStrictEqual(u.placeTabs('board', { beside: true, ticket: true }), ['agent', 'terminal'], 'and the Terminal once a session showed there');
   assert.ok(u.RP_PLACES.editor.includes('ticket') && !u.RP_PLACES.board.includes('ticket'));
@@ -344,7 +344,7 @@ test('a workspace keeps its PRs tab in storage, the board never has one', () => 
 });
 
 test('the Plan tab: each workspace keeps it, after the PRs tool; a workspace not seen yet takes the Terminal for it; never beside the board', () => {
-  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-3), ['prs', 'plan', 'artifacts'], 'after PRs, before Artifacts, last on the strip');
+  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-4), ['prs', 'plan', 'artifacts', 'stacks'], 'after PRs, before Artifacts and Stacks');
   assert.ok(!u.RP_PLACES.board.includes('plan'));
   assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 5 }, board: { tab: 'plan', shown: true, w: 1, at: 1 } }),
     { 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 5 } });
@@ -361,6 +361,23 @@ test('a workspace keeps its Artifacts tab like its PRs tab: in storage, but not 
   assert.deepStrictEqual(places, { 'ws:/h/ws/PROJ-1024': { tab: 'artifacts', shown: true, w: 880, at: 9 } });
   assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 880, at: 9 }, 'shown and as wide, on the Terminal');
   assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/PROJ-1024'), places['ws:/h/ws/PROJ-1024']);
+});
+
+test('a workspace keeps its Stacks tab in storage, but one not seen yet takes the Terminal for it; never beside the board', () => {
+  assert.strictEqual(u.RP_PLACES.editor[u.RP_PLACES.editor.length - 1], 'stacks', 'last on the strip');
+  assert.ok(!u.RP_PLACES.board.includes('stacks'));
+  const places = u.cleanPlaces({ 'ws:/h/ws/ACME-12': { tab: 'stacks', shown: true, w: 380, at: 9 }, board: { tab: 'stacks', shown: true, w: 1, at: 1 } });
+  assert.deepStrictEqual(places, { 'ws:/h/ws/ACME-12': { tab: 'stacks', shown: true, w: 380, at: 9 } });
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 380, at: 9 }, 'a workspace with no stack may come next');
+  assert.deepStrictEqual(u.placeEntry('board', { tab: 'stacks', shown: true }, false, true), { tab: 'agent', shown: false, beside: false });
+});
+
+test('the Stacks tab has its pane, its strip button and its scripts in the page', () => {
+  const html = read('web', 'index.html');
+  assert.match(html, /<div class="rp-body hidden" id="rpStacks" data-rp-pane="stacks" tabindex="-1"><\/div>/);
+  assert.match(html, /<button class="hidden" data-rtool="stacks" title="Stacks \(Alt\+5\)">/);
+  assert.ok(html.indexOf('src="stackstatus.js"') > html.indexOf('src="prsutil.js"') && html.indexOf('src="stacks.js"') > html.indexOf('src="stackstatus.js"'), 'after prsutil, whose chunks it takes');
+  assert.match(html, /href="stacks\.css"/);
 });
 
 test('the right strip\'s Walkthrough button is titled with the walkthrough loaded and the step shown', () => {

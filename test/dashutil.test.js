@@ -1297,6 +1297,18 @@ test('finds the ticket of a workspace: its space, a worktree of it, or the key i
   assert.strictEqual(workspaceTicket(data, ''), '');
 });
 
+test('a group of a ticket\'s stack has its ticket, whatever its folder or branch is called', () => {
+  const data = spacesBoard();
+  data.tickets.push({ key: 'PROJ-1040', status: 'research', space: { path: '/h/ws/PROJ-1040', exists: true },
+    local: { space: true, worktrees: ['/h/ws/PROJ-1003-stack/PROJ-1040/api'], branches: [] } });
+  assert.strictEqual(workspaceTicket(data, '/h/ws/PROJ-1003-stack/G4'), 'PROJ-1003');
+  assert.strictEqual(workspaceTicket(data, '/h/ws/PROJ-1003-stack/G10/api/pkg'), 'PROJ-1003');
+  assert.strictEqual(workspaceTicket(data, '/h/ws/PROJ-1003-stack/PROJ-1040/api'), 'PROJ-1003', 'a ledger pointing a repo at a group worktree');
+  assert.strictEqual(workspaceTicket(data, '/h/ws/PROJ-99-stack/G1'), 'PROJ-99', 'a ticket the board no longer lists');
+  assert.strictEqual(workspaceTicket(data, '/h/ws/PROJ-1003-stack'), '', 'the stack\'s own folder');
+  assert.strictEqual(workspaceTicket(data, '/h/ws/PROJ-1003-stack/G4', { kind: 'main', path: '/h/ws/PROJ-1003-stack/G4' }), '', 'an ask space is its own');
+});
+
 test('finds the ticket of a PR space: the one whose repos list the PR, else a key of its title', () => {
   const data = spacesBoard(), pr = (title, url = 'https://github.com/acme/web/pull/9') => workspaceTicket(data, '/h/ws/pr-x-1', { kind: 'pr', url, title });
   assert.strictEqual(pr('Fix the export copy', 'https://github.com/acme/api/pull/175'), 'PROJ-1031', 'the ledger records it');

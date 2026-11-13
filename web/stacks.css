@@ -1,0 +1,84 @@
+/* stacks.css: the Stacks tool of the right panel (stacks.js): its head, the ticket's own space, a card
+   per group of the stack drawn as the chain its PRs make, and the Split Off dialog (New Ticket
+   Session's look, .dash-new). Colours are app.css tokens; the PR chips and CI dots are
+   dashboard.css's (.pr-st, .ci-dot), the buttons app.css's. */
+
+#rpStacks { display: flex; flex-direction: column; overflow: hidden; outline: none; font-size: 12.5px; }
+.sk-empty { padding: 28px 16px; color: var(--text-dim); text-align: center; }
+.sk-empty .spin { margin-right: 6px; }
+
+.sk-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.sk-title { color: var(--text); font-weight: 600; white-space: nowrap; }
+.sk-sum { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dimmer); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.sk-head .icon-btn { flex: none; }
+.sk-head .icon-btn:disabled { opacity: .5; cursor: default; }
+.sk-head .icon-btn .spin { width: 11px; height: 11px; margin: 0; }
+.sk-note { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 5px 12px; border-bottom: 1px solid var(--border-soft); color: var(--text-dimmer); font-size: 11.5px; }
+.sk-err { color: var(--err); overflow-wrap: anywhere; }
+.sk-dim { color: var(--text-dimmer); }
+
+/* the list: the ticket's own space, then the groups; a group on another indents under it, joined by
+   a connector */
+.sk-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 16px; overflow: auto; }
+.sk-parent { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 8px; border-radius: 6px; color: var(--text-dim); cursor: pointer; outline: none; }
+.sk-parent svg { flex: none; }
+.sk-parent:hover { background: var(--row-hover); }
+.sk-parent.active { background: var(--sel-inactive); color: var(--text); }
+.sk-here { margin-left: auto; color: var(--text-dimmer); font-size: 11px; }
+
+.sk-card { --sk-step: 14px; position: relative; display: grid; gap: 4px; min-width: 0; margin-left: calc(var(--sk-indent, 0) * var(--sk-step)); padding: 7px 9px 8px;
+  border: 1px solid transparent; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 3.5%, transparent); cursor: pointer; outline: none; }
+.sk-card:hover { background: color-mix(in srgb, var(--overlay) 6%, transparent); }
+.sk-card.active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.sk-card:focus-visible, .sk-parent:focus-visible { box-shadow: inset 0 0 0 1px var(--focus); }
+.sk-card.after::before { content: ''; position: absolute; left: calc(var(--sk-step) * -.6); top: -7px; width: calc(var(--sk-step) * .6 - 1px); height: 19px;
+  border-left: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); border-bottom-left-radius: 5px; }
+
+.sk-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sk-id { flex: none; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sk-name { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.sk-parent .sk-name { color: inherit; }
+.sk-hint, .sk-on { flex: none; padding: 0 5px; border-radius: 8px; background: var(--muted-bg); color: var(--text-dim); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
+/* a long base branch shortens before the group's name does */
+.sk-on { flex: 0 20 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sk-top .sk-name { flex: 0 1 auto; min-width: 4.5em; }
+.sk-state { flex: none; margin-left: auto; padding: 0 6px; border-radius: 9px; font-size: 10.5px; font-weight: 600; line-height: 17px; white-space: nowrap; background: var(--muted-bg); color: var(--text-dim); }
+.sk-state[data-tone="ok"] { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok-text); }
+.sk-state[data-tone="open"] { background: color-mix(in srgb, var(--info) 15%, transparent); color: var(--info-text); }
+.sk-state[data-tone="bad"] { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
+.sk-state[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+.sk-state[data-tone="merged"] { background: color-mix(in srgb, var(--lane-merged) 18%, transparent); color: var(--lane-merged); }
+.sk-state[data-tone="closed"] { background: color-mix(in srgb, var(--err) 10%, transparent); color: var(--err-soft); }
+.sk-state[data-tone="draft"] { line-height: 15px; border: 1px dashed color-mix(in srgb, var(--overlay) 28%, transparent); background: none; }
+
+.sk-branch { min-width: 0; overflow: hidden; color: var(--text-dim); font: 11.5px var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
+.sk-prs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; }
+.sk-pr { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+.sk-pr:hover { text-decoration: underline; }
+.sk-pr .ci-dot { width: 6px; height: 6px; }
+.sk-facts { display: inline-flex; gap: 7px; margin-left: auto; color: var(--text-dimmer); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sk-dirty { color: var(--chg-mod); }
+
+/* a card's actions show on its hover, its focus and on the group shown */
+.sk-acts { display: none; flex-wrap: wrap; gap: 5px; padding-top: 2px; }
+.sk-card:hover .sk-acts, .sk-card:focus-within .sk-acts, .sk-card.active .sk-acts { display: flex; }
+.sk-acts .tbtn { height: 21px; padding: 0 7px; font-size: 11.5px; }
+.sk-acts .tbtn svg { color: var(--text-dim); }
+
+/* Split Off: the tickets found, each a row to pick */
+.modal.sk-split { width: min(560px, calc(100vw - 32px)); }
+.sk-split .dn-mode button:disabled { opacity: .45; cursor: default; }
+.sk-split .dn-mode button:disabled:hover { color: var(--text-dim); }
+.sk-split .sk-jira-off { margin-top: -6px; }
+.sk-split .dn-hint code { white-space: nowrap; }
+.sk-split .dn-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.sk-split [data-part="jira"] .dn-row { grid-template-columns: 110px minmax(0, 1fr); }
+.sk-hits { max-height: 168px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.sk-hit { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 9px; cursor: pointer; }
+.sk-hit:hover { background: var(--row-hover); }
+.sk-hit.sel { background: var(--sel); }
+.sk-hit-key { flex: none; color: var(--text); font: 12.5px var(--code-font); }
+.sk-hit-title { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
+.sk-hit-where { flex: none; color: var(--text-dimmer); font-size: 11px; }
+.sk-hit-note { padding: 5px 9px; color: var(--text-dimmer); font-size: 12px; }
+.sk-hit-note .spin { margin-right: 6px; }

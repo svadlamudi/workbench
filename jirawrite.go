@@ -437,29 +437,39 @@ func (j *jiraOps) handleCreate(w http.ResponseWriter, r *http.Request) {
 // create makes the issue a card asks for, as POST /api/jira/create says.
 func (j *jiraOps) create(ctx context.Context, body []byte) writeDone {
 	req, err := decodeWrite[jiraCreateRequest](body, "jira_create")
-	var c jiraCreate
-	if err == nil {
-		c, err = req.check(j.o.s.cfg)
-	}
 	if err != nil {
 		return writeFail(http.StatusBadRequest, "", err)
 	}
+	created, code, err := j.createIssue(ctx, req)
+	if err != nil {
+		return writeFail(code, "", err)
+	}
+	return writeOK(created, created.outcome())
+}
+
+// createIssue makes the issue req asks for, as POST /api/jira/create says, for that route and for a
+// stack's split (stacksplit.go); a refusal or failure comes with its HTTP status.
+func (j *jiraOps) createIssue(ctx context.Context, req jiraCreateRequest) (jiraCreated, int, error) {
+	c, err := req.check(j.o.s.cfg)
+	if err != nil {
+		return jiraCreated{}, http.StatusBadRequest, err
+	}
 	if !j.enabled() {
-		return writeFail(http.StatusServiceUnavailable, "", errJiraOff)
+		return jiraCreated{}, http.StatusServiceUnavailable, errJiraOff
 	}
 	if err := j.checkProject(ctx, c.project); err != nil {
-		return writeFail(http.StatusBadRequest, "", err)
+		return jiraCreated{}, http.StatusBadRequest, err
 	}
 	out, err := j.twg(ctx, c.args...)
 	if err != nil {
-		return writeFail(http.StatusBadGateway, "", err)
+		return jiraCreated{}, http.StatusBadGateway, err
 	}
 	raw, _ := twgResult(out)
 	key := createdKey(raw, c.project, c.parent)
 	slog.Info("jira write", "action", "create", "project", c.project, "key", key)
 	if key == "" {
 		_ = j.fetchTodo(ctx)
-		return writeFail(http.StatusBadGateway, "", errCreatedNoKey)
+		return jiraCreated{}, http.StatusBadGateway, errCreatedNoKey
 	}
 	created := jiraCreated{Key: key, Project: c.project, Type: c.typ, Summary: c.summary, lane: j.o.s.cfg.jiraWorkflow().laneName(statusTodo)}
 	var warnings []string
@@ -477,7 +487,7 @@ func (j *jiraOps) create(ctx context.Context, body []byte) writeDone {
 		created.Todo = &listed
 	}
 	created.URL, created.Warning = j.browseURL(ctx, key), joinWarnings(warnings)
-	return writeOK(created, created.outcome())
+	return created, http.StatusOK, nil
 }
 
 // outcome words a create for its card and the agent: the key made, whether the To Do lane lists it,

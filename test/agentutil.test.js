@@ -430,6 +430,10 @@ test('finds the ticket of a workspace', () => {
   assert.strictEqual(a.workspaceKey(data, '/ws/PROJ-13'), '');
   assert.strictEqual(a.workspaceKey(data, '/src/web'), '');
   assert.strictEqual(a.workspaceKey(null, '/ws/PROJ-13'), 'PROJ-13');
+  assert.strictEqual(a.workspaceKey(data, '/ws/PROJ-12-stack/G4'), 'PROJ-12', 'a group of its stack');
+  assert.strictEqual(a.workspaceKey(data, '/ws/nt-fix-login-stack/G1/'), 'nt-fix-login');
+  assert.strictEqual(a.workspaceKey(null, '/ws/PROJ-13-stack/G2'), 'PROJ-13');
+  assert.strictEqual(a.workspaceKey(data, '/ws/PROJ-12-stack'), '', 'the stack\'s own folder');
   assert.strictEqual(a.workspaceKey(null, '/src/web'), '');
   assert.strictEqual(a.workspaceKey(data, ''), '');
 });

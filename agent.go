@@ -3038,7 +3038,7 @@ func (a *agents) workspaceSnapshot(ctx context.Context, p *project, base string)
 	var t *dashTicket
 	if a.board != nil {
 		bctx, cancel := context.WithTimeout(ctx, dashTimeout)
-		t = agentWorkspaceTicket(a.board(bctx), p.cfg.Path)
+		t = agentWorkspaceTicket(a.board(bctx), a.s.cfg.spacesDir(), p.cfg.Path)
 		cancel()
 	}
 	now := a.now()
@@ -3100,10 +3100,13 @@ func agentChangedRepos(pc *projectChanges) []repoInfo {
 }
 
 // agentWorkspaceTicket is the board's ticket of the workspace at root: the one whose space it is,
-// else the one it is named after.
-func agentWorkspaceTicket(p *dashPayload, root string) *dashTicket {
+// else the one it is named after; a group of a ticket's stack is that ticket's space's (stackOf).
+func agentWorkspaceTicket(p *dashPayload, spaces, root string) *dashTicket {
 	if p == nil {
 		return nil
+	}
+	if sr, ok := stackOf(spaces, root); ok {
+		root = sr.Parent
 	}
 	for _, t := range p.Tickets {
 		if t.Space.Path == root {

@@ -205,10 +205,10 @@
     const until = Date.now() + FLASH, inJira = dashutil.jiraMoves(r);
     for (const c of [...list(r.changed), ...inJira.moved]) if (c && c.key) flashes.set('t:' + c.key, until);
     for (const x of inJira.changed) forgetIssue(x.key);
-    const onScreen = el.classList.contains('hidden') && CB.ws ? CB.ws.active() : null;
+    const onScreen = el.classList.contains('hidden') && CB.ws ? CB.ws.active() : null, screenPath = onScreen ? (onScreen.stack ? onScreen.stack.parent : onScreen.path) : '';
     for (const key of list(r.closed)) {
       const path = wbutil.spacePath(key, data, S.projects);
-      if (path && !(onScreen && onScreen.path === path)) closeWorkspaceTab(path);
+      if (path && path !== screenPath) closeWorkspaceTab(path);
     }
     setTimeout(render, FLASH + 50);
   }
@@ -2512,9 +2512,9 @@
     if (!b) return;
     if (!b.dataset.bound) {
       b.dataset.bound = '1';
-      b.addEventListener('click', () => { const ws = CB.ws && CB.ws.active(); if (ws) cleanWorkspace(ws.path); });
+      b.addEventListener('click', () => { const ws = CB.ws && CB.ws.active(); if (ws) cleanWorkspace(ws.stack ? ws.stack.parent : ws.path); });
     }
-    const ws = CB.ws && CB.ws.active(), key = ws ? cleanable(ws.path) : '';
+    const ws = CB.ws && CB.ws.active(), key = ws ? cleanable(ws.stack ? ws.stack.parent : ws.path) : '';
     b.classList.toggle('hidden', !key);
     if (!key) return;
     b.title = `Clean Up ${key}: end its sessions and jobs, then ${tool()} clean removes its workspace; shows what goes and asks first`;
@@ -4609,7 +4609,7 @@
 
   // besideSpace reports whether a dock shows beside the workspace of its ticket (t), which Open
   // Workspace would only show again.
-  const besideSpace = (v, t) => { const ws = v.docked && CB.ws && CB.ws.active(); return !!ws && !!t.space && ws.path === t.space.path; };
+  const besideSpace = (v, t) => { const ws = v.docked && CB.ws && CB.ws.active(); return !!ws && !!t.space && (ws.stack ? ws.stack.parent : ws.path) === t.space.path; };
 
   function drawerTabs(v, issue, docs) {
     const key = v.key, n = { plans: dashutil.plansOf(docs, key).length, comments: issue ? list(issue.comments).length : 0, children: dashutil.epicChildren(data, key).length };

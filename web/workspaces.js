@@ -1,6 +1,10 @@
 'use strict';
 // workspaces.js: the workspace tab strip (#wsbar). Every open workspace is a tab; switching tabs
 // switches the project (cb:project keeps the strip in step), and CB.ws is the API for other scripts.
+// A ticket's space whose stack has groups (<spaces>/<KEY>-stack/<group>, each a project of its own,
+// its stack field naming the space) shows them in its tab: the tab's stack chip switches the whole
+// workspace to a group, the group's project showing under the space's tab, and back. Groups are
+// never tabs of their own.
 
 (() => {
   const DASH = '#dashboard';
@@ -9,6 +13,7 @@
   const NONE_GRACE = 8000; // how long a new pending tab waits for the dashboard to see its session and its ticket
   const BUSY_WAIT = 15000; // how long a Resume or Restart may take to show on the dashboard
   const FADE = 28;         // px of the strip's edge fades (workbench.css), which a shown tab keeps clear of
+  const STACKS_TTL = 60000; // how long GET /api/stacks's answer about a space's groups (their names, PRs) is kept
   const ICON_HOME = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 7.2L8 2.8l5.5 4.4M4 6.2v7.3h3V10h2v3.5h3V6.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICON_X = '<svg viewBox="0 0 16 16" width="10" height="10"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
   const ICON_PLUS = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
@@ -27,7 +32,7 @@
   const nav = performance.getEntriesByType('navigation')[0];
   const bootLink = !(nav && (nav.type === 'reload' || nav.type === 'back_forward')) && /(^#|&)(p|f|tour)=/.test(location.hash);
 
-  let open = wbutil.cleanTabs(store.get('ws.open', [])); // [{path, key?}] in strip order
+  let open = wbutil.cleanTabs(store.get('ws.open', [])); // [{path, key?, stack?}] in strip order
   let shown = wbutil.storedShown(store.get('ws.active', null), DASH); // the highlighted tab: DASH or a path
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
@@ -50,6 +55,7 @@
   const askMarks = new Map();      // path → mark: ask spaces opened on this page, until the server lists them
   let askAsk = null, askOff = false; // GET /api/askspaces on its way; the server has no such route
   let askKnown = false;              // the server told which workspaces are ask spaces (askTold)
+  const stackInfo = new Map();     // space path → {at, groups: Map(id → group), ask}: GET /api/stacks's answer
 
   const bar = $('#wsbar');
   bar.innerHTML = `<div class="ws-tab ws-dash" data-ws="${DASH}">${ICON_HOME}<span class="ws-name">Dashboard</span><span class="ws-badge hidden"></span></div>`
@@ -60,8 +66,21 @@
   const tilde = p => p.replace(/^\/(Users|home)\/[^/]+/, '~');
   const tab = path => tabs.find(t => t.path === path);
   const isOpen = path => open.some(t => t.path === path);
+  // target is the project a tab shows: its stack group's while it shows one
+  const target = t => t.spid || t.pid;
+  // groupsOf are the projects of a space's stack groups, in order
+  const groupsOf = path => wbutil.stackGroups(S.projects, path);
+  // homeOf is the tab a path of a stack belongs in (wbutil.stackHome), null for another path
+  const homeOf = path => (path && path !== DASH ? wbutil.stackHome(path, S.projects) : null);
+  const tabPath = path => { const h = homeOf(path); return h ? h.parent : path; };
 
+  // reconcile folds the tabs of stack groups into their space's tab and matches the tabs with the
+  // projects.
   function reconcile() {
+    const cur = homeOf(current), sh = homeOf(shown);
+    if (cur) current = cur.parent;
+    if (sh) shown = sh.parent;
+    open = wbutil.foldStacks(open, S.projects);
     tabs = wbutil.reconcileTabs(open, S.projects);
     if (loaded) open = wbutil.storedTabs(tabs);
     const now = Date.now();
@@ -131,8 +150,11 @@
     strip.classList.toggle('fade-r', o.right);
   }
 
+  // statusOf is a tab's session state (wbutil.workspaceStatus), of its space and its stack's groups.
+  const statusOf = t => wbutil.aggregate([t.path, ...groupsOf(t.path).map(p => p.path)].map(path => wbutil.workspaceStatus(dash, { path, key: t.key })));
+
   function tabHTML(t) {
-    const st = loaded ? wbutil.workspaceStatus(dash, t) : '';
+    const st = loaded ? statusOf(t) : '';
     const title = wbutil.ticketTitle(dash, t.key);
     const n = counts.get(t.path);
     const cls = ['ws-tab'];
@@ -142,6 +164,7 @@
     return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}" title="${esc(tip(t, st, title, n))}">`
       + (st ? `<span class="ws-dot ${st}"></span>` : '')
       + `<span class="ws-name">${esc(t.key || t.name)}</span>`
+      + (t.state === 'open' ? stackChip(t) : '')
       + (taskSpaces.has(t.path) ? '<span class="tw-mark">task</span>' : '')
       + (askSpaces.has(t.path) ? '<span class="as-mark">ask</span>' : '')
       + (title ? `<span class="ws-title">${esc(title)}</span>` : '')
@@ -154,7 +177,123 @@
     if (loaded && t.state === 'gone') return `${tilde(t.path)} is no longer a project: close the tab, or bring the workspace back`;
     const task = taskSpaces.has(t.path) && `Task space${taskSpaces.get(t.path) ? ': ' + taskSpaces.get(t.path) : ''} (its agent works from TASK.md)`;
     const ask = askSpaces.has(t.path) && (typeof askspaceutil === 'object' ? askspaceutil.tip(askSpaces.get(t.path)) : 'Ask space');
-    return [tilde(t.path), title, task, ask, st && `Sessions: ${st === 'turn' ? 'your turn' : st}`, n != null && `${n.toLocaleString()} changed file${n === 1 ? '' : 's'}`].filter(Boolean).join('\n');
+    const group = t.spid && `Stack ${stackutil.stackName(groupInfo(t.path, t.stack))}: ${tilde(t.spath)}`;
+    return [tilde(t.path), group, title, task, ask, st && `Sessions: ${st === 'turn' ? 'your turn' : st}`, n != null && `${n.toLocaleString()} changed file${n === 1 ? '' : 's'}`].filter(Boolean).join('\n');
+  }
+
+  // ---- the stack of a ticket's space: its groups, the chip and menu that switch between them
+
+  // groupInfo is what GET /api/stacks told of a group of a space's stack ({id, name, branch, prs…}),
+  // its id alone until it answered.
+  const groupInfo = (path, id) => ((stackInfo.get(path) || {}).groups || new Map()).get(id) || { id };
+
+  // stackChip is the chip after a space's key while its stack has groups: the group it shows, or
+  // Stack while it shows the ticket's own space; a click opens the stack menu.
+  function stackChip(t) {
+    const groups = groupsOf(t.path);
+    if (!groups.length) return '';
+    const g = t.spid ? groupInfo(t.path, t.stack) : null, n = groups.length;
+    const title = (g ? `Showing stack group ${stackutil.stackName(g)} of ${t.key || t.name}` : `${t.key || t.name} has a stack of ${n} group${n === 1 ? '' : 's'}; showing the ticket's own space`)
+      + '\nClick to switch the workspace to the ticket\'s space or a group (Alt+Shift+[ / Alt+Shift+])';
+    return `<span class="ws-stack${g ? ' on' : ''}" data-menu title="${esc(title)}"><span class="ws-stack-name">${esc(g ? stackutil.stackName(g) : 'Stack')}</span><span class="ws-stack-caret">▾</span></span>`;
+  }
+
+  // loadStacks asks GET /api/stacks about a space's stack, one request at a time and at most every
+  // STACKS_TTL unless fresh says less: the names, branches and pull requests of its groups, which
+  // the chip and the menu show. A space the server finds no stack for (404) has none to tell.
+  function loadStacks(path, fresh = STACKS_TTL) {
+    const e = stackInfo.get(path) || { at: 0, groups: new Map(), ask: null };
+    stackInfo.set(path, e);
+    if (e.ask || Date.now() - e.at < fresh) return;
+    e.ask = fetch('/api/stacks?' + new URLSearchParams({ ws: path })).then(async res => {
+      if (res.status === 401) { location.href = '/login.html' + location.hash; return; }
+      e.at = Date.now();
+      if (!res.ok) { if (res.status === 404) e.groups = new Map(); return; }
+      const d = await res.json();
+      e.groups = new Map((Array.isArray(d && d.groups) ? d.groups : []).filter(g => g && typeof g.id === 'string').map(g => [g.id, g]));
+      render();
+      const shownMenu = $('#menu:not(.hidden) [data-stack-menu]');
+      if (shownMenu && shownMenu.dataset.stackMenu === path) openStackMenu(path);
+    }).catch(() => {}).finally(() => { e.ask = null; });
+  }
+
+  // openStackMenu shows a space's stack menu below its chip: the ticket's own space, then each group
+  // with the dot of its state (stackutil.groupDot, once GET /api/stacks told), checked on the one
+  // shown; and Show Stacks Tab where stacks.js offers it.
+  function openStackMenu(path) {
+    const t = tab(path), el = [...strip.children].find(c => c.dataset.ws === path), anchor = el && $('.ws-stack', el);
+    if (!t || t.state !== 'open' || !anchor) return;
+    loadStacks(path, 10000);
+    const known = !!(stackInfo.get(path) || {}).at, state = g => stateOf(g);
+    const check = on => `<span class="mcheck">${on ? '✓' : ''}</span>`;
+    const items = [{
+      html: `${check(!t.spid)}<span class="ws-mi">${ICON_TICKET}</span><span data-stack-menu="${esc(path)}">${esc(t.key || t.name)} (ticket)</span><span class="msub">${esc(tilde(path))}</span>`,
+      title: 'The ticket\'s own space', action: () => { setStack(path, ''); },
+    }, 'sep'];
+    for (const p of groupsOf(path)) {
+      const id = p.stack.group, g = groupInfo(path, id), st = known ? state(g) : null;
+      const name = g.name && g.name !== id ? g.name : '';
+      items.push({
+        html: `${check(t.spid === p.id)}<span class="ws-mi">${st ? `<span class="ws-sdot" data-tone="${esc(st.tone)}"></span>` : ''}</span><span>${esc(id)}</span>${name ? `<span class="ws-sname">${esc(name)}</span>` : ''}<span class="msub">${esc(g.branch || tilde(p.path))}</span>`,
+        title: [tilde(p.path), g.branch, st ? st.label : ''].filter(Boolean).join('\n'),
+        action: () => { setStack(path, id); },
+      });
+    }
+    if (CB.rpTabs && CB.rpTabs.stacks && CB.rp) items.push('sep', { html: '<span class="mcheck"></span><span>Show Stacks Tab</span>', title: 'Every group of the stack and where it is at', action: () => { activate(path); CB.rp.show('stacks'); } });
+    showMenu(anchor, items);
+  }
+
+  // DOT_TONES are the tones of stackutil.groupDot's dots, in stackstatus's words (its STATES' tones).
+  const DOT_TONES = { attention: 'warn', merged: 'merged', open: 'open', draft: 'draft', closed: 'closed', local: 'dim', '': 'none' };
+
+  // stateOf is where a group of /api/stacks is at, as its menu dot shows it: {tone, label}, the Stacks
+  // tab's (stackstatus.groupState, with the PR details stacks.js read from GitHub, CB.stacks.details)
+  // where that loaded, else stackutil.groupDot's.
+  function stateOf(g) {
+    if (typeof stackstatus !== 'undefined' && typeof stackstatus.groupState === 'function') {
+      const details = CB.stacks && typeof CB.stacks.details === 'function' ? CB.stacks.details() : null;
+      try { const s = stackstatus.groupState(g, details); if (s && s.tone) return { tone: s.tone, label: s.label }; } catch (err) { console.error(err); }
+    }
+    const dot = stackutil.groupDot(g);
+    return { tone: DOT_TONES[dot], label: stackutil.DOT_WORDS[dot] };
+  }
+
+  // setStackOf records the group a space's tab shows ('' for the ticket's own space).
+  function setStackOf(path, group) {
+    const o = open.find(x => x.path === path);
+    if (!o || (o.stack || '') === (group || '')) return;
+    if (group) o.stack = group; else delete o.stack;
+    reconcile();
+  }
+
+  // follow switches to the project the current tab shows, once its stack group changed. cb:workspace
+  // tells the switch once S.pid is the group's (cb:project announces it), so that what it redraws
+  // reads the project it is about.
+  function follow() {
+    const t = current && tab(current);
+    persist(); render(); syncWait();
+    if (!t || t.state !== 'open' || target(t) === S.pid) { announce(); return undefined; }
+    return Promise.resolve(switchTo(target(t))).finally(announce);
+  }
+
+  // setStack switches a space's tab to a group of its stack, or back to the ticket's space (''); the
+  // workspace follows when the tab is the current one. A group the stack lacks changes nothing.
+  function setStack(path, group) {
+    const t = tab(path);
+    if (!t || t.state !== 'open' || (group && !groupsOf(path).some(p => p.stack.group === group))) return undefined;
+    setStackOf(path, group || '');
+    if (path === current) return follow();
+    persist(); render();
+    return undefined;
+  }
+
+  // stepStack switches the current tab to the next (dir 1) or previous (-1) of the ticket's space
+  // and its groups, wrapping around.
+  function stepStack(dir) {
+    const t = current && tab(current);
+    const ids = t && t.state === 'open' ? ['', ...groupsOf(t.path).map(p => p.stack.group)] : [];
+    if (ids.length < 2) return undefined;
+    return setStack(t.path, wbutil.cycle(ids, t.spid ? t.stack : '', dir));
   }
 
   // loadTaskSpaces asks which workspaces are task spaces, one request at a time; the ones made on this
@@ -370,7 +509,7 @@
     if (!t) { setShown(DASH); return; }
     current = t.path;
     setShown(t.path);
-    if (t.state === 'open') { if (t.pid !== S.pid) await switchTo(t.pid); }
+    if (t.state === 'open') { if (target(t) !== S.pid) await switchTo(target(t)); }
     else if (S.pid != null) await switchTo(null);
     else renderProjectWidgets(); // from one workspace without a project to another: name this one
   }
@@ -486,7 +625,7 @@
   function openWorkspaceMenu(anchor) {
     const lc = s => s.toLowerCase();
     const items = [{ html: mi('‹', 'Open Workspace'), action: () => { openAddMenu(anchor); return true; } }, 'sep'];
-    const rest = S.projects.filter(p => !isOpen(p.path)).sort((a, b) => lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0);
+    const rest = S.projects.filter(p => !isOpen(p.path) && !(p.stack && isOpen(p.stack.parent))).sort((a, b) => lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0);
     for (const p of rest) items.push({
       html: `<span class="mcheck"></span><span class="pbadge" style="background:${projectColor(p.name)}">${esc(projectInitials(p.name))}</span><span>${esc(p.name)}</span><span class="msub">${esc(tilde(p.path))}</span>`,
       title: p.path,
@@ -501,7 +640,7 @@
     const check = id => `<span class="mcheck">${id === shown ? '✓' : ''}</span>`;
     const items = [{ html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
     for (const t of tabs) {
-      const st = loaded ? wbutil.workspaceStatus(dash, t) : '', title = wbutil.ticketTitle(dash, t.key);
+      const st = loaded ? statusOf(t) : '', title = wbutil.ticketTitle(dash, t.key);
       items.push({
         html: `${check(t.path)}<span class="ws-mi">${st ? `<span class="ws-dot ${st}"></span>` : ''}</span><span class="${loaded && t.state !== 'open' ? 'ws-mi-' + look(t) : ''}">${esc(t.key || t.name)}</span>${title ? `<span class="msub">${esc(title)}</span>` : ''}`,
         title: tilde(t.path),
@@ -548,6 +687,7 @@
     if (e.button === 1) { e.preventDefault(); if (id !== DASH) close(id); return; }
     if (e.button !== 0) return;
     if (e.target.closest('.ws-close')) { close(id); return; }
+    if (e.target.closest('.ws-stack')) return; // its click shows the tab and its stack menu
     if (id === DASH) e.preventDefault(); // the click would take back the focus the board gets
     activate(id);
     if (id !== DASH) dragTab(e, id);
@@ -564,6 +704,12 @@
     openAddMenu(e.currentTarget);
   });
   more.addEventListener('click', e => openTabsMenu(e.currentTarget));
+  strip.addEventListener('click', e => {
+    const chip = e.target.closest('.ws-stack'), el = chip && chip.closest('.ws-tab');
+    if (!el) return;
+    activate(el.dataset.ws);
+    openStackMenu(el.dataset.ws);
+  });
   strip.addEventListener('wheel', e => { if (e.deltaY) { strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
   strip.addEventListener('scroll', syncOverflow, { passive: true });
   const resized = new ResizeObserver(syncOverflow);
@@ -577,15 +723,17 @@
 
   CB.on('projects', () => {
     const before = current && tab(current);
-    const wasOpen = !!before && before.state === 'open';
+    const wasOpen = !!before && before.state === 'open', was = before ? target(before) : null;
     loaded = true;
     loadTaskSpaces();
     loadAskSpaces();
     reconcile();
+    for (const x of tabs) if (x.state === 'open' && groupsOf(x.path).length) loadStacks(x.path);
     const t = current && tab(current);
     if (t && !booting) {
-      // The workspace a ticket session was creating appeared: switch to it
-      if (t.state === 'open' && !wasOpen && t.pid !== S.pid) switchTo(t.pid);
+      // The workspace a ticket session was creating appeared, or the stack group shown went (split
+      // off): switch to what the tab shows now
+      if (t.state === 'open' && target(t) !== S.pid && (!wasOpen || target(t) !== was || !proj())) switchTo(target(t));
       // Its directory went away: leave the project the server dropped, as for a workspace to come
       else if (t.state !== 'open' && S.pid != null && !proj()) switchTo(null);
     }
@@ -593,13 +741,18 @@
   });
 
   // Opening a project anywhere (project menu, deep link, Back, walkthrough) shows its tab
+  // A stack group's project shows in its space's tab, which takes that group; the space's own
+  // project takes the tab back to the ticket's space.
   CB.on('project', d => {
     const p = d && d.pid ? S.projects.find(x => x.id === d.pid) : null;
     if (!p) return;
-    if (booting || quiet) { current = p.path; render(); syncWait(); announce(); return; }
-    addTab(p.path);
-    current = p.path;
-    setShown(p.path);
+    const home = homeOf(p.path), path = home ? home.parent : p.path;
+    if (quiet) { current = path; render(); syncWait(); announce(); return; }
+    if (booting) { if (home && home.group) setStackOf(path, home.group); current = path; render(); syncWait(); announce(); return; }
+    addTab(path);
+    setStackOf(path, home ? home.group : '');
+    current = path;
+    setShown(path);
   });
 
   CB.on('project-loaded', syncWait);
@@ -607,8 +760,8 @@
   CB.on('changes', () => {
     const p = proj();
     if (!p || !S.changes) return; // a switch only reset them; the count stays until the new list
-    const n = S.changes.files.length + (Array.isArray(S.changes.deleted) ? S.changes.deleted.length : 0);
-    if (counts.get(p.path) !== n) { counts.set(p.path, n); render(); }
+    const n = S.changes.files.length + (Array.isArray(S.changes.deleted) ? S.changes.deleted.length : 0), path = tabPath(p.path);
+    if (counts.get(path) !== n) { counts.set(path, n); render(); }
   });
 
   // The dashboard tells the tabs' session states, and a ticket workspace appearing, turning into a
@@ -626,12 +779,15 @@
   CB.on('ready', () => {
     if (!booting) return; // a tab was picked meanwhile
     booting = false;
-    const want = restoreTo, p = proj();
+    const want = restoreTo, p = proj(), home = p && homeOf(p.path), at = p ? (home ? home.parent : p.path) : null;
     restoreTo = null;
     const t = want && want !== DASH ? tab(want) : null;
-    if (want === DASH) { current = p && isOpen(p.path) ? p.path : null; setShown(DASH); }
-    else if (t && (t.state !== 'open' || !p || t.pid !== p.id)) activate(t.path);
-    else if (p) { addTab(p.path); current = p.path; setShown(p.path); }
+    if (want === DASH) {
+      current = at && isOpen(at) ? at : null;
+      if (current && home) setStackOf(current, home.group);
+      setShown(DASH);
+    } else if (t && (t.state !== 'open' || !p || target(t) !== p.id)) activate(t.path);
+    else if (p) { addTab(at); if (home) setStackOf(at, home.group); current = at; setShown(at); }
     else setShown(DASH);
   });
 
@@ -643,20 +799,40 @@
     match: e => e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal'),
     run: e => { const id = wbutil.cycle([DASH, ...open.map(t => t.path)], shown, e.code === 'BracketRight' ? 1 : -1); if (id) activate(id); },
   });
-  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace tab'], ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running']);
+  CB.chords.push({
+    match: e => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal')
+      && shown !== DASH && !!current && groupsOf(current).length > 0,
+    run: e => { stepStack(e.code === 'BracketRight' ? 1 : -1); },
+  });
+  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace tab'], ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running'],
+    ['Alt+Shift+[ / Alt+Shift+]', 'Previous / next stack group of the workspace, its ticket\'s own space among them (the stack chip on its tab)']);
 
   CB.ws = {
     // active is the current workspace, the one below the dashboard while that shows: {path, pid, key}
-    // (pid null while a ticket session is still creating it), or null without one.
+    // (pid null while a ticket session is still creating it), or null without one. While its tab
+    // shows a group of the ticket's stack, path and pid are the group's, key the ticket's, and stack
+    // {key, parent, parentPid, group} names the ticket's space and the group.
     active() {
       const t = current && tab(current);
-      return t ? { path: t.path, pid: t.pid, key: t.key || null } : null;
+      if (!t) return null;
+      if (!t.spid) return { path: t.path, pid: t.pid, key: t.key || null };
+      const g = S.projects.find(p => p.id === t.spid), key = (g && g.stack && g.stack.key) || t.key || null;
+      return { path: t.spath, pid: t.spid, key, stack: { key, parent: t.path, parentPid: t.pid, group: t.stack } };
     },
     // open adds a tab for a workspace path and, unless activate is false, shows it. A ticket
-    // workspace that is not a project yet waits for discovery, like openTicket's.
+    // workspace that is not a project yet waits for discovery, like openTicket's. A stack group's
+    // path, or one in it, opens its space's tab on that group.
     open(path, { activate: show = true } = {}) {
       if (typeof path !== 'string' || !path.startsWith('/')) return undefined;
       path = path.replace(/(.)\/+$/, '$1');
+      const home = homeOf(path);
+      if (home) {
+        if (!isOpen(home.parent)) addTab(home.parent);
+        if (home.group) setStackOf(home.parent, home.group);
+        persist(); render(); watch();
+        if (show) return activate(home.parent);
+        return home.parent === current ? follow() : undefined;
+      }
       const known = S.projects.some(p => p.path === path);
       if (!isOpen(path)) { addTab(path, known ? '' : wbutil.spaceKey(path)); persist(); render(); watch(); }
       if (loaded && !known) reload(); // maybe discovered since
@@ -680,9 +856,34 @@
     // cleaned, note}, cleaned telling a pending one that waits on nothing, as its ticket finished or
     // left the board, and note saying in a line why a pending or gone workspace has no project (''
     // for open).
-    list: () => tabs.map(t => ({ path: t.path, pid: t.pid, key: t.key || null, name: t.name, state: t.state, cleaned: cleaned(t), note: loaded && t.state !== 'open' ? waitView(t).brief : '' })),
-    // close removes a workspace's tab, showing its neighbour; its sessions keep running.
-    close: path => { if (isOpen(path)) close(path); },
+    // stack the group of its ticket's stack an open tab shows, '' for the ticket's own space.
+    list: () => tabs.map(t => ({ path: t.path, pid: t.pid, key: t.key || null, name: t.name, state: t.state, cleaned: cleaned(t), note: loaded && t.state !== 'open' ? waitView(t).brief : '', stack: t.stack || '' })),
+    // close removes a workspace's tab (a stack group's: its space's), showing its neighbour; its
+    // sessions keep running.
+    close: path => { path = tabPath(path); if (isOpen(path)) close(path); },
+    // setStack switches the current workspace's tab, or the space's at path (or a group's of it), to
+    // a group of the ticket's stack, '' back to the ticket's own space; the whole workspace follows.
+    setStack: (group, path = current) => (typeof path === 'string' ? setStack(tabPath(path), typeof group === 'string' ? group : '') : undefined),
+    // stackOf tells whether a path (a project's, or one in it) is in a group of a ticket's stack, as
+    // GET /api/projects tells: {key, parent, group}, else null.
+    stackOf(path) {
+      const dir = String(path || '').replace(/(.)\/+$/, '$1');
+      const p = dir && S.projects.find(x => x.stack && (dir === x.path || dir.startsWith(x.path + '/')));
+      return p ? { key: p.stack.key, parent: p.stack.parent, group: p.stack.group } : null;
+    },
+    // stacks lists the groups of the stack of the ticket's space at parentPath (a group's path names
+    // its space too; the current workspace's by default), in order: {id, key, path, pid, name,
+    // branch}, name and branch '' until GET /api/stacks told them; [] for a space without a stack.
+    stacks(parentPath = current) {
+      const parent = tabPath(String(parentPath || '').replace(/(.)\/+$/, '$1'));
+      return parent ? groupsOf(parent).map(p => {
+        const g = groupInfo(parent, p.stack.group);
+        return { id: p.stack.group, key: p.stack.key, path: p.path, pid: p.id, name: String(g.name || ''), branch: String(g.branch || '') };
+      }) : [];
+    },
+    // stepStack switches the current workspace to the next (dir 1) or previous (-1) of its ticket's
+    // space and stack groups, as Alt+Shift+] and [ do.
+    stepStack: dir => stepStack(dir < 0 ? -1 : 1),
     // showDashboard shows the Dashboard's tab, as a click on it does.
     showDashboard: () => { activate(DASH); },
     // isTask reports whether a workspace is a task space, its root holding TASK.md: its tab has the

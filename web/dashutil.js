@@ -2374,6 +2374,8 @@ Object.assign(dashutil, (() => {
   const REVIEW_SPACE = 'review'; // the kind of an ask space on a ticket's pull requests (askspaceutil.REVIEW)
   const dirOf = path => String(path || '').replace(/(.)\/+$/, '$1');
   const projectOf = key => key.slice(0, key.indexOf('-'));
+  // stackutil.js loads first in the page; a page without it knows no stacks
+  const ST = typeof stackutil !== 'undefined' ? stackutil : typeof require === 'function' ? require('./stackutil.js') : null;
 
   // workspaceTicket is the ticket of a workspace (path, its directory) by the board's data (GET
   // /api/dashboard), '' for none. An ask space (ask, its mark as CB.ws.askSpace gives it) on a pull
@@ -2381,9 +2383,11 @@ Object.assign(dashutil, (() => {
   // none. Another workspace has the ticket whose
   // space or worktree (main checkouts aside, localOf) it is or sits in, the innermost, else the key
   // a ticket workspace of the spaces dir (data.spaces) is named after; a task space and a project
-  // of no ticket have none.
+  // of no ticket have none. A group of a ticket's stack (<spaces>/<KEY>-stack/<group>, or a folder in
+  // it) is its ticket's space's: its ticket is KEY's.
   function workspaceTicket(data, path, ask = null) {
-    const dir = dirOf(path);
+    const st = ST && !ask ? ST.parseStackPath(dirOf(path)) : null;
+    const dir = st && st.group ? st.parent : dirOf(path);
     if (!data || !dir) return '';
     if (ask && ask.kind === REVIEW_SPACE) return JIRA_KEY.test(ask.key) || isNoTicketKey(ask.key) ? ask.key : '';
     if (ask) return ask.kind === PR_SPACE ? prTicket(data, ask) : '';

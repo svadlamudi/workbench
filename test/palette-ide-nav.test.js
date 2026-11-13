@@ -289,6 +289,45 @@ test('the workspaces\' commands: Open Workspace lists the projects without a tab
   assert.ok(applies('ws.cleanUp', ctx('workspace')));
 });
 
+test('a ticket\'s stack: a row per group, back to the ticket\'s space, Next and Previous Stack, the tabs cycling from the space\'s', () => {
+  const STACK = HOME + '/spaces/PROJ-123-stack';
+  const groups = [{ id: 'G2', key: 'PROJ-123', path: STACK + '/G2', pid: 'g2', name: 'token-cache', branch: 'me/PROJ-123-token-cache' }, { id: 'G10', key: 'PROJ-123', path: STACK + '/G10', pid: 'g10', name: '', branch: '' }];
+  Object.assign(CB.ws, { stacks: p => (p === SPACE.path ? groups : []), setStack: call('ws.setStack'), stepStack: call('ws.stepStack') });
+  globalThis.stackutil = require('../web/stackutil.js');
+  try {
+    const onSpace = ctx('workspace', { workspace: { path: SPACE.path, pid: 'proj-123', key: 'PROJ-123' } });
+    const onGroup = ctx('workspace', { workspace: { path: STACK + '/G2', pid: 'g2', key: 'PROJ-123', stack: { key: 'PROJ-123', parent: SPACE.path, parentPid: 'proj-123', group: 'G2' } } });
+    assert.deepStrictEqual(rows('stacks', '>', onSpace).map(r => [r.title, !!r.checked]), [['Switch Stack: G2 token-cache', false], ['Switch Stack: G10', false]]);
+    const there = rows('stacks', '>', onGroup);
+    assert.deepStrictEqual(there.map(r => [r.title, !!r.checked]), [['Switch Stack: PROJ-123 (ticket)', false], ['Switch Stack: G2 token-cache', true], ['Switch Stack: G10', false]]);
+    assert.match(there[1].subtitle, /^Shown now · me\/PROJ-123-token-cache · /);
+    const p = provider('stacks');
+    assert.deepStrictEqual([p.section, p.ranked], ['Stack', true], 'in a section of its own, in the stack\'s order');
+    assert.deepStrictEqual(rows('stacks', '>g10', onGroup).map(r => r.id), ['stack:G10'], 'the words typed narrow them');
+    const recents = { 'stack:G10': { s: 9, at: Date.now() } }, cands = there.map((row, i) => ({ row: { ...row, section: 'Stack' }, order: 1, ranked: true, i }));
+    const listed = paletteutil.sections(paletteutil.rank(cands, '', { recents, now: Date.now() }), { scope: '>' })[0].rows.map(r => r.row.id);
+    assert.deepStrictEqual(listed, ['stack:', 'stack:G2', 'stack:G10'], 'a group picked often stays in its place');
+    there[0].run();
+    there[2].run();
+    for (const c of [ctx('workspace', { workspace: { path: API.path } }), ctx('board', { workspace: { path: SPACE.path } })]) {
+      assert.deepStrictEqual(rows('stacks', '>', c), [], 'a workspace without a stack, and the Board over one');
+      assert.ok(!applies('stack.next', c) && !applies('stack.prev', c));
+    }
+    assert.ok(applies('stack.next', onGroup) && applies('stack.prev', onSpace));
+    assert.deepStrictEqual([cmd('stack.next').keys, cmd('stack.prev').keys], ['Alt+Shift+]', 'Alt+Shift+[']);
+    assert.strictEqual(pal.row('stack.next', onSpace).subtitle, 'PROJ-123\'s space and its 2 stack groups, in turn');
+    cmd('stack.next').run(onGroup);
+    cmd('stack.prev').run(onGroup);
+    ui.tabs = [{ path: API.path }, { path: SPACE.path }, { path: WEB.path }];
+    cmd('ws.next').run(onGroup);
+    cmd('ws.close').run(onGroup);
+    assert.deepStrictEqual(calls, [['ws.setStack', '', SPACE.path], ['ws.setStack', 'G10', SPACE.path], ['ws.stepStack', 1], ['ws.stepStack', -1], ['ws.open', WEB.path], ['ws.close', STACK + '/G2']]);
+  } finally {
+    for (const k of ['stacks', 'setStack', 'stepStack']) delete CB.ws[k];
+    delete globalThis.stackutil;
+  }
+});
+
 test('over the Dashboard, the commands of the workspace hidden under it do not apply', () => {
   ui.active = SPACE.path;
   ui.dash = true;
@@ -565,6 +604,12 @@ test('the workspaces: tabs then projects, each saying what it is; the one the pa
   assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'PRs', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Pull In Latest Main…', 'Close Tab', 'Copy Path']);
   assert.deepStrictEqual(by(PR.path).actions().map(a => a.title), ['Show', 'Terminal', 'Agent', 'PRs', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Clean Up Space…', 'Copy Path']);
   assert.ok(!by(WEB.path).actions().some(a => a.title === 'Close Tab'), 'no tab to close');
+  CB.ws.stacks = p => (p === SPACE.path ? [{ id: 'G1' }, { id: 'G2' }] : []);
+  try {
+    assert.deepStrictEqual(space.actions().map(a => a.title).slice(3, 8), ['Ticket', 'Plan', 'Artifacts', 'PRs', 'Stacks'], 'a ticket\'s workspace with a stack has its Stacks tool');
+    assert.strictEqual(space.actions().find(a => a.title === 'Stacks').keys, 'Alt+5');
+    assert.ok(!by(PR.path).actions().some(a => a.title === 'Stacks'), 'a PR space has none');
+  } finally { delete CB.ws.stacks; }
   space.run();
   acts.find(a => a.title === 'Plan').run();
   acts.find(a => a.title === 'Close Tab').run();

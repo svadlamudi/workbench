@@ -17,6 +17,7 @@ const agentutil = (() => {
   const du = typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js');
   const wu = typeof wtutil !== 'undefined' ? wtutil : require('./wtutil.js');
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
+  const ST = typeof stackutil !== 'undefined' ? stackutil : typeof require === 'function' ? require('./stackutil.js') : null;
   const { TODO, TICKET_STATUSES, EFFORTS, REVIEW_EFFORTS } = du;
   const KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/;
   // An item of today's list, as tasks.go makes its id.
@@ -1213,9 +1214,11 @@ const agentutil = (() => {
 
   // workspaceKey is the ticket of the workspace at root on the board (data), as agent.go's
   // agentWorkspaceTicket finds it: the one whose space it is, else the one it is named after; before
-  // the board loaded, the key the workspace is named after. '' for none.
+  // the board loaded, the key the workspace is named after. A group of a ticket's stack
+  // (<spaces>/<KEY>-stack/<group>) is its ticket's space's. '' for none.
   function workspaceKey(data, root) {
-    const r = str(root).replace(/\/+$/, ''), base = baseName(r);
+    const st = ST ? ST.parseStackPath(str(root)) : null;
+    const r = st && st.group && !st.rest ? st.parent : str(root).replace(/\/+$/, ''), base = baseName(r);
     if (!r) return '';
     if (!data) return du.isNoTicketKey(base) || KEY.test(base) ? base : '';
     const ts = list(data.tickets).filter(Boolean);

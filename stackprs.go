@@ -1,0 +1,566 @@
+//go:build darwin || linux
+
+package main
+
+// stackprs.go: where each group of a ticket's stack is at (stacks.go), for its Stacks tab and switcher.
+// GET /api/stacks?ws= takes the ticket's space or a group, or a path under them, and answers each
+// group in natural order with its worktrees' local facts from git (branch, head, dirty, ahead and
+// behind their upstream, last commit) and its PRs, from one read-only search on GitHub per distinct
+// branch, `gh api graphql` through the PR routes' runner, slots and timeout (prs.go): the PRs of
+// yours whose head is the branch, in any state. A search is kept prTTL (a failure prErrTTL), and
+// while GitHub is off none runs. A group whose PR's base is another group's branch is on that group,
+// and needs a retarget once that group's PRs all merged; one whose PR's base is a branch no group has,
+// such as a group split off, is on that branch, whose PRs one more search finds.
+//
+// A group's Changes compare each repo whose open PR is stacked on another branch with
+// origin/<that branch> (workspaceRepoBaseHooks), from what the last search kept: a Changes request
+// never waits for GitHub, and with nothing kept it starts the search and keeps the default bases.
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	stackPRsFirst  = "30" // PRs a branch's search reads
+	stackGitAtOnce = 8    // repos whose facts git reads at once
+)
+
+// stackPRQuery searches GitHub for PRs, and reads GitHub's budget, read-only.
+const stackPRQuery = `query($q: String!) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE, query: $q, first: ` + stackPRsFirst + `) { nodes { ... on PullRequest { url number title state isDraft headRefName baseRefName } } }
+}`
+
+func init() {
+	routeRegistrars = append(routeRegistrars, registerStacks)
+	workspaceRepoBaseHooks = append(workspaceRepoBaseHooks, stackRepoBases)
+}
+
+func registerStacks(s *server, mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/stacks", stacksOf(s).handleStacks)
+}
+
+// stackOps answers a server's stack routes, and keeps what the searches for its groups' PRs found.
+type stackOps struct {
+	s *server
+
+	mu   sync.Mutex
+	p    *prOps                // the PR routes' runner, slots and timeout; nil where the server has none
+	prs  *prCache[stackFound]  // the searches, by branch
+	last map[string]stackFound // what the last search that worked found, by branch
+}
+
+// stacksBySrv holds each server's stackOps.
+var stacksBySrv sync.Map // *server -> *stackOps
+
+func stacksOf(s *server) *stackOps {
+	if v, ok := stacksBySrv.Load(s); ok {
+		return v.(*stackOps)
+	}
+	v, _ := stacksBySrv.LoadOrStore(s, &stackOps{s: s, last: map[string]stackFound{}})
+	return v.(*stackOps)
+}
+
+// searches is the cache of the searches for groups' PRs, made once the ticket routes, whose PR
+// runner it shares, are there; nil where they are not.
+func (st *stackOps) searches() *prCache[stackFound] {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.prs == nil {
+		if o, ok := ticketsBySrv.Load(st.s); ok {
+			st.p = o.(*ticketOps).prs
+			st.prs = newPRCache(st.p, st.query, func(f stackFound) bool { return f.Error != "" }, func(_ string, err error) stackFound {
+				return stackFound{Error: "gave up waiting for gh: " + err.Error()}
+			})
+		}
+	}
+	return st.prs
+}
+
+// stackFound is what a search found of the PRs of a branch, or why it could not search.
+type stackFound struct {
+	PRs   []stackPR
+	Error string
+}
+
+// stackPR is a PR of yours a search found: its address, repo's name, number, title, state (OPEN,
+// MERGED or CLOSED), whether it is a draft, and its base and head branches.
+type stackPR struct {
+	URL    string `json:"url"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"`
+	Draft  bool   `json:"draft"`
+	Base   string `json:"base"`
+	Head   string `json:"head"`
+}
+
+// stackRepo is a group's worktree as git has it: its branch, head commit, uncommitted changes,
+// commits ahead of and behind its upstream, and its last commit's subject and time.
+type stackRepo struct {
+	Repo      string `json:"repo"`
+	Path      string `json:"path"`
+	Branch    string `json:"branch"`
+	Head      string `json:"head"`
+	Dirty     bool   `json:"dirty"`
+	Ahead     int    `json:"ahead"`
+	Behind    int    `json:"behind"`
+	Upstream  bool   `json:"upstream"`
+	Subject   string `json:"subject"`
+	Committed string `json:"committed"`
+}
+
+// stackGroup is a group as GET /api/stacks answers it.
+type stackGroup struct {
+	ID       string      `json:"id"`
+	Path     string      `json:"path"`
+	Project  string      `json:"project"`
+	Branch   string      `json:"branch"`  // its repos' branch; "" when they differ
+	Name     string      `json:"name"`    // stackName
+	KeyHint  string      `json:"keyHint"` // stackKeyHint
+	Dirty    bool        `json:"dirty"`
+	Repos    []stackRepo `json:"repos"`
+	PRs      []stackPR   `json:"prs"`
+	On       string      `json:"on"`       // the group whose branch one of its PRs is based on; "" for none
+	OnBranch string      `json:"onBranch"` // the branch, not a default one, that PR or another is based on; "" for none
+	OnMerged bool        `json:"onMerged"` // its open PR is based on that group, or that branch, whose PRs all merged
+}
+
+// stackAnswer is what GET /api/stacks answers.
+type stackAnswer struct {
+	Key           string       `json:"key"`
+	Parent        string       `json:"parent"`
+	ParentProject string       `json:"parentProject"`
+	Root          string       `json:"root"`
+	GitHub        bool         `json:"github"`
+	Error         string       `json:"error"` // why a search for PRs failed
+	Groups        []stackGroup `json:"groups"`
+}
+
+// handleStacks is GET /api/stacks?ws=: the stack of the ticket whose space, stack or group ws is, or
+// is under; 404 for any other path, and for a ticket with no groups. A refusal is JSON, {"error"}, so
+// that the page tells "no stack" from a server without the route.
+func (st *stackOps) handleStacks(w http.ResponseWriter, r *http.Request) {
+	ws := r.URL.Query().Get("ws")
+	if !filepath.IsAbs(ws) || len(ws) > reviewMaxPath || hasControlChar(ws) {
+		writeJSONCode(w, http.StatusBadRequest, map[string]string{"error": "ws must be a workspace's absolute path"})
+		return
+	}
+	spaces := st.s.cfg.spacesDir()
+	key, ok := stackKeyOf(spaces, ws)
+	if !ok {
+		writeJSONCode(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("%s is no ticket's space with a stack", ws)})
+		return
+	}
+	writeJSON(w, st.answer(r.Context(), spaces, key))
+}
+
+// stackKeyOf is the key of the ticket whose space, stack or stack group path is, or is under
+// (stackTicketPath), while it has a stack of at least one group.
+func stackKeyOf(spaces, path string) (string, bool) {
+	if !filepath.IsAbs(spaces) || !filepath.IsAbs(path) {
+		return "", false
+	}
+	rel, err := filepath.Rel(filepath.Clean(spaces), filepath.Clean(stackTicketPath(spaces, path)))
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	key, _, _ := strings.Cut(rel, string(filepath.Separator))
+	if !stackKeyName(key) || !stackIsDir(filepath.Join(spaces, key)) {
+		return "", false
+	}
+	return key, len(stackGroups(spaces, key)) > 0
+}
+
+// answer reads key's stack: each group's local facts, and, while GitHub is on, its PRs.
+func (st *stackOps) answer(ctx context.Context, spaces, key string) stackAnswer {
+	spaces = filepath.Clean(spaces)
+	dirs := stackGroups(spaces, key)
+	out := stackAnswer{Key: key, Parent: filepath.Join(spaces, key), Root: filepath.Join(spaces, key+stackSuffix), Groups: make([]stackGroup, len(dirs))}
+	ids := st.projectIDs()
+	out.ParentProject = ids[out.Parent]
+	for i, d := range dirs {
+		out.Groups[i] = stackGroup{ID: d.Group, Path: d.Path, Project: ids[d.Path], Repos: make([]stackRepo, len(d.Repos)), PRs: []stackPR{}}
+	}
+	sem := make(chan struct{}, stackGitAtOnce)
+	var wg sync.WaitGroup
+	for i, d := range dirs {
+		for j, name := range d.Repos {
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				out.Groups[i].Repos[j] = stackRepoFacts(ctx, name, filepath.Join(d.Path, name))
+			})
+		}
+	}
+	wg.Wait()
+	var branches []string
+	for i := range out.Groups {
+		g := &out.Groups[i]
+		g.Branch = sharedBranch(g.Repos)
+		g.Name, g.KeyHint = stackName(key, g.ID, g.Branch), stackKeyHint(key, g.Branch)
+		for _, r := range g.Repos {
+			g.Dirty = g.Dirty || r.Dirty
+			if r.Branch != "" && !slices.Contains(branches, r.Branch) {
+				branches = append(branches, r.Branch)
+			}
+		}
+	}
+	c := st.searches()
+	out.GitHub = c != nil && st.s.cfg.githubOn()
+	if !out.GitHub {
+		return out
+	}
+	found := make([]stackFound, len(branches))
+	for i, b := range branches {
+		wg.Go(func() { found[i] = st.search(ctx, c, b) })
+	}
+	wg.Wait()
+	var prs []stackPR
+	for _, f := range found {
+		out.Error = cmp.Or(out.Error, f.Error)
+		prs = append(prs, f.PRs...)
+	}
+	for i := range out.Groups {
+		out.Groups[i].PRs = groupPRs(out.Groups[i].Repos, prs)
+	}
+	strays := strayBases(out.Groups)
+	byBranch := make([]stackFound, len(strays))
+	for i, b := range strays {
+		wg.Go(func() { byBranch[i] = st.search(ctx, c, b) })
+	}
+	wg.Wait()
+	elsewhere := map[string][]stackPR{}
+	for i, b := range strays {
+		out.Error = cmp.Or(out.Error, byBranch[i].Error)
+		elsewhere[b] = byBranch[i].PRs
+	}
+	chainGroups(out.Groups, elsewhere)
+	return out
+}
+
+// strayBases are the branches the groups' open PRs are based on that no group has and that are no
+// default base: a group split off from the stack, or a branch made outside it; each once.
+func strayBases(groups []stackGroup) []string {
+	var out []string
+	for _, g := range groups {
+		for _, pr := range g.PRs {
+			if pr.State == "OPEN" && stackChainBase(pr.Base) && stackOwner(groups, -1, pr.Base) < 0 && !slices.Contains(out, pr.Base) {
+				out = append(out, pr.Base)
+			}
+		}
+	}
+	return out
+}
+
+// stackChainBase reports whether a PR based on branch is stacked on another branch: one that is no
+// default base (defaultBases).
+func stackChainBase(branch string) bool {
+	return branch != "" && !slices.Contains(defaultBases, branch) && !slices.Contains(defaultBases, "origin/"+branch)
+}
+
+// stackOwner is the index of the first group but self with a repo on branch; -1 for none.
+func stackOwner(groups []stackGroup, self int, branch string) int {
+	for j, g := range groups {
+		if j != self && slices.ContainsFunc(g.Repos, func(r stackRepo) bool { return r.Branch == branch }) {
+			return j
+		}
+	}
+	return -1
+}
+
+// projectIDs are the ids of the server's projects, by their path.
+func (st *stackOps) projectIDs() map[string]string {
+	st.s.mu.Lock()
+	defer st.s.mu.Unlock()
+	out := map[string]string{}
+	for id, p := range st.s.projects {
+		out[filepath.Clean(p.cfg.Path)] = id
+	}
+	return out
+}
+
+// search is what a search found of branch's PRs, one a git branch name may be only: a branch git
+// takes for an option, or that a search would read as more than a branch, is searched for never.
+func (st *stackOps) search(ctx context.Context, c *prCache[stackFound], branch string) stackFound {
+	if !askspaceBranchRe.MatchString(branch) {
+		return stackFound{}
+	}
+	return c.get(ctx, branch, false)
+}
+
+// query searches GitHub for the PRs of yours whose head is branch, in a PR slot, unless GitHub's
+// budget is low, and keeps what it found as the last search that worked.
+func (st *stackOps) query(branch string) stackFound {
+	p := st.p
+	p.slots <- struct{}{}
+	defer func() { <-p.slots }()
+	if rate, low := p.budget(p.now()); low {
+		return stackFound{Error: budgetWords(rate)}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	defer cancel()
+	stdout, stderr, err := p.run(ctx, stackSearchArgs(branch))
+	res, parseErr := decodeLoose[stackSearchResponse](bytes.TrimSpace(stdout))
+	switch {
+	case ctx.Err() != nil:
+		return stackFound{Error: fmt.Sprintf("gh timed out after %s", p.timeout)}
+	case parseErr == nil && res.Data != nil && res.Data.Search != nil:
+		if r := res.Data.RateLimit; r != nil && r.Cost != nil {
+			p.noteRate(inboxRate{Cost: *r.Cost, Remaining: r.Remaining, ResetAt: r.ResetAt})
+		}
+		out := stackFound{PRs: []stackPR{}}
+		for _, n := range res.Data.Search.Nodes {
+			if n == nil || !validPRURL(n.URL) || n.HeadRefName != branch {
+				continue
+			}
+			_, _, repo, number := prParts(n.URL)
+			out.PRs = append(out.PRs, stackPR{URL: n.URL, Repo: repo, Number: number, Title: n.Title, State: n.State, Draft: n.IsDraft,
+				Base: n.BaseRefName, Head: n.HeadRefName})
+		}
+		slices.SortFunc(out.PRs, func(a, b stackPR) int { return comparePRs(a.URL, b.URL) })
+		st.mu.Lock()
+		st.last[branch] = out
+		st.mu.Unlock()
+		return out
+	}
+	gqlErr := errNoGHAnswer
+	if parseErr == nil && len(res.Errors) > 0 && res.Errors[0].Message != "" {
+		gqlErr = errors.New(res.Errors[0].Message)
+	}
+	return stackFound{Error: ghFailure(inboxHost, gqlErr, stderr, err)}
+}
+
+// kept is what the last search that worked found of branch's PRs, however long ago, asking GitHub
+// nothing; false when none did.
+func (st *stackOps) kept(branch string) (stackFound, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	f, ok := st.last[branch]
+	return f, ok
+}
+
+// stackSearchArgs is the gh call searching GitHub for the PRs of yours whose head is branch, in any
+// state; the search goes as a typed field, never into the query.
+func stackSearchArgs(branch string) []string {
+	return []string{"gh", "api", "graphql", "-f", "query=" + stackPRQuery, "-f", "q=is:pr author:@me head:" + branch + " sort:updated-desc"}
+}
+
+// stackSearchResponse is what gh api graphql prints for stackPRQuery.
+type stackSearchResponse struct {
+	Data *struct {
+		RateLimit *struct {
+			Cost      *int   `json:"cost"`
+			Remaining int    `json:"remaining"`
+			ResetAt   string `json:"resetAt"`
+		} `json:"rateLimit"`
+		Search *struct {
+			Nodes []*struct {
+				URL         string `json:"url"`
+				Title       string `json:"title"`
+				State       string `json:"state"`
+				IsDraft     bool   `json:"isDraft"`
+				HeadRefName string `json:"headRefName"`
+				BaseRefName string `json:"baseRefName"`
+			} `json:"nodes"`
+		} `json:"search"`
+	} `json:"data"`
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+// groupPRs are the PRs of a group, of those found: each whose head is the branch of one of its repos,
+// in that repo where the group has one of its name.
+func groupPRs(repos []stackRepo, found []stackPR) []stackPR {
+	out := []stackPR{}
+	for _, pr := range found {
+		i := slices.IndexFunc(repos, func(r stackRepo) bool { return strings.EqualFold(r.Repo, pr.Repo) })
+		mine := slices.ContainsFunc(repos, func(r stackRepo) bool { return r.Branch == pr.Head })
+		if mine && (i < 0 || repos[i].Branch == pr.Head) && !slices.ContainsFunc(out, func(x stackPR) bool { return x.URL == pr.URL }) {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+// chainGroups sets on, onBranch and onMerged of each group: on is the first group whose branch is the
+// base of one of its open PRs, else of any of its PRs, and onBranch that branch; without one, onBranch
+// is the first base of its open PRs, else of any, that no group has and is no default base. onMerged
+// says that PR is open and the PRs of its base, the group's or, for a branch no group has, those
+// elsewhere names by branch, are, but those closed unmerged, some and all merged.
+func chainGroups(groups []stackGroup, elsewhere map[string][]stackPR) {
+	for i := range groups {
+		g := &groups[i]
+		for _, open := range []bool{true, false} {
+			for _, pr := range g.PRs {
+				if g.On != "" || open && pr.State != "OPEN" {
+					continue
+				}
+				if j := stackOwner(groups, i, pr.Base); j >= 0 {
+					g.On, g.OnBranch, g.OnMerged = groups[j].ID, pr.Base, open && allMerged(groups[j].PRs)
+				}
+			}
+		}
+		for _, open := range []bool{true, false} {
+			for _, pr := range g.PRs {
+				if g.OnBranch != "" || open && pr.State != "OPEN" || !stackChainBase(pr.Base) || stackOwner(groups, -1, pr.Base) >= 0 {
+					continue
+				}
+				g.OnBranch, g.OnMerged = pr.Base, open && allMerged(elsewhere[pr.Base])
+			}
+		}
+	}
+}
+
+// allMerged reports whether prs, but those closed unmerged, are some, and all merged.
+func allMerged(prs []stackPR) bool {
+	n := 0
+	for _, pr := range prs {
+		switch pr.State {
+		case "MERGED":
+			n++
+		case "CLOSED":
+		default:
+			return false
+		}
+	}
+	return n > 0
+}
+
+// sharedBranch is the branch of all of repos, "" when they differ or have none.
+func sharedBranch(repos []stackRepo) string {
+	if len(repos) == 0 {
+		return ""
+	}
+	for _, r := range repos[1:] {
+		if r.Branch != repos[0].Branch {
+			return ""
+		}
+	}
+	return repos[0].Branch
+}
+
+// stackRepoFacts reads a group's worktree with git, read-only: its branch, upstream and changes from
+// git status, its last commit from git log. What git cannot tell stays empty.
+func stackRepoFacts(ctx context.Context, name, dir string) stackRepo {
+	r := stackRepo{Repo: name, Path: dir}
+	ctx, cancel := context.WithTimeout(ctx, gitToolTimeout)
+	defer cancel()
+	if out, err := gitTool(ctx, dir, nil, "status", "--porcelain=v2", "--branch", "-z"); err == nil {
+		for line := range strings.SplitSeq(string(out), "\x00") {
+			switch {
+			case strings.HasPrefix(line, "# branch.head "):
+				if b := strings.TrimPrefix(line, "# branch.head "); b != "(detached)" {
+					r.Branch = b
+				}
+			case strings.HasPrefix(line, "# branch.upstream "):
+				r.Upstream = true
+			case strings.HasPrefix(line, "# branch.ab "):
+				f := strings.Fields(strings.TrimPrefix(line, "# branch.ab "))
+				if len(f) == 2 {
+					r.Ahead, _ = strconv.Atoi(strings.TrimPrefix(f[0], "+"))
+					r.Behind, _ = strconv.Atoi(strings.TrimPrefix(f[1], "-"))
+				}
+			case line != "" && !strings.HasPrefix(line, "#") && len(line) > 1 && line[1] == ' ' && strings.ContainsRune("12u?", rune(line[0])):
+				r.Dirty = true
+			}
+		}
+	}
+	if out, err := gitTool(ctx, dir, nil, "log", "-1", "--format=%h%x00%s%x00%cI"); err == nil {
+		if f := strings.SplitN(strings.TrimRight(string(out), "\n"), "\x00", 3); len(f) == 3 {
+			r.Head, r.Subject = f[0], f[1]
+			if t, err := time.Parse(time.RFC3339, f[2]); err == nil {
+				r.Committed = rfc3339(t)
+			}
+		}
+	}
+	return r
+}
+
+// stackRepoBases are the bases of the repos of the stack group at root (workspaceRepoBaseHooks): a
+// repo whose open PR, as the last search kept it, is based on a branch other than a default base is
+// compared with origin/<that branch>; nil for any other root. It starts a search for each branch
+// whose search is not current, for the next request, and waits for none.
+func stackRepoBases(s *server, root string) map[string]namedBase {
+	sr, ok := stackOf(s.cfg.spacesDir(), root)
+	if !ok || sr.Path != filepath.Clean(root) || !s.cfg.githubOn() {
+		return nil
+	}
+	st := stacksOf(s)
+	c := st.searches()
+	if c == nil {
+		return nil
+	}
+	out := map[string]namedBase{}
+	for _, name := range stackRepos(sr.Path) {
+		branch := gitBranch(filepath.Join(sr.Path, name))
+		if !askspaceBranchRe.MatchString(branch) {
+			continue
+		}
+		go c.get(context.Background(), branch, false)
+		f, _ := st.kept(branch)
+		for _, pr := range f.PRs {
+			if base := "origin/" + pr.Base; pr.State == "OPEN" && strings.EqualFold(pr.Repo, name) && pr.Base != "" && !slices.Contains(defaultBases, base) {
+				out[name] = namedBase{Base: base, Label: base}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// stackGroupBranches are the branches of the worktrees of a stack group, each once, sorted.
+func stackGroupBranches(dir string) []string {
+	var out []string
+	for _, name := range stackRepos(dir) {
+		if b := gitBranch(filepath.Join(dir, name)); b != "" && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// keptStackPRs are the open and merged PRs the last searches that worked found of branches, as the
+// PR routes' searches name them, asking GitHub nothing.
+func (st *stackOps) keptStackPRs(branches []string) []prFoundPR {
+	var out []prFoundPR
+	for _, b := range branches {
+		f, _ := st.kept(b)
+		for _, pr := range f.PRs {
+			if pr.State != "CLOSED" {
+				out = append(out, prFoundPR{URL: pr.URL, Title: pr.Title, Head: pr.Head, Base: pr.Base})
+			}
+		}
+	}
+	return out
+}
+
+// findStackPRs searches GitHub again for the PRs of branches, unless what was kept is good still,
+// and says why one search could not.
+func (st *stackOps) findStackPRs(ctx context.Context, branches []string) string {
+	c := st.searches()
+	if c == nil {
+		return ""
+	}
+	errs := make([]string, len(branches))
+	var wg sync.WaitGroup
+	for i, b := range branches {
+		wg.Go(func() { errs[i] = st.search(ctx, c, b).Error })
+	}
+	wg.Wait()
+	return cmp.Or(errs...)
+}

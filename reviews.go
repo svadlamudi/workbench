@@ -723,15 +723,16 @@ func (rv *reviews) ops() *ticketOps {
 	return nil
 }
 
-// ticketOf is the ticket of a ticket workspace, as the ledger has it; ok is false for another
-// workspace and for a space whose key the ledger lacks. An error says why the ledger could not tell,
-// with its status code.
+// ticketOf is the ticket of a ticket workspace, or of a group of its stack (stackTicketPath), as the
+// ledger has it; ok is false for another workspace and for a space whose key the ledger lacks. An
+// error says why the ledger could not tell, with its status code.
 func (rv *reviews) ticketOf(ws string) (t ledgerTicket, ok bool, code int, err error) {
 	o := rv.ops()
-	if o == nil || !rv.isSpace(ws) {
+	space := stackTicketPath(rv.s.cfg.spacesDir(), ws)
+	if o == nil || !rv.isSpace(space) {
 		return ledgerTicket{}, false, 0, nil
 	}
-	switch t, code, err = o.ledgerEntry(filepath.Base(ws)); {
+	switch t, code, err = o.ledgerEntry(filepath.Base(space)); {
 	case err == nil:
 		return t, true, 0, nil
 	case code == http.StatusNotFound || code == http.StatusBadRequest:
@@ -740,9 +741,13 @@ func (rv *reviews) ticketOf(ws string) (t ledgerTicket, ok bool, code int, err e
 	return ledgerTicket{}, false, code, err
 }
 
-// feedbackStem starts the names of a workspace's feedback files: the key of a ticket workspace, else
-// the workspace's name, slugified unless it can name a file as it is.
+// feedbackStem starts the names of a workspace's feedback files: the key of a ticket workspace, or of a
+// group of its stack (stackTicketPath), else the workspace's name, slugified unless it can name a file
+// as it is.
 func (rv *reviews) feedbackStem(ws string) string {
+	if space := stackTicketPath(rv.s.cfg.spacesDir(), ws); space != ws && ticketKeyRe.MatchString(filepath.Base(space)) {
+		return filepath.Base(space)
+	}
 	if name := filepath.Base(ws); ticketKeyRe.MatchString(name) {
 		return name
 	}

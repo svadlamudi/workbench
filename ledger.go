@@ -211,7 +211,7 @@ func liveTicketsOf(procs []claudeProc, registered map[string]string, tickets []l
 			live[key] = true
 			continue
 		}
-		if rel, ok := strings.CutPrefix(p.CWD, spacesDir+sep); ok {
+		if rel, ok := strings.CutPrefix(stackTicketPath(spacesDir, p.CWD), spacesDir+sep); ok {
 			if key, _, _ := strings.Cut(rel, sep); safeKey(key) {
 				live[key] = true
 			}

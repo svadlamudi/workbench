@@ -23,6 +23,25 @@
 .ws-close { flex: none; width: 16px; height: 16px; border-radius: 3px; display: grid; place-items: center; color: var(--text-dim); visibility: hidden; }
 .ws-tab:hover .ws-close, .ws-tab.active .ws-close { visibility: visible; }
 .ws-close:hover { background: var(--border); color: var(--text); }
+/* The stack chip of a ticket's space whose stack has groups: the group shown (accented), else Stack */
+.ws-stack { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 3px; max-width: 170px; padding: 0 3px 0 5px; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text-dim); font: 500 10.5px/15px var(--ui-font); cursor: pointer; }
+.ws-stack-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws-stack-caret { flex: none; font-size: 9px; opacity: .8; }
+.ws-stack.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
+.ws-tab:not(.active):not(:hover) .ws-stack.on { color: var(--text-dim); border-color: var(--border-strong); }
+.ws-stack:hover { background: var(--hover); color: var(--text); }
+/* The stack menu's groups: the dot of each one's state, coloured by its tone as the Stacks tab's state
+   label is (stacks.css), its name after its id */
+.mi .ws-sname { color: var(--text-dim); margin-left: 6px; }
+.ws-sdot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-dimmer); }
+.ws-sdot[data-tone="dim"] { background: var(--text-dimmer); box-shadow: none; }
+.ws-sdot[data-tone="ok"] { background: var(--ok); box-shadow: none; }
+.ws-sdot[data-tone="open"] { background: var(--info); box-shadow: none; }
+.ws-sdot[data-tone="draft"] { box-shadow: inset 0 0 0 1.5px var(--text-dim); }
+.ws-sdot[data-tone="bad"] { background: var(--err); box-shadow: none; }
+.ws-sdot[data-tone="warn"] { background: var(--warn); box-shadow: none; }
+.ws-sdot[data-tone="merged"] { background: var(--lane-merged); box-shadow: none; }
+.ws-sdot[data-tone="closed"] { background: var(--err-soft); box-shadow: none; }
 .ws-badge { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--on-bright); font: 600 10.5px/16px var(--ui-font); text-align: center; }
 
 /* Session status: waiting for the user, a claude session's turn ended (your turn), working, starting, idle, exited */

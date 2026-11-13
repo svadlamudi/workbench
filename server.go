@@ -322,19 +322,22 @@ func reqCtx(r *http.Request, d time.Duration) (context.Context, context.CancelFu
 
 // ---- projects ----
 
+// projectInfo is a row of GET /api/projects; Stack names a stack group's ticket and group (stacks.go).
 type projectInfo struct {
 	*projectConfig
-	State string `json:"state"`
-	Files int    `json:"files"`
+	State string     `json:"state"`
+	Files int        `json:"files"`
+	Stack *stackInfo `json:"stack,omitempty"`
 }
 
 func (s *server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res := []projectInfo{}
+	spaces := s.cfg.spacesDir()
 	for _, p := range s.projects {
 		st, _, n := p.status()
-		res = append(res, projectInfo{p.cfg, st, n})
+		res = append(res, projectInfo{p.cfg, st, n, stackInfoOf(spaces, p.cfg.Path)})
 	}
 	sort.Slice(res, func(i, j int) bool { return strings.ToLower(res[i].Name) < strings.ToLower(res[j].Name) })
 	writeJSON(w, res)

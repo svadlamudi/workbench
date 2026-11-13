@@ -65,7 +65,7 @@
   function here() {
     const ws = CB.ws && CB.ws.active();
     if (!ws || !CB.rp) return { path: '', key: '', known: true };
-    return { path: ws.path, key: CB.rp.ticket(), known: CB.rp.ticketKnown() };
+    return { path: ws.stack ? ws.stack.parent : ws.path, key: CB.rp.ticket(), known: CB.rp.ticketKnown() };
   }
   const entry = key => { if (!tickets.has(key)) tickets.set(key, { plans: null, at: 0, err: '', ask: null }); return tickets.get(key); };
   const plansHere = () => { const h = here(); return h.key && tickets.has(h.key) ? tickets.get(h.key).plans : null; };

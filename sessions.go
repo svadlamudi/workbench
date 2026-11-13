@@ -300,10 +300,12 @@ func hasControlChar(s string) bool {
 }
 
 // sessionBase is the stem of a workspace's session names, with its ticket: the key of a ticket
-// space, <spaces_dir>/<KEY>, else the workspace's project id.
+// space, <spaces_dir>/<KEY>, or of a group of its stack (stackTicketPath), else the workspace's project
+// id.
 func (tm *terminals) sessionBase(workspace string) (base, ticket string) {
-	if filepath.Dir(workspace) == filepath.Clean(tm.s.cfg.spacesDir()) {
-		if key := filepath.Base(workspace); sessionNameRe.MatchString(key) {
+	spaces := tm.s.cfg.spacesDir()
+	if space := stackTicketPath(spaces, workspace); filepath.Dir(space) == filepath.Clean(spaces) {
+		if key := filepath.Base(space); sessionNameRe.MatchString(key) {
 			return key, key
 		}
 	}

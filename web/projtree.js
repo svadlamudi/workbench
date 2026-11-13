@@ -2,8 +2,10 @@
 
 // projectTree returns the top-level nodes of the tree. Each node is { name, key, project, children }:
 // project is null for a plain folder, and key is the node's absolute path. Paths are relative to the
-// deepest folder that contains every project, and chains of plain folders are joined ("ws/x").
+// deepest folder that contains every project, and chains of plain folders are joined ("ws/x"). The
+// groups of a ticket's stack (a stack field) are left out: their space's tab switches to them.
 function projectTree(projects) {
+  projects = projects.filter(p => p && !p.stack);
   if (!projects.length) return [];
   const split = p => p.split('/').filter(Boolean);
 

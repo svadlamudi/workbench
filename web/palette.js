@@ -124,6 +124,7 @@
     changes: svg('<path d="M8 2.5v6M5 5.5h6M5 12.5h6"/>'),
     plan: svg('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M5.5 7.5h5M5.5 10h5M5.5 12.5h3"/>'),
     image: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6.3" r="1.3"/><path d="M2 12l3.6-3.4 2.4 2.2 2.6-3 3.4 4.2"/>'),
+    stack: svg('<rect x="1.5" y="2" width="9" height="3.5" rx="1"/><rect x="3.5" y="7" width="9" height="3.5" rx="1"/><rect x="5.5" y="12" width="9" height="3" rx="1"/>'),
     walk: svg('<circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5.2 12.5h4.3a2.5 2.5 0 000-5h-3a2.5 2.5 0 010-5h4.3"/>'),
     scope: svg('<path d="M3 5.5h10M3 10.5h10M6.5 2.5l-1.5 11M11 2.5l-1.5 11"/>'),
     recent: svg('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.4"/>'),

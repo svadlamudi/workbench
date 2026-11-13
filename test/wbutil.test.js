@@ -57,6 +57,63 @@ test('matches tabs with projects: open, pending ticket workspaces and gone ones'
   assert.deepStrictEqual(w.storedTabs(resolved), [{ path: '/h/ws/PROJ-1003' }]);
 });
 
+// A ticket's space with a stack beside it: groups G2 and G10 are projects of their own, their stack
+// field naming the space; logs/ is no group, so no project.
+const SPACE = '/h/ws/ACME-12', ROOT = '/h/ws/ACME-12-stack';
+const group = (g, extra = {}) => ({ id: 'acme-12-stack-' + g.toLowerCase(), name: 'ACME-12-stack/' + g, path: `${ROOT}/${g}`, stack: { key: 'ACME-12', parent: SPACE, group: g }, ...extra });
+const stacked = [pr('acme-12', SPACE), group('G10'), group('G2'), pr('web', '/h/src/web')];
+
+test('a stack group is its ticket\'s: its key, never a sibling to place a ticket space beside', () => {
+  assert.strictEqual(w.spaceKey(ROOT + '/G4'), 'ACME-12');
+  assert.strictEqual(w.spaceKey(ROOT + '/G4/'), 'ACME-12');
+  assert.strictEqual(w.spaceKey(ROOT + '/ACME-9'), 'ACME-12', 'a group named like another ticket is still this one\'s');
+  assert.strictEqual(w.spaceKey('/h/ws/nt-acme12-cache-stack/G1'), 'nt-acme12-cache');
+  assert.strictEqual(w.spaceKey(ROOT), '', 'the stack\'s own folder');
+  assert.strictEqual(w.spaceKey(ROOT + '/G4/api'), '', 'a repo of a group');
+  assert.strictEqual(w.spacePath('ACME-13', null, [group('G4')]), '', 'nothing tells');
+  assert.strictEqual(w.spacePath('ACME-13', null, [group('G4'), pr('acme-12', SPACE)]), '/h/ws/ACME-13');
+  assert.strictEqual(w.spacePath('ACME-9', null, [pr('g', ROOT + '/ACME-9'), pr('acme-12', SPACE)]), '/h/ws/ACME-9', 'a group named like the ticket is not its space');
+});
+
+test('lists a space\'s stack groups in order, and the tab a stack\'s path belongs in', () => {
+  assert.deepStrictEqual(w.stackGroups(stacked, SPACE).map(p => p.stack.group), ['G2', 'G10']);
+  assert.deepStrictEqual(w.stackGroups(stacked, '/h/src/web'), []);
+  assert.deepStrictEqual(w.stackHome(ROOT + '/G10', stacked), { parent: SPACE, group: 'G10' });
+  assert.deepStrictEqual(w.stackHome(ROOT, stacked), { parent: SPACE, group: '' }, 'the stack\'s folder, a project before the server hid it');
+  assert.strictEqual(w.stackHome(ROOT, [group('G2')]), null, 'not while its space is no project');
+  assert.strictEqual(w.stackHome(ROOT + '/logs', stacked), null);
+  assert.deepStrictEqual(w.stackHome(ROOT + '/G10/api', stacked), { parent: SPACE, group: 'G10' }, 'a repo of a group');
+  assert.deepStrictEqual(w.stackHome(ROOT + '/G2/api/pkg', stacked), { parent: SPACE, group: 'G2' });
+  assert.strictEqual(w.stackHome(ROOT + '/G2/api', [...stacked, pr('own', ROOT + '/G2/api')]), null, 'one that is a project of its own');
+  assert.strictEqual(w.stackHome(ROOT + '/G20', stacked), null, 'a name that only starts the same');
+  assert.strictEqual(w.stackHome(SPACE, stacked), null);
+  assert.strictEqual(w.stackHome('/h/src/web', stacked), null);
+});
+
+test('folds the tabs of a stack into their space\'s tab, which shows the group', () => {
+  assert.deepStrictEqual(w.foldStacks([{ path: '/h/src/web' }, { path: ROOT + '/G2' }], stacked), [{ path: '/h/src/web' }, { path: SPACE, stack: 'G2' }], 'in the group\'s place');
+  assert.deepStrictEqual(w.foldStacks([{ path: SPACE }, { path: '/h/src/web' }, { path: ROOT + '/G10' }], stacked), [{ path: SPACE, stack: 'G10' }, { path: '/h/src/web' }], 'the space open already');
+  assert.deepStrictEqual(w.foldStacks([{ path: ROOT + '/G10' }, { path: '/h/src/web' }, { path: SPACE, stack: 'G2' }], stacked), [{ path: SPACE, stack: 'G10' }, { path: '/h/src/web' }], 'the space later in the strip');
+  assert.deepStrictEqual(w.foldStacks([{ path: SPACE, stack: 'G2' }, { path: ROOT }], stacked), [{ path: SPACE }], 'the stack\'s folder shows the space');
+  const plain = [{ path: SPACE, stack: 'G2' }, { path: '/h/ws/PROJ-9', key: 'PROJ-9' }];
+  assert.deepStrictEqual(w.foldStacks(plain, stacked), plain);
+  assert.deepStrictEqual(w.foldStacks([{ path: ROOT + '/G2' }], []), [{ path: ROOT + '/G2' }], 'before the projects are known');
+});
+
+test('a space\'s tab shows a group of its stack while a project has it, and keeps it across reloads', () => {
+  assert.deepStrictEqual(w.cleanTabs([{ path: SPACE, stack: 'G2' }, { path: '/b', stack: '../x' }, { path: '/c', stack: 7 }, { path: '/d', key: 'KE-1', stack: 'G1' }]),
+    [{ path: SPACE, stack: 'G2' }, { path: '/b' }, { path: '/c' }, { path: '/d', key: 'KE-1', stack: 'G1' }]);
+  const tabs = w.reconcileTabs([{ path: SPACE, stack: 'G10' }, { path: '/h/src/web', stack: 'G2' }, { path: '/h/ws/ACME-13', key: 'ACME-13', stack: 'G1' }], stacked);
+  assert.deepStrictEqual(tabs.map(t => [t.state, t.pid, t.key, t.stack, t.spid, t.spath]), [
+    ['open', 'acme-12', 'ACME-12', 'G10', 'acme-12-stack-g10', ROOT + '/G10'],
+    ['open', 'web', '', '', null, ''],
+    ['pending', null, 'ACME-13', '', null, ''],
+  ]);
+  assert.deepStrictEqual(w.storedTabs(tabs), [{ path: SPACE, stack: 'G10' }, { path: '/h/src/web' }, { path: '/h/ws/ACME-13', key: 'ACME-13' }]);
+  const split = w.reconcileTabs([{ path: SPACE, stack: 'G4' }], stacked);
+  assert.deepStrictEqual([split[0].stack, split[0].spid, w.storedTabs(split)], ['', null, [{ path: SPACE }]], 'a group split off: the ticket\'s space again');
+});
+
 test('inserts, closes and moves tabs', () => {
   const open = [{ path: '/a' }, { path: '/b' }, { path: '/c' }];
   assert.deepStrictEqual(paths(w.insertTab(open, { path: '/x' }, '/a')), ['/a', '/x', '/b', '/c']);

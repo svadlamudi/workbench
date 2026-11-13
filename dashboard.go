@@ -1082,10 +1082,10 @@ func (b *dashBuild) ticketOf(s *dashSession) (key, from string) {
 	return "", ""
 }
 
-// keyInPath finds a known ticket key as a space (<spaces dir>/<KEY>) or a worktree
-// (.claude/worktrees/<KEY>) in path.
+// keyInPath finds a known ticket key as a space (<spaces dir>/<KEY>, or a group of its stack:
+// stackTicketPath) or a worktree (.claude/worktrees/<KEY>) in path.
 func (b *dashBuild) keyInPath(path string) string {
-	if rel, ok := strings.CutPrefix(path, b.spacesDir+string(filepath.Separator)); ok {
+	if rel, ok := strings.CutPrefix(stackTicketPath(b.spacesDir, path), b.spacesDir+string(filepath.Separator)); ok {
 		if k, _, _ := strings.Cut(rel, string(filepath.Separator)); b.known[k] {
 			return k
 		}

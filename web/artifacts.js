@@ -2260,7 +2260,7 @@
       const t = here(), body = $('.af-report', pane), ws = CB.ws && CB.ws.active();
       if (!t || !t.listing || !body || !body._docName || viewOf(t) !== 'report') return null;
       const d = docOf(t, modelOf(t));
-      return d && d.name === body._docName ? { ws: ws ? ws.path : '', key: t.key, name: d.name, markdown: body._md || '', truncated: !!d.truncated } : null;
+      return d && d.name === body._docName ? { ws: ws ? (ws.stack ? ws.stack.parent : ws.path) : '', key: t.key, name: d.name, markdown: body._md || '', truncated: !!d.truncated } : null;
     },
     docs: () => { const t = here(); return t && t.listing ? reportDocs(modelOf(t)) : []; },
     pin: name => {

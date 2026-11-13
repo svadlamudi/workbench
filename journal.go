@@ -907,9 +907,10 @@ func journalReviewLines(prev map[string][]int, rounds []journalRound, spacesDir 
 	return lines, seen
 }
 
-// journalSpaceKey is the ticket of a ticket workspace, <spaces_dir>/<KEY>; "" for another path.
+// journalSpaceKey is the ticket of a ticket workspace, <spaces_dir>/<KEY>, or of a group of its stack
+// (stackTicketPath); "" for another path.
 func journalSpaceKey(path, spacesDir string) string {
-	rel, ok := strings.CutPrefix(filepath.Clean(path), spacesDir+string(filepath.Separator))
+	rel, ok := strings.CutPrefix(filepath.Clean(stackTicketPath(spacesDir, path)), spacesDir+string(filepath.Separator))
 	if !ok {
 		return ""
 	}

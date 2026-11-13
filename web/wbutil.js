@@ -5,6 +5,9 @@
 
 const wbutil = (() => {
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
+  // stackutil.js loads first in the page; a page without it knows no stacks
+  const ST = typeof stackutil !== 'undefined' ? stackutil : typeof require === 'function' ? require('./stackutil.js') : null;
+  const stackPath = p => (ST ? ST.parseStackPath(p) : null);
   const KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/;
   // A no-ticket item's key, nt-<slug>, stays lowercase (dashutil.isNoTicketKey): upper case would
   // make nt-2026 the Jira key NT-2026. Its sessions, <key>-<n> with n of up to six digits, have to be
@@ -27,9 +30,17 @@ const wbutil = (() => {
     return m ? m[1].toUpperCase() : '';
   }
 
+  // ownKey is the ticket key a directory itself is named after, a group of a stack aside.
+  const ownKey = path => { const p = String(path || ''), b = base(p); return isKey(b) && !stackPath(p) ? b : ''; };
+
   // spaceKey is the ticket key a workspace directory is named after (<spaces_dir>/PROJ-123,
-  // <spaces_dir>/nt-fix-login-copy), or ''.
-  const spaceKey = path => { const b = base(String(path || '')); return isKey(b) ? b : ''; };
+  // <spaces_dir>/nt-fix-login-copy), a group of a ticket's stack (<spaces_dir>/PROJ-123-stack/G4) its
+  // ticket's, or ''.
+  function spaceKey(path) {
+    const st = stackPath(String(path || '').replace(/(.)\/+$/, '$1'));
+    if (st) return st.group && !st.rest ? st.key : '';
+    return ownKey(path);
+  }
 
   // spacePath guesses where a ticket's workspace goes: where the dashboard says, an existing project
   // named after the ticket, else next to another ticket workspace; '' when nothing tells.
@@ -40,40 +51,96 @@ const wbutil = (() => {
     const sp = spaces.find(x => x.key === key && x.path);
     if (sp) return sp.path;
     const paths = [...spaces.map(x => x.path), ...list(projects).map(p => p.path)].filter(Boolean);
-    const same = paths.find(p => base(p) === key);
+    const same = paths.find(p => base(p) === key && !stackPath(p));
     if (same) return same;
-    const sibling = paths.find(p => spaceKey(p));
+    const sibling = paths.find(p => ownKey(p));
     return sibling ? dir(sibling) + '/' + key : '';
   }
 
-  // cleanTabs drops malformed and repeated entries from a stored tab list ([{path, key?}]).
+  // A stack group's folder name, as a tab keeps the group it shows (stack).
+  const isGroup = g => typeof g === 'string' && g !== '' && g !== '.' && g !== '..' && !g.includes('/');
+
+  // cleanTabs drops malformed and repeated entries from a stored tab list ([{path, key?, stack?}]).
   function cleanTabs(stored) {
     const seen = new Set(), out = [];
     for (const t of list(stored)) {
       if (!t || typeof t.path !== 'string' || !t.path.startsWith('/') || seen.has(t.path)) continue;
       seen.add(t.path);
-      out.push(isKey(t.key) ? { path: t.path, key: t.key } : { path: t.path });
+      const c = isKey(t.key) ? { path: t.path, key: t.key } : { path: t.path };
+      if (isGroup(t.stack)) c.stack = t.stack;
+      out.push(c);
     }
     return out;
   }
 
-  // reconcileTabs matches the open tabs ([{path, key?}], in strip order) with the project list. A tab
-  // is 'open' when a project has its path, else 'pending' when it waits for a ticket session to
-  // create its workspace (key set; pendingState tells on what, or that nothing will once its ticket
-  // finished), else 'gone'.
+  // stackGroups are the projects of a ticket space's stack groups (their stack.parent is parent),
+  // in the groups' natural order.
+  function stackGroups(projects, parent) {
+    const gs = list(projects).filter(p => p && p.stack && p.stack.parent === parent && isGroup(p.stack.group));
+    return ST ? gs.sort((a, b) => ST.naturalCompare(a.stack.group, b.stack.group)) : gs;
+  }
+
+  // stackHome is the tab a path belongs in when it is part of a stack: a group's project (its stack
+  // field), or a path in it that is no project of its own (a repo of the group), goes in its ticket's
+  // space's tab, showing that group; the stack's own folder, <spaces>/<KEY>-stack, in the space's tab
+  // showing the space, while that space is a project. {parent, group}, null for any other path.
+  function stackHome(path, projects) {
+    const isStack = x => !!x && !!x.stack && typeof x.stack.parent === 'string' && x.stack.parent.startsWith('/') && isGroup(x.stack.group);
+    const ps = list(projects).filter(Boolean), dir = String(path || '');
+    const p = ps.find(x => x.path === dir) || ps.find(x => isStack(x) && dir.startsWith(x.path + '/'));
+    if (isStack(p)) return { parent: p.stack.parent, group: p.stack.group };
+    if (p) return null;
+    const st = stackPath(dir);
+    if (st && !st.group && ps.some(x => x.path === st.parent)) return { parent: st.parent, group: '' };
+    return null;
+  }
+
+  // foldStacks moves the tabs of a stack (stackHome) into their ticket space's tab, which takes the
+  // place of the first of them unless it is open already; the group of the last one moved is what
+  // that tab shows. Group projects are never tabs of their own.
+  function foldStacks(open, projects) {
+    const out = [];
+    for (const t of list(open)) {
+      const home = stackHome(t.path, projects);
+      if (!home) {
+        const was = out.find(x => x.path === t.path);
+        if (!was) out.push({ ...t });
+        continue;
+      }
+      let parent = out.find(x => x.path === home.parent);
+      if (!parent) {
+        const later = list(open).find(x => x.path === home.parent);
+        parent = later ? { ...later } : { path: home.parent };
+        out.push(parent);
+      }
+      if (home.group) parent.stack = home.group; else delete parent.stack;
+    }
+    return out;
+  }
+
+  // reconcileTabs matches the open tabs ([{path, key?, stack?}], in strip order) with the project
+  // list. A tab is 'open' when a project has its path, else 'pending' when it waits for a ticket
+  // session to create its workspace (key set; pendingState tells on what, or that nothing will once
+  // its ticket finished), else 'gone'. An open tab of a ticket's space showing a group of its stack
+  // has stack (the group), spid and spath (the group's project and folder); a group no project has
+  // any more leaves stack ''.
   function reconcileTabs(open, projects) {
-    const byPath = new Map(list(projects).map(p => [p.path, p]));
+    const byPath = new Map(list(projects).filter(Boolean).map(p => [p.path, p]));
     return open.map(t => {
       const p = byPath.get(t.path);
-      if (p) return { path: t.path, pid: p.id, name: p.name, key: spaceKey(t.path), state: 'open' };
+      if (p) {
+        const g = t.stack ? stackGroups(projects, t.path).find(x => x.stack.group === t.stack) : null;
+        return { path: t.path, pid: p.id, name: p.name, key: spaceKey(t.path), state: 'open', stack: g ? t.stack : '', spid: g ? g.id : null, spath: g ? g.path : '' };
+      }
       const key = t.key || spaceKey(t.path);
-      return { path: t.path, pid: null, name: key || base(t.path), key, state: t.key ? 'pending' : 'gone' };
+      return { path: t.path, pid: null, name: key || base(t.path), key, state: t.key ? 'pending' : 'gone', stack: '', spid: null, spath: '' };
     });
   }
 
   // storedTabs is what of the reconciled tabs survives a reload: the paths, plus the ticket key of a
-  // pending one (an open tab drops it, so its workspace vanishing later makes it 'gone').
-  const storedTabs = tabs => tabs.map(t => t.state === 'pending' ? { path: t.path, key: t.key } : { path: t.path });
+  // pending one (an open tab drops it, so its workspace vanishing later makes it 'gone') and the
+  // stack group an open one shows.
+  const storedTabs = tabs => tabs.map(t => (t.state === 'pending' ? { path: t.path, key: t.key } : t.state === 'open' && t.stack ? { path: t.path, stack: t.stack } : { path: t.path }));
 
   // storedShown cleans the stored highlighted tab (ws.active): the dashboard's id or a workspace
   // path, else null.
@@ -719,7 +786,7 @@ const wbutil = (() => {
   const clearKey = e => !!e && e.keyCode === 76 && !!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing;
 
   return {
-    clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, reconcileTabs, storedTabs, storedShown, addMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
+    clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, addMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
     aggregate, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
     repoOf, groupChanges, sharedBranch, changesSummary, inRepo, reviewCounts, changeRows, filesUnder, stepRow, sideStep, noChangesText,
     STRATEGIES, FORCE, mainRepos, prLabel, pullChoices, rememberChoices, pullRepos, choiceLine, pushLabel, pushTip, pullButton, pullCommand, repoFacts, pullNote, pullView, behindBadge,

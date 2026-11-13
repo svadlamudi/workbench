@@ -54,7 +54,7 @@ window.CB = {
   },
   chords: [],     // { match(e) → bool, run(e) }; compare e.code, which macOS's Option key leaves alone
   bottomTabs: {}, // tab (data-t) → { show(), hide() }, called as the bottom panel shows or leaves it
-  rpTabs: {},     // the same for the right panel's tabs (data-rp: agent, terminal, walkthrough, ticket, prs, plan, artifacts), and offered(); CB.rp is its API
+  rpTabs: {},     // the same for the right panel's tabs (data-rp: agent, terminal, walkthrough, ticket, prs, plan, artifacts, stacks), and offered(); CB.rp is its API
   help: [],       // [keys, description] rows appended to the keyboard shortcuts dialog
 };
 const emit = CB.emit;
@@ -294,7 +294,7 @@ async function openProjectMenu(anchor, refresh = true) {
       const tw = `<span class="tw${open ? ' open' : ''}">${n.children.length ? ICON.chev : ''}</span>`;
       const indent = `<span class="mindent" style="width:${depth * 16}px"></span>`;
       if (pr) items.push({
-        html: `<span class="mcheck">${pr.id === S.pid ? '✓' : ''}</span>${indent}${tw}<span class="pbadge" style="background:${projectColor(pr.name)}">${esc(projectInitials(pr.name))}</span><span>${esc(pr.name)}</span>`,
+        html: `<span class="mcheck">${pr.id === S.pid || (p && p.stack && p.stack.parent === pr.path) ? '✓' : ''}</span>${indent}${tw}<span class="pbadge" style="background:${projectColor(pr.name)}">${esc(projectInitials(pr.name))}</span><span>${esc(pr.name)}</span>`,
         title: pr.path,
         action: e => { if (e.target.closest('.tw') && n.children.length) return toggle(n.key); if (pr.id !== S.pid) switchProject(pr.id); },
       });
@@ -312,7 +312,7 @@ async function openProjectMenu(anchor, refresh = true) {
       p.show_ignored = r.show_ignored; S.tree.clear(); refreshTree(true);
     } });
     items.push({ html: '<span class="mcheck">⟳</span><span>Reindex Project</span>', action: async () => { await api('projects/reindex', { project: p.id }, { method: 'POST' }); toast('Reindexing ' + p.name + '…'); setTimeout(() => refreshTree(true), 1500); } });
-    items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from List</span>`, action: async () => {
+    if (!p.stack) items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from List</span>`, action: async () => {
       const verb = p.auto ? 'Hide' : 'Remove';
       if (!(await CB.confirm({ title: `${verb} project "${p.name}" from the list?`, text: 'Files on disk are not touched.', ok: verb }))) return;
       await api('projects', { project: p.id }, { method: 'DELETE' });
@@ -1121,12 +1121,12 @@ const rightWidth = () => parseFloat($('#rpanel').style.getPropertyValue('--rp-w'
 // placeWidth is a place's width, or the one set last anywhere (rpW) for a place that has none.
 const placeWidth = st => Math.max(RP_MIN, (st && st.w) || +store.get('rpW', RP_WIDTH) || RP_WIDTH);
 
-// placeKey names a place: the board, the workspace shown (by its directory), or the editor of no
-// workspace.
+// placeKey names a place: the board, the workspace shown (by its directory; a stack group shown by
+// its ticket's space's, so that switching groups keeps the panel), or the editor of no workspace.
 function placeKey(place) {
   if (place === 'board') return 'board';
   const ws = CB.ws && CB.ws.active();
-  return ws ? 'ws:' + ws.path : 'editor';
+  return ws ? 'ws:' + (ws.stack ? ws.stack.parent : ws.path) : 'editor';
 }
 
 // keepPlace records the panel as its place has it now, and keeps the places in localStorage.
@@ -1322,12 +1322,14 @@ const TICKET_WAIT = '<div class="dd-loading"><span class="spin"></span>Finding t
 
 // rightTicket is the ticket of the workspace shown (dashutil.workspaceTicket), '' for none, null
 // until the board's first poll tells, and for a workspace the board gives none, until the ask
-// spaces are known too (CB.ws.askKnown): it may be a PR space, which has its PR's ticket.
+// spaces are known too (CB.ws.askKnown): it may be a PR space, which has its PR's ticket. A stack
+// group shown has its ticket's space's.
 function rightTicket() {
   const ws = CB.ws && CB.ws.active(), data = CB.dash && CB.dash.data();
   if (!ws) return '';
   if (!data) return null;
-  const ask = typeof CB.ws.askSpace === 'function' ? CB.ws.askSpace(ws.path) : null, key = dashutil.workspaceTicket(data, ws.path, ask);
+  const path = ws.stack ? ws.stack.parent : ws.path;
+  const ask = typeof CB.ws.askSpace === 'function' ? CB.ws.askSpace(path) : null, key = dashutil.workspaceTicket(data, path, ask);
   const unsure = !key && !ask && typeof CB.ws.askKnown === 'function' && !CB.ws.askKnown();
   return unsure ? null : key;
 }

@@ -144,6 +144,7 @@ type prWorkspace struct {
 	Heads    map[string]prHead `json:"heads"`               // the head and base branch of each PR where known, by address
 	Recorded []prRecorded      `json:"recorded"`            // the PRs the ticket's ledger entry records (recordedPRs), which the PR announcement lists
 	FindErr  string            `json:"findError,omitempty"` // why find could not search GitHub
+	Stack    string            `json:"stack,omitempty"`     // a stack group's folder name: a workspace of its ticket having the PRs of its branches only
 	repos    map[string]ledgerRepo
 	entry    ledgerTicket
 }
@@ -211,8 +212,9 @@ type prFeedbackAnswer struct {
 	Workspace string       `json:"workspace"`
 	Kind      string       `json:"kind"`
 	Key       string       `json:"key"`
-	FetchedAt string       `json:"fetchedAt"` // the earliest of its PRs' reads; "" without PRs
-	Rate      inboxRate    `json:"rate"`      // GitHub's budget as last reported
+	Stack     string       `json:"stack,omitempty"` // a stack group's folder name
+	FetchedAt string       `json:"fetchedAt"`       // the earliest of its PRs' reads; "" without PRs
+	Rate      inboxRate    `json:"rate"`            // GitHub's budget as last reported
 	PRs       []prFeedback `json:"prs"`
 }
 
@@ -297,7 +299,7 @@ func (p *prOps) workspaceFeedback(ctx context.Context, path string, only []strin
 			return !slices.ContainsFunc(only, func(u string) bool { return strings.EqualFold(x, u) })
 		})
 	}
-	out := prFeedbackAnswer{Workspace: path, Kind: w.Kind, Key: w.Key, PRs: make([]prFeedback, len(prs))}
+	out := prFeedbackAnswer{Workspace: path, Kind: w.Kind, Key: w.Key, Stack: w.Stack, PRs: make([]prFeedback, len(prs))}
 	var wg sync.WaitGroup
 	for i, u := range prs {
 		wg.Go(func() {
@@ -334,12 +336,23 @@ func (p *prOps) workspacePRsOf(path string) prWorkspace {
 
 // workspaceOf is the workspace at path as the PR routes see it: a ticket's space, <spaces_dir>/<KEY>
 // of a ticket the ledger has, with its repos and the ticket of each PR the ledger records (claims,
-// by address in lower case); a PR space, with its worktree and PR; a review space, with its ticket
-// and a worktree per PR, as its marker has them, each repo named by its folder; else a workspace of
-// no PRs.
+// by address in lower case); a group of the ticket's stack, <spaces_dir>/<KEY>-stack/<group>, as a
+// workspace of that ticket with the group's worktrees (stackLedgerRepos); a PR space, with its
+// worktree and PR; a review space, with its ticket and a worktree per PR, as its marker has them,
+// each repo named by its folder; else a workspace of no PRs.
 func (p *prOps) workspaceOf(path string) (prWorkspace, map[string]string) {
 	w := prWorkspace{Path: path, PRs: []string{}, Heads: map[string]prHead{}, Recorded: []prRecorded{}}
 	spaces := filepath.Clean(p.o.s.cfg.spacesDir())
+	if sr, ok := stackOf(spaces, path); ok && sr.Path == path {
+		tickets := p.ledgerTickets()
+		i := slices.IndexFunc(tickets, func(t ledgerTicket) bool { return t.Key == sr.Key })
+		if i < 0 {
+			return w, nil
+		}
+		w.Kind, w.Key, w.Stack, w.entry = prWorkspaceTicket, sr.Key, sr.Group, tickets[i]
+		w.repos = stackLedgerRepos(sr.Path, tickets[i].Repos)
+		return w, inboxIndex(tickets).byURL
+	}
 	if filepath.Dir(path) != spaces {
 		return w, nil
 	}
@@ -369,6 +382,22 @@ func (p *prOps) workspaceOf(path string) (prWorkspace, map[string]string) {
 	}
 	w.Kind, w.Key, w.repos, w.entry = prWorkspaceTicket, tickets[i].Key, tickets[i].Repos, tickets[i]
 	return w, inboxIndex(tickets).byURL
+}
+
+// stackLedgerRepos are the repos of the stack group at dir as the PR routes take them: each worktree
+// of it, by its folder's name, on its branch, with the PR the ticket's ledger entry (ledger) records
+// for the repo of that name on that branch or in that worktree.
+func stackLedgerRepos(dir string, ledger map[string]ledgerRepo) map[string]ledgerRepo {
+	out := map[string]ledgerRepo{}
+	for _, name := range stackRepos(dir) {
+		wt := filepath.Join(dir, name)
+		r := ledgerRepo{Branch: gitBranch(wt), Worktree: wt}
+		if l, ok := ledger[name]; ok && (l.Branch != "" && l.Branch == r.Branch || l.Worktree != "" && filepath.Clean(expandHome(l.Worktree)) == wt) {
+			r.PR = l.PR
+		}
+		out[name] = r
+	}
+	return out
 }
 
 // ticketTitle is a ticket's title as the PR announcement names it: its ledger entry's, else, for a
@@ -418,8 +447,9 @@ func (p *prOps) ledgerTickets() []ledgerTicket {
 // the head and base branch of each where known: a ticket's space has those its ledger entry records,
 // by repo, and the open PRs of yours, the inbox's (mine) and those the last search found (found),
 // that are its ticket's (workspaceMatcher, claims being the ticket of each PR the ledger records); a
-// PR space its own; another workspace none. Each is listed once, grouped by head branch (orderPRs),
-// at most maxWorkspacePRs.
+// stack group those of them whose head is one of its branches (stackMatcher); a PR space its own;
+// another workspace none. Each is listed once, grouped by head branch (orderPRs), at most
+// maxWorkspacePRs.
 func workspacePRs(w prWorkspace, mine []inboxRow, found []prFoundPR, claims map[string]string) ([]string, map[string]prHead) {
 	out, heads := []string{}, map[string]prHead{}
 	add := func(u string, h prHead) {
@@ -444,6 +474,9 @@ func workspacePRs(w prWorkspace, mine []inboxRow, found []prFoundPR, claims map[
 	branches := ticketBranches(w.repos)
 	if w.Kind == prWorkspaceTicket {
 		match := workspaceMatcher(w.Key, branches, claims)
+		if w.Stack != "" {
+			match = stackMatcher(w.Key, branches, claims)
+		}
 		for _, r := range mine {
 			if match(r.URL, r.Title, r.Branch, "") {
 				add(r.URL, prHead{Branch: r.Branch})

@@ -151,17 +151,35 @@ func (p *prOps) queryFound(k string) prFound {
 	return prFound{Error: ghFailure(inboxHost, gqlErr, stderr, err)}
 }
 
-// find searches GitHub for a ticket's PRs, unless what was kept is good still (prCache).
+// find searches GitHub for a ticket's PRs, unless what was kept is good still (prCache); for a stack
+// group, the PRs whose head is one of its branches (stackprs.go).
 func (p *prOps) find(ctx context.Context, w prWorkspace) prFound {
+	if w.Stack != "" {
+		return prFound{Error: stacksOf(p.o.s).findStackPRs(ctx, ticketBranches(w.repos))}
+	}
 	return p.found.get(ctx, findKey(w.Key, ticketBranches(w.repos)), false)
 }
 
 // keptFound is what the last search that worked found of a ticket's PRs, however long ago, without
-// asking GitHub.
+// asking GitHub; for a stack group, of its branches' PRs.
 func (p *prOps) keptFound(w prWorkspace) []prFoundPR {
+	if w.Stack != "" {
+		return stacksOf(p.o.s).keptStackPRs(ticketBranches(w.repos))
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.lastFound[findKey(w.Key, ticketBranches(w.repos))].PRs
+}
+
+// stackMatcher tells whether a PR of yours is a stack group's for its workspace: its head is one of
+// the group's branches, unless the ledger records it for another ticket than the group's, key.
+func stackMatcher(key string, branches []string, claims map[string]string) func(url, title, head, base string) bool {
+	return func(url, _, head, _ string) bool {
+		if owner, ok := claims[strings.ToLower(url)]; ok && owner != key {
+			return false
+		}
+		return head != "" && slices.Contains(branches, head)
+	}
 }
 
 // workspaceMatcher tells whether an open PR of yours, by its address, title, head branch and base

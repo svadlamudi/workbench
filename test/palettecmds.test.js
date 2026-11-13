@@ -32,14 +32,15 @@ const mem = new Map();
 globalThis.store = { get: (k, d) => (mem.has(k) ? mem.get(k) : d), set: (k, v) => mem.set(k, v) };
 globalThis.openHelp = call('openHelp');
 globalThis.focusMain = call('focusMain');
-const ui = { rpShown: true, rpMax: false, rpTab: 'terminal', planOffered: false, artifactsOffered: true, prsOffered: false, theme: 'material-darker' };
+const ui = { rpShown: true, rpMax: false, rpTab: 'terminal', planOffered: false, artifactsOffered: true, prsOffered: false, stacksOffered: false, stackGroup: '', theme: 'material-darker' };
 globalThis.CB = {
   chords: [], help: [], on() {}, emit() {},
   ws: { showDashboard: call('ws.showDashboard'), active: () => null },
   dash: { setView: call('dash.setView'), visible: () => false, view: () => 'board' },
   views: { show: call('views.show') },
   rp: { show: call('rp.show'), hide: call('rp.hide'), visible: () => ui.rpShown, maximized: () => ui.rpMax, maximize: call('rp.maximize'), active: () => ui.rpTab, place: () => 'editor', ticket: () => '' },
-  rpTabs: { plan: { offered: () => ui.planOffered }, artifacts: { offered: () => ui.artifactsOffered }, prs: { offered: () => ui.prsOffered } },
+  rpTabs: { plan: { offered: () => ui.planOffered }, artifacts: { offered: () => ui.artifactsOffered }, prs: { offered: () => ui.prsOffered }, stacks: { offered: () => ui.stacksOffered } },
+  stacks: { offered: () => ui.stacksOffered, group: () => ui.stackGroup, split: call('stacks.split') },
   term: { open: call('term.open'), shown: () => null },
   agent: { open: call('agent.open') },
   theme: { current: () => ui.theme, set: call('theme.set') },
@@ -191,6 +192,23 @@ test('the sidebar views and the tools apply beside a workspace, each as its stri
   run('panel.maximize');
   run('help.shortcuts');
   assert.deepStrictEqual(calls, [['views.show', 'changes', { focus: true }], ['term.open'], ['agent.open'], ['rp.maximize', true], ['openHelp']]);
+});
+
+test('the Stacks tool beside a workspace with a stack (Alt+5), and Split Off Stack… for the group shown', () => {
+  assert.ok(!applies('tool.stacks', EDITOR) && !applies('stack.split', EDITOR), 'no stack');
+  ui.stacksOffered = true;
+  try {
+    assert.ok(applies('tool.stacks', EDITOR) && !applies('tool.stacks', BOARD));
+    assert.strictEqual(pal.row('tool.stacks', EDITOR).keys, 'Alt+5');
+    assert.ok(!applies('stack.split', EDITOR), 'the ticket\'s own space shown: no group to split');
+    ui.stackGroup = 'G4';
+    assert.ok(applies('stack.split', EDITOR) && !applies('stack.split', BOARD));
+    const split = pal.row('stack.split', EDITOR);
+    assert.deepStrictEqual([split.title, split.effect, split.subtitle], ['Split Off Stack…', 'dialog', 'Move G4\'s worktrees into a workspace and ticket of their own']);
+    pal.commands().find(c => c.id === 'stack.split').run(EDITOR);
+    pal.commands().find(c => c.id === 'tool.stacks').run(EDITOR);
+    assert.deepStrictEqual(calls, [['stacks.split'], ['rp.show', 'stacks', 'api']]);
+  } finally { ui.stacksOffered = false; ui.stackGroup = ''; }
 });
 
 test('Theme lists the themes as its choices, the current one checked, and sets the one picked', () => {

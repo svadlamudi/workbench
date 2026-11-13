@@ -105,6 +105,7 @@
     ['plan', 'Plan', 'Alt+3', 'plan', () => 'The ticket\'s plan', () => offered('plan'), ['brief', 'doc']],
     ['artifacts', 'Artifacts', 'Alt+4', 'image', () => 'The ticket\'s QA captures and report', () => offered('artifacts'), ['qa', 'screenshots', 'captures', 'report']],
     ['prs', 'PRs', '', 'pr', () => 'The workspace\'s pull requests and their reviewers\' comments', () => offered('prs'), ['pull requests', 'github', 'feedback']],
+    ['stacks', 'Stacks', 'Alt+5', 'stack', () => 'The groups of the ticket\'s stack and where each is at', () => offered('stacks'), ['stack', 'groups', 'chain', 'split']],
     ['walkthrough', 'Walkthrough', '', 'walk', () => 'The workspace\'s changes, step by step', () => true, ['tour', 'steps']],
   ];
   for (const [tab, title, keys, icon, subtitle, offers, keywords] of TOOLS) {
@@ -115,6 +116,13 @@
       run: () => showTool(tab),
     });
   }
+  // Split Off Stack… splits the stack's group shown into a workspace and ticket of its own (stacks.js's
+  // dialog, which asks where it goes)
+  register({
+    id: 'stack.split', title: 'Split Off Stack…', subtitle: () => `Move ${CB.stacks.group()}'s worktrees into a workspace and ticket of their own`, icon: 'stack', effect: 'dialog', keywords: ['stack', 'group', 'split', 'ticket'],
+    when: ctx => has(CB.stacks, 'split') && beside(ctx) && CB.stacks.offered() && !!CB.stacks.group(),
+    run: () => CB.stacks.split(),
+  });
   register({
     id: 'tool.agent', title: 'Agent', verb: 'Show', subtitle: ctx => (ctx.dashboard ? 'Ask about the board' : 'Ask about this workspace'), section: 'Places', icon: 'agent', keywords: ['chat', 'claude', 'codex', 'ask'],
     when: () => has(CB.agent, 'open'), here: ctx => ctx.origin === 'panel' && has(CB.rp, 'active') && CB.rp.active() === 'agent',

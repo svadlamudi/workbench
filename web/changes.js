@@ -1037,15 +1037,18 @@
   // ---- Pull in latest main
 
   // ticketSpace is the ticket of a workspace Pull in latest main applies to: a ticket's space, named
-  // after its key; '' for an ask space, a task space or any other workspace.
+  // after its key; '' for a group of its stack (whose branch may chain on another group's), an ask
+  // space, a task space or any other workspace.
   function ticketSpace(path) {
-    const key = wbutil.spaceKey(path), W = CB.ws;
+    const key = typeof stackutil !== 'undefined' && stackutil.parseStackPath(path) ? '' : wbutil.spaceKey(path), W = CB.ws;
     return key && !(W && typeof W.isAsk === 'function' && W.isAsk(path)) && !(W && typeof W.isTask === 'function' && W.isTask(path)) ? key : '';
   }
 
-  // pullSpace is the workspace shown while it is a ticket's ({path, key}), null otherwise.
+  // pullSpace is the workspace shown while it is a ticket's ({path, key}), null otherwise: the project
+  // of the workspace tab shown (CB.ws.active), which cb:workspace may tell before S.pid follows it.
   function pullSpace() {
-    const p = S.pid && proj(), key = p ? ticketSpace(p.path) : '';
+    const ws = CB.ws && typeof CB.ws.active === 'function' ? CB.ws.active() : null;
+    const p = ws ? (ws.pid && S.projects.find(x => x.id === ws.pid)) || null : S.pid && proj(), key = p ? ticketSpace(p.path) : '';
     return key ? { path: p.path, key } : null;
   }
 

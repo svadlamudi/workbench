@@ -438,7 +438,7 @@
   // cycleTab shows the workspace tab next to the one shown, the Dashboard's tab among them, as
   // Ctrl+Alt+] and [ do.
   function cycleTab(dir, ctx) {
-    const shown = ctx.dashboard ? DASH : wsOf(ctx) || DASH;
+    const ws = ctx.workspace, shown = ctx.dashboard ? DASH : (ws && ws.stack && ws.stack.parent) || wsOf(ctx) || DASH;
     const next = wbutil.cycle([DASH, ...tabsNow().map(t => t.path)], shown, dir);
     if (next === DASH) CB.ws.showDashboard(); else if (next) CB.ws.open(next);
   }
@@ -452,6 +452,39 @@
       id: dir > 0 ? 'ws.next' : 'ws.prev', title, icon: 'view', keys, keywords: ['workspace', 'tab', 'switch'],
       when: () => has(CB.ws, 'list') && tabsNow().length > 0 && typeof wbutil !== 'undefined',
       run: ctx => cycleTab(dir, ctx),
+    });
+  }
+  // the stack of the workspace's ticket (CB.ws.stacks): beside a ticket's space whose stack has
+  // groups, a row per group, Switch Stack: G4 widget-sync, and one back to the ticket's own space
+  // while a group shows, each switching the whole workspace as the stack chip's menu does; Next and
+  // Previous Stack step through them as Alt+Shift+] and [ do
+  function stackHere(ctx) {
+    const ws = ctx && ctx.workspace;
+    if (!beside(ctx) || !ws || !has(CB.ws, 'stacks') || !has(CB.ws, 'setStack')) return null;
+    const parent = ws.stack ? ws.stack.parent : ws.path, groups = safe(() => list(CB.ws.stacks(parent)), []);
+    return groups.length ? { parent, key: ws.key || base(parent), group: ws.stack ? ws.stack.group : '', groups } : null;
+  }
+  const stackName = g => (typeof stackutil !== 'undefined' ? stackutil.stackName(g) : g.id);
+  function stackRows(ctx) {
+    const h = stackHere(ctx);
+    if (!h) return [];
+    const rows = h.group ? [{ id: 'stack:', kind: 'command', icon: 'ticket', title: `Switch Stack: ${h.key} (ticket)`, subtitle: `The ticket's own space · ${tilde(h.parent)}`, keywords: ['stack', 'group', 'ticket', 'space'], run: () => CB.ws.setStack('', h.parent) }] : [];
+    for (const g of h.groups) {
+      const on = g.id === h.group;
+      rows.push({ id: 'stack:' + g.id, kind: 'command', icon: 'view', title: `Switch Stack: ${stackName(g)}`, subtitle: [on ? 'Shown now' : '', g.branch, tilde(g.path)].filter(Boolean).join(' · '),
+        keywords: ['stack', 'group', g.branch].filter(Boolean), checked: on, here: on, run: () => CB.ws.setStack(g.id, h.parent) });
+    }
+    return rows;
+  }
+  // in a section of their own in the stack's order, the ticket's space first: what was picked last
+  // reorders nothing (ranked), so the provider drops the rows the words do not match itself
+  provide({ id: 'stacks', section: 'Stack', scope: '>', min: 0, ranked: true, rows: (text, ctx) => stackRows(ctx).filter(r => !text.trim() || !!U.matchRow(text.trim(), r)) });
+  for (const [dir, title, keys] of [[1, 'Next Stack', 'Alt+Shift+]'], [-1, 'Previous Stack', 'Alt+Shift+[']]) {
+    command({
+      id: dir > 0 ? 'stack.next' : 'stack.prev', title, icon: 'view', keys, keywords: ['stack', 'group', 'switch'],
+      subtitle: ctx => { const h = stackHere(ctx); return h ? `${h.key}'s space and its ${h.groups.length} stack group${h.groups.length === 1 ? '' : 's'}, in turn` : ''; },
+      when: ctx => !!stackHere(ctx) && has(CB.ws, 'stepStack'),
+      run: () => CB.ws.stepStack(dir),
     });
   }
   command({
@@ -747,12 +780,14 @@
   }
 
   // TOOLS are the tools a workspace's Tab lists, shown once the workspace shows: [tool, title, keys,
-  // whether it applies to a place]
+  // whether it applies to a place at a path]; Stacks to a ticket's workspace whose stack has groups
+  // (CB.ws.stacks)
   const TOOLS = [
     ['ticket', 'Ticket', 'Alt+2', pl => !!pl.ticket],
     ['plan', 'Plan', 'Alt+3', pl => !!pl.ticket && !pl.ask],
     ['artifacts', 'Artifacts', 'Alt+4', pl => !!pl.ticket && !pl.ask],
     ['prs', 'PRs', '', pl => !!pl.ticket || pl.kind === 'PR space'],
+    ['stacks', 'Stacks', 'Alt+5', (pl, path) => !!pl.ticket && has(CB.ws, 'stacks') && CB.ws.stacks(path).length > 0],
     ['walkthrough', 'Walkthrough', '', () => true],
   ];
   // showTool shows a workspace, then one of its tools, once that offers itself there (the workspace's
@@ -779,7 +814,7 @@
       { id: 'wa:terminal', kind: 'action', title: 'Terminal', keys: 'Alt+F12', run: () => { open(); if (has(CB.term, 'open')) CB.term.open(); } },
       { id: 'wa:agent', kind: 'action', title: 'Agent', subtitle: 'Ask about this workspace', run: () => { open(); if (has(CB.agent, 'open')) CB.agent.open(); } },
     ];
-    for (const [tool, title, keys, applies] of TOOLS) if (applies(pl)) rows.push({ id: 'wa:' + tool, kind: 'action', title, keys, run: () => showTool(path, tool) });
+    for (const [tool, title, keys, applies] of TOOLS) if (applies(pl, path)) rows.push({ id: 'wa:' + tool, kind: 'action', title, keys, run: () => showTool(path, tool) });
     if (has(CB.reviewMode, 'start')) rows.push({ id: 'wa:review', kind: 'action', title: 'Review Changes', run: () => quiet(CB.reviewMode.start(path)) });
     if (has(CB.reviewMode, 'submit') && reviews()) rows.push({ id: 'wa:submit', kind: 'action', title: 'Submit Review…', effect: 'dialog', run: () => { open(); return quiet(CB.reviewMode.submit(path)); } });
     if (has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: 'wa:pull', kind: 'action', title: 'Pull In Latest Main…', effect: 'dialog', run: () => quiet(CB.pullMain.open(path)) });

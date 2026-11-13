@@ -996,7 +996,12 @@
   // A workspace showing moves the terminal to it, except a terminal beside the board, which keeps its
   // workspace until the board hides (cb:dash).
   CB.on('workspace', w => { if (w && w.path === current) relayout(); else if (!current || !besideBoard()) setWorkspace(w && w.path); });
-  CB.on('workspace-closed', d => { if (d && d.path) dropHost(d.path); });
+  // A space's tab closing lets go of its stack groups' terminals too
+  CB.on('workspace-closed', d => {
+    if (!d || !d.path) return;
+    dropHost(d.path);
+    for (const g of CB.ws && typeof CB.ws.stacks === 'function' ? CB.ws.stacks(d.path) : []) dropHost(g.path);
+  });
   CB.on('projects', relayout);
   CB.on('project', () => { if (!CB.ws) setWorkspace(workspacePath()); });
   CB.on('ready', () => { if (!current) setWorkspace(workspacePath()); });

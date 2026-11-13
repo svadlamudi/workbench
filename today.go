@@ -846,8 +846,9 @@ func (d *todayDigester) readRounds(dir, spaces string) ([]todayRound, string) {
 			continue
 		}
 		r, ok := d.reviews.load(filepath.Join(dir, e.Name()), decodeLoose[review])
-		key := filepath.Base(r.Workspace)
-		if !ok || filepath.Dir(r.Workspace) != spaces || !todayIsKey(key) {
+		space := stackTicketPath(spaces, r.Workspace)
+		key := filepath.Base(space)
+		if !ok || filepath.Dir(space) != spaces || !todayIsKey(key) {
 			continue
 		}
 		for _, rd := range r.Rounds {
@@ -1484,10 +1485,11 @@ func todayDocsOf(docs []todayDoc, tickets map[string]ledgerTicket, in func(time.
 	return out
 }
 
-// todayPromptKey is the ticket a prompt was for: the ticket workspace its directory is in, a ticket's
-// worktree it is in, or the ticket whose ledger entry holds its conversation; "" for none.
+// todayPromptKey is the ticket a prompt was for: the ticket workspace its directory is in, a group of
+// its stack too (stackTicketPath), a ticket's worktree it is in, or the ticket whose ledger entry holds
+// its conversation; "" for none.
 func todayPromptKey(p todayPrompt, spaces string, bySession map[string]string) string {
-	if rel, err := filepath.Rel(spaces, p.project); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(spaces, stackTicketPath(spaces, p.project)); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		if first, _, _ := strings.Cut(rel, string(filepath.Separator)); todayIsKey(first) {
 			return first
 		}
