@@ -186,6 +186,7 @@
 
   function headHTML(w, summary, busy) {
     return `<div class="sk-head"><span class="sk-title">Stacks</span><span class="sk-sum">${h(summary || '')}</span>` +
+      (CB.breakup && CB.breakup.takes(w.parent) ? `<button class="tbtn sk-breakup" data-act="breakup" title="Split the ticket's own space's changes into more pieces of the stack">Break Up…</button>` : '') +
       `<button class="icon-btn sk-refresh" data-act="refresh" title="Read the stack and its PRs again"${busy ? ' disabled' : ''}>${busy ? SPIN : ICON.refresh}</button></div>`;
   }
 
@@ -254,6 +255,7 @@
     if (b) {
       const act = b.dataset.act, w = here();
       if (act === 'refresh' && w) { details.clear(); load(w.parent, true); }
+      else if (act === 'breakup' && w) breakUp(w);
       else if (act === 'switch') switchTo(id);
       else if (act === 'prs') openPRs(id);
       else if (act === 'copy') { const g = groupOf(id); if (g && g.branch) copy(g.branch, 'branch'); }
@@ -272,6 +274,12 @@
     const next = items[Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
     if (next) { next.focus(); next.scrollIntoView({ block: 'nearest' }); }
   });
+
+  // breakUp opens Break Up Changes for the ticket's own space, shown first when a group is.
+  function breakUp(w) {
+    if (w.group) switchTo('');
+    CB.breakup.open(w.parent);
+  }
 
   // ---- Split Off
 

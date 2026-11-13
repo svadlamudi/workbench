@@ -120,6 +120,7 @@ type stackRepo struct {
 	Upstream  bool   `json:"upstream"`
 	Subject   string `json:"subject"`
 	Committed string `json:"committed"`
+	LocalBase string `json:"localBase,omitempty"` // the branch a break-up stacked it on (stackLocalBase)
 }
 
 // stackGroup is a group as GET /api/stacks answers it.
@@ -221,6 +222,7 @@ func (st *stackOps) answer(ctx context.Context, spaces, key string) stackAnswer 
 	c := st.searches()
 	out.GitHub = c != nil && st.s.cfg.githubOn()
 	if !out.GitHub {
+		chainLocal(out.Groups)
 		return out
 	}
 	found := make([]stackFound, len(branches))
@@ -248,6 +250,7 @@ func (st *stackOps) answer(ctx context.Context, spaces, key string) stackAnswer 
 		elsewhere[b] = byBranch[i].PRs
 	}
 	chainGroups(out.Groups, elsewhere)
+	chainLocal(out.Groups)
 	return out
 }
 
@@ -425,6 +428,24 @@ func chainGroups(groups []stackGroup, elsewhere map[string][]stackPR) {
 	}
 }
 
+// chainLocal sets on and onBranch of each group with no PR from the branch a break-up stacked one of
+// its repos on (stackLocalBase), while a group has that branch: a stack made locally chains before
+// its PRs are open, and a PR's base, once there, wins.
+func chainLocal(groups []stackGroup) {
+	for i := range groups {
+		g := &groups[i]
+		if g.On != "" || len(g.PRs) > 0 {
+			continue
+		}
+		for _, r := range g.Repos {
+			if j := stackOwner(groups, i, r.LocalBase); r.LocalBase != "" && j >= 0 {
+				g.On, g.OnBranch = groups[j].ID, r.LocalBase
+				break
+			}
+		}
+	}
+}
+
 // allMerged reports whether prs, but those closed unmerged, are some, and all merged.
 func allMerged(prs []stackPR) bool {
 	n := 0
@@ -479,6 +500,7 @@ func stackRepoFacts(ctx context.Context, name, dir string) stackRepo {
 			}
 		}
 	}
+	r.LocalBase = stackLocalBase(dir, r.Branch)
 	if out, err := gitTool(ctx, dir, nil, "log", "-1", "--format=%h%x00%s%x00%cI"); err == nil {
 		if f := strings.SplitN(strings.TrimRight(string(out), "\n"), "\x00", 3); len(f) == 3 {
 			r.Head, r.Subject = f[0], f[1]
@@ -492,34 +514,66 @@ func stackRepoFacts(ctx context.Context, name, dir string) stackRepo {
 
 // stackRepoBases are the bases of the repos of the stack group at root (workspaceRepoBaseHooks): a
 // repo whose open PR, as the last search kept it, is based on a branch other than a default base is
-// compared with origin/<that branch>; nil for any other root. It starts a search for each branch
-// whose search is not current, for the next request, and waits for none.
+// compared with origin/<that branch>; one with no PR that a break-up stacked on another piece's branch
+// (stackLocalBase) with that branch; nil for any other root. While GitHub is on it starts a search for
+// each branch whose search is not current, for the next request, and waits for none.
 func stackRepoBases(s *server, root string) map[string]namedBase {
 	sr, ok := stackOf(s.cfg.spacesDir(), root)
-	if !ok || sr.Path != filepath.Clean(root) || !s.cfg.githubOn() {
+	if !ok || sr.Path != filepath.Clean(root) {
 		return nil
 	}
-	st := stacksOf(s)
-	c := st.searches()
-	if c == nil {
-		return nil
+	var st *stackOps
+	var c *prCache[stackFound]
+	if s.cfg.githubOn() {
+		st = stacksOf(s)
+		c = st.searches()
 	}
 	out := map[string]namedBase{}
 	for _, name := range stackRepos(sr.Path) {
-		branch := gitBranch(filepath.Join(sr.Path, name))
+		dir := filepath.Join(sr.Path, name)
+		branch := gitBranch(dir)
 		if !askspaceBranchRe.MatchString(branch) {
 			continue
 		}
-		go c.get(context.Background(), branch, false)
-		f, _ := st.kept(branch)
-		for _, pr := range f.PRs {
-			if base := "origin/" + pr.Base; pr.State == "OPEN" && strings.EqualFold(pr.Repo, name) && pr.Base != "" && !slices.Contains(defaultBases, base) {
+		hasPR := false
+		if c != nil {
+			go c.get(context.Background(), branch, false)
+			f, _ := st.kept(branch)
+			for _, pr := range f.PRs {
+				if !strings.EqualFold(pr.Repo, name) {
+					continue
+				}
+				hasPR = true
+				if base := "origin/" + pr.Base; pr.State == "OPEN" && pr.Base != "" && !slices.Contains(defaultBases, base) {
+					out[name] = namedBase{Base: base, Label: base}
+					break
+				}
+			}
+		}
+		if _, named := out[name]; !named && !hasPR {
+			if base := stackLocalBase(dir, branch); base != "" {
 				out[name] = namedBase{Base: base, Label: base}
-				break
 			}
 		}
 	}
 	return out
+}
+
+// stackLocalBase is the branch a break-up (stackbreakup.go) started branch on, as git config
+// branch.<branch>.workbench-base records it, while the repo still has it; "" for none.
+func stackLocalBase(dir, branch string) string {
+	if !askspaceBranchRe.MatchString(branch) {
+		return ""
+	}
+	out, err := gitOutput(dir, "config", "--get", "branch."+branch+"."+breakupBaseConfig)
+	base := strings.TrimSpace(string(out))
+	if err != nil || !askspaceBranchRe.MatchString(base) {
+		return ""
+	}
+	if _, err := gitOutput(dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
+		return ""
+	}
+	return base
 }
 
 // stackGroupBranches are the branches of the worktrees of a stack group, each once, sorted.

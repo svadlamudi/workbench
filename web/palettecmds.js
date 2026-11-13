@@ -123,6 +123,14 @@
     when: ctx => has(CB.stacks, 'split') && beside(ctx) && CB.stacks.offered() && !!CB.stacks.group(),
     run: () => CB.stacks.split(),
   });
+  // Break Up Changes… splits the workspace's changes into pieces, each a group of its stack, branched
+  // off main or off one another (breakup.js's dialog)
+  register({
+    id: 'stack.breakup', title: 'Break Up Changes…', subtitle: 'Split the workspace\'s changes into pieces: separate branches off main, or stacked PRs', icon: 'stack', effect: 'dialog',
+    keywords: ['stack', 'split', 'pieces', 'branches', 'stacked', 'pr', 'divide', 'chunks'],
+    when: ctx => has(CB.breakup, 'open') && beside(ctx) && CB.breakup.offered(),
+    run: () => CB.breakup.open(),
+  });
   register({
     id: 'tool.agent', title: 'Agent', verb: 'Show', subtitle: ctx => (ctx.dashboard ? 'Ask about the board' : 'Ask about this workspace'), section: 'Places', icon: 'agent', keywords: ['chat', 'claude', 'codex', 'ask'],
     when: () => has(CB.agent, 'open'), here: ctx => ctx.origin === 'panel' && has(CB.rp, 'active') && CB.rp.active() === 'agent',

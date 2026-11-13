@@ -240,6 +240,7 @@
       });
     }
     if (CB.rpTabs && CB.rpTabs.stacks && CB.rp) items.push('sep', { html: '<span class="mcheck"></span><span>Show Stacks Tab</span>', title: 'Every group of the stack and where it is at', action: () => { activate(path); CB.rp.show('stacks'); } });
+    if (CB.breakup && CB.breakup.takes(path)) items.push({ html: '<span class="mcheck"></span><span>Break Up Changes…</span>', title: 'Split the ticket\'s own space\'s changes into more pieces of the stack', action: () => { activate(path); setStack(path, ''); CB.breakup.open(path); } });
     showMenu(anchor, items);
   }
 

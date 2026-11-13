@@ -23,7 +23,8 @@
 // menu (reviewboard.html and reviewboardcases.js), and Reword… of a draft review comment and Reword
 // Reviewer Drafts… (reword.html and rewordcases.js), a ticket's space switched between the groups of
 // its stack (stacks.html, stackstub.js and stackscases.js) and a reload left on one of the groups
-// (stacksboot.html and stacksbootcases.js), each page in a Chrome of its own, with its
+// (stacksboot.html and stacksbootcases.js), and Break Up Changes: where it is offered, its dialog's
+// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js), each page in a Chrome of its own, with its
 // own profile in a temporary folder, removed after, and no debugging port; Chrome dumps the page
 // once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
@@ -39,7 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviews.html', 'reviewboard.html', 'reword.html', 'stacks.html', 'stacksboot.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviews.html', 'reviewboard.html', 'reword.html', 'stacks.html', 'stacksboot.html', 'breakup.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {

@@ -355,6 +355,7 @@
     items.push(item('Refresh', () => { refresh(); }), item('Expand All', () => { collapsed().clear(); render(); }), item('Collapse All', () => collapseAll()));
     const ws = pullSpace();
     if (ws && pullable(ws.path)) items.push('sep', item('Pull In Latest Main…', () => { pullDialog(ws.path); }));
+    if (CB.breakup && CB.breakup.offered()) items.push('sep', item('Break Up Changes…', () => { CB.breakup.open(); }));
     if (CB.reviews && CB.reviews.available() && CB.reviews.rewordCount()) items.push('sep', item('Reword Reviewer Drafts…', () => { CB.reviews.rewordDrafts(); }));
     showMenu(anchor, items);
   }
