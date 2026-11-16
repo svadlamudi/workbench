@@ -319,6 +319,13 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 @keyframes blink { 50% { opacity: 0; } }
 .sb-gopls.ok::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
 .sb-gopls.err { color: var(--err); }
+.sb-remote { display: inline-flex; align-items: center; color: var(--statusbar-text); font-size: 12px; }
+.sb-remote:hover { color: var(--text-strong); }
+.sb-remote::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--text-dimmer); margin-right: 6px; }
+.sb-remote.ok::before { background: var(--ok); }
+.sb-remote.busy::before { background: var(--warn); animation: blink 1s steps(1) infinite; }
+.sb-remote.err { color: var(--err); }
+.sb-remote.err::before { background: var(--err); }
 .sb-state { display: inline-flex; align-items: center; gap: 4px; }
 
 /* ---------- menus ---------- */

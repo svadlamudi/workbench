@@ -712,8 +712,9 @@ func (b *dashBuild) listPanes() []tmuxPane {
 
 // sessions joins each live Claude process to its tmux pane and transcript, or else finds where it
 // runs, then adds the tmux sessions no live process accounts for: Claude panes that exited or are
-// starting, codex and shells.
+// starting, codex and shells. Remote Control's server and its sessions are left out.
 func (b *dashBuild) sessions(procs []claudeProc, panes []tmuxPane) []*dashSession {
+	procs, panes = withoutRemoteControl(procs, panes, b.registry.parent)
 	paneOf := joinPanes(procs, panes, b.registry.parent)
 	var outside []*claudeProc
 	for i := range procs {

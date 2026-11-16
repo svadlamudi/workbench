@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -20,16 +22,19 @@ import (
 // started with Workbench, started again whenever it is gone or has exited, and left running across
 // Workbench's own restarts, as tmux sessions are. remote_control turns it on.
 //
+// The session belongs to no workspace, and the dashboard leaves it and the sessions it runs out
+// (withoutRemoteControl): it is Workbench's own process, which the status bar shows.
+//
 //   - GET /api/remote-control answers its state: {enabled, session, dir, running, starts, startedAt,
-//     lastExit, lastError, nextStart}.
+//     lastExit, lastError, nextStart, url, sessions, capacity}, url and the sessions read off the
+//     server's screen when it shows them.
+//   - POST /api/remote-control/restart ends the server and starts a new one at once.
 
 const (
-	// remoteSession is the tmux session the server runs in.
-	remoteSession = "remote-control"
-	// remoteRole tags the session (@cb_role) as Remote Control's.
-	remoteRole = "remote-control"
 	// remoteCheckEvery is how often the supervisor looks at the session.
 	remoteCheckEvery = 15 * time.Second
+	// remoteExitWait is how long a restart waits for the server it ended to exit before starting another.
+	remoteExitWait = 10 * time.Second
 	// remoteStable is how long a server must run for its exit not to count as a failed start.
 	remoteStable = 2 * time.Minute
 	// remoteBackoff and remoteMaxBackoff bound the wait before starting again after failed starts:
@@ -70,6 +75,9 @@ type remoteState struct {
 	LastExit  string `json:"lastExit,omitempty"`
 	LastError string `json:"lastError,omitempty"`
 	NextStart int64  `json:"nextStart,omitempty"` // unix time; a wait after failed starts
+	URL       string `json:"url,omitempty"`       // the claude.ai/code link the server shows
+	Sessions  int    `json:"sessions"`            // the sessions it runs, as its screen counts them
+	Capacity  int    `json:"capacity,omitempty"`  // how many it may run
 }
 
 // superviseRemoteControl starts the supervisor where remote_control is set, and adds its route either
@@ -84,8 +92,60 @@ func (tm *terminals) superviseRemoteControl(mux *http.ServeMux) {
 		go sv.loop(stop)
 	}
 	mux.HandleFunc("GET /api/remote-control", tm.handle(func(w http.ResponseWriter, _ *http.Request) {
+		st := sv.state()
+		if st.Running {
+			if screen, err := tm.tmux.run([]string{"capture-pane", "-p", "-J", "-t", targetPane(remoteSession)}); err == nil {
+				st.URL, st.Sessions, st.Capacity = remoteScreenFacts(screen)
+			}
+		}
+		writeJSON(w, st)
+	}))
+	mux.HandleFunc("POST /api/remote-control/restart", tm.handle(func(w http.ResponseWriter, _ *http.Request) {
+		if sv == nil {
+			httpErr(w, http.StatusConflict, errors.New("remote control is off: set remote_control in the config"))
+			return
+		}
+		if err := sv.restart(); err != nil {
+			httpErr(w, http.StatusInternalServerError, err)
+			return
+		}
 		writeJSON(w, sv.state())
 	}))
+}
+
+// restart ends the server and starts a new one at once, forgetting the failed starts before.
+func (sv *remoteSupervisor) restart() error {
+	if err := sv.tm.ready(); err != nil {
+		return err
+	}
+	sv.mu.Lock()
+	defer sv.mu.Unlock()
+	if err := sv.kill(); err != nil {
+		return err
+	}
+	sv.running, sv.failures, sv.nextStart, sv.startedAt = false, 0, time.Time{}, time.Time{}
+	slog.Info("remote control restarted by hand", "session", remoteSession)
+	sv.start(sv.now(), remoteArgv(sv.tm.claude, sv.cfg, sv.tm.host))
+	if sv.lastError != "" {
+		return errors.New(sv.lastError)
+	}
+	return nil
+}
+
+var (
+	remoteURLRe      = regexp.MustCompile(`https://claude\.ai/code\S*`)
+	remoteCapacityRe = regexp.MustCompile(`Capacity:\s*(\d+)/(\d+)`)
+)
+
+// remoteScreenFacts reads what the server's screen shows: its claude.ai/code link, and how many
+// sessions it runs of how many it may; "" and zeros for what it does not show.
+func remoteScreenFacts(screen string) (url string, sessions, capacity int) {
+	url = remoteURLRe.FindString(screen)
+	if m := remoteCapacityRe.FindStringSubmatch(screen); m != nil {
+		sessions, _ = strconv.Atoi(m[1])
+		capacity, _ = strconv.Atoi(m[2])
+	}
+	return url, sessions, capacity
 }
 
 func (sv *remoteSupervisor) loop(stop <-chan struct{}) {
@@ -119,7 +179,7 @@ func (sv *remoteSupervisor) check() {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
 	argv := remoteArgv(sv.tm.claude, sv.cfg, sv.tm.host)
-	if pane != nil && !pane.dead && sv.startedAt.IsZero() && (pane.launch != launchJSON(argv) || pane.dir != sv.cfg.remoteDir()) {
+	if pane != nil && !pane.dead && sv.startedAt.IsZero() && (pane.launch != launchJSON(argv) || pane.dir != sv.cfg.remoteDir() || pane.workspace != "") {
 		slog.Info("remote control replaced: remote_control changed", "session", remoteSession, "dir", sv.cfg.remoteDir())
 		if err := sv.kill(); err != nil {
 			sv.running, sv.lastError = false, err.Error()
@@ -154,12 +214,33 @@ func (sv *remoteSupervisor) check() {
 	sv.start(now, argv)
 }
 
-// kill removes the session; one already gone is no error.
+// kill removes the session, then waits up to remoteExitWait for its server to exit: a server started
+// while the one before still holds its claude.ai/code environment exits at once (status 69). One
+// already gone is no error.
 func (sv *remoteSupervisor) kill() error {
+	pid := 0
+	if out, err := sv.tm.tmux.run([]string{"display-message", "-p", "-t", targetPane(remoteSession), "#{?pane_dead,0,#{pane_pid}}"}); err == nil {
+		pid, _ = strconv.Atoi(strings.TrimSpace(out))
+	}
 	if _, err := sv.tm.tmux.run([]string{"kill-session", "-t", targetSession(remoteSession)}); err != nil && !errors.Is(err, errNoSession) {
 		return err
 	}
+	if pid > 1 && !waitExited(pid, remoteExitWait) {
+		slog.Warn("remote control's server is still running after its session ended", "pid", pid, "waited", remoteExitWait)
+	}
 	return nil
+}
+
+// waitExited waits up to wait for the process pid to be gone, and reports whether it is.
+func waitExited(pid int, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return true
 }
 
 // ended records how the server ended, and counts an exit before remoteStable as a failed start,
@@ -188,7 +269,7 @@ func (sv *remoteSupervisor) start(now time.Time, argv []string) {
 		return
 	}
 	n := newSessionCmd{name: remoteSession, dir: dir, cols: 120, rows: 40, env: agentEnv, argv: argv,
-		tags: sessionTags(dir, "", sessionClaude, remoteRole, "", argv), keepDead: true}
+		tags: append(sessionTags("", "", sessionClaude, remoteRole, "", argv), [2]string{"@cb_remote_dir", dir}), keepDead: true}
 	sv.tm.mu.Lock()
 	err := sv.tm.tmux.newSession(n)
 	sv.tm.mu.Unlock()
@@ -210,17 +291,18 @@ func (sv *remoteSupervisor) fail(err error) {
 
 // remotePane is the server's pane as tmux shows it.
 type remotePane struct {
-	dead    bool
-	status  string // the exit status of a dead pane; "" when a signal ended it
-	created time.Time
-	launch  string // @cb_launch, the pane command it started with
-	dir     string // @cb_workspace, the dir it started in
+	dead      bool
+	status    string // the exit status of a dead pane; "" when a signal ended it
+	created   time.Time
+	launch    string // @cb_launch, the pane command it started with
+	dir       string // @cb_remote_dir, the dir it started in
+	workspace string // @cb_workspace, none since the server belongs to no workspace
 }
 
 // pane reads the session's pane; errNoSession when there is none.
 func (sv *remoteSupervisor) pane() (*remotePane, error) {
 	out, err := sv.tm.tmux.run([]string{"list-panes", "-t", targetPane(remoteSession), "-F",
-		"#{pane_dead}\x1f#{pane_dead_status}\x1f#{session_created}\x1f#{@cb_launch}\x1f#{@cb_workspace}"})
+		"#{pane_dead}\x1f#{pane_dead_status}\x1f#{session_created}\x1f#{@cb_launch}\x1f#{@cb_remote_dir}\x1f#{@cb_workspace}"})
 	if err != nil {
 		return nil, err
 	}
@@ -230,10 +312,10 @@ func (sv *remoteSupervisor) pane() (*remotePane, error) {
 func parseRemotePane(out string) (*remotePane, error) {
 	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	f := strings.Split(line, "\x1f")
-	if len(f) != 5 {
+	if len(f) != 6 {
 		return nil, fmt.Errorf("tmux list-panes: unexpected %q", line)
 	}
-	p := &remotePane{dead: f[0] == "1", status: f[1], launch: f[3], dir: f[4]}
+	p := &remotePane{dead: f[0] == "1", status: f[1], launch: f[3], dir: f[4], workspace: f[5]}
 	if secs, err := strconv.ParseInt(f[2], 10, 64); err == nil {
 		p.created = time.Unix(secs, 0)
 	}

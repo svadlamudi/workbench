@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -70,12 +73,12 @@ func TestRemoteName(t *testing.T) {
 }
 
 func TestParseRemotePane(t *testing.T) {
-	p, err := parseRemotePane("1\x1f137\x1f1700000000\x1f[\"claude\"]\x1f/src\n")
+	p, err := parseRemotePane("1\x1f137\x1f1700000000\x1f[\"claude\"]\x1f/src\x1f\n")
 	if err != nil || !p.dead || p.status != "137" || p.created.Unix() != 1700000000 || p.launch != `["claude"]` || p.dir != "/src" {
 		t.Errorf("dead pane = %+v, %v", p, err)
 	}
-	p, err = parseRemotePane("0\x1f\x1f1700000000\x1f\x1f\n")
-	if err != nil || p.dead || p.status != "" {
+	p, err = parseRemotePane("0\x1f\x1f1700000000\x1f\x1f\x1f/ws\n")
+	if err != nil || p.dead || p.status != "" || p.workspace != "/ws" {
 		t.Errorf("live pane = %+v, %v", p, err)
 	}
 	if _, err := parseRemotePane("garbage"); err == nil {
@@ -121,8 +124,8 @@ func TestRemoteSupervisor_StartsOnceAndRestartsWhatIsGone(t *testing.T) {
 	if got := runs(record)[0]; !strings.HasPrefix(got, "remote-control\n--name\nwb\n--permission-mode\nauto\n") {
 		t.Errorf("argv = %q", got)
 	}
-	cwd, _ := sv.tm.tmux.run([]string{"display-message", "-p", "-t", targetPane(remoteSession), "#{pane_current_path}\x1f#{@cb_role}\x1f#{@cb_kind}"})
-	if want := dir + "\x1f" + remoteRole + "\x1f" + sessionClaude; strings.TrimSpace(cwd) != want {
+	cwd, _ := sv.tm.tmux.run([]string{"display-message", "-p", "-t", targetPane(remoteSession), "#{pane_current_path}\x1f#{@cb_role}\x1f#{@cb_kind}\x1f#{@cb_workspace}\x1f#{@cb_remote_dir}"})
+	if want := dir + "\x1f" + remoteRole + "\x1f" + sessionClaude + "\x1f\x1f" + dir; strings.TrimSpace(cwd) != want {
 		t.Errorf("pane = %q, want %q", strings.TrimSpace(cwd), want)
 	}
 
@@ -261,5 +264,91 @@ func TestRemoteControlRoute(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteScreenFacts(t *testing.T) {
+	screen := "·✔︎· Connected · ws\n    Capacity: 3/32 · New sessions will be created in the current directory\n" +
+		"Continue coding in the Claude mobile app or https://claude.ai/code?environment=env_01abc\n"
+	url, n, capacity := remoteScreenFacts(screen)
+	if url != "https://claude.ai/code?environment=env_01abc" || n != 3 || capacity != 32 {
+		t.Errorf("facts = %q %d %d", url, n, capacity)
+	}
+	if url, n, capacity := remoteScreenFacts("Trust /x? [y/N]"); url != "" || n != 0 || capacity != 0 {
+		t.Errorf("a screen without them = %q %d %d", url, n, capacity)
+	}
+}
+
+func TestRemoteControlRoute_Restart(t *testing.T) {
+	tm, _ := newTestTerminals(t, &config{})
+	mux := http.NewServeMux()
+	tm.superviseRemoteControl(mux)
+	if rec := call(t, mux, "POST", "/api/remote-control/restart", nil); rec.Code != http.StatusConflict {
+		t.Errorf("restart while off: %d %s", rec.Code, rec.Body)
+	}
+
+	cmd, record := claudeStandIn(t, "3")
+	sv, clock, _ := newTestSupervisor(t, cmd)
+	sv.check()
+	waitPaneDead(t, sv)
+	clock.advance(remoteCheckEvery)
+	sv.check()
+	if st := sv.state(); st.NextStart == 0 {
+		t.Fatalf("no backoff to clear: %+v", st)
+	}
+	if err := sv.restart(); err != nil {
+		t.Fatal(err)
+	}
+	if st := sv.state(); !st.Running || st.Starts != 2 || st.NextStart != 0 {
+		t.Errorf("after a restart: %+v", st)
+	}
+	if !eventually(5*time.Second, func() bool { return len(runs(record)) == 2 }) {
+		t.Errorf("runs = %q", runs(record))
+	}
+}
+
+func TestRemoteSupervisor_ReplacesAServerTaggedWithAWorkspace(t *testing.T) {
+	cmd, record := claudeStandIn(t, "")
+	sv, _, dir := newTestSupervisor(t, cmd)
+	sv.check()
+	if _, err := sv.tm.tmux.run([]string{"set-option", "-t", targetPane(remoteSession), "@cb_workspace", dir}); err != nil {
+		t.Fatal(err)
+	}
+	again := &remoteSupervisor{tm: sv.tm, cfg: sv.cfg, now: time.Now}
+	again.check()
+	if st := again.state(); st.Starts != 1 || !eventually(5*time.Second, func() bool { return len(runs(record)) == 2 }) {
+		t.Errorf("the session of an earlier Workbench, in a workspace, was kept: %+v", st)
+	}
+}
+
+func TestWaitExited(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "exec sleep 300")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if waitExited(cmd.Process.Pid, 100*time.Millisecond) {
+		t.Error("a running process counted as gone")
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if !waitExited(cmd.Process.Pid, time.Second) {
+		t.Error("an ended process counted as running")
+	}
+}
+
+func TestRemoteSupervisor_RestartWaitsForTheServerToExit(t *testing.T) {
+	cmd, _ := claudeStandIn(t, "")
+	sv, _, _ := newTestSupervisor(t, cmd)
+	sv.check()
+	out, err := sv.tm.tmux.run([]string{"display-message", "-p", "-t", targetPane(remoteSession), "#{pane_pid}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := strconv.Atoi(strings.TrimSpace(out))
+	if err := sv.restart(); err != nil {
+		t.Fatal(err)
+	}
+	if syscall.Kill(old, 0) == nil {
+		t.Errorf("the new server started while the old one, %d, still ran", old)
 	}
 }

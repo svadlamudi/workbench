@@ -1,0 +1,51 @@
+// Tests for web/remoteutil.js, the words of the status bar's Remote Control item.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const u = require('../web/remoteutil.js');
+
+const NOW = 1_800_000_000;
+
+test('the item hides while Remote Control is off or unread', () => {
+  for (const st of [null, undefined, { enabled: false }]) assert.strictEqual(u.view(st, NOW).hidden, true);
+  assert.deepStrictEqual(u.headLines({ enabled: false }, NOW), []);
+});
+
+test('a running server reads Remote, with its sessions when it runs some', () => {
+  assert.deepStrictEqual(u.view({ enabled: true, running: true, dir: '/w', sessions: 0 }, NOW),
+    { hidden: false, label: 'Remote', tone: 'ok', title: 'Remote Control is running in /w' });
+  const v = u.view({ enabled: true, running: true, dir: '/w', sessions: 2 }, NOW);
+  assert.strictEqual(v.label, 'Remote · 2');
+  assert.strictEqual(v.title, 'Remote Control is running in /w with 2 sessions');
+});
+
+test('a server waiting to start again says when; one failing says why', () => {
+  const wait = u.view({ enabled: true, running: false, lastExit: '1', nextStart: NOW + 40 }, NOW);
+  assert.strictEqual(wait.tone, 'busy');
+  assert.strictEqual(wait.title, 'Remote Control exited (1); it starts again in 40s');
+  const err = u.view({ enabled: true, running: false, lastError: 'remote_control.dir /x is not a folder' }, NOW);
+  assert.deepStrictEqual([err.tone, err.title], ['err', 'Remote Control is not running: remote_control.dir /x is not a folder']);
+  assert.strictEqual(u.view({ enabled: true, running: false }, NOW).title, 'Remote Control is starting');
+});
+
+test('the menu heads with the state, its starts and its last exit', () => {
+  const lines = u.headLines({ enabled: true, running: true, dir: '/w', sessions: 1, startedAt: NOW - 60, starts: 2, lastExit: '0' }, NOW);
+  assert.strictEqual(lines.length, 3);
+  assert.strictEqual(lines[0], 'Remote Control is running in /w with 1 session');
+  assert.match(lines[1], /^Since .+ · 2 starts by this Workbench$/);
+  assert.strictEqual(lines[2], 'Last exit: 0');
+});
+
+test('a restart warns of the sessions it ends', () => {
+  assert.deepStrictEqual(u.restartQuestion({ sessions: 3 }),
+    { title: 'Restart Remote Control?', text: 'It ends the 3 sessions running through it, here and on claude.ai/code.', ok: 'Restart', danger: true });
+  assert.strictEqual(u.restartQuestion({ sessions: 0 }).danger, false);
+});
+
+test('the status bar has the item, and the page loads its scripts after the terminals', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+  assert.match(html, /<button id="sbRemote" class="sb-remote hidden"><\/button>/);
+  const at = name => html.indexOf(`src="${name}"`);
+  assert.ok(at('terminal.js') > 0 && at('remoteutil.js') > at('terminal.js') && at('remote.js') > at('remoteutil.js'));
+});
