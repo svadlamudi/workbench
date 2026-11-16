@@ -32,6 +32,7 @@ func registerTerminals(s *server, mux *http.ServeMux) {
 	}
 	tm := newTerminals(s)
 	tm.routes(mux)
+	tm.superviseRemoteControl(mux)
 	sessionTaggers.Store(s, tm.setClaudeSession)
 }
 

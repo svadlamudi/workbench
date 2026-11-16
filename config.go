@@ -190,6 +190,9 @@ type config struct {
 	// command for it since 1.3.8, and how it gets the API token it signs in with; nil stops a start
 	// at an issue in its board's backlog.
 	JiraREST *jiraRESTConfig `json:"jira_rest,omitempty"`
+	// Keeps `claude remote-control` running in a terminal, for claude.ai/code and the Claude app to
+	// reach this machine (remotecontrol.go); nil is off.
+	RemoteControl *remoteControlConfig `json:"remote_control,omitempty"`
 
 	mu     sync.Mutex // guards DayStart, which the Today page's settings change while Workbench runs
 	path   string
@@ -679,6 +682,7 @@ func (c *config) checkSettings() []error {
 	check("day_start", err)
 	check("task_model", checkTaskModel(c.TaskModel))
 	check("jira_rest", checkJiraREST(c.JiraREST))
+	check("remote_control", checkRemoteControl(c.RemoteControl))
 	_, err = parseRepoNames(c.GranularRepos)
 	check("granular_repos", err)
 	_, err = parseReviewOrgs(c.ReviewOrgs)

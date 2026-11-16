@@ -762,7 +762,7 @@ func (s *server) printedConfig() map[string]configEntry {
 		"jira_workflow": jiraWorkflowConfig{StartStatus: w.start, ReopenStatuses: orEmpty(w.reopen), Path: w.path, ReviewStatus: w.review, MergedStatus: w.merged,
 			PastMerged: w.past, StagedStatus: w.staged},
 		"profile_dir": c.profileAt, "walkthrough_timeout": c.walkthroughTimeout().String(), "auto_walkthrough": c.autoWalkthrough(),
-		"day_start": c.dayStartText(), "task_model": c.taskModel(), "jira_rest": c.jiraREST(),
+		"day_start": c.dayStartText(), "task_model": c.taskModel(), "jira_rest": c.jiraREST(), "remote_control": c.remoteControl(),
 		"agent_plugins": orEmpty(c.AgentPlugins), "claude_config_dir": c.claudeConfigDir(""),
 	}
 	out := map[string]configEntry{}
