@@ -53,10 +53,129 @@
         <button class="icon-btn cv-more" data-act="more" data-menu title="More Actions">${ICON_MORE}</button>
       </div>
     </div>
+    <div class="cv-rd hidden"></div>
     <div class="cv-rv hidden"><span class="cv-rv-text"></span><button class="tbtn hidden" data-act="sendnow">Send Now</button><button class="tbtn" data-act="submit" title="Hand the review to the workspace's agent: request changes, or approve">Submit Review… <span class="n hidden"></span></button></div>
     <div class="cv-bar"><button class="cv-base" data-act="base" data-menu title="Branch to compare with">${ICON_BRANCH}<span class="cv-branchname"></span><span class="cv-dim">vs</span><span class="cv-basename"></span><span class="chev-d"></span></button><button class="cv-pull hidden" data-act="pull" aria-haspopup="dialog">${ICON_PULL}<span class="cv-pull-label">Pull in latest main</span><span class="cv-pull-n hidden"></span></button><span class="cv-sum"></span></div>
     <div class="cv-list" id="cvList" tabindex="0"></div>`;
-  const list = $('#cvList'), rvBar = $('.cv-rv', cv);
+  const list = $('#cvList'), rvBar = $('.cv-rv', cv), rdBar = $('.cv-rd', cv);
+
+  // ---- a diff of two rounds (roundsutil): the review's rounds kept a snapshot of the code each; the
+  // picker shows what changed from one round (or the base) to another (or now) in the list, as files
+  // the review tab opens as a diff of those two versions (review.js asks CB.roundView). The rounds
+  // picked are kept by workspace, also across a reload; the files are read as they are picked, those
+  // up to now again as the changes are.
+  const RU = roundsutil;
+  const ROUND_FRESH = 15000;   // ms the files changed up to now show without asking again
+  const picked = new Map();    // workspace → {from, to}, or null for the working changes
+  const roundReads = new Map(); // `${workspace}#${from}-${to}` → {data, err, at, ask}
+  const curWs = () => (CB.reviews && CB.reviews.available() ? CB.reviews.workspace() || '' : '');
+
+  // roundSel is the diff of rounds picked in a workspace while its rounds still have the snapshots.
+  function roundSel(ws = curWs()) {
+    if (!ws || !CB.reviews) return null;
+    if (!picked.has(ws)) picked.set(ws, store.get('roundView.' + ws, null));
+    return RU.validSel(CB.reviews.state(ws), picked.get(ws));
+  }
+
+  // setRound picks a diff of rounds in a workspace (null: back to the working changes), reads its
+  // files and tells the review tabs (cb:round-view).
+  function setRound(ws, sel) {
+    sel = sel ? RU.validSel(CB.reviews.state(ws), sel) : null;
+    picked.set(ws, sel);
+    store.set('roundView.' + ws, sel);
+    sel = null;
+    list.scrollTop = 0;
+    if (sel) loadRound(ws, sel);
+    render();
+    CB.emit('round-view', { workspace: ws, sel });
+  }
+
+  function roundRead(ws, s2) {
+    const k = `${ws}#${s2.from}-${s2.to}`;
+    if (!roundReads.has(k)) roundReads.set(k, { data: null, err: '', at: 0, ask: null });
+    return roundReads.get(k);
+  }
+
+  // loadRound reads the files a diff of rounds changed (GET /api/reviews/rounds/changes): those
+  // between two rounds once, those up to now again after ROUND_FRESH, or with force.
+  function loadRound(ws, s2, force = false) {
+    const r = roundRead(ws, s2);
+    if (r.ask) return r.ask;
+    if (!force && r.at && !r.err && (s2.to || Date.now() - r.at < ROUND_FRESH)) return Promise.resolve(r.data);
+    const q = new URLSearchParams({ workspace: ws, from: s2.from ? String(s2.from) : 'base', to: s2.to ? String(s2.to) : 'now' });
+    r.ask = fetch('/api/reviews/rounds/changes?' + q).then(async res => {
+      if (res.status === 401) { location.href = '/login.html' + location.hash; return; }
+      const text = await res.text();
+      let j = null;
+      try { j = JSON.parse(text); } catch { /* a plain message */ }
+      if (res.ok && j) { r.data = j; r.err = ''; } else r.err = (j && j.error) || text.trim() || res.statusText;
+    }, err => { r.err = err.message || String(err); }).then(() => {
+      r.at = Date.now();
+      r.ask = null;
+      if (curWs() === ws) render();
+      CB.emit('round-files', { workspace: ws });
+      return r.data;
+    });
+    return r.ask;
+  }
+
+  // roundShown is the diff of rounds the list shows: {ws, sel, read}, or null for the working changes.
+  function roundShown() {
+    const ws = curWs(), s2 = ws && !reviewSpace(ws) ? roundSel(ws) : null;
+    if (!s2) return null;
+    const read = roundRead(ws, s2);
+    if (!read.at && !read.ask) loadRound(ws, s2);
+    return { ws, sel: s2, read };
+  }
+
+  // roundChanges is a diff of rounds' files as GET /api/changes answers, the order the review tab
+  // steps through them; null while they are not read.
+  function roundChanges(ws) {
+    const s2 = roundSel(ws), r = s2 ? roundRead(ws, s2) : null;
+    return r && r.data && !r.data.none ? RU.asChanges(r.data, ws) : null;
+  }
+
+  // renderRoundBar shows the picker while the review has rounds with snapshots: what the list shows
+  // (the working changes, a round, or now) and, for a round, what it is compared with.
+  function renderRoundBar() {
+    const ws = curWs(), st = ws && !reviewSpace(ws) ? CB.reviews.state(ws) : null, items = st ? RU.toItems(st) : [];
+    rdBar.classList.toggle('hidden', !items.length);
+    const s2 = items.length ? roundSel(ws) : null;
+    cv.classList.toggle('cv-rdmode', !!s2);
+    if (!items.length) return;
+    const html = `<span class="cv-rd-lbl">Showing</span><button class="cv-rd-btn${s2 ? ' on' : ''}" data-act="rdto" data-menu title="Pick a review round to see what changed in it">${esc(s2 ? RU.sideName(s2.to, 'to') : 'Working changes')}<span class="chev-d"></span></button>`
+      + (s2 ? `<span class="cv-dim">vs</span><button class="cv-rd-btn" data-act="rdfrom" data-menu title="Pick what the round is compared with">${esc(RU.sideName(s2.from, 'from'))}<span class="chev-d"></span></button>`
+        + '<span class="spacer"></span><button class="tbtn cv-rd-back" data-act="rdclear" title="Back to the working changes">Working changes</button>' : '');
+    if (rdBar._html !== html) { rdBar._html = html; rdBar.innerHTML = html; }
+  }
+
+  // openRoundMenu picks the newer side (which 'to': the working changes, now or a round) or the older
+  // one ('from': an earlier round or the base).
+  function openRoundMenu(anchor, which) {
+    const ws = curWs(), st = ws ? CB.reviews.state(ws) : null, s2 = roundSel(ws);
+    if (!st) return;
+    const item = (label, sub, on, action) => ({ html: `<span class="mcheck">${on ? '✓' : ''}</span><span>${esc(label)}</span>${sub ? `<span class="msub">${esc(sub)}</span>` : ''}`, action });
+    const items = which === 'to'
+      ? [item('Working changes', `against ${(S.changes && S.changes.base) || 'the base'}`, !s2, () => setRound(ws, null)), 'sep',
+        ...RU.toItems(st).map(i => item(i.label, i.sub, !!s2 && s2.to === i.to, () => setRound(ws, { to: i.to, from: RU.defaultFrom(st, i.to) })))]
+      : RU.fromItems(st, s2 ? s2.to : 0).map(i => item(i.label, '', !!s2 && s2.from === i.from, () => setRound(ws, { to: s2.to, from: i.from })));
+    showMenu(anchor, items);
+  }
+
+  rdBar.addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'rdto') openRoundMenu(b, 'to');
+    else if (b.dataset.act === 'rdfrom') openRoundMenu(b, 'from');
+    else if (b.dataset.act === 'rdclear') setRound(curWs(), null);
+  });
+
+  // CB.roundView is the diff of rounds picked, for the review tab and the Rounds tab: get(ws) the
+  // rounds picked there ({from, to}, null for the working changes), set(ws, sel) picks them, and
+  // changes(ws) their files as GET /api/changes answers (null while not read), and
+  // show(ws, sel) shows the Changes view on that diff.
+  CB.roundView = { get: roundSel, set: setRound, changes: roundChanges, load: (ws, s2) => loadRound(ws, s2),
+    show: (ws, s2) => { if (view !== 'changes') showView('changes'); setRound(ws, s2); } };
 
   // ---- views
 
@@ -130,11 +249,12 @@
   }
 
   // renderReviewBar shows the review's round, its open comments (those on captures and documents too,
-  // which its tooltip names by kind), the rounds queued to reach the agent with Send Now (its title
+  // which its tooltip names by kind; a click on them opens the Rounds tab, rounds.js), the rounds queued to reach the agent with Send Now (its title
   // the answer that hands the round to a session waiting at its gate), and Submit Review…, badged with
   // the new comments of every kind, where the server has the review routes: the parts the Plan tab's
   // and the Artifacts tab's bars draw too (CB.docComments.bar).
   function renderReviewBar() {
+    renderRoundBar();
     const on = !!(CB.reviews && CB.reviews.available() && S.pid);
     rvBar.classList.toggle('hidden', !on);
     if (!on) return;
@@ -144,7 +264,9 @@
     const st = CB.reviews.state(), text = $('.cv-rv-text', rvBar), queued = st ? R.queuedRounds(st) : [];
     const next = st && (queued.length ? { n: Math.max(1, st.round || 1), again: false } : R.nextRound(st)), n = st ? R.commentCounts(st.comments) : null;
     text.textContent = st ? R.barText(next.n, n, next.again, queued.map(r => r.n)) : 'Review';
-    text.title = st ? [R.roundsTip(st, repoLabel), R.kindsText(n)].filter(Boolean).join('\n') : '';
+    const rounds = !!(CB.rounds && CB.rounds.offered());
+    text.title = st ? [R.roundsTip(st, repoLabel), R.kindsText(n), rounds ? 'Click to see every round, its comments and what changed after it' : ''].filter(Boolean).join('\n') : '';
+    text.classList.toggle('rd-opens', rounds);
     const send = $('[data-act="sendnow"]', rvBar), key = (st && st.key) || '';
     send.classList.toggle('hidden', !queued.length);
     send.title = queued.length ? R.sendNowTitle(st, key, CB.docComments ? CB.docComments.waiting(CB.reviews.workspace()) : '') : '';
@@ -168,6 +290,7 @@
     const posted = st ? st.comments.filter(c => c && c.github).length : 0;
     text.textContent = `${b.badge ? plural(b.badge, 'draft') : 'No drafts'}${posted ? ` · ${posted.toLocaleString()} on GitHub` : ''}`;
     text.title = 'Your comments here are drafts of a review on GitHub: Submit to GitHub… posts them, one review per pull request';
+    text.classList.remove('rd-opens');
     $('[data-act="sendnow"]', rvBar).classList.add('hidden');
     const submit = $('[data-act="submit"]', rvBar), badge = $('.n', submit);
     submit.classList.toggle('primary', b.primary);
@@ -224,7 +347,8 @@
     $('.cv-base', cv).title = shared ? `${shared}, changes against ${base}: pick the branch to compare with` : 'Branch to compare with';
     const n = c ? c.files.length + (Array.isArray(c.deleted) ? c.deleted.length : 0) : 0, total = S.chgStops.length;
     const done = n ? S.chgStops.filter(st => S.reviewed.has(st.key)).length : 0;
-    $('.cv-sum', cv).textContent = n ? wbutil.changesSummary(n, total, done) : '';
+    const rd = S.pid ? roundShown() : null, t = rd && rd.read.data && !rd.read.data.none ? RU.changesTotals(rd.read.data) : null;
+    $('.cv-sum', cv).textContent = rd ? (t && t.files ? `${t.files.toLocaleString()} file${t.files === 1 ? '' : 's'} · +${t.adds.toLocaleString()} −${t.dels.toLocaleString()}` : '') : n ? wbutil.changesSummary(n, total, done) : '';
     cv.classList.toggle('cv-off', !S.pid);
     renderReviewBar();
     renderPull();
@@ -243,21 +367,51 @@
 
   function render() {
     if (view !== 'changes') return;
+    const rd = S.pid ? roundShown() : null, rdata = rd && rd.read.data && !rd.read.data.none ? rd.read.data : null;
     let msg = '';
     if (!S.pid) msg = noProjectText();
+    else if (rd) msg = rd.read.err ? esc(`Cannot read ${RU.selText(rd.sel)}: ${rd.read.err}`) : !rd.read.data ? '<span class="spin"></span>Loading the round\'s changes…' : rd.read.data.none ? esc(rd.read.data.none) : '';
     else if (!S.changes || S.changes.indexing) msg = '<span class="spin"></span>Loading changes…';
-    groups = msg ? [] : wbutil.groupChanges(S.changes, repoHints());
+    groups = msg ? [] : wbutil.groupChanges(rdata ? RU.asChanges(rdata, rd.ws) : S.changes, repoHints());
     shared = wbutil.sharedBranch(groups);
     renderHead();
-    if (!msg && !groups.length) msg = esc(wbutil.noChangesText(S.changes.base));
-    rows = msg ? [] : withComments(wbutil.changeRows(groups, collapsed()));
+    if (!msg && !groups.length) msg = rd ? esc(`No changes: ${RU.selText(rd.sel)}`) : esc(wbutil.noChangesText(S.changes.base));
+    rows = msg ? [] : rd ? withRoundComments(wbutil.changeRows(groups, collapsed()), rd) : withComments(wbutil.changeRows(groups, collapsed()));
     if (msg) { list.innerHTML = `<div class="cv-msg">${msg}</div>`; return; }
+    if (rd) {
+      const errs = rdata.repos.filter(r => r.error).map(r => `${repoLabel(r.repo)}: ${r.error}`);
+      list.innerHTML = rows.map(r => rowHTML(r, new Map(), new Map(), true)).join('') + errs.map(t => `<div class="cv-msg cv-rd-err">${esc(t)}</div>`).join('');
+      return;
+    }
     const counts = wbutil.reviewCounts(S.chgStops, S.reviewed), st = reviewState();
     const progress = R.repoProgress(groups, st ? st.comments : [], S.chgStops, S.reviewed);
     list.innerHTML = rows.map(r => rowHTML(r, counts, progress)).join('');
   }
 
-  function rowHTML(r, counts, progress) {
+  // withRoundComments gives each file row of a diff of rounds the comments the review tab shows there,
+  // those sent with either round (roundsutil.roundThreads), resolved or not: counted on the row, and
+  // unfolded under it as withComments does, the older round's first, then by line.
+  function withRoundComments(base, rd) {
+    const st = reviewState(), byFile = new Map();
+    for (const c of st ? st.comments : []) {
+      if (!R.isLines(c) || !c.round || (c.round !== rd.sel.from && c.round !== rd.sel.to)) continue;
+      if (!byFile.has(c.file)) byFile.set(c.file, []);
+      byFile.get(c.file).push(c);
+    }
+    if (!byFile.size) return base;
+    const out = [], open = unfolded();
+    for (const r of base) {
+      const mine = r.kind === 'file' ? byFile.get(r.file.rel) : null;
+      if (!mine) { out.push(r); continue; }
+      mine.sort((x, y) => x.round - y.round || x.start - y.start);
+      const row = { ...r, comments: mine.length, drafts: 0, outdated: 0, round: true, open: open.has(r.key) };
+      out.push(row);
+      if (row.open) for (const c of mine) out.push({ kind: 'comment', key: 'c:' + c.id, depth: r.depth + 1, comment: c, file: r.file, parent: r.key, round: true });
+    }
+    return out;
+  }
+
+  function rowHTML(r, counts, progress, round = false) {
     const cls = ['trow'];
     if (r.key === sel) cls.push('sel');
     const start = `data-k="${esc(r.key)}" style="padding-left:${6 + r.depth * 18}px"`;
@@ -270,7 +424,7 @@
       // a repo's drafts and changes reviewed of all, and Submit… for a round of its files alone
       const drafts = pr.drafts ? `<span class="cv-cmt draft" title="${pr.drafts} draft${pr.drafts === 1 ? '' : 's'} not sent yet">${ICON_CMT}${pr.drafts}</span>` : '';
       const done = pr.total ? `<span class="cv-rprog${pr.done === pr.total ? ' all' : ''}" title="${pr.done} of ${pr.total} change${pr.total === 1 ? '' : 's'} reviewed">${pr.done}/${pr.total}</span>` : '';
-      const submit = CB.reviews && CB.reviews.available() ? `<button class="tbtn cv-rsub${pr.drafts ? ' on' : ''}" data-repo="${esc(g.repo)}" title="${esc(`Submit ${name}…: send the review of ${name}'s files to the agent`)}" aria-label="${esc(`Submit ${name}…`)}">Submit…</button>` : '';
+      const submit = !round && CB.reviews && CB.reviews.available() ? `<button class="tbtn cv-rsub${pr.drafts ? ' on' : ''}" data-repo="${esc(g.repo)}" title="${esc(`Submit ${name}…: send the review of ${name}'s files to the agent`)}" aria-label="${esc(`Submit ${name}…`)}">Submit…</button>` : '';
       // The bar names the branch all repos share and the base: a row shows only what differs
       return `<div class="${cls.join(' ')}" ${start} title="${esc(tip)}"><span class="tw">${ICON.chev}</span>${ICON_REPO}<span class="tn">${esc(name)}</span>`
         + (g.branch && g.branch !== shared ? `<span class="cv-branch">${esc(g.branch)}</span>` : '')
@@ -285,18 +439,20 @@
         + `<span class="cv-n">${r.count.toLocaleString()} file${r.count === 1 ? '' : 's'}</span></div>`;
     }
     if (r.kind === 'comment') {
-      const c = r.comment, where = R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' (base)' : '');
+      // in a diff of rounds, a comment's lines are those of its round's version: the row names the round
+      const c = r.comment, where = r.round ? `Round ${c.round}` : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' (base)' : '');
       cls.push('cv-cm', 'cv-cm-' + c.status);
       const by = R.authorLabel(c);
       return `<div class="${cls.join(' ')}" ${start} data-cid="${esc(String(c.id))}" data-cpath="${esc(r.file.path)}" title="${esc(`${R.statusLabel(c.status)}${by ? ` · ${by}` : ''} · ${where}\n${c.body || ''}`)}">`
-        + `<span class="tw"></span><span class="cv-cm-dot"></span><span class="cv-cm-where">${esc(R.lineLabel(c.start, c.end))}</span>${by ? `<span class="cb-cm-author">${esc(by)}</span>` : ''}<span class="tn">${esc(String(c.body || '').trim().split('\n')[0])}</span></div>`;
+        + `<span class="tw"></span><span class="cv-cm-dot"></span><span class="cv-cm-where">${esc(r.round ? `R${c.round}` : R.lineLabel(c.start, c.end))}</span>${by ? `<span class="cb-cm-author">${esc(by)}</span>` : ''}<span class="tn">${esc(String(c.body || '').trim().split('\n')[0])}</span></div>`;
     }
     const f = r.file, rel = wbutil.inRepo(f.rel, r.repo), name = basename(rel), dir = dirname(rel);
     if (r.open) cls.push('open');
     // a file with comments unfolds them under it, its twisty showing
     const tw = `<span class="tw">${r.comments ? ICON.chev : ''}</span>`;
     const live = r.comments - (r.outdated || 0), cmtTip = [live && `${live} open comment${live === 1 ? '' : 's'}`, r.drafts && `${r.drafts} not sent yet`, r.outdated && `${r.outdated} outdated`].filter(Boolean).join(', ');
-    const cmts = r.comments ? `<span class="cv-cmt${r.drafts ? ' draft' : ''}" title="${cmtTip}">${ICON_CMT}${r.comments}</span>` : '';
+    const cmts = !r.comments ? '' : r.round ? `<span class="cv-cmt" title="${r.comments} comment${r.comments === 1 ? '' : 's'} sent with these rounds">${ICON_CMT}${r.comments}</span>`
+      : `<span class="cv-cmt${r.drafts ? ' draft' : ''}" title="${cmtTip}">${ICON_CMT}${r.comments}</span>`;
     if (r.deleted) {
       cls.push('cv-file', 'cv-D');
       return `<div class="${cls.join(' ')}" ${start} data-gone="${esc(f.path)}" title="${esc(`${f.rel} (deleted)`)}">${tw}${fileIcon(name)}<span class="tn">${esc(name)}</span>`
@@ -305,7 +461,7 @@
     const rc = counts.get(f.path);
     cls.push('cv-file', f.untracked ? 'cv-U' : f.status === 'A' ? 'cv-A' : 'cv-M');
     if (rc && rc.done === rc.total) cls.push('cv-done');
-    const tip = `${f.rel} (${f.untracked ? 'unversioned' : f.status === 'A' ? 'added' : 'modified'})${rc ? `\n${rc.done}/${rc.total} change${rc.total === 1 ? '' : 's'} reviewed` : ''}`;
+    const tip = `${f.rel} (${f.untracked ? 'unversioned' : f.status === 'A' ? 'added' : 'modified'})${rc ? `\n${rc.done}/${rc.total} change${rc.total === 1 ? '' : 's'} reviewed` : ''}${round ? `\n${RU.selText(roundSel())}` : ''}`;
     return `<div class="${cls.join(' ')}" ${start} data-path="${esc(f.path)}" title="${esc(tip)}">${tw}${fileIcon(name)}<span class="tn">${esc(name)}</span>`
       + (dir ? `<span class="tpath">${esc(dir)}</span>` : '') + cmts + '</div>';
   }
@@ -381,6 +537,8 @@
 
   async function refresh() {
     if (!S.pid) return;
+    const rd = roundShown();
+    if (rd) loadRound(rd.ws, rd.sel, true);
     const b = $('[data-act="refresh"]', cv);
     busy++; b.classList.add('busy');
     try { await loadChanges(); } finally { if (--busy === 0) b.classList.remove('busy'); }
@@ -408,6 +566,7 @@
   rvBar.addEventListener('click', e => {
     if (e.target.closest('[data-act="submit"]')) submitDialog();
     else if (e.target.closest('[data-act="sendnow"]')) sendNow();
+    else if (e.target.closest('.cv-rv-text.rd-opens')) CB.rounds.show();
   });
 
   list.addEventListener('click', e => {
@@ -463,8 +622,17 @@
     if (k) select(k, true);
   });
 
-  CB.on('changes', render);
+  CB.on('changes', () => { const rd = S.pid ? roundShown() : null; if (rd && !rd.sel.to && rd.read.at) loadRound(rd.ws, rd.sel, true); render(); });
   CB.on('project', () => { sel = null; render(); });
+  // The list follows the review tab: a review tab moving to another file (its own arrows, F7 into the
+  // next file) or brought to the front selects that file's row, without taking the focus
+  const followReview = path => {
+    if (!path || view !== 'changes') return;
+    const r = rows.find(x => x.kind === 'file' && x.file && x.file.path === path);
+    if (r && r.key !== sel) select(r.key, true);
+  };
+  CB.on('review', d => followReview(d && d.path));
+  CB.on('active', d => { if (d && d.kind === 'review') followReview(d.path); });
   CB.on('workspace', render);
   CB.on('reviews', d => { if (d && (d.off || !CB.reviews || d.workspace === CB.reviews.workspace())) render(); });
   CB.on('askspaces', () => renderReviewBar()); // a review space known now has Submit to GitHub…

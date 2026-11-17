@@ -322,9 +322,9 @@ test('entering a place shows the tab it left, a board left showing its terminal 
 
 test('offers the Ticket tab beside the editor while the workspace has a ticket, never beside the board', () => {
   assert.strictEqual(u.TICKET_TAB, 'ticket');
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'prs', 'plan', 'artifacts', 'stacks']);
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts', 'stacks']);
-  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'prs', 'plan', 'artifacts', 'stacks'], 'no ticket unless told');
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'rounds', 'prs', 'plan', 'artifacts', 'stacks']);
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks']);
+  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks'], 'no ticket unless told');
   assert.deepStrictEqual(u.placeTabs('board', { ticket: true }), ['agent'], 'the board: its Agent');
   assert.deepStrictEqual(u.placeTabs('board', { beside: true, ticket: true }), ['agent', 'terminal'], 'and the Terminal once a session showed there');
   assert.ok(u.RP_PLACES.editor.includes('ticket') && !u.RP_PLACES.board.includes('ticket'));

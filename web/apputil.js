@@ -247,15 +247,16 @@ const apputil = (() => {
   }
 
   // RP_PLACES are the tabs the right panel may show in each place: beside the editor the workspace's
-  // tools, the Ticket tab while the workspace has a ticket, the PRs tool where the workspace has pull
-  // requests (prs.js offers it), the Plan tab where its ticket has a plan (plan.js offers it), the
+  // tools, the Ticket tab while the workspace has a ticket, the Rounds tool where its review has rounds
+  // or comments (rounds.js offers it), the PRs tool where the workspace has pull requests (prs.js
+  // offers it), the Plan tab where its ticket has a plan (plan.js offers it), the
   // Artifacts tool where its ticket has QA captures or reports (artifacts.js offers it), the Stacks tool
   // where its ticket's work is split into a stack (stacks.js offers it), beside the board the Agent,
   // and the Terminal once a session showed there (placeTabs).
   const TICKET_TAB = 'ticket';
   const RP_PLACES = {
     editor: [
-      'terminal', 'walkthrough', 'agent', TICKET_TAB, 'prs',
+      'terminal', 'walkthrough', 'agent', TICKET_TAB, 'rounds', 'prs',
       'plan',
       'artifacts',
       'stacks',
@@ -285,10 +286,12 @@ const apputil = (() => {
   }
 
   // RP_OFFERED are the tabs a tool offers only beside the workspaces it applies to (its
-  // CB.rpTabs[tab].offered): the PRs tool beside a workspace with pull requests, the Plan tab beside
+  // CB.rpTabs[tab].offered): the Rounds tool beside a workspace whose review has rounds or comments,
+  // the PRs tool beside a workspace with pull requests, the Plan tab beside
   // one whose ticket has a plan, the Artifacts tool beside a ticket's workspace with QA captures, a QA
   // report or a hand-off, the Stacks tool beside a ticket's workspace with a stack.
   const RP_OFFERED = [
+    'rounds',
     'prs',
     'plan',
     'artifacts',

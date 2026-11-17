@@ -1,0 +1,101 @@
+/* rounds.css: the Rounds tool of the right panel (rounds.js): its head, the drafts of the round being
+   written, a card per round sent with its comments and the files changed after it. Colours are
+   app.css tokens; the buttons app.css's. The Changes view's round picker (changes.js) and the review
+   bars' round text that opens the tab (changes.js, doccomments.js) are styled here too. */
+
+#rpRounds { display: flex; flex-direction: column; overflow: hidden; outline: none; font-size: 12.5px; }
+.rd-empty { padding: 28px 16px; color: var(--text-dim); text-align: center; }
+.rd-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.rd-title { color: var(--text); font-weight: 600; white-space: nowrap; }
+.rd-sumtext { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dimmer); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.rd-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 24px; overflow: auto; }
+.rd-dim { color: var(--text-dimmer); }
+.rd-err { color: var(--err-text); overflow-wrap: anywhere; }
+.rd-pad { padding: 4px 8px; font-size: 11.5px; }
+.rd-head .spin, .rd-card .spin { width: 10px; height: 10px; margin: 0 2px; }
+
+/* a round's card: its head folds it */
+.rd-card { flex: none; border: 1px solid var(--border-soft); border-radius: 6px; background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+.rd-card.on { background: color-mix(in srgb, var(--overlay) 4.5%, transparent); }
+.rd-next { border-style: dashed; }
+.rd-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 30px; padding: 4px 8px; cursor: pointer; outline: none; border-radius: 6px; }
+.rd-card-head:hover { background: var(--row-hover); }
+.rd-card-head:focus-visible, .rd-sec-head:focus-visible, .rd-file:focus-visible, .rd-cm:focus-visible { box-shadow: inset 0 0 0 1px var(--focus); }
+.rd-chev { flex: none; display: inline-flex; color: var(--text-dimmer); transition: transform .12s; }
+.rd-card.on > .rd-card-head .rd-chev, .rd-sec.on > .rd-sec-head .rd-chev { transform: rotate(90deg); }
+.rd-n { flex: none; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rd-verdict { flex: none; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px; white-space: nowrap; }
+.rd-verdict.changes, .rd-verdict.agent { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.rd-verdict.approved { color: var(--ok-text); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.rd-verdict.github { color: var(--info-text); background: color-mix(in srgb, var(--info) 14%, transparent); }
+.rd-verdict.draft { color: var(--text-dim); background: color-mix(in srgb, var(--overlay) 8%, transparent); }
+.rd-by { flex: none; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 9px; color: var(--text-dim); font-size: 10.5px; line-height: 15px; white-space: nowrap; }
+.rd-meta { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dimmer); text-overflow: ellipsis; white-space: nowrap; }
+.rd-when { flex: none; color: var(--text-dimmer); font-size: 11.5px; white-space: nowrap; }
+.rd-submit { flex: none; height: 21px; padding: 0 7px; font-size: 11.5px; }
+
+.rd-card-body { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px 27px; }
+.rd-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11.5px; }
+.rd-state { color: var(--text-dim); }
+.rd-state.sent { color: var(--ok-text); }
+.rd-state.queued { color: var(--warn); }
+.rd-state.unsent { color: var(--err-soft); }
+.rd-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; }
+.rd-link:hover { text-decoration: underline; }
+.rd-md { color: var(--text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.rd-md > :first-child { margin-top: 0; }
+.rd-md > :last-child { margin-bottom: 0; }
+.rd-md p, .rd-md ul, .rd-md ol { margin: 4px 0; }
+.rd-md pre { margin: 4px 0; padding: 6px 8px; overflow: auto; border-radius: 4px; background: color-mix(in srgb, var(--overlay) 6%, transparent); font-family: var(--code-font); font-size: 11.5px; }
+
+/* a card's sections: its comments, the changes after it */
+.rd-sec { display: flex; flex-direction: column; gap: 3px; }
+.rd-sec-head { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 24px; margin-left: -19px; padding: 0 4px; border-radius: 4px; cursor: pointer; outline: none; }
+.rd-sec-head:hover { background: var(--row-hover); }
+.rd-sec-title { flex: none; color: var(--text-dim); font-weight: 600; font-size: 11.5px; }
+.rd-sum2 { min-width: 0; overflow: hidden; color: var(--text-dimmer); font-size: 11.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.rd-inchanges { flex: none; height: 20px; margin-left: auto; padding: 0 7px; font-size: 11px; }
+.rd-reload { flex: none; }
+
+.rd-cms { display: flex; flex-direction: column; gap: 3px; }
+.rd-cm { display: flex; flex-direction: column; gap: 2px; padding: 5px 8px; border-radius: 5px; background: color-mix(in srgb, var(--overlay) 4%, transparent); cursor: pointer; outline: none; }
+.rd-cm:hover { background: color-mix(in srgb, var(--overlay) 8%, transparent); }
+.rd-cm-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
+.rd-where { min-width: 0; overflow: hidden; color: var(--text-dim); font-family: var(--code-font); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.rd-cm-body { display: -webkit-box; overflow: hidden; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.rd-st { flex: none; padding: 0 5px; border-radius: 8px; font-size: 10.5px; line-height: 15px; }
+.rd-st.open { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.rd-st.draft { color: var(--text-dim); background: color-mix(in srgb, var(--overlay) 9%, transparent); }
+.rd-st.resolved { color: var(--ok-text); background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.rd-st.outdated { color: var(--text-dimmer); background: color-mix(in srgb, var(--overlay) 6%, transparent); font-style: italic; }
+
+/* the changes: a file per row, unfolding to its diff */
+.rd-files { display: flex; flex-direction: column; gap: 1px; }
+.rd-repo { margin-top: 4px; padding: 0 4px; color: var(--text-dim); font-size: 11px; font-weight: 600; }
+.rd-file { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 22px; padding: 0 4px; border-radius: 4px; cursor: pointer; outline: none; }
+.rd-file:hover { background: var(--row-hover); }
+.rd-fs { flex: none; width: 12px; font-family: var(--code-font); font-size: 11px; font-weight: 600; text-align: center; }
+.rd-fs.s-A { color: var(--ok-text); }
+.rd-fs.s-M, .rd-fs.s-T { color: var(--info-text); }
+.rd-fs.s-D { color: var(--err-soft); }
+.rd-fname { flex: none; max-width: 60%; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.rd-fdir { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dimmer); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.rd-fstat { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.rd-add { color: var(--ok-text); }
+.rd-del { color: var(--err-soft); }
+
+/* the review bars' round text, where it opens the tab */
+.cv-rv-text.rd-opens, .dc-rv-text.rd-opens { cursor: pointer; }
+.cv-rv-text.rd-opens:hover, .dc-rv-text.rd-opens:hover { color: var(--link); text-decoration: underline; }
+
+/* the Changes view's round picker: what the list shows (the working changes, a round, now) and what a
+   round is compared with; while a round shows, the base and the All/Uncommitted switch step aside */
+.cv-rd { flex: none; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 8px 2px 10px; border-bottom: 1px solid var(--border-soft); color: var(--text-dim); font-size: 12px; }
+.cv-rd .spacer { flex: 1; }
+.cv-rd-lbl { flex: none; }
+.cv-rd-btn { display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: 4px; color: var(--text); white-space: nowrap; }
+.cv-rd-btn:hover { background: var(--row-hover); }
+.cv-rd-btn.on { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cv-rd-back { flex: none; height: 22px; font-size: 11.5px; }
+.cv-rdmode .cv-seg, .cv-rdmode .cv-base { display: none; }
+.cv-rd-err { color: var(--err-text); }

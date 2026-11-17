@@ -1004,6 +1004,7 @@ func (rv *reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, code, err)
 		return
 	}
+	rv.snapRound(context.WithoutCancel(r.Context()), ws, round.N)
 	res := prFeedbackSent{Items: len(round.PRFeedback), Skipped: skipped}
 	_, queued := rv.firstQueued(ws)
 	if ahead := slices.DeleteFunc(queued, func(n int) bool { return n >= round.N }); len(ahead) > 0 {

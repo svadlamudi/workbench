@@ -1137,7 +1137,8 @@
 
   // bar draws a review bar (the Plan tab's and the Artifacts tab's, as the Changes view draws its
   // own) into el for the review of workspace ws, the ticket key's: the round and the comments
-  // (reviewutil.barText; its title the rounds and the comments of each kind), Send Now while a round
+  // (reviewutil.barText; its title the rounds and the comments of each kind; a click on it opens the
+  // Rounds tab, rounds.js), Send Now while a round
   // is queued (its title the answer that hands the round to a session waiting at its gate), and
   // Submit Review…, badged with the new comments of every kind, opening the dialog
   // (CB.reviewMode.submit). Comments on documents off, it says why instead.
@@ -1147,6 +1148,7 @@
       el.dataset.dcRv = '1';
       el.classList.add('dc-rv');
       el.addEventListener('click', e => {
+        if (e.target.closest('.dc-rv-text.rd-opens') && CB.rounds) { CB.rounds.show(); return; }
         const b = e.target.closest('[data-dc-act]');
         if (!b || b.disabled || !CB.reviewMode) return;
         if (b.dataset.dcAct === 'submit') CB.reviewMode.submit(el.dataset.ws);
@@ -1160,9 +1162,10 @@
     else {
       const st = CB.reviews.state(ws), queued = st ? R.queuedRounds(st) : [], k = (st && st.key) || key;
       const nx = st && (queued.length ? { n: Math.max(1, st.round || 1), again: false } : R.nextRound(st)), n = st ? R.commentCounts(st.comments) : null;
-      const tip = st ? [R.roundsTip(st, r => r || baseName(ws)), R.kindsText(n)].filter(Boolean).join('\n') : '';
+      const rounds = !!(CB.rounds && CB.rounds.offered() && CB.reviews.workspace() === ws);
+      const tip = st ? [R.roundsTip(st, r => r || baseName(ws)), R.kindsText(n), rounds ? 'Click to see every round, its comments and what changed after it' : ''].filter(Boolean).join('\n') : '';
       const sb = R.submitButton(st, k);
-      html = `<span class="dc-rv-text" title="${escHtml(tip)}">${escHtml(st ? R.barText(nx.n, n, nx.again, queued.map(r => r.n)) : 'Review')}</span>`
+      html = `<span class="dc-rv-text${rounds ? ' rd-opens' : ''}" title="${escHtml(tip)}">${escHtml(st ? R.barText(nx.n, n, nx.again, queued.map(r => r.n)) : 'Review')}</span>`
         + (queued.length ? `<button class="tbtn" data-dc-act="sendnow" title="${escHtml(R.sendNowTitle(st, k, waiting(ws)))}">Send Now</button>` : '')
         + `<button class="tbtn${sb.primary ? ' primary' : ''}" data-dc-act="submit" title="${escHtml(sb.title)}"><span>Submit<span class="dc-rv-long"> Review</span>…</span>${sb.badge ? ` <span class="n">${sb.badge.toLocaleString()}</span>` : ''}</button>`;
     }

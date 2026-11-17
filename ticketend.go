@@ -622,14 +622,24 @@ func (o *ticketOps) endDevEnv(ctx context.Context, e ticketEnds, b *belonging, r
 
 // endReview forgets the workspace's review, set aside beside the ticket tool's backups first
 // (<tickets_dir>/.backups/<KEY>-review-<time>.json), drafts never sent included, and tells in out what
-// became of it: also of one the preview could not read, which is set aside whole.
+// became of it: also of one the preview could not read, which is set aside whole. The refs keeping its
+// rounds' code snapshots (roundsnap.go) go with it, through each repo's git directory, the worktrees
+// being gone by now.
 func (o *ticketOps) endReview(e ticketEnds, out []belonging) []belonging {
 	v, ok := reviewsBySrv.Load(o.s)
 	if !ok {
 		return out
 	}
 	aside := filepath.Join(o.s.cfg.ticketsDir(), ticketBackups, e.key+"-review-"+o.now().Format(backupStamp)+".json")
+	refs := v.(*reviews).snapRefs(e.space)
 	kept, err := v.(*reviews).forget(e.space, aside)
+	dropped := 0
+	if err == nil && len(refs) > 0 {
+		var derr error
+		if dropped, derr = dropSnapshots(context.Background(), refs); derr != nil {
+			slog.Warn("cannot delete the code snapshots of a cleaned ticket's review rounds", "ticket", e.key, "error", derr)
+		}
+	}
 	i := slices.IndexFunc(out, func(b belonging) bool { return b.Kind == endReview })
 	if i < 0 {
 		if !kept && err == nil {
@@ -645,6 +655,9 @@ func (o *ticketOps) endReview(e ticketEnds, out []belonging) []belonging {
 		b.Note = o.tilde("set aside in " + aside)
 	default:
 		b.Note = ""
+	}
+	if b := &out[i]; err == nil && dropped > 0 {
+		b.Note = strings.TrimPrefix(b.Note+"; "+counted(dropped, "code snapshot")+" of its rounds deleted", "; ")
 	}
 	return out
 }

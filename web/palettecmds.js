@@ -104,6 +104,7 @@
     ['ticket', 'Ticket', 'Alt+2', 'ticket', ctx => `${ctx.ticket}: its details beside the code`, ctx => !!ctx.ticket, ['ticket', 'details', 'jira']],
     ['plan', 'Plan', 'Alt+3', 'plan', () => 'The ticket\'s plan', () => offered('plan'), ['brief', 'doc']],
     ['artifacts', 'Artifacts', 'Alt+4', 'image', () => 'The ticket\'s QA captures and report', () => offered('artifacts'), ['qa', 'screenshots', 'captures', 'report']],
+    ['rounds', 'Rounds', 'Alt+6', 'changes', () => 'The review\'s rounds, their comments and what changed after each', () => offered('rounds'), ['review', 'round', 'history', 'feedback', 'comments']],
     ['prs', 'PRs', '', 'pr', () => 'The workspace\'s pull requests and their reviewers\' comments', () => offered('prs'), ['pull requests', 'github', 'feedback']],
     ['stacks', 'Stacks', 'Alt+5', 'stack', () => 'The groups of the ticket\'s stack and where each is at', () => offered('stacks'), ['stack', 'groups', 'chain', 'split']],
     ['walkthrough', 'Walkthrough', '', 'walk', () => 'The workspace\'s changes, step by step', () => true, ['tour', 'steps']],

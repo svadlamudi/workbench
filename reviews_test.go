@@ -625,6 +625,47 @@ func TestReviewSubmitChangesTyped(t *testing.T) {
 		t.Errorf("round = %+v", r)
 	}
 
+	// The round keeps the code as it went out, and what changed after it reads against the work tree.
+	if snap := v.Rounds[0].Snapshots["web"]; snap == "" || gitOut(t, filepath.Join(e.ws, "web"), "show", snap+":main.go") != strings.TrimSpace(reviewNewGo+"// reviewed\n") {
+		t.Fatalf("round 1's snapshots: %v", v.Rounds[0].Snapshots)
+	}
+	writeFile(t, filepath.Join(e.ws, "web", "main.go"), reviewNewGo)
+	changes := decode[roundChanges](t, call(t, e.mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.ws}, "from": {"1"}, "to": {"now"}}.Encode(), nil))
+	if changes.From != 1 || changes.To != 0 || len(changes.Repos) != 1 || changes.Repos[0].Repo != "web" || len(changes.Repos[0].Files) != 1 ||
+		changes.Repos[0].Files[0].Rel != "web/main.go" || changes.Repos[0].Files[0].Dels != 1 {
+		t.Errorf("round 1's changes: %+v", changes)
+	}
+	if rec := call(t, e.mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.ws}, "from": {"9"}}.Encode(), nil); rec.Code != http.StatusNotFound {
+		t.Errorf("a round that is not there answers %d", rec.Code)
+	}
+	if rec := call(t, e.mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.ws}}.Encode(), nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("the base to now answers %d", rec.Code)
+	}
+	// round 1 from the base: the reviewed file as round 1 had it, against the branch it forked from
+	base := decode[roundChanges](t, call(t, e.mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.ws}, "from": {"base"}, "to": {"1"}}.Encode(), nil))
+	if len(base.Repos) != 1 || base.Repos[0].Error != "" || len(base.Repos[0].Files) != 1 || base.Repos[0].Files[0].Rel != "web/main.go" {
+		t.Errorf("round 1 from the base: %+v", base)
+	}
+	// the file as round 1 had it, and as the base has it, read as GET /api/file/base answers
+	file := func(round string) fileBaseResp {
+		return decode[fileBaseResp](t, call(t, e.mux, "GET", "/api/reviews/rounds/file?"+url.Values{"workspace": {e.ws}, "round": {round}, "path": {filepath.Join(e.ws, "web", "main.go")}}.Encode(), nil))
+	}
+	if f := file("1"); !f.Exists || f.Content != reviewNewGo+"// reviewed\n" || f.Label != "Round 1" || !f.Working || f.Repo == nil || *f.Repo != "web" {
+		t.Errorf("main.go at round 1: %+v", f)
+	}
+	if f := file("base"); !f.Exists || f.Content != reviewBaseGo || f.Label != "Base" {
+		t.Errorf("main.go at the base: %+v", f)
+	}
+	if rec := call(t, e.mux, "GET", "/api/reviews/rounds/file?"+url.Values{"workspace": {e.ws}, "round": {"1"}, "path": {"/etc/passwd"}}.Encode(), nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("a file outside the workspace answers %d", rec.Code)
+	}
+	if refs := v.Rounds[0].SnapRefs; len(refs) != 1 || !strings.HasPrefix(refs[0].Ref, roundRefPrefix) || !filepath.IsAbs(refs[0].Git) {
+		t.Errorf("round 1's snapshot refs: %+v", refs)
+	}
+	if _, err := os.Stat(roundCacheFile(e.rv.roundCache(e.ws), 1, 0, "web")); err != nil {
+		t.Errorf("round 1's changes are not cached: %v", err)
+	}
+
 	// The board sums the review up on the ticket's card.
 	rec := call(t, e.mux, "GET", "/api/dashboard?days=3650", nil)
 	board := decode[struct {
@@ -639,6 +680,19 @@ func TestReviewSubmitChangesTyped(t *testing.T) {
 	if card == nil || card.Status != "implementing" || card.Review == nil ||
 		!reflect.DeepEqual(*card.Review, reviewSummary{Round: 2, Open: 1, Verdict: verdictChanges, Submitted: rfc3339(v.Rounds[0].Submitted)}) {
 		t.Errorf("the card: %+v, review %+v", card, card.Review)
+	}
+
+	// A clean forgets the review, and with it the refs keeping its snapshots and its cache of changes.
+	repo := filepath.Join(e.ws, "web")
+	out := e.o.endReview(ticketEnds{key: "DEMO-7", space: e.ws}, nil)
+	if len(out) != 1 || !strings.HasSuffix(out[0].Note, "; 1 code snapshot of its rounds deleted") {
+		t.Errorf("the clean's review: %+v", out)
+	}
+	if refs := gitOut(t, repo, "for-each-ref", "--format=%(refname)", strings.TrimSuffix(roundRefPrefix, "/")); refs != "" {
+		t.Errorf("snapshot refs left: %q", refs)
+	}
+	if _, err := os.Stat(e.rv.roundCache(e.ws)); !os.IsNotExist(err) {
+		t.Errorf("the cache of changes is left: %v", err)
 	}
 }
 

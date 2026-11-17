@@ -786,6 +786,7 @@
     ['ticket', 'Ticket', 'Alt+2', pl => !!pl.ticket],
     ['plan', 'Plan', 'Alt+3', pl => !!pl.ticket && !pl.ask],
     ['artifacts', 'Artifacts', 'Alt+4', pl => !!pl.ticket && !pl.ask],
+    ['rounds', 'Rounds', 'Alt+6', pl => !!pl.ticket && !pl.ask],
     ['prs', 'PRs', '', pl => !!pl.ticket || pl.kind === 'PR space'],
     ['stacks', 'Stacks', 'Alt+5', (pl, path) => !!pl.ticket && has(CB.ws, 'stacks') && CB.ws.stacks(path).length > 0],
     ['walkthrough', 'Walkthrough', '', () => true],

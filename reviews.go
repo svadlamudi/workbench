@@ -212,6 +212,8 @@ func registerReviews(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/reviews/comments/reword", rv.handle(rv.handleReword))
 	mux.HandleFunc("POST /api/reviews/submit", rv.handle(rv.handleSubmit))
 	mux.HandleFunc("POST /api/reviews/deliver", rv.handle(rv.handleDeliver))
+	mux.HandleFunc("GET /api/reviews/rounds/changes", rv.handle(rv.handleRoundChanges))
+	mux.HandleFunc("GET /api/reviews/rounds/file", rv.handle(rv.handleRoundFile))
 	mux.HandleFunc("POST /api/reviews/pr-feedback", rv.handle(rv.handlePRFeedback))
 	mux.HandleFunc("GET /api/reviews/github", rv.handle(rv.handleGitHubPlan))
 	mux.HandleFunc("POST /api/reviews/github", rv.handle(rv.handleGitHubPost))
@@ -323,6 +325,8 @@ type reviewRound struct {
 	Attempts    int               `json:"attempts,omitempty"`   // tries to send it that failed
 	LastError   string            `json:"lastError,omitempty"`  // why the last one did
 	PRFeedback  []string          `json:"prFeedback,omitempty"` // a round of PR feedback's: the ids of the GitHub threads, reviews and comments it sent
+	Snapshots   map[string]string `json:"snapshots,omitempty"`  // repo -> the commit of its work tree as the round went out (roundsnap.go)
+	SnapRefs    []snapRef         `json:"snapRefs,omitempty"`   // the refs keeping them, which a clean deletes
 }
 
 // queued reports whether a round waits for the dispatcher, or Send Now, to send it.
@@ -517,6 +521,7 @@ func (rv *reviews) prune(keep string) {
 	for _, f := range files[:len(files)-rv.maxFiles] {
 		if f.path != keep && os.Remove(f.path) == nil {
 			gone[f.path] = true
+			_ = os.RemoveAll(roundCacheOf(f.path))
 		}
 	}
 	for ws := range rv.byWS {
@@ -560,6 +565,9 @@ func (rv *reviews) forget(ws, aside string) (kept bool, err error) {
 		return kept, nil
 	}
 	if err := os.Remove(rv.file(ws)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return kept, err
+	}
+	if err := os.RemoveAll(rv.roundCache(ws)); err != nil {
 		return kept, err
 	}
 	return kept, nil
@@ -1974,6 +1982,9 @@ func (rv *reviews) sendChanges(ctx context.Context, o *ticketOps, ws string, t l
 	if err != nil {
 		return reviewSent{}, code, err
 	}
+	if !again {
+		rv.snapRound(ctx, ws, round.N)
+	}
 	switch first, ahead := rv.firstQueued(ws); {
 	case len(ahead) > 0 && again:
 		round = first
@@ -2527,6 +2538,7 @@ func (rv *reviews) approve(ctx context.Context, o *ticketOps, ws string, t ledge
 	if err != nil {
 		return reviewSent{}, code, err
 	}
+	rv.snapRound(ctx, ws, round.N)
 	if !ticket {
 		return reviewSent{OK: true, Round: round.N, Delivered: deliveredNone}, http.StatusOK, nil
 	}

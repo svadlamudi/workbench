@@ -601,12 +601,12 @@ test('the workspaces: tabs then projects, each saying what it is; the one the pa
   assert.ok(by(API.path).here && !space.here, 'the workspace the palette opened in is here');
   assert.ok(!rows('workspaces', 'p', ctx('board')).some(r => r.here), 'over the Board none is');
   const acts = space.actions();
-  assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'PRs', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Pull In Latest Main…', 'Close Tab', 'Copy Path']);
+  assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Pull In Latest Main…', 'Close Tab', 'Copy Path']);
   assert.deepStrictEqual(by(PR.path).actions().map(a => a.title), ['Show', 'Terminal', 'Agent', 'PRs', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Clean Up Space…', 'Copy Path']);
   assert.ok(!by(WEB.path).actions().some(a => a.title === 'Close Tab'), 'no tab to close');
   CB.ws.stacks = p => (p === SPACE.path ? [{ id: 'G1' }, { id: 'G2' }] : []);
   try {
-    assert.deepStrictEqual(space.actions().map(a => a.title).slice(3, 8), ['Ticket', 'Plan', 'Artifacts', 'PRs', 'Stacks'], 'a ticket\'s workspace with a stack has its Stacks tool');
+    assert.deepStrictEqual(space.actions().map(a => a.title).slice(3, 9), ['Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Stacks'], 'a ticket\'s workspace with a stack has its Stacks tool');
     assert.strictEqual(space.actions().find(a => a.title === 'Stacks').keys, 'Alt+5');
     assert.ok(!by(PR.path).actions().some(a => a.title === 'Stacks'), 'a PR space has none');
   } finally { delete CB.ws.stacks; }

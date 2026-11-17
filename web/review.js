@@ -17,6 +17,11 @@
 // reviewers' comments in, and its Send to agent round; and the box and the cards of the comments on
 // QA captures and on a ticket's docs, which the Artifacts tool (artifacts.js) and the comments on
 // documents (doccomments.js) keep in the same store.
+// While the Changes view shows a diff of two review rounds (CB.roundView, changes.js), the tab shows
+// the file as those rounds' snapshots of the code held it (GET /api/reviews/rounds/file), the older
+// on the left (or the base), the newer on the right (or the working file, for now): read-only, with
+// no review marks or reverts, the comments sent with each round on its side (roundsutil.roundThreads);
+// new comments go on the working changes.
 // Classic script: it loads after editor.js.
 (() => {
   const R = reviewutil, EU = editorutil, CB = window.CB;
@@ -709,6 +714,18 @@
     return data || {};
   }
 
+  // fetchRoundFile asks GET /api/reviews/rounds/file for the file as round n's snapshot of the code held
+  // it (n 0: the base the Changes view compares with), answered as GET /api/file/base answers.
+  async function fetchRoundFile(ws, n, path) {
+    const res = await fetch('/api/reviews/rounds/file?' + new URLSearchParams({ workspace: ws, round: n ? String(n) : 'base', path }));
+    if (res.status === 401) { location.href = '/login.html' + location.hash; throw new Error('unauthorized'); }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* a plain text error */ }
+    if (!res.ok) throw new Error((data && data.error) || text.trim() || res.statusText);
+    return data || {};
+  }
+
   // jumpDefault opens the file in a regular editor tab, the way the app opens files.
   function jumpDefault(path, line, col) {
     const opts = { line, col, center: true, focus: true, push: true };
@@ -743,6 +760,8 @@
       this.path = null;
       this.gen = 0;              // bumped by every setPath: answers about an older file are dropped
       this.file = null;          // the CB.files state of the file, and the release of its retain
+      this.snap = null;          // a review round's snapshot of the file, the right side instead (round)
+      this.unplaced = 0;         // comments of the rounds shown whose lines their side lacks
       this.release = null;
       this.base = null;          // GET /api/file/base's answer
       this.baseError = '';
@@ -928,6 +947,15 @@
         CB.on('file-dirty', d => { if (d && d.path === this.path) { this.remap(); this.renderMarks(); this.renderHeads(); this.renderBanners(); } }),
         CB.on('file-disposed', d => { if (d && d.path === this.path && this.file) this.onDisposed(); }),
         CB.on('reviews', d => { if (d && (d.off || d.workspace === this.ws())) this.renderComments(); }),
+        // the Changes view picked another diff of rounds, or the working changes: the sides follow
+        // (a tick later, and only when the rounds shown differ: a file opened right after a pick
+        // loads them itself)
+        CB.on('round-view', d => {
+          if (!d || d.workspace !== this.ws()) return;
+          clearTimeout(this.timers.round);
+          this.timers.round = setTimeout(() => { if (this.path && !this.disposed && this.shownRound !== JSON.stringify(this.round())) this.setPath(this.path, { land: 'first' }); }, 0);
+        }),
+        CB.on('round-files', d => { if (d && d.workspace === this.ws()) this.renderBar(); }),
         CB.on('reword', d => { if (d && d.workspace === this.ws()) this.renderZones(); }),
       );
     }
@@ -974,8 +1002,13 @@
         this.outdatedKey = '';
       }
       this.plus = null;
-      this.dropFile();
+      // The same file again (another diff of rounds picked): the diff keeps its models, and the file
+      // stays held, until the new sides are in; disposing them while Monaco still diffs them fails it
+      const same = prev === path, hold = same ? this.release : null;
+      if (same) this.release = null;
+      this.dropFile({ keep: same });
       this.path = path;
+      this.shownRound = JSON.stringify(this.round());
       this.base = null; this.baseError = ''; this.fileError = '';
       this.view = { kind: 'loading', left: null, right: null };
       this.lineChanges = []; this.spans = []; this.spanRuns = []; this.states = []; this.anchorMap = new Map(); this.cur = -1; this.edge = null;
@@ -986,23 +1019,31 @@
         CB.emit('review', { path, prev, tab: this.api });
       }
       await this.ready.catch(() => {});
-      if (gen !== this.gen || this.disposed) return;
+      if (gen !== this.gen || this.disposed) { if (hold) hold(); return; }
       const [base, file] = await Promise.all([this.loadBase(path), this.loadFile(path)]);
-      if (gen !== this.gen || this.disposed) { if (file.release) file.release(); return; }
+      if (gen !== this.gen || this.disposed) { if (file.release) file.release(); if (hold) hold(); return; }
       if (base.error) this.baseError = base.error; else this.base = base;
       // GET /api/file refuses a path that doesn't resolve (403) as well as a missing file (404):
       // the base answer says whether the working file exists
       if (file.error && !(base.working === false)) this.fileError = file.error;
       this.file = file.f || null;
+      this.snap = file.snap || null;
       this.release = file.release || null;
       this.present();
+      if (hold) hold();
     }
 
     async loadBase(path) {
-      try { return await fetchBase(this.pid, path); } catch (err) { return { error: err.message || String(err) }; }
+      const rd = this.round();
+      try { return rd ? await fetchRoundFile(this.ws(), rd.from, path) : await fetchBase(this.pid, path); } catch (err) { return { error: err.message || String(err) }; }
     }
 
+    // loadFile loads the right side: the working file, or a round's snapshot of it ({snap}).
     async loadFile(path) {
+      const rd = this.round();
+      if (rd && rd.to) {
+        try { return { snap: await fetchRoundFile(this.ws(), rd.to, path) }; } catch (err) { return { error: err.message || String(err) }; }
+      }
       try {
         const f = await CB.files.get(path, { pid: this.pid });
         return { f, release: f.retain() };
@@ -1012,12 +1053,15 @@
     }
 
     // dropFile lets go of the shown file: the diff shows nothing, the models of the old path go.
-    dropFile() {
-      if (this.diff) this.diff.setModel(null);
+    // With keep (the same file again), the diff keeps showing its models, which the new sides reuse.
+    dropFile({ keep = false } = {}) {
+      if (this.diff && !keep) this.diff.setModel(null);
       if (this.release) this.release();
       this.release = null;
       this.file = null;
-      for (const k of ['base', 'empty']) if (this.models[k]) { this.models[k].dispose(); this.models[k] = null; }
+      this.snap = null;
+      if (keep) return;
+      for (const k of ['base', 'empty', 'snap']) if (this.models[k]) { this.models[k].dispose(); this.models[k] = null; }
       this.models.path = null;
     }
 
@@ -1025,6 +1069,7 @@
     curInfo() {
       const f = this.file;
       if (this.fileError) return { error: this.fileError };
+      if (this.snap) return this.snap.reason ? { error: this.snap.reason } : { exists: !!this.snap.exists, binary: !!this.snap.binary, large: !!this.snap.large };
       if (!f || f.model.isDisposed()) return { exists: false };
       const gone = !!(f.conflict && f.conflict.kind === 'deleted');
       return { exists: !gone, binary: f.binary, large: f.binary && /^File too large/.test(f.model.getValue()) };
@@ -1041,7 +1086,7 @@
       if (why) { this.mode = 'review'; this.applyMode(); notify(`Back to reviewing: ${why}`, 4000); }
       if (this.diff) {
         const original = v.left === 'base' ? this.baseModel() : v.left === 'empty' ? this.emptyModel() : null;
-        const modified = v.right === 'file' ? this.file.model : v.right === 'empty' ? this.emptyModel() : null;
+        const modified = v.right === 'file' ? (this.snap ? this.snapModel() : this.file.model) : v.right === 'empty' ? this.emptyModel() : null;
         const shown = this.diff.getModel();
         if (original && modified && original !== modified) {
           if (!shown || shown.original !== original || shown.modified !== modified) {
@@ -1080,6 +1125,29 @@
       return this.models.base;
     }
 
+    // snapModel is the right side's model while it shows a round's snapshot of the file.
+    snapModel() {
+      const content = (this.snap && this.snap.content) || '';
+      if (this.models.snap && !this.models.snap.isDisposed() && this.models.snapPath === this.path) {
+        if (this.models.snap.getValue() !== content) this.models.snap.setValue(content);
+        return this.models.snap;
+      }
+      if (this.models.snap) this.models.snap.dispose();
+      this.models.snapPath = this.path;
+      this.models.snap = this.monaco.editor.createModel(content, CB.editor.languageFor(this.path), this.monaco.Uri.from({ scheme: 'cb-round', path: this.path, query: 'tab' + this.id }));
+      return this.models.snap;
+    }
+
+    // round is the diff of review rounds the Changes view picked in the tab's workspace ({from, to};
+    // CB.roundView), else null: the tab shows the working changes against the base.
+    round() { return CB.roundView && this.ws() ? CB.roundView.get(this.ws()) : null; }
+
+    // changeList is the files the tab steps through: those of the diff of rounds, else the changes.
+    changeList() {
+      const rd = this.round(), s = appState();
+      return R.changeSet(rd ? CB.roundView.changes(this.ws()) : s && s.changes);
+    }
+
     // emptyModel stands for the side a new or deleted file lacks.
     emptyModel() {
       if (!this.models.empty || this.models.empty.isDisposed()) {
@@ -1116,7 +1184,7 @@
       this.runs = R.runSpans(changes);
       this.keys = changes.map(c => file.rel + '\n' + c.id);
       this.fileKey = file && !changes.length ? file.rel + '\n' : null;
-      const f = this.file, mapped = MAPPED.has(this.view.kind) && !!this.view.left;
+      const f = this.file, mapped = !this.round() && MAPPED.has(this.view.kind) && !!this.view.left;
       this.spanRuns = mapped ? R.mapRuns(this.spans, this.runs, { pair: !!f && !f.dirty() }) : this.spans.map(() => []);
       this.states = R.spanStates(this.spanRuns, this.keys, s && s.reviewed);
       this.anchorMap = R.anchors(this.spans);
@@ -1214,6 +1282,7 @@
 
     // whyNoEdit says why the current version cannot be edited here, '' when it can.
     whyNoEdit() {
+      if (this.snap) return 'A review round\'s snapshot is read-only: pick Working changes in the Changes view to edit';
       const f = this.file;
       return R.editRefusal(this.view, f && !f.model.isDisposed() ? { writable: f.writable, reason: f.readOnlyReason } : null, fileName(this.path) || undefined);
     }
@@ -1339,14 +1408,14 @@
     // nextFile is the file F7 goes on to: the next one in the change set, or with the unreviewed
     // filter the next one with unreviewed changes.
     nextFile(dir) {
-      const s = appState(), set = R.changeSet(s && s.changes);
+      const s = appState(), set = this.changeList();
       const ok = s && s.chgFilter === 'pending' ? e => { const st = fileReview(s.chgStops || [], e.path, this.reviewedSet()); return !!st && st !== 'all'; } : () => true;
       return R.stepFile(set, this.path, dir, ok);
     }
 
     // stepFile shows the next (dir 1) or previous file of the change set (the toolbar's arrows).
     stepFile(dir) {
-      const s = appState(), next = R.stepFile(R.changeSet(s && s.changes), this.path, dir);
+      const next = R.stepFile(this.changeList(), this.path, dir);
       if (next) this.open(next.path, 'first');
     }
 
@@ -1382,6 +1451,7 @@
     }
 
     whyNoMark() {
+      if (this.round()) return 'Review marks are for the working changes: pick Working changes in the Changes view';
       const s = appState();
       if (!s || !s.chgByPath || !s.chgByPath.has(this.path)) return `${fileName(this.path)} is not in the changes against ${(s && s.changes && s.changes.base) || 'the base'}`;
       if (this.file && this.file.dirty()) return 'This change is not saved yet: save the file to review it';
@@ -1440,6 +1510,7 @@
 
     // revertable tells why a change can't be reverted here, '' when it can.
     whyNoRevert() {
+      if (this.round()) return 'Reverting puts the base back: pick Working changes in the Changes view';
       const f = this.file;
       if (!REVERTABLE.has(this.view.kind) || !f) return this.view.kind === 'deleted' ? 'The file is not in the working tree' : this.view.kind === 'nobase' ? 'There is no base version to put back' : 'Nothing to revert here';
       if (!f.writable) return f.readOnlyReason ? `Read-only: ${f.readOnlyReason}` : `${fileName(this.path)} is read-only`;
@@ -1602,7 +1673,11 @@
         specs.get(key).comments.push(...comments);
         return specs.get(key);
       };
-      for (const t of R.fileComments(st ? st.comments : [], this.rel()).threads) if (R.diffSide(t.side) !== this.emptySide()) add(t.side, t.end, t.comments);
+      const rd = this.round(), dm = this.diff.getModel();
+      const threads = rd && dm ? roundsutil.roundThreads(st ? st.comments : [], this.rel(), rd, dm.original.getLinesContent(), dm.modified.getLinesContent())
+        : { threads: R.fileComments(st ? st.comments : [], this.rel()).threads, unplaced: 0 };
+      this.unplaced = threads.unplaced;
+      for (const t of threads.threads) if (R.diffSide(t.side) !== this.emptySide()) add(t.side, t.end, t.comments);
       if (this.compose) add(this.compose.side, this.compose.end, []).compose = this.compose;
       return [...specs.values()];
     }
@@ -1723,6 +1798,7 @@
     // is saved or cancelled.
     openComposer(side, start, end) {
       if (!this.commentable()) { notify(this.whyNoComment()); return; }
+      if (this.round()) { notify('New comments go on the working changes: pick Working changes in the Changes view to comment', 4000); return; }
       if (R.diffSide(side) === this.emptySide()) { notify(`The ${this.view.kind === 'deleted' ? 'file is deleted' : 'base has no such file'}: comment on the other side`); return; }
       const dm = this.diff.getModel(), model = side === 'old' ? dm.original : dm.modified, max = model.getLineCount();
       start = Math.min(Math.max(1, start), max);
@@ -1786,6 +1862,7 @@
     // commentHere (C, the menu) comments on the lines selected, else on the change at the caret.
     commentHere(ed = this.editor()) {
       if (!this.commentable()) { notify(this.whyNoComment()); return; }
+      if (this.round()) { notify('New comments go on the working changes: pick Working changes in the Changes view to comment', 4000); return; }
       const side = ed === this.orig ? 'original' : 'modified', sel = ed.getSelection(), lacking = side === this.emptySide();
       if (sel && !sel.isEmpty() && !lacking) { const [a, b] = R.selectionLines(sel); this.openComposer(R.commentSide(side), a, b); return; }
       const i = this.current(), t = i >= 0 ? R.changeTarget(this.spans[i], lacking ? (side === 'original' ? 'modified' : 'original') : side) : null;
@@ -1796,7 +1873,7 @@
     // onHover shows the '+' of the changed line under the mouse.
     onHover(e, side) {
       const t = e.target, T = this.monaco.editor.MouseTargetType;
-      if (!t || !t.position || t.type === T.OVERLAY_WIDGET || t.type === T.CONTENT_VIEW_ZONE || t.type === T.GUTTER_VIEW_ZONE || !this.commentable() || side === this.emptySide()) { this.setPlus(null); return; }
+      if (!t || !t.position || t.type === T.OVERLAY_WIDGET || t.type === T.CONTENT_VIEW_ZONE || t.type === T.GUTTER_VIEW_ZONE || !this.commentable() || this.round() || side === this.emptySide()) { this.setPlus(null); return; }
       const line = t.position.lineNumber - 1;
       const changed = this.spans.some(s => { const [a, b] = side === 'original' ? [s.o0, s.o1] : [s.m0, s.m1]; return line >= a && line < b; });
       this.setPlus(changed ? { side, line } : null);
@@ -1848,6 +1925,16 @@
       if (!this.diffAt || !st) { this.reveal = { path: this.path, id }; return; }
       this.reveal = null;
       if (!c) return;
+      // a diff of rounds places a comment where its lines are in that version: go to its thread
+      if (this.round()) {
+        const z = [...this.zones.values()].find(x => x.box.querySelector(`[data-id="${CSS.escape(id)}"]`));
+        if (!z) { notify('This comment\'s lines are not in either version shown', 3000); return; }
+        this.side = z.ed === this.orig ? 'original' : 'modified';
+        z.ed.setPosition({ lineNumber: Math.max(1, z.after), column: 1 });
+        z.ed.revealLineInCenter(Math.max(1, z.after), this.monaco.editor.ScrollType.Immediate);
+        this.flash(z.box.querySelector(`[data-id="${CSS.escape(id)}"]`));
+        return;
+      }
       if (c.status === 'outdated') {
         this.showOutdated.add(id);
         this.renderOutdated();
@@ -1875,7 +1962,7 @@
     // their lines changed since they were written and the server found them nowhere near. A click on
     // one shows the lines it was about and its whole text.
     renderOutdated() {
-      const st = this.reviewState(), list = !RV.off && this.path ? R.fileComments(st ? st.comments : [], this.rel()).outdated : [];
+      const st = this.reviewState(), list = !RV.off && this.path && !this.round() ? R.fileComments(st ? st.comments : [], this.rel()).outdated : [];
       const key = [...this.showOutdated].join() + '|' + list.map(c => `${c.id}:${c.updated || ''}:${c.status}`).join(',');
       if (key === this.outdatedKey) return;
       this.outdatedKey = key;
@@ -2053,10 +2140,12 @@
     }
 
     renderHeads() {
-      const h = R.baseHeader(this.base, this.rel()), f = this.file;
-      this.el.base.innerHTML = `${ICON.lock}<span class="cb-rv-h">${escHtml(h.text)}</span>`;
+      const h = R.baseHeader(this.base, this.rel()), f = this.file, rd = this.round();
+      const baseText = rd && this.base && this.base.commit ? `${this.base.label} · ${this.rel()}` : h.text;
+      this.el.base.innerHTML = `${ICON.lock}<span class="cb-rv-h">${escHtml(baseText)}</span>`;
       this.el.base.title = h.title;
-      const what = this.view.kind === 'deleted' ? 'Current version (deleted)' : this.view.kind === 'new' ? 'Current version (new file)' : 'Current version';
+      const cur = this.snap ? `${this.snap.label || `Round ${rd ? rd.to : ''}`} (read-only)` : 'Current version';
+      const what = this.view.kind === 'deleted' ? `${cur} (deleted)` : this.view.kind === 'new' ? `${cur} (new file)` : cur;
       this.el.cur.innerHTML = `<span class="cb-rv-h">${escHtml(what)}${f && f.dirty() && this.view.right === 'file' ? ' <em>(unsaved)</em>' : ''}</span>`;
       const msg = this.view.kind === 'loading' ? '' : this.view.kind === 'binary' ? 'No text to compare' : this.view.kind === 'gone' ? 'Nothing to compare' : this.view.kind === 'error' ? 'Nothing to show' : '';
       this.el.msg.textContent = msg;
@@ -2068,7 +2157,7 @@
     }
 
     renderBar() {
-      const s = appState(), set = R.changeSet(s && s.changes), at = set.findIndex(e => e.path === this.path);
+      const s = appState(), set = this.changeList(), at = set.findIndex(e => e.path === this.path), rd = this.round();
       this.el.files.textContent = R.fileText(at, set.length);
       this.el.files.title = at >= 0 ? set[at].rel : this.path ? `${this.rel()} is not among the changed files` : '';
       this.el.btn('prevFile').disabled = !R.stepFile(set, this.path, -1);
@@ -2079,7 +2168,12 @@
       // without a diff (a binary file) the counter says whether the file is reviewed
       const whole = this.view.kind === 'binary' && s && s.chgStops ? fileReview(s.chgStops, this.path, this.reviewedSet()) : null;
       this.el.count.textContent = !shown ? (whole ? (whole === 'all' ? 'Reviewed' : 'Not reviewed') : '') : this.diffAt ? R.countText(c, fileState) : '…';
-      this.el.count.classList.toggle('all', (c.reviewable > 0 && c.reviewed === c.reviewable) || (shown ? fileState : whole) === 'all');
+      this.el.count.classList.toggle('all', !rd && ((c.reviewable > 0 && c.reviewed === c.reviewable) || (shown ? fileState : whole) === 'all'));
+      this.el.count.title = '';
+      if (rd) {
+        this.el.count.textContent = roundsutil.selText(rd);
+        this.el.count.title = this.unplaced ? `${this.unplaced} comment${this.unplaced === 1 ? '' : 's'} of these rounds could not be placed: their lines are not in this version` : '';
+      }
       this.el.filter.classList.toggle('hidden', !(s && s.chgFilter === 'pending'));
       this.el.btn('side').classList.toggle('on', this.layoutMode === 'side');
       this.el.btn('unified').classList.toggle('on', this.layoutMode === 'unified');
