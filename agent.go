@@ -3481,6 +3481,9 @@ func agentTicketLine(t *dashTicket, env string, now time.Time) string {
 		line, _, _ := strings.Cut(t.Hook.BlockedSummary, "\n")
 		parts = append(parts, "ticket check blocked: "+agentLine(line, 120))
 	}
+	if s := t.Sandbox; s != nil {
+		parts = append(parts, agentSandboxWords(s))
+	}
 	if env != "" {
 		if t.Deploy != nil && t.Deploy.OnDevEnv {
 			parts = append(parts, "runs on "+env)
@@ -3681,6 +3684,25 @@ func agentEvery(sec int) string {
 		return fmt.Sprintf("%dm", sec/60)
 	}
 	return (time.Duration(sec) * time.Second).String()
+}
+
+// agentSandboxWords say a ticket's sandbox in its line: its id, state and expiry, and its builds there.
+func agentSandboxWords(s *dashSandbox) string {
+	out := "sandbox " + s.ID
+	if s.State != "" {
+		out += " " + s.State
+	}
+	if s.Expires != "" {
+		out += ", expires " + s.Expires
+	}
+	builds := make([]string, 0, len(s.Deployed))
+	for _, d := range s.Deployed {
+		builds = append(builds, strings.TrimSpace(d.App+" "+d.Commit))
+	}
+	if len(builds) > 0 {
+		out += ", runs " + strings.Join(builds, ", ")
+	}
+	return out
 }
 
 // agentHoldWords say a ticket's hold on the dev env's lock (dashTicket.DevEnvLock) in a ticket's line, %s

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,6 +189,7 @@ type dashTicket struct {
 	JiraMerge    *jiraMergeNote  `json:"jiraMerge,omitempty"` // what the refresh keeps of its issue's move to the merged status, while it is merged
 	Review       *reviewSummary  `json:"review,omitempty"`    // the review of its space, when it has one
 	Deploy       *dashDeploy     `json:"deploy"`
+	Sandbox      *dashSandbox    `json:"sandbox,omitempty"`
 	DevEnvLock   string          `json:"devEnvLock,omitempty"`   // active, pending or expired, when the ticket holds the dev env's lock (devEnvLock.hold)
 	DevEnvQueue  int             `json:"devEnvQueue,omitempty"`  // its place in the dev env's queue, 1 next, while its waiter is alive
 	DevEnvParked string          `json:"devEnvParked,omitempty"` // since when the user parked it in the dev env's queue, apart from the line
@@ -232,6 +234,23 @@ type dashDeploy struct {
 	Apps     []string `json:"apps"`
 	At       string   `json:"at"`
 	OnDevEnv bool     `json:"onDevEnv"`
+}
+
+// dashSandbox is the ticket's own ephemeral environment (ledgerSandbox), its builds there by app; url
+// is its console's, when that is an http(s) URL.
+type dashSandbox struct {
+	ID       string              `json:"id"`
+	State    string              `json:"state"`
+	Expires  string              `json:"expires"`
+	URL      string              `json:"url,omitempty"`
+	Label    string              `json:"label,omitempty"`
+	Deployed []dashSandboxDeploy `json:"deployed"`
+}
+
+type dashSandboxDeploy struct {
+	App    string `json:"app"`
+	Commit string `json:"commit"`
+	At     string `json:"at"`
 }
 
 type dashSpace struct {
@@ -1201,6 +1220,7 @@ func (b *dashBuild) ticketView(t ledgerTicket, live []*dashSession, devEnv *devE
 	v.Repos = b.repos(t, v.Space.Path)
 	v.Deploy, v.DevEnvLock = deployOf(t, devEnv, b.env)
 	v.DevEnvQueue, v.DevEnvParked = devEnv.place(t.Key), devEnv.parked(t.Key)
+	v.Sandbox = sandboxOf(t)
 	v.Sessions = b.ticketSessions(t, live)
 	v.lastActivity = parseRFC3339(t.Updated)
 	for _, ls := range t.Sessions {
@@ -1354,6 +1374,23 @@ func deployOf(t ledgerTicket, devEnv *devEnvState, env string) (*dashDeploy, str
 		lock = devEnv.Lock.hold()
 	}
 	return dep, lock
+}
+
+// sandboxOf is the ticket's sandbox for the board, nil without one.
+func sandboxOf(t ledgerTicket) *dashSandbox {
+	s := t.Sandbox
+	if s == nil || s.ID == "" {
+		return nil
+	}
+	v := &dashSandbox{ID: s.ID, State: s.State, Expires: s.Expires, Label: s.Label, Deployed: []dashSandboxDeploy{}}
+	if u, err := url.Parse(s.ConsoleURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+		v.URL = s.ConsoleURL
+	}
+	for _, app := range slices.Sorted(maps.Keys(s.Deployed)) {
+		d := s.Deployed[app]
+		v.Deployed = append(v.Deployed, dashSandboxDeploy{App: app, Commit: d.Commit, At: d.At})
+	}
+	return v
 }
 
 // devEnvHolderOf is how the Claude session of key, the ticket holding the dev env's lock, stands among its

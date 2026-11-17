@@ -91,6 +91,8 @@ The tool may rewrite a ticket's file in place: a read that catches one empty or 
   },
   "sessions": {"11111111-2222-4333-8444-555555555555": {"last_active": "2026-10-19T07:40:00Z"}},
   "deploy": {"dev": {"apps": ["api"], "at": "2026-10-19T11:02:00Z"}},
+  "sandbox": {"id": "e1", "state": "created", "expires": "2026-10-22T11:00:00Z", "console_url": "https://e1-web.example.test",
+    "label": "full", "deployed": {"api": {"commit": "aaaaaaa + uncommitted", "at": "2026-10-19T11:40:00Z"}}},
   "jira_sync": {"status": "In Review", "category": "indeterminate", "resolved": "", "summary": "Export invoices as CSV", "checked": "2026-10-19T12:00:00Z"}
 }
 ```
@@ -111,6 +113,7 @@ The tool may rewrite a ticket's file in place: a read that catches one empty or 
 | `refreshed` | when `board --refresh` last refreshed it |
 | `sessions` | the Claude sessions registered to it, by session id, each with when its last turn ended (`last_active`); never pruned, so no proof of a live one |
 | `deploy` | by dev env name, what it last deployed there: `apps` and `at`, as the tool or a deploy step of yours records it (no command of Workbench's writes it) |
+| `sandbox` | optional: the ticket's own ephemeral environment, which the tool makes, deploys to and deletes, so that the ticket needs no dev env lock: `id`, `state` (`creating`, `created`, `error`, or `gone` once the tool finds it deleted or expired) and `expires` as the tool last read them, `console_url` (its web console; the drawer links it when it is http or https), `label` (how it was made, in the tool's words), and `deployed`, by app, the ticket's builds on it (`commit`, `at`). The card's flag and the drawer's Sandbox row show it, and the Agent tab's ticket lines; no command of Workbench's writes it |
 | `jira_sync` | its issue as the tool last read it from Jira: `status`, `category` (`new`, `indeterminate` or `done`), `resolved`, `summary`, and `checked`, when it was read, to the second; the refresh closes out only tickets whose issue it read since it started |
 
 ### Statuses and lanes

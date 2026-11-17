@@ -43,6 +43,7 @@
   const ICON_PAUSE = markSVG('<circle cx="8" cy="8" r="6"/><path d="M6.6 5.8v4.4M9.4 5.8v4.4"/>');
   const ICON_CIRED = markSVG('<circle cx="8" cy="8" r="6"/><path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/>');
   const ICON_CLOCK = markSVG('<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.6"/>');
+  const ICON_SANDBOX = markSVG('<path d="M8 1.8l5.4 3v6.4L8 14.2l-5.4-3V4.8z"/><path d="M2.6 4.8L8 7.8l5.4-3M8 7.8v6.4"/>');
   const ICON_DEVENV = markSVG('<rect x="2.5" y="2.5" width="11" height="4.6" rx="1"/><rect x="2.5" y="8.9" width="11" height="4.6" rx="1"/><path d="M5 4.8h.01M5 11.2h.01" stroke-width="2"/>');
   const ICON_BROOM = markSVG('<path d="M13.2 2.3L8.9 7.6"/><path d="M5.6 6.6l4.6 3.3-1.6 3.8c-2 .2-4.4-1.1-6.1-3.2z"/><path d="M5 12.2l1.4-1.6M7.2 13.4l.9-1.9"/>');
   const ICON_PROMPT = markSVG('<path d="M4.5 5.3L7.2 8l-2.7 2.7M8.8 10.7h3" stroke-width="1.6"/>', 12);
@@ -838,6 +839,8 @@
     if (flags.includes('ci-red') && !(prs && prs.prs.some(p => p.ci === 'red'))) flag(ICON_CIRED, 'bad', 'Checks are failing' + (t.refreshed ? ', synced ' + when(t.refreshed) : ''));
     if (flags.includes('review-stale')) flag(ICON_CLOCK, 'warn', `In ${P.laneName('in-review')} with no activity for 3 days`);
     if (t.mismatch) out.push(jiraMark(t));
+    const sb = dashutil.sandboxMark(t);
+    if (sb) flag(ICON_SANDBOX, sb.tone, sb.tip);
     if (t.deploy && t.deploy.onDevEnv && envName()) flag(ICON_DEVENV, 'ok', `${envName()} runs ${t.key}${list(t.deploy.apps).length ? ': ' + t.deploy.apps.join(', ') : ''}${t.deploy.at ? ', deployed ' + when(t.deploy.at) : ''}`);
     if (t.autoClean && t.autoClean.blocked) {
       out.push(`<span class="bf-flag" data-tone="warn" data-note="${h(t.autoClean.blocked)}" data-note-at="${h(t.autoClean.at)}" aria-label="${h(dashutil.autoCleanText(t))}">${ICON_BROOM}</span>`);
@@ -4768,6 +4771,7 @@
       row('Repos', repos && `<div class="dd-repos">${repos}</div>`) +
       row('Sessions', sessions) +
       row(h(envName()), devEnvLine(t)) +
+      row('Sandbox', sandboxLine(t)) +
       row('Check', hookLine(t)) +
       row('Local', text ? `<span title="${h(tip)}">${h(text)}</span>` : '') +
       row('Auto-clean', autoCleanLine(t)) + '</dl>';
@@ -4795,6 +4799,16 @@
       parts.push(`<button class="dd-link" data-act="queue-show" data-key="${h(t.key)}" title="${h(dashutil.devEnvMark(t, data && data.devEnv).tip + '\nShow the queue')}">parked in the ${name} queue</button>`);
     }
     return parts.join(' · ');
+  }
+
+  // sandboxLine is what a ticket's drawer says of its own sandbox: its id, state and expiry, its builds there,
+  // and a link to its console; nothing without one.
+  function sandboxLine(t) {
+    const m = dashutil.sandboxMark(t), s = t.sandbox;
+    if (!m) return '';
+    const [head, ...rest] = m.tip.split('\n').filter(l => l !== s.url);
+    const link = s.url ? ` · <a class="dd-link" href="${h(s.url)}" target="_blank" rel="noopener noreferrer">console</a>` : '';
+    return `<span class="dd-sandbox" data-tone="${h(m.tone)}">${h(head.replace(/^Sandbox /, ''))}</span>${rest.length ? ' · ' + h(rest.join(' · ')) : ''}${link}`;
   }
 
   function hookLine(t) {

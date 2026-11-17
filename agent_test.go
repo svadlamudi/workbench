@@ -2649,3 +2649,13 @@ func TestAgentStagingLane(t *testing.T) {
 		t.Errorf("the rules tell a staged lane the workflow has not:\n%s", rules)
 	}
 }
+
+func TestAgentSandboxWords(t *testing.T) {
+	s := &dashSandbox{ID: "e1", State: "created", Expires: "2026-10-22T10:00:00Z", Deployed: []dashSandboxDeploy{{App: "api", Commit: "aaa"}, {App: "web"}}}
+	if got, want := agentSandboxWords(s), "sandbox e1 created, expires 2026-10-22T10:00:00Z, runs api aaa, web"; got != want {
+		t.Fatalf("agentSandboxWords = %q, want %q", got, want)
+	}
+	if got, want := agentSandboxWords(&dashSandbox{ID: "e2"}), "sandbox e2"; got != want {
+		t.Fatalf("agentSandboxWords = %q, want %q", got, want)
+	}
+}

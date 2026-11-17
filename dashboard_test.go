@@ -1142,3 +1142,28 @@ func TestDashboardWithoutADevEnv(t *testing.T) {
 		t.Errorf("dev env %+v, DEMO-1 deploy %+v, lock %q", got.DevEnv, d1.Deploy, d1.DevEnvLock)
 	}
 }
+
+func TestSandboxOf(t *testing.T) {
+	cases := []struct {
+		name string
+		in   *ledgerSandbox
+		want *dashSandbox
+	}{
+		{name: "none", in: nil, want: nil},
+		{name: "no id", in: &ledgerSandbox{State: "created"}, want: nil},
+		{name: "apps sorted, console kept", in: &ledgerSandbox{ID: "e1", State: "created", Expires: "2026-10-22T10:00:00Z",
+			ConsoleURL: "https://e1-web.example.test", Label: "full",
+			Deployed: map[string]ledgerSandboxDeploy{"web": {Commit: "bbb", At: "t2"}, "api": {Commit: "aaa + uncommitted", At: "t1"}}},
+			want: &dashSandbox{ID: "e1", State: "created", Expires: "2026-10-22T10:00:00Z", URL: "https://e1-web.example.test", Label: "full",
+				Deployed: []dashSandboxDeploy{{App: "api", Commit: "aaa + uncommitted", At: "t1"}, {App: "web", Commit: "bbb", At: "t2"}}}},
+		{name: "no build yet, script url dropped", in: &ledgerSandbox{ID: "e2", State: "creating", ConsoleURL: "javascript:alert(1)"},
+			want: &dashSandbox{ID: "e2", State: "creating", Deployed: []dashSandboxDeploy{}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := sandboxOf(ledgerTicket{Key: "PROJ-1", Sandbox: c.in}); !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("sandboxOf = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

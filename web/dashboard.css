@@ -543,6 +543,9 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .dd-err .tbtn { margin-left: 8px; }
 .dd-bad { color: var(--err); }
 .dd-warn { color: var(--warn); }
+.dd-sandbox[data-tone="ok"] { color: var(--ok-text); }
+.dd-sandbox[data-tone="warn"] { color: var(--warn); }
+.dd-sandbox[data-tone="bad"] { color: var(--err); }
 .dd-tried { color: var(--text-dim); }
 .dd-tried .dash-time { color: inherit; font-size: inherit; }
 .dd-file { color: var(--text-dimmer); font: 11.5px var(--code-font); font-weight: 400; }

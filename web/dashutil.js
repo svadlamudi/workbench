@@ -2641,6 +2641,25 @@ Object.assign(dashutil, (() => {
         (w && w.kept ? `; the lock was taken from it, and its place is kept until ${at(w.kept)} for its session to wait again` : note ? '; ' + note : '') };
   }
 
+  // sandboxMark is a ticket's sandbox flag on its Board card, the ticket's own ephemeral environment as
+  // the ticket tool last read it: {tone, text, tip}, tone ok while it is up, warn when it expires within
+  // SANDBOX_SOON_MS or its state is unknown, bad once it failed, is gone or ran out, and '' while it is
+  // being made; null for a ticket without one.
+  const SANDBOX_SOON_MS = 24 * 3600 * 1000;
+  const SANDBOX_STATES = { created: ['up', 'ok'], creating: ['being made', ''], error: ['failed', 'bad'], gone: ['gone (expired or deleted)', 'bad'], deleted: ['deleted', 'bad'] };
+  function sandboxMark(t, now = Date.now()) {
+    const s = t && t.sandbox;
+    if (!s || !str(s.id)) return null;
+    const exp = Date.parse(str(s.expires)), [word, base] = SANDBOX_STATES[str(s.state)] || [str(s.state) || 'state unknown', 'warn'];
+    let tone = base, when = '';
+    if (!Number.isNaN(exp) && exp <= now) [tone, when] = ['bad', `, ran out ${ago(s.expires, now)}`];
+    else if (!Number.isNaN(exp)) [tone, when] = [tone !== 'bad' && exp - now < SANDBOX_SOON_MS ? 'warn' : tone, `, expires ${ago(s.expires, now)} (${clockAt(s.expires, now)})`];
+    const builds = list(s.deployed).filter(d => d && str(d.app)).map(d => `${d.app}${str(d.commit) ? ' ' + d.commit : ''}`);
+    return { tone, text: str(s.id),
+      tip: `Sandbox ${s.id}${str(s.label) ? ` (${s.label})` : ''}: ${word}${when}\n` + (builds.length ? 'Runs ' + builds.join(', ') : 'Runs none of its builds yet') +
+        (str(s.url) ? '\n' + s.url : '') };
+  }
+
   // HOLDER says how the session of the lock's holder stands, by its display state (dashutil's, gone
   // when its ticket has no live Claude session): the words and their tone, which says how much it
   // holds the others up.
@@ -2839,7 +2858,7 @@ Object.assign(dashutil, (() => {
     return { tone, text: `${str(n && n.ticket)} · ${who}: ${str(n && n.detail)}${when ? ` (${when})` : ''}` };
   }
 
-  return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, parkOutcome, parkText,
+  return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, sandboxMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, parkOutcome, parkText,
     resumeText, queueOutcome, removeText, stepPlace, dropPlace, noticeLine };
 })());
 

@@ -68,6 +68,7 @@ type ledgerTicket struct {
 	Repos     map[string]ledgerRepo    `json:"repos"`
 	Sessions  map[string]ledgerSession `json:"sessions"` // never pruned, so no proof of liveness
 	Deploy    map[string]*ledgerDeploy `json:"deploy"`   // by the dev env's name
+	Sandbox   *ledgerSandbox           `json:"sandbox"`  // the ticket's own ephemeral environment, while it has one
 	CI        string                   `json:"ci"`       // the worst of the PRs' checks; "unknown" when gh failed
 	Refreshed string                   `json:"refreshed"`
 	JiraSync  *jiraSync                `json:"jira_sync"`
@@ -77,6 +78,24 @@ type ledgerTicket struct {
 type ledgerDeploy struct {
 	Apps []string `json:"apps"`
 	At   string   `json:"at"`
+}
+
+// ledgerSandbox is the ticket's own ephemeral environment, which the ticket tool makes, deploys to
+// and deletes, so that the ticket needs no dev env lock: its id, its state and expiry as the tool last
+// read them, its web console, a label the tool gives it (how it was made), and the ticket's builds on
+// it by app.
+type ledgerSandbox struct {
+	ID         string                         `json:"id"`
+	State      string                         `json:"state"`
+	Expires    string                         `json:"expires"`
+	ConsoleURL string                         `json:"console_url"`
+	Label      string                         `json:"label"`
+	Deployed   map[string]ledgerSandboxDeploy `json:"deployed"`
+}
+
+type ledgerSandboxDeploy struct {
+	Commit string `json:"commit"`
+	At     string `json:"at"`
 }
 
 type ledgerRepo struct {
