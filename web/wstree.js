@@ -40,9 +40,12 @@
 
   el.setAttribute('data-own-keys', ''); // app shortcuts would act on the editor
   el.setAttribute('aria-label', 'Workspaces');
+  // The Tree, the leftmost pane, wears the app's logo, which the top bar then leaves out (overview.css)
+  const logoEl = $('#topbar .logo');
+  const LOGO = logoEl ? logoEl.outerHTML : '';
   el.innerHTML = `<div class="wn-pane">
       <div class="wn-head">
-        <span class="wn-title">Workspaces</span><span class="spacer"></span>
+        ${LOGO}<span class="wn-title">Workspaces</span><span class="spacer"></span>
         <button class="icon-btn" data-act="new-group" title="New Group: drag workspaces into it">${ICON_GROUP}</button>
         <button class="icon-btn" data-act="add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>
         <button class="icon-btn" data-act="settings" title="Settings: how to navigate the workspaces, the theme">${ICON_GEAR}</button>
@@ -53,6 +56,7 @@
       <div class="wn-body" role="tree" aria-label="Workspaces"></div>
     </div>
     <div class="wn-rail">
+      ${LOGO}
       <button class="icon-btn" data-act="fold" title="Unfold the pane (Ctrl+Alt+W)">${ICON_UNFOLD}</button>
       <button class="icon-btn wn-rdash" data-act="dash" title="Dashboard">${ICON_HOME}<span class="ws-badge hidden"></span></button>
       <span class="wn-rneeds hidden" data-act="fold"></span>

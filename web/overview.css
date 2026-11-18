@@ -120,6 +120,9 @@
 #wsnav.folded .wn-pane, #wsnav:not(.folded) .wn-rail, #wsnav.folded .wn-resize { display: none; }
 .wn-head { flex: none; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--divider); background: var(--toolbar-bg); }
 .wn-title { font-weight: 600; color: var(--text-strong); white-space: nowrap; }
+.wn-head .logo { margin: 0 8px 0 0; }
+.wn-rail .logo { margin: 1px 0 4px; }
+#app.nav-tree #topbar .logo { display: none; }
 .wn-dash { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; margin: 6px 6px 2px; padding: 0 8px; border-radius: 6px; color: var(--text); cursor: pointer; outline: none; }
 .wn-dash svg { flex: none; color: var(--text-dim); }
 .wn-dash .ws-badge { margin-left: auto; }

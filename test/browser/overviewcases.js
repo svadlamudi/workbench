@@ -149,6 +149,9 @@
       await until(() => tree().length === 2);
       check('the Tree: the side pane in place of the strip', [shown($1('#wsnav')), shown($1('#wsbar')), $1('#wsbar').offsetHeight, $1('#wsnav').offsetWidth, $1('#wsnav').getBoundingClientRect().top, $1('#topbar').getBoundingClientRect().left === $1('#wsnav').getBoundingClientRect().right],
         [true, false, 0, 280, 0, true]);
+      const drawn = el => !!el && el.getClientRects().length > 0;
+      const logos = () => [drawn($1('#topbar .logo')), drawn($1('#wsnav .wn-head .logo')), drawn($1('#wsnav .wn-rail .logo'))];
+      check('the logo moves from the top bar to the Tree\'s head', logos(), [false, true, false]);
       check('it lists the groups, then Ungrouped; the current workspace\'s row lit', [tree(), row(P.a12).classList.contains('active'), $1('#wsnav .wn-dash').classList.contains('active')],
         [[['Exports', false, ['ACME-12']], ['Ungrouped', false, ['web', 'nt-tidy-docs', 'ACME-14']]], true, false]);
       check('a row tells its state and its ask', [row(P.a12).querySelector('.wn-you').textContent, row(P.a12).querySelector('.wn-ask').textContent, !!row(P.a14).querySelector('.wn-you')], ['Needs you', 'Retry the export uploads', false]);
@@ -183,6 +186,7 @@
       $1('#wsnav .wn-head [data-act="fold"]').click();
       check('its fold button folds it to a rail, kept for the next page', [$1('#wsnav').classList.contains('folded'), $1('#wsnav').offsetWidth, shown($1('#wsnav .wn-rail')), shown($1('#wsnav .wn-pane')), localStorage.getItem('cb.ws.navShut'), $1('#wsnav .wn-rneeds').textContent],
         [true, 40, true, false, 'true', '2']);
+      check('folded, the logo heads the rail', [logos(), $1('#wsnav .wn-rail').firstElementChild.classList.contains('logo')], [[false, false, true], true]);
       key('KeyW', { ctrlKey: true, altKey: true });
       check('Ctrl+Alt+W unfolds it, the filter focused', [$1('#wsnav').classList.contains('folded'), $1('#wsnav').offsetWidth, document.activeElement === filter], [false, 280, true]);
 
@@ -217,6 +221,7 @@
       $1('.st-dialog .st-done').click();
       check('Settings back to Tabs: the strip again, the pane gone, the workspaces open in the Tree have tabs', [CB.ws.nav(), shown($1('#wsnav')), shown($1('#wsbar')), strip(), !!$1('.st-dialog')],
         ['tabs', false, true, ['nt-tidy-docs', 'chip:Exports', 'ACME-12 [g]', 'ACME-14', 'web'], false]);
+      check('back to Tabs, the logo is the top bar\'s again', logos(), [true, false, false]);
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;
