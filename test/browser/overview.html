@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the workspace overview, in a browser</title>
+<!-- The browser test of the workspace overview and the workspace groups (run.mjs runs it in headless
+     Chrome): web/index.html's own head, markup and scripts, read from the file as the app ships them
+     and written in here, on a stand-in server (overviewstub.js: two ticket spaces, a no-ticket space
+     and a plain project, with their sessions) and the state a reload of a page left on the Grid
+     starts from. overviewcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/overviewcases.js"></script>
+</body></html>

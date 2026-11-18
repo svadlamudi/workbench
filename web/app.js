@@ -2452,7 +2452,8 @@ function runChord(e) {
 
 // dashShown reports whether the dashboard covers the workspace: keys typed then are not the hidden
 // editor's, wherever the focus went (a click on the tab strip, a redrawn board).
-const dashShown = () => !$('#dash').classList.contains('hidden');
+// The workspace overview (overview.js) covers the workspace as the dashboard does: its keys are its own
+const dashShown = () => !$('#dash').classList.contains('hidden') || !!(CB.overview && CB.overview.view());
 
 // escapeKey closes what Esc closes outside the editors, the innermost first: a menu, a dialog, the
 // bottom panel, the highlighted lines; then the editor has the keyboard again.

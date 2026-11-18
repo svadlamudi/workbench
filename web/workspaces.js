@@ -1,6 +1,9 @@
 'use strict';
 // workspaces.js: the workspace tab strip (#wsbar). Every open workspace is a tab; switching tabs
 // switches the project (cb:project keeps the strip in step), and CB.ws is the API for other scripts.
+// Before the Dashboard's tab come the overview's, Grid and Tree (overview.js draws them). Tabs can be
+// put in groups (wsgrouputil): a coloured chip before a group's tabs, which a click collapses, and
+// the Tree groups the workspaces the same way; CB.ws.groups changes them and cb:ws-groups tells.
 // A ticket's space whose stack has groups (<spaces>/<KEY>-stack/<group>, each a project of its own,
 // its stack field naming the space) shows them in its tab: the tab's stack chip switches the whole
 // workspace to a group, the group's project showing under the space's tab, and back. Groups are
@@ -8,6 +11,9 @@
 
 (() => {
   const DASH = '#dashboard';
+  const VIEWS = ['#grid', '#tree']; // the overview's tabs, before the Dashboard's
+  const cover = id => id === DASH || VIEWS.includes(id); // a tab showing over the workspace
+  const G = wsgrouputil;
   const FAST_POLL = 5000;  // how often the project list reloads while a ticket session creates a workspace
   const SLOW_POLL = 10000; // and otherwise while the page shows, as often as the server discovers projects
   const NONE_GRACE = 8000; // how long a new pending tab waits for the dashboard to see its session and its ticket
@@ -25,6 +31,9 @@
   const ICON_PR = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><path d="M4.5 5v6M11.5 11V6.5a2 2 0 00-2-2H7.5M9 3l-1.5 1.5L9 6"/></svg>';
   const ICON_MAIN = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>';
   const ICON_BROOM = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 2.3L8.9 7.6"/><path d="M5.6 6.6l4.6 3.3-1.6 3.8c-2 .2-4.4-1.1-6.1-3.2z"/><path d="M5 12.2l1.4-1.6M7.2 13.4l.9-1.9"/></svg>';
+  const ICON_GRID = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>';
+  const ICON_TREE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="4" height="3" rx=".8"/><rect x="9" y="6.5" width="5" height="3" rx=".8"/><rect x="9" y="11" width="5" height="3" rx=".8"/><path d="M4 5v7.5h5M4 8h5"/></svg>';
+  const ICON_GROUP = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><rect x="1.5" y="4" width="13" height="8.5" rx="2"/><path d="M4.5 4V2.8h7V4" stroke-linecap="round"/></svg>';
   const ICON_PULL = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.5v7M5 6.8L8 9.8l3-3M3.5 13h9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // A page opened on a deep link shows its project. Otherwise the tab shown before returns: the URL
@@ -33,7 +42,9 @@
   const bootLink = !(nav && (nav.type === 'reload' || nav.type === 'back_forward')) && /(^#|&)(p|f|tour)=/.test(location.hash);
 
   let open = wbutil.cleanTabs(store.get('ws.open', [])); // [{path, key?, stack?}] in strip order
-  let shown = wbutil.storedShown(store.get('ws.active', null), DASH); // the highlighted tab: DASH or a path
+  const storedActive = store.get('ws.active', null);
+  let shown = VIEWS.includes(storedActive) ? storedActive : wbutil.storedShown(storedActive, DASH); // the highlighted tab: DASH, a view of VIEWS or a path
+  let groups = G.clean(store.get('ws.groups', [])); // the workspace groups, wsgrouputil's
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
   let tabs = [];        // open, matched with S.projects (wbutil.reconcileTabs)
@@ -58,10 +69,13 @@
   const stackInfo = new Map();     // space path → {at, groups: Map(id → group), ask}: GET /api/stacks's answer
 
   const bar = $('#wsbar');
-  bar.innerHTML = `<div class="ws-tab ws-dash" data-ws="${DASH}">${ICON_HOME}<span class="ws-name">Dashboard</span><span class="ws-badge hidden"></span></div>`
+  bar.innerHTML = `<div class="ws-tab ws-view" data-ws="#grid" title="Grid: every workspace as a card, what it was asked and where it is at">${ICON_GRID}</div>`
+    + `<div class="ws-tab ws-view" data-ws="#tree" title="Tree: the workspaces in their groups">${ICON_TREE}</div>`
+    + `<div class="ws-tab ws-dash" data-ws="${DASH}">${ICON_HOME}<span class="ws-name">Dashboard</span><span class="ws-badge hidden"></span></div>`
     + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="All Workspace Tabs">${ICON_MORE}</button>`
     + `<button class="ws-add" data-menu title="Open a workspace, start a ticket session or a terminal, pick the theme">${ICON_PLUS}</button>`;
   const strip = $('.ws-tabs', bar), dashTab = $('.ws-dash', bar), badge = $('.ws-badge', bar), more = $('.ws-more', bar);
+  const viewTabs = [...bar.querySelectorAll('.ws-view')];
 
   const tilde = p => p.replace(/^\/(Users|home)\/[^/]+/, '~');
   const tab = path => tabs.find(t => t.path === path);
@@ -71,7 +85,7 @@
   // groupsOf are the projects of a space's stack groups, in order
   const groupsOf = path => wbutil.stackGroups(S.projects, path);
   // homeOf is the tab a path of a stack belongs in (wbutil.stackHome), null for another path
-  const homeOf = path => (path && path !== DASH ? wbutil.stackHome(path, S.projects) : null);
+  const homeOf = path => (path && !cover(path) ? wbutil.stackHome(path, S.projects) : null);
   const tabPath = path => { const h = homeOf(path); return h ? h.parent : path; };
 
   // reconcile folds the tabs of stack groups into their space's tab and matches the tabs with the
@@ -80,7 +94,7 @@
     const cur = homeOf(current), sh = homeOf(shown);
     if (cur) current = cur.parent;
     if (sh) shown = sh.parent;
-    open = wbutil.foldStacks(open, S.projects);
+    open = G.together(wbutil.foldStacks(open, S.projects), groups);
     tabs = wbutil.reconcileTabs(open, S.projects);
     if (loaded) open = wbutil.storedTabs(tabs);
     const now = Date.now();
@@ -121,10 +135,11 @@
   function render() {
     const waiting = dash ? (Array.isArray(dash.sessions) ? dash.sessions : []).filter(s => s && s.state === 'waiting').length : 0;
     dashTab.classList.toggle('active', shown === DASH);
+    for (const v of viewTabs) v.classList.toggle('active', shown === v.dataset.ws);
     dashTab.title = waiting ? `Dashboard: ${waiting} session${waiting === 1 ? ' waits' : 's wait'} for you` : 'Dashboard: all sessions and tickets';
     badge.textContent = waiting || '';
     badge.classList.toggle('hidden', !waiting);
-    const html = tabs.map(tabHTML).join('');
+    const html = G.layout(tabs.map(t => t.path), groups, shown).map(it => (it.chip ? chipHTML(it.chip, it.paths) : tabHTML(tab(it.path), it))).join('');
     if (html !== lastHTML) {
       const left = strip.scrollLeft;
       strip.innerHTML = lastHTML = html;
@@ -133,7 +148,7 @@
     if (shown !== revealed) { // bring a newly shown tab into view, clear of the edge fades, leaving manual scrolling alone otherwise
       revealed = shown;
       const el = [...strip.children].find(c => c.dataset.ws === shown);
-      if (el) {
+      if (el && !el.classList.contains('ws-hidden')) {
         const er = el.getBoundingClientRect(), sr = strip.getBoundingClientRect();
         if (er.left < sr.left + FADE) strip.scrollLeft -= sr.left + FADE - er.left;
         else if (er.right > sr.right - FADE) strip.scrollLeft += er.right - sr.right + FADE;
@@ -153,7 +168,7 @@
   // statusOf is a tab's session state (wbutil.workspaceStatus), of its space and its stack's groups.
   const statusOf = t => wbutil.aggregate([t.path, ...groupsOf(t.path).map(p => p.path)].map(path => wbutil.workspaceStatus(dash, { path, key: t.key })));
 
-  function tabHTML(t) {
+  function tabHTML(t, at = {}) {
     const st = loaded ? statusOf(t) : '';
     const title = wbutil.ticketTitle(dash, t.key);
     const n = counts.get(t.path);
@@ -161,7 +176,10 @@
     if (loaded && t.state !== 'open') cls.push('ws-' + look(t));
     if (t.path === shown) cls.push('active');
     if (t.path === dragging) cls.push('dragging');
-    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}" title="${esc(tip(t, st, title, n))}">`
+    if (at.group) cls.push('ws-ingroup');
+    if (at.last) cls.push('ws-glast');
+    if (at.hidden) cls.push('ws-hidden');
+    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}"${at.group ? ` data-gc="${at.group.color}"` : ''} title="${esc(tip(t, st, title, n))}">`
       + (st ? `<span class="ws-dot ${st}"></span>` : '')
       + `<span class="ws-name">${esc(t.key || t.name)}</span>`
       + (t.state === 'open' ? stackChip(t) : '')
@@ -170,6 +188,18 @@
       + (title ? `<span class="ws-title">${esc(title)}</span>` : '')
       + (n ? `<span class="ws-count">${n.toLocaleString()}</span>` : '')
       + `<span class="ws-close" title="Close Tab (its sessions keep running)">${ICON_X}</span></div>`;
+  }
+
+  // chipHTML is a group's chip before its tabs: its name, and while it is collapsed how many tabs it
+  // holds and the dot of the state most worth a look among them.
+  function chipHTML(g, paths) {
+    const st = loaded ? wbutil.aggregate(paths.map(p => tab(p)).filter(Boolean).map(statusOf)) : '';
+    const n = paths.length;
+    const title = `${g.name}: ${n} tab${n === 1 ? '' : 's'}${st ? `, sessions ${st === 'turn' ? 'your turn' : st}` : ''}\nClick to ${g.collapsed ? 'expand' : 'collapse'}; right-click to rename, recolour or ungroup`;
+    return `<div class="ws-gchip${g.collapsed ? ' shut' : ''}" data-gchip="${g.id}" data-gc="${g.color}" title="${esc(title)}">`
+      + `<span class="ws-gname">${esc(g.name)}</span>`
+      + (g.collapsed ? `${st ? `<span class="ws-dot ${st}"></span>` : ''}<span class="ws-gcount">${n}</span>` : '')
+      + '</div>';
   }
 
   function tip(t, st, title, n) {
@@ -487,9 +517,17 @@
     if (on && !d.contains(document.activeElement)) d.focus({ preventScroll: true });
   }
 
+  // setOverview shows the overview's Grid or Tree over the workspace (overview.js), or hides it (null).
+  function setOverview(view) {
+    if (!CB.overview) return;
+    if (view) callOut('overview', 'show', view.slice(1)); else callOut('overview', 'hide');
+  }
+
+  // setShown highlights a tab and shows what it covers the workspace with. The cover going hides
+  // first, so the one coming leaves the editor inert.
   function setShown(id) {
     shown = id;
-    setDash(id === DASH);
+    if (VIEWS.includes(id)) { setDash(false); setOverview(id); } else { setOverview(null); setDash(id === DASH); }
     persist(); render(); syncWait(); announce();
   }
 
@@ -504,10 +542,10 @@
   // activate shows a tab: the dashboard over the current workspace, or a workspace, switching to its
   // project (a pending or gone workspace has none to switch to).
   async function activate(id) {
-    const t = id === DASH ? null : tab(id);
-    if (id !== DASH && (!t || !loaded)) return;
+    const t = cover(id) ? null : tab(id);
+    if (!cover(id) && (!t || !loaded)) return;
     booting = false; restoreTo = null;
-    if (!t) { setShown(DASH); return; }
+    if (!t) { setShown(id); return; }
     current = t.path;
     setShown(t.path);
     if (t.state === 'open') { if (target(t) !== S.pid) await switchTo(target(t)); }
@@ -564,11 +602,15 @@
       if (!moved && Math.abs(ev.clientX - x0) < 5) return;
       if (!moved) { moved = true; dragging = path; document.body.classList.add('ws-dragging'); }
       // The tab goes before the first other tab whose middle is right of the pointer
-      const others = [...strip.children].filter(el => el.dataset.ws !== path);
-      let i = others.findIndex(el => { const r = el.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
+      // Hidden tabs (of a collapsed group) have no width, so the pointer is never left of them. A
+      // tab keeps its group: it moves within it, and the others move around the group as a whole.
+      const others = [...strip.querySelectorAll('.ws-tab')].filter(el => el.dataset.ws !== path);
+      let i = others.findIndex(el => { const r = el.getBoundingClientRect(); return r.width > 0 && ev.clientX < r.left + r.width / 2; });
       if (i < 0) i = others.length;
-      const next = wbutil.placeTab(open, path, i);
-      if (next.some((t, k) => t.path !== open[k].path)) { open = next; reconcile(); }
+      const placed = wbutil.placeTab(open, path, i);
+      const ordered = G.order(groups, placed.map(t => t.path));
+      const next = G.together(placed, ordered);
+      if (next.some((t, k) => t.path !== open[k].path)) { groups = ordered; open = next; reconcile(); }
       render();
     };
     const up = () => {
@@ -577,7 +619,7 @@
       if (!moved) return;
       dragging = null;
       document.body.classList.remove('ws-dragging');
-      persist(); render();
+      saveGroups(groups);
     };
     addEventListener('mousemove', move);
     addEventListener('mouseup', up);
@@ -639,7 +681,9 @@
   // openTabsMenu lists every tab, for picking one the strip has scrolled out of view.
   function openTabsMenu(anchor) {
     const check = id => `<span class="mcheck">${id === shown ? '✓' : ''}</span>`;
-    const items = [{ html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
+    const items = [{ html: `${check('#grid')}<span class="ws-mi">${ICON_GRID}</span><span>Grid</span>`, action: () => { activate('#grid'); } },
+      { html: `${check('#tree')}<span class="ws-mi">${ICON_TREE}</span><span>Tree</span>`, action: () => { activate('#tree'); } },
+      { html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
     for (const t of tabs) {
       const st = loaded ? statusOf(t) : '', title = wbutil.ticketTitle(dash, t.key);
       items.push({
@@ -664,12 +708,113 @@
       items.push({ html: mi(ICON_BROOM, 'Clean Up…'), title: `End ${key}'s sessions and jobs, then remove its workspace (${wbprofile.get().tool} clean); shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
     }
     if (items.length) items.push('sep');
+    items.push(...groupItems([path], el));
+    items.push('sep');
     items.push({ html: '<span class="mcheck"></span><span>Close Tab</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
     if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close Other Tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });
     if (right.length) items.push({ html: '<span class="mcheck"></span><span>Close Tabs to the Right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) });
     if ((askSpaces.get(path) || {}).kind === 'review') items.push('sep', { html: mi(ICON_PR, 'Run Reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, action: () => callAsk('runReviewer', path) });
     if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean Up Space…</span>', title: 'Remove its worktrees and its folder; the clones stay', action: () => callAsk('cleanUp', path) });
     showMenu(el, items);
+  }
+
+  // ---- groups
+
+  // saveGroups keeps changed groups, puts each group's tabs together, and tells cb:ws-groups.
+  function saveGroups(next) {
+    groups = G.clean(next);
+    store.set('ws.groups', groups);
+    reconcile(); persist(); render();
+    emit('ws-groups', { groups: groups.map(g => ({ ...g, paths: [...g.paths] })) });
+  }
+
+  const swatch = c => `<span class="ws-swatch" data-gc="${c}"></span>`;
+
+  // groupItems are the menu items putting workspaces in a group: Add to Group ▸ (a new one or any
+  // other), and Remove from Group while they are in one. anchor is where the submenu shows.
+  function groupItems(paths, anchor) {
+    const ins = paths.map(p => G.groupOf(groups, p)), in1 = ins[0], same = ins.every(g => g === in1);
+    const items = [{ html: mi(ICON_GROUP, same && in1 ? 'Move to Group' : 'Add to Group', '▸'), title: 'Put it in a group: its tabs sit together behind the group\'s chip, and the Tree shows it there', action: () => { addToGroupMenu(paths, anchor); return true; } }];
+    if (ins.some(Boolean)) items.push({ html: mi('', same && in1 ? `Remove from ${esc(in1.name)}` : 'Remove from Group'), action: () => { saveGroups(G.unassign(groups, paths)); } });
+    return items;
+  }
+
+  // addToGroupMenu lists New Group… and each group, in place of the menu that offered it.
+  function addToGroupMenu(paths, anchor) {
+    const cur = G.groupOf(groups, paths[0]);
+    const items = [{ html: mi(ICON_GROUP + '', 'New Group…'), title: 'Name a new group and pick its colour', action: () => { editGroup(null, paths); } }];
+    if (groups.length) items.push('sep');
+    for (const g of groups) items.push({
+      html: `<span class="mcheck">${cur && cur.id === g.id && paths.every(p => g.paths.includes(p)) ? '✓' : ''}</span><span class="ws-mi">${swatch(g.color)}</span><span>${esc(g.name)}</span>`,
+      action: () => { saveGroups(G.assign(groups, g.id, paths)); },
+    });
+    showMenu(anchor, items);
+  }
+
+  // chipMenu is a group chip's right-click menu.
+  function chipMenu(el) {
+    const g = G.byId(groups, el.dataset.gchip);
+    if (!g) return;
+    const tabbed = open.map(t => t.path).filter(p => g.paths.includes(p));
+    showMenu(el, [
+      { html: mi('', 'Rename…'), action: () => { editGroup(g.id); } },
+      { html: mi(swatch(g.color), 'Colour', '▸'), action: () => { colourMenu(g.id, el); return true; } },
+      { html: mi('', g.collapsed ? 'Expand' : 'Collapse'), title: 'Click the chip to do the same', action: () => { saveGroups(G.setCollapsed(groups, g.id, !g.collapsed)); } },
+      'sep',
+      { html: mi('', 'Show in Tree'), action: () => { activate('#tree'); } },
+      { html: mi('', 'Close Group\'s Tabs'), title: 'Their sessions keep running; the group stays, in the Tree', action: () => closeTabs(tabbed, null) },
+      { html: mi('', 'Ungroup'), title: 'The group goes; its workspaces stay', action: () => { saveGroups(G.remove(groups, g.id)); } },
+    ]);
+  }
+
+  // colourMenu picks a group's colour.
+  function colourMenu(id, anchor) {
+    const g = G.byId(groups, id);
+    if (!g) return;
+    showMenu(anchor, G.COLORS.map(c => ({ html: `<span class="mcheck">${c === g.color ? '✓' : ''}</span><span class="ws-mi">${swatch(c)}</span><span>${c[0].toUpperCase() + c.slice(1)}</span>`, action: () => { saveGroups(G.recolor(groups, id, c)); } })));
+  }
+
+  // editGroup asks a group's name and colour: a new group's (id null) for paths, or group id's.
+  // Resolves to the group's id, null when cancelled.
+  function editGroup(id, paths = []) {
+    const g = id ? G.byId(groups, id) : null;
+    if (id && !g) return Promise.resolve(null);
+    const back = $('#modalBack');
+    const m = document.createElement('div');
+    m.className = 'modal ws-gdialog';
+    let color = g ? g.color : G.nextColor(groups);
+    m.innerHTML = `<div class="form"><h2>${g ? 'Edit Group' : 'New Group'}</h2>
+      <label>Name</label><input class="ws-gin" spellcheck="false" maxlength="${G.MAX_NAME}" autocomplete="off" value="${esc(g ? g.name : G.nextName(groups))}">
+      <label>Colour</label><div class="ws-gcolors">${G.COLORS.map(c => `<button type="button" class="ws-gcolor" data-gc="${c}" title="${c}"></button>`).join('')}</div>
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">${g ? 'Save' : 'Create'}</button></div></div>`;
+    document.body.appendChild(m); back.classList.remove('hidden');
+    const input = $('.ws-gin', m), was = document.activeElement;
+    const paint = () => { for (const b of m.querySelectorAll('.ws-gcolor')) b.classList.toggle('on', b.dataset.gc === color); };
+    paint();
+    return new Promise(resolve => {
+      const done = res => {
+        m.remove(); back.classList.add('hidden'); back.onclick = null;
+        if (was && was.focus) was.focus({ preventScroll: true });
+        resolve(res);
+      };
+      const ok = () => {
+        const name = input.value.trim();
+        if (!name) { input.focus(); return; }
+        if (g) { saveGroups(G.recolor(G.rename(groups, g.id, name), g.id, color)); done(g.id); return; }
+        const made = G.create(groups, { name, color }, paths);
+        saveGroups(made.groups);
+        done(made.id);
+      };
+      back.onclick = () => done(null);
+      $('.cancel', m).onclick = () => done(null);
+      $('.ok', m).onclick = ok;
+      $('.ws-gcolors', m).addEventListener('click', e => { const b = e.target.closest('.ws-gcolor'); if (b) { color = b.dataset.gc; paint(); } });
+      m.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } else if (e.key === 'Escape') { e.preventDefault(); done(null); }
+        e.stopPropagation();
+      });
+      input.focus(); input.select();
+    });
   }
 
   // ticketDetails shows a workspace and its ticket's details, the right panel's Ticket tab, which the
@@ -685,18 +830,26 @@
     const el = e.target.closest('.ws-tab');
     if (!el) return;
     const id = el.dataset.ws;
-    if (e.button === 1) { e.preventDefault(); if (id !== DASH) close(id); return; }
+    if (e.button === 1) { e.preventDefault(); if (!cover(id)) close(id); return; }
     if (e.button !== 0) return;
     if (e.target.closest('.ws-close')) { close(id); return; }
     if (e.target.closest('.ws-stack')) return; // its click shows the tab and its stack menu
-    if (id === DASH) e.preventDefault(); // the click would take back the focus the board gets
+    if (cover(id)) e.preventDefault(); // the click would take back the focus the board gets
     activate(id);
-    if (id !== DASH) dragTab(e, id);
+    if (!cover(id)) dragTab(e, id);
+  });
+  strip.addEventListener('mousedown', e => {
+    const chip = e.target.closest('.ws-gchip');
+    if (!chip || e.button !== 0) return;
+    const g = G.byId(groups, chip.dataset.gchip);
+    if (g) saveGroups(G.setCollapsed(groups, g.id, !g.collapsed));
   });
   bar.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
   bar.addEventListener('contextmenu', e => {
+    const chip = e.target.closest('.ws-gchip');
+    if (chip) { e.preventDefault(); chipMenu(chip); return; }
     const el = e.target.closest('.ws-tab');
-    if (!el || el.dataset.ws === DASH) return;
+    if (!el || cover(el.dataset.ws)) return;
     e.preventDefault();
     tabMenu(el);
   });
@@ -782,11 +935,11 @@
     booting = false;
     const want = restoreTo, p = proj(), home = p && homeOf(p.path), at = p ? (home ? home.parent : p.path) : null;
     restoreTo = null;
-    const t = want && want !== DASH ? tab(want) : null;
-    if (want === DASH) {
+    const t = want && !cover(want) ? tab(want) : null;
+    if (cover(want)) {
       current = at && isOpen(at) ? at : null;
       if (current && home) setStackOf(current, home.group);
-      setShown(DASH);
+      setShown(want);
     } else if (t && (t.state !== 'open' || !p || target(t) !== p.id)) activate(t.path);
     else if (p) { addTab(at); if (home) setStackOf(at, home.group); current = at; setShown(at); }
     else setShown(DASH);
@@ -794,15 +947,15 @@
 
   // The dashboard comes back as soon as the profile is in (cb:profile), which its views are drawn by,
   // still before the first project loads, so the editor doesn't flash first
-  CB.on('profile', () => { if (booting && restoreTo === DASH) setDash(true); });
+  CB.on('profile', () => { if (booting && restoreTo === DASH) setDash(true); if (booting && VIEWS.includes(restoreTo)) setOverview(restoreTo); });
 
   CB.chords.push({
     match: e => e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal'),
-    run: e => { const id = wbutil.cycle([DASH, ...open.map(t => t.path)], shown, e.code === 'BracketRight' ? 1 : -1); if (id) activate(id); },
+    run: e => { const id = wbutil.cycle([...VIEWS, DASH, ...open.map(t => t.path)], shown, e.code === 'BracketRight' ? 1 : -1); if (id) activate(id); },
   });
   CB.chords.push({
     match: e => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal')
-      && shown !== DASH && !!current && groupsOf(current).length > 0,
+      && !cover(shown) && !!current && groupsOf(current).length > 0,
     run: e => { stepStack(e.code === 'BracketRight' ? 1 : -1); },
   });
   CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace tab'], ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running'],
@@ -887,6 +1040,41 @@
     stepStack: dir => stepStack(dir < 0 ? -1 : 1),
     // showDashboard shows the Dashboard's tab, as a click on it does.
     showDashboard: () => { activate(DASH); },
+    // showOverview shows the overview's Grid ('grid') or Tree ('tree') tab.
+    showOverview: view => { activate(view === 'tree' ? '#tree' : '#grid'); },
+    // shown is the tab highlighted: '#grid', '#tree', '#dashboard' or a workspace path.
+    shown: () => shown,
+    // changed is how many files a workspace's Changes list last held, null before it loaded.
+    changed: path => (counts.has(path) ? counts.get(path) : null),
+    // dashData is the dashboard's last data (cb:dashboard), null before the first.
+    dashData: () => dash,
+    // groups are the workspace groups (wsgrouputil): list() copies them; the rest change them,
+    // which cb:ws-groups tells. edit asks a name and colour, of a new group for paths (id null) or
+    // of group id, and resolves to its id, null when cancelled.
+    groups: {
+      list: () => groups.map(g => ({ ...g, paths: [...g.paths] })),
+      edit: (id, paths = []) => editGroup(id || null, Array.isArray(paths) ? paths : []),
+      assign: (id, paths, before = null) => saveGroups(G.assign(groups, id, paths, before)),
+      unassign: paths => saveGroups(G.unassign(groups, paths)),
+      remove: id => saveGroups(G.remove(groups, id)),
+      move: (id, index) => saveGroups(G.move(groups, id, index)),
+      setCollapsed: (id, on) => saveGroups(G.setCollapsed(groups, id, on)),
+      // menuItems are the Add to Group ▸ / Remove from Group items for paths (a menu's anchor).
+      menuItems: (paths, anchor) => groupItems(paths, anchor),
+      // colourMenu shows the colours for group id below anchor.
+      colourMenu: (id, anchor) => colourMenu(id, anchor),
+      // openAll gives each workspace of group id a tab, showing the first.
+      openAll(id) {
+        const g = G.byId(groups, id);
+        const ps = g ? g.paths.filter(p => isOpen(p) || S.projects.some(x => x.path === p)) : [];
+        ps.forEach((p, i) => CB.ws.open(p, { activate: i === 0 }));
+      },
+      // closeTabs closes the tabs of group id's workspaces; their sessions keep running.
+      closeTabs(id) {
+        const g = G.byId(groups, id);
+        if (g) closeTabs(open.map(t => t.path).filter(p => g.paths.includes(p)), null);
+      },
+    },
     // isTask reports whether a workspace is a task space, its root holding TASK.md: its tab has the
     // task mark, and the first time it shows the right panel opens on its agent (app.js).
     isTask: path => taskSpaces.has(path),

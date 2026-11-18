@@ -97,12 +97,16 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 /* The dashboard has no status bar: the board, the right panel and its strip reach the bottom */
 #app.dash-on { grid-template-rows: 32px 40px minmax(0, 1fr) 0; }
 #app.dash-on > #statusbar { display: none; }
+#app.ov-on { grid-template-rows: 32px 40px minmax(0, 1fr) 0; }
+#app.ov-on > #statusbar { display: none; }
 
 /* ---------- workspace strip and dashboard (styled in workbench.css and dashboard.css) ---------- */
 #wsbar { grid-area: wsbar; display: flex; align-items: stretch; min-width: 0; overflow: hidden; background: var(--wsbar-bg); border-bottom: 1px solid var(--border-soft); }
 /* The dashboard covers the top bar and the main area; the workspace strip stays visible above it,
    the right panel beside it */
 #dash { grid-row: topbar / main; grid-column: 1; z-index: 10; min-height: 0; overflow: auto; background: var(--bg); }
+/* The workspace overview (overview.css) covers the same, as the strip's Grid and Tree tabs show it */
+#overview { grid-row: topbar / main; grid-column: 1; z-index: 10; min-height: 0; overflow: hidden; background: var(--bg); }
 
 /* ---------- top bar ---------- */
 #topbar { grid-area: topbar; background: var(--toolbar-bg); border-bottom: 1px solid var(--divider); display: flex; align-items: center; justify-content: space-between; padding: 0 8px; gap: 8px; min-width: 0; container: topbar / inline-size; }

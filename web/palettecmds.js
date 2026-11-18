@@ -25,6 +25,16 @@
     when: () => has(CB.ws, 'showDashboard'), here: ctx => ctx.dashboard, suggest: { editor: 90, terminal: 90, panel: 90, workspace: 90 },
     run: () => CB.ws.showDashboard(),
   });
+  register({
+    id: 'ws.grid', title: 'Workspace Grid', verb: 'Show', subtitle: 'Every workspace as a card: what it was asked and where it is at', section: 'Places', icon: 'view', keywords: ['workspaces', 'overview', 'cards', 'status'],
+    when: () => has(CB.ws, 'showOverview'), here: () => has(CB.ws, 'shown') && CB.ws.shown() === '#grid',
+    run: () => CB.ws.showOverview('grid'),
+  });
+  register({
+    id: 'ws.tree', title: 'Workspace Tree', verb: 'Show', subtitle: 'The workspaces in their groups', section: 'Places', icon: 'folder', keywords: ['workspaces', 'groups', 'hierarchy', 'overview'],
+    when: () => has(CB.ws, 'showOverview'), here: () => has(CB.ws, 'shown') && CB.ws.shown() === '#tree',
+    run: () => CB.ws.showOverview('tree'),
+  });
   const VIEWS = [
     ['today', 'Today', 'T', 'today', 'Dashboard: your day, who waits on you and your list', { board: 85, queue: 85 }],
     ['board', 'Board', 'B', 'board', 'Dashboard: the tickets and their sessions', { today: 85, queue: 85 }],

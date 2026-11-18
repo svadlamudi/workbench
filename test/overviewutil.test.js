@@ -1,0 +1,102 @@
+// Tests for web/overviewutil.js, the cards and sections of the workspace overview's Grid and Tree.
+const test = require('node:test');
+const assert = require('node:assert');
+const u = require('../web/overviewutil.js');
+const g = require('../web/wsgrouputil.js');
+
+const NOW = Date.parse('2026-11-16T12:00:00Z');
+const at = mins => new Date(NOW - mins * 60000).toISOString();
+
+const projects = [
+  { id: 'p1', name: 'PROJ-1', path: '/s/PROJ-1' },
+  { id: 'p2', name: 'nt-tidy-docs', path: '/s/nt-tidy-docs' },
+  { id: 'p3', name: 'gadget', path: '/src/gadget' },
+  { id: 'p4', name: 'G1', path: '/s/PROJ-1-stack/G1', stack: { key: 'PROJ-1', parent: '/s/PROJ-1', group: 'G1' } },
+  { id: 'p5', name: 'task', path: '/s/task' },
+  { id: 'p6', name: 'pr', path: '/s/pr-9' },
+];
+const dash = {
+  tickets: [
+    { key: 'PROJ-1', title: 'Retry device sync', column: 'in-progress', next: 'QA on the sandbox', lastActivity: at(30), repos: [{ pr: { state: 'OPEN', ci: 'FAILURE' } }, { pr: { state: 'MERGED' } }, {}] },
+    { key: 'PROJ-2', title: 'Pending one', column: 'in-progress', lastActivity: at(1) },
+  ],
+  spaces: [{ key: 'PROJ-1', path: '/s/PROJ-1' }, { key: 'nt-tidy-docs', path: '/s/nt-tidy-docs' }],
+  sessions: [
+    { id: 'a', agent: 'claude', workspace: '/s/PROJ-1-stack/G1', state: 'waiting', detail: 'Plan approval', lastActive: at(4) },
+    { id: 'b', agent: 'claude', ticket: 'PROJ-1', state: 'working', lastActive: at(2) },
+    { id: 'c', agent: 'claude', ticket: 'nt-tidy-docs', state: 'working', lastActive: at(90), transcript: { title: 'Tidy the onboarding docs' } },
+    { id: 'd', agent: 'claude', cwd: '/src/gadget/sub', state: 'idle', lastActive: at(60 * 50), transcript: { lastPrompt: 'why does   the\nindexer stall?' } },
+    { id: 'e', agent: 'shell', cwd: '/s/task', state: 'idle' },
+  ],
+};
+const ctx = extra => ({
+  projects, dash, now: NOW,
+  tabs: [{ path: '/s/PROJ-1', state: 'open', key: 'PROJ-1' }, { path: '/s/PROJ-2', state: 'pending', key: 'PROJ-2', name: 'PROJ-2' }],
+  tasks: new Map([['/s/task', 'Write the release notes']]),
+  asks: new Map([['/s/pr-9', { kind: 'pr', title: 'Add retries' }]]),
+  counts: new Map([['/s/PROJ-1', 12]]),
+  groups: g.create([], { name: 'Sync', color: 'green' }, ['/s/PROJ-1', '/s/PROJ-2']).groups,
+  ...extra,
+});
+const byPath = cs => Object.fromEntries(cs.map(c => [c.path, c]));
+
+test('a ticket space folds its stack groups in and tells its ticket\'s ask, lane, next and PRs', () => {
+  const cs = byPath(u.cards(ctx()));
+  assert.strictEqual(cs['/s/PROJ-1-stack/G1'], undefined, 'a stack group is no card of its own');
+  const c = cs['/s/PROJ-1'];
+  assert.deepStrictEqual({ key: c.key, kind: c.kind, ask: c.ask, askFrom: c.askFrom, status: c.status, words: c.words, detail: c.detail, sessions: c.sessions, lane: c.lane, next: c.next, changed: c.changed, ago: c.ago, tab: c.tab, group: c.group },
+    { key: 'PROJ-1', kind: 'ticket', ask: 'Retry device sync', askFrom: 'ticket', status: 'waiting', words: 'Waiting for you', detail: 'Plan approval', sessions: 2, lane: 'in-progress', next: 'QA on the sandbox', changed: 12, ago: '2m', tab: true, group: { id: 'w1', name: 'Sync', color: 'green' } });
+  assert.strictEqual(c.laneName, 'In Progress');
+  assert.deepStrictEqual(c.prs, { n: 2, merged: 1, open: 1, failing: 1 });
+});
+
+test('without a ticket the ask comes from the task, the ask space, the conversation title, else the last prompt', () => {
+  const cs = byPath(u.cards(ctx()));
+  assert.deepStrictEqual(['/s/nt-tidy-docs', '/src/gadget', '/s/task', '/s/pr-9'].map(p => [cs[p].kind, cs[p].ask, cs[p].askFrom, cs[p].status]), [
+    ['nt', 'Tidy the onboarding docs', 'session', 'working'],
+    ['project', 'why does the indexer stall?', 'prompt', 'turn'],
+    ['task', 'Write the release notes', 'task', 'idle'],
+    ['pr', 'Add retries', 'ask', ''],
+  ]);
+  assert.strictEqual(cs['/s/pr-9'].words, 'No session');
+  assert.strictEqual(cs['/src/gadget'].ago, '2d');
+});
+
+test('a tab still waiting on its ticket session has a card', () => {
+  const c = byPath(u.cards(ctx()))['/s/PROJ-2'];
+  assert.deepStrictEqual([c.state, c.name, c.ask, c.group.name, c.tab], ['pending', 'PROJ-2', 'Pending one', 'Sync', true]);
+});
+
+test('sort puts who waits on you first, then the busy, each most recent first', () => {
+  assert.deepStrictEqual(u.sort(u.cards(ctx())).map(c => c.name), ['PROJ-1', 'gadget', 'nt-tidy-docs', 'task', 'PROJ-2', 'pr']);
+});
+
+test('match takes every word anywhere, and the status filters', () => {
+  const cs = u.cards(ctx());
+  const names = (text, f) => cs.filter(c => u.match(c, text, f)).map(c => c.name).sort();
+  assert.deepStrictEqual(names('sync retry'), ['PROJ-1']);
+  assert.deepStrictEqual(names('SYNC'), ['PROJ-1', 'PROJ-2'], 'the group\'s name matches');
+  assert.deepStrictEqual(names('', 'you'), ['PROJ-1', 'gadget']);
+  assert.deepStrictEqual(names('', 'working'), ['nt-tidy-docs']);
+  assert.deepStrictEqual(names('', 'idle'), ['PROJ-2', 'pr', 'task']);
+  assert.deepStrictEqual(u.tally(cs), { all: 6, you: 2, working: 1, idle: 3 });
+});
+
+test('sections are the groups in order, then Ungrouped sorted; folded, filtered and empty ones', () => {
+  let gs = ctx().groups;
+  gs = g.create(gs, { name: 'Empty' }).groups;
+  const cs = u.cards(ctx({ groups: gs }));
+  const view = secs => secs.map(s => [s.name, s.shut, s.cards.map(c => c.name), s.all]);
+  assert.deepStrictEqual(view(u.sections(cs, gs, new Set(['w2']))), [
+    ['Sync', false, ['PROJ-1', 'PROJ-2'], 2],
+    ['Empty', true, [], 0],
+    ['Ungrouped', false, ['gadget', 'nt-tidy-docs', 'task', 'pr'], 4],
+  ]);
+  assert.deepStrictEqual(view(u.sections(cs, gs, new Set(['w1']), 'gadget')), [['Ungrouped', false, ['gadget'], 4]], 'a filter unfolds and drops what has no match');
+  assert.deepStrictEqual(view(u.sections(cs, gs, new Set(), 'empty')), [['Empty', false, [], 0]], 'a group whose name matches stays');
+  assert.deepStrictEqual(u.sections(cs, gs)[0].summary, [{ tone: 'waiting', text: '1 needs you' }]);
+});
+
+test('ago says how long ago in a word', () => {
+  assert.deepStrictEqual([0, 30e3, 5 * 60e3, 3 * 3600e3, 2 * 86400e3, 30 * 86400e3].map(d => u.ago(d ? NOW - d : 0, NOW)), ['', 'now', '5m', '3h', '2d', '4w']);
+});
