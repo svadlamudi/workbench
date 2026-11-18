@@ -95,13 +95,15 @@ const overviewutil = (() => {
   // cards is a card per workspace: each project (a ticket's stack groups fold into its space) and
   // each tab still waiting on its ticket session. ctx: {projects, tabs (CB.ws.list()), dash (the
   // dashboard's data), tasks and asks (Maps of path to the task's title and to the ask space's
-  // mark), counts (Map of path to changed files), groups, now}.
+  // mark), counts (Map of path to changed files), groups, now, open}. With open, only the workspaces
+  // with a tab: the open ones, those waiting on their ticket session, and those gone (state 'gone'),
+  // which only closing takes away.
   function cards(ctx) {
     const c = ctx || {};
     const dash = c.dash || null, now = c.now || Date.now();
     const tasks = c.tasks || new Map(), asks = c.asks || new Map(), counts = c.counts || new Map();
     const tabs = new Map(list(c.tabs).filter(t => t && t.path).map(t => [t.path, t]));
-    const projects = list(c.projects).filter(p => p && typeof p.path === 'string' && p.path.startsWith('/') && !(p.stack && p.stack.parent));
+    const projects = list(c.projects).filter(p => p && typeof p.path === 'string' && p.path.startsWith('/') && !(p.stack && p.stack.parent) && (!c.open || tabs.has(p.path)));
     const tickets = new Map(list(dash && dash.tickets).filter(t => t && t.key).map(t => [t.key, t]));
     const spaceKeys = new Map(list(dash && dash.spaces).filter(s => s && s.path && s.key).map(s => [s.path, s.key]));
     const seen = new Set(), out = [];
@@ -135,7 +137,7 @@ const overviewutil = (() => {
       });
     };
     for (const p of projects) add(p.path, { pid: p.id, name: p.name, key: (tabs.get(p.path) || {}).key || '' });
-    for (const t of tabs.values()) if (t.state === 'pending') add(t.path, { name: t.key || t.name, key: t.key || '', state: 'pending' });
+    for (const t of tabs.values()) if (t.state === 'pending' || (c.open && t.state === 'gone')) add(t.path, { name: t.key || t.name, key: t.key || '', state: t.state });
     return out;
   }
 

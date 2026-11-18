@@ -146,9 +146,9 @@ const wbutil = (() => {
   // path, else null.
   const storedShown = (v, dash) => (v === dash || (typeof v === 'string' && v.startsWith('/')) ? v : null);
 
-  // addMenuItems name the items of the strip's + menu, in order, 'sep' between groups: a PR's
+  // addMenuItems name the items of the strip's + menu, in order, 'sep' between groups, Settings… last: a PR's
   // workspace and a review workspace only while GitHub is on, which fetches the pull requests.
-  const addMenuItems = () => ['workspace', 'main', ...(P.feature('github') ? ['pr', 'review'] : []), 'sep', 'ticket', 'terminal', 'sep', 'theme'];
+  const addMenuItems = () => ['workspace', 'main', ...(P.feature('github') ? ['pr', 'review'] : []), 'sep', 'ticket', 'terminal', 'sep', 'settings'];
 
   // newTicketTitle is the + menu's New Ticket Session… tooltip: for a Jira ticket, and for work with no
   // ticket while a ticket tool keeps the no-ticket items.

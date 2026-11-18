@@ -1,7 +1,7 @@
 'use strict';
 // overviewstub.js: the server overview.html's app talks to (window.fetch) and the browser state it
-// starts from: a page left on the Grid (ws.active '#grid') with the tabs of ACME-12's space and the
-// web project, ACME-12's project open. The projects: the ticket spaces ACME-12 and ACME-14, the
+// starts from: a page left on ACME-12's tab with a tab for each of the four workspaces,
+// ACME-12's project open, the workspaces navigated by tabs (no ws.nav kept). The projects: the ticket spaces ACME-12 and ACME-14, the
 // no-ticket space nt-tidy-docs and the plain project web. The dashboard: ACME-12's session waits on
 // you, nt-tidy-docs's works, a Claude session in web had its turn end; ACME-14 has none.
 // GET /api/profile answers with test/fixtures/profile.json, read from disk; an unknown route 404s.
@@ -16,8 +16,8 @@
     { id: 'nt-tidy-docs', name: 'nt-tidy-docs', path: P.nt, auto: true },
     { id: 'web', name: 'web', path: P.web },
   ];
-  localStorage.setItem('cb.ws.open', JSON.stringify([{ path: P.a12 }, { path: P.web }]));
-  localStorage.setItem('cb.ws.active', JSON.stringify('#grid'));
+  localStorage.setItem('cb.ws.open', JSON.stringify([{ path: P.a12 }, { path: P.web }, { path: P.nt }, { path: P.a14 }]));
+  localStorage.setItem('cb.ws.active', JSON.stringify(P.a12));
   localStorage.setItem('cb.project', JSON.stringify('acme-12'));
   document.documentElement.dataset.profile = 'fixture';
 

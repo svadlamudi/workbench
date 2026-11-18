@@ -67,6 +67,12 @@ test('a tab still waiting on its ticket session has a card', () => {
   assert.deepStrictEqual([c.state, c.name, c.ask, c.group.name, c.tab], ['pending', 'PROJ-2', 'Pending one', 'Sync', true]);
 });
 
+test('open keeps the workspaces with a tab: open, waiting on their session, or gone', () => {
+  const tabs = [{ path: '/s/PROJ-1', state: 'open', key: 'PROJ-1' }, { path: '/s/PROJ-2', state: 'pending', key: 'PROJ-2', name: 'PROJ-2' }, { path: '/s/PROJ-9', state: 'gone', key: 'PROJ-9', name: 'PROJ-9' }];
+  assert.deepStrictEqual(u.cards(ctx({ tabs, open: true })).map(c => [c.path, c.state]), [['/s/PROJ-1', 'open'], ['/s/PROJ-2', 'pending'], ['/s/PROJ-9', 'gone']]);
+  assert.ok(!u.cards(ctx({ tabs })).some(c => c.path === '/s/PROJ-9'), 'without open: every project, a gone tab none');
+});
+
 test('sort puts who waits on you first, then the busy, each most recent first', () => {
   assert.deepStrictEqual(u.sort(u.cards(ctx())).map(c => c.name), ['PROJ-1', 'gadget', 'nt-tidy-docs', 'task', 'PROJ-2', 'pr']);
 });

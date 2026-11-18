@@ -1111,9 +1111,10 @@ const rightPlace = () => ($('#dash').classList.contains('hidden') ? 'editor' : '
 // workspace shown has no ticket (rightTicket), its button once they tell which it has.
 const rightTabs = () => apputil.placeTabs(right.place, { beside: right.termBeside, ticket: rightTicket() !== '' });
 const rightTools = () => (right.place === 'board' ? rightTabs() : apputil.placeTabs('editor', { ticket: !!rightTicket() }));
-// rightRoom is the width the panel leaves the rest: the right strip, the tool strip, the sidebar and
-// RP_EDITOR of editor. As --rp-room it caps the panel in app.css, which follows the window's width.
-const rightRoom = () => $('#rstrip').offsetWidth + $('#toolstrip').offsetWidth + $('#sidebar').offsetWidth + RP_EDITOR;
+// rightRoom is the width the panel leaves the rest: the right strip, the Tree's side pane, the tool
+// strip, the sidebar and RP_EDITOR of editor. As --rp-room it caps the panel in app.css, which follows
+// the window's width.
+const rightRoom = () => $('#rstrip').offsetWidth + $('#wsnav').offsetWidth + $('#toolstrip').offsetWidth + $('#sidebar').offsetWidth + RP_EDITOR;
 const rightClamp = w => Math.round(Math.max(RP_MIN, Math.min(innerWidth - rightRoom(), w)));
 // The width goes in --rp-w, which a maximized panel leaves aside (app.css)
 const setRightWidth = w => $('#rpanel').style.setProperty('--rp-w', w + 'px');
@@ -1383,7 +1384,9 @@ function initRight() {
   const panel = $('#rpanel'), split = $('#splitRight');
   const room = () => panel.style.setProperty('--rp-room', rightRoom() + 'px');
   room();
-  new ResizeObserver(room).observe($('#sidebar'));
+  const roomy = new ResizeObserver(room);
+  roomy.observe($('#sidebar'));
+  roomy.observe($('#wsnav'));
   setRightWidth(placeWidth(places[right.key]));
   drag(split, (dx, start) => { const w = rightClamp(start - dx); setRightWidth(w); store.set('rpW', w); keepPlace(); }, () => panel.offsetWidth, 'x');
   split.addEventListener('dblclick', () => { store.set('rpW', RP_WIDTH); setRightWidth(RP_WIDTH); keepPlace(); });

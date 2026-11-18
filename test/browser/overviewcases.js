@@ -1,11 +1,13 @@
 'use strict';
-// overviewcases.js: the browser test of the workspace overview and the workspace groups, run in
-// overview.html (run.mjs). A page left on the Grid comes back to it; the strip's Grid and Tree tabs
-// come before the Dashboard's and switch the cover; the Grid's cards say what each workspace was
-// asked and where it is at, waiting-on-you first, and filter; a card opens its workspace; a group
-// made in its dialog gets a chip before its tabs, which collapses them; the Tree lists the groups and
-// Ungrouped, folds them and takes a dragged workspace. It writes {cases: [{label, ok, got, want}],
-// error} into #out.
+// overviewcases.js: the browser test of the ways to navigate the workspaces and the workspace groups,
+// run in overview.html (run.mjs). Tabs come first, by default: no Workspaces button nor side pane; a
+// group made in its dialog gets a chip before its tabs, which collapses them. Settings (from the +
+// menu) picks one way at a time. The Grid: the strip holds the Workspaces button and the current
+// tab alone; the button shows the cards over the window, the rest inert, waiting-on-you first,
+// filtered; Esc, ✕ and a click beside them hide them, a card opens its workspace. The Tree: the side
+// pane in place of the strip, its Dashboard row, its groups that fold and take a dragged workspace,
+// its fold button and its resizable edge. Ctrl+Alt+[ ] step through what each shows. It writes
+// {cases: [{label, ok, got, want}], error} into #out.
 (() => {
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
@@ -14,111 +16,207 @@
   const $1 = s => document.querySelector(s);
   const $all = s => [...document.querySelectorAll(s)];
   const shown = el => !!el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none';
-  const barOrder = () => [...document.getElementById('wsbar').children].map(c => c.dataset.ws || c.className.split(' ')[0]);
   const strip = () => $all('#wsbar .ws-tabs > *').map(c => (c.dataset.gchip ? `chip:${c.textContent}` : `${c.dataset.ws.split('/').pop()}${c.classList.contains('ws-hidden') ? ' (hidden)' : ''}${c.classList.contains('ws-ingroup') ? ' [g]' : ''}`));
   const cards = () => $all('#overview .ov-card').map(c => c.querySelector('.ov-key').textContent);
   const card = name => $all('#overview .ov-card').find(c => c.querySelector('.ov-key').textContent === name);
   const cardText = name => { const c = card(name); return c ? [c.querySelector('.ov-ask').textContent, c.querySelector('.ov-words').textContent, (c.querySelector('.ov-lane') || {}).textContent || ''] : null; };
   const mouse = (el, type, extra = {}) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...extra }));
   const menuRows = () => $all('#menu:not(.hidden) .mi').map(m => m.textContent);
-  const tree = () => $all('#overview .ov-sec').map(s => [s.querySelector('.ov-sname').textContent, s.querySelector('.ov-shead').classList.contains('shut'), [...s.querySelectorAll('.ov-row .ov-key')].map(k => k.textContent)]);
-  const key = (code, extra = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true, ...extra }));
+  const tree = () => $all('#wsnav .wn-sec').map(s => [s.querySelector('.wn-sname').textContent, s.querySelector('.wn-shead').classList.contains('shut'), [...s.querySelectorAll('.wn-row .wn-name')].map(k => k.textContent)]);
+  const row = path => $1(`#wsnav .wn-row[data-path="${path}"]`);
+  const key = (code, extra = {}, target = document) => target.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true, ...extra }));
+  const esc = (target = document.activeElement || document) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+  const dragTo = (from, to) => {
+    const dt = new DataTransfer();
+    from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    from.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  };
 
   addEventListener('DOMContentLoaded', async () => {
     try {
       const { P } = OV;
-      await until(() => READY && CB.ws.dashData() && cards().length === 4);
-      check('a page left on the Grid comes back to it, the Dashboard hidden, the editor inert', [CB.ws.shown(), CB.overview.view(), shown($1('#overview')), shown($1('#dash')), $1('#topbar').inert],
-        ['#grid', 'grid', true, false, true]);
-      check('the Grid and Tree tabs come before the Dashboard\'s, the Grid\'s highlighted', [barOrder().slice(0, 3), $1('#wsbar .ws-view[data-ws="#grid"]').classList.contains('active')], [['#grid', '#tree', '#dashboard'], true]);
-      check('a card per workspace, who waits on you first, then the busy', cards(), ['ACME-12', 'web', 'nt-tidy-docs', 'ACME-14']);
-      check('a card tells the ask and where it is at', [cardText('ACME-12'), cardText('web'), cardText('ACME-14')], [
-        ['Retry the export uploads', 'Waiting for you', 'In Progress'], ['Why the bundle grew', 'Your turn', ''], ['Rotate the signing keys', 'No session', $1('.ov-card[data-path$="ACME-14"] .ov-lane').textContent]]);
-      check('a card tells its next step, its PRs and its tab', [card('ACME-12').querySelector('.ov-next').textContent, !!card('ACME-12').querySelector('.ov-meta'), !!card('ACME-12').querySelector('.ov-tab'), !!card('ACME-14').querySelector('.ov-tab')],
-        ['Next QA on the sandbox', true, true, false]);
-      check('the status chips count', $all('#overview .ov-chip').map(c => c.textContent), ['All4', 'Needs you2', 'Working1', 'Idle1']);
+      await until(() => READY && CB.ws.dashData() && S.pid === 'acme-12');
 
-      const input = $1('#overview .ov-filter');
-      input.value = 'signing'; input.dispatchEvent(new Event('input'));
-      check('the filter takes words from the ask', cards(), ['ACME-14']);
-      input.value = ''; input.dispatchEvent(new Event('input'));
-      $1('#overview .ov-chip[data-filter="you"]').click();
-      check('Needs you keeps who waits on you', cards(), ['ACME-12', 'web']);
-      $1('#overview .ov-chip[data-filter="all"]').click();
+      // ---- Tabs, the default
+      check('Tabs by default: the strip\'s tabs, no Workspaces button, no side pane', [CB.ws.nav(), $1('#app').classList.contains('nav-tabs'), shown($1('#wsbar .ws-grid')), shown($1('#wsnav')), strip()],
+        ['tabs', true, false, false, ['ACME-12', 'web', 'nt-tidy-docs', 'ACME-14']]);
+      check('the strip leads with the Dashboard and ends with Settings', [...$1('#wsbar').children].filter(shown).map(c => c.className.split(' ').filter(x => x.startsWith('ws-') && x !== 'ws-tab')[0]).filter(c => c !== 'ws-pal'),
+        ['ws-dash', 'ws-tabs', 'ws-add', 'ws-gear']);
 
-      card('ACME-14').click();
-      await until(() => S.pid === 'acme-14');
-      check('a click on a card opens its workspace in a tab and hides the overview', [CB.ws.shown(), S.pid, shown($1('#overview')), $1('#topbar').inert, strip()],
-        [P.a14, 'acme-14', false, false, ['ACME-12', 'ACME-14', 'web']]);
-
-      // ---- groups
-      const made = CB.ws.groups.edit(null, [P.a12, P.a14]);
+      const made = CB.ws.groups.edit(null, [P.a12, P.web]);
       await until(() => $1('.ws-gdialog'));
       check('New Group offers a name and the first free colour', [$1('.ws-gdialog .ws-gin').value, $1('.ws-gdialog .ws-gcolor.on').dataset.gc], ['Group', 'blue']);
       $1('.ws-gdialog .ws-gin').value = 'Exports';
       $1('.ws-gdialog .ws-gcolor[data-gc="green"]').click();
       $1('.ws-gdialog .ok').click();
       const id = await made;
-      check('the group is made and kept', [id, JSON.parse(localStorage.getItem('cb.ws.groups'))], ['w1', [{ id: 'w1', name: 'Exports', color: 'green', collapsed: false, paths: [P.a12, P.a14] }]]);
-      check('its chip comes before its tabs, which wear its colour', strip(), ['chip:Exports', 'ACME-12 [g]', 'ACME-14 [g]', 'web']);
-
+      check('the group is made and kept', [id, JSON.parse(localStorage.getItem('cb.ws.groups'))], ['w1', [{ id: 'w1', name: 'Exports', color: 'green', collapsed: false, paths: [P.a12, P.web] }]]);
+      check('its chip comes before its tabs, which wear its colour', strip(), ['chip:Exports', 'ACME-12 [g]', 'web [g]', 'nt-tidy-docs', 'ACME-14']);
       mouse($1('#wsbar .ws-gchip'), 'mousedown');
-      check('a click on the chip collapses the group, the tab shown staying, the chip counting', [strip(), CB.ws.groups.list()[0].collapsed], [['chip:Exports2', 'ACME-12 (hidden) [g]', 'ACME-14 [g]', 'web'], true]);
+      check('a click on the chip collapses the group, the tab shown staying, the chip counting', [strip(), CB.ws.groups.list()[0].collapsed], [['chip:Exports2', 'ACME-12 [g]', 'web (hidden) [g]', 'nt-tidy-docs', 'ACME-14'], true]);
       mouse($1('#wsbar .ws-gchip'), 'mousedown');
-      check('another click expands it', strip(), ['chip:Exports', 'ACME-12 [g]', 'ACME-14 [g]', 'web']);
-
-      $1(`#wsbar .ws-tab[data-ws="${P.web}"]`).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-      check('a tab\'s menu offers Add to Group', menuRows().some(t => t.startsWith('Add to Group')), true);
-      $all('#menu .mi').find(m => m.textContent.startsWith('Add to Group')).click();
-      check('Add to Group lists New Group… and the groups', menuRows(), ['New Group…', 'Exports']);
-      $all('#menu .mi').find(m => m.textContent === 'Exports').click();
-      check('picking a group moves the tab into it', strip(), ['chip:Exports', 'ACME-12 [g]', 'ACME-14 [g]', 'web [g]']);
-      CB.ws.groups.unassign([P.web]);
-      check('Remove from Group takes it out', strip(), ['chip:Exports', 'ACME-12 [g]', 'ACME-14 [g]', 'web']);
-
       $1('#wsbar .ws-gchip').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-      check('the chip\'s menu', menuRows().map(t => t.replace('▸', '')), ['Rename…', 'Colour', 'Collapse', 'Show in Tree', 'Close Group\'s Tabs', 'Ungroup']);
+      check('the chip\'s menu', menuRows().map(t => t.replace('▸', '')), ['Rename…', 'Colour', 'Collapse', 'Close Group\'s Tabs', 'Ungroup']);
       hideMenu();
+      CB.ws.groups.unassign([P.web]);
+      check('Remove from Group takes a tab out', strip(), ['chip:Exports', 'ACME-12 [g]', 'web', 'nt-tidy-docs', 'ACME-14']);
 
-      // ---- the Tree
-      mouse($1('#wsbar .ws-view[data-ws="#tree"]'), 'mousedown');
-      await until(() => CB.overview.view() === 'tree');
-      check('the Tree tab shows the groups, then Ungrouped', tree(), [['Exports', false, ['ACME-12', 'ACME-14']], ['Ungrouped', false, ['web', 'nt-tidy-docs']]]);
-      check('a group\'s head sums up who needs you', $1('#overview .ov-sec[data-sec="w1"] .ov-sum').textContent, '1 needs you');
-      $1('#overview .ov-shead[data-sec="w1"]').click();
-      check('a click on a head folds it, kept for the next page', [tree()[0], JSON.parse(localStorage.getItem('cb.ws.treeShut'))], [['Exports', true, []], ['w1']]);
-      $1('#overview .ov-shead[data-sec="w1"]').click();
+      // ---- Settings, from the + menu
+      $1('#wsbar .ws-add').click();
+      check('the + menu ends with Settings…', menuRows().slice(-1), ['Settings…']);
+      $all('#menu .mi').find(m => m.textContent === 'Settings…').click();
+      await until(() => $1('.st-dialog'));
+      const navs = () => $all('.st-dialog .st-nav').map(b => `${b.dataset.nav}${b.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`);
+      check('Settings offers Tabs, Tree and Grid, one picked, and the themes', [navs(), $all('.st-dialog .st-theme').length > 1, document.activeElement.dataset.nav], [['tabs ✓', 'tree', 'grid'], true, 'tabs']);
+      $1('.st-dialog .st-nav[data-nav="grid"]').click();
+      check('picking Grid takes effect at once and is kept, the dialog staying', [CB.ws.nav(), $1('#app').classList.contains('nav-grid'), localStorage.getItem('cb.ws.nav'), navs(), !!$1('.st-dialog')],
+        ['grid', true, '"grid"', ['tabs', 'tree', 'grid ✓'], true]);
+      esc($1('.st-dialog'));
+      check('Esc closes Settings', [!!$1('.st-dialog'), shown($1('#modalBack'))], [false, false]);
 
-      const dt = new DataTransfer();
-      const row = $1(`#overview .ov-row[data-path="${P.nt}"]`), target = $1(`#overview .ov-row[data-path="${P.a14}"]`);
-      row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      row.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      check('dragging a workspace onto a group\'s row puts it there, before that row', tree(), [['Exports', false, ['ACME-12', 'nt-tidy-docs', 'ACME-14']], ['Ungrouped', false, ['web']]]);
-      check('the strip follows: a tabless workspace gets no tab', strip(), ['chip:Exports', 'ACME-12 [g]', 'ACME-14 [g]', 'web']);
+      // ---- the Grid
+      await until(() => !$1('#wsbar .ws-gbadge').classList.contains('hidden'));
+      check('the Grid\'s strip: the Workspaces button, counting who needs you, and the current tab alone', [shown($1('#wsbar .ws-grid')), $1('#wsbar .ws-gbadge').textContent, strip(), shown($1('#wsnav'))],
+        [true, '2', ['ACME-12'], false]);
+      $1('#wsbar .ws-grid').click();
+      await until(() => cards().length === 4);
+      check('the button shows the Grid over the window, the rest inert, the filter focused', [CB.overview.view(), shown($1('#overview')), getComputedStyle($1('#overview')).position, $1('#wsbar').inert, $1('#topbar').inert, document.activeElement === $1('#overview .ov-filter'), $1('#wsbar .ws-grid').classList.contains('active')],
+        ['grid', true, 'fixed', true, true, true, true]);
+      check('a card per workspace, who waits on you first, then the busy', cards(), ['ACME-12', 'web', 'nt-tidy-docs', 'ACME-14']);
+      check('a card tells the ask and where it is at', [cardText('ACME-12'), cardText('web'), cardText('ACME-14')], [
+        ['Retry the export uploads', 'Waiting for you', 'In Progress'], ['Why the bundle grew', 'Your turn', ''], ['Rotate the signing keys', 'No session', $1('.ov-card[data-path$="ACME-14"] .ov-lane').textContent]]);
+      check('the current workspace\'s card says so; a card tells its next step, PRs and group', [card('ACME-12').classList.contains('current'), card('web').classList.contains('current'), card('ACME-12').querySelector('.ov-next').textContent, !!card('ACME-12').querySelector('.ov-meta'), card('ACME-12').querySelector('.ov-group').textContent],
+        [true, false, 'Next QA on the sandbox', true, 'Exports']);
+      check('the status chips count', $all('#overview .ov-chip').map(c => c.textContent), ['All4', 'Needs you2', 'Working1', 'Idle1']);
+      const input = $1('#overview .ov-filter');
+      input.value = 'signing'; input.dispatchEvent(new Event('input'));
+      check('the filter takes words from the ask', cards(), ['ACME-14']);
+      esc(input);
+      check('Esc clears the filter first, the Grid staying', [input.value, cards().length, CB.overview.view()], ['', 4, 'grid']);
+      $1('#overview .ov-chip[data-filter="you"]').click();
+      check('Needs you keeps who waits on you', cards(), ['ACME-12', 'web']);
+      $1('#overview .ov-chip[data-filter="all"]').click();
+      esc(input);
+      check('Esc then hides the Grid and gives back the window', [CB.overview.view(), shown($1('#overview')), $1('#wsbar').inert, $1('#topbar').inert, $1('#wsbar .ws-grid').classList.contains('active')], [null, false, false, false, false]);
 
-      const dt2 = new DataTransfer();
-      const r2 = $1(`#overview .ov-row[data-path="${P.nt}"]`), loose = $1('#overview .ov-sec[data-sec=""] .ov-shead');
-      r2.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-      loose.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-      loose.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-      r2.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-      check('dragging it onto Ungrouped takes it out', tree().map(s => s[2]), [['ACME-12', 'ACME-14'], ['web', 'nt-tidy-docs']]);
-
-      input.value = 'web'; input.dispatchEvent(new Event('input'));
-      check('the filter keeps the sections with a match', tree(), [['Ungrouped', false, ['web']]]);
-      input.value = ''; input.dispatchEvent(new Event('input'));
-
-      $1('#overview [data-v="grid"]').click();
-      await until(() => CB.overview.view() === 'grid');
-      check('the switch in the overview\'s head goes to the Grid, its card naming the group', [CB.ws.shown(), card('ACME-12').querySelector('.ov-group').textContent], ['#grid', 'Exports']);
-
-      key('BracketRight', { ctrlKey: true, altKey: true });
-      await until(() => CB.ws.shown() === '#tree');
+      key('KeyW', { ctrlKey: true, altKey: true });
+      check('Ctrl+Alt+W shows it again', CB.overview.view(), 'grid');
+      $1('#overview .ov-close').click();
+      check('✕ hides it', CB.overview.view(), null);
+      CB.overview.show();
+      mouse($1('#overview'), 'mousedown');
+      check('a click beside the sheet hides it', CB.overview.view(), null);
+      CB.overview.show();
+      await until(() => cards().length === 4);
+      card('ACME-14').click();
+      await until(() => S.pid === 'acme-14');
+      check('a click on a card opens its workspace and hides the Grid, the strip showing its tab alone', [CB.ws.shown(), S.pid, CB.overview.view(), $1('#topbar').inert, strip()],
+        [P.a14, 'acme-14', null, false, ['ACME-14']]);
       key('BracketRight', { ctrlKey: true, altKey: true });
       await until(() => CB.ws.shown() === '#dashboard');
-      check('Ctrl+Alt+] goes from the Grid to the Tree to the Dashboard', [CB.ws.shown(), shown($1('#overview')), shown($1('#dash')), $1('#app').classList.contains('ov-on')], ['#dashboard', false, true, false]);
+      key('BracketRight', { ctrlKey: true, altKey: true });
+      await until(() => S.pid === 'acme-12');
+      check('Ctrl+Alt+] steps through the Dashboard, then the cards in the Grid\'s order', [CB.ws.shown(), strip()], [P.a12, ['ACME-12']]);
+
+      // ---- closing from the Grid: ✕, middle-click, Delete; the sessions run on, + › Open Workspace brings it back
+      const tabsNow = () => CB.ws.list().map(t => t.path.split('/').pop());
+      CB.overview.show();
+      await until(() => cards().length === 4);
+      check('a card has a ✕ that closes it', [!!card('ACME-14').querySelector('.ov-cclose'), card('ACME-14').querySelector('.ov-cclose').title], [true, 'Close (middle-click): its sessions keep running']);
+      card('ACME-14').querySelector('.ov-cclose').click();
+      check('its ✕ closes the workspace, as its tab would, the Grid staying', [cards(), tabsNow(), CB.overview.view(), CB.ws.shown()], [['ACME-12', 'web', 'nt-tidy-docs'], ['ACME-12', 'web', 'nt-tidy-docs'], 'grid', P.a12]);
+      card('nt-tidy-docs').dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+      check('a middle-click closes one too', cards(), ['ACME-12', 'web']);
+      card('ACME-12').focus();
+      key('Delete', { key: 'Delete' }, card('ACME-12'));
+      await until(() => S.pid === 'web');
+      check('Delete closes the focused card, the current one too: its neighbour shows below the Grid, which stays, the keyboard on the next card', [cards(), CB.overview.view(), CB.ws.shown(), document.activeElement === card('web')],
+        [['web'], 'grid', P.web, true]);
+      CB.overview.hide();
+      $1('#wsbar .ws-add').click();
+      $all('#menu .mi').find(m => m.textContent.startsWith('Open Workspace')).click();
+      check('Open Workspace lists the closed ones', $all('#menu:not(.hidden) .mi .pbadge').map(b => b.nextElementSibling.textContent), ['ACME-12', 'ACME-14', 'nt-tidy-docs']);
+      hideMenu();
+      CB.ws.open(P.a12, { activate: false }); CB.ws.open(P.nt, { activate: false }); CB.ws.open(P.a14, { activate: false });
+      await until(() => CB.ws.list().length === 4);
+      CB.ws.open(P.a12);
+      await until(() => S.pid === 'acme-12');
+
+      // ---- the Tree
+      CB.ws.setNav('tree');
+      await until(() => tree().length === 2);
+      check('the Tree: the side pane in place of the strip', [shown($1('#wsnav')), shown($1('#wsbar')), $1('#wsbar').offsetHeight, $1('#wsnav').offsetWidth, $1('#wsnav').getBoundingClientRect().top, $1('#topbar').getBoundingClientRect().left === $1('#wsnav').getBoundingClientRect().right],
+        [true, false, 0, 280, 0, true]);
+      check('it lists the groups, then Ungrouped; the current workspace\'s row lit', [tree(), row(P.a12).classList.contains('active'), $1('#wsnav .wn-dash').classList.contains('active')],
+        [[['Exports', false, ['ACME-12']], ['Ungrouped', false, ['web', 'nt-tidy-docs', 'ACME-14']]], true, false]);
+      check('a row tells its state and its ask', [row(P.a12).querySelector('.wn-you').textContent, row(P.a12).querySelector('.wn-ask').textContent, !!row(P.a14).querySelector('.wn-you')], ['Needs you', 'Retry the export uploads', false]);
+      check('a group\'s head counts who needs you', $1('#wsnav .wn-shead[data-sec="w1"] .wn-sneed').textContent, '1');
+      row(P.web).click();
+      await until(() => S.pid === 'web');
+      check('a click on a row opens its workspace', [CB.ws.shown(), row(P.web).classList.contains('active'), row(P.a12).classList.contains('active')], [P.web, true, false]);
+      $1('#wsnav .wn-dash').click();
+      await until(() => CB.ws.shown() === '#dashboard');
+      check('the Dashboard row shows the Dashboard beside the pane', [$1('#wsnav .wn-dash').classList.contains('active'), shown($1('#dash')), row(P.web).classList.contains('here'), Math.round($1('#dash').getBoundingClientRect().left) === $1('#wsnav').offsetWidth],
+        [true, true, true, true]);
+
+      $1('#wsnav .wn-shead[data-sec="w1"]').click();
+      check('a click on a head folds it, kept for the next page', [tree()[0], JSON.parse(localStorage.getItem('cb.ws.treeShut'))], [['Exports', true, []], ['w1']]);
+      $1('#wsnav .wn-shead[data-sec="w1"]').click();
+      dragTo(row(P.nt), row(P.a12));
+      check('dragging a workspace onto a group\'s row puts it there, before that row', tree(), [['Exports', false, ['nt-tidy-docs', 'ACME-12']], ['Ungrouped', false, ['web', 'ACME-14']]]);
+      dragTo(row(P.nt), $1('#wsnav .wn-sec[data-sec=""] .wn-shead'));
+      check('dragging it onto Ungrouped takes it out', tree().map(s => s[2]), [['ACME-12'], ['web', 'nt-tidy-docs', 'ACME-14']]);
+      const filter = $1('#wsnav .wn-filter');
+      filter.value = 'signing'; filter.dispatchEvent(new Event('input'));
+      check('the filter keeps the sections with a match', tree(), [['Ungrouped', false, ['ACME-14']]]);
+      filter.value = ''; filter.dispatchEvent(new Event('input'));
+
+      const grip = $1('#wsnav .wn-resize'), x0 = grip.getBoundingClientRect().left + 3;
+      mouse(grip, 'mousedown', { clientX: x0 });
+      dispatchEvent(new MouseEvent('mousemove', { clientX: x0 + 100 }));
+      dispatchEvent(new MouseEvent('mouseup', { clientX: x0 + 100 }));
+      check('dragging its edge resizes it, kept for the next page', [$1('#wsnav').offsetWidth, JSON.parse(localStorage.getItem('cb.ws.navW'))], [380, 380]);
+      grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      check('a double-click on the edge gives back its width', $1('#wsnav').offsetWidth, 280);
+      $1('#wsnav .wn-head [data-act="fold"]').click();
+      check('its fold button folds it to a rail, kept for the next page', [$1('#wsnav').classList.contains('folded'), $1('#wsnav').offsetWidth, shown($1('#wsnav .wn-rail')), shown($1('#wsnav .wn-pane')), localStorage.getItem('cb.ws.navShut'), $1('#wsnav .wn-rneeds').textContent],
+        [true, 40, true, false, 'true', '2']);
+      key('KeyW', { ctrlKey: true, altKey: true });
+      check('Ctrl+Alt+W unfolds it, the filter focused', [$1('#wsnav').classList.contains('folded'), $1('#wsnav').offsetWidth, document.activeElement === filter], [false, 280, true]);
+
+      row(P.web).click();
+      await until(() => S.pid === 'web');
+      key('BracketRight', { ctrlKey: true, altKey: true });
+      await until(() => S.pid === 'acme-14' || S.pid === 'nt-tidy-docs');
+      check('Ctrl+Alt+] steps through the Tree\'s rows', CB.ws.shown(), P.nt);
+
+      // ---- closing from the Tree
+      row(P.web).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      check('a row has a ✕ in place of its age', [!!row(P.web).querySelector('.wn-close'), getComputedStyle(row(P.nt).querySelector('.wn-close')).display, getComputedStyle(row(P.nt).querySelector('.wn-ago')).visibility], [true, 'grid', 'hidden']);
+      row(P.web).querySelector('.wn-close').click();
+      check('its ✕ closes the workspace, the row going', [tree().map(s => s[2]), CB.ws.list().some(t => t.path === P.web), CB.ws.shown()], [[['ACME-12'], ['nt-tidy-docs', 'ACME-14']], false, P.nt]);
+      row(P.a14).dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+      check('a middle-click closes one too', tree().map(s => s[2]), [['ACME-12'], ['nt-tidy-docs']]);
+      row(P.a12).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      check('a row\'s menu ends with Close', menuRows().slice(-1), ['CloseMiddle-click']);
+      $all('#menu .mi').find(m => m.textContent.startsWith('Close')).click();
+      check('Close closes it; its group says how many it closed', [tree().map(s => s[2]), $1('#wsnav .wn-sec[data-sec="w1"] .wn-erow').textContent], [[[], ['nt-tidy-docs']], '1 closed: ⋯ › Open All']);
+      $1('#wsnav .wn-sec[data-sec="w1"] .wn-smore').click();
+      check('the group\'s menu opens and closes all of it', menuRows(), ['Rename…', 'Colour▸', 'Open All', 'Close All', 'Delete Group']);
+      $all('#menu .mi').find(m => m.textContent === 'Open All').click();
+      await until(() => S.pid === 'acme-12');
+      check('Open All brings the group\'s workspaces back', tree().map(s => s[2]), [['ACME-12'], ['nt-tidy-docs']]);
+      CB.ws.open(P.web, { activate: false }); CB.ws.open(P.a14, { activate: false });
+      await until(() => tree()[1][2].length === 3);
+
+      $1('#wsnav .wn-head [data-act="settings"]').click();
+      await until(() => $1('.st-dialog'));
+      $1('.st-dialog .st-nav[data-nav="tabs"]').click();
+      $1('.st-dialog .st-done').click();
+      check('Settings back to Tabs: the strip again, the pane gone, the workspaces open in the Tree have tabs', [CB.ws.nav(), shown($1('#wsnav')), shown($1('#wsbar')), strip(), !!$1('.st-dialog')],
+        ['tabs', false, true, ['nt-tidy-docs', 'chip:Exports', 'ACME-12 [g]', 'ACME-14', 'web'], false]);
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

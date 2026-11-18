@@ -1,9 +1,12 @@
 'use strict';
 // workspaces.js: the workspace tab strip (#wsbar). Every open workspace is a tab; switching tabs
 // switches the project (cb:project keeps the strip in step), and CB.ws is the API for other scripts.
-// Before the Dashboard's tab come the overview's, Grid and Tree (overview.js draws them). Tabs can be
-// put in groups (wsgrouputil): a coloured chip before a group's tabs, which a click collapses, and
-// the Tree groups the workspaces the same way; CB.ws.groups changes them and cb:ws-groups tells.
+// How the workspaces are navigated is a setting (ws.nav, Settings): 'tabs', the strip with a tab per
+// open workspace; 'tree', the side pane (wstree.js) in place of the strip; 'grid', the strip with
+// the Workspaces button, which shows every workspace as a card over the window (overview.js), and
+// the current workspace's tab alone. Tabs can be put in groups (wsgrouputil): a coloured chip
+// before a group's tabs, which a click collapses, and the Tree groups the workspaces the same way;
+// CB.ws.groups changes them and cb:ws-groups tells.
 // A ticket's space whose stack has groups (<spaces>/<KEY>-stack/<group>, each a project of its own,
 // its stack field naming the space) shows them in its tab: the tab's stack chip switches the whole
 // workspace to a group, the group's project showing under the space's tab, and back. Groups are
@@ -11,8 +14,8 @@
 
 (() => {
   const DASH = '#dashboard';
-  const VIEWS = ['#grid', '#tree']; // the overview's tabs, before the Dashboard's
-  const cover = id => id === DASH || VIEWS.includes(id); // a tab showing over the workspace
+  const cover = id => id === DASH; // a tab showing over the workspace
+  const NAVS = ['tabs', 'tree', 'grid']; // the ways to navigate the workspaces (ws.nav)
   const G = wsgrouputil;
   const FAST_POLL = 5000;  // how often the project list reloads while a ticket session creates a workspace
   const SLOW_POLL = 10000; // and otherwise while the page shows, as often as the server discovers projects
@@ -27,23 +30,24 @@
   const ICON_TICKET = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h11v2a1.5 1.5 0 000 3v2h-11v-2a1.5 1.5 0 000-3z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M10 4.5v7" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.2 1.3"/></svg>';
   const ICON_TERM = '<svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M4.5 6l2 2-2 2M8.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
-  const ICON_THEME = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M8 2.5a5.5 5.5 0 010 11z" fill="currentColor"/></svg>';
+  const ICON_GEAR = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><path d="M6.9 1.5h2.2l.4 1.9 1.3.7 1.8-.7 1.1 1.9-1.5 1.3v1.5l1.5 1.3-1.1 1.9-1.8-.7-1.3.7-.4 1.9H6.9l-.4-1.9-1.3-.7-1.8.7-1.1-1.9 1.5-1.3V6.6L2.3 5.3l1.1-1.9 1.8.7 1.3-.7z"/><circle cx="8" cy="8" r="2"/></svg>';
   const ICON_PR = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="12.5" r="1.5"/><path d="M4.5 5v6M11.5 11V6.5a2 2 0 00-2-2H7.5M9 3l-1.5 1.5L9 6"/></svg>';
   const ICON_MAIN = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v4.3M8 10.2v4.3"/></svg>';
   const ICON_BROOM = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 2.3L8.9 7.6"/><path d="M5.6 6.6l4.6 3.3-1.6 3.8c-2 .2-4.4-1.1-6.1-3.2z"/><path d="M5 12.2l1.4-1.6M7.2 13.4l.9-1.9"/></svg>';
   const ICON_GRID = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>';
-  const ICON_TREE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="4" height="3" rx=".8"/><rect x="9" y="6.5" width="5" height="3" rx=".8"/><rect x="9" y="11" width="5" height="3" rx=".8"/><path d="M4 5v7.5h5M4 8h5"/></svg>';
+
   const ICON_GROUP = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><rect x="1.5" y="4" width="13" height="8.5" rx="2"/><path d="M4.5 4V2.8h7V4" stroke-linecap="round"/></svg>';
   const ICON_PULL = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.5v7M5 6.8L8 9.8l3-3M3.5 13h9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // A page opened on a deep link shows its project. Otherwise the tab shown before returns: the URL
   // of a reloaded page names its open file too, but that is no reason to leave the dashboard.
-  const nav = performance.getEntriesByType('navigation')[0];
-  const bootLink = !(nav && (nav.type === 'reload' || nav.type === 'back_forward')) && /(^#|&)(p|f|tour)=/.test(location.hash);
+  const navEntry = performance.getEntriesByType('navigation')[0];
+  const bootLink = !(navEntry && (navEntry.type === 'reload' || navEntry.type === 'back_forward')) && /(^#|&)(p|f|tour)=/.test(location.hash);
 
   let open = wbutil.cleanTabs(store.get('ws.open', [])); // [{path, key?, stack?}] in strip order
-  const storedActive = store.get('ws.active', null);
-  let shown = VIEWS.includes(storedActive) ? storedActive : wbutil.storedShown(storedActive, DASH); // the highlighted tab: DASH, a view of VIEWS or a path
+  let shown = wbutil.storedShown(store.get('ws.active', null), DASH); // the highlighted tab: DASH or a path
+  const storedNav = () => { const v = store.get('ws.nav', 'tabs'); return NAVS.includes(v) ? v : 'tabs'; };
+  let nav = storedNav(); // how the workspaces are navigated: one of NAVS
   let groups = G.clean(store.get('ws.groups', [])); // the workspace groups, wsgrouputil's
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
@@ -69,13 +73,13 @@
   const stackInfo = new Map();     // space path → {at, groups: Map(id → group), ask}: GET /api/stacks's answer
 
   const bar = $('#wsbar');
-  bar.innerHTML = `<div class="ws-tab ws-view" data-ws="#grid" title="Grid: every workspace as a card, what it was asked and where it is at">${ICON_GRID}</div>`
-    + `<div class="ws-tab ws-view" data-ws="#tree" title="Tree: the workspaces in their groups">${ICON_TREE}</div>`
+  bar.innerHTML = `<button class="ws-grid" title="Every workspace as a card: what it was asked and where it is at (Ctrl+Alt+W)">${ICON_GRID}<span>Workspaces</span><span class="ws-gbadge hidden"></span></button>`
     + `<div class="ws-tab ws-dash" data-ws="${DASH}">${ICON_HOME}<span class="ws-name">Dashboard</span><span class="ws-badge hidden"></span></div>`
-    + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="All Workspace Tabs">${ICON_MORE}</button>`
-    + `<button class="ws-add" data-menu title="Open a workspace, start a ticket session or a terminal, pick the theme">${ICON_PLUS}</button>`;
+    + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="All Workspace Tabs (Ctrl+Alt+W)">${ICON_MORE}</button>`
+    + `<button class="ws-add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>`
+    + `<button class="ws-gear" title="Settings: how to navigate the workspaces, the theme">${ICON_GEAR}</button>`;
   const strip = $('.ws-tabs', bar), dashTab = $('.ws-dash', bar), badge = $('.ws-badge', bar), more = $('.ws-more', bar);
-  const viewTabs = [...bar.querySelectorAll('.ws-view')];
+  const gridBtn = $('.ws-grid', bar), gridBadge = $('.ws-gbadge', bar);
 
   const tilde = p => p.replace(/^\/(Users|home)\/[^/]+/, '~');
   const tab = path => tabs.find(t => t.path === path);
@@ -135,11 +139,17 @@
   function render() {
     const waiting = dash ? (Array.isArray(dash.sessions) ? dash.sessions : []).filter(s => s && s.state === 'waiting').length : 0;
     dashTab.classList.toggle('active', shown === DASH);
-    for (const v of viewTabs) v.classList.toggle('active', shown === v.dataset.ws);
     dashTab.title = waiting ? `Dashboard: ${waiting} session${waiting === 1 ? ' waits' : 's wait'} for you` : 'Dashboard: all sessions and tickets';
     badge.textContent = waiting || '';
     badge.classList.toggle('hidden', !waiting);
-    const html = G.layout(tabs.map(t => t.path), groups, shown).map(it => (it.chip ? chipHTML(it.chip, it.paths) : tabHTML(tab(it.path), it))).join('');
+    const needs = nav === 'grid' && loaded ? tabsNeedingYou() : 0;
+    gridBadge.textContent = needs || '';
+    gridBadge.classList.toggle('hidden', !needs);
+    gridBtn.classList.toggle('active', !!(CB.overview && CB.overview.view()));
+    // The Grid's strip holds the current workspace's tab alone: the others are the Grid's cards
+    const html = nav === 'grid'
+      ? (current && tab(current) ? tabHTML(tab(current)) : '')
+      : G.layout(tabs.map(t => t.path), groups, shown).map(it => (it.chip ? chipHTML(it.chip, it.paths) : tabHTML(tab(it.path), it))).join('');
     if (html !== lastHTML) {
       const left = strip.scrollLeft;
       strip.innerHTML = lastHTML = html;
@@ -156,6 +166,10 @@
     }
     syncOverflow();
   }
+
+  // tabsNeedingYou counts the Grid's cards whose sessions wait on you, or are at your turn: the
+  // Workspaces button's badge.
+  const tabsNeedingYou = () => (CB.overview ? CB.overview.cards().filter(c => c.status === 'waiting' || c.status === 'turn').length : 0);
 
   // syncOverflow fades the edges of the strip that hide tabs and shows the button listing them all.
   function syncOverflow() {
@@ -243,16 +257,19 @@
       e.groups = new Map((Array.isArray(d && d.groups) ? d.groups : []).filter(g => g && typeof g.id === 'string').map(g => [g.id, g]));
       render();
       const shownMenu = $('#menu:not(.hidden) [data-stack-menu]');
-      if (shownMenu && shownMenu.dataset.stackMenu === path) openStackMenu(path);
+      if (shownMenu && shownMenu.dataset.stackMenu === path) openStackMenu(path, stackAnchor);
     }).catch(() => {}).finally(() => { e.ask = null; });
   }
 
-  // openStackMenu shows a space's stack menu below its chip: the ticket's own space, then each group
-  // with the dot of its state (stackutil.groupDot, once GET /api/stacks told), checked on the one
-  // shown; and Show Stacks Tab where stacks.js offers it.
-  function openStackMenu(path) {
-    const t = tab(path), el = [...strip.children].find(c => c.dataset.ws === path), anchor = el && $('.ws-stack', el);
+  // openStackMenu shows a space's stack menu below its chip (anchor, else its tab's): the ticket's
+  // own space, then each group with the dot of its state (stackutil.groupDot, once GET /api/stacks
+  // told), checked on the one shown; and Show Stacks Tab where stacks.js offers it.
+  let stackAnchor = null; // where the stack menu last showed, which a fresh answer redraws it at
+  function openStackMenu(path, at = null) {
+    const t = tab(path), el = [...strip.children].find(c => c.dataset.ws === path);
+    const anchor = at && at.isConnected ? at : el && $('.ws-stack', el);
     if (!t || t.state !== 'open' || !anchor) return;
+    stackAnchor = anchor;
     loadStacks(path, 10000);
     const known = !!(stackInfo.get(path) || {}).at, state = g => stateOf(g);
     const check = on => `<span class="mcheck">${on ? '✓' : ''}</span>`;
@@ -517,18 +534,58 @@
     if (on && !d.contains(document.activeElement)) d.focus({ preventScroll: true });
   }
 
-  // setOverview shows the overview's Grid or Tree over the workspace (overview.js), or hides it (null).
-  function setOverview(view) {
-    if (!CB.overview) return;
-    if (view) callOut('overview', 'show', view.slice(1)); else callOut('overview', 'hide');
+  // setShown highlights a tab and shows the dashboard over the workspace for DASH; the Grid, shown
+  // over the window, goes as another tab shows (a pick from it lands here; the project a pick
+  // switches to tells cb:project later, the same tab, which leaves it).
+  function setShown(id) {
+    const moved = id !== shown;
+    shown = id;
+    if (moved && CB.overview && CB.overview.view()) callOut('overview', 'hide');
+    setDash(id === DASH);
+    persist(); render(); syncWait(); announce();
   }
 
-  // setShown highlights a tab and shows what it covers the workspace with. The cover going hides
-  // first, so the one coming leaves the editor inert.
-  function setShown(id) {
-    shown = id;
-    if (VIEWS.includes(id)) { setDash(false); setOverview(id); } else { setOverview(null); setDash(id === DASH); }
-    persist(); render(); syncWait(); announce();
+  // ---- the way to navigate: tabs, tree, grid
+
+  // applyNav shows the navigation picked: #app's nav-<mode> class lays out the strip and the side
+  // pane (app.css), the strip redraws, and cb:ws-nav tells the Tree (wstree.js) and the Grid.
+  function applyNav() {
+    const app = $('#app');
+    for (const m of NAVS) app.classList.toggle('nav-' + m, m === nav);
+    if (nav !== 'grid' && CB.overview && CB.overview.view()) callOut('overview', 'hide');
+    lastHTML = ''; revealed = null;
+    render();
+    emit('ws-nav', { nav });
+  }
+
+  // setNav picks how to navigate the workspaces, kept for the next page and the other tabs.
+  function setNav(mode) {
+    if (!NAVS.includes(mode) || mode === nav) return;
+    nav = mode;
+    store.set('ws.nav', nav);
+    applyNav();
+  }
+
+  // navOrder is the order Ctrl+Alt+[ and ] step through: the Dashboard, then the strip's tabs, the
+  // Tree's rows or the Grid's cards.
+  function navOrder() {
+    const shownOrder = nav === 'tree' && CB.wsTree ? CB.wsTree.order() : nav === 'grid' && CB.overview ? CB.overview.order() : null;
+    return [DASH, ...(Array.isArray(shownOrder) ? shownOrder : open.map(t => t.path))];
+  }
+
+  // stepNav shows the next (dir 1) or previous (-1) of navOrder, opening a workspace without a tab.
+  function stepNav(dir) {
+    const id = wbutil.cycle(navOrder(), shown, dir);
+    if (!id) return;
+    if (id === DASH || isOpen(id)) activate(id); else CB.ws.open(id);
+  }
+
+  // navigator shows the way to every workspace: the Grid, the Tree (unfolded, or folded away), or the
+  // menu of every tab.
+  function navigator() {
+    if (nav === 'grid') callOut('overview', 'toggle');
+    else if (nav === 'tree') { if (CB.wsTree) CB.wsTree.toggle(); }
+    else openTabsMenu(more.classList.contains('hidden') ? $('.ws-add', bar) : more);
   }
 
   // ---- switching, opening and closing
@@ -652,16 +709,9 @@
       review: { html: mi(ICON_PR, 'Open Review Workspace…'), title: 'A ticket\'s pull requests, a worktree each at its head compared with its own base, beside an agent that answers questions about them', action: () => callAsk('openReview') },
       ticket: { html: mi(ICON_TICKET, 'New Ticket Session…'), title: wbutil.newTicketTitle(), action: () => callOut('dash', 'newTicketSession') },
       terminal: { html: mi(ICON_TERM, 'New Terminal'), title: 'A shell in the current workspace', action: () => callOut('term', 'newSession', 'shell') },
-      theme: { html: mi(ICON_THEME, 'Theme', esc(themes.name(themes.current())) + ' ▸'), title: 'The colours of Workbench, its editors and its terminals', action: () => { openThemeMenu(anchor); return true; } },
+      settings: { html: mi(ICON_GEAR, 'Settings…'), title: 'How to navigate the workspaces, and the theme', action: () => callOut('settings', 'open') },
     };
     showMenu(anchor, wbutil.addMenuItems().map(name => name === 'sep' ? 'sep' : items[name]));
-  }
-
-  // openThemeMenu lists the colour themes (theme.js), in place of the "+" menu.
-  function openThemeMenu(anchor) {
-    const items = [{ html: mi('‹', 'Theme'), action: () => { openAddMenu(anchor); return true; } }, 'sep'];
-    for (const t of themes.LIST) items.push({ html: `<span class="mcheck">${t.id === themes.current() ? '✓' : ''}</span><span>${esc(t.name)}</span>`, action: () => { CB.theme.set(t.id); } });
-    showMenu(anchor, items);
   }
 
   // openWorkspaceMenu lists the projects without a tab, in place of the "+" menu.
@@ -681,9 +731,7 @@
   // openTabsMenu lists every tab, for picking one the strip has scrolled out of view.
   function openTabsMenu(anchor) {
     const check = id => `<span class="mcheck">${id === shown ? '✓' : ''}</span>`;
-    const items = [{ html: `${check('#grid')}<span class="ws-mi">${ICON_GRID}</span><span>Grid</span>`, action: () => { activate('#grid'); } },
-      { html: `${check('#tree')}<span class="ws-mi">${ICON_TREE}</span><span>Tree</span>`, action: () => { activate('#tree'); } },
-      { html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
+    const items = [{ html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
     for (const t of tabs) {
       const st = loaded ? statusOf(t) : '', title = wbutil.ticketTitle(dash, t.key);
       items.push({
@@ -761,8 +809,7 @@
       { html: mi(swatch(g.color), 'Colour', '▸'), action: () => { colourMenu(g.id, el); return true; } },
       { html: mi('', g.collapsed ? 'Expand' : 'Collapse'), title: 'Click the chip to do the same', action: () => { saveGroups(G.setCollapsed(groups, g.id, !g.collapsed)); } },
       'sep',
-      { html: mi('', 'Show in Tree'), action: () => { activate('#tree'); } },
-      { html: mi('', 'Close Group\'s Tabs'), title: 'Their sessions keep running; the group stays, in the Tree', action: () => closeTabs(tabbed, null) },
+      { html: mi('', 'Close Group\'s Tabs'), title: 'Their sessions keep running; the group stays', action: () => closeTabs(tabbed, null) },
       { html: mi('', 'Ungroup'), title: 'The group goes; its workspaces stay', action: () => { saveGroups(G.remove(groups, g.id)); } },
     ]);
   }
@@ -857,6 +904,9 @@
     reload(); // workspaces discovered since, for Open Workspace
     openAddMenu(e.currentTarget);
   });
+  $('.ws-gear', bar).addEventListener('click', () => callOut('settings', 'open'));
+  gridBtn.addEventListener('click', () => callOut('overview', 'toggle'));
+  addEventListener('storage', e => { if (e.key === 'cb.ws.nav' && storedNav() !== nav) { nav = storedNav(); applyNav(); } }); // picked in another tab
   more.addEventListener('click', e => openTabsMenu(e.currentTarget));
   strip.addEventListener('click', e => {
     const chip = e.target.closest('.ws-stack'), el = chip && chip.closest('.ws-tab');
@@ -910,6 +960,7 @@
   });
 
   CB.on('project-loaded', syncWait);
+  CB.on('overview', () => render()); // the Workspaces button shows whether the Grid does
 
   CB.on('changes', () => {
     const p = proj();
@@ -947,18 +998,23 @@
 
   // The dashboard comes back as soon as the profile is in (cb:profile), which its views are drawn by,
   // still before the first project loads, so the editor doesn't flash first
-  CB.on('profile', () => { if (booting && restoreTo === DASH) setDash(true); if (booting && VIEWS.includes(restoreTo)) setOverview(restoreTo); });
+  CB.on('profile', () => { if (booting && restoreTo === DASH) setDash(true); });
 
   CB.chords.push({
     match: e => e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal'),
-    run: e => { const id = wbutil.cycle([...VIEWS, DASH, ...open.map(t => t.path)], shown, e.code === 'BracketRight' ? 1 : -1); if (id) activate(id); },
+    run: e => { stepNav(e.code === 'BracketRight' ? 1 : -1); },
+  });
+  CB.chords.push({
+    match: e => e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.code === 'KeyW' && !document.querySelector('.modal'),
+    run: () => { navigator(); },
   });
   CB.chords.push({
     match: e => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !document.querySelector('.modal')
       && !cover(shown) && !!current && groupsOf(current).length > 0,
     run: e => { stepStack(e.code === 'BracketRight' ? 1 : -1); },
   });
-  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace tab'], ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running'],
+  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace: tab, Tree row or Grid card'], ['Ctrl+Alt+W', 'Every workspace: the Grid, the Tree folded or unfolded, or the list of tabs (Settings picks which)'],
+    ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running'],
     ['Alt+Shift+[ / Alt+Shift+]', 'Previous / next stack group of the workspace, its ticket\'s own space among them (the stack chip on its tab)']);
 
   CB.ws = {
@@ -1040,10 +1096,28 @@
     stepStack: dir => stepStack(dir < 0 ? -1 : 1),
     // showDashboard shows the Dashboard's tab, as a click on it does.
     showDashboard: () => { activate(DASH); },
-    // showOverview shows the overview's Grid ('grid') or Tree ('tree') tab.
-    showOverview: view => { activate(view === 'tree' ? '#tree' : '#grid'); },
-    // shown is the tab highlighted: '#grid', '#tree', '#dashboard' or a workspace path.
+    // shown is the tab highlighted: '#dashboard' or a workspace path.
     shown: () => shown,
+    // current is the path of the workspace below the dashboard (a ticket's space's while it shows a
+    // group of its stack), null without one.
+    current: () => current,
+    // NAVS are the ways to navigate the workspaces; nav is the one picked, setNav picks another.
+    NAVS: [...NAVS],
+    nav: () => nav,
+    setNav: mode => setNav(mode),
+    // navigator shows the way to every workspace, as Ctrl+Alt+W does.
+    navigator: () => navigator(),
+    // addMenu shows the + menu below anchor: open a workspace, start a ticket session or a terminal.
+    addMenu: anchor => { reload(); openAddMenu(anchor); },
+    // stackState tells a space's stack: {groups, name} (how many groups, and the one its tab shows, ''
+    // for the ticket's own space), null for a workspace without one. stackMenu shows its menu below
+    // anchor.
+    stackState(path) {
+      const n = groupsOf(path).length, t = tab(path);
+      if (!n) return null;
+      return { groups: n, name: t && t.spid ? stackutil.stackName(groupInfo(path, t.stack)) : '' };
+    },
+    stackMenu: (path, anchor) => { if (isOpen(path)) openStackMenu(path, anchor); },
     // changed is how many files a workspace's Changes list last held, null before it loaded.
     changed: path => (counts.has(path) ? counts.get(path) : null),
     // dashData is the dashboard's last data (cb:dashboard), null before the first.
@@ -1110,5 +1184,5 @@
   };
 
   reconcile();
-  render();
+  applyNav();
 })();

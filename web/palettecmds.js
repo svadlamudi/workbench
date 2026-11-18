@@ -12,6 +12,7 @@
   if (!CB || !CB.palette) { console.error('palettecmds.js: load it after palette.js'); return; }
   const { register } = CB.palette;
   const has = (o, k) => !!(o && typeof o[k] === 'function');
+  const NAV_NAMES = { tabs: 'Tabs', tree: 'Tree', grid: 'Grid' }; // CB.ws.NAVS, as Settings names them
   const dashViews = () => (typeof dashutil !== 'undefined' ? dashutil.dashViews() : []);
   // offered reports whether a right panel tool offers itself where the panel is
   const offered = tab => !!(CB.rpTabs && CB.rpTabs[tab] && typeof CB.rpTabs[tab].offered === 'function' && CB.rpTabs[tab].offered());
@@ -25,15 +26,17 @@
     when: () => has(CB.ws, 'showDashboard'), here: ctx => ctx.dashboard, suggest: { editor: 90, terminal: 90, panel: 90, workspace: 90 },
     run: () => CB.ws.showDashboard(),
   });
+  // The way to every workspace that Settings picked: the Grid, or the Tree's pane
   register({
-    id: 'ws.grid', title: 'Workspace Grid', verb: 'Show', subtitle: 'Every workspace as a card: what it was asked and where it is at', section: 'Places', icon: 'view', keywords: ['workspaces', 'overview', 'cards', 'status'],
-    when: () => has(CB.ws, 'showOverview'), here: () => has(CB.ws, 'shown') && CB.ws.shown() === '#grid',
-    run: () => CB.ws.showOverview('grid'),
+    id: 'ws.grid', title: 'Workspace Grid', verb: 'Show', subtitle: 'Every workspace as a card: what it was asked and where it is at', section: 'Places', icon: 'view', keywords: ['workspaces', 'overview', 'cards', 'status', 'mission control'],
+    when: () => has(CB.ws, 'nav') && CB.ws.nav() === 'grid' && has(CB.overview, 'show'),
+    run: () => CB.overview.show(),
   });
   register({
-    id: 'ws.tree', title: 'Workspace Tree', verb: 'Show', subtitle: 'The workspaces in their groups', section: 'Places', icon: 'folder', keywords: ['workspaces', 'groups', 'hierarchy', 'overview'],
-    when: () => has(CB.ws, 'showOverview'), here: () => has(CB.ws, 'shown') && CB.ws.shown() === '#tree',
-    run: () => CB.ws.showOverview('tree'),
+    id: 'ws.tree', title: 'Workspace Tree', verb: 'Show', subtitle: 'The workspaces in their groups, in the side pane', section: 'Places', icon: 'folder', keywords: ['workspaces', 'groups', 'hierarchy', 'sidebar', 'pane'],
+    when: () => has(CB.ws, 'nav') && CB.ws.nav() === 'tree' && has(CB.wsTree, 'toggle'),
+    here: () => has(CB.wsTree, 'folded') && !CB.wsTree.folded(),
+    run: () => { if (CB.wsTree.folded()) CB.wsTree.toggle(); },
   });
   const VIEWS = [
     ['today', 'Today', 'T', 'today', 'Dashboard: your day, who waits on you and your list', { board: 85, queue: 85 }],
@@ -158,8 +161,18 @@
     run: () => { CB.rp.hide(); if (typeof focusMain === 'function') focusMain(); },
   });
 
-  // ---- the theme and the keyboard shortcuts
+  // ---- Settings, the workspace navigation, the theme and the keyboard shortcuts
 
+  register({
+    id: 'settings', title: 'Settings…', subtitle: 'How to navigate the workspaces, and the theme', icon: 'settings', effect: 'dialog', keywords: ['preferences', 'options', 'tabs', 'tree', 'grid', 'theme'],
+    when: () => has(CB.settings, 'open'),
+    run: () => CB.settings.open(),
+  });
+  register({
+    id: 'ws.nav', title: 'Workspace Navigation', subtitle: () => ((has(CB.ws, 'nav') && NAV_NAMES[CB.ws.nav()]) || ''), icon: 'view', keywords: ['tabs', 'tree', 'grid', 'workspaces', 'sidebar', 'layout'],
+    when: () => has(CB.ws, 'setNav'),
+    choices: () => Object.keys(NAV_NAMES).map(id => ({ id: 'ws.nav:' + id, kind: 'action', title: NAV_NAMES[id], checked: CB.ws.nav() === id, run: () => CB.ws.setNav(id) })),
+  });
   register({
     id: 'theme', title: 'Theme', subtitle: () => (typeof themes !== 'undefined' ? themes.name(CB.theme.current()) : ''), icon: 'theme', keywords: ['colour', 'color', 'dark'],
     when: () => !!(CB.theme && typeof themes !== 'undefined'),

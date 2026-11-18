@@ -92,21 +92,21 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 /* minmax(0, 1fr): without it, the column grows to fit all tabs and pushes the top bar off screen.
    Named areas keep every row in place even while one of them is hidden. The right panel and its
    strip take the full height between the workspace strip and the status bar; a hidden panel's
-   columns collapse. */
-#app { position: relative; overflow: hidden; display: grid; grid-template-areas: "wsbar wsbar wsbar wsbar" "topbar split rpanel rstrip" "main split rpanel rstrip" "status status status status"; grid-template-rows: 32px 40px minmax(0, 1fr) 24px; grid-template-columns: minmax(0, 1fr) auto auto 40px; height: 100vh; }
+   columns collapse. The first column is the Tree's side pane (wstree.js, overview.css), which only
+   the Tree navigation shows, in place of the workspace strip (--wsbar-h). */
+#app { --wsbar-h: 32px; position: relative; overflow: hidden; display: grid; grid-template-areas: "wsnav wsbar wsbar wsbar wsbar" "wsnav topbar split rpanel rstrip" "wsnav main split rpanel rstrip" "status status status status status"; grid-template-rows: var(--wsbar-h) 40px minmax(0, 1fr) 24px; grid-template-columns: auto minmax(0, 1fr) auto auto 40px; height: 100vh; }
+#app.nav-tree { --wsbar-h: 0px; }
+#app.nav-tree > #wsbar { display: none; }
 /* The dashboard has no status bar: the board, the right panel and its strip reach the bottom */
-#app.dash-on { grid-template-rows: 32px 40px minmax(0, 1fr) 0; }
+#app.dash-on { grid-template-rows: var(--wsbar-h) 40px minmax(0, 1fr) 0; }
 #app.dash-on > #statusbar { display: none; }
-#app.ov-on { grid-template-rows: 32px 40px minmax(0, 1fr) 0; }
-#app.ov-on > #statusbar { display: none; }
+#wsnav { grid-area: wsnav; }
 
 /* ---------- workspace strip and dashboard (styled in workbench.css and dashboard.css) ---------- */
 #wsbar { grid-area: wsbar; display: flex; align-items: stretch; min-width: 0; overflow: hidden; background: var(--wsbar-bg); border-bottom: 1px solid var(--border-soft); }
 /* The dashboard covers the top bar and the main area; the workspace strip stays visible above it,
    the right panel beside it */
-#dash { grid-row: topbar / main; grid-column: 1; z-index: 10; min-height: 0; overflow: auto; background: var(--bg); }
-/* The workspace overview (overview.css) covers the same, as the strip's Grid and Tree tabs show it */
-#overview { grid-row: topbar / main; grid-column: 1; z-index: 10; min-height: 0; overflow: hidden; background: var(--bg); }
+#dash { grid-row: topbar / main; grid-column: topbar; z-index: 10; min-height: 0; overflow: auto; background: var(--bg); }
 
 /* ---------- top bar ---------- */
 #topbar { grid-area: topbar; background: var(--toolbar-bg); border-bottom: 1px solid var(--divider); display: flex; align-items: center; justify-content: space-between; padding: 0 8px; gap: 8px; min-width: 0; container: topbar / inline-size; }
@@ -283,7 +283,7 @@ kbd { font: 12px var(--ui-font); color: var(--text-dim); }
 #app.rp-max #rpMax .rp-ic-restore { display: block; }
 .rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 /* Maximized, the panel covers the top bar, the main area and the dashboard */
-#app.rp-max #rpanel { position: absolute; inset: 0; grid-row: topbar / main; grid-column: 1 / 4; z-index: 12; width: auto; max-width: none; }
+#app.rp-max #rpanel { position: absolute; inset: 0; grid-row: topbar / main; grid-column: topbar-start / rpanel-end; z-index: 12; width: auto; max-width: none; }
 #rstrip { grid-area: rstrip; position: relative; z-index: 11; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; background: var(--strip-bg); border-left: 1px solid var(--divider); }
 #rstrip button { width: 28px; height: 28px; flex: none; border-radius: 6px; display: grid; place-items: center; color: var(--text-dim); }
 #rstrip button:hover { background: var(--hover); color: var(--text); }

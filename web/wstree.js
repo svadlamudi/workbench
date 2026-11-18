@@ -1,0 +1,379 @@
+'use strict';
+// wstree.js: the Tree (#wsnav), the side pane at the window's left that takes the strip's place while
+// Settings has the workspaces navigated by the Tree (CB.ws.nav() 'tree'). Its head holds New Group,
+// the + menu, Settings and the fold button; then the Dashboard, a filter, and the workspace groups
+// (CB.ws.groups, wsgrouputil), each folding open and shut, then the ungrouped workspaces: the open
+// ones (the tabs the strip would show), a row each: its state's dot, its name, its stack's chip, and
+// what it was asked. A click opens a workspace; its ✕ (or a middle-click, or Delete) closes it, its
+// sessions running on, as closing a tab does; the + menu's Open Workspace brings it back. Dragging
+// a row moves it to a group, dragging a group's head reorders them. The pane folds to a
+// rail (ws.navShut; its button, Ctrl+Alt+W) and its right edge resizes it (ws.navW; a double-click
+// resets it). overviewutil computes the sections from CB.overview.cards().
+(() => {
+  const CB = window.CB;
+  const U = overviewutil;
+  const el = $('#wsnav');
+  const STORE_SHUT = 'ws.treeShut', STORE_FOLD = 'ws.navShut', STORE_W = 'ws.navW';
+  const WIDTH = 280, MIN_W = 200, MAX_W = 560;
+  const TICK = 30000; // the "4m"s go stale this fast
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const tilde = p => String(p).replace(/^\/(Users|home)\/[^/]+/, '~');
+  const svg = (body, w = 16) => `<svg viewBox="0 0 16 16" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  const ICON_HOME = svg('<path d="M2.5 7.2L8 2.8l5.5 4.4M4 6.2v7.3h3V10h2v3.5h3V6.2"/>', 14);
+  const ICON_PLUS = svg('<path d="M8 3v10M3 8h10"/>', 14);
+  const ICON_GROUP = svg('<rect x="1.5" y="4" width="13" height="8.5" rx="2"/><path d="M4.5 4V2.8h7V4M8 6.5v3.5M6.25 8.25h3.5"/>', 14);
+  const ICON_GEAR = svg('<path d="M6.9 1.5h2.2l.4 1.9 1.3.7 1.8-.7 1.1 1.9-1.5 1.3v1.5l1.5 1.3-1.1 1.9-1.8-.7-1.3.7-.4 1.9H6.9l-.4-1.9-1.3-.7-1.8.7-1.1-1.9 1.5-1.3V6.6L2.3 5.3l1.1-1.9 1.8.7 1.3-.7z"/><circle cx="8" cy="8" r="2"/>', 14);
+  const ICON_FOLD = svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M5.5 2.5v11M10.5 6L8.5 8l2 2"/>', 14);
+  const ICON_UNFOLD = svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M5.5 2.5v11M8.5 6l2 2-2 2"/>', 14);
+  const ICON_MORE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg>';
+  const ICON_CLOSE = '<svg viewBox="0 0 16 16" width="10" height="10"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  const ICON_CARET = '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  let text = '';
+  let shut = new Set(store.get(STORE_SHUT, []).filter(x => typeof x === 'string')); // the folded sections, '' for Ungrouped
+  let folded = store.get(STORE_FOLD, false) === true; // the pane folded to its rail
+  let lastBody = '', lastBadge = '', dragging = null, tickTimer = 0;
+
+  const on = () => !!CB.ws && CB.ws.nav() === 'tree';
+  const widthOf = w => Math.round(Math.max(MIN_W, Math.min(MAX_W, innerWidth * 0.5, +w || WIDTH)));
+
+  el.setAttribute('data-own-keys', ''); // app shortcuts would act on the editor
+  el.setAttribute('aria-label', 'Workspaces');
+  el.innerHTML = `<div class="wn-pane">
+      <div class="wn-head">
+        <span class="wn-title">Workspaces</span><span class="spacer"></span>
+        <button class="icon-btn" data-act="new-group" title="New Group: drag workspaces into it">${ICON_GROUP}</button>
+        <button class="icon-btn" data-act="add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>
+        <button class="icon-btn" data-act="settings" title="Settings: how to navigate the workspaces, the theme">${ICON_GEAR}</button>
+        <button class="icon-btn" data-act="fold" title="Fold the pane (Ctrl+Alt+W)">${ICON_FOLD}</button>
+      </div>
+      <div class="wn-dash" data-act="dash" tabindex="0" role="button">${ICON_HOME}<span>Dashboard</span><span class="ws-badge hidden"></span></div>
+      <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /"></div>
+      <div class="wn-body" role="tree" aria-label="Workspaces"></div>
+    </div>
+    <div class="wn-rail">
+      <button class="icon-btn" data-act="fold" title="Unfold the pane (Ctrl+Alt+W)">${ICON_UNFOLD}</button>
+      <button class="icon-btn wn-rdash" data-act="dash" title="Dashboard">${ICON_HOME}<span class="ws-badge hidden"></span></button>
+      <span class="wn-rneeds hidden" data-act="fold"></span>
+      <span class="spacer"></span>
+      <button class="icon-btn" data-act="add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>
+      <button class="icon-btn" data-act="settings" title="Settings">${ICON_GEAR}</button>
+    </div>
+    <div class="wn-resize" title="Drag to resize, double-click to reset"></div>`;
+  const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el);
+
+  // ---- rendering
+
+  function render() {
+    if (!on()) return;
+    renderBadges();
+    if (folded) return;
+    if (dragging) return; // a redraw would drop what is dragged; dragend draws
+    dashRow.classList.toggle('active', CB.ws.shown() === '#dashboard');
+    const html = treeHTML(CB.overview.cards());
+    if (html === lastBody) return;
+    const f = document.activeElement && body.contains(document.activeElement) ? focusKey(document.activeElement) : null;
+    const top = body.scrollTop;
+    body.innerHTML = lastBody = html;
+    body.scrollTop = top;
+    if (f) { const n = body.querySelector(f); if (n) n.focus({ preventScroll: true }); }
+  }
+
+  // renderBadges counts the sessions waiting on you on the Dashboard's row and, on the rail, the
+  // workspaces that need you.
+  function renderBadges() {
+    const d = CB.ws.dashData();
+    const waiting = d && Array.isArray(d.sessions) ? d.sessions.filter(s => s && s.state === 'waiting').length : 0;
+    const you = folded ? CB.overview.cards().filter(c => c.status === 'waiting' || c.status === 'turn').length : 0;
+    const sig = `${waiting}|${you}`;
+    if (sig === lastBadge) return;
+    lastBadge = sig;
+    for (const b of el.querySelectorAll('.ws-badge')) { b.textContent = waiting || ''; b.classList.toggle('hidden', !waiting); }
+    needs.textContent = you || '';
+    needs.title = you ? `${you} workspace${you === 1 ? ' needs' : 's need'} you: unfold the pane` : '';
+    needs.classList.toggle('hidden', !you);
+  }
+
+  const focusKey = n => {
+    const x = n.closest('[data-path], [data-sec]');
+    if (!x) return null;
+    const cls = x.classList.contains('wn-row') ? '.wn-row' : '.wn-shead';
+    return x.dataset.path != null ? `${cls}[data-path="${CSS.escape(x.dataset.path)}"]` : `${cls}[data-sec="${CSS.escape(x.dataset.sec)}"]`;
+  };
+
+  const dot = st => (st ? `<span class="ws-dot ${st}"></span>` : '<span class="ws-dot none"></span>');
+
+  function rowHTML(c, here, shownPath) {
+    const words = c.state === 'gone' ? 'No longer a project' : c.state === 'pending' && !c.sessions ? 'Being created' : c.words;
+    const you = c.status === 'waiting' || c.status === 'turn';
+    const stack = c.state === 'open' ? CB.ws.stackState(c.path) : null;
+    const tip = [tilde(c.path), c.ask, words + (c.detail ? `: ${c.detail}` : ''), c.laneName, c.next && `Next: ${c.next}`].filter(Boolean).join('\n');
+    const cls = ['wn-row'];
+    if (c.state !== 'open') cls.push('pending');
+    if (c.path === shownPath) cls.push('active'); else if (c.path === here) cls.push('here');
+    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}" draggable="true" tabindex="-1" role="treeitem" title="${esc(tip)}">`
+      + dot(c.status)
+      + `<span class="wn-name">${esc(c.name)}</span>`
+      + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="Switch to the ticket's space or a group of its stack">${esc(stack.name || 'Stack')} ▾</span>` : '')
+      + (you ? `<span class="wn-you" data-st="${c.status}">${esc(c.status === 'waiting' ? 'Needs you' : 'Your turn')}</span>` : `<span class="wn-ago">${esc(c.ago)}</span>`)
+      + `<button class="wn-close" data-act="close" title="Close (middle-click): its sessions keep running" aria-label="Close ${esc(c.name)}">${ICON_CLOSE}</button>`
+      + `<span class="wn-ask${c.ask ? '' : ' none'}">${esc(c.ask || (c.state !== 'open' ? words : 'Nothing asked yet'))}</span>`
+      + '</div>';
+  }
+
+  function treeHTML(cards) {
+    const groups = CB.ws.groups.list();
+    const secs = U.sections(cards, groups, shut, text);
+    if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML('No open workspaces: the + above opens one, or starts a ticket session');
+    const here = CB.ws.current(), shownPath = CB.ws.shown();
+    const hint = !groups.length && !text ? '<div class="wn-hint">Group workspaces with <b>New Group</b> above, then drag them in.</div>' : '';
+    return hint + secs.map(s => {
+      const g = !!s.group;
+      const need = s.summary.find(x => x.tone === 'waiting');
+      const needN = need ? parseInt(need.text, 10) : 0;
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${g ? ` draggable="true" data-gc="${s.color}"` : ''}>`
+        + `<span class="wn-caret">${ICON_CARET}</span>${g ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
+        + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
+        + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
+        + '<span class="spacer"></span>'
+        + (g ? `<button class="wn-smore" data-act="group-menu" title="Rename, recolour, delete">${ICON_MORE}</button>` : '')
+        + '</div>';
+      const closed = g && !text ? s.group.paths.length - s.all : 0;
+      const empty = !g ? 'Every open workspace is in a group' : closed ? `${closed} closed: ⋯ › Open All` : 'Drag workspaces here';
+      const rows = s.shut ? '' : s.cards.length ? s.cards.map(c => rowHTML(c, here, shownPath)).join('') : `<div class="wn-erow">${empty}</div>`;
+      return `<div class="wn-sec${g ? '' : ' loose'}" data-sec="${esc(s.id)}"${g ? ` data-gc="${s.color}"` : ''}>${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
+    }).join('');
+  }
+
+  const emptyHTML = t => `<div class="wn-empty">${esc(t)}</div>`;
+
+  // ---- acting
+
+  const saveShut = () => store.set(STORE_SHUT, [...shut]);
+  function fold(id, close) {
+    if (close) shut.add(id); else shut.delete(id);
+    saveShut(); render();
+  }
+
+  const openPath = path => { if (CB.ws && path) CB.ws.open(path); };
+
+  // closePath closes a workspace, as closing its tab does: its sessions keep running. The keyboard
+  // goes to the row that takes its place.
+  function closePath(path) {
+    if (!CB.ws || !path) return;
+    const items = [...body.querySelectorAll('.wn-row')].map(r => r.dataset.path), i = items.indexOf(path);
+    const next = items[i + 1] || items[i - 1] || null;
+    const had = document.activeElement && body.contains(document.activeElement);
+    CB.ws.close(path);
+    render();
+    if (had) { const n = next && body.querySelector(`.wn-row[data-path="${CSS.escape(next)}"]`); (n || input).focus({ preventScroll: true }); }
+  }
+
+  // rowMenu is a workspace's right-click menu.
+  function rowMenu(node) {
+    const path = node.dataset.path;
+    showMenu(node, [{ html: '<span class="mcheck"></span><span>Open</span>', action: () => openPath(path) }, 'sep', ...CB.ws.groups.menuItems([path], node),
+      'sep', { html: '<span class="mcheck"></span><span>Close</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => closePath(path) }]);
+  }
+
+
+  // groupMenu is a group's menu, from its ⋯ or a right-click on its head.
+  function groupMenu(id, anchor) {
+    const g = CB.ws.groups.list().find(x => x.id === id);
+    if (!g) return;
+    showMenu(anchor, [
+      { html: '<span class="mcheck"></span><span>Rename…</span>', action: () => { CB.ws.groups.edit(id); } },
+      { html: '<span class="mcheck"></span><span>Colour</span><span class="msub">▸</span>', action: () => { CB.ws.groups.colourMenu(id, anchor); return true; } },
+      'sep',
+      { html: '<span class="mcheck"></span><span>Open All</span>', title: 'Open every workspace of the group, those closed too', action: () => { CB.ws.groups.openAll(id); } },
+      { html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the group\'s workspaces; their sessions keep running, the group stays', action: () => { CB.ws.groups.closeTabs(id); } },
+      'sep',
+      { html: '<span class="mcheck"></span><span>Delete Group</span>', title: 'Its workspaces stay, ungrouped', action: () => CB.ws.groups.remove(id) },
+    ]);
+  }
+
+  function newGroup() {
+    CB.ws.groups.edit(null, []).then(id => { if (id) { shut.delete(id); saveShut(); render(); } });
+  }
+
+  // setFolded folds the pane to its rail, or unfolds it, kept for the next page.
+  function setFolded(v) {
+    folded = !!v;
+    store.set(STORE_FOLD, folded);
+    layout();
+    if (!folded) { lastBody = ''; render(); }
+  }
+
+  // layout shows the pane while the Tree is picked, at its width or folded.
+  function layout() {
+    const show = on();
+    el.classList.toggle('hidden', !show);
+    el.classList.toggle('folded', show && folded);
+    el.style.width = show && !folded ? widthOf(store.get(STORE_W, WIDTH)) + 'px' : '';
+    lastBadge = '';
+    if (show) render();
+  }
+
+  el.addEventListener('click', e => {
+    const a = e.target.closest('[data-act]');
+    if (!a || !el.contains(a)) return;
+    switch (a.dataset.act) {
+      case 'new-group': newGroup(); break;
+      case 'add': CB.ws.addMenu(a); break;
+      case 'settings': if (CB.settings) CB.settings.open(); break;
+      case 'fold': setFolded(!folded); break;
+      case 'dash': CB.ws.showDashboard(); break;
+      case 'group-menu': groupMenu(a.closest('[data-sec]').dataset.sec, a); break;
+      case 'close': { const row = a.closest('.wn-row'); if (row) closePath(row.dataset.path); break; }
+      case 'stack': {
+        const row = a.closest('.wn-row');
+        if (!row) break;
+        openPath(row.dataset.path);
+        CB.ws.stackMenu(row.dataset.path, a);
+        break;
+      }
+    }
+  });
+  dashRow.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); CB.ws.showDashboard(); } });
+
+  body.addEventListener('click', e => {
+    if (e.target.closest('[data-act]')) return;
+    const sh = e.target.closest('.wn-shead');
+    if (sh) { fold(sh.dataset.sec, !sh.classList.contains('shut')); return; }
+    const r = e.target.closest('.wn-row');
+    if (r) openPath(r.dataset.path);
+  });
+  body.addEventListener('mousedown', e => { if (e.button === 1 && e.target.closest('.wn-row')) e.preventDefault(); }); // no autoscroll
+  body.addEventListener('auxclick', e => {
+    const r = e.button === 1 && e.target.closest('.wn-row');
+    if (r) { e.preventDefault(); closePath(r.dataset.path); }
+  });
+  body.addEventListener('dblclick', e => {
+    const name = e.target.closest('.wn-sname'), sh = name && name.closest('.wn-shead');
+    if (sh && sh.dataset.sec) { e.preventDefault(); CB.ws.groups.edit(sh.dataset.sec); }
+  });
+  body.addEventListener('contextmenu', e => {
+    const r = e.target.closest('.wn-row');
+    if (r) { e.preventDefault(); rowMenu(r); return; }
+    const sh = e.target.closest('.wn-shead');
+    if (sh && sh.dataset.sec) { e.preventDefault(); groupMenu(sh.dataset.sec, sh); }
+  });
+
+  input.addEventListener('input', () => { text = input.value; render(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ''; text = ''; render(); }
+    else if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.isComposing)) {
+      const first = body.querySelector('.wn-row, .wn-shead');
+      if (!first) return;
+      e.preventDefault();
+      if (e.key === 'Enter' && first.dataset.path) openPath(first.dataset.path); else first.focus();
+    }
+  });
+
+  // The keyboard: / to the filter; Up and Down step through the heads and rows, Left folds (or goes
+  // to the head), Right unfolds, Enter opens or folds.
+  el.addEventListener('keydown', e => {
+    if (document.querySelector('.modal')) return;
+    if (e.key === '/' && e.target !== input) { e.preventDefault(); input.focus(); input.select(); return; }
+    const at = e.target.closest && e.target.closest('.wn-row, .wn-shead');
+    if (!at || !body.contains(at)) return;
+    const items = [...body.querySelectorAll('.wn-row, .wn-shead')];
+    const i = items.indexOf(at);
+    const go = j => { const n = items[Math.max(0, Math.min(items.length - 1, j))]; if (n) { n.focus(); n.scrollIntoView({ block: 'nearest' }); } };
+    if (e.key === 'Enter') { e.preventDefault(); if (at.dataset.path) openPath(at.dataset.path); else fold(at.dataset.sec, !at.classList.contains('shut')); return; }
+    if (e.key === 'Delete' && at.dataset.path) { e.preventDefault(); closePath(at.dataset.path); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (i === 0) input.focus(); else go(i - 1); }
+    else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (at.classList.contains('wn-shead')) { if (!at.classList.contains('shut')) fold(at.dataset.sec, true); }
+      else { const h = at.closest('.wn-sec').querySelector('.wn-shead'); if (h) h.focus(); }
+    } else if (e.key === 'ArrowRight' && at.classList.contains('wn-shead') && at.classList.contains('shut')) { e.preventDefault(); fold(at.dataset.sec, false); }
+    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); if (at.dataset.path) rowMenu(at); else if (at.dataset.sec) groupMenu(at.dataset.sec, at); }
+  });
+
+  // ---- dragging: a workspace onto a group (its head or a row, which it goes before) or Ungrouped; a
+  // group's head onto another's, which it goes before.
+
+  const clearDrop = () => { for (const n of body.querySelectorAll('.drop, .drop-before')) n.classList.remove('drop', 'drop-before'); };
+
+  body.addEventListener('dragstart', e => {
+    const row = e.target.closest('.wn-row'), sh = e.target.closest('.wn-shead[draggable]');
+    if (row) dragging = { path: row.dataset.path };
+    else if (sh) dragging = { group: sh.dataset.sec };
+    else return;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragging.path || dragging.group);
+    (row || sh).classList.add('dragging');
+  });
+  body.addEventListener('dragover', e => {
+    if (!dragging) return;
+    const sec = e.target.closest('.wn-sec');
+    if (!sec) return;
+    if (dragging.group && !sec.dataset.sec) return; // groups go before groups; Ungrouped stays last
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    clearDrop();
+    const row = dragging.path && e.target.closest('.wn-row');
+    if (row && row.dataset.path !== dragging.path && sec.dataset.sec) row.classList.add('drop-before');
+    else sec.classList.add('drop');
+  });
+  body.addEventListener('dragleave', e => { if (!body.contains(e.relatedTarget)) clearDrop(); });
+  body.addEventListener('drop', e => {
+    const d = dragging, sec = e.target.closest('.wn-sec');
+    clearDrop();
+    if (!d || !sec) return;
+    e.preventDefault();
+    const id = sec.dataset.sec;
+    if (d.group) {
+      const ids = CB.ws.groups.list().map(g => g.id).filter(x => x !== d.group);
+      const at = ids.indexOf(id);
+      if (id !== d.group) CB.ws.groups.move(d.group, at < 0 ? ids.length : at);
+    } else if (!id) CB.ws.groups.unassign([d.path]);
+    else {
+      const row = e.target.closest('.wn-row');
+      CB.ws.groups.assign(id, [d.path], row && row.dataset.path !== d.path ? row.dataset.path : null);
+      if (shut.has(id)) fold(id, false);
+    }
+  });
+  body.addEventListener('dragend', () => { dragging = null; clearDrop(); lastBody = ''; render(); });
+
+  // ---- resizing: the right edge; a double-click gives back the width it starts with
+
+  drag($('.wn-resize', el), (dx, start) => {
+    const w = widthOf(start + dx);
+    el.style.width = w + 'px';
+    store.set(STORE_W, w);
+  }, () => el.offsetWidth, 'x');
+  $('.wn-resize', el).addEventListener('dblclick', () => { store.set(STORE_W, WIDTH); layout(); });
+  addEventListener('resize', () => { if (on() && !folded) el.style.width = widthOf(store.get(STORE_W, WIDTH)) + 'px'; });
+
+  // ---- following the app
+
+  function tick() {
+    clearTimeout(tickTimer);
+    if (!on() || document.hidden) return;
+    tickTimer = setTimeout(() => { render(); tick(); }, TICK);
+  }
+
+  for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes', 'workspace', 'dash']) CB.on(ev, () => render());
+  CB.on('ws-nav', () => { layout(); tick(); });
+  document.addEventListener('visibilitychange', () => { if (on() && !document.hidden) { render(); tick(); } });
+  addEventListener('storage', e => { if (e.key === 'cb.' + STORE_FOLD && on()) { folded = store.get(STORE_FOLD, false) === true; layout(); } });
+
+  layout(); tick();
+
+  CB.wsTree = {
+    // order is the paths of the Tree's rows, every group unfolded, unfiltered
+    order: () => U.sections(CB.overview.cards(), CB.ws.groups.list()).flatMap(s => s.cards.map(c => c.path)),
+    // folded reports whether the pane is folded to its rail; toggle folds or unfolds it, focusing the
+    // filter once unfolded
+    folded: () => folded,
+    toggle() {
+      if (!on()) return;
+      setFolded(!folded);
+      if (!folded) input.focus({ preventScroll: true });
+    },
+  };
+})();
