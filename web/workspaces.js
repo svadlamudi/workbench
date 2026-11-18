@@ -49,6 +49,7 @@
   const storedNav = () => { const v = store.get('ws.nav', 'tabs'); return NAVS.includes(v) ? v : 'tabs'; };
   let nav = storedNav(); // how the workspaces are navigated: one of NAVS
   let groups = G.clean(store.get('ws.groups', [])); // the workspace groups, wsgrouputil's
+  let recent = wsswitchutil.clean(store.get('ws.recent', [])); // the tabs shown, most recent first: Alt+Tab's order (wsswitch.js)
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
   let tabs = [];        // open, matched with S.projects (wbutil.reconcileTabs)
@@ -540,6 +541,7 @@
   function setShown(id) {
     const moved = id !== shown;
     shown = id;
+    if (recent[0] !== id) { recent = wsswitchutil.remember(recent, id); store.set('ws.recent', recent); }
     if (moved && CB.overview && CB.overview.view()) callOut('overview', 'hide');
     setDash(id === DASH);
     persist(); render(); syncWait(); announce();
@@ -1098,6 +1100,9 @@
     showDashboard: () => { activate(DASH); },
     // shown is the tab highlighted: '#dashboard' or a workspace path.
     shown: () => shown,
+    // recent is the Dashboard's tab and every workspace tab, the most recently shown first, as Alt+Tab
+    // goes through them (wsswitch.js); the ones never shown follow in the strip's order.
+    recent: () => wsswitchutil.order(recent, [DASH, ...open.map(t => t.path)]),
     // current is the path of the workspace below the dashboard (a ticket's space's while it shows a
     // group of its stack), null without one.
     current: () => current,
