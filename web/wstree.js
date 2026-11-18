@@ -1,19 +1,21 @@
 'use strict';
 // wstree.js: the Tree (#wsnav), the side pane at the window's left that takes the strip's place while
 // Settings has the workspaces navigated by the Tree (CB.ws.nav() 'tree'). Its head holds New Group,
-// the + menu, Settings and the fold button; then the Dashboard, a filter, and the workspace groups
-// (CB.ws.groups, wsgrouputil), each folding open and shut, then the ungrouped workspaces: the open
-// ones (the tabs the strip would show), a row each: its state's dot, its name, its stack's chip, and
-// what it was asked. A click opens a workspace; its ✕ (or a middle-click, or Delete) closes it, its
+// the + menu, Settings and the fold button; then the Dashboard, a filter with its Group by switch,
+// and the open workspaces (the tabs the strip would show) in sections that fold open and shut: by
+// the user's groups (CB.ws.groups, wsgrouputil), then the ungrouped ones, or by Jira epic (ws.treeBy
+// 'epic'; overviewutil.epicSections), a sub-task under its story. A row each: its state's dot, its
+// name, its stack's chip, and what it was asked. A click opens a workspace; its ✕ (or a middle-click, or Delete) closes it, its
 // sessions running on, as closing a tab does; the + menu's Open Workspace brings it back. Dragging
-// a row moves it to a group, dragging a group's head reorders them. The pane folds to a
+// a row moves it to a group, dragging a group's head reorders them; by epic Jira places them, so
+// nothing drags. The pane folds to a
 // rail (ws.navShut; its button, Ctrl+Alt+W) and its right edge resizes it (ws.navW; a double-click
 // resets it). overviewutil computes the sections from CB.overview.cards().
 (() => {
   const CB = window.CB;
   const U = overviewutil;
   const el = $('#wsnav');
-  const STORE_SHUT = 'ws.treeShut', STORE_FOLD = 'ws.navShut', STORE_W = 'ws.navW';
+  const STORE_SHUT = 'ws.treeShut', STORE_FOLD = 'ws.navShut', STORE_W = 'ws.navW', STORE_BY = 'ws.treeBy';
   const WIDTH = 280, MIN_W = 200, MAX_W = 560;
   const TICK = 30000; // the "4m"s go stale this fast
 
@@ -33,6 +35,7 @@
   let text = '';
   let shut = new Set(store.get(STORE_SHUT, []).filter(x => typeof x === 'string')); // the folded sections, '' for Ungrouped
   let folded = store.get(STORE_FOLD, false) === true; // the pane folded to its rail
+  let by = store.get(STORE_BY, 'groups') === 'epic' ? 'epic' : 'groups'; // what the sections are
   let lastBody = '', lastBadge = '', dragging = null, tickTimer = 0;
 
   const on = () => !!CB.ws && CB.ws.nav() === 'tree';
@@ -52,7 +55,7 @@
         <button class="icon-btn" data-act="fold" title="Fold the pane (Ctrl+Alt+W)">${ICON_FOLD}</button>
       </div>
       <div class="wn-dash" data-act="dash" tabindex="0" role="button">${ICON_HOME}<span>Dashboard</span><span class="ws-badge hidden"></span></div>
-      <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /"></div>
+      <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /"><button class="wn-by" data-act="by" data-menu></button></div>
       <div class="wn-body" role="tree" aria-label="Workspaces"></div>
     </div>
     <div class="wn-rail">
@@ -66,6 +69,8 @@
     </div>
     <div class="wn-resize" title="Drag to resize, double-click to reset"></div>`;
   const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el);
+  const byBtn = $('.wn-by', el), newGroupBtn = $('.wn-head [data-act="new-group"]', el);
+  const BY = { groups: { label: 'Groups', name: 'My groups', sub: 'Drag workspaces into them' }, epic: { label: 'Epics', name: 'Epic', sub: 'From Jira, sub-tasks under their story' } };
 
   // ---- rendering
 
@@ -75,7 +80,10 @@
     if (folded) return;
     if (dragging) return; // a redraw would drop what is dragged; dragend draws
     dashRow.classList.toggle('active', CB.ws.shown() === '#dashboard');
-    const html = treeHTML(CB.overview.cards());
+    byBtn.textContent = `${BY[by].label} ▾`;
+    byBtn.title = `Grouped by ${BY[by].name.toLowerCase()}: pick how to group the workspaces`;
+    newGroupBtn.classList.toggle('hidden', by !== 'groups');
+    const html = by === 'epic' ? epicTreeHTML(CB.overview.cards()) : treeHTML(CB.overview.cards());
     if (html === lastBody) return;
     const f = document.activeElement && body.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     const top = body.scrollTop;
@@ -108,7 +116,7 @@
 
   const dot = st => (st ? `<span class="ws-dot ${st}"></span>` : '<span class="ws-dot none"></span>');
 
-  function rowHTML(c, here, shownPath) {
+  function rowHTML(c, here, shownPath, depth = 0) {
     const words = c.state === 'gone' ? 'No longer a project' : c.state === 'pending' && !c.sessions ? 'Being created' : c.words;
     const you = c.status === 'waiting' || c.status === 'turn';
     const stack = c.state === 'open' ? CB.ws.stackState(c.path) : null;
@@ -116,7 +124,8 @@
     const cls = ['wn-row'];
     if (c.state !== 'open') cls.push('pending');
     if (c.path === shownPath) cls.push('active'); else if (c.path === here) cls.push('here');
-    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}" draggable="true" tabindex="-1" role="treeitem" title="${esc(tip)}">`
+    if (depth) cls.push('sub');
+    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}" draggable="${by === 'groups'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
       + dot(c.status)
       + `<span class="wn-name">${esc(c.name)}</span>`
       + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="Switch to the ticket's space or a group of its stack">${esc(stack.name || 'Stack')} ▾</span>` : '')
@@ -129,7 +138,7 @@
   function treeHTML(cards) {
     const groups = CB.ws.groups.list();
     const secs = U.sections(cards, groups, shut, text);
-    if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML('No open workspaces: the + above opens one, or starts a ticket session');
+    if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML(NO_OPEN);
     const here = CB.ws.current(), shownPath = CB.ws.shown();
     const hint = !groups.length && !text ? '<div class="wn-hint">Group workspaces with <b>New Group</b> above, then drag them in.</div>' : '';
     return hint + secs.map(s => {
@@ -150,6 +159,37 @@
     }).join('');
   }
 
+  // epicTreeHTML is the Tree by Jira epic: a section per epic, its head the epic's key and summary,
+  // its tint, how many of its children are done; then No epic and Other. A sub-task's row is indented
+  // under its story's, or under a head naming the story when the story has no open workspace.
+  function epicTreeHTML(cards) {
+    const secs = U.epicSections(cards, CB.ws.dashData(), shut, text);
+    if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML(NO_OPEN);
+    const here = CB.ws.current(), shownPath = CB.ws.shown();
+    return secs.map(s => {
+      const e = s.epic;
+      const need = s.summary.find(x => x.tone === 'waiting');
+      const needN = need ? parseInt(need.text, 10) : 0;
+      const tip = e ? [`Epic ${e.key}${e.summary ? `: ${e.summary}` : ''}`, e.status, e.progress && e.progress.tip].filter(Boolean).join('\n')
+        : s.id === U.NO_EPIC ? 'Tickets in no epic' : 'Workspaces of no Jira ticket: no-ticket items, tasks, ask spaces, folders';
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}" title="${esc(tip)}">`
+        + `<span class="wn-caret">${ICON_CARET}</span>${e ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
+        + (s.title ? `<span class="wn-stitle">${esc(s.title)}</span>` : '<span class="spacer"></span>')
+        + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
+        + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
+        + (e && e.progress ? `<span class="wn-sprog" title="${esc(e.progress.tip)}">${esc(e.progress.text)}</span>` : '')
+        + (e ? `<button class="wn-smore" data-act="epic-menu" title="Details, Open in Jira">${ICON_MORE}</button>` : '')
+        + '</div>';
+      const rows = s.shut ? '' : s.items.map(i => (i.card ? rowHTML(i.card, here, shownPath, i.depth) : parentHTML(i.parent))).join('');
+      return `<div class="wn-sec${e ? ' epic' : ' loose'}" data-sec="${esc(s.id)}"${e ? ` style="--gc: ${esc(e.color)}"` : ''}>${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
+    }).join('');
+  }
+
+  // parentHTML is the head of the sub-tasks of a story with no open workspace; a click shows its details.
+  const parentHTML = p => `<div class="wn-prow" data-key="${esc(p.key)}" title="${esc(`${p.type || 'Parent'} ${p.key}${p.summary ? `: ${p.summary}` : ''}\nClick for its details`)}">`
+    + `<span class="wn-pkey">${esc(p.key)}</span><span class="wn-psum">${esc(p.summary)}</span></div>`;
+
+  const NO_OPEN = 'No open workspaces: the + above opens one, or starts a ticket session';
   const emptyHTML = t => `<div class="wn-empty">${esc(t)}</div>`;
 
   // ---- acting
@@ -197,6 +237,41 @@
     ]);
   }
 
+  // epicKey is the Jira key of an epic section's id, '' for No epic, Other and the groups.
+  const epicKey = id => (by === 'epic' && id && id.startsWith('e:') && id !== U.NO_EPIC && id !== U.OTHER ? id.slice(2) : '');
+
+  const showDetails = key => { if (!key || !CB.dash) return; CB.ws.showDashboard(); CB.dash.details(key); };
+
+  // epicMenu is an epic section's menu, from its ⋯ or a right-click on its head.
+  function epicMenu(id, anchor) {
+    const key = epicKey(id), e = key && (U.epicSections(CB.overview.cards(), CB.ws.dashData()).find(s => s.id === id) || {}).epic;
+    if (!e) return;
+    const paths = [...body.querySelectorAll(`.wn-sec[data-sec="${CSS.escape(id)}"] .wn-row`)].map(r => r.dataset.path);
+    showMenu(anchor, [
+      { html: '<span class="mcheck"></span><span>Details…</span>', title: `The epic's details and children, over the board`, action: () => showDetails(key) },
+      ...(e.url ? [{ html: '<span class="mcheck"></span><span>Open in Jira</span>', action: () => { window.open(e.url, '_blank', 'noopener'); } }] : []),
+      ...(paths.length ? ['sep', { html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the epic\'s workspaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }] : []),
+    ]);
+  }
+
+  const sectionMenu = (id, anchor) => (by === 'epic' ? epicMenu(id, anchor) : groupMenu(id, anchor));
+
+  // byMenu picks what the sections are: the user's groups or Jira's epics, kept for the next page.
+  function byMenu(anchor) {
+    showMenu(anchor, Object.entries(BY).map(([id, b]) => ({
+      html: `<span class="mcheck">${id === by ? '✓' : ''}</span><span>${esc(b.name)}</span><span class="msub">${esc(b.sub)}</span>`,
+      action: () => { setBy(id); },
+    })));
+  }
+
+  function setBy(v) {
+    if (v === by) return;
+    by = v;
+    store.set(STORE_BY, by);
+    lastBody = '';
+    render();
+  }
+
   function newGroup() {
     CB.ws.groups.edit(null, []).then(id => { if (id) { shut.delete(id); saveShut(); render(); } });
   }
@@ -229,6 +304,8 @@
       case 'fold': setFolded(!folded); break;
       case 'dash': CB.ws.showDashboard(); break;
       case 'group-menu': groupMenu(a.closest('[data-sec]').dataset.sec, a); break;
+      case 'epic-menu': epicMenu(a.closest('[data-sec]').dataset.sec, a); break;
+      case 'by': byMenu(a); break;
       case 'close': { const row = a.closest('.wn-row'); if (row) closePath(row.dataset.path); break; }
       case 'stack': {
         const row = a.closest('.wn-row');
@@ -245,6 +322,8 @@
     if (e.target.closest('[data-act]')) return;
     const sh = e.target.closest('.wn-shead');
     if (sh) { fold(sh.dataset.sec, !sh.classList.contains('shut')); return; }
+    const pr = e.target.closest('.wn-prow');
+    if (pr) { showDetails(pr.dataset.key); return; }
     const r = e.target.closest('.wn-row');
     if (r) openPath(r.dataset.path);
   });
@@ -255,13 +334,13 @@
   });
   body.addEventListener('dblclick', e => {
     const name = e.target.closest('.wn-sname'), sh = name && name.closest('.wn-shead');
-    if (sh && sh.dataset.sec) { e.preventDefault(); CB.ws.groups.edit(sh.dataset.sec); }
+    if (sh && sh.dataset.sec && by === 'groups') { e.preventDefault(); CB.ws.groups.edit(sh.dataset.sec); }
   });
   body.addEventListener('contextmenu', e => {
     const r = e.target.closest('.wn-row');
     if (r) { e.preventDefault(); rowMenu(r); return; }
     const sh = e.target.closest('.wn-shead');
-    if (sh && sh.dataset.sec) { e.preventDefault(); groupMenu(sh.dataset.sec, sh); }
+    if (sh && sh.dataset.sec) { e.preventDefault(); sectionMenu(sh.dataset.sec, sh); }
   });
 
   input.addEventListener('input', () => { text = input.value; render(); });
@@ -294,7 +373,7 @@
       if (at.classList.contains('wn-shead')) { if (!at.classList.contains('shut')) fold(at.dataset.sec, true); }
       else { const h = at.closest('.wn-sec').querySelector('.wn-shead'); if (h) h.focus(); }
     } else if (e.key === 'ArrowRight' && at.classList.contains('wn-shead') && at.classList.contains('shut')) { e.preventDefault(); fold(at.dataset.sec, false); }
-    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); if (at.dataset.path) rowMenu(at); else if (at.dataset.sec) groupMenu(at.dataset.sec, at); }
+    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); if (at.dataset.path) rowMenu(at); else if (at.dataset.sec) sectionMenu(at.dataset.sec, at); }
   });
 
   // ---- dragging: a workspace onto a group (its head or a row, which it goes before) or Ungrouped; a
@@ -303,6 +382,7 @@
   const clearDrop = () => { for (const n of body.querySelectorAll('.drop, .drop-before')) n.classList.remove('drop', 'drop-before'); };
 
   body.addEventListener('dragstart', e => {
+    if (by !== 'groups') { e.preventDefault(); return; }
     const row = e.target.closest('.wn-row'), sh = e.target.closest('.wn-shead[draggable]');
     if (row) dragging = { path: row.dataset.path };
     else if (sh) dragging = { group: sh.dataset.sec };
@@ -369,8 +449,8 @@
   layout(); tick();
 
   CB.wsTree = {
-    // order is the paths of the Tree's rows, every group unfolded, unfiltered
-    order: () => U.sections(CB.overview.cards(), CB.ws.groups.list()).flatMap(s => s.cards.map(c => c.path)),
+    // order is the paths of the Tree's rows, every section unfolded, unfiltered
+    order: () => (by === 'epic' ? U.epicSections(CB.overview.cards(), CB.ws.dashData()) : U.sections(CB.overview.cards(), CB.ws.groups.list())).flatMap(s => s.cards.map(c => c.path)),
     // folded reports whether the pane is folded to its rail; toggle folds or unfolds it, focusing the
     // filter once unfolded
     folded: () => folded,

@@ -1,13 +1,16 @@
 'use strict';
 // overviewutil.js: pure helpers of the workspace overview (overview.js), the Grid and the Tree the
 // strip's first two tabs show: a card per workspace (cards), telling what was asked of it and where
-// it is at, their order (sort), the filters (match, FILTERS) and the Tree's sections (sections). No
-// DOM, so the node tests load it; the browser sees it as the global overviewutil.
+// it is at, their order (sort), the filters (match, FILTERS) and the Tree's sections, by the user's
+// groups (sections) or by Jira epic (epicSections). No DOM, so the node tests load it; the browser
+// sees it as the global overviewutil.
 
 const overviewutil = (() => {
   const W = typeof wbutil !== 'undefined' ? wbutil : require('./wbutil.js');
   const G = typeof wsgrouputil !== 'undefined' ? wsgrouputil : require('./wsgrouputil.js');
   const P = typeof wbprofile !== 'undefined' ? wbprofile : typeof require === 'function' ? require('./profile.js') : null;
+  // dashutil loads after this file in the page, so it is looked up when the epics are asked for
+  const D = () => (typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js'));
 
   const list = v => (Array.isArray(v) ? v : []);
   const str = v => (v == null ? '' : String(v));
@@ -134,6 +137,7 @@ const overviewutil = (() => {
         activity, ago: ago(activity, now),
         group: group ? { id: group.id, name: group.name, color: group.color } : null,
         tab: tabs.has(path),
+        type: ticket ? str(ticket.type) : '', parent: ticket && ticket.parent && ticket.parent.key ? ticket.parent : null,
       });
     };
     for (const p of projects) add(p.path, { pid: p.id, name: p.name, key: (tabs.get(p.path) || {}).key || '' });
@@ -148,11 +152,12 @@ const overviewutil = (() => {
   const sort = cs => [...list(cs)].sort((a, b) => RANK[a.status] - RANK[b.status] || b.activity - a.activity || a.name.localeCompare(b.name));
 
   // match reports whether a card matches the filter's words (all of them, anywhere in its key, name,
-  // ask, group, lane or path) and its status filter.
+  // ask, group, lane, path, or its Jira parent's and epic's key or summary) and its status filter.
   function match(card, text = '', filter = 'all') {
     const f = FILTERS.find(x => x.id === filter) || FILTERS[0];
     if (!f.keeps(card.status)) return false;
-    const hay = [card.key, card.name, card.ask, card.group && card.group.name, card.laneName, card.path, KINDS[card.kind]].join('\n').toLowerCase();
+    const up = card.parent || {}, epic = up.epic || {};
+    const hay = [card.key, card.name, card.ask, card.group && card.group.name, card.laneName, card.path, KINDS[card.kind], up.key, up.summary, epic.key, epic.summary].join('\n').toLowerCase();
     return oneLine(text).toLowerCase().split(' ').filter(Boolean).every(w => hay.includes(w));
   }
 
@@ -191,7 +196,81 @@ const overviewutil = (() => {
     return out;
   }
 
-  return { RANK, WORDS, FILTERS, KINDS, ago, laneName, askOf, cards, sort, match, tally, summary, sections };
+  // The ids of the epic sections, kept among the folded ones beside the groups' ids: 'e:' and the
+  // epic's key, NO_EPIC for the tickets of no epic, OTHER for the workspaces of no Jira ticket.
+  const EPIC_SEC = 'e:', NO_EPIC = 'e:~none', OTHER = 'e:~other';
+  const compareKeys = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+
+  // epicSections are the Tree's sections by Jira epic, from the dashboard's data (dash: each ticket's
+  // parent and type, and the epics): a section per epic with an open workspace, by key, then No
+  // epic, the tickets of none, then Other, the workspaces of no Jira ticket (no-ticket items, tasks,
+  // ask spaces, folders). A ticket goes in its epic's section, its parent's or a sub-task's story's,
+  // and an epic's own workspace in its section. In a section the cards are sorted, a sub-task's
+  // right after its parent's card, indented (depth 1), else under its parent's head ({parent}, with
+  // no card), placed where its first sub-task would be. Each section: {id, name, title (the epic's
+  // summary), epic ({key, summary, status, url, color, progress}, null for No epic and Other),
+  // cards (in the order shown), items ([{card, depth} | {parent, depth: 0}]), all, shut, summary}.
+  // shut and text work as sections' do, an epic's key or summary matching keeping all its cards.
+  function epicSections(cs, dash, shut = new Set(), text = '') {
+    const du = D();
+    const keys = du.epicKeys(dash), epics = new Map(list(dash && dash.epics).filter(e => e && e.key).map(e => [e.key, e]));
+    const words = oneLine(text).toLowerCase().split(' ').filter(Boolean);
+    const secs = new Map();
+    const secOf = c => {
+      if (c.kind !== 'ticket') return { id: OTHER };
+      const e = du.epicOf(c, keys) || (du.isEpic({ key: c.key, type: c.type }, keys) ? { key: c.key, summary: c.ask } : null);
+      return e ? { id: EPIC_SEC + e.key, key: e.key, summary: e.summary } : { id: NO_EPIC };
+    };
+    for (const c of sort(cs)) {
+      const at = secOf(c);
+      if (!secs.has(at.id)) {
+        const e = at.key ? epics.get(at.key) || {} : null;
+        secs.set(at.id, {
+          id: at.id, name: at.key || (at.id === NO_EPIC ? 'No epic' : 'Other'), title: e ? oneLine(e.summary || at.summary) : '',
+          epic: e ? { key: at.key, summary: oneLine(e.summary || at.summary), status: str(e.status), url: str(e.url), color: du.tint(at.key), progress: du.epicProgress(e) } : null,
+          mine: [],
+        });
+      }
+      secs.get(at.id).mine.push(c);
+    }
+    const order = (a, b) => (a.epic ? 0 : a.id === NO_EPIC ? 1 : 2) - (b.epic ? 0 : b.id === NO_EPIC ? 1 : 2) || compareKeys(a.name, b.name);
+    const out = [];
+    for (const s of [...secs.values()].sort(order)) {
+      const nameHit = !!words.length && !!s.epic && words.every(w => `${s.epic.key}\n${s.epic.summary}`.toLowerCase().includes(w));
+      const shown = s.mine.filter(c => !words.length || nameHit || match(c, text));
+      if (words.length && !shown.length) continue;
+      const items = nest(shown, keys);
+      out.push({ id: s.id, name: s.name, title: s.title, epic: s.epic, cards: items.filter(i => i.card).map(i => i.card), items,
+        all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine) });
+    }
+    return out;
+  }
+
+  // nest orders a section's sorted cards as the Tree shows them: a sub-task (a card whose parent is
+  // no epic) after its parent's card, else under a head of its parent, at its first sub-task's place.
+  function nest(cs, keys) {
+    const du = D(), byKey = new Map(cs.map(c => [c.key, c]));
+    const under = new Map(), top = [];
+    for (const c of cs) {
+      const p = c.parent;
+      const sub = p && p.key && p.key !== c.key && !du.isEpic(p, keys);
+      if (!sub) { top.push(c); continue; }
+      if (!under.has(p.key)) {
+        under.set(p.key, []);
+        if (!byKey.has(p.key)) top.push({ head: p });
+      }
+      under.get(p.key).push(c);
+    }
+    const out = [];
+    for (const t of top) {
+      const k = t.head ? t.head.key : t.key;
+      out.push(t.head ? { parent: { key: k, summary: oneLine(t.head.summary), type: str(t.head.type) }, depth: 0 } : { card: t, depth: 0 });
+      for (const c of under.get(k) || []) out.push({ card: c, depth: 1 });
+    }
+    return out;
+  }
+
+  return { RANK, WORDS, FILTERS, KINDS, ago, laneName, askOf, cards, sort, match, tally, summary, sections, epicSections, NO_EPIC, OTHER };
 })();
 
 if (typeof module !== 'undefined') module.exports = overviewutil;

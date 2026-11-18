@@ -103,6 +103,47 @@ test('sections are the groups in order, then Ungrouped sorted; folded, filtered 
   assert.deepStrictEqual(u.sections(cs, gs)[0].summary, [{ tone: 'waiting', text: '1 needs you' }]);
 });
 
+test('cards carry their ticket\'s type and Jira parent', () => {
+  const d = { ...dash, tickets: dash.tickets.map(t => (t.key === 'PROJ-1' ? { ...t, type: 'Sub-task', parent: { key: 'PROJ-9', summary: 'Sync', type: 'Story', epic: { key: 'PROJ-5', summary: 'Devices' } } } : t)) };
+  const c = u.cards(ctx({ dash: d })).find(x => x.key === 'PROJ-1');
+  assert.deepStrictEqual([c.type, c.parent.key], ['Sub-task', 'PROJ-9']);
+  assert.ok(u.match(c, 'devices'), 'the filter finds a card by its epic');
+});
+
+test('epicSections: a section per epic by key, then No epic, then Other; sub-tasks under their parent', () => {
+  const card = (key, status, parent, extra = {}) => ({ path: '/s/' + key, key, name: key, kind: 'ticket', status, activity: 0, ask: key + ' ask', parent, type: '', ...extra });
+  const epic = (key, summary) => ({ key, summary, type: 'Epic' });
+  const story = (key, summary, e) => ({ key, summary, type: 'Story', epic: e });
+  const E10 = epic('PROJ-10', 'Devices'), E2 = epic('PROJ-2', 'Billing');
+  const cs = [
+    card('PROJ-21', 'idle', E2),
+    card('PROJ-11', 'working', E10),
+    card('PROJ-12', 'idle', story('PROJ-11', 'Sync', E10), { type: 'Sub-task' }),
+    card('PROJ-14', 'waiting', story('PROJ-13', 'Upload', E10), { type: 'Sub-task' }),
+    card('PROJ-15', 'idle', story('PROJ-13', 'Upload', E10), { type: 'Sub-task' }),
+    card('PROJ-30', 'idle', null),
+    card('PROJ-10', 'idle', null, { type: 'Epic', ask: 'Devices' }),
+    { path: '/s/nt-x', key: 'nt-x', name: 'nt-x', kind: 'nt', status: '', activity: 0, ask: '' },
+  ];
+  const d = { epics: [{ key: 'PROJ-10', summary: 'Devices', status: 'In Progress', url: 'https://jira/PROJ-10', total: 8, done: 3, fetched: '2026-11-18' }] };
+  const view = secs => secs.map(s => [s.id, s.name, s.items.map(i => (i.card ? '  '.repeat(i.depth) + i.card.key : '^' + i.parent.key)), s.all]);
+  const secs = u.epicSections(cs, d, new Set(['e:PROJ-2']));
+  assert.deepStrictEqual(view(secs), [
+    ['e:PROJ-2', 'PROJ-2', ['PROJ-21'], 1],
+    ['e:PROJ-10', 'PROJ-10', ['^PROJ-13', '  PROJ-14', '  PROJ-15', 'PROJ-11', '  PROJ-12', 'PROJ-10'], 5],
+    [u.NO_EPIC, 'No epic', ['PROJ-30'], 1],
+    [u.OTHER, 'Other', ['nt-x'], 1],
+  ]);
+  assert.deepStrictEqual(secs.map(s => s.shut), [true, false, false, false]);
+  const e = secs[1].epic;
+  assert.deepStrictEqual([secs[1].title, e.status, e.url, e.progress.text, /^#/.test(e.color), secs[1].summary[0].text], ['Devices', 'In Progress', 'https://jira/PROJ-10', '3/8', true, '1 needs you']);
+  assert.strictEqual(secs[0].epic.progress, null, 'no progress before the epic\'s children are fetched');
+  assert.deepStrictEqual(secs[1].cards.map(c => c.key), ['PROJ-14', 'PROJ-15', 'PROJ-11', 'PROJ-12', 'PROJ-10'], 'cards are in the order shown');
+  assert.deepStrictEqual(view(u.epicSections(cs, d, new Set(['e:PROJ-10']), 'billing')), [['e:PROJ-2', 'PROJ-2', ['PROJ-21'], 1]], 'an epic\'s summary keeps its section, unfolded');
+  assert.deepStrictEqual(view(u.epicSections(cs, d, new Set(), 'upload')), [['e:PROJ-10', 'PROJ-10', ['^PROJ-13', '  PROJ-14', '  PROJ-15'], 5]], 'a story\'s summary finds its sub-tasks');
+  assert.deepStrictEqual(u.epicSections([], d), []);
+});
+
 test('ago says how long ago in a word', () => {
   assert.deepStrictEqual([0, 30e3, 5 * 60e3, 3 * 3600e3, 2 * 86400e3, 30 * 86400e3].map(d => u.ago(d ? NOW - d : 0, NOW)), ['', 'now', '5m', '3h', '2d', '4w']);
 });

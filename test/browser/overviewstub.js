@@ -3,7 +3,8 @@
 // starts from: a page left on ACME-12's tab with a tab for each of the four workspaces,
 // ACME-12's project open, the workspaces navigated by tabs (no ws.nav kept). The projects: the ticket spaces ACME-12 and ACME-14, the
 // no-ticket space nt-tidy-docs and the plain project web. The dashboard: ACME-12's session waits on
-// you, nt-tidy-docs's works, a Claude session in web had its turn end; ACME-14 has none.
+// you, nt-tidy-docs's works, a Claude session in web had its turn end; ACME-14 has none. In Jira
+// ACME-12 is a story of the epic ACME-1, ACME-14 a sub-task of its story ACME-13, which has no space.
 // GET /api/profile answers with test/fixtures/profile.json, read from disk; an unknown route 404s.
 (() => {
   try { localStorage.clear(); } catch { /* none */ }
@@ -34,9 +35,9 @@
     'GET /api/dashboard': () => ({
       generatedAt: iso(Date.now()),
       tickets: [
-        { key: 'ACME-12', title: 'Retry the export uploads', status: 'implementing', column: 'in-progress', next: 'QA on the sandbox', lastActivity: ago(3), space: { path: P.a12, exists: true },
+        { key: 'ACME-12', title: 'Retry the export uploads', type: 'Story', parent: { key: 'ACME-1', summary: 'Data portability', type: 'Epic' }, status: 'implementing', column: 'in-progress', next: 'QA on the sandbox', lastActivity: ago(3), space: { path: P.a12, exists: true },
           repos: [{ name: 'api', pr: { url: 'https://github.com/acme/api/pull/251', number: 251, state: 'OPEN' } }] },
-        { key: 'ACME-14', title: 'Rotate the signing keys', status: 'awaiting-review', column: 'awaiting-review', lastActivity: ago(60 * 26), space: { path: P.a14, exists: true }, repos: [] },
+        { key: 'ACME-14', title: 'Rotate the signing keys', type: 'Sub-task', parent: { key: 'ACME-13', summary: 'Key management', type: 'Story', epic: { key: 'ACME-1', summary: 'Data portability' } }, status: 'awaiting-review', column: 'awaiting-review', lastActivity: ago(60 * 26), space: { path: P.a14, exists: true }, repos: [] },
         { key: 'nt-tidy-docs', title: 'Tidy the onboarding docs', noTicket: true, status: 'implementing', column: 'in-progress', lastActivity: ago(40), space: { path: P.nt, exists: true }, repos: [] },
       ],
       sessions: [
@@ -44,7 +45,7 @@
         { id: 'snt', agent: 'claude', ticket: 'nt-tidy-docs', state: 'working', lastActive: ago(1) },
         { id: 'sweb', agent: 'claude', cwd: P.web, state: 'idle', lastActive: ago(90), transcript: { title: 'Why the bundle grew' } },
       ],
-      epics: [], sessionBoard: {}, refreshEvery: 1800, refresh: { running: false, trigger: 'auto' },
+      epics: [{ key: 'ACME-1', summary: 'Data portability', status: 'In Progress', url: 'https://jira.example/browse/ACME-1', total: 5, done: 2, fetched: iso(Date.now()), children: [] }], sessionBoard: {}, refreshEvery: 1800, refresh: { running: false, trigger: 'auto' },
       spaces: [{ key: 'ACME-12', path: P.a12, projectId: 'acme-12' }, { key: 'ACME-14', path: P.a14, projectId: 'acme-14' }, { key: 'nt-tidy-docs', path: P.nt, projectId: 'nt-tidy-docs' }],
     }),
     'GET /api/tree': () => [],

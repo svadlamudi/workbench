@@ -6,8 +6,9 @@
 // tab alone; the button shows the cards over the window, the rest inert, waiting-on-you first,
 // filtered; Esc, ✕ and a click beside them hide them, a card opens its workspace. The Tree: the side
 // pane in place of the strip, its Dashboard row, its groups that fold and take a dragged workspace,
-// its fold button and its resizable edge. Ctrl+Alt+[ ] step through what each shows. It writes
-// {cases: [{label, ok, got, want}], error} into #out.
+// its sections by Jira epic, a sub-task under its story, its fold button and its resizable edge.
+// Ctrl+Alt+[ ] step through what each shows. It writes {cases: [{label, ok, got, want}], error}
+// into #out.
 (() => {
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
@@ -175,6 +176,37 @@
       filter.value = 'signing'; filter.dispatchEvent(new Event('input'));
       check('the filter keeps the sections with a match', tree(), [['Ungrouped', false, ['ACME-14']]]);
       filter.value = ''; filter.dispatchEvent(new Event('input'));
+
+      // ---- the Tree by epic
+      const byBtn = $1('#wsnav .wn-by'), newGroupShown = () => shown($1('#wsnav .wn-head [data-act="new-group"]'));
+      check('the Group by switch says the Tree is by groups', [byBtn.textContent, newGroupShown()], ['Groups ▾', true]);
+      byBtn.click();
+      check('it offers your groups or Jira\'s epics', menuRows(), ['✓My groupsDrag workspaces into them', 'EpicFrom Jira, sub-tasks under their story']);
+      $all('#menu .mi').find(m => m.textContent.startsWith('Epic')).click();
+      check('by epic: a section per epic, then Other; kept for the next page; no New Group', [tree(), byBtn.textContent, localStorage.getItem('cb.ws.treeBy'), newGroupShown()],
+        [[['ACME-1', false, ['ACME-12', 'ACME-14']], ['Other', false, ['web', 'nt-tidy-docs']]], 'Epics ▾', '"epic"', false]);
+      const eh = $1('#wsnav .wn-shead[data-sec="e:ACME-1"]');
+      check('an epic\'s head: its tint, key, summary, count, who needs you and its children done', [!!eh.querySelector('.wn-swatch'), eh.querySelector('.wn-stitle').textContent, eh.querySelector('.wn-scount').textContent, eh.querySelector('.wn-sneed').textContent, eh.querySelector('.wn-sprog').textContent, /^#/.test(eh.parentNode.style.getPropertyValue('--gc').trim())],
+        [true, 'Data portability', '2', '1', '2/5', true]);
+      const prow = $1('#wsnav .wn-prow');
+      check('a sub-task sits indented under a head of its story, which has no workspace', [$all('#wsnav .wn-sec[data-sec="e:ACME-1"] .wn-rows > *').map(n => n.dataset.path ? n.dataset.path.split('/').pop() + (n.classList.contains('sub') ? ' (sub)' : '') : '^' + n.dataset.key), prow.textContent],
+        [['ACME-12', '^ACME-13', 'ACME-14 (sub)'], 'ACME-13Key management']);
+      check('by epic the rows do not drag', [row(P.a12).getAttribute('draggable')], ['false']);
+      dragTo(row(P.nt), row(P.a12));
+      check('a drag moves nothing', [tree().map(s => s[2]), CB.ws.groups.list()[0].paths], [[['ACME-12', 'ACME-14'], ['web', 'nt-tidy-docs']], [P.a12]]);
+      check('Ctrl+Alt+[ ] follow the epics\' order', CB.wsTree.order(), [P.a12, P.a14, P.web, P.nt]);
+      $1('#wsnav .wn-shead[data-sec="e:ACME-1"] .wn-smore').click();
+      check('an epic\'s menu: Details, Open in Jira, Close All', menuRows(), ['Details…', 'Open in Jira', 'Close All']);
+      hideMenu();
+      filter.value = 'portability'; filter.dispatchEvent(new Event('input'));
+      check('the filter finds a workspace by its epic', tree(), [['ACME-1', false, ['ACME-12', 'ACME-14']]]);
+      filter.value = ''; filter.dispatchEvent(new Event('input'));
+      $1('#wsnav .wn-shead[data-sec="e:ACME-1"]').click();
+      check('an epic\'s section folds, kept beside the groups\' folds', [tree()[0], JSON.parse(localStorage.getItem('cb.ws.treeShut'))], [['ACME-1', true, []], ['e:ACME-1']]);
+      $1('#wsnav .wn-shead[data-sec="e:ACME-1"]').click();
+      byBtn.click();
+      $all('#menu .mi').find(m => m.textContent.startsWith('My groups')).click();
+      check('back to My groups: the groups again, and New Group', [tree().map(s => s[0]), newGroupShown(), localStorage.getItem('cb.ws.treeBy')], [['Exports', 'Ungrouped'], true, '"groups"']);
 
       const grip = $1('#wsnav .wn-resize'), x0 = grip.getBoundingClientRect().left + 3;
       mouse(grip, 'mousedown', { clientX: x0 });
