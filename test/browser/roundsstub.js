@@ -16,6 +16,8 @@
   localStorage.setItem('cb.ws.active', JSON.stringify(SPACE));
   localStorage.setItem('cb.project', JSON.stringify('acme-12'));
   localStorage.setItem('cb.leftTool', JSON.stringify('changes'));
+  // stored before each workspace kept its own frame: the space keeps the sidebar it had, the Changes view
+  localStorage.setItem('cb.rp.places', JSON.stringify({ ['ws:' + SPACE]: { tab: 'terminal', shown: false, w: 640, at: 1 } }));
   document.documentElement.dataset.profile = 'fixture';
 
   // the page is a file: URL under <base>, whose history refuses the app's #p= links (a SecurityError

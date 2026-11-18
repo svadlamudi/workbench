@@ -183,6 +183,7 @@
   function showView(v, { focus = false } = {}) {
     view = v;
     store.set('leftTool', v);
+    CB.emit('sideview', { view: v });
     side.classList.toggle('hidden', !v);
     split.classList.toggle('hidden', !v);
     pv.classList.toggle('hidden', v !== 'project');

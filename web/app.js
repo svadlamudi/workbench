@@ -982,22 +982,24 @@ function colorUsages(snippets) {
 // The bottom tool window has a tab per .btab[data-t]: Usages, and Find, Annotate and History
 // (findinfiles.js, gitpanel.js). Elements with data-pane, panes and head widgets alike, show only
 // while their tab is the active one. The walkthrough and the terminal live in the right panel:
-// their old tabs ('tour', 'terminal') show there. Its height (bottomH) and tab, and whether it
-// shows (bottom), are kept for the next page.
+// their old tabs ('tour', 'terminal') show there. Its height, its tab and whether it shows are the
+// place's (see the right panel's places), kept with them for the next page.
 const usagesHead = { title: '', count: '' };
 let bottomPrev = null; // the tab shown before the current one, for dismissUsages
+let bottomH = apputil.FRAME.botH; // px, the place's
+// bottomWant is whether the place has the panel showing, and its tab: Find comes back with the
+// place (restoreBottom) once its project loaded.
+let bottomWant = { bot: false, botTab: null };
 
-// bottomHeight is the stored height of the panel, kept within what the window leaves.
-function bottomHeight() {
-  const h = +store.get('bottomH', 280);
-  return Number.isFinite(h) && h >= 80 ? Math.round(Math.min(h, Math.max(80, innerHeight * 0.75))) : 280;
-}
+// bottomHeight is the place's height of the panel, kept within what the window leaves.
+const bottomHeight = () => Math.round(Math.min(bottomH, Math.max(80, innerHeight * 0.75)));
 
-// restoreBottom shows the panel again if the page before left it showing Find: its last query
-// searched again. The other tabs' contents came from a search or a selection the page no longer has.
+// restoreBottom shows the panel again if the place left it showing Find: its last query searched
+// again. The other tabs' contents came from a search or a selection the page no longer has.
 function restoreBottom() {
-  const b = store.get('bottom', null), last = store.get('find.last', null), history = store.get('find.history', []);
-  if (!b || typeof b !== 'object' || !b.open || b.tab !== 'find' || !S.pid || !CB.find) return;
+  const last = store.get('find.last', null), history = store.get('find.history', []);
+  if (!bottomWant.bot || !apputil.BOTTOM_KEPT.includes(bottomWant.botTab) || !S.pid || !CB.find) return;
+  if (!$('#bottom').classList.contains('hidden') && S.bottomTab === bottomWant.botTab) return;
   const query = typeof last === 'string' ? last : Array.isArray(history) && typeof history[0] === 'string' ? history[0] : undefined;
   CB.find.open({ query, focus: false });
 }
@@ -1015,7 +1017,7 @@ function showBottom(tab) {
   if (!open) bottomPrev = null;
   else if (S.bottomTab !== tab) { bottomHook(S.bottomTab, 'hide'); bottomPrev = S.bottomTab; }
   S.bottomTab = tab;
-  store.set('bottom', { tab, open: true });
+  bottomWant = { bot: true, botTab: tab };
   $('#bottom').classList.remove('hidden');
   $('#splitBottom').classList.remove('hidden');
   $('#bottom').style.height = bottomHeight() + 'px';
@@ -1024,6 +1026,7 @@ function showBottom(tab) {
   if (tab === 'usages') { $('#bTitle').innerHTML = usagesHead.title; $('#bCount').textContent = usagesHead.count; }
   else { $('#bTitle').textContent = ''; $('#bCount').textContent = ''; }
   bottomHook(tab, 'show');
+  keepPlace();
   emit('bottom', { tab });
 }
 
@@ -1036,9 +1039,10 @@ function dismissUsages() {
 
 function closeBottom() {
   if (!$('#bottom').classList.contains('hidden')) bottomHook(S.bottomTab, 'hide');
-  store.set('bottom', { tab: S.bottomTab || null, open: false });
+  bottomWant = { bot: false, botTab: S.bottomTab || null };
   $('#bottom').classList.add('hidden');
   $('#splitBottom').classList.add('hidden');
+  keepPlace();
   emit('bottom', null);
 }
 
@@ -1085,9 +1089,10 @@ function initBottom() {
 // captures or reports (artifacts.js, Alt+4); beside the board an Agent tab about the board, and the
 // Terminal once a session showed there (the board's Attach, Alt+F12), so a session can be watched
 // next to the board.
-// Each place keeps its own tab, whether the panel shows and its width: the board, and each workspace
-// (a workspace not seen yet takes them from the workspace left last, the Terminal in place of a PRs,
-// Plan or Artifacts tab, which may not apply there). localStorage keeps them as rp.places, so a
+// Each place keeps its own tab, whether the panel shows, its width and whether it is maximized: the
+// board, and each workspace; a workspace also keeps the panes around its editor, its frame: the
+// sidebar's view and width, and the bottom panel's height and whether it shows. A workspace not seen
+// yet starts from the defaults (apputil.placeState). localStorage keeps them as rp.places, so a
 // reload or a crash finds each place as it was left. A terminal shown beside the board stays in view
 // when the board goes.
 // The right strip's buttons open it. CB.rp is its API; cb:rpanel {tab, via} tells which tab it shows,
@@ -1100,8 +1105,18 @@ const RP_KEPT = 60; // places rp.places keeps, those left last
 // place is where the panel is now, key its name in places (placeKey); termBeside that the terminal
 // showed beside the board since it showed.
 const right = { place: 'editor', key: 'editor', tab: 'terminal', shown: false, max: false, termBeside: false };
-// places holds how each place left the panel, {tab, shown, w, at}, by placeKey.
-const places = apputil.cleanPlaces(store.get('rp.places', {}));
+// places holds how each place left the panel and its frame (apputil.cleanPlaces), by placeKey. Places
+// stored before rp.v 2, when the frame and rpW were the same everywhere, keep the frame they had.
+const RP_V = 2;
+const places = apputil.cleanPlaces(store.get('rp.places', {}), +store.get('rp.v', 1) >= RP_V ? null : legacyFrame());
+let framing = false; // applyFrame is laying a place's frame out: keepPlace waits for it to finish
+let placed = false;  // initRight laid the first place out: before, what shows is no place's
+
+// legacyFrame is the frame and width every place had before each kept its own.
+function legacyFrame() {
+  const b = store.get('bottom', null), open = !!(b && typeof b === 'object' && b.open);
+  return { side: store.get('leftTool', 'project'), sideW: +store.get('sideW', 0), bot: open, botTab: open ? b.tab : null, botH: +store.get('bottomH', 0), w: +store.get('rpW', 0) };
+}
 
 const walkShown = () => right.shown && right.tab === 'walkthrough';
 // rightPlace is where the panel is: beside the board while the dashboard shows, else the editor.
@@ -1119,8 +1134,9 @@ const rightClamp = w => Math.round(Math.max(RP_MIN, Math.min(innerWidth - rightR
 // The width goes in --rp-w, which a maximized panel leaves aside (app.css)
 const setRightWidth = w => $('#rpanel').style.setProperty('--rp-w', w + 'px');
 const rightWidth = () => parseFloat($('#rpanel').style.getPropertyValue('--rp-w')) || RP_WIDTH;
-// placeWidth is a place's width, or the one set last anywhere (rpW) for a place that has none.
-const placeWidth = st => Math.max(RP_MIN, (st && st.w) || +store.get('rpW', RP_WIDTH) || RP_WIDTH);
+// placeWidth is a place's width, the default for a place that has none.
+const placeWidth = st => Math.max(RP_MIN, (st && st.w) || RP_WIDTH);
+const sideClamp = w => Math.round(Math.max(160, Math.min(innerWidth * 0.7, w)));
 
 // placeKey names a place: the board, the workspace shown (by its directory; a stack group shown by
 // its ticket's space's, so that switching groups keeps the panel), or the editor of no workspace.
@@ -1130,9 +1146,38 @@ function placeKey(place) {
   return ws ? 'ws:' + (ws.stack ? ws.stack.parent : ws.path) : 'editor';
 }
 
-// keepPlace records the panel as its place has it now, and keeps the places in localStorage.
+// frameNow is the frame as it shows: the sidebar's view ('' hidden) and width, and the bottom panel.
+const frameNow = () => ({
+  side: CB.views ? CB.views.current() : store.get('leftTool', 'project'),
+  sideW: Math.round(parseFloat($('#sidebar').style.width)) || apputil.FRAME.sideW,
+  ...bottomWant,
+  botH: bottomH,
+});
+
+// applyFrame lays out a place's frame (apputil.cleanFrame): the sidebar's width and view, the bottom
+// panel's height, and the panel closed unless the place left it showing Find on the same tab, or
+// Find to come back once the project loaded (restoreBottom).
+function applyFrame(f) {
+  framing = true;
+  try {
+    $('#sidebar').style.width = sideClamp(f.sideW) + 'px';
+    if (CB.views && CB.views.current() !== f.side) CB.views.show(f.side);
+    bottomH = f.botH;
+    const keep = f.bot && apputil.BOTTOM_KEPT.includes(f.botTab);
+    if ($('#bottom').classList.contains('hidden')) { /* restoreBottom shows it */ }
+    else if (keep && S.bottomTab === f.botTab) $('#bottom').style.height = bottomHeight() + 'px';
+    else closeBottom();
+    bottomWant = { bot: keep, botTab: keep ? f.botTab : null };
+  } finally {
+    framing = false;
+  }
+}
+
+// keepPlace records the panel and the frame as its place has them now, and keeps the places in
+// localStorage.
 function keepPlace() {
-  places[right.key] = { tab: right.tab, shown: right.shown, w: rightWidth(), at: Date.now() };
+  if (framing || !placed) return;
+  places[right.key] = { tab: right.tab, shown: right.shown, w: rightWidth(), max: right.max, at: Date.now(), ...frameNow() };
   for (const k of Object.keys(places).sort((a, b) => places[b].at - places[a].at).slice(RP_KEPT)) delete places[k];
   store.set('rp.places', places);
 }
@@ -1182,12 +1227,14 @@ function renderRight() {
 // enterPlace gives the panel next, the state the place named key left it in (entryOf), maximized
 // only when next says so, and runs the show hook of the tab that comes; a tab the place does not
 // offer leaves the panel hidden, and a board left showing its terminal shows it again
-// (apputil.placeEntry). The caller ran the leaving tab's hide hook. It answers the tab shown now.
+// (apputil.placeEntry). Beside the editor the place's frame comes back with it. The caller ran the
+// leaving tab's hide hook. It answers the tab shown now.
 function enterPlace(key, next) {
   right.key = key;
   const st = apputil.placeEntry(right.place, next, right.termBeside, rightTicket() !== '');
   Object.assign(right, { tab: st.tab, shown: st.shown, termBeside: st.beside, max: !!next.max && st.shown });
   setRightWidth(placeWidth(next));
+  if (right.place === 'editor') applyFrame(apputil.cleanFrame(next));
   renderRight();
   const now = right.shown ? right.tab : null;
   if (now) rightHook(now, 'show');
@@ -1388,8 +1435,12 @@ function initRight() {
   roomy.observe($('#sidebar'));
   roomy.observe($('#wsnav'));
   setRightWidth(placeWidth(places[right.key]));
-  drag(split, (dx, start) => { const w = rightClamp(start - dx); setRightWidth(w); store.set('rpW', w); keepPlace(); }, () => panel.offsetWidth, 'x');
-  split.addEventListener('dblclick', () => { store.set('rpW', RP_WIDTH); setRightWidth(RP_WIDTH); keepPlace(); });
+  applyFrame(placeState(right.key));
+  placed = true;
+  store.set('rp.places', places);
+  store.set('rp.v', RP_V);
+  drag(split, (dx, start) => { setRightWidth(rightClamp(start - dx)); keepPlace(); }, () => panel.offsetWidth, 'x');
+  split.addEventListener('dblclick', () => { setRightWidth(RP_WIDTH); keepPlace(); });
   $('#rpMax').addEventListener('click', toggleMax);
   $('#rpHide').addEventListener('click', hideRight);
   $('.rp-head', panel).addEventListener('dblclick', e => { if (!e.target.closest('button, .rp-sub')) toggleMax(); });
@@ -1398,12 +1449,12 @@ function initRight() {
   CB.on('dash', () => syncDash(true));
   CB.on('project', () => { if (walkShown()) syncWalk(); }); // the walkthrough may have changed with it
   CB.on('workspace', () => { followWorkspace(); syncTicket(); });
+  CB.on('sideview', keepPlace);
+  CB.on('project-loaded', restoreBottom);
   for (const name of ['dashboard', 'askspaces']) CB.on(name, syncTicket); // which ticket the workspace has
+  // A workspace whose tab closes keeps its place, for when it opens again.
   CB.on('workspace-closed', d => {
-    if (!d) return;
-    if (right.key === 'ws:' + d.path) right.key = placeKey(right.place);
-    delete places['ws:' + d.path];
-    store.set('rp.places', places);
+    if (d && right.key === 'ws:' + d.path) right.key = placeKey(right.place);
   });
   syncDash();
   renderRight();
@@ -2550,12 +2601,13 @@ function initKeys() {
   });
 }
 
+// initSplitters lets the sidebar's and the bottom panel's edges resize them, for the place shown
+// (keepPlace); initRight gave them the place's sizes.
 function initSplitters() {
   const side = $('#sidebar');
-  side.style.width = store.get('sideW', 340) + 'px';
-  drag($('#splitSide'), (dx, start) => { const w = Math.max(160, Math.min(innerWidth * 0.7, start + dx)); side.style.width = w + 'px'; store.set('sideW', w); }, () => side.offsetWidth, 'x');
+  drag($('#splitSide'), (dx, start) => { side.style.width = sideClamp(start + dx) + 'px'; keepPlace(); }, () => side.offsetWidth, 'x');
   const bottom = $('#bottom');
-  drag($('#splitBottom'), (dy, start) => { const h = Math.max(80, Math.min(innerHeight * 0.75, start - dy)); bottom.style.height = h + 'px'; store.set('bottomH', h); }, () => bottom.offsetHeight, 'y');
+  drag($('#splitBottom'), (dy, start) => { bottomH = Math.round(Math.max(80, Math.min(innerHeight * 0.75, start - dy))); bottom.style.height = bottomH + 'px'; keepPlace(); }, () => bottom.offsetHeight, 'y');
 }
 
 function drag(handle, onMove, getStart, axis) {

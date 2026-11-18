@@ -272,43 +272,53 @@ const apputil = (() => {
     return ticket ? RP_PLACES.editor : RP_PLACES.editor.filter(t => t !== TICKET_TAB);
   }
 
-  // cleanPlaces cleans the stored states the places left the right panel in (rp.places): {tab, shown,
-  // w, at} by place ('board', 'ws:<directory>' or 'editor'), each with a tab its place may show.
-  function cleanPlaces(stored) {
+  // FRAME is how a workspace not seen yet lays out the panes around the editor: the sidebar on the
+  // Project view, 340 px wide, the bottom panel closed, 280 px high. SIDE_VIEWS are the sidebar's
+  // views ('' hides it); BOTTOM_KEPT the bottom panel's tabs that come back with their place: Find,
+  // whose query is searched again; the others show the results of a search or a file that went.
+  const FRAME = { side: 'project', sideW: 340, bot: false, botTab: null, botH: 280 };
+  const SIDE_VIEWS = ['', 'project', 'changes'];
+  const BOTTOM_KEPT = ['find'];
+
+  // cleanFrame cleans the panes a place left around the editor ({side, sideW, bot, botTab, botH}),
+  // what is missing or makes no sense taken from fallback.
+  function cleanFrame(v, fallback = FRAME) {
+    const size = (n, min, def) => (Number.isFinite(n) && n >= min ? Math.round(n) : def);
+    const tab = typeof v.botTab === 'string' && /^[a-z]{1,20}$/.test(v.botTab) ? v.botTab : null;
+    return {
+      side: SIDE_VIEWS.includes(v.side) ? v.side : fallback.side,
+      sideW: size(v.sideW, 160, fallback.sideW),
+      bot: typeof v.bot === 'boolean' ? v.bot : fallback.bot,
+      botTab: typeof v.bot === 'boolean' ? tab : fallback.botTab,
+      botH: size(v.botH, 80, fallback.botH),
+    };
+  }
+
+  // cleanPlaces cleans the stored states the places left the right panel and the panes around the
+  // editor in (rp.places): {tab, shown, w, max, at} and the frame (cleanFrame) by place ('board',
+  // 'ws:<directory>' or 'editor'), each with a tab its place may show. legacy, given once for places
+  // stored before each kept its own frame, is the frame and width every place had then: those places
+  // keep the look they had.
+  function cleanPlaces(stored, legacy = null) {
     const out = {};
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return out;
+    const old = legacy ? cleanFrame(legacy) : FRAME, oldW = legacy && Number.isFinite(legacy.w) ? legacy.w : 0;
     for (const [k, v] of Object.entries(stored)) {
       if (v && RP_PLACES[k === 'board' ? 'board' : 'editor'].includes(v.tab) && typeof v.shown === 'boolean') {
-        out[k] = { tab: v.tab, shown: v.shown, w: Number.isFinite(v.w) ? v.w : 0, at: Number.isFinite(v.at) ? v.at : 0 };
+        out[k] = { tab: v.tab, shown: v.shown, w: Number.isFinite(v.w) && v.w > 0 ? v.w : oldW, max: v.max === true, at: Number.isFinite(v.at) ? v.at : 0, ...cleanFrame(v, old) };
       }
     }
     return out;
   }
 
-  // RP_OFFERED are the tabs a tool offers only beside the workspaces it applies to (its
-  // CB.rpTabs[tab].offered): the Rounds tool beside a workspace whose review has rounds or comments,
-  // the PRs tool beside a workspace with pull requests, the Plan tab beside
-  // one whose ticket has a plan, the Artifacts tool beside a ticket's workspace with QA captures, a QA
-  // report or a hand-off, the Stacks tool beside a ticket's workspace with a stack.
-  const RP_OFFERED = [
-    'rounds',
-    'prs',
-    'plan',
-    'artifacts',
-    'stacks',
-  ];
-
-  // placeState is the state the place named key left the right panel in, of places ({tab, shown, w,
-  // at} by place). Until it has left one, the board shows its Agent tab hidden, and a workspace takes
-  // the state of the workspace left last (not that of the editor of no workspace, which a page has
-  // while it boots), on the editor's first tab when that one showed a tool that may not apply here
-  // (RP_OFFERED: PRs, Plan, Artifacts, Stacks).
+  // placeState is the state the place named key left the right panel and the panes around the editor
+  // in, of places (cleanPlaces). Until it has left them, the board shows its Agent tab hidden, and a
+  // workspace, or the editor of no workspace, the defaults: the Terminal beside it at the default
+  // width, not maximized, and FRAME.
   function placeState(places, key) {
     if (places[key]) return places[key];
-    if (key === 'board') return { tab: 'agent', shown: false, w: 0 };
-    const last = Object.entries(places).filter(([k]) => k.startsWith('ws:')).sort((a, b) => b[1].at - a[1].at)[0];
-    if (!last) return { tab: 'terminal', shown: false, w: 0 };
-    return RP_OFFERED.includes(last[1].tab) ? { ...last[1], tab: RP_PLACES.editor[0] } : last[1];
+    if (key === 'board') return { tab: 'agent', shown: false, w: 0, max: false, ...FRAME };
+    return { tab: 'terminal', shown: key !== 'editor', w: 0, max: false, ...FRAME };
   }
 
   // placeEntry is what the right panel shows as it enters a place ('editor' or 'board'), given how
@@ -348,7 +358,7 @@ const apputil = (() => {
   }
 
   return { appKey, linkRanges, eolLabel, indentLabel, enclosing, crumbLabel, MD_MODE_IDS, mdModeList, mdModeKey, mdModeOf, mdStep, mdAsideMode, mdScrolls, mdAlign, mdTrim, mdBlocksOf,
-    scrollLine, scrollMap, mermaidCopy, codeHTML, markHTML, ownLink, reloadLink, RP_PLACES, TICKET_TAB, placeTabs, cleanPlaces, placeState, placeEntry, walkTitle, structureBest };
+    scrollLine, scrollMap, mermaidCopy, codeHTML, markHTML, ownLink, reloadLink, RP_PLACES, TICKET_TAB, placeTabs, FRAME, SIDE_VIEWS, BOTTOM_KEPT, cleanFrame, cleanPlaces, placeState, placeEntry, walkTitle, structureBest };
 })();
 
 if (typeof module !== 'undefined') module.exports = apputil;
