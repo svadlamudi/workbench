@@ -146,6 +146,23 @@ test('epicSections: a section per epic by key, then No epic, then Other; sub-tas
   assert.deepStrictEqual(kept.cards.map(c => c.key), ['PROJ-11', 'PROJ-12', 'PROJ-14', 'PROJ-15', 'PROJ-10'], 'keepOrder keeps the order given, as the strip\'s tabs are');
 });
 
+test('epicSections: rank puts the epics in the order the user dragged them into, No epic and Other last', () => {
+  const card = (key, e) => ({ path: '/s/' + key, key, name: key, kind: 'ticket', status: '', activity: 0, ask: '', parent: e && { key: e, type: 'Epic' }, type: '' });
+  const cs = [card('A-11', 'A-1'), card('A-21', 'A-2'), card('A-31', 'A-3'), card('A-40', null), { path: '/s/nt-x', key: 'nt-x', name: 'nt-x', kind: 'nt', status: '', activity: 0, ask: '' }];
+  const ids = rank => u.epicSections(cs, {}, new Set(), '', { rank }).map(s => s.id);
+  assert.deepStrictEqual(ids([]), ['e:A-1', 'e:A-2', 'e:A-3', u.NO_EPIC, u.OTHER], 'by key without a rank');
+  assert.deepStrictEqual(ids(['e:A-3', 'e:A-1']), ['e:A-3', 'e:A-1', 'e:A-2', u.NO_EPIC, u.OTHER], 'the ranked first, in its order, the rest by key');
+  assert.deepStrictEqual(ids(['e:A-9', 'e:A-2', u.OTHER]), ['e:A-2', 'e:A-1', 'e:A-3', u.NO_EPIC, u.OTHER], 'an epic not shown, or Other, ranked changes nothing else');
+});
+
+test('rankAfterMove: the shown epics in their new order, then the ranked ones not shown', () => {
+  const shown = ['e:A-1', 'e:A-2', 'e:A-3'];
+  assert.deepStrictEqual(u.rankAfterMove([], shown, 'e:A-3', 0), ['e:A-3', 'e:A-1', 'e:A-2']);
+  assert.deepStrictEqual(u.rankAfterMove([], shown, 'e:A-1', 2), ['e:A-2', 'e:A-3', 'e:A-1'], 'the index is among the others');
+  assert.deepStrictEqual(u.rankAfterMove(['e:A-9', 'e:A-2'], shown, 'e:A-1', 9), ['e:A-2', 'e:A-3', 'e:A-1', 'e:A-9'], 'an index past the end puts it last; a closed epic keeps its place after');
+  assert.deepStrictEqual(u.rankAfterMove('junk', shown, 'e:A-2', -1), ['e:A-2', 'e:A-1', 'e:A-3']);
+});
+
 test('ago says how long ago in a word', () => {
   assert.deepStrictEqual([0, 30e3, 5 * 60e3, 3 * 3600e3, 2 * 86400e3, 30 * 86400e3].map(d => u.ago(d ? NOW - d : 0, NOW)), ['', 'now', '5m', '3h', '2d', '4w']);
 });

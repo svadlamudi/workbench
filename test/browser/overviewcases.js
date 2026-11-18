@@ -1,11 +1,12 @@
 'use strict';
 // overviewcases.js: the browser test of the ways to navigate the workspaces and the workspace groups,
-// run in overview.html (run.mjs). Tabs come first, by default: no Workspaces button nor side pane; a
+// run in overview.html (run.mjs). The Tree is the default; then Tabs: no Workspaces button nor side pane; a
 // group made in its dialog gets a chip before its tabs, which collapses them. Settings (from the +
 // menu) picks one way at a time. The Grid: the strip holds the Workspaces button and the current
 // tab alone; the button shows the cards over the window, the rest inert, waiting-on-you first,
 // filtered; Esc, ✕ and a click beside them hide them, a card opens its workspace. The Tree: the side
-// pane in place of the strip, its Dashboard row, its groups that fold and take a dragged workspace,
+// pane in place of the strip, its Dashboard row, its groups that fold, take a dragged workspace and
+// drag into order,
 // its sections by Jira epic, a sub-task under its story, its fold button and its resizable edge.
 // Ctrl+Alt+[ ] step through what each shows. It writes {cases: [{label, ok, got, want}], error}
 // into #out.
@@ -27,11 +28,11 @@
   const row = path => $1(`#wsnav .wn-row[data-path="${path}"]`);
   const key = (code, extra = {}, target = document) => target.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true, ...extra }));
   const esc = (target = document.activeElement || document) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-  const dragTo = (from, to) => {
+  const dragTo = (from, to, at = {}) => {
     const dt = new DataTransfer();
     from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, ...at }));
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, ...at }));
     from.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
   };
 
@@ -40,8 +41,11 @@
       const { P } = OV;
       await until(() => READY && CB.ws.dashData() && S.pid === 'acme-12');
 
-      // ---- Tabs, the default
-      check('Tabs by default: the strip\'s tabs, no Workspaces button, no side pane', [CB.ws.nav(), $1('#app').classList.contains('nav-tabs'), shown($1('#wsbar .ws-grid')), shown($1('#wsnav')), strip()],
+      // ---- the Tree by default, then Tabs
+      check('the Tree by default: the side pane, no strip', [CB.ws.nav(), $1('#app').classList.contains('nav-tree'), shown($1('#wsnav')), shown($1('#wsbar')), localStorage.getItem('cb.ws.nav')],
+        ['tree', true, true, false, null]);
+      CB.ws.setNav('tabs');
+      check('Tabs: the strip\'s tabs, no Workspaces button, no side pane', [CB.ws.nav(), $1('#app').classList.contains('nav-tabs'), shown($1('#wsbar .ws-grid')), shown($1('#wsnav')), strip()],
         ['tabs', true, false, false, ['ACME-12', 'web', 'nt-tidy-docs', 'ACME-14']]);
       check('the strip leads with the Dashboard and ends with Settings', [...$1('#wsbar').children].filter(shown).map(c => c.className.split(' ').filter(x => x.startsWith('ws-') && x !== 'ws-tab')[0]).filter(c => c !== 'ws-pal'),
         ['ws-dash', 'ws-tabs', 'ws-add', 'ws-gear']);
@@ -70,10 +74,10 @@
       $all('#menu .mi').find(m => m.textContent === 'Settings…').click();
       await until(() => $1('.st-dialog'));
       const navs = () => $all('.st-dialog .st-nav').map(b => `${b.dataset.nav}${b.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`);
-      check('Settings offers Tabs, Tree and Grid, one picked, and the themes', [navs(), $all('.st-dialog .st-theme').length > 1, document.activeElement.dataset.nav], [['tabs ✓', 'tree', 'grid'], true, 'tabs']);
+      check('Settings offers Tabs, Tree and Grid, one picked, and the themes', [navs(), $all('.st-dialog .st-theme').length > 1, document.activeElement.dataset.nav], [['tree', 'tabs ✓', 'grid'], true, 'tabs']);
       $1('.st-dialog .st-nav[data-nav="grid"]').click();
       check('picking Grid takes effect at once and is kept, the dialog staying', [CB.ws.nav(), $1('#app').classList.contains('nav-grid'), localStorage.getItem('cb.ws.nav'), navs(), !!$1('.st-dialog')],
-        ['grid', true, '"grid"', ['tabs', 'tree', 'grid ✓'], true]);
+        ['grid', true, '"grid"', ['tree', 'tabs', 'grid ✓'], true]);
       esc($1('.st-dialog'));
       check('Esc closes Settings', [!!$1('.st-dialog'), shown($1('#modalBack'))], [false, false]);
 
@@ -246,6 +250,37 @@
       check('Open All brings the group\'s workspaces back', tree().map(s => s[2]), [['ACME-12'], ['nt-tidy-docs']]);
       CB.ws.open(P.web, { activate: false }); CB.ws.open(P.a14, { activate: false });
       await until(() => tree()[1][2].length === 3);
+
+      // ---- reordering the groups
+      const made2 = CB.ws.groups.edit(null, [P.nt]);
+      await until(() => $1('.ws-gdialog'));
+      $1('.ws-gdialog .ws-gin').value = 'Docs';
+      $1('.ws-gdialog .ok').click();
+      const id2 = await made2;
+      const head = gid => $1(`#wsnav .wn-shead[data-sec="${gid}"]`), names = () => tree().map(s => s[0]);
+      check('a new group goes after the others, before Ungrouped', names(), ['Exports', 'Docs', 'Ungrouped']);
+      check('a group\'s head drags, Ungrouped\'s does not', [head(id2).getAttribute('draggable'), head('').getAttribute('draggable')], ['true', null]);
+      dragTo(head(id2), head('w1'));
+      check('dropping a group\'s head on the top half of another\'s puts it before, kept', [names(), CB.ws.groups.list().map(g => g.id)], [['Docs', 'Exports', 'Ungrouped'], [id2, 'w1']]);
+      dragTo(head(id2), head(''));
+      check('dropping it on Ungrouped puts it last of the groups', names(), ['Exports', 'Docs', 'Ungrouped']);
+      const r2 = head(id2).getBoundingClientRect();
+      dragTo(head('w1'), head(id2), { clientY: r2.bottom - 2 });
+      check('dropping on the bottom half of a head puts it after', names(), ['Docs', 'Exports', 'Ungrouped']);
+      const w1row = $1('#wsnav .wn-sec[data-sec="w1"] .wn-row'), rr = w1row.getBoundingClientRect();
+      dragTo(head(id2), w1row, { clientY: rr.top + rr.height / 2 });
+      check('dropping on a group\'s rows puts it after the group; no row moves', [names(), tree()[0][2], tree()[1][2]], [['Exports', 'Docs', 'Ungrouped'], ['ACME-12'], ['nt-tidy-docs']]);
+      head(id2).focus();
+      key('ArrowUp', { altKey: true }, head(id2));
+      check('Alt+Up moves a group up, the keyboard staying on its head', [names(), document.activeElement === head(id2)], [['Docs', 'Exports', 'Ungrouped'], true]);
+      key('ArrowUp', { altKey: true }, head(id2));
+      check('Alt+Up at the top moves nothing', names(), ['Docs', 'Exports', 'Ungrouped']);
+      head(id2).querySelector('.wn-smore').click();
+      check('the top group\'s menu offers Move Down, not Move Up', menuRows().filter(t => t.startsWith('Move')), ['Move DownAlt+↓']);
+      $all('#menu .mi').find(m => m.textContent.startsWith('Move Down')).click();
+      check('Move Down moves it down', names(), ['Exports', 'Docs', 'Ungrouped']);
+      CB.ws.groups.remove(id2);
+      await until(() => tree().length === 2);
 
       $1('#wsnav .wn-head [data-act="settings"]').click();
       await until(() => $1('.st-dialog'));

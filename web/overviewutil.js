@@ -212,7 +212,9 @@ const overviewutil = (() => {
   // cards (in the order shown), items ([{card, depth} | {parent, depth: 0}]), all, shut, summary}.
   // shut and text work as sections' do, an epic's key or summary matching keeping all its cards.
   // keepOrder keeps the cards in the order given, as the strip's tabs are, in place of sorting them.
-  function epicSections(cs, dash, shut = new Set(), text = '', { keepOrder = false } = {}) {
+  // rank is the epics' order the user dragged them into (section ids): those in it come first, in
+  // its order, the others after by key.
+  function epicSections(cs, dash, shut = new Set(), text = '', { keepOrder = false, rank = [] } = {}) {
     const du = D();
     const keys = du.epicKeys(dash), epics = new Map(list(dash && dash.epics).filter(e => e && e.key).map(e => [e.key, e]));
     const words = oneLine(text).toLowerCase().split(' ').filter(Boolean);
@@ -234,7 +236,8 @@ const overviewutil = (() => {
       }
       secs.get(at.id).mine.push(c);
     }
-    const order = (a, b) => (a.epic ? 0 : a.id === NO_EPIC ? 1 : 2) - (b.epic ? 0 : b.id === NO_EPIC ? 1 : 2) || compareKeys(a.name, b.name);
+    const at = new Map(list(rank).map((id, i) => [id, i])), ranked = id => (at.has(id) ? at.get(id) : at.size);
+    const order = (a, b) => (a.epic ? 0 : a.id === NO_EPIC ? 1 : 2) - (b.epic ? 0 : b.id === NO_EPIC ? 1 : 2) || ranked(a.id) - ranked(b.id) || compareKeys(a.name, b.name);
     const out = [];
     for (const s of [...secs.values()].sort(order)) {
       const nameHit = !!words.length && !!s.epic && words.every(w => `${s.epic.key}\n${s.epic.summary}`.toLowerCase().includes(w));
@@ -245,6 +248,15 @@ const overviewutil = (() => {
         all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine) });
     }
     return out;
+  }
+
+  // rankAfterMove is the epics' order (rank) once epic section id moves to index among the others
+  // shown (shown: their ids in the order they show): the ones shown in their new order, then those
+  // the rank held that are not shown now (no open workspace), so they keep a place to come back to.
+  function rankAfterMove(rank, shown, id, index) {
+    const rest = list(shown).filter(x => x !== id);
+    rest.splice(Math.max(0, Math.min(rest.length, index)), 0, id);
+    return [...rest, ...list(rank).filter(x => typeof x === 'string' && !rest.includes(x))].slice(0, 200);
   }
 
   // nest orders a section's sorted cards as the Tree shows them: a sub-task (a card whose parent is
@@ -271,7 +283,7 @@ const overviewutil = (() => {
     return out;
   }
 
-  return { RANK, WORDS, FILTERS, KINDS, ago, laneName, askOf, cards, sort, match, tally, summary, sections, epicSections, NO_EPIC, OTHER };
+  return { RANK, WORDS, FILTERS, KINDS, ago, laneName, askOf, cards, sort, match, tally, summary, sections, epicSections, rankAfterMove, NO_EPIC, OTHER };
 })();
 
 if (typeof module !== 'undefined') module.exports = overviewutil;

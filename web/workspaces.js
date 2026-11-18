@@ -1,8 +1,8 @@
 'use strict';
 // workspaces.js: the workspace tab strip (#wsbar). Every open workspace is a tab; switching tabs
 // switches the project (cb:project keeps the strip in step), and CB.ws is the API for other scripts.
-// How the workspaces are navigated is a setting (ws.nav, Settings): 'tabs', the strip with a tab per
-// open workspace; 'tree', the side pane (wstree.js) in place of the strip; 'grid', the strip with
+// How the workspaces are navigated is a setting (ws.nav, Settings): 'tree', the default, the side
+// pane (wstree.js) in place of the strip; 'tabs', the strip with a tab per open workspace; 'grid', the strip with
 // the Workspaces button, which shows every workspace as a card over the window (overview.js), and
 // the current workspace's tab alone. Tabs can be put in groups (wsgrouputil): a coloured chip
 // before a group's tabs, which a click collapses, and the Tree groups the workspaces the same way;
@@ -46,7 +46,8 @@
 
   let open = wbutil.cleanTabs(store.get('ws.open', [])); // [{path, key?, stack?}] in strip order
   let shown = wbutil.storedShown(store.get('ws.active', null), DASH); // the highlighted tab: DASH or a path
-  const storedNav = () => { const v = store.get('ws.nav', 'tabs'); return NAVS.includes(v) ? v : 'tabs'; };
+  const NAV_DEFAULT = 'tree';
+  const storedNav = () => { const v = store.get('ws.nav', NAV_DEFAULT); return NAVS.includes(v) ? v : NAV_DEFAULT; };
   let nav = storedNav(); // how the workspaces are navigated: one of NAVS
   let groups = G.clean(store.get('ws.groups', [])); // the workspace groups, wsgrouputil's
   // BYS are what the Tabs, the Tree and the Grid group the workspaces by: the user's groups, or
@@ -55,6 +56,8 @@
   const storedBy = () => (store.get('ws.groupBy', store.get('ws.treeBy', 'groups')) === 'epic' ? 'epic' : 'groups');
   let groupBy = storedBy();
   let epicShut = new Set([].concat(store.get('ws.epicShut', [])).filter(x => typeof x === 'string')); // the epic chips collapsed in the strip
+  const storedEpicOrder = () => [].concat(store.get('ws.epicOrder', [])).filter(x => typeof x === 'string');
+  let epicOrder = storedEpicOrder(); // the epics' order the user dragged them into in the Tree (overviewutil.epicSections' rank)
   let recent = wsswitchutil.clean(store.get('ws.recent', [])); // the tabs shown, most recent first: Alt+Tab's order (wsswitch.js)
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
@@ -588,6 +591,7 @@
     lastHTML = ''; revealed = null;
     render();
     emit('ws-nav', { nav });
+    syncOverflow(); // the strip measured while the Tree's pane still took its room
   }
 
   // setNav picks how to navigate the workspaces, kept for the next page and the other tabs.
@@ -986,6 +990,7 @@
   gridBtn.addEventListener('click', () => callOut('overview', 'toggle'));
   addEventListener('storage', e => { if (e.key === 'cb.ws.nav' && storedNav() !== nav) { nav = storedNav(); applyNav(); } }); // picked in another tab
   addEventListener('storage', e => { if (e.key === 'cb.ws.groupBy' && storedBy() !== groupBy) { groupBy = storedBy(); applyGroupBy(); } });
+  addEventListener('storage', e => { if (e.key === 'cb.ws.epicOrder') { epicOrder = storedEpicOrder(); emit('ws-epics', { order: [...epicOrder] }); } });
   more.addEventListener('click', e => openTabsMenu(e.currentTarget));
   strip.addEventListener('click', e => {
     const chip = e.target.closest('.ws-stack'), el = chip && chip.closest('.ws-tab');
@@ -1192,6 +1197,15 @@
     BYS: [...BYS],
     groupBy: () => groupBy,
     setGroupBy: v => setGroupBy(v),
+    // epicOrder is the order the user put the epics in (section ids, overviewutil.epicSections' rank);
+    // moveEpic puts epic section id at index among shown (the epic sections' ids as they show), which
+    // cb:ws-epics tells.
+    epicOrder: () => [...epicOrder],
+    moveEpic(id, index, shown) {
+      epicOrder = overviewutil.rankAfterMove(epicOrder, shown, id, index);
+      store.set('ws.epicOrder', epicOrder);
+      emit('ws-epics', { order: [...epicOrder] });
+    },
     // navigator shows the way to every workspace, as Ctrl+Alt+W does.
     navigator: () => navigator(),
     // addMenu shows the + menu below anchor: open a workspace, start a ticket session or a terminal.

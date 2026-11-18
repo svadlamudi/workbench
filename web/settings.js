@@ -11,10 +11,10 @@
 
   // NAV_CHOICES describe each way to navigate the workspaces, with a sketch of the window.
   const NAV_CHOICES = [
+    { id: 'tree', name: 'Tree', text: 'A side pane with every workspace in its groups, which drag into order. It folds away and resizes.',
+      pic: svg('<rect x="1" y="1" width="30" height="22" rx="2"/><path d="M10 1v22"/><path d="M3 5h5M4.5 8h3.5M4.5 11h3.5M3 14.5h5M4.5 17.5h3.5" stroke-linecap="round"/>') },
     { id: 'tabs', name: 'Tabs', text: 'A tab per open workspace across the top, in their groups.',
       pic: svg('<rect x="1" y="1" width="30" height="22" rx="2"/><path d="M1 6h30"/><rect x="3" y="2.5" width="6" height="2.5" rx=".6" fill="currentColor" stroke="none"/><rect x="10.5" y="2.5" width="6" height="2.5" rx=".6" opacity=".45" fill="currentColor" stroke="none"/><rect x="18" y="2.5" width="6" height="2.5" rx=".6" opacity=".45" fill="currentColor" stroke="none"/>') },
-    { id: 'tree', name: 'Tree', text: 'A side pane with every workspace in its groups. It folds away and resizes.',
-      pic: svg('<rect x="1" y="1" width="30" height="22" rx="2"/><path d="M10 1v22"/><path d="M3 5h5M4.5 8h3.5M4.5 11h3.5M3 14.5h5M4.5 17.5h3.5" stroke-linecap="round"/>') },
     { id: 'grid', name: 'Grid', text: 'A button shows every workspace as a card over the window; Esc hides it.',
       pic: svg('<rect x="1" y="1" width="30" height="22" rx="2"/><rect x="4" y="4" width="7" height="6.5" rx="1"/><rect x="12.5" y="4" width="7" height="6.5" rx="1"/><rect x="21" y="4" width="7" height="6.5" rx="1"/><rect x="4" y="12.5" width="7" height="6.5" rx="1"/><rect x="12.5" y="12.5" width="7" height="6.5" rx="1"/>') },
   ];
@@ -61,7 +61,7 @@
     dialog = m;
 
     const paint = () => {
-      const nav = CB.ws ? CB.ws.nav() : 'tabs', theme = CB.theme.current(), by = CB.ws ? CB.ws.groupBy() : 'groups';
+      const nav = CB.ws ? CB.ws.nav() : 'tree', theme = CB.theme.current(), by = CB.ws ? CB.ws.groupBy() : 'groups';
       for (const b of m.querySelectorAll('.st-by')) { const onNow = b.dataset.by === by; b.classList.toggle('on', onNow); b.setAttribute('aria-checked', String(onNow)); b.tabIndex = onNow ? 0 : -1; }
       for (const b of m.querySelectorAll('.st-nav')) { const onNow = b.dataset.nav === nav; b.classList.toggle('on', onNow); b.setAttribute('aria-checked', String(onNow)); b.tabIndex = onNow ? 0 : -1; }
       for (const b of m.querySelectorAll('.st-theme')) { const onNow = b.dataset.themeId === theme; b.classList.toggle('on', onNow); b.setAttribute('aria-checked', String(onNow)); b.tabIndex = onNow ? 0 : -1; }

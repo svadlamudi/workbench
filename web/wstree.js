@@ -8,8 +8,9 @@
 // and the Grid group them. A row each: its state's dot, its
 // name, its stack's chip, and what it was asked. A click opens a workspace; its ✕ (or a middle-click, or Delete) closes it, its
 // sessions running on, as closing a tab does; the + menu's Open Workspace brings it back. Dragging
-// a row moves it to a group, dragging a group's head reorders them; by epic Jira places them, so
-// nothing drags. The pane folds to a
+// a row moves it to a group; by epic Jira places them, so rows don't drag. Dragging a group's or an
+// epic's head puts it before or after another (Alt+Up and Alt+Down, and its menu's Move Up and Move
+// Down, step it), Ungrouped, No epic and Other staying last; the epics' order is CB.ws.epicOrder. The pane folds to a
 // rail (ws.navShut; its button, Ctrl+Alt+W) and its right edge resizes it (ws.navW; a double-click
 // resets it). overviewutil computes the sections from CB.overview.cards().
 (() => {
@@ -141,12 +142,12 @@
     const secs = U.sections(cards, groups, shut, text);
     if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML(NO_OPEN);
     const here = CB.ws.current(), shownPath = CB.ws.shown();
-    const hint = !groups.length && !text ? '<div class="wn-hint">Group workspaces with <b>New Group</b> above, then drag them in.</div>' : '';
+    const hint = !groups.length && !text ? '<div class="wn-hint">Group workspaces with <b>New Group</b> above, then drag them in. Drag a group\'s head to reorder the groups.</div>' : '';
     return hint + secs.map(s => {
       const g = !!s.group;
       const need = s.summary.find(x => x.tone === 'waiting');
       const needN = need ? parseInt(need.text, 10) : 0;
-      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${g ? ` draggable="true" data-gc="${s.color}"` : ''}>`
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${g ? ` draggable="true" data-gc="${s.color}" title="${esc(MOVE_TIP)}"` : ''}>`
         + `<span class="wn-caret">${ICON_CARET}</span>${g ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
         + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
         + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
@@ -164,16 +165,16 @@
   // its tint, how many of its children are done; then No epic and Other. A sub-task's row is indented
   // under its story's, or under a head naming the story when the story has no open workspace.
   function epicTreeHTML(cards) {
-    const secs = U.epicSections(cards, CB.ws.dashData(), shut, text);
+    const secs = epicSecs(cards, shut, text);
     if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML(NO_OPEN);
     const here = CB.ws.current(), shownPath = CB.ws.shown();
     return secs.map(s => {
       const e = s.epic;
       const need = s.summary.find(x => x.tone === 'waiting');
       const needN = need ? parseInt(need.text, 10) : 0;
-      const tip = e ? [`Epic ${e.key}${e.summary ? `: ${e.summary}` : ''}`, e.status, e.progress && e.progress.tip].filter(Boolean).join('\n')
+      const tip = e ? [`Epic ${e.key}${e.summary ? `: ${e.summary}` : ''}`, e.status, e.progress && e.progress.tip, MOVE_TIP].filter(Boolean).join('\n')
         : s.id === U.NO_EPIC ? 'Tickets in no epic' : 'Workspaces of no Jira ticket: no-ticket items, tasks, ask spaces, folders';
-      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}" title="${esc(tip)}">`
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${e ? ' draggable="true"' : ''} title="${esc(tip)}">`
         + `<span class="wn-caret">${ICON_CARET}</span>${e ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
         + (s.title ? `<span class="wn-stitle">${esc(s.title)}</span>` : '<span class="spacer"></span>')
         + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
@@ -190,8 +191,12 @@
   const parentHTML = p => `<div class="wn-prow" data-key="${esc(p.key)}" title="${esc(`${p.type || 'Parent'} ${p.key}${p.summary ? `: ${p.summary}` : ''}\nClick for its details`)}">`
     + `<span class="wn-pkey">${esc(p.key)}</span><span class="wn-psum">${esc(p.summary)}</span></div>`;
 
+  const MOVE_TIP = 'Drag to reorder (Alt+Up, Alt+Down)';
   const NO_OPEN = 'No open workspaces: the + above opens one, or starts a ticket session';
   const emptyHTML = t => `<div class="wn-empty">${esc(t)}</div>`;
+
+  // epicSecs are the Tree's sections by epic, in the order the user put the epics in.
+  const epicSecs = (cards, shutNow, textNow) => U.epicSections(cards, CB.ws.dashData(), shutNow, textNow, { rank: CB.ws.epicOrder() });
 
   // ---- acting
 
@@ -230,6 +235,7 @@
     showMenu(anchor, [
       { html: '<span class="mcheck"></span><span>Rename…</span>', action: () => { CB.ws.groups.edit(id); } },
       { html: '<span class="mcheck"></span><span>Colour</span><span class="msub">▸</span>', action: () => { CB.ws.groups.colourMenu(id, anchor); return true; } },
+      ...moveItems(id),
       'sep',
       { html: '<span class="mcheck"></span><span>Open All</span>', title: 'Open every workspace of the group, those closed too', action: () => { CB.ws.groups.openAll(id); } },
       { html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the group\'s workspaces; their sessions keep running, the group stays', action: () => { CB.ws.groups.closeTabs(id); } },
@@ -245,14 +251,42 @@
 
   // epicMenu is an epic section's menu, from its ⋯ or a right-click on its head.
   function epicMenu(id, anchor) {
-    const key = epicKey(id), e = key && (U.epicSections(CB.overview.cards(), CB.ws.dashData()).find(s => s.id === id) || {}).epic;
+    const key = epicKey(id), e = key && (epicSecs(CB.overview.cards()).find(s => s.id === id) || {}).epic;
     if (!e) return;
     const paths = [...body.querySelectorAll(`.wn-sec[data-sec="${CSS.escape(id)}"] .wn-row`)].map(r => r.dataset.path);
     showMenu(anchor, [
       { html: '<span class="mcheck"></span><span>Details…</span>', title: `The epic's details and children, over the board`, action: () => showDetails(key) },
       ...(e.url ? [{ html: '<span class="mcheck"></span><span>Open in Jira</span>', action: () => { window.open(e.url, '_blank', 'noopener'); } }] : []),
+      ...moveItems(id),
       ...(paths.length ? ['sep', { html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the epic\'s workspaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }] : []),
     ]);
+  }
+
+  // ---- reordering the sections: the groups by groups, the epics by epic
+
+  // movable are the ids of the sections that can be put in order, as they show: the groups, or the
+  // epics with an open workspace; Ungrouped, No epic and Other stay last.
+  const movable = () => (by === 'epic' ? epicSecs(CB.overview.cards()).filter(s => s.epic).map(s => s.id) : CB.ws.groups.list().map(g => g.id));
+
+  // moveSection puts section id at index among the other movable ones.
+  function moveSection(id, index) {
+    if (by === 'epic') CB.ws.moveEpic(id, index, movable());
+    else CB.ws.groups.move(id, index);
+  }
+
+  // stepSection moves section id one place up (d -1) or down (d 1), keeping the keyboard on its head.
+  function stepSection(id, d) {
+    const ids = movable(), i = ids.indexOf(id), j = i + d;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    moveSection(id, j);
+  }
+
+  // moveItems are a section's Move Up and Move Down, those that can move it.
+  function moveItems(id) {
+    const ids = movable(), i = ids.indexOf(id), out = [];
+    if (i > 0) out.push({ html: '<span class="mcheck"></span><span>Move Up</span><span class="msub">Alt+↑</span>', action: () => stepSection(id, -1) });
+    if (i >= 0 && i < ids.length - 1) out.push({ html: '<span class="mcheck"></span><span>Move Down</span><span class="msub">Alt+↓</span>', action: () => stepSection(id, 1) });
+    return out.length ? ['sep', ...out] : [];
   }
 
   const sectionMenu = (id, anchor) => (by === 'epic' ? epicMenu(id, anchor) : groupMenu(id, anchor));
@@ -360,6 +394,11 @@
     const items = [...body.querySelectorAll('.wn-row, .wn-shead')];
     const i = items.indexOf(at);
     const go = j => { const n = items[Math.max(0, Math.min(items.length - 1, j))]; if (n) { n.focus(); n.scrollIntoView({ block: 'nearest' }); } };
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      if (at.classList.contains('wn-shead')) stepSection(at.dataset.sec, e.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
     if (e.key === 'Enter') { e.preventDefault(); if (at.dataset.path) openPath(at.dataset.path); else fold(at.dataset.sec, !at.classList.contains('shut')); return; }
     if (e.key === 'Delete' && at.dataset.path) { e.preventDefault(); closePath(at.dataset.path); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); }
@@ -373,44 +412,66 @@
   });
 
   // ---- dragging: a workspace onto a group (its head or a row, which it goes before) or Ungrouped; a
-  // group's head onto another's, which it goes before.
+  // group's or an epic's head before or after another's (sectionSpot).
 
-  const clearDrop = () => { for (const n of body.querySelectorAll('.drop, .drop-before')) n.classList.remove('drop', 'drop-before'); };
+  const clearDrop = () => { for (const n of body.querySelectorAll('.drop, .drop-before, .drop-after')) n.classList.remove('drop', 'drop-before', 'drop-after'); };
+  const secEl = id => body.querySelector(`.wn-sec[data-sec="${CSS.escape(id)}"]`);
+
+  // sectionSpot is where a dragged section lands over section node sec at the pointer's y: before
+  // it over the top half of its head, else after it; over Ungrouped, No epic or Other, after the
+  // last one that moves. {index} among the others, {mark}: the node and the side its line shows on,
+  // null when it lands where it is.
+  function sectionSpot(sec, y) {
+    const id = dragging.sec, ids = movable(), from = ids.indexOf(id), others = ids.filter(x => x !== id);
+    if (from < 0) return null;
+    const i = others.indexOf(sec.dataset.sec), head = sec.querySelector('.wn-shead');
+    let index = others.length;
+    if (sec.dataset.sec === id) index = from;
+    else if (i >= 0) { const r = head.getBoundingClientRect(); index = i + (y < r.top + r.height / 2 ? 0 : 1); }
+    if (index === from) return { index, mark: null };
+    const at = index < others.length ? secEl(others[index]) : secEl(others[others.length - 1]);
+    return { index, mark: at && { node: at, cls: index < others.length ? 'drop-before' : 'drop-after' } };
+  }
 
   body.addEventListener('dragstart', e => {
-    if (by !== 'groups') { e.preventDefault(); return; }
-    const row = e.target.closest('.wn-row'), sh = e.target.closest('.wn-shead[draggable]');
+    const row = by === 'groups' && e.target.closest('.wn-row'), sh = e.target.closest('.wn-shead[draggable="true"]');
     if (row) dragging = { path: row.dataset.path };
-    else if (sh) dragging = { group: sh.dataset.sec };
-    else return;
+    else if (sh) dragging = { sec: sh.dataset.sec };
+    else { e.preventDefault(); return; }
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', dragging.path || dragging.group);
+    e.dataTransfer.setData('text/plain', dragging.path || dragging.sec);
     (row || sh).classList.add('dragging');
   });
   body.addEventListener('dragover', e => {
     if (!dragging) return;
     const sec = e.target.closest('.wn-sec');
     if (!sec) return;
-    if (dragging.group && !sec.dataset.sec) return; // groups go before groups; Ungrouped stays last
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     clearDrop();
-    const row = dragging.path && e.target.closest('.wn-row');
+    if (dragging.sec) {
+      const spot = sectionSpot(sec, e.clientY);
+      if (spot && spot.mark) spot.mark.node.classList.add(spot.mark.cls);
+      return;
+    }
+    const row = e.target.closest('.wn-row');
     if (row && row.dataset.path !== dragging.path && sec.dataset.sec) row.classList.add('drop-before');
     else sec.classList.add('drop');
   });
   body.addEventListener('dragleave', e => { if (!body.contains(e.relatedTarget)) clearDrop(); });
   body.addEventListener('drop', e => {
     const d = dragging, sec = e.target.closest('.wn-sec');
-    clearDrop();
-    if (!d || !sec) return;
+    if (!d || !sec) { clearDrop(); return; }
     e.preventDefault();
     const id = sec.dataset.sec;
-    if (d.group) {
-      const ids = CB.ws.groups.list().map(g => g.id).filter(x => x !== d.group);
-      const at = ids.indexOf(id);
-      if (id !== d.group) CB.ws.groups.move(d.group, at < 0 ? ids.length : at);
-    } else if (!id) CB.ws.groups.unassign([d.path]);
+    if (d.sec) {
+      const spot = sectionSpot(sec, e.clientY);
+      clearDrop();
+      if (spot && spot.mark) moveSection(d.sec, spot.index);
+      return;
+    }
+    clearDrop();
+    if (!id) CB.ws.groups.unassign([d.path]);
     else {
       const row = e.target.closest('.wn-row');
       CB.ws.groups.assign(id, [d.path], row && row.dataset.path !== d.path ? row.dataset.path : null);
@@ -440,6 +501,7 @@
   for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes', 'workspace', 'dash']) CB.on(ev, () => render());
   CB.on('ws-nav', () => { layout(); tick(); });
   CB.on('ws-groupby', d => { by = d && d.by === 'epic' ? 'epic' : 'groups'; lastBody = ''; render(); });
+  CB.on('ws-epics', () => render());
   document.addEventListener('visibilitychange', () => { if (on() && !document.hidden) { render(); tick(); } });
   addEventListener('storage', e => { if (e.key === 'cb.' + STORE_FOLD && on()) { folded = store.get(STORE_FOLD, false) === true; layout(); } });
 
@@ -447,7 +509,7 @@
 
   CB.wsTree = {
     // order is the paths of the Tree's rows, every section unfolded, unfiltered
-    order: () => (by === 'epic' ? U.epicSections(CB.overview.cards(), CB.ws.dashData()) : U.sections(CB.overview.cards(), CB.ws.groups.list())).flatMap(s => s.cards.map(c => c.path)),
+    order: () => (by === 'epic' ? epicSecs(CB.overview.cards()) : U.sections(CB.overview.cards(), CB.ws.groups.list())).flatMap(s => s.cards.map(c => c.path)),
     // folded reports whether the pane is folded to its rail; toggle folds or unfolds it, focusing the
     // filter once unfolded
     folded: () => folded,

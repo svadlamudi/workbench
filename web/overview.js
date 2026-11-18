@@ -143,7 +143,7 @@
   // the user's groups, those with a card shown, then Ungrouped; null for one grid, by groups while
   // there are none. Each: {name, title, epic, group, color, cards, items: [{card, depth}], summary}.
   function sectionsOf(cs) {
-    if (by() === 'epic') return U.epicSections(cs, CB.ws.dashData()).map(s => ({ ...s, items: s.items.filter(i => i.card) }));
+    if (by() === 'epic') return U.epicSections(cs, CB.ws.dashData(), new Set(), '', { rank: CB.ws.epicOrder() }).map(s => ({ ...s, items: s.items.filter(i => i.card) }));
     const groups = CB.ws.groups.list();
     if (!groups.length) return null;
     return U.sections(cs, groups).filter(s => s.cards.length).map(s => ({ ...s, title: '', epic: null, items: s.cards.map(card => ({ card, depth: 0 })) }));
@@ -314,7 +314,7 @@
     emit('overview', { open: false });
   }
 
-  for (const ev of ['dashboard', 'projects', 'ws-groups', 'ws-groupby', 'askspaces', 'changes']) CB.on(ev, () => { if (open) render(); });
+  for (const ev of ['dashboard', 'projects', 'ws-groups', 'ws-groupby', 'ws-epics', 'askspaces', 'changes']) CB.on(ev, () => { if (open) render(); });
   document.addEventListener('visibilitychange', () => { if (open && !document.hidden) { render(); tick(); } });
 
   CB.overview = {
