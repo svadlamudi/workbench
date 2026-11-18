@@ -8,7 +8,7 @@ An **ask space** is a workspace to ask questions in rather than to change code i
 
 **Ask a question** at the end of the Dashboard's header (or **A** on the Dashboard) asks how code works in one of them, or in a ticket's workspace, in a conversation that reads and explains only, whose answers can become walkthroughs of their code: see [Ask a Question](#ask-a-question).
 
-Open a PR space with ⧉ on a PR's line in the Today page's PR inbox, What can I wrap up?'s detail (or PR workspace in the ⋯ menu of a wait about the PR in Who's waiting on me? and its detail), with **Open PR Workspace…** in the workspace strip's **+** menu (a link to paste), or with **Open PR workspace** on a PR row of a ticket's drawer or a session panel on the board (`dashboard.js`). Open the main space with **Open Main Workspace…** in the same menu, and a review space with **Open Review Workspace…** there (a ticket's key and its PRs' links) or from the Reviews view (`CB.askSpace.startReview`). Opening a space that is there already brings it up to date. **Clean Up Space…** in its tab's right-click menu removes it.
+Open a PR space with ⧉ on a PR's line in the Today page's PR inbox, What can I wrap up?'s detail (or PR workspace in the ⋯ menu of a wait about the PR in Who's waiting on me? and its detail), with **Open PR Workspace…** in the workspace strip's **+** menu (a link to paste), or with **Open PR workspace** on a PR row of a ticket's drawer or a session panel on the board (`dashboard.js`). Open the main space with **Open Main Workspace…** in the same menu, and a review space with **Open Review Workspace…** there (a ticket's key and its PRs' links) or with **Open review workspace** on a card of the Board's Review mode. Opening a space that is there already brings it up to date. **Clean Up Space…** in its tab's right-click menu removes it.
 
 | File | What |
 | --- | --- |
@@ -48,7 +48,7 @@ Start (Open for a space that is there) sends `POST /api/askspaces {kind: "pr", u
 
 `CB.askSpace.openReview({key, urls})` opens it, the ticket's key and the PRs' links filled in when given: **Ticket**, a Jira key (typed in any case, made upper case) or a no-ticket key, and **Pull requests**, the links one to a line (a link to a PR's tab, or `OWNER/REPO#N`, is made the PR's own, `askspaceutil.reviewLinks`), 40 at most. A line under them says what Start does (`askspaceutil.reviewPlan`): *Start makes review-abc-12: 2 worktrees (api-175, web-12) at the PRs' heads, then opens it*, or, for a space there already, that it adds the PRs it lacks and brings each to its PR's latest head. Start, or ⌘/Ctrl+Enter, sends `POST /api/askspaces {kind: "review", key, urls}` once `askspaceutil.reviewRequest` finds nothing the route would refuse.
 
-`CB.askSpace.follow(answer)` shows a space as `POST /api/askspaces` answered it, for a caller that posts itself. `CB.askSpace.startReview({key, urls})` does the same as the dialog without it, a toast saying what it fetches, and answers the space (`null` once a toast said why it could not): the Reviews view's **Open review workspace** calls it.
+`CB.askSpace.follow(answer)` shows a space as `POST /api/askspaces` answered it, for a caller that posts itself. `CB.askSpace.startReview({key, urls})` does the same as the dialog without it, a toast saying what it fetches, and answers the space (`null` once a toast said why it could not).
 
 ## After a start
 

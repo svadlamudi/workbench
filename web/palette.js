@@ -21,7 +21,7 @@
 //   when       optional ctx => bool: whether it applies now, asked on every render
 //   here       optional ctx => bool: it is where the palette was opened (left out of Recent)
 //   origins    optional: the origins it is likely wanted from ('editor', 'terminal', 'board',
-//              'today', 'queue', 'reviews', 'panel', 'workspace'), which lift it by context there
+//              'today', 'queue', 'panel', 'workspace'), which lift it by context there
 //   suggest    optional: the origins whose empty state suggests it, a list or {origin: priority}
 //              (lower first; the default 50, the built-in ones 80 and up)
 //   effect     'read' (default), 'dialog' (opens the app's own dialog, which asks; its title ends in
@@ -79,7 +79,7 @@
   const U = paletteutil;
   const MAC = CB.actions && typeof CB.actions.isMac === 'boolean' ? CB.actions.isMac : /Mac|iPhone|iPad/.test(navigator.platform || '') || /Mac OS X/.test(navigator.userAgent || '');
   const EFFECTS = ['read', 'dialog', 'write'];
-  const ORIGINS = ['editor', 'terminal', 'board', 'today', 'queue', 'reviews', 'panel', 'workspace'];
+  const ORIGINS = ['editor', 'terminal', 'board', 'today', 'queue', 'panel', 'workspace'];
   const STORE_KEY = 'palette.recent';
   const LIVE_WAIT = 400;   // ms after typing stops before the live region says what was found
   const CLICK_GUARD = 400; // ms in which a click after a run is that gesture's second click

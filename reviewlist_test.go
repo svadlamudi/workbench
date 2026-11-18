@@ -43,7 +43,9 @@ type reviewsPRSpec struct {
 	requested bool
 	askedAt   string // when your review was last asked for (a timeline event), "" for none
 	rollup    string
-	mergedAt  string // "" while open
+	mergedAt  string   // "" while open
+	closedAt  string   // "" while open
+	others    []string // the latest reviews, each "login STATE submittedAt"
 }
 
 func (p reviewsPRSpec) url() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.repo, p.n) }
@@ -67,6 +69,9 @@ func (p reviewsPRSpec) node() map[string]any {
 	if p.mergedAt != "" {
 		n["mergedAt"] = p.mergedAt
 	}
+	if p.closedAt != "" {
+		n["closedAt"] = p.closedAt
+	}
 	if p.requested {
 		n["viewerLatestReviewRequest"] = map[string]any{"asCodeOwner": false}
 	}
@@ -79,8 +84,18 @@ func (p reviewsPRSpec) node() map[string]any {
 
 // detail is the PR as a detail call reads it.
 func (p reviewsPRSpec) detail() map[string]any {
+	var reviews []any
+	for _, o := range p.others {
+		f := strings.Fields(o)
+		typ := "User"
+		if strings.HasSuffix(f[0], "[bot]") {
+			typ = "Bot"
+		}
+		reviews = append(reviews, map[string]any{"state": f[1], "submittedAt": f[2], "author": map[string]any{"__typename": typ, "login": f[0]}})
+	}
 	return map[string]any{"id": p.id(), "additions": 12, "deletions": 3, "changedFiles": 2,
-		"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"committedDate": "2026-11-09T10:00:00Z", "statusCheckRollup": rollupOf(p.rollup)}}}}}
+		"commits":       map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"committedDate": "2026-11-09T10:00:00Z", "statusCheckRollup": rollupOf(p.rollup)}}}},
+		"latestReviews": map[string]any{"nodes": orEmpty(reviews)}}
 }
 
 func cmpOr(a, b string) string {
@@ -148,11 +163,14 @@ func cmpInt(a, b int) int {
 }
 
 // reviewsJiraFake plays Jira's JQL for the keys it knows, each issue's Team field as given ("" for
-// none), logging each query's keys. A query naming a key it does not know fails as Jira refuses one,
-// naming the keys unless anonymous; fail fails every query.
+// none), its type (a Story but as types names it) and its parent (parents, a key it knows, told with
+// that issue's summary and type), logging each query's keys. A query naming a key it does not know
+// fails as Jira refuses one, naming the keys unless anonymous; fail fails every query.
 type reviewsJiraFake struct {
 	mu        sync.Mutex
 	teams     map[string]string // key -> the Team field's JSON, "" for null
+	types     map[string]string // key -> its type's name; Story for none
+	parents   map[string]string // key -> its parent's key
 	calls     [][]string
 	anonymous bool
 	fail      error
@@ -162,7 +180,7 @@ var reviewsKeysRe = regexp.MustCompile(`^key in \(([A-Z0-9, -]+)\)$`)
 
 func (f *reviewsJiraFake) jql(_ context.Context, jql, fields string, limit int) ([]byte, error) {
 	m := reviewsKeysRe.FindStringSubmatch(jql)
-	if m == nil || fields != "summary,status,"+reviewsTeamField {
+	if m == nil || fields != "summary,status,issuetype,parent,"+reviewsTeamField {
 		return nil, fmt.Errorf("the fake takes no query %q for %q", jql, fields)
 	}
 	keys := strings.Split(m[1], ", ")
@@ -183,7 +201,12 @@ func (f *reviewsJiraFake) jql(_ context.Context, jql, fields string, limit int) 
 			unknown = append(unknown, k)
 			continue
 		}
-		issues = append(issues, fmt.Sprintf(`{"key":%q,"summary":"Export invoices as CSV","status":{"name":"In Review"},%q:%s}`, k, reviewsTeamField, cmpOr(team, "null")))
+		parent := "null"
+		if pk := f.parents[k]; pk != "" {
+			parent = fmt.Sprintf(`{"key":%q,"summary":%q,"issuetype":{"name":%q}}`, pk, pk+" summary", cmpOr(f.types[pk], "Story"))
+		}
+		issues = append(issues, fmt.Sprintf(`{"key":%q,"summary":"Export invoices as CSV","status":{"name":"In Review"},"issuetype":{"name":%q},"parent":%s,%q:%s}`,
+			k, cmpOr(f.types[k], "Story"), parent, reviewsTeamField, cmpOr(team, "null")))
 	}
 	switch {
 	case len(unknown) > 0 && f.anonymous:
@@ -208,7 +231,7 @@ func (f *reviewsJiraFake) log() [][]string {
 
 func reviewsTeamJSON(id, name string) string { return fmt.Sprintf(`{"id":%q,"name":%q}`, id, name) }
 
-// reviewsEnv is the Reviews view fetching through a fake gh and a fake Jira, on a clock of its own,
+// reviewsEnv is the list of PRs to review fetching through a fake gh and a fake Jira, on a clock of its own,
 // your team Platform, the orgs acme's.
 type reviewsEnv struct {
 	t     *testing.T
@@ -410,7 +433,9 @@ func TestReviewsRowFields(t *testing.T) {
 	e := reviewsSetup(t)
 	e.jira.teams = map[string]string{"PROJ-1001": reviewsTeamJSON(reviewsPlatform, "Platform"), "PROJ-1002": ""}
 	e.page(true, "", reviewsPage{all: []reviewsPRSpec{
-		{repo: "acme/api", n: 175, title: "PROJ-1001 Export invoices as CSV", branch: "bob/PROJ-1009-x", rollup: "SUCCESS"},
+		{repo: "acme/api", n: 175, title: "PROJ-1001 Export invoices as CSV", branch: "bob/PROJ-1009-x", rollup: "SUCCESS", others: []string{
+			"dave CHANGES_REQUESTED 2026-11-07T10:00:00Z", "alice APPROVED 2026-11-05T10:00:00Z", "bob COMMENTED 2026-11-05T11:00:00Z",
+			"carol APPROVED 2026-11-06T10:00:00Z", "erin PENDING 2026-11-06T11:00:00Z", "lint[bot] COMMENTED 2026-11-04T10:00:00Z"}},
 		{repo: "acme/web", n: 7, title: "Show totals on the reports page", branch: "carol/PROJ-1002-totals", rollup: "FAILURE", author: "dependabot[bot]"},
 		{repo: "acme/web", n: 8, title: "Tidy", rollup: "PENDING"},
 	}})
@@ -418,15 +443,17 @@ func TestReviewsRowFields(t *testing.T) {
 	want := []reviewsPR{
 		{URL: "https://github.com/acme/api/pull/175", Repo: "acme/api", Number: 175, Title: "PROJ-1001 Export invoices as CSV", Author: "bob",
 			Created: "2026-11-01T10:00:00Z", Updated: "2026-11-10T10:00:00Z", Additions: 12, Deletions: 3, Files: 2, Head: "bob/PROJ-1009-x", Base: "main",
-			CI: "pass", Decision: "REVIEW_REQUIRED", Labels: []string{"high"}, Key: "PROJ-1001", Ticket: &reviewsTicket{Summary: "Export invoices as CSV", Status: "In Review"},
-			Team: reviewsTeamRef{ID: reviewsPlatform, Name: "Platform"}, TeamBy: reviewsByTicket, Section: reviewsTeam},
+			CI: "pass", Decision: "REVIEW_REQUIRED", Labels: []string{"high"}, Key: "PROJ-1001", Ticket: &reviewsTicket{Summary: "Export invoices as CSV", Status: "In Review", Type: "Story"},
+			Team: reviewsTeamRef{ID: reviewsPlatform, Name: "Platform"}, TeamBy: reviewsByTicket, Section: reviewsTeam, Reviews: []reviewsBy{
+				{Login: "lint[bot]", Bot: true, State: "COMMENTED", At: "2026-11-04T10:00:00Z"}, {Login: "carol", State: "APPROVED", At: "2026-11-06T10:00:00Z"},
+				{Login: "dave", State: "CHANGES_REQUESTED", At: "2026-11-07T10:00:00Z"}}},
 		{URL: "https://github.com/acme/web/pull/7", Repo: "acme/web", Number: 7, Title: "Show totals on the reports page", Author: "dependabot[bot]", AuthorBot: true,
 			Created: "2026-11-01T10:00:00Z", Updated: "2026-11-10T10:00:00Z", Additions: 12, Deletions: 3, Files: 2, Head: "carol/PROJ-1002-totals", Base: "main",
-			CI: "fail", Decision: "REVIEW_REQUIRED", Labels: []string{"high"}, Key: "PROJ-1002", Ticket: &reviewsTicket{Summary: "Export invoices as CSV", Status: "In Review"},
-			Section: reviewsOther},
+			CI: "fail", Decision: "REVIEW_REQUIRED", Labels: []string{"high"}, Key: "PROJ-1002", Ticket: &reviewsTicket{Summary: "Export invoices as CSV", Status: "In Review", Type: "Story"},
+			Section: reviewsOther, Reviews: []reviewsBy{}},
 		{URL: "https://github.com/acme/web/pull/8", Repo: "acme/web", Number: 8, Title: "Tidy", Author: "bob",
 			Created: "2026-11-01T10:00:00Z", Updated: "2026-11-10T10:00:00Z", Additions: 12, Deletions: 3, Files: 2, Head: "feature", Base: "main",
-			CI: "pending", Decision: "REVIEW_REQUIRED", Labels: []string{"high"}, Section: reviewsOther},
+			CI: "pending", Decision: "REVIEW_REQUIRED", Labels: []string{"high"}, Section: reviewsOther, Reviews: []reviewsBy{}},
 	}
 	if !reflect.DeepEqual(got.PRs, want) {
 		t.Errorf("rows\n%+v\nwant\n%+v", got.PRs, want)
@@ -1080,5 +1107,50 @@ func TestReviewsMerged(t *testing.T) {
 	}
 	if got := reviewsEmpty(); got.Merged == nil {
 		t.Errorf("the empty answer's merged is null")
+	}
+}
+
+// A ticket carries its type, its parent and its epic: a story's parent is its epic, a sub-task's
+// parent its story, whose own parent, read after, is the epic; a ticket with neither has none. A
+// story already read is not read again for its parent.
+func TestReviewsTicketPlace(t *testing.T) {
+	e := reviewsSetup(t)
+	e.jira.teams = map[string]string{"PROJ-1001": "", "PROJ-1002": "", "PROJ-1003": "", "PROJ-1010": "", "PROJ-900": ""}
+	e.jira.types = map[string]string{"PROJ-1002": "Sub-task", "PROJ-1003": "Sub-task", "PROJ-900": "Epic"}
+	e.jira.parents = map[string]string{"PROJ-1001": "PROJ-900", "PROJ-1002": "PROJ-1010", "PROJ-1003": "PROJ-1001", "PROJ-1010": "PROJ-900"}
+	e.page(true, "", reviewsPage{all: []reviewsPRSpec{
+		{repo: "acme/api", n: 1, title: "PROJ-1001 a"}, {repo: "acme/api", n: 2, title: "PROJ-1002 b"},
+		{repo: "acme/api", n: 3, title: "PROJ-1003 c"}, {repo: "acme/api", n: 4, title: "PROJ-1004 d"},
+	}})
+	e.jira.teams["PROJ-1004"] = ""
+	got := reviewsByURL(t, e.fetched(""))
+	place := func(n int) string {
+		tk := got[fmt.Sprintf("https://github.com/acme/api/pull/%d", n)].Ticket
+		if tk == nil {
+			return "no ticket"
+		}
+		key := func(r *reviewsIssueRef) string {
+			if r == nil {
+				return "-"
+			}
+			return fmt.Sprintf("%s(%s,%v)", r.Key, r.Type, r.Epic)
+		}
+		return tk.Type + " " + key(tk.Parent) + " " + key(tk.Epic)
+	}
+	for n, want := range map[int]string{
+		1: "Story PROJ-900(Epic,true) PROJ-900(Epic,true)",
+		2: "Sub-task PROJ-1010(Story,false) PROJ-900(Epic,true)",
+		3: "Sub-task PROJ-1001(Story,false) PROJ-900(Epic,true)",
+		4: "Story - -",
+	} {
+		if p := place(n); p != want {
+			t.Errorf("#%d: %s, want %s", n, p, want)
+		}
+	}
+	if r := got["https://github.com/acme/api/pull/2"].Ticket.Epic; r.Summary != "PROJ-900 summary" {
+		t.Errorf("the epic's summary %q", r.Summary)
+	}
+	if calls := e.jira.log(); !reflect.DeepEqual(calls, [][]string{{"PROJ-1001", "PROJ-1002", "PROJ-1003", "PROJ-1004"}, {"PROJ-1010"}}) {
+		t.Errorf("Jira queries %q", calls)
 	}
 }

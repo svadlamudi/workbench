@@ -1827,10 +1827,10 @@ Object.assign(dashutil, (() => {
   const list = v => (Array.isArray(v) ? v : []);
   const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
   const pad2 = n => String(n).padStart(2, '0');
-  const TODAY = 'today', BOARD = 'board', QUEUE = 'queue', REVIEWS = 'reviews';
+  const TODAY = 'today', BOARD = 'board', QUEUE = 'queue';
   // dashViews are the Dashboard's views, as its tabs list them: the Queue only with a dev env, whose
-  // lock it shows, and the Reviews only with GitHub, whose pull requests they list.
-  const dashViews = () => [TODAY, BOARD, ...(P.feature('devEnv') ? [QUEUE] : []), ...(P.feature('github') ? [REVIEWS] : [])];
+  // lock it shows. The pull requests to review are the Board's Review mode, not a view.
+  const dashViews = () => [TODAY, BOARD, ...(P.feature('devEnv') ? [QUEUE] : [])];
   // The display states the Board filters by, as its chips list them, and what each says of a card.
   const FILTER_STATES = ['waiting', 'turn', 'working'];
   const FILTER_WORDS = { waiting: 'waiting for you', turn: 'at your turn', working: 'working' };

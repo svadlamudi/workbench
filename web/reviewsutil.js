@@ -1,34 +1,26 @@
 'use strict';
-// reviewsutil.js: pure helpers of the Dashboard's Reviews view (reviews.js), the open pull requests of
-// others to review, as GET /api/prs/reviews answers them: the view's choices as the store keeps them
-// (prefsOf), the team chips and what pressing one does (teamChips, toggleTeam), the filters (a PR's
-// team, the ticket box, CI, drafts, the PRs dismissed until they change), the sections in their order
-// with the PRs grouped by ticket or by team and sorted by age or size (sectionsOf), the words of a
-// line (ageText, sizeText, ciOf, reviewChip, groupHead), the notes over the list (notesOf), the Reviews
-// tab's count (badgeCount) and what Open review workspace asks for (spaceRequest). No DOM or
-// reviews.js state, so the node tests load it; the browser sees it as the global reviewsutil.
+// reviewsutil.js: pure helpers of the pull requests of others to review, as GET /api/prs/reviews
+// answers them, which the Board's Review mode (reviewboard.js, reviewboardutil.js) shows: the filters
+// over it as the store keeps them (prefsOf), the team chips and what pressing one does (teamChips,
+// toggleTeam), the filters themselves (a PR's team, the search box, CI, the PRs dismissed until they
+// change), the PRs grouped by ticket or by a sub-task's parent (cardKey, groupsOf), the words of a PR
+// (ageText, ciOf, reviewChip, reviewersOf), the notes over the board (notesOf), the Review mode's count (badgeCount) and what Open review workspace
+// asks for (spaceRequest). No DOM or reviewboard.js state, so the node tests load it; the browser sees
+// it as the global reviewsutil.
 
 const reviewsutil = (() => {
-  // SECTIONS are the view's sections in their order: the server's section of each PR (reviews.go), its
-  // heading, and whether it starts folded. Other teams lists only what a team chip beyond yours shows.
-  const SECTIONS = [
-    { id: 'needs', name: 'Needs your review', folded: false },
-    { id: 'team', name: 'Your team', folded: false },
-    { id: 'waiting', name: 'Waiting on author', folded: false },
-    { id: 'approved', name: 'Approved', folded: false },
-    { id: 'mine', name: 'Your PRs', folded: true },
-    { id: 'other', name: 'Other teams', folded: false },
-  ];
-  // PERSONAL are the sections of the PRs that concern you whoever's team they are: asking your review,
-  // reviewed by you, or yours. They show while your team's chip is pressed.
+  // PERSONAL are the server's sections (reviewlist.go) of the PRs that concern you whoever's team they
+  // are: asking your review, reviewed by you, or yours. They show while your team's chip is pressed.
   const PERSONAL = ['needs', 'waiting', 'approved', 'mine'];
-  const GROUPS = ['ticket', 'team'];
-  const SORTS = ['age', 'size'];
   const CIS = ['all', 'pass', 'fail'];
+  // CARDS are what a card of the board holds: a ticket's PRs, or a parent's, a sub-task's PRs on its
+  // parent's card. ROWS split the board into rows of lanes: none, an epic's, or a team's.
+  const CARDS = ['ticket', 'parent'];
+  const ROWS = ['none', 'epic', 'team'];
   const ALL = '*';          // the All chip's id: every team
   const NO_TEAM = 'No team';
   const MAX_URLS = 40;      // the PRs a review space takes at once (askspace.go)
-  const DEFAULTS = { group: 'ticket', sort: 'age', reverse: false, teams: null, ticket: '', ci: 'all', drafts: false };
+  const DEFAULTS = { teams: null, ticket: '', ci: 'all', drafts: false, card: 'ticket', rows: 'none' };
 
   const list = v => (Array.isArray(v) ? v : []);
   const str = v => (v == null ? '' : String(v));
@@ -38,21 +30,19 @@ const reviewsutil = (() => {
   const shortRepo = repo => str(repo).slice(str(repo).lastIndexOf('/') + 1);
   const teamId = pr => str(pr && pr.team && pr.team.id);
   const myTeamId = a => str(a && a.myTeam && a.myTeam.id);
-  const sizeOf = pr => (+pr.additions || 0) + (+pr.deletions || 0);
 
-  // prefsOf is the view's choices as the store kept them (reviews.prefs), each one checked, the
-  // defaults for what is missing or unknown: grouped by ticket, by age oldest first, every CI, no
-  // drafts. teams null is the default chips, your team's.
+  // prefsOf is the filters as the store kept them (reviews.prefs), each one checked, the defaults for
+  // what is missing or unknown: no search, every CI, no drafts, a card per ticket, no rows. teams null
+  // is the default chips, your team's.
   function prefsOf(stored) {
     const s = stored && typeof stored === 'object' ? stored : {};
     return {
-      group: GROUPS.includes(s.group) ? s.group : DEFAULTS.group,
-      sort: SORTS.includes(s.sort) ? s.sort : DEFAULTS.sort,
-      reverse: s.reverse === true,
       teams: !Array.isArray(s.teams) ? null : s.teams.includes(ALL) ? [ALL] : [...new Set(s.teams.map(str))],
       ticket: str(s.ticket),
       ci: CIS.includes(s.ci) ? s.ci : DEFAULTS.ci,
       drafts: s.drafts === true,
+      card: CARDS.includes(s.card) ? s.card : DEFAULTS.card,
+      rows: ROWS.includes(s.rows) ? s.rows : DEFAULTS.rows,
     };
   }
 
@@ -63,9 +53,9 @@ const reviewsutil = (() => {
     return mine ? [mine] : [];
   }
 
-  // teamChips are the chips over the list: All, then every team the answer saw with its count, yours
-  // first and No team last, each pressed or not.
-  function teamChips(answer, prefs) {
+  // teamChips are the team chips: All, then every team the answer saw with its count, yours first and
+  // No team last, each pressed or not. counts ({team id: n}, '*' for All) replaces the answer's counts.
+  function teamChips(answer, prefs, counts = null) {
     const on = new Set(picked(prefs, answer)), all = on.has(ALL), mine = myTeamId(answer);
     const seen = new Map(list(answer && answer.teams).map(t => [str(t.id), { id: str(t.id), name: str(t.name) || (t.id ? str(t.id) : NO_TEAM), count: +t.count || 0 }]));
     for (const pr of list(answer && answer.prs)) {
@@ -76,8 +66,8 @@ const reviewsutil = (() => {
     const rank = t => (t.id === mine && mine ? 0 : t.id === '' ? 2 : 1);
     const teams = [...seen.values()].filter(t => t.id === '' ? t.count > 0 : true)
       .sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name))
-      .map(t => ({ ...t, mine: !!mine && t.id === mine, on: !all && on.has(t.id) }));
-    return [{ id: ALL, name: 'All', count: list(answer && answer.prs).length, mine: false, on: all }, ...teams];
+      .map(t => ({ ...t, count: counts ? +counts[t.id] || 0 : t.count, mine: !!mine && t.id === mine, on: !all && on.has(t.id) }));
+    return [{ id: ALL, name: 'All', count: counts ? +counts[ALL] || 0 : list(answer && answer.prs).length, mine: false, on: all }, ...teams];
   }
 
   // toggleTeam is the teams pressed once chip id is pressed or let go: All alone or back to your team,
@@ -89,19 +79,20 @@ const reviewsutil = (() => {
     return base.includes(id) ? base.filter(t => t !== id) : [...base, id];
   }
 
-  // teamPasses reports whether a PR's team is shown: All, its team pressed, or one of yours (PERSONAL)
-  // while your team's chip is, or always when you have no team.
-  function teamPasses(pr, teams, mine) {
+  // teamPasses reports whether a PR's team is shown: All, its team pressed, or one that concerns you
+  // (personal: PERSONAL by default) while your team's chip is, or always when you have no team.
+  function teamPasses(pr, teams, mine, personal = PERSONAL.includes(pr.section)) {
     if (teams.includes(ALL) || teams.includes(teamId(pr))) return true;
-    return PERSONAL.includes(pr.section) && (!mine || teams.includes(mine));
+    return personal && (!mine || teams.includes(mine));
   }
 
-  // ticketPasses reports whether a PR matches the ticket box: its key, its ticket's summary or its
-  // title holds what is typed, case aside.
+  // ticketPasses reports whether a PR matches the search box: its key, its ticket's summary, its
+  // parent's or epic's key or summary, its title, repo#n or its author holds what is typed, case aside.
   function ticketPasses(pr, q) {
     const words = str(q).trim().toLowerCase();
     if (!words) return true;
-    return [pr.key, pr.ticket && pr.ticket.summary, pr.title, `${shortRepo(pr.repo)}#${pr.number}`].some(s => str(s).toLowerCase().includes(words));
+    const t = pr.ticket || {}, up = [t.parent, t.epic].filter(Boolean).flatMap(r => [r.key, r.summary]);
+    return [pr.key, t.summary, ...up, pr.title, `${shortRepo(pr.repo)}#${pr.number}`, pr.author].some(s => str(s).toLowerCase().includes(words));
   }
 
   // ciPasses reports whether a PR's checks pass the CI filter: every PR, or those passing, or failing.
@@ -125,84 +116,45 @@ const reviewsutil = (() => {
     return Object.fromEntries(Object.entries(kept || {}).filter(([u]) => by.has(u) && dismissed(by.get(u), kept)));
   }
 
-  // shownPRs are the answer's PRs the filters let through: the teams picked, the ticket box, CI and
-  // drafts; the dismissed ones too with showDismissed, else not.
-  function shownPRs(answer, prefs, { kept = {}, showDismissed = false } = {}) {
-    const teams = picked(prefs, answer), mine = myTeamId(answer);
-    return list(answer && answer.prs).filter(pr => teamPasses(pr, teams, mine) && ticketPasses(pr, prefs.ticket) && ciPasses(pr, prefs.ci) &&
-      (prefs.drafts || !pr.draft) && (showDismissed || !dismissed(pr, kept)));
-  }
+  // byAge orders PRs, or groups by their oldest PR, oldest first, the URL (a group's id) breaking ties.
+  const byAge = (x, y) => at(x.created) - at(y.created) || str(x.url || x.id).localeCompare(str(y.url || y.id));
 
-  // dismissedCount is how many PRs the filters would show but for their dismissal.
-  const dismissedCount = (answer, prefs, kept) => shownPRs(answer, prefs, { kept, showDismissed: true }).filter(pr => dismissed(pr, kept)).length;
+  // parentOf is the ticket above a PR's when that is no epic (a sub-task's story), else null.
+  const parentOf = pr => { const p = pr && pr.ticket && pr.ticket.parent; return p && p.key && !p.epic ? p : null; };
+  // epicOf is a PR's ticket's epic, else null.
+  const epicOf = pr => (pr && pr.ticket && pr.ticket.epic && pr.ticket.epic.key ? pr.ticket.epic : null);
 
-  // cmpPR orders PRs by the sort: the oldest first by age, the largest first by size, the URL breaking
-  // ties; reverse turns it round.
-  function cmpPR(sort, reverse) {
-    const sign = reverse ? -1 : 1;
-    return (x, y) => sign * (sort === 'size' ? sizeOf(y) - sizeOf(x) : at(x.created) - at(y.created)) || str(x.url).localeCompare(str(y.url));
-  }
+  // cardKey is the key of the card a PR is on: its ticket's, or with card 'parent' its parent's when
+  // its ticket has one that is no epic; '' for a PR of no ticket.
+  const cardKey = (pr, card = 'ticket') => str((card === 'parent' && parentOf(pr) ? parentOf(pr).key : pr.key) || '');
 
-  // groupsOf groups PRs by ticket, a PR of no ticket its own group, each sorted as the PRs are and the
-  // groups by their oldest PR's age or their total size: {id, key, name, summary, repos, authors, prs,
-  // created (the oldest), size, team}.
-  function groupsOf(prs, { sort = 'age', reverse = false } = {}) {
+  // groupsOf groups PRs by ticket (cardKey: by parent with card 'parent'), a PR of no ticket its own
+  // group, the PRs of each and the groups oldest first: {id, key, name, summary, repos, authors, prs,
+  // created (the oldest), team, epic}; a parent's group is named and summed up as its parent.
+  function groupsOf(prs, { card = 'ticket' } = {}) {
     const by = new Map();
     for (const pr of list(prs)) {
-      const id = pr.key || pr.url;
+      const id = cardKey(pr, card) || pr.url;
       if (!by.has(id)) by.set(id, []);
       by.get(id).push(pr);
     }
-    const cmp = cmpPR(sort, reverse);
     const groups = [...by.entries()].map(([id, ps]) => {
-      ps.sort(cmp);
-      const first = ps[0];
+      ps.sort(byAge);
+      const first = ps[0], key = cardKey(first, card), up = key && key !== first.key ? parentOf(first) : null;
       const created = ps.map(p => p.created).filter(at).sort((x, y) => at(x) - at(y))[0] || '';
       return {
-        id, key: str(first.key), name: first.key || `${shortRepo(first.repo)}#${first.number}`,
-        summary: first.key ? str(first.ticket && first.ticket.summary) : str(first.title),
+        id, key, name: key || `${shortRepo(first.repo)}#${first.number}`,
+        summary: up ? str(up.summary) : key ? str(first.ticket && first.ticket.summary) : str(first.title),
         repos: uniq(ps.map(p => shortRepo(p.repo))), authors: uniq(ps.map(p => str(p.author))), prs: ps,
-        created, size: ps.reduce((n, p) => n + sizeOf(p), 0), team: first.team || { id: '', name: '' },
+        created, team: first.team || { id: '', name: '' }, epic: ps.map(epicOf).find(Boolean) || null,
       };
     });
-    // a group compares as a PR would: its oldest PR's created, its total size
-    return groups.sort((x, y) => cmp({ created: x.created, additions: x.size, url: x.id }, { created: y.created, additions: y.size, url: y.id }));
+    return groups.sort(byAge);
   }
 
-  // teamsOf splits ticket groups by team: yours first, the others by name, No team last.
-  function teamsOf(groups, mine) {
-    const by = new Map();
-    for (const g of groups) {
-      const id = str(g.team && g.team.id);
-      if (!by.has(id)) by.set(id, { id, name: id ? str(g.team.name) || id : NO_TEAM, mine: !!mine && id === mine, groups: [] });
-      by.get(id).groups.push(g);
-    }
-    const rank = t => (t.mine ? 0 : t.id === '' ? 2 : 1);
-    return [...by.values()].sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
-  }
-
-  // sectionsOf is what the view lists: the sections in their order, each with its PRs' count, its
-  // ticket groups and, grouped by team, its teams holding them; folded as folds says, else as it
-  // starts. Needs your review is there even when empty (its empty line says so); the others only
-  // with a PR.
-  function sectionsOf(answer, prefs, { kept = {}, showDismissed = false, folds = {} } = {}) {
-    const prs = shownPRs(answer, prefs, { kept, showDismissed }), mine = myTeamId(answer);
-    return SECTIONS.map(s => {
-      const ps = prs.filter(p => p.section === s.id);
-      const groups = groupsOf(ps, prefs);
-      return {
-        id: s.id, name: s.name, count: ps.length, folded: folds && Object.hasOwn(folds, s.id) ? !!folds[s.id] : s.folded,
-        groups, teams: prefs.group === 'team' ? teamsOf(groups, mine) : null,
-      };
-    }).filter(s => s.count || s.id === 'needs');
-  }
-
-  // badgeCount is the Reviews tab's count: the PRs needing your review the view shows, drafts and
-  // dismissed ones aside, whatever the ticket box and CI filter hold.
-  function badgeCount(answer, prefs, kept) {
-    const p = { ...prefs, ticket: '', ci: 'all', drafts: false };
-    return shownPRs(answer, p, { kept }).filter(pr => pr.section === 'needs').length;
-  }
+  // badgeCount is the Review mode's count: the PRs that ask your review, drafts and dismissed ones
+  // aside, whatever the filters hold.
+  const badgeCount = (answer, kept) => list(answer && answer.prs).filter(pr => pr.section === 'needs' && !pr.draft && !dismissed(pr, kept)).length;
 
   // ageText is how long ago t was, in its largest unit: 12m, 5h, 3d, 6w; '' for no time.
   function ageText(t, now = Date.now()) {
@@ -220,9 +172,6 @@ const reviewsutil = (() => {
     const d = (now - at(t)) / 86400000;
     return !at(t) ? '' : d > 7 ? 'bad' : d > 2 ? 'warn' : '';
   }
-
-  // sizeText is a PR's lines added and deleted, +120/-4.
-  const sizeText = pr => `+${+pr.additions || 0}/-${+pr.deletions || 0}`;
 
   // ciOf is a PR's checks as its dot says them: {tone, text}; none for a PR with no checks.
   function ciOf(pr) {
@@ -244,21 +193,18 @@ const reviewsutil = (() => {
     return null;
   }
 
-  // decisionText is GitHub's review decision in words, '' for none.
-  const decisionText = d => ({ APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Review required' })[d] || '';
-
-  // authorTip is what a PR's author says on hover: who, a bot or not, and their PR's team and where it
-  // came from: review_teams' team of the author, or the ticket's Jira team.
-  function authorTip(pr) {
-    const who = pr.authorBot ? `${str(pr.author)}, a bot` : str(pr.author);
-    const team = str(pr.team && pr.team.name) || str(pr.team && pr.team.id);
-    if (!team) return `${who} · no team: review_teams leaves the author out and the ticket has none`;
-    return `${who} · ${team}, ${pr.teamBy === 'author' ? 'the author\'s team in review_teams' : 'the ticket\'s team in Jira'}`;
+  // reviewersOf is who else reviewed a PR, by each one's latest review (the server leaves you and its
+  // author out): {approved, changes, commented}, logins oldest first, none (no review listed), the
+  // words a tooltip says of them, and standIn, GitHub's decision ('APPROVED', 'CHANGES_REQUESTED'),
+  // for a row of an answer from before the reviews were listed, unless your own review explains it.
+  function reviewersOf(pr) {
+    const by = state => list(pr && pr.reviews).filter(r => r && r.state === state).map(r => str(r.login));
+    const out = { approved: by('APPROVED'), changes: by('CHANGES_REQUESTED'), commented: by('COMMENTED') };
+    const parts = [['Approved by', out.approved], ['Changes requested by', out.changes], ['Commented on by', out.commented]].filter(([, ls]) => ls.length).map(([w, ls]) => `${w} ${ls.join(', ')}`);
+    const d = str(pr && pr.decision), words = { APPROVED: 'Approved on GitHub', CHANGES_REQUESTED: 'Changes requested on GitHub' }[d] || '';
+    const standIn = !parts.length && words && !Array.isArray(pr && pr.reviews) && pr.myReview !== d ? d : '';
+    return { ...out, none: !parts.length, standIn, tip: parts.length ? parts.join(' · ') : standIn ? words : 'No one else reviewed it yet' };
   }
-
-  // groupHead is a group's head as words: the key or repo#n, then its ticket's summary (a lone PR's
-  // title), its repos and its authors; {name, summary, repos, authors}.
-  const groupHead = g => ({ name: g.name, summary: g.summary, repos: g.repos.join(', '), authors: g.authors.join(', ') });
 
   // fetchedText says when the answer was fetched: just now, N min ago, N h ago, N d ago.
   function fetchedText(fetched, now = Date.now()) {
@@ -268,7 +214,7 @@ const reviewsutil = (() => {
     return m < 1 ? 'fetched just now' : m < 60 ? `fetched ${m} min ago` : m < 48 * 60 ? `fetched ${Math.floor(m / 60)} h ago` : `fetched ${Math.floor(m / 1440)} d ago`;
   }
 
-  // notesOf are the notes over the list: the last fetch's failure (the rows are older), teams unknown
+  // notesOf are the notes over the board: the last fetch's failure (the rows are older), teams unknown
   // without Jira, Jira's failure to name some tickets' teams, your team unset or unknown, and more open
   // PRs in the orgs than were fetched (with GitHub's search of them); each {tone, text, link?}.
   function notesOf(answer) {
@@ -287,36 +233,27 @@ const reviewsutil = (() => {
   // fetching reports whether the server is fetching the list and has none to show yet.
   const fetching = answer => !!(answer && answer.refreshing) && !list(answer.prs).length;
 
-  // emptyText says why a section lists nothing: what hides its PRs, else that nothing is there.
-  function emptyText(answer, prefs, kept) {
-    if (fetching(answer)) return 'Fetching the open pull requests from GitHub…';
-    if (!list(answer && answer.prs).length) return 'No open pull requests to review.';
-    const hidden = dismissedCount(answer, prefs, kept);
-    const filtered = !!str(prefs.ticket).trim() || prefs.ci !== 'all';
-    return filtered ? 'Nothing matches the filters.' : hidden ? `Nothing needs your review but ${plural(hidden, 'dismissed PR')}.` : 'Nothing needs your review.';
-  }
-
   // spaceRequest is what Open review workspace posts for a group (POST /api/askspaces): the review
-  // space of its ticket with every open PR of that ticket the answer lists (up to MAX_URLS), or for a
-  // PR of no ticket that PR's own space.
-  function spaceRequest(group, answer) {
+  // space of its ticket with every open PR of that ticket the answer lists (with card 'parent', every
+  // open PR on the parent's card: its own and its sub-tasks'), up to MAX_URLS, or for a PR of no
+  // ticket that PR's own space.
+  function spaceRequest(group, answer, card = 'ticket') {
     if (!group.key) return { kind: 'pr', url: group.prs[0].url };
-    const urls = uniq(list(answer && answer.prs).filter(p => p.key === group.key).map(p => p.url).concat(group.prs.map(p => p.url)));
+    const urls = uniq(list(answer && answer.prs).filter(p => cardKey(p, card) === group.key).map(p => p.url).concat(group.prs.map(p => p.url)));
     return { kind: 'review', key: group.key, urls: urls.slice(0, MAX_URLS) };
   }
 
   // spaceTip says what Open review workspace does for a group.
-  function spaceTip(group, answer) {
-    const r = spaceRequest(group, answer);
+  function spaceTip(group, answer, card = 'ticket') {
+    const r = spaceRequest(group, answer, card);
     return r.kind === 'pr' ? `Open ${group.name}'s PR space at its head, beside a read-only agent`
       : `Open ${r.key}'s review space: a worktree per PR at its head (${plural(r.urls.length, 'PR')}), beside a read-only agent`;
   }
 
   return {
-    SECTIONS, PERSONAL, GROUPS, SORTS, CIS, ALL, NO_TEAM, MAX_URLS, DEFAULTS,
-    prefsOf, picked, teamChips, toggleTeam, teamPasses, ticketPasses, ciPasses, dismissed, dismiss, undismiss, pruneDismissed, shownPRs, dismissedCount,
-    groupsOf, teamsOf, sectionsOf, badgeCount, fetching, ageText, ageTone, sizeText, ciOf, reviewChip, decisionText, authorTip, groupHead, fetchedText, notesOf, emptyText,
-    spaceRequest, spaceTip, shortRepo,
+    PERSONAL, CIS, CARDS, ROWS, ALL, NO_TEAM, MAX_URLS, DEFAULTS,
+    prefsOf, picked, teamChips, toggleTeam, teamId, myTeamId, teamPasses, ticketPasses, ciPasses, dismissed, dismiss, undismiss, pruneDismissed,
+    parentOf, epicOf, cardKey, groupsOf, badgeCount, fetching, ageText, ageTone, ciOf, reviewChip, reviewersOf, fetchedText, notesOf, spaceRequest, spaceTip, shortRepo,
   };
 })();
 

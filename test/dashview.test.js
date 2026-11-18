@@ -48,8 +48,8 @@ const lanesOf = data => boardLanes(data, { now: NOW });
 const keysOf = sec => Object.fromEntries([...sec.lanes].filter(([, items]) => items.length).map(([id, items]) => [id, items.map(i => (i.session ? 's:' + i.session.id : i.key))]));
 
 test('names the Dashboard\'s views, the states the Board filters by, and where a day starts', () => {
-  assert.deepStrictEqual(dashViews(), ['today', 'board', 'queue', 'reviews']);
-  withProfile(PROFILE_OFF, () => assert.deepStrictEqual(dashViews(), ['today', 'board'], 'the Queue only with a dev env, whose lock it shows, the Reviews only with GitHub'));
+  assert.deepStrictEqual(dashViews(), ['today', 'board', 'queue'], 'the pull requests to review are the Board\'s Review mode');
+  withProfile(PROFILE_OFF, () => assert.deepStrictEqual(dashViews(), ['today', 'board'], 'the Queue only with a dev env, whose lock it shows'));
   assert.deepStrictEqual(FILTER_STATES, ['waiting', 'turn', 'working']);
   assert.strictEqual(DAY_START, '08:00');
 });
@@ -249,8 +249,7 @@ test('opens on Today the first time a day, else on the view shown last', () => {
   assert.deepStrictEqual(initialView({ stored: { view: 'board', day: today }, today }), { view: 'board', day: today }, 'the same day');
   assert.deepStrictEqual(initialView({ stored: { view: 'queue', day: today }, today }), { view: 'queue', day: today }, 'the Queue shown last');
   withProfile(PROFILE_OFF, () => assert.deepStrictEqual(initialView({ stored: { view: 'queue', day: today }, today }), { view: 'board', day: today }, 'no Queue without a dev env'));
-  assert.deepStrictEqual(initialView({ stored: { view: 'reviews', day: today }, today }), { view: 'reviews', day: today }, 'the Reviews shown last');
-  withProfile(PROFILE_OFF, () => assert.deepStrictEqual(initialView({ stored: { view: 'reviews', day: today }, today }), { view: 'board', day: today }, 'no Reviews without GitHub'));
+  assert.deepStrictEqual(initialView({ stored: { view: 'reviews', day: today }, today }), { view: 'board', day: today }, 'the Reviews tab shown last is the Board now');
   assert.deepStrictEqual(initialView({ stored: { view: 'today', day: today }, todayFirst: false, today }), { view: 'today', day: today });
   assert.deepStrictEqual(initialView({ stored: { view: 'board', day: '2026-10-18' }, todayFirst: false, today }), { view: 'board', day: today },
     'Open Today first each morning unchecked');

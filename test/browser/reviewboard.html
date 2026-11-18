@@ -1,16 +1,15 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Workbench: the Board's Review mode, in a browser</title>
-<!-- The browser tests of the Board's Review mode (run.mjs runs it in headless Chrome): dashboard.js,
-     reviews.js and reviewboard.js with their helpers as they are, with stubs of what app.js gives
+<!-- The browser tests of the Board's Review mode (run.mjs runs it in headless Chrome): dashboard.js
+     and reviewboard.js with their helpers as they are, with stubs of what app.js gives
      them, GET /api/dashboard answered with one ticket, GET /api/prs/reviews with
      testdata/reviews/list.json and a PR merged a day ago (reads counted in READS, ?fresh=1 in
      FRESH), GET /api/askspaces with the review space of ABC-14 (counted in SPACE_READS), POST
-     /api/askspaces recorded in POSTS, and the workspace strip, the ask spaces, the menus and the
+     /api/askspaces recorded in POSTS, GET /api/prs/reviews/extra answered with EXTRA (its asks in EXTRA_ASKS), and the workspace strip, the ask spaces, the menus and the
      clipboard recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES).
      reviewboardcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
-<link rel="stylesheet" href="../../web/reviews.css">
 <link rel="stylesheet" href="../../web/reviewboard.css">
 <style>
   #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
@@ -41,6 +40,8 @@ window.TOASTS = [];
 function toast(m) { TOASTS.push(m); }
 function showMenu() {}
 function hideMenu() {}
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
 function read(rel) {
   const x = new XMLHttpRequest();
   x.open('GET', new URL(rel, location.href).href, false);
@@ -54,7 +55,12 @@ window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged:
   additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
 }] };
 window.MARKS = [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }];
-Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [] });
+Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [] });
+// others' reviews: api#175 approved by carol and changes asked by dave; api#180 approved on GitHub, a row
+// from before the reviews were listed; worker#9 approved by you alone, none listed
+Object.assign(LIST.prs.find(p => p.number === 175), { reviews: [{ login: 'carol', state: 'APPROVED', at: ago(600) }, { login: 'dave', state: 'CHANGES_REQUESTED', at: ago(300) }] });
+Object.assign(LIST.prs.find(p => p.number === 180), { decision: 'APPROVED' });
+Object.assign(LIST.prs.find(p => p.number === 9), { decision: 'APPROVED', reviews: [] });
 window.DASHBOARD = { generatedAt: ago(0), refreshEvery: 0, epics: [], tickets: [], sessions: [], todo: { ok: true, checked: ago(2), issues: [] } };
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
 async function api(path, params = {}) {
@@ -63,6 +69,10 @@ async function api(path, params = {}) {
     READS++;
     if (params.fresh) FRESH++;
     return JSON.parse(JSON.stringify(LIST));
+  }
+  if (path === 'prs/reviews/extra') {
+    EXTRA_ASKS.push({ keys: String(params.keys || '').split(',').filter(Boolean), urls: String(params.urls || '').split(',').filter(Boolean) });
+    return JSON.parse(JSON.stringify({ prs: EXTRA, error: '' }));
   }
   throw new Error('no route ' + path);
 }
@@ -95,7 +105,6 @@ document.documentElement.dataset.profile = 'fixture';
 <script src="../../web/dashboard.js"></script>
 <script src="../../web/reviewsutil.js"></script>
 <script src="../../web/reviewboardutil.js"></script>
-<script src="../../web/reviews.js"></script>
 <script src="../../web/reviewboard.js"></script>
 <script src="reviewboardcases.js"></script>
 </body></html>

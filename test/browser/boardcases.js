@@ -63,7 +63,7 @@
   const width = w => { $('#host').style.width = w + 'px'; };
   const press = sel => $(sel).click();
 
-  const ROW1 = ['today', 'board', 'queue', 'reviews', 'mode', 'search', 'devenv'];
+  const ROW1 = ['today', 'board', 'queue', 'mode', 'search', 'devenv'];
   const CHIPS = ['waiting', 'turn', 'working', 'progress', 'review', 'deploy', 'staging'];
 
   // ---- a show asked before the profile is in, as a page might before GET /api/profile answers,
@@ -76,7 +76,7 @@
     wbprofile.set(profile);
     CB.emit('profile');
     check('the profile in, the Dashboard shows, its tabs the profile\'s, the Queue among them',
-      [$('#dash').classList.contains('hidden'), [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view)], [false, ['today', 'board', 'queue', 'reviews']]);
+      [$('#dash').classList.contains('hidden'), [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view)], [false, ['today', 'board', 'queue']]);
   }
 
   async function board() {
@@ -137,7 +137,7 @@
         const l = layout();
         check(`a ${w}px board holds the header in one row of 48px${sel ? ', a stage chip pressed' : ''}, nothing covered, clipped or past it`,
           { rows: l.rows, height: l.height, ...fit(l) },
-          { rows: [['today', 'board', 'queue', 'reviews', 'mode', 'search', ...CHIPS, ...(sel ? ['count'] : []), 'jira', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
+          { rows: [['today', 'board', 'queue', 'mode', 'search', ...CHIPS, ...(sel ? ['count'] : []), 'jira', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
         if (sel) press(sel);
       }
     }
@@ -174,7 +174,7 @@
     CB.dash.setView('today');
     const l = layout();
     check('on a 1280px laptop Today\'s header, which has no chips, is one row of 48px, the drawer under it',
-      { rows: l.rows, height: l.height, ...fit(l) }, { rows: [['today', 'board', 'queue', 'reviews', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
+      { rows: l.rows, height: l.height, ...fit(l) }, { rows: [['today', 'board', 'queue', 'devenv', 'refreshed', 'refresh', 'ask'], []], height: 48, ...clean });
     CB.dash.setView('board');
   }
 

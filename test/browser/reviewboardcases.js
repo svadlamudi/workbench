@@ -5,8 +5,12 @@
 // group in its lane (a review space's in Reviewing, a merged one in Merged), an empty lane's hint, a
 // card's words and rows, Open review workspace posting the review space and following it, Open and
 // Run reviewer on the card a review space holds, a lane folding to a strip and back, the card's menu
-// with Copy Link and Remove from review board (dismissed in the Reviews list's store too), and
-// Refresh asking for ?fresh=1. It writes {cases: [{label, ok, got, want}], error} into #out.
+// with Copy Link and Remove from review board (dismissed in the store until it changes), Show removed
+// and Restore, the bar: the Review mode's count, / and Esc on the search box, the search narrowing the
+// lanes, a team chip bringing another team's PRs and Keep on review board keeping one, CI and its ✕,
+// Drafts; Refresh asking for ?fresh=1; a PR's other reviews; the ticket's merged PRs and a space's
+// closed PR from GET /api/prs/reviews/extra; then, the tickets placed in Jira, Card Parent folding a
+// sub-task's card into its parent's and Rows Epic splitting the lanes into a folding row per epic. It writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -18,6 +22,11 @@
   const lanes = () => qa('.rb-lane').map(l => [l.dataset.lane, words(l.querySelector('.lane-name')), words(l.querySelector('.lane-count')), [...l.querySelectorAll('.rb-card .bc-key')].map(words)]);
   const card = id => q(`.rb-card[data-id="rb:${id}"]`);
   const buttons = c => [...c.querySelectorAll('.bc-marks .tbtn')].map(words);
+  const names = () => Object.fromEntries(qa('.rb-lane').map(l => [l.dataset.lane, [...l.querySelectorAll('.rb-card .bc-key')].map(words)]));
+  const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const type = text => { const s = q('.rb-search-in'); s.value = text; s.dispatchEvent(new Event('input', { bubbles: true })); };
+  const menuOf = id => { card(id).querySelector('[data-rb="menu"]').click(); return MENUS.pop(); };
+  const labels = items => items.map(i => (typeof i === 'string' ? i : i.hidden ? `(${i.label})` : i.label));
 
   try {
     CB.dash.show();
@@ -39,8 +48,58 @@
       words(abc.querySelector('.bc-title')), words(abc.querySelector('.bc-meta')), [...abc.querySelectorAll('.rb-ref')].map(words),
       [...abc.querySelectorAll('.rb-pr .dash-chip')].map(words), buttons(abc)], [
       'Page the export', 'Team Red · alice', ['worker#9', 'api#175', 'web#12'], ['approved', 'requested', 'pushed since'], ['Open review workspace']]);
-    check('a merged card says when it merged', [words(card('PROJ-200').querySelector('.rb-age')), words(card('PROJ-200').querySelector('.rb-merged'))], ['merged 1d ago', 'merged 1d ago']);
+    check('a merged card says when it merged', [words(card('PROJ-200').querySelector('.rb-age')), words(card('PROJ-200').querySelector('.rb-merged'))], ['merged 1d ago', '1d']);
     check('the card a review space holds offers Run reviewer and Open', buttons(card('ABC-14')), ['Run reviewer', 'Open']);
+
+    // ---- the bar: the count, the search box, the team chips, CI and Drafts
+    check('Review counts the PRs asking your review, the Reviews tab gone', [words(q('.bd-review-badge')), [...document.querySelectorAll('#dash .bd-tab')].map(e => e.dataset.view)],
+      ['3', ['today', 'board', 'queue']]);
+    check('the bar: the team chips counting what each brings, yours pressed; CI All, Card Ticket, Rows None; Drafts off', [
+      qa('.rb-chip').map(c => [words(c.querySelector('.bd-label')), words(c.querySelector('.rb-n')), c.getAttribute('aria-pressed')]),
+      qa('.rb-opt[aria-pressed="true"]').map(words), q('.rb-drafts').checked, words(q('.rb-shown'))],
+    [[['All', '8', 'false'], ['Team Red', '4', 'true'], ['Team Blue', '2', 'false'], ['No team', '2', 'false']], ['All', 'Ticket', 'None'], false, '']);
+    key(q('.rb-lanes'), '/');
+    check('/ on the board takes its search box', document.activeElement === q('.rb-search-in'), true);
+    type('abc-12');
+    check('the search keeps the cards it matches, says how many of all, and the store keeps it', [names(), words(q('.rb-filter')), store.get('reviews.prefs').ticket], [
+      { toreview: [], reviewing: [], rereview: ['ABC-12'], waiting: [], approved: [], merged: [] }, '1 of 5 cards', 'abc-12']);
+    check('an empty lane says the filters hide its cards', words(q('.rb-lane[data-lane="toreview"] .lane-empty')), 'Nothing here matches the search and CI.');
+    key(q('.rb-search-in'), 'Escape');
+    check('Esc clears it', [q('.rb-search-in').value, qa('.rb-card').length, q('.rb-filter')], ['', 5, null]);
+    key(q('.rb-search-in'), 'Escape');
+    check('and again leaves it for the lanes', document.activeElement === q('.rb-lanes'), true);
+    type('dave');
+    check('it matches an author too', names().waiting, ['PROJ-123']);
+    type('');
+
+    q('.rb-chip[data-team="team-blue"]').focus();
+    q('.rb-chip[data-team="team-blue"]').click();
+    check('Team Blue brings its PRs onto the board, the chip pressed and kept', [names().toreview, q('.rb-chip[data-team="team-blue"]').getAttribute('aria-pressed'), store.get('reviews.prefs').teams,
+      document.activeElement === q('.rb-chip[data-team="team-blue"]')], [['PROJ-124', 'worker#7'], 'true', ['team-red', 'team-blue'], true]);
+    let items = menuOf('PROJ-124');
+    check('a card a chip brings offers Keep on review board', labels(items).slice(-2), ['Keep on Review Board', 'Remove from Review Board']);
+    items.find(i => i.label === 'Keep on Review Board').action();
+    check('Keep tracks its PRs', [Object.keys(store.get('reviews.tracked', {})), TOASTS.pop()], [['https://github.com/acme/web/pull/20'], 'Kept PROJ-124 on the review board']);
+    q('.rb-chip[data-team="team-blue"]').click();
+    check('it stays once the chip is let go', [names().toreview, labels(menuOf('PROJ-124')).slice(-2)], [['PROJ-124', 'worker#7'], ['(Keep on Review Board)', 'Remove from Review Board']]);
+    menuOf('PROJ-124').find(i => i.label === 'Remove from Review Board').action();
+    check('Remove untracks it, off the board', [names().toreview, store.get('reviews.tracked'), TOASTS.pop()], [['worker#7'], {}, 'Removed PROJ-124 from the review board']);
+    q('.rb-chip[data-team="team-red"]').click();
+    check('letting go of your team empties the board but for the teams pressed', qa('.rb-card').length, 0);
+    q('.rb-chip[data-team="*"]').click();
+    check('All shows every team\'s', [names().toreview, q('.rb-chip[data-team="*"]').getAttribute('aria-pressed')], [['PROJ-124', 'worker#11', 'worker#7'], 'true']);
+    q('.rb-chip[data-team="*"]').click();
+    check('All let go is your team again', [names().toreview, store.get('reviews.prefs').teams], [['worker#7'], ['team-red']]);
+
+    q('.rb-opt[data-v="fail"]').click();
+    check('CI Fail keeps the cards of failing PRs, the merged lane aside', [names(), words(q('.rb-filter'))], [
+      { toreview: [], reviewing: [], rereview: ['ABC-12'], waiting: ['PROJ-123'], approved: [], merged: ['PROJ-200'] }, '3 of 5 cards']);
+    q('.rb-filter [data-rb="show-all"]').click();
+    check('its ✕ shows every card again', [qa('.rb-card').length, store.get('reviews.prefs').ci], [5, 'all']);
+    q('.rb-drafts').click();
+    check('Drafts shows every draft', names().toreview, ['ABC-16', 'worker#7']);
+    q('.rb-drafts').click();
+    check('and off, only those asking your review', names().toreview, ['worker#7']);
 
     card('ABC-12').querySelector('[data-rb="open"]').click();
     await until(() => FOLLOWED.length === 1);
@@ -62,21 +121,76 @@
     q('.rb-lane[data-lane="toreview"] .lane-strip').click();
     check('the strip unfolds it', [q('.rb-lane[data-lane="toreview"]').classList.contains('folded'), store.get('reviewboard.folds')], [false, {}]);
 
-    card('https://github.com/acme/worker/pull/7').querySelector('[data-rb="menu"]').click();
-    const items = MENUS.pop();
-    check('a card\'s menu: its space, each PR on GitHub, Copy Link, Remove from review board',
-      items.map(i => (typeof i === 'string' ? i : i.hidden ? `(${i.label})` : i.label)),
-      ['Open Review Workspace', '(Run Reviewer)', '-', 'Open worker#7 on GitHub', 'Copy Link', '-', 'Remove from Review Board']);
+    items = menuOf('https://github.com/acme/worker/pull/7');
+    check('a card\'s menu: its space, each PR on GitHub, Copy Link, Remove from review board', labels(items),
+      ['Open Review Workspace', '(Run Reviewer)', '-', 'Open worker#7 on GitHub', 'Copy Link', '-', '(Keep on Review Board)', 'Remove from Review Board']);
     items.find(i => i.label === 'Copy Link').action();
     check('Copy Link copies its link', COPIES, [['https://github.com/acme/worker/pull/7', 'the PR\'s link']]);
     items.find(i => i.label === 'Remove from Review Board').action();
-    check('Remove from review board takes it off, dismissed in the Reviews list too until it changes',
-      [qa('.rb-lane[data-lane="toreview"] .rb-card').length, Object.keys(store.get('reviews.dismissed', {})), TOASTS.pop()],
-      [0, ['https://github.com/acme/worker/pull/7'], 'Removed worker#7 from the review board until it changes']);
+    check('Remove from review board takes it off, dismissed until it changes',
+      [qa('.rb-lane[data-lane="toreview"] .rb-card').length, Object.keys(store.get('reviews.dismissed', {})), TOASTS.pop(), words(q('.bd-review-badge'))],
+      [0, ['https://github.com/acme/worker/pull/7'], 'Removed worker#7 from the review board until it changes', '2']);
+    q('[data-rb="dismissed"]').click();
+    check('Show 1 removed PR brings it back, dimmed', [words(q('[data-rb="dismissed"]')), card('https://github.com/acme/worker/pull/7').classList.contains('rb-gone')], ['Hide 1 removed PR', true]);
+    menuOf('https://github.com/acme/worker/pull/7').find(i => i.label === 'Restore to Review Board').action();
+    check('Restore puts it back on the board', [store.get('reviews.dismissed'), card('https://github.com/acme/worker/pull/7').classList.contains('rb-gone'), q('[data-rb="dismissed"]'), TOASTS.pop()],
+      [{}, false, null, 'Restored worker#7 to the review board']);
 
     q('[data-rb="refresh"]').click();
     await until(() => FRESH === 1);
     check('Refresh asks for the list fetched anew', [FRESH, READS], [1, 2]);
+
+    // ---- Card and Rows, the tickets placed in Jira: ABC-14 a sub-task of ABC-12, in the epic ABC-1
+    const epic = (key, summary) => ({ key, summary, type: 'Epic', epic: true });
+    for (const pr of LIST.prs) {
+      if (pr.key === 'ABC-12') pr.ticket = { ...pr.ticket, parent: epic('ABC-1', 'Exports'), epic: epic('ABC-1', 'Exports') };
+      if (pr.key === 'ABC-14') pr.ticket = { ...pr.ticket, parent: { key: 'ABC-12', summary: 'Page the export', type: 'Story', epic: false }, epic: epic('ABC-1', 'Exports') };
+      if (pr.key === 'PROJ-123') pr.ticket = { ...pr.ticket, parent: epic('PROJ-1', 'Billing'), epic: epic('PROJ-1', 'Billing') };
+    }
+    q('[data-rb="refresh"]').click();
+    await until(() => READS === 3 && !q('.rb-refresh').disabled);
+    check('Card and Rows start at Ticket and None', qa('.rb-opt[aria-pressed="true"]').map(b => `${b.dataset.rb}:${b.dataset.v}`), ['ci:all', 'card:ticket', 'rows:none']);
+    q('.rb-opt[data-rb="card"][data-v="parent"]').click();
+    check('Card Parent puts the sub-task\'s PR on its parent\'s card, naming the sub-task', [names().reviewing, names().rereview,
+      [...card('ABC-12').querySelectorAll('.rb-pr')].map(r => words(r.querySelector('.rb-sub'))), store.get('reviews.prefs').card],
+    [[], ['ABC-12'], ['ABC-14', '', '', ''], 'parent']);
+    q('.rb-opt[data-rb="rows"][data-v="epic"]').click();
+    const rows = () => qa('.rb-row').map(r => [r.dataset.row, words(r.querySelector('.rb-row-name')), words(r.querySelector('.rb-row-sum')), words(r.querySelector('.rb-row-n'))]);
+    check('Rows Epic: a row per epic, the oldest first, No epic last, each with the six lanes', [rows(), qa('.rb-row[data-row="ABC-1"] .rb-lane').length,
+      [...q('.rb-row[data-row="ABC-1"]').querySelectorAll('.rb-card .bc-key')].map(words), q('.rb-lanes').classList.contains('rb-swim')],
+    [[['ABC-1', 'ABC-1', 'Exports', '1'], ['PROJ-1', 'PROJ-1', 'Billing', '1'], ['', 'No epic', '', '2']], 6, ['ABC-12'], true]);
+    q('.rb-row[data-row="PROJ-1"] [data-rb="row-fold"]').click();
+    check('a row folds to its head, which the store keeps', [qa('.rb-row[data-row="PROJ-1"] .rb-card').length, q('.rb-row[data-row="PROJ-1"] [data-rb="row-fold"]').getAttribute('aria-expanded'),
+      store.get('reviewboard.rowFolds')], [0, 'false', { 'epic:PROJ-1': true }]);
+    q('.rb-row[data-row="PROJ-1"] [data-rb="row-fold"]').click();
+    check('and unfolds', [qa('.rb-row[data-row="PROJ-1"] .rb-card').length, store.get('reviewboard.rowFolds')], [1, {}]);
+    q('.rb-opt[data-rb="rows"][data-v="team"]').click();
+    check('Rows Team: yours first, No team last', rows().map(r => r[1]), ['Team Red', 'Team Blue', 'No team']);
+    q('.rb-opt[data-rb="rows"][data-v="none"]').click();
+    q('.rb-opt[data-rb="card"][data-v="ticket"]').click();
+    check('None and Ticket bring the plain lanes back', [q('.rb-lanes').classList.contains('rb-swim'), qa('.rb-row').length, names().reviewing], [false, 0, ['ABC-14']]);
+
+    // ---- others' reviews, and what GET /api/prs/reviews/extra adds
+    const revs = (id, n) => { const row = [...card(id).querySelectorAll('.rb-pr')].find(r => words(r.querySelector('.rb-ref')) === n); const m = row && row.querySelector('.rb-revs');
+      return m ? [m.title, [...m.querySelectorAll('.rb-rv')].map(x => `${x.dataset.tone}:${words(x)}`)] : null; };
+    check('a PR\'s row counts who else approved or asked for changes, their names in the tooltip', revs('ABC-12', 'api#175'),
+      ['Approved by carol · Changes requested by dave', ['ok:1', 'warn:1']]);
+    check('GitHub\'s decision stands in while no review is listed; none, no marks', [revs('ABC-14', 'api#180'), revs('ABC-12', 'worker#9')],
+      [['Approved on GitHub', ['ok:']], null]);
+    check('the board asks after its cards\' keys', EXTRA_ASKS.length > 0 && EXTRA_ASKS[EXTRA_ASKS.length - 1].keys.includes('ABC-12'), true);
+    MARKS.push({ kind: 'pr', url: 'https://github.com/acme/api/pull/190', path: '/home/you/code/spaces/pr-190' });
+    EXTRA.push({ url: 'https://github.com/acme/web/pull/40', repo: 'acme/web', number: 40, title: 'ABC-12: Page the rest', author: 'erin', created: ago(9000), updated: ago(2880),
+      additions: 5, deletions: 1, files: 1, key: 'ABC-12', ticket: null, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(2880), closed: '',
+      reviews: [{ login: 'frank', state: 'APPROVED', at: ago(3000) }] },
+    { url: 'https://github.com/acme/api/pull/190', repo: 'acme/api', number: 190, title: 'ABC-30: Drop it', author: 'bob', created: ago(9000), updated: ago(1440),
+      additions: 2, deletions: 2, files: 1, key: 'ABC-30', ticket: { summary: 'Drop the old export' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: '', closed: ago(1440), reviews: [] });
+    q('[data-rb="refresh"]').click();
+    await until(() => EXTRA_ASKS.some(x => x.urls.includes('https://github.com/acme/api/pull/190')) && !!card('ABC-30'));
+    const web40 = [...card('ABC-12').querySelectorAll('.rb-pr')].find(r => words(r.querySelector('.rb-ref')) === 'web#40');
+    check('the ticket\'s merged PR you did not review rides on its card, marked merged, with its reviews', [words(web40.querySelector('.rb-gonemark')),
+      /you did not review/.test(web40.querySelector('.rb-gonemark').title), web40.querySelector('.rb-revs').title], ['merged', true, 'Approved by frank']);
+    check('a PR a space holds that closed stays on the board in Merged, marked closed', [names().merged, words(card('ABC-30').querySelector('.rb-gonemark')),
+      words(card('ABC-30').querySelector('.rb-age'))], [['ABC-30', 'PROJ-200'], 'closed', 'closed 1d ago']);
 
     CB.dash.setBoardMode('implementation');
     check('Implementation hides the review board', q('#dashReviewBoard').classList.contains('hidden'), true);

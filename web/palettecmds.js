@@ -42,7 +42,6 @@
     ['today', 'Today', 'T', 'today', 'Dashboard: your day, who waits on you and your list', { board: 85, queue: 85 }],
     ['board', 'Board', 'B', 'board', 'Dashboard: the tickets and their sessions', { today: 85, queue: 85 }],
     ['queue', 'Queue', 'Q', 'queue', 'Dashboard: the dev env\'s lock and who waits for it', { today: 86, board: 86 }],
-    ['reviews', 'Reviews', 'R', 'pr', 'Dashboard: the open pull requests of others to review', { today: 87, board: 87, queue: 87 }],
   ];
   for (const [view, title, keys, icon, subtitle, suggest] of VIEWS) {
     register({
@@ -57,17 +56,17 @@
   }
 
   // the Board's modes, as the switch leading its header picks them: Implementation, the tickets by
-  // status, and Review, the pull requests you review in lanes, which needs GitHub
+  // status, and Review, the pull requests you review in lanes, which needs GitHub (R)
   const MODES = [
-    ['implementation', 'Board: Implementation', 'board', 'Dashboard: the tickets and their sessions by status'],
-    ['review', 'Board: Review', 'pr', 'Dashboard: the pull requests you review, in lanes by where your review stands'],
+    ['implementation', 'Board: Implementation', 'board', 'Dashboard: the tickets and their sessions by status', ''],
+    ['review', 'Board: Review', 'pr', 'Dashboard: the pull requests to review, in lanes by where your review stands', 'R'],
   ];
-  for (const [mode, title, icon, subtitle] of MODES) {
+  for (const [mode, title, icon, subtitle, keys] of MODES) {
     register({
-      id: 'board.mode.' + mode, title, subtitle, section: 'Places', icon, keywords: ['dashboard', 'board', 'mode', 'review', 'pull requests'], verb: 'Show',
+      id: 'board.mode.' + mode, title, subtitle, section: 'Places', icon, ...(keys ? { keys } : {}), keywords: ['dashboard', 'board', 'mode', 'review', 'reviews', 'pull requests'], verb: 'Show',
       when: () => has(CB.dash, 'setBoardMode') && dashViews().includes('board') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
       here: ctx => ctx.dashboard && ctx.view === 'board' && has(CB.dash, 'boardMode') && CB.dash.boardMode() === mode,
-      suggest: mode === 'review' ? { board: 84, reviews: 86 } : { board: 84 },
+      suggest: mode === 'review' ? { today: 87, board: 84, queue: 87 } : { board: 84 },
       run: () => {
         if (has(CB.ws, 'showDashboard')) CB.ws.showDashboard();
         CB.dash.setBoardMode(mode);
@@ -75,14 +74,15 @@
     });
   }
 
-  // the Reviews' own: fetch the pull requests from GitHub again, as their Refresh does
+  // the review board's own: fetch the pull requests from GitHub again, as its Refresh does
   register({
-    id: 'reviews.refresh', title: 'Refresh the Reviews', subtitle: 'Fetch the open pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review'],
-    when: () => has(CB.reviewsView, 'refresh') && dashViews().includes('reviews'), origins: ['reviews'], suggest: { reviews: 80 },
+    id: 'reviewboard.refresh', title: 'Refresh the Review Board', subtitle: 'Fetch the pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review', 'reviews'],
+    when: () => has(CB.reviewBoard, 'refresh') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
+    origins: ['board'],
     run: () => {
       if (has(CB.ws, 'showDashboard')) CB.ws.showDashboard();
-      if (has(CB.dash, 'setView')) CB.dash.setView('reviews');
-      CB.reviewsView.refresh();
+      CB.dash.setBoardMode('review');
+      CB.reviewBoard.refresh();
     },
   });
 

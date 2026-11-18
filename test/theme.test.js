@@ -12,7 +12,7 @@ const u = require('../web/editorutil.js');
 const web = f => fs.readFileSync(path.join(__dirname, '..', 'web', f), 'utf8');
 const APP_CSS = web('app.css');
 // The stylesheets, whose colours are all tokens
-const STYLED = ['app.css', 'workbench.css', 'editor.css', 'groups.css', 'review.css', 'agent.css', 'walkthrough.css', 'findinfiles.css', 'gitpanel.css', 'terminal.css', 'dashboard.css', 'today.css', 'reviews.css', 'taskwork.css', 'askspace.css', 'attach.css', 'prs.css', 'plan.css', 'artifacts.css', 'palette.css'];
+const STYLED = ['app.css', 'workbench.css', 'editor.css', 'groups.css', 'review.css', 'agent.css', 'walkthrough.css', 'findinfiles.css', 'gitpanel.css', 'terminal.css', 'dashboard.css', 'today.css', 'reviewboard.css', 'taskwork.css', 'askspace.css', 'attach.css', 'prs.css', 'plan.css', 'artifacts.css', 'palette.css'];
 
 // block is the declarations of the rule whose selector is exactly sel, as name → value.
 function block(css, sel) {

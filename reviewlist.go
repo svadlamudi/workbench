@@ -2,7 +2,7 @@
 
 package main
 
-// reviewlist.go: GET /api/prs/reviews, the Dashboard's Reviews view: the open PRs of the orgs you
+// reviewlist.go: GET /api/prs/reviews, the Board's Review mode: the open PRs of the orgs you
 // review in, each with its ticket and the ticket's Jira team, your part in it so far, and the section
 // it falls in. It sits with the PR routes (GET /api/prs, prs.go); GET /api/reviews is a workspace's
 // review comments (reviews.go).
@@ -16,7 +16,9 @@ package main
 // page's while the next page is searched, several at once in the gh slots: 100 PRs with them in one
 // search outlast GitHub's 10 s and answer 502. 500 PRs take about half a minute. A PR's ticket is the first Jira key in its title, else in its head
 // branch; its team is that issue's Team field (jira_fields.team), read through twg with JQL `key in
-// (…)`, reviewsJiraBatch keys a query, each key's answer kept reviewsTeamTTL, misses too. Jira
+// (…)` beside its type and the issue above it (its parent, or its Epic Link), reviewsJiraBatch keys a
+// query, each key's answer kept reviewsTeamTTL, misses too; a parent that is no epic (a sub-task's
+// story) is read the same way for its own parent, the ticket's epic. Jira
 // refusing a query for a key it does not know drops the keys it names, else halves the batch, down
 // to single keys; any other failure stops the reads, and the keys not read keep what was read of
 // them last. Without Jira, or without a Team field, every PR is of no team and the answer says
@@ -66,7 +68,7 @@ const (
 	reviewsTeamARI     = "ari:cloud:identity::team/"
 	reviewsNoTeam      = "No team"
 	reviewsYourTeam    = "Your team" // jira_team's name when Jira names it nowhere
-	reviewsIssueBase   = "summary,status"
+	reviewsIssueBase   = "summary,status,issuetype,parent"
 	reviewsNamedTeam   = "team:" // the ID of a review_teams team named by no Jira team, before its name in lower case
 	reviewsMergedDays  = 14      // how far back the merged list reaches; the first call reads 50 of them at most
 )
@@ -77,7 +79,7 @@ const (
 	reviewsByAuthor = "author"
 )
 
-// The sections of the Reviews view, a PR's section.
+// The sections of the list, a PR's section, which place it on the Board's Review mode.
 const (
 	reviewsMine     = "mine"
 	reviewsApproved = "approved"
@@ -100,7 +102,7 @@ var reviewsMyStates = []string{inboxApproved, inboxChanges, "COMMENTED"}
 
 // reviewsFragment is what a search reads of each PR: what GitHub answers fast.
 const reviewsFragment = `fragment PR on PullRequest {
-  id url number title isDraft createdAt updatedAt mergedAt reviewDecision headRefName headRefOid baseRefName
+  id url number title isDraft createdAt updatedAt mergedAt closedAt reviewDecision headRefName headRefOid baseRefName
   repository { nameWithOwner }
   author { __typename login }
   labels(first: 20) { nodes { name } }
@@ -108,13 +110,14 @@ const reviewsFragment = `fragment PR on PullRequest {
   viewerLatestReviewRequest { asCodeOwner }
 }`
 
-// reviewsDetailQuery reads what GitHub computes from git of PRs, by their node IDs: their size and
-// their head commit's checks.
+// reviewsDetailQuery reads what GitHub is slow to answer of PRs, by their node IDs: their size and
+// their head commit's checks, which it computes from git, and each reviewer's latest review.
 const reviewsDetailQuery = `query($ids: [ID!]!) {
   viewer { login }
   rateLimit { cost remaining resetAt }
   nodes(ids: $ids) { ... on PullRequest { id additions deletions changedFiles
-    commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } }
+    commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
+    latestReviews(first: 20) { nodes { state submittedAt author { __typename login } } } } }
 }`
 
 // reviewsNextIDs asks GitHub for its node IDs of now, rather than the legacy ones of PRs made long
@@ -239,10 +242,31 @@ type reviewsTeamCount struct {
 	Count int    `json:"count"`
 }
 
-// reviewsTicket is what Jira says of a PR's ticket.
+// reviewsTicket is what Jira says of a PR's ticket: its summary, status and type, the issue above it
+// (a sub-task's story, a story's epic) and its epic (its parent, or its parent's parent), each null
+// for none or unknown.
 type reviewsTicket struct {
+	Summary string           `json:"summary"`
+	Status  string           `json:"status"`
+	Type    string           `json:"type"`
+	Parent  *reviewsIssueRef `json:"parent"`
+	Epic    *reviewsIssueRef `json:"epic"`
+}
+
+// reviewsIssueRef is an issue above a ticket: its key, summary and type, and whether it is an epic.
+type reviewsIssueRef struct {
+	Key     string `json:"key"`
 	Summary string `json:"summary"`
-	Status  string `json:"status"`
+	Type    string `json:"type"`
+	Epic    bool   `json:"epic"`
+}
+
+// reviewsRefOf is a node as an issue above a ticket; nil for none.
+func reviewsRefOf(n *jiraNode) *reviewsIssueRef {
+	if n == nil {
+		return nil
+	}
+	return &reviewsIssueRef{Key: n.Key, Summary: n.Summary, Type: n.Type, Epic: n.Epic}
 }
 
 // reviewsPR is a PR of the view. Every field is always there.
@@ -276,7 +300,18 @@ type reviewsPR struct {
 	PushedSinceMyReview bool           `json:"pushedSinceMyReview"`
 	Participating       bool           `json:"participating"`
 	Section             string         `json:"section"`
-	Merged              string         `json:"merged"` // when it merged, "" while open
+	Merged              string         `json:"merged"`  // when it merged, "" while open
+	Closed              string         `json:"closed"`  // when it closed without merging, "" otherwise
+	Reviews             []reviewsBy    `json:"reviews"` // the latest review of each other reviewer, the oldest first
+}
+
+// reviewsBy is a reviewer's latest review of a PR: who (a bot marked), approved, asked for changes or
+// commented, and when.
+type reviewsBy struct {
+	Login string `json:"login"`
+	Bot   bool   `json:"bot"`
+	State string `json:"state"`
+	At    string `json:"at"`
 }
 
 // reviewsEmpty is the answer before anything was fetched.
@@ -288,15 +323,18 @@ func reviewsEmpty() reviewsPayload {
 
 func init() { routeRegistrars = append(routeRegistrars, registerReviewList) }
 
-// registerReviewList adds GET /api/prs/reviews where the terminals are, as the inbox is added.
+// registerReviewList adds GET /api/prs/reviews and GET /api/prs/reviews/extra (reviewextra.go) where
+// the terminals are, as the inbox is added.
 func registerReviewList(s *server, mux *http.ServeMux) {
 	if !s.terminalsAllowed() {
 		return
 	}
-	mux.HandleFunc("GET /api/prs/reviews", taskHandle(reviewListNewOps(s).handleGet))
+	rl := reviewListNewOps(s)
+	mux.HandleFunc("GET /api/prs/reviews", taskHandle(rl.handleGet))
+	mux.HandleFunc("GET /api/prs/reviews/extra", taskHandle(rl.handleExtra))
 }
 
-// reviewListOps fetches a server's Reviews view and keeps the last answer and Jira's issues.
+// reviewListOps fetches a server's list of PRs to review and keeps the last answer and Jira's issues.
 type reviewListOps struct {
 	s         *server
 	now       func() time.Time
@@ -319,6 +357,8 @@ type reviewListOps struct {
 	issuesMu sync.Mutex
 	issues   map[string]reviewsIssue // by key: what Jira said of it, or that it has no such issue
 
+	extra *reviewsExtraOps // what GET /api/prs/reviews/extra read
+
 	mu      sync.Mutex
 	held    *reviewsPayload
 	err     string
@@ -329,18 +369,21 @@ type reviewListOps struct {
 	running *inboxFetch
 }
 
-// reviewsIssue is what a read of a key found, and when: its ticket and team, or no issue.
+// reviewsIssue is what a read of a key found, and when: its ticket, team and place in Jira (its type,
+// and the issue above it as the issue told of it), or no issue.
 type reviewsIssue struct {
 	at     time.Time
 	found  bool
 	ticket reviewsTicket
 	team   reviewsTeamRef
+	node   *jiraNode
+	parent *jiraNode
 }
 
 func reviewListNewOps(s *server) *reviewListOps {
 	rl := &reviewListOps{s: s, now: time.Now, slots: make(chan struct{}, inboxWorkers), ttl: reviewsTTL, errTTL: reviewsErrTTL,
 		freshGap: reviewsFreshGap, firstWait: reviewsFirstWait, freshWait: reviewsFreshWait, timeout: reviewsTimeout,
-		issues: map[string]reviewsIssue{}}
+		issues: map[string]reviewsIssue{}, extra: &reviewsExtraOps{keys: map[string]reviewsExtraKept{}, urls: map[string]reviewsExtraKept{}}}
 	if s.cfg.path != "" {
 		rl.cachePath = filepath.Join(filepath.Dir(todoCachePath(os.Getenv)), reviewsCacheName)
 	}
@@ -585,7 +628,7 @@ func (rl *reviewListOps) details(nodes []*reviewsNode) (*inboxRate, string) {
 			continue
 		}
 		for _, n := range byID[d.ID] {
-			n.Additions, n.Deletions, n.ChangedFiles, n.Commits = d.Additions, d.Deletions, d.ChangedFiles, d.Commits
+			n.Additions, n.Deletions, n.ChangedFiles, n.Commits, n.LatestReviews = d.Additions, d.Deletions, d.ChangedFiles, d.Commits, d.LatestReviews
 		}
 	}
 	return rate, failure
@@ -703,7 +746,7 @@ func reviewsNormalize(p *reviewsPayload) {
 	p.Teams, p.Orgs, p.PRs, p.Merged = orEmpty(p.Teams), orEmpty(p.Orgs), orEmpty(p.PRs), orEmpty(p.Merged)
 	for _, rows := range [][]reviewsPR{p.PRs, p.Merged} {
 		for i := range rows {
-			rows[i].Labels = orEmpty(rows[i].Labels)
+			rows[i].Labels, rows[i].Reviews = orEmpty(rows[i].Labels), orEmpty(rows[i].Reviews)
 		}
 	}
 }
@@ -756,6 +799,7 @@ type reviewsNode struct {
 	CreatedAt      string   `json:"createdAt"`
 	UpdatedAt      string   `json:"updatedAt"`
 	MergedAt       string   `json:"mergedAt"`
+	ClosedAt       string   `json:"closedAt"`
 	ReviewDecision string   `json:"reviewDecision"`
 	Additions      int      `json:"additions"`
 	Deletions      int      `json:"deletions"`
@@ -790,6 +834,13 @@ type reviewsNode struct {
 			} `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
+	LatestReviews struct {
+		Nodes []struct {
+			State       string   `json:"state"`
+			SubmittedAt string   `json:"submittedAt"`
+			Author      *ghActor `json:"author"`
+		} `json:"nodes"`
+	} `json:"latestReviews"`
 	TimelineItems struct {
 		Nodes []struct {
 			Typename          string         `json:"__typename"`
@@ -856,9 +907,12 @@ func reviewsMergedRows(me string, nodes []*reviewsNode, commented map[string]boo
 func reviewsRowOf(n *reviewsNode, me string) reviewsPR {
 	author := actorOf(n.Author)
 	row := reviewsPR{URL: n.URL, Repo: n.Repository.NameWithOwner, Number: n.Number, Title: n.Title, Author: author.Login, AuthorBot: author.Bot,
-		Created: n.CreatedAt, Updated: n.UpdatedAt, Merged: n.MergedAt, Additions: n.Additions, Deletions: n.Deletions, Files: n.ChangedFiles, Draft: n.IsDraft,
+		Created: n.CreatedAt, Updated: n.UpdatedAt, Merged: n.MergedAt, Reviews: reviewsByOf(n, me), Additions: n.Additions, Deletions: n.Deletions, Files: n.ChangedFiles, Draft: n.IsDraft,
 		Head: n.HeadRefName, Base: n.BaseRefName, Decision: n.ReviewDecision, Labels: []string{}, Key: reviewsKeyOf(n.Title, n.HeadRefName),
 		Mine: inboxIsMe(author.Login, me)}
+	if n.MergedAt == "" {
+		row.Closed = n.ClosedAt
+	}
 	for _, l := range n.Labels.Nodes {
 		if l.Name != "" {
 			row.Labels = append(row.Labels, l.Name)
@@ -895,6 +949,22 @@ func reviewsRowOf(n *reviewsNode, me string) reviewsPR {
 		row.ReRequested = asked != "" && parseRFC3339(asked).After(parseRFC3339(row.MyReviewAt))
 	}
 	return row
+}
+
+// reviewsByOf is the latest review of each reviewer of a PR but you and its author: approved, changes
+// asked or commented (pending and dismissed ones left out), the oldest first.
+func reviewsByOf(n *reviewsNode, me string) []reviewsBy {
+	out := []reviewsBy{}
+	author := actorOf(n.Author).Login
+	for _, r := range n.LatestReviews.Nodes {
+		who := actorOf(r.Author)
+		if !slices.Contains(reviewsMyStates, r.State) || inboxIsMe(who.Login, me) || strings.EqualFold(who.Login, author) {
+			continue
+		}
+		out = append(out, reviewsBy{Login: who.Login, Bot: who.Bot, State: r.State, At: r.SubmittedAt})
+	}
+	slices.SortStableFunc(out, func(a, b reviewsBy) int { return parseRFC3339(a.At).Compare(parseRFC3339(b.At)) })
+	return out
 }
 
 // reviewsKeyOf is a PR's ticket: the first Jira key in its title, else in its head branch.
@@ -966,12 +1036,16 @@ func (rl *reviewListOps) withTeams(p *reviewsPayload) {
 			}
 		})
 		issues, err := rl.readIssues(context.Background(), keys)
+		if perr := rl.readParents(context.Background(), issues, err == nil); err == nil {
+			err = perr
+		}
 		if err != nil {
 			p.JiraError = textSnippet(err.Error())
 		}
 		every(func(pr *reviewsPR) {
 			if is, ok := issues[pr.Key]; ok && is.found {
 				t := is.ticket
+				t.Parent, t.Epic = reviewsPlace(is, issues)
 				pr.Ticket, pr.Team = &t, is.team
 				if is.team.ID != "" {
 					pr.TeamBy = reviewsByTicket
@@ -1157,6 +1231,55 @@ func (rl *reviewListOps) readIssues(ctx context.Context, keys []string) (map[str
 	return out, err
 }
 
+// readParents reads the parents of issues that are no epic (a sub-task's story), whose own parent is
+// the ticket's epic, and adds them to issues; without query (Jira failed already) only what was read
+// of them before.
+func (rl *reviewListOps) readParents(ctx context.Context, issues map[string]reviewsIssue, query bool) error {
+	var keys []string
+	for _, is := range issues {
+		if p := is.parent; p != nil && !p.Epic && !slices.Contains(keys, p.Key) {
+			keys = append(keys, p.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	slices.Sort(keys)
+	if !query {
+		rl.issuesMu.Lock()
+		defer rl.issuesMu.Unlock()
+		for _, key := range keys {
+			if is, ok := rl.issues[key]; ok && issues[key].at.IsZero() {
+				issues[key] = is
+			}
+		}
+		return nil
+	}
+	read, err := rl.readIssues(ctx, keys)
+	for key, is := range read {
+		if _, ok := issues[key]; !ok {
+			issues[key] = is
+		}
+	}
+	return err
+}
+
+// reviewsPlace is a ticket's parent and epic: its parent as it told of it, and the parent itself
+// when that is an epic, else the parent's own parent when that one is.
+func reviewsPlace(is reviewsIssue, issues map[string]reviewsIssue) (parent, epic *reviewsIssueRef) {
+	if is.parent == nil {
+		return nil, nil
+	}
+	parent = reviewsRefOf(is.parent)
+	if is.parent.Epic {
+		return parent, parent
+	}
+	if up, ok := issues[is.parent.Key]; ok && up.found && up.parent != nil && up.parent.Epic {
+		epic = reviewsRefOf(up.parent)
+	}
+	return parent, epic
+}
+
 // jqlUnknownKeyRe finds where Jira refuses a query for a key: one it has no issue for, or that you
 // may not see ("An issue with key 'ABC-12' does not exist for field 'key'."), or one it does not
 // take ("The issue key 'X-1' for field 'key' is invalid.").
@@ -1210,7 +1333,8 @@ func (rl *reviewListOps) readBatch(ctx context.Context, keys []string, now time.
 	return rl.readBatch(ctx, keys[half:], now)
 }
 
-// jiraQuery runs the JQL query of a batch of keys for their summary, status and team.
+// jiraQuery runs the JQL query of a batch of keys for their summary, status, type, parent, team and
+// Epic Link.
 func (rl *reviewListOps) jiraQuery(ctx context.Context, keys []string) ([]byte, error) {
 	run := rl.jql
 	if run == nil {
@@ -1220,7 +1344,8 @@ func (rl *reviewListOps) jiraQuery(ctx context.Context, keys []string) ([]byte, 
 		}
 		run = o.jira.query
 	}
-	return run(ctx, reviewsJQL(keys), withField(reviewsIssueBase, rl.s.cfg.jiraFields().Team), len(keys))
+	f := rl.s.cfg.jiraFields()
+	return run(ctx, reviewsJQL(keys), withField(withField(reviewsIssueBase, f.Team), f.EpicLink), len(keys))
 }
 
 // reviewsJQL is the query of a batch of keys, which jiraKeyRe holds to letters, digits and a dash.
@@ -1228,11 +1353,12 @@ func reviewsJQL(keys []string) string {
 	return "key in (" + strings.Join(keys, ", ") + ")"
 }
 
-// keepIssues keeps what a read found of keys: each issue's ticket and team, every key it did not
-// find being no issue. A single key answered with one issue of another key, an issue moved to
-// another project, is that issue.
+// keepIssues keeps what a read found of keys: each issue's ticket, team and place in Jira (learn, as
+// the board reads it), every key it did not find being no issue. A single key answered with one issue
+// of another key, an issue moved to another project, is that issue.
 func (rl *reviewListOps) keepIssues(keys []string, issues []twgIssue, now time.Time) {
-	field := rl.s.cfg.jiraFields().Team
+	f := rl.s.cfg.jiraFields()
+	field := f.Team
 	byKey := map[string]twgIssue{}
 	for _, i := range issues {
 		byKey[strings.ToUpper(i.Key)] = i
@@ -1245,9 +1371,14 @@ func (rl *reviewListOps) keepIssues(keys []string, issues []twgIssue, now time.T
 	for _, key := range keys {
 		is := reviewsIssue{at: now}
 		if i, ok := byKey[key]; ok {
+			nodes := map[string]*jiraNode{}
+			learn(nodes, i, f.EpicLink)
 			is.found = true
-			is.ticket = reviewsTicket{Summary: i.Summary, Status: i.Status.name()}
+			is.ticket = reviewsTicket{Summary: i.Summary, Status: i.Status.name(), Type: i.IssueType.name()}
 			is.team = reviewsTeamOf(i.field(field))
+			if n := nodes[i.Key]; n != nil {
+				is.node, is.parent = n, nodes[n.Parent]
+			}
 		}
 		rl.issues[key] = is
 	}

@@ -2,24 +2,43 @@
 // reviewboard.js: the Board's Review mode, in the board's host (#dashReviewBoard,
 // CB.dash.reviewBoardHost()): the pull requests you review in lanes, To review, Reviewing, Re-review,
 // Waiting on author, Approved and Merged (the last 14 days), a card per ticket (a PR of no ticket its
-// own), as reviewboardutil.boardOf sorts them. It reads the list the Reviews view reads, one read
-// serving both (CB.reviewsView: state(), sync(), watch(), cb:reviews-list), and the review and PR
-// spaces of GET /api/askspaces, as it shows and with every read of the list, 30 s apart at most.
-// Over the lanes a bar says when the list was fetched, with Refresh (?fresh=1). A card shows its key
-// and summary, team, authors, the age of its oldest PR, and a row per PR (repo#n to GitHub, its size,
-// CI, where your review stands, draft; a merged one when it merged); Open review workspace makes its
-// ticket's review space as the Reviews list does (a lone PR its PR space), Open shows the space that
-// holds it, Run reviewer starts the reviewer in a review space (CB.askSpace.runReviewer); its menu (⋯,
-// the context menu, Shift+F10) opens each PR on GitHub, copies the links, and Remove from review
-// board untracks it, or dismisses it as the Reviews list's Dismiss does where it shows by its section.
-// The lanes fold as the implementation Board's do, kept in the store (reviewboard.folds). Its cards
-// wear the Board's classes (.lane, .bcard); their ids (rb:…) are none the Board acts on, and their
-// keys stay here. CB.reviewBoard is the API: refresh(), marks().
+// own), as reviewboardutil.boardOf sorts them. It reads the open pull requests of GET /api/prs/reviews
+// as it shows, again every minute while it does (sooner while the server refetches), and once as the
+// Dashboard first shows for the Review mode's count of what asks your review (CB.dash.badge); and the
+// review and PR spaces of GET /api/askspaces, as it shows and with every read of the list, 30 s apart
+// at most. Over the lanes the bar: the search box (/, a key, words of a summary or title, repo#n or an
+// author), the team chips (yours by default, All, every team seen, which bring that team's PRs onto
+// the board), CI, Drafts, Card (a ticket's PRs, or a parent ticket's with its sub-tasks'), Rows (none,
+// a row of lanes per epic, or per team, each folding), what the filters show and Show N removed, then
+// when the list was fetched and Refresh (?fresh=1); under it the notes (the last fetch's failure, teams unknown, more PRs than
+// fetched). A card shows its key and summary, team, authors, the age of its oldest PR, and a row per
+// PR (repo#n to GitHub, its size, CI, where your review stands, draft; a merged one when it merged);
+// Each PR's row says who else reviewed it (approved, asked for changes, commented: reviewsutil.reviewersOf)
+// and, merged or closed, so. Beside the list the board asks GET /api/prs/reviews/extra after its cards'
+// keys and its spaces' links the list has not (reviewboardutil.extraAsk), as they change and two minutes
+// apart, for the merged PRs of its tickets, which ride on their cards, and the PRs a space holds that
+// merged or closed, which stay on the board in Merged (reviewboardutil.extraOf).
+// Open review workspace makes its ticket's review space (POST /api/askspaces {kind: "review", key,
+// urls}; a lone PR its PR space, {kind: "pr", url}) and shows it as Ask's start does
+// (CB.askSpace.follow), Open shows the space that holds it, Run reviewer starts the reviewer in a
+// review space (CB.askSpace.runReviewer); its menu (⋯, the context menu, Shift+F10) opens each PR on
+// GitHub, copies the links, Keep on review board keeps a card a team chip brings, Remove from review
+// board untracks it or dismisses it until it changes, and Restore to review board brings a removed one
+// back. The filters, the lanes' and rows' folds, the dismissals and the kept PRs live in the store
+// (reviews.prefs, reviewboard.folds, reviewboard.rowFolds, reviews.dismissed, reviews.tracked). Its cards wear the Board's
+// classes (.lane, .bcard); their ids (rb:…) are none the Board acts on, and their keys stay here.
+// CB.reviewBoard is the API: refresh(), focusFilter() (/ on the board), marks().
 
 (() => {
   const u = reviewboardutil, ru = reviewsutil;
-  const FOLDS = 'reviewboard.folds';
+  const ROUTE = 'prs/reviews';
+  const PREFS = 'reviews.prefs', FOLDS = 'reviewboard.folds', ROW_FOLDS = 'reviewboard.rowFolds', DISMISSED = 'reviews.dismissed', TRACKED = 'reviews.tracked';
+  const POLL = 60000;         // ms between reads of the server's cached list while the board shows
+  const POLL_STALE = 15000;   // ms before reading again while the server refetches in the background
+  const POLL_FETCHING = 4000; // ms before reading again while the server fetches a list it has none of yet
+  const FIRST_READ = 3000;    // ms after the Dashboard first shows that the list is read, for the Review mode's count
   const SPACES_EVERY = 30000; // ms between reads of GET /api/askspaces, but for one asked for at once
+  const EXTRA_EVERY = 120000; // ms between reads of GET /api/prs/reviews/extra for the same keys and links
   const svg = (body, size = 12) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICON = {
     refresh: svg('<path d="M13 8a5 5 0 11-1.5-3.6M13 2.5v3h-3"/>', 14),
@@ -27,6 +46,13 @@
     more: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>',
     space: svg('<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/>'),
     run: svg('<path d="M5 3.5v9l7-4.5z"/>'),
+    // a PR's other reviews: approved, changes asked, commented
+    approved: svg('<path d="M3.5 8.5l3 3 6-7" stroke-width="1.8"/>', 10),
+    changes: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-width="1.8"/>', 10),
+    commented: svg('<path d="M2.5 3h11v7.5H8l-3 2.5v-2.5H2.5z"/>', 10),
+    search: svg('<circle cx="7" cy="7" r="4.4"/><path d="M10.3 10.3l3.2 3.2"/>', 13),
+    x: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+    chevron: svg('<path d="M4 6l4 4 4-4"/>'),
   };
   const h = v => esc(String(v ?? ''));
   const list = v => (Array.isArray(v) ? v : []);
@@ -34,20 +60,28 @@
 
   const st = {
     host: null, page: null, parts: null,
+    answer: null,        // the last answer of GET /api/prs/reviews
+    error: '',           // why the last read failed
+    loading: false, fresh: false, seq: 0, readAt: 0, timer: 0, firstRead: 0,
+    prefs: ru.prefsOf(store.get(PREFS, null)),
+    kept: store.get(DISMISSED, {}) || {},
+    tracked: u.trackedOf(store.get(TRACKED, {})),
+    showDismissed: false,
     marks: [],           // the ask spaces as GET /api/askspaces listed them last
     marksAt: 0, marksBusy: null,
     folds: store.get(FOLDS, {}) || {},
+    rowFolds: store.get(ROW_FOLDS, {}) || {},
     lanes: [],           // the lanes drawn last
     busy: new Map(),     // card id → what of it is on its way: 'open' or 'run'
-    unwatch: null,
+    extra: { rows: [], ask: '', at: 0, busy: false, error: '' }, // GET /api/prs/reviews/extra's last answer, and what it was asked
   };
 
   const hostEl = () => (CB.dash && typeof CB.dash.reviewBoardHost === 'function' ? CB.dash.reviewBoardHost() : null);
   const reviewing = () => !!(CB.dash && typeof CB.dash.view === 'function' && CB.dash.view() === 'board' && typeof CB.dash.boardMode === 'function' && CB.dash.boardMode() === u.REVIEW);
   const dashShown = () => !!(CB.dash && CB.dash.visible && CB.dash.visible());
+  const github = () => typeof wbprofile !== 'undefined' && wbprofile.feature('github');
   const shown = () => !!st.host && st.host.isConnected && st.host.contains(st.page) && reviewing() && dashShown();
-  const source = () => (CB.reviewsView && typeof CB.reviewsView.state === 'function' ? CB.reviewsView : null);
-  const listState = () => (source() ? source().state() : { answer: null, error: 'the Reviews view is not loaded', loading: false, tracked: {}, kept: {} });
+  const ctx = () => ({ marks: st.marks, tracked: st.tracked, kept: st.kept, prefs: st.prefs, extra: st.extra.rows });
 
   // request sends a change as JSON: {ok, status, json, text}, json null for a plain message.
   async function request(path, body) {
@@ -61,6 +95,79 @@
     } catch (err) {
       return { ok: false, status: 0, json: null, text: err.message };
     }
+  }
+
+  // ---- the list
+
+  // load reads the list, the server's cached one unless fresh, which has it fetched from GitHub anew;
+  // a newer read supersedes a running one. While the board shows it reads again every minute, sooner
+  // while the server says it is refetching, and reads the spaces again unless they are fresh.
+  async function load({ fresh = false } = {}) {
+    clearTimeout(st.timer);
+    const mine = ++st.seq;
+    st.loading = true;
+    st.fresh = fresh;
+    render();
+    try {
+      const a = await api(ROUTE, fresh ? { fresh: 1 } : {});
+      if (mine !== st.seq) return;
+      st.answer = a && typeof a === 'object' ? a : { prs: [] };
+      if (!Array.isArray(st.answer.merged)) st.answer.merged = [];
+      st.error = '';
+      if (!st.answer.error) keepDismissed(ru.pruneDismissed(st.kept, [...(st.answer.prs || []), ...st.answer.merged]));
+      keepTracked(u.pruneTracked(st.tracked, st.answer));
+    } catch (err) {
+      if (mine !== st.seq) return;
+      st.error = err.message;
+    }
+    st.loading = false;
+    st.fresh = false;
+    st.readAt = Date.now();
+    tellBadge();
+    render();
+    if (shown()) readSpaces();
+    schedule();
+  }
+
+  // schedule plans the next read while the board shows.
+  function schedule() {
+    clearTimeout(st.timer);
+    if (!shown()) return;
+    st.timer = setTimeout(() => { if (shown()) load(); }, ru.fetching(st.answer) ? POLL_FETCHING : st.answer && (st.answer.stale || st.answer.refreshing) ? POLL_STALE : POLL);
+  }
+
+  // tellBadge has the Review mode count what asks your review.
+  function tellBadge() {
+    if (!st.answer || !CB.dash || typeof CB.dash.badge !== 'function') return;
+    const n = ru.badgeCount(st.answer, st.kept);
+    CB.dash.badge(u.REVIEW, n, n ? `${plural(n, 'pull request')} ${n === 1 ? 'asks' : 'ask'} your review` : '');
+  }
+
+  // ---- the store
+
+  function setPrefs(change) {
+    st.prefs = ru.prefsOf({ ...st.prefs, ...change });
+    store.set(PREFS, st.prefs);
+    render();
+  }
+
+  function keepDismissed(kept) {
+    st.kept = kept;
+    store.set(DISMISSED, kept);
+  }
+
+  function keepTracked(tracked) {
+    st.tracked = tracked;
+    store.set(TRACKED, tracked);
+  }
+
+  // keep takes what a card's menu changed, the kept PRs and the dismissals, and draws the board and the
+  // count with them.
+  function keep({ tracked, kept } = {}) {
+    if (tracked) keepTracked(tracked);
+    if (kept) keepDismissed(kept);
+    tellBadge();
+    render();
   }
 
   // ---- the spaces
@@ -87,14 +194,33 @@
 
   // ---- mounting
 
-  // build makes the page once: the bar (the notes, when the list was fetched, Refresh) over the lanes.
+  // build makes the page once: the bar (the search box, the team chips, CI, Drafts, what the filters
+  // show, when the list was fetched, Refresh), the notes, then the lanes.
   function build() {
     const page = document.createElement('div');
     page.className = 'rb-page';
-    page.innerHTML = '<div class="rb-bar"><span class="rb-notes"></span><span class="spacer"></span><span class="rb-when"></span>' +
-      '<button type="button" class="tbtn rb-refresh" data-rb="refresh" title="Fetch the pull requests from GitHub again, the merged ones you reviewed too"></button></div>' +
-      '<div class="rb-lanes" role="list" aria-label="Review board"></div>';
-    st.parts = Object.fromEntries(['bar', 'notes', 'when', 'refresh', 'lanes'].map(n => [n, page.querySelector('.rb-' + n)]));
+    const ci = [['all', 'All', 'Every PR, whatever its checks'], ['pass', 'Pass', 'The PRs whose checks pass'], ['fail', 'Fail', 'The PRs whose checks fail']];
+    const card = [['ticket', 'Ticket', 'A card per ticket'], ['parent', 'Parent', 'A sub-task\'s PRs on its parent ticket\'s card, each row naming its sub-task']];
+    const rows = [['none', 'None', 'The lanes alone'], ['epic', 'Epic', 'A row of lanes per epic, the oldest first, No epic last'], ['team', 'Team', 'A row of lanes per team, yours first, No team last']];
+    const seg = (name, label, opts) => `<span class="rb-seg" role="group" aria-label="${h(label)}"><span class="rb-seg-l">${h(label)}</span>` +
+      opts.map(([v, text, tip]) => `<button type="button" class="rb-opt" data-rb="${name}" data-v="${v}" title="${h(tip)}" aria-pressed="false">${h(text)}</button>`).join('') + '</span>';
+    page.innerHTML = '<div class="rb-bar">' +
+      `<label class="bd-search rb-search" title="Search the review board: a key, words of a summary or a PR's title, repo#N or an author (/)">${ICON.search}` +
+      '<input class="bd-search-in rb-search-in" role="searchbox" spellcheck="false" autocomplete="off" enterkeyhint="search" placeholder="Search reviews" aria-label="Search the review board">' +
+      `<button type="button" class="bd-search-x rb-search-x hidden" data-rb="clear" title="Clear the search (Esc)" aria-label="Clear the search">${ICON.x}</button></label>` +
+      '<span class="rb-chips" role="group" aria-label="Teams"></span>' +
+      seg('ci', 'CI', ci) +
+      '<label class="rb-check" title="Show every draft PR; without it only those asking your review, held by a space or kept"><input type="checkbox" class="rb-drafts"><span>Drafts</span></label>' +
+      seg('card', 'Card', card) + seg('rows', 'Rows', rows) +
+      '<span class="rb-shown"></span><span class="spacer"></span><span class="rb-when"></span>' +
+      '<button type="button" class="tbtn rb-refresh" data-rb="refresh" title="Fetch the pull requests from GitHub again, the merged ones you reviewed too, and their tickets\' teams from Jira"></button></div>' +
+      '<div class="rb-notes"></div><div class="rb-lanes" role="list" aria-label="Review board" tabindex="-1"></div>';
+    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'refresh', 'lanes', 'drafts'].map(n => [n, page.querySelector('.rb-' + n)]));
+    st.parts.search = page.querySelector('.rb-search-in');
+    st.parts.searchX = page.querySelector('.rb-search-x');
+    st.parts.search.value = st.prefs.ticket;
+    st.parts.search.addEventListener('input', () => setPrefs({ ticket: st.parts.search.value }));
+    st.parts.drafts.addEventListener('change', () => setPrefs({ drafts: st.parts.drafts.checked }));
     page.addEventListener('click', onClick);
     page.addEventListener('contextmenu', onContextMenu);
     page.addEventListener('keydown', onKey);
@@ -110,14 +236,13 @@
     return true;
   }
 
-  // sync draws the board as it shows, the list kept current while it does (CB.reviewsView.watch)
-  // and read when it is a minute old, the spaces read again.
+  // sync draws the board as it shows, reading the list when it has none or it is a minute old (else
+  // at the next planned read), and the spaces again; hidden, it stops reading.
   function sync() {
-    if (!mount() || !shown()) return;
-    const src = source();
-    if (src && !st.unwatch) st.unwatch = src.watch(shown);
+    if (!mount() || !shown()) { clearTimeout(st.timer); return; }
     render();
-    if (src) src.sync();
+    if (!st.loading && Date.now() - st.readAt > POLL) load();
+    else schedule();
     readSpaces();
   }
 
@@ -125,34 +250,123 @@
 
   function render() {
     if (!st.page || !shown()) return;
-    const s = listState(), a = s.answer;
-    renderBar(s);
+    const a = st.answer;
+    renderBar();
+    renderNotes();
     const box = st.parts.lanes;
     if (!a) {
-      patch(box, s.error ? `<div class="rb-empty">Cannot load the reviews: ${h(s.error)} <button type="button" class="tbtn" data-rb="retry">Try again</button></div>`
+      st.lanes = [];
+      patch(box, st.error ? `<div class="rb-empty">Cannot load the reviews: ${h(st.error)} <button type="button" class="tbtn" data-rb="retry">Try again</button></div>`
         : '<div class="rb-empty"><span class="spin"></span>Fetching the pull requests you review…</div>');
       return;
     }
-    if (ru.fetching(a)) { patch(box, '<div class="rb-empty"><span class="spin"></span>Fetching the pull requests from GitHub…</div>'); return; }
-    st.lanes = u.boardOf(a, { marks: st.marks, tracked: s.tracked, kept: s.kept, folds: st.folds });
-    const spot = focusSpot(box), now = Date.now();
-    box.style.gridTemplateColumns = st.lanes.map(l => (l.folded ? 'var(--strip-w)' : 'minmax(var(--lane-min), 1fr)')).join(' ');
-    patch(box, st.lanes.map(l => laneHTML(l, a, now)).join(''));
+    if (ru.fetching(a)) { st.lanes = []; patch(box, '<div class="rb-empty"><span class="spin"></span>Fetching the pull requests from GitHub…</div>'); return; }
+    st.lanes = u.boardOf(a, { ...ctx(), folds: st.folds, showDismissed: st.showDismissed });
+    renderShown(a);
+    const spot = focusSpot(box), now = Date.now(), narrow = u.narrowed(st.prefs);
+    const cols = st.lanes.map(l => (l.folded ? 'var(--strip-w)' : 'minmax(var(--lane-min), 1fr)')).join(' ');
+    const rows = u.rowsOf(st.lanes, { by: st.prefs.rows, answer: a, folds: st.rowFolds });
+    box.classList.toggle('rb-swim', !!rows);
+    box.style.gridTemplateColumns = rows ? '' : cols;
+    if (!rows) patch(box, st.lanes.map(l => laneHTML(l, a, now, narrow)).join(''));
+    else patch(box, rows.length ? rows.map(r => rowHTML(r, cols, a, now)).join('')
+      : `<div class="rb-empty">${narrow ? 'Nothing matches the search and CI.' : 'Nothing to review.'}</div>`);
     if (spot) refocus(box, spot);
+    readExtra();
   }
 
-  function renderBar(s) {
-    const a = s.answer, notes = [];
-    if (s.error && a) notes.push({ tone: 'bad', text: `Cannot update the reviews: ${s.error}` });
-    if (a && a.error) notes.push({ tone: 'bad', text: `The last fetch failed: ${a.error}` });
-    if (a && a.more) notes.push({ tone: 'warn', text: 'The orgs have more open pull requests than were fetched; the oldest are left out.' });
-    patch(st.parts.notes, notes.map(n => `<span class="rb-note" data-tone="${n.tone}" title="${h(n.text)}">${h(n.text)}</span>`).join(''));
+  // readExtra asks GET /api/prs/reviews/extra after the keys and links the board has (extraAsk) when
+  // they changed or EXTRA_EVERY after the last ask, one ask at a time, and draws the board with its
+  // answer: the tickets' merged PRs and the spaces' PRs gone from the list.
+  function readExtra() {
+    const x = st.extra;
+    if (!st.answer || x.busy || !shown()) return;
+    const ask = u.extraAsk(st.lanes, st.answer, st.marks), sig = `${ask.keys.join(',')}|${ask.urls.join(',')}`;
+    if (sig === x.ask && Date.now() - x.at < EXTRA_EVERY) return;
+    if (!ask.keys.length && !ask.urls.length) { Object.assign(x, { ask: sig, at: Date.now(), rows: [] }); return; }
+    x.busy = true;
+    (async () => {
+      try {
+        const r = await api('prs/reviews/extra', { keys: ask.keys.join(','), urls: ask.urls.join(',') });
+        Object.assign(x, { rows: Array.isArray(r && r.prs) ? r.prs : [], error: (r && r.error) || '' });
+      } catch (err) { x.error = err.message; }
+      x.busy = false;
+      x.ask = sig;
+      x.at = Date.now();
+      render();
+    })();
+  }
+
+  // rowHTML is a row of the board by epic or team: its head (a chevron that folds it, its epic's key
+  // and summary or its team's name, its cards' count) over the lanes, each with the row's cards and no
+  // hint when it has none; folded, its head alone.
+  function rowHTML(r, cols, a, now) {
+    const words = `${r.name}${r.summary ? `: ${r.summary}` : ''}`;
+    return `<section class="rb-row${r.folded ? ' folded' : ''}${r.mine ? ' rb-mine' : ''}${r.id === '' ? ' rb-none' : ''}" data-row="${h(r.id)}" role="listitem" aria-label="${h(`${words}, ${plural(r.count, 'card')}`)}">` +
+      `<h3 class="rb-row-head"><button type="button" class="rb-row-fold" data-rb="row-fold" data-row="${h(r.id)}" aria-expanded="${!r.folded}" title="${h(`${r.folded ? 'Show' : 'Fold'} ${words}`)}">` +
+      `${ICON.chevron}<span class="rb-row-name">${h(r.name)}</span>${r.summary ? `<span class="rb-row-sum">${h(r.summary)}</span>` : ''}<span class="rb-row-n">${r.count}</span></button></h3>` +
+      (r.folded ? '' : `<div class="rb-row-lanes" role="list" style="grid-template-columns: ${cols}">` +
+        st.lanes.map(l => laneHTML({ ...l, cards: r.lanes[l.id], count: r.lanes[l.id].length, hint: '' }, a, now, false)).join('') + '</div>') + '</section>';
+  }
+
+  // renderBar draws the filters as the store keeps them, the team chips with what each brings, when
+  // the list was fetched, and Refresh.
+  function renderBar() {
+    const p = st.prefs, a = st.answer;
+    const noJira = !!a && a.jira === false; // no parents nor epics read
+    for (const b of st.parts.bar.querySelectorAll('.rb-opt')) {
+      b.setAttribute('aria-pressed', String(p[b.dataset.rb] === b.dataset.v));
+      const off = noJira && ((b.dataset.rb === 'card' && b.dataset.v === 'parent') || (b.dataset.rb === 'rows' && b.dataset.v === 'epic'));
+      b.dataset.tip = b.dataset.tip || b.title;
+      b.disabled = off;
+      b.title = off ? `${b.dataset.tip} (needs Jira with its team field, jira_fields.team)` : b.dataset.tip;
+    }
+    st.parts.drafts.checked = p.drafts;
+    if (document.activeElement !== st.parts.search && st.parts.search.value !== p.ticket) st.parts.search.value = p.ticket;
+    st.parts.searchX.classList.toggle('hidden', !p.ticket);
+    const chip = st.parts.chips.contains(document.activeElement) ? document.activeElement.dataset.team : null;
+    patch(st.parts.chips, a && (a.prs || []).length ? chipsHTML(a) : '');
+    if (chip != null && !st.parts.chips.contains(document.activeElement)) {
+      const n = st.parts.chips.querySelector(`[data-team="${CSS.escape(chip)}"]`);
+      if (n) n.focus({ preventScroll: true });
+    }
+    if (!a || ru.fetching(a)) patch(st.parts.shown, '');
     st.parts.when.textContent = a ? ru.fetchedText(a.fetched) : '';
     st.parts.when.title = a && a.fetched ? new Date(a.fetched).toLocaleString() : '';
-    const busy = (s.loading && s.fresh) || !!(a && a.refreshing);
+    const busy = (st.loading && st.fresh) || !!(a && a.refreshing);
     st.parts.refresh.disabled = busy;
-    const html = busy ? '<span class="spin"></span><span class="bd-label">Fetching…</span>' : `${ICON.refresh}<span class="bd-label">Refresh</span>`;
-    if (st.parts.refresh._html !== html) { st.parts.refresh._html = html; st.parts.refresh.innerHTML = html; }
+    patch(st.parts.refresh, busy ? '<span class="spin"></span><span class="bd-label">Fetching…</span>' : `${ICON.refresh}<span class="bd-label">Refresh</span>`);
+  }
+
+  // chipsHTML are the team chips: All, yours first, the others, No team last, each counting the open
+  // PRs it brings onto the board through the other filters; a team of none shows only while pressed.
+  function chipsHTML(a) {
+    const chips = ru.teamChips(a, st.prefs, u.chipCounts(a, ctx())).filter(c => c.id === ru.ALL || c.count || c.on || c.mine);
+    return chips.map(c => `<button type="button" class="bd-chip rb-chip${c.mine ? ' rb-mine' : ''}${c.id === '' ? ' rb-none' : ''}" data-rb="team" data-team="${h(c.id)}" ` +
+      `aria-pressed="${c.on}" title="${h(chipTip(c))}"><span class="bd-label">${h(c.name)}</span><span class="rb-n">${c.count}</span></button>`).join('');
+  }
+
+  const chipTip = c => (c.id === ru.ALL ? 'Every team\'s open PRs, and those of no team' : c.mine ? `Your team's PRs, and every PR asking your review, that you reviewed, a space holds or you keep${c.on ? '' : ' (pressed by default)'}`
+    : c.id === '' ? 'The PRs whose author review_teams leaves out, and whose ticket has no team or that have no ticket' : `${c.name}'s open PRs`);
+
+  // renderShown says, while the search box or CI narrows the board, how many cards they show of all
+  // (✕ clears them), and offers the PRs removed from it back.
+  function renderShown(a) {
+    const n = u.allCards(st.lanes), narrow = u.narrowed(st.prefs);
+    const all = narrow ? u.allCards(u.boardOf(a, { ...ctx(), prefs: { ...st.prefs, ticket: '', ci: 'all' }, showDismissed: st.showDismissed })) : n;
+    const hidden = u.hiddenCount(a, ctx());
+    if (!hidden) st.showDismissed = false; // nothing removed: the next removal hides its card at once
+    patch(st.parts.shown, (narrow ? `<span class="rb-filter">${n} of ${plural(all, 'card')}<button type="button" class="bd-filter-x" data-rb="show-all" title="Clear the search and CI (Esc)" aria-label="Show every card">${ICON.x}</button></span>` : '') +
+      (hidden ? `<button type="button" class="rb-link" data-rb="dismissed" aria-pressed="${st.showDismissed}">${st.showDismissed ? 'Hide' : 'Show'} ${plural(hidden, 'removed PR')}</button>` : ''));
+  }
+
+  // renderNotes draws the notes under the bar: why the last read failed, then the answer's own (the
+  // last fetch's failure, teams unknown, more PRs than fetched).
+  function renderNotes() {
+    const notes = st.error && st.answer ? [{ tone: 'bad', text: `Cannot update the reviews: ${st.error}` }] : [];
+    if (st.answer) notes.push(...ru.notesOf(st.answer));
+    patch(st.parts.notes, notes.map(n => `<div class="rb-note" data-tone="${n.tone}">${h(n.text)}` +
+      (n.link ? ` <a class="rb-link" href="${h(n.link.href)}" target="_blank" rel="noopener">${h(n.link.text)}</a>` : '') + '</div>').join(''));
   }
 
   // patch sets an element's markup when it changed.
@@ -168,7 +382,7 @@
     const n = document.activeElement;
     if (!n || !box.contains(n)) return null;
     const card = n.closest('.rb-card');
-    const own = ['rb', 'lane', 'url'].filter(k => n.dataset[k]).map(k => `[data-${k}="${CSS.escape(n.dataset[k])}"]`).join('');
+    const own = ['rb', 'lane', 'url', 'row'].filter(k => (k === 'row' ? n.dataset.row != null : !!n.dataset[k])).map(k => `[data-${k}="${CSS.escape(n.dataset[k])}"]`).join('');
     return { card: card ? `.rb-card[data-id="${CSS.escape(card.dataset.id)}"]` : '', own: n === card ? '' : own };
   }
 
@@ -180,9 +394,11 @@
   }
 
   // laneHTML is a lane: as the Board's, a strip while folded (its mark, name and count, a button
-  // that unfolds it), else its head (mark, name, count, Collapse) over its cards or its hint.
-  function laneHTML(l, a, now) {
-    const body = l.cards.length ? l.cards.map(c => cardHTML(c, a, now)).join('') : `<div class="lane-empty">${h(l.hint)}</div>`;
+  // that unfolds it), else its head (mark, name, count, Collapse) over its cards or its hint, which
+  // says the filters hide them while the search box or CI narrows the board.
+  function laneHTML(l, a, now, narrow) {
+    const hint = narrow ? 'Nothing here matches the search and CI.' : l.hint;
+    const body = l.cards.length ? l.cards.map(c => cardHTML(c, a, now)).join('') : hint ? `<div class="lane-empty">${h(hint)}</div>` : '';
     return `<section class="lane rb-lane${l.folded ? ' folded' : ''}" data-lane="${l.id}" role="listitem" aria-label="${h(`${l.name}, ${plural(l.count, 'card')}`)}">` +
       `<button type="button" class="lane-strip" data-rb="unfold" data-lane="${l.id}" title="Show ${h(l.name)}"><span class="ls-pin"><span class="lane-mark"></span>` +
       `<span class="ls-name">${h(l.name)}</span><span class="ls-count">${l.count}</span></span></button>` +
@@ -196,32 +412,55 @@
   function cardHTML(c, a, now) {
     const title = c.summary || c.name, busy = st.busy.get(c.id) || '';
     const meta = [c.team && (c.team.name || c.team.id), c.authors.join(', ')].filter(Boolean).join(' · ');
-    const when = c.lane === 'merged' ? `<span class="rb-age" title="${h(new Date(c.merged).toLocaleString())}">${h(u.mergedText(c.merged, now))}</span>`
+    const closed = c.prs.length && c.prs.every(p => p.closed && !p.merged);
+    const when = c.lane === 'merged' ? `<span class="rb-age" title="${h(new Date(c.merged).toLocaleString())}">${h(closed ? `closed ${ru.ageText(c.merged, now)} ago` : u.mergedText(c.merged, now))}</span>`
       : `<span class="rb-age" data-tone="${ru.ageTone(c.created, now)}" title="${h(`Its oldest PR opened ${new Date(c.created).toLocaleString()}`)}">${h(ru.ageText(c.created, now))}</span>`;
     const open = c.space
-      ? `<button type="button" class="tbtn sm rb-act" data-rb="open" title="${h(u.spaceTip(c, a))}">${ICON.space}<span class="bd-label">Open</span></button>`
-      : `<button type="button" class="tbtn sm rb-act" data-rb="open" title="${h(u.spaceTip(c, a))}"${busy === 'open' ? ' disabled' : ''}>` +
+      ? `<button type="button" class="tbtn sm rb-act" data-rb="open" title="${h(u.spaceTip(c, a, st.prefs.card))}">${ICON.space}<span class="bd-label">Open</span></button>`
+      : `<button type="button" class="tbtn sm rb-act" data-rb="open" title="${h(u.spaceTip(c, a, st.prefs.card))}"${busy === 'open' ? ' disabled' : ''}>` +
         `${busy === 'open' ? '<span class="spin"></span><span class="bd-label">Opening…</span>' : `${ICON.space}<span class="bd-label">Open review workspace</span>`}</button>`;
     const run = c.review ? `<button type="button" class="tbtn sm rb-act" data-rb="run" title="${h(`Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`)}"${busy === 'run' ? ' disabled' : ''}>` +
       `${busy === 'run' ? '<span class="spin"></span>' : ICON.run}<span class="bd-label">Run reviewer</span></button>` : '';
-    return `<article class="bcard rb-card" data-id="rb:${h(c.id)}" data-lane="${c.lane}" tabindex="0" aria-label="${h(`${c.name}: ${title}`)}">` +
-      `<button type="button" class="bc-more" data-rb="menu" title="Open on GitHub, copy the links, remove from the review board" aria-label="${h(`${c.name}'s menu`)}">${ICON.more}</button>` +
+    return `<article class="bcard rb-card${c.gone ? ' rb-gone' : ''}" data-id="rb:${h(c.id)}" data-lane="${c.lane}" tabindex="0" aria-label="${h(`${c.name}: ${title}${c.gone ? ', removed' : ''}`)}">` +
+      `<button type="button" class="bc-more" data-rb="menu" title="${h(c.gone ? 'Open on GitHub, copy the links, restore to the review board' : 'Open on GitHub, copy the links, keep on or remove from the review board')}" aria-label="${h(`${c.name}'s menu`)}">${ICON.more}</button>` +
       `<div class="bc-title" title="${h(title)}">${h(title)}</div>${meta ? `<div class="bc-meta" title="${h(meta)}">${h(meta)}</div>` : ''}` +
-      `<ul class="rb-prs">${c.prs.map(pr => prHTML(pr, now)).join('')}</ul>` +
+      `<ul class="rb-prs">${c.prs.map(pr => prHTML(pr, now, c)).join('')}</ul>` +
       `<div class="bc-foot"><span class="bc-id"><span class="bc-key" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${when}</span>` +
       `<span class="bc-marks">${run}${open}</span></div></article>`;
   }
 
-  // prHTML is a PR's row: repo#n to GitHub, draft, its size, its checks, where your review stands, or
-  // when it merged.
-  function prHTML(pr, now) {
+  // reviewersHTML are the marks of a PR's other reviews: how many approved, asked for changes and
+  // commented, the names in their tooltip; GitHub's decision alone for a row from before the reviews
+  // were listed (reviewersOf's standIn); '' for none.
+  function reviewersHTML(pr) {
+    const r = ru.reviewersOf(pr);
+    const mark = (tone, kind, n) => `<span class="rb-rv" data-tone="${tone}">${ICON[kind]}<span>${n}</span></span>`;
+    const marks = !r.none ? (r.approved.length ? mark('ok', 'approved', r.approved.length) : '') + (r.changes.length ? mark('warn', 'changes', r.changes.length) : '') +
+      (r.commented.length ? mark('', 'commented', r.commented.length) : '')
+      : r.standIn === 'APPROVED' ? mark('ok', 'approved', '') : r.standIn === 'CHANGES_REQUESTED' ? mark('warn', 'changes', '') : '';
+    return marks ? `<span class="rb-revs" title="${h(r.tip)}" role="img" aria-label="${h(r.tip)}">${marks}</span>` : '';
+  }
+
+  // prHTML is a PR's row: repo#n to GitHub, its sub-task on a parent's card, draft, its size, its
+  // checks, its other reviews, where your review stands; or, merged or closed, so and when.
+  function prHTML(pr, now, c) {
     const ci = ru.ciOf(pr), chip = pr.state === 'merged' ? null : ru.reviewChip(pr, now), ref = `${ru.shortRepo(pr.repo)}#${pr.number}`;
-    return `<li class="rb-pr" data-state="${pr.state}"><a class="rb-ref" href="${h(pr.url)}" target="_blank" rel="noopener" data-url="${h(pr.url)}" title="${h(`${pr.repo}#${pr.number}: ${pr.title}`)}">${h(ref)}</a>` +
-      (pr.draft ? '<span class="rv-label rv-draftmark">draft</span>' : '') +
-      `<span class="rb-size" title="${h(`${pr.files || 0} files, ${pr.additions || 0} lines added, ${pr.deletions || 0} deleted`)}"><span class="rv-add">+${+pr.additions || 0}</span><span class="rv-del">-${+pr.deletions || 0}</span></span>` +
-      (pr.state === 'merged' ? `<span class="rb-merged" title="${h(new Date(pr.merged || pr.updated).toLocaleString())}">${h(u.mergedText(pr.merged || pr.updated, now))}</span>`
-        : `<span class="rv-ci" data-tone="${ci.tone}" title="${h(ci.text)}" role="img" aria-label="${h(ci.text)}"></span>` +
+    const sub = pr.key && c.key && pr.key !== c.key ? `<span class="rb-sub" title="${h(`${pr.key}: ${(pr.ticket && pr.ticket.summary) || pr.title}`)}">${h(pr.key)}</span>` : '';
+    return `<li class="rb-pr" data-state="${pr.state}"><a class="rb-ref" href="${h(pr.url)}" target="_blank" rel="noopener" data-url="${h(pr.url)}" title="${h(`${pr.repo}#${pr.number}: ${pr.title}`)}">${h(ref)}</a>${sub}` +
+      (pr.draft ? '<span class="rb-draftmark">draft</span>' : '') +
+      `<span class="rb-size" title="${h(`${pr.files || 0} files, ${pr.additions || 0} lines added, ${pr.deletions || 0} deleted`)}"><span class="rb-add">+${+pr.additions || 0}</span><span class="rb-del">-${+pr.deletions || 0}</span></span>` +
+      (pr.state === 'merged' ? goneHTML(pr, now) + reviewersHTML(pr)
+        : `<span class="rb-ci" data-tone="${ci.tone}" title="${h(ci.text)}" role="img" aria-label="${h(ci.text)}"></span>` + reviewersHTML(pr) +
           (chip ? `<span class="dash-chip${chip.tone ? ' ' + chip.tone : ''}" title="${h(chip.tip)}">${h(chip.text)}</span>` : '')) + '</li>';
+  }
+
+  // goneHTML says a PR merged, or closed without merging, and how long ago; a merged PR of the
+  // ticket you did not review, or one a space holds, says that too.
+  function goneHTML(pr, now) {
+    const closed = !!pr.closed && !pr.merged, t = closed ? pr.closed : pr.merged || pr.updated;
+    const why = pr.by === 'ticket' ? ', a PR of the ticket you did not review' : pr.by === 'space' ? ', still held by a review space' : '';
+    return `<span class="rb-gonemark" data-kind="${closed ? 'closed' : 'merged'}" title="${h(`${closed ? 'Closed without merging' : 'Merged'} ${new Date(t).toLocaleString()}${why}`)}">${closed ? 'closed' : 'merged'}</span>` +
+      `<span class="rb-merged">${h(ru.ageText(t, now))}</span>`;
   }
 
   // ---- actions
@@ -242,9 +481,32 @@
     if (n) n.focus({ preventScroll: true });
   }
 
+  // foldRow folds a row of the board (by epic or team) to its head or unfolds it, as the store keeps it.
+  function foldRow(id, folded) {
+    const key = `${st.prefs.rows}:${id}`;
+    st.rowFolds = { ...st.rowFolds };
+    if (folded) st.rowFolds[key] = true; else delete st.rowFolds[key];
+    store.set(ROW_FOLDS, st.rowFolds);
+    render();
+  }
+
+  // clearFilters clears the search box and CI, showing every card the team chips bring.
+  function clearFilters() {
+    setPrefs({ ticket: '', ci: 'all' });
+    st.parts.search.value = '';
+  }
+
   const ACTIONS = {
     refresh: () => refresh(),
-    retry: () => { if (source()) source().read(); },
+    retry: () => load(),
+    clear: () => { setPrefs({ ticket: '' }); st.parts.search.value = ''; st.parts.search.focus(); },
+    'show-all': () => { clearFilters(); st.parts.lanes.focus({ preventScroll: true }); },
+    ci: b => setPrefs({ ci: b.dataset.v }),
+    card: b => setPrefs({ card: b.dataset.v }),
+    rows: b => setPrefs({ rows: b.dataset.v }),
+    'row-fold': b => foldRow(b.dataset.row, b.getAttribute('aria-expanded') === 'true'),
+    team: b => setPrefs({ teams: ru.toggleTeam(st.prefs, st.answer, b.dataset.team) }),
+    dismissed: () => { st.showDismissed = !st.showDismissed; render(); },
     fold: b => foldLane(b.dataset.lane, true),
     unfold: b => foldLane(b.dataset.lane, false),
     open: b => { const c = cardOf(b); if (c) openCard(c); },
@@ -256,7 +518,7 @@
   // handler sees its rb: id and leaves it be.
   function onClick(e) {
     const b = e.target.closest('[data-rb]');
-    if (!b || !st.page.contains(b) || b.disabled) return;
+    if (!b || !st.page.contains(b) || b.tagName === 'INPUT' || b.disabled) return;
     const act = ACTIONS[b.dataset.rb];
     if (act) { e.preventDefault(); act(b); }
   }
@@ -270,9 +532,20 @@
     cardMenu(c, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY, width: 0, height: 0 });
   }
 
-  // onKey: Enter on a card opens its space (Open, else Open review workspace), the context menu key
-  // and Shift+F10 its menu; the Board's handler, which would act on its own cards, never sees them.
+  // onKey: Esc in the search box clears it, then leaves it for the lanes; Esc elsewhere on the board
+  // clears the search and CI. Enter on a card opens its space (Open, else Open review workspace), the
+  // context menu key and Shift+F10 its menu; the Board's handler, which would act on its own cards,
+  // never sees them.
   function onKey(e) {
+    if (e.key === 'Escape' && !e.defaultPrevented && !(CB.menu && typeof CB.menu.isOpen === 'function' && CB.menu.isOpen())) {
+      if (e.target === st.parts.search) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (st.parts.search.value) { st.parts.search.value = ''; setPrefs({ ticket: '' }); } else st.parts.lanes.focus({ preventScroll: true });
+        return;
+      }
+      if (u.narrowed(st.prefs) && !(e.target.closest && e.target.closest('input, textarea, select'))) { e.preventDefault(); e.stopPropagation(); clearFilters(); return; }
+    }
     const card = e.target.classList && e.target.classList.contains('rb-card') ? e.target : null;
     if (!card || e.altKey || e.ctrlKey || e.metaKey) return;
     const c = cardOf(card);
@@ -282,7 +555,8 @@
   }
 
   // cardMenu is a card's menu: its space's Open or Open review workspace and Run reviewer, each PR on
-  // GitHub, Copy links, and Remove from review board.
+  // GitHub, Copy links, then Keep on review board for a card a team chip brings, and Remove from
+  // review board, or Restore to review board for one removed.
   function cardMenu(c, anchor) {
     if (!CB.menu || typeof CB.menu.openAt !== 'function') return;
     const gh = pr => () => { window.open(pr.url, '_blank', 'noopener'); };
@@ -295,7 +569,8 @@
         : { label: 'Open on GitHub', items: c.prs.map(pr => ({ label: ref(pr), action: gh(pr) })) },
       { label: c.prs.length === 1 ? 'Copy Link' : 'Copy Links', action: () => copyLinks(c) },
       '-',
-      { label: 'Remove from Review Board', action: () => remove(c) },
+      { label: 'Keep on Review Board', hidden: c.gone || u.trackState(c, { tracked: st.tracked }) !== 'team', action: () => keepOn(c) },
+      c.gone ? { label: 'Restore to Review Board', action: () => restore(c) } : { label: 'Remove from Review Board', action: () => remove(c) },
     ], { select: anchor instanceof Element ? 'first' : undefined });
   }
 
@@ -307,14 +582,23 @@
   }
 
   // remove takes a card off the board: its PRs untracked, and those its lanes would show anyway
-  // dismissed until they change (reviewboardutil.removal), which the Reviews list keeps and hides too.
+  // dismissed until they change (reviewboardutil.removal).
   function remove(c) {
-    const src = source();
-    if (!src) return;
-    const s = src.state();
-    src.keep(u.removal(c, s.tracked, s.kept));
-    render();
+    keep(u.removal(c, st.tracked, st.kept));
     toast(`Removed ${c.name} from the review board${c.prs.some(p => p.by !== 'tracked') ? ' until it changes' : ''}`);
+  }
+
+  // keepOn keeps a card a team chip brings on the board, its open PRs tracked, so that it stays there
+  // once the chip is let go.
+  function keepOn(c) {
+    keep({ tracked: u.track(st.tracked, c.prs.filter(p => p.state !== 'merged')) });
+    toast(`Kept ${c.name} on the review board`);
+  }
+
+  // restore brings a removed card back, its PRs no longer dismissed.
+  function restore(c) {
+    keep({ kept: u.restore(c, st.kept) });
+    toast(`Restored ${c.name} to the review board`);
   }
 
   // openCard shows the space holding a card's PRs, or makes it: Open review workspace posts its
@@ -326,7 +610,7 @@
     if (!CB.askSpace || typeof CB.askSpace.follow !== 'function') { toast('Review spaces need the terminals, which are off here'); return; }
     st.busy.set(c.id, 'open');
     render();
-    const r = await request('askspaces', u.openRequest(c, listState().answer));
+    const r = await request('askspaces', u.openRequest(c, st.answer, st.prefs.card));
     st.busy.delete(c.id);
     render();
     if (!r.ok || !r.json) {
@@ -361,17 +645,30 @@
 
   // refresh fetches the list from GitHub anew (?fresh=1) and reads the spaces again.
   function refresh() {
+    mount();
+    st.extra.at = 0;
     readSpaces(true);
-    return source() ? source().read({ fresh: true }) : null;
+    return load({ fresh: true });
+  }
+
+  // focusFilter gives the search box the keyboard, its text selected (/ on the board).
+  function focusFilter() {
+    if (!mount() || !st.parts) return;
+    st.parts.search.focus({ preventScroll: true });
+    st.parts.search.select();
   }
 
   CB.on('dash-view', () => sync());
-  CB.on('dash', () => sync());
-  // every read of the list draws the board, and reads the spaces again unless they are fresh
-  CB.on('reviews-list', s => { render(); if (shown() && s && !s.loading) readSpaces(); });
+  CB.on('dash', d => {
+    sync();
+    // the first show reads the list once for the Review mode's count, the board shown or not
+    if (d && d.visible && !st.firstRead && !st.answer && github()) st.firstRead = setTimeout(() => { if (!st.answer && !st.loading) load(); }, FIRST_READ);
+  });
+  addEventListener('focus', () => { if (shown() && Date.now() - st.readAt > POLL) load(); });
   // a space made or removed elsewhere (askspace.js, the workspace strip)
   CB.on('askspaces', () => { if (shown()) readSpaces(true); });
 
-  // refresh() fetches the list anew and reads the spaces; marks() is the ask spaces read last
-  window.CB.reviewBoard = { refresh, marks: () => st.marks };
+  // refresh() fetches the list anew and reads the spaces; focusFilter() takes the search box (/);
+  // marks() is the ask spaces read last
+  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks };
 })();

@@ -15,8 +15,8 @@
 // tour as a walkthrough of their code. openReview({key, urls}) opens a ticket's review space, a
 // worktree per pull request each compared with its own fork (reviewspace.go), in a dialog of the
 // ticket's key and the PRs' links, whose Run reviewer when it opens (on unless unticked) starts the
-// reviewer once the space shows; startReview({key, urls}) makes it without the dialog, as the
-// Reviews view does; runReviewer(path) starts its reviewer, claude in a terminal at the space's root
+// reviewer once the space shows; startReview({key, urls}) makes it without the dialog;
+// runReviewer(path) starts its reviewer, claude in a terminal at the space's root
 // on the review_prs operation's message.
 
 (() => {
@@ -264,7 +264,7 @@
   }
 
   // startReview makes or refreshes the review space of ticket key with the pull requests urls, without
-  // a dialog (the Reviews view's Open review workspace), then shows it as a start does. It answers
+  // a dialog, then shows it as a start does. It answers
   // the space as POST /api/askspaces does, or null once a toast said why it could not.
   async function startReview({ key = '', urls = [] } = {}) {
     const r = u.reviewRequest({ key, urls });

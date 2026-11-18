@@ -217,7 +217,7 @@ A status is a name of 1 to 100 characters without a quote, a backslash or a cont
 
 Block. Default: none. The custom fields Jira Cloud numbers per site, each `customfield_<n>`:
 
-- `team`: the Team field, which a start and Assign to me read and set, and the Reviews view reads to group PRs by their ticket's team. Unset, Workbench neither reads nor sets teams.
+- `team`: the Team field, which a start and Assign to me read and set, and the Board's Review mode reads for its team chips, a PR's team being its ticket's. Unset, Workbench neither reads nor sets teams.
 - `epic_link`: the Epic Link field of a company-managed project of old, which named an issue's epic before Jira made epics parents. Unset, an issue's epic is its parent, and an epic's children those of `parent = EPIC`, or of `"Epic Link" = EPIC` where Jira refuses parent.
 
 #### `jira_team`
@@ -264,11 +264,11 @@ web: https://github.com/acme/web/pull/7
 
 #### `review_orgs`
 
-List of GitHub org logins, 20 at most. Default: the orgs of the PRs the ledger records, the most frequent first, as Today's PR inbox searches. The orgs whose open PRs the Dashboard's Reviews view lists ([reviews.md](reviews.md)), each a qualifier of one search; the PRs that ask for your review are listed from any org. Each is kept once, ignoring case; a name GitHub would not take (letters, digits and single dashes, not at either end, 39 at most) keeps Workbench from starting. With neither, the view lists only the PRs that ask for your review. Example: `["acme"]`.
+List of GitHub org logins, 20 at most. Default: the orgs of the PRs the ledger records, the most frequent first, as Today's PR inbox searches. The orgs whose open PRs the Board's Review mode lists ([reviews.md](reviews.md)), each a qualifier of one search; the PRs that ask for your review are listed from any org. Each is kept once, ignoring case; a name GitHub would not take (letters, digits and single dashes, not at either end, 39 at most) keeps Workbench from starting. With neither, the view lists only the PRs that ask for your review. Example: `["acme"]`.
 
 #### `review_teams`
 
-Object, team → list of GitHub logins; 50 teams at most, 200 logins a team. Default: none. The Reviews view's teams by their authors ([reviews.md](reviews.md#teams)): a PR whose author a team lists is of that team, whatever its ticket's Team field says, unless the ticket's team is another of theirs; the PRs of other authors keep their ticket's Jira team. A team is a Jira team's ID or ARI (as `jira_team` takes one), or a name of one line, 100 characters at most, which is the Jira team of that name when a ticket names one so, else a team of its own. A login may be on several teams, each kept once ignoring case; a login GitHub would not take keeps Workbench from starting. Without `jira_team`, or without Jira, your team is the first to list your login. Example: `{"Platform": ["alice", "bob"], "00000000-0000-4000-8000-000000000002": ["carol"]}`.
+Object, team → list of GitHub logins; 50 teams at most, 200 logins a team. Default: none. The Review mode's teams by their authors ([reviews.md](reviews.md#teams)): a PR whose author a team lists is of that team, whatever its ticket's Team field says, unless the ticket's team is another of theirs; the PRs of other authors keep their ticket's Jira team. A team is a Jira team's ID or ARI (as `jira_team` takes one), or a name of one line, 100 characters at most, which is the Jira team of that name when a ticket names one so, else a team of its own. A login may be on several teams, each kept once ignoring case; a login GitHub would not take keeps Workbench from starting. Without `jira_team`, or without Jira, your team is the first to list your login. Example: `{"Platform": ["alice", "bob"], "00000000-0000-4000-8000-000000000002": ["carol"]}`.
 
 ### Agents and walkthroughs
 
@@ -523,7 +523,7 @@ A feature is on when the settings it needs are set and the programs it runs are 
 | The stage chips | Jira on and two of the workflow's four statuses set | no chips |
 | Back to To Do moves the issue | Jira on and `reopen_statuses` not empty | the issue is left as it is |
 | Teams on start and Assign to me | Jira on, `jira_team` and `jira_fields.team` | teams are neither read nor set |
-| The Reviews view's teams | Jira on and `jira_fields.team`; your team `jira_team` | every PR is of no team (`jira: false`), and none is your team's |
+| The Review mode's teams | Jira on and `jira_fields.team`; your team `jira_team` | every PR is of no team (`jira: false`), and none is your team's |
 | Epic Link | Jira on and `jira_fields.epic_link` | epics from parents alone |
 | Moving an issue onto its board | `jira_rest` | a start stops at an issue in its board's backlog |
 | The agents' ticket reads | `ticket_reads` and `ticket_cli` | the agents run no ticket command |

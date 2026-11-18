@@ -1,6 +1,6 @@
 # Reviews
 
-The Dashboard's **Reviews** view lists the open pull requests of other people that you review: those of your Jira team, those that ask for your review, and, behind a team chip, every other open PR of the orgs you work in. Each PR carries its ticket, its team (its author's in `review_teams`, else its ticket's Jira team), and your part in it so far, and falls in one section.
+The Board's **Review** mode lays out the open pull requests of other people that you review, in lanes by where your review stands: those of your team, those that ask for your review, and, behind a team chip, every other open PR of the orgs you work in. Each PR carries its ticket, its team (its author's in `review_teams`, else its ticket's Jira team), and your part in it so far, and falls in one section, which places it on the board ([The review board](#the-review-board)).
 
 | File | What |
 | --- | --- |
@@ -27,11 +27,14 @@ The Dashboard's **Reviews** view lists the open pull requests of other people th
     "additions": 120, "deletions": 4, "files": 6,
     "draft": false, "head": "bob/PROJ-123-export", "base": "main",
     "ci": "pass", "decision": "REVIEW_REQUIRED", "labels": ["high"],
-    "key": "PROJ-123", "ticket": {"summary": "Export invoices as CSV", "status": "In Review"},
+    "key": "PROJ-123", "ticket": {"summary": "Export invoices as CSV", "status": "In Review", "type": "Sub-task",
+      "parent": {"key": "PROJ-110", "summary": "Invoices", "type": "Story", "epic": false},
+      "epic": {"key": "PROJ-100", "summary": "Billing", "type": "Epic", "epic": true}},
     "team": {"id": "00000000-0000-4000-8000-000000000001", "name": "Platform"}, "teamBy": "ticket",
     "requested": true, "reRequested": false, "mine": false,
     "myReview": "", "myReviewAt": "", "pushedSinceMyReview": false, "participating": false,
-    "section": "needs", "merged": ""
+    "section": "needs", "merged": "", "closed": "",
+    "reviews": [{"login": "carol", "bot": false, "state": "APPROVED", "at": "2026-11-09T10:00:00Z"}]
   }],
   "merged": [{
     "url": "https://github.com/acme/web/pull/7", "repo": "acme/web", "number": 7,
@@ -40,11 +43,11 @@ The Dashboard's **Reviews** view lists the open pull requests of other people th
     "additions": 40, "deletions": 12, "files": 3,
     "draft": false, "head": "carol/PROJ-120-totals", "base": "main",
     "ci": "pass", "decision": "APPROVED", "labels": [],
-    "key": "PROJ-120", "ticket": {"summary": "Show totals on the reports page", "status": "Done"},
+    "key": "PROJ-120", "ticket": {"summary": "Show totals on the reports page", "status": "Done", "type": "Story", "parent": null, "epic": null},
     "team": {"id": "00000000-0000-4000-8000-000000000001", "name": "Platform"}, "teamBy": "author",
     "requested": false, "reRequested": false, "mine": false,
     "myReview": "APPROVED", "myReviewAt": "2026-11-04T10:00:00Z", "pushedSinceMyReview": false, "participating": true,
-    "section": "merged", "merged": "2026-11-05T10:00:00Z"
+    "section": "merged", "merged": "2026-11-05T10:00:00Z", "closed": "", "reviews": []
   }]
 }
 ```
@@ -53,7 +56,7 @@ The Dashboard's **Reviews** view lists the open pull requests of other people th
 - **`myTeam`** is `jira_team`'s team, its ID without the ARI's prefix, in lower case, named after a PR's Team field when one is of it, else as Jira names the team (`twg teams get`), else `Your team`. While the teams are not read from Jira (`jira: false`), or without `jira_team`, it is the first team of `review_teams` to list your login; else `null`.
 - **`teams`** are the teams the PRs are of, each with how many: yours first (also with none), the others with PRs by name, then always `{"id": "", "name": "No team"}`.
 - **`jira`** is false while Jira is off or `jira_fields.team` is unset: every PR's `ticket` is then `null`, and only `review_teams` gives teams. **`jiraError`** says why Jira's reads stopped this time; the keys not read keep what was read of them last.
-- **`merged`** are the PRs of others you reviewed that merged in the last 14 days, the latest merged first, 50 at most, `[]` for none: the Board's Review mode shows them as its Merged lane. Each is a PR as in `prs`, its ticket and team found the same way, its `section` `merged` and its `merged` when it merged. They are never in `prs` and never counted in `teams`, so the Reviews view, which lists `prs` alone, does not show them.
+- **`merged`** are the PRs of others you reviewed that merged in the last 14 days, the latest merged first, 50 at most, `[]` for none: the Board's Review mode shows them as its Merged lane. Each is a PR as in `prs`, its ticket and team found the same way, its `section` `merged` and its `merged` when it merged. They are never in `prs` and never counted in `teams`.
 - **`fetched`** is when the list was fetched, **`stale`** true when nothing was fetched yet, the last fetch failed or the list is older than 5 minutes, **`refreshing`** true while a fetch runs, **`error`** why the last fetch failed (the rows are then the last good fetch's), and **`rate`** GitHub's budget as the last call reported it.
 
 A PR's fields:
@@ -63,7 +66,7 @@ A PR's fields:
 | `ci` | its head commit's check rollup: `pass`, `fail`, `pending`, or `""` for no checks |
 | `decision` | GitHub's review decision: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` or `""` |
 | `key` | its ticket: the first Jira key in its title, else in its head branch; `""` for none |
-| `ticket` | the issue's summary and status, `null` when Jira has no such issue, the PR has no key, or `jira` is false |
+| `ticket` | the issue's summary, status and type, its `parent` (the issue above it: a sub-task's story, a story's epic) and its `epic` (its parent when that is an epic, else its parent's parent when that is), each `{key, summary, type, epic}` or `null`; `null` itself when Jira has no such issue, the PR has no key, or `jira` is false |
 | `team` | its team, `{"id": "", "name": ""}` for none: see [Teams](#teams) |
 | `teamBy` | where `team` came from: `author` (`review_teams`), `ticket` (the issue's Team field), `""` for none |
 | `requested` | a request for your review stands, of you or of a GitHub team of yours (not on your own PRs) |
@@ -74,6 +77,8 @@ A PR's fields:
 | `participating` | you reviewed it or commented on it |
 | `section` | where it goes, below; `merged` for a row of the answer's `merged` list |
 | `merged` | when it merged, `""` for an open PR |
+| `closed` | when it closed without merging, `""` otherwise |
+| `reviews` | the latest review of each reviewer but you and its author, the oldest first: `{login, bot, state, at}`, `state` `APPROVED`, `CHANGES_REQUESTED` or `COMMENTED` (pending and dismissed ones left out); `[]` for none |
 
 ### Sections
 
@@ -98,10 +103,28 @@ A request that came after your latest review (`reRequested`) takes a PR you appr
 
 A fetch pages through one read-only `gh api graphql` search of every open PR of the orgs (`is:pr is:open archived:false org:…`, the latest updated first), 100 PRs a page and 5 pages at most, stopping early once GitHub's budget is low. The orgs are `review_orgs`, else the owners of the PRs the ledger records, as Today's PR inbox searches; with neither nothing but the PRs that ask for your review is listed, never all of GitHub's. Its first call also searches the PRs that ask for your review (`review-requested:@me`, from any org, with the times of the requests) and those you commented on (`commenter:@me`), and the first 50 PRs of others you reviewed that merged since the day 14 days back, in UTC, from any org, the latest updated first (`is:pr is:merged reviewed-by:@me -author:@me merged:>=<date> sort:updated-desc`), the answer's `merged`. A PR both open searches find is listed once. The merged PRs' sizes and checks are read as the open ones' are. The searches read only what GitHub answers fast: what it computes from git, each PR's size (`additions`, `deletions`, `files`) and its head commit's checks (`ci`), is read by the PRs' node IDs, 25 PRs a call, each page's while the next page is searched, the calls at once in the gh slots, since 100 PRs with them in one search outlast GitHub's 10 s and answer 502. A call that fails is tried again in halves; a half that fails too fails the fetch.
 
-Then Jira: the keys found go to twg in queries of 50, `key in (…)` for each issue's summary, status and Team field (`jira_fields.team`). Jira refusing a query for a key it does not know, or that you may not see (`… does not exist for field 'key'`), drops the keys it names and queries the rest again, or, naming none, queries each half, down to single keys; a key Jira has no issue for is of no team. Any other failure stops the reads and is answered as `jiraError`. What Jira said of a key, its miss too, is kept an hour, so a refresh within it asks Jira only of the new keys; `?fresh=1` refetches GitHub, not the teams.
+Then Jira: the keys found go to twg in queries of 50, `key in (…)` for each issue's summary, status, type, parent and Team field (`jira_fields.team`), and its Epic Link (`jira_fields.epic_link`) where a site still has it, which stands for a parent; then the parents that are no epic (a sub-task's story) are read the same way for their own parent, the ticket's epic, kept as the keys are. Jira refusing a query for a key it does not know, or that you may not see (`… does not exist for field 'key'`), drops the keys it names and queries the rest again, or, naming none, queries each half, down to single keys; a key Jira has no issue for is of no team. Any other failure stops the reads and is answered as `jiraError`. What Jira said of a key, its miss too, is kept an hour, so a refresh within it asks Jira only of the new keys; `?fresh=1` refetches GitHub, not the teams.
 
 The answer is served as the inbox serves its own: at once from what is kept, fetched again in the background once older than 5 minutes (30 s after a failure); a first request with nothing kept waits up to 12 s, `?fresh=1` up to 30 s (a fetch of 500 PRs takes about half a minute, so either may answer `refreshing: true` and the rows kept, or none), and fetches again no sooner than 20 s after the last fetch began. With fewer than 500 points of GitHub's budget left until it resets, nothing fetches. gh runs as the inbox runs it, through the ticket routes' login shell and slots. The last good answer is kept in `<cache dir>/workbench/reviewlist.json` ([history.md](history.md#reviews-list)) and served after a restart until it is fetched again. While GitHub is off the list is empty and nothing fetches.
 
+### Merged PRs of the board's tickets, and the PRs its spaces hold: `GET /api/prs/reviews/extra`
+
+`GET /api/prs/reviews/extra?keys=K1,K2&urls=U1,U2` (`reviewextra.go`) answers what the review board asks after beside the list: `{prs, error}`, `prs` rows as in `prs` above, each once. For each Jira key (80 at most), the merged PRs of the orgs whose ticket it is, whoever reviewed them: a search per 6 keys (`is:pr is:merged org:… "K1" OR "K2" …`, GitHub taking five ORs; 40 PRs a search, its fuzzy matches dropped as their ticket is another); for each pull request link (40 at most) that PR as it is now, `resource(url:)`, merged, closed or still open. Several searches and links go in one GraphQL call, each a typed variable; sizes, checks and reviews are read as the list's are, and each row takes its ticket and team as Jira last said of its key. What a key or link answered is kept 5 minutes, so asking again within them asks GitHub nothing; a call that fails answers what was kept and says why in `error`. A key that is not a Jira key, or a link that is not a pull request on GitHub, is refused (400). Rows are `section: "merged"` once merged or closed.
+
 ## The review board
 
-The Board's **Review** mode (with GitHub on, the switch leading the Board's header, ⌘K's Board: Review) lays the same answer out as your own review work, in lanes: **To review**, **Reviewing** (a review or PR space holds a PR of it), **Re-review** (you reviewed it and it was pushed to, or your review was asked for again), **Waiting on author**, **Approved** and **Merged** (the answer's `merged`, the PRs you reviewed merged in the last 14 days, newest first). A card is a ticket's PRs, a PR of no ticket its own, in the first of Re-review, Reviewing, To review, Waiting on author and Approved that a PR of it is in. It shows the PRs of Needs your review, Your team, Waiting on author and Approved, every PR you reviewed, a PR a space holds and a PR you tracked with the list's **Add to review board** (`reviews.tracked`, per browser); never your own, a draft only when it asks your review, a space holds it or you tracked it, and nothing the list's Dismiss hid until it changes. The team chips do not narrow it. A card opens its ticket's review space as the list's Open review workspace does, or shows the space that holds it, and runs the reviewer in a review space; **Remove from review board** untracks its PRs and dismisses those it shows anyway, as Dismiss does. It reads the list the view reads, with no fetch of its own, and `GET /api/askspaces` for the spaces. See [frontend.md › Review board](frontend.md) for the page's side.
+The Board's **Review** mode (with GitHub on: the switch leading the Board's header, R on the Dashboard, ⌘K's Board: Review) lays the answer out as your own review work, in lanes: **To review**, **Reviewing** (a review or PR space holds a PR of it), **Re-review** (you reviewed it and it was pushed to, or your review was asked for again), **Waiting on author**, **Approved** and **Merged** (the answer's `merged`, the PRs you reviewed merged in the last 14 days, newest first). A card is a ticket's PRs, a PR of no ticket its own, in the first of Re-review, Reviewing, To review, Waiting on author and Approved that a PR of it is in. Review counts the PRs that ask your review (`needs`, drafts and removed ones aside) on its badge.
+
+By default it shows the PRs of the `needs`, `team`, `waiting` and `approved` sections, every PR you reviewed, a PR a space holds and a PR you keep on it (`reviews.tracked`, per browser); never your own, a draft only when it asks your review, a space holds it or you keep it, and nothing removed from it until it changes. The bar over the lanes narrows or widens that, each filter kept per browser (`reviews.prefs`):
+
+- **Search** (/ on the board; Esc clears it, then leaves it): the cards whose PRs' key, ticket summary, parent's or epic's key or summary, title, `repo#n` or author hold what is typed, case aside; the Merged lane too.
+- **Team chips**: All, your team (pressed by default), every team seen and No team, each counting the open PRs it brings through the other filters. Your team's chip shows your team's PRs and every PR that concerns you whoever's team it is (asking your review, reviewed by you, held by a space or kept); another team's brings its open PRs onto the board; letting go of yours leaves only the teams pressed; All shows every team's.
+- **CI**: All, Pass or Fail, the open PRs' checks; the Merged lane is left be.
+- **Drafts**: every draft PR, not only those asking your review, held or kept.
+- **Card**: **Ticket** (the default) is a card per ticket; **Parent** puts a sub-task's PRs on its parent ticket's card (an epic is never a card), each PR row naming its sub-task, and Open review workspace makes the parent's review space with them all.
+- **Rows**: **None** (the default) is the lanes alone; **Epic** splits them into a row per epic, the one with the oldest card first, No epic last; **Team** into a row per team, yours first, the others by name, No team last. Each row's head folds it (`reviewboard.rowFolds`). Parent and Epic need Jira with its team field (`jira: true`).
+- While the search or CI narrows the board the bar says how many cards it shows of all, its ✕ (or Esc on the board) clearing both, and an empty lane says the filters hide its cards. **Show N removed PRs** brings back, dimmed, what Remove from review board took off.
+
+Each PR row counts who else reviewed it, by each one's latest review: approved (✓), asked for changes (✗) and commented, their names in the tooltip (a row from an answer before `reviews` existed shows GitHub's decision alone, unless your own review explains it). A merged PR says **merged** and how long ago, a closed one **closed**. Beside the list the board asks `GET /api/prs/reviews/extra` after its cards' keys and its spaces' links that the list has not, as they change and 2 minutes apart (Refresh at once): a ticket's merged PRs you did not review ride on its card, never making one, and a PR a review or PR space holds that merged or closed stays on the board in Merged (through the search box and your team's chip, and Remove from review board) until the space goes.
+
+A card opens its ticket's review space (`POST /api/askspaces {kind: "review", key, urls}`, every open PR of the ticket listed; a lone PR its PR space) or shows the space that holds it, and runs the reviewer in a review space. Its menu has **Keep on review board** for a card a team chip alone brings, which keeps its PRs once the chip is let go; **Remove from review board**, which stops keeping its PRs and removes those it shows anyway until they change (`reviews.dismissed`); and **Restore to review board** for a removed one. It reads `GET /api/prs/reviews` as it shows, every minute while it does (sooner while the server refetches), and once as the Dashboard first shows for Review's count, and `GET /api/askspaces` for the spaces. See [frontend.md › Review board](frontend.md) for the page's side.

@@ -18,9 +18,8 @@
 // hand-offs on the real Board (palettework.html and paletteworkcases.js), and F1 on the real Monaco:
 // Monaco's own keys in its list, the Compare dialog keeping F1 (paletteeditor.html and
 // paletteeditorcases.js), the Queue view's Park and Resume (queue.html and queuecases.js), the
-// Reviews view's sections, filters, Dismiss, Open review workspace and Add to review board
-// (reviews.html and reviewscases.js), the Board's Review mode: its lanes, cards, spaces, folds and
-// menu (reviewboard.html and reviewboardcases.js), and Reword… of a draft review comment and Reword
+// Board's Review mode: its lanes, cards, spaces, folds, menu and its bar's search and filters
+// (reviewboard.html and reviewboardcases.js), and Reword… of a draft review comment and Reword
 // Reviewer Drafts… (reword.html and rewordcases.js), a ticket's space switched between the groups of
 // its stack (stacks.html, stackstub.js and stackscases.js) and a reload left on one of the groups
 // (stacksboot.html and stacksbootcases.js), and Break Up Changes: where it is offered, its dialog's
@@ -40,7 +39,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviews.html', 'reviewboard.html', 'reword.html', 'stacks.html', 'stacksboot.html', 'breakup.html', 'rounds.html', 'overview.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviewboard.html', 'reword.html', 'stacks.html', 'stacksboot.html', 'breakup.html', 'rounds.html', 'overview.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {

@@ -117,8 +117,8 @@ type config struct {
 	TicketCLI            string              `json:"ticket_cli,omitempty"`             // the ticket tool the dashboard runs to refresh and clean up tickets; "" for none
 	RefreshEvery         string              `json:"refresh_every,omitempty"`          // how often the dashboard refreshes in the background, e.g. "30m"; "" or "0" is never
 	GranularRepos        []string            `json:"granular_repos,omitzero"`          // the repos whose row in Pull in latest main starts on merge rather than rebase
-	ReviewOrgs           []string            `json:"review_orgs,omitzero"`             // the GitHub orgs whose open PRs the Reviews view lists; none is the orgs of the ledger's PRs
-	ReviewTeams          map[string][]string `json:"review_teams,omitzero"`            // the Reviews view's teams by their authors: a team (a Jira team's ID or ARI, or a name) and the GitHub logins whose PRs are its
+	ReviewOrgs           []string            `json:"review_orgs,omitzero"`             // the GitHub orgs whose open PRs the Board's Review mode lists; none is the orgs of the ledger's PRs
+	ReviewTeams          map[string][]string `json:"review_teams,omitzero"`            // the Review mode's teams by their authors: a team (a Jira team's ID or ARI, or a name) and the GitHub logins whose PRs are its
 
 	// The shell Workbench runs programs through, as a login shell: -lc, and -lic for those that read
 	// the shell's interactive files too.
@@ -1307,7 +1307,7 @@ func parseRepoList(key string, names []string) ([]string, error) {
 	return repos, nil
 }
 
-// reviewOrgs are the orgs the Reviews view searches, review_orgs, once each; none for the ledger's.
+// reviewOrgs are the orgs the Board's Review mode searches, review_orgs, once each; none for the ledger's.
 // loadConfig refuses a value parseReviewOrgs does not take; here it means none.
 func (c *config) reviewOrgs() []string {
 	orgs, err := parseReviewOrgs(c.ReviewOrgs)
