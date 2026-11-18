@@ -49,6 +49,12 @@
   const storedNav = () => { const v = store.get('ws.nav', 'tabs'); return NAVS.includes(v) ? v : 'tabs'; };
   let nav = storedNav(); // how the workspaces are navigated: one of NAVS
   let groups = G.clean(store.get('ws.groups', [])); // the workspace groups, wsgrouputil's
+  // BYS are what the Tabs, the Tree and the Grid group the workspaces by: the user's groups, or
+  // Jira's epics; ws.treeBy is where the Tree alone kept it before.
+  const BYS = ['groups', 'epic'];
+  const storedBy = () => (store.get('ws.groupBy', store.get('ws.treeBy', 'groups')) === 'epic' ? 'epic' : 'groups');
+  let groupBy = storedBy();
+  let epicShut = new Set([].concat(store.get('ws.epicShut', [])).filter(x => typeof x === 'string')); // the epic chips collapsed in the strip
   let recent = wsswitchutil.clean(store.get('ws.recent', [])); // the tabs shown, most recent first: Alt+Tab's order (wsswitch.js)
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
@@ -150,7 +156,7 @@
     // The Grid's strip holds the current workspace's tab alone: the others are the Grid's cards
     const html = nav === 'grid'
       ? (current && tab(current) ? tabHTML(tab(current)) : '')
-      : G.layout(tabs.map(t => t.path), groups, shown).map(it => (it.chip ? chipHTML(it.chip, it.paths) : tabHTML(tab(it.path), it))).join('');
+      : stripLayout().map(it => (it.chip ? chipHTML(it.chip, it.paths) : tabHTML(tab(it.path), it))).join('');
     if (html !== lastHTML) {
       const left = strip.scrollLeft;
       strip.innerHTML = lastHTML = html;
@@ -167,6 +173,29 @@
     }
     syncOverflow();
   }
+
+  // epicGroups are the strip's groups while it groups by epic: one per epic with a tab, as
+  // wsgrouputil's groups are ({id 'e:<KEY>', name, color, collapsed, paths}, with its epic), its
+  // tabs in the strip's order, a sub-task's right after its story's; null while it groups by the
+  // user's groups, or before the cards (overview.js) can be had.
+  function epicGroups() {
+    if (groupBy !== 'epic' || !CB.overview) return null;
+    const at = new Map(CB.overview.cards().map(c => [c.path, c]));
+    const cs = tabs.map(t => at.get(t.path)).filter(Boolean);
+    return overviewutil.epicSections(cs, dash, new Set(), '', { keepOrder: true }).filter(s => s.epic)
+      .map(s => ({ id: s.id, name: s.name, color: s.epic.color, collapsed: epicShut.has(s.id), paths: s.cards.map(c => c.path), epic: s.epic }));
+  }
+
+  // stripLayout is what the strip draws (wsgrouputil.layout): the tabs in their groups, or by epic
+  // each epic's tabs together behind its chip where its first tab is, the others in their places.
+  function stripLayout() {
+    const eg = epicGroups();
+    if (!eg) return G.layout(tabs.map(t => t.path), groups, shown);
+    return G.layout(G.together(tabs.map(t => t.path), eg, p => p), eg, shown);
+  }
+
+  // gcAttr colours a group's chip and tabs: a group's colour by name, an epic's tint as it is.
+  const gcAttr = c => (String(c).startsWith('#') ? ` style="--gc: ${esc(c)}"` : ` data-gc="${esc(c)}"`);
 
   // tabsNeedingYou counts the Grid's cards whose sessions wait on you, or are at your turn: the
   // Workspaces button's badge.
@@ -194,7 +223,7 @@
     if (at.group) cls.push('ws-ingroup');
     if (at.last) cls.push('ws-glast');
     if (at.hidden) cls.push('ws-hidden');
-    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}"${at.group ? ` data-gc="${at.group.color}"` : ''} title="${esc(tip(t, st, title, n))}">`
+    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}"${at.group ? gcAttr(at.group.color) : ''} title="${esc(tip(t, st, title, n))}">`
       + (st ? `<span class="ws-dot ${st}"></span>` : '')
       + `<span class="ws-name">${esc(t.key || t.name)}</span>`
       + (t.state === 'open' ? stackChip(t) : '')
@@ -210,8 +239,9 @@
   function chipHTML(g, paths) {
     const st = loaded ? wbutil.aggregate(paths.map(p => tab(p)).filter(Boolean).map(statusOf)) : '';
     const n = paths.length;
-    const title = `${g.name}: ${n} tab${n === 1 ? '' : 's'}${st ? `, sessions ${st === 'turn' ? 'your turn' : st}` : ''}\nClick to ${g.collapsed ? 'expand' : 'collapse'}; right-click to rename, recolour or ungroup`;
-    return `<div class="ws-gchip${g.collapsed ? ' shut' : ''}" data-gchip="${g.id}" data-gc="${g.color}" title="${esc(title)}">`
+    const name = g.epic ? `Epic ${g.name}${g.epic.summary ? `: ${g.epic.summary}` : ''}` : g.name;
+    const title = `${name}: ${n} tab${n === 1 ? '' : 's'}${st ? `, sessions ${st === 'turn' ? 'your turn' : st}` : ''}${g.epic && g.epic.progress ? `, ${g.epic.progress.tip.toLowerCase()}` : ''}\nClick to ${g.collapsed ? 'expand' : 'collapse'}; right-click ${g.epic ? 'for its details' : 'to rename, recolour or ungroup'}`;
+    return `<div class="ws-gchip${g.collapsed ? ' shut' : ''}${g.epic ? ' epic' : ''}" data-gchip="${esc(g.id)}"${gcAttr(g.color)} title="${esc(title)}">`
       + `<span class="ws-gname">${esc(g.name)}</span>`
       + (g.collapsed ? `${st ? `<span class="ws-dot ${st}"></span>` : ''}<span class="ws-gcount">${n}</span>` : '')
       + '</div>';
@@ -568,11 +598,55 @@
     applyNav();
   }
 
-  // navOrder is the order Ctrl+Alt+[ and ] step through: the Dashboard, then the strip's tabs, the
-  // Tree's rows or the Grid's cards.
+  // navOrder is the order Ctrl+Alt+[ and ] step through: the Dashboard, then the strip's tabs (by
+  // epic, as the strip shows them), the Tree's rows or the Grid's cards.
   function navOrder() {
-    const shownOrder = nav === 'tree' && CB.wsTree ? CB.wsTree.order() : nav === 'grid' && CB.overview ? CB.overview.order() : null;
+    const shownOrder = nav === 'tree' && CB.wsTree ? CB.wsTree.order() : nav === 'grid' && CB.overview ? CB.overview.order()
+      : groupBy === 'epic' ? stripLayout().filter(it => it.path).map(it => it.path) : null;
     return [DASH, ...(Array.isArray(shownOrder) ? shownOrder : open.map(t => t.path))];
+  }
+
+  // setGroupBy picks what the Tabs, the Tree and the Grid group the workspaces by, kept for the next
+  // page and the other tabs; cb:ws-groupby tells them.
+  function setGroupBy(v) {
+    if (!BYS.includes(v) || v === groupBy) return;
+    groupBy = v;
+    store.set('ws.groupBy', groupBy);
+    applyGroupBy();
+  }
+
+  function applyGroupBy() {
+    lastHTML = '';
+    render();
+    emit('ws-groupby', { by: groupBy });
+  }
+
+  // groupByItem is the menu item switching the strip to the other grouping.
+  const groupByItem = () => (groupBy === 'epic'
+    ? { html: mi('', 'Group Tabs by My Groups'), title: 'Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('groups'); } }
+    : { html: mi('', 'Group Tabs by Epic'), title: 'Each Jira epic\'s tabs behind its chip, a sub-task after its story; Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('epic'); } });
+
+  // toggleEpic collapses or expands an epic's chip, kept for the next page.
+  function toggleEpic(id) {
+    if (epicShut.has(id)) epicShut.delete(id); else epicShut.add(id);
+    store.set('ws.epicShut', [...epicShut]);
+    lastHTML = '';
+    render();
+  }
+
+  // epicChipMenu is an epic chip's right-click menu.
+  function epicChipMenu(el) {
+    const g = (epicGroups() || []).find(x => x.id === el.dataset.gchip);
+    if (!g) return;
+    const key = g.epic.key, tabbed = open.map(t => t.path).filter(p => g.paths.includes(p));
+    showMenu(el, [
+      { html: mi('', 'Details…'), title: 'The epic\'s details and children, over the board', action: () => { activate(DASH); callOut('dash', 'details', key); } },
+      ...(g.epic.url ? [{ html: mi('', 'Open in Jira'), action: () => { window.open(g.epic.url, '_blank', 'noopener'); } }] : []),
+      { html: mi('', g.collapsed ? 'Expand' : 'Collapse'), title: 'Click the chip to do the same', action: () => toggleEpic(g.id) },
+      'sep',
+      { html: mi('', 'Close Epic\'s Tabs'), title: 'Their sessions keep running', action: () => closeTabs(tabbed, null) },
+      'sep', groupByItem(),
+    ]);
   }
 
   // stepNav shows the next (dir 1) or previous (-1) of navOrder, opening a workspace without a tab.
@@ -813,6 +887,7 @@
       'sep',
       { html: mi('', 'Close Group\'s Tabs'), title: 'Their sessions keep running; the group stays', action: () => closeTabs(tabbed, null) },
       { html: mi('', 'Ungroup'), title: 'The group goes; its workspaces stay', action: () => { saveGroups(G.remove(groups, g.id)); } },
+      'sep', groupByItem(),
     ]);
   }
 
@@ -890,13 +965,14 @@
   strip.addEventListener('mousedown', e => {
     const chip = e.target.closest('.ws-gchip');
     if (!chip || e.button !== 0) return;
+    if (chip.dataset.gchip.startsWith('e:')) { toggleEpic(chip.dataset.gchip); return; }
     const g = G.byId(groups, chip.dataset.gchip);
     if (g) saveGroups(G.setCollapsed(groups, g.id, !g.collapsed));
   });
   bar.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
   bar.addEventListener('contextmenu', e => {
     const chip = e.target.closest('.ws-gchip');
-    if (chip) { e.preventDefault(); chipMenu(chip); return; }
+    if (chip) { e.preventDefault(); if (chip.dataset.gchip.startsWith('e:')) epicChipMenu(chip); else chipMenu(chip); return; }
     const el = e.target.closest('.ws-tab');
     if (!el || cover(el.dataset.ws)) return;
     e.preventDefault();
@@ -909,6 +985,7 @@
   $('.ws-gear', bar).addEventListener('click', () => callOut('settings', 'open'));
   gridBtn.addEventListener('click', () => callOut('overview', 'toggle'));
   addEventListener('storage', e => { if (e.key === 'cb.ws.nav' && storedNav() !== nav) { nav = storedNav(); applyNav(); } }); // picked in another tab
+  addEventListener('storage', e => { if (e.key === 'cb.ws.groupBy' && storedBy() !== groupBy) { groupBy = storedBy(); applyGroupBy(); } });
   more.addEventListener('click', e => openTabsMenu(e.currentTarget));
   strip.addEventListener('click', e => {
     const chip = e.target.closest('.ws-stack'), el = chip && chip.closest('.ws-tab');
@@ -1110,6 +1187,11 @@
     NAVS: [...NAVS],
     nav: () => nav,
     setNav: mode => setNav(mode),
+    // BYS are what the workspaces may be grouped by; groupBy is the one picked, 'groups' or 'epic',
+    // setGroupBy picks another, which cb:ws-groupby tells.
+    BYS: [...BYS],
+    groupBy: () => groupBy,
+    setGroupBy: v => setGroupBy(v),
     // navigator shows the way to every workspace, as Ctrl+Alt+W does.
     navigator: () => navigator(),
     // addMenu shows the + menu below anchor: open a workspace, start a ticket session or a terminal.

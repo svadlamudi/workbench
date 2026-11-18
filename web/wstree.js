@@ -3,8 +3,9 @@
 // Settings has the workspaces navigated by the Tree (CB.ws.nav() 'tree'). Its head holds New Group,
 // the + menu, Settings and the fold button; then the Dashboard, a filter with its Group by switch,
 // and the open workspaces (the tabs the strip would show) in sections that fold open and shut: by
-// the user's groups (CB.ws.groups, wsgrouputil), then the ungrouped ones, or by Jira epic (ws.treeBy
-// 'epic'; overviewutil.epicSections), a sub-task under its story. A row each: its state's dot, its
+// the user's groups (CB.ws.groups, wsgrouputil), then the ungrouped ones, or by Jira epic
+// (overviewutil.epicSections), a sub-task under its story, as CB.ws.groupBy has the Tabs, the Tree
+// and the Grid group them. A row each: its state's dot, its
 // name, its stack's chip, and what it was asked. A click opens a workspace; its ✕ (or a middle-click, or Delete) closes it, its
 // sessions running on, as closing a tab does; the + menu's Open Workspace brings it back. Dragging
 // a row moves it to a group, dragging a group's head reorders them; by epic Jira places them, so
@@ -15,7 +16,7 @@
   const CB = window.CB;
   const U = overviewutil;
   const el = $('#wsnav');
-  const STORE_SHUT = 'ws.treeShut', STORE_FOLD = 'ws.navShut', STORE_W = 'ws.navW', STORE_BY = 'ws.treeBy';
+  const STORE_SHUT = 'ws.treeShut', STORE_FOLD = 'ws.navShut', STORE_W = 'ws.navW';
   const WIDTH = 280, MIN_W = 200, MAX_W = 560;
   const TICK = 30000; // the "4m"s go stale this fast
 
@@ -35,7 +36,7 @@
   let text = '';
   let shut = new Set(store.get(STORE_SHUT, []).filter(x => typeof x === 'string')); // the folded sections, '' for Ungrouped
   let folded = store.get(STORE_FOLD, false) === true; // the pane folded to its rail
-  let by = store.get(STORE_BY, 'groups') === 'epic' ? 'epic' : 'groups'; // what the sections are
+  let by = CB.ws ? CB.ws.groupBy() : 'groups'; // what the sections are
   let lastBody = '', lastBadge = '', dragging = null, tickTimer = 0;
 
   const on = () => !!CB.ws && CB.ws.nav() === 'tree';
@@ -256,7 +257,8 @@
 
   const sectionMenu = (id, anchor) => (by === 'epic' ? epicMenu(id, anchor) : groupMenu(id, anchor));
 
-  // byMenu picks what the sections are: the user's groups or Jira's epics, kept for the next page.
+  // byMenu picks what the sections are, the user's groups or Jira's epics, for the Tabs and the Grid
+  // too (CB.ws.setGroupBy).
   function byMenu(anchor) {
     showMenu(anchor, Object.entries(BY).map(([id, b]) => ({
       html: `<span class="mcheck">${id === by ? '✓' : ''}</span><span>${esc(b.name)}</span><span class="msub">${esc(b.sub)}</span>`,
@@ -264,13 +266,7 @@
     })));
   }
 
-  function setBy(v) {
-    if (v === by) return;
-    by = v;
-    store.set(STORE_BY, by);
-    lastBody = '';
-    render();
-  }
+  const setBy = v => { if (CB.ws) CB.ws.setGroupBy(v); };
 
   function newGroup() {
     CB.ws.groups.edit(null, []).then(id => { if (id) { shut.delete(id); saveShut(); render(); } });
@@ -443,6 +439,7 @@
 
   for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes', 'workspace', 'dash']) CB.on(ev, () => render());
   CB.on('ws-nav', () => { layout(); tick(); });
+  CB.on('ws-groupby', d => { by = d && d.by === 'epic' ? 'epic' : 'groups'; lastBody = ''; render(); });
   document.addEventListener('visibilitychange', () => { if (on() && !document.hidden) { render(); tick(); } });
   addEventListener('storage', e => { if (e.key === 'cb.' + STORE_FOLD && on()) { folded = store.get(STORE_FOLD, false) === true; layout(); } });
 

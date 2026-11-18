@@ -6,7 +6,9 @@
 // A card per open workspace (the tabs the strip would show) tells what it was asked (its ticket's
 // title, its task's, else its Claude session's), where it is at (its sessions, its lane, Next), its
 // group, PRs, changed files and last activity; those waiting on you come first, and a filter and the
-// status chips narrow them. A click opens the workspace; its ✕ (or a middle-click) closes it, its
+// status chips narrow them. Its Group by button (CB.ws.groupBy, which the Tabs and the Tree follow
+// too) sections them by the user's groups, while there are any, or by Jira epic, then No epic and
+// Other, a sub-task's card after its story's and naming it. A click opens the workspace; its ✕ (or a middle-click) closes it, its
 // sessions running on, as closing a tab does; the + menu's Open Workspace brings it back.
 // overviewutil computes the cards; CB.overview.cards() gives them to the Workspaces button's badge
 // and the Tree (wstree.js) too.
@@ -43,12 +45,15 @@
         <div class="ov-title">${ICON_GRID}<span>Workspaces</span></div>
         <input class="ov-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /">
         <div class="ov-chips"></div>
+        <button class="ov-by" data-menu></button>
         <span class="ov-spacer"></span>
         <button class="ov-close" title="Close (Esc)" aria-label="Close">${ICON_X}</button>
       </div>
       <div class="ov-body"></div>
     </div>`;
-  const sheet = $('.ov-sheet', el), body = $('.ov-body', el), input = $('.ov-filter', el), chips = $('.ov-chips', el);
+  const sheet = $('.ov-sheet', el), body = $('.ov-body', el), input = $('.ov-filter', el), chips = $('.ov-chips', el), byBtn = $('.ov-by', el);
+  const BY = { groups: { label: 'Groups', name: 'My groups', sub: 'Drag workspaces into them' }, epic: { label: 'Epics', name: 'Epic', sub: 'From Jira, sub-tasks under their story' } };
+  const by = () => (CB.ws && CB.ws.groupBy() === 'epic' ? 'epic' : 'groups');
 
   // ---- data
 
@@ -79,6 +84,8 @@
     const n = U.tally(all, text);
     const chipsHTML = U.FILTERS.map(f => `<button class="ov-chip${f.id === filter ? ' on' : ''}" data-filter="${f.id}"${f.id === 'you' && n.you ? ' data-hot' : ''}>${esc(f.name)}<span>${n[f.id]}</span></button>`).join('');
     if (chipsHTML !== lastChips) chips.innerHTML = lastChips = chipsHTML;
+    byBtn.textContent = `${BY[by()].label} ▾`;
+    byBtn.title = `Grouped by ${BY[by()].name.toLowerCase()}: pick how to group the workspaces`;
     const html = gridHTML(all);
     if (html === lastBody) return;
     const f = document.activeElement && body.contains(document.activeElement) && document.activeElement.closest('.ov-card');
@@ -92,7 +99,7 @@
   const dot = st => (st ? `<span class="ws-dot ${st}"></span>` : '<span class="ws-dot none"></span>');
   const ASK_FROM = { session: 'The title of its Claude conversation', prompt: 'Its last prompt', ticket: 'Its ticket\'s title', task: 'Its task (TASK.md)', ask: 'What the space holds' };
 
-  function cardHTML(c, here) {
+  function cardHTML(c, here, sub = false) {
     const ask = c.ask ? `<div class="ov-ask${c.askFrom === 'prompt' ? ' prompt' : ''}" title="${esc(ASK_FROM[c.askFrom] || '')}">${esc(c.ask)}</div>` : '<div class="ov-ask none">Nothing asked yet</div>';
     const words = c.state === 'gone' ? 'No longer a project' : c.state === 'pending' && !c.sessions ? 'Being created' : c.words;
     const status = `<div class="ov-status"><span class="ov-words" data-st="${c.status}">${esc(words)}</span>${c.detail ? `<span class="ov-detail">${esc(c.detail)}</span>` : ''}${c.laneName ? `<span class="ov-lane" data-lane="${esc(c.lane)}">${esc(c.laneName)}</span>` : ''}</div>`;
@@ -103,6 +110,7 @@
     return `<div class="ov-card${c.state !== 'open' ? ' pending' : ''}${here ? ' current' : ''}" data-path="${esc(c.path)}" data-st="${c.status}" tabindex="0" title="${esc(tilde(c.path))}">`
       + `<button class="ov-cclose" data-act="close" title="Close (middle-click): its sessions keep running" aria-label="Close ${esc(c.name)}">${ICON_CLOSE}</button>`
       + `<div class="ov-top">${dot(c.status)}<span class="ov-key">${esc(c.name)}</span><span class="ov-kind" data-kind="${c.kind}">${esc(U.KINDS[c.kind])}</span>${here ? '<span class="ov-here" title="The workspace you are in">Current</span>' : ''}</div>`
+      + (sub && c.parent ? `<div class="ov-parent" title="${esc(`${c.parent.type || 'Parent'} ${c.parent.key}${c.parent.summary ? `: ${c.parent.summary}` : ''}`)}">↳ <b>${esc(c.parent.key)}</b> ${esc(c.parent.summary || '')}</div>` : '')
       + ask + status + next
       + `<div class="ov-foot">${group}<span class="ov-spacer"></span>${prs}${changed}${c.ago ? `<span class="ov-ago" title="Last activity">${esc(c.ago)}</span>` : ''}</div>`
       + '</div>';
@@ -110,10 +118,35 @@
 
   function gridHTML(all) {
     if (!all.length) return emptyHTML('No open workspaces', 'Open one, or start a ticket session, from the + in the strip.');
-    const shown = U.sort(all).filter(c => U.match(c, text, filter));
+    const shown = all.filter(c => U.match(c, text, filter));
     if (!shown.length) return emptyHTML('No workspace matches', 'Clear the filter, or pick All.');
     const here = CB.ws.current();
-    return `<div class="ov-grid">${shown.map(c => cardHTML(c, c.path === here)).join('')}</div>`;
+    const secs = sectionsOf(shown);
+    if (!secs) return `<div class="ov-grid">${U.sort(shown).map(c => cardHTML(c, c.path === here)).join('')}</div>`;
+    return secs.map(s => {
+      const need = s.summary.find(x => x.tone === 'waiting');
+      const e = s.epic;
+      const gc = e ? ` style="--gc: ${esc(e.color)}"` : s.color ? ` data-gc="${esc(s.color)}"` : '';
+      const head = `<div class="ov-shead">${gc ? '<i></i>' : ''}`
+        + (e ? `<button class="ov-skey" data-act="epic" data-key="${esc(e.key)}" title="${esc(`Epic ${e.key}${e.status ? ` (${e.status})` : ''}: its details and children, over the board`)}">${esc(s.name)}</button>` : `<span class="ov-sname">${esc(s.name)}</span>`)
+        + (s.title ? `<span class="ov-stitle">${esc(s.title)}</span>` : '')
+        + `<span class="ov-scount">${plural(s.cards.length, 'workspace')}</span>`
+        + (need ? `<span class="ov-sneed">${esc(need.text)}</span>` : '')
+        + (e && e.progress ? `<span class="ov-sprog" title="${esc(e.progress.tip)}"><span style="width:${e.progress.pct}%"></span></span><span class="ov-scount">${esc(e.progress.text)} done</span>` : '')
+        + '</div>';
+      return `<section class="ov-sec${s.group || e ? '' : ' loose'}"${gc}>${head}<div class="ov-grid">${s.items.map(i => cardHTML(i.card, i.card.path === here, i.depth > 0)).join('')}</div></section>`;
+    }).join('');
+  }
+
+  // sectionsOf are the Grid's sections of the cards shown, as the Tree has them: by epic
+  // (overviewutil.epicSections, the story heads left out: a sub-task's card names its story), or by
+  // the user's groups, those with a card shown, then Ungrouped; null for one grid, by groups while
+  // there are none. Each: {name, title, epic, group, color, cards, items: [{card, depth}], summary}.
+  function sectionsOf(cs) {
+    if (by() === 'epic') return U.epicSections(cs, CB.ws.dashData()).map(s => ({ ...s, items: s.items.filter(i => i.card) }));
+    const groups = CB.ws.groups.list();
+    if (!groups.length) return null;
+    return U.sections(cs, groups).filter(s => s.cards.length).map(s => ({ ...s, title: '', epic: null, items: s.cards.map(card => ({ card, depth: 0 })) }));
   }
 
   const emptyHTML = (title, sub) => `<div class="ov-empty"><div>${esc(title)}</div><div class="ov-empty-sub">${esc(sub)}</div></div>`;
@@ -145,6 +178,15 @@
       'sep', { html: '<span class="mcheck"></span><span>Close</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => closePath(path) }]);
   }
 
+  // byMenu picks what the Grid, the Tabs and the Tree group the workspaces by (CB.ws.setGroupBy).
+  function byMenu(anchor) {
+    showMenu(anchor, Object.entries(BY).map(([id, b]) => ({
+      html: `<span class="mcheck">${id === by() ? '✓' : ''}</span><span>${esc(b.name)}</span><span class="msub">${esc(b.sub)}</span>`,
+      action: () => { CB.ws.setGroupBy(id); },
+    })));
+  }
+  byBtn.addEventListener('click', () => byMenu(byBtn));
+
   el.addEventListener('mousedown', e => { if (e.target === el && e.button === 0) { e.preventDefault(); hide(); } }); // beside the sheet
   $('.ov-close', el).addEventListener('click', () => hide());
   chips.addEventListener('click', e => {
@@ -163,6 +205,8 @@
   });
 
   body.addEventListener('click', e => {
+    const k = e.target.closest('[data-act="epic"]');
+    if (k) { hide(); CB.ws.showDashboard(); if (CB.dash) CB.dash.details(k.dataset.key); return; }
     const c = e.target.closest('.ov-card');
     if (!c) return;
     if (e.target.closest('[data-act="close"]')) { e.stopPropagation(); closePath(c.dataset.path); return; }
@@ -205,15 +249,24 @@
     if (e.key === 'Enter') { e.preventDefault(); openPath(at.dataset.path); return; }
     if (e.key === 'Delete') { e.preventDefault(); closePath(at.dataset.path); return; }
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); cardMenu(at); return; }
-    const items = [...body.querySelectorAll('.ov-card')], i = items.indexOf(at);
-    const cols = Math.max(1, getComputedStyle(at.parentElement).gridTemplateColumns.split(' ').length);
-    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
-    if (!step) return;
+    if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
     e.preventDefault();
-    if (e.key === 'ArrowUp' && i - cols < 0) { input.focus(); return; }
-    const n = items[Math.max(0, Math.min(items.length - 1, i + step))];
-    if (n) { n.focus(); n.scrollIntoView({ block: 'nearest' }); }
+    const items = [...body.querySelectorAll('.ov-card')], i = items.indexOf(at);
+    const n = e.key === 'ArrowRight' ? items[i + 1] : e.key === 'ArrowLeft' ? items[i - 1] : below(items, at, e.key === 'ArrowDown');
+    if (n) { n.focus(); n.scrollIntoView({ block: 'nearest' }); } else if (e.key === 'ArrowUp') input.focus();
   });
+
+  // below is the card of the next row down (or up) nearest at across, through the sections too; null
+  // at the last (or first) row.
+  function below(items, at, down) {
+    const r = at.getBoundingClientRect(), mid = r.left + r.width / 2;
+    const rows = items.map(n => ({ n, q: n.getBoundingClientRect() })).filter(({ q }) => (down ? q.top > r.top + 4 : q.top < r.top - 4));
+    if (!rows.length) return null;
+    const top = down ? Math.min(...rows.map(x => x.q.top)) : Math.max(...rows.map(x => x.q.top));
+    const row = rows.filter(x => Math.abs(x.q.top - top) < 4);
+    row.sort((a, b) => Math.abs(a.q.left + a.q.width / 2 - mid) - Math.abs(b.q.left + b.q.width / 2 - mid));
+    return row[0].n;
+  }
 
   // ---- show, hide
 
@@ -261,7 +314,7 @@
     emit('overview', { open: false });
   }
 
-  for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes']) CB.on(ev, () => { if (open) render(); });
+  for (const ev of ['dashboard', 'projects', 'ws-groups', 'ws-groupby', 'askspaces', 'changes']) CB.on(ev, () => { if (open) render(); });
   document.addEventListener('visibilitychange', () => { if (open && !document.hidden) { render(); tick(); } });
 
   CB.overview = {
@@ -273,6 +326,6 @@
     // cards are overviewutil's cards of every workspace, as the Grid shows them
     cards,
     // order is the paths of the cards in the Grid's order, unfiltered
-    order: () => U.sort(cards()).map(c => c.path),
+    order: () => { const cs = cards(), secs = CB.ws ? sectionsOf(cs) : null; return secs ? secs.flatMap(s => s.items.map(i => i.card.path)) : U.sort(cs).map(c => c.path); },
   };
 })();

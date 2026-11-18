@@ -59,7 +59,7 @@
       check('a click on the chip collapses the group, the tab shown staying, the chip counting', [strip(), CB.ws.groups.list()[0].collapsed], [['chip:Exports2', 'ACME-12 [g]', 'web (hidden) [g]', 'nt-tidy-docs', 'ACME-14'], true]);
       mouse($1('#wsbar .ws-gchip'), 'mousedown');
       $1('#wsbar .ws-gchip').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-      check('the chip\'s menu', menuRows().map(t => t.replace('▸', '')), ['Rename…', 'Colour', 'Collapse', 'Close Group\'s Tabs', 'Ungroup']);
+      check('the chip\'s menu', menuRows().map(t => t.replace('▸', '')), ['Rename…', 'Colour', 'Collapse', 'Close Group\'s Tabs', 'Ungroup', 'Group Tabs by Epic']);
       hideMenu();
       CB.ws.groups.unassign([P.web]);
       check('Remove from Group takes a tab out', strip(), ['chip:Exports', 'ACME-12 [g]', 'web', 'nt-tidy-docs', 'ACME-14']);
@@ -183,7 +183,7 @@
       byBtn.click();
       check('it offers your groups or Jira\'s epics', menuRows(), ['✓My groupsDrag workspaces into them', 'EpicFrom Jira, sub-tasks under their story']);
       $all('#menu .mi').find(m => m.textContent.startsWith('Epic')).click();
-      check('by epic: a section per epic, then Other; kept for the next page; no New Group', [tree(), byBtn.textContent, localStorage.getItem('cb.ws.treeBy'), newGroupShown()],
+      check('by epic: a section per epic, then Other; kept for the next page; no New Group', [tree(), byBtn.textContent, localStorage.getItem('cb.ws.groupBy'), newGroupShown()],
         [[['ACME-1', false, ['ACME-12', 'ACME-14']], ['Other', false, ['web', 'nt-tidy-docs']]], 'Epics ▾', '"epic"', false]);
       const eh = $1('#wsnav .wn-shead[data-sec="e:ACME-1"]');
       check('an epic\'s head: its tint, key, summary, count, who needs you and its children done', [!!eh.querySelector('.wn-swatch'), eh.querySelector('.wn-stitle').textContent, eh.querySelector('.wn-scount').textContent, eh.querySelector('.wn-sneed').textContent, eh.querySelector('.wn-sprog').textContent, /^#/.test(eh.parentNode.style.getPropertyValue('--gc').trim())],
@@ -206,7 +206,7 @@
       $1('#wsnav .wn-shead[data-sec="e:ACME-1"]').click();
       byBtn.click();
       $all('#menu .mi').find(m => m.textContent.startsWith('My groups')).click();
-      check('back to My groups: the groups again, and New Group', [tree().map(s => s[0]), newGroupShown(), localStorage.getItem('cb.ws.treeBy')], [['Exports', 'Ungrouped'], true, '"groups"']);
+      check('back to My groups: the groups again, and New Group', [tree().map(s => s[0]), newGroupShown(), localStorage.getItem('cb.ws.groupBy')], [['Exports', 'Ungrouped'], true, '"groups"']);
 
       const grip = $1('#wsnav .wn-resize'), x0 = grip.getBoundingClientRect().left + 3;
       mouse(grip, 'mousedown', { clientX: x0 });
@@ -254,6 +254,45 @@
       check('Settings back to Tabs: the strip again, the pane gone, the workspaces open in the Tree have tabs', [CB.ws.nav(), shown($1('#wsnav')), shown($1('#wsbar')), strip(), !!$1('.st-dialog')],
         ['tabs', false, true, ['nt-tidy-docs', 'chip:Exports', 'ACME-12 [g]', 'ACME-14', 'web'], false]);
       check('back to Tabs, the logo is the top bar\'s again', logos(), [true, false, false]);
+
+      // ---- grouped by epic: Settings, the strip and the Grid
+      $1('#wsbar .ws-gear').click();
+      await until(() => $1('.st-dialog'));
+      const bys = () => $all('.st-dialog .st-by').map(b => `${b.dataset.by}${b.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`);
+      check('Settings offers grouping by your groups or by epic', bys(), ['groups ✓', 'epic']);
+      $1('.st-dialog .st-by[data-by="epic"]').click();
+      check('picking Epic groups the strip by epic at once, kept for the next page', [CB.ws.groupBy(), localStorage.getItem('cb.ws.groupBy'), bys(), strip()],
+        ['epic', '"epic"', ['groups', 'epic ✓'], ['nt-tidy-docs', 'chip:ACME-1', 'ACME-12 [g]', 'ACME-14 [g]', 'web']]);
+      $1('.st-dialog .st-done').click();
+      const echip = () => $1('#wsbar .ws-gchip[data-gchip="e:ACME-1"]');
+      check('an epic\'s chip wears its tint and tells its summary', [/^#/.test(echip().style.getPropertyValue('--gc').trim()), echip().title.split('\n')[0]], [true, 'Epic ACME-1: Data portability: 2 tabs, sessions waiting, 2 of 5 children done']);
+      echip().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      check('a click on it collapses its tabs, kept for the next page', [echip().classList.contains('shut'), localStorage.getItem('cb.ws.epicShut'), $all('#wsbar .ws-tab.ws-hidden').length > 0], [true, '["e:ACME-1"]', true]);
+      echip().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      echip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      check('its menu: Details, Open in Jira, Collapse, Close, and back to your groups', menuRows(), ['Details…', 'Open in Jira', 'Collapse', 'Close Epic\'s Tabs', 'Group Tabs by My Groups']);
+      hideMenu();
+
+      CB.ws.setNav('grid');
+      CB.overview.show();
+      await until(() => $all('#overview .ov-card').length === 4);
+      const gsecs = () => $all('#overview .ov-sec').map(s => [s.querySelector('.ov-skey, .ov-sname').textContent, [...s.querySelectorAll('.ov-key')].map(k => k.textContent)]);
+      check('the Grid by epic: a section per epic, then Other', [gsecs(), $1('#overview .ov-by').textContent], [[['ACME-1', ['ACME-12', 'ACME-14']], ['Other', ['web', 'nt-tidy-docs']]], 'Epics ▾']);
+      check('an epic\'s head: its summary, who needs you, its children done; a sub-task\'s card names its story',
+        [$1('#overview .ov-stitle').textContent, $1('#overview .ov-sneed').textContent, !!$1('#overview .ov-sprog'), card('ACME-14').querySelector('.ov-parent').textContent, !!card('ACME-12').querySelector('.ov-parent')],
+        ['Data portability', '1 needs you', true, '↳ ACME-13 Key management', false]);
+      check('Ctrl+Alt+[ ] follow the Grid\'s sections', CB.overview.order(), [P.a12, P.a14, P.web, P.nt]);
+      card('ACME-12').focus();
+      key('ArrowDown', {}, card('ACME-12'));
+      check('Down goes to the next section\'s row', document.activeElement.dataset.path, P.web);
+      key('ArrowUp', {}, document.activeElement);
+      check('Up comes back', document.activeElement.dataset.path, P.a12);
+      $1('#overview .ov-by').click();
+      $all('#menu .mi').find(m => m.textContent.startsWith('My groups')).click();
+      await until(() => gsecs()[0] && gsecs()[0][0] === 'Exports');
+      check('by your groups the Grid has a section per group, then Ungrouped', [gsecs(), CB.ws.groupBy()], [[['Exports', ['ACME-12']], ['Ungrouped', ['web', 'nt-tidy-docs', 'ACME-14']]], 'groups']);
+      CB.overview.hide();
+      CB.ws.setNav('tabs');
       check('the page threw no error', ERRORS, []);
     } catch (err) { OUT.error = String((err && err.stack) || err); }
     OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;

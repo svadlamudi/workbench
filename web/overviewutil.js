@@ -211,7 +211,8 @@ const overviewutil = (() => {
   // summary), epic ({key, summary, status, url, color, progress}, null for No epic and Other),
   // cards (in the order shown), items ([{card, depth} | {parent, depth: 0}]), all, shut, summary}.
   // shut and text work as sections' do, an epic's key or summary matching keeping all its cards.
-  function epicSections(cs, dash, shut = new Set(), text = '') {
+  // keepOrder keeps the cards in the order given, as the strip's tabs are, in place of sorting them.
+  function epicSections(cs, dash, shut = new Set(), text = '', { keepOrder = false } = {}) {
     const du = D();
     const keys = du.epicKeys(dash), epics = new Map(list(dash && dash.epics).filter(e => e && e.key).map(e => [e.key, e]));
     const words = oneLine(text).toLowerCase().split(' ').filter(Boolean);
@@ -221,7 +222,7 @@ const overviewutil = (() => {
       const e = du.epicOf(c, keys) || (du.isEpic({ key: c.key, type: c.type }, keys) ? { key: c.key, summary: c.ask } : null);
       return e ? { id: EPIC_SEC + e.key, key: e.key, summary: e.summary } : { id: NO_EPIC };
     };
-    for (const c of sort(cs)) {
+    for (const c of keepOrder ? list(cs) : sort(cs)) {
       const at = secOf(c);
       if (!secs.has(at.id)) {
         const e = at.key ? epics.get(at.key) || {} : null;

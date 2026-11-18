@@ -142,6 +142,8 @@ test('epicSections: a section per epic by key, then No epic, then Other; sub-tas
   assert.deepStrictEqual(view(u.epicSections(cs, d, new Set(['e:PROJ-10']), 'billing')), [['e:PROJ-2', 'PROJ-2', ['PROJ-21'], 1]], 'an epic\'s summary keeps its section, unfolded');
   assert.deepStrictEqual(view(u.epicSections(cs, d, new Set(), 'upload')), [['e:PROJ-10', 'PROJ-10', ['^PROJ-13', '  PROJ-14', '  PROJ-15'], 5]], 'a story\'s summary finds its sub-tasks');
   assert.deepStrictEqual(u.epicSections([], d), []);
+  const kept = u.epicSections(cs, d, new Set(), '', { keepOrder: true }).find(s => s.id === 'e:PROJ-10');
+  assert.deepStrictEqual(kept.cards.map(c => c.key), ['PROJ-11', 'PROJ-12', 'PROJ-14', 'PROJ-15', 'PROJ-10'], 'keepOrder keeps the order given, as the strip\'s tabs are');
 });
 
 test('ago says how long ago in a word', () => {

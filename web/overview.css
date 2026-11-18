@@ -78,6 +78,8 @@
 .ov-chip.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-strong); }
 .ov-chip.on span { color: var(--text-dim); }
 .ov-chip[data-hot] span { color: var(--warn); font-weight: 600; }
+.ov-by { flex: none; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 13px; color: var(--text-dim); white-space: nowrap; }
+.ov-by:hover { color: var(--text); background: var(--hover); }
 .ov-close { flex: none; width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; color: var(--text-dim); }
 .ov-close:hover { background: var(--hover); color: var(--text); }
 .ov-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -85,6 +87,21 @@
 .ov-empty { display: grid; justify-items: center; gap: 6px; padding: 80px 16px; color: var(--text-dim); text-align: center; }
 .ov-empty > div:first-child { color: var(--text); font-size: 14px; }
 .ov-empty-sub { color: var(--text-dimmer); }
+/* the Grid's sections, by group or epic */
+.ov-sec + .ov-sec { margin-top: 22px; }
+.ov-shead { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0 2px 10px; }
+.ov-shead > i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--gc); }
+.ov-sname, .ov-skey { flex: none; font-weight: 600; color: var(--text-strong); white-space: nowrap; }
+.ov-sec.loose .ov-sname { color: var(--text-dim); font-weight: 500; }
+.ov-skey { padding: 0; cursor: pointer; }
+.ov-skey:hover { text-decoration: underline; }
+.ov-stitle { min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-scount { flex: none; color: var(--text-dimmer); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ov-sneed { flex: none; color: var(--warn); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ov-sprog { flex: none; width: 64px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--overlay) 12%, transparent); overflow: hidden; }
+.ov-sprog > span { display: block; height: 100%; background: var(--gc); }
+.ov-parent { margin-top: -4px; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-parent b { font-weight: 600; }
 /* the Grid's cards */
 .ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .ov-cclose { position: absolute; top: 8px; right: 8px; z-index: 1; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--text-dim); background: var(--card-hover); box-shadow: 0 0 0 1px var(--border-strong); opacity: 0; transition: opacity .1s; }
@@ -214,13 +231,13 @@
 .st-nav:hover { background: var(--hover); }
 .st-nav.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
 .st-nav.on svg { color: var(--accent); }
-.st-nav:focus-visible, .st-theme:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.st-themes { display: flex; flex-wrap: wrap; gap: 6px; }
-.st-theme { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
-.st-theme:hover { background: var(--hover); }
+.st-nav:focus-visible, .st-by:focus-visible, .st-theme:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.st-themes, .st-bys { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-theme, .st-by { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
+.st-theme:hover, .st-by:hover { background: var(--hover); }
 .st-radio { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-dimmer); }
-.st-theme.on { border-color: var(--accent); }
-.st-theme.on .st-radio { box-shadow: inset 0 0 0 3.5px var(--accent); }
+.st-theme.on, .st-by.on { border-color: var(--accent); }
+.st-theme.on .st-radio, .st-by.on .st-radio { box-shadow: inset 0 0 0 3.5px var(--accent); }
 @media (max-width: 520px) { .st-navs { grid-template-columns: 1fr; } }
 /* the palette dims from the strip down; with the Tree there is no strip, so it dims everything */
 #app.nav-tree ~ .pal-back { inset: 0; }
