@@ -165,6 +165,10 @@ type config struct {
 	// Whether Workbench writes the walkthrough of a ticket's changes itself once the ticket comes to
 	// await review without one (walkticket.go); nil is true.
 	AutoWalkthrough *bool `json:"auto_walkthrough,omitempty"`
+	// Whether a review round sent to a ticket's idle Claude session starts a conversation of its own,
+	// opened on the ticket operation's skill, in place of the conversation of the rounds before it
+	// (tickets.go deliverRound); nil is false.
+	FreshRounds *bool `json:"fresh_rounds,omitempty"`
 	// The dashboard's agent runs this argv prefix in place of claude, likewise, and asks claude for
 	// agent_model when it is set; so does the rewording of a review comment (reviewreword.go).
 	AgentCmd   []string `json:"agent_cmd,omitempty"`
@@ -926,6 +930,10 @@ func (c *config) write(data []byte) error {
 // autoWalkthrough reports whether Workbench writes the walkthrough of a ticket come to await review
 // itself: auto_walkthrough, true unless it is false.
 func (c *config) autoWalkthrough() bool { return c.AutoWalkthrough == nil || *c.AutoWalkthrough }
+
+// freshRounds reports whether a ticket's review round starts a conversation of its own: fresh_rounds,
+// false unless it is true.
+func (c *config) freshRounds() bool { return c.FreshRounds != nil && *c.FreshRounds }
 
 // walkthroughCmd is what the walkthrough generator runs as claude: walkthrough_cmd, else claude.
 func (c *config) walkthroughCmd() []string {

@@ -1736,6 +1736,64 @@ func (o *ticketOps) deliverPrompt(ctx context.Context, t ledgerTicket, prompt st
 	return name, submitStarted, false, nil, err
 }
 
+// deliverRound sends review round n's prompt into the ticket's Claude session as deliverPrompt does,
+// but in a conversation of its own when fresh_rounds asks for one (freshRoundPrompt): the ticket's
+// pane respawned on a new conversation opened on the ticket operation's skill, so that no round runs
+// on the context the rounds before it grew. It keeps the conversation it has where a new one would
+// stop something: Send Now (busyOK) into a claude at work, or a claude idle with a background shell,
+// agent or workflow running (roundStops). Without a pane of the ticket it starts a new conversation as
+// deliverPrompt would resume one, or as it starts one when fresh.
+func (o *ticketOps) deliverRound(ctx context.Context, t ledgerTicket, n int, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *submitConflict, err error) {
+	opening, ok := o.s.cfg.freshRoundPrompt(t.Key, n, prompt)
+	if !ok {
+		return o.deliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
+	}
+	panes, err := o.panes()
+	if err != nil {
+		return "", "", false, nil, err
+	}
+	var reg claudeRegistry
+	procs := reg.live(ctx, o.s.cfg.claudeSessionsDir(), o.now())
+	pane := ticketPane(panes, t.Key)
+	dir := o.s.cfg.ticketCwd()
+	switch {
+	case pane != nil && !pane.Dead:
+		p := paneProc(procs, pane, reg.parent)
+		if working, conflict = o.promptable(p, pane, busyOK); conflict != nil {
+			return "", "", false, conflict, nil
+		}
+		if working || o.roundStops(p) {
+			return o.deliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
+		}
+		if isDir(p.CWD) {
+			dir = p.CWD
+		}
+	case o.outsideClaude(procs, panes, t, reg.parent) != nil:
+		return o.deliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
+	default:
+		id, transcript := o.resumable(t, pane)
+		if id == "" && !fresh {
+			return "", "", false, &submitConflict{Reason: "no-session", Detail: "no conversation of " + t.Key + " to resume"}, nil
+		}
+		if d := conversationDir(transcript); isDir(d) {
+			dir = d
+		}
+	}
+	name, err = o.launchClaude(t.Key, pane, panes, dir, newUUID(), opening, cols, rows, false)
+	return name, submitStarted, false, nil, err
+}
+
+// roundStops reports whether a conversation of its own for a review round would stop what the idle
+// claude p still runs: a background shell, or the background agents or workflows its last turn left
+// running.
+func (o *ticketOps) roundStops(p *claudeProc) bool {
+	if p.Status == claudeShell {
+		return true
+	}
+	ti := o.transcriptOf(p.SessionID)
+	return ti != nil && ti.PendingAgents+ti.PendingWorkflows > 0
+}
+
 // promptable says whether the live claude p of a pane of the terminals takes a prompt typed now, or
 // why not (conflict): it has not registered yet, waits for an answer, or works. The pane's screen is
 // read afresh first: keys typed into a permission prompt, a question or a dialog it shows would
@@ -1971,7 +2029,11 @@ func (o *ticketOps) launchClaude(key string, pane *tmuxPane, panes []tmuxPane, d
 		if standIn {
 			tag = launchJSON(argv)
 		}
-		_, err := o.term.tmux.run(respawnCommands(name, dir, argv, id, tag)...)
+		cmds := respawnCommands(name, dir, argv, id, tag)
+		if !pane.Dead {
+			cmds[0] = slices.Insert(cmds[0], 1, "-k")
+		}
+		_, err := o.term.tmux.run(cmds...)
 		return name, err
 	}
 	if !isDir(dir) {

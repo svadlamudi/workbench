@@ -3,8 +3,8 @@
 // its strip button "Rounds: <n>", Alt+6). It shows the review's history from the state review.js keeps
 // (CB.reviews.state, GET /api/reviews): the drafts of the round being written, then a card per round
 // sent, newest first, with its verdict, who sent it, how it reached the agent, what it covered, its
-// summary, and its comments as they stand now (open, outdated or resolved; a click opens one where it
-// was written). A round's "Changes after this round" reads, as it unfolds, what changed in the code
+// summary, what came of it as the agent that took it recorded it, and its comments as they stand now
+// (open, outdated or resolved; a click opens one where it was written). A round's "Changes after this round" reads, as it unfolds, what changed in the code
 // from the round's snapshot to the next round's, or to the work tree now for the newest
 // (GET /api/reviews/rounds/changes): its files, a click on one showing that diff of rounds in the
 // Changes view (CB.roundView) and the file in the review tab, with the rounds' comments in place. The
@@ -204,13 +204,24 @@
     if (card.feedback) facts.push(`<button class="rd-link" data-rd="feedback" data-n="${card.n}" title="${h(card.feedback)}">${ICON.doc} ${card.kind === 'approved' ? 'Approval' : 'Feedback'} file</button>`);
     const error = st.error ? `<div class="rd-err rd-pad">Last try: ${h(st.error)}</div>` : '';
     const summary = card.summary ? markdown(card.summary) : '';
+    if (card.outcome) facts.push(`<span class="rd-dim" title="What came of the round, as the agent that took it recorded it, ${h(fullTime(card.outcome.at))}">outcome ${h(ago(card.outcome.at))}</span>`);
+    const outcome = outcomeHTML(card, !f.has('xo' + card.n));
     const cOn = f.has('c' + card.n), total = card.comments.length + card.missing;
     const commentsWord = card.kind === 'approved' ? 'Comments it resolved' : 'Comments';
     const comments = total ? `<div class="rd-sec${cOn ? ' on' : ''}"><div class="rd-sec-head" data-rd="fold" data-k="c${card.n}" tabindex="0"><span class="rd-chev">${ICON.chev}</span>`
       + `<span class="rd-sec-title">${commentsWord}</span><span class="rd-dim">${total.toLocaleString()}</span></div>`
       + (cOn ? `<div class="rd-cms">${card.comments.map(commentHTML).join('')}${card.missing ? `<div class="rd-dim rd-pad">${card.missing.toLocaleString()} resolved long ago, no longer kept here: the round's file has ${card.missing === 1 ? 'it' : 'them'}.</div>` : ''}</div>` : '')
       + '</div>' : '';
-    return `<section class="rd-card on">${head}<div class="rd-card-body"><div class="rd-facts">${facts.join('')}</div>${error}${summary}${comments}${changesHTML(ws, card, f)}</div></section>`;
+    return `<section class="rd-card on">${head}<div class="rd-card-body"><div class="rd-facts">${facts.join('')}</div>${error}${summary}${outcome}${comments}${changesHTML(ws, card, f)}</div></section>`;
+  }
+
+  // outcomeHTML is the section of what came of a round, shown unless folded (on): the agent's account
+  // of it, kept with the round by `workbench review KEY --round N --outcome`; none while it has none.
+  function outcomeHTML(card, on) {
+    if (!card.outcome) return '';
+    return `<div class="rd-sec rd-outcome${on ? ' on' : ''}"><div class="rd-sec-head" data-rd="fold" data-k="xo${card.n}" tabindex="0"><span class="rd-chev">${ICON.chev}</span>`
+      + '<span class="rd-sec-title">Outcome</span></div>'
+      + (on ? markdown(card.outcome.text) : '') + '</div>';
   }
 
   function render() {

@@ -516,6 +516,34 @@ func (c *config) reviewRound(k opKey, round, path string, ask feedbackAsk) (stri
 	return capOp("review_round", key, e.builtinReviewRound(round, path, ask), maxOpMessage)
 }
 
+// freshRoundPrompt opens the conversation round n of a ticket's review starts in (fresh_rounds): the
+// ticket operation's skill on the key, then freshRoundNote, then the round's own prompt. It is false
+// with fresh_rounds off, or a ticket operation that is no skill, which a new conversation needs to
+// know how the ticket is worked.
+func (c *config) freshRoundPrompt(key string, n int, round string) (string, bool) {
+	ops := c.operations()
+	if !c.freshRounds() || !ops.ticket.skill() || key == "" {
+		return "", false
+	}
+	return ops.ticket.skills[0] + " " + key + "\n\n" + freshRoundNote(c.workbenchCommand(), key, n) + "\n\n" + round, true
+}
+
+// freshRoundNote tells a conversation opened for round n of a ticket's review where the ticket stands:
+// in its docs, worktrees and ledger, and in what came of the rounds before, which `workbench review
+// KEY --rounds` lists (wb, how the session runs Workbench; "" leaves the commands out), and to keep
+// what came of this round with it.
+func freshRoundNote(wb, key string, n int) string {
+	note := "This is a fresh session for a review round of a ticket already under way: its work so far is in its docs, " +
+		"its worktrees and its ledger, not in this conversation. Pick it up where they leave it, without starting it over"
+	if wb == "" {
+		return note + ", then take this round:"
+	}
+	cmd := wb + " " + reviewCmdName + " " + key
+	return note + "; `" + cmd + " --rounds` lists the rounds before this one and what came of each. Once this round is done, keep " +
+		"what came of it with the round, `" + cmd + " --round " + strconv.Itoa(n) + " --outcome <file>`, Markdown naming each comment " +
+		"and what you did about it. Then take this round:"
+}
+
 // deferredReviewRound is the built-in round that hands its protocol to the Review rounds of the ticket
 // operation's skill, ticket, for a round before the hand-off too.
 func deferredReviewRound(ticket, key, round, path string, ask feedbackAsk) string {

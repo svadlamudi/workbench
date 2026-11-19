@@ -316,6 +316,10 @@ Duration. Default `20m`. How long generating a walkthrough may take, from `2m` t
 
 Boolean. Default `true`. Whether Workbench writes the walkthrough of a ticket's changes itself once it sees the ticket come to await review without a current one, for a ticket workflow that does not run `workbench walkthrough KEY --wait` ([contracts.md › Walkthroughs](contracts.md#walkthroughs)). It needs a ticket tool, the terminals and a config file.
 
+#### `fresh_rounds`
+
+Boolean. Default `false`. Whether a review round sent to a ticket's Claude session (your feedback, an agent's, or a round of PR feedback) starts a conversation of its own instead of going on in the one the rounds before it grew, which keeps a long-running ticket's context, and so its cost, from growing round after round. The ticket's pane is restarted on a new conversation opened with the ticket operation's skill, its key and a note that the work so far is in the ticket's docs, worktrees and ledger, that `workbench review KEY --rounds` lists the rounds before it and what came of each, and that what came of this one is kept with `workbench review KEY --round N --outcome <file>` ([contracts.md](contracts.md)), followed by the round's own prompt; the skill picks the ticket up from there. A claude still running something keeps its conversation, and the round is typed into it as without this setting: Send Now into a claude at work, or an idle claude with a background shell, agent or workflow running. A ticket whose claude exited gets a new conversation in place of a resumed one, in the directory the old one ran in. It needs a ticket operation that is a skill ([`operations`](#operations)); with any other, rounds go to the conversation the ticket has.
+
 #### `task_model`
 
 Model. Default `claude-haiku-5-5`. The model that tidies a task typed into Today's list, in one short call with no tools; Add Slack PRs reads a Slack message and reacts to it with it too ([`slack`](#slack)).

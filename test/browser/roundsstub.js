@@ -44,7 +44,8 @@
       line('c4', { status: 'draft', round: 0, start: 7, end: 7, body: 'Name this better.' }),
     ],
     rounds: [
-      { n: 1, verdict: 'changes', submitted: iso(now - 26 * hour), summary: 'First pass: **mostly fine**.', comments: ['c1'], feedback: SPACE + '/ticket-docs/ACME-12-feedback-1.md', delivered: 'typed', deliveredAt: iso(now - 26 * hour) },
+      { n: 1, verdict: 'changes', submitted: iso(now - 26 * hour), summary: 'First pass: **mostly fine**.', comments: ['c1'], feedback: SPACE + '/ticket-docs/ACME-12-feedback-1.md', delivered: 'typed', deliveredAt: iso(now - 26 * hour),
+        outcome: { text: '- `api/store.go:4`: **retried** with a loop.', at: iso(now - 25 * hour) } },
       { n: 2, verdict: 'changes', author: 'reviewer', submitted: iso(now - 2 * hour), summary: '', comments: ['c2', 'c3'], feedback: SPACE + '/ticket-docs/ACME-12-feedback-2.md',
         queuedAt: iso(now - 2 * hour), attempts: 1, lastError: 'claude is busy', snapshots: { api: 'a'.repeat(40) } },
     ],

@@ -322,3 +322,47 @@ func TestReviewCmdReviewSpace(t *testing.T) {
 		t.Errorf("a run from a PR's worktree: %+v\n%s", r, r.raw)
 	}
 }
+
+// --round N --outcome keeps what came of a round with it, and --rounds lists every round with its
+// outcome, as a conversation started for a later round reads them.
+func TestReviewCmdRoundOutcome(t *testing.T) {
+	e := newReviewEnv(t)
+	e.serveReviews(t)
+	e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "Hmm."})
+	if res := e.submit(t, map[string]any{"workspace": e.ws, "verdict": "changes", "summary": "One thing."}); res.Round != 1 {
+		t.Fatalf("submit: %+v", res)
+	}
+
+	outcome := "- web/main.go:6: changed the greeting.\n"
+	if r := e.reviewCmd(t, outcome, "DEMO-7", "--round", "1", "--outcome", "-"); r.code != reviewExitOK || r.out.Outcome != 1 {
+		t.Fatalf("--outcome: %+v", r)
+	}
+	r := e.reviewCmd(t, "", "DEMO-7", "--rounds")
+	if r.code != reviewExitOK || r.out.Rounds == nil || len(*r.out.Rounds) != 1 {
+		t.Fatalf("--rounds: %+v", r)
+	}
+	if got := (*r.out.Rounds)[0]; got.N != 1 || got.Verdict != verdictChanges || got.Summary != "One thing." || got.Outcome == nil ||
+		got.Outcome.Text != strings.TrimSpace(outcome) || got.Outcome.At.IsZero() || !strings.HasSuffix(got.Feedback, "DEMO-7-feedback-1.md") {
+		t.Errorf("round 1: %+v", got)
+	}
+	if got := roundOf(t, e.get(t, e.ws), 1).Outcome; got == nil || got.Text != strings.TrimSpace(outcome) {
+		t.Errorf("the review keeps %+v", got)
+	}
+
+	for _, tc := range []struct {
+		stdin string
+		args  []string
+		says  string
+	}{
+		{outcome, []string{"--round", "2", "--outcome", "-"}, "no round 2"},
+		{"  \n", []string{"--round", "1", "--outcome", "-"}, "the outcome is empty"},
+		{"", []string{"--round", "1"}, "--round and --outcome go together"},
+		{"", []string{"--outcome", "-"}, "--round and --outcome go together"},
+		{"", []string{"--round", "x", "--outcome", "-"}, "bad --round"},
+		{"", []string{"--round", "1", "--outcome", "-", "--comments", "-"}, "cannot both read stdin"},
+	} {
+		if r := e.reviewCmd(t, tc.stdin, append([]string{"DEMO-7"}, tc.args...)...); r.code != reviewExitRefused || !strings.Contains(r.out.Error, tc.says) {
+			t.Errorf("%q: %+v", tc.args, r)
+		}
+	}
+}

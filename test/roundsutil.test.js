@@ -159,3 +159,12 @@ test('the page loads the tab after reviewutil and with its pane, button and styl
   assert.ok(html.indexOf('src="rounds.js"') > html.indexOf('src="changes.js"'), 'after the review bar it opens from');
   assert.ok(html.indexOf('src="roundsutil.js"') < html.indexOf('src="changes.js"'), 'before the Changes view, whose round picker takes it');
 });
+
+test('a round carries what came of it once the agent that took it recorded it', () => {
+  const st = { ...STATE, rounds: [{ ...STATE.rounds[0], outcome: { text: '  - main.go:4: fixed.\n', at: '2026-11-10T11:00:00Z' } }, STATE.rounds[1]] };
+  const [two, one] = u.model(st).rounds;
+  assert.deepStrictEqual(one.outcome, { text: '- main.go:4: fixed.', at: Date.parse('2026-11-10T11:00:00Z') });
+  assert.strictEqual(two.outcome, null);
+  assert.strictEqual(u.outcomeOf({ outcome: { text: ' \n' } }), null, 'a blank outcome is none');
+  assert.deepStrictEqual(u.outcomeOf({ outcome: { text: 'Done.' } }), { text: 'Done.', at: 0 });
+});

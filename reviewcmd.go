@@ -4,7 +4,7 @@ package main
 
 // reviewcmd.go: `workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->]
 // [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]]
-// [--delete <id>[,<id>...] | --delete all]`, through
+// [--delete <id>[,<id>...] | --delete all] [--round <N> --outcome <file or ->] [--rounds]`, through
 // which an agent reviewing a workspace's changes, a reviewer running in a ticket's Claude session say,
 // leaves its comments in the running Workbench's review of the workspace, as the user leaves theirs,
 // and sends them to the agent at work as a round of its own (reviews.go): the same feedback files,
@@ -16,7 +16,10 @@ package main
 // carries half a set; resolves the comments --resolve names; deletes those --delete names, or every one
 // of the author's, open or resolved, with all, so a fresh review starts clean; sends the author's drafts as a round
 // asking for changes (--submit, POST /api/reviews/submit with the author), refused while the author
-// has none; and lists the workspace's comments not resolved, every author's (--open).
+// has none; keeps what came of round N, --outcome's Markdown, with the round (--round, POST
+// /api/reviews/rounds/outcome); lists the workspace's comments not resolved, every author's (--open);
+// and lists its rounds with what came of each (--rounds), which a conversation started for a later
+// round reads to know where the ticket stands.
 //
 // It prints one JSON object (reviewCmdOut) and exits 0 once all it was asked went through, a round
 // queued for an agent at work included; 1 when Workbench refused a request, or for bad input; 2 when
@@ -34,13 +37,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
 	reviewCmdName    = "review"
-	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]] [--delete <id>[,<id>...] | --delete all]"
+	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]] [--delete <id>[,<id>...] | --delete all] [--round <N> --outcome <file or ->] [--rounds]"
 	reviewCmdAuthor  = "reviewer"      // --author's default
 	reviewCmdTimeout = 5 * time.Minute // of a whole run: a submit waits for the workspace's first index
 	reviewCmdInput   = 4 << 20         // of --comments and --summary-file
@@ -71,7 +75,10 @@ type reviewCmdArgs struct {
 	target, author           string
 	comments                 string // a file, or - for stdin
 	summary, summaryFile     string
-	submit, open, hasSummary bool     // hasSummary: --summary given, empty or not
+	submit, open, hasSummary bool // hasSummary: --summary given, empty or not
+	rounds                   bool
+	round                    int      // the round --outcome is of
+	outcome                  string   // a file, or - for stdin
 	resolve, remove          []string // remove: --delete's ids, or all
 }
 
@@ -96,6 +103,8 @@ type reviewCmdOut struct {
 	Status    string              `json:"status,omitempty"` // the ticket's, once the round went out
 	Prompt    string              `json:"prompt,omitempty"`
 	Open      *[]reviewCmdComment `json:"open,omitempty"`
+	Outcome   int                 `json:"outcome,omitempty"` // the round whose outcome it kept
+	Rounds    *[]reviewCmdRound   `json:"rounds,omitempty"`
 	Error     string              `json:"error,omitempty"`
 	Index     *int                `json:"index,omitempty"` // the --comments element refused
 }
@@ -117,6 +126,19 @@ type reviewCmdComment struct {
 	Doc    string `json:"doc,omitempty"`
 }
 
+// reviewCmdRound is a round as --rounds lists it: its number, verdict, author ("" for the user's),
+// when it was sent, summary, feedback file, how it reached the agent, and what came of it.
+type reviewCmdRound struct {
+	N         int           `json:"n"`
+	Verdict   string        `json:"verdict"`
+	Author    string        `json:"author"`
+	Submitted time.Time     `json:"submitted"`
+	Summary   string        `json:"summary,omitempty"`
+	Feedback  string        `json:"feedback,omitempty"`
+	Delivered string        `json:"delivered,omitempty"`
+	Outcome   *roundOutcome `json:"outcome,omitempty"`
+}
+
 // parseReviewCmd reads the command's arguments, its options before or after the target, as `--name
 // value` or `--name=value`, with one dash or two.
 func parseReviewCmd(args []string) (reviewCmdArgs, error) {
@@ -130,11 +152,11 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 			continue
 		}
 		switch name {
-		case "h", "help", "submit", "open":
+		case "h", "help", "submit", "open", "rounds":
 			if joined {
 				return a, fmt.Errorf("--%s takes no value", name)
 			}
-		case "author", "comments", "summary", "summary-file", "resolve", "delete":
+		case "author", "comments", "summary", "summary-file", "resolve", "delete", "round", "outcome":
 			if !joined {
 				if i+1 == len(args) {
 					return a, fmt.Errorf("--%s needs a value", name)
@@ -152,6 +174,16 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 			a.submit = true
 		case "open":
 			a.open = true
+		case "rounds":
+			a.rounds = true
+		case "round":
+			n, err := strconv.Atoi(value)
+			if err != nil || n <= 0 {
+				return a, fmt.Errorf("bad --round %q: a round's number", value)
+			}
+			a.round = n
+		case "outcome":
+			a.outcome = value
 		case "author":
 			a.author = value
 		case "comments":
@@ -177,6 +209,10 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 		return a, errors.New("--summary or --summary-file, not both")
 	case (a.hasSummary || a.summaryFile != "") && !a.submit:
 		return a, errors.New("a summary goes with --submit")
+	case (a.round > 0) != (a.outcome != ""):
+		return a, errors.New("--round and --outcome go together")
+	case a.outcome == "-" && a.comments == "-":
+		return a, errors.New("--comments and --outcome cannot both read stdin")
 	}
 	a.target = targets[0]
 	return a, nil
@@ -211,6 +247,12 @@ func (c reviewCmd) run(args []string) int {
 	if a.summaryFile != "" {
 		if a.summary, err = readCmdInput(a.summaryFile, nil); err != nil {
 			return c.stop(out, reviewExitRefused, fmt.Errorf("--summary-file: %w", err))
+		}
+	}
+	outcome := ""
+	if a.outcome != "" {
+		if outcome, err = readCmdInput(a.outcome, c.in); err != nil {
+			return c.stop(out, reviewExitRefused, fmt.Errorf("--outcome: %w", err))
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reviewCmdTimeout)
@@ -259,18 +301,31 @@ func (c reviewCmd) run(args []string) int {
 		}
 		out.Deleted = append(out.Deleted, id)
 	}
+	if a.round > 0 {
+		body := map[string]any{"workspace": ws, "round": a.round, "outcome": outcome, "author": a.author}
+		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/rounds/outcome", body); err != nil || code != http.StatusOK {
+			return c.stop(out, reviewExitRefused, answerErr(fmt.Sprintf("the outcome of round %d", a.round), code, data, err))
+		}
+		out.Outcome = a.round
+	}
 	if a.submit {
 		if exit, err := c.submit(ctx, wc, ws, a, out); err != nil {
 			return c.stop(out, exit, err)
 		}
 	}
-	if a.open {
+	if a.open || a.rounds {
 		view, code, err := reviewCmdView(ctx, wc, ws)
 		if err != nil {
 			return c.stop(out, cmp.Or(code, reviewExitRefused), err)
 		}
-		open := openComments(view)
-		out.Open = &open
+		if a.open {
+			open := openComments(view)
+			out.Open = &open
+		}
+		if a.rounds {
+			rounds := roundList(view)
+			out.Rounds = &rounds
+		}
 	}
 	c.print(out)
 	return reviewExitOK
@@ -483,6 +538,16 @@ func conflictWords(c *submitConflict) string {
 		return "no reason given"
 	}
 	return strings.TrimSuffix(c.Reason+": "+c.Detail, ": ")
+}
+
+// roundList lists a review's rounds, oldest first, as --rounds prints them.
+func roundList(v reviewView) []reviewCmdRound {
+	rounds := make([]reviewCmdRound, len(v.Rounds))
+	for i, r := range v.Rounds {
+		rounds[i] = reviewCmdRound{N: r.N, Verdict: r.Verdict, Author: r.Author, Submitted: r.Submitted, Summary: r.Summary,
+			Feedback: r.Feedback, Delivered: r.Delivered, Outcome: r.Outcome}
+	}
+	return rounds
 }
 
 // openComments lists a review's comments not resolved, every author's, in the review's order.

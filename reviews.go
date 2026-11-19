@@ -214,6 +214,7 @@ func registerReviews(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/reviews/deliver", rv.handle(rv.handleDeliver))
 	mux.HandleFunc("GET /api/reviews/rounds/changes", rv.handle(rv.handleRoundChanges))
 	mux.HandleFunc("GET /api/reviews/rounds/file", rv.handle(rv.handleRoundFile))
+	mux.HandleFunc("POST /api/reviews/rounds/outcome", rv.handle(rv.handleOutcome))
 	mux.HandleFunc("POST /api/reviews/pr-feedback", rv.handle(rv.handlePRFeedback))
 	mux.HandleFunc("GET /api/reviews/github", rv.handle(rv.handleGitHubPlan))
 	mux.HandleFunc("POST /api/reviews/github", rv.handle(rv.handleGitHubPost))
@@ -327,6 +328,7 @@ type reviewRound struct {
 	PRFeedback  []string          `json:"prFeedback,omitempty"` // a round of PR feedback's: the ids of the GitHub threads, reviews and comments it sent
 	Snapshots   map[string]string `json:"snapshots,omitempty"`  // repo -> the commit of its work tree as the round went out (roundsnap.go)
 	SnapRefs    []snapRef         `json:"snapRefs,omitempty"`   // the refs keeping them, which a clean deletes
+	Outcome     *roundOutcome     `json:"outcome,omitempty"`    // what came of it, as the agent that took it records it (roundoutcome.go)
 }
 
 // queued reports whether a round waits for the dispatcher, or Send Now, to send it.
@@ -1335,8 +1337,9 @@ type reviewRequest struct {
 	Base      string            `json:"base"`
 	Cols      int               `json:"cols"`
 	Rows      int               `json:"rows"`
-	IDs       []string          `json:"ids"` // the PR feedback items Send to agent sends
-	PRs       []string          `json:"prs"` // the PRs those items are of, which Send to agent reads alone
+	IDs       []string          `json:"ids"`     // the PR feedback items Send to agent sends
+	PRs       []string          `json:"prs"`     // the PRs those items are of, which Send to agent reads alone
+	Outcome   string            `json:"outcome"` // what came of a round (roundoutcome.go)
 
 	// Rewording's (reviewreword.go): how to reword the draft id names
 	Instruction string `json:"instruction"`
@@ -2180,8 +2183,8 @@ func (rv *reviews) firstQueued(ws string) (reviewRound, []int) {
 	return r.Rounds[r.roundAt(ns[0])], ns
 }
 
-// send sends a recorded round's prompt now: into a ticket's Claude session as deliverPrompt reaches
-// it (a new conversation only when fresh), else into the workspace's idle claude terminal. wait (the
+// send sends a recorded round's prompt now: into a ticket's Claude session as deliverRound reaches
+// it (a new conversation only when fresh, or fresh_rounds asks for one), else into the workspace's idle claude terminal. wait (the
 // dispatcher and a submit; not Send Now) holds the prompt back while claude works, and passes over a
 // terminal someone typed into within rv.quiet, so a prompt never lands in text typed but not sent
 // yet; without it a claude at work takes the prompt too (working), Claude Code running it once its
@@ -2229,7 +2232,7 @@ func (rv *reviews) send(ctx context.Context, o *ticketOps, ws string, t ledgerTi
 			conflict, err = rv.typedLately(o, t.Key)
 		}
 		if conflict == nil && err == nil {
-			name, mode, working, conflict, err = o.deliverPrompt(ctx, t, res.Prompt, fresh, !wait, cols, rows)
+			name, mode, working, conflict, err = o.deliverRound(ctx, t, round.N, res.Prompt, fresh, !wait, cols, rows)
 		}
 	default:
 		if name, working, conflict, err = rv.typeIntoIdleClaude(ctx, o, ws, res.Prompt, wait); name != "" {
@@ -2743,7 +2746,7 @@ func (rv *reviews) dispatchOnce(ctx context.Context) {
 
 // dispatchTo sends a workspace's oldest queued round once its agent can take it: a ticket's Claude
 // session idle and its terminal quiet for rv.quiet, or exited, to be resumed, never a new
-// conversation; outside a ticket, the workspace's idle and quiet claude terminal. A round that
+// conversation but the round's own under fresh_rounds (deliverRound); outside a ticket, the workspace's idle and quiet claude terminal. A round that
 // failed to go out is tried again after retryDelay. A workspace of no ticket whose claude terminals
 // are all gone has nowhere to send it: it, and so each queued round in turn, is left for the user
 // to paste. It skips a workspace whose round a submit is sending.

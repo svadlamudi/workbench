@@ -2,8 +2,9 @@
 // roundscases.js: the browser test of the review's rounds, run in rounds.html (run.mjs). The Rounds
 // tab: the strip offers it once the review loads, titled with its rounds; shown, it lists the drafts,
 // then the rounds newest first, the newest unfolded with how it went, its comments as they stand and
-// the changes after it, read as it shows; a comment opens where it was written; an older round unfolds,
-// saying it has no snapshot; the Changes view's round text opens the tab; Alt+6 hides it. The
+// the changes after it, read as it shows; a comment opens where it was written; an older round
+// unfolds, saying it has no snapshot, with what came of it, which folds; the Changes view's round text
+// opens the tab; Alt+6 hides it. The
 // Changes view's round picker: it offers the rounds with snapshots; a round picked lists its files;
 // one opens in the review tab as the two rounds hold it, read-only, the round's comment in place;
 // Working changes goes back; a file of the Rounds tab shows its round in the Changes view. It writes
@@ -53,6 +54,15 @@
       check('an older round unfolds: sent, its summary, its resolved comment, no snapshot',
         [words(one.querySelector('.rd-state')).replace(/ · .*/, ''), words(one.querySelector('.rd-md')), words(one.querySelector('.rd-cm .rd-st')), words(one.querySelector('.rd-sec:last-child .rd-dim'))],
         ['Typed into the session', 'First pass: mostly fine.', 'Resolved', 'No snapshot: the round went out before Workbench kept one']);
+
+      const outcome = () => qa('#rpRounds .rd-card')[2].querySelector('.rd-outcome');
+      check('it shows what came of it, unfolded, and says when it was recorded',
+        [outcome().classList.contains('on'), words(outcome().querySelector('.rd-md')), !!outcome().querySelector('.rd-md strong'), qa('#rpRounds .rd-card')[2].querySelector('.rd-facts').textContent.includes('outcome')],
+        [true, 'api/store.go:4: retried with a loop.', true, true]);
+      check('a round with no outcome has no Outcome section', !!qa('#rpRounds .rd-card')[1].querySelector('.rd-outcome'), false);
+      outcome().querySelector('.rd-sec-head').click();
+      await until(() => !outcome().classList.contains('on'));
+      check('the Outcome folds', [outcome().classList.contains('on'), !!outcome().querySelector('.rd-md')], [false, false]);
 
       CB.rp.hide();
       CB.emit('reviews', { workspace: SPACE });

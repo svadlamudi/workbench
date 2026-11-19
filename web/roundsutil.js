@@ -1,7 +1,7 @@
 'use strict';
 // roundsutil.js: the pure helpers of the Rounds tab (rounds.js): a workspace's review rounds as cards,
 // newest first, each with its verdict, who sent it, how it reached the agent, what it covered, its
-// summary and its comments as they stand now; the drafts of the round being written; and the code a
+// summary, its comments as they stand now and what came of it; the drafts of the round being written; and the code a
 // round's snapshot and the next one's tell apart (GET /api/reviews/rounds/changes), as rows of a
 // unified diff.
 
@@ -47,6 +47,13 @@ const roundsutil = (() => {
     statusLabel: c.status === 'submitted' ? 'Open' : R.statusLabel(c.status), author: R.authorLabel(c), file: R.isLines(c) ? c.file : '', comment: c,
   });
 
+  // outcomeOf is what came of a round, as the agent that took it recorded it (roundoutcome.go): its
+  // Markdown and when; null while none is.
+  function outcomeOf(r) {
+    const text = String((r.outcome && r.outcome.text) || '').trim();
+    return text ? { text, at: Date.parse(r.outcome.at || '') || 0 } : null;
+  }
+
   // roundCard is a round as the tab shows it; its comments are those it sent (or, an approval, those
   // it resolved) that the review still keeps, missing the number it no longer does (a resolved comment
   // goes once the review needs its room: the round's file still has it).
@@ -56,7 +63,7 @@ const roundsutil = (() => {
     return {
       n: r.n, kind, label: KIND_LABEL[kind], by: R.authorLabel(r), at: Date.parse(r.submitted || '') || 0, state: stateOf(r, ticket),
       covers, summary: String(r.summary || ''), feedback: String(r.feedback || ''), comments: kept.map(commentRow), missing: ids.length - kept.length,
-      github: list(r.prFeedback).length, snapshots: !!r.snapshots && Object.keys(r.snapshots).length > 0,
+      github: list(r.prFeedback).length, snapshots: !!r.snapshots && Object.keys(r.snapshots).length > 0, outcome: outcomeOf(r),
     };
   }
 
@@ -219,7 +226,7 @@ const roundsutil = (() => {
   // STATUS_WORDS names a file's change in a round's changes.
   const STATUS_WORDS = { A: 'Added', M: 'Modified', D: 'Deleted', T: 'Type changed' };
 
-  return { TAB, SHORTCUT, DELIVERED, kindOf, KIND_LABEL, stateOf, whereOf, commentRow, roundCard, model, headText, offered, stripTitle, changesTotals, changesText, changesTitle, STATUS_WORDS,
+  return { TAB, SHORTCUT, DELIVERED, kindOf, KIND_LABEL, stateOf, whereOf, commentRow, outcomeOf, roundCard, model, headText, offered, stripTitle, changesTotals, changesText, changesTitle, STATUS_WORDS,
     snapRounds, defaultFrom, validSel, sideName, selText, toItems, fromItems, asChanges, placeAnchor, roundThreads };
 })();
 
