@@ -25,14 +25,20 @@
 // GitHub, copies the links, Keep on review board keeps a card a team chip brings, Remove from review
 // board untracks it or dismisses it until it changes, and Restore to review board brings a removed one
 // back. The filters, the lanes' and rows' folds, the dismissals and the kept PRs live in the store
-// (reviews.prefs, reviewboard.folds, reviewboard.rowFolds, reviews.dismissed, reviews.tracked). Its cards wear the Board's
+// (reviews.prefs, reviewboard.folds, reviewboard.rowFolds, reviews.dismissed, reviews.tracked, reviews.pasted).
+// A message announcing PRs (as pr_announce copies one, or any text linking them) pasted on the board fills Add
+// PRs…, whose Add starts a card of its PRs, kept there (reviewboardutil.pasteOf, addPaste), and Add &
+// Start Review that and its review: Open Review Workspace (askspace.js) filled with its key and PRs. A
+// card dragged onto a lane, or sent there by its menu's Move to, does what the lane means
+// (reviewboardutil.dropRule): Reviewing starts its review, Merged refuses, the others keep it there by
+// hand until a PR of it changes (reviewboard.placed). Its cards wear the Board's
 // classes (.lane, .bcard); their ids (rb:…) are none the Board acts on, and their keys stay here.
-// CB.reviewBoard is the API: refresh(), focusFilter() (/ on the board), marks().
+// CB.reviewBoard is the API: refresh(), focusFilter() (/ on the board), marks(), addPRs() (Add PRs…).
 
 (() => {
   const u = reviewboardutil, ru = reviewsutil;
   const ROUTE = 'prs/reviews';
-  const PREFS = 'reviews.prefs', FOLDS = 'reviewboard.folds', ROW_FOLDS = 'reviewboard.rowFolds', DISMISSED = 'reviews.dismissed', TRACKED = 'reviews.tracked';
+  const PREFS = 'reviews.prefs', FOLDS = 'reviewboard.folds', ROW_FOLDS = 'reviewboard.rowFolds', DISMISSED = 'reviews.dismissed', TRACKED = 'reviews.tracked', PASTED = 'reviews.pasted', PLACED = 'reviewboard.placed';
   const POLL = 60000;         // ms between reads of the server's cached list while the board shows
   const POLL_STALE = 15000;   // ms before reading again while the server refetches in the background
   const POLL_FETCHING = 4000; // ms before reading again while the server fetches a list it has none of yet
@@ -53,6 +59,7 @@
     search: svg('<circle cx="7" cy="7" r="4.4"/><path d="M10.3 10.3l3.2 3.2"/>', 13),
     x: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
     chevron: svg('<path d="M4 6l4 4 4-4"/>'),
+    plus: svg('<path d="M8 3v10M3 8h10"/>', 14),
   };
   const h = v => esc(String(v ?? ''));
   const list = v => (Array.isArray(v) ? v : []);
@@ -66,6 +73,10 @@
     prefs: ru.prefsOf(store.get(PREFS, null)),
     kept: store.get(DISMISSED, {}) || {},
     tracked: u.trackedOf(store.get(TRACKED, {})),
+    pasted: u.pastedOf(store.get(PASTED, [])), // the messages pasted onto the board, each a card of its PRs
+    placed: u.placedOf(store.get(PLACED, {})),   // the cards moved by hand: card id → {lane, at}
+    drag: null,          // the card being dragged: {id, card}
+    stale: false,        // a render waits for the drag to end
     showDismissed: false,
     marks: [],           // the ask spaces as GET /api/askspaces listed them last
     marksAt: 0, marksBusy: null,
@@ -81,7 +92,7 @@
   const dashShown = () => !!(CB.dash && CB.dash.visible && CB.dash.visible());
   const github = () => typeof wbprofile !== 'undefined' && wbprofile.feature('github');
   const shown = () => !!st.host && st.host.isConnected && st.host.contains(st.page) && reviewing() && dashShown();
-  const ctx = () => ({ marks: st.marks, tracked: st.tracked, kept: st.kept, prefs: st.prefs, extra: st.extra.rows });
+  const ctx = () => ({ marks: st.marks, tracked: st.tracked, kept: st.kept, prefs: st.prefs, extra: st.extra.rows, pasted: st.pasted, placed: st.placed });
 
   // request sends a change as JSON: {ok, status, json, text}, json null for a plain message.
   async function request(path, body) {
@@ -116,6 +127,7 @@
       st.error = '';
       if (!st.answer.error) keepDismissed(ru.pruneDismissed(st.kept, [...(st.answer.prs || []), ...st.answer.merged]));
       keepTracked(u.pruneTracked(st.tracked, st.answer));
+      keepPlaced(u.prunePlaced(st.placed, st.answer, st.pasted));
     } catch (err) {
       if (mine !== st.seq) return;
       st.error = err.message;
@@ -163,7 +175,18 @@
 
   // keep takes what a card's menu changed, the kept PRs and the dismissals, and draws the board and the
   // count with them.
-  function keep({ tracked, kept } = {}) {
+  function keepPlaced(placed) {
+    st.placed = placed;
+    store.set(PLACED, placed);
+  }
+
+  function keepPasted(pasted) {
+    st.pasted = pasted;
+    store.set(PASTED, pasted);
+  }
+
+  function keep({ tracked, kept, pasted } = {}) {
+    if (pasted) keepPasted(pasted);
     if (tracked) keepTracked(tracked);
     if (kept) keepDismissed(kept);
     tellBadge();
@@ -194,8 +217,8 @@
 
   // ---- mounting
 
-  // build makes the page once: the bar (the search box, the team chips, CI, Drafts, what the filters
-  // show, when the list was fetched, Refresh), the notes, then the lanes.
+  // build makes the page once: the bar (the search box, the team chips, CI, Drafts, Unreviewed, what
+  // the filters show, when the list was fetched, Add PRs, Refresh), the notes, then the lanes.
   function build() {
     const page = document.createElement('div');
     page.className = 'rb-page';
@@ -211,19 +234,27 @@
       '<span class="rb-chips" role="group" aria-label="Teams"></span>' +
       seg('ci', 'CI', ci) +
       '<label class="rb-check" title="Show every draft PR; without it only those asking your review, held by a space or kept"><input type="checkbox" class="rb-drafts"><span>Drafts</span></label>' +
+      '<label class="rb-check" title="Only the cards none of whose PRs anyone reviewed yet, you or another reviewer (bots aside)"><input type="checkbox" class="rb-unreviewed"><span>Unreviewed</span></label>' +
       seg('card', 'Card', card) + seg('rows', 'Rows', rows) +
       '<span class="rb-shown"></span><span class="spacer"></span><span class="rb-when"></span>' +
+      `<button type="button" class="tbtn rb-addprs" data-rb="add" title="Start a card from a message announcing PRs, as the PR announcement copies one, and start their review; pasting one on the board opens it too">${ICON.plus}<span class="bd-label">Add PRs</span></button>` +
       '<button type="button" class="tbtn rb-refresh" data-rb="refresh" title="Fetch the pull requests from GitHub again, the merged ones you reviewed too, and their tickets\' teams from Jira"></button></div>' +
       '<div class="rb-notes"></div><div class="rb-lanes" role="list" aria-label="Review board" tabindex="-1"></div>';
-    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'refresh', 'lanes', 'drafts'].map(n => [n, page.querySelector('.rb-' + n)]));
+    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'refresh', 'lanes', 'drafts', 'unreviewed'].map(n => [n, page.querySelector('.rb-' + n)]));
     st.parts.search = page.querySelector('.rb-search-in');
     st.parts.searchX = page.querySelector('.rb-search-x');
     st.parts.search.value = st.prefs.ticket;
     st.parts.search.addEventListener('input', () => setPrefs({ ticket: st.parts.search.value }));
     st.parts.drafts.addEventListener('change', () => setPrefs({ drafts: st.parts.drafts.checked }));
+    st.parts.unreviewed.addEventListener('change', () => setPrefs({ unreviewed: st.parts.unreviewed.checked }));
     page.addEventListener('click', onClick);
     page.addEventListener('contextmenu', onContextMenu);
     page.addEventListener('keydown', onKey);
+    page.addEventListener('dragstart', onDragStart);
+    page.addEventListener('dragover', onDragOver);
+    page.addEventListener('dragleave', onDragLeave);
+    page.addEventListener('drop', onDrop);
+    page.addEventListener('dragend', e => { e.stopPropagation(); endDrag(); });
     return page;
   }
 
@@ -250,6 +281,7 @@
 
   function render() {
     if (!st.page || !shown()) return;
+    if (st.drag) { st.stale = true; return; } // the lanes stay as they are under a dragged card
     const a = st.answer;
     renderBar();
     renderNotes();
@@ -270,7 +302,7 @@
     box.style.gridTemplateColumns = rows ? '' : cols;
     if (!rows) patch(box, st.lanes.map(l => laneHTML(l, a, now, narrow)).join(''));
     else patch(box, rows.length ? rows.map(r => rowHTML(r, cols, a, now)).join('')
-      : `<div class="rb-empty">${narrow ? 'Nothing matches the search and CI.' : 'Nothing to review.'}</div>`);
+      : `<div class="rb-empty">${narrow ? 'Nothing matches the filters.' : 'Nothing to review.'}</div>`);
     if (spot) refocus(box, spot);
     readExtra();
   }
@@ -281,7 +313,7 @@
   function readExtra() {
     const x = st.extra;
     if (!st.answer || x.busy || !shown()) return;
-    const ask = u.extraAsk(st.lanes, st.answer, st.marks), sig = `${ask.keys.join(',')}|${ask.urls.join(',')}`;
+    const ask = u.extraAsk(st.lanes, st.answer, st.marks, st.pasted), sig = `${ask.keys.join(',')}|${ask.urls.join(',')}`;
     if (sig === x.ask && Date.now() - x.at < EXTRA_EVERY) return;
     if (!ask.keys.length && !ask.urls.length) { Object.assign(x, { ask: sig, at: Date.now(), rows: [] }); return; }
     x.busy = true;
@@ -289,6 +321,7 @@
       try {
         const r = await api('prs/reviews/extra', { keys: ask.keys.join(','), urls: ask.urls.join(',') });
         Object.assign(x, { rows: Array.isArray(r && r.prs) ? r.prs : [], error: (r && r.error) || '' });
+        if (!x.error) keepPasted(u.prunePasted(st.pasted, st.answer, x.rows));
       } catch (err) { x.error = err.message; }
       x.busy = false;
       x.ask = sig;
@@ -322,6 +355,7 @@
       b.title = off ? `${b.dataset.tip} (needs Jira with its team field, jira_fields.team)` : b.dataset.tip;
     }
     st.parts.drafts.checked = p.drafts;
+    st.parts.unreviewed.checked = p.unreviewed;
     if (document.activeElement !== st.parts.search && st.parts.search.value !== p.ticket) st.parts.search.value = p.ticket;
     st.parts.searchX.classList.toggle('hidden', !p.ticket);
     const chip = st.parts.chips.contains(document.activeElement) ? document.activeElement.dataset.team : null;
@@ -349,14 +383,14 @@
   const chipTip = c => (c.id === ru.ALL ? 'Every team\'s open PRs, and those of no team' : c.mine ? `Your team's PRs, and every PR asking your review, that you reviewed, a space holds or you keep${c.on ? '' : ' (pressed by default)'}`
     : c.id === '' ? 'The PRs whose author review_teams leaves out, and whose ticket has no team or that have no ticket' : `${c.name}'s open PRs`);
 
-  // renderShown says, while the search box or CI narrows the board, how many cards they show of all
+  // renderShown says, while the search box, CI or Unreviewed narrows the board, how many cards they show of all
   // (✕ clears them), and offers the PRs removed from it back.
   function renderShown(a) {
     const n = u.allCards(st.lanes), narrow = u.narrowed(st.prefs);
-    const all = narrow ? u.allCards(u.boardOf(a, { ...ctx(), prefs: { ...st.prefs, ticket: '', ci: 'all' }, showDismissed: st.showDismissed })) : n;
+    const all = narrow ? u.allCards(u.boardOf(a, { ...ctx(), prefs: { ...st.prefs, ticket: '', ci: 'all', unreviewed: false }, showDismissed: st.showDismissed })) : n;
     const hidden = u.hiddenCount(a, ctx());
     if (!hidden) st.showDismissed = false; // nothing removed: the next removal hides its card at once
-    patch(st.parts.shown, (narrow ? `<span class="rb-filter">${n} of ${plural(all, 'card')}<button type="button" class="bd-filter-x" data-rb="show-all" title="Clear the search and CI (Esc)" aria-label="Show every card">${ICON.x}</button></span>` : '') +
+    patch(st.parts.shown, (narrow ? `<span class="rb-filter">${n} of ${plural(all, 'card')}<button type="button" class="bd-filter-x" data-rb="show-all" title="Clear the search, CI and Unreviewed (Esc)" aria-label="Show every card">${ICON.x}</button></span>` : '') +
       (hidden ? `<button type="button" class="rb-link" data-rb="dismissed" aria-pressed="${st.showDismissed}">${st.showDismissed ? 'Hide' : 'Show'} ${plural(hidden, 'removed PR')}</button>` : ''));
   }
 
@@ -395,9 +429,9 @@
 
   // laneHTML is a lane: as the Board's, a strip while folded (its mark, name and count, a button
   // that unfolds it), else its head (mark, name, count, Collapse) over its cards or its hint, which
-  // says the filters hide them while the search box or CI narrows the board.
+  // says the filters hide them while the search box, CI or Unreviewed narrows the board.
   function laneHTML(l, a, now, narrow) {
-    const hint = narrow ? 'Nothing here matches the search and CI.' : l.hint;
+    const hint = narrow ? 'Nothing here matches the filters.' : l.hint;
     const body = l.cards.length ? l.cards.map(c => cardHTML(c, a, now)).join('') : hint ? `<div class="lane-empty">${h(hint)}</div>` : '';
     return `<section class="lane rb-lane${l.folded ? ' folded' : ''}" data-lane="${l.id}" role="listitem" aria-label="${h(`${l.name}, ${plural(l.count, 'card')}`)}">` +
       `<button type="button" class="lane-strip" data-rb="unfold" data-lane="${l.id}" title="Show ${h(l.name)}"><span class="ls-pin"><span class="lane-mark"></span>` +
@@ -421,11 +455,14 @@
         `${busy === 'open' ? '<span class="spin"></span><span class="bd-label">Opening…</span>' : `${ICON.space}<span class="bd-label">Open review workspace</span>`}</button>`;
     const run = c.review ? `<button type="button" class="tbtn sm rb-act" data-rb="run" title="${h(`Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`)}"${busy === 'run' ? ' disabled' : ''}>` +
       `${busy === 'run' ? '<span class="spin"></span>' : ICON.run}<span class="bd-label">Run reviewer</span></button>` : '';
-    return `<article class="bcard rb-card${c.gone ? ' rb-gone' : ''}" data-id="rb:${h(c.id)}" data-lane="${c.lane}" tabindex="0" aria-label="${h(`${c.name}: ${title}${c.gone ? ', removed' : ''}`)}">` +
+    const lane = id => (u.LANES.find(l => l.id === id) || {}).name || id;
+    const moved = c.placed ? `<span class="rb-moved" title="${h(`You moved it here; it goes back to ${lane(c.auto)} once a PR of it changes, or with Return to ${lane(c.auto)} in its menu`)}">moved</span>` : '';
+    const drags = c.lane !== 'merged' && !c.gone;
+    return `<article class="bcard rb-card${c.gone ? ' rb-gone' : ''}${c.placed ? ' rb-placed' : ''}" data-id="rb:${h(c.id)}" data-lane="${c.lane}" tabindex="0" draggable="${drags}" aria-label="${h(`${c.name}: ${title}${c.gone ? ', removed' : ''}${c.placed ? ', moved here by hand' : ''}`)}">` +
       `<button type="button" class="bc-more" data-rb="menu" title="${h(c.gone ? 'Open on GitHub, copy the links, restore to the review board' : 'Open on GitHub, copy the links, keep on or remove from the review board')}" aria-label="${h(`${c.name}'s menu`)}">${ICON.more}</button>` +
       `<div class="bc-title" title="${h(title)}">${h(title)}</div>${meta ? `<div class="bc-meta" title="${h(meta)}">${h(meta)}</div>` : ''}` +
       `<ul class="rb-prs">${c.prs.map(pr => prHTML(pr, now, c)).join('')}</ul>` +
-      `<div class="bc-foot"><span class="bc-id"><span class="bc-key" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${when}</span>` +
+      `<div class="bc-foot"><span class="bc-id"><span class="bc-key" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${when}${moved}</span>` +
       `<span class="bc-marks">${run}${open}</span></div></article>`;
   }
 
@@ -490,14 +527,15 @@
     render();
   }
 
-  // clearFilters clears the search box and CI, showing every card the team chips bring.
+  // clearFilters clears the search box, CI and Unreviewed, showing every card the team chips bring.
   function clearFilters() {
-    setPrefs({ ticket: '', ci: 'all' });
+    setPrefs({ ticket: '', ci: 'all', unreviewed: false });
     st.parts.search.value = '';
   }
 
   const ACTIONS = {
     refresh: () => refresh(),
+    add: () => addPRs(),
     retry: () => load(),
     clear: () => { setPrefs({ ticket: '' }); st.parts.search.value = ''; st.parts.search.focus(); },
     'show-all': () => { clearFilters(); st.parts.lanes.focus({ preventScroll: true }); },
@@ -554,16 +592,22 @@
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); e.stopPropagation(); cardMenu(c, card.querySelector('.bc-more')); }
   }
 
-  // cardMenu is a card's menu: its space's Open or Open review workspace and Run reviewer, each PR on
+  // cardMenu is a card's menu: its space's Open or Open review workspace, Start review…, Run reviewer,
+  // Move to ▸ each lane it can go to and Return to the lane GitHub puts it in once moved, each PR on
   // GitHub, Copy links, then Keep on review board for a card a team chip brings, and Remove from
   // review board, or Restore to review board for one removed.
   function cardMenu(c, anchor) {
     if (!CB.menu || typeof CB.menu.openAt !== 'function') return;
     const gh = pr => () => { window.open(pr.url, '_blank', 'noopener'); };
     const ref = pr => `${ru.shortRepo(pr.repo)}#${pr.number}`;
+    const moves = u.LANES.map(l => ({ l, rule: u.dropRule(c, l.id) })).filter(x => x.rule && !x.rule.refuse);
     CB.menu.openAt(anchor, [
       { label: c.space ? 'Open' : 'Open Review Workspace', action: () => openCard(c) },
+      { label: 'Start Review…', hidden: !!c.space || c.gone || c.lane === 'merged', action: () => startReview(c) },
       { label: 'Run Reviewer', hidden: !c.review, action: () => runReviewer(c) },
+      '-',
+      { label: 'Move to', hidden: !moves.length, items: moves.map(({ l, rule }) => ({ label: rule.act === 'start' ? `${l.name}: Start Review…` : l.name, action: () => perform(rule, c, l.id) })) },
+      { label: `Return to ${(u.LANES.find(l => l.id === c.auto) || {}).name || ''}`, hidden: !c.placed, action: () => returnCard(c) },
       '-',
       c.prs.length === 1 ? { label: `Open ${ref(c.prs[0])} on GitHub`, action: gh(c.prs[0]) }
         : { label: 'Open on GitHub', items: c.prs.map(pr => ({ label: ref(pr), action: gh(pr) })) },
@@ -581,10 +625,10 @@
     navigator.clipboard.writeText(text).then(() => toast('Copied ' + what), () => toast(text, 8000));
   }
 
-  // remove takes a card off the board: its PRs untracked, and those its lanes would show anyway
-  // dismissed until they change (reviewboardutil.removal).
+  // remove takes a card off the board: its PRs untracked and out of the pasted messages, and those its
+  // lanes would show anyway dismissed until they change (reviewboardutil.removal).
   function remove(c) {
-    keep(u.removal(c, st.tracked, st.kept));
+    keep({ ...u.removal(c, st.tracked, st.kept), pasted: u.unpaste(st.pasted, c.prs) });
     toast(`Removed ${c.name} from the review board${c.prs.some(p => p.by !== 'tracked') ? ' until it changes' : ''}`);
   }
 
@@ -643,6 +687,189 @@
     try { await CB.askSpace.runReviewer(c.review); } finally { st.busy.delete(c.id); render(); }
   }
 
+  // ---- moving cards: dragged onto a lane, or Move to
+
+  // perform does what a drop of card on lane means (reviewboardutil.dropRule): starts its review,
+  // keeps it there by hand, or says why not.
+  function perform(rule, c, lane) {
+    if (!rule) return;
+    const name = (u.LANES.find(l => l.id === lane) || {}).name || lane;
+    if (rule.refuse) { toast(`${c.name}: ${rule.refuse}`, 5000); return; }
+    if (rule.act === 'start') { startReview(c); return; }
+    keepPlaced(u.place(st.placed, c, lane));
+    toast(lane === c.auto ? `${c.name} is back in ${name}` : `Moved ${c.name} to ${name}, until a PR of it changes`);
+    render();
+  }
+
+  // returnCard puts a card moved by hand back in the lane GitHub puts it in.
+  function returnCard(c) {
+    keepPlaced(u.unplace(st.placed, c));
+    toast(`${c.name} is back in ${(u.LANES.find(l => l.id === c.auto) || {}).name || c.auto}`);
+    render();
+  }
+
+  // startReview shows Open Review Workspace (askspace.js) filled with a card's review space: its key,
+  // a no-ticket key for a card of none, and its PRs; it starts the reviewer as it opens unless unticked.
+  function startReview(c) {
+    if (!CB.askSpace || typeof CB.askSpace.openReview !== 'function') { toast('Review spaces need the terminals, which are off here'); return; }
+    CB.askSpace.openReview(u.startRequest(c, st.answer, st.prefs.card));
+  }
+
+  const cardEl = el => (el && el.closest ? el.closest('.rb-card') : null);
+  const laneEl = el => (el && el.closest ? el.closest('.rb-lane') : null);
+  const DROP_WORDS = { start: 'Start review', place: 'Move here' };
+
+  // markTargets marks each lane with what a drop of the dragged card there does: its words over the
+  // lane, refused (red), or nothing (dimmed), as the Implementation board's lanes do.
+  function markTargets() {
+    for (const l of st.parts.lanes.querySelectorAll('.rb-lane')) {
+      const rule = u.dropRule(st.drag.card, l.dataset.lane);
+      l.classList.toggle('drop-ok', !!rule && !rule.refuse);
+      l.classList.toggle('drop-refused', !!rule && !!rule.refuse);
+      l.classList.toggle('drop-no', !rule && l.dataset.lane !== st.drag.card.lane);
+      for (const part of l.querySelectorAll('.lane-head, .ls-pin')) part.dataset.drop = rule ? (rule.refuse ? 'Merges happen on GitHub' : DROP_WORDS[rule.act]) : '';
+    }
+  }
+
+  function setOver(lane) {
+    for (const l of st.parts.lanes.querySelectorAll('.rb-lane')) l.classList.toggle('drop-over', l === lane);
+  }
+
+  function endDrag() {
+    if (!st.drag) return;
+    st.drag = null;
+    st.page.classList.remove('rb-dragging');
+    for (const l of st.parts.lanes.querySelectorAll('.rb-lane')) {
+      l.classList.remove('drop-ok', 'drop-refused', 'drop-no', 'drop-over');
+      for (const part of l.querySelectorAll('[data-drop]')) delete part.dataset.drop;
+    }
+    for (const c of st.parts.lanes.querySelectorAll('.rb-card.dragged')) c.classList.remove('dragged');
+    if (st.stale) { st.stale = false; setTimeout(render, 0); }
+  }
+
+  // The drag events stop here: the Board's own handlers would refuse a card not of its sections.
+  function onDragStart(e) {
+    const el = cardEl(e.target);
+    if (!el || (e.target.closest && e.target.closest('a'))) return;
+    e.stopPropagation();
+    const c = cardOf(el);
+    if (!c || el.getAttribute('draggable') !== 'true') { e.preventDefault(); return; }
+    st.drag = { id: c.id, card: c };
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', c.prs.map(p => p.url).join('\n'));
+    if (CB.menu && typeof CB.menu.close === 'function') CB.menu.close();
+    // after the browser took its picture of the card
+    setTimeout(() => { if (st.drag && st.drag.id === c.id) { el.classList.add('dragged'); st.page.classList.add('rb-dragging'); markTargets(); } }, 0);
+  }
+
+  function onDragOver(e) {
+    if (!st.drag) return;
+    e.stopPropagation();
+    const l = laneEl(e.target), rule = l ? u.dropRule(st.drag.card, l.dataset.lane) : null;
+    setOver(rule ? l : null);
+    if (!rule) { e.dataTransfer.dropEffect = 'none'; return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  }
+
+  function onDragLeave(e) {
+    if (st.drag && !(e.relatedTarget && st.parts.lanes.contains(e.relatedTarget))) setOver(null);
+  }
+
+  function onDrop(e) {
+    if (!st.drag) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const c = st.drag.card, l = laneEl(e.target), rule = l ? u.dropRule(c, l.dataset.lane) : null;
+    endDrag();
+    if (rule) perform(rule, c, l.dataset.lane);
+  }
+
+  // ---- pasted messages
+
+  // modalShown reports whether a dialog shows; one closed may stay in the page, hidden (the artifacts').
+  const modalShown = () => [...document.querySelectorAll('.modal')].some(m => m.getClientRects().length > 0);
+
+  // addPasted puts the PRs a pasted message links on the board as one card (reviewboardutil.addPaste),
+  // has GET /api/prs/reviews/extra read those the list has not, and says what it added.
+  function addPasted(p) {
+    keepPasted(u.addPaste(st.pasted, p));
+    st.extra.at = 0;
+    const a = st.answer || {}, known = new Set([...list(a.prs), ...list(a.merged)].map(pr => String(pr.url).toLowerCase()));
+    const reading = p.urls.filter(x => !known.has(x.toLowerCase())).length;
+    toast(`Added ${p.key || p.title || 'a card'} to the review board: ${plural(p.urls.length, 'PR')}${reading ? `, ${reading} of them read from GitHub` : ''}`, 4000);
+    render();
+  }
+
+  // onPaste fills Add PRs… with a message pasted on the board, outside a text box or a dialog, that
+  // links PRs; other text is left be.
+  function onPaste(e) {
+    if (!shown() || modalShown()) return;
+    const t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    if (!u.pasteOf(text)) return;
+    e.preventDefault();
+    addPRs(text);
+  }
+
+  // startPasted starts the review of a pasted message's PRs, as Start review does for their card.
+  function startPasted(p) {
+    const prs = p.urls.map(url => { const m = url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/); return { url, repo: m ? m[1] : '', number: m ? +m[2] : 0 }; });
+    startReview({ key: p.key, name: p.key, summary: p.title, prs });
+  }
+
+  // addPRs shows Add PRs…: a box for a message announcing PRs (text, a paste's), and what it reads of
+  // it (the key, the title, the PRs); Add starts their card, Add & Start Review that and their review
+  // (⌘Enter). It shows the board in Review mode first.
+  function addPRs(text = '') {
+    if (CB.ws && typeof CB.ws.showDashboard === 'function') CB.ws.showDashboard();
+    if (CB.dash && typeof CB.dash.setBoardMode === 'function') CB.dash.setBoardMode(u.REVIEW);
+    document.querySelector('.modal.rb-paste')?.remove();
+    const back = document.getElementById('modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-new rb-paste';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-labelledby', 'rbPasteHead');
+    m.innerHTML = '<div class="form"><h2 id="rbPasteHead">Add PRs to the Review Board</h2>' +
+      '<label for="rbPasteText">Message</label>' +
+      '<textarea id="rbPasteText" class="rb-paste-text" rows="6" spellcheck="false" placeholder="[KEY-123]: What it does&#10;Repo: https://github.com/OWNER/REPO/pull/N"></textarea>' +
+      '<div class="dn-hint rb-paste-read" aria-live="polite"></div>' +
+      '<div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn add" disabled>Add</button>' +
+      `<button type="button" class="btn primary ok" disabled title="${h('Add its card, then open Open Review Workspace with its PRs, which runs the reviewer as it opens unless unticked')}">Add &amp; Start Review</button></div></div>`;
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [box, read, ok, addOnly] = ['.rb-paste-text', '.rb-paste-read', '.ok', '.add'].map(sel => m.querySelector(sel));
+    const close = () => {
+      m.remove();
+      if (!modalShown()) { back.classList.add('hidden'); back.onclick = null; }
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    const show = () => {
+      const p = u.pasteOf(box.value);
+      ok.disabled = addOnly.disabled = !p;
+      read.innerHTML = !box.value.trim() ? 'Paste a message that links pull requests on GitHub: their card takes its Jira key and its first line without a link as its title.'
+        : !p ? 'It links no pull request on GitHub.'
+          : `${p.key ? `<b>${h(p.key)}</b> ` : ''}${p.title ? h(p.title) : p.key ? '' : '<i>No key or title: the card takes its first PR\'s</i>'}<br>${p.urls.map(x => h(x.replace('https://github.com/', ''))).join('<br>')}`;
+      return p;
+    };
+    const add = start => { const p = show(); if (!p) return; close(); addPasted(p); if (start) startPasted(p); };
+    box.addEventListener('input', show);
+    ok.onclick = () => add(true);
+    addOnly.onclick = () => add(false);
+    m.querySelector('.cancel').onclick = close;
+    back.onclick = close;
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(true); }
+    });
+    box.value = text;
+    show();
+    if (text && !ok.disabled) ok.focus(); else box.focus();
+  }
+
   // refresh fetches the list from GitHub anew (?fresh=1) and reads the spaces again.
   function refresh() {
     mount();
@@ -667,8 +894,9 @@
   addEventListener('focus', () => { if (shown() && Date.now() - st.readAt > POLL) load(); });
   // a space made or removed elsewhere (askspace.js, the workspace strip)
   CB.on('askspaces', () => { if (shown()) readSpaces(true); });
+  document.addEventListener('paste', onPaste);
 
   // refresh() fetches the list anew and reads the spaces; focusFilter() takes the search box (/);
-  // marks() is the ask spaces read last
-  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks };
+  // marks() is the ask spaces read last; addPRs() shows Add PRs…
+  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, addPRs };
 })();

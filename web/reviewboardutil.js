@@ -7,8 +7,11 @@
 // lanes (boardOf) with the merged PRs of their tickets and the PRs gone from the list that a space
 // holds (extraAsk, what GET /api/prs/reviews/extra is asked after), a ticket's or a parent's, and in rows by epic or team (rowsOf), what the team chips count (chipCounts) and the bar says of what the filters hide
 // (narrowed, hiddenCount), what Keep on review board, Remove from review board and Restore keep
-// (track, untrack, removal, restore, pruneTracked, trackState), and the words of a card (mergedText,
-// spaceTip, linksText). No DOM or reviewboard.js state, so the node tests load
+// (track, untrack, removal, restore, pruneTracked, trackState), the groups pasted messages start
+// (pasteOf, addPaste, unpaste, prunePasted, pasteMark), whether anyone reviewed a PR (reviewed, the
+// bar's Unreviewed), the cards moved by hand (dropRule, place, unplace, placedOf, prunePlaced), what
+// Start review asks for (startRequest, ntKeyOf), and the words of a card (mergedText, spaceTip,
+// linksText). No DOM or reviewboard.js state, so the node tests load
 // it; the browser sees it as the global reviewboardutil.
 
 const reviewboardutil = (() => {
@@ -77,14 +80,14 @@ const reviewboardutil = (() => {
 
   // shownBy says why an open PR is on the board, '' when it is not: its section (or your review of
   // it, which a push moves out of Waiting on author into another team's section), a space holding it,
-  // your keeping it there, or its team's chip pressed ('team'). The bar's filters (prefs, as
+  // your keeping it there (Keep on review board, or a pasted message), or its team's chip pressed ('team'). The bar's filters (prefs, as
   // reviewsutil.prefsOf keeps them) decide first: the teams the chips pick, those of yours (the
   // sections asking or reviewed by you, held or kept) passing while your team's chip is; the search
   // box; CI; and drafts, which show only with Drafts on, or asking your review, held or kept. Your own
   // PRs never are, nor one you dismissed until it changes, but with showDismissed.
   function shownBy(pr, { spaces = [], tracked = {}, kept = {}, prefs = null, answer = null, showDismissed = false } = {}) {
     if (!pr || pr.mine || pr.section === 'mine' || (!showDismissed && ru.dismissed(pr, kept))) return '';
-    const p = ru.prefsOf(prefs), held = heldBy(pr, spaces), mine = !!tracked && Object.hasOwn(tracked, pr.url);
+    const p = ru.prefsOf(prefs), held = heldBy(pr, spaces), mine = !!pr.pasted || (!!tracked && Object.hasOwn(tracked, pr.url));
     if (pr.draft && !p.drafts && !pr.requested && !held && !mine) return '';
     if (!ru.ticketPasses(pr, p.ticket) || !ru.ciPasses(pr, p.ci)) return '';
     const why = SECTIONS.includes(pr.section) || pr.myReview ? 'section' : held ? 'space' : mine ? 'tracked' : 'team';
@@ -106,19 +109,22 @@ const reviewboardutil = (() => {
 
   // cardOf is a card from a group (reviewsutil.groupsOf): its open PRs each with its lane and why it
   // shows, its merged PRs after them, newest first; its lane, the first of PRECEDENCE its open PRs
-  // have, Merged without any; the space its Open shows and the review space Run reviewer runs in.
+  // have, Merged without any (auto), unless you moved it (placed: placedLane); the space its Open shows
+  // and the review space Run reviewer runs in.
   function cardOf(g, merged, spaces, ctx) {
     const gone = pr => ru.dismissed(pr, ctx.kept);
     const open = g.prs.map(pr => { const held = heldBy(pr, spaces); return { ...pr, state: prLane(pr, held), by: shownBy(pr, ctx), gone: gone(pr) }; });
     const done = merged.map(pr => ({ ...pr, state: 'merged', by: pr.by || 'merged', gone: gone(pr) })).sort((x, y) => at(mergedAt(y)) - at(mergedAt(x)));
     const prs = [...open, ...done];
-    const lane = PRECEDENCE.find(l => open.some(p => p.state === l)) || 'merged';
+    const auto = PRECEDENCE.find(l => open.some(p => p.state === l)) || 'merged';
+    const moved = placedLane(ctx.placed, g.id, open);
+    const lane = moved || auto;
     const space = holderOf({ key: g.key, prs }, spaces);
     const created = prs.map(p => p.created).filter(at).sort((x, y) => at(x) - at(y))[0] || '';
     return {
       id: g.id, key: g.key, name: g.name, summary: g.summary, team: g.team, authors: [...new Set(prs.map(p => str(p.author)).filter(Boolean))],
       epic: g.epic || done.map(ru.epicOf).find(Boolean) || null,
-      created, prs, lane, merged: done.length ? mergedAt(done[0]) : '', gone: prs.every(p => p.gone),
+      created, prs, lane, auto, placed: !!moved, merged: done.length ? mergedAt(done[0]) : '', gone: prs.every(p => p.gone),
       space: space ? { path: space.path, kind: space.kind } : null,
       review: space && space.kind === 'review' ? space.path : '',
     };
@@ -127,34 +133,39 @@ const reviewboardutil = (() => {
   // boardOf is the review board: its lanes in their order, each {id, name, hint, folded, count,
   // cards}, the cards of the open lanes oldest first, those of Merged by when they merged, newest
   // first. A group of a ticket is a card whatever lane its PRs stand in, the merged PRs of a ticket
-  // with an open one on its card, as the Reviews list groups them; a PR of no ticket its own card.
+  // with an open one on its card, as the Reviews list groups them; a PR of no ticket its own card; the
+  // PRs of a pasted message (pasted, as the store keeps them) one card, kept on the board, those the
+  // answer has not as extra read them. With the bar's Unreviewed, only the cards none of whose PRs
+  // anyone reviewed (reviewed). placed ({card id: {lane, at}}) are the cards moved by hand.
   // folds ({lane: true}) folds lanes; a lane folds to a strip whatever it holds. prefs are the bar's
   // filters (shownBy) and its Card (a ticket's PRs, or a parent's with its sub-tasks': cardKey);
   // showDismissed brings back the PRs dismissed, each card of them gone. extra are the rows of GET
   // /api/prs/reviews/extra: of those the answer has not, a merged or closed PR a space holds is on the
   // board as a merged one is (by 'space'), and another merged PR rides on its ticket's card if there
   // is one (by 'ticket'), a card it never makes.
-  function boardOf(answer, { marks = [], tracked = {}, kept = {}, folds = {}, prefs = null, showDismissed = false, extra = [], now = Date.now() } = {}) {
-    const spaces = spacesOf(marks), ctx = { spaces, tracked, kept, prefs, answer, showDismissed };
-    const open = list(answer && answer.prs).filter(pr => onBoard(pr, ctx));
-    const card = ru.prefsOf(prefs).card;
+  function boardOf(answer, { marks = [], tracked = {}, kept = {}, folds = {}, prefs = null, showDismissed = false, extra = [], pasted = [], placed = {}, now = Date.now() } = {}) {
+    const spaces = spacesOf(marks), ctx = { spaces, tracked, kept, prefs, answer, showDismissed, placed };
+    const mark = pasteMark(pasted);
+    const more = extraOf(answer, extra, spaces, { ...ctx, pasted });
+    const open = [...list(answer && answer.prs), ...more.open].map(mark).filter(pr => onBoard(pr, ctx));
+    const p = ru.prefsOf(prefs), card = p.card;
     const groups = ru.groupsOf(open, { card });
-    const { held, siblings } = extraOf(answer, extra, spaces, ctx);
-    const done = [...mergedShown(answer, { kept, prefs, showDismissed, now }), ...held];
+    const done = [...mergedShown(answer, { kept, prefs, showDismissed, now }), ...more.held, ...more.pasted].map(mark);
     const byKey = new Map(groups.map(g => [g.id, []]));
     const alone = [];
     for (const pr of done) {
-      const id = ru.cardKey(pr, card) || pr.url;
+      const id = ru.groupId(pr, card) || pr.url;
       if (byKey.has(id)) byKey.get(id).push(pr); else alone.push(pr);
     }
     const aloneGroups = ru.groupsOf(alone, { card });
     const mergedOf = new Map(aloneGroups.map(g => [g.id, g.prs]));
-    for (const pr of siblings) {
+    for (const pr of more.siblings) {
       const id = ru.cardKey(pr, card);
       (byKey.get(id) || mergedOf.get(id) || []).push(pr);
     }
-    const cards = [...groups.map(g => cardOf(g, byKey.get(g.id), spaces, ctx)),
+    let cards = [...groups.map(g => cardOf(g, byKey.get(g.id), spaces, ctx)),
       ...aloneGroups.map(g => cardOf({ ...g, prs: [] }, mergedOf.get(g.id), spaces, ctx))];
+    if (p.unreviewed) cards = cards.filter(c => !c.prs.some(reviewed));
     return LANES.map(l => {
       const mine = cards.filter(c => c.lane === l.id);
       if (l.id === 'merged') mine.sort((x, y) => at(y.merged) - at(x.merged) || x.id.localeCompare(y.id));
@@ -189,11 +200,13 @@ const reviewboardutil = (() => {
     return [...rows.values()].sort(order).map(({ created, ...r }) => ({ ...r, folded: !!(folds && folds[`${by}:${r.id}`]) }));
   }
 
-  // extraOf sorts the extra rows the answer has not, merged or closed: held, those a space holds that
+  // extraOf sorts the extra rows the answer has not: held, those merged or closed a space holds that
   // the filters let through as a PR of yours to review (not yours, not dismissed but with
   // showDismissed, matching the search box, of your team's chip or theirs), by 'space'; siblings, the
-  // others, merged, by 'ticket'. A row Jira named no ticket of takes that of an open PR of its key.
-  function extraOf(answer, extra, spaces, { kept = {}, prefs = null, showDismissed = false } = {}) {
+  // others merged, by 'ticket'; of a pasted message's links, open, those still open (the board's
+  // filters decide on them as on the answer's), and pasted, the merged or closed, by 'pasted'. A row
+  // Jira named no ticket of takes that of an open PR of its key.
+  function extraOf(answer, extra, spaces, { kept = {}, prefs = null, showDismissed = false, pasted = [] } = {}) {
     const a = answer || {}, open = list(a.prs), p = ru.prefsOf(prefs), teams = ru.picked(p, answer), myTeam = ru.myTeamId(answer);
     const known = new Set([...open, ...list(a.merged)].map(pr => pr && pr.url));
     const withTicket = pr => {
@@ -201,16 +214,22 @@ const reviewboardutil = (() => {
       const twin = open.find(o => o.key === pr.key && o.ticket);
       return twin ? { ...pr, ticket: twin.ticket, team: pr.team && pr.team.id ? pr.team : twin.team } : pr;
     };
-    const gone = list(extra).filter(pr => pr && pr.url && !known.has(pr.url) && (pr.merged || pr.closed)).map(withTicket);
+    const links = pastedLinks(pasted), isPasted = pr => links.has(normURL(pr.url));
+    const fresh = list(extra).filter(pr => pr && pr.url && !known.has(pr.url));
+    const gone = fresh.filter(pr => pr.merged || pr.closed).map(withTicket);
     const held = gone.filter(pr => heldBy(pr, spaces) && !pr.mine && (showDismissed || !ru.dismissed(pr, kept)) && ru.ticketPasses(pr, p.ticket) &&
       ru.teamPasses(pr, teams, myTeam, true)).map(pr => ({ ...pr, by: 'space' }));
-    const siblings = gone.filter(pr => pr.merged && pr.key && !heldBy(pr, spaces)).map(pr => ({ ...pr, by: 'ticket' }));
-    return { held, siblings };
+    const siblings = gone.filter(pr => pr.merged && pr.key && !heldBy(pr, spaces) && !isPasted(pr)).map(pr => ({ ...pr, by: 'ticket' }));
+    const pastedDone = gone.filter(pr => isPasted(pr) && !heldBy(pr, spaces) && !pr.mine && (showDismissed || !ru.dismissed(pr, kept)) && ru.ticketPasses(pr, p.ticket))
+      .map(pr => ({ ...pr, by: 'pasted' }));
+    const stillOpen = fresh.filter(pr => !pr.merged && !pr.closed && isPasted(pr)).map(withTicket);
+    return { held, siblings, open: stillOpen, pasted: pastedDone };
   }
 
-  // extraAsk is what the board asks GET /api/prs/reviews/extra after: the keys of its cards' PRs and
-  // of the cards themselves, and the links its spaces hold that the answer has not, each once, sorted.
-  function extraAsk(lanes, answer, marks) {
+  // extraAsk is what the board asks GET /api/prs/reviews/extra after: the keys of its cards' PRs, of
+  // the cards themselves and of the pasted messages, and the links its spaces hold and the messages
+  // name that the answer has not, each once, sorted.
+  function extraAsk(lanes, answer, marks, pasted = []) {
     const keys = new Set();
     for (const l of list(lanes)) {
       for (const c of l.cards) {
@@ -227,6 +246,10 @@ const reviewboardutil = (() => {
         if (url && !known.has(normURL(url))) urls.add(url);
       }
     }
+    for (const g of pastedOf(pasted)) {
+      if (g.key) keys.add(g.key);
+      for (const url of g.urls) if (!known.has(normURL(url))) urls.add(url);
+    }
     return { keys: [...keys].sort(), urls: [...urls].sort() };
   }
 
@@ -237,7 +260,7 @@ const reviewboardutil = (() => {
 
   // narrowed reports whether the search box or CI narrows the board, which the bar counts and an
   // empty lane says.
-  const narrowed = prefs => { const p = ru.prefsOf(prefs); return !!p.ticket.trim() || p.ci !== 'all'; };
+  const narrowed = prefs => { const p = ru.prefsOf(prefs); return !!p.ticket.trim() || p.ci !== 'all' || p.unreviewed; };
 
   // chipCounts are what the team chips count: the open PRs on the board with All pressed, by their
   // team ('*' for all of them), through every other filter.
@@ -301,15 +324,169 @@ const reviewboardutil = (() => {
   }
 
   // mergedText says when a PR merged: merged 3d ago.
+  // reviewed reports whether anyone reviewed a PR: you, or a reviewer who is no bot; of a row from
+  // before the reviews were read, GitHub's decision says.
+  const reviewed = pr => !!(pr && pr.myReview) || (Array.isArray(pr && pr.reviews) ? pr.reviews.some(r => r && !r.bot)
+    : ['APPROVED', 'CHANGES_REQUESTED'].includes(str(pr && pr.decision)));
+
+  // ---- pasted messages
+
+  // PR_LINK finds the links of pull requests on GitHub, Slack's <link|words> and a link to a PR's files
+  // or a comment too; KEY a Jira key.
+  const PR_LINK = /https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)/gi;
+  const KEY = /\b[A-Z][A-Z0-9]+-\d+\b/;
+
+  // pasteOf reads a message announcing PRs, as pr_announce copies one ('[KEY]: title', then a line
+  // per PR) or any text with their links: {key, title, urls}, the links each once in their order, the
+  // key the first one outside the links, the title the first line without a link, the key, brackets,
+  // emoji codes and list marks left out. null when it links no PR.
+  function pasteOf(text) {
+    const s = str(text), urls = [];
+    for (const m of s.matchAll(PR_LINK)) {
+      const url = `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}`;
+      if (!urls.some(x => normURL(x) === normURL(url))) urls.push(url);
+    }
+    if (!urls.length) return null;
+    const bare = s.replace(/<[^<>|]*\|([^<>]*)>/g, ' $1 ').replace(/<?https?:\/\/[^\s>|]+>?/g, ' ');
+    const key = (bare.match(KEY) || [''])[0];
+    const head = s.split(/\r?\n/).find(l => l.trim() && !/https?:\/\//i.test(l)) || '';
+    const title = head.replace(key, ' ').replace(/:[a-z0-9_+-]+:/gi, ' ').replace(/[*_~`]/g, '')
+      .replace(/^[\s[\]():•·\-–—>|]+/, '').replace(/[\s[\]:|]+$/, '').replace(/\s+/g, ' ').trim();
+    return { key, title, urls };
+  }
+
+  // pastedOf is the pasted messages as the store keeps them (reviews.pasted): [{key, title, urls, at}],
+  // those linking no PR left out.
+  const pastedOf = stored => list(stored).filter(g => g && list(g.urls).some(str))
+    .map(g => ({ key: upper(g.key), title: str(g.title), urls: list(g.urls).map(str).filter(Boolean), at: str(g.at) }));
+  const pasteId = g => g.key || normURL(g.urls[0]);
+  // pastedLinks are the links of the pasted messages, normalized.
+  const pastedLinks = pasted => new Set(pastedOf(pasted).flatMap(g => g.urls.map(normURL)));
+
+  // addPaste is the pasted messages with p's added: joined to the one of its key (its title p's when
+  // it has one), else one of its own; a link pasted before leaves its old message, one left with
+  // none goes.
+  function addPaste(pasted, p, now = Date.now()) {
+    const all = pastedOf(pasted), id = pasteId(p), mine = new Set(p.urls.map(normURL));
+    const old = all.find(g => pasteId(g) === id);
+    const rest = all.filter(g => g !== old).map(g => ({ ...g, urls: g.urls.filter(x => !mine.has(normURL(x))) })).filter(g => g.urls.length);
+    const urls = [...(old ? old.urls.filter(x => !mine.has(normURL(x))) : []), ...p.urls];
+    return [...rest, { key: upper(p.key), title: str(p.title) || (old ? old.title : ''), urls, at: new Date(now).toISOString() }];
+  }
+
+  // unpaste is the pasted messages without the links of prs, one left with none gone.
+  function unpaste(pasted, prs) {
+    const drop = new Set(list(prs).map(p => normURL(p && p.url)));
+    return pastedOf(pasted).map(g => ({ ...g, urls: g.urls.filter(x => !drop.has(normURL(x))) })).filter(g => g.urls.length);
+  }
+
+  // prunePasted drops the pasted messages whose PRs the answer and extra all know as merged or closed
+  // over MERGED_DAYS ago.
+  function prunePasted(pasted, answer, extra, now = Date.now()) {
+    const rows = new Map([...list(answer && answer.prs), ...list(answer && answer.merged), ...list(extra)].filter(pr => pr && pr.url).map(pr => [normURL(pr.url), pr]));
+    const since = now - MERGED_DAYS * 864e5;
+    return pastedOf(pasted).filter(g => !g.urls.every(x => { const pr = rows.get(normURL(x)); return pr && (pr.merged || pr.closed) && at(mergedAt(pr)) < since; }));
+  }
+
+  // pasteMark marks a PR a pasted message links (pasted), and puts it in that message's group: its
+  // key's, else one of the message's own.
+  function pasteMark(pasted) {
+    const by = new Map();
+    for (const g of pastedOf(pasted)) for (const x of g.urls) by.set(normURL(x), g);
+    return pr => {
+      const g = pr && by.get(normURL(pr.url));
+      return g ? { ...pr, pasted: true, group: g.key || 'paste:' + pasteId(g), groupKey: g.key, groupTitle: g.title } : pr;
+    };
+  }
+
+  // ---- cards moved by hand
+
+  // DROPS are what a card dropped on a lane does, as the Implementation board's drops do: Reviewing
+  // starts its review (a card a space holds is only moved there), Merged follows GitHub alone, the
+  // others take it there by hand.
+  const MERGED_REFUSAL = 'Merged follows GitHub: a card goes there once its PRs merge';
+
+  // dropRule is what dropping card on lane does: {act: 'start'} its review, {act: 'place'} there,
+  // {refuse} why not; null when it is there already, or the card cannot move (merged, or removed).
+  function dropRule(card, lane) {
+    if (!card || card.gone || card.lane === 'merged' || !LANES.some(l => l.id === lane) || lane === card.lane) return null;
+    if (lane === 'merged') return { refuse: MERGED_REFUSAL };
+    if (lane === 'reviewing' && !card.space) return { act: 'start' };
+    return { act: 'place' };
+  }
+
+  // newest is when the latest of a card's open PRs changed.
+  const newest = prs => list(prs).filter(p => p.state !== 'merged').map(p => str(p.updated)).filter(at).sort((x, y) => at(y) - at(x))[0] || '';
+
+  // placedOf is the cards moved by hand as the store keeps them (reviewboard.placed): {card id:
+  // {lane, at}}, at the time its newest open PR had changed then.
+  function placedOf(stored) {
+    const s = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+    return Object.fromEntries(Object.entries(s).filter(([id, v]) => id && v && LANES.some(l => l.id === v.lane && l.id !== 'merged')).map(([id, v]) => [id, { lane: v.lane, at: str(v.at) }]));
+  }
+
+  // place is placed with card moved to lane by hand; to the lane GitHub puts it in, no longer moved.
+  function place(placed, card, lane) {
+    const out = { ...placedOf(placed) };
+    delete out[card.id];
+    if (lane !== card.auto) out[card.id] = { lane, at: newest(card.prs) };
+    return out;
+  }
+
+  // unplace is placed without card: back where GitHub puts it.
+  const unplace = (placed, card) => { const out = { ...placedOf(placed) }; delete out[card.id]; return out; };
+
+  // placedLane is the lane a card was moved to by hand, '' when it was not or a PR of it changed since.
+  function placedLane(placed, id, open) {
+    const p = placed && Object.hasOwn(placed, id) ? placed[id] : null;
+    if (!p || !list(open).length || !LANES.some(l => l.id === p.lane && l.id !== 'merged')) return '';
+    return list(open).some(pr => at(pr.updated) > at(p.at)) ? '' : p.lane;
+  }
+
+  // prunePlaced drops the moves of cards no PR of a whole answer makes, by ticket, parent or link, nor
+  // a pasted message; an answer that failed, partly or whole, drops none.
+  function prunePlaced(placed, answer, pasted = []) {
+    const p = placedOf(placed), a = answer || {};
+    if (a.error || a.partial || a.refreshing && !list(a.prs).length) return p;
+    const ids = new Set(list(a.prs).flatMap(pr => [ru.cardKey(pr, 'ticket'), ru.cardKey(pr, 'parent'), pr.url]).filter(Boolean));
+    const mark = pasteMark(pasted);
+    for (const pr of list(a.prs)) { const m = mark(pr); if (m.group) ids.add(m.group); }
+    for (const g of pastedOf(pasted)) { ids.add(g.key || 'paste:' + pasteId(g)); }
+    return Object.fromEntries(Object.entries(p).filter(([id]) => ids.has(id)));
+  }
+
   const mergedText = (t, now = Date.now()) => (at(t) ? `merged ${ru.ageText(t, now)} ago` : 'merged');
 
   // openRequest is what Open review workspace posts for a card (reviewsutil.spaceRequest): its
   // ticket's (or parent's) review space with every PR of the card's key the answer lists, a lone PR
-  // its PR space.
-  const openRequest = (card, answer, by = 'ticket') => ru.spaceRequest({ key: card.key, name: card.name, prs: card.prs }, answer, by);
+  // its PR space; a card of no key with more PRs (a pasted message's) the review space of ntKeyOf.
+  function openRequest(card, answer, by = 'ticket') {
+    if (!card.key && list(card.prs).length > 1) return { kind: 'review', key: ntKeyOf(card), urls: list(card.prs).map(p => p.url).slice(0, 40) };
+    return ru.spaceRequest({ key: card.key, name: card.name, prs: card.prs }, answer, by);
+  }
+
+  // startRequest is what Start review fills Open Review Workspace with (askspace.js openReview): the
+  // review space openRequest names, a lone PR of no ticket's too, under ntKeyOf.
+  function startRequest(card, answer, by = 'ticket') {
+    const r = openRequest(card, answer, by);
+    return r.kind === 'review' ? { key: r.key, urls: r.urls } : { key: ntKeyOf(card), urls: [r.url] };
+  }
+
+  // ntKeyOf is a no-ticket key for a card of no ticket: nt- and its summary's words (its name's
+  // without one), else its first PR's repo and number; never nt- and digits alone, which the server
+  // takes for a Jira key.
+  function ntKeyOf(card) {
+    const slug = v => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const cut = v => v.slice(0, 40).replace(/-+$/, '');
+    const pr = list(card && card.prs)[0] || {};
+    const words = cut(slug(card && (card.summary || card.name)));
+    if (words && !/^[0-9-]+$/.test(words)) return `nt-${words}`;
+    return `nt-review-${cut(slug(`${str(pr.repo).split('/').pop()}-${pr.number || ''}`)) || 'prs'}`;
+  }
 
   // spaceTip says what a card's Open or Open review workspace does.
   function spaceTip(card, answer, by = 'ticket') {
+    if (!card.space && !card.key && list(card.prs).length > 1) return `Open ${ntKeyOf(card)}'s review space: a worktree per PR at its head (${list(card.prs).length} PRs), beside a read-only agent`;
     if (!card.space) return ru.spaceTip({ key: card.key, name: card.name, prs: card.prs }, answer, by);
     const name = card.space.path.slice(card.space.path.lastIndexOf('/') + 1);
     return `Show ${name}, the ${card.space.kind === 'review' ? 'review' : 'PR'} space that holds ${card.key || card.name}`;
@@ -322,6 +499,8 @@ const reviewboardutil = (() => {
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
+    reviewed, pasteOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark,
+    MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, ntKeyOf,
   };
 })();
 

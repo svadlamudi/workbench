@@ -277,3 +277,109 @@ test('extraAsk is every key of the cards and their PRs, and the spaces\' links t
   assert.deepStrictEqual(u.extraAsk(b, a, marks), { keys: ['ABC-12', 'ABC-14', 'PROJ-123'], urls: [`${GH}api/pull/999`, `${GH}web/pull/50`] });
   assert.deepStrictEqual(u.extraAsk([], a, []), { keys: [], urls: [] });
 });
+
+test('Unreviewed keeps the cards none of whose PRs anyone reviewed: you, or a reviewer who is no bot', () => {
+  const a = answer();
+  assert.deepStrictEqual(lanes(a, { prefs: { unreviewed: true } }), { toreview: ['ABC-14', 'worker#7'], reviewing: [], rereview: [], waiting: [], approved: [], merged: [] });
+  const by = (login, bot) => ({ login, bot, state: 'COMMENTED', at: '2026-10-19T09:00:00Z' });
+  const reviewedBy = r => answer({ prs: answer().prs.map(p => (p.number === 180 ? { ...p, reviews: [r] } : p)) });
+  assert.deepStrictEqual(lanes(reviewedBy(by('copilot', true)), { prefs: { unreviewed: true } }).toreview, ['ABC-14', 'worker#7'], 'a bot\'s review is none');
+  assert.deepStrictEqual(lanes(reviewedBy(by('bob', false)), { prefs: { unreviewed: true } }).toreview, ['worker#7']);
+  assert.ok(u.reviewed({ decision: 'APPROVED' }) && !u.reviewed({ decision: 'REVIEW_REQUIRED' }), 'a row from before the reviews were read goes by GitHub\'s decision');
+  assert.ok(!u.reviewed({ decision: 'APPROVED', reviews: [] }), 'with the reviews read, they decide');
+  assert.ok(u.narrowed({ unreviewed: true }) && !u.narrowed({}));
+});
+
+test('pasteOf reads a message announcing PRs: its key, its title, its PRs each once', () => {
+  assert.deepStrictEqual(u.pasteOf('[PROJ-123]: Speed up the export\nApi: https://github.com/acme/api/pull/12\nWeb: https://github.com/acme/web/pull/7/files\n'),
+    { key: 'PROJ-123', title: 'Speed up the export', urls: ['https://github.com/acme/api/pull/12', 'https://github.com/acme/web/pull/7'] });
+  assert.deepStrictEqual(u.pasteOf(':pr: PROJ-9 please <https://github.com/acme/api/pull/3|acme/api#3> and <https://github.com/acme/web/pull/4>'),
+    { key: 'PROJ-9', title: '', urls: ['https://github.com/acme/api/pull/3', 'https://github.com/acme/web/pull/4'] }, 'Slack\'s links; a line with a link is no title');
+  assert.deepStrictEqual(u.pasteOf('*PROJ-77* — Fix things\n• https://github.com/a/b/pull/1\n• https://github.com/a/b/pull/1#discussion_r1\n• https://github.com/A/B/pull/1'),
+    { key: 'PROJ-77', title: 'Fix things', urls: ['https://github.com/a/b/pull/1'] }, 'a PR linked twice counts once');
+  assert.deepStrictEqual(u.pasteOf('Review please\nhttps://github.com/acme/feature-ABC-12/pull/2'), { key: '', title: 'Review please', urls: ['https://github.com/acme/feature-ABC-12/pull/2'] },
+    'a key inside a link is none');
+  assert.strictEqual(u.pasteOf('PROJ-1 has no PR yet'), null);
+  assert.strictEqual(u.pasteOf(null), null);
+});
+
+test('addPaste joins a message to the one of its key, moves a link pasted before, and unpaste and prunePasted drop links', () => {
+  const at = '2026-10-20T15:00:00.000Z';
+  let p = u.addPaste([], { key: 'new-1', title: 'New thing', urls: [`${GH}web/pull/20`, `${GH}lib/pull/5`] }, NOW);
+  assert.deepStrictEqual(p, [{ key: 'NEW-1', title: 'New thing', urls: [`${GH}web/pull/20`, `${GH}lib/pull/5`], at }]);
+  p = u.addPaste(p, { key: 'NEW-1', title: '', urls: [`${GH}lib/pull/6`] }, NOW);
+  assert.deepStrictEqual(p[0].urls, [`${GH}web/pull/20`, `${GH}lib/pull/5`, `${GH}lib/pull/6`]);
+  assert.strictEqual(p[0].title, 'New thing', 'a message without a title keeps the old one');
+  p = u.addPaste(p, { key: '', title: 'Other', urls: [`${GH}LIB/pull/5`] }, NOW);
+  assert.deepStrictEqual(p.map(g => [g.key, g.urls.length]), [['NEW-1', 2], ['', 1]], 'a link pasted again leaves its old message');
+  assert.deepStrictEqual(u.unpaste(p, [{ url: `${GH}lib/pull/5` }]).map(g => g.key), ['NEW-1'], 'a message left with no link goes');
+  assert.deepStrictEqual(u.pastedOf([null, { key: 'x', urls: [] }, { key: 'abc-1', urls: ['u'] }]), [{ key: 'ABC-1', title: '', urls: ['u'], at: '' }]);
+
+  const old = '2026-09-01T09:00:00Z', recent = '2026-10-19T09:00:00Z';
+  const rows = [merged('web', 20, 'PROJ-124', old), merged('lib', 5, '', old), { ...merged('lib', 6, '', ''), merged: '', closed: recent }];
+  const two = [{ key: 'A-1', urls: [`${GH}web/pull/20`, `${GH}lib/pull/5`] }, { key: 'B-1', urls: [`${GH}lib/pull/6`] }, { key: 'C-1', urls: [`${GH}lib/pull/99`] }];
+  assert.deepStrictEqual(u.prunePasted(two, { prs: [], merged: [] }, rows, NOW).map(g => g.key), ['B-1', 'C-1'], 'merged long ago goes; closed lately or unknown stays');
+});
+
+test('a pasted message is a card of its PRs, kept on the board: the answer\'s, and those extra read, open or merged', () => {
+  const a = answer();
+  const lib = (n, more) => ({ url: `${GH}lib/pull/${n}`, repo: 'acme/lib', number: n, title: `lib ${n}`, author: 'carol', created: `2026-10-0${n}T09:00:00Z`, updated: '2026-10-19T09:00:00Z',
+    key: '', section: 'other', team: { id: '', name: '' }, reviews: [], merged: '', closed: '', ...more });
+  const extra = [lib(5), lib(6, { section: 'merged', merged: '2026-10-19T09:00:00Z' })];
+  const pasted = [{ key: 'NEW-1', title: 'New thing', urls: [`${GH}web/pull/20`, `${GH}worker/pull/11`, `${GH}lib/pull/5`, `${GH}lib/pull/6`] }];
+  const c = card(a, 'NEW-1', { pasted, extra });
+  assert.strictEqual(c.summary, 'New thing');
+  assert.strictEqual(c.lane, 'toreview');
+  assert.deepStrictEqual(c.prs.map(p => [p.number, p.by, p.state]), [[5, 'tracked', 'toreview'], [20, 'tracked', 'toreview'], [11, 'tracked', 'toreview'], [6, 'pasted', 'merged']],
+    'other teams\' PRs, and those the list has not, kept there');
+  assert.strictEqual(card(a, 'PROJ-124', { pasted, extra }), undefined, 'its PRs leave their own cards');
+
+  const keyless = card(a, 'web#20', { pasted: [{ key: '', title: '', urls: [`${GH}web/pull/20`, `${GH}worker/pull/11`] }] });
+  assert.deepStrictEqual([keyless.key, keyless.summary, keyless.prs.map(p => p.number)], ['', 'PROJ-124: Theme the footer', [20, 11]], 'with no key, named by its oldest PR');
+  assert.deepStrictEqual(card(a, 'ABC-14', { pasted: [{ key: 'ABC-14', urls: [`${GH}web/pull/20`] }] }).prs.map(p => p.number), [180, 20], 'a key joins its ticket\'s card');
+
+  assert.deepStrictEqual(u.extraAsk(u.boardOf(a, { now: NOW, pasted }), a, [], pasted),
+    { keys: ['ABC-12', 'ABC-14', 'NEW-1', 'PROJ-123', 'PROJ-124'], urls: [`${GH}lib/pull/5`, `${GH}lib/pull/6`] }, 'the links the answer has not are asked after');
+  assert.deepStrictEqual(lanes(a, { pasted, extra, prefs: { unreviewed: true } }).toreview, ['NEW-1', 'ABC-14', 'worker#7'], 'the oldest card first');
+});
+
+test('a drop does what its lane means: Reviewing starts the review, Merged refuses, the others move the card by hand', () => {
+  const a = answer(), w = card(a, 'worker#7');
+  assert.deepStrictEqual(u.LANES.map(l => [l.id, u.dropRule(w, l.id)]), [
+    ['toreview', null], ['reviewing', { act: 'start' }], ['rereview', { act: 'place' }], ['waiting', { act: 'place' }], ['approved', { act: 'place' }], ['merged', { refuse: u.MERGED_REFUSAL }]]);
+  const held = card(a, 'ABC-14', { marks: [reviewSpace('ABC-14', [`${GH}api/pull/180`])] });
+  assert.deepStrictEqual(u.dropRule({ ...held, lane: 'waiting' }, 'reviewing'), { act: 'place' }, 'a card a space holds only moves to Reviewing');
+  assert.strictEqual(u.dropRule({ ...w, lane: 'merged' }, 'toreview'), null, 'a merged card stays');
+  assert.strictEqual(u.dropRule({ ...w, gone: true }, 'waiting'), null, 'and a removed one');
+  assert.strictEqual(u.dropRule(w, 'nowhere'), null);
+});
+
+test('a card moved by hand stays in its lane until a PR of it changes; moved back, or Return to, it is GitHub\'s again', () => {
+  const a = answer(), w = card(a, 'worker#7');
+  const placed = u.place({}, w, 'waiting');
+  assert.deepStrictEqual(placed, { [w.id]: { lane: 'waiting', at: '2026-10-20T06:30:00Z' } }, 'kept with when its newest PR changed');
+  const moved = card(a, 'worker#7', { placed });
+  assert.deepStrictEqual([moved.lane, moved.auto, moved.placed], ['waiting', 'toreview', true]);
+  assert.deepStrictEqual(lanes(a, { placed }).waiting, ['PROJ-123', 'worker#7']);
+  const pushed = answer({ prs: a.prs.map(p => (p.number === 7 ? { ...p, updated: '2026-10-20T14:00:00Z' } : p)) });
+  assert.deepStrictEqual([card(pushed, 'worker#7', { placed }).lane, card(pushed, 'worker#7', { placed }).placed], ['toreview', false], 'a PR that changed sends it back');
+  assert.deepStrictEqual(u.place(placed, moved, 'toreview'), {}, 'moved to its own lane, it is no longer moved');
+  assert.deepStrictEqual(u.unplace(placed, moved), {});
+  assert.deepStrictEqual(u.placedOf({ a: { lane: 'merged' }, b: { lane: 'x' }, c: { lane: 'approved', at: 1 }, '': { lane: 'waiting' } }), { c: { lane: 'approved', at: '1' } });
+  const kept = { ...placed, 'GONE-1': { lane: 'waiting', at: '' }, 'paste:https://github.com/acme/lib/pull/5': { lane: 'approved', at: '' } };
+  assert.deepStrictEqual(Object.keys(u.prunePlaced(kept, a, [{ key: '', urls: [`${GH}lib/pull/5`] }])), [w.id, 'paste:https://github.com/acme/lib/pull/5'],
+    'a card no PR of the answer nor a pasted message makes is let go');
+  assert.deepStrictEqual(u.prunePlaced(kept, { ...a, partial: true, error: 'x' }), kept, 'a failed answer lets none go');
+});
+
+test('Start review fills Open Review Workspace: the ticket\'s review space, else one under a no-ticket key', () => {
+  const a = answer();
+  assert.deepStrictEqual(u.startRequest(card(a, 'ABC-14'), a), { key: 'ABC-14', urls: [`${GH}api/pull/180`] });
+  assert.deepStrictEqual(u.startRequest(card(a, 'worker#7'), a), { key: 'nt-bump-the-queue-client', urls: [`${GH}worker/pull/7`] }, 'a lone PR of no ticket gets a review space too');
+  const pasted = card(a, 'web#20', { pasted: [{ key: '', title: 'Theme it all!', urls: [`${GH}web/pull/20`, `${GH}worker/pull/11`] }] });
+  assert.deepStrictEqual(u.openRequest(pasted, a), { kind: 'review', key: 'nt-theme-it-all', urls: [`${GH}web/pull/20`, `${GH}worker/pull/11`] },
+    'a pasted card of no key opens one review space of all its PRs, not the first PR\'s space');
+  assert.match(u.spaceTip(pasted, a), /^Open nt-theme-it-all's review space: a worktree per PR at its head \(2 PRs\)/);
+  assert.deepStrictEqual([u.ntKeyOf({ summary: '123', prs: [{ repo: 'acme/web', number: 4 }] }), u.ntKeyOf({ summary: 'x'.repeat(60) }).length, u.ntKeyOf({})],
+    ['nt-review-web-4', 43, 'nt-review-prs'], 'never nt- and digits alone, which reads as a Jira key; never long');
+});

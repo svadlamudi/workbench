@@ -13,10 +13,11 @@ const answer = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'test
 const NOW = Date.parse('2026-10-20T15:00:00Z');
 const prefs = (o = {}) => ({ ...u.prefsOf(null), ...o });
 
-test('prefsOf keeps what is valid and defaults the rest: no search, every CI, no drafts, your team, a card per ticket, no rows', () => {
-  assert.deepStrictEqual(u.prefsOf(null), { teams: null, ticket: '', ci: 'all', drafts: false, card: 'ticket', rows: 'none' });
-  assert.deepStrictEqual(u.prefsOf({ teams: ['a', 'a', ''], ticket: 'ABC', ci: 'fail', drafts: true, card: 'parent', rows: 'epic' }),
-    { teams: ['a', ''], ticket: 'ABC', ci: 'fail', drafts: true, card: 'parent', rows: 'epic' });
+test('prefsOf keeps what is valid and defaults the rest: no search, every CI, no drafts, reviewed or not, your team, a card per ticket, no rows', () => {
+  assert.deepStrictEqual(u.prefsOf(null), { teams: null, ticket: '', ci: 'all', drafts: false, unreviewed: false, card: 'ticket', rows: 'none' });
+  assert.deepStrictEqual(u.prefsOf({ teams: ['a', 'a', ''], ticket: 'ABC', ci: 'fail', drafts: true, unreviewed: true, card: 'parent', rows: 'epic' }),
+    { teams: ['a', ''], ticket: 'ABC', ci: 'fail', drafts: true, unreviewed: true, card: 'parent', rows: 'epic' });
+  assert.strictEqual(u.prefsOf({ unreviewed: 'yes' }).unreviewed, false, 'only true turns Unreviewed on');
   assert.deepStrictEqual(u.prefsOf({ ci: 'pending', teams: 'x', card: 'epic', rows: 'repo' }), u.prefsOf(null), 'unknown values are dropped');
   assert.deepStrictEqual(u.prefsOf({ group: 'team', sort: 'size', reverse: true }), u.prefsOf(null), 'what the Reviews tab kept is left behind');
   assert.deepStrictEqual(u.prefsOf({ teams: ['a', u.ALL] }).teams, [u.ALL], 'All stands alone');
@@ -119,7 +120,9 @@ test('the words of a PR: age, its tone, CI and where your review stands', () => 
 test('the notes and the fetch time', () => {
   assert.deepStrictEqual(u.notesOf(answer()), []);
   assert.deepStrictEqual(u.notesOf({ ...answer(), error: 'rate limited' }).map(n => n.tone), ['bad']);
-  assert.match(u.notesOf({ ...answer(), error: 'rate limited' })[0].text, /^The last fetch failed: rate limited\. These are the PRs from before\.$/);
+  assert.match(u.notesOf({ ...answer(), error: 'rate limited' })[0].text, /^The last fetch failed: rate limited\. These are the PRs from before; it is fetched again shortly\.$/);
+  const partial = u.notesOf({ ...answer(), error: 'GitHub failed on page 3 of the open PRs (HTTP 502)', partial: true })[0];
+  assert.deepStrictEqual(partial, { tone: 'warn', text: 'Part of the last fetch failed: GitHub failed on page 3 of the open PRs (HTTP 502). It is fetched again shortly.' });
   const teamless = { ...answer(), jira: false, myTeam: null, prs: answer().prs.map(p => ({ ...p, team: { id: '', name: '' }, teamBy: '' })) };
   assert.match(u.notesOf(teamless)[0].text, /^Teams are unknown/);
   assert.strictEqual(u.notesOf(teamless).length, 1);

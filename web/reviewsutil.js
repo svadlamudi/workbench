@@ -20,7 +20,7 @@ const reviewsutil = (() => {
   const ALL = '*';          // the All chip's id: every team
   const NO_TEAM = 'No team';
   const MAX_URLS = 40;      // the PRs a review space takes at once (askspace.go)
-  const DEFAULTS = { teams: null, ticket: '', ci: 'all', drafts: false, card: 'ticket', rows: 'none' };
+  const DEFAULTS = { teams: null, ticket: '', ci: 'all', drafts: false, unreviewed: false, card: 'ticket', rows: 'none' };
 
   const list = v => (Array.isArray(v) ? v : []);
   const str = v => (v == null ? '' : String(v));
@@ -41,6 +41,7 @@ const reviewsutil = (() => {
       ticket: str(s.ticket),
       ci: CIS.includes(s.ci) ? s.ci : DEFAULTS.ci,
       drafts: s.drafts === true,
+      unreviewed: s.unreviewed === true,
       card: CARDS.includes(s.card) ? s.card : DEFAULTS.card,
       rows: ROWS.includes(s.rows) ? s.rows : DEFAULTS.rows,
     };
@@ -126,25 +127,34 @@ const reviewsutil = (() => {
 
   // cardKey is the key of the card a PR is on: its ticket's, or with card 'parent' its parent's when
   // its ticket has one that is no epic; '' for a PR of no ticket.
+  // groupId is the group a PR goes in: the one a pasted message put it in (reviewboardutil.pasteMark),
+  // else its cardKey; '' for one of its own.
+  const groupId = (pr, card = 'ticket') => str(pr.group) || cardKey(pr, card);
+
   const cardKey = (pr, card = 'ticket') => str((card === 'parent' && parentOf(pr) ? parentOf(pr).key : pr.key) || '');
 
   // groupsOf groups PRs by ticket (cardKey: by parent with card 'parent'), a PR of no ticket its own
   // group, the PRs of each and the groups oldest first: {id, key, name, summary, repos, authors, prs,
-  // created (the oldest), team, epic}; a parent's group is named and summed up as its parent.
+  // created (the oldest), team, epic}; a parent's group is named and summed up as its parent. PRs a
+  // pasted message grouped (groupId) go together, named by its key and summed up by its title.
   function groupsOf(prs, { card = 'ticket' } = {}) {
     const by = new Map();
     for (const pr of list(prs)) {
-      const id = cardKey(pr, card) || pr.url;
+      const id = groupId(pr, card) || pr.url;
       if (!by.has(id)) by.set(id, []);
       by.get(id).push(pr);
     }
     const groups = [...by.entries()].map(([id, ps]) => {
       ps.sort(byAge);
-      const first = ps[0], key = cardKey(first, card), up = key && key !== first.key ? parentOf(first) : null;
+      const first = ps[0], pasted = ps.find(p => p.group);
+      const key = pasted ? str(pasted.groupKey) : cardKey(first, card), up = !pasted && key && key !== first.key ? parentOf(first) : null;
       const created = ps.map(p => p.created).filter(at).sort((x, y) => at(x) - at(y))[0] || '';
+      const named = key ? ps.find(p => p.ticket && p.key === key) : null;
+      const summary = pasted ? str(pasted.groupTitle) || str(named && named.ticket.summary) || str(first.title)
+        : up ? str(up.summary) : key ? str(first.ticket && first.ticket.summary) : str(first.title);
       return {
         id, key, name: key || `${shortRepo(first.repo)}#${first.number}`,
-        summary: up ? str(up.summary) : key ? str(first.ticket && first.ticket.summary) : str(first.title),
+        summary,
         repos: uniq(ps.map(p => shortRepo(p.repo))), authors: uniq(ps.map(p => str(p.author))), prs: ps,
         created, team: first.team || { id: '', name: '' }, epic: ps.map(epicOf).find(Boolean) || null,
       };
@@ -219,7 +229,8 @@ const reviewsutil = (() => {
   // PRs in the orgs than were fetched (with GitHub's search of them); each {tone, text, link?}.
   function notesOf(answer) {
     const a = answer || {}, notes = [];
-    if (a.error) notes.push({ tone: 'bad', text: `The last fetch failed: ${a.error}${list(a.prs).length ? '. These are the PRs from before.' : ''}` });
+    if (a.error && a.partial) notes.push({ tone: 'warn', text: `Part of the last fetch failed: ${a.error}. It is fetched again shortly.` });
+    else if (a.error) notes.push({ tone: 'bad', text: `The last fetch failed: ${a.error}${list(a.prs).length ? '. These are the PRs from before; it is fetched again shortly.' : ''}` });
     if (a.jira === false && !a.myTeam && !list(a.prs).some(teamId)) {
       notes.push({ tone: 'warn', text: 'Teams are unknown: Jira is off or no team field is set (jira_fields.team), and review_teams lists no authors, so every PR is No team.' });
     } else {
@@ -253,7 +264,7 @@ const reviewsutil = (() => {
   return {
     PERSONAL, CIS, CARDS, ROWS, ALL, NO_TEAM, MAX_URLS, DEFAULTS,
     prefsOf, picked, teamChips, toggleTeam, teamId, myTeamId, teamPasses, ticketPasses, ciPasses, dismissed, dismiss, undismiss, pruneDismissed,
-    parentOf, epicOf, cardKey, groupsOf, badgeCount, fetching, ageText, ageTone, ciOf, reviewChip, reviewersOf, fetchedText, notesOf, spaceRequest, spaceTip, shortRepo,
+    parentOf, epicOf, cardKey, groupId, groupsOf, badgeCount, fetching, ageText, ageTone, ciOf, reviewChip, reviewersOf, fetchedText, notesOf, spaceRequest, spaceTip, shortRepo,
   };
 })();
 

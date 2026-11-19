@@ -10,7 +10,14 @@
 // lanes, a team chip bringing another team's PRs and Keep on review board keeping one, CI and its ✕,
 // Drafts; Refresh asking for ?fresh=1; a PR's other reviews; the ticket's merged PRs and a space's
 // closed PR from GET /api/prs/reviews/extra; then, the tickets placed in Jira, Card Parent folding a
-// sub-task's card into its parent's and Rows Epic splitting the lanes into a folding row per epic. It writes {cases: [{label, ok, got, want}], error} into #out.
+// sub-task's card into its parent's and Rows Epic splitting the lanes into a folding row per epic;
+// Unreviewed and Esc clearing it; a message announcing PRs pasted on the board starting a card of its
+// PRs (one read by its link), a paste into the search box or without a PR link left be, Add PRs…
+// reading a message, Add starting its card and Add & Start Review its review too, Start Review…, and
+// Remove taking a pasted card off; a card dragged onto a lane (each lane saying what a drop there
+// does): kept in Waiting on author by hand, refused by Merged, its review started by Reviewing; Move to
+// and Return to. It writes {cases:
+// [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -63,7 +70,7 @@
     type('abc-12');
     check('the search keeps the cards it matches, says how many of all, and the store keeps it', [names(), words(q('.rb-filter')), store.get('reviews.prefs').ticket], [
       { toreview: [], reviewing: [], rereview: ['ABC-12'], waiting: [], approved: [], merged: [] }, '1 of 5 cards', 'abc-12']);
-    check('an empty lane says the filters hide its cards', words(q('.rb-lane[data-lane="toreview"] .lane-empty')), 'Nothing here matches the search and CI.');
+    check('an empty lane says the filters hide its cards', words(q('.rb-lane[data-lane="toreview"] .lane-empty')), 'Nothing here matches the filters.');
     key(q('.rb-search-in'), 'Escape');
     check('Esc clears it', [q('.rb-search-in').value, qa('.rb-card').length, q('.rb-filter')], ['', 5, null]);
     key(q('.rb-search-in'), 'Escape');
@@ -100,6 +107,12 @@
     check('Drafts shows every draft', names().toreview, ['ABC-16', 'worker#7']);
     q('.rb-drafts').click();
     check('and off, only those asking your review', names().toreview, ['worker#7']);
+    q('.rb-unreviewed').click();
+    check('Unreviewed keeps the cards none of whose PRs anyone reviewed, says how many of all, and the store keeps it',
+      [names(), words(q('.rb-filter')), store.get('reviews.prefs').unreviewed, q('.rb-unreviewed').checked],
+    [{ toreview: ['worker#7'], reviewing: [], rereview: [], waiting: [], approved: [], merged: ['PROJ-200'] }, '2 of 5 cards', true, true]);
+    key(q('.rb-lanes'), 'Escape');
+    check('Esc on the board clears it with the search and CI', [q('.rb-unreviewed').checked, store.get('reviews.prefs').unreviewed, qa('.rb-card').length], [false, false, 5]);
 
     card('ABC-12').querySelector('[data-rb="open"]').click();
     await until(() => FOLLOWED.length === 1);
@@ -122,8 +135,8 @@
     check('the strip unfolds it', [q('.rb-lane[data-lane="toreview"]').classList.contains('folded'), store.get('reviewboard.folds')], [false, {}]);
 
     items = menuOf('https://github.com/acme/worker/pull/7');
-    check('a card\'s menu: its space, each PR on GitHub, Copy Link, Remove from review board', labels(items),
-      ['Open Review Workspace', '(Run Reviewer)', '-', 'Open worker#7 on GitHub', 'Copy Link', '-', '(Keep on Review Board)', 'Remove from Review Board']);
+    check('a card\'s menu: its space, Start Review…, Move to, each PR on GitHub, Copy Link, Remove from review board', labels(items),
+      ['Open Review Workspace', 'Start Review…', '(Run Reviewer)', '-', 'Move to', '(Return to To review)', '-', 'Open worker#7 on GitHub', 'Copy Link', '-', '(Keep on Review Board)', 'Remove from Review Board']);
     items.find(i => i.label === 'Copy Link').action();
     check('Copy Link copies its link', COPIES, [['https://github.com/acme/worker/pull/7', 'the PR\'s link']]);
     items.find(i => i.label === 'Remove from Review Board').action();
@@ -191,6 +204,90 @@
       /you did not review/.test(web40.querySelector('.rb-gonemark').title), web40.querySelector('.rb-revs').title], ['merged', true, 'Approved by frank']);
     check('a PR a space holds that closed stays on the board in Merged, marked closed', [names().merged, words(card('ABC-30').querySelector('.rb-gonemark')),
       words(card('ABC-30').querySelector('.rb-age'))], [['ABC-30', 'PROJ-200'], 'closed', 'closed 1d ago']);
+
+    // ---- a message announcing PRs, pasted on the board or into Add PRs…
+    EXTRA.push({ url: 'https://github.com/acme/lib/pull/5', repo: 'acme/lib', number: 5, title: 'Widget lib', author: 'carol', created: ago(600), updated: ago(60),
+      additions: 1, deletions: 1, files: 1, key: '', ticket: null, team: { id: '', name: '' }, mine: false, section: 'other', merged: '', closed: '', reviews: [] });
+    const paste = (el, text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }); el.dispatchEvent(ev); return ev.defaultPrevented; };
+    const asks = EXTRA_ASKS.length;
+    const left = document.createElement('div');
+    left.className = 'modal hidden'; // as the artifacts' lightbox stays once shown: a dialog closed does not stop a paste
+    document.body.appendChild(left);
+    check('a paste of a message linking PRs on the board is taken, and fills Add PRs, Add & Start Review ready', [
+      paste(q('.rb-lanes'), '[NEW-7]: Ship the widget\nWeb: https://github.com/acme/web/pull/20\nLib: <https://github.com/acme/lib/pull/5|lib#5>'),
+      q('.modal.rb-paste textarea').value.split('\n')[0], q('.modal.rb-paste .rb-paste-read').innerText.split('\n'), words(document.activeElement)],
+    [true, '[NEW-7]: Ship the widget', ['NEW-7 Ship the widget', 'acme/web/pull/20', 'acme/lib/pull/5'], 'Add & Start Review']);
+    q('.modal.rb-paste .add').click();
+    check('Add keeps it in the store as a card of its PRs, and starts no review', [store.get('reviews.pasted').map(g => [g.key, g.title, g.urls]), TOASTS.pop(), REVIEW_DIALOGS.length, !!q('.modal.rb-paste')],
+      [[['NEW-7', 'Ship the widget', ['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5']]], 'Added NEW-7 to the review board: 2 PRs, 1 of them read from GitHub', 0, false]);
+    await until(() => EXTRA_ASKS.length > asks && !!card('NEW-7') && card('NEW-7').querySelectorAll('.rb-pr').length === 2);
+    check('the board asks after its link and key, and its card holds another team\'s PR and the one read by its link',
+      [EXTRA_ASKS[EXTRA_ASKS.length - 1].urls.includes('https://github.com/acme/lib/pull/5'), EXTRA_ASKS[EXTRA_ASKS.length - 1].keys.includes('NEW-7'),
+        words(card('NEW-7').querySelector('.bc-title')), [...card('NEW-7').querySelectorAll('.rb-ref')].map(words), names().toreview],
+    [true, true, 'Ship the widget', ['web#20', 'lib#5'], ['NEW-7', 'worker#7']]);
+    menuOf('NEW-7').find(i => i.label === 'Start Review…').action();
+    check('Start Review… fills Open Review Workspace with its key and PRs', REVIEW_DIALOGS.pop(), { key: 'NEW-7', urls: ['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5'] });
+    check('a paste into the search box, or without a PR link, is left be', [paste(q('.rb-search-in'), 'https://github.com/acme/web/pull/1'), paste(q('.rb-lanes'), 'PROJ-1 soon'),
+      !!q('.modal.rb-paste')], [false, false, false]);
+    q('[data-rb="add"]').click();
+    const dlg = q('.modal.rb-paste');
+    check('Add PRs shows a box for the message, Add and Add & Start Review off while it links no PR', [!!dlg, document.activeElement === dlg.querySelector('textarea'),
+      dlg.querySelector('.add').disabled, dlg.querySelector('.ok').disabled, q('#modalBack').classList.contains('hidden')], [true, true, true, true, false]);
+    const box = dlg.querySelector('textarea');
+    box.value = 'Review please\nhttps://github.com/acme/worker/pull/11';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    check('it says what it reads of it, a line each', [dlg.querySelector('.rb-paste-read').innerText.split('\n'), dlg.querySelector('.ok').disabled], [['Review please', 'acme/worker/pull/11'], false]);
+    dlg.querySelector('.ok').click();
+    check('Add & Start Review adds its card, named by its PR as it has no key, closes, and starts its review under a no-ticket key', [!!q('.modal.rb-paste'), q('#modalBack').classList.contains('hidden'),
+      words(card('paste:https://github.com/acme/worker/pull/11').querySelector('.bc-title')), TOASTS.pop(), REVIEW_DIALOGS.pop()],
+    [false, true, 'Review please', 'Added Review please to the review board: 1 PR', { key: 'nt-review-please', urls: ['https://github.com/acme/worker/pull/11'] }]);
+    menuOf('NEW-7').find(i => i.label === 'Remove from Review Board').action();
+    check('Remove takes a pasted card off and out of the store', [!!card('NEW-7'), store.get('reviews.pasted').map(g => g.title)], [false, ['Review please']]);
+
+    // ---- moving a card: dragged onto a lane, or Move to
+    const W7 = 'https://github.com/acme/worker/pull/7';
+    const laneOf = id => q(`.rb-lane[data-lane="${id}"]`);
+    const dragEv = (type, el, dt) => { const ev = new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }); el.dispatchEvent(ev); return ev; };
+    let dt = new DataTransfer();
+    const start = dragEv('dragstart', card(W7), dt);
+    await sleep(20);
+    const marks = () => u => ['drop-ok', 'drop-refused', 'drop-no', 'drop-over'].filter(k => laneOf(u).classList.contains(k));
+    const m = marks();
+    check('a dragged card marks each lane with what a drop there does; the Board\'s handler never sees it', [start.defaultPrevented, card(W7).classList.contains('dragged'),
+      ['toreview', 'reviewing', 'rereview', 'waiting', 'approved', 'merged'].map(l => [l, m(l), laneOf(l).querySelector('.lane-head').dataset.drop || ''])], [false, true, [
+      ['toreview', [], ''], ['reviewing', ['drop-ok'], 'Start review'], ['rereview', ['drop-ok'], 'Move here'], ['waiting', ['drop-ok'], 'Move here'],
+      ['approved', ['drop-ok'], 'Move here'], ['merged', ['drop-refused'], 'Merges happen on GitHub']]]);
+    const over = dragEv('dragover', laneOf('waiting').querySelector('.lane-body'), dt);
+    check('over a lane it can land on, the lane says so', [over.defaultPrevented, m('waiting')], [true, ['drop-ok', 'drop-over']]);
+    dragEv('drop', laneOf('waiting').querySelector('.lane-body'), dt);
+    dragEv('dragend', document.body.contains(card(W7)) ? card(W7) : laneOf('waiting'), dt);
+    await sleep(20);
+    check('dropped on Waiting on author, it stays there by hand, marked moved, the store keeping it', [names().waiting, words(card(W7).querySelector('.rb-moved')),
+      Object.keys(store.get('reviewboard.placed', {})), TOASTS.pop(), qa('.rb-lane.drop-ok').length],
+    [['PROJ-123', 'worker#7'], 'moved', [W7], 'Moved worker#7 to Waiting on author, until a PR of it changes', 0]);
+    dt = new DataTransfer();
+    dragEv('dragstart', card(W7), dt);
+    await sleep(20);
+    dragEv('dragover', laneOf('merged'), dt);
+    dragEv('drop', laneOf('merged'), dt);
+    dragEv('dragend', card(W7), dt);
+    check('Merged refuses it, saying why', [names().waiting.includes('worker#7'), TOASTS.pop()], [true, 'worker#7: Merged follows GitHub: a card goes there once its PRs merge']);
+    dt = new DataTransfer();
+    dragEv('dragstart', card(W7), dt);
+    await sleep(20);
+    dragEv('dragover', laneOf('reviewing'), dt);
+    dragEv('drop', laneOf('reviewing'), dt);
+    dragEv('dragend', card(W7), dt);
+    check('dropped on Reviewing, it starts its review', REVIEW_DIALOGS.pop(), { key: 'nt-bump-the-queue-client', urls: [W7] });
+    items = menuOf(W7);
+    const move = items.find(i => i.label === 'Move to');
+    check('its menu: Move to the lanes it can go to, Return to the lane GitHub puts it in', [move.items.map(i => i.label), labels(items).filter(l => /^Return to/.test(l))],
+      [['To review', 'Reviewing: Start Review…', 'Re-review', 'Approved'], ['Return to To review']]);
+    move.items.find(i => i.label === 'Approved').action();
+    check('Move to Approved moves it there', [names().approved, TOASTS.pop()], [['worker#7'], 'Moved worker#7 to Approved, until a PR of it changes']);
+    menuOf(W7).find(i => i.label === 'Return to To review').action();
+    check('Return to puts it back, no longer moved', [names().toreview.includes('worker#7'), card(W7).querySelector('.rb-moved'), store.get('reviewboard.placed'), TOASTS.pop()],
+      [true, null, {}, 'worker#7 is back in To review']);
 
     CB.dash.setBoardMode('implementation');
     check('Implementation hides the review board', q('#dashReviewBoard').classList.contains('hidden'), true);

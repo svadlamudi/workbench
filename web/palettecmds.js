@@ -74,7 +74,7 @@
     });
   }
 
-  // the review board's own: fetch the pull requests from GitHub again, as its Refresh does
+  // the review board's own: fetch the pull requests from GitHub again, as its Refresh does, and Add PRs…
   register({
     id: 'reviewboard.refresh', title: 'Refresh the Review Board', subtitle: 'Fetch the pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review', 'reviews'],
     when: () => has(CB.reviewBoard, 'refresh') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
@@ -84,6 +84,12 @@
       CB.dash.setBoardMode('review');
       CB.reviewBoard.refresh();
     },
+  });
+  register({
+    id: 'reviewboard.add', title: 'Add PRs to the Review Board…', subtitle: 'Start a card from a message announcing PRs, as the PR announcement (pr_announce) copies one, and its review', icon: 'pr', keywords: ['pull requests', 'github', 'review', 'slack', 'paste'],
+    when: () => has(CB.reviewBoard, 'addPRs') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
+    origins: ['board'],
+    run: () => CB.reviewBoard.addPRs(),
   });
 
   // ---- the workspace's sidebar views (the tool strip)

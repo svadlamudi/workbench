@@ -323,8 +323,19 @@ func reviewsExtraParse(out []byte, searches, links int) (string, [][]*reviewsNod
 	return viewer.Login, found, prs, nil
 }
 
-// callRaw runs one gh call in a gh slot and answers what it printed, or why it failed.
+// callRaw runs one gh call in a gh slot and answers what it printed, or why it failed; again after
+// a failure that passes, while ctx lasts.
 func (rl *reviewListOps) callRaw(ctx context.Context, argv []string) ([]byte, string) {
+	for try := 0; ; try++ {
+		out, failure := rl.callRawOnce(ctx, argv)
+		if !rl.retry(ctx, try, failure) {
+			return out, failure
+		}
+	}
+}
+
+// callRawOnce runs one gh call in a gh slot.
+func (rl *reviewListOps) callRawOnce(ctx context.Context, argv []string) ([]byte, string) {
 	slots, run := rl.runner()
 	select {
 	case slots <- struct{}{}:

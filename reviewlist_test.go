@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,7 +47,10 @@ type reviewsPRSpec struct {
 	mergedAt  string   // "" while open
 	closedAt  string   // "" while open
 	others    []string // the latest reviews, each "login STATE submittedAt"
+	updated   string   // reviewsUpdated unless set
 }
+
+const reviewsUpdated = "2026-11-10T10:00:00Z"
 
 func (p reviewsPRSpec) url() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.repo, p.n) }
 
@@ -57,7 +61,7 @@ func (p reviewsPRSpec) id() string {
 // node is the PR as a search reads it.
 func (p reviewsPRSpec) node() map[string]any {
 	n := map[string]any{"id": p.id(), "url": p.url(), "number": p.n, "title": p.title, "isDraft": p.draft, "createdAt": cmpOr(p.created, "2026-11-01T10:00:00Z"),
-		"updatedAt": "2026-11-10T10:00:00Z", "mergedAt": nil, "reviewDecision": "REVIEW_REQUIRED",
+		"updatedAt": cmp.Or(p.updated, reviewsUpdated), "mergedAt": nil, "reviewDecision": "REVIEW_REQUIRED",
 		"headRefName": cmpOr(p.branch, "feature"), "headRefOid": reviewsHead, "baseRefName": "main",
 		"repository": map[string]any{"nameWithOwner": p.repo}, "author": map[string]any{"__typename": "User", "login": cmpOr(p.author, "bob")},
 		"labels":             map[string]any{"nodes": []any{map[string]any{"name": "high"}}},
@@ -287,18 +291,24 @@ func reviewsSetup(t *testing.T) *reviewsEnv {
 	e := &reviewsEnv{t: t, rl: reviewListNewOps(serverWith(cfg)), mux: http.NewServeMux(), clock: &inboxClock{t: time.Date(2026, 11, 11, 10, 0, 0, 0, time.UTC)},
 		gh: &inboxFake{answers: map[string]inboxAnswer{}}, jira: &reviewsJiraFake{teams: map[string]string{}}, orgs: []string{"acme"}}
 	e.specs = map[string]reviewsPRSpec{}
-	e.rl.now, e.rl.run, e.rl.jql = e.clock.now, e.run, e.jira.jql
+	e.rl.now, e.rl.run, e.rl.jql, e.rl.backoff = e.clock.now, e.run, e.jira.jql, []time.Duration{0, 0}
 	e.rl.teamName = func(context.Context, string) (string, error) { e.names++; return "Platform", nil }
 	e.mux.HandleFunc("GET /api/prs/reviews", e.rl.handleGet)
 	t.Cleanup(func() { reviewsWait(e.rl) })
 	return e
 }
 
-// answer has gh answer a call: the first, or the page after cursor.
-func (e *reviewsEnv) answer(first bool, cursor string, a inboxAnswer) {
+// answer has gh answer a call: the first, or the page after cursor, of reviewsPageSize PRs, else of
+// each size given.
+func (e *reviewsEnv) answer(first bool, cursor string, a inboxAnswer, sizes ...int) {
 	e.gh.mu.Lock()
 	defer e.gh.mu.Unlock()
-	e.gh.answers[strings.Join(reviewsArgs(reviewsSearches(e.orgs, e.clock.now()), first, cursor), "\x00")] = a
+	if len(sizes) == 0 {
+		sizes = []int{reviewsPageSize}
+	}
+	for _, size := range sizes {
+		e.gh.answers[strings.Join(reviewsArgs(reviewsSearches(e.orgs, e.clock.now()), first, cursor, size), "\x00")] = a
+	}
 }
 
 func (e *reviewsEnv) page(first bool, cursor string, p reviewsPage) {
@@ -510,13 +520,13 @@ func TestReviewsCalls(t *testing.T) {
 		s.merged != "is:pr is:merged reviewed-by:@me -author:@me merged:>=2026-10-29 sort:updated-desc" {
 		t.Errorf("searches %+v", s)
 	}
-	first := reviewsArgs(s, true, "")
+	first := reviewsArgs(s, true, "", 50)
 	if !slices.Equal(first[:6], []string{"gh", "api", "graphql", "-H", reviewsNextIDs, "-f"}) || !slices.Contains(first, "requested="+s.requested) ||
 		!slices.Contains(first, "merged="+s.merged) ||
-		!slices.Contains(first, "all="+s.all) || slices.ContainsFunc(first, func(a string) bool { return strings.HasPrefix(a, "after=") }) {
+		!slices.Contains(first, "all="+s.all) || !slices.Contains(first, "size=50") || slices.ContainsFunc(first, func(a string) bool { return strings.HasPrefix(a, "after=") }) {
 		t.Errorf("first call %q", first)
 	}
-	more := reviewsArgs(s, false, "Y3Vyc29y")
+	more := reviewsArgs(s, false, "Y3Vyc29y", 50)
 	if !slices.Contains(more, "after=Y3Vyc29y") || slices.ContainsFunc(more, func(a string) bool { return strings.HasPrefix(a, "requested=") || strings.HasPrefix(a, "merged=") }) {
 		t.Errorf("next page %q", more)
 	}
@@ -524,8 +534,8 @@ func TestReviewsCalls(t *testing.T) {
 		first, all bool
 		vars       []string
 	}{
-		{true, true, []string{"requested", "commented", "merged", "all", "after"}},
-		{false, true, []string{"all", "after"}},
+		{true, true, []string{"requested", "commented", "merged", "all", "size", "after"}},
+		{false, true, []string{"all", "size", "after"}},
 		{true, false, []string{"requested", "commented", "merged"}},
 	} {
 		q := reviewsQuery(c.first, c.all)
@@ -541,7 +551,7 @@ func TestReviewsCalls(t *testing.T) {
 			t.Errorf("query(%v, %v) declares %q, want %q", c.first, c.all, names, c.vars)
 		}
 	}
-	if none := reviewsSearches(nil, time.Now()); none.all != "" || slices.ContainsFunc(reviewsArgs(none, true, ""), func(a string) bool { return strings.HasPrefix(a, "all=") }) {
+	if none := reviewsSearches(nil, time.Now()); none.all != "" || slices.ContainsFunc(reviewsArgs(none, true, "", reviewsPageSize), func(a string) bool { return strings.HasPrefix(a, "all=") }) {
 		t.Errorf("without orgs: %+v", none)
 	}
 
@@ -572,9 +582,9 @@ func TestReviewsOrgs(t *testing.T) {
 func TestReviewsPages(t *testing.T) {
 	e := reviewsSetup(t)
 	spec := func(n int) reviewsPRSpec { return reviewsPRSpec{repo: "acme/api", n: n, title: "t"} }
-	e.page(true, "", reviewsPage{all: []reviewsPRSpec{spec(1)}, total: 9, next: "c1"})
+	e.page(true, "", reviewsPage{all: []reviewsPRSpec{spec(1)}, total: 99, next: "c1"})
 	for i := 1; i < reviewsMaxPages+1; i++ {
-		e.page(false, fmt.Sprintf("c%d", i), reviewsPage{all: []reviewsPRSpec{spec(i + 1)}, total: 9, next: fmt.Sprintf("c%d", i+1)})
+		e.page(false, fmt.Sprintf("c%d", i), reviewsPage{all: []reviewsPRSpec{spec(i + 1)}, total: 99, next: fmt.Sprintf("c%d", i+1)})
 	}
 	got := e.fetched("")
 	if len(got.PRs) != reviewsMaxPages || e.gh.count() != reviewsMaxPages || !strings.HasPrefix(got.More, inboxPullsURL) {
@@ -589,10 +599,9 @@ func TestReviewsPages(t *testing.T) {
 	}
 
 	e = reviewsSetup(t)
-	e.page(true, "", reviewsPage{all: []reviewsPRSpec{spec(1)}, total: 2, next: "c1"})
-	e.answer(false, "c1", inboxAnswer{stderr: "HTTP 502", err: errors.New("exit status 1")})
-	if got := e.fetched(""); len(got.PRs) != 0 || got.Error == "" || !got.Stale {
-		t.Errorf("a page that fails fails the fetch: %+v", got)
+	e.answer(true, "", inboxAnswer{stderr: "gh: HTTP 502: Bad Gateway", err: errors.New("exit status 1")}, 100, 50, 25)
+	if got := e.fetched(""); len(got.PRs) != 0 || got.Error != "gh: HTTP 502: Bad Gateway" || got.Partial || !got.Stale || e.gh.count() != 3 {
+		t.Errorf("a first page that fails thrice fails the fetch: %d calls, %+v", e.gh.count(), got)
 	}
 
 	e = reviewsSetup(t)
@@ -602,8 +611,65 @@ func TestReviewsPages(t *testing.T) {
 	}
 }
 
+// A page GitHub fails for a while is asked again, half as big, and so are the pages after it.
+func TestReviewsPageRetries(t *testing.T) {
+	spec := func(n int) reviewsPRSpec { return reviewsPRSpec{repo: "acme/api", n: n, title: "t"} }
+	e := reviewsSetup(t)
+	e.answer(true, "", inboxAnswer{stdout: `{"errors":[{"message":"Something went wrong while executing your query. This may be the result of a timeout."}]}`, err: errors.New("exit status 1")})
+	e.page(true, "", reviewsPage{all: []reviewsPRSpec{spec(1)}, total: 2, next: "c1"})
+	e.answer(true, "", inboxAnswer{stdout: reviewsPage{all: []reviewsPRSpec{spec(1)}, total: 2, next: "c1"}.json(true)}, 50)
+	e.answer(true, "", inboxAnswer{stdout: `{"errors":[{"message":"Something went wrong while executing your query. This may be the result of a timeout."}]}`, err: errors.New("exit status 1")}, 100)
+	e.page(false, "c1", reviewsPage{all: []reviewsPRSpec{spec(2)}, total: 2})
+	e.answer(false, "c1", inboxAnswer{stdout: reviewsPage{all: []reviewsPRSpec{spec(2)}, total: 2}.json(false)}, 50)
+	e.answer(false, "c1", inboxAnswer{stderr: "unknown", err: errors.New("exit status 1")}, 100)
+	if got := e.fetched(""); len(got.PRs) != 2 || got.Error != "" || got.Partial || e.gh.count() != 3 {
+		t.Errorf("the page asked again at 50, the next one at 50 too: %d calls, %+v", e.gh.count(), got)
+	}
+
+	e = reviewsSetup(t)
+	e.answer(true, "", inboxAnswer{stderr: "gh: HTTP 401", err: errors.New("exit status 1")})
+	if got := e.fetched(""); e.gh.count() != 1 || got.Error == "" {
+		t.Errorf("a failure that does not pass is not tried again: %d calls, %q", e.gh.count(), got.Error)
+	}
+}
+
+// Past the first page, a page GitHub fails keeps what the fetch read and, of the PRs past it, the
+// last answer's updated no later than the last PR read; the answer is partial and fetched again soon.
+func TestReviewsPartialPages(t *testing.T) {
+	spec := func(n int, updated string) reviewsPRSpec {
+		return reviewsPRSpec{repo: "acme/api", n: n, title: "t", updated: updated, rollup: "SUCCESS"}
+	}
+	e := reviewsSetup(t)
+	e.page(true, "", reviewsPage{all: []reviewsPRSpec{spec(1, "2026-11-10T12:00:00Z"), spec(2, "2026-11-09T00:00:00Z"), spec(3, "2026-11-11T09:00:00Z")}})
+	if got := e.fetched(""); len(got.PRs) != 3 || got.Error != "" {
+		t.Fatalf("first fetch: %+v", got)
+	}
+	e.clock.advance(reviewsTTL + time.Minute)
+	e.page(true, "", reviewsPage{all: []reviewsPRSpec{spec(1, "2026-11-11T09:30:00Z"), spec(4, "2026-11-10T00:00:00Z")}, total: 9, next: "c1"})
+	e.answer(false, "c1", inboxAnswer{stderr: "gh: HTTP 502: Bad Gateway", err: errors.New("exit status 1")}, 100, 50, 25)
+	got := e.fetched("")
+	var urls []string
+	for _, pr := range got.PRs {
+		urls = append(urls, pr.URL)
+	}
+	slices.Sort(urls)
+	want := []string{spec(1, "").url(), spec(2, "").url(), spec(4, "").url()}
+	if !slices.Equal(urls, want) || !got.Partial || !got.Stale || !strings.Contains(got.Error, "page 2") || !strings.Contains(got.Error, "HTTP 502") {
+		t.Errorf("PR 2 (updated before the cut) carried, PR 3 (after it, so read were it open) dropped: %q, partial %v, error %q", urls, got.Partial, got.Error)
+	}
+	if again := e.get(""); !again.Partial || again.Fetched != got.Fetched {
+		t.Errorf("the partial answer is the one served: %+v", again)
+	}
+	e.clock.advance(reviewsErrTTL + time.Second)
+	e.page(false, "c1", reviewsPage{all: []reviewsPRSpec{spec(5, "2026-11-01T00:00:00Z")}, total: 3})
+	if got := e.fetched(""); got.Partial || got.Error != "" || len(got.PRs) != 3 {
+		t.Errorf("fetched again after reviewsErrTTL, whole: %+v", got)
+	}
+}
+
 // A PR's size and checks are read after the search, by node ID, reviewsDetailBatch PRs a call; a
-// call that fails is tried again in halves, and fails the fetch when a half fails too.
+// call GitHub fails for a while is made again, then in halves; a half that fails still leaves its
+// PRs on the list, with the size, checks and reviews the last answer had of them.
 func TestReviewsDetails(t *testing.T) {
 	spec := func(n int) reviewsPRSpec { return reviewsPRSpec{repo: "acme/api", n: n, title: "t", rollup: "SUCCESS"} }
 	e := reviewsSetup(t)
@@ -639,16 +705,36 @@ func TestReviewsDetails(t *testing.T) {
 	e.failDetails = 1
 	e.page(true, "", reviewsPage{all: three})
 	got = e.fetched("")
-	if want := [][]string{ids(three...), ids(spec(1), spec(2)), ids(spec(3))}; !reflect.DeepEqual(e.detailCalls, want) || got.Error != "" || got.PRs[2].Files != 2 {
-		t.Errorf("a failed call is tried in halves: %q, error %q", e.detailCalls, got.Error)
+	if want := [][]string{ids(three...), ids(three...)}; !reflect.DeepEqual(e.detailCalls, want) || got.Error != "" || got.PRs[2].Files != 2 {
+		t.Errorf("a failed call is made again: %q, error %q", e.detailCalls, got.Error)
 	}
 
 	e = reviewsSetup(t)
-	e.failDetails = 2
+	e.failDetails = 1 + reviewsRetries
 	e.page(true, "", reviewsPage{all: three})
 	got = e.fetched("")
-	if want := [][]string{ids(three...), ids(spec(1), spec(2))}; !reflect.DeepEqual(e.detailCalls, want) || got.Error != "gh: HTTP 502" || len(got.PRs) != 0 {
-		t.Errorf("a half that fails fails the fetch: %q, error %q, %d rows", e.detailCalls, got.Error, len(got.PRs))
+	if want := [][]string{ids(three...), ids(three...), ids(three...), ids(spec(1), spec(2)), ids(spec(3))}; !reflect.DeepEqual(e.detailCalls, want) || got.Error != "" || got.PRs[2].Files != 2 {
+		t.Errorf("a call that keeps failing is tried in halves: %q, error %q", e.detailCalls, got.Error)
+	}
+
+	e = reviewsSetup(t)
+	e.page(true, "", reviewsPage{all: three})
+	if got := e.fetched(""); got.Error != "" || got.PRs[0].CI != reviewsCIPass {
+		t.Fatalf("first fetch: %+v", got)
+	}
+	e.clock.advance(reviewsTTL + time.Minute)
+	e.mu.Lock()
+	e.detailCalls = nil
+	e.mu.Unlock()
+	e.failDetails = 2 * (1 + reviewsRetries)
+	got = e.fetched("")
+	if len(got.PRs) != 3 || !got.Partial || !strings.Contains(got.Error, "2 PRs (gh: HTTP 502)") {
+		t.Errorf("a half that fails leaves its PRs: %d rows, partial %v, error %q", len(got.PRs), got.Partial, got.Error)
+	}
+	for _, pr := range got.PRs {
+		if pr.Files != 2 || pr.CI != reviewsCIPass {
+			t.Errorf("%s keeps its details: %+v", pr.URL, pr)
+		}
 	}
 }
 

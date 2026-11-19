@@ -8,13 +8,22 @@ package main
 // review comments (reviews.go).
 //
 // A fetch pages through one read-only `gh api graphql` search of every open PR of the orgs,
-// review_orgs else the ledger's (the orgs the inbox searches), 100 PRs a page and reviewsMaxPages
-// pages at most; its first call also searches the PRs that ask for your review, wherever they are,
+// review_orgs else the ledger's (the orgs the inbox searches), reviewsPageSize PRs a page up to
+// reviewsMaxPRs, reviewsMaxPages pages at most; its first call also searches the PRs that ask for your review, wherever they are,
 // those you commented on, and those of others you reviewed that merged within reviewsMergedDays,
 // the answer's merged list beside its open PRs. The search reads only what GitHub answers fast; what it computes from
 // git (a PR's size, its head commit's checks) is read by node ID, reviewsDetailBatch PRs a call, a
 // page's while the next page is searched, several at once in the gh slots: 100 PRs with them in one
-// search outlast GitHub's 10 s and answer 502. 500 PRs take about half a minute. A PR's ticket is the first Jira key in its title, else in its head
+// search outlast GitHub's 10 s and answer 502. 500 PRs take about half a minute.
+//
+// GitHub answers 502 and "something went wrong" now and then, so a call that fails so is made again,
+// reviewsRetries times at most after rl.backoff's pauses, a search page then half as big (down to
+// reviewsMinPageSize, the rest of the fetch's pages too). A failure that outlasts the retries costs
+// only what it read: past the first page, the fetch keeps the pages read and, of the PRs it did not
+// reach (the least lately updated), what the last answer had; a PR whose details failed keeps the
+// last answer's size, checks and reviews. Such an answer is partial: it is kept and shown, with what
+// failed in its error, and fetched again reviewsErrTTL later. Only a first page that fails keeps the
+// last answer whole. A PR's ticket is the first Jira key in its title, else in its head
 // branch; its team is that issue's Team field (jira_fields.team), read through twg with JQL `key in
 // (…)` beside its type and the issue above it (its parent, or its Epic Link), reviewsJiraBatch keys a
 // query, each key's answer kept reviewsTeamTTL, misses too; a parent that is no epic (a sub-task's
@@ -60,8 +69,12 @@ const (
 	reviewsFirstWait   = 12 * time.Second
 	reviewsFreshWait   = 30 * time.Second // pages and Jira's reads take longer than the inbox's one call
 	reviewsTimeout     = 30 * time.Second // one gh call
-	reviewsMaxPages    = 5                // of 100 PRs
-	reviewsDetailBatch = 25               // PRs whose size and checks one call reads
+	reviewsMaxPRs      = 500              // of the orgs' search, the most a fetch reads
+	reviewsMaxPages    = 20               // calls of the orgs' search a fetch makes at most
+	reviewsPageSize    = 100              // PRs a page of the orgs' search, before a retry halves it
+	reviewsMinPageSize = 25
+	reviewsRetries     = 2  // times a call GitHub failed on for a while is made again
+	reviewsDetailBatch = 25 // PRs whose size and checks one call reads
 	reviewsTeamTTL     = time.Hour
 	reviewsJiraBatch   = 50
 	reviewsCacheName   = "reviewlist.json"
@@ -138,7 +151,7 @@ const reviewsFirstPart = `
 
 // reviewsAllPart is a page of the orgs' open PRs.
 const reviewsAllPart = `
-  all: search(type: ISSUE, query: $all, first: 100, after: $after) {
+  all: search(type: ISSUE, query: $all, first: $size, after: $after) {
     issueCount pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { ...PR } }
   }`
@@ -152,7 +165,7 @@ func reviewsQuery(first, all bool) string {
 		vars, parts = append(vars, "$requested: String!", "$commented: String!", "$merged: String!"), append(parts, reviewsFirstPart)
 	}
 	if all {
-		vars, parts = append(vars, "$all: String!", "$after: String"), append(parts, reviewsAllPart)
+		vars, parts = append(vars, "$all: String!", "$size: Int!", "$after: String"), append(parts, reviewsAllPart)
 	}
 	return reviewsFragment + "\nquery(" + strings.Join(vars, ", ") + ") {\n  viewer { login }\n  rateLimit { cost remaining resetAt }" +
 		strings.Join(parts, "") + "\n}"
@@ -183,15 +196,15 @@ func reviewsSearches(orgs []string, now time.Time) reviewsSearchSet {
 	return s
 }
 
-// reviewsArgs is the gh call of a fetch's call: the first, or the page after cursor; the searches
-// as typed fields, never in the query.
-func reviewsArgs(s reviewsSearchSet, first bool, cursor string) []string {
+// reviewsArgs is the gh call of a fetch's call: the first, or the page after cursor, of size PRs; the
+// searches as typed fields, never in the query.
+func reviewsArgs(s reviewsSearchSet, first bool, cursor string, size int) []string {
 	argv := []string{"gh", "api", "graphql", "-H", reviewsNextIDs, "-f", "query=" + reviewsQuery(first, s.all != "")}
 	if first {
 		argv = append(argv, "-f", "requested="+s.requested, "-f", "commented="+s.commented, "-f", "merged="+s.merged)
 	}
 	if s.all != "" {
-		argv = append(argv, "-f", "all="+s.all)
+		argv = append(argv, "-f", "all="+s.all, "-F", fmt.Sprintf("size=%d", size))
 		if cursor != "" {
 			argv = append(argv, "-f", "after="+cursor)
 		}
@@ -219,7 +232,8 @@ type reviewsPayload struct {
 	Fetched    string             `json:"fetched"`
 	Stale      bool               `json:"stale"`      // nothing fetched, the last fetch failed, or older than reviewsTTL
 	Refreshing bool               `json:"refreshing"` // a fetch is running
-	Error      string             `json:"error"`      // why the last fetch failed; the rows are the last good fetch's
+	Error      string             `json:"error"`      // why the last fetch failed; the rows are the last good fetch's, or with partial, partly
+	Partial    bool               `json:"partial"`    // the last fetch read part of the list, the rest kept from the answer before
 	Jira       bool               `json:"jira"`       // the teams were read: Jira on, with jira_fields.team
 	JiraError  string             `json:"jiraError"`  // why Jira's reads stopped, the teams not read then kept from before
 	Orgs       []string           `json:"orgs"`
@@ -349,6 +363,7 @@ type reviewListOps struct {
 	firstWait time.Duration
 	freshWait time.Duration
 	timeout   time.Duration
+	backoff   []time.Duration // the pauses before a failed call is made again, reviewsRetries of them
 
 	loadOnce sync.Once
 	ledgerMu sync.Mutex
@@ -363,6 +378,7 @@ type reviewListOps struct {
 	held    *reviewsPayload
 	err     string
 	ok      bool
+	partial bool
 	started time.Time
 	ended   time.Time
 	rate    inboxRate
@@ -383,7 +399,8 @@ type reviewsIssue struct {
 func reviewListNewOps(s *server) *reviewListOps {
 	rl := &reviewListOps{s: s, now: time.Now, slots: make(chan struct{}, inboxWorkers), ttl: reviewsTTL, errTTL: reviewsErrTTL,
 		freshGap: reviewsFreshGap, firstWait: reviewsFirstWait, freshWait: reviewsFreshWait, timeout: reviewsTimeout,
-		issues: map[string]reviewsIssue{}, extra: &reviewsExtraOps{keys: map[string]reviewsExtraKept{}, urls: map[string]reviewsExtraKept{}}}
+		backoff: []time.Duration{2 * time.Second, 5 * time.Second},
+		issues:  map[string]reviewsIssue{}, extra: &reviewsExtraOps{keys: map[string]reviewsExtraKept{}, urls: map[string]reviewsExtraKept{}}}
 	if s.cfg.path != "" {
 		rl.cachePath = filepath.Join(filepath.Dir(todoCachePath(os.Getenv)), reviewsCacheName)
 	}
@@ -444,7 +461,7 @@ func (rl *reviewListOps) answer() reviewsPayload {
 		p = *rl.held
 	}
 	now := rl.now()
-	p.Refreshing, p.Error = rl.running != nil, rl.err
+	p.Refreshing, p.Error, p.Partial = rl.running != nil, rl.err, rl.partial
 	p.Stale = rl.err != "" || rl.held == nil || !inboxWithin(now, parseRFC3339(rl.held.Fetched), rl.ttl)
 	p.Rate = rl.rate
 	p.Rate.Low = rl.rate.lowAt(now)
@@ -470,14 +487,17 @@ func (rl *reviewListOps) start(now time.Time) *inboxFetch {
 // fetch runs a fetch and keeps its answer, or its error beside the last good answer.
 func (rl *reviewListOps) fetch(f *inboxFetch) {
 	p, rate, failure := rl.query()
+	if failure != "" {
+		slog.Warn("fetching the reviews failed", "partial", p != nil, "error", failure)
+	}
 	rl.mu.Lock()
 	rl.ended = rl.now()
 	if rate != nil {
 		rl.rate = *rate
 	}
-	rl.ok, rl.err = failure == "", failure
+	rl.ok, rl.err, rl.partial = failure == "", failure, failure != "" && p != nil
 	var kept *reviewsPayload
-	if rl.ok {
+	if p != nil {
 		rl.held = p
 		c := *p
 		c.Rate = rl.rate
@@ -492,7 +512,8 @@ func (rl *reviewListOps) fetch(f *inboxFetch) {
 }
 
 // query asks GitHub, page by page, each page's sizes and checks read while the next page is, then
-// Jira for the tickets' teams.
+// Jira for the tickets' teams. It answers nil with why when the first call fails, the last answer
+// kept whole; an answer with why when GitHub failed it past that, a partial one.
 func (rl *reviewListOps) query() (*reviewsPayload, *inboxRate, string) {
 	orgs := rl.orgs()
 	searches := reviewsSearches(orgs, rl.now())
@@ -505,7 +526,9 @@ func (rl *reviewListOps) query() (*reviewsPayload, *inboxRate, string) {
 		all       []*reviewsNode
 		found     int
 		cursor    string
-		failure   string
+		pageFail  string
+		pages     int
+		size      = reviewsPageSize
 		sent      = map[string]bool{} // the node IDs whose details are on their way
 		reading   sync.WaitGroup
 		readMu    sync.Mutex
@@ -524,15 +547,18 @@ func (rl *reviewListOps) query() (*reviewsPayload, *inboxRate, string) {
 			readRate, readFail = reviewsLower(readRate, r), cmp.Or(readFail, f)
 		})
 	}
-	for page := range reviewsMaxPages {
-		first := page == 0
-		var data *reviewsData
-		var r *inboxRate
-		data, r, failure = rl.call(reviewsArgs(searches, first, cursor))
+	for ; pages < reviewsMaxPages && len(all) < reviewsMaxPRs; pages++ {
+		first := pages == 0
+		data, r, failure, used := rl.page(searches, first, cursor, size)
+		size = used
 		if r != nil {
 			rate = r
 		}
+		if failure != "" && first {
+			return nil, rate, failure
+		}
 		if failure != "" {
+			pageFail = failure
 			break
 		}
 		if first {
@@ -557,23 +583,92 @@ func (rl *reviewListOps) query() (*reviewsPayload, *inboxRate, string) {
 	}
 	reading.Wait()
 	rate = reviewsLower(rate, readRate)
-	if failure = cmp.Or(failure, readFail); failure != "" {
-		return nil, rate, failure
-	}
-	rows := reviewsRows(me, slices.Concat(requested, all), commented)
+	held := rl.lastAnswer()
 	p := reviewsEmpty()
-	p.Me, p.Orgs, p.PRs, p.Merged = me, orEmpty(slices.Clone(orgs)), rows, reviewsMergedRows(me, merged, commented)
+	p.Me, p.Orgs = me, orEmpty(slices.Clone(orgs))
+	p.PRs, p.Merged = reviewsRows(me, slices.Concat(requested, all), commented), reviewsMergedRows(me, merged, commented)
+	var failures []string
+	if pageFail != "" {
+		p.PRs = reviewsCarry(p.PRs, held, all)
+		failures = append(failures, fmt.Sprintf("GitHub failed on page %d of the open PRs (%s), so the PRs past it are from the fetch before", pages+1, pageFail))
+	}
+	if n := reviewsKeepDetails(&p, slices.Concat(requested, all, merged), held); n > 0 && readFail != "" {
+		failures = append(failures, fmt.Sprintf("GitHub failed to read the size, checks and reviews of %d %s (%s), so theirs are from the fetch before", n, plural(n, "PR", "PRs"), readFail))
+	}
 	if searches.all != "" && found > len(all) {
 		p.More = inboxPullsURL + url.QueryEscape(searches.all)
 	}
 	rl.withTeams(&p)
 	p.Fetched = rfc3339(rl.now())
-	return &p, rate, ""
+	return &p, rate, strings.Join(failures, "; ")
+}
+
+// lastAnswer is the answer held, nil for none.
+func (rl *reviewListOps) lastAnswer() *reviewsPayload {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	return rl.held
+}
+
+// reviewsCarry are the rows of a fetch whose orgs' search stopped at a page GitHub failed, with
+// those held of the PRs it did not reach: the search runs the latest updated first, so the ones
+// updated no later than the last PR read. The oldest first, as reviewsRows sorts them.
+func reviewsCarry(rows []reviewsPR, held *reviewsPayload, all []*reviewsNode) []reviewsPR {
+	if held == nil || len(all) == 0 {
+		return rows
+	}
+	cut := time.Time{}
+	for _, n := range all {
+		if t := parseRFC3339(n.UpdatedAt); n.URL != "" && (cut.IsZero() || t.Before(cut)) {
+			cut = t
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.URL] = true
+	}
+	for _, r := range held.PRs {
+		if !seen[r.URL] && !parseRFC3339(r.Updated).After(cut) {
+			rows = append(rows, r)
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b reviewsPR) int {
+		return cmp.Or(parseRFC3339(a.Created).Compare(parseRFC3339(b.Created)), strings.Compare(a.URL, b.URL))
+	})
+	return rows
+}
+
+// reviewsKeepDetails gives each row whose node's details GitHub did not answer the size, checks and
+// reviews held for its PR, if any were; it answers how many rows went without.
+func reviewsKeepDetails(p *reviewsPayload, nodes []*reviewsNode, held *reviewsPayload) int {
+	without := map[string]bool{}
+	for _, n := range nodes {
+		if n != nil && n.URL != "" && !n.detailed {
+			without[n.URL] = true
+		}
+	}
+	if len(without) == 0 {
+		return 0
+	}
+	before := map[string]reviewsPR{}
+	if held != nil {
+		for _, r := range slices.Concat(held.PRs, held.Merged) {
+			before[r.URL] = r
+		}
+	}
+	for _, rows := range [][]reviewsPR{p.PRs, p.Merged} {
+		for i := range rows {
+			if b, ok := before[rows[i].URL]; ok && without[rows[i].URL] {
+				rows[i].Additions, rows[i].Deletions, rows[i].Files, rows[i].CI, rows[i].Reviews = b.Additions, b.Deletions, b.Files, b.CI, b.Reviews
+			}
+		}
+	}
+	return len(without)
 }
 
 // details reads the size and checks of each PR, reviewsDetailBatch a call, the calls in the gh
-// slots at once, and gives them to its nodes. A call that fails is tried again in halves; one that
-// fails then fails the fetch.
+// slots at once, and gives them to its nodes, marked detailed. A call that fails is tried again in
+// halves; a half that fails too leaves its nodes without, and says why.
 func (rl *reviewListOps) details(nodes []*reviewsNode) (*inboxRate, string) {
 	byID := map[string][]*reviewsNode{}
 	var ids []string
@@ -605,20 +700,15 @@ func (rl *reviewListOps) details(nodes []*reviewsNode) (*inboxRate, string) {
 	}
 	for batch := range slices.Chunk(ids, reviewsDetailBatch) {
 		wg.Go(func() {
-			if read(batch) == "" {
-				return
+			f := read(batch)
+			if f != "" && len(batch) > 1 {
+				half := (len(batch) + 1) / 2
+				f = cmp.Or(read(batch[:half]), read(batch[half:]))
 			}
-			half := (len(batch) + 1) / 2
-			for _, part := range [][]string{batch[:half], batch[half:]} {
-				if len(part) == 0 {
-					continue
-				}
-				if f := read(part); f != "" {
-					mu.Lock()
-					failure = cmp.Or(failure, f)
-					mu.Unlock()
-					return
-				}
+			if f != "" {
+				mu.Lock()
+				failure = cmp.Or(failure, f)
+				mu.Unlock()
 			}
 		})
 	}
@@ -629,6 +719,7 @@ func (rl *reviewListOps) details(nodes []*reviewsNode) (*inboxRate, string) {
 		}
 		for _, n := range byID[d.ID] {
 			n.Additions, n.Deletions, n.ChangedFiles, n.Commits, n.LatestReviews = d.Additions, d.Deletions, d.ChangedFiles, d.Commits, d.LatestReviews
+			n.detailed = true
 		}
 	}
 	return rate, failure
@@ -643,8 +734,50 @@ func reviewsLower(a, b *inboxRate) *inboxRate {
 	return a
 }
 
-// call runs one gh call in a gh slot.
+// reviewsTransientRe matches how gh words a failure that passes: GitHub's gateway or its query timing
+// out, or the call ours.
+var reviewsTransientRe = regexp.MustCompile(`(?i)\b50[0234]\b|bad gateway|service unavailable|gateway time-?out|something went wrong while executing your query|timed out|connection reset|unexpected EOF`)
+
+// retry reports whether a call that failed so is made again, after try's pause: while GitHub fails it
+// for a while, reviewsRetries times at most, ctx not done.
+func (rl *reviewListOps) retry(ctx context.Context, try int, failure string) bool {
+	if failure == "" || try >= len(rl.backoff) || !reviewsTransientRe.MatchString(failure) {
+		return false
+	}
+	t := time.NewTimer(rl.backoff[try])
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// page reads a page of size PRs of the orgs' search, the first call's with it; made again after a
+// failure that passes, half as big, down to reviewsMinPageSize. It answers the size it last asked.
+func (rl *reviewListOps) page(s reviewsSearchSet, first bool, cursor string, size int) (*reviewsData, *inboxRate, string, int) {
+	for try := 0; ; try++ {
+		data, rate, failure := rl.callOnce(reviewsArgs(s, first, cursor, size))
+		if !rl.retry(context.Background(), try, failure) {
+			return data, rate, failure, size
+		}
+		size = max(reviewsMinPageSize, size/2)
+	}
+}
+
+// call runs one gh call in a gh slot, again after a failure that passes.
 func (rl *reviewListOps) call(argv []string) (*reviewsData, *inboxRate, string) {
+	for try := 0; ; try++ {
+		data, rate, failure := rl.callOnce(argv)
+		if !rl.retry(context.Background(), try, failure) {
+			return data, rate, failure
+		}
+	}
+}
+
+// callOnce runs one gh call in a gh slot.
+func (rl *reviewListOps) callOnce(argv []string) (*reviewsData, *inboxRate, string) {
 	slots, run := rl.runner()
 	slots <- struct{}{}
 	defer func() { <-slots }()
@@ -841,6 +974,7 @@ type reviewsNode struct {
 			Author      *ghActor `json:"author"`
 		} `json:"nodes"`
 	} `json:"latestReviews"`
+	detailed      bool // the details GitHub answered of it (reviewsDetailQuery's) are in
 	TimelineItems struct {
 		Nodes []struct {
 			Typename          string         `json:"__typename"`

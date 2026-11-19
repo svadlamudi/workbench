@@ -6,7 +6,7 @@
      testdata/reviews/list.json and a PR merged a day ago (reads counted in READS, ?fresh=1 in
      FRESH), GET /api/askspaces with the review space of ABC-14 (counted in SPACE_READS), POST
      /api/askspaces recorded in POSTS, GET /api/prs/reviews/extra answered with EXTRA (its asks in EXTRA_ASKS), and the workspace strip, the ask spaces, the menus and the
-     clipboard recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES).
+     clipboard and Open Review Workspace recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES, REVIEW_DIALOGS).
      reviewboardcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
@@ -18,7 +18,7 @@
 </style>
 </head><body>
 <div id="host"><div id="dash" class="hidden"></div></div>
-<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
 <pre id="out">pending</pre>
 <script>
 'use strict';
@@ -55,7 +55,7 @@ window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged:
   additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
 }] };
 window.MARKS = [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }];
-Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [] });
+Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [] });
 // others' reviews: api#175 approved by carol and changes asked by dave; api#180 approved on GitHub, a row
 // from before the reviews were listed; worker#9 approved by you alone, none listed
 Object.assign(LIST.prs.find(p => p.number === 175), { reviews: [{ login: 'carol', state: 'APPROVED', at: ago(600) }, { login: 'dave', state: 'CHANGES_REQUESTED', at: ago(300) }] });
@@ -89,7 +89,7 @@ window.CB = {
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
   chords: [], help: [],
   ws: { open: p => OPENED.push(p), markAsk: (p, m) => MARKED.push([p, m.kind]), isAsk: () => false, askSpace: () => null, active: () => null },
-  askSpace: { follow: async a => { FOLLOWED.push(a.path); }, runReviewer: async p => { RUNS.push(p); return 'review-run'; } },
+  askSpace: { follow: async a => { FOLLOWED.push(a.path); }, runReviewer: async p => { RUNS.push(p); return 'review-run'; }, openReview: r => { REVIEW_DIALOGS.push(r); } },
   menu: { openAt: (anchor, items) => MENUS.push(items) },
   actions: { copyText: async (text, what) => { COPIES.push([text, what]); } },
 };
