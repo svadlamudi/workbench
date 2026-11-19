@@ -292,7 +292,7 @@ Opening a space again brings its clean worktrees up to date, a PR's to its lates
 
 ## Requirements
 
-- Linux with systemd (user services). macOS works if you run the binary directly.
+- Linux with systemd (user services), or macOS with launchd.
 - Go 1.25+ and `git`.
 - gopls: `go install golang.org/x/tools/gopls@latest`.
 - For the terminals and the ticket sessions, tmux and Claude Code (`claude`), and Codex (`codex`) for its chats; for Jira, the `twg` CLI; for GitHub, `gh`, signed in; for the ticket features, a ticket tool ([docs/contracts.md](docs/contracts.md)). Each is optional: what needs one is off without it.
@@ -305,17 +305,19 @@ Clone the repository and install:
 ```sh
 git clone https://github.com/svadlamudi/workbench
 cd workbench
-make install    # builds, installs ~/.local/bin/workbench, enables + starts the systemd user service
+make install    # builds, installs ~/.local/bin/workbench, enables + starts the service (systemd user service, or launchd agent on macOS)
 make password   # prints the generated login password
 ```
 
 Then open http://127.0.0.1:7878 and add a project. To wire in your tracker, your ticket tool and your skills, see [Your setup: the profile](#your-setup-the-profile).
 
-Without systemd, `make build` builds `./workbench`: put it on your PATH and run it directly.
+On macOS, `make install` runs Workbench as a launchd agent. If one in `~/Library/LaunchAgents` already runs `~/.local/bin/workbench`, it keeps that agent and its settings, whatever its name. Otherwise it writes `workbench.plist` there as `local.workbench.plist`, which logs to `~/Library/Logs/workbench.log`.
 
-To keep the service running after you log out of the machine, enable lingering: `loginctl enable-linger $USER`.
+Without systemd or launchd, `make build` builds `./workbench`: put it on your PATH and run it directly.
 
-Other targets: `make restart` rebuilds and restarts, `make logs` follows the journal, and `make uninstall` removes the binary and the unit. Uninstall leaves the config in place.
+To keep the systemd service running after you log out of the machine, enable lingering: `loginctl enable-linger $USER`.
+
+Other targets: `make restart` rebuilds and restarts, `make logs` follows the journal (on macOS, the agent's log), and `make uninstall` removes the binary and the unit or agent. Uninstall leaves the config in place.
 
 ## Renamed from codebrowse
 

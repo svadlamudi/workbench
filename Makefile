@@ -10,6 +10,50 @@ LEGACY_CONFIG := $(HOME)/.config/$(legacyName)
 LEGACY_CACHE := $(HOME)/.cache/$(legacyName)
 RETIRE_LEGACY := if [ -e $(LEGACY_UNIT) ]; then systemctl --user disable --now $(legacyName); rm -f $(LEGACY_UNIT) $(LEGACY_BIN); fi
 
+# START_SERVICE, STOP_SERVICE and LOGS run Workbench as a launchd agent on macOS and as a systemd user
+# service elsewhere.
+ifeq ($(shell uname -s),Darwin)
+LAUNCH_AGENTS := $(HOME)/Library/LaunchAgents
+# PLIST is the agent that already runs $(BIN), whatever its name, and is kept as it is; else
+# workbench.plist is written as local.workbench.
+PLIST := $(or $(shell grep -lF '<string>$(BIN)</string>' $(LAUNCH_AGENTS)/*.plist 2>/dev/null | head -1),$(LAUNCH_AGENTS)/local.workbench.plist)
+plistValue = $(if $(wildcard $(PLIST)),$(shell /usr/libexec/PlistBuddy -c 'Print :$(1)' $(PLIST) 2>/dev/null))
+LABEL := $(or $(call plistValue,Label),local.workbench)
+LOG := $(or $(call plistValue,StandardOutPath),$(HOME)/Library/Logs/workbench.log)
+AGENT := gui/$(shell id -u)/$(LABEL)
+define START_SERVICE
+mkdir -p $(LAUNCH_AGENTS) $(dir $(LOG))
+@[ -e $(PLIST) ] || sed -e 's|@LABEL@|$(LABEL)|' -e 's|@BIN@|$(BIN)|' -e 's|@LOG@|$(LOG)|' -e 's|@HOME@|$(HOME)|g' workbench.plist > $(PLIST)
+launchctl print $(AGENT) >/dev/null 2>&1 || launchctl bootstrap gui/$$(id -u) $(PLIST)
+launchctl kickstart -k $(AGENT)
+@sleep 1
+@launchctl print $(AGENT) | grep -q 'state = running' || { echo "Workbench did not start:"; tail -n 20 $(LOG); exit 1; }
+endef
+define STOP_SERVICE
+-launchctl bootout $(AGENT)
+rm -f $(PLIST)
+endef
+LOGS := tail -f $(LOG)
+else
+define START_SERVICE
+mkdir -p $(dir $(UNIT))
+$(RETIRE_LEGACY)
+cp workbench.service $(UNIT)
+systemctl --user daemon-reload
+systemctl --user enable workbench
+systemctl --user restart workbench
+@sleep 1
+@systemctl --user is-active --quiet workbench || { echo "Workbench did not start:"; journalctl --user -u workbench -n 20 --no-pager; exit 1; }
+endef
+define STOP_SERVICE
+-systemctl --user disable --now workbench
+$(RETIRE_LEGACY)
+rm -f $(UNIT)
+systemctl --user daemon-reload
+endef
+LOGS := journalctl --user -u workbench -f
+endif
+
 .PHONY: build test test-web leakcheck hooks check-deps check-moved install uninstall restart logs password
 
 build:
@@ -63,31 +107,25 @@ check-moved:
 
 # install checks the config and the profile with the new binary before it replaces the running one,
 # so that a problem in them never leaves the service restarting in a loop, and says it runs only once
-# it does.
+# it does. The new binary is renamed over the old one rather than written into it: macOS kills a
+# running process whose signed file changes under it.
 install: check-deps check-moved build
 	@./workbench -check-config || { echo "fix the problems above, then run make install again"; exit 1; }
-	mkdir -p $(dir $(BIN)) $(dir $(UNIT))
-	$(RETIRE_LEGACY)
-	install -m 755 workbench $(BIN)
-	cp workbench.service $(UNIT)
-	systemctl --user daemon-reload
-	systemctl --user enable workbench
-	systemctl --user restart workbench
-	@sleep 1
-	@systemctl --user is-active --quiet workbench || { echo "Workbench did not start:"; journalctl --user -u workbench -n 20 --no-pager; exit 1; }
+	mkdir -p $(dir $(BIN))
+	install -m 755 workbench $(BIN).new
+	mv -f $(BIN).new $(BIN)
+	$(START_SERVICE)
 	@echo "Workbench is running: $$(grep -o '"listen": *"[^"]*"' $(CONFIG)/config.json)"
 	@echo "password: $$($(BIN) -print-password)"
 
 uninstall:
-	-systemctl --user disable --now workbench
-	$(RETIRE_LEGACY)
-	rm -f $(BIN) $(UNIT)
-	systemctl --user daemon-reload
+	$(STOP_SERVICE)
+	rm -f $(BIN)
 
 restart: install
 
 logs:
-	journalctl --user -u workbench -f
+	$(LOGS)
 
 password:
 	@$(BIN) -print-password

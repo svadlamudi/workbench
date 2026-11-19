@@ -48,28 +48,48 @@ func TestReadmeHooksNeedADenyList(t *testing.T) {
 	}
 }
 
-// make install checks the config and the profile with the new binary before it restarts the service,
-// and says the service runs only once systemd says so.
+// make install checks the config and the profile with the new binary before it starts the service,
+// and says the service runs only once systemd, or launchd on macOS, says so.
 func TestMakeInstallChecksTheConfig(t *testing.T) {
-	var recipe []string
-	in := false
-	for _, line := range strings.Split(readText(t, "Makefile"), "\n") {
-		switch {
-		case strings.HasPrefix(line, "install:"):
-			in = true
-		case in && strings.HasPrefix(line, "\t"):
-			recipe = append(recipe, line)
-		case in:
-			in = false
+	makefile := strings.Split(readText(t, "Makefile"), "\n")
+	recipe := func(head string, body func(string) bool, end func(string) bool) (lines []string) {
+		in := false
+		for _, line := range makefile {
+			switch {
+			case strings.HasPrefix(line, head):
+				in = true
+			case in && body(line):
+				lines = append(lines, line)
+			case in && end(line):
+				return lines
+			}
+		}
+		return lines
+	}
+	at := func(lines []string, s string) int {
+		return slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, s) })
+	}
+	install := recipe("install:", func(l string) bool { return strings.HasPrefix(l, "\t") }, func(string) bool { return true })
+	check, start, running := at(install, "-check-config"), at(install, "$(START_SERVICE)"), at(install, "Workbench is running")
+	if check < 0 || start < 0 || running < 0 || check > start || start > running {
+		t.Errorf("make install's recipe checks the config at line %d, starts the service at %d and says it runs at %d:\n%s",
+			check, start, running, strings.Join(install, "\n"))
+	}
+	starts := 0
+	for i, line := range makefile {
+		if line != "define START_SERVICE" {
+			continue
+		}
+		starts++
+		body := makefile[i+1:]
+		body = body[:slices.Index(body, "endef")]
+		restart, active := max(at(body, "systemctl --user restart workbench"), at(body, "launchctl kickstart -k")), max(at(body, "is-active"), at(body, "state = running"))
+		if restart < 0 || active < restart {
+			t.Errorf("START_SERVICE restarts at line %d and checks the service at %d:\n%s", restart, active, strings.Join(body, "\n"))
 		}
 	}
-	at := func(s string) int {
-		return slices.IndexFunc(recipe, func(l string) bool { return strings.Contains(l, s) })
-	}
-	check, restart, active, running := at("-check-config"), at("systemctl --user restart workbench"), at("is-active"), at("Workbench is running")
-	if check < 0 || restart < 0 || active < 0 || running < 0 || check > restart || active < restart || active > running {
-		t.Errorf("make install's recipe checks the config at line %d, restarts at %d, checks the service at %d and says it runs at %d:\n%s",
-			check, restart, active, running, strings.Join(recipe, "\n"))
+	if starts != 2 {
+		t.Errorf("the Makefile defines START_SERVICE %d times, want 2: systemd's and launchd's", starts)
 	}
 }
 
