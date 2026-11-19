@@ -219,6 +219,9 @@ func registerReviews(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/reviews/github", rv.handle(rv.handleGitHubPlan))
 	mux.HandleFunc("POST /api/reviews/github", rv.handle(rv.handleGitHubPost))
 	go rv.dispatch(reviewEvery, rv.stop)
+	if every := s.cfg.watchPRFeedback(); every > 0 {
+		go rv.watchPRFeedback(every, rv.stop)
+	}
 	s.onStop(func(time.Time) { rv.stopDispatch() })
 }
 
@@ -244,6 +247,7 @@ type reviews struct {
 	sending map[string]bool      // the workspaces a submit runs for
 	queued  map[string]bool      // the workspaces with queued rounds
 	retryAt map[string]time.Time // by workspace: when its oldest queued round, which failed to go out, is tried again
+	watched ledger               // the ledger as the PR feedback watch reads it, its goroutine's alone (prwatch.go)
 }
 
 func newReviews(s *server) *reviews {
@@ -273,13 +277,14 @@ func (rv *reviews) handle(h http.HandlerFunc) http.HandlerFunc {
 
 // review is a workspace's review as it is kept.
 type review struct {
-	Workspace string          `json:"workspace"`
-	Round     int             `json:"round"` // the round being drafted
-	Comments  []reviewComment `json:"comments"`
-	Rounds    []reviewRound   `json:"rounds"`
-	Edited    []string        `json:"edited"`              // the files the reviewer saved since the last round, from the workspace
-	HandedOff bool            `json:"handedOff,omitempty"` // a round reached the ticket's session once its work was handed off (handedOff)
-	Updated   time.Time       `json:"updated"`
+	Workspace string            `json:"workspace"`
+	Round     int               `json:"round"` // the round being drafted
+	Comments  []reviewComment   `json:"comments"`
+	Rounds    []reviewRound     `json:"rounds"`
+	Edited    []string          `json:"edited"`              // the files the reviewer saved since the last round, from the workspace
+	HandedOff bool              `json:"handedOff,omitempty"` // a round reached the ticket's session once its work was handed off (handedOff)
+	PRSeen    map[string]string `json:"prSeen,omitempty"`    // the PR feedback watch's marks of what it saw (prwatch.go): item id -> its newest word of others'
+	Updated   time.Time         `json:"updated"`
 }
 
 // reviewComment is a comment on lines start-end of a file's side, anchor their text when the comment

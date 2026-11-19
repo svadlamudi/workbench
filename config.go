@@ -38,6 +38,8 @@ const (
 	defaultWalkthroughTimeout = 20 * time.Minute
 	minWalkthroughTimeout     = 2 * time.Minute
 	maxWalkthroughTimeout     = 60 * time.Minute
+	minWatchPRFeedback        = 5 * time.Minute
+	maxWatchPRFeedback        = 24 * time.Hour
 	// day_start: when the user's day begins, local time; a day begins before noon
 	defaultDayStart = "08:00"
 	maxDayStartHour = 12
@@ -169,6 +171,9 @@ type config struct {
 	// opened on the ticket operation's skill, in place of the conversation of the rounds before it
 	// (tickets.go deliverRound); nil is false.
 	FreshRounds *bool `json:"fresh_rounds,omitempty"`
+	// How often Workbench reads the PR feedback of the tickets in review, queuing what is new as a
+	// round (prwatch.go), e.g. "15m": a Go duration from 5m to 24h; "" never.
+	WatchPRFeedback string `json:"watch_pr_feedback,omitempty"`
 	// The dashboard's agent runs this argv prefix in place of claude, likewise, and asks claude for
 	// agent_model when it is set; so does the rewording of a review comment (reviewreword.go).
 	AgentCmd   []string `json:"agent_cmd,omitempty"`
@@ -684,6 +689,8 @@ func (c *config) checkSettings() []error {
 	check("refresh_every", err)
 	_, err = parseWalkthroughTimeout(c.WalkthroughTimeout)
 	check("walkthrough_timeout", err)
+	_, err = parseWatchPRFeedback(c.WatchPRFeedback)
+	check("watch_pr_feedback", err)
 	check("jira_team", c.checkJiraTeam())
 	_, err = parseDayStart(c.DayStart)
 	check("day_start", err)
@@ -1431,6 +1438,29 @@ func parseWalkthroughTimeout(s string) (time.Duration, error) {
 		return 0, fmt.Errorf(`walkthrough_timeout %q is not a duration such as "30m"`, s)
 	case d < minWalkthroughTimeout || d > maxWalkthroughTimeout:
 		return 0, fmt.Errorf("walkthrough_timeout %q is not between %dm and %dm", s, minWalkthroughTimeout/time.Minute, maxWalkthroughTimeout/time.Minute)
+	}
+	return d, nil
+}
+
+// watchPRFeedback is how often the PR feedback watch reads the tickets in review; 0 when it is off.
+// loadConfig refuses a value parseWatchPRFeedback does not take; here it means off.
+func (c *config) watchPRFeedback() time.Duration {
+	d, _ := parseWatchPRFeedback(c.WatchPRFeedback)
+	return d
+}
+
+// parseWatchPRFeedback reads watch_pr_feedback: a Go duration from minWatchPRFeedback to
+// maxWatchPRFeedback, or nothing for off (0).
+func parseWatchPRFeedback(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	switch {
+	case err != nil:
+		return 0, fmt.Errorf(`watch_pr_feedback %q is not a duration such as "15m"`, s)
+	case d < minWatchPRFeedback || d > maxWatchPRFeedback:
+		return 0, fmt.Errorf("watch_pr_feedback %q is not between %dm and %dh", s, minWatchPRFeedback/time.Minute, maxWatchPRFeedback/time.Hour)
 	}
 	return d, nil
 }
