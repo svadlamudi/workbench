@@ -317,7 +317,7 @@ func TestAgentWorkspaceKeepsItsTools(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, root := e.addWorkspace()
 	git(t, root, "remote", "add", "origin", "git@github.com:acme/api.git")
-	c := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": pid}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "Summarize my changes").Turn)
 	args := e.calls()[0]
 	if got, want := valuesAfter(args, "--allowedTools"), slices.Concat(agentReadAllowed(e.cfg), agentGateRules(e.cfg)); !slices.Equal(got, want) {

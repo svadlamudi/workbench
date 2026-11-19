@@ -425,9 +425,9 @@ func TestAgentTurnsLoadPlugins(t *testing.T) {
 	task, _ := e.taskSpace()
 	for _, c := range []struct{ name, scope, kind string }{{"the board", "", ""}, {"Today", agentScopeToday, ""}, {"a workspace", pid, ""},
 		{"a question", pid, agentKindQuestion}, {"a task space", task, ""}} {
-		body := map[string]any{"scope": c.scope, "kind": c.kind}
+		body := map[string]any{"scope": c.scope, "kind": c.kind, "readOnly": true}
 		if c.scope == "" {
-			body = map[string]any{}
+			body = map[string]any{"readOnly": true}
 		}
 		conv := e.view(e.post("sessions", body), http.StatusOK)
 		n := len(e.calls())
@@ -475,7 +475,7 @@ func TestAgentTurnsLoadPlugins(t *testing.T) {
 
 	// a plugin without servers keeps --strict-mcp-config
 	e.cfg.AgentPlugins = []string{"acme-standards"}
-	conv := e.create()
+	conv := e.createReadOnly()
 	n := len(e.calls())
 	e.stream(conv.ID, e.ask(conv.ID, "hello").Turn)
 	if args := e.calls()[n]; !slices.Contains(args, "--strict-mcp-config") || !slices.Contains(args, "--plugin-dir") || slices.Contains(valuesAfter(args, "--allowedTools"), "mcp__plugin_acme-observability_logs") {
@@ -497,7 +497,7 @@ func TestAgentTurnsLoadPlugins(t *testing.T) {
 	if got := strings.TrimSpace(readText(t, e.log+".connectors")); got != "unset" {
 		t.Errorf("the briefing's ENABLE_CLAUDEAI_MCP_SERVERS %q", got)
 	}
-	cx := e.view(e.post("sessions", map[string]any{"agent": "codex"}), http.StatusOK)
+	cx := e.view(e.post("sessions", map[string]any{"readOnly": true, "agent": "codex"}), http.StatusOK)
 	n = len(e.calls())
 	e.stream(cx.ID, e.ask(cx.ID, "hello").Turn)
 	for _, call := range e.calls()[n:] {

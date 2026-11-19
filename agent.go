@@ -32,7 +32,8 @@ import (
 // about the user's ticket board or, beside the Today page, about their day (the overseer), and
 // beside a workspace's editor, about that workspace. A conversation's scope says which:
 // agentScopeBoard, agentScopeToday, or the id of the workspace's project; the two fixed scopes are
-// checked before any workspace, so a project whose id is the same never captures them. Each turn
+// checked before any workspace, so a project whose id is the same never captures them. A chat's turns
+// have full access unless it is read-only (agentfull.go); a read-only chat's turn
 // runs headless with read-only tools, claude -p (--session-id on its first turn, --resume after) or
 // codex exec in a read-only sandbox (agentcodex.go; its thread resumed after the first turn), in
 // ticket_cwd or in the workspace, its prompt led by a fresh snapshot: of the board, built as GET
@@ -54,14 +55,14 @@ import (
 // give it (agentVars): the ticket tool and its reads, the operations, the dev env, the Jira workflow
 // and the examples.
 //   - GET /api/agent/sessions?scope=&kind= lists a scope's conversations, the board's without scope,
-//     the one updated last first: [{id, title, created, updated, agent, model?, effort?, scope,
+//     the one updated last first: [{id, title, created, updated, agent, model?, effort?, readOnly?, scope,
 //     root?, kind?, day?, messages, running, toured?}], kind briefing and day for a briefing, toured
 //     for a question with an answer that came whole. kind keeps those of a kind, and question
 //     without scope lists the questions of every workspace.
-//   - POST /api/agent/sessions {scope?, agent?, model?, effort?, kind?} starts one, with claude unless
-//     agent says codex; kind question starts a question's, in a workspace. POST /api/agent/settings
-//     {id, agent?, model?, effort?} changes its model and effort, and its agent until its first
-//     question. POST /api/agent/rename {id, title} and POST /api/agent/delete {id} rename and delete
+//   - POST /api/agent/sessions {scope?, agent?, model?, effort?, readOnly?, kind?} starts one, with
+//     claude unless agent says codex, with full access unless readOnly; kind question starts a
+//     question's, in a workspace. POST /api/agent/settings {id, agent?, model?, effort?, readOnly?}
+//     changes its model, effort and access, and its agent until its first question. POST /api/agent/rename {id, title} and POST /api/agent/delete {id} rename and delete
 //     one.
 //   - GET /api/agent/models names the models the pickers offer, here and in the walkthrough:
 //     {claude: {models: [{id, label}], own, agent}, codex: {…}, attachments?}, own the model the
@@ -456,10 +457,12 @@ type agents struct {
 	launch  []string // runs claude's or codex's argv, as the walkthroughs do: walkScript in the login shell
 	env     []string
 	timeout time.Duration
-	keep    time.Duration                          // a finished turn's events can be read this long
-	board   func(ctx context.Context) *dashPayload // the board, as GET /api/dashboard builds it
-	now     func() time.Time
-	loc     *time.Location // where the user's days begin at day_start, as the briefings and the spend count them
+	// fullTimeout bounds a turn with full access (agentfull.go), which may build and test
+	fullTimeout time.Duration
+	keep        time.Duration                          // a finished turn's events can be read this long
+	board       func(ctx context.Context) *dashPayload // the board, as GET /api/dashboard builds it
+	now         func() time.Time
+	loc         *time.Location // where the user's days begin at day_start, as the briefings and the spend count them
 	// codexConfig is codex's config.toml, which names the model codex runs by default; only read
 	codexConfig string
 	// tidyTimeout bounds a task's tidying (taskparse.go), whose candidates come from the To Do lane
@@ -482,7 +485,7 @@ type agents struct {
 func newAgents(s *server) *agents {
 	a := &agents{s: s, launch: []string{s.cfg.loginShell(), "-lic", walkScript, s.cfg.shellName()},
 		env:     append(s.cfg.cliEnvironment(os.Getenv), noAutoUpdate, agentNoBrowser, agentConfigVar(s.cfg.path)),
-		timeout: agentTurnTimeout, keep: walkJobKeep, now: time.Now, loc: time.Local, codexConfig: codexConfigPath(), tidyTimeout: tidyTimeout,
+		timeout: agentTurnTimeout, fullTimeout: agentFullTimeout, keep: walkJobKeep, now: time.Now, loc: time.Local, codexConfig: codexConfigPath(), tidyTimeout: tidyTimeout,
 		maxConvs: agentMaxConversations, maxKept: agentMaxKept, maxRunning: agentMaxRunning, maxTidying: tidyMaxRunning,
 		turns: map[string]*walkJob{}, running: map[string]*walkJob{}}
 	if s.cfg.path != "" {
@@ -535,14 +538,15 @@ type agentConv struct {
 	Title         string         `json:"title"`
 	Created       time.Time      `json:"created"`
 	Updated       time.Time      `json:"updated"`
-	Agent         string         `json:"agent"`            // agentClaude or agentCodex
-	Model         string         `json:"model,omitempty"`  // asked for on its turns; "" leaves agent_model or codex_model, else the agent's default
-	Effort        string         `json:"effort,omitempty"` // asked for on its turns; "" leaves the agent's default
-	Scope         string         `json:"scope"`            // agentScopeBoard, agentScopeToday, or the id of the workspace's project
-	Root          string         `json:"root,omitempty"`   // the workspace's directory, in a workspace's scope
-	Kind          string         `json:"kind,omitempty"`   // agentKindBriefing for a briefing, which the briefing route alone starts; agentKindQuestion for a question
-	Day           string         `json:"day,omitempty"`    // a briefing's logical day, YYYY-MM-DD
-	Auto          bool           `json:"auto,omitempty"`   // a briefing the page started on its own, on the day's first visit
+	Agent         string         `json:"agent"`              // agentClaude or agentCodex
+	Model         string         `json:"model,omitempty"`    // asked for on its turns; "" leaves agent_model or codex_model, else the agent's default
+	Effort        string         `json:"effort,omitempty"`   // asked for on its turns; "" leaves the agent's default
+	Scope         string         `json:"scope"`              // agentScopeBoard, agentScopeToday, or the id of the workspace's project
+	Root          string         `json:"root,omitempty"`     // the workspace's directory, in a workspace's scope
+	Kind          string         `json:"kind,omitempty"`     // agentKindBriefing for a briefing, which the briefing route alone starts; agentKindQuestion for a question
+	Day           string         `json:"day,omitempty"`      // a briefing's logical day, YYYY-MM-DD
+	Auto          bool           `json:"auto,omitempty"`     // a briefing the page started on its own, on the day's first visit
+	ReadOnly      bool           `json:"readOnly,omitempty"` // its turns only read and propose (agentfull.go); else they have full access
 	ClaudeSession string         `json:"claudeSession"`
 	Thread        string         `json:"thread,omitempty"`      // codex's thread, once it started one
 	Begun         bool           `json:"claudeBegun,omitempty"` // the agent has the conversation: the next turn resumes it
@@ -614,6 +618,7 @@ type agentSummary struct {
 	Agent    string    `json:"agent"`
 	Model    string    `json:"model,omitempty"`
 	Effort   string    `json:"effort,omitempty"`
+	ReadOnly bool      `json:"readOnly,omitempty"`
 	Scope    string    `json:"scope"`
 	Root     string    `json:"root,omitempty"`
 	Kind     string    `json:"kind,omitempty"`
@@ -767,7 +772,7 @@ func (a *agents) view(c *agentConv) agentView {
 // summary is the conversation as GET /api/agent/sessions lists it.
 func (c *agentConv) summary(running bool) agentSummary {
 	return agentSummary{ID: c.ID, Title: c.Title, Created: c.Created, Updated: c.Updated, Agent: c.Agent, Model: c.Model, Effort: c.Effort,
-		Scope: c.Scope, Root: c.Root, Kind: c.Kind, Day: c.Day, Messages: len(c.Messages), Running: running, Toured: c.toured()}
+		ReadOnly: c.ReadOnly, Scope: c.Scope, Root: c.Root, Kind: c.Kind, Day: c.Day, Messages: len(c.Messages), Running: running, Toured: c.toured()}
 }
 
 // fixedScope reports whether a scope is the board's or the Today page's, which belong to no
@@ -932,8 +937,9 @@ type agentRequest struct {
 	Scope        string         `json:"scope"`
 	Kind         string         `json:"kind"` // of a conversation started: question, or none
 	Agent        string         `json:"agent"`
-	Model        *string        `json:"model"`  // nil leaves the conversation's
-	Effort       *string        `json:"effort"` // likewise
+	Model        *string        `json:"model"`    // nil leaves the conversation's
+	Effort       *string        `json:"effort"`   // likewise
+	ReadOnly     *bool          `json:"readOnly"` // likewise
 	Context      *agentContext  `json:"context"`
 	Today        string         `json:"today"`  // what the Today page shows, beside it only
 	Images       []string       `json:"images"` // a question's, as the paths POST /api/attachments answered
@@ -1165,7 +1171,7 @@ func (a *agents) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	now := a.now().UTC()
 	c := &agentConv{ID: newUUID(), Created: now, Updated: now, Agent: agent, Model: model, Effort: effort, Scope: scope, Root: root, Kind: kind,
-		ClaudeSession: newUUID(), Messages: []agentMessage{}}
+		ReadOnly: req.ReadOnly != nil && *req.ReadOnly, ClaudeSession: newUUID(), Messages: []agentMessage{}}
 	a.mu.Lock()
 	if err := a.save(c); err != nil {
 		a.mu.Unlock()
@@ -1179,8 +1185,8 @@ func (a *agents) handleCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, v)
 }
 
-// handleSettings changes a conversation's model and effort, and its agent while no question was
-// asked in it: each agent keeps its own conversation. Another agent takes the default model, and an
+// handleSettings changes a conversation's model, effort and access, and its agent while no question
+// was asked in it: each agent keeps its own conversation. Another agent takes the default model, and an
 // effort it does not take goes back to its default.
 func (a *agents) handleSettings(w http.ResponseWriter, r *http.Request) {
 	req, c, ok := a.conversation(w, r)
@@ -1225,6 +1231,9 @@ func (a *agents) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.Agent, c.Model, c.Effort = agent, model, effort
+	if req.ReadOnly != nil {
+		c.ReadOnly = *req.ReadOnly
+	}
 	a.saveAndAnswer(w, c)
 }
 
@@ -1943,6 +1952,7 @@ type agentTurn struct {
 	today                                 string
 	briefing                              bool // the answer to a briefing's question, which runs with no tools
 	explain                               bool // a question's turn, which reads and explains only (question.go)
+	full                                  bool // a turn with full access (agentfull.go)
 	// What a claude turn with tools loads (agentplugins.go): the plugins of agent_plugins, and the
 	// file of the settings it forwards ("" for none).
 	plugins  []agentPlugin
@@ -1965,10 +1975,11 @@ func (a *agents) start(c *agentConv, q agentMessage, applied []agentMessage, tod
 	a.running[c.ID], a.turns[c.ID] = j, j
 	t := agentTurn{id: c.ID, agent: c.Agent, model: c.Model, effort: c.Effort, scope: c.Scope, root: c.Root, session: c.ClaudeSession,
 		resume: c.Begun, question: q, applied: applied, today: today, briefing: briefingTurn(c, q), explain: c.Kind == agentKindQuestion}
+	t.full = c.fullAccess(t)
 	if t.agent == agentCodex {
 		t.session, t.resume = c.Thread, c.Begun && c.Thread != ""
 	}
-	slog.Info("agent turn started", "conversation", t.id, "turn", j.id, "agent", t.agent, "scope", t.scope, "resume", t.resume)
+	slog.Info("agent turn started", "conversation", t.id, "turn", j.id, "agent", t.agent, "scope", t.scope, "full", t.full, "resume", t.resume)
 	go func() {
 		defer cancel()
 		res, err := a.turn(ctx, j, t)
@@ -2007,8 +2018,8 @@ func (a *agents) turn(ctx context.Context, j *walkJob, t agentTurn) (walkResult,
 		return walkResult{}, fmt.Errorf("%s %q is not a model name", setting, model)
 	}
 	t.model = model
-	env := a.env // a claude turn's with tools: restricted
-	if t.agent != agentCodex && !t.briefing {
+	env := a.env // a claude turn's with tools but full access: restricted
+	if t.agent != agentCodex && !t.briefing && !t.full {
 		t.plugins, t.settings = agentReachLoad(cfg, a.env, t.effort)
 		env = agentTurnEnv(a.env, cfg.path)
 	}
@@ -2032,7 +2043,7 @@ func (a *agents) turn(ctx context.Context, j *walkJob, t agentTurn) (walkResult,
 		}
 		prompt = agentTurnPrompt(snapshots, nil, t.applied, t.question.Text)
 	case a.isTaskSpace(t.root) && !t.explain:
-		dir, write = t.root, true
+		dir, write = t.root, !t.full
 		if a.projectAt(dir) == nil {
 			return walkResult{}, fmt.Errorf("%s is no longer a workspace", tildePath(dir))
 		}
@@ -2063,6 +2074,13 @@ func (a *agents) turn(ctx context.Context, j *walkJob, t agentTurn) (walkResult,
 			rules = agentQuestionRules(cfg, t.agent, dir, key, a.jiraProjects())
 		}
 	}
+	if t.full {
+		rules = agentFullRules(cfg, t.agent, t.scope, a.isTaskSpace(t.root), rules)
+	}
+	timeout := a.timeout
+	if t.full {
+		timeout = a.fullTimeout
+	}
 	if t.agent == agentCodex {
 		images, err := agentImagePaths(cfg, t.question.Images)
 		if err != nil {
@@ -2078,13 +2096,15 @@ func (a *agents) turn(ctx context.Context, j *walkJob, t agentTurn) (walkResult,
 		}
 		sandbox, settings := codexReadOnly, codexLive
 		switch {
+		case t.full:
+			sandbox = codexFullWrite
 		case write:
 			sandbox, settings = codexWorkspaceWrite, nil
 		case t.briefing:
 			settings = codexOffline
 		}
 		argv := slices.Concat(a.launch, cfg.codexCmd(), codexArgs(sandbox, model, t.effort, rules, dir, thread, prompt, off, images, settings...))
-		return runCodex(ctx, j, claudeRun{argv: argv, dir: dir, env: a.env, timeout: a.timeout, started: "Codex is thinking", sessionID: thread})
+		return runCodex(ctx, j, claudeRun{argv: argv, dir: dir, env: a.env, timeout: timeout, started: "Codex is thinking", sessionID: thread})
 	}
 	stdin, err := agentClaudeInput(cfg, prompt, t.question.Images)
 	if err != nil {
@@ -2092,6 +2112,12 @@ func (a *agents) turn(ctx context.Context, j *walkJob, t agentTurn) (walkResult,
 	}
 	var args []string
 	switch {
+	case t.full:
+		var dirs []string
+		if !a.isTaskSpace(t.root) {
+			dirs = agentDirs(cfg, t.root)
+		}
+		args = agentFullArgs(cfg, t, dirs, rules, prompt)
 	case write:
 		args = agentTaskSpaceArgs(cfg, t, dir, agentWithPlugins(rules, agentTaskSpaceKit(cfg, dir, t.plugins)), prompt)
 	case t.briefing:
@@ -2102,7 +2128,7 @@ func (a *agents) turn(ctx context.Context, j *walkJob, t agentTurn) (walkResult,
 		args = agentArgs(cfg, t, agentDirs(cfg, t.root), agentWithPlugins(rules, agentTurnKit(cfg, t)), prompt)
 	}
 	argv := slices.Concat(a.launch, cfg.agentCmd(), args)
-	return runClaude(ctx, j, claudeRun{argv: argv, dir: dir, env: env, timeout: a.timeout, started: "Claude is thinking", sessionID: t.session, stdin: stdin})
+	return runClaude(ctx, j, claudeRun{argv: argv, dir: dir, env: env, timeout: timeout, started: "Claude is thinking", sessionID: t.session, stdin: stdin})
 }
 
 // agentWithPlugins is a claude turn's rules with what they say of the plugins its kit loads
@@ -2687,15 +2713,20 @@ func (a *agents) jiraProjects() agentProjects {
 // agentTaskSpaceRules is agentTaskSpacePrompt for the task space at root, with the agent's tools
 // filled in.
 func agentTaskSpaceRules(cfg *config, agent, root string, plugins []agentPlugin) string {
-	tools, web := agentTaskSpaceClaudeTools, agentTaskSpaceWeb
+	return agentFill(cfg, strings.NewReplacer("{tools}", agentTaskSpaceToolsText(cfg, agent), "{root}", tildePath(root)).Replace(agentTaskSpacePrompt))
+}
+
+// agentTaskSpaceToolsText is what a task space's agent may do with its folder alone: claude's the reads
+// of Jira and GitHub too, those on (agentGateText).
+func agentTaskSpaceToolsText(cfg *config, agent string) string {
+	if agent == agentCodex {
+		return agentTaskSpaceCodexTools
+	}
+	tools := agentTaskSpaceClaudeTools
 	if gate := agentGateText(agentReachOf(cfg), "", "any other command"); gate != "" {
 		tools = agentTaskSpaceClaudeGate + gate
 	}
-	tools = strings.ReplaceAll(tools, "{web}", web)
-	if agent == agentCodex {
-		tools = agentTaskSpaceCodexTools
-	}
-	return agentFill(cfg, strings.NewReplacer("{tools}", tools, "{root}", tildePath(root)).Replace(agentTaskSpacePrompt))
+	return strings.ReplaceAll(tools, "{web}", agentTaskSpaceWeb)
 }
 
 // agentWorkspaceRules is agentWorkspacePrompt for the workspace at root, of ticket key ("" for none,
@@ -2715,23 +2746,28 @@ func agentWorkspaceRules(cfg *config, agent, root, key string, projects agentPro
 		"{workspace_changes}", r.say(", in Jira and on GitHub too", ", in Jira too", ", on GitHub too"),
 		"{repo_github}", when(r.github, ", and its repository on GitHub")).Replace(prompt)
 	prompt = strings.ReplaceAll(prompt, "{projects}", projects.sentence())
-	tools, ticket, actions := agentWorkspaceClaudeTools, "", ""
-	before := ""
+	tools, ticket, actions := agentWorkspaceToolsText(cfg, agent), "", ""
+	if key != "" {
+		ticket, actions = " of "+key, strings.ReplaceAll(when(cfg.ticketCLI() != "", agentTicketMove)+agentTicketActions, "KEY", key)
+	}
+	return agentFill(cfg, strings.NewReplacer("{workflow}", agentWorkflowText(cfg, "agent.workspace_workflow", agentWorkspaceWorkflow), "{tools}", tools,
+		"{root}", tildePath(root), "{ticket}", ticket, "{ticket_actions}", actions).Replace(prompt))
+}
+
+// agentWorkspaceToolsText is what a workspace's read-only agent may do: claude's the reads of Jira and
+// GitHub too, those on (agentGateText), and the web.
+func agentWorkspaceToolsText(cfg *config, agent string) string {
+	if agent == agentCodex {
+		return agentWorkspaceCodexTools + agentCodexWebText
+	}
+	tools, before := agentWorkspaceClaudeTools, ""
 	if reads := agentTicketReads(cfg); reads != "" {
 		before = "the ticket CLI's " + reads
 	}
 	if gate := agentGateText(agentReachOf(cfg), before, "anything else: the diff is in the snapshot"); gate != "" {
 		tools = agentWorkspaceClaudeGate + gate + " Never change a file."
 	}
-	tools += agentWebText
-	if agent == agentCodex {
-		tools = agentWorkspaceCodexTools + agentCodexWebText
-	}
-	if key != "" {
-		ticket, actions = " of "+key, strings.ReplaceAll(when(cfg.ticketCLI() != "", agentTicketMove)+agentTicketActions, "KEY", key)
-	}
-	return agentFill(cfg, strings.NewReplacer("{workflow}", agentWorkflowText(cfg, "agent.workspace_workflow", agentWorkspaceWorkflow), "{tools}", tools,
-		"{root}", tildePath(root), "{ticket}", ticket, "{ticket_actions}", actions).Replace(prompt))
+	return tools + agentWebText
 }
 
 // agentFill fills in the placeholders of agentVars: the fence, the ticket tool, the gate of the reads,

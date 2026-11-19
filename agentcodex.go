@@ -77,7 +77,7 @@ func (c *config) codexCmd() []string {
 }
 
 // codexArgs is codex's command line for a turn: exec printing JSONL events, the sandbox (read-only,
-// or workspace-write held to dir by codexWriteSettings), dir as the agent's root, no git repo
+// workspace-write held to dir by codexWriteSettings, or codexFullWrite), dir as the agent's root, no git repo
 // needed, the model and the effort when set, settings besides (such as codexOffline), the rules as
 // developer instructions, and the MCP servers of codex's config turned off (the sandbox holds
 // codex's own commands, not what an MCP server's tools do); a turn after the first resumes thread.
@@ -89,7 +89,11 @@ func codexArgs(sandbox, model, effort, rules, dir, thread, prompt string, mcpOff
 	for _, img := range images {
 		attach = append(attach, "-i", img)
 	}
-	args := []string{"exec", "--json", "-s", sandbox, "-C", dir, "--skip-git-repo-check"}
+	mode := sandbox
+	if sandbox == codexFullWrite {
+		mode = codexWorkspaceWrite
+	}
+	args := []string{"exec", "--json", "-s", mode, "-C", dir, "--skip-git-repo-check"}
 	if thread == "" {
 		args = append(args, attach...)
 	}
@@ -99,8 +103,11 @@ func codexArgs(sandbox, model, effort, rules, dir, thread, prompt string, mcpOff
 	if effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+tomlString(effort))
 	}
-	if sandbox == codexWorkspaceWrite {
+	switch sandbox {
+	case codexWorkspaceWrite:
 		settings = append(slices.Clone(codexWriteSettings), settings...)
+	case codexFullWrite:
+		settings = append(slices.Clone(codexFullSettings), settings...)
 	}
 	for _, setting := range settings {
 		args = append(args, "-c", setting)

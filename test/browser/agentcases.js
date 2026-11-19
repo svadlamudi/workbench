@@ -303,8 +303,16 @@
     window.ACTIVE = { path: WS_ROOT, pid: 'proj-12', key: null };
     CB.emit('workspace');
     await until(() => text(pane.querySelector('.ag-empty-title')) === 'Ask about PROJ-12');
-    check('a workspace\'s new chat says its agent reads Jira and GitHub too, and proposes cards there', text(pane.querySelector('.ag-empty-text')),
-      "Claude reads the workspace's changes, its ticket, the file you have open, Jira and GitHub, and proposes actions as cards, there too. Nothing changes until you apply one.");
+    const access = pane.querySelector('.ag-access');
+    check('a workspace\'s new chat has full access, and says its agent acts on what it is asked', [text(access), access.getAttribute('aria-pressed'), text(pane.querySelector('.ag-empty-text'))],
+      ['Full access', 'true', "Claude sees the workspace's changes, its ticket, the file you have open, Jira and GitHub, and does what you ask, as Claude Code does in a terminal: " +
+        'it edits files and runs commands, and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.']);
+    access.click();
+    await until(() => text(pane.querySelector('.ag-access')) === 'Read-only');
+    check('Read-only keeps it to reading, and proposing cards in Jira and GitHub', [text(pane.querySelector('.ag-access')), text(pane.querySelector('.ag-empty-text'))],
+      ['Read-only', "Claude reads the workspace's changes, its ticket, the file you have open, Jira and GitHub, and proposes actions as cards, there too. Nothing changes until you apply one."]);
+    pane.querySelector('.ag-access').click();
+    await until(() => text(pane.querySelector('.ag-access')) === 'Full access');
     CB.agent.open('c0ffee04');
     await until(() => cards().length === 4 && state(1) === 'refused' && /bob/.test(text(card(0).querySelector('.ag-rows'))));
     check('a workspace\'s writes are cards, each saying what it does and where it writes', cards().map(c => [text(c.querySelector('.ag-card-title')), tags(c)]),

@@ -363,6 +363,24 @@ test('says what a new chat\'s agent reads beside the board, Today and a workspac
   assert.strictEqual(a.emptyText('proj-12', 'Claude'), "Claude reads the workspace's changes, its ticket and the file you have open, and proposes actions as cards. Nothing changes until you apply one.");
 });
 
+test('says a new chat with full access does what it is asked, and Read-only keeps it to answers', () => {
+  P.set(ON);
+  assert.strictEqual(a.emptyText('proj-12', 'Claude', { full: true }),
+    "Claude sees the workspace's changes, its ticket, the file you have open, Jira and GitHub, and does what you ask, as Claude Code does in a terminal: " +
+    'it edits files and runs commands, and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.');
+  assert.ok(a.emptyText('task-rfc', 'Codex', { full: true, taskSpace: true }).startsWith("Codex sees the workspace's changes, its ticket and the file you have open, and does what you ask"));
+  assert.ok(a.emptyText('board', 'Claude', { full: true }).startsWith('Claude sees the board, the ledger, the plans behind it, Jira and GitHub, and does what you ask'));
+  assert.ok(a.emptyText('today', 'Claude', { full: true }).startsWith('Claude sees the Today page as you see it, the board, Jira and GitHub, and does what you ask'));
+  P.set(OFF);
+  assert.ok(a.emptyText('board', 'Claude', { full: true }).startsWith('Claude sees the board, the ledger and the plans behind it, and does what you ask'));
+});
+
+test('keeps a new chat that only reads among the views', () => {
+  assert.deepStrictEqual(a.cleanViews({ 'new:proj-12': { readOnly: true, at: 3 }, 'new:board': { readOnly: 'yes', at: 2 } }), { 'new:proj-12': { readOnly: true, at: 3 } });
+  const v = a.keepView({}, 'new:board', { readOnly: true }, 7);
+  assert.deepStrictEqual([v, a.keepView(v, 'new:board', { readOnly: null }, 8)], [{ 'new:board': { readOnly: true, at: 7 } }, {}]);
+});
+
 test('checks a workspace\'s actions against its root and its ticket', () => {
   const ws = { scope: 'proj-12', root: '/w/PROJ-12', key: 'PROJ-12' };
   assert.deepStrictEqual(a.checkAction({ action: 'open_file', path: 'worker/./a.go', line: 42 }, ws), { action: { action: 'open_file', path: 'worker/a.go', line: 42 } });

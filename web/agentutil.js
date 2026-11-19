@@ -159,9 +159,11 @@ const agentutil = (() => {
 
   // emptyText is what a new chat says its agent, named label, reads and does: beside the board, beside
   // Today, or in a workspace (ws: {taskSpace}), Jira and GitHub among what it reads while each is on,
-  // but in a task space, whose agent proposes no change there.
+  // but in a task space, whose agent proposes no change there; a chat with full access (ws.full)
+  // acts on what it is asked (fullText).
   function emptyText(scope, label, ws = {}) {
     const reach = [P.feature('jira') && 'Jira', P.feature('github') && 'GitHub'].filter(Boolean);
+    if (ws.full) return fullText(scope, label, ws.taskSpace ? [] : reach);
     if (inWorkspace({ scope })) {
       const more = ws.taskSpace ? [] : reach;
       return `${label} reads ${andList(["the workspace's changes", 'its ticket', 'the file you have open', ...more])}, and proposes actions as cards${more.length ? ', there too' : ''}. ` +
@@ -174,6 +176,15 @@ const agentutil = (() => {
     // the ledger and its plans stay one item of the list where both Jira and GitHub follow them
     const files = reach.length > 1 ? ['the ledger and the plans behind it'] : ['the ledger', 'the plans behind it'];
     return `${label} reads ${andList(['the board', ...files, ...reach])}, and proposes changes as cards, there too. Nothing changes until you apply one.`;
+  }
+
+  // fullText is what a new chat with full access says its agent does: it sees what its place shows
+  // and does what it is asked, as Claude Code does in a terminal, and Read-only keeps it to answers.
+  function fullText(scope, label, reach) {
+    const sees = inWorkspace({ scope }) ? ["the workspace's changes", 'its ticket', 'the file you have open']
+      : inToday({ scope }) ? ['the Today page as you see it', 'the board'] : ['the board', 'the ledger', 'the plans behind it'];
+    return `${label} sees ${andList([...sees, ...reach])}, and does what you ask, as Claude Code does in a terminal: it edits files and runs commands, ` +
+      'and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.';
   }
 
   // ---- checking an action
@@ -1292,8 +1303,9 @@ const agentutil = (() => {
   const newKey = scope => 'new:' + scope;
 
   // cleanViews reads agent.views: by chat id, or newKey(scope) for a scope's new chat, {at, draft?,
-  // scroll?, agent?, model?, effort?}: the unsent draft, the messages' scroll from the top (none when
-  // they were at the end, which follows what comes), and a new chat's agent, model and effort.
+  // scroll?, agent?, model?, effort?, readOnly?}: the unsent draft, the messages' scroll from the top
+  // (none when they were at the end, which follows what comes), and a new chat's agent, model, effort
+  // and whether it only reads.
   function cleanViews(stored) {
     const out = {};
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return out;
@@ -1305,6 +1317,7 @@ const agentutil = (() => {
       if (AGENTS.includes(v.agent)) e.agent = v.agent;
       if (modelOf(v.model)) e.model = modelOf(v.model);
       if (typeof v.effort === 'string' && v.effort) e.effort = v.effort;
+      if (v.readOnly === true) e.readOnly = true;
       if (Object.keys(e).length > 1) out[k] = e;
     }
     return prune(out);

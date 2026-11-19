@@ -170,6 +170,8 @@ code .ag-ref { color: var(--link); }
 .ag-pick.fixed:hover { background: none; color: var(--text-dim); }
 .ag-pick svg { flex: none; }
 .ag-effort { color: var(--text-dimmer); }
+.ag-access { color: var(--text-dimmer); }
+.ag-access.full { color: var(--accent-text); }
 .ag-hint { flex: 1; min-width: 0; overflow: hidden; padding-left: 4px; color: var(--text-dimmer); font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; }
 .ag-send { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: var(--accent); color: var(--on-accent); }
 .ag-send:hover { background: var(--accent-hover); }

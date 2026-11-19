@@ -252,7 +252,7 @@ func TestCodexCommandEvent(t *testing.T) {
 func TestAgentCodexTurn(t *testing.T) {
 	e := newAgentsEnv(t)
 	e.cfg.CodexModel = "gpt-6-astra"
-	c := e.view(e.post("sessions", map[string]any{"agent": "codex", "effort": "high"}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "agent": "codex", "effort": "high"}), http.StatusOK)
 	v := e.ask(c.ID, "What needs my attention?")
 	events := e.stream(c.ID, v.Turn)
 	if got := statusesOf(events); !slices.Equal(got, []string{"Reading the board", "Starting Codex", "Codex is thinking", "Reading the board snapshot",
@@ -410,7 +410,7 @@ func TestAgentCodexStop(t *testing.T) {
 func TestAgentCodexWorkspace(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, root := e.addWorkspace()
-	c := e.view(e.post("sessions", map[string]any{"scope": pid, "agent": "codex"}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": pid, "agent": "codex"}), http.StatusOK)
 	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "Explain this file", "context": map[string]any{"file": "util.go"}}), http.StatusAccepted)
 	events := e.stream(c.ID, v.Turn)
 	if got := statusesOf(events)[:3]; !slices.Equal(got, []string{"Reading the workspace", "Starting Codex", "Codex is thinking"}) {
@@ -441,7 +441,7 @@ func TestAgentCodexWorkspace(t *testing.T) {
 func TestAgentCodexTaskSpace(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, root := e.taskSpace()
-	c := e.view(e.post("sessions", map[string]any{"scope": pid, "agent": "codex"}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": pid, "agent": "codex"}), http.StatusOK)
 	if done := e.stream(c.ID, e.ask(c.ID, "Do the task").Turn); !*done[len(done)-1].ev.OK {
 		t.Fatalf("done %+v", done[len(done)-1].ev)
 	}
@@ -477,7 +477,7 @@ func TestAgentCodexTaskSpace(t *testing.T) {
 func TestAgentCodexImages(t *testing.T) {
 	e := newAgentsEnv(t)
 	png, gif := keepImage(t, e.cfg, testImage(t, "png", 3, 2)), keepImage(t, e.cfg, testImage(t, "gif", 2, 2))
-	c := e.view(e.post("sessions", map[string]any{"agent": "codex"}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "agent": "codex"}), http.StatusOK)
 	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "What does this show?", "images": []string{png.Path, gif.Path}}), http.StatusAccepted)
 	if done := e.stream(c.ID, v.Turn); !*done[len(done)-1].ev.OK {
 		t.Fatalf("done %+v", done[len(done)-1].ev)

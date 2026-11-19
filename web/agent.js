@@ -57,6 +57,9 @@
     file: line('M4 1.5h5l3 3v10H4zM9 1.5v3h3', 12),
     change: line('M8 2.5v6M5 5.5h6M5 12.5h6', 12),
     gauge: line('M2.5 11a5.5 5.5 0 1111 0M8 11l2.6-3.4', 12),
+    // a chat that only reads, and one with full access
+    lock: line('M5 7.5V5.5a3 3 0 016 0v2M3.5 7.5h9v6h-9z', 12),
+    unlock: line('M5 7.5V5.5a3 3 0 015.8-1.1M3.5 7.5h9v6h-9z', 12),
     // the right strip's Walkthrough: a path between two stops
     walk: svg('<circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/>' +
       '<path d="M5.2 12.5h4.3a2.5 2.5 0 000-5h-3a2.5 2.5 0 010-5h4.3" fill="none" stroke="currentColor" stroke-width="1.2"/>', 12),
@@ -105,7 +108,7 @@
     gh_pr_review: line('M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8zM8 9.8a1.8 1.8 0 100-3.6 1.8 1.8 0 000 3.6z'),
   };
 
-  let barEl = null, paneEl = null, msgsEl = null, inputEl = null, sendEl = null, hintEl = null, ctxEl = null, agentEl = null, modelEl = null, effortEl = null;
+  let barEl = null, paneEl = null, msgsEl = null, inputEl = null, sendEl = null, hintEl = null, ctxEl = null, agentEl = null, modelEl = null, effortEl = null, accessEl = null;
   let tray = null;  // the composer's images (CB.attach.tray), the list of what it belongs to (holder().images)
   let off = '';     // why the agent cannot be used on this server
   let scope = null; // the scope shown: 'board', 'today', a workspace's project id, or '' for a workspace that is no project yet
@@ -218,8 +221,9 @@
   // place is a scope's state: its chats (GET /api/agent/sessions?scope=, the one updated last
   // first), whether they loaded, the chat shown ('' for the new chat) and the new chat (blank), which
   // its first question makes: the question on its way ({text, images}), why it did not go (with the
-  // question to send again, failed), its draft and images, agent, model, effort, the change it is
-  // about (attach, see askAbout) and its kind, question for one Ask a Question starts (startChat).
+  // question to send again, failed), its draft and images, agent, model, effort, whether it only reads
+  // (readOnly), the change it is about (attach, see askAbout) and its kind, question for one Ask a
+  // Question starts (startChat).
   function place(id) {
     let p = places.get(id);
     if (!p) {
@@ -227,7 +231,8 @@
       const agent = agentutil.agentOf(kept.agent || store.get('agent.agent', 'claude'));
       p = { id, list: [], listing: null, started: false, ready: false, openId: '',
         blank: { draft: kept.draft || '', asking: null, error: '', failed: null, images: [], agent,
-          model: kept.agent === agent ? agentutil.modelOf(kept.model) : '', effort: agentutil.effortOf(agent, kept.effort), attach: null, kind: '' } };
+          model: kept.agent === agent ? agentutil.modelOf(kept.model) : '', effort: agentutil.effortOf(agent, kept.effort),
+          readOnly: kept.readOnly === true, attach: null, kind: '' } };
       places.set(id, p);
     }
     return p;
@@ -346,7 +351,7 @@
   // ---- conversations
 
   // conv keeps a conversation as the server answered it ({id, title, created, updated, agent,
-  // model, effort, scope, root, kind, day, auto, messages, running, turn}; kind 'briefing' and its day
+  // model, effort, readOnly, scope, root, kind, day, auto, messages, running, turn}; kind 'briefing' and its day
   // for a day's briefing, auto for one the page started on its own; a question's message has its
   // images, [{path, url, type}]) with what this page adds: the turn it streams (run), the question on
   // its way (asking, {text, images}), why the last question did not go (error, with the question to
@@ -361,7 +366,7 @@
         draft: (views[view.id] || {}).draft || '', images: [], stopping: false, attach: null });
     }
     Object.assign(c, { id: view.id, title: view.title || '', created: view.created, updated: view.updated, agent: agentutil.agentOf(view.agent),
-      model: view.model || '', effort: view.effort || '', scope: view.scope || BOARD, root: view.root || '', kind: view.kind || '', day: view.day || '', auto: !!view.auto,
+      model: view.model || '', effort: view.effort || '', readOnly: !!view.readOnly, scope: view.scope || BOARD, root: view.root || '', kind: view.kind || '', day: view.day || '', auto: !!view.auto,
       messages: Array.isArray(view.messages) ? view.messages : [], running: !!view.running, turn: view.turn || '' });
     if (!c.running) c.stopping = false;
     c.loaded = c.loaded || loaded;
@@ -375,7 +380,7 @@
   }
 
   const summary = c => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, agent: c.agent, model: c.model, effort: c.effort,
-    scope: c.scope, root: c.root, ...(c.kind ? { kind: c.kind, day: c.day } : {}), messages: c.messages.length, running: c.running });
+    readOnly: c.readOnly, scope: c.scope, root: c.root, ...(c.kind ? { kind: c.kind, day: c.day } : {}), messages: c.messages.length, running: c.running });
 
   // setOpen shows a chat in its scope, '' the new chat, and remembers it.
   function setOpen(p, id) {
@@ -601,6 +606,30 @@
     render();
   }
 
+  // fullAccessOf reports whether the next turns of what the composer belongs to may act: every chat
+  // but a read-only one, a question's and a briefing's, which only read.
+  const fullAccessOf = h => !!h && !h.readOnly && h.kind !== agentutil.QUESTION && h.kind !== 'briefing';
+
+  // toggleAccess makes what the composer belongs to read-only, or gives it full access again; a new
+  // chat keeps it for the scope's next new chats too.
+  async function toggleAccess() {
+    const h = holder(), c = current();
+    if (!h) return;
+    const readOnly = !h.readOnly;
+    if (!c) {
+      h.readOnly = readOnly;
+      keepView(agentutil.newKey(here().id), { readOnly: readOnly || null });
+      render();
+      return;
+    }
+    c.readOnly = readOnly;
+    render();
+    const r = await request('POST', 'agent/settings', { id: c.id, readOnly }).catch(failed);
+    if (r.ok && r.json) conv(r.json);
+    else { c.readOnly = !readOnly; toast('Cannot change the access: ' + wtutil.errorText(r)); }
+    render();
+  }
+
   // ---- turns
 
   // editorContext is what the editor shows of the workspace at root, as a question takes it
@@ -658,7 +687,8 @@
       if (b.asking) return refuse();
       Object.assign(b, { asking, error: '', failed: null });
       render('end');
-      const r = await request('POST', 'agent/sessions', { scope: p.id, agent: b.agent, model: b.model, effort: b.effort, ...(b.kind ? { kind: b.kind } : {}) }).catch(failed);
+      const r = await request('POST', 'agent/sessions', { scope: p.id, agent: b.agent, model: b.model, effort: b.effort,
+        ...(b.readOnly ? { readOnly: true } : {}), ...(b.kind ? { kind: b.kind } : {}) }).catch(failed);
       b.asking = null;
       if (!r.ok || !r.json || !r.json.id) {
         Object.assign(b, { error: 'Cannot start a chat: ' + wtutil.errorText(r), failed: asking });
@@ -1492,7 +1522,7 @@
     const chips = agentutil.chips(scope, ws ? { key: ws.key, file: !!(edit && edit.file), selection: !!(edit && edit.from) } : {});
     lastChips = chips;
     const title = ws ? `Ask about ${ws.name}` : today ? 'Ask about your day' : 'Ask about your board';
-    const text = agentutil.emptyText(scope, label, { taskSpace: !!(ws && CB.ws && typeof CB.ws.isTask === 'function' && CB.ws.isTask(ws.root)) });
+    const text = agentutil.emptyText(scope, label, { taskSpace: !!(ws && CB.ws && typeof CB.ws.isTask === 'function' && CB.ws.isTask(ws.root)), full: fullAccessOf(h) });
     const pick = canPick(h);
     const sig = [scope, h.agent, pick, title, text, ...chips.map(ch => ch.label || ch.ask)].join('\u0001');
     return {
@@ -1521,6 +1551,13 @@
     inputEl.setAttribute('aria-label', ws ? 'Message to the workspace assistant' : today ? 'Message to the overseer of your day' : 'Message to the board assistant');
     hintEl.textContent = running ? `${label} is answering; Stop ends the turn` : busy ? 'Uploading the images…' : 'Enter sends · Shift+Enter starts a new line · paste or drop images';
     for (const el of [agentEl, modelEl, effortEl]) el.classList.toggle('hidden', !h);
+    const actsAt = !!h && h.kind !== agentutil.QUESTION && h.kind !== 'briefing', full = fullAccessOf(h);
+    accessEl.classList.toggle('hidden', !actsAt);
+    accessEl.classList.toggle('full', full);
+    accessEl.setAttribute('aria-pressed', String(full));
+    accessEl.title = full ? `${label} can edit files and run commands here, as Claude Code does in a terminal (auto mode). Click to make this chat read-only.`
+      : `${label} only reads and proposes here. Click to give this chat full access: edit files and run commands.`;
+    setHTML(accessEl, `${full ? ICON.unlock : ICON.lock}<span>${full ? 'Full access' : 'Read-only'}</span>`);
     const att = h && h.attach;
     const ctxText = agentutil.contextLabel(att || edit);
     ctxEl.classList.toggle('hidden', !ctxText);
@@ -1803,7 +1840,7 @@
     const items = p.list.map(s => ({
       html: `${check(s.id === p.openId)}<span class="ag-mi-dot${s.running ? ' on' : ''}"></span>${mark(s.agent)}` +
         `<span class="ag-mi-title">${esc(agentutil.titleOf(s))}</span>` +
-        `<span class="msub">${esc([s.kind === agentutil.QUESTION && 'question', s.model && agentutil.modelName(s.agent, s.model), s.effort, dashutil.relTime(s.updated)].filter(Boolean).join(' · '))}</span>` +
+        `<span class="msub">${esc([s.kind === agentutil.QUESTION && 'question', s.readOnly && 'read-only', s.model && agentutil.modelName(s.agent, s.model), s.effort, dashutil.relTime(s.updated)].filter(Boolean).join(' · '))}</span>` +
         `<span class="ag-mi-del" title="Delete this chat">${ICON.x}</span>`,
       title: `${agentutil.titleOf(s)}\n${agentutil.agentLabel(s.agent)}, ${agentutil.modelLabel(s.agent, s.model, defaultModel(s.agent))}${s.effort ? ', effort ' + s.effort : ''}`,
       action: e => { if (e.target.closest('.ag-mi-del')) remove(s.id); else openConv(s.id); },
@@ -1915,8 +1952,8 @@
       '<div class="ag-ctx hidden"></div><div class="ag-imgs" aria-label="Images that go with the question"></div>' +
       '<textarea class="ag-input" rows="1" spellcheck="false" placeholder="Ask about the board…" aria-label="Message to the board assistant"></textarea>' +
       '<div class="ag-box-foot"><button class="ag-pick ag-agent" data-ag="agent" data-menu></button><button class="ag-pick ag-model" data-ag="model" data-menu></button>' +
-      '<button class="ag-pick ag-effort" data-ag="effort" data-menu></button><span class="ag-hint"></span><button class="ag-send" data-ag="send"></button></div></div></div>';
-    [msgsEl, inputEl, sendEl, hintEl, ctxEl, agentEl, modelEl, effortEl] = ['.ag-msgs', '.ag-input', '.ag-send', '.ag-hint', '.ag-ctx', '.ag-agent', '.ag-model', '.ag-effort']
+      '<button class="ag-pick ag-effort" data-ag="effort" data-menu></button><button class="ag-pick ag-access" data-ag="access"></button><span class="ag-hint"></span><button class="ag-send" data-ag="send"></button></div></div></div>';
+    [msgsEl, inputEl, sendEl, hintEl, ctxEl, agentEl, modelEl, effortEl, accessEl] = ['.ag-msgs', '.ag-input', '.ag-send', '.ag-hint', '.ag-ctx', '.ag-agent', '.ag-model', '.ag-effort', '.ag-access']
       .map(s => $(s, paneEl));
     if (CB.attach) {
       tray = CB.attach.tray($('.ag-imgs', paneEl), { changed: () => renderComposer(current()), input: inputEl });
@@ -1948,6 +1985,7 @@
         case 'agent': agentMenu(b); break;
         case 'model': modelMenu(b); break;
         case 'effort': effortMenu(b); break;
+        case 'access': toggleAccess(); break;
         case 'unattach': unattach(); break;
         case 'walk': walkAnswer(c, b.dataset.m); break;
         case 'preview': togglePreview(c, b); break;

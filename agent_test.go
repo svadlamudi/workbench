@@ -211,6 +211,12 @@ func (e *agentsEnv) create() agentView {
 	return e.view(e.post("sessions", map[string]any{}), http.StatusOK)
 }
 
+// createReadOnly starts a board conversation whose turns only read and propose.
+func (e *agentsEnv) createReadOnly() agentView {
+	e.t.Helper()
+	return e.view(e.post("sessions", map[string]any{"readOnly": true}), http.StatusOK)
+}
+
 func (e *agentsEnv) session(id string) agentView {
 	e.t.Helper()
 	return e.view(call(e.t, e.mux, "GET", "/api/agent/session?id="+id, nil), http.StatusOK)
@@ -408,7 +414,7 @@ func TestAgentConversations(t *testing.T) {
 
 func TestAgentTurn(t *testing.T) {
 	e := newAgentsEnv(t)
-	c := e.create()
+	c := e.createReadOnly()
 	v := e.ask(c.ID, "  What needs my attention?\n")
 	if v.Title != "What needs my attention?" || !reflect.DeepEqual(roles(v.Messages), []string{agentUser}) || v.Messages[0].Text != "What needs my attention?" {
 		t.Fatalf("ask answered %+v", v)
@@ -1350,7 +1356,7 @@ func TestAgentScopes(t *testing.T) {
 func TestAgentWorkspaceTurn(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, root := e.addWorkspace()
-	c := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": pid}), http.StatusOK)
 	selected := "func greet(name string) string {\n\treturn \"hello, \" + name\n}\n"
 	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "Explain the selection", "effort": "xhigh",
 		"context": map[string]any{"file": filepath.Join(root, "main.go"), "from": 6, "to": 8, "text": selected, "base": "main"}}), http.StatusAccepted)
@@ -1835,8 +1841,8 @@ const todayContext = "Today: Friday 2026-10-16 12:45 (UTC-04:00). Days start at 
 func TestAgentTodayScope(t *testing.T) {
 	e := newAgentsEnv(t)
 	e.serve(e.a, agentScopeToday, filepath.Join(e.dir, "ws"))
-	board := e.create()
-	c := e.view(e.post("sessions", map[string]any{"scope": agentScopeToday}), http.StatusOK)
+	board := e.createReadOnly()
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": agentScopeToday}), http.StatusOK)
 	if c.Scope != agentScopeToday || c.Root != "" || c.Kind != "" || c.Day != "" {
 		t.Fatalf("a conversation beside the Today page: %+v", c)
 	}
@@ -1936,7 +1942,7 @@ func TestAgentTodayScope(t *testing.T) {
 // deny rules; no git, refresh, editing or web, and read-only codex.
 func TestAgentTodayArgs(t *testing.T) {
 	e := newAgentsEnv(t)
-	c := e.view(e.post("sessions", map[string]any{"scope": agentScopeToday}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": agentScopeToday}), http.StatusOK)
 	e.stream(c.ID, e.ask(c.ID, "hello").Turn)
 	args := e.calls()[0]
 	for flag, want := range map[string]string{"--tools": "Read,Grep,Glob,Bash,WebSearch,WebFetch", "--permission-mode": "dontAsk"} {
@@ -1979,7 +1985,7 @@ func TestAgentTodayArgs(t *testing.T) {
 	if want := []string{e.cfg.TicketsDir, e.cfg.DocsDir, e.cfg.SpacesDir}; !slices.Equal(dirs, want) {
 		t.Errorf("added dirs %q, want %q", dirs, want)
 	}
-	cx := e.view(e.post("sessions", map[string]any{"scope": agentScopeToday, "agent": "codex"}), http.StatusOK)
+	cx := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": agentScopeToday, "agent": "codex"}), http.StatusOK)
 	e.stream(cx.ID, e.ask(cx.ID, "hello").Turn)
 	if args := e.calls()[1]; argAfter(args, "-s") != codexReadOnly || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "sandbox_workspace_write") }) {
 		t.Errorf("codex beside the Today page ran %q", args)
@@ -2179,7 +2185,7 @@ func (e *agentsEnv) taskSpace() (string, string) {
 func TestAgentTaskSpace(t *testing.T) {
 	e := newAgentsEnv(t)
 	pid, root := e.taskSpace()
-	c := e.view(e.post("sessions", map[string]any{"scope": pid}), http.StatusOK)
+	c := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": pid}), http.StatusOK)
 	events := e.stream(c.ID, e.ask(c.ID, "Do the task").Turn)
 	if got := statusesOf(events); !slices.Equal(got, []string{"Reading the task space", "Starting Claude", "Claude is thinking"}) {
 		t.Errorf("statuses %q", got)
@@ -2238,7 +2244,7 @@ func TestAgentTaskSpace(t *testing.T) {
 	writeFile(t, filepath.Join(bare, "notes.md"), "x\n")
 	for id, dir := range map[string]string{"proj-9": ticket, "task-nothing": bare} {
 		e.serve(e.a, id, dir)
-		w := e.view(e.post("sessions", map[string]any{"scope": id}), http.StatusOK)
+		w := e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": id}), http.StatusOK)
 		e.stream(w.ID, e.ask(w.ID, "hello").Turn)
 		calls := e.calls()
 		args := calls[len(calls)-1]
@@ -2483,7 +2489,7 @@ func (e *agentsEnv) bigImage() attachment {
 func TestAgentImageStdinUnread(t *testing.T) {
 	ask := func(e *agentsEnv) (agentView, agentView) {
 		e.t.Helper()
-		c := e.create()
+		c := e.createReadOnly()
 		return c, e.view(e.post("ask", map[string]any{"id": c.ID, "text": "look", "images": []string{e.bigImage().Path}}), http.StatusAccepted)
 	}
 	t.Run("stopped", func(t *testing.T) {
@@ -2537,7 +2543,7 @@ func TestAgentImagesInEveryTurn(t *testing.T) {
 	}
 	b := decode[agentBriefingView](t, rec).Briefing
 	e.stream(b.Conv, b.Turn)
-	board := e.create()
+	board := e.createReadOnly()
 	e.stream(board.ID, e.ask(board.ID, "What next?").Turn)
 	for _, c := range []struct {
 		name, id string
@@ -2545,8 +2551,8 @@ func TestAgentImagesInEveryTurn(t *testing.T) {
 		value    string
 		prompt   string // what its prompt holds
 	}{
-		{"a workspace", e.view(e.post("sessions", map[string]any{"scope": ws}), http.StatusOK).ID, "--add-dir", wsRoot, "<workspace>\nWorkspace PROJ-12 in " + wsRoot},
-		{"a task space", e.view(e.post("sessions", map[string]any{"scope": task}), http.StatusOK).ID, "--permission-mode", "acceptEdits",
+		{"a workspace", e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": ws}), http.StatusOK).ID, "--add-dir", wsRoot, "<workspace>\nWorkspace PROJ-12 in " + wsRoot},
+		{"a task space", e.view(e.post("sessions", map[string]any{"readOnly": true, "scope": task}), http.StatusOK).ID, "--permission-mode", "acceptEdits",
 			"<task_space>\nTask space task-invoice-csv in " + taskRoot},
 		{"the briefing's follow-up", b.Conv, "--resume", e.session(b.Conv).ClaudeSession, "<today>\n"},
 		{"a later turn", board.ID, "--resume", board.ClaudeSession, "<board>\n"},
