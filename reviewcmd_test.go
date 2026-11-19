@@ -173,6 +173,42 @@ func TestReviewCmdOpenAndResolve(t *testing.T) {
 	}
 }
 
+// --delete deletes the author's own comments alone, refusing all of them when it names another's;
+// --delete all takes every one of the author's, open or resolved, and leaves the others'.
+func TestReviewCmdDelete(t *testing.T) {
+	e := newReviewEnv(t)
+	e.serveReviews(t)
+	users := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "The user's."})
+	linter := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 7, "end": 7, "body": "The linter's.", "author": "linter"})
+	mine := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "old", "start": 6, "end": 6, "body": "Mine.", "author": "reviewer"})
+	gone := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 1, "end": 1, "body": "Done.", "author": "reviewer"})
+	e.update(t, map[string]any{"workspace": e.ws, "id": gone.ID, "status": "resolved"})
+	other := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 2, "end": 2, "body": "More.", "author": "reviewer"})
+
+	for _, ids := range []string{mine.ID + "," + users.ID, linter.ID, "nope"} {
+		if r := e.reviewCmd(t, "", "DEMO-7", "--delete", ids); r.code != reviewExitRefused || len(r.out.Deleted) != 0 {
+			t.Errorf("--delete %s: %+v", ids, r)
+		}
+	}
+	if v := e.get(t, e.ws); len(v.Comments) != 5 {
+		t.Errorf("deleted although refused: %+v", v.Comments)
+	}
+	if r := e.reviewCmd(t, "", "DEMO-7", "--delete="+other.ID); r.code != reviewExitOK || !slices.Equal(r.out.Deleted, []string{other.ID}) {
+		t.Errorf("--delete its own: %+v", r)
+	}
+	r := e.reviewCmd(t, "", "DEMO-7", "--delete", "all")
+	if deleted := slices.Sorted(slices.Values(r.out.Deleted)); r.code != reviewExitOK || !slices.Equal(deleted, slices.Sorted(slices.Values([]string{mine.ID, gone.ID}))) {
+		t.Errorf("--delete all: %+v", r)
+	}
+	var left []string
+	for _, c := range e.get(t, e.ws).Comments {
+		left = append(left, c.ID)
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(left)), slices.Sorted(slices.Values([]string{users.ID, linter.ID}))) {
+		t.Errorf("left %v, want the user's and the linter's", left)
+	}
+}
+
 // The command refuses bad input (1) and a setup it cannot work with (2) before it sends anything.
 func TestReviewCmdRefusals(t *testing.T) {
 	e := newReviewEnv(t)

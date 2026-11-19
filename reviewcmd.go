@@ -3,16 +3,18 @@
 package main
 
 // reviewcmd.go: `workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->]
-// [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]]`, through
+// [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]]
+// [--delete <id>[,<id>...] | --delete all]`, through
 // which an agent reviewing a workspace's changes, a reviewer running in a ticket's Claude session say,
 // leaves its comments in the running Workbench's review of the workspace, as the user leaves theirs,
 // and sends them to the agent at work as a round of its own (reviews.go): the same feedback files,
 // queue and delivery as the user's rounds. It reads the config, finds Workbench and signs in as
 // `workbench walkthrough` does (walkcmd.go), never printing the password; takes a ticket's key, a path
 // in a ticket's workspace, or a path in another of Workbench's projects; then, in this order, checks
-// the comments --resolve names are the author's, posts the comments of --comments as the author's
+// the comments --resolve and --delete name are the author's, posts the comments of --comments as the author's
 // drafts (POST /api/reviews/comments), deleting those it posted when one is refused, so a round never
-// carries half a set; resolves the comments --resolve names; sends the author's drafts as a round
+// carries half a set; resolves the comments --resolve names; deletes those --delete names, or every one
+// of the author's, open or resolved, with all, so a fresh review starts clean; sends the author's drafts as a round
 // asking for changes (--submit, POST /api/reviews/submit with the author), refused while the author
 // has none; and lists the workspace's comments not resolved, every author's (--open).
 //
@@ -38,7 +40,7 @@ import (
 
 const (
 	reviewCmdName    = "review"
-	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]]"
+	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]] [--delete <id>[,<id>...] | --delete all]"
 	reviewCmdAuthor  = "reviewer"      // --author's default
 	reviewCmdTimeout = 5 * time.Minute // of a whole run: a submit waits for the workspace's first index
 	reviewCmdInput   = 4 << 20         // of --comments and --summary-file
@@ -69,8 +71,8 @@ type reviewCmdArgs struct {
 	target, author           string
 	comments                 string // a file, or - for stdin
 	summary, summaryFile     string
-	submit, open, hasSummary bool // hasSummary: --summary given, empty or not
-	resolve                  []string
+	submit, open, hasSummary bool     // hasSummary: --summary given, empty or not
+	resolve, remove          []string // remove: --delete's ids, or all
 }
 
 // reviewCmdOut is what the command prints: the workspace and its ticket's key, the comments it
@@ -83,6 +85,7 @@ type reviewCmdOut struct {
 	Author    string              `json:"author"`
 	Created   []string            `json:"created,omitempty"`
 	Resolved  []string            `json:"resolved,omitempty"`
+	Deleted   []string            `json:"deleted,omitempty"`
 	Round     int                 `json:"round,omitempty"`
 	Feedback  string              `json:"feedback,omitempty"`
 	Delivered string              `json:"delivered,omitempty"` // typed, resumed, started or none
@@ -131,7 +134,7 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 			if joined {
 				return a, fmt.Errorf("--%s takes no value", name)
 			}
-		case "author", "comments", "summary", "summary-file", "resolve":
+		case "author", "comments", "summary", "summary-file", "resolve", "delete":
 			if !joined {
 				if i+1 == len(args) {
 					return a, fmt.Errorf("--%s needs a value", name)
@@ -158,11 +161,9 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 		case "summary-file":
 			a.summaryFile = value
 		case "resolve":
-			for id := range strings.SplitSeq(value, ",") {
-				if id = strings.TrimSpace(id); id != "" && !slices.Contains(a.resolve, id) {
-					a.resolve = append(a.resolve, id)
-				}
-			}
+			a.resolve = appendIDs(a.resolve, value)
+		case "delete":
+			a.remove = appendIDs(a.remove, value)
 		}
 	}
 	switch {
@@ -179,6 +180,16 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 	}
 	a.target = targets[0]
 	return a, nil
+}
+
+// appendIDs adds value's comma-separated ids to ids, each once.
+func appendIDs(ids []string, value string) []string {
+	for id := range strings.SplitSeq(value, ",") {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // run runs the command, returning its exit code.
@@ -214,7 +225,18 @@ func (c reviewCmd) run(args []string) int {
 		return c.stop(out, cmp.Or(code, reviewExitSetup), err)
 	}
 	out.Key = view.Key
-	if err := resolvable(view, a.resolve, a.author); err != nil {
+	if slices.Contains(a.remove, "all") {
+		a.remove = nil
+		for _, cm := range view.Comments {
+			if cm.Author == a.author {
+				a.remove = append(a.remove, cm.ID)
+			}
+		}
+	}
+	if err := resolvable(view, a.resolve, a.author, "--resolve"); err != nil {
+		return c.stop(out, reviewExitRefused, err)
+	}
+	if err := resolvable(view, a.remove, a.author, "--delete"); err != nil {
 		return c.stop(out, reviewExitRefused, err)
 	}
 	if len(comments) > 0 {
@@ -229,6 +251,13 @@ func (c reviewCmd) run(args []string) int {
 			return c.stop(out, reviewExitRefused, answerErr("resolve "+id, code, data, err))
 		}
 		out.Resolved = append(out.Resolved, id)
+	}
+	for _, id := range a.remove {
+		body := map[string]any{"workspace": ws, "id": id, "author": a.author}
+		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/comments/delete", body); err != nil || code != http.StatusOK {
+			return c.stop(out, reviewExitRefused, answerErr("delete "+id, code, data, err))
+		}
+		out.Deleted = append(out.Deleted, id)
 	}
 	if a.submit {
 		if exit, err := c.submit(ctx, wc, ws, a, out); err != nil {
@@ -378,17 +407,18 @@ func reviewCmdView(ctx context.Context, wc *walkClient, ws string) (reviewView, 
 	return v, 0, nil
 }
 
-// resolvable refuses ids that are not the author's comments: an agent resolves its own alone.
-func resolvable(v reviewView, ids []string, author string) error {
+// resolvable refuses ids that are not the author's comments, naming flag: an agent resolves or deletes
+// its own alone.
+func resolvable(v reviewView, ids []string, author, flag string) error {
 	for _, id := range ids {
 		i := slices.IndexFunc(v.Comments, func(c reviewComment) bool { return c.ID == id })
 		switch {
 		case i < 0:
-			return fmt.Errorf("--resolve %s: no such comment", id)
+			return fmt.Errorf("%s %s: no such comment", flag, id)
 		case v.Comments[i].Author == "":
-			return fmt.Errorf("--resolve %s: the comment is the user's, not %s's", id, author)
+			return fmt.Errorf("%s %s: the comment is the user's, not %s's", flag, id, author)
 		case v.Comments[i].Author != author:
-			return fmt.Errorf("--resolve %s: the comment is %s's, not %s's", id, v.Comments[i].Author, author)
+			return fmt.Errorf("%s %s: the comment is %s's, not %s's", flag, id, v.Comments[i].Author, author)
 		}
 	}
 	return nil

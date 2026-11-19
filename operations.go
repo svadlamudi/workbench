@@ -621,25 +621,31 @@ func (c *config) reviewPRs(k opKey, space, title string, prs []reviewPRLine) (st
 	return capOp("review_prs", k.key, e.builtinReviewPRs(space, title, prs), maxOpMessage)
 }
 
-// draftsNote is what the reviewer of the review space at space is told to do once its review is
-// done: leave each finding and question as a draft review comment of Workbench's, the reviewer's,
+// draftsNote is what the reviewer of the review space at space is told about depth, always its full
+// review (--full, which a skill reads from its arguments), and what to do once its review is done: leave each finding and question as a draft review comment of Workbench's, the reviewer's,
 // on its line of its pull request's folder, worded as it would go on GitHub, since the user may post
-// it as it is (reviewgithub.go); never repeat an open comment, and resolve its own the code now
-// fixes; then sum up in the terminal. It reaches Workbench through `workbench review` (reviewcmd.go).
+// it as it is (reviewgithub.go), under the bot's "sAI: " prefix; never repeat an open comment, and
+// resolve its own the code now fixes; then sum up in the terminal. It reaches Workbench through `workbench review` (reviewcmd.go).
 func (e opEnv) draftsNote(space string, prs []reviewPRLine) string {
 	cmd := e.workbench + " " + reviewCmdName + " " + shellWord(space)
 	folders := make([]string, len(prs))
 	for i, pr := range prs {
 		folders[i] = pr.ref + " in " + pr.dir + "/"
 	}
-	return "Then leave your findings as drafts in Workbench for me to edit and post. First list the comments open there, `" + cmd + " --open`: " +
+	return "Run the reviewer's full review, --full, whatever the set's size: every persona agent it has, not one inline pass, and read " +
+		"every changed file but generated ones. " +
+		"Then leave your findings as drafts in Workbench for me to edit and post. First list the comments open there, `" + cmd + " --open`: " +
 		"repeat none of mine (no author) or of your own earlier ones (author " + reviewCmdAuthor + "), and resolve each of yours the code now fixes, `" +
 		cmd + " --author " + reviewCmdAuthor + " --resolve <id>,<id>`. Then write each verified finding and question not there yet to a JSON array in a " +
 		"new file under $TMPDIR, never in this space, as {\"file\": \"<PR folder>/<path in its repo>\", \"side\": \"new\", \"start\": <line>, " +
 		"\"end\": <last line>, \"body\": \"<comment>\"}, side \"old\" with the base's line for a removed line; the PR folders: " + andList(folders) + ". " +
-		"A body is the comment exactly as it would go on GitHub, in your house voice, its severity in words (a leading \"Blocking:\") only where it " +
-		"matters: I may post it as it is. Post them with `" + cmd + " --author " + reviewCmdAuthor + " --comments <file>`; one refused posts none, so fix " +
-		"it and run that again. End with a short summary here: the verdict per pull request and how many drafts you left. Write nothing to GitHub or Jira."
+		"A body is the comment exactly as it would go on GitHub, since I may post it as it is: short, simple words, never a long paragraph. " +
+		"A finding with a fix is markdown: a line \"sAI:\" (\"sAI: Blocking\" only where it blocks), then four sections, a blank line before " +
+		"each, every one a \"#### \" heading over a line or two of text: \"#### Perceived Problem\", what is wrong, said as likely rather than " +
+		"certain (\"Believe this…\", \"Think this…\"); \"#### Why\", what it breaks, for whom; \"#### How\", the scenario that causes it; " +
+		"\"#### Suggestion\", the fix asked as a question (\"Should we…?\", \"Should this…?\"), with a suggestion block when it is short. A small change of opinion is one line, \"sAI nit: …\", and a question one line, \"sAI Q: …\". Post them with `" + cmd + " --author " + reviewCmdAuthor + " --comments <file>`; one refused posts none, so fix " +
+		"it and run that again. End with a short summary here: the verdict per pull request, how many drafts you left, and a " +
+		"coverage line: how the review ran (inline or which persona agents) and what you did not read or check, and why. Write nothing to GitHub or Jira."
 }
 
 // ---- the built-in prompts: each clause on its condition

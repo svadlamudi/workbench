@@ -472,7 +472,7 @@ func TestReviewPRsOperation(t *testing.T) {
 		}
 	}
 	c.Operations = &operationsConfig{ReviewPRs: opValue{Text: "/reviewer"}}
-	if got, err := c.printPrompt("review_prs"); err != nil || !strings.HasPrefix(got, "# review_prs, a review space\n/reviewer {url}\n\nThen leave your findings as drafts") {
+	if got, err := c.printPrompt("review_prs"); err != nil || !strings.HasPrefix(got, "# review_prs, a review space\n/reviewer {url}\n\nRun the reviewer's full review, --full,") {
 		t.Errorf("-print-prompt: %q, %v", got, err)
 	}
 	if got := c.operations().info()["reviewPrs"]; !reflect.DeepEqual(got, opInfo{Mode: "skill", Skills: []string{"/reviewer"}, Label: "/reviewer"}) {
