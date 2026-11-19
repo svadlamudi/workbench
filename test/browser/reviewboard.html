@@ -5,7 +5,8 @@
      them, GET /api/dashboard answered with one ticket, GET /api/prs/reviews with
      testdata/reviews/list.json and a PR merged a day ago (reads counted in READS, ?fresh=1 in
      FRESH), GET /api/askspaces with the review space of ABC-14 (counted in SPACE_READS), POST
-     /api/askspaces recorded in POSTS, GET /api/prs/reviews/extra answered with EXTRA (its asks in EXTRA_ASKS), and the workspace strip, the ask spaces, the menus and the
+     /api/askspaces recorded in POSTS, GET /api/prs/reviews/extra answered with EXTRA (its asks in EXTRA_ASKS), POST /api/reviews/slack and
+     /api/reviews/slack/react recorded in POSTS and answered with SLACK.read and SLACK.react ([status, body]), and the workspace strip, the ask spaces, the menus and the
      clipboard and Open Review Workspace recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES, REVIEW_DIALOGS).
      reviewboardcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
@@ -55,7 +56,8 @@ window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged:
   additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
 }] };
 window.MARKS = [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }];
-Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [] });
+Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [],
+  SLACK: { read: [503, { error: 'no answer set' }], react: [503, { error: 'no answer set' }] } });
 // others' reviews: api#175 approved by carol and changes asked by dave; api#180 approved on GitHub, a row
 // from before the reviews were listed; worker#9 approved by you alone, none listed
 Object.assign(LIST.prs.find(p => p.number === 175), { reviews: [{ login: 'carol', state: 'APPROVED', at: ago(600) }, { login: 'dave', state: 'CHANGES_REQUESTED', at: ago(300) }] });
@@ -82,6 +84,7 @@ window.fetch = async (url, opts = {}) => {
   if (!opts.method) return json({}); // what else the scripts read (dashutil's translit.json)
   const body = JSON.parse(opts.body || '{}');
   POSTS.push({ path, body });
+  if (path === '/api/reviews/slack' || path === '/api/reviews/slack/react') { const [status, v] = path.endsWith('/react') ? SLACK.react : SLACK.read; return json(v, status); }
   return json({ kind: body.kind, key: body.key, path: '/home/you/code/spaces/review-' + String(body.key || 'x').toLowerCase(), project: '', new: true, results: [], prs: (body.urls || []).map(url => ({ url })) });
 };
 window.CB = {

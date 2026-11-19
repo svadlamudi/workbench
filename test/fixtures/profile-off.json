@@ -11,7 +11,8 @@
     "epicLink": false,
     "jiraRest": false,
     "clones": false,
-    "autoWalkthrough": false
+    "autoWalkthrough": false,
+    "slack": false
   },
   "shell": "sh",
   "tool": "",

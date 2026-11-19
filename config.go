@@ -152,6 +152,9 @@ type config struct {
 	PRAnnounce *prAnnounceConfig `json:"pr_announce,omitempty"`
 	// The examples the prompts, errors and placeholders give.
 	Examples *examplesConfig `json:"examples,omitempty"`
+	// The tools of Claude Code through which the review board reads a Slack message announcing PRs and
+	// reacts to it (reviewslack.go); nil keeps Add Slack PRs off.
+	Slack *slackConfig `json:"slack,omitempty"`
 	// The folder of profile.json, the profile's texts and prompts; "" is profile beside the config.
 	ProfileDir string `json:"profile_dir,omitempty"`
 
@@ -707,6 +710,7 @@ func (c *config) checkSettings() []error {
 	check("jira_fields", c.JiraFields.check())
 	check("pr_announce", c.PRAnnounce.check())
 	check("examples", c.Examples.check())
+	check("slack", c.Slack.check())
 	check("texts", checkTexts(c.Texts))
 	for _, id := range slices.Sorted(maps.Keys(c.textFiles)) {
 		if err := checkTexts(map[string]string{id: c.textFiles[id]}); err != nil {

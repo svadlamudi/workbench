@@ -14,7 +14,9 @@
 // Unreviewed and Esc clearing it; a message announcing PRs pasted on the board starting a card of its
 // PRs (one read by its link), a paste into the search box or without a PR link left be, Add PRs…
 // reading a message, Add starting its card and Add & Start Review its review too, Start Review…, and
-// Remove taking a pasted card off; a card dragged onto a lane (each lane saying what a drop there
+// Remove taking a pasted card off; Add Slack PRs on the bar, a Slack link pasted on the board filling
+// it, Add reading the message into a card that keeps its link and then reacting to it (a reaction
+// refused a toast), a read failing kept in the dialog; a card dragged onto a lane (each lane saying what a drop there
 // does): kept in Waiting on author by hand, refused by Merged, its review started by Reviewing; Move to
 // and Return to. It writes {cases:
 // [{label, ok, got, want}], error} into #out.
@@ -136,7 +138,7 @@
 
     items = menuOf('https://github.com/acme/worker/pull/7');
     check('a card\'s menu: its space, Start Review…, Move to, each PR on GitHub, Copy Link, Remove from review board', labels(items),
-      ['Open Review Workspace', 'Start Review…', '(Run Reviewer)', '-', 'Move to', '(Return to To review)', '-', 'Open worker#7 on GitHub', 'Copy Link', '-', '(Keep on Review Board)', 'Remove from Review Board']);
+      ['Open Review Workspace', 'Start Review…', '(Run Reviewer)', '-', 'Move to', '(Return to To review)', '-', 'Open worker#7 on GitHub', 'Copy Link', '(Open Slack Message)', '-', '(Keep on Review Board)', 'Remove from Review Board']);
     items.find(i => i.label === 'Copy Link').action();
     check('Copy Link copies its link', COPIES, [['https://github.com/acme/worker/pull/7', 'the PR\'s link']]);
     items.find(i => i.label === 'Remove from Review Board').action();
@@ -243,6 +245,42 @@
     [false, true, 'Review please', 'Added Review please to the review board: 1 PR', { key: 'nt-review-please', urls: ['https://github.com/acme/worker/pull/11'] }]);
     menuOf('NEW-7').find(i => i.label === 'Remove from Review Board').action();
     check('Remove takes a pasted card off and out of the store', [!!card('NEW-7'), store.get('reviews.pasted').map(g => g.title)], [false, ['Review please']]);
+
+    // ---- Add Slack PRs: a Slack message's link, read by the server into a card that keeps it
+    const SLINK = 'https://acme.slack.com/archives/C0123ABCD/p1700000000123456';
+    check('the profile has Add Slack PRs, which the bar offers beside Add PRs', [q('.rb-addslack').classList.contains('hidden'), words(q('.rb-addslack'))], [false, 'Add Slack PRs']);
+    SLACK.read = [200, { link: SLINK, channel: 'C0123ABCD', ts: '1700000000.123456', text: '[NEW-9]: From chat\nLib: https://github.com/acme/lib/pull/5', prs: ['https://github.com/acme/lib/pull/5'], react: true }];
+    SLACK.react = [502, { error: 'cannot add :eyes: to the Slack message: missing_scope' }];
+    const posts = POSTS.length;
+    check('a Slack message\'s link pasted on the board fills Add Slack PRs, Add & Start Review ready', [paste(q('.rb-lanes'), ` ${SLINK}?cid=C0123ABCD `),
+      q('.modal.rb-slackadd .rb-slack-link').value, words(q('.modal.rb-slackadd .rb-slack-read')), words(document.activeElement), !!q('.modal.rb-paste')],
+    [true, SLINK, 'Add reads the message in Slack.', 'Add & Start Review', false]);
+    q('.modal.rb-slackadd .add').click();
+    await until(() => !!card('NEW-9') && POSTS.length >= posts + 2 && TOASTS.length >= 2);
+    check('Add reads the message, starts its card keeping the link, then reacts to it; a reaction refused is a toast, the card stays', [
+      POSTS.slice(posts).map(x => [x.path, x.body.link]), !!q('.modal.rb-slackadd'), store.get('reviews.pasted').find(g => g.key === 'NEW-9'),
+      card('NEW-9').querySelector('.rb-slack').getAttribute('href'), TOASTS.slice(-2), REVIEW_DIALOGS.length],
+    [[['/api/reviews/slack', SLINK], ['/api/reviews/slack/react', SLINK]], false,
+      { key: 'NEW-9', title: 'From chat', urls: ['https://github.com/acme/lib/pull/5'], at: store.get('reviews.pasted').find(g => g.key === 'NEW-9').at, slack: SLINK },
+      SLINK, ['Added NEW-9 to the review board: 1 PR, 1 of them read from GitHub', 'The card is on the board, but cannot add :eyes: to the Slack message: missing_scope'], 0]);
+    items = menuOf('NEW-9');
+    check('its menu opens the Slack message', labels(items).includes('Open Slack Message'), true);
+    items.find(i => i.label === 'Remove from Review Board').action();
+    q('[data-rb="add-slack"]').click();
+    const sd = q('.modal.rb-slackadd'), link = sd.querySelector('.rb-slack-link');
+    link.value = 'https://github.com/acme/web/pull/1';
+    link.dispatchEvent(new Event('input', { bubbles: true }));
+    check('Add Slack PRs takes only a Slack message\'s link', [document.activeElement === link, words(sd.querySelector('.rb-slack-read')), sd.querySelector('.add').disabled, sd.querySelector('.ok').disabled],
+      [true, 'It is not a Slack message\'s link.', true, true]);
+    link.value = SLINK;
+    link.dispatchEvent(new Event('input', { bubbles: true }));
+    SLACK.read = [502, { error: 'the message could not be read: not_in_channel' }];
+    sd.querySelector('.ok').click();
+    await until(() => !sd.querySelector('.rb-slack-read .spin') && /not_in_channel/.test(words(sd.querySelector('.rb-slack-read'))));
+    check('a read that failed says why in the dialog, which stays, and starts nothing', [words(sd.querySelector('.rb-slack-read')), !!q('.modal.rb-slackadd'), REVIEW_DIALOGS.length, !!card('NEW-9')],
+      ['Cannot read the message: the message could not be read: not_in_channel', true, 0, false]);
+    key(link, 'Escape');
+    check('Esc closes it', [!!q('.modal.rb-slackadd'), q('#modalBack').classList.contains('hidden')], [false, true]);
 
     // ---- moving a card: dragged onto a lane, or Move to
     const W7 = 'https://github.com/acme/worker/pull/7';

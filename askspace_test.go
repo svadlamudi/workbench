@@ -317,7 +317,7 @@ func TestAskspacePR(t *testing.T) {
 		t.Errorf("journal %v", lines)
 	}
 	for _, c := range e.ghCalls(t) {
-		if !slices.Equal(c, []string{"pr", "view", link, "--json", "number,title,state,baseRefName,headRefOid,mergeCommit"}) {
+		if !slices.Equal(c, []string{"pr", "view", link, "--json", "number,title,state,baseRefName,headRefOid,author,mergeCommit"}) {
 			t.Errorf("gh ran %q", c)
 		}
 	}

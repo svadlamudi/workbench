@@ -159,6 +159,49 @@ func TestReviewSpace(t *testing.T) {
 	}
 }
 
+// A review space's marker keeps each PR's author as gh read it, its login and profile name. GET
+// /api/askspaces lists a PR whose marker names none (a space made before Workbench kept them) with
+// the author the review list holds for it, without asking GitHub or writing the marker; a PR the
+// review list lacks stays without one.
+func TestReviewSpaceAuthors(t *testing.T) {
+	f := newReviewFixture(t)
+	e := f.e
+	e.answerPR(t, "widget", 7, map[string]any{"title": "Bound the token refresh", "state": "OPEN", "baseRefName": "main", "headRefOid": f.head7, "mergeCommit": nil,
+		"author": map[string]any{"login": "ana-dev", "name": "Ana Lee", "is_bot": false}})
+	f.review(t, "ABC-12", f.link7, f.link9, f.link12)
+	root := filepath.Join(e.spaces, "review-abc-12")
+	authors := func(prs []askspaceReviewPR) (out []string) {
+		for _, pr := range prs {
+			out = append(out, pr.Author+"/"+pr.AuthorName)
+		}
+		return out
+	}
+	m, err := askspaceReadMark(root)
+	if err != nil || !slices.Equal(authors(m.PRs), []string{"ana-dev/Ana Lee", "/", "/"}) {
+		t.Fatalf("the marker's authors %q, %v", authors(m.PRs), err)
+	}
+	listed := decode[[]askspaceListed](t, call(t, e.mux, "GET", "/api/askspaces", nil))
+	if len(listed) != 1 || !slices.Equal(authors(listed[0].PRs), []string{"ana-dev/Ana Lee", "/", "/"}) {
+		t.Fatalf("listed without a review list: %+v", listed)
+	}
+
+	held := &reviewsPayload{PRs: []reviewsPR{{Repo: "acme/widget", Number: 7, Author: "someone-else"}, {Repo: "Acme/Widget", Number: 9, Author: "bo-dev"}},
+		Merged: []reviewsPR{{Repo: "acme/other", Number: 12, Author: "not-this-one"}}}
+	reviewListsBySrv.Store(e.srv, &reviewListOps{s: e.srv, held: held})
+	t.Cleanup(func() { reviewListsBySrv.Delete(e.srv) })
+	calls := len(e.ghCalls(t))
+	listed = decode[[]askspaceListed](t, call(t, e.mux, "GET", "/api/askspaces", nil))
+	if len(listed) != 1 || !slices.Equal(authors(listed[0].PRs), []string{"ana-dev/Ana Lee", "bo-dev/", "/"}) {
+		t.Errorf("listed with the review list: %q", authors(listed[0].PRs))
+	}
+	if n := len(e.ghCalls(t)); n != calls {
+		t.Errorf("listing ran gh %d times", n-calls)
+	}
+	if m, _ := askspaceReadMark(root); !slices.Equal(authors(m.PRs), []string{"ana-dev/Ana Lee", "/", "/"}) {
+		t.Errorf("listing wrote the marker: %q", authors(m.PRs))
+	}
+}
+
 // Opened again, a review space adds the PRs asked for that it lacks, and brings every PR it holds
 // up to date as a PR space's worktree is: one force-pushed follows its new head while clean, one with
 // uncommitted changes stays where it was, and so does its PR's entry's head, which names the commit

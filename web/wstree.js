@@ -1,14 +1,17 @@
 'use strict';
 // wstree.js: the Tree (#wsnav), the side pane at the window's left that takes the strip's place while
 // Settings has the workspaces navigated by the Tree (CB.ws.nav() 'tree'). Its head holds New Group,
-// the + menu, Settings and the fold button; then the Dashboard, a filter with its Group by switch,
-// and the open workspaces (the tabs the strip would show) in sections that fold open and shut: by
-// the user's groups (CB.ws.groups, wsgrouputil), then the ungrouped ones, or by Jira epic
+// the + menu, Settings and the fold button; then the Dashboard, the tabs Work, Reviews and All
+// (CB.ws.scope, which the Grid shares), a filter with its Group by switch, and the open workspaces
+// (the tabs the strip would show) in sections that fold open and shut. The work: by the user's
+// groups (CB.ws.groups, wsgrouputil), then the ungrouped ones, or by Jira epic
 // (overviewutil.epicSections), a sub-task under its story, as CB.ws.groupBy has the Tabs, the Tree
-// and the Grid group them. A row each: its state's dot, its
+// and the Grid group them. The review spaces: by their PRs' author (overviewutil.authorSections),
+// after the work under All. A row each: its state's dot, its
 // name, its stack's chip, and what it was asked. A click opens a workspace; its ✕ (or a middle-click, or Delete) closes it, its
 // sessions running on, as closing a tab does; the + menu's Open Workspace brings it back. Dragging
-// a row moves it to a group; by epic Jira places them, so rows don't drag. Dragging a group's or an
+// a row moves it to a group; by epic Jira places them, and their author the review spaces, so those
+// rows don't drag. Dragging a group's or an
 // epic's head puts it before or after another (Alt+Up and Alt+Down, and its menu's Move Up and Move
 // Down, step it), Ungrouped, No epic and Other staying last; the epics' order is CB.ws.epicOrder. The pane folds to a
 // rail (ws.navShut; its button, Ctrl+Alt+W) and its right edge resizes it (ws.navW; a double-click
@@ -38,7 +41,7 @@
   let shut = new Set(store.get(STORE_SHUT, []).filter(x => typeof x === 'string')); // the folded sections, '' for Ungrouped
   let folded = store.get(STORE_FOLD, false) === true; // the pane folded to its rail
   let by = CB.ws ? CB.ws.groupBy() : 'groups'; // what the sections are
-  let lastBody = '', lastBadge = '', dragging = null, tickTimer = 0;
+  let lastBody = '', lastBadge = '', lastScopes = '', dragging = null, tickTimer = 0;
 
   const on = () => !!CB.ws && CB.ws.nav() === 'tree';
   const widthOf = w => Math.round(Math.max(MIN_W, Math.min(MAX_W, innerWidth * 0.5, +w || WIDTH)));
@@ -57,6 +60,7 @@
         <button class="icon-btn" data-act="fold" title="Fold the pane (Ctrl+Alt+W)">${ICON_FOLD}</button>
       </div>
       <div class="wn-dash" data-act="dash" tabindex="0" role="button">${ICON_HOME}<span>Dashboard</span><span class="ws-badge hidden"></span></div>
+      <div class="wn-scopes ws-scopes" role="tablist" aria-label="Which workspaces"></div>
       <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /"><button class="wn-by" data-act="by" data-menu></button></div>
       <div class="wn-body" role="tree" aria-label="Workspaces"></div>
     </div>
@@ -70,7 +74,7 @@
       <button class="icon-btn" data-act="settings" title="Settings">${ICON_GEAR}</button>
     </div>
     <div class="wn-resize" title="Drag to resize, double-click to reset"></div>`;
-  const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el);
+  const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el), scopesEl = $('.wn-scopes', el);
   const byBtn = $('.wn-by', el), newGroupBtn = $('.wn-head [data-act="new-group"]', el);
   const BY = { groups: { label: 'Groups', name: 'My groups', sub: 'Drag workspaces into them' }, epic: { label: 'Epics', name: 'Epic', sub: 'From Jira, sub-tasks under their story' } };
 
@@ -84,8 +88,11 @@
     dashRow.classList.toggle('active', CB.ws.shown() === '#dashboard');
     byBtn.textContent = `${BY[by].label} ▾`;
     byBtn.title = `Grouped by ${BY[by].name.toLowerCase()}: pick how to group the workspaces`;
-    newGroupBtn.classList.toggle('hidden', by !== 'groups');
-    const html = by === 'epic' ? epicTreeHTML(CB.overview.cards()) : treeHTML(CB.overview.cards());
+    newGroupBtn.classList.toggle('hidden', by !== 'groups' || scope() === 'reviews');
+    const cards = CB.overview.cards();
+    const tabs = scopesHTML(U.scopeCounts(cards), scope());
+    if (tabs !== lastScopes) scopesEl.innerHTML = lastScopes = tabs;
+    const html = bodyHTML(cards);
     if (html === lastBody) return;
     const f = document.activeElement && body.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     const top = body.scrollTop;
@@ -116,6 +123,22 @@
     return x.dataset.path != null ? `${cls}[data-path="${CSS.escape(x.dataset.path)}"]` : `${cls}[data-sec="${CSS.escape(x.dataset.sec)}"]`;
   };
 
+  const scope = () => (CB.ws ? CB.ws.scope() : U.SCOPE_DEFAULT);
+
+  // scopesHTML is the row of tabs, Work, Reviews and All, each counting its open workspaces.
+  const scopesHTML = (n, at) => U.SCOPES.map(x => `<button class="ws-scope" role="tab" data-act="scope" data-scope="${x.id}" aria-selected="${x.id === at}" title="${esc(x.tip)}">`
+    + `${esc(x.name)}<span class="ws-scount">${n[x.id]}</span></button>`).join('');
+
+  // bodyHTML is what the tab picked shows (overviewutil.byScope): the work in its sections, then the
+  // review spaces by author.
+  function bodyHTML(cards) {
+    const at = scope(), { work, reviews } = U.byScope(cards, at);
+    const html = (at === 'reviews' ? '' : by === 'epic' ? epicTreeHTML(work) : treeHTML(work)) + authorTreeHTML(reviews, at === 'all');
+    if (html) return html;
+    if (text) return emptyHTML('No workspace matches');
+    return emptyHTML(at === 'reviews' ? NO_REVIEWS : NO_OPEN);
+  }
+
   const dot = st => (st ? `<span class="ws-dot ${st}"></span>` : '<span class="ws-dot none"></span>');
 
   function rowHTML(c, here, shownPath, depth = 0) {
@@ -127,7 +150,7 @@
     if (c.state !== 'open') cls.push('pending');
     if (c.path === shownPath) cls.push('active'); else if (c.path === here) cls.push('here');
     if (depth) cls.push('sub');
-    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}" draggable="${by === 'groups'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
+    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}" draggable="${by === 'groups' && c.kind !== 'review'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
       + dot(c.status)
       + `<span class="wn-name">${esc(c.name)}</span>`
       + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="Switch to the ticket's space or a group of its stack">${esc(stack.name || 'Stack')} ▾</span>` : '')
@@ -140,7 +163,7 @@
   function treeHTML(cards) {
     const groups = CB.ws.groups.list();
     const secs = U.sections(cards, groups, shut, text);
-    if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML(NO_OPEN);
+    if (!secs.length) return '';
     const here = CB.ws.current(), shownPath = CB.ws.shown();
     const hint = !groups.length && !text ? '<div class="wn-hint">Group workspaces with <b>New Group</b> above, then drag them in. Drag a group\'s head to reorder the groups.</div>' : '';
     return hint + secs.map(s => {
@@ -154,7 +177,7 @@
         + '<span class="spacer"></span>'
         + (g ? `<button class="wn-smore" data-act="group-menu" title="Rename, recolour, delete">${ICON_MORE}</button>` : '')
         + '</div>';
-      const closed = g && !text ? s.group.paths.length - s.all : 0;
+      const closed = g && !text ? s.group.paths.filter(p => (CB.ws.askSpace(p) || {}).kind !== 'review').length - s.all : 0; // its review spaces show by author
       const empty = !g ? 'Every open workspace is in a group' : closed ? `${closed} closed: ⋯ › Open All` : 'Drag workspaces here';
       const rows = s.shut ? '' : s.cards.length ? s.cards.map(c => rowHTML(c, here, shownPath)).join('') : `<div class="wn-erow">${empty}</div>`;
       return `<div class="wn-sec${g ? '' : ' loose'}" data-sec="${esc(s.id)}"${g ? ` data-gc="${s.color}"` : ''}>${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
@@ -166,7 +189,7 @@
   // under its story's, or under a head naming the story when the story has no open workspace.
   function epicTreeHTML(cards) {
     const secs = epicSecs(cards, shut, text);
-    if (!secs.length) return text ? emptyHTML('No workspace matches') : emptyHTML(NO_OPEN);
+    if (!secs.length) return '';
     const here = CB.ws.current(), shownPath = CB.ws.shown();
     return secs.map(s => {
       const e = s.epic;
@@ -187,12 +210,36 @@
     }).join('');
   }
 
+  // authorTreeHTML is the review spaces' sections, by the author of their PRs, under a Reviews line
+  // when they follow the work (lead): an author's head names them, their login beside a name, and
+  // counts their spaces and who needs you.
+  function authorTreeHTML(cards, lead) {
+    const secs = U.authorSections(cards, shut, text);
+    if (!secs.length) return '';
+    const here = CB.ws.current(), shownPath = CB.ws.shown();
+    return (lead ? '<div class="wn-divider" role="presentation">Reviews</div>' : '') + secs.map(s => {
+      const need = s.summary.find(x => x.tone === 'waiting');
+      const needN = need ? parseInt(need.text, 10) : 0;
+      const tip = s.author ? `Review spaces of ${s.author.name}${s.title ? ` (${s.title})` : ''}: the author of most of each one's PRs` : 'Review spaces whose PRs name no author';
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}" title="${esc(tip)}">`
+        + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-sname">${esc(s.name)}</span>`
+        + (s.title ? `<span class="wn-stitle">${esc(s.title)}</span>` : '<span class="spacer"></span>')
+        + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
+        + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
+        + `<button class="wn-smore" data-act="author-menu" title="Close All">${ICON_MORE}</button>`
+        + '</div>';
+      const rows = s.shut ? '' : s.cards.map(c => rowHTML(c, here, shownPath)).join('');
+      return `<div class="wn-sec author" data-sec="${esc(s.id)}">${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
+    }).join('');
+  }
+
   // parentHTML is the head of the sub-tasks of a story with no open workspace; a click shows its details.
   const parentHTML = p => `<div class="wn-prow" data-key="${esc(p.key)}" title="${esc(`${p.type || 'Parent'} ${p.key}${p.summary ? `: ${p.summary}` : ''}\nClick for its details`)}">`
     + `<span class="wn-pkey">${esc(p.key)}</span><span class="wn-psum">${esc(p.summary)}</span></div>`;
 
   const MOVE_TIP = 'Drag to reorder (Alt+Up, Alt+Down)';
   const NO_OPEN = 'No open workspaces: the + above opens one, or starts a ticket session';
+  const NO_REVIEWS = 'No open review spaces: Start Review on a card of the Review board opens one';
   const emptyHTML = t => `<div class="wn-empty">${esc(t)}</div>`;
 
   // epicSecs are the Tree's sections by epic, in the order the user put the epics in.
@@ -262,6 +309,15 @@
     ]);
   }
 
+  const isAuthorSec = id => typeof id === 'string' && id.startsWith('a:');
+
+  // authorMenu is an author section's menu, from its ⋯ or a right-click on its head.
+  function authorMenu(id, anchor) {
+    const paths = [...body.querySelectorAll(`.wn-sec[data-sec="${CSS.escape(id)}"] .wn-row`)].map(r => r.dataset.path);
+    if (!paths.length) return;
+    showMenu(anchor, [{ html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the author\'s review spaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }]);
+  }
+
   // ---- reordering the sections: the groups by groups, the epics by epic
 
   // movable are the ids of the sections that can be put in order, as they show: the groups, or the
@@ -289,7 +345,7 @@
     return out.length ? ['sep', ...out] : [];
   }
 
-  const sectionMenu = (id, anchor) => (by === 'epic' ? epicMenu(id, anchor) : groupMenu(id, anchor));
+  const sectionMenu = (id, anchor) => (isAuthorSec(id) ? authorMenu(id, anchor) : by === 'epic' ? epicMenu(id, anchor) : groupMenu(id, anchor));
 
   // byMenu picks what the sections are, the user's groups or Jira's epics, for the Tabs and the Grid
   // too (CB.ws.setGroupBy).
@@ -335,6 +391,8 @@
       case 'dash': CB.ws.showDashboard(); break;
       case 'group-menu': groupMenu(a.closest('[data-sec]').dataset.sec, a); break;
       case 'epic-menu': epicMenu(a.closest('[data-sec]').dataset.sec, a); break;
+      case 'author-menu': authorMenu(a.closest('[data-sec]').dataset.sec, a); break;
+      case 'scope': CB.ws.setScope(a.dataset.scope); break;
       case 'by': byMenu(a); break;
       case 'close': { const row = a.closest('.wn-row'); if (row) closePath(row.dataset.path); break; }
       case 'stack': {
@@ -364,7 +422,7 @@
   });
   body.addEventListener('dblclick', e => {
     const name = e.target.closest('.wn-sname'), sh = name && name.closest('.wn-shead');
-    if (sh && sh.dataset.sec && by === 'groups') { e.preventDefault(); CB.ws.groups.edit(sh.dataset.sec); }
+    if (sh && sh.dataset.sec && by === 'groups' && !isAuthorSec(sh.dataset.sec)) { e.preventDefault(); CB.ws.groups.edit(sh.dataset.sec); }
   });
   body.addEventListener('contextmenu', e => {
     const r = e.target.closest('.wn-row');
@@ -434,7 +492,7 @@
   }
 
   body.addEventListener('dragstart', e => {
-    const row = by === 'groups' && e.target.closest('.wn-row'), sh = e.target.closest('.wn-shead[draggable="true"]');
+    const row = e.target.closest('.wn-row[draggable="true"]'), sh = e.target.closest('.wn-shead[draggable="true"]');
     if (row) dragging = { path: row.dataset.path };
     else if (sh) dragging = { sec: sh.dataset.sec };
     else { e.preventDefault(); return; }
@@ -445,7 +503,7 @@
   body.addEventListener('dragover', e => {
     if (!dragging) return;
     const sec = e.target.closest('.wn-sec');
-    if (!sec) return;
+    if (!sec || (dragging.path && sec.classList.contains('author'))) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     clearDrop();
@@ -461,7 +519,7 @@
   body.addEventListener('dragleave', e => { if (!body.contains(e.relatedTarget)) clearDrop(); });
   body.addEventListener('drop', e => {
     const d = dragging, sec = e.target.closest('.wn-sec');
-    if (!d || !sec) { clearDrop(); return; }
+    if (!d || !sec || (d.path && sec.classList.contains('author'))) { clearDrop(); return; }
     e.preventDefault();
     const id = sec.dataset.sec;
     if (d.sec) {
@@ -502,14 +560,19 @@
   CB.on('ws-nav', () => { layout(); tick(); });
   CB.on('ws-groupby', d => { by = d && d.by === 'epic' ? 'epic' : 'groups'; lastBody = ''; render(); });
   CB.on('ws-epics', () => render());
+  CB.on('ws-scope', () => { lastBody = ''; render(); });
   document.addEventListener('visibilitychange', () => { if (on() && !document.hidden) { render(); tick(); } });
   addEventListener('storage', e => { if (e.key === 'cb.' + STORE_FOLD && on()) { folded = store.get(STORE_FOLD, false) === true; layout(); } });
 
   layout(); tick();
 
   CB.wsTree = {
-    // order is the paths of the Tree's rows, every section unfolded, unfiltered
-    order: () => (by === 'epic' ? epicSecs(CB.overview.cards()) : U.sections(CB.overview.cards(), CB.ws.groups.list())).flatMap(s => s.cards.map(c => c.path)),
+    // order is the paths of the Tree's rows in the tab picked, every section unfolded, unfiltered
+    order() {
+      const { work, reviews } = U.byScope(CB.overview.cards(), scope());
+      const secs = by === 'epic' ? epicSecs(work) : U.sections(work, CB.ws.groups.list());
+      return [...secs, ...U.authorSections(reviews)].flatMap(s => s.cards.map(c => c.path));
+    },
     // folded reports whether the pane is folded to its rail; toggle folds or unfolds it, focusing the
     // filter once unfolded
     folded: () => folded,

@@ -270,6 +270,26 @@ List of GitHub org logins, 20 at most. Default: the orgs of the PRs the ledger r
 
 Object, team → list of GitHub logins; 50 teams at most, 200 logins a team. Default: none. The Review mode's teams by their authors ([reviews.md](reviews.md#teams)): a PR whose author a team lists is of that team, whatever its ticket's Team field says, unless the ticket's team is another of theirs; the PRs of other authors keep their ticket's Jira team. A team is a Jira team's ID or ARI (as `jira_team` takes one), or a name of one line, 100 characters at most, which is the Jira team of that name when a ticket names one so, else a team of its own. A login may be on several teams, each kept once ignoring case; a login GitHub would not take keeps Workbench from starting. Without `jira_team`, or without Jira, your team is the first to list your login. Example: `{"Platform": ["alice", "bob"], "00000000-0000-4000-8000-000000000002": ["carol"]}`.
 
+#### `slack`
+
+Block. Default none, which keeps Add Slack PRs off. The MCP tools of your Claude Code through which the review board's **Add Slack PRs** reads a Slack message announcing PRs and reacts to it ([reviews.md › Add PRs and Add Slack PRs](reviews.md#add-prs-and-add-slack-prs)): Workbench has no Slack API of its own, and runs short `claude -p` turns with these tools alone.
+
+| Field | Default | What it is |
+| --- | --- | --- |
+| `read_tools` | none | The tools that read a message: a thread's, a channel's history. 1 to 8 tools, each once. Without them Add Slack PRs is off: the board and ⌘K leave it out, and its routes answer 503. |
+| `react_tool` | none | The tool that adds a reaction to a message; without it Workbench adds none. It needs `read_tools`. |
+| `looking` | `eyes` | The reaction a message gets once the board read it: you are looking. |
+| `commented` | `memo` | The reaction a message gets once a review you post with Submit to GitHub… comments on one of its PRs (a comment inline, words in the review's body, or Request changes), once a message. |
+
+A tool is an MCP tool's full name: a plugin's, `mcp__plugin_<plugin>_<server>__<tool>`, whose plugin `agent_plugins` must name (its MCP server loads for the turn with `--plugin-dir`), or a claude.ai connector's, `mcp__claude_ai_<connector>__<tool>`, which turns the claude.ai connectors on for that turn alone, as every other turn keeps them out. Any other name keeps Workbench from starting, as does a reaction's name with its colons (`eyes`, not `:eyes:`). Each turn runs with no built-in tool (`--tools ""`), `--allowedTools` its tools alone under `--permission-mode dontAsk`, `task_model` at low effort, no session kept, and its cost counted in the spend as a tidied task's. A turn of plugin tools runs restricted (`--restricted`), as the agents' turns do. A connector loads under neither `--restricted` nor `--strict-mcp-config`, so a turn of a connector's tool runs with your user settings (`--setting-sources user`) instead: meant for the reaction, whose prompt holds the message's link and the reaction's name alone, never the message's text. A read whose turn called no tool and answered no message (a plugin's MCP server not connected yet) is asked again once. Workbench never removes a reaction. With the claude.ai Slack connector alone:
+
+```json
+"slack": {
+  "read_tools": ["mcp__claude_ai_Slack__slack_read_thread", "mcp__claude_ai_Slack__slack_read_channel"],
+  "react_tool": "mcp__claude_ai_Slack__slack_add_reaction"
+}
+```
+
 ### Agents and walkthroughs
 
 #### `agent_cmd`, `agent_model`
@@ -298,7 +318,7 @@ Boolean. Default `true`. Whether Workbench writes the walkthrough of a ticket's 
 
 #### `task_model`
 
-Model. Default `claude-haiku-5-5`. The model that tidies a task typed into Today's list, in one short call with no tools.
+Model. Default `claude-haiku-5-5`. The model that tidies a task typed into Today's list, in one short call with no tools; Add Slack PRs reads a Slack message and reacts to it with it too ([`slack`](#slack)).
 
 #### `agent_plugins`
 
@@ -531,6 +551,7 @@ A feature is on when the settings it needs are set and the programs it runs are 
 | The automatic walkthrough | `auto_walkthrough` (on by default), `ticket_cli`, the terminals and a config file | no walkthrough is written for a ticket that comes to await review |
 | The terminals, editing, the ticket routes, the dashboard's agent, the walkthrough generator | a loopback `listen`, or `allow_remote_terminals` | the routes are not there; files are read-only |
 | The PR announcement | always, in a ticket's workspace whose ledger records PRs | — |
+| Add Slack PRs (`slack`): the review board's Add Slack PRs…, a Slack link pasted on it, the reactions | `slack.read_tools`, GitHub on and the terminals; its reactions `slack.react_tool` | `/api/reviews/slack` and `/api/reviews/slack/react` answer `Add Slack PRs is off: the profile's slack.read_tools names no tool that reads Slack`; the board and ⌘K leave it out |
 
 ### Finding twg and gh
 
@@ -543,7 +564,7 @@ The page reads the settings it words itself by and the features it shows from `G
 ```json
 {
   "features": {"jira": true, "github": true, "ticketTool": true, "devEnv": true, "jiraMerge": true, "jiraReview": true, "stagedLane": true,
-    "jiraTeam": true, "epicLink": true, "jiraRest": true, "clones": true, "autoWalkthrough": true},
+    "jiraTeam": true, "epicLink": true, "jiraRest": true, "clones": true, "autoWalkthrough": true, "slack": true},
   "shell": "sh",
   "tool": "tix",
   "dirs": {"tickets": "~/tickets", "spaces": "~/code/spaces", "clones": "~/code", "docs": "~/notes/docs", "docsName": "docs",
@@ -673,6 +694,10 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
   },
   "examples": {"issue_key": "PROJ-123", "repo": "acme/api", "file": "api/server.go", "review_file": "worker/server.go",
     "custom_field": "customfield_12345"},
+  "slack": {
+    "read_tools": ["mcp__claude_ai_Slack__slack_read_thread", "mcp__claude_ai_Slack__slack_read_channel"],
+    "react_tool": "mcp__claude_ai_Slack__slack_add_reaction"
+  },
   "texts": {"ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs"}
 }
 ```

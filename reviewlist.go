@@ -344,6 +344,7 @@ func registerReviewList(s *server, mux *http.ServeMux) {
 		return
 	}
 	rl := reviewListNewOps(s)
+	reviewListsBySrv.Store(s, rl)
 	mux.HandleFunc("GET /api/prs/reviews", taskHandle(rl.handleGet))
 	mux.HandleFunc("GET /api/prs/reviews/extra", taskHandle(rl.handleExtra))
 }
@@ -451,6 +452,37 @@ func (rl *reviewListOps) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, rl.answer())
 }
+
+// reviewListsBySrv holds each server's review list, whose authors the review spaces' listing reads.
+var reviewListsBySrv sync.Map // *server -> *reviewListOps
+
+// reviewListAuthors are the authors of the PRs the review list of s holds, open and merged, by
+// reviewsPRKey: what its last fetch read, or its cache kept, never fetched for. None without the
+// review list's routes or anything held.
+func reviewListAuthors(s *server) map[string]string {
+	v, ok := reviewListsBySrv.Load(s)
+	if !ok {
+		return map[string]string{}
+	}
+	rl := v.(*reviewListOps)
+	rl.loadOnce.Do(rl.loadCache)
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	out := map[string]string{}
+	if rl.held == nil {
+		return out
+	}
+	for _, pr := range slices.Concat(rl.held.PRs, rl.held.Merged) {
+		if pr.Author != "" {
+			out[reviewsPRKey(pr.Repo, pr.Number)] = pr.Author
+		}
+	}
+	return out
+}
+
+// reviewsPRKey names a pull request across the review list and the review spaces: its repo as gh
+// names it, in lower case, '#' and its number.
+func reviewsPRKey(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
 
 // answer is what is held now, with how the last fetch went.
 func (rl *reviewListOps) answer() reviewsPayload {

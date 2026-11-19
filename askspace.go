@@ -483,6 +483,10 @@ type askspaceGHPR struct {
 	State       string `json:"state"`
 	BaseRefName string `json:"baseRefName"`
 	HeadRefOid  string `json:"headRefOid"`
+	Author      *struct {
+		Login string `json:"login"`
+		Name  string `json:"name"`
+	} `json:"author"` // gh's author: the GitHub login, and the name on the profile, "" for none
 	MergeCommit *struct {
 		Oid string `json:"oid"`
 	} `json:"mergeCommit"` // a merged PR's: the merge commit, the squash or the last commit rebased onto the base
@@ -499,9 +503,9 @@ func (pr askspaceGHPR) mergedBy() string {
 }
 
 // viewPR reads a pull request with gh pr view, which only reads: its number, title, state, base
-// branch, head and merge commit. A base branch git could not take as an argument is refused.
+// branch, head, author and merge commit. A base branch git could not take as an argument is refused.
 func (a *askspaces) viewPR(ctx context.Context, t askspaceTarget) (askspaceGHPR, error) {
-	stdout, stderr, err := a.runLogin(ctx, askspaceGHTimeout, "gh", "pr", "view", t.url, "--json", "number,title,state,baseRefName,headRefOid,mergeCommit")
+	stdout, stderr, err := a.runLogin(ctx, askspaceGHTimeout, "gh", "pr", "view", t.url, "--json", "number,title,state,baseRefName,headRefOid,author,mergeCommit")
 	if errors.Is(err, errAskspaceTimeout) {
 		return askspaceGHPR{}, fmt.Errorf("gh cannot read %s: %w", t.ref(), err)
 	}
@@ -524,6 +528,9 @@ func (a *askspaces) viewPR(ctx context.Context, t askspaceTarget) (askspaceGHPR,
 		pr.State = ""
 	}
 	pr.Title = askspaceLine(pr.Title, maxAskspaceTitle)
+	if pr.Author != nil {
+		pr.Author.Login, pr.Author.Name = askspaceLine(pr.Author.Login, maxAskspaceTitle), askspaceLine(pr.Author.Name, maxAskspaceTitle)
+	}
 	return pr, nil
 }
 
@@ -1149,6 +1156,7 @@ func (a *askspaces) handleList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	slices.SortFunc(out, func(x, y askspaceListed) int { return strings.Compare(x.Path, y.Path) })
+	reviewSpaceAuthors(a.s, out)
 	writeJSON(w, out)
 }
 

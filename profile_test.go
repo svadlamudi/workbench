@@ -245,7 +245,7 @@ func TestExamples(t *testing.T) {
 // them.
 func TestFeatures(t *testing.T) {
 	on, off := serverWith(exampleConfig(t)).features(), serverWith(bareConfig(t)).features()
-	if !reflect.DeepEqual(on, profileFeatures{true, true, true, true, true, true, true, true, true, true, true, true}) || off != (profileFeatures{}) {
+	if !reflect.DeepEqual(on, profileFeatures{true, true, true, true, true, true, true, true, true, true, true, true, true}) || off != (profileFeatures{}) {
 		t.Errorf("on %+v\noff %+v", on, off)
 	}
 }

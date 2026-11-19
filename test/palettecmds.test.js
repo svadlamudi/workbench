@@ -171,6 +171,23 @@ test('Board: Implementation and Board: Review switch the Board\'s mode, Review o
   }
 });
 
+test('Add Slack PRs to the Review Board… applies while the review board says the profile has it, and shows Add Slack PRs…', () => {
+  let slack = true;
+  CB.dash.setBoardMode = call('dash.setBoardMode');
+  CB.reviewBoard = { addPRs: call('reviewBoard.addPRs'), addFromSlack: call('reviewBoard.addFromSlack'), slackOn: () => slack, refresh() {} };
+  try {
+    assert.ok(applies('reviewboard.addslack', BOARD) && applies('reviewboard.add', BOARD));
+    assert.strictEqual(pal.row('reviewboard.addslack', BOARD).title, 'Add Slack PRs to the Review Board…');
+    pal.commands().find(c => c.id === 'reviewboard.addslack').run(BOARD);
+    assert.deepStrictEqual(calls, [['reviewBoard.addFromSlack']]);
+    slack = false;
+    assert.ok(!applies('reviewboard.addslack', BOARD) && applies('reviewboard.add', BOARD), 'off without the profile\'s slack');
+  } finally {
+    delete CB.dash.setBoardMode;
+    delete CB.reviewBoard;
+  }
+});
+
 test('the sidebar views and the tools apply beside a workspace, each as its strip or key shows it', () => {
   assert.ok(applies('view.changes', EDITOR) && !applies('view.changes', BOARD));
   assert.ok(applies('tool.ticket', EDITOR) && !applies('tool.ticket', ctx('editor')), 'Ticket only for a workspace with one');
@@ -192,6 +209,46 @@ test('the sidebar views and the tools apply beside a workspace, each as its stri
   run('panel.maximize');
   run('help.shortcuts');
   assert.deepStrictEqual(calls, [['views.show', 'changes', { focus: true }], ['term.open'], ['agent.open'], ['rp.maximize', true], ['openHelp']]);
+});
+
+test('Workspaces: Work, Reviews and All pick the Tree\'s and the Grid\'s tab and show it; not with the Tabs', () => {
+  const st = { nav: 'tree', scope: 'all', folded: true, grid: false };
+  Object.assign(CB.ws, { nav: () => st.nav, scope: () => st.scope, setScope: v => { calls.push(['ws.setScope', v]); st.scope = v; } });
+  CB.wsTree = { folded: () => st.folded, toggle: () => { calls.push(['wsTree.toggle']); st.folded = !st.folded; } };
+  CB.overview = { show: () => { calls.push(['overview.show']); st.grid = true; }, view: () => (st.grid ? 'grid' : null) };
+  try {
+    assert.deepStrictEqual(['work', 'reviews', 'all'].map(x => pal.row('ws.scope.' + x, EDITOR).title), ['Workspaces: Work', 'Workspaces: Reviews', 'Workspaces: All']);
+    const reviews = pal.commands().find(c => c.id === 'ws.scope.reviews');
+    reviews.run(EDITOR);
+    assert.deepStrictEqual(calls, [['ws.setScope', 'reviews'], ['wsTree.toggle']], 'the Tree unfolds on the tab');
+    assert.strictEqual(reviews.here(EDITOR), true);
+    calls.length = 0;
+    st.nav = 'grid';
+    pal.commands().find(c => c.id === 'ws.scope.work').run(EDITOR);
+    assert.deepStrictEqual(calls, [['ws.setScope', 'work'], ['overview.show']], 'the Grid shows on the tab');
+    st.nav = 'tabs';
+    assert.ok(!applies('ws.scope.work', EDITOR) && !applies('ws.scope.all', BOARD), 'the strip has no tabs of these');
+  } finally {
+    for (const k of ['nav', 'scope', 'setScope']) delete CB.ws[k];
+    delete CB.wsTree;
+    delete CB.overview;
+  }
+});
+
+test('Show Only Files with Comments toggles the Changes view\'s Comments chip, while a changed file has comments', () => {
+  const chip = { offered: false, on: false };
+  CB.commentsFilter = { offered: () => chip.offered, on: () => chip.on, toggle: () => { calls.push(['commentsFilter.toggle']); chip.on = !chip.on; } };
+  try {
+    assert.ok(!applies('changes.comments', EDITOR), 'no file with comments');
+    chip.offered = true;
+    assert.ok(applies('changes.comments', EDITOR) && !applies('changes.comments', BOARD), 'beside a workspace, not over the Dashboard');
+    assert.strictEqual(pal.row('changes.comments', EDITOR).title, 'Show Only Files with Comments');
+    const cmd = pal.commands().find(c => c.id === 'changes.comments');
+    cmd.run(EDITOR);
+    assert.strictEqual(pal.row('changes.comments', EDITOR).title, 'Show Every Changed File', 'on: it turns the chip off');
+    cmd.run(EDITOR);
+    assert.deepStrictEqual(calls, [['commentsFilter.toggle'], ['commentsFilter.toggle']]);
+  } finally { delete CB.commentsFilter; }
 });
 
 test('the Stacks tool beside a workspace with a stack (Alt+5), and Split Off Stack… for the group shown', () => {

@@ -236,6 +236,19 @@ const prsutil = (() => {
     return out;
   }
 
+  // fileThreads are the threads of a walk (walkList) on files workspace ws has, by path (ws + '/' +
+  // rel), each file's ids in the walk's order: what the Changes view counts on a file, and opens first.
+  function fileThreads(walk, ws) {
+    const out = new Map();
+    for (const { item: it } of list(walk)) {
+      if (!it || it.kind !== THREAD || it.missing || !it.rel) continue;
+      const path = ws + '/' + it.rel;
+      if (!out.has(path)) out.set(path, []);
+      out.get(path).push(it.id);
+    }
+    return out;
+  }
+
   // walkStep is the item after (dir 1) or before (dir -1) the one gone to last (id) in a walk,
   // wrapping round; from one not in it, the first or the last. {id, at, wrapped}, null for an empty
   // walk.
@@ -514,7 +527,7 @@ const prsutil = (() => {
 
   return {
     THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
-    excerpt, placeOf, chipsOf, walkList, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, ago, budgetText, webURL,
+    excerpt, placeOf, chipsOf, walkList, fileThreads, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, ago, budgetText, webURL,
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,
     THREAD_REPLY, THREAD_RESOLVE, THREAD_UNRESOLVE, threadActs, threadBody, threadRoute, threadOutcome, sendKey,
   };

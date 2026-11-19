@@ -15,7 +15,7 @@ const wbprofile = (() => {
   // DEFAULTS are the generic defaults: no profile, nothing on. The previews are the server's to word.
   const DEFAULTS = freeze({
     features: { jira: false, github: false, ticketTool: false, devEnv: false, jiraMerge: false, jiraReview: false, stagedLane: false, jiraTeam: false,
-      epicLink: false, jiraRest: false, clones: false, autoWalkthrough: false },
+      epicLink: false, jiraRest: false, clones: false, autoWalkthrough: false, slack: false },
     shell: 'sh',
     tool: '',
     dirs: { tickets: '~/.local/share/workbench/tickets', spaces: '~/.local/share/workbench/spaces', clones: '', docs: '~/.local/share/workbench/docs',

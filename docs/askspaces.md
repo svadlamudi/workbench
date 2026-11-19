@@ -115,7 +115,7 @@ A space made in the request that fails is removed again: its worktrees with `git
 3. The PRs it brings up to date: those its marker lists, in its order, then those asked for that it lacks, 40 at most (400 past that). A PR it holds need not be asked for again; none is dropped.
 4. Each PR's clone, as a PR space's (`cloneFor`), every one found before anything is fetched or made: 404 or 409 for the first that has none.
 5. A new space: the folder and its marker.
-6. For each PR, as a PR space's: `gh pr view`, the fetch of its head into `refs/workbench/pr/<n>` with its base, its fork (`readPR`), then its worktree `<repo>-<n>` added at the head, or brought there while that loses nothing (`placeTree`). Two PRs of one repo are two worktrees of its clone. A PR enters the marker once its worktree was placed; one whose gh, fetch or worktree failed has the result `failed` and stays out of it (or keeps the entry it had), and the others go on.
+6. For each PR, as a PR space's: `gh pr view` (its author too), the fetch of its head into `refs/workbench/pr/<n>` with its base, its fork (`readPR`), then its worktree `<repo>-<n>` added at the head, or brought there while that loses nothing (`placeTree`). Two PRs of one repo are two worktrees of its clone. A PR enters the marker once its worktree was placed; one whose gh, fetch or worktree failed has the result `failed` and stays out of it (or keeps the entry it had), and the others go on.
 7. The marker is written: each PR placed or kept with its title, state, base, fork, folder and head (`prs`), each worktree placed (`trees`), and the space's title, the Jira summary the Jira routes read lately, else the title it had, else the first PR's. The journal gets its line, with the key, and discovery runs.
 
 The results name each PR by its folder (`api-175`).
@@ -151,7 +151,7 @@ A worktree there already moves to the new commit with `git checkout --quiet --de
 
   `base` is the PR's base branch as origin's ref, `fork` the commit its changes are compared with, found as it was opened last (left out when git found none). `trees[].head` is where Workbench put the worktree last; a worktree kept as it was keeps its entry. The main space's has `kind: "main"`, no PR fields, and a tree per repo with its branch.
 
-  A review space's names its ticket and its pull requests, each as a PR space's marker names its one, with its worktree's folder (`dir`) and the commit that worktree was put at last (`head`, the PR's head as fetched then; a worktree kept as it was keeps it, so a PR whose head moved on GitHub since shows by it); its trees are by folder, two of one clone for two PRs of a repo:
+  A review space's names its ticket and its pull requests, each as a PR space's marker names its one, with its author as `gh pr view` read it last (`author`, the GitHub login, and `authorName`, the name on their profile, each left out for none), its worktree's folder (`dir`) and the commit that worktree was put at last (`head`, the PR's head as fetched then; a worktree kept as it was keeps it, so a PR whose head moved on GitHub since shows by it); its trees are by folder, two of one clone for two PRs of a repo:
 
   ```json
   {
@@ -159,7 +159,7 @@ A worktree there already moves to the new commit with `git checkout --quiet --de
     "key": "ABC-12",
     "title": "Retry the invoice export",
     "prs": [{"url": "https://github.com/acme/api/pull/175", "repo": "acme/api", "number": 175, "title": "Retry the export", "state": "OPEN",
-             "base": "origin/main", "fork": "9f8e7d6c…", "dir": "api-175", "head": "1a2b3c4d…"}],
+             "base": "origin/main", "fork": "9f8e7d6c…", "dir": "api-175", "head": "1a2b3c4d…", "author": "ana-dev", "authorName": "Ana Lee"}],
     "trees": [{"name": "api", "dir": "api-175", "branch": "main", "head": "1a2b3c4d…"}],
     "created": "2026-10-19T13:30:00Z",
     "refreshed": "2026-10-19T15:02:00Z"
@@ -168,7 +168,7 @@ A worktree there already moves to the new commit with `git checkout --quiet --de
 
   `reviewSpacePRs(spaces, root)` gives a review space's key and PRs in the marker's order (none for any other folder), and `reviewSpacePR(spaces, root, file)` maps a file of a review space, its path from the space (`api-175/pkg/x.go`) or absolute, to its PR's entry and its path in the repo (`pkg/x.go`): the PRs tab and the drafts posted as GitHub reviews find a file's PR by it.
 
-`GET /api/askspaces` lists the projects that are ask spaces (`askspaceRoot`: a real folder `pr-<repo>-<n>`, `review-<key>` or `main` directly in `spaces_dir`, holding a plain marker of that kind), `[{path, project, kind, url?, repo?, number?, title?, state?, base?, fork?, key?, prs?, trees, created, refreshed?}]` by path, a review space's with `key` and `prs`. `GET /api/askspaces/pr?url=` answers `{url, ref, repo, number, title, state, base, head, clone, path, worktree, exists, kept}` with the errors of a PR's start (but 502 for gh only; it fetches nothing). `GET /api/askspaces/repos` answers `{repos}`, the main clones in `clones_dir`, none without it.
+`GET /api/askspaces` lists the projects that are ask spaces (`askspaceRoot`: a real folder `pr-<repo>-<n>`, `review-<key>` or `main` directly in `spaces_dir`, holding a plain marker of that kind), `[{path, project, kind, url?, repo?, number?, title?, state?, base?, fork?, key?, prs?, trees, created, refreshed?}]` by path, a review space's with `key` and `prs`. A PR whose marker names no author, of a space made before Workbench kept it, is listed with the author the Board's Review mode holds for it (`reviewSpaceAuthors`: what its last fetch read or its cache kept, by repo and number; nothing is fetched for it), else with none. `GET /api/askspaces/pr?url=` answers `{url, ref, repo, number, title, state, base, head, clone, path, worktree, exists, kept}` with the errors of a PR's start (but 502 for gh only; it fetches nothing). `GET /api/askspaces/repos` answers `{repos}`, the main clones in `clones_dir`, none without it.
 
 ## The agent layout
 

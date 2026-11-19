@@ -44,6 +44,11 @@ type askspaceReviewPR struct {
 	Fork   string `json:"fork,omitempty"` // the commit its changes are compared with, as a PR space's fork
 	Dir    string `json:"dir"`            // its worktree's folder in the space, <repo>-<n>
 	Head   string `json:"head"`           // the commit its worktree was put at last: its head as fetched then
+
+	// Its author as gh read it last: the GitHub login, and the name on its profile, "" for none.
+	// A space made before Workbench kept them lists the login the review list read (handleList).
+	Author     string `json:"author,omitempty"`
+	AuthorName string `json:"authorName,omitempty"`
 }
 
 // askspaceRevName is the folder of the review space of ticket key: review-<key in lower case>.
@@ -228,6 +233,9 @@ func (a *askspaces) placeReviewPR(ctx context.Context, mark *askspaceMark, root,
 	}
 	entry := askspaceReviewPR{URL: t.url, Repo: t.slug(), Number: t.number, Title: pr.Title, State: pr.State,
 		Base: askspaceRemote + "/" + pr.BaseRefName, Fork: fork, Dir: t.dir(), Head: res.Head}
+	if pr.Author != nil {
+		entry.Author, entry.AuthorName = pr.Author.Login, pr.Author.Name
+	}
 	if !ok {
 		entry.Head = mark.PRs[i].Head // kept or failed: its worktree is where it was
 	}
@@ -362,6 +370,25 @@ func reviewSpacePRs(spaces, root string) (key string, prs []askspaceReviewPR, ok
 		return "", nil, false
 	}
 	return m.Key, slices.Clone(m.PRs), true
+}
+
+// reviewSpaceAuthors gives the PRs of the review spaces listed that name no author (their spaces made
+// before Workbench kept it) the author the review list holds for them: what its last fetch read or
+// its cache kept, never fetched for. They stay without one when the review list has no such PR.
+func reviewSpaceAuthors(s *server, listed []askspaceListed) {
+	var authors map[string]string
+	for i := range listed {
+		for j := range listed[i].PRs {
+			pr := &listed[i].PRs[j]
+			if pr.Author != "" {
+				continue
+			}
+			if authors == nil {
+				authors = reviewListAuthors(s)
+			}
+			pr.Author = authors[reviewsPRKey(pr.Repo, pr.Number)]
+		}
+	}
 }
 
 // ---- the reviewer

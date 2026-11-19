@@ -471,6 +471,31 @@ const wbutil = (() => {
   // noChangesText is the Changes view's message when nothing changed against base.
   const noChangesText = b => b === 'HEAD' ? 'No uncommitted changes' : b ? `No changes against ${b}` : 'No changes';
 
+  // onlyFiles keeps the files of the Changes view's groups that keep(file) holds, and the groups left
+  // with any, each counting those it kept: the list the Comments chip filters to.
+  function onlyFiles(groups, keep) {
+    const out = [];
+    for (const g of list(groups)) {
+      const tracked = g.tracked.filter(keep), deleted = g.deleted.filter(keep), untracked = g.untracked.filter(keep);
+      const count = tracked.length + deleted.length + untracked.length;
+      if (count) out.push({ ...g, tracked, deleted, untracked, count });
+    }
+    return out;
+  }
+
+  // commentsChip words the Changes view's Comments chip: files, the changed files with comments (open
+  // review comments, or with round the comments sent with the rounds picked; with github, unresolved
+  // GitHub threads too); on, whether the list shows those files alone. {text, title, hidden}: hidden
+  // while no file has any.
+  function commentsChip(files, { on = false, round = false, github = false } = {}) {
+    const what = round ? 'comments sent with these rounds' : `open comments (drafts, sent and outdated ones, not resolved${github ? '; unresolved GitHub threads too' : ''})`;
+    const them = `${files.toLocaleString()} file${files === 1 ? '' : 's'} with ${what}`;
+    return {
+      text: `Comments ${files.toLocaleString()}`, hidden: !files,
+      title: on ? `Showing only the ${them}: click, or Esc in the list, to show every file` : `Show only the ${them}`,
+    };
+  }
+
   // ---- Pull in latest main
 
   const str = v => (v == null ? '' : String(v));
@@ -789,6 +814,7 @@ const wbutil = (() => {
     clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, addMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
     aggregate, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
     repoOf, groupChanges, sharedBranch, changesSummary, inRepo, reviewCounts, changeRows, filesUnder, stepRow, sideStep, noChangesText,
+    onlyFiles, commentsChip,
     STRATEGIES, FORCE, mainRepos, prLabel, pullChoices, rememberChoices, pullRepos, choiceLine, pushLabel, pushTip, pullButton, pullCommand, repoFacts, pullNote, pullView, behindBadge,
     mainQueued, mainLast, queueLeft, leftText, queuedText, pullOutcome,
   };

@@ -59,6 +59,10 @@
   const storedEpicOrder = () => [].concat(store.get('ws.epicOrder', [])).filter(x => typeof x === 'string');
   let epicOrder = storedEpicOrder(); // the epics' order the user dragged them into in the Tree (overviewutil.epicSections' rank)
   let recent = wsswitchutil.clean(store.get('ws.recent', [])); // the tabs shown, most recent first: Alt+Tab's order (wsswitch.js)
+  // The tab heading the Tree and the Grid, which they share: the work, the review spaces, or all of them
+  // (overviewutil.SCOPES); All until one is picked, so that nothing goes from sight.
+  const storedScope = () => overviewutil.scopeOf(store.get('ws.scope', overviewutil.SCOPE_DEFAULT));
+  let scope = storedScope();
   let restoreTo = bootLink ? null : shown;               // what cb:ready brings back
   let current = null;   // the workspace below the dashboard (a path), null without one
   let tabs = [];        // open, matched with S.projects (wbutil.reconcileTabs)
@@ -630,6 +634,18 @@
     ? { html: mi('', 'Group Tabs by My Groups'), title: 'Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('groups'); } }
     : { html: mi('', 'Group Tabs by Epic'), title: 'Each Jira epic\'s tabs behind its chip, a sub-task after its story; Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('epic'); } });
 
+  // setScope picks the tab the Tree and the Grid show, kept for the next page and the other tabs;
+  // cb:ws-scope tells them.
+  function setScope(v) {
+    if (!overviewutil.SCOPES.some(x => x.id === v) || v === scope) return;
+    scope = v;
+    store.set('ws.scope', scope);
+    emit('ws-scope', { scope });
+  }
+
+  // inScope reports whether the Tree's or the Grid's tab shows a workspace: the Tabs show them all.
+  const inScope = path => nav === 'tabs' || scope === 'all' || ((askSpaces.get(path) || {}).kind === 'review') === (scope === 'reviews');
+
   // toggleEpic collapses or expands an epic's chip, kept for the next page.
   function toggleEpic(id) {
     if (epicShut.has(id)) epicShut.delete(id); else epicShut.add(id);
@@ -990,6 +1006,7 @@
   gridBtn.addEventListener('click', () => callOut('overview', 'toggle'));
   addEventListener('storage', e => { if (e.key === 'cb.ws.nav' && storedNav() !== nav) { nav = storedNav(); applyNav(); } }); // picked in another tab
   addEventListener('storage', e => { if (e.key === 'cb.ws.groupBy' && storedBy() !== groupBy) { groupBy = storedBy(); applyGroupBy(); } });
+  addEventListener('storage', e => { if (e.key === 'cb.ws.scope' && storedScope() !== scope) { scope = storedScope(); emit('ws-scope', { scope }); } });
   addEventListener('storage', e => { if (e.key === 'cb.ws.epicOrder') { epicOrder = storedEpicOrder(); emit('ws-epics', { order: [...epicOrder] }); } });
   more.addEventListener('click', e => openTabsMenu(e.currentTarget));
   strip.addEventListener('click', e => {
@@ -1183,8 +1200,9 @@
     // shown is the tab highlighted: '#dashboard' or a workspace path.
     shown: () => shown,
     // recent is the Dashboard's tab and every workspace tab, the most recently shown first, as Alt+Tab
-    // goes through them (wsswitch.js); the ones never shown follow in the strip's order.
-    recent: () => wsswitchutil.order(recent, [DASH, ...open.map(t => t.path)]),
+    // goes through them (wsswitch.js); the ones never shown follow in the strip's order. With the Tree
+    // or the Grid, those of its tab, and the one shown.
+    recent: () => wsswitchutil.order(recent, [DASH, ...open.map(t => t.path)]).filter(id => id === DASH || id === shown || inScope(id)),
     // current is the path of the workspace below the dashboard (a ticket's space's while it shows a
     // group of its stack), null without one.
     current: () => current,
@@ -1197,6 +1215,10 @@
     BYS: [...BYS],
     groupBy: () => groupBy,
     setGroupBy: v => setGroupBy(v),
+    // scope is the tab the Tree and the Grid show (overviewutil.SCOPES: 'work', 'reviews' or 'all');
+    // setScope picks another, which cb:ws-scope tells.
+    scope: () => scope,
+    setScope: v => setScope(v),
     // epicOrder is the order the user put the epics in (section ids, overviewutil.epicSections' rank);
     // moveEpic puts epic section id at index among shown (the epic sections' ids as they show), which
     // cb:ws-epics tells.

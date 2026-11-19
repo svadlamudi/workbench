@@ -6,7 +6,8 @@
 // /api/reviews/submit: in a ticket's workspace any mix of the comments on the plan, on code, on
 // captures and on the QA reports and the hand-off, each kind one the reviewer can leave out), each
 // repo's drafts, review progress and Submit…, each file's comment count and, unfolded, its comments
-// (review.js's CB.reviews). CB.reviewMode starts reviewing a workspace, and opens Submit Review… and
+// (review.js's CB.reviews), and the Comments chip, which shows the files with comments alone, a
+// click on one opening it at its first comment. CB.reviewMode starts reviewing a workspace, and opens Submit Review… and
 // Send Now for the review bars of the Plan tab and the Artifacts tab. In a review space, others' PRs
 // a worktree each, the bar's button is Submit to GitHub…, which posts the drafts picked as one GitHub
 // review per PR (POST /api/reviews/github) instead of sending a round to an agent.
@@ -40,6 +41,8 @@
   const collapsedBy = new Map(); // pid → keys of collapsed headers
   const allBase = new Map();     // pid → the base All returns to from Uncommitted
   const unfoldedBy = new Map();  // pid → keys of the file rows whose comments show under them
+  const commentsOnlyBy = new Map(); // pid → whether the Comments chip shows the files with comments alone
+  let filtering = false;         // the list as last drawn shows the files with comments alone
 
   const side = $('#sidebar'), split = $('#splitSide'), pv = $('#viewProject'), cv = $('#viewChanges');
   cv.innerHTML = `<div class="panel-head cv-head">
@@ -55,7 +58,7 @@
     </div>
     <div class="cv-rd hidden"></div>
     <div class="cv-rv hidden"><span class="cv-rv-text"></span><button class="tbtn hidden" data-act="sendnow">Send Now</button><button class="tbtn" data-act="submit" title="Hand the review to the workspace's agent: request changes, or approve">Submit Review… <span class="n hidden"></span></button></div>
-    <div class="cv-bar"><button class="cv-base" data-act="base" data-menu title="Branch to compare with">${ICON_BRANCH}<span class="cv-branchname"></span><span class="cv-dim">vs</span><span class="cv-basename"></span><span class="chev-d"></span></button><button class="cv-pull hidden" data-act="pull" aria-haspopup="dialog">${ICON_PULL}<span class="cv-pull-label">Pull in latest main</span><span class="cv-pull-n hidden"></span></button><span class="cv-sum"></span></div>
+    <div class="cv-bar"><button class="cv-base" data-act="base" data-menu title="Branch to compare with">${ICON_BRANCH}<span class="cv-branchname"></span><span class="cv-dim">vs</span><span class="cv-basename"></span><span class="chev-d"></span></button><button class="cv-pull hidden" data-act="pull" aria-haspopup="dialog">${ICON_PULL}<span class="cv-pull-label">Pull in latest main</span><span class="cv-pull-n hidden"></span></button><button class="cv-chip hidden" data-act="comments" aria-pressed="false">${ICON_CMT}<span class="cv-chip-text"></span></button><span class="cv-sum"></span></div>
     <div class="cv-list" id="cvList" tabindex="0"></div>`;
   const list = $('#cvList'), rvBar = $('.cv-rv', cv), rdBar = $('.cv-rd', cv);
 
@@ -217,26 +220,85 @@
   // reviewState is the current workspace's review (review.js), null where there are no reviews.
   const reviewState = () => (CB.reviews && CB.reviews.available() ? CB.reviews.state() : null);
 
-  // withComments gives each file row its open comments, and puts the rows of the comments of the
-  // files unfolded under them: the current version's first, by line, the outdated ones last. The
-  // comments on QA captures and on a ticket's docs are no file's: the Artifacts tool and the Plan
-  // tab list them.
-  function withComments(base) {
+  // fileComments are the comments the list counts on its files: the open review comments, by the
+  // file's path in the project (byFile), each file's the current version's first, by line, the
+  // outdated ones last; and the unresolved GitHub threads of others the PRs tab read on them, by path
+  // (github, CB.prs.threads). The comments on QA captures and on a ticket's docs are no file's: the
+  // Artifacts tool and the Plan tab list them.
+  function fileComments() {
     const st = reviewState(), byFile = new Map();
     for (const c of st ? st.comments : []) if (R.isOpen(c) && R.isLines(c)) { if (!byFile.has(c.file)) byFile.set(c.file, []); byFile.get(c.file).push(c); }
-    if (!byFile.size) return base;
     const side = c => (R.commentSide(c.side) === 'new' ? 0 : 1);
     const order = (x, y) => (x.status === 'outdated') - (y.status === 'outdated') || side(x) - side(y) || x.start - y.start;
-    const out = [], open = unfolded();
+    for (const mine of byFile.values()) mine.sort(order);
+    const github = CB.prs && typeof CB.prs.threads === 'function' ? CB.prs.threads() : new Map();
+    return { byFile, github, round: false };
+  }
+
+  // roundComments are the comments a diff of rounds counts on its files, those the review tab shows
+  // there: sent with either round (roundsutil.roundThreads), resolved or not, the older round's
+  // first, then by line.
+  function roundComments(rd) {
+    const st = reviewState(), byFile = new Map();
+    for (const c of st ? st.comments : []) {
+      if (!R.isLines(c) || !c.round || (c.round !== rd.sel.from && c.round !== rd.sel.to)) continue;
+      if (!byFile.has(c.file)) byFile.set(c.file, []);
+      byFile.get(c.file).push(c);
+    }
+    for (const mine of byFile.values()) mine.sort((x, y) => x.round - y.round || x.start - y.start);
+    return { byFile, github: new Map(), round: true };
+  }
+
+  // hasComments reports whether a changed file has comments the list counts (fileComments').
+  const hasComments = (found, f) => found.byFile.has(f.rel) || found.github.has(f.path);
+
+  // withComments gives each file row its comments (found, fileComments' or roundComments'): their
+  // count, of drafts and outdated ones, its GitHub threads' and the first of either, which the
+  // Comments filter opens it at; and puts the rows of the review comments of the files unfolded
+  // under them.
+  function withComments(base, found) {
+    if (!found.byFile.size && !found.github.size) return base;
+    const out = [], open = unfolded(), round = found.round;
     for (const r of base) {
-      const mine = r.kind === 'file' ? byFile.get(r.file.rel) : null;
-      if (!mine) { out.push(r); continue; }
-      mine.sort(order);
-      const row = { ...r, comments: mine.length, drafts: mine.filter(c => c.status === 'draft').length, outdated: mine.filter(c => c.status === 'outdated').length, open: open.has(r.key) };
+      const mine = r.kind === 'file' ? found.byFile.get(r.file.rel) : null, gh = r.kind === 'file' ? found.github.get(r.file.path) : null;
+      if (!mine && !gh) { out.push(r); continue; }
+      const row = {
+        ...r, comments: mine ? mine.length : 0, github: gh ? gh.length : 0, round, open: !!mine && open.has(r.key),
+        drafts: mine && !round ? mine.filter(c => c.status === 'draft').length : 0, outdated: mine && !round ? mine.filter(c => c.status === 'outdated').length : 0,
+        first: mine ? { id: mine[0].id } : { github: gh[0] },
+      };
       out.push(row);
-      if (row.open) for (const c of mine) out.push({ kind: 'comment', key: 'c:' + c.id, depth: r.depth + 1, comment: c, file: r.file, parent: r.key });
+      if (row.open) for (const c of mine) out.push({ kind: 'comment', key: 'c:' + c.id, depth: r.depth + 1, comment: c, file: r.file, parent: r.key, round });
     }
     return out;
+  }
+
+  // commentsOnly reports whether the Comments chip is on in the project shown, as it was left there,
+  // also across a reload (`commentsOnly.<project>`).
+  function commentsOnly() {
+    if (!S.pid) return false;
+    if (!commentsOnlyBy.has(S.pid)) commentsOnlyBy.set(S.pid, !!store.get('commentsOnly.' + S.pid, false));
+    return commentsOnlyBy.get(S.pid);
+  }
+
+  // setCommentsOnly shows the files with comments alone (on), or every file again.
+  function setCommentsOnly(on) {
+    if (!S.pid || commentsOnly() === on) return;
+    commentsOnlyBy.set(S.pid, on);
+    store.set('commentsOnly.' + S.pid, on);
+    list.scrollTop = 0;
+    render();
+  }
+
+  // renderChip shows the Comments chip while some changed file has comments (files, of found:
+  // fileComments' or roundComments'), pressed while it filters the list.
+  function renderChip(files, found) {
+    const chip = $('.cv-chip', cv), c = wbutil.commentsChip(files, { on: filtering, round: found.round, github: found.github.size > 0 });
+    chip.classList.toggle('hidden', c.hidden);
+    chip.classList.toggle('on', filtering);
+    chip.setAttribute('aria-pressed', String(filtering));
+    chip.title = c.title;
+    $('.cv-chip-text', chip).textContent = c.text;
   }
 
   // toggleComments unfolds or folds a file row's comments; a comment selected goes up to its file.
@@ -366,18 +428,32 @@
     return 'No project';
   }
 
-  function render() {
-    if (view !== 'changes') return;
+  // listed is what the list has to show: the diff of rounds picked (rd, its files rdata) or the
+  // working changes, else a message in their place (msg); the groups of the changed files (all), the
+  // comments counted on them (found) and the groups of the files with comments (commented, files of
+  // them), which the Comments chip filters to.
+  function listed() {
     const rd = S.pid ? roundShown() : null, rdata = rd && rd.read.data && !rd.read.data.none ? rd.read.data : null;
     let msg = '';
     if (!S.pid) msg = noProjectText();
     else if (rd) msg = rd.read.err ? esc(`Cannot read ${RU.selText(rd.sel)}: ${rd.read.err}`) : !rd.read.data ? '<span class="spin"></span>Loading the round\'s changes…' : rd.read.data.none ? esc(rd.read.data.none) : '';
     else if (!S.changes || S.changes.indexing) msg = '<span class="spin"></span>Loading changes…';
-    groups = msg ? [] : wbutil.groupChanges(rdata ? RU.asChanges(rdata, rd.ws) : S.changes, repoHints());
-    shared = wbutil.sharedBranch(groups);
+    const all = msg ? [] : wbutil.groupChanges(rdata ? RU.asChanges(rdata, rd.ws) : S.changes, repoHints());
+    const found = rd ? roundComments(rd) : fileComments(), commented = wbutil.onlyFiles(all, f => hasComments(found, f));
+    return { rd, rdata, msg, all, found, commented, files: commented.reduce((n, g) => n + g.count, 0) };
+  }
+
+  function render() {
+    if (view !== 'changes') return;
+    const { rd, rdata, msg: why, all, found, commented, files } = listed();
+    let msg = why;
+    shared = wbutil.sharedBranch(all);
+    filtering = files > 0 && commentsOnly();
+    groups = filtering ? commented : all;
     renderHead();
+    renderChip(files, found);
     if (!msg && !groups.length) msg = rd ? esc(`No changes: ${RU.selText(rd.sel)}`) : esc(wbutil.noChangesText(S.changes.base));
-    rows = msg ? [] : rd ? withRoundComments(wbutil.changeRows(groups, collapsed()), rd) : withComments(wbutil.changeRows(groups, collapsed()));
+    rows = msg ? [] : withComments(wbutil.changeRows(groups, collapsed()), found);
     if (msg) { list.innerHTML = `<div class="cv-msg">${msg}</div>`; return; }
     if (rd) {
       const errs = rdata.repos.filter(r => r.error).map(r => `${repoLabel(r.repo)}: ${r.error}`);
@@ -385,31 +461,8 @@
       return;
     }
     const counts = wbutil.reviewCounts(S.chgStops, S.reviewed), st = reviewState();
-    const progress = R.repoProgress(groups, st ? st.comments : [], S.chgStops, S.reviewed);
+    const progress = R.repoProgress(all, st ? st.comments : [], S.chgStops, S.reviewed);
     list.innerHTML = rows.map(r => rowHTML(r, counts, progress)).join('');
-  }
-
-  // withRoundComments gives each file row of a diff of rounds the comments the review tab shows there,
-  // those sent with either round (roundsutil.roundThreads), resolved or not: counted on the row, and
-  // unfolded under it as withComments does, the older round's first, then by line.
-  function withRoundComments(base, rd) {
-    const st = reviewState(), byFile = new Map();
-    for (const c of st ? st.comments : []) {
-      if (!R.isLines(c) || !c.round || (c.round !== rd.sel.from && c.round !== rd.sel.to)) continue;
-      if (!byFile.has(c.file)) byFile.set(c.file, []);
-      byFile.get(c.file).push(c);
-    }
-    if (!byFile.size) return base;
-    const out = [], open = unfolded();
-    for (const r of base) {
-      const mine = r.kind === 'file' ? byFile.get(r.file.rel) : null;
-      if (!mine) { out.push(r); continue; }
-      mine.sort((x, y) => x.round - y.round || x.start - y.start);
-      const row = { ...r, comments: mine.length, drafts: 0, outdated: 0, round: true, open: open.has(r.key) };
-      out.push(row);
-      if (row.open) for (const c of mine) out.push({ kind: 'comment', key: 'c:' + c.id, depth: r.depth + 1, comment: c, file: r.file, parent: r.key, round: true });
-    }
-    return out;
   }
 
   function rowHTML(r, counts, progress, round = false) {
@@ -452,8 +505,9 @@
     // a file with comments unfolds them under it, its twisty showing
     const tw = `<span class="tw">${r.comments ? ICON.chev : ''}</span>`;
     const live = r.comments - (r.outdated || 0), cmtTip = [live && `${live} open comment${live === 1 ? '' : 's'}`, r.drafts && `${r.drafts} not sent yet`, r.outdated && `${r.outdated} outdated`].filter(Boolean).join(', ');
-    const cmts = !r.comments ? '' : r.round ? `<span class="cv-cmt" title="${r.comments} comment${r.comments === 1 ? '' : 's'} sent with these rounds">${ICON_CMT}${r.comments}</span>`
-      : `<span class="cv-cmt${r.drafts ? ' draft' : ''}" title="${cmtTip}">${ICON_CMT}${r.comments}</span>`;
+    const cmts = (!r.comments ? '' : r.round ? `<span class="cv-cmt" title="${r.comments} comment${r.comments === 1 ? '' : 's'} sent with these rounds">${ICON_CMT}${r.comments}</span>`
+      : `<span class="cv-cmt${r.drafts ? ' draft' : ''}" title="${cmtTip}">${ICON_CMT}${r.comments}</span>`)
+      + (r.github ? `<span class="cv-cmt gh" title="${r.github} unresolved comment${r.github === 1 ? '' : 's'} on GitHub">${ICON_CMT}${r.github}</span>` : '');
     if (r.deleted) {
       cls.push('cv-file', 'cv-D');
       return `<div class="${cls.join(' ')}" ${start} data-gone="${esc(f.path)}" title="${esc(`${f.rel} (deleted)`)}">${tw}${fileIcon(name)}<span class="tn">${esc(name)}</span>`
@@ -498,6 +552,14 @@
   // shows a deleted file's base version beside an empty side.
   function openChange(path, focus, push = true) {
     CB.groups.open(path, { kind: 'review', preview: true, focus, push }).catch(() => {});
+  }
+
+  // openFile opens a file row: while the Comments chip filters the list, at its first comment, a
+  // review comment in its review tab or a GitHub thread as the PRs tab goes to it; else its diff.
+  function openFile(r, focus, push = true) {
+    if (filtering && r.first && r.first.id) openComment(r.file.path, r.first.id, focus);
+    else if (filtering && r.first && r.first.github) CB.prs.open(r.first.github);
+    else openChange(r.file.path, focus, push);
   }
 
   // openMoreMenu holds the header's actions its width has no room for, Pull In Latest Main… and, while
@@ -563,6 +625,7 @@
     else if (b.dataset.act === 'more') openMoreMenu(b);
   });
   $('.cv-base', cv).addEventListener('click', e => { if (S.pid) openBaseMenu(e.currentTarget); });
+  $('.cv-chip', cv).addEventListener('click', () => setCommentsOnly(!filtering));
   for (const b of pullButtons()) b.addEventListener('click', () => { const ws = pullSpace(); if (ws) pullDialog(ws.path); });
   rvBar.addEventListener('click', e => {
     if (e.target.closest('[data-act="submit"]')) submitDialog();
@@ -577,15 +640,17 @@
     if (!row) return;
     select(row.dataset.k);
     if (row.dataset.cid) { openComment(row.dataset.cpath, row.dataset.cid, false); return; }
-    if ((row.dataset.path || row.dataset.gone) && e.target.closest('.tw') && rows.some(r => r.key === row.dataset.k && r.comments)) { toggleComments(row.dataset.k); return; }
-    if (row.dataset.path || row.dataset.gone) openChange(row.dataset.path || row.dataset.gone, false);
+    const r = rows.find(x => x.key === row.dataset.k);
+    if (r && r.kind === 'file' && e.target.closest('.tw') && r.comments) { toggleComments(r.key); return; }
+    if (r && r.kind === 'file') openFile(r, false);
     else toggle(row.dataset.k);
   });
   list.addEventListener('dblclick', e => {
     if (e.target.closest('.cv-rsub')) return;
     const row = e.target.closest('.trow[data-path], .trow[data-gone], .trow[data-cid]');
+    const r = row && rows.find(x => x.key === row.dataset.k);
     if (row && row.dataset.cid) openComment(row.dataset.cpath, row.dataset.cid, true);
-    else if (row && !e.target.closest('.tw')) openChange(row.dataset.path || row.dataset.gone, true, false);
+    else if (r && !e.target.closest('.tw')) openFile(r, true, false);
   });
   list.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -613,7 +678,7 @@
       case 'Enter': {
         const r = rows.find(x => x.key === sel);
         if (r && r.kind === 'comment') openComment(r.file.path, r.comment.id, true);
-        else if (r && r.kind === 'file') openChange(r.file.path, true);
+        else if (r && r.kind === 'file') openFile(r, true);
         else if (r) toggle(r.key);
         break;
       }
@@ -637,6 +702,7 @@
   CB.on('workspace', render);
   CB.on('reviews', d => { if (d && (d.off || !CB.reviews || d.workspace === CB.reviews.workspace())) render(); });
   CB.on('askspaces', () => renderReviewBar()); // a review space known now has Submit to GitHub…
+  CB.on('pr-feedback', d => { if (d && CB.ws && CB.ws.active() && d.workspace === CB.ws.active().path) render(); }); // the GitHub threads on its files
   // The root repo's branch arrives with the status; it names the root group on an older backend
   CB.on('status', () => {
     const b = (S.status && S.status.branch) || '';
@@ -668,11 +734,22 @@
     // The project tree has to show before it can reveal the open file
     { match: e => alt(e, 'F1'), run: () => { if (view !== 'project') showView('project'); locateInTree(); } },
     { match: e => document.activeElement === list && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && /^[xy]$/i.test(e.key), run: toggleReviewedSel },
+    // Esc in the list shows every file again, before the app's Esc takes the keyboard to the editor
+    { match: e => document.activeElement === list && filtering && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && $('#menu').classList.contains('hidden'), run: () => setCommentsOnly(false) },
   );
-  CB.help.push(['Alt+0', 'Changes view: the changed files by repo (again: hide the sidebar)'], ['X or Y in the Changes view', 'Mark the selected file, or all files under the selected header, as reviewed (again to clear)']);
+  CB.help.push(['Alt+0', 'Changes view: the changed files by repo (again: hide the sidebar)'], ['X or Y in the Changes view', 'Mark the selected file, or all files under the selected header, as reviewed (again to clear)'],
+    ['Esc in the Changes view', 'Show every file again while the Comments chip shows the files with comments alone']);
   // CB.views: the sidebar's views, for the palette: show(view, {focus}) ('' hides the sidebar),
   // toggle(view) as Alt+1 and Alt+0 do, current() the one shown.
   CB.views = { show: showView, toggle: toggleView, current: () => view };
+  // CB.commentsFilter: the Comments chip, for the palette: offered() while a changed file of the
+  // project shown has comments, on() whether the list shows those files alone, toggle() as a click on
+  // the chip does, showing the Changes view first.
+  CB.commentsFilter = {
+    offered: () => !!S.pid && listed().files > 0,
+    on: () => filtering,
+    toggle: () => { if (view !== 'changes') showView('changes'); setCommentsOnly(!filtering); },
+  };
 
   // ---- the review loop: Submit Review… and CB.reviewMode
 

@@ -141,6 +141,15 @@ test('an item\'s row: an excerpt of its words in plain text, where it is, its ch
   assert.deepStrictEqual(u.chipsOf(worker.items[2], sent).map(c => c.text), ['Unresolved', 'Queued in round 3']);
 });
 
+test('the Changes view counts the walk\'s threads on the workspace\'s files, by path in the walk\'s order', () => {
+  assert.deepStrictEqual([...u.fileThreads(u.walkList(PRS), WS)], [
+    [WS + '/worker/api.go', ['PRRT_worker_1', 'PRRT_worker_2']],
+    [WS + '/web/web/app.js', ['PRRT_web_1', 'PRRT_web_2']],
+  ], 'reviews and comments, resolved threads, your own and those on a file the workspace lacks are left out');
+  assert.deepStrictEqual([...u.fileThreads([], WS)], []);
+  assert.deepStrictEqual([...u.fileThreads(null, WS)], []);
+});
+
 test('Next and Previous walk the unresolved comments of others: by PR, then file, then line, round from the last to the first', () => {
   const walk = u.walkList(PRS);
   assert.deepStrictEqual(walk.map(w => [w.pr, w.id]), [

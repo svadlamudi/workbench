@@ -163,6 +163,50 @@ test('rankAfterMove: the shown epics in their new order, then the ranked ones no
   assert.deepStrictEqual(u.rankAfterMove('junk', shown, 'e:A-2', -1), ['e:A-2', 'e:A-1', 'e:A-3']);
 });
 
+test('reviewAuthor: the author of most of the PRs, a tie to whoever\'s PR comes first, their name if one says it', () => {
+  const pr = (author, authorName) => ({ author, authorName });
+  assert.deepStrictEqual(u.reviewAuthor([pr('bo-dev'), pr('ana-dev', 'Ana Lee'), pr('ANA-DEV')]), { login: 'ana-dev', name: 'Ana Lee' }, 'logins ignore case');
+  assert.deepStrictEqual(u.reviewAuthor([pr('bo-dev'), pr('ana-dev'), pr('ana-dev'), pr('bo-dev')]), { login: 'bo-dev', name: 'bo-dev' }, 'a tie goes to the first PR\'s author');
+  assert.deepStrictEqual(u.reviewAuthor([pr(''), pr('cy-dev'), {}]), { login: 'cy-dev', name: 'cy-dev' }, 'PRs naming none count for nobody');
+  assert.deepStrictEqual([u.reviewAuthor([pr(''), null]), u.reviewAuthor(undefined)], [null, null]);
+});
+
+test('a review space\'s card carries its author; byScope and scopeCounts split the work from the review spaces', () => {
+  const asks = new Map([['/s/pr-9', { kind: 'pr', title: 'Add retries' }],
+    ['/s/review-proj-7', { kind: 'review', key: 'PROJ-7', title: 'Sync fixes', prs: [{ author: 'ana-dev', authorName: 'Ana Lee' }] }]]);
+  const cs = u.cards(ctx({ asks, projects: [...projects, { id: 'p7', name: 'review-proj-7', path: '/s/review-proj-7' }] }));
+  const rv = cs.find(c => c.path === '/s/review-proj-7');
+  assert.deepStrictEqual([rv.kind, rv.key, rv.author], ['review', 'PROJ-7', { login: 'ana-dev', name: 'Ana Lee' }]);
+  assert.strictEqual(cs.find(c => c.path === '/s/pr-9').author, null, 'a PR space has no author section');
+  assert.ok(u.match(rv, 'ana lee') && u.match(rv, 'ana-dev'), 'the filter finds a review space by its author');
+  const paths = o => ({ work: o.work.map(c => c.name), reviews: o.reviews.map(c => c.name) });
+  const work = cs.filter(c => c.kind !== 'review').map(c => c.name);
+  assert.deepStrictEqual(paths(u.byScope(cs, 'work')), { work, reviews: [] });
+  assert.deepStrictEqual(paths(u.byScope(cs, 'reviews')), { work: [], reviews: ['review-proj-7'] });
+  assert.deepStrictEqual(paths(u.byScope(cs, 'all')), { work, reviews: ['review-proj-7'] });
+  assert.deepStrictEqual(paths(u.byScope(cs, 'junk')), { work, reviews: ['review-proj-7'] }, 'an unknown tab is All');
+  assert.deepStrictEqual(u.scopeCounts(cs), { work: work.length, reviews: 1, all: work.length + 1 });
+  assert.deepStrictEqual([u.scopeOf('reviews'), u.scopeOf(''), u.SCOPE_DEFAULT, u.SCOPES.map(x => x.name)], ['reviews', 'all', 'all', ['Work', 'Reviews', 'All']]);
+});
+
+test('authorSections: an author\'s section each, by name, then Unknown author; folded and filtered', () => {
+  const card = (name, author, status = '', activity = 0) => ({ path: '/s/' + name, key: name, name, kind: 'review', status, activity, ask: '', author });
+  const ana = { login: 'ana-dev', name: 'Ana Lee' }, zed = { login: 'zed', name: 'zed' }, bo = { login: 'bo-dev', name: 'Bo Kim' };
+  const cs = [card('review-a', zed), card('review-b', ana, '', 5), card('review-c', null), card('review-d', ana, 'waiting', 1), card('review-e', bo)];
+  const view = secs => secs.map(s => [s.id, s.name, s.title, s.cards.map(c => c.name), s.all, s.shut]);
+  assert.deepStrictEqual(view(u.authorSections(cs)), [
+    ['a:ana-dev', 'Ana Lee', 'ana-dev', ['review-d', 'review-b'], 2, false],
+    ['a:bo-dev', 'Bo Kim', 'bo-dev', ['review-e'], 1, false],
+    ['a:zed', 'zed', '', ['review-a'], 1, false],
+    [u.NO_AUTHOR, 'Unknown author', '', ['review-c'], 1, false],
+  ], 'who waits on you first in a section; a login with no other name has no title');
+  const secs = u.authorSections(cs, new Set(['a:bo-dev']));
+  assert.deepStrictEqual([secs[1].shut, secs[0].summary, secs[0].items.map(i => [i.card.name, i.depth])], [true, [{ tone: 'waiting', text: '1 needs you' }], [['review-d', 0], ['review-b', 0]]]);
+  assert.deepStrictEqual(view(u.authorSections(cs, new Set(['a:ana-dev']), 'lee')), [['a:ana-dev', 'Ana Lee', 'ana-dev', ['review-d', 'review-b'], 2, false]], 'an author\'s name keeps all of theirs, unfolded');
+  assert.deepStrictEqual(view(u.authorSections(cs, new Set(), 'review-e')), [['a:bo-dev', 'Bo Kim', 'bo-dev', ['review-e'], 1, false]]);
+  assert.deepStrictEqual(u.authorSections([]), []);
+});
+
 test('ago says how long ago in a word', () => {
   assert.deepStrictEqual([0, 30e3, 5 * 60e3, 3 * 3600e3, 2 * 86400e3, 30 * 86400e3].map(d => u.ago(d ? NOW - d : 0, NOW)), ['', 'now', '5m', '3h', '2d', '4w']);
 });

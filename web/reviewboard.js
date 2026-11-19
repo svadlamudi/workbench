@@ -28,12 +28,18 @@
 // (reviews.prefs, reviewboard.folds, reviewboard.rowFolds, reviews.dismissed, reviews.tracked, reviews.pasted).
 // A message announcing PRs (as pr_announce copies one, or any text linking them) pasted on the board fills Add
 // PRs…, whose Add starts a card of its PRs, kept there (reviewboardutil.pasteOf, addPaste), and Add &
-// Start Review that and its review: Open Review Workspace (askspace.js) filled with its key and PRs. A
+// Start Review that and its review: Open Review Workspace (askspace.js) filled with its key and PRs.
+// With the profile's slack (the feature slack), Add Slack PRs… takes a Slack message's link (a link
+// pasted on the board fills it): the server reads the message through Claude (POST /api/reviews/slack)
+// and its text goes the pasted message's way into a card that keeps the link, which the card shows
+// and its menu opens; the message then gets the looking reaction (POST /api/reviews/slack/react), a
+// toast saying so when it does not. A
 // card dragged onto a lane, or sent there by its menu's Move to, does what the lane means
 // (reviewboardutil.dropRule): Reviewing starts its review, Merged refuses, the others keep it there by
 // hand until a PR of it changes (reviewboard.placed). Its cards wear the Board's
 // classes (.lane, .bcard); their ids (rb:…) are none the Board acts on, and their keys stay here.
-// CB.reviewBoard is the API: refresh(), focusFilter() (/ on the board), marks(), addPRs() (Add PRs…).
+// CB.reviewBoard is the API: refresh(), focusFilter() (/ on the board), marks(), addPRs() (Add PRs…),
+// addFromSlack() (Add Slack PRs…).
 
 (() => {
   const u = reviewboardutil, ru = reviewsutil;
@@ -60,6 +66,7 @@
     x: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
     chevron: svg('<path d="M4 6l4 4 4-4"/>'),
     plus: svg('<path d="M8 3v10M3 8h10"/>', 14),
+    slack: svg('<path d="M6.2 2.5l-1.4 11M11.2 2.5l-1.4 11M2.5 5.8h11M2 10.2h11"/>', 14),
   };
   const h = v => esc(String(v ?? ''));
   const list = v => (Array.isArray(v) ? v : []);
@@ -91,6 +98,7 @@
   const reviewing = () => !!(CB.dash && typeof CB.dash.view === 'function' && CB.dash.view() === 'board' && typeof CB.dash.boardMode === 'function' && CB.dash.boardMode() === u.REVIEW);
   const dashShown = () => !!(CB.dash && CB.dash.visible && CB.dash.visible());
   const github = () => typeof wbprofile !== 'undefined' && wbprofile.feature('github');
+  const slackOn = () => github() && wbprofile.feature('slack');
   const shown = () => !!st.host && st.host.isConnected && st.host.contains(st.page) && reviewing() && dashShown();
   const ctx = () => ({ marks: st.marks, tracked: st.tracked, kept: st.kept, prefs: st.prefs, extra: st.extra.rows, pasted: st.pasted, placed: st.placed });
 
@@ -218,7 +226,8 @@
   // ---- mounting
 
   // build makes the page once: the bar (the search box, the team chips, CI, Drafts, Unreviewed, what
-  // the filters show, when the list was fetched, Add PRs, Refresh), the notes, then the lanes.
+  // the filters show, when the list was fetched, Add PRs, Add Slack PRs, Refresh), the notes, then the
+  // lanes.
   function build() {
     const page = document.createElement('div');
     page.className = 'rb-page';
@@ -238,9 +247,10 @@
       seg('card', 'Card', card) + seg('rows', 'Rows', rows) +
       '<span class="rb-shown"></span><span class="spacer"></span><span class="rb-when"></span>' +
       `<button type="button" class="tbtn rb-addprs" data-rb="add" title="Start a card from a message announcing PRs, as the PR announcement copies one, and start their review; pasting one on the board opens it too">${ICON.plus}<span class="bd-label">Add PRs</span></button>` +
+      `<button type="button" class="tbtn rb-addslack hidden" data-rb="add-slack" title="Start a card from a Slack message announcing PRs, by its link: Claude reads it through your Slack tools, and it gets a reaction to say you are looking; pasting a link on the board opens it too">${ICON.slack}<span class="bd-label">Add Slack PRs</span></button>` +
       '<button type="button" class="tbtn rb-refresh" data-rb="refresh" title="Fetch the pull requests from GitHub again, the merged ones you reviewed too, and their tickets\' teams from Jira"></button></div>' +
       '<div class="rb-notes"></div><div class="rb-lanes" role="list" aria-label="Review board" tabindex="-1"></div>';
-    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'refresh', 'lanes', 'drafts', 'unreviewed'].map(n => [n, page.querySelector('.rb-' + n)]));
+    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'refresh', 'lanes', 'drafts', 'unreviewed', 'addslack'].map(n => [n, page.querySelector('.rb-' + n)]));
     st.parts.search = page.querySelector('.rb-search-in');
     st.parts.searchX = page.querySelector('.rb-search-x');
     st.parts.search.value = st.prefs.ticket;
@@ -343,9 +353,10 @@
   }
 
   // renderBar draws the filters as the store keeps them, the team chips with what each brings, when
-  // the list was fetched, and Refresh.
+  // the list was fetched, Add Slack PRs while the profile has it, and Refresh.
   function renderBar() {
     const p = st.prefs, a = st.answer;
+    st.parts.addslack.classList.toggle('hidden', !slackOn());
     const noJira = !!a && a.jira === false; // no parents nor epics read
     for (const b of st.parts.bar.querySelectorAll('.rb-opt')) {
       b.setAttribute('aria-pressed', String(p[b.dataset.rb] === b.dataset.v));
@@ -442,7 +453,8 @@
   }
 
   // cardHTML is a card: its summary (a lone PR's title), its team and authors, a row per PR, then its
-  // key (repo#n) with its oldest PR's age, or when it merged, and its actions.
+  // key (repo#n) with its oldest PR's age, or when it merged, the Slack message its PRs came from, and
+  // its actions.
   function cardHTML(c, a, now) {
     const title = c.summary || c.name, busy = st.busy.get(c.id) || '';
     const meta = [c.team && (c.team.name || c.team.id), c.authors.join(', ')].filter(Boolean).join(' · ');
@@ -457,12 +469,13 @@
       `${busy === 'run' ? '<span class="spin"></span>' : ICON.run}<span class="bd-label">Run reviewer</span></button>` : '';
     const lane = id => (u.LANES.find(l => l.id === id) || {}).name || id;
     const moved = c.placed ? `<span class="rb-moved" title="${h(`You moved it here; it goes back to ${lane(c.auto)} once a PR of it changes, or with Return to ${lane(c.auto)} in its menu`)}">moved</span>` : '';
+    const slack = c.slack ? `<a class="rb-slack" href="${h(c.slack)}" target="_blank" rel="noopener" title="Open the Slack message its PRs came from" aria-label="Open the Slack message">${ICON.slack}<span>Slack</span></a>` : '';
     const drags = c.lane !== 'merged' && !c.gone;
     return `<article class="bcard rb-card${c.gone ? ' rb-gone' : ''}${c.placed ? ' rb-placed' : ''}" data-id="rb:${h(c.id)}" data-lane="${c.lane}" tabindex="0" draggable="${drags}" aria-label="${h(`${c.name}: ${title}${c.gone ? ', removed' : ''}${c.placed ? ', moved here by hand' : ''}`)}">` +
       `<button type="button" class="bc-more" data-rb="menu" title="${h(c.gone ? 'Open on GitHub, copy the links, restore to the review board' : 'Open on GitHub, copy the links, keep on or remove from the review board')}" aria-label="${h(`${c.name}'s menu`)}">${ICON.more}</button>` +
       `<div class="bc-title" title="${h(title)}">${h(title)}</div>${meta ? `<div class="bc-meta" title="${h(meta)}">${h(meta)}</div>` : ''}` +
       `<ul class="rb-prs">${c.prs.map(pr => prHTML(pr, now, c)).join('')}</ul>` +
-      `<div class="bc-foot"><span class="bc-id"><span class="bc-key" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${when}${moved}</span>` +
+      `<div class="bc-foot"><span class="bc-id"><span class="bc-key" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${when}${moved}${slack}</span>` +
       `<span class="bc-marks">${run}${open}</span></div></article>`;
   }
 
@@ -536,6 +549,7 @@
   const ACTIONS = {
     refresh: () => refresh(),
     add: () => addPRs(),
+    'add-slack': () => addFromSlack(),
     retry: () => load(),
     clear: () => { setPrefs({ ticket: '' }); st.parts.search.value = ''; st.parts.search.focus(); },
     'show-all': () => { clearFilters(); st.parts.lanes.focus({ preventScroll: true }); },
@@ -594,8 +608,9 @@
 
   // cardMenu is a card's menu: its space's Open or Open review workspace, Start review…, Run reviewer,
   // Move to ▸ each lane it can go to and Return to the lane GitHub puts it in once moved, each PR on
-  // GitHub, Copy links, then Keep on review board for a card a team chip brings, and Remove from
-  // review board, or Restore to review board for one removed.
+  // GitHub, Copy links, Open Slack Message for a card of a Slack message, then Keep on review board for
+  // a card a team chip brings, and Remove from review board, or Restore to review board for one
+  // removed.
   function cardMenu(c, anchor) {
     if (!CB.menu || typeof CB.menu.openAt !== 'function') return;
     const gh = pr => () => { window.open(pr.url, '_blank', 'noopener'); };
@@ -612,6 +627,7 @@
       c.prs.length === 1 ? { label: `Open ${ref(c.prs[0])} on GitHub`, action: gh(c.prs[0]) }
         : { label: 'Open on GitHub', items: c.prs.map(pr => ({ label: ref(pr), action: gh(pr) })) },
       { label: c.prs.length === 1 ? 'Copy Link' : 'Copy Links', action: () => copyLinks(c) },
+      { label: 'Open Slack Message', hidden: !c.slack, action: () => { window.open(c.slack, '_blank', 'noopener'); } },
       '-',
       { label: 'Keep on Review Board', hidden: c.gone || u.trackState(c, { tracked: st.tracked }) !== 'team', action: () => keepOn(c) },
       c.gone ? { label: 'Restore to Review Board', action: () => restore(c) } : { label: 'Remove from Review Board', action: () => remove(c) },
@@ -791,7 +807,8 @@
   const modalShown = () => [...document.querySelectorAll('.modal')].some(m => m.getClientRects().length > 0);
 
   // addPasted puts the PRs a pasted message links on the board as one card (reviewboardutil.addPaste),
-  // has GET /api/prs/reviews/extra read those the list has not, and says what it added.
+  // its Slack link with it for one Add Slack PRs read, has GET /api/prs/reviews/extra read those the
+  // list has not, and says what it added.
   function addPasted(p) {
     keepPasted(u.addPaste(st.pasted, p));
     st.extra.at = 0;
@@ -802,15 +819,17 @@
   }
 
   // onPaste fills Add PRs… with a message pasted on the board, outside a text box or a dialog, that
-  // links PRs; other text is left be.
+  // links PRs, and Add Slack PRs… with a Slack message's link while the profile has it; other text is
+  // left be.
   function onPaste(e) {
     if (!shown() || modalShown()) return;
     const t = e.target;
     if (t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-    if (!u.pasteOf(text)) return;
+    const slack = slackOn() ? u.slackLinkOf(text) : '';
+    if (!slack && !u.pasteOf(text)) return;
     e.preventDefault();
-    addPRs(text);
+    if (slack) addFromSlack(slack); else addPRs(text);
   }
 
   // startPasted starts the review of a pasted message's PRs, as Start review does for their card.
@@ -870,6 +889,92 @@
     if (text && !ok.disabled) ok.focus(); else box.focus();
   }
 
+  // addFromSlack shows Add Slack PRs…: a box for a Slack message's link (link, a paste's) and what it
+  // makes of it. Add has the server read the message (POST /api/reviews/slack), which takes a while,
+  // and starts its card as Add PRs… does a pasted message's (reviewboardutil.pasteOf), keeping the
+  // link; Add & Start Review that and its review (⌘Enter). Enter in the box is Add. Why a read failed
+  // shows in the dialog, which stays; closed meanwhile, the answer is dropped. Once read, the message
+  // gets the looking reaction (lookAt). It shows the board in Review mode first.
+  function addFromSlack(link = '') {
+    if (CB.ws && typeof CB.ws.showDashboard === 'function') CB.ws.showDashboard();
+    if (CB.dash && typeof CB.dash.setBoardMode === 'function') CB.dash.setBoardMode(u.REVIEW);
+    document.querySelector('.modal.rb-slackadd')?.remove();
+    const back = document.getElementById('modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-new rb-slackadd';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-labelledby', 'rbSlackHead');
+    m.innerHTML = '<div class="form"><h2 id="rbSlackHead">Add Slack PRs to the Review Board</h2>' +
+      '<label for="rbSlackLink">Slack message link</label>' +
+      '<input id="rbSlackLink" class="rb-slack-link" type="url" spellcheck="false" autocomplete="off" placeholder="https://WORKSPACE.slack.com/archives/C0123ABCD/p1700000000123456">' +
+      '<div class="dn-hint rb-slack-read" aria-live="polite"></div>' +
+      '<div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn add" disabled>Add</button>' +
+      `<button type="button" class="btn primary ok" disabled title="${h('Add its card, then open Open Review Workspace with its PRs, which runs the reviewer as it opens unless unticked')}">Add &amp; Start Review</button></div></div>`;
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [box, read, ok, addOnly] = ['.rb-slack-link', '.rb-slack-read', '.ok', '.add'].map(sel => m.querySelector(sel));
+    let busy = false, failed = '';
+    const close = () => {
+      m.remove();
+      if (!modalShown()) { back.classList.add('hidden'); back.onclick = null; }
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    const show = () => {
+      const l = u.slackLinkOf(box.value);
+      ok.disabled = addOnly.disabled = !l || busy;
+      box.disabled = busy;
+      read.dataset.tone = failed && !busy ? 'bad' : '';
+      read.innerHTML = busy ? '<span class="spin"></span>Reading the message in Slack…'
+        : failed ? h(failed)
+          : !box.value.trim() ? 'Paste the link of a Slack message announcing pull requests (Copy link on the message): Claude reads it through your Slack tools, its card keeps the link, and the message gets a reaction to say you are looking.'
+            : !l ? 'It is not a Slack message\'s link.' : 'Add reads the message in Slack.';
+      return l;
+    };
+    const add = async start => {
+      const l = show();
+      if (!l || busy) return;
+      busy = true;
+      failed = '';
+      show();
+      const r = await request('reviews/slack', { link: l });
+      if (!m.isConnected) return;
+      busy = false;
+      const p = r.ok && r.json && typeof r.json.text === 'string' ? u.pasteOf(r.json.text) : null;
+      if (!p) {
+        failed = r.ok ? 'The message links no pull request on GitHub.' : `Cannot read the message: ${(r.json && r.json.error) || r.text}`;
+        show();
+        box.focus();
+        return;
+      }
+      close();
+      addPasted({ ...p, slack: r.json.link });
+      if (start) startPasted(p);
+      if (r.json.react) lookAt(r.json.link);
+    };
+    box.addEventListener('input', () => { failed = ''; show(); });
+    ok.onclick = () => add(true);
+    addOnly.onclick = () => add(false);
+    m.querySelector('.cancel').onclick = close;
+    back.onclick = close;
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(true); }
+      else if (e.key === 'Enter' && e.target === box) { e.preventDefault(); add(false); }
+    });
+    box.value = link;
+    show();
+    if (link && !ok.disabled) ok.focus(); else box.focus();
+  }
+
+  // lookAt adds the looking reaction to a Slack message the board read (POST /api/reviews/slack/react),
+  // saying in a toast when it could not; the card stays whatever becomes of it.
+  async function lookAt(link) {
+    const r = await request('reviews/slack/react', { link });
+    if (!r.ok) toast(`The card is on the board, but ${(r.json && r.json.error) || r.text}`, 8000);
+  }
+
   // refresh fetches the list from GitHub anew (?fresh=1) and reads the spaces again.
   function refresh() {
     mount();
@@ -897,6 +1002,7 @@
   document.addEventListener('paste', onPaste);
 
   // refresh() fetches the list anew and reads the spaces; focusFilter() takes the search box (/);
-  // marks() is the ask spaces read last; addPRs() shows Add PRs…
-  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, addPRs };
+  // marks() is the ask spaces read last; addPRs() shows Add PRs…, addFromSlack() Add Slack PRs…;
+  // slackOn() reports whether the profile has Add Slack PRs.
+  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, addPRs, addFromSlack, slackOn };
 })();

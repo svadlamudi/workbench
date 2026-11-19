@@ -38,6 +38,25 @@
     here: () => has(CB.wsTree, 'folded') && !CB.wsTree.folded(),
     run: () => { if (CB.wsTree.folded()) CB.wsTree.toggle(); },
   });
+  // The Tree's and the Grid's tabs (CB.ws.scope): each shows the way to the workspaces with its tab
+  // picked, the Tree unfolded or the Grid over the window.
+  const SCOPES = [
+    ['work', 'Workspaces: Work', 'Every workspace but the review spaces, in the Tree or the Grid', ['work', 'tickets', 'implementation']],
+    ['reviews', 'Workspaces: Reviews', 'The review spaces, by their PRs\' author, in the Tree or the Grid', ['reviews', 'review spaces', 'authors', 'pull requests']],
+    ['all', 'Workspaces: All', 'The work, then the review spaces by author, in the Tree or the Grid', ['all', 'everything', 'combined']],
+  ];
+  for (const [scope, title, subtitle, keywords] of SCOPES) {
+    register({
+      id: 'ws.scope.' + scope, title, subtitle, section: 'Places', icon: scope === 'reviews' ? 'pr' : 'view', verb: 'Show', keywords: ['workspaces', 'tab', 'tree', 'grid', ...keywords],
+      when: () => has(CB.ws, 'setScope') && has(CB.ws, 'nav') && (CB.ws.nav() === 'tree' ? has(CB.wsTree, 'toggle') : CB.ws.nav() === 'grid' && has(CB.overview, 'show')),
+      here: () => CB.ws.scope() === scope && (CB.ws.nav() === 'tree' ? !CB.wsTree.folded() : !!CB.overview.view()),
+      run: () => {
+        CB.ws.setScope(scope);
+        if (CB.ws.nav() === 'grid') CB.overview.show();
+        else if (CB.wsTree.folded()) CB.wsTree.toggle();
+      },
+    });
+  }
   const VIEWS = [
     ['today', 'Today', 'T', 'today', 'Dashboard: your day, who waits on you and your list', { board: 85, queue: 85 }],
     ['board', 'Board', 'B', 'board', 'Dashboard: the tickets and their sessions', { today: 85, queue: 85 }],
@@ -74,7 +93,8 @@
     });
   }
 
-  // the review board's own: fetch the pull requests from GitHub again, as its Refresh does, and Add PRs…
+  // the review board's own: fetch the pull requests from GitHub again, as its Refresh does, Add PRs…, and
+  // Add Slack PRs… while the profile has it
   register({
     id: 'reviewboard.refresh', title: 'Refresh the Review Board', subtitle: 'Fetch the pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review', 'reviews'],
     when: () => has(CB.reviewBoard, 'refresh') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
@@ -91,6 +111,13 @@
     origins: ['board'],
     run: () => CB.reviewBoard.addPRs(),
   });
+  register({
+    id: 'reviewboard.addslack', title: 'Add Slack PRs to the Review Board…', subtitle: 'Start a card from a Slack message announcing PRs, by its link, and its review; the message gets a reaction', icon: 'pr',
+    keywords: ['pull requests', 'github', 'review', 'slack', 'link', 'message'],
+    when: () => has(CB.reviewBoard, 'addFromSlack') && has(CB.reviewBoard, 'slackOn') && CB.reviewBoard.slackOn() && has(CB.dash, 'setBoardMode'),
+    origins: ['board'],
+    run: () => CB.reviewBoard.addFromSlack(),
+  });
 
   // ---- the workspace's sidebar views (the tool strip)
 
@@ -103,6 +130,15 @@
     id: 'view.changes', title: 'Changes', verb: 'Show', subtitle: 'Sidebar: the changed files by repo, and the review', section: 'Places', icon: 'changes', keys: 'Alt+0', keywords: ['diff', 'review', 'sidebar'],
     when: ctx => has(CB.views, 'show') && beside(ctx), origins: ['editor'], suggest: { editor: 88 },
     run: () => CB.views.show('changes', { focus: true }),
+  });
+  // the Changes view's Comments chip: the changed files with comments alone, or every file again
+  const commentsOn = () => has(CB.commentsFilter, 'on') && CB.commentsFilter.on();
+  register({
+    id: 'changes.comments', title: () => (commentsOn() ? 'Show Every Changed File' : 'Show Only Files with Comments'),
+    subtitle: () => (commentsOn() ? 'Changes view: the Comments chip off' : 'Changes view: the files with open comments, each opening at its first'),
+    icon: 'changes', keywords: ['comments', 'filter', 'chip', 'review', 'diff', 'threads', 'all files'],
+    when: ctx => has(CB.commentsFilter, 'toggle') && beside(ctx) && CB.commentsFilter.offered(), origins: ['editor'],
+    run: () => CB.commentsFilter.toggle(),
   });
 
   // ---- the right panel's tools

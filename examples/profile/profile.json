@@ -64,6 +64,10 @@
     "review_file": "worker/server.go",
     "custom_field": "customfield_12345"
   },
+  "slack": {
+    "read_tools": ["mcp__claude_ai_Slack__slack_read_thread", "mcp__claude_ai_Slack__slack_read_channel"],
+    "react_tool": "mcp__claude_ai_Slack__slack_add_reaction"
+  },
   "texts": {
     "ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs"
   }

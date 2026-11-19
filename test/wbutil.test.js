@@ -258,6 +258,26 @@ test('lists the rows of the Changes view, without the files of collapsed headers
   assert.strictEqual(rows.find(r => r.key === 'r:web').open, false);
 });
 
+test('the Comments chip keeps the files with comments and the groups left with any, counting those', () => {
+  const kept = w.onlyFiles(groups, f => f.rel !== 'api/a.go');
+  assert.deepStrictEqual(kept.map(g => [g.repo, g.count, g.tracked.map(f => f.rel), g.untracked.map(f => f.rel)]), [['api', 1, [], ['api/n.txt']], ['web', 1, ['web/b.go'], []]]);
+  assert.deepStrictEqual(keys(w.changeRows(kept, new Set())), ['r:api', 's:unversioned:api', 'f:/w/api/n.txt', 'r:web', 's:changes:web', 'f:/w/web/b.go'], 'a section left empty goes');
+  assert.deepStrictEqual(w.onlyFiles(groups, f => f.rel === 'web/b.go').map(g => g.repo), ['web'], 'a repo left empty goes');
+  assert.deepStrictEqual(w.onlyFiles(groups, () => false), []);
+  assert.strictEqual(groups[0].count, 2, 'the groups given are left as they were');
+  const gone = w.groupChanges({ base: 'main', files: [], deleted: [{ repo: 'api', rel: 'api/old.go', path: '/w/api/old.go' }] });
+  assert.deepStrictEqual(w.onlyFiles(gone, f => f.rel === 'api/old.go').map(g => g.deleted.length), [1], 'a deleted file keeps its comments too');
+});
+
+test('the Comments chip says what it counts, and how to show every file again', () => {
+  assert.deepStrictEqual(w.commentsChip(3), { text: 'Comments 3', hidden: false, title: 'Show only the 3 files with open comments (drafts, sent and outdated ones, not resolved)' });
+  assert.deepStrictEqual(w.commentsChip(1, { on: true, github: true }), { text: 'Comments 1', hidden: false,
+    title: 'Showing only the 1 file with open comments (drafts, sent and outdated ones, not resolved; unresolved GitHub threads too): click, or Esc in the list, to show every file' });
+  assert.strictEqual(w.commentsChip(2, { round: true }).title, 'Show only the 2 files with comments sent with these rounds');
+  assert.strictEqual(w.commentsChip(1200).text, 'Comments 1,200');
+  assert.strictEqual(w.commentsChip(0).hidden, true, 'no file with comments: no chip');
+});
+
 test('a header stands for every file under it', () => {
   assert.deepStrictEqual(w.filesUnder(groups, 'r:api'), ['/w/api/a.go', '/w/api/n.txt']);
   assert.deepStrictEqual(w.filesUnder(groups, 's:unversioned:api'), ['/w/api/n.txt']);

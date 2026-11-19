@@ -6,9 +6,11 @@
 // A card per open workspace (the tabs the strip would show) tells what it was asked (its ticket's
 // title, its task's, else its Claude session's), where it is at (its sessions, its lane, Next), its
 // group, PRs, changed files and last activity; those waiting on you come first, and a filter and the
-// status chips narrow them. Its Group by button (CB.ws.groupBy, which the Tabs and the Tree follow
-// too) sections them by the user's groups, while there are any, or by Jira epic, then No epic and
-// Other, a sub-task's card after its story's and naming it. A click opens the workspace; its ✕ (or a middle-click) closes it, its
+// status chips narrow them. The tabs Work, Reviews and All (CB.ws.scope, which the Tree shares) show
+// the work, the review spaces or both. Its Group by button (CB.ws.groupBy, which the Tabs and the
+// Tree follow too) sections the work by the user's groups, while there are any, or by Jira epic, then
+// No epic and Other, a sub-task's card after its story's and naming it; the review spaces go by their
+// PRs' author (overviewutil.authorSections), after the work under All. A click opens the workspace; its ✕ (or a middle-click) closes it, its
 // sessions running on, as closing a tab does; the + menu's Open Workspace brings it back.
 // overviewutil computes the cards; CB.overview.cards() gives them to the Workspaces button's badge
 // and the Tree (wstree.js) too.
@@ -32,7 +34,7 @@
   let holding = false; // a close from the Grid is on its way: the tab it shows instead leaves the Grid
   let text = '';       // the filter's words
   let filter = 'all';  // the status filter (overviewutil.FILTERS)
-  let lastBody = '', lastChips = '', tickTimer = 0, was = null;
+  let lastBody = '', lastChips = '', lastScopes = '', tickTimer = 0, was = null;
   const inerted = new Map(); // what showing the Grid made inert, and whether it was before
 
   el.tabIndex = -1;
@@ -43,6 +45,7 @@
   el.innerHTML = `<div class="ov-sheet">
       <div class="ov-head">
         <div class="ov-title">${ICON_GRID}<span>Workspaces</span></div>
+        <div class="ov-scopes ws-scopes" role="tablist" aria-label="Which workspaces"></div>
         <input class="ov-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /">
         <div class="ov-chips"></div>
         <button class="ov-by" data-menu></button>
@@ -51,9 +54,10 @@
       </div>
       <div class="ov-body"></div>
     </div>`;
-  const sheet = $('.ov-sheet', el), body = $('.ov-body', el), input = $('.ov-filter', el), chips = $('.ov-chips', el), byBtn = $('.ov-by', el);
+  const sheet = $('.ov-sheet', el), body = $('.ov-body', el), input = $('.ov-filter', el), chips = $('.ov-chips', el), byBtn = $('.ov-by', el), scopesEl = $('.ov-scopes', el);
   const BY = { groups: { label: 'Groups', name: 'My groups', sub: 'Drag workspaces into them' }, epic: { label: 'Epics', name: 'Epic', sub: 'From Jira, sub-tasks under their story' } };
   const by = () => (CB.ws && CB.ws.groupBy() === 'epic' ? 'epic' : 'groups');
+  const scope = () => (CB.ws ? CB.ws.scope() : U.SCOPE_DEFAULT);
 
   // ---- data
 
@@ -80,13 +84,15 @@
 
   function render() {
     if (!open || !CB.ws) return;
-    const all = cards();
-    const n = U.tally(all, text);
+    const all = cards(), at = scope(), { work, reviews } = U.byScope(all, at);
+    const scopesHTML = U.SCOPES.map(x => `<button class="ws-scope" role="tab" data-scope="${x.id}" aria-selected="${x.id === at}" title="${esc(x.tip)}">${esc(x.name)}<span class="ws-scount">${U.scopeCounts(all)[x.id]}</span></button>`).join('');
+    if (scopesHTML !== lastScopes) scopesEl.innerHTML = lastScopes = scopesHTML;
+    const n = U.tally([...work, ...reviews], text);
     const chipsHTML = U.FILTERS.map(f => `<button class="ov-chip${f.id === filter ? ' on' : ''}" data-filter="${f.id}"${f.id === 'you' && n.you ? ' data-hot' : ''}>${esc(f.name)}<span>${n[f.id]}</span></button>`).join('');
     if (chipsHTML !== lastChips) chips.innerHTML = lastChips = chipsHTML;
     byBtn.textContent = `${BY[by()].label} ▾`;
     byBtn.title = `Grouped by ${BY[by()].name.toLowerCase()}: pick how to group the workspaces`;
-    const html = gridHTML(all);
+    const html = gridHTML(work, reviews, all.length);
     if (html === lastBody) return;
     const f = document.activeElement && body.contains(document.activeElement) && document.activeElement.closest('.ov-card');
     const focusPath = f ? f.dataset.path : null;
@@ -116,26 +122,40 @@
       + '</div>';
   }
 
-  function gridHTML(all) {
-    if (!all.length) return emptyHTML('No open workspaces', 'Open one, or start a ticket session, from the + in the strip.');
-    const shown = all.filter(c => U.match(c, text, filter));
-    if (!shown.length) return emptyHTML('No workspace matches', 'Clear the filter, or pick All.');
+  // gridHTML is the cards of the tab picked (overviewutil.byScope) the filters keep: the work's, in
+  // its sections or in one grid, then the review spaces' by author, under a Reviews line after work.
+  // open is how many workspaces are open, in any tab.
+  function gridHTML(work, reviews, open) {
+    if (!open) return emptyHTML('No open workspaces', 'Open one, or start a ticket session, from the + in the strip.');
+    if (!work.length && !reviews.length) {
+      return scope() === 'reviews' ? emptyHTML('No open review spaces', 'Start Review on a card of the Review board opens one.')
+        : emptyHTML('No open workspaces here', 'Pick All, or open one from the + in the strip.');
+    }
+    const keep = c => U.match(c, text, filter);
+    const shownWork = work.filter(keep), shownReviews = reviews.filter(keep);
+    if (!shownWork.length && !shownReviews.length) return emptyHTML('No workspace matches', 'Clear the filter, or pick All.');
     const here = CB.ws.current();
-    const secs = sectionsOf(shown);
-    if (!secs) return `<div class="ov-grid">${U.sort(shown).map(c => cardHTML(c, c.path === here)).join('')}</div>`;
-    return secs.map(s => {
-      const need = s.summary.find(x => x.tone === 'waiting');
-      const e = s.epic;
-      const gc = e ? ` style="--gc: ${esc(e.color)}"` : s.color ? ` data-gc="${esc(s.color)}"` : '';
-      const head = `<div class="ov-shead">${gc ? '<i></i>' : ''}`
-        + (e ? `<button class="ov-skey" data-act="epic" data-key="${esc(e.key)}" title="${esc(`Epic ${e.key}${e.status ? ` (${e.status})` : ''}: its details and children, over the board`)}">${esc(s.name)}</button>` : `<span class="ov-sname">${esc(s.name)}</span>`)
-        + (s.title ? `<span class="ov-stitle">${esc(s.title)}</span>` : '')
-        + `<span class="ov-scount">${plural(s.cards.length, 'workspace')}</span>`
-        + (need ? `<span class="ov-sneed">${esc(need.text)}</span>` : '')
-        + (e && e.progress ? `<span class="ov-sprog" title="${esc(e.progress.tip)}"><span style="width:${e.progress.pct}%"></span></span><span class="ov-scount">${esc(e.progress.text)} done</span>` : '')
-        + '</div>';
-      return `<section class="ov-sec${s.group || e ? '' : ' loose'}"${gc}>${head}<div class="ov-grid">${s.items.map(i => cardHTML(i.card, i.card.path === here, i.depth > 0)).join('')}</div></section>`;
-    }).join('');
+    const secs = shownWork.length ? sectionsOf(shownWork) : [];
+    const workHTML = secs ? secs.map(s => sectionHTML(s, here)).join('') : `<div class="ov-grid">${U.sort(shownWork).map(c => cardHTML(c, c.path === here)).join('')}</div>`;
+    const authors = U.authorSections(shownReviews);
+    const reviewsHTML = authors.length ? (workHTML ? '<div class="ov-divider" role="presentation">Reviews</div>' : '') + authors.map(s => sectionHTML(s, here)).join('') : '';
+    return workHTML + reviewsHTML;
+  }
+
+  // sectionHTML is a section of cards: its head (an epic's key, else its name; its title, how many,
+  // who needs you, an epic's children done) and its grid.
+  function sectionHTML(s, here) {
+    const need = s.summary.find(x => x.tone === 'waiting');
+    const e = s.epic;
+    const gc = e ? ` style="--gc: ${esc(e.color)}"` : s.color ? ` data-gc="${esc(s.color)}"` : '';
+    const head = `<div class="ov-shead">${gc ? '<i></i>' : ''}`
+      + (e ? `<button class="ov-skey" data-act="epic" data-key="${esc(e.key)}" title="${esc(`Epic ${e.key}${e.status ? ` (${e.status})` : ''}: its details and children, over the board`)}">${esc(s.name)}</button>` : `<span class="ov-sname">${esc(s.name)}</span>`)
+      + (s.title ? `<span class="ov-stitle">${esc(s.title)}</span>` : '')
+      + `<span class="ov-scount">${plural(s.cards.length, 'workspace')}</span>`
+      + (need ? `<span class="ov-sneed">${esc(need.text)}</span>` : '')
+      + (e && e.progress ? `<span class="ov-sprog" title="${esc(e.progress.tip)}"><span style="width:${e.progress.pct}%"></span></span><span class="ov-scount">${esc(e.progress.text)} done</span>` : '')
+      + '</div>';
+    return `<section class="ov-sec${s.group || e || s.author ? '' : ' loose'}${String(s.id).startsWith('a:') ? ' author' : ''}"${gc}>${head}<div class="ov-grid">${s.items.map(i => cardHTML(i.card, i.card.path === here, i.depth > 0)).join('')}</div></section>`;
   }
 
   // sectionsOf are the Grid's sections of the cards shown, as the Tree has them: by epic
@@ -186,6 +206,10 @@
     })));
   }
   byBtn.addEventListener('click', () => byMenu(byBtn));
+  scopesEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-scope]');
+    if (b) CB.ws.setScope(b.dataset.scope);
+  });
 
   el.addEventListener('mousedown', e => { if (e.target === el && e.button === 0) { e.preventDefault(); hide(); } }); // beside the sheet
   $('.ov-close', el).addEventListener('click', () => hide());
@@ -314,7 +338,7 @@
     emit('overview', { open: false });
   }
 
-  for (const ev of ['dashboard', 'projects', 'ws-groups', 'ws-groupby', 'ws-epics', 'askspaces', 'changes']) CB.on(ev, () => { if (open) render(); });
+  for (const ev of ['dashboard', 'projects', 'ws-groups', 'ws-groupby', 'ws-epics', 'ws-scope', 'askspaces', 'changes']) CB.on(ev, () => { if (open) render(); });
   document.addEventListener('visibilitychange', () => { if (open && !document.hidden) { render(); tick(); } });
 
   CB.overview = {
@@ -325,7 +349,11 @@
     view: () => (open ? 'grid' : null),
     // cards are overviewutil's cards of every workspace, as the Grid shows them
     cards,
-    // order is the paths of the cards in the Grid's order, unfiltered
-    order: () => { const cs = cards(), secs = CB.ws ? sectionsOf(cs) : null; return secs ? secs.flatMap(s => s.items.map(i => i.card.path)) : U.sort(cs).map(c => c.path); },
+    // order is the paths of the cards in the Grid's order in the tab picked, unfiltered
+    order() {
+      const { work, reviews } = U.byScope(cards(), scope()), secs = CB.ws ? sectionsOf(work) : null;
+      const first = secs ? secs.flatMap(s => s.items.map(i => i.card.path)) : U.sort(work).map(c => c.path);
+      return [...first, ...U.authorSections(reviews).flatMap(s => s.cards.map(c => c.path))];
+    },
   };
 })();

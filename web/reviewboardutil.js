@@ -8,7 +8,8 @@
 // holds (extraAsk, what GET /api/prs/reviews/extra is asked after), a ticket's or a parent's, and in rows by epic or team (rowsOf), what the team chips count (chipCounts) and the bar says of what the filters hide
 // (narrowed, hiddenCount), what Keep on review board, Remove from review board and Restore keep
 // (track, untrack, removal, restore, pruneTracked, trackState), the groups pasted messages start
-// (pasteOf, addPaste, unpaste, prunePasted, pasteMark), whether anyone reviewed a PR (reviewed, the
+// (pasteOf, addPaste, unpaste, prunePasted, pasteMark) and the Slack links Add Slack PRs takes
+// (slackLinkOf), whether anyone reviewed a PR (reviewed, the
 // bar's Unreviewed), the cards moved by hand (dropRule, place, unplace, placedOf, prunePlaced), what
 // Start review asks for (startRequest, ntKeyOf), and the words of a card (mergedText, spaceTip,
 // linksText). No DOM or reviewboard.js state, so the node tests load
@@ -110,7 +111,7 @@ const reviewboardutil = (() => {
   // cardOf is a card from a group (reviewsutil.groupsOf): its open PRs each with its lane and why it
   // shows, its merged PRs after them, newest first; its lane, the first of PRECEDENCE its open PRs
   // have, Merged without any (auto), unless you moved it (placed: placedLane); the space its Open shows
-  // and the review space Run reviewer runs in.
+  // and the review space Run reviewer runs in; the Slack message its PRs came from (slack), '' for none.
   function cardOf(g, merged, spaces, ctx) {
     const gone = pr => ru.dismissed(pr, ctx.kept);
     const open = g.prs.map(pr => { const held = heldBy(pr, spaces); return { ...pr, state: prLane(pr, held), by: shownBy(pr, ctx), gone: gone(pr) }; });
@@ -127,6 +128,7 @@ const reviewboardutil = (() => {
       created, prs, lane, auto, placed: !!moved, merged: done.length ? mergedAt(done[0]) : '', gone: prs.every(p => p.gone),
       space: space ? { path: space.path, kind: space.kind } : null,
       review: space && space.kind === 'review' ? space.path : '',
+      slack: str(prs.map(p => p.groupSlack).find(Boolean)),
     };
   }
 
@@ -355,23 +357,27 @@ const reviewboardutil = (() => {
     return { key, title, urls };
   }
 
-  // pastedOf is the pasted messages as the store keeps them (reviews.pasted): [{key, title, urls, at}],
-  // those linking no PR left out.
-  const pastedOf = stored => list(stored).filter(g => g && list(g.urls).some(str))
-    .map(g => ({ key: upper(g.key), title: str(g.title), urls: list(g.urls).map(str).filter(Boolean), at: str(g.at) }));
+  // pastedOf is the pasted messages as the store keeps them (reviews.pasted): [{key, title, urls, at,
+  // slack?}], slack the link of the Slack message Add Slack PRs read it from; those linking no PR left
+  // out.
+  const pastedOf = stored => list(stored).filter(g => g && list(g.urls).some(str)).map(g => {
+    const slack = slackLinkOf(g.slack);
+    return { key: upper(g.key), title: str(g.title), urls: list(g.urls).map(str).filter(Boolean), at: str(g.at), ...(slack ? { slack } : {}) };
+  });
   const pasteId = g => g.key || normURL(g.urls[0]);
   // pastedLinks are the links of the pasted messages, normalized.
   const pastedLinks = pasted => new Set(pastedOf(pasted).flatMap(g => g.urls.map(normURL)));
 
   // addPaste is the pasted messages with p's added: joined to the one of its key (its title p's when
-  // it has one), else one of its own; a link pasted before leaves its old message, one left with
-  // none goes.
+  // it has one, and its Slack link), else one of its own; a link pasted before leaves its old message,
+  // one left with none goes.
   function addPaste(pasted, p, now = Date.now()) {
     const all = pastedOf(pasted), id = pasteId(p), mine = new Set(p.urls.map(normURL));
     const old = all.find(g => pasteId(g) === id);
     const rest = all.filter(g => g !== old).map(g => ({ ...g, urls: g.urls.filter(x => !mine.has(normURL(x))) })).filter(g => g.urls.length);
     const urls = [...(old ? old.urls.filter(x => !mine.has(normURL(x))) : []), ...p.urls];
-    return [...rest, { key: upper(p.key), title: str(p.title) || (old ? old.title : ''), urls, at: new Date(now).toISOString() }];
+    const slack = slackLinkOf(p.slack) || (old && old.slack) || '';
+    return [...rest, { key: upper(p.key), title: str(p.title) || (old ? old.title : ''), urls, at: new Date(now).toISOString(), ...(slack ? { slack } : {}) }];
   }
 
   // unpaste is the pasted messages without the links of prs, one left with none gone.
@@ -389,14 +395,32 @@ const reviewboardutil = (() => {
   }
 
   // pasteMark marks a PR a pasted message links (pasted), and puts it in that message's group: its
-  // key's, else one of the message's own.
+  // key's, else one of the message's own; groupSlack is the message's Slack link, when it has one.
   function pasteMark(pasted) {
     const by = new Map();
     for (const g of pastedOf(pasted)) for (const x of g.urls) by.set(normURL(x), g);
     return pr => {
       const g = pr && by.get(normURL(pr.url));
-      return g ? { ...pr, pasted: true, group: g.key || 'paste:' + pasteId(g), groupKey: g.key, groupTitle: g.title } : pr;
+      return g ? { ...pr, pasted: true, group: g.key || 'paste:' + pasteId(g), groupKey: g.key, groupTitle: g.title, ...(g.slack ? { groupSlack: g.slack } : {}) } : pr;
     };
+  }
+
+  // SLACK_PATH is the path of a Slack message's permalink: its channel, then p and its timestamp's
+  // digits, the dot left out; THREAD_TS a reply's thread's timestamp.
+  const SLACK_PATH = /^\/archives\/([A-Z0-9]{2,30})\/p([0-9]{7,20})\/?$/, THREAD_TS = /^[0-9]{1,14}\.[0-9]{1,6}$/;
+
+  // slackLinkOf is a Slack message's link as Workbench spells it, as the server reads one
+  // (reviewslack.go's slackLinkOf): https on a workspace's host, the message's path, and a reply's
+  // thread_ts with its channel; '' for any other text.
+  function slackLinkOf(text) {
+    let u;
+    try { u = new URL(str(text).trim()); } catch { return ''; }
+    const m = u.pathname.match(SLACK_PATH), host = u.hostname.toLowerCase();
+    if (u.protocol !== 'https:' || u.username || u.password || u.port || !/^([a-z0-9][a-z0-9-]*\.)+slack\.com$/.test(host) || !m) return '';
+    const link = `https://${host}/archives/${m[1]}/p${m[2]}`, ts = `${m[2].slice(0, -6)}.${m[2].slice(-6)}`;
+    const thread = u.searchParams.get('thread_ts') || '';
+    if (!thread || thread === ts) return link;
+    return THREAD_TS.test(thread) ? `${link}?thread_ts=${thread}&cid=${m[1]}` : '';
   }
 
   // ---- cards moved by hand
@@ -499,7 +523,7 @@ const reviewboardutil = (() => {
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
-    reviewed, pasteOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark,
+    reviewed, pasteOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
     MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, ntKeyOf,
   };
 })();

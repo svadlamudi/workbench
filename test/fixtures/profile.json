@@ -11,7 +11,8 @@
     "epicLink": true,
     "jiraRest": true,
     "clones": true,
-    "autoWalkthrough": true
+    "autoWalkthrough": true,
+    "slack": true
   },
   "shell": "sh",
   "tool": "tix",

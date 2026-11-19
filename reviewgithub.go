@@ -27,7 +27,8 @@ package main
 //     nor a comment. A draft posted is resolved in Workbench, the review's address kept with it
 //     (github), so that it leaves the drafts and no round to an agent carries it. It answers {workspace,
 //     results: [{url, ok, review_url?, event, posted, folded, error?}]} in the space's order, 200
-//     whatever became of each PR.
+//     whatever became of each PR. A review posted with comments reacts to the Slack messages the
+//     review board read its PR from (reviewslack.go).
 //
 // Both answer 400 {error} outside a review space and, the POST, for ids that are no drafts on code of
 // the space's PRs, a review of a PR the space lacks or of an event GitHub has no word for; 409
@@ -266,6 +267,7 @@ func (rv *reviews) handleGitHubPost(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Results[i] = res
 	}
+	slackOf(rv.s).noteReviews(out.Results, asks)
 	writeJSON(w, out)
 }
 

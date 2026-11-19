@@ -25,7 +25,9 @@ To Do → In Progress → In Review → Ready to Ship, then Released.
    an entry of it, to have Workbench type its built-in prompts, which need no skill. Its
    `agent_plugins` gives every Claude agent Acme's Claude Code plugin `acme-observability`, whose
    skill and MCP servers read the logs: name the plugins you installed with Claude Code whose tools
-   only read, or delete the key.
+   only read, or delete the key. Its `slack` names the claude.ai Slack connector's tools, with
+   which the review board's Add Slack PRs reads a Slack message and reacts to it: name the tools your
+   Claude Code reaches Slack with (a plugin's must be in `agent_plugins`), or delete the key.
 3. Check both: `workbench -check-config` prints `ok`, or each problem with its file and key; then,
    for `agent_plugins`, what each plugin comes to: `acme-observability` shows as left out until you
    install a plugin of that name, or delete the key.

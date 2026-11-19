@@ -2,8 +2,9 @@
 // overviewutil.js: pure helpers of the workspace overview (overview.js), the Grid and the Tree the
 // strip's first two tabs show: a card per workspace (cards), telling what was asked of it and where
 // it is at, their order (sort), the filters (match, FILTERS) and the Tree's sections, by the user's
-// groups (sections) or by Jira epic (epicSections). No DOM, so the node tests load it; the browser
-// sees it as the global overviewutil.
+// groups (sections) or by Jira epic (epicSections), and the review spaces' by their PRs' author
+// (authorSections), which the tabs Work, Reviews and All (SCOPES, byScope) show apart or together.
+// No DOM, so the node tests load it; the browser sees it as the global overviewutil.
 
 const overviewutil = (() => {
   const W = typeof wbutil !== 'undefined' ? wbutil : require('./wbutil.js');
@@ -41,6 +42,50 @@ const overviewutil = (() => {
   }
 
   const KINDS = { ticket: 'Ticket', nt: 'No ticket', task: 'Task', pr: 'PR', review: 'Review', main: 'Main', project: 'Folder' };
+
+  // SCOPES are the tabs heading the Tree and the Grid: the work (every workspace but the review
+  // spaces), the review spaces, or both.
+  const SCOPES = [
+    { id: 'work', name: 'Work', tip: 'Every workspace but the review spaces' },
+    { id: 'reviews', name: 'Reviews', tip: 'The review spaces, by their PRs\' author' },
+    { id: 'all', name: 'All', tip: 'The work, then the review spaces by author' },
+  ];
+  const SCOPE_DEFAULT = 'all';
+  const scopeOf = v => (SCOPES.some(x => x.id === v) ? v : SCOPE_DEFAULT);
+
+  // byScope splits cards into the work's and the review spaces' that tab scope shows: {work, reviews},
+  // each in the order given, empty for the part the tab leaves out.
+  function byScope(cs, scope) {
+    const at = scopeOf(scope), all = list(cs);
+    return {
+      work: at === 'reviews' ? [] : all.filter(c => c.kind !== 'review'),
+      reviews: at === 'work' ? [] : all.filter(c => c.kind === 'review'),
+    };
+  }
+
+  // scopeCounts is how many of cards each tab shows: {work, reviews, all}.
+  function scopeCounts(cs) {
+    const reviews = list(cs).filter(c => c.kind === 'review').length;
+    return { work: list(cs).length - reviews, reviews, all: list(cs).length };
+  }
+
+  // reviewAuthor is the author a review space goes under, from its PRs ({author, authorName}): the
+  // one of most of them, a tie going to whoever's PR comes first; null when none names one.
+  // {login, name}, name the display name a PR of theirs gave, else the login.
+  function reviewAuthor(prs) {
+    const by = new Map();
+    for (const pr of list(prs)) {
+      const login = oneLine(pr && pr.author);
+      if (!login) continue;
+      const k = login.toLowerCase(), a = by.get(k) || { login, name: '', n: 0 };
+      a.n++;
+      a.name = a.name || oneLine(pr.authorName);
+      by.set(k, a);
+    }
+    let top = null;
+    for (const a of by.values()) if (!top || a.n > top.n) top = a;
+    return top && { login: top.login, name: top.name || top.login };
+  }
 
   const when = v => {
     if (typeof v === 'number') return v > 1e12 ? v : v * 1000;
@@ -138,6 +183,7 @@ const overviewutil = (() => {
         group: group ? { id: group.id, name: group.name, color: group.color } : null,
         tab: tabs.has(path),
         type: ticket ? str(ticket.type) : '', parent: ticket && ticket.parent && ticket.parent.key ? ticket.parent : null,
+        author: mark && mark.kind === 'review' ? reviewAuthor(mark.prs) : null,
       });
     };
     for (const p of projects) add(p.path, { pid: p.id, name: p.name, key: (tabs.get(p.path) || {}).key || '' });
@@ -152,12 +198,14 @@ const overviewutil = (() => {
   const sort = cs => [...list(cs)].sort((a, b) => RANK[a.status] - RANK[b.status] || b.activity - a.activity || a.name.localeCompare(b.name));
 
   // match reports whether a card matches the filter's words (all of them, anywhere in its key, name,
-  // ask, group, lane, path, or its Jira parent's and epic's key or summary) and its status filter.
+  // ask, group, lane, path, its Jira parent's and epic's key or summary, or a review space's author)
+  // and its status filter.
   function match(card, text = '', filter = 'all') {
     const f = FILTERS.find(x => x.id === filter) || FILTERS[0];
     if (!f.keeps(card.status)) return false;
     const up = card.parent || {}, epic = up.epic || {};
-    const hay = [card.key, card.name, card.ask, card.group && card.group.name, card.laneName, card.path, KINDS[card.kind], up.key, up.summary, epic.key, epic.summary].join('\n').toLowerCase();
+    const by = card.author || {};
+    const hay = [card.key, card.name, card.ask, card.group && card.group.name, card.laneName, card.path, KINDS[card.kind], up.key, up.summary, epic.key, epic.summary, by.login, by.name].join('\n').toLowerCase();
     return oneLine(text).toLowerCase().split(' ').filter(Boolean).every(w => hay.includes(w));
   }
 
@@ -250,6 +298,35 @@ const overviewutil = (() => {
     return out;
   }
 
+  // The ids of the author sections, kept among the folded ones beside the groups' and the epics':
+  // 'a:' and the login in lower case, NO_AUTHOR for the review spaces whose PRs name none.
+  const AUTHOR_SEC = 'a:', NO_AUTHOR = 'a:~none';
+
+  // authorSections are the review spaces' sections, by the author of their PRs (each card's author,
+  // reviewAuthor): a section per author, by name, then Unknown author. Each: {id, name, title (the
+  // login, beside a name that is not it), author ({login, name}, null for Unknown author), cards
+  // (sorted), items ([{card, depth: 0}]), all, shut, summary}. shut and text work as sections' do,
+  // an author's login or name matching keeping all of their cards.
+  function authorSections(cs, shut = new Set(), text = '') {
+    const words = oneLine(text).toLowerCase().split(' ').filter(Boolean);
+    const secs = new Map();
+    for (const c of sort(cs)) {
+      const a = c.author && c.author.login ? c.author : null, id = a ? AUTHOR_SEC + a.login.toLowerCase() : NO_AUTHOR;
+      if (!secs.has(id)) secs.set(id, { id, name: a ? a.name || a.login : 'Unknown author', title: a && a.name && a.name !== a.login ? a.login : '', author: a, mine: [] });
+      secs.get(id).mine.push(c);
+    }
+    const order = (x, y) => (x.author ? 0 : 1) - (y.author ? 0 : 1) || x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) || x.id.localeCompare(y.id);
+    const out = [];
+    for (const s of [...secs.values()].sort(order)) {
+      const nameHit = !!words.length && !!s.author && words.every(w => `${s.author.login}\n${s.author.name}`.toLowerCase().includes(w));
+      const shown = s.mine.filter(c => !words.length || nameHit || match(c, text));
+      if (words.length && !shown.length) continue;
+      out.push({ id: s.id, name: s.name, title: s.title, author: s.author, cards: shown, items: shown.map(card => ({ card, depth: 0 })),
+        all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine) });
+    }
+    return out;
+  }
+
   // rankAfterMove is the epics' order (rank) once epic section id moves to index among the others
   // shown (shown: their ids in the order they show): the ones shown in their new order, then those
   // the rank held that are not shown now (no open workspace), so they keep a place to come back to.
@@ -283,7 +360,8 @@ const overviewutil = (() => {
     return out;
   }
 
-  return { RANK, WORDS, FILTERS, KINDS, ago, laneName, askOf, cards, sort, match, tally, summary, sections, epicSections, rankAfterMove, NO_EPIC, OTHER };
+  return { RANK, WORDS, FILTERS, KINDS, SCOPES, SCOPE_DEFAULT, ago, laneName, askOf, cards, sort, match, tally, summary, sections, epicSections, rankAfterMove,
+    scopeOf, byScope, scopeCounts, reviewAuthor, authorSections, NO_EPIC, OTHER, NO_AUTHOR };
 })();
 
 if (typeof module !== 'undefined') module.exports = overviewutil;

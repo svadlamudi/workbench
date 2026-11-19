@@ -321,6 +321,31 @@ test('addPaste joins a message to the one of its key, moves a link pasted before
   assert.deepStrictEqual(u.prunePasted(two, { prs: [], merged: [] }, rows, NOW).map(g => g.key), ['B-1', 'C-1'], 'merged long ago goes; closed lately or unknown stays');
 });
 
+test('slackLinkOf reads a Slack message\'s link as the server does: https on a workspace\'s host, its channel and timestamp, a reply\'s thread', () => {
+  const link = 'https://acme.slack.com/archives/C0123ABCD/p1700000000123456';
+  assert.strictEqual(u.slackLinkOf(` ${link} `), link);
+  assert.strictEqual(u.slackLinkOf('https://ACME.slack.com/archives/C0123ABCD/p1700000000123456?cid=C0123ABCD#x'), link, 'its case, other parameters and fragment dropped');
+  assert.strictEqual(u.slackLinkOf(`${link}?thread_ts=1699999999.000100&cid=C0123ABCD`), `${link}?thread_ts=1699999999.000100&cid=C0123ABCD`);
+  assert.strictEqual(u.slackLinkOf(`${link}?thread_ts=1700000000.123456`), link, 'a thread\'s own message is no reply');
+  for (const bad of ['', null, 'PROJ-1', `http://acme.slack.com/archives/C0123ABCD/p1700000000123456`, 'https://slack.com.evil.example/archives/C1/p1700000000123456',
+    'https://acme.slack.com/archives/C0123ABCD/1700000000123456', `${link}?thread_ts=now`, 'https://acme.slack.com:8443/archives/C0123ABCD/p1700000000123456',
+    'https://github.com/acme/api/pull/12']) {
+    assert.strictEqual(u.slackLinkOf(bad), '', String(bad));
+  }
+});
+
+test('a message Add Slack PRs read keeps its link: in the store, joined to its key\'s, and on its card', () => {
+  const at = '2026-10-20T15:00:00.000Z', link = 'https://acme.slack.com/archives/C0123ABCD/p1700000000123456';
+  let p = u.addPaste([], { key: 'NEW-1', title: 'New thing', urls: [`${GH}web/pull/20`], slack: link }, NOW);
+  assert.deepStrictEqual(p, [{ key: 'NEW-1', title: 'New thing', urls: [`${GH}web/pull/20`], at, slack: link }]);
+  p = u.addPaste(p, { key: 'NEW-1', title: '', urls: [`${GH}worker/pull/11`] }, NOW);
+  assert.strictEqual(p[0].slack, link, 'a paste joining it keeps the link');
+  assert.deepStrictEqual(u.pastedOf([{ key: 'A-1', urls: ['u'], slack: 'https://evil.example/x' }]), [{ key: 'A-1', title: '', urls: ['u'], at: '' }], 'a link of no Slack message is dropped');
+  const a = answer();
+  assert.strictEqual(card(a, 'NEW-1', { pasted: p }).slack, link);
+  assert.strictEqual(card(a, 'ABC-14', { pasted: p }).slack, '', 'a card of no Slack message has none');
+});
+
 test('a pasted message is a card of its PRs, kept on the board: the answer\'s, and those extra read, open or merged', () => {
   const a = answer();
   const lib = (n, more) => ({ url: `${GH}lib/pull/${n}`, repo: 'acme/lib', number: n, title: `lib ${n}`, author: 'carol', created: `2026-10-0${n}T09:00:00Z`, updated: '2026-10-19T09:00:00Z',

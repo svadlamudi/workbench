@@ -577,6 +577,80 @@ func (e *examplesConfig) check() error {
 	return nil
 }
 
+// ---- slack: the tools of Claude Code that reach Slack
+
+// slackConfig is slack: the MCP tools of the user's Claude Code through which the review board reads a
+// Slack message announcing PRs and reacts to it (reviewslack.go), as Workbench has no Slack API of its
+// own; and the reactions it adds.
+type slackConfig struct {
+	ReadTools []string `json:"read_tools,omitempty"` // the tools that read a message: a thread's, a channel's history
+	ReactTool string   `json:"react_tool,omitempty"` // the tool that adds a reaction to a message; "" adds none
+	Looking   string   `json:"looking,omitempty"`    // the reaction a message gets as its PRs come onto the board
+	Commented string   `json:"commented,omitempty"`  // the reaction a review that commented on one of them adds
+}
+
+// The reactions' defaults, and the bounds of slack.
+const (
+	defaultSlackLooking   = "eyes"
+	defaultSlackCommented = "memo"
+	maxSlackReadTools     = 8
+)
+
+var (
+	// slackToolRe is an MCP tool a restricted turn can reach: a plugin's, mcp__plugin_<plugin>_<server>__<tool>
+	// (agentMCPRule), or a claude.ai connector's, mcp__claude_ai_<connector>__<tool>.
+	slackToolRe = regexp.MustCompile(`^mcp__(plugin|claude_ai)_[A-Za-z0-9_-]+__[A-Za-z0-9_.-]+$`)
+	// slackEmojiRe is a reaction's name as Slack takes it, without its colons.
+	slackEmojiRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_+'-]{0,63}$`)
+)
+
+// slack is slack as the settings give it, its reactions' defaults filled in; nil while it names no
+// tool that reads a message, which keeps Add Slack PRs off.
+func (c *config) slack() *slackConfig {
+	if c.Slack == nil || len(c.Slack.ReadTools) == 0 {
+		return nil
+	}
+	return &slackConfig{ReadTools: slices.Clone(c.Slack.ReadTools), ReactTool: c.Slack.ReactTool,
+		Looking: cmp.Or(c.Slack.Looking, defaultSlackLooking), Commented: cmp.Or(c.Slack.Commented, defaultSlackCommented)}
+}
+
+// check checks a slack block: read tools, each once, and the reaction tool, each an MCP tool a turn
+// reaches (slackToolRe), and the reactions' names.
+func (s *slackConfig) check() error {
+	if s == nil {
+		return nil
+	}
+	if len(s.ReadTools) > maxSlackReadTools {
+		return fmt.Errorf("slack.read_tools names %d tools, more than %d", len(s.ReadTools), maxSlackReadTools)
+	}
+	if len(s.ReadTools) == 0 && s.ReactTool != "" {
+		return errors.New("slack.react_tool needs slack.read_tools, the tools that read the message it reacts to")
+	}
+	tools := map[string]bool{}
+	for i, tool := range append(slices.Clone(s.ReadTools), s.ReactTool) {
+		key := fmt.Sprintf("slack.read_tools[%d]", i)
+		if i == len(s.ReadTools) {
+			if tool == "" {
+				break
+			}
+			key = "slack.react_tool"
+		}
+		switch {
+		case !slackToolRe.MatchString(tool):
+			return fmt.Errorf("%s %q is not an MCP tool of a plugin (mcp__plugin_<plugin>_<server>__<tool>) or of a claude.ai connector (mcp__claude_ai_<connector>__<tool>)", key, tool)
+		case tools[tool]:
+			return fmt.Errorf("%s %q is named twice", key, tool)
+		}
+		tools[tool] = true
+	}
+	for _, f := range [][2]string{{"looking", s.Looking}, {"commented", s.Commented}} {
+		if f[1] != "" && !slackEmojiRe.MatchString(f[1]) {
+			return fmt.Errorf("slack.%s %q is not a reaction's name as Slack spells it, without its colons, such as %s", f[0], f[1], defaultSlackLooking)
+		}
+	}
+	return nil
+}
+
 // ---- the start probe's findings, and the features
 
 // toolsFound is what the start probe found on the login PATH: twg, and gh.
@@ -606,6 +680,7 @@ type profileFeatures struct {
 	JiraREST        bool `json:"jiraRest"`
 	Clones          bool `json:"clones"`
 	AutoWalkthrough bool `json:"autoWalkthrough"`
+	Slack           bool `json:"slack"`
 }
 
 // features are the features on for the server: each one's settings set, and the programs it runs
@@ -618,6 +693,7 @@ func (s *server) features() profileFeatures {
 		JiraMerge: w.jira && w.merged != "", JiraReview: w.jira && w.review != "", StagedLane: w.staged != "",
 		JiraTeam: w.jira && c.jiraTeam() != "" && f.Team != "", EpicLink: w.jira && f.EpicLink != "", JiraREST: c.jiraREST() != nil,
 		Clones: c.clonesDir() != "", AutoWalkthrough: c.autoWalkthrough() && c.ticketCLI() != "" && s.terminalsAllowed() && c.path != "",
+		Slack: c.slack() != nil && c.githubOn() && s.terminalsAllowed(),
 	}
 }
 
@@ -763,7 +839,7 @@ func (s *server) printedConfig() map[string]configEntry {
 			PastMerged: w.past, StagedStatus: w.staged},
 		"profile_dir": c.profileAt, "walkthrough_timeout": c.walkthroughTimeout().String(), "auto_walkthrough": c.autoWalkthrough(),
 		"day_start": c.dayStartText(), "task_model": c.taskModel(), "jira_rest": c.jiraREST(), "remote_control": c.remoteControl(),
-		"agent_plugins": orEmpty(c.AgentPlugins), "claude_config_dir": c.claudeConfigDir(""),
+		"agent_plugins": orEmpty(c.AgentPlugins), "claude_config_dir": c.claudeConfigDir(""), "slack": c.slack(),
 	}
 	out := map[string]configEntry{}
 	v := reflect.ValueOf(c).Elem()

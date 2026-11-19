@@ -187,6 +187,7 @@
       for (const id of [...sp.picked]) if (!open.has(id)) sp.picked.delete(id);
     } else sp.feedbackErr = said(r);
     if (CB.reviews && CB.reviews.available()) CB.reviews.load(sp.path, { maxAge: 3000 }).catch(() => {}); // the rounds that sent some
+    CB.emit('pr-feedback', { workspace: sp.path }); // the Changes view counts the threads on its files
     if (sp.path !== wsPath()) return;
     syncMarkers();
     if (shown()) render();
@@ -937,5 +938,10 @@
     ready: url => { const sp = here(); if (sp) confirmReady(sp, url); },
     send: () => { const sp = here(); return sp ? confirmSend(sp) : Promise.resolve(); },
     list: () => { const sp = here(); return sp ? U.toolOf(sp.info).prs.map(url => { const d = sp.details.get(url); return { url, ref: U.refOf(url), draft: d && d.row ? U.readyOf(url, d.row) : null }; }) : []; },
+    // for the Changes view: threads() the unresolved threads of others the feedback read has on the
+    // files of the workspace shown, by path (prsutil.fileThreads, empty before Get PR feedback), and
+    // open(id) goes to one as Next does
+    threads: () => { const sp = here(); return sp && sp.feedback ? U.fileThreads(walkOf(sp), rootOf(sp)) : new Map(); },
+    open: id => { const sp = here(), it = sp && itemsOf(sp.feedback).find(x => x.id === id); return it ? goTo(sp, it) : Promise.resolve(); },
   };
 })();
