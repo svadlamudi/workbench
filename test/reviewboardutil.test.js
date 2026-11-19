@@ -299,8 +299,27 @@ test('pasteOf reads a message announcing PRs: its key, its title, its PRs each o
     { key: 'PROJ-77', title: 'Fix things', urls: ['https://github.com/a/b/pull/1'] }, 'a PR linked twice counts once');
   assert.deepStrictEqual(u.pasteOf('Review please\nhttps://github.com/acme/feature-ABC-12/pull/2'), { key: '', title: 'Review please', urls: ['https://github.com/acme/feature-ABC-12/pull/2'] },
     'a key inside a link is none');
+  assert.deepStrictEqual(u.pasteOf('[PROJ-42] Store the widget\n• github.com/acme/api/pull/42\n• www.github.com/acme/feature-ABC-12/pull/2'),
+    { key: 'PROJ-42', title: 'Store the widget', urls: ['https://github.com/acme/api/pull/42', 'https://github.com/acme/feature-ABC-12/pull/2'] },
+    'links without https://, as Slack\'s tools answer them');
+  assert.strictEqual(u.pasteOf('see notgithub.com/x/y/pull/1 and https://example.com/github.com/x/y/pull/2'), null);
   assert.strictEqual(u.pasteOf('PROJ-1 has no PR yet'), null);
   assert.strictEqual(u.pasteOf(null), null);
+});
+
+test('pastesOf reads a card per ticket a message announces, by the lines that start with a key', () => {
+  const pr = n => `https://github.com/acme/api/pull/${n}`;
+  assert.deepStrictEqual(u.pastesOf('Still need approvals on these:\n[PROJ-1]: Handle restores:\n• github.com/acme/api/pull/1\n• github.com/acme/api/pull/2\n*PROJ-2* — Update docs\n• github.com/acme/api/pull/3'),
+    [{ key: 'PROJ-1', title: 'Handle restores', urls: [pr(1), pr(2)] }, { key: 'PROJ-2', title: 'Update docs', urls: [pr(3)] }],
+    'an opening line with no PR is no card, nor any card\'s title');
+  assert.deepStrictEqual(u.pastesOf(`Please look: ${pr(9)}\n:pr: PROJ-1 one\n• ${pr(1)}\nPROJ-2 two\n• ${pr(1)}\n• ${pr(2)}\nPROJ-1 again\n• ${pr(3)}`),
+    [{ key: '', title: '', urls: [pr(9)] }, { key: 'PROJ-1', title: 'one', urls: [pr(1), pr(3)] }, { key: 'PROJ-2', title: 'two', urls: [pr(2)] }],
+    'PRs before the first key are a card of their own; sections of one key join; a PR linked twice stays in the first');
+  assert.deepStrictEqual(u.pastesOf(`[PROJ-5] Fix it, after PROJ-4\nNote: needs PROJ-3 first\n• ${pr(5)}`), [{ key: 'PROJ-5', title: 'Fix it, after PROJ-4', urls: [pr(5)] }],
+    'a key inside a line starts no section');
+  assert.deepStrictEqual(u.pastesOf(`Review please\n${pr(7)}`), [u.pasteOf(`Review please\n${pr(7)}`)]);
+  assert.deepStrictEqual(u.pastesOf('PROJ-1 has no PR yet\nPROJ-2 neither'), []);
+  assert.deepStrictEqual(u.pastesOf(null), []);
 });
 
 test('addPaste joins a message to the one of its key, moves a link pasted before, and unpaste and prunePasted drop links', () => {

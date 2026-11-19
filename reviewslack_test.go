@@ -158,6 +158,10 @@ func TestSlackAnswers(t *testing.T) {
 	if got := slackLinkedPRs(text); !slices.Equal(got, []string{slAPI12, slWeb7}) {
 		t.Errorf("PRs %q", got)
 	}
+	bare := "[PROJ-42] Store it\n• github.com/acme/api/pull/12\n• www.github.com/acme/web/pull/7, notgithub.com/x/y/pull/1 https://example.com/github.com/x/y/pull/2"
+	if got := slackLinkedPRs(bare); !slices.Equal(got, []string{slAPI12, slWeb7}) {
+		t.Errorf("PRs of links without https:// %q", got)
+	}
 	if slackReacted("<done/>") != nil || slackReacted("<error>missing_scope</error>") == nil || slackReacted("Done!") == nil {
 		t.Error("a reaction's answers are misread")
 	}

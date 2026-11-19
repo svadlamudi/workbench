@@ -282,6 +282,26 @@
     key(link, 'Escape');
     check('Esc closes it', [!!q('.modal.rb-slackadd'), q('#modalBack').classList.contains('hidden')], [false, true]);
 
+    SLACK.read = [200, { link: SLINK, channel: 'C0123ABCD', ts: '1700000000.123456', react: false, prs: [],
+      text: 'Still need approvals:\n[NEW-11]: First thing\n• github.com/acme/lib/pull/11\n[NEW-12]: Second thing\n• github.com/acme/lib/pull/12\n• github.com/acme/web/pull/12' }];
+    for (const n of [11, 12]) EXTRA.push({ url: `https://github.com/acme/lib/pull/${n}`, repo: 'acme/lib', number: n, title: `Lib ${n}`, author: 'carol', created: ago(600), updated: ago(60),
+      additions: 1, deletions: 1, files: 1, key: '', ticket: null, team: { id: '', name: '' }, mine: false, section: 'other', merged: '', closed: '', reviews: [] });
+    const runs = RUNS.length, extraAsks = EXTRA_ASKS.length;
+    q('[data-rb="add-slack"]').click();
+    q('.modal.rb-slackadd .rb-slack-link').value = SLINK;
+    q('.modal.rb-slackadd .rb-slack-link').dispatchEvent(new Event('input', { bubbles: true }));
+    q('.modal.rb-slackadd .ok').click();
+    await until(() => STARTED.length >= 2 && RUNS.length >= runs + 2 && EXTRA_ASKS.length > extraAsks && !!card('NEW-11') && !!card('NEW-12'));
+    check('a message announcing two tickets is a card each, both keeping the link, and Add & Start Review starts each one\'s review space and reviewer without the dialog', [
+      store.get('reviews.pasted').filter(g => /^NEW-1[12]$/.test(g.key)).map(g => [g.key, g.title, g.urls, g.slack]), TOASTS.at(-1),
+      STARTED.map(r => [r.key, r.urls]), RUNS.slice(runs), REVIEW_DIALOGS.length],
+    [[['NEW-11', 'First thing', ['https://github.com/acme/lib/pull/11'], SLINK], ['NEW-12', 'Second thing', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12'], SLINK]],
+      'Added 2 cards (NEW-11, NEW-12) to the review board: 3 PRs, 2 of them read from GitHub',
+      [['NEW-11', ['https://github.com/acme/lib/pull/11']], ['NEW-12', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12']]], ['/rs/NEW-11', '/rs/NEW-12'], 0]);
+    menuOf('NEW-11').find(i => i.label === 'Remove from Review Board').action();
+    check('removing one ticket\'s card leaves the other\'s', [!!card('NEW-11'), qa('.rb-card').map(c => c.dataset.id).filter(x => /NEW-1[12]|lib\/pull\/12|web\/pull\/12/.test(x))], [false, ['rb:NEW-12']]);
+    menuOf('NEW-12').find(i => i.label === 'Remove from Review Board').action();
+
     // ---- moving a card: dragged onto a lane, or Move to
     const W7 = 'https://github.com/acme/worker/pull/7';
     const laneOf = id => q(`.rb-lane[data-lane="${id}"]`);

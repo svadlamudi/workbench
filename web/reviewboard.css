@@ -134,6 +134,7 @@
 .rb-paste .rb-paste-text:focus { border-color: var(--focus); }
 .rb-paste .rb-paste-read { margin-top: 0; overflow-wrap: anywhere; }
 .rb-paste .rb-paste-read b { color: var(--text); font-weight: 600; }
+.rb-paste-group { margin-top: 6px; }
 
 /* a card moved by hand (reviewboard.js perform): it says so beside its age, until a PR of it changes */
 .rb-moved { flex: none; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--text-dim); font-size: 11px; line-height: 16px; }

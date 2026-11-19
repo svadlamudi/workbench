@@ -8,7 +8,7 @@
 // holds (extraAsk, what GET /api/prs/reviews/extra is asked after), a ticket's or a parent's, and in rows by epic or team (rowsOf), what the team chips count (chipCounts) and the bar says of what the filters hide
 // (narrowed, hiddenCount), what Keep on review board, Remove from review board and Restore keep
 // (track, untrack, removal, restore, pruneTracked, trackState), the groups pasted messages start
-// (pasteOf, addPaste, unpaste, prunePasted, pasteMark) and the Slack links Add Slack PRs takes
+// (pasteOf, pastesOf, addPaste, unpaste, prunePasted, pasteMark) and the Slack links Add Slack PRs takes
 // (slackLinkOf), whether anyone reviewed a PR (reviewed, the
 // bar's Unreviewed), the cards moved by hand (dropRule, place, unplace, placedOf, prunePlaced), what
 // Start review asks for (startRequest, ntKeyOf), and the words of a card (mergedText, spaceTip,
@@ -333,9 +333,11 @@ const reviewboardutil = (() => {
 
   // ---- pasted messages
 
-  // PR_LINK finds the links of pull requests on GitHub, Slack's <link|words> and a link to a PR's files
-  // or a comment too; KEY a Jira key.
-  const PR_LINK = /https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)/gi;
+  // PR_LINK finds the links of pull requests on GitHub, with or without https:// (Slack's tools may
+  // answer github.com/<owner>/<repo>/pull/<n>), Slack's <link|words> and a link to a PR's files or a
+  // comment too, never another host's path that ends in github.com; KEY a Jira key.
+  const PR_LINK = /(?<![\w./-])(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)/gi;
+  const LINK = /<?(?:https?:\/\/|(?<![\w./-])(?:www\.)?github\.com\/)[^\s>|]+>?/gi;
   const KEY = /\b[A-Z][A-Z0-9]+-\d+\b/;
 
   // pasteOf reads a message announcing PRs, as pr_announce copies one ('[KEY]: title', then a line
@@ -349,12 +351,39 @@ const reviewboardutil = (() => {
       if (!urls.some(x => normURL(x) === normURL(url))) urls.push(url);
     }
     if (!urls.length) return null;
-    const bare = s.replace(/<[^<>|]*\|([^<>]*)>/g, ' $1 ').replace(/<?https?:\/\/[^\s>|]+>?/g, ' ');
+    const bare = s.replace(/<[^<>|]*\|([^<>]*)>/g, ' $1 ').replace(LINK, ' ');
     const key = (bare.match(KEY) || [''])[0];
-    const head = s.split(/\r?\n/).find(l => l.trim() && !/https?:\/\//i.test(l)) || '';
+    const head = s.split(/\r?\n/).find(l => l.trim() && !l.match(LINK)) || '';
     const title = head.replace(key, ' ').replace(/:[a-z0-9_+-]+:/gi, ' ').replace(/[*_~`]/g, '')
       .replace(/^[\s[\]():•·\-–—>|]+/, '').replace(/[\s[\]:|]+$/, '').replace(/\s+/g, ' ').trim();
     return { key, title, urls };
+  }
+
+  // LEAD is what may come before a section's key at the start of its line: spaces, list marks,
+  // brackets, emphasis and emoji codes.
+  const LEAD = /^(?::[a-z0-9_+-]+:|[\s[\]():•·*_~`>|\-–—])*/i, HEAD_KEY = /^[A-Z][A-Z0-9]+-\d+\b/;
+  const headKey = line => (str(line).replace(LEAD, '').match(HEAD_KEY) || [''])[0];
+
+  // pastesOf reads a message announcing the PRs of one ticket or several: a line that starts with a
+  // key ('[KEY]: title', '*KEY* — title', ':pr: KEY …') starts that key's section, the PRs after it
+  // its own, each section read as pasteOf reads a message; the text before the first such line, a
+  // section of its own when it links PRs. Sections of one key are joined, a PR linked twice stays in
+  // the first; [] when the message links no PR.
+  function pastesOf(text) {
+    const parts = [[]];
+    for (const line of str(text).split(/\r?\n/)) {
+      if (headKey(line) && parts.at(-1).some(l => l.trim())) parts.push([]);
+      parts.at(-1).push(line);
+    }
+    const out = [], seen = new Set();
+    for (const p of parts.map(lines => pasteOf(lines.join('\n'))).filter(Boolean)) {
+      const urls = p.urls.filter(x => !seen.has(normURL(x)));
+      urls.forEach(x => seen.add(normURL(x)));
+      if (!urls.length) continue;
+      const same = p.key && out.find(g => g.key === p.key);
+      if (same) { same.urls.push(...urls); same.title ||= p.title; } else out.push({ ...p, urls });
+    }
+    return out;
   }
 
   // pastedOf is the pasted messages as the store keeps them (reviews.pasted): [{key, title, urls, at,
@@ -523,7 +552,7 @@ const reviewboardutil = (() => {
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
-    reviewed, pasteOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
+    reviewed, pasteOf, pastesOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
     MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, ntKeyOf,
   };
 })();

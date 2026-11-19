@@ -29,8 +29,8 @@ package main
 //     permalink, https://<team>.slack.com/archives/<channel>/p<digits>, a reply's with ?thread_ts=) and
 //     answers {link, channel, ts, thread, text, prs, react}: the link as Workbench spells it, the
 //     message's text, the pull requests on GitHub it links (slackLinkedPRs), and whether a reaction tool is
-//     set. The page reads the text as a pasted message (reviewboardutil.pasteOf) into a card that
-//     keeps the link. The message and its PRs are kept (slack.json beside the reviews), so that a
+//     set. The page reads the text as a pasted message (reviewboardutil.pastesOf) into a card per
+//     ticket, each keeping the link. The message and its PRs are kept (slack.json beside the reviews), so that a
 //     review of one of them can react to it. A message linking no PR answers 422 {error, text},
 //     keeping nothing.
 //   - POST /api/reviews/slack/react {link} adds slack.looking (eyes) to a message the board read, once:
@@ -85,8 +85,10 @@ var (
 	slackHostRe = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*\.)+slack\.com$`)
 	// slackTSRe is a message's timestamp as Slack's API spells it.
 	slackTSRe = regexp.MustCompile(`^[0-9]{1,14}\.[0-9]{1,6}$`)
-	// slackPRRe finds a pull request's link on GitHub, as reviewboardutil.pasteOf does.
-	slackPRRe = regexp.MustCompile(`(?i)https?://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)`)
+	// slackPRRe finds a pull request's link on GitHub, as reviewboardutil.pasteOf does: with or without
+	// https://, since Slack's tools may answer github.com/<owner>/<repo>/pull/<n>, and never another
+	// host's path that ends in github.com.
+	slackPRRe = regexp.MustCompile(`(?i)(?:^|[^\w./-])(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)`)
 )
 
 // slackReadRules is the read turn's whole system prompt.

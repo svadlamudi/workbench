@@ -27,8 +27,9 @@
 // back. The filters, the lanes' and rows' folds, the dismissals and the kept PRs live in the store
 // (reviews.prefs, reviewboard.folds, reviewboard.rowFolds, reviews.dismissed, reviews.tracked, reviews.pasted).
 // A message announcing PRs (as pr_announce copies one, or any text linking them) pasted on the board fills Add
-// PRs…, whose Add starts a card of its PRs, kept there (reviewboardutil.pasteOf, addPaste), and Add &
-// Start Review that and its review: Open Review Workspace (askspace.js) filled with its key and PRs.
+// PRs…, whose Add starts a card of its PRs per ticket it announces, kept there (reviewboardutil.pastesOf,
+// addPaste), and Add & Start Review that and its review: Open Review Workspace (askspace.js) filled with
+// its key and PRs, or, for several tickets, each one's review space and reviewer started in turn.
 // With the profile's slack (the feature slack), Add Slack PRs… takes a Slack message's link (a link
 // pasted on the board fills it): the server reads the message through Claude (POST /api/reviews/slack)
 // and its text goes the pasted message's way into a card that keeps the link, which the card shows
@@ -806,15 +807,16 @@
   // modalShown reports whether a dialog shows; one closed may stay in the page, hidden (the artifacts').
   const modalShown = () => [...document.querySelectorAll('.modal')].some(m => m.getClientRects().length > 0);
 
-  // addPasted puts the PRs a pasted message links on the board as one card (reviewboardutil.addPaste),
-  // its Slack link with it for one Add Slack PRs read, has GET /api/prs/reviews/extra read those the
-  // list has not, and says what it added.
-  function addPasted(p) {
-    keepPasted(u.addPaste(st.pasted, p));
+  // addPasted puts the PRs a pasted message links on the board, a card per ticket it announces
+  // (reviewboardutil.pastesOf, addPaste), the Slack link with each for one Add Slack PRs read, has GET
+  // /api/prs/reviews/extra read those the list has not, and says what it added.
+  function addPasted(groups, slack = '') {
+    keepPasted(groups.reduce((pasted, p) => u.addPaste(pasted, slack ? { ...p, slack } : p), st.pasted));
     st.extra.at = 0;
     const a = st.answer || {}, known = new Set([...list(a.prs), ...list(a.merged)].map(pr => String(pr.url).toLowerCase()));
-    const reading = p.urls.filter(x => !known.has(x.toLowerCase())).length;
-    toast(`Added ${p.key || p.title || 'a card'} to the review board: ${plural(p.urls.length, 'PR')}${reading ? `, ${reading} of them read from GitHub` : ''}`, 4000);
+    const urls = groups.flatMap(p => p.urls), reading = urls.filter(x => !known.has(x.toLowerCase())).length;
+    const what = groups.length === 1 ? groups[0].key || groups[0].title || 'a card' : `${groups.length} cards (${groups.map(p => p.key || p.title || 'no ticket').join(', ')})`;
+    toast(`Added ${what} to the review board: ${plural(urls.length, 'PR')}${reading ? `, ${reading} of them read from GitHub` : ''}`, 4000);
     render();
   }
 
@@ -827,15 +829,34 @@
     if (t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
     const slack = slackOn() ? u.slackLinkOf(text) : '';
-    if (!slack && !u.pasteOf(text)) return;
+    if (!slack && !u.pastesOf(text).length) return;
     e.preventDefault();
     if (slack) addFromSlack(slack); else addPRs(text);
   }
 
-  // startPasted starts the review of a pasted message's PRs, as Start review does for their card.
-  function startPasted(p) {
+  // pastedCard is a pasted message's group as Start review takes a card.
+  function pastedCard(p) {
     const prs = p.urls.map(url => { const m = url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/); return { url, repo: m ? m[1] : '', number: m ? +m[2] : 0 }; });
-    startReview({ key: p.key, name: p.key, summary: p.title, prs });
+    return { key: p.key, name: p.key, summary: p.title, prs };
+  }
+
+  // startPasted starts the review of a pasted message's PRs: one ticket's as Start review does for its
+  // card, through Open Review Workspace; several tickets' each without the dialog, its review space
+  // made and its reviewer run (as the dialog does by default), one after another.
+  async function startPasted(groups) {
+    if (groups.length === 1) { startReview(pastedCard(groups[0])); return; }
+    const as = CB.askSpace;
+    if (!as || typeof as.startReview !== 'function') { toast('Review spaces need the terminals, which are off here'); return; }
+    for (const p of groups) {
+      const space = await as.startReview(u.startRequest(pastedCard(p), st.answer, st.prefs.card));
+      if (space && space.path) await as.runReviewer(space.path);
+    }
+  }
+
+  // pastedRead says what Add makes of a pasted message's groups: each one's key, title and PRs.
+  function pastedRead(groups) {
+    const one = p => `${p.key ? `<b>${h(p.key)}</b> ` : ''}${p.title ? h(p.title) : p.key ? '' : '<i>No key or title: the card takes its first PR\'s</i>'}<br>${p.urls.map(x => h(x.replace('https://github.com/', ''))).join('<br>')}`;
+    return groups.length === 1 ? one(groups[0]) : `${groups.length} cards, one per ticket:${groups.map(p => `<div class="rb-paste-group">${one(p)}</div>`).join('')}`;
   }
 
   // addPRs shows Add PRs…: a box for a message announcing PRs (text, a paste's), and what it reads of
@@ -857,7 +878,7 @@
       '<textarea id="rbPasteText" class="rb-paste-text" rows="6" spellcheck="false" placeholder="[KEY-123]: What it does&#10;Repo: https://github.com/OWNER/REPO/pull/N"></textarea>' +
       '<div class="dn-hint rb-paste-read" aria-live="polite"></div>' +
       '<div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn add" disabled>Add</button>' +
-      `<button type="button" class="btn primary ok" disabled title="${h('Add its card, then open Open Review Workspace with its PRs, which runs the reviewer as it opens unless unticked')}">Add &amp; Start Review</button></div></div>`;
+      `<button type="button" class="btn primary ok" disabled title="${h('Add its card, then open Open Review Workspace with its PRs, which runs the reviewer as it opens unless unticked; for several tickets, start each one\'s review space and reviewer')}">Add &amp; Start Review</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [box, read, ok, addOnly] = ['.rb-paste-text', '.rb-paste-read', '.ok', '.add'].map(sel => m.querySelector(sel));
@@ -867,14 +888,13 @@
       if (opener && opener.isConnected) opener.focus({ preventScroll: true });
     };
     const show = () => {
-      const p = u.pasteOf(box.value);
-      ok.disabled = addOnly.disabled = !p;
-      read.innerHTML = !box.value.trim() ? 'Paste a message that links pull requests on GitHub: their card takes its Jira key and its first line without a link as its title.'
-        : !p ? 'It links no pull request on GitHub.'
-          : `${p.key ? `<b>${h(p.key)}</b> ` : ''}${p.title ? h(p.title) : p.key ? '' : '<i>No key or title: the card takes its first PR\'s</i>'}<br>${p.urls.map(x => h(x.replace('https://github.com/', ''))).join('<br>')}`;
-      return p;
+      const groups = u.pastesOf(box.value);
+      ok.disabled = addOnly.disabled = !groups.length;
+      read.innerHTML = !box.value.trim() ? 'Paste a message that links pull requests on GitHub: their card takes its Jira key and its first line without a link as its title, a card per ticket for a message announcing several.'
+        : !groups.length ? 'It links no pull request on GitHub.' : pastedRead(groups);
+      return groups;
     };
-    const add = start => { const p = show(); if (!p) return; close(); addPasted(p); if (start) startPasted(p); };
+    const add = start => { const groups = show(); if (!groups.length) return; close(); addPasted(groups); if (start) startPasted(groups); };
     box.addEventListener('input', show);
     ok.onclick = () => add(true);
     addOnly.onclick = () => add(false);
@@ -891,7 +911,7 @@
 
   // addFromSlack shows Add Slack PRs…: a box for a Slack message's link (link, a paste's) and what it
   // makes of it. Add has the server read the message (POST /api/reviews/slack), which takes a while,
-  // and starts its card as Add PRs… does a pasted message's (reviewboardutil.pasteOf), keeping the
+  // and starts its cards as Add PRs… does a pasted message's (reviewboardutil.pastesOf), keeping the
   // link; Add & Start Review that and its review (⌘Enter). Enter in the box is Add. Why a read failed
   // shows in the dialog, which stays; closed meanwhile, the answer is dropped. Once read, the message
   // gets the looking reaction (lookAt). It shows the board in Review mode first.
@@ -911,7 +931,7 @@
       '<input id="rbSlackLink" class="rb-slack-link" type="url" spellcheck="false" autocomplete="off" placeholder="https://WORKSPACE.slack.com/archives/C0123ABCD/p1700000000123456">' +
       '<div class="dn-hint rb-slack-read" aria-live="polite"></div>' +
       '<div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn add" disabled>Add</button>' +
-      `<button type="button" class="btn primary ok" disabled title="${h('Add its card, then open Open Review Workspace with its PRs, which runs the reviewer as it opens unless unticked')}">Add &amp; Start Review</button></div></div>`;
+      `<button type="button" class="btn primary ok" disabled title="${h('Add its card, then open Open Review Workspace with its PRs, which runs the reviewer as it opens unless unticked; for several tickets, start each one\'s review space and reviewer')}">Add &amp; Start Review</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [box, read, ok, addOnly] = ['.rb-slack-link', '.rb-slack-read', '.ok', '.add'].map(sel => m.querySelector(sel));
@@ -941,16 +961,16 @@
       const r = await request('reviews/slack', { link: l });
       if (!m.isConnected) return;
       busy = false;
-      const p = r.ok && r.json && typeof r.json.text === 'string' ? u.pasteOf(r.json.text) : null;
-      if (!p) {
+      const groups = r.ok && r.json && typeof r.json.text === 'string' ? u.pastesOf(r.json.text) : [];
+      if (!groups.length) {
         failed = r.ok ? 'The message links no pull request on GitHub.' : `Cannot read the message: ${(r.json && r.json.error) || r.text}`;
         show();
         box.focus();
         return;
       }
       close();
-      addPasted({ ...p, slack: r.json.link });
-      if (start) startPasted(p);
+      addPasted(groups, r.json.link);
+      if (start) startPasted(groups);
       if (r.json.react) lookAt(r.json.link);
     };
     box.addEventListener('input', () => { failed = ''; show(); });

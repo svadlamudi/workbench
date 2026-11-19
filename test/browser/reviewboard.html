@@ -7,7 +7,8 @@
      FRESH), GET /api/askspaces with the review space of ABC-14 (counted in SPACE_READS), POST
      /api/askspaces recorded in POSTS, GET /api/prs/reviews/extra answered with EXTRA (its asks in EXTRA_ASKS), POST /api/reviews/slack and
      /api/reviews/slack/react recorded in POSTS and answered with SLACK.read and SLACK.react ([status, body]), and the workspace strip, the ask spaces, the menus and the
-     clipboard and Open Review Workspace recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES, REVIEW_DIALOGS).
+     clipboard and Open Review Workspace recorded as they are called (OPENED, MARKED, FOLLOWED, RUNS, MENUS, COPIES, REVIEW_DIALOGS,
+     STARTED: the review spaces started without the dialog).
      reviewboardcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
@@ -56,7 +57,7 @@ window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged:
   additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
 }] };
 window.MARKS = [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }];
-Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [],
+Object.assign(window, { READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [], STARTED: [],
   SLACK: { read: [503, { error: 'no answer set' }], react: [503, { error: 'no answer set' }] } });
 // others' reviews: api#175 approved by carol and changes asked by dave; api#180 approved on GitHub, a row
 // from before the reviews were listed; worker#9 approved by you alone, none listed
@@ -92,7 +93,8 @@ window.CB = {
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
   chords: [], help: [],
   ws: { open: p => OPENED.push(p), markAsk: (p, m) => MARKED.push([p, m.kind]), isAsk: () => false, askSpace: () => null, active: () => null },
-  askSpace: { follow: async a => { FOLLOWED.push(a.path); }, runReviewer: async p => { RUNS.push(p); return 'review-run'; }, openReview: r => { REVIEW_DIALOGS.push(r); } },
+  askSpace: { follow: async a => { FOLLOWED.push(a.path); }, runReviewer: async p => { RUNS.push(p); return 'review-run'; }, openReview: r => { REVIEW_DIALOGS.push(r); },
+    startReview: async r => { STARTED.push(r); return { path: `/rs/${r.key}` }; } },
   menu: { openAt: (anchor, items) => MENUS.push(items) },
   actions: { copyText: async (text, what) => { COPIES.push([text, what]); } },
 };
