@@ -11,8 +11,9 @@
 // (pasteOf, pastesOf, addPaste, unpaste, prunePasted, pasteMark) and the Slack links Add Slack PRs takes
 // (slackLinkOf), whether anyone reviewed a PR (reviewed, the
 // bar's Unreviewed), the cards moved by hand (dropRule, place, unplace, placedOf, prunePlaced), what
-// Start review asks for (startRequest, ntKeyOf), and the words of a card (mergedText, spaceTip,
-// linksText). No DOM or reviewboard.js state, so the node tests load
+// Start review asks for (startRequest, ntKeyOf), the words of a card (mergedText, spaceTip,
+// linksText), and Clean up's spaces whose PRs you all approved or that merged, with its words
+// (doneWhy, cleanupCandidates, cleanupLabel, cleanupWhy, cleanupPlan, cleanupOutcome, cleanupSummary). No DOM or reviewboard.js state, so the node tests load
 // it; the browser sees it as the global reviewboardutil.
 
 const reviewboardutil = (() => {
@@ -548,12 +549,106 @@ const reviewboardutil = (() => {
   // linksText is a card's PRs' links, a line each, as Copy links copies them.
   const linksText = card => list(card && card.prs).map(p => p.url).join('\n');
 
+  // ---- Clean up: the review and PR spaces whose pull requests need nothing more of you
+
+  // doneWhy says why a PR needs no more review of yours: 'merged', 'closed', or 'approved' (your latest
+  // review approved it, and nothing was pushed to it nor your review asked for again since); '' for
+  // a PR that may.
+  function doneWhy(pr) {
+    if (!pr) return '';
+    if (str(pr.merged)) return 'merged';
+    if (str(pr.closed)) return 'closed';
+    return pr.myReview === 'APPROVED' && !pr.pushedSinceMyReview && !pr.reRequested ? 'approved' : '';
+  }
+
+  // cleanupCandidates are the review and PR spaces Clean up offers, by name: each holding PRs (as GET
+  // /api/askspaces lists them, marks) that the list, its merged PRs or extra all have a row of, every
+  // one done (doneWhy). A space holding a PR none of them has yet is left out, as its state is not
+  // known. Each {path, kind, name, key, prs: [{url, repo, number, title, why}]}.
+  function cleanupCandidates(answer, { marks = [], extra = [] } = {}) {
+    if (!answer) return [];
+    const rows = new Map();
+    for (const pr of [...list(extra), ...list(answer.merged), ...list(answer.prs)]) if (pr && pr.url) rows.set(normURL(pr.url), pr);
+    const out = [];
+    for (const m of list(marks)) {
+      if (!m || !SPACE_KINDS.includes(m.kind) || !m.path) continue;
+      const urls = [...new Set((m.kind === 'pr' ? [m.url] : list(m.prs).map(p => p && p.url)).filter(Boolean))];
+      const prs = urls.map(url => { const r = rows.get(normURL(url)); return r ? { url: r.url, repo: str(r.repo), number: r.number, title: str(r.title), why: doneWhy(r) } : null; });
+      if (!prs.length || prs.some(p => !p || !p.why)) continue;
+      out.push({ path: str(m.path), kind: m.kind, name: str(m.path).split('/').filter(Boolean).pop() || str(m.path), key: m.kind === 'review' ? str(m.key) : '', prs });
+    }
+    return out.sort((x, y) => x.name.localeCompare(y.name));
+  }
+
+  // cleanupLabel is the bar's Clean up {text, tip} for n candidates.
+  function cleanupLabel(n) {
+    if (!n) return { text: 'Clean up 0', tip: 'No review workspace holds only PRs you approved or that merged' };
+    const which = n === 1 ? 'the review workspace' : `the ${n} review workspaces`;
+    return { text: `Clean up ${n}`, tip: `Clean up ${which} whose PRs you all approved or that merged: idle terminals killed, the worktrees and folder removed; it shows what goes and asks first` };
+  }
+
+  // CLEANUP_WHAT is the dialog's line on what a cleanup removes.
+  const CLEANUP_WHAT = 'Each cleanup kills the space\'s idle terminals, then removes its worktrees with git worktree remove, the refs of its PRs\' heads ' +
+    'Workbench fetched and its folder; the clones, their branches and origin\'s refs stay. What else the space left goes with it, as each row lists: ' +
+    'its Agent tab conversations, its review comments (set aside first), its editor drafts. Nothing is forced: a space with work running, or a ' +
+    'worktree with uncommitted changes or commits no branch holds, is left as it is.';
+
+  // cleanupWhy words a candidate's PRs: "approved" or "merged" for all of them alike, else each, as
+  // repo#n merged.
+  function cleanupWhy(c) {
+    const prs = list(c && c.prs), whys = [...new Set(prs.map(p => p.why))];
+    if (whys.length === 1) return prs.length === 1 ? whys[0] : `all ${whys[0]}`;
+    return prs.map(p => `${p.repo.split('/').pop()}#${p.number} ${p.why}`).join(', ');
+  }
+
+  const endLinesOf = items => (typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js')).endLines(items);
+
+  // cleanupPlan is a row's plan from its dry run's line ({ok, reason, sessions, trees, belongings}):
+  // {ok, goes}, the terminals killed, the worktrees removed and what else of the space ends, or stays
+  // and why, a line each; for a space that cannot be cleaned up now, ok false and goes its reason.
+  function cleanupPlan(line) {
+    if (!line || !line.ok) return { ok: false, goes: (line && line.reason) || 'it cannot be cleaned up now' };
+    const kills = list(line.sessions), trees = list(line.trees);
+    const ends = endLinesOf(line.belongings).filter(l => l.kind !== 'terminals').map(l => (l.goes ? `ends ${l.text}` : `keeps ${l.text}${l.why ? ` (${l.why})` : ''}`));
+    const removes = `removes ${trees.length ? `the worktree${trees.length === 1 ? '' : 's'} ${trees.join(', ')} and ` : ''}the folder`;
+    return { ok: true, goes: [...(kills.length ? [`kills ${kills.join(', ')}`] : []), removes, ...ends].join('\n') };
+  }
+
+  // cleanupOutcome is a row's outcome from its line of the run: {ok, text}, cleaned up with what else
+  // ended, or why not and the terminals killed before it failed.
+  function cleanupOutcome(line) {
+    if (!line) return { ok: false, text: 'Not cleaned up: the cleanup gave no answer for it' };
+    const killed = list(line.killed), kills = killed.length ? `killed ${killed.join(', ')}` : '';
+    if (!line.ok) return { ok: false, text: [str(line.reason).trim() || 'Not cleaned up', kills].filter(Boolean).join('; ') };
+    const went = endLinesOf(line.belongings).filter(l => l.goes && l.kind !== 'terminals').map(l => l.text.split(': ')[0]);
+    return { ok: true, text: ['Cleaned up', kills, went.length ? `ended ${went.join(', ')}` : ''].filter(Boolean).join('; ') };
+  }
+
+  // CLEANUP_LOST is the outcome of a row the run gave no answer for as its answer broke off: the server
+  // goes on with a run whose client left.
+  const CLEANUP_LOST = 'No answer: the connection broke, and the server may still be cleaning it up';
+
+  // cleanupSummary is the toast of a run's lines ({path, ok, reason}) by the spaces' names (nameOf):
+  // those cleaned up, by name when one or two, those not, the one's reason when one, then how many it
+  // got no answer for (lost).
+  function cleanupSummary(lines, nameOf = p => p, lost = 0) {
+    const ok = list(lines).filter(l => l && l.ok).map(l => nameOf(l.path)), not = list(lines).filter(l => l && !l.ok);
+    const parts = [];
+    if (ok.length) parts.push(`Cleaned up ${ok.length <= 2 ? ok.join(' and ') : `${ok.length} review workspaces`}`);
+    if (not.length === 1) parts.push(`${nameOf(not[0].path)} not: ${str(not[0].reason).split('\n')[0]}`);
+    else if (not.length) parts.push(`${not.length} not cleaned up`);
+    if (lost) parts.push(`no answer for ${lost === 1 ? '1 space' : `${lost} spaces`}: the connection broke, and the server may still be cleaning ${lost === 1 ? 'it' : 'them'} up`);
+    const text = parts.join('; ');
+    return text ? text[0].toUpperCase() + text.slice(1) : 'Nothing was cleaned up';
+  }
+
   return {
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
     reviewed, pasteOf, pastesOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
     MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, ntKeyOf,
+    doneWhy, cleanupCandidates, cleanupLabel, CLEANUP_WHAT, cleanupWhy, cleanupPlan, cleanupOutcome, CLEANUP_LOST, cleanupSummary,
   };
 })();
 

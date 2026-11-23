@@ -427,3 +427,62 @@ test('Start review fills Open Review Workspace: the ticket\'s review space, else
   assert.deepStrictEqual([u.ntKeyOf({ summary: '123', prs: [{ repo: 'acme/web', number: 4 }] }), u.ntKeyOf({ summary: 'x'.repeat(60) }).length, u.ntKeyOf({})],
     ['nt-review-web-4', 43, 'nt-review-prs'], 'never nt- and digits alone, which reads as a Jira key; never long');
 });
+
+// Clean up offers the review and PR spaces whose PRs are all done: merged, closed, or approved by you
+// with nothing pushed nor your review asked for again since; a space holding a PR not done, or one no
+// row tells of yet, stays off it.
+test('cleanupCandidates are the spaces whose PRs you all approved or that merged', () => {
+  const open = (repo, n, more = {}) => ({ url: `${GH}${repo}/pull/${n}`, repo: `acme/${repo}`, number: n, title: `${repo} ${n}`, section: 'team', ...more });
+  const a = {
+    prs: [
+      open('api', 1, { myReview: 'APPROVED', section: 'approved' }),
+      open('api', 2, { myReview: 'APPROVED', pushedSinceMyReview: true }),
+      open('api', 3, { myReview: 'COMMENTED' }),
+      open('web', 4, { myReview: 'APPROVED', reRequested: true }),
+      open('web', 5, { myReview: 'CHANGES_REQUESTED' }),
+    ],
+    merged: [merged('web', 6, 'ABC-6', '2026-10-19T10:00:00Z')],
+  };
+  const extra = [open('web', 7, { closed: '2026-10-18T10:00:00Z' })];
+  const marks = [
+    reviewSpace('ABC-1', [`${GH}api/pull/1`, `${GH}web/pull/6`]),
+    reviewSpace('ABC-2', [`${GH}api/pull/2`]),
+    reviewSpace('ABC-3', [`${GH}api/pull/1`, `${GH}api/pull/3`]),
+    reviewSpace('ABC-4', [`${GH}web/pull/4`]),
+    reviewSpace('ABC-9', [`${GH}web/pull/99`]),
+    reviewSpace('ABC-0', []),
+    { ...prSpace(`${GH}web/pull/6`), url: `${GH}WEB/pull/6/` }, // a link as typed: matched normalized
+    prSpace(`${GH}web/pull/7`),
+    prSpace(`${GH}web/pull/5`),
+    { kind: 'main', path: '/home/you/code/spaces/main' },
+  ];
+  const got = u.cleanupCandidates(a, { marks, extra });
+  assert.deepStrictEqual(got.map(c => [c.name, c.kind, c.key, c.prs.map(p => p.why).join(',')]), [
+    ['pr-6', 'pr', '', 'merged'],
+    ['pr-7', 'pr', '', 'closed'],
+    ['review-abc-1', 'review', 'ABC-1', 'approved,merged'],
+  ]);
+  assert.deepStrictEqual(u.cleanupCandidates(null, { marks }), [], 'no list read yet');
+  assert.strictEqual(u.cleanupWhy(got[2]), 'api#1 approved, web#6 merged');
+  assert.strictEqual(u.cleanupWhy({ prs: [{ why: 'merged' }, { why: 'merged' }] }), 'all merged');
+  assert.strictEqual(u.cleanupWhy(got[0]), 'merged');
+});
+
+test('Clean up words its button, its plans, its outcomes and its toast', () => {
+  assert.deepStrictEqual(u.cleanupLabel(0).text, 'Clean up 0');
+  assert.match(u.cleanupLabel(2).tip, /^Clean up the 2 review workspaces whose PRs you all approved or that merged/);
+  const ready = { path: '/s/review-abc-1', ok: true, sessions: ['review-abc-1-sh'], trees: ['api', 'web'],
+    belongings: [{ kind: 'terminals', what: '1 terminal', names: ['review-abc-1-sh'], goes: true }, { kind: 'review', what: 'a review of 2 comments (1 draft)', goes: true }] };
+  assert.deepStrictEqual(u.cleanupPlan(ready), { ok: true, goes: 'kills review-abc-1-sh\nremoves the worktrees api, web and the folder\nends a review of 2 comments (1 draft)' });
+  assert.deepStrictEqual(u.cleanupPlan({ path: '/s/pr-1', ok: true, sessions: [], trees: [], belongings: [] }), { ok: true, goes: 'removes the folder' });
+  assert.deepStrictEqual(u.cleanupPlan({ ok: false, reason: 'api has uncommitted changes' }), { ok: false, goes: 'api has uncommitted changes' });
+  assert.deepStrictEqual(u.cleanupOutcome({ ...ready, killed: ['review-abc-1-sh'] }), { ok: true, text: 'Cleaned up; killed review-abc-1-sh; ended a review of 2 comments (1 draft)' });
+  assert.deepStrictEqual(u.cleanupOutcome({ ok: false, reason: 'cannot remove', killed: ['x'] }), { ok: false, text: 'cannot remove; killed x' });
+  assert.strictEqual(u.cleanupOutcome(null).ok, false);
+  const nameOf = p => p.split('/').pop();
+  assert.strictEqual(u.cleanupSummary([{ path: '/s/a', ok: true }, { path: '/s/b', ok: true }], nameOf), 'Cleaned up a and b');
+  assert.strictEqual(u.cleanupSummary([{ path: '/s/a', ok: true }, { path: '/s/b', ok: true }, { path: '/s/c', ok: true }, { path: '/s/d', ok: false, reason: 'busy\nmore' }], nameOf),
+    'Cleaned up 3 review workspaces; d not: busy');
+  assert.strictEqual(u.cleanupSummary([], nameOf, 2), 'No answer for 2 spaces: the connection broke, and the server may still be cleaning them up');
+  assert.strictEqual(u.cleanupSummary([]), 'Nothing was cleaned up');
+});

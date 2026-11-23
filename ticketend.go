@@ -145,24 +145,39 @@ type ticketEnds struct {
 // and reset says it goes back to To Do.
 func (o *ticketOps) endsOf(ctx context.Context, t ledgerTicket, names, inSpace []string, reset bool) ticketEnds {
 	s := o.s
-	space := filepath.Join(filepath.Clean(s.cfg.spacesDir()), t.Key)
-	e := ticketEnds{key: t.Key, space: space, reset: reset, terminals: slices.Clone(names), inSpace: slices.Clone(inSpace)}
+	e := o.spaceEndsOf(ctx, t.Key, filepath.Join(filepath.Clean(s.cfg.spacesDir()), t.Key), names)
+	e.reset, e.inSpace = reset, slices.Clone(inSpace)
+	e.outside = o.outsideOf(ctx, t, names)
+	if v, ok := walksBySrv.Load(s); ok {
+		wt := v.(*walkthroughs)
+		e.auto = wt.auto != nil && wt.auto.has(t.Key)
+	}
+	e.names = sessionNamesOf(s).has(t.Key)
+	e.registered = registeredTo(s.cfg.ticketsDir(), t.Key)
+	if env := s.cfg.devEnv(); env != nil {
+		e.devName = env.Name
+		e.devEnv, e.place = o.devEnvOf(env.Name, t.Key)
+	}
+	return e
+}
+
+// spaceEndsOf finds what a workspace leaves beyond its folder, by its space alone: names are its
+// terminals, and key names it in the backup of its review. endsOf adds what a ticket holds by its key;
+// the review board's Clean up (askspacecleanup.go) takes it as it is for a review or PR space.
+func (o *ticketOps) spaceEndsOf(ctx context.Context, key, space string, names []string) ticketEnds {
+	s := o.s
+	e := ticketEnds{key: key, space: space, terminals: slices.Clone(names)}
 	if len(names) > 0 {
 		e.busy, e.busyWhy = o.busyTerminals(ctx, names)
 	}
-	e.outside = o.outsideOf(ctx, t, names)
 	if p, _ := s.projectAt(space); p != nil {
 		e.project = p.cfg.ID
 	}
 	if a, ok := agentsBySrv.Load(s); ok {
 		e.chats = a.(*agents).ofWorkspace(space)
 	}
-	if v, ok := walksBySrv.Load(s); ok {
-		wt := v.(*walkthroughs)
-		if e.project != "" {
-			e.jobs = wt.jobsOf(e.project)
-		}
-		e.auto = wt.auto != nil && wt.auto.has(t.Key)
+	if v, ok := walksBySrv.Load(s); ok && e.project != "" {
+		e.jobs = v.(*walkthroughs).jobsOf(e.project)
 	}
 	if v, ok := pullMainsBySrv.Load(s); ok {
 		e.pull = v.(*pullMain).queued(space)
@@ -176,12 +191,6 @@ func (o *ticketOps) endsOf(ctx context.Context, t ledgerTicket, names, inSpace [
 	e.walks = configWalks(s.cfg, space, e.project)
 	if v, ok := sessionBoards.Load(s); ok {
 		e.marks = v.(*sessionBoard).marksOf(names)
-	}
-	e.names = sessionNamesOf(s).has(t.Key)
-	e.registered = registeredTo(s.cfg.ticketsDir(), t.Key)
-	if env := s.cfg.devEnv(); env != nil {
-		e.devName = env.Name
-		e.devEnv, e.place = o.devEnvOf(env.Name, t.Key)
 	}
 	return e
 }

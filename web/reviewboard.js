@@ -39,8 +39,12 @@
 // (reviewboardutil.dropRule): Reviewing starts its review, Merged refuses, the others keep it there by
 // hand until a PR of it changes (reviewboard.placed). Its cards wear the Board's
 // classes (.lane, .bcard); their ids (rb:…) are none the Board acts on, and their keys stay here.
+// Clean up in the bar counts the review and PR spaces whose PRs you all approved (nothing pushed nor
+// asked again since) or that merged or closed (reviewboardutil.cleanupCandidates); its dialog previews
+// each (POST /api/askspaces/cleanup, dryRun), then cleans up the checked ones: their idle terminals
+// killed, worktrees and folder removed, what else they left ended, nothing forced.
 // CB.reviewBoard is the API: refresh(), focusFilter() (/ on the board), marks(), addPRs() (Add PRs…),
-// addFromSlack() (Add Slack PRs…).
+// addFromSlack() (Add Slack PRs…), cleanup() (Clean up).
 
 (() => {
   const u = reviewboardutil, ru = reviewsutil;
@@ -68,6 +72,7 @@
     chevron: svg('<path d="M4 6l4 4 4-4"/>'),
     plus: svg('<path d="M8 3v10M3 8h10"/>', 14),
     slack: svg('<path d="M6.2 2.5l-1.4 11M11.2 2.5l-1.4 11M2.5 5.8h11M2 10.2h11"/>', 14),
+    broom: svg('<path d="M13.2 2.3L8.9 7.6"/><path d="M5.6 6.6l4.6 3.3-1.6 3.8c-2 .2-4.4-1.1-6.1-3.2z"/><path d="M5 12.2l1.4-1.6M7.2 13.4l.9-1.9"/>', 14),
   };
   const h = v => esc(String(v ?? ''));
   const list = v => (Array.isArray(v) ? v : []);
@@ -93,6 +98,7 @@
     lanes: [],           // the lanes drawn last
     busy: new Map(),     // card id → what of it is on its way: 'open' or 'run'
     extra: { rows: [], ask: '', at: 0, busy: false, error: '' }, // GET /api/prs/reviews/extra's last answer, and what it was asked
+    cleaning: null,      // the run of Clean up this page started: {done, total}
   };
 
   const hostEl = () => (CB.dash && typeof CB.dash.reviewBoardHost === 'function' ? CB.dash.reviewBoardHost() : null);
@@ -227,8 +233,8 @@
   // ---- mounting
 
   // build makes the page once: the bar (the search box, the team chips, CI, Drafts, Unreviewed, what
-  // the filters show, when the list was fetched, Add PRs, Add Slack PRs, Refresh), the notes, then the
-  // lanes.
+  // the filters show, when the list was fetched, Add PRs, Add Slack PRs, Clean up, Refresh), the
+  // notes, then the lanes.
   function build() {
     const page = document.createElement('div');
     page.className = 'rb-page';
@@ -249,9 +255,10 @@
       '<span class="rb-shown"></span><span class="spacer"></span><span class="rb-when"></span>' +
       `<button type="button" class="tbtn rb-addprs" data-rb="add" title="Start a card from a message announcing PRs, as the PR announcement copies one, and start their review; pasting one on the board opens it too">${ICON.plus}<span class="bd-label">Add PRs</span></button>` +
       `<button type="button" class="tbtn rb-addslack hidden" data-rb="add-slack" title="Start a card from a Slack message announcing PRs, by its link: Claude reads it through your Slack tools, and it gets a reaction to say you are looking; pasting a link on the board opens it too">${ICON.slack}<span class="bd-label">Add Slack PRs</span></button>` +
+      '<button type="button" class="tbtn bd-cleanup rb-cleanup" data-rb="cleanup" disabled></button>' +
       '<button type="button" class="tbtn rb-refresh" data-rb="refresh" title="Fetch the pull requests from GitHub again, the merged ones you reviewed too, and their tickets\' teams from Jira"></button></div>' +
       '<div class="rb-notes"></div><div class="rb-lanes" role="list" aria-label="Review board" tabindex="-1"></div>';
-    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'refresh', 'lanes', 'drafts', 'unreviewed', 'addslack'].map(n => [n, page.querySelector('.rb-' + n)]));
+    st.parts = Object.fromEntries(['bar', 'chips', 'shown', 'notes', 'when', 'cleanup', 'refresh', 'lanes', 'drafts', 'unreviewed', 'addslack'].map(n => [n, page.querySelector('.rb-' + n)]));
     st.parts.search = page.querySelector('.rb-search-in');
     st.parts.searchX = page.querySelector('.rb-search-x');
     st.parts.search.value = st.prefs.ticket;
@@ -354,7 +361,7 @@
   }
 
   // renderBar draws the filters as the store keeps them, the team chips with what each brings, when
-  // the list was fetched, Add Slack PRs while the profile has it, and Refresh.
+  // the list was fetched, Add Slack PRs while the profile has it, Clean up, and Refresh.
   function renderBar() {
     const p = st.prefs, a = st.answer;
     st.parts.addslack.classList.toggle('hidden', !slackOn());
@@ -379,6 +386,7 @@
     if (!a || ru.fetching(a)) patch(st.parts.shown, '');
     st.parts.when.textContent = a ? ru.fetchedText(a.fetched) : '';
     st.parts.when.title = a && a.fetched ? new Date(a.fetched).toLocaleString() : '';
+    renderCleanup();
     const busy = (st.loading && st.fresh) || !!(a && a.refreshing);
     st.parts.refresh.disabled = busy;
     patch(st.parts.refresh, busy ? '<span class="spin"></span><span class="bd-label">Fetching…</span>' : `${ICON.refresh}<span class="bd-label">Refresh</span>`);
@@ -551,6 +559,7 @@
     refresh: () => refresh(),
     add: () => addPRs(),
     'add-slack': () => addFromSlack(),
+    cleanup: () => cleanupDialog(),
     retry: () => load(),
     clear: () => { setPrefs({ ticket: '' }); st.parts.search.value = ''; st.parts.search.focus(); },
     'show-all': () => { clearFilters(); st.parts.lanes.focus({ preventScroll: true }); },
@@ -996,6 +1005,191 @@
   }
 
   // refresh fetches the list from GitHub anew (?fresh=1) and reads the spaces again.
+  // ---- Clean up
+
+  // cleanupCands are the spaces Clean up offers now (reviewboardutil.cleanupCandidates).
+  const cleanupCands = () => u.cleanupCandidates(st.answer, { marks: st.marks, extra: st.extra.rows });
+
+  // renderCleanup draws Clean up in the bar: the review and PR spaces whose PRs you all approved or
+  // that merged, counted, off at none, spinning while a run this page started goes on.
+  function renderCleanup() {
+    const b = st.parts.cleanup;
+    if (st.cleaning) {
+      b.disabled = true;
+      b.title = `Cleaning up ${st.cleaning.done} of ${st.cleaning.total}…`;
+      b.setAttribute('aria-label', 'Cleaning up');
+      patch(b, `<span class="spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${st.cleaning.done}/${st.cleaning.total}</span>`);
+      return;
+    }
+    const n = cleanupCands().length, l = u.cleanupLabel(n);
+    b.disabled = !n;
+    b.title = l.tip;
+    b.setAttribute('aria-label', l.text);
+    patch(b, `${ICON.broom}<span class="bd-label">Clean up</span><span class="bd-n">${n}</span>`);
+  }
+
+  // postLines posts to a route whose answer is a line of JSON per item, written as each lands
+  // (application/x-ndjson), handing each line to each as it comes: {ok, status, text, lines}; a
+  // refusal of the whole request as request reads it, a broken answer with status 0.
+  async function postLines(path, body, each) {
+    let res;
+    try {
+      res = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (err) { return { ok: false, status: 0, text: err.message, lines: [] }; }
+    if (!res.ok || !res.body) {
+      const text = (await res.text().catch(() => '')).trim();
+      let msg = text || res.statusText;
+      try { msg = JSON.parse(text).error || msg; } catch { /* a plain message */ }
+      return { ok: false, status: res.status, text: msg, lines: [] };
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader(), lines = [];
+    try {
+      for (let rest = '', end = false; !end;) {
+        const { value, done } = await reader.read();
+        end = done;
+        const got = dashutil.jsonLines(rest + (value || ''), end);
+        rest = got.rest;
+        for (const line of got.lines) { lines.push(line); each(line); }
+      }
+    } catch (err) { return { ok: false, status: 0, text: err.message, lines }; }
+    return { ok: true, status: res.status, text: '', lines };
+  }
+
+  // cleanupDialog is the review board's Clean up: a row per review or PR space whose PRs you all
+  // approved or that merged, each checked at first and previewed at once by a dry run of POST
+  // /api/askspaces/cleanup, which says what goes (the terminals killed, the worktrees, what else the
+  // space left) or why it cannot be cleaned up now: such a row is unchecked and off, with its reason.
+  // Clean up N, on once every row is known, cleans up the checked ones, one at a time on the server,
+  // each row showing its outcome as it lands and its workspace tab closing, then toasts what it did
+  // and reads the spaces again. Cancel before it starts changes nothing; closing the dialog while it
+  // runs stops nothing.
+  async function cleanupDialog() {
+    const cands = cleanupCands();
+    if (!cands.length) { toast('No review workspace holds only PRs you approved or that merged'); return; }
+    if (st.cleaning) { toast('A cleanup is running already'); return; }
+    document.querySelector('.modal.rb-clean')?.remove();
+    const back = document.getElementById('modalBack'), opener = document.activeElement;
+    const m = document.createElement('div');
+    m.className = 'modal dash-clean dash-cleanup rb-clean';
+    m.setAttribute('data-own-keys', '');
+    m.setAttribute('role', 'dialog');
+    m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-labelledby', 'rbCleanHead');
+    const titleOf = c => c.prs.map(p => `${p.repo.split('/').pop()}#${p.number}${p.title ? ` ${p.title}` : ''}`).join(' · ');
+    const rowHTML = (c, i) => `<label class="cu-row" data-i="${i}" data-state="checking"><input type="checkbox" class="cu-pick" checked>` +
+      `<span class="cu-main"><span class="cu-head"><span class="cu-key">${h(c.key || c.name)}</span><span class="cu-title" title="${h(titleOf(c))}">${h(titleOf(c))}</span>` +
+      `<span class="cu-lane">${h(u.cleanupWhy(c))}</span></span><span class="cu-plan"><span class="spin"></span>Checking…</span></span></label>`;
+    m.innerHTML = `<div class="form"><h2 id="rbCleanHead">Clean up review workspaces</h2><div class="dsub-note cu-what">${h(u.CLEANUP_WHAT)}</div>
+      <div class="cu-rows" tabindex="-1">${cands.map(rowHTML).join('')}</div>
+      <div class="err"></div>
+      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn danger ok" disabled>Clean up</button></div></div>`;
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [err, ok, cancel] = ['.err', '.btn.ok', '.btn.cancel'].map(sel => m.querySelector(sel));
+    const rows = new Map(cands.map((c, i) => [c.path, { c, el: m.querySelector(`.cu-row[data-i="${i}"]`), line: null, done: false }]));
+    const nameOf = path => { const r = rows.get(path); return r ? r.c.key || r.c.name : path; };
+    let checked = false, running = false, closed = false;
+    const close = () => {
+      closed = true;
+      m.remove();
+      if (!modalShown()) { back.classList.add('hidden'); back.onclick = null; }
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+    const box = r => r.el.querySelector('.cu-pick');
+    const picked = () => [...rows.values()].filter(r => !box(r).disabled && box(r).checked);
+    const ready = () => {
+      const n = picked().length;
+      ok.disabled = running || !checked || !n;
+      ok.textContent = `Clean up ${n}`;
+    };
+    // paint shows a row's state (checking, ready, blocked, running, cleaned, failed, or unknown when
+    // the run's answer broke off before it) and its text
+    const paint = (r, state, text) => {
+      r.el.dataset.state = state;
+      r.el.querySelector('.cu-plan').innerHTML = (state === 'checking' || state === 'running' ? '<span class="spin"></span>' : '') + h(text);
+    };
+    back.onclick = () => { if (!running) close(); };
+    cancel.onclick = close;
+    ok.onclick = run;
+    m.addEventListener('change', e => { if (e.target.classList.contains('cu-pick')) ready(); });
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+    cancel.focus();
+    ready();
+
+    const preview = await postLines('askspaces/cleanup', { paths: [...rows.keys()], dryRun: true }, line => {
+      const r = rows.get(line && line.path);
+      if (!r || closed) return;
+      r.line = line;
+      const p = u.cleanupPlan(line);
+      if (!p.ok) { box(r).checked = false; box(r).disabled = true; }
+      paint(r, p.ok ? 'ready' : 'blocked', p.goes);
+      ready();
+    });
+    if (closed) return;
+    for (const r of rows.values()) {
+      if (r.line) continue;
+      box(r).checked = false;
+      box(r).disabled = true;
+      paint(r, 'blocked', 'Not checked: ' + (preview.ok ? 'the dry run gave no answer for it' : preview.text));
+    }
+    if (!preview.ok) err.textContent = 'The dry run failed: ' + preview.text;
+    checked = true;
+    ready();
+
+    async function run() {
+      const go = picked();
+      if (!go.length) return;
+      running = true;
+      st.cleaning = { done: 0, total: go.length };
+      for (const r of rows.values()) box(r).disabled = true;
+      ok.classList.add('hidden');
+      cancel.textContent = 'Close';
+      cancel.classList.add('primary');
+      cancel.focus();
+      err.textContent = '';
+      renderCleanup();
+      const turn = () => { const next = go.find(r => !r.done); if (next && !closed) paint(next, 'running', 'Cleaning up…'); };
+      turn();
+      const got = [];
+      const res = await postLines('askspaces/cleanup', { paths: go.map(r => r.c.path) }, line => {
+        const r = rows.get(line && line.path);
+        if (!r) return;
+        got.push(line);
+        r.done = true;
+        st.cleaning = { ...st.cleaning, done: st.cleaning.done + 1 };
+        const out = u.cleanupOutcome(line);
+        if (out.ok && CB.ws && typeof CB.ws.close === 'function') {
+          CB.ws.close(r.c.path);
+          if (!closed && !m.contains(document.activeElement)) cancel.focus({ preventScroll: true });
+        }
+        if (!closed) paint(r, out.ok ? 'cleaned' : 'failed', out.text);
+        turn();
+        renderCleanup();
+      });
+      running = false;
+      st.cleaning = null;
+      // no status: the answer broke off, and the server may go on; else it refused the whole request,
+      // or answered every space it ran
+      const lost = !res.ok && !res.status, left = go.filter(r => !r.done);
+      for (const r of left) if (!closed) paint(r, lost ? 'unknown' : 'failed', lost ? u.CLEANUP_LOST : 'Not cleaned up: ' + (res.ok ? 'the cleanup gave no answer for it' : res.text));
+      toast(res.ok || lost ? u.cleanupSummary(got, nameOf, lost ? left.length : 0) : 'Clean up failed: ' + res.text, 6000);
+      if (!res.ok && !lost && !closed) err.textContent = 'Clean up failed: ' + res.text;
+      if (typeof loadProjects === 'function') loadProjects().catch(() => {});
+      await readSpaces(true);
+      render();
+    }
+  }
+
+  // cleanup shows the board in Review mode, reads the list if it has none and the spaces anew, then
+  // opens Clean up (the palette's Clean Up Review Workspaces…).
+  async function cleanup() {
+    if (CB.ws && typeof CB.ws.showDashboard === 'function') CB.ws.showDashboard();
+    if (CB.dash && typeof CB.dash.setBoardMode === 'function') CB.dash.setBoardMode(u.REVIEW);
+    if (!st.answer) await load();
+    await readSpaces(true);
+    cleanupDialog();
+  }
+
   function refresh() {
     mount();
     st.extra.at = 0;
@@ -1024,5 +1218,5 @@
   // refresh() fetches the list anew and reads the spaces; focusFilter() takes the search box (/);
   // marks() is the ask spaces read last; addPRs() shows Add PRs…, addFromSlack() Add Slack PRs…;
   // slackOn() reports whether the profile has Add Slack PRs.
-  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, addPRs, addFromSlack, slackOn };
+  window.CB.reviewBoard = { refresh, focusFilter, marks: () => st.marks, addPRs, addFromSlack, slackOn, cleanup };
 })();

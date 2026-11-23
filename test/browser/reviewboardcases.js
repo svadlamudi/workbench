@@ -18,7 +18,8 @@
 // it, Add reading the message into a card that keeps its link and then reacting to it (a reaction
 // refused a toast), a read failing kept in the dialog; a card dragged onto a lane (each lane saying what a drop there
 // does): kept in Waiting on author by hand, refused by Merged, its review started by Reviewing; Move to
-// and Return to. It writes {cases:
+// and Return to; Clean up counting the spaces whose PRs are all done, previewing each and cleaning up the
+// checked ones. It writes {cases:
 // [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
@@ -346,6 +347,35 @@
     menuOf(W7).find(i => i.label === 'Return to To review').action();
     check('Return to puts it back, no longer moved', [names().toreview.includes('worker#7'), card(W7).querySelector('.rb-moved'), store.get('reviewboard.placed'), TOASTS.pop()],
       [true, null, {}, 'worker#7 is back in To review']);
+
+    // ---- Clean up: the review and PR spaces whose PRs you all approved or that merged
+    const P190 = '/home/you/code/spaces/pr-190', P30 = '/home/you/code/spaces/pr-web-30';
+    const cleanBtn = () => q('[data-rb="cleanup"]');
+    check('Clean up counts the spaces whose PRs are all done: the closed api#190\'s, not ABC-14\'s still in review', [words(cleanBtn()), cleanBtn().disabled], ['Clean up1', false]);
+    MARKS.push({ kind: 'pr', url: 'https://github.com/acme/web/pull/30', path: P30 });
+    CB.emit('askspaces');
+    await until(() => words(cleanBtn()) === 'Clean up2');
+    CLEANUP.preview[P190] = { ok: true, sessions: ['pr-190-sh'], trees: ['api'], belongings: [{ kind: 'terminals', what: '1 terminal', names: ['pr-190-sh'], goes: true },
+      { kind: 'review', what: 'a review of 1 comment (1 draft)', goes: true }] };
+    CLEANUP.preview[P30] = { ok: false, reason: 'web has uncommitted changes: Clean Up Space… with Force removes them too', sessions: [], trees: [], belongings: [] };
+    cleanBtn().click();
+    await until(() => !!q('.rb-clean') && qa('.rb-clean .cu-row[data-state="checking"]').length === 0);
+    const rowsNow = () => qa('.rb-clean .cu-row').map(r => [words(r.querySelector('.cu-key')), words(r.querySelector('.cu-lane')), r.dataset.state, r.querySelector('.cu-pick').checked,
+      r.querySelector('.cu-plan').textContent.trim()]);
+    check('the dialog previews each space: what goes, or why not, a blocked one unchecked', [rowsNow(), words(q('.rb-clean .btn.ok')), POSTS.filter(x => x.path === '/api/askspaces/cleanup').map(x => x.body)], [[
+      ['pr-190', 'closed', 'ready', true, 'kills pr-190-sh\nremoves the worktree api and the folder\nends a review of 1 comment (1 draft)'],
+      ['pr-web-30', 'merged', 'blocked', false, 'web has uncommitted changes: Clean Up Space… with Force removes them too']],
+    'Clean up 1', [{ paths: [P190, P30], dryRun: true }]]);
+    CLEANUP.run[P190] = { ok: true, killed: ['pr-190-sh'], trees: ['api'], belongings: [{ kind: 'terminals', what: '1 terminal', names: ['pr-190-sh'], goes: true },
+      { kind: 'review', what: 'a review of 1 comment (1 draft)', goes: true }] };
+    MARKS.splice(MARKS.findIndex(m => m.path === P190), 1);
+    q('.rb-clean .btn.ok').click();
+    await until(() => qa('.rb-clean .cu-row[data-state="cleaned"]').length === 1 && words(cleanBtn()) === 'Clean up1');
+    check('Clean up runs the checked ones, closes their tabs, toasts and reads the spaces again', [rowsNow()[0].slice(2), POSTS.filter(x => x.path === '/api/askspaces/cleanup').pop().body,
+      CLOSED, TOASTS.pop(), words(q('.rb-clean .btn.cancel'))], [['cleaned', true, 'Cleaned up; killed pr-190-sh; ended a review of 1 comment (1 draft)'], { paths: [P190] }, [P190],
+      'Cleaned up pr-190', 'Close']);
+    q('.rb-clean .btn.cancel').click();
+    check('Close shuts the dialog', !!q('.rb-clean'), false);
 
     CB.dash.setBoardMode('implementation');
     check('Implementation hides the review board', q('#dashReviewBoard').classList.contains('hidden'), true);

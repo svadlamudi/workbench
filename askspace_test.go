@@ -71,6 +71,7 @@ func newAskspaceEnv(t *testing.T) *askspaceEnv {
 	e.mux.HandleFunc("GET /api/askspaces", e.as.handle(e.as.handleList))
 	e.mux.HandleFunc("GET /api/askspaces/repos", e.as.handle(e.as.handleRepos))
 	e.mux.HandleFunc("POST /api/askspaces/remove", e.as.handle(e.as.handleRemove))
+	e.mux.HandleFunc("POST /api/askspaces/cleanup", e.as.handle(e.as.handleCleanup))
 	return e
 }
 

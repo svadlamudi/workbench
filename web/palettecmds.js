@@ -118,6 +118,13 @@
     origins: ['board'],
     run: () => CB.reviewBoard.addFromSlack(),
   });
+  register({
+    id: 'reviewboard.cleanup', title: 'Clean Up Review Workspaces…', subtitle: 'Every review or PR space whose PRs you all approved or that merged: what goes, shown first',
+    icon: 'board', keywords: ['clean', 'remove', 'worktrees', 'approved', 'merged', 'broom', 'review', 'spaces'], effect: 'dialog',
+    when: () => has(CB.reviewBoard, 'cleanup') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
+    origins: ['board'],
+    run: () => CB.reviewBoard.cleanup(),
+  });
 
   // ---- the workspace's sidebar views (the tool strip)
 

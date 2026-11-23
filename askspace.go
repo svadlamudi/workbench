@@ -54,6 +54,9 @@ import (
 //   - POST /api/askspaces/remove {path, force} cleans a space up: git worktree remove of each of
 //     its worktrees, then its folder; refused while one has uncommitted changes or commits no ref
 //     holds, or the folder holds anything else, unless forced.
+//   - POST /api/askspaces/cleanup {paths, dryRun} is the review board's Clean up of review and PR
+//     spaces (askspacecleanup.go): their idle terminals and what else they leave end, then each is
+//     removed as /remove removes it, never forced.
 //
 // gh runs only to read a pull request (gh pr view), so a PR space and a review space take GitHub on
 // (503 while it is off), and git, through the user's login shell as the ticket routes run it and with
@@ -146,6 +149,7 @@ func registerAskspaces(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/askspaces", a.handle(a.handleList))
 	mux.HandleFunc("GET /api/askspaces/repos", a.handle(a.handleRepos))
 	mux.HandleFunc("POST /api/askspaces/remove", a.handle(a.handleRemove))
+	mux.HandleFunc("POST /api/askspaces/cleanup", a.handle(a.handleCleanup))
 	mux.HandleFunc("POST /api/askspaces/review/run", a.handle(a.handleRunReviewer))
 }
 
@@ -1213,26 +1217,58 @@ func (a *askspaces) handleRemove(w http.ResponseWriter, r *http.Request) {
 	defer a.release(name)
 	ctx := context.WithoutCancel(r.Context())
 	held, others := a.holdings(ctx, root)
-	var dirty, unheld, unreadable []string
+	b := askspaceBlocksOf(held, others)
+	if !in.Force && b.any() {
+		writeJSONCode(w, http.StatusConflict, map[string]any{"error": b.text(),
+			"dirty": askspaceList(b.dirty), "commits": askspaceList(b.unheld), "unreadable": askspaceList(b.unreadable), "others": askspaceList(b.others)})
+		return
+	}
+	if err := a.removeSpace(ctx, root, mark, held, in.Force); err != nil {
+		askspaceFail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, map[string]string{"path": root})
+}
+
+// askspaceBlocks is what holds a space's removal back but for force: the names of its worktrees with
+// uncommitted changes, with commits no ref holds and that git cannot read, and what else its folder
+// holds.
+type askspaceBlocks struct {
+	dirty, unheld, unreadable, others []string
+}
+
+func askspaceBlocksOf(held []askspaceHeld, others []string) askspaceBlocks {
+	b := askspaceBlocks{others: others}
 	for _, h := range held {
 		switch name := filepath.Base(h.dir); {
 		case h.clone == "":
-			unreadable = append(unreadable, name)
+			b.unreadable = append(b.unreadable, name)
 		case h.dirty:
-			dirty = append(dirty, name)
+			b.dirty = append(b.dirty, name)
 		case h.unheld:
-			unheld = append(unheld, name)
+			b.unheld = append(b.unheld, name)
 		}
 	}
-	if !in.Force && len(dirty)+len(unheld)+len(unreadable)+len(others) > 0 {
-		writeJSONCode(w, http.StatusConflict, map[string]any{"error": askspaceBlocked(dirty, unheld, unreadable, others),
-			"dirty": askspaceList(dirty), "commits": askspaceList(unheld), "unreadable": askspaceList(unreadable), "others": askspaceList(others)})
-		return
-	}
+	return b
+}
+
+func (b askspaceBlocks) any() bool {
+	return len(b.dirty)+len(b.unheld)+len(b.unreadable)+len(b.others) > 0
+}
+
+func (b askspaceBlocks) text() string {
+	return askspaceBlocked(b.dirty, b.unheld, b.unreadable, b.others)
+}
+
+// removeSpace removes the space at root, whose worktrees are held: each with git worktree remove
+// (forced when asked), then the ref of its PR's head unless another space holds that PR's worktree
+// still, then the folder; then it records the removal and discovers the workspaces again. What was
+// removed before an error stays removed.
+func (a *askspaces) removeSpace(ctx context.Context, root string, mark askspaceMark, held []askspaceHeld, force bool) error {
+	spaces := a.s.cfg.spacesDir()
 	for _, h := range held {
-		if err := a.removeTree(ctx, h, in.Force); err != nil {
-			askspaceFail(w, http.StatusBadGateway, err)
-			return
+		if err := a.removeTree(ctx, h, force); err != nil {
+			return err
 		}
 		for _, n := range mark.prsOf(filepath.Base(h.dir)) {
 			if !a.prRefHeld(spaces, root, h.clone, n) {
@@ -1240,13 +1276,12 @@ func (a *askspaces) handleRemove(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := askspaceRemoveRoot(root, in.Force); err != nil {
-		askspaceFail(w, http.StatusBadGateway, fmt.Errorf("the worktrees are gone, but not %s: %w", tildePath(root), err))
-		return
+	if err := askspaceRemoveRoot(root, force); err != nil {
+		return fmt.Errorf("the worktrees are gone, but not %s: %w", tildePath(root), err)
 	}
 	a.record(askspaceRemoved, root, mark)
 	a.s.discover()
-	writeJSON(w, map[string]string{"path": root})
+	return nil
 }
 
 // holdings sorts what a space's folder holds: its worktrees (real folders whose .git is a file), and
