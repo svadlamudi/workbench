@@ -590,8 +590,8 @@ const reviewboardutil = (() => {
   // CLEANUP_WHAT is the dialog's line on what a cleanup removes.
   const CLEANUP_WHAT = 'Each cleanup kills the space\'s idle terminals, then removes its worktrees with git worktree remove, the refs of its PRs\' heads ' +
     'Workbench fetched and its folder; the clones, their branches and origin\'s refs stay. What else the space left goes with it, as each row lists: ' +
-    'its Agent tab conversations, its review comments (set aside first), its editor drafts. Nothing is forced: a space with work running, or a ' +
-    'worktree with uncommitted changes or commits no branch holds, is left as it is.';
+    'its Agent tab conversations, its review comments (set aside first), its editor drafts. A space with work running is left as it is, and so is ' +
+    'one with a worktree with uncommitted changes or commits no branch holds, or other files in its folder, unless you tick its Force, which removes them too.';
 
   // cleanupWhy words a candidate's PRs: "approved" or "merged" for all of them alike, else each, as
   // repo#n merged.
@@ -603,11 +603,12 @@ const reviewboardutil = (() => {
 
   const endLinesOf = items => (typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js')).endLines(items);
 
-  // cleanupPlan is a row's plan from its dry run's line ({ok, reason, sessions, trees, belongings}):
-  // {ok, goes}, the terminals killed, the worktrees removed and what else of the space ends, or stays
-  // and why, a line each; for a space that cannot be cleaned up now, ok false and goes its reason.
+  // cleanupPlan is a row's plan from its dry run's line ({ok, reason, forceable, sessions, trees,
+  // belongings}): {ok, goes}, the terminals killed, the worktrees removed and what else of the space
+  // ends, or stays and why, a line each; for a space that cannot be cleaned up now, ok false and goes
+  // its reason, with forceable true when Force would clean it up.
   function cleanupPlan(line) {
-    if (!line || !line.ok) return { ok: false, goes: (line && line.reason) || 'it cannot be cleaned up now' };
+    if (!line || !line.ok) return { ok: false, goes: (line && line.reason) || 'it cannot be cleaned up now', ...(line && line.forceable ? { forceable: true } : {}) };
     const kills = list(line.sessions), trees = list(line.trees);
     const ends = endLinesOf(line.belongings).filter(l => l.kind !== 'terminals').map(l => (l.goes ? `ends ${l.text}` : `keeps ${l.text}${l.why ? ` (${l.why})` : ''}`));
     const removes = `removes ${trees.length ? `the worktree${trees.length === 1 ? '' : 's'} ${trees.join(', ')} and ` : ''}the folder`;

@@ -1058,8 +1058,9 @@
   // cleanupDialog is the review board's Clean up: a row per review or PR space whose PRs you all
   // approved or that merged, each checked at first and previewed at once by a dry run of POST
   // /api/askspaces/cleanup, which says what goes (the terminals killed, the worktrees, what else the
-  // space left) or why it cannot be cleaned up now: such a row is unchecked and off, with its reason.
-  // Clean up N, on once every row is known, cleans up the checked ones, one at a time on the server,
+  // space left) or why it cannot be cleaned up now: such a row is unchecked and off, with its reason,
+  // and a Force tick when only its worktrees or folder hold it back, which turns it on, checked, to be
+  // removed with force. Clean up N, on once every row is known, cleans up the checked ones, one at a time on the server,
   // each row showing its outcome as it lands and its workspace tab closing, then toasts what it did
   // and reads the spaces again. Cancel before it starts changes nothing; closing the dialog while it
   // runs stops nothing.
@@ -1078,7 +1079,8 @@
     const titleOf = c => c.prs.map(p => `${p.repo.split('/').pop()}#${p.number}${p.title ? ` ${p.title}` : ''}`).join(' · ');
     const rowHTML = (c, i) => `<label class="cu-row" data-i="${i}" data-state="checking"><input type="checkbox" class="cu-pick" checked>` +
       `<span class="cu-main"><span class="cu-head"><span class="cu-key">${h(c.key || c.name)}</span><span class="cu-title" title="${h(titleOf(c))}">${h(titleOf(c))}</span>` +
-      `<span class="cu-lane">${h(u.cleanupWhy(c))}</span></span><span class="cu-plan"><span class="spin"></span>Checking…</span></span></label>`;
+      `<span class="cu-lane">${h(u.cleanupWhy(c))}</span></span><span class="cu-plan"><span class="spin"></span>Checking…</span>` +
+      '<span class="cu-force hidden"><input type="checkbox" class="cu-forced"><span>Force</span></span></span></label>';
     m.innerHTML = `<div class="form"><h2 id="rbCleanHead">Clean up review workspaces</h2><div class="dsub-note cu-what">${h(u.CLEANUP_WHAT)}</div>
       <div class="cu-rows" tabindex="-1">${cands.map(rowHTML).join('')}</div>
       <div class="err"></div>
@@ -1095,7 +1097,7 @@
       if (!modalShown()) { back.classList.add('hidden'); back.onclick = null; }
       if (opener && opener.isConnected) opener.focus({ preventScroll: true });
     };
-    const box = r => r.el.querySelector('.cu-pick');
+    const box = r => r.el.querySelector('.cu-pick'), forced = r => r.el.querySelector('.cu-forced');
     const picked = () => [...rows.values()].filter(r => !box(r).disabled && box(r).checked);
     const ready = () => {
       const n = picked().length;
@@ -1111,7 +1113,24 @@
     back.onclick = () => { if (!running) close(); };
     cancel.onclick = close;
     ok.onclick = run;
-    m.addEventListener('change', e => { if (e.target.classList.contains('cu-pick')) ready(); });
+    m.addEventListener('change', e => {
+      if (e.target.classList.contains('cu-forced')) {
+        const r = rows.get(cands[+e.target.closest('.cu-row').dataset.i].path);
+        box(r).disabled = !e.target.checked;
+        box(r).checked = e.target.checked;
+      }
+      if (e.target.classList.contains('cu-pick') || e.target.classList.contains('cu-forced')) ready();
+    });
+    // the Force words tick Force, not the row's box the row's label would
+    m.addEventListener('click', e => {
+      const f = e.target.closest('.cu-force');
+      if (!f || e.target.classList.contains('cu-forced')) return;
+      e.preventDefault();
+      const tick = f.querySelector('.cu-forced');
+      if (tick.disabled) return;
+      tick.checked = !tick.checked;
+      tick.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
     cancel.focus();
     ready();
@@ -1122,6 +1141,7 @@
       r.line = line;
       const p = u.cleanupPlan(line);
       if (!p.ok) { box(r).checked = false; box(r).disabled = true; }
+      r.el.querySelector('.cu-force').classList.toggle('hidden', !p.forceable);
       paint(r, p.ok ? 'ready' : 'blocked', p.goes);
       ready();
     });
@@ -1141,7 +1161,7 @@
       if (!go.length) return;
       running = true;
       st.cleaning = { done: 0, total: go.length };
-      for (const r of rows.values()) box(r).disabled = true;
+      for (const r of rows.values()) { box(r).disabled = true; forced(r).disabled = true; }
       ok.classList.add('hidden');
       cancel.textContent = 'Close';
       cancel.classList.add('primary');
@@ -1151,7 +1171,8 @@
       const turn = () => { const next = go.find(r => !r.done); if (next && !closed) paint(next, 'running', 'Cleaning up…'); };
       turn();
       const got = [];
-      const res = await postLines('askspaces/cleanup', { paths: go.map(r => r.c.path) }, line => {
+      const force = go.filter(r => forced(r).checked).map(r => r.c.path);
+      const res = await postLines('askspaces/cleanup', { paths: go.map(r => r.c.path), ...(force.length ? { force } : {}) }, line => {
         const r = rows.get(line && line.path);
         if (!r) return;
         got.push(line);

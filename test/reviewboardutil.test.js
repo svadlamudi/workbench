@@ -476,6 +476,8 @@ test('Clean up words its button, its plans, its outcomes and its toast', () => {
   assert.deepStrictEqual(u.cleanupPlan(ready), { ok: true, goes: 'kills review-abc-1-sh\nremoves the worktrees api, web and the folder\nends a review of 2 comments (1 draft)' });
   assert.deepStrictEqual(u.cleanupPlan({ path: '/s/pr-1', ok: true, sessions: [], trees: [], belongings: [] }), { ok: true, goes: 'removes the folder' });
   assert.deepStrictEqual(u.cleanupPlan({ ok: false, reason: 'api has uncommitted changes' }), { ok: false, goes: 'api has uncommitted changes' });
+  assert.deepStrictEqual(u.cleanupPlan({ ok: false, forceable: true, reason: 'the folder also holds notes: Force removes them too' }),
+    { ok: false, forceable: true, goes: 'the folder also holds notes: Force removes them too' });
   assert.deepStrictEqual(u.cleanupOutcome({ ...ready, killed: ['review-abc-1-sh'] }), { ok: true, text: 'Cleaned up; killed review-abc-1-sh; ended a review of 2 comments (1 draft)' });
   assert.deepStrictEqual(u.cleanupOutcome({ ok: false, reason: 'cannot remove', killed: ['x'] }), { ok: false, text: 'cannot remove; killed x' });
   assert.strictEqual(u.cleanupOutcome(null).ok, false);

@@ -107,11 +107,13 @@ func TestAskspaceCleanupDryRun(t *testing.T) {
 	}
 }
 
-// A run kills an idle space's terminals and removes it, worktrees and folder; a space with a terminal
-// at work or a worktree that would lose something stays whole, saying why, Force left to Clean Up
-// Space.
+// A run kills an idle space's terminals and removes it, worktrees and folder, with the .claude its
+// sessions left; a space with a terminal at work stays whole, saying why, and so does one with a
+// worktree that would lose something, forceable, until the request forces it.
 func TestAskspaceCleanupRun(t *testing.T) {
 	e, tc, idle, busy := cleanupSpacesEnv(t)
+	writeFile(t, filepath.Join(idle, ".claude", "scheduled_tasks.lock"), "{}")
+	writeFile(t, filepath.Join(idle, ".DS_Store"), "")
 	lines := e.cleanupSpaces(t, map[string]any{"paths": []string{idle, busy}})
 	if len(lines) != 2 {
 		t.Fatalf("lines %+v", lines)
@@ -135,10 +137,32 @@ func TestAskspaceCleanupRun(t *testing.T) {
 	mustTmux(t, tc, "kill-session", "-t", targetSession("pr-6-sh"))
 	writeFile(t, filepath.Join(busy, "widget", "x6.go"), "package main // changed\n")
 	l := e.cleanupSpaces(t, map[string]any{"paths": []string{busy}})[0]
-	if l.OK || l.Reason != "widget has uncommitted changes: Clean Up Space… with Force removes them too" {
+	if l.OK || !l.Forceable || l.Reason != "widget has uncommitted changes: Force removes them too" || !slices.Equal(l.Trees, []string{"widget"}) {
 		t.Errorf("a dirty worktree: %+v", l)
 	}
 	if _, err := os.Stat(filepath.Join(busy, "widget", "x6.go")); err != nil {
+		t.Error(err)
+	}
+	writeFile(t, filepath.Join(busy, "notes.txt"), "mine")
+	if l := e.cleanupSpaces(t, map[string]any{"paths": []string{busy}, "force": []string{busy}})[0]; !l.OK {
+		t.Errorf("forced: %+v", l)
+	}
+	if _, err := os.Lstat(busy); !os.IsNotExist(err) {
+		t.Errorf("%s stays forced: %v", busy, err)
+	}
+}
+
+// Force never cleans up a space at work: its terminal's work is no worktree's to lose.
+func TestAskspaceCleanupForceLeavesWork(t *testing.T) {
+	e, tc, _, busy := cleanupSpacesEnv(t)
+	l := e.cleanupSpaces(t, map[string]any{"paths": []string{busy}, "force": []string{busy}})[0]
+	if l.OK || l.Forceable || !strings.Contains(l.Reason, "pr-6-sh") {
+		t.Errorf("the space at work, forced: %+v", l)
+	}
+	if !tmuxHas(t, tc, "pr-6-sh") {
+		t.Error("pr-6-sh killed")
+	}
+	if _, err := os.Stat(filepath.Join(busy, "widget")); err != nil {
 		t.Error(err)
 	}
 }

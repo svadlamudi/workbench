@@ -99,6 +99,11 @@ const (
 // askspaceMarkers are the names a space's marker may have, its own and the one of before the rename.
 var askspaceMarkers = []string{askspaceMarker, legacyNameAskspaceMarker}
 
+// askspaceLeftovers are what the space's own sessions and the Finder leave in its folder: Claude
+// Code's .claude (the settings it was allowed there, its scheduled tasks' lock) and .DS_Store. They
+// go with the folder, unforced, as they mean nothing once it is gone.
+var askspaceLeftovers = []string{".claude", ".DS_Store"}
+
 // What became of a worktree a space asked for.
 const (
 	askspaceAdded   = "created" // added to the space
@@ -1193,7 +1198,7 @@ type askspaceHeld struct {
 // still, then the folder. Without force it answers 409 {error, dirty, commits,
 // unreadable, others} and removes nothing while a worktree has uncommitted changes or commits no
 // ref holds, or git cannot read it (its clone gone), or the folder holds anything but its
-// worktrees and marker; forced, those go too. 400 for a path that is no ask space, 409 while the
+// worktrees, marker and leftovers (askspaceLeftovers); forced, those go too. 400 for a path that is no ask space, 409 while the
 // space is being made, refreshed or removed, 502 when git failed (what was removed until then stays
 // removed). It answers {path}.
 func (a *askspaces) handleRemove(w http.ResponseWriter, r *http.Request) {
@@ -1285,14 +1290,14 @@ func (a *askspaces) removeSpace(ctx context.Context, root string, mark askspaceM
 }
 
 // holdings sorts what a space's folder holds: its worktrees (real folders whose .git is a file), and
-// the names of anything else but its marker.
+// the names of anything else but its marker and leftovers (askspaceLeftovers).
 func (a *askspaces) holdings(ctx context.Context, root string) ([]askspaceHeld, []string) {
 	var held []askspaceHeld
 	var others []string
 	ents, _ := os.ReadDir(root)
 	for _, e := range ents {
 		dir := filepath.Join(root, e.Name())
-		if slices.Contains(askspaceMarkers, e.Name()) {
+		if slices.Contains(askspaceMarkers, e.Name()) || slices.Contains(askspaceLeftovers, e.Name()) {
 			continue
 		}
 		if dotGit, err := os.Lstat(filepath.Join(dir, ".git")); !e.IsDir() || err != nil || !dotGit.Mode().IsRegular() {
@@ -1353,8 +1358,13 @@ func askspaceRemoveRoot(root string, force bool) error {
 		return os.RemoveAll(root)
 	}
 	for _, name := range dirNames(root) {
-		if !slices.Contains(askspaceMarkers, name) {
+		if !slices.Contains(askspaceMarkers, name) && !slices.Contains(askspaceLeftovers, name) {
 			return fmt.Errorf("it holds %s", name)
+		}
+	}
+	for _, name := range askspaceLeftovers {
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			return err
 		}
 	}
 	for _, name := range askspaceMarkers {

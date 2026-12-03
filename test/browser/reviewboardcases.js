@@ -357,23 +357,33 @@
     await until(() => words(cleanBtn()) === 'Clean up2');
     CLEANUP.preview[P190] = { ok: true, sessions: ['pr-190-sh'], trees: ['api'], belongings: [{ kind: 'terminals', what: '1 terminal', names: ['pr-190-sh'], goes: true },
       { kind: 'review', what: 'a review of 1 comment (1 draft)', goes: true }] };
-    CLEANUP.preview[P30] = { ok: false, reason: 'web has uncommitted changes: Clean Up Space… with Force removes them too', sessions: [], trees: [], belongings: [] };
+    CLEANUP.preview[P30] = { ok: false, forceable: true, reason: 'web has uncommitted changes: Force removes them too', sessions: [], trees: ['web'], belongings: [] };
     cleanBtn().click();
     await until(() => !!q('.rb-clean') && qa('.rb-clean .cu-row[data-state="checking"]').length === 0);
     const rowsNow = () => qa('.rb-clean .cu-row').map(r => [words(r.querySelector('.cu-key')), words(r.querySelector('.cu-lane')), r.dataset.state, r.querySelector('.cu-pick').checked,
       r.querySelector('.cu-plan').textContent.trim()]);
     check('the dialog previews each space: what goes, or why not, a blocked one unchecked', [rowsNow(), words(q('.rb-clean .btn.ok')), POSTS.filter(x => x.path === '/api/askspaces/cleanup').map(x => x.body)], [[
       ['pr-190', 'closed', 'ready', true, 'kills pr-190-sh\nremoves the worktree api and the folder\nends a review of 1 comment (1 draft)'],
-      ['pr-web-30', 'merged', 'blocked', false, 'web has uncommitted changes: Clean Up Space… with Force removes them too']],
+      ['pr-web-30', 'merged', 'blocked', false, 'web has uncommitted changes: Force removes them too']],
     'Clean up 1', [{ paths: [P190, P30], dryRun: true }]]);
+    const forceOf = i => qa('.rb-clean .cu-row')[i].querySelector('.cu-force');
+    const picks = () => qa('.rb-clean .cu-pick').map(b => [b.checked, b.disabled]);
+    check('only the blocked row Force would clean up offers Force', qa('.rb-clean .cu-force').map(f => f.classList.contains('hidden')), [true, false]);
+    forceOf(1).querySelector('span').click();
+    check('ticking its Force checks the row, to clean up', [forceOf(1).querySelector('.cu-forced').checked, picks(), words(q('.rb-clean .btn.ok'))], [true, [[true, false], [true, false]], 'Clean up 2']);
+    forceOf(1).querySelector('.cu-forced').click();
+    check('unticking it unchecks the row again', [picks(), words(q('.rb-clean .btn.ok'))], [[[true, false], [false, true]], 'Clean up 1']);
+    forceOf(1).querySelector('.cu-forced').click();
     CLEANUP.run[P190] = { ok: true, killed: ['pr-190-sh'], trees: ['api'], belongings: [{ kind: 'terminals', what: '1 terminal', names: ['pr-190-sh'], goes: true },
       { kind: 'review', what: 'a review of 1 comment (1 draft)', goes: true }] };
     MARKS.splice(MARKS.findIndex(m => m.path === P190), 1);
+    CLEANUP.run[P30] = { ok: false, reason: 'cannot remove the worktree ~/code/spaces/pr-web-30/web: busy', killed: [], trees: ['web'], belongings: [] };
     q('.rb-clean .btn.ok').click();
-    await until(() => qa('.rb-clean .cu-row[data-state="cleaned"]').length === 1 && words(cleanBtn()) === 'Clean up1');
-    check('Clean up runs the checked ones, closes their tabs, toasts and reads the spaces again', [rowsNow()[0].slice(2), POSTS.filter(x => x.path === '/api/askspaces/cleanup').pop().body,
-      CLOSED, TOASTS.pop(), words(q('.rb-clean .btn.cancel'))], [['cleaned', true, 'Cleaned up; killed pr-190-sh; ended a review of 1 comment (1 draft)'], { paths: [P190] }, [P190],
-      'Cleaned up pr-190', 'Close']);
+    await until(() => qa('.rb-clean .cu-row[data-state="cleaned"]').length === 1 && qa('.rb-clean .cu-row[data-state="failed"]').length === 1 && words(cleanBtn()) === 'Clean up1');
+    check('Clean up runs the checked ones, forcing the Force one, closes their tabs, toasts and reads the spaces again', [rowsNow().map(r => r.slice(2)),
+      POSTS.filter(x => x.path === '/api/askspaces/cleanup').pop().body, CLOSED, TOASTS.pop(), words(q('.rb-clean .btn.cancel')), qa('.rb-clean .cu-forced').map(f => f.disabled)],
+    [[['cleaned', true, 'Cleaned up; killed pr-190-sh; ended a review of 1 comment (1 draft)'], ['failed', true, 'cannot remove the worktree ~/code/spaces/pr-web-30/web: busy']],
+      { paths: [P190, P30], force: [P30] }, [P190], 'Cleaned up pr-190; pr-web-30 not: cannot remove the worktree ~/code/spaces/pr-web-30/web: busy', 'Close', [true, true]]);
     q('.rb-clean .btn.cancel').click();
     check('Close shuts the dialog', !!q('.rb-clean'), false);
 
