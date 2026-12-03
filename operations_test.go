@@ -512,7 +512,8 @@ func TestOperationsInfo(t *testing.T) {
 	}
 	if pull := previews["pullMain"]; !strings.HasPrefix(pull, "Bring {key}'s branches up to date with origin/main, each repo as chosen: {choices}.") ||
 		!strings.Contains(pull, "never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/{key}/ticket-docs") ||
-		!strings.Contains(pull, "with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, and stop at a refused push.") ||
+		!strings.Contains(pull, "with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create a branch on origin, and stop at a refused push.") ||
+		!strings.Contains(pull, "Run the repo's quick checks") || !strings.Contains(pull, "\"Main pulled in\" section at the end of /home/me/code/spaces/{key}/ticket-docs/{key}-review.md") ||
 		!strings.Contains(pull, "`/home/me/bin/tix repo {key} <repo> --commit <sha>`") {
 		t.Errorf("preview pullMain: %q", pull)
 	}
