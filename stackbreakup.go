@@ -226,7 +226,7 @@ func (b *breakups) handlePropose(w http.ResponseWriter, r *http.Request) {
 		writeJSONCode(w, http.StatusBadRequest, breakupRefused{Error: err.Error()})
 		return
 	}
-	a := agentsOf(b.s)
+	a := agentHostOf(b.s)
 	if a == nil {
 		writeJSONCode(w, http.StatusServiceUnavailable, breakupRefused{Error: "the agent routes are off: no Claude to propose pieces with"})
 		return
@@ -248,7 +248,7 @@ func (b *breakups) handlePropose(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.textRun(r.Context(), textCall{kind: "breakup", started: "Proposing pieces", model: b.s.cfg.AgentModel, effort: breakupEffort,
 		rules: breakupRules, prompt: prompt, timeout: b.timeout})
-	a.noteTidy(a.now(), res.costUSD)
+	a.noteTidy(a.clock(), res.costUSD)
 	slog.Info("break-up proposed", "workspace", sp.ws, "costUSD", res.costUSD, "durationMs", res.durationMs, "error", err)
 	var prop breakupProposal
 	if err == nil {

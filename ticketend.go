@@ -168,8 +168,8 @@ func (o *ticketOps) spaceEndsOf(ctx context.Context, key, space string, names []
 	if p, _ := s.projectAt(space); p != nil {
 		e.project = p.cfg.ID
 	}
-	if a, ok := agentsBySrv.Load(s); ok {
-		e.chats = a.(*agents).ofWorkspace(space)
+	if a := agentHostOf(s); a != nil {
+		e.chats = a.ofWorkspace(space)
 	}
 	if v, ok := walksBySrv.Load(s); ok && e.project != "" {
 		e.jobs = v.(*walkthroughs).jobsOf(e.project)
@@ -441,12 +441,12 @@ func (e ticketEnds) rel(path string) string {
 // walkthrough jobs, without waiting for them to end, and answers what it stopped as an outcome tells
 // it, for the answer to say even when a later step fails; nil for none.
 func (o *ticketOps) stopJobs(e ticketEnds) []belonging {
-	if a, ok := agentsBySrv.Load(o.s); ok {
+	if a := agentHostOf(o.s); a != nil {
 		var ids []string
 		for _, c := range e.running() {
 			ids = append(ids, c.ID)
 		}
-		a.(*agents).stopTurns(ids)
+		a.stopTurns(ids)
 	}
 	for _, j := range e.jobs {
 		j.cancel()
@@ -563,15 +563,15 @@ func (o *ticketOps) spaceStays(space string) string {
 // dropChats deletes the Agent tab conversations chats, a turn running in one stopped first, as the
 // tab's Delete does.
 func (o *ticketOps) dropChats(chats []agentSummary) {
-	a, ok := agentsBySrv.Load(o.s)
-	if !ok || len(chats) == 0 {
+	a := agentHostOf(o.s)
+	if a == nil || len(chats) == 0 {
 		return
 	}
 	var ids []string
 	for _, c := range chats {
 		ids = append(ids, c.ID)
 	}
-	a.(*agents).drop(ids)
+	a.drop(ids)
 }
 
 // endDevEnv gives up what the ticket holds of the dev env's lock, when b, its belonging, goes: its hold
@@ -744,3 +744,34 @@ type agentSummary struct {
 
 // agentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
 var agentsBySrv sync.Map // *server -> *agents
+
+// spaceAtWork says why a space's cleanup leaves it alone while something of it is at work, as the
+// Board's Clean up leaves a ticket at work: a terminal, an Agent tab answer being written or a
+// walkthrough job; "" for none.
+func spaceAtWork(e ticketEnds) string {
+	var whys []string
+	if len(e.busy) > 0 {
+		whys = append(whys, cmp.Or(e.busyWhy, strings.Join(e.busy, ", ")+" at work"))
+	}
+	if w := e.atWork(); w != "" {
+		whys = append(whys, w)
+	}
+	return strings.Join(whys, "; ")
+}
+
+// spaceEnd is what lives on of a space an ask space's cleanup ends (spaceEnder).
+func (o *ticketOps) spaceEnd(ctx context.Context, key, space string, names []string) spaceEnd {
+	return liveEnds{o, o.spaceEndsOf(ctx, key, space, names)}
+}
+
+// liveEnds is a space's ends, which its cleanup ends after killing its terminals.
+type liveEnds struct {
+	o *ticketOps
+	ticketEnds
+}
+
+func (l liveEnds) whyAtWork() string { return spaceAtWork(l.ticketEnds) }
+
+func (l liveEnds) end(ctx context.Context, res *cleanResult) {
+	l.o.endRest(ctx, l.ticketEnds, true, res)
+}

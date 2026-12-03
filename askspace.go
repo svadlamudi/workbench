@@ -177,12 +177,7 @@ func (a *askspaces) handle(h http.HandlerFunc) http.HandlerFunc {
 
 // ops is the server's ticket routes, whose clones directory, login shell and environment the ask
 // spaces use; nil without them.
-func (a *askspaces) ops() *ticketOps {
-	if o, ok := ticketsBySrv.Load(a.s); ok {
-		return o.(*ticketOps)
-	}
-	return nil
-}
+func (a *askspaces) ops() *ticketTool { return ticketToolOf(a.s) }
 
 func (a *askspaces) claim(name string) bool {
 	a.mu.Lock()
@@ -1548,8 +1543,8 @@ func (a *askspaces) openReview(ctx context.Context, w http.ResponseWriter, space
 	if len(mark.PRs) > 0 {
 		first = mark.PRs[0].Title
 	}
-	if o := a.ops(); o != nil && jiraKeyRe.MatchString(key) {
-		mark.Title = cmp.Or(o.jira.knownSummary(key), mark.Title)
+	if j := jiraOpsOf(a.s); j != nil && jiraKeyRe.MatchString(key) {
+		mark.Title = cmp.Or(j.knownSummary(key), mark.Title)
 	}
 	mark.Title = askspaceLine(cmp.Or(mark.Title, first), maxAskspaceTitle)
 	a.finish(w, root, mark, !exists, results)

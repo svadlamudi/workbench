@@ -152,6 +152,47 @@ func registerTickets(s *server, mux *http.ServeMux) {
 // ticket's local branches, why the tickets it could not close out were not, and what the refresh
 // keeps of each merged ticket's issue.
 type ticketOps struct {
+	*ticketTool
+	jira    *jiraOps    // the To Do lane, Jira issues and starts
+	prs     *prOps      // the state of PRs on GitHub
+	merges  *mergeNotes // what the refresh keeps of the merged tickets' issues (ticketmerge.go)
+	reviews *mergeNotes // likewise of the issues of the tickets in review (ticketreview.go)
+	devEnv  *devEnvOps  // the dev env's lock and its queue, and the notices about it
+
+	refresh  *ticketRefresh
+	done     chan struct{}  // closed when the running refresh ends
+	cleanups map[string]int // by ticket key: how many runs of the Board's Clean up have yet to finish it
+}
+
+// ticketOpsOf is the server's ticket routes, nil without them.
+func ticketOpsOf(s *server) *ticketOps {
+	if o, ok := ticketsBySrv.Load(s); ok {
+		return o.(*ticketOps)
+	}
+	return nil
+}
+
+// ticketToolOf is the server's ticket tool, nil without the ticket routes.
+func ticketToolOf(s *server) *ticketTool {
+	if o, ok := ticketsBySrv.Load(s); ok {
+		return o.(interface{ tool() *ticketTool }).tool()
+	}
+	return nil
+}
+
+// tool is the ticket tool itself; the ticket routes, which embed it, answer it too.
+func (t *ticketTool) tool() *ticketTool { return t }
+
+// prState is the PR state the ticket routes keep (prOpsOf).
+func (o *ticketOps) prState() *prOps { return o.prs }
+
+// jiraState is the Jira state the ticket routes keep (jiraOpsOf).
+func (o *ticketOps) jiraState() *jiraOps { return o.jira }
+
+// ticketTool is what the features below the ticket routes ask of the ticket tool and of a ticket's
+// sessions: running the tool's commands one at a time, the ledger, the submits that keep each other
+// out, and typing prompts into a ticket's claude. ticketOps embeds it.
+type ticketTool struct {
 	s       *server
 	term    *terminals // the terminals' tmux server, where a ticket's sessions run
 	login   []string   // runs a program through the user's login shell
@@ -159,11 +200,6 @@ type ticketOps struct {
 	srcDir  string
 	timeout time.Duration
 	now     func() time.Time
-	jira    *jiraOps    // the To Do lane, Jira issues and starts
-	prs     *prOps      // the state of PRs on GitHub
-	merges  *mergeNotes // what the refresh keeps of the merged tickets' issues (ticketmerge.go)
-	reviews *mergeNotes // likewise of the issues of the tickets in review (ticketreview.go)
-	devEnv  *devEnvOps  // the dev env's lock and its queue, and the notices about it
 
 	enterDelay time.Duration // between typing a prompt into claude and pressing Enter
 	idleWait   time.Duration // how long a claude resumed for a move may take to go idle
@@ -171,14 +207,11 @@ type ticketOps struct {
 
 	cli chan struct{} // held while a CLI command runs
 
-	mu       sync.Mutex
-	refresh  *ticketRefresh
-	done     chan struct{}            // closed when the running refresh ends
+	mu       sync.Mutex               // guards these and ticketOps' refresh, done and cleanups
 	gen      int                      // bumped by every CLI command, which may change branches
 	branches map[string]branchCheck   // by ticket key
 	submits  map[string]string        // by ticket key: the submit or close-out running for it, which keeps a submit out
 	notes    map[string]autoCleanNote // by ticket key: the merged tickets Done in Jira a refresh could not close out
-	cleanups map[string]int           // by ticket key: how many runs of the Board's Clean up have yet to finish it
 }
 
 // branchCheck is a ticket's local branches, as found for a version of its ledger file.
@@ -190,24 +223,25 @@ type branchCheck struct {
 }
 
 func newTicketOps(s *server) *ticketOps {
-	o := &ticketOps{s: s, term: newTerminals(s), login: s.cfg.loginExec(), env: s.cfg.cliEnvironment(os.Getenv),
+	o := &ticketOps{ticketTool: &ticketTool{s: s, term: newTerminals(s), login: s.cfg.loginExec(), env: s.cfg.cliEnvironment(os.Getenv),
 		srcDir: s.cfg.clonesDir(), timeout: ticketCLITimeout, now: time.Now, enterDelay: promptEnterDelay, idleWait: idleWait, idlePoll: idlePoll,
-		cli: make(chan struct{}, 1), branches: map[string]branchCheck{}, submits: map[string]string{}, notes: map[string]autoCleanNote{},
+		cli: make(chan struct{}, 1), branches: map[string]branchCheck{}, submits: map[string]string{}, notes: map[string]autoCleanNote{}},
 		cleanups: map[string]int{}}
-	o.jira = newJiraOps(o)
-	o.prs = newPROps(o)
+	o.jira = newJiraOps(o.ticketTool)
 	o.merges = &mergeNotes{now: time.Now}
 	o.reviews = &mergeNotes{now: time.Now}
 	if s.cfg.path != "" {
 		o.merges.path = mergeNotesPath(os.Getenv)
 		o.reviews.path = reviewNotesPath(os.Getenv)
 	}
+	o.prs = newPROps(o.ticketTool)
+	o.prs.jira, o.prs.merges, o.prs.reviews = o.jira, o.merges, o.reviews
 	o.devEnv = newDevEnvOps(o)
 	return o
 }
 
 // handle refuses cross-origin requests itself too: these routes delete worktrees and branches.
-func (o *ticketOps) handle(h http.HandlerFunc) http.HandlerFunc {
+func (o *ticketTool) handle(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := termCrossOrigin.Check(r); err != nil {
 			httpErr(w, http.StatusForbidden, err)
@@ -218,7 +252,7 @@ func (o *ticketOps) handle(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // needsTool answers 503 for a route that runs the ticket tool while there is none.
-func (o *ticketOps) needsTool(h http.HandlerFunc) http.HandlerFunc {
+func (o *ticketTool) needsTool(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if o.s.cfg.ticketCLI() == "" {
 			httpErr(w, http.StatusServiceUnavailable, errTicketToolOff)
@@ -231,7 +265,7 @@ func (o *ticketOps) needsTool(h http.HandlerFunc) http.HandlerFunc {
 // ---- running programs ----
 
 // lockCLI waits for the other CLI commands to end, or for ctx to.
-func (o *ticketOps) lockCLI(ctx context.Context) error {
+func (o *ticketTool) lockCLI(ctx context.Context) error {
 	select {
 	case o.cli <- struct{}{}:
 		return nil
@@ -240,11 +274,11 @@ func (o *ticketOps) lockCLI(ctx context.Context) error {
 	}
 }
 
-func (o *ticketOps) unlockCLI() { <-o.cli }
+func (o *ticketTool) unlockCLI() { <-o.cli }
 
 // command runs argv through the login shell, from the home directory, in a process group of its own
 // that ctx's end stops as a whole.
-func (o *ticketOps) command(ctx context.Context, argv ...string) *exec.Cmd {
+func (o *ticketTool) command(ctx context.Context, argv ...string) *exec.Cmd {
 	args := append(slices.Clone(o.login), argv...)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Env, cmd.Dir = o.env, envValue(o.env, "HOME")
@@ -260,7 +294,7 @@ func (o *ticketOps) command(ctx context.Context, argv ...string) *exec.Cmd {
 }
 
 // runCLI runs the ticket CLI with args. The caller holds the CLI lock.
-func (o *ticketOps) runCLI(ctx context.Context, args ...string) cliStep {
+func (o *ticketTool) runCLI(ctx context.Context, args ...string) cliStep {
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	var out bytes.Buffer
@@ -273,7 +307,7 @@ func (o *ticketOps) runCLI(ctx context.Context, args ...string) cliStep {
 
 // step reports how cmd ended: its exit status, -1 with the reason when it timed out or could not
 // start, and -1 when a signal killed it.
-func (o *ticketOps) step(ctx context.Context, display string, cmd *exec.Cmd, output string, err error) cliStep {
+func (o *ticketTool) step(ctx context.Context, display string, cmd *exec.Cmd, output string, err error) cliStep {
 	st := cliStep{Cmd: display, Output: strings.TrimRight(output, " \t\r\n")}
 	switch {
 	case ctx.Err() != nil:
@@ -286,10 +320,10 @@ func (o *ticketOps) step(ctx context.Context, display string, cmd *exec.Cmd, out
 	return st
 }
 
-func (o *ticketOps) timedOut() string { return fmt.Sprintf("timed out after %s", o.timeout) }
+func (o *ticketTool) timedOut() string { return fmt.Sprintf("timed out after %s", o.timeout) }
 
 // display shows a CLI command the way the user would type it.
-func (o *ticketOps) display(args []string) string {
+func (o *ticketTool) display(args []string) string {
 	parts := []string{filepath.Base(o.s.cfg.ticketCLI())}
 	for _, a := range args {
 		parts = append(parts, dashQuote(a))
@@ -299,7 +333,7 @@ func (o *ticketOps) display(args []string) string {
 
 // cloneOf is the main clone of a ticket's repo: the one its worktree belongs to, else
 // <clones_dir>/<repo>; "" with neither.
-func (o *ticketOps) cloneOf(ctx context.Context, repo, worktree string) string {
+func (o *ticketTool) cloneOf(ctx context.Context, repo, worktree string) string {
 	if worktree != "" && isDir(worktree) {
 		if common, err := gitRead(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil && common != "" {
 			return filepath.Dir(common)
@@ -805,7 +839,7 @@ func paneBusy(pane *tmuxPane, p *claudeProc, jobs bool, now, launched time.Time)
 // failure words why a CLI command failed, for a ticket the refresh could not close out: what it
 // printed without the "<tool>: " prefix and the "KEY not cleaned:" header, its lines joined with
 // "; ", else its first line or its exit status; the home directory shows as ~.
-func (o *ticketOps) failure(st cliStep, key string) string {
+func (o *ticketTool) failure(st cliStep, key string) string {
 	return o.tilde(cmp.Or(refusalLines(st.Output, key, o.s.cfg.toolName()), headLine(st.Output), fmt.Sprintf("%s exited with status %d", st.Cmd, st.ExitCode)))
 }
 
@@ -823,7 +857,7 @@ func refusalLines(output, key, tool string) string {
 }
 
 // tilde shows the home directory in s as ~.
-func (o *ticketOps) tilde(s string) string {
+func (o *ticketTool) tilde(s string) string {
 	home := strings.TrimSuffix(envValue(o.env, "HOME"), "/")
 	if home == "" {
 		return s
@@ -832,7 +866,7 @@ func (o *ticketOps) tilde(s string) string {
 }
 
 // setNote notes why a ticket could not be closed out, and when; "" forgets the note.
-func (o *ticketOps) setNote(key, reason string) {
+func (o *ticketTool) setNote(key, reason string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if reason == "" {
@@ -1120,7 +1154,7 @@ func (o *ticketOps) localBranches(ctx context.Context, t *dashTicket) []string {
 }
 
 // invalidate forgets the branches found: a CLI command may have deleted some.
-func (o *ticketOps) invalidate() {
+func (o *ticketTool) invalidate() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.gen++
@@ -1556,7 +1590,7 @@ func (o *ticketOps) handleMessage(w http.ResponseWriter, r *http.Request) {
 
 // claimSubmit takes the ticket's submit slot for what runs, a submit or a close-out, unless one holds
 // it: then it reports what that is.
-func (o *ticketOps) claimSubmit(key, what string) (held string, free bool) {
+func (o *ticketTool) claimSubmit(key, what string) (held string, free bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if held, ok := o.submits[key]; ok {
@@ -1566,7 +1600,7 @@ func (o *ticketOps) claimSubmit(key, what string) (held string, free bool) {
 	return "", true
 }
 
-func (o *ticketOps) releaseSubmit(key string) {
+func (o *ticketTool) releaseSubmit(key string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	delete(o.submits, key)
@@ -1576,7 +1610,7 @@ func (o *ticketOps) releaseSubmit(key string) {
 // into its live claude, resumed in its conversation, or a new conversation when fresh. Its live
 // claude takes the prompt idle, and with busyOK (Send Now) at work too, which working then says (see
 // promptable); one that takes no paste of a prompt of more lines is busy.
-func (o *ticketOps) deliverPrompt(ctx context.Context, t ledgerTicket, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *submitConflict, err error) {
+func (o *ticketTool) deliverPrompt(ctx context.Context, t ledgerTicket, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *submitConflict, err error) {
 	panes, err := o.panes()
 	if err != nil {
 		return "", "", false, nil, err
@@ -1621,7 +1655,7 @@ func (o *ticketOps) deliverPrompt(ctx context.Context, t ledgerTicket, prompt st
 // stop something: Send Now (busyOK) into a claude at work, or a claude idle with a background shell,
 // agent or workflow running (roundStops). Without a pane of the ticket it starts a new conversation as
 // deliverPrompt would resume one, or as it starts one when fresh.
-func (o *ticketOps) deliverRound(ctx context.Context, t ledgerTicket, n int, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *submitConflict, err error) {
+func (o *ticketTool) deliverRound(ctx context.Context, t ledgerTicket, n int, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *submitConflict, err error) {
 	opening, ok := o.s.cfg.freshRoundPrompt(t.Key, n, prompt)
 	if !ok {
 		return o.deliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
@@ -1664,7 +1698,7 @@ func (o *ticketOps) deliverRound(ctx context.Context, t ledgerTicket, n int, pro
 // roundStops reports whether a conversation of its own for a review round would stop what the idle
 // claude p still runs: a background shell, or the background agents or workflows its last turn left
 // running.
-func (o *ticketOps) roundStops(p *claudeProc) bool {
+func (o *ticketTool) roundStops(p *claudeProc) bool {
 	if p.Status == claudeShell {
 		return true
 	}
@@ -1679,7 +1713,7 @@ func (o *ticketOps) roundStops(p *claudeProc) bool {
 // where the registry's entry is stale by the transcript of its conversation (staleStatus). With
 // busyOK (Send Now) a claude at work takes the prompt too, which Claude Code runs once its turn ends
 // (working), but only while its screen shows the turn or the prompt.
-func (o *ticketOps) promptable(p *claudeProc, pane *tmuxPane, busyOK bool) (working bool, conflict *submitConflict) {
+func (o *ticketTool) promptable(p *claudeProc, pane *tmuxPane, busyOK bool) (working bool, conflict *submitConflict) {
 	if p == nil {
 		return false, &submitConflict{Reason: "busy", Detail: "claude in " + pane.Session + " has not registered yet", Name: pane.Session}
 	}
@@ -1709,14 +1743,14 @@ func (o *ticketOps) promptable(p *claudeProc, pane *tmuxPane, busyOK bool) (work
 }
 
 // transcriptOf is the summary of the transcript of conversation id, nil when it has none.
-func (o *ticketOps) transcriptOf(id string) *transcriptInfo {
+func (o *ticketTool) transcriptOf(id string) *transcriptInfo {
 	var c transcripts
 	c.begin(o.s.cfg.claudeProjectsDir())
 	return c.info(c.path(id))
 }
 
 // panes lists the panes of the terminals' tmux server; there are none without tmux or its server.
-func (o *ticketOps) panes() ([]tmuxPane, error) {
+func (o *ticketTool) panes() ([]tmuxPane, error) {
 	if o.term.tmux.bin == "" {
 		return nil, nil
 	}
@@ -1733,7 +1767,7 @@ func (o *ticketOps) panes() ([]tmuxPane, error) {
 
 // conversationsOf are the Claude conversations the ledger registered to the ticket: its entry's
 // sessions, and the session registry's (sessions/<id>).
-func (o *ticketOps) conversationsOf(t ledgerTicket) map[string]bool {
+func (o *ticketTool) conversationsOf(t ledgerTicket) map[string]bool {
 	ids := map[string]bool{}
 	for id := range t.Sessions {
 		ids[id] = true
@@ -1749,7 +1783,7 @@ func (o *ticketOps) conversationsOf(t ledgerTicket) map[string]bool {
 
 // outsideClaude is a live claude on the ticket that no pane of the terminals runs: on a conversation
 // the ledger registered to the ticket, named after it, or working in its space.
-func (o *ticketOps) outsideClaude(procs []claudeProc, panes []tmuxPane, t ledgerTicket, parent func(int) int) *claudeProc {
+func (o *ticketTool) outsideClaude(procs []claudeProc, panes []tmuxPane, t ledgerTicket, parent func(int) int) *claudeProc {
 	ids := o.conversationsOf(t)
 	space := filepath.Join(filepath.Clean(o.s.cfg.spacesDir()), t.Key)
 	for i, p := range procs {
@@ -1767,7 +1801,7 @@ func (o *ticketOps) outsideClaude(procs []claudeProc, panes []tmuxPane, t ledger
 // resumable is the conversation to resume for the ticket, with its transcript: its Claude session's,
 // else the one of the ledger's sessions active last that claude wrote. claude --resume refuses a
 // conversation without a transcript.
-func (o *ticketOps) resumable(t ledgerTicket, pane *tmuxPane) (id, transcript string) {
+func (o *ticketTool) resumable(t ledgerTicket, pane *tmuxPane) (id, transcript string) {
 	var x transcriptIndex
 	x.refresh(o.s.cfg.claudeProjectsDir())
 	var ids []string
@@ -1845,7 +1879,7 @@ func transcriptCwd(path string) string {
 // respawned in the dead pane of its Claude session, which keeps its name, else in a new ticket
 // session, the ticket's next Claude session name, from dir (ticket_cwd when that is gone). The
 // session's tag then names conversation id, the one a Resume continues.
-func (o *ticketOps) launchClaude(key string, pane *tmuxPane, panes []tmuxPane, dir, id, prompt string, cols, rows int, resume bool) (string, error) {
+func (o *ticketTool) launchClaude(key string, pane *tmuxPane, panes []tmuxPane, dir, id, prompt string, cols, rows int, resume bool) (string, error) {
 	name := ""
 	if pane != nil {
 		name = pane.Session
@@ -1899,7 +1933,7 @@ func paneSessions(panes []tmuxPane) []string {
 // submitArgv is the pane command running claude with args, through the terminals' claude command.
 // A configured ticket_command runs instead, with {key}, {session_id} and {prompt} filled in, so
 // that testing never starts claude.
-func (o *ticketOps) submitArgv(key, id, prompt string, args ...string) (argv []string, standIn bool) {
+func (o *ticketTool) submitArgv(key, id, prompt string, args ...string) (argv []string, standIn bool) {
 	if cmd := o.s.cfg.TicketCommand; len(cmd) > 0 {
 		return fillTicketCommand(cmd, key, id, prompt), true
 	}
@@ -1915,7 +1949,7 @@ func (o *ticketOps) submitArgv(key, id, prompt string, args ...string) (argv []s
 // takes no paste now. Enter follows a moment later, as a key of its own: arriving in one burst with
 // the text, it can be taken for part of a paste; when it fails, the error is errNotEntered. The
 // prompt is input to the session, as keys typed into its terminal are (inputLog).
-func (o *ticketOps) typePrompt(name, prompt string) error {
+func (o *ticketTool) typePrompt(name, prompt string) error {
 	prompt = sanitizePaste(prompt)
 	if asPaste(prompt) {
 		if err := pasteMessage(o.term.tmux, name, prompt, o.term.pasteRaw()); err != nil {
@@ -1953,7 +1987,7 @@ func (o *ticketOps) runOne(w http.ResponseWriter, r *http.Request, key string, a
 
 // runLocked runs one CLI command for a request under the CLI lock, to its end even when the client
 // leaves; false when the client left while it waited for the lock, which it answered.
-func (o *ticketOps) runLocked(w http.ResponseWriter, r *http.Request, args ...string) (cliStep, bool) {
+func (o *ticketTool) runLocked(w http.ResponseWriter, r *http.Request, args ...string) (cliStep, bool) {
 	if !o.waitCLI(w, r) {
 		return cliStep{}, false
 	}
@@ -1971,7 +2005,7 @@ func (o *ticketOps) devEnvNotices() []devEnvNotice { return o.devEnv.list() }
 
 // waitCLI takes the CLI lock for a request, waiting for a running refresh or cleanup; false when
 // the client left first.
-func (o *ticketOps) waitCLI(w http.ResponseWriter, r *http.Request) bool {
+func (o *ticketTool) waitCLI(w http.ResponseWriter, r *http.Request) bool {
 	if err := o.lockCLI(r.Context()); err != nil {
 		httpErr(w, http.StatusServiceUnavailable, fmt.Errorf("gave up waiting for another ticket command: %w", err))
 		return false
@@ -1981,7 +2015,7 @@ func (o *ticketOps) waitCLI(w http.ResponseWriter, r *http.Request) bool {
 
 // ledgerEntry checks a ticket key from a request: one the CLI can name, whose ledger file holds that
 // very key (the file system may ignore case).
-func (o *ticketOps) ledgerEntry(key string) (ledgerTicket, int, error) {
+func (o *ticketTool) ledgerEntry(key string) (ledgerTicket, int, error) {
 	if !ticketKeyRe.MatchString(key) {
 		return ledgerTicket{}, http.StatusBadRequest, fmt.Errorf("bad ticket key %q", key)
 	}
@@ -2012,7 +2046,7 @@ func boolValueOr(v url.Values, name string, or bool) (bool, error) {
 
 // claudeSession is the ticket's Claude session in the terminals, the one deliverPrompt types into
 // or resumes; "" when it has none.
-func (o *ticketOps) claudeSession(key string) string {
+func (o *ticketTool) claudeSession(key string) string {
 	panes, err := o.panes()
 	if pane := ticketPane(panes, key); err == nil && pane != nil {
 		return pane.Session

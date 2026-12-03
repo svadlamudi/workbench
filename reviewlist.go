@@ -830,7 +830,7 @@ func (rl *reviewListOps) callOnce(argv []string) (*reviewsData, *inboxRate, stri
 func (rl *reviewListOps) runner() (chan struct{}, func(ctx context.Context, argv []string) ([]byte, []byte, error)) {
 	slots, run := rl.slots, rl.run
 	if o := rl.tickets(); o != nil {
-		slots = o.prs.slots
+		slots = prOpsOf(rl.s).slots
 		if run == nil {
 			run = func(ctx context.Context, argv []string) ([]byte, []byte, error) {
 				return inboxOutput(o.command(ctx, argv...))
@@ -846,12 +846,7 @@ func (rl *reviewListOps) runner() (chan struct{}, func(ctx context.Context, argv
 }
 
 // tickets is the server's ticket routes, nil without them.
-func (rl *reviewListOps) tickets() *ticketOps {
-	if o, ok := ticketsBySrv.Load(rl.s); ok {
-		return o.(*ticketOps)
-	}
-	return nil
-}
+func (rl *reviewListOps) tickets() *ticketTool { return ticketToolOf(rl.s) }
 
 // orgs are the orgs searched: review_orgs, else the owners of the ledger's PRs, the most frequent
 // first.
@@ -1304,11 +1299,11 @@ func (rl *reviewListOps) jiraTeamName(id string) string {
 	}
 	named := rl.teamName
 	if named == nil {
-		o := rl.tickets()
-		if o == nil {
+		j := jiraOpsOf(rl.s)
+		if j == nil {
 			return ""
 		}
-		named = func(ctx context.Context, id string) (string, error) { return o.jira.nameOf(ctx, jiraNameTeam, id) }
+		named = func(ctx context.Context, id string) (string, error) { return j.nameOf(ctx, jiraNameTeam, id) }
 	}
 	name, err := named(context.Background(), id)
 	if err != nil {
@@ -1498,11 +1493,11 @@ func (rl *reviewListOps) readBatch(ctx context.Context, keys []string, now time.
 func (rl *reviewListOps) jiraQuery(ctx context.Context, keys []string) ([]byte, error) {
 	run := rl.jql
 	if run == nil {
-		o := rl.tickets()
-		if o == nil {
+		j := jiraOpsOf(rl.s)
+		if j == nil {
 			return nil, errJiraOff
 		}
-		run = o.jira.query
+		run = j.query
 	}
 	f := rl.s.cfg.jiraFields()
 	return run(ctx, reviewsJQL(keys), withField(withField(reviewsIssueBase, f.Team), f.EpicLink), len(keys))

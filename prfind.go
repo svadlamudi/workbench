@@ -152,11 +152,20 @@ func (p *prOps) queryFound(k string) prFound {
 	return prFound{Error: ghFailure(inboxHost, gqlErr, stderr, err)}
 }
 
+// stackPRFinder finds the PRs whose head is one of a stack group's branches (stackprs.go).
+type stackPRFinder interface {
+	findStackPRs(ctx context.Context, branches []string) string
+	keptStackPRs(branches []string) []prFoundPR
+}
+
+// stackPRsOf is the server's stacks, as the PRs of a stack group are found; the stacks set it.
+var stackPRsOf func(s *server) stackPRFinder
+
 // find searches GitHub for a ticket's PRs, unless what was kept is good still (prCache); for a stack
 // group, the PRs whose head is one of its branches (stackprs.go).
 func (p *prOps) find(ctx context.Context, w prWorkspace) prFound {
 	if w.Stack != "" {
-		return prFound{Error: stacksOf(p.o.s).findStackPRs(ctx, ticketBranches(w.repos))}
+		return prFound{Error: stackPRsOf(p.o.s).findStackPRs(ctx, ticketBranches(w.repos))}
 	}
 	return p.found.get(ctx, findKey(w.Key, ticketBranches(w.repos)), false)
 }
@@ -165,7 +174,7 @@ func (p *prOps) find(ctx context.Context, w prWorkspace) prFound {
 // asking GitHub; for a stack group, of its branches' PRs.
 func (p *prOps) keptFound(w prWorkspace) []prFoundPR {
 	if w.Stack != "" {
-		return stacksOf(p.o.s).keptStackPRs(ticketBranches(w.repos))
+		return stackPRsOf(p.o.s).keptStackPRs(ticketBranches(w.repos))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -510,9 +510,8 @@ func (ib *inboxOps) query() (*inboxPayload, *inboxRate, string) {
 // gh itself and slots of its own.
 func (ib *inboxOps) runner() (chan struct{}, func(ctx context.Context, argv []string) ([]byte, []byte, error)) {
 	slots, run := ib.slots, ib.run
-	if o, ok := ticketsBySrv.Load(ib.s); ok {
-		ops := o.(*ticketOps)
-		slots = ops.prs.slots
+	if ops := ticketToolOf(ib.s); ops != nil {
+		slots = prOpsOf(ib.s).slots
 		if run == nil {
 			run = func(ctx context.Context, argv []string) ([]byte, []byte, error) {
 				return inboxOutput(ops.command(ctx, argv...))

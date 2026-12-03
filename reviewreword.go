@@ -87,7 +87,7 @@ func (rv *reviews) handleReword(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusConflict, fmt.Errorf("comment %s is %s, not a draft: only a draft is reworded", c.ID, c.Status))
 		return
 	}
-	a := agentsOf(rv.s)
+	a := agentHostOf(rv.s)
 	if a == nil {
 		httpErr(w, http.StatusServiceUnavailable, errors.New("the agent routes are off: no Claude to reword with"))
 		return
@@ -100,7 +100,7 @@ func (rv *reviews) handleReword(w http.ResponseWriter, r *http.Request) {
 	prompt := rewordPrompt(c, rv.rewordCode(r.Context(), ws, req.Base, c), rv.rewordOthers(ws, c), instruction)
 	res, err := a.textRun(r.Context(), textCall{kind: "reword", started: "Rewording the comment", model: rv.s.cfg.AgentModel, effort: rewordEffort,
 		rules: rewordRules, prompt: prompt, timeout: rv.rewordTimeout})
-	a.noteTidy(a.now(), res.costUSD)
+	a.noteTidy(a.clock(), res.costUSD)
 	slog.Info("review comment reworded", "workspace", ws, "id", c.ID, "costUSD", res.costUSD, "durationMs", res.durationMs, "error", err)
 	var text string
 	if err == nil {

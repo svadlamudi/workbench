@@ -662,7 +662,7 @@ type walkRun struct {
 // answered finds the answer a walkthrough of code tours, of the question's conversation of the
 // project's workspace target names (agents.answered); 404 where the agent routes are off.
 func (wt *walkthroughs) answered(p *project, target walkTarget) (agentAnswered, int, error) {
-	ag := agentsOf(wt.s)
+	ag := agentHostOf(wt.s)
 	if ag == nil {
 		return agentAnswered{}, http.StatusNotFound, errors.New("this server keeps no conversations to walk through")
 	}

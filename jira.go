@@ -126,7 +126,7 @@ var errJiraOff = errors.New("Jira is off: set twg_cli or put twg on the login PA
 // start went through and the status of each issue a move to the merged or the in-review lane left,
 // until the ledger has it.
 type jiraOps struct {
-	o         *ticketOps
+	o         *ticketTool
 	cachePath string // the last good To Do lane; "" keeps it in memory only
 	treePath  string // the hierarchy and the epics, alike
 	timeout   time.Duration
@@ -163,7 +163,15 @@ type cachedIssue struct {
 	issue *jiraIssue
 }
 
-func newJiraOps(o *ticketOps) *jiraOps {
+// jiraOpsOf is the server's Jira state, nil without the ticket routes.
+func jiraOpsOf(s *server) *jiraOps {
+	if o, ok := ticketsBySrv.Load(s); ok {
+		return o.(interface{ jiraState() *jiraOps }).jiraState()
+	}
+	return nil
+}
+
+func newJiraOps(o *ticketTool) *jiraOps {
 	j := &jiraOps{o: o, timeout: twgTimeout, interval: todoInterval, now: time.Now, autoFetch: true,
 		kick: make(chan struct{}, 1), treeKick: make(chan struct{}, 1), pending: map[string]bool{}, tried: map[string]bool{},
 		issues: map[string]cachedIssue{}, searches: map[string]cachedSearch{}, running: map[string]*searchRun{}, boards: map[string]jiraBoard{},

@@ -387,7 +387,7 @@ type jiraCreated struct {
 var errCreatedNoKey = errors.New("twg jira workitem create went through, but its answer names no issue key: look for the issue in Jira before creating it again")
 
 func (j *jiraOps) handleCreate(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, j.o.s, "jira_create", j.create)
+	applyCardWrite(w, r, j.o.s, "jira_create", j.create)
 }
 
 // create makes the issue a card asks for, as POST /api/jira/create says.
@@ -847,7 +847,7 @@ type jiraUpdated struct {
 }
 
 func (j *jiraOps) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, j.o.s, "jira_update", j.update)
+	applyCardWrite(w, r, j.o.s, "jira_update", j.update)
 }
 
 // update changes the fields a card names, as POST /api/jira/update says.
@@ -894,7 +894,7 @@ type jiraTransitioned struct {
 }
 
 func (j *jiraOps) handleTransition(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, j.o.s, "jira_transition", j.transition)
+	applyCardWrite(w, r, j.o.s, "jira_transition", j.transition)
 }
 
 // transition moves the issue a card names, as POST /api/jira/transition says.
@@ -1028,7 +1028,7 @@ type jiraWritten struct {
 }
 
 func (j *jiraOps) handleComment(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, j.o.s, "jira_comment", j.comment)
+	applyCardWrite(w, r, j.o.s, "jira_comment", j.comment)
 }
 
 // comment comments on the issue a card names, as POST /api/jira/comment says.
@@ -1095,7 +1095,7 @@ func (req jiraLinkRequest) check(cfg *config) (key, target, typ string, err erro
 }
 
 func (j *jiraOps) handleLink(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, j.o.s, "jira_link", j.link)
+	applyCardWrite(w, r, j.o.s, "jira_link", j.link)
 }
 
 // link links the issues a card names, as POST /api/jira/link says.

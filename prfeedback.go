@@ -411,7 +411,7 @@ func (p *prOps) ticketTitle(t ledgerTicket) string {
 		if t.JiraSync != nil && t.JiraSync.Summary != "" {
 			return t.JiraSync.Summary
 		}
-		if summary := p.o.jira.knownSummary(t.Key); summary != "" {
+		if summary := p.jira.knownSummary(t.Key); summary != "" {
 			return summary
 		}
 	}

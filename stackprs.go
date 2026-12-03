@@ -45,6 +45,7 @@ const stackPRQuery = `query($q: String!) {
 func init() {
 	routeRegistrars = append(routeRegistrars, registerStacks)
 	workspaceRepoBaseHooks = append(workspaceRepoBaseHooks, stackRepoBases)
+	stackPRsOf = func(s *server) stackPRFinder { return stacksOf(s) }
 }
 
 func registerStacks(s *server, mux *http.ServeMux) {

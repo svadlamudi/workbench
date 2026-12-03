@@ -1009,3 +1009,40 @@ const walkModeCode = "code"
 const walkPing = 15 * time.Second // between keepalive comments on an idle event stream
 
 const walkStderrTail = 8 << 10
+
+// agentHost is what the features below the Agent tab ask of it: the conversations whose cards they
+// apply, the short Claude runs they borrow, the answers walkthroughs tour, and what a workspace's end
+// takes with it. agent.go's *agents is the one each server has, kept in agentsBySrv.
+type agentHost interface {
+	ofWorkspace(root string) []agentSummary
+	stopTurns(ids []string)
+	drop(ids []string)
+	noteTidy(at time.Time, cost float64)
+	textRun(ctx context.Context, c textCall) (walkResult, error)
+	tidyDir() string
+	answered(id, msg, root string) (agentAnswered, int, error)
+	convScope(conv string) (writeScope, bool)
+	runningIn(inside func(root string) bool) []string
+	applyWrite(w http.ResponseWriter, r *http.Request, action string, write func(ctx context.Context, body []byte) writeDone)
+	clock() time.Time   // now, by the Agent tab's clock
+	baseEnv() []string  // the environment its turns start from
+	launcher() []string // the argv prefix that runs claude, as its turns run it
+}
+
+// agentHostOf is the server's Agent tab; nil where the agent routes are off.
+func agentHostOf(s *server) agentHost {
+	if a, ok := agentsBySrv.Load(s); ok {
+		return a.(agentHost)
+	}
+	return nil
+}
+
+// applyCardWrite runs a write route for the Agent tab card it applies (agentapply.go's applyWrite),
+// failing while the server has no Agent tab, whose cards every write applies.
+func applyCardWrite(w http.ResponseWriter, r *http.Request, s *server, action string, write func(ctx context.Context, body []byte) writeDone) {
+	if a := agentHostOf(s); a != nil {
+		a.applyWrite(w, r, action, write)
+		return
+	}
+	writeFailure(w, http.StatusServiceUnavailable, "", errors.New("the Agent tab is off on this server, and a write applies one of its cards"))
+}

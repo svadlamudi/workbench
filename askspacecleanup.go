@@ -13,7 +13,6 @@ package main
 // written as it lands (application/x-ndjson).
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +23,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 const maxAskspaceCleanups = 100 // spaces one request of POST /api/askspaces/cleanup names
@@ -104,7 +102,7 @@ func (a *askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 		line.Reason = filepath.Base(root) + " is no review or PR space"
 		return line
 	}
-	o := a.ops()
+	o := spaceEnderOf(a.s)
 	if o == nil {
 		line.Reason = "the ticket routes are off, so its terminals cannot be told"
 		return line
@@ -120,9 +118,9 @@ func (a *askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 		line.Reason = reason
 		return line
 	}
-	e := o.spaceEndsOf(ctx, name, root, names)
+	e := o.spaceEnd(ctx, name, root, names)
 	line.Sessions = slices.Clone(names)
-	if reason := spaceAtWork(e); reason != "" {
+	if reason := e.whyAtWork(); reason != "" {
 		line.Reason = reason
 		return line
 	}
@@ -150,7 +148,7 @@ func (a *askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 		slog.Warn("cannot clean up a review space", "space", name, "error", err)
 		return line
 	}
-	o.endRest(ctx, e, true, &res)
+	e.end(ctx, &res)
 	line.OK = true
 	if res.Ended != nil {
 		line.Belongings = res.Ended
@@ -159,16 +157,26 @@ func (a *askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 	return line
 }
 
-// spaceAtWork says why a space's cleanup leaves it alone while something of it is at work, as the
-// Board's Clean up leaves a ticket at work: a terminal, an Agent tab answer being written or a
-// walkthrough job; "" for none.
-func spaceAtWork(e ticketEnds) string {
-	var whys []string
-	if len(e.busy) > 0 {
-		whys = append(whys, cmp.Or(e.busyWhy, strings.Join(e.busy, ", ")+" at work"))
+// spaceEnder is what a space's cleanup asks of the ticket routes: the terminals of a space and what
+// else of it lives on, and ending them as the Board's Clean up ends a ticket's.
+type spaceEnder interface {
+	spaceTerminals(root string) ([]string, string)
+	spaceEnd(ctx context.Context, key, space string, names []string) spaceEnd
+	killNamed(names []string, res *cleanResult) bool
+	tilde(s string) string
+}
+
+// spaceEnd is what lives on of a space beyond its terminals.
+type spaceEnd interface {
+	whyAtWork() string             // why the cleanup leaves the space alone; "" when nothing of it is at work
+	preview(live bool) []belonging // what ending it ends
+	end(ctx context.Context, res *cleanResult)
+}
+
+// spaceEnderOf is the server's ticket routes as a space's cleanup uses them, nil without them.
+func spaceEnderOf(s *server) spaceEnder {
+	if o, ok := ticketsBySrv.Load(s); ok {
+		return o.(spaceEnder)
 	}
-	if w := e.atWork(); w != "" {
-		whys = append(whys, w)
-	}
-	return strings.Join(whys, "; ")
+	return nil
 }

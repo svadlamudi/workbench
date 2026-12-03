@@ -130,7 +130,10 @@ type prCheck struct {
 
 // prOps fetches PRs for a server's ticket routes and keeps what it fetched.
 type prOps struct {
-	o       *ticketOps
+	o       *ticketTool
+	jira    *jiraOps    // where readyTicket walks a ticket's issue forward, and the titles of tickets
+	merges  *mergeNotes // the ticket routes' notes, which readyTicket forgets as it moves a ticket
+	reviews *mergeNotes
 	run     func(ctx context.Context, argv []string) (stdout, stderr []byte, err error) // runs gh
 	now     func() time.Time
 	ttl     time.Duration
@@ -151,7 +154,15 @@ type prOps struct {
 	ledger   ledger
 }
 
-func newPROps(o *ticketOps) *prOps {
+// prOpsOf is the server's PR state, nil without the ticket routes.
+func prOpsOf(s *server) *prOps {
+	if o, ok := ticketsBySrv.Load(s); ok {
+		return o.(interface{ prState() *prOps }).prState()
+	}
+	return nil
+}
+
+func newPROps(o *ticketTool) *prOps {
 	p := &prOps{o: o, now: time.Now, ttl: prTTL, errTTL: prErrTTL, timeout: prTimeout, slots: make(chan struct{}, prWorkers), readying: map[string]bool{}, lastFound: map[string]prFound{}}
 	p.run = p.runGH
 	p.statuses = newPRCache(p, p.query, func(pr prStatus) bool { return pr.Error != "" }, func(url string, err error) prStatus {
@@ -672,7 +683,7 @@ func (p *prOps) ghRead(args ...string) ([]byte, error) {
 // planReview reads what GitHub has of a PR of a review space and plans its review with drafts: its
 // row (whose it is), its head and state (REST pulls/{n}), and, for drafts to place, its files'
 // patches (pulls/{n}/files), each draft inline on a hunk of its side (placeLine) or folded.
-func (p *prOps) planReview(ctx context.Context, pr askspaceReviewPR, drafts []spaceDraft) githubPRPlan {
+func planReview(ctx context.Context, p *prOps, pr askspaceReviewPR, drafts []spaceDraft) githubPRPlan {
 	slices.SortFunc(drafts, func(a, b spaceDraft) int { return byPlace(a.c, b.c) })
 	plan := githubPRPlan{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Dir: pr.Dir, Head: pr.Head, Inline: []string{}, Folded: []string{}, pr: pr}
 	for _, d := range drafts {
@@ -704,7 +715,7 @@ func (p *prOps) planReview(ctx context.Context, pr askspaceReviewPR, drafts []sp
 	if len(drafts) == 0 {
 		return plan
 	}
-	files, err := p.prPatches(target)
+	files, err := prPatches(p, target)
 	if err != nil {
 		plan.Error = fmt.Sprintf("the diff of %s could not be read from GitHub: %s", target.name(), err)
 		return plan
@@ -723,11 +734,11 @@ func (p *prOps) planReview(ctx context.Context, pr askspaceReviewPR, drafts []sp
 
 // planReviews plans the reviews of prs, each with its drafts of byPR (planReview), all at once, in
 // their order.
-func (p *prOps) planReviews(ctx context.Context, prs []askspaceReviewPR, byPR map[string][]spaceDraft) []githubPRPlan {
+func planReviews(ctx context.Context, p *prOps, prs []askspaceReviewPR, byPR map[string][]spaceDraft) []githubPRPlan {
 	out := make([]githubPRPlan, len(prs))
 	var wg sync.WaitGroup
 	for i, pr := range prs {
-		wg.Go(func() { out[i] = p.planReview(ctx, pr, byPR[pr.URL]) })
+		wg.Go(func() { out[i] = planReview(ctx, p, pr, byPR[pr.URL]) })
 	}
 	wg.Wait()
 	return out
@@ -737,7 +748,7 @@ func (p *prOps) planReviews(ctx context.Context, prs []askspaceReviewPR, byPR ma
 // take it (its plan's error, a head moved), for the user's own PR an approval or a request for
 // changes, and for a review that comments or requests changes with neither a body nor a comment;
 // else through the write gate (prOps.write), answering its review's address.
-func (p *prOps) postReview(ctx context.Context, plan githubPRPlan, ask githubReviewAsk) githubPosted {
+func postReview(ctx context.Context, p *prOps, plan githubPRPlan, ask githubReviewAsk) githubPosted {
 	res := githubPosted{URL: plan.URL, Event: ask.Event, Posted: len(plan.lines), Folded: len(plan.folds)}
 	fail := func(err string) githubPosted { res.Error, res.Posted, res.Folded = err, 0, 0; return res }
 	target, err := reviewTarget(plan.pr)
@@ -803,7 +814,7 @@ func (p *prOps) prHead(pr ghTarget) (head, state string, err error) {
 
 // prPatches reads a PR's files from GitHub, every page, and the hunks of each file's patch, by its
 // path; a file GitHub gives no patch of (a binary, a patch too large) has none.
-func (p *prOps) prPatches(pr ghTarget) (map[string]fileHunks, error) {
+func prPatches(p *prOps, pr ghTarget) (map[string]fileHunks, error) {
 	out, err := p.ghRead("api", "--paginate", "repos/"+pr.repo+"/pulls/"+strconv.FormatInt(pr.number, 10)+"/files?per_page=100")
 	if err != nil {
 		return nil, err
@@ -871,23 +882,23 @@ func (p *prOps) readyTicket(ctx context.Context, prURL string) *readyMove {
 		}
 		m.Status = statusInReview
 		o.setNote(t.Key, "")
-		o.merges.forget(t.Key)
-		o.reviews.forget(t.Key)
+		p.merges.forget(t.Key)
+		p.reviews.forget(t.Key)
 	}
 	review := o.s.cfg.jiraWorkflow().review
-	if m.Status != statusInReview || !jiraKeyRe.MatchString(t.Key) || !o.jira.enabled() || review == "" {
+	if m.Status != statusInReview || !jiraKeyRe.MatchString(t.Key) || !p.jira.enabled() || review == "" {
 		return m
 	}
-	if m.Leave = o.reviews.note(t.Key).Leave; m.Leave {
+	if m.Leave = p.reviews.note(t.Key).Leave; m.Leave {
 		return m
 	}
-	step := o.jira.toReviewStatus(ctx, t.Key)
-	o.jira.changed(t.Key)
+	step := p.jira.toReviewStatus(ctx, t.Key)
+	p.jira.changed(t.Key)
 	m.Jira, m.goal = &step, review
 	if step.ok() {
-		o.reviews.reached(t.Key)
+		p.reviews.reached(t.Key)
 	} else {
-		o.reviews.failed(t.Key, step.Output)
+		p.reviews.failed(t.Key, step.Output)
 	}
 	return m
 }

@@ -347,7 +347,7 @@ func firstPrompt(path string) string {
 
 // mainClones are the repos `ticket space` takes: the main checkouts in the folder of the main clones,
 // clones_dir, by name; none without it.
-func (o *ticketOps) mainClones() []string {
+func (o *ticketTool) mainClones() []string {
 	out := []string{}
 	if o.srcDir == "" {
 		return out
@@ -375,8 +375,8 @@ func noClone(repo, src string) error {
 // clonesFolder is the folder of the main clones of server s: its ticket routes', else clones_dir; ""
 // for none.
 func clonesFolder(s *server) string {
-	if o, ok := ticketsBySrv.Load(s); ok {
-		return o.(*ticketOps).srcDir
+	if o := ticketToolOf(s); o != nil {
+		return o.srcDir
 	}
 	return s.cfg.clonesDir()
 }

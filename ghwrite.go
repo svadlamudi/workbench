@@ -236,7 +236,7 @@ type ghCommentRequest struct {
 }
 
 func (p *prOps) handlePRComment(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, p.o.s, "gh_pr_comment", p.prComment)
+	applyCardWrite(w, r, p.o.s, "gh_pr_comment", p.prComment)
 }
 
 // prComment comments on the pull request a card names, as POST /api/github/pr/comment says.
@@ -266,7 +266,7 @@ func (p *prOps) prComment(ctx context.Context, body []byte) writeDone {
 }
 
 func (p *prOps) handlePRReady(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, p.o.s, "gh_pr_ready", p.prReady)
+	applyCardWrite(w, r, p.o.s, "gh_pr_ready", p.prReady)
 }
 
 // prReady marks the pull request a card names ready for review, as POST /api/github/pr/ready says.
@@ -311,7 +311,7 @@ type ghReviewersRequest struct {
 }
 
 func (p *prOps) handlePRReviewers(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, p.o.s, "gh_pr_reviewers", p.prReviewers)
+	applyCardWrite(w, r, p.o.s, "gh_pr_reviewers", p.prReviewers)
 }
 
 // prReviewers asks reviewers of the pull request a card names, or stops asking them, as POST
@@ -425,7 +425,7 @@ func (req ghEditRequest) check() (ghEdit, error) {
 }
 
 func (p *prOps) handlePREdit(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, p.o.s, "gh_pr_edit", p.prEdit)
+	applyCardWrite(w, r, p.o.s, "gh_pr_edit", p.prEdit)
 }
 
 // prEdit edits the pull request a card names, as POST /api/github/pr/edit says.
@@ -453,7 +453,7 @@ type ghRerunRequest struct {
 }
 
 func (p *prOps) handleRunRerun(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, p.o.s, "gh_run_rerun", p.runRerun)
+	applyCardWrite(w, r, p.o.s, "gh_run_rerun", p.runRerun)
 }
 
 // runRerun reruns the failed jobs of the workflow run a card names, as POST /api/github/run/rerun
@@ -493,7 +493,7 @@ var ghReviewWords = map[string]struct{ done, own string }{
 }
 
 func (p *prOps) handlePRReview(w http.ResponseWriter, r *http.Request) {
-	applyWrite(w, r, p.o.s, "gh_pr_review", p.prReview)
+	applyCardWrite(w, r, p.o.s, "gh_pr_review", p.prReview)
 }
 
 // prReview reviews the pull request a card names, as POST /api/github/pr/review says. What GitHub said
@@ -674,16 +674,11 @@ func (p *prOps) handleTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	var scope writeScope
 	if conv := q.Get("conv"); conv != "" {
-		a := agentsOf(p.o.s)
-		var c *agentConv
-		if a != nil {
-			a.mu.Lock()
-			if c = a.conversations()[conv]; c != nil {
-				scope = c.scopeOf()
-			}
-			a.mu.Unlock()
+		found := false
+		if a := agentHostOf(p.o.s); a != nil {
+			scope, found = a.convScope(conv)
 		}
-		if c == nil {
+		if !found {
 			httpErr(w, http.StatusNotFound, errors.New("unknown conversation"))
 			return
 		}
@@ -742,16 +737,8 @@ func (p *prOps) prRepos() []string {
 		}
 		ib.mu.Unlock()
 	}
-	if h := historyOpsOf(p.o.s); h != nil {
-		h.loadOnce.Do(h.loadCache)
-		h.mu.Lock()
-		for _, pr := range h.held.Merged {
-			urls = append(urls, pr.URL)
-		}
-		for _, rv := range h.held.Reviews {
-			urls = append(urls, rv.URL)
-		}
-		h.mu.Unlock()
+	if h, ok := historyBySrv.Load(p.o.s); ok {
+		urls = append(urls, h.(interface{ heldPRURLs() []string }).heldPRURLs()...)
 	}
 	var out []string
 	for _, u := range urls {

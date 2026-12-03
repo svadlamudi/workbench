@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A card of the agent's writes to Jira and GitHub (jirawrite.go, ghwrite.go) applies once, whatever
@@ -233,4 +234,39 @@ func agentUnknownOutcome(action json.RawMessage) string {
 		where = "GitHub"
 	}
 	return "Workbench stopped while applying it, so how it went is unknown: it may have gone through. Look in " + where + " before asking for it again"
+}
+
+// applyWrite is applyWrite for the server's own Agent tab (agentHost).
+func (a *agents) applyWrite(w http.ResponseWriter, r *http.Request, action string, write func(ctx context.Context, body []byte) writeDone) {
+	applyWrite(w, r, a.s, action, write)
+}
+
+func (a *agents) clock() time.Time   { return a.now() }
+func (a *agents) baseEnv() []string  { return a.env }
+func (a *agents) launcher() []string { return a.launch }
+
+// convScope is what the cards of conversation conv may write to (agentConv.scopeOf); false for no such
+// conversation.
+func (a *agents) convScope(conv string) (writeScope, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.conversations()[conv]
+	if c == nil {
+		return writeScope{}, false
+	}
+	return c.scopeOf(), true
+}
+
+// runningIn is the titles of the conversations whose answer is being written in a folder inside says is
+// in, in no order.
+func (a *agents) runningIn(inside func(root string) bool) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var titles []string
+	for id := range a.running {
+		if c := a.convs[id]; c != nil && inside(c.Root) {
+			titles = append(titles, c.Title)
+		}
+	}
+	return titles
 }

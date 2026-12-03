@@ -2828,7 +2828,7 @@ func TestConfigJira(t *testing.T) {
 		{&config{path: loaded.path, tools: &toolsFound{gh: true}}, false, true},
 		{&config{path: loaded.path, tools: &toolsFound{twg: true}}, true, true},
 	} {
-		j := newJiraOps(&ticketOps{s: serverWith(tc.cfg)})
+		j := newJiraOps(&ticketTool{s: serverWith(tc.cfg)})
 		if j.enabled() != tc.enabled || (j.cachePath != "") != tc.cache || (j.treePath != "") != tc.cache {
 			t.Errorf("%+v: enabled %v, cache %q, %q", tc.cfg, j.enabled(), j.cachePath, j.treePath)
 		}

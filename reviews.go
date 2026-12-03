@@ -719,12 +719,7 @@ func (rv *reviews) isSpace(ws string) bool {
 
 // ops is the server's ticket routes, through which a round reaches a ticket's session and changes
 // the ticket; nil without them.
-func (rv *reviews) ops() *ticketOps {
-	if o, ok := ticketsBySrv.Load(rv.s); ok {
-		return o.(*ticketOps)
-	}
-	return nil
-}
+func (rv *reviews) ops() *ticketTool { return ticketToolOf(rv.s) }
 
 // ticketOf is the ticket of a ticket workspace, or of a group of its stack (stackTicketPath), as the
 // ledger has it; ok is false for another workspace and for a space whose key the ledger lacks. An
@@ -1898,7 +1893,7 @@ func (rv *reviews) handleDeliver(w http.ResponseWriter, r *http.Request) {
 
 // claimSend takes what sending a round holds, its ticket's submit slot (tmux being ready) and its
 // workspace's, else answers 409 {error: "submitting"}; release gives them back.
-func (rv *reviews) claimSend(w http.ResponseWriter, o *ticketOps, ws string, t ledgerTicket, ticket bool, what string) (release func(), ok bool) {
+func (rv *reviews) claimSend(w http.ResponseWriter, o *ticketTool, ws string, t ledgerTicket, ticket bool, what string) (release func(), ok bool) {
 	if ticket {
 		if !sessionNameRe.MatchString(t.Key + "-claude") {
 			httpErr(w, http.StatusBadRequest, fmt.Errorf("%s cannot name a tmux session", t.Key))
@@ -1953,7 +1948,7 @@ func (rv *reviews) release(ws string) {
 // round submitted while others are queued joins them. The change set is read for a scope naming files,
 // and for one leaving the code out, whose file says the code is still being reviewed while it has
 // changes.
-func (rv *reviews) sendChanges(ctx context.Context, o *ticketOps, ws string, t ledgerTicket, ticket bool, author, summary string, scope *reviewScope, base string, cols, rows int) (reviewSent, int, error) {
+func (rv *reviews) sendChanges(ctx context.Context, o *ticketTool, ws string, t ledgerTicket, ticket bool, author, summary string, scope *reviewScope, base string, cols, rows int) (reviewSent, int, error) {
 	var set *changeSet
 	if scope.namesFiles() || scope.leavesCode() {
 		set = rv.changesOf(ctx, ws, base)
@@ -1979,7 +1974,7 @@ func (rv *reviews) sendChanges(ctx context.Context, o *ticketOps, ws string, t l
 }
 
 // queueBehind queues a round recorded while others are, ahead, to go out after them.
-func (rv *reviews) queueBehind(o *ticketOps, ws string, t ledgerTicket, ticket bool, round reviewRound, ahead []int) reviewSent {
+func (rv *reviews) queueBehind(o *ticketTool, ws string, t ledgerTicket, ticket bool, round reviewRound, ahead []int) reviewSent {
 	goes := " go first"
 	if len(ahead) == 1 {
 		goes = " goes first"
@@ -2167,7 +2162,7 @@ func (rv *reviews) firstQueued(ws string) (reviewRound, []int) {
 // keeps the prompt typed. A prompt that cannot be worded, its prompt file broken, is a try that
 // failed. A round that reaches a ticket handed off keeps it so once the round sets it implementing
 // (keepHandedOff).
-func (rv *reviews) send(ctx context.Context, o *ticketOps, ws string, t ledgerTicket, ticket bool, round reviewRound, fresh, wait bool, cols, rows int) (reviewSent, error) {
+func (rv *reviews) send(ctx context.Context, o *ticketTool, ws string, t ledgerTicket, ticket bool, round reviewRound, fresh, wait bool, cols, rows int) (reviewSent, error) {
 	handed := ticket && rv.handedOff(ws, t)
 	if ticket && round.Verdict == verdictChanges && round.Ask != nil {
 		ask := *round.Ask
@@ -2330,7 +2325,7 @@ func retryDelay(every time.Duration, attempts int) time.Duration {
 // "commit and open draft PRs for round N (covers …)" and review partial, which keeps a refresh from
 // taking the PRs opened for that part for the end of the review. It answers the status set, "" for
 // none, and what failed. Without a ticket tool it changes nothing, and waits for no CLI lock.
-func (rv *reviews) advance(ctx context.Context, o *ticketOps, key, status string, round reviewRound) (set, output string) {
+func (rv *reviews) advance(ctx context.Context, o *ticketTool, key, status string, round reviewRound) (set, output string) {
 	if o.s.cfg.ticketCLI() == "" {
 		return "", ""
 	}
@@ -2364,7 +2359,7 @@ func (rv *reviews) advance(ctx context.Context, o *ticketOps, key, status string
 
 // typedLately is a busy conflict while the ticket's live Claude session got input through Workbench
 // within rv.quiet, as from someone typing into its terminal; nil when it got none, or runs nowhere.
-func (rv *reviews) typedLately(o *ticketOps, key string) (*submitConflict, error) {
+func (rv *reviews) typedLately(o *ticketTool, key string) (*submitConflict, error) {
 	panes, err := o.panes()
 	if err != nil {
 		return nil, err
@@ -2488,7 +2483,7 @@ func approveTooEarly(t ledgerTicket) error {
 // While a round asking for changes has not reached the agent, an approval of everything needs force,
 // which takes every queued round off the queue. Outside a ticket it is only recorded, telling no
 // agent.
-func (rv *reviews) approve(ctx context.Context, o *ticketOps, ws string, t ledgerTicket, ticket bool, summary string, scope *reviewScope,
+func (rv *reviews) approve(ctx context.Context, o *ticketTool, ws string, t ledgerTicket, ticket bool, summary string, scope *reviewScope,
 	updates map[string]string, force bool, base string, cols, rows int) (reviewSent, int, error) {
 	if scope == nil && !force {
 		if pending, round := rv.undelivered(ws); len(pending) > 0 {
@@ -2619,7 +2614,7 @@ func approvalPrompt(cfg *config, key string, n int, path string, scope *reviewSc
 // and without it (Send Now) a claude at work takes the prompt when none is idle (working; see
 // promptable). When none takes it a conflict names one that does not; "" and no conflict when the
 // workspace has no claude terminal, or there are no terminals.
-func (rv *reviews) typeIntoIdleClaude(ctx context.Context, o *ticketOps, ws, prompt string, wait bool) (name string, working bool, conflict *submitConflict, err error) {
+func (rv *reviews) typeIntoIdleClaude(ctx context.Context, o *ticketTool, ws, prompt string, wait bool) (name string, working bool, conflict *submitConflict, err error) {
 	if o.term.ready() != nil {
 		return "", false, nil, nil
 	}
@@ -2706,7 +2701,7 @@ func (rv *reviews) dispatchOnce(ctx context.Context) {
 // failed to go out is tried again after retryDelay. A workspace of no ticket whose claude terminals
 // are all gone has nowhere to send it: it, and so each queued round in turn, is left for the user
 // to paste. It skips a workspace whose round a submit is sending.
-func (rv *reviews) dispatchTo(ctx context.Context, o *ticketOps, ws string) {
+func (rv *reviews) dispatchTo(ctx context.Context, o *ticketTool, ws string) {
 	rv.mu.Lock()
 	wait := rv.now().Before(rv.retryAt[ws])
 	rv.mu.Unlock()
@@ -3231,7 +3226,7 @@ func (rv *reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context()) // a round sent goes with its status change
-	fb, err := o.prs.workspaceFeedback(ctx, ws, req.PRs, false)
+	fb, err := prOpsOf(rv.s).workspaceFeedback(ctx, ws, req.PRs, false)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err)
 		return
@@ -3359,8 +3354,8 @@ func (rv *reviews) watchPRFeedback(every time.Duration, stop <-chan struct{}) {
 
 // watchPRFeedbackOnce reads the PRs of each ticket in review once, queuing what is new as a round.
 func (rv *reviews) watchPRFeedbackOnce(ctx context.Context) {
-	o := rv.ops()
-	if o == nil || o.prs == nil || !rv.s.cfg.githubOn() {
+	prs := prOpsOf(rv.s)
+	if prs == nil || !rv.s.cfg.githubOn() {
 		return
 	}
 	tickets := rv.watched.read(rv.s.cfg.ticketsDir())
@@ -3370,7 +3365,7 @@ func (rv *reviews) watchPRFeedbackOnce(ctx context.Context) {
 		if t.Status != statusPROpen && t.Status != statusInReview || !isDir(ws) {
 			continue
 		}
-		fb, err := o.prs.workspaceFeedback(ctx, ws, nil, true)
+		fb, err := prs.workspaceFeedback(ctx, ws, nil, true)
 		if err != nil {
 			slog.Warn("the PR feedback watch cannot read a ticket's PRs", "ticket", t.Key, "error", err)
 			continue

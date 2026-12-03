@@ -940,3 +940,19 @@ func (h *historyOps) saveCache() {
 		slog.Warn("cannot cache the history", "path", h.cachePath, "error", err)
 	}
 }
+
+// heldPRURLs are the addresses of the merged PRs and the reviews the history holds, whose repos the
+// GitHub writes know (prRepos).
+func (h *historyOps) heldPRURLs() []string {
+	h.loadOnce.Do(h.loadCache)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var urls []string
+	for _, pr := range h.held.Merged {
+		urls = append(urls, pr.URL)
+	}
+	for _, rv := range h.held.Reviews {
+		urls = append(urls, rv.URL)
+	}
+	return urls
+}

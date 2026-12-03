@@ -1179,7 +1179,7 @@ func TestCloseOutCandidate(t *testing.T) {
 
 // tixOps runs the ticket tool tix for home /home/me.
 func tixOps() *ticketOps {
-	return &ticketOps{s: serverWith(&config{TicketCLI: "/home/me/bin/tix"}), env: []string{"HOME=/home/me"}}
+	return &ticketOps{ticketTool: &ticketTool{s: serverWith(&config{TicketCLI: "/home/me/bin/tix"}), env: []string{"HOME=/home/me"}}}
 }
 
 // A failure is worded without the tool's own "tix: " prefix, which is its name; another prefix stays.
@@ -1996,7 +1996,7 @@ func TestTicketCommandArgv(t *testing.T) {
 	if o := newTicketOps(serverWith(cfg)); !slices.Equal(o.login, cfg.loginExec()) || o.srcDir != "/c" || envValue(o.env, "SHELL") == "" {
 		t.Errorf("the ticket routes run through %q, the clones %q, SHELL %q", o.login, o.srcDir, envValue(o.env, "SHELL"))
 	}
-	o := &ticketOps{s: serverWith(cfg), login: cfg.loginExec(), env: []string{"HOME=/h", "PATH=/bin"}}
+	o := &ticketOps{ticketTool: &ticketTool{s: serverWith(cfg), login: cfg.loginExec(), env: []string{"HOME=/h", "PATH=/bin"}}}
 	cmd := o.command(context.Background(), o.s.cfg.ticketCLI(), "repo", "K-1", "web", "--pr", "https://github.com/o/r/pull/1")
 	want := []string{"/bin/sh", "-lc", `exec "$@"`, "sh", "/opt/t/tix", "repo", "K-1", "web", "--pr", "https://github.com/o/r/pull/1"}
 	if !slices.Equal(cmd.Args, want) || cmd.Dir != "/h" || !slices.Equal(cmd.Env, o.env) || !cmd.SysProcAttr.Setpgid {
@@ -2021,7 +2021,7 @@ func TestLoginExecPassesArgumentsVerbatim(t *testing.T) {
 	args := []string{"$(id)", "`id`", "a b", `"q"`, "x;y", "*", "'s'", "$HOME"}
 	// -c without -l, which would read the user's shell files.
 	login := (&config{LoginShell: "/bin/sh"}).loginExec()
-	o := &ticketOps{login: []string{login[0], "-c", login[2], login[3]}, env: []string{"PATH=/usr/bin:/bin"}}
+	o := &ticketOps{ticketTool: &ticketTool{login: []string{login[0], "-c", login[2], login[3]}, env: []string{"PATH=/usr/bin:/bin"}}}
 	cmd := o.command(context.Background(), append([]string{"/usr/bin/printf", `%s\n`}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {

@@ -135,7 +135,7 @@ func (rv *reviews) reviewSpace(w http.ResponseWriter, ws string) (key string, pr
 	case o == nil:
 		httpErr(w, http.StatusServiceUnavailable, errors.New("the ticket routes are off"))
 	default:
-		return key, prs, o.prs, true
+		return key, prs, prOpsOf(rv.s), true
 	}
 	return "", nil, nil, false
 }
@@ -185,7 +185,7 @@ func (rv *reviews) handleGitHubPlan(w http.ResponseWriter, r *http.Request) {
 			with = append(with, pr)
 		}
 	}
-	writeJSON(w, githubPlanView{Workspace: ws, Key: key, PRs: p.planReviews(r.Context(), with, byPR)})
+	writeJSON(w, githubPlanView{Workspace: ws, Key: key, PRs: planReviews(r.Context(), p, with, byPR)})
 }
 
 // handleGitHubPost is POST /api/reviews/github: the drafts picked posted as a review per PR.
@@ -228,14 +228,14 @@ func (rv *reviews) handleGitHubPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := tabContext(r, ws)
-	plans := p.planReviews(ctx, going, byPR)
+	plans := planReviews(ctx, p, going, byPR)
 	out := githubPostAnswer{Workspace: ws, Results: make([]githubPosted, len(plans))}
 	for i, plan := range plans {
 		ask := githubReviewAsk{URL: plan.URL, Event: "comment"}
 		if a := asks[strings.ToLower(plan.URL)]; a != nil {
 			ask = *a
 		}
-		res := p.postReview(ctx, plan, ask)
+		res := postReview(ctx, p, plan, ask)
 		if res.OK {
 			rv.markPosted(ws, plan.drafts, res.ReviewURL)
 		}

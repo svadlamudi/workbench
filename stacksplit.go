@@ -125,7 +125,7 @@ type stackSplit struct {
 }
 
 func (sp *stackSplits) handleSplit(w http.ResponseWriter, r *http.Request) {
-	o := sp.spaces.ops()
+	o := ticketOpsOf(sp.s)
 	if o == nil {
 		writeFailure(w, http.StatusServiceUnavailable, "", errors.New("splitting a stack runs git with the ticket routes, which this server lacks"))
 		return
@@ -377,14 +377,10 @@ func (sp *stackSplits) busy(o *ticketOps, dir string) (terminals, runs []string,
 			}
 		}
 	}
-	if a := agentsOf(sp.s); a != nil {
-		a.mu.Lock()
-		for id := range a.running {
-			if c := a.convs[id]; c != nil && sp.inside(dir, c.Root) {
-				runs = append(runs, fmt.Sprintf("the agent's answer in %q", c.Title))
-			}
+	if a := agentHostOf(sp.s); a != nil {
+		for _, title := range a.runningIn(func(root string) bool { return sp.inside(dir, root) }) {
+			runs = append(runs, fmt.Sprintf("the agent's answer in %q", title))
 		}
-		a.mu.Unlock()
 	}
 	slices.Sort(terminals)
 	slices.Sort(runs)

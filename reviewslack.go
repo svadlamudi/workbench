@@ -365,9 +365,9 @@ type slackAnswer struct {
 
 // ready checks what both routes need, answering when it fails: slack's read tools, the agents, a link
 // of a message, and a turn free.
-func (sl *reviewSlack) ready(w http.ResponseWriter, r *http.Request) (*slackConfig, *agents, slackLink, bool) {
+func (sl *reviewSlack) ready(w http.ResponseWriter, r *http.Request) (*slackConfig, agentHost, slackLink, bool) {
 	cfg := sl.s.cfg.slack()
-	a := agentsOf(sl.s)
+	a := agentHostOf(sl.s)
 	var req struct {
 		Link string `json:"link"`
 	}
@@ -458,7 +458,7 @@ func (sl *reviewSlack) handleReact(w http.ResponseWriter, r *http.Request) {
 
 // react adds the reaction name to a kept message, unless it is on its way already, and records when
 // it was added: Looking records slack.looking, Commented slack.commented.
-func (sl *reviewSlack) react(ctx context.Context, a *agents, cfg *slackConfig, m slackMark, name string) error {
+func (sl *reviewSlack) react(ctx context.Context, a agentHost, cfg *slackConfig, m slackMark, name string) error {
 	key := m.id() + " " + name
 	sl.mu.Lock()
 	if sl.adding[key] {
@@ -499,7 +499,7 @@ func (sl *reviewSlack) noteReviews(results []githubPosted, asks map[string]*gith
 	if sl == nil {
 		return
 	}
-	cfg, a := sl.s.cfg.slack(), agentsOf(sl.s)
+	cfg, a := sl.s.cfg.slack(), agentHostOf(sl.s)
 	if cfg == nil || cfg.ReactTool == "" || a == nil {
 		return
 	}
@@ -551,25 +551,25 @@ func slackCommented(res githubPosted, ask *githubReviewAsk) bool {
 
 // run asks claude once with the tools of slack the turn may use, tools alone, and answers its text
 // and how many tool calls its stream showed.
-func (sl *reviewSlack) run(ctx context.Context, a *agents, kind, started, rules, prompt string, tools []string) (string, int, error) {
-	cfg := a.s.cfg
+func (sl *reviewSlack) run(ctx context.Context, a agentHost, kind, started, rules, prompt string, tools []string) (string, int, error) {
+	cfg := sl.s.cfg
 	model := cfg.taskModel()
 	if !modelRe.MatchString(model) {
 		return "", 0, fmt.Errorf("task_model %q is not a model name", model)
 	}
-	plugins, settings := agentReachLoad(cfg, a.env, slackEffort)
+	plugins, settings := agentReachLoad(cfg, a.baseEnv(), slackEffort)
 	plugins, connectors, err := slackReach(plugins, tools)
 	if err != nil {
 		return "", 0, err
 	}
-	env := agentTurnEnv(a.env, cfg.path)
+	env := agentTurnEnv(a.baseEnv(), cfg.path)
 	if connectors {
 		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, agentConnectorsEnv+"=") }), agentConnectorsEnv+"=true")
 	}
 	j := &walkJob{id: randomHex(8), kind: kind, cancel: func() {}, changed: make(chan struct{})}
-	argv := slices.Concat(a.launch, cfg.agentCmd(), slackArgs(model, settings, plugins, connectors, tools, rules, prompt))
+	argv := slices.Concat(a.launcher(), cfg.agentCmd(), slackArgs(model, settings, plugins, connectors, tools, rules, prompt))
 	res, err := runClaude(ctx, j, claudeRun{argv: argv, dir: a.tidyDir(), env: env, timeout: sl.timeout, started: started})
-	a.noteTidy(a.now(), res.costUSD)
+	a.noteTidy(a.clock(), res.costUSD)
 	_, called := agentTranscript(j)
 	return res.text, len(called), err
 }

@@ -320,7 +320,7 @@ func (pm *pullMain) request(w http.ResponseWriter, r *http.Request) (mainRequest
 	if !ok {
 		return mainRequest{}, false
 	}
-	o := rv.ops()
+	o := ticketOpsOf(rv.s)
 	if o == nil {
 		httpErr(w, http.StatusServiceUnavailable, errors.New("the ticket routes are off"))
 		return mainRequest{}, false
@@ -422,7 +422,7 @@ func (pm *pullMain) send(ctx context.Context, rv *reviews, o *ticketOps, ws stri
 	var conflict *submitConflict
 	var err error
 	if wait {
-		conflict, err = rv.typedLately(o, t.Key)
+		conflict, err = rv.typedLately(o.ticketTool, t.Key)
 	}
 	if conflict == nil && err == nil {
 		res.Session, res.Delivered, res.Working, conflict, err = o.deliverPrompt(ctx, t, res.Prompt, true, !wait, cols, rows)
@@ -687,7 +687,7 @@ func (pm *pullMain) dispatchOnce(ctx context.Context) {
 	if len(wss) == 0 || rv == nil {
 		return
 	}
-	o := rv.ops()
+	o := ticketOpsOf(rv.s)
 	if o == nil || o.term.ready() != nil {
 		return
 	}

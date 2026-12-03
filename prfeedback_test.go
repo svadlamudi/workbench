@@ -634,7 +634,7 @@ func TestPRWorkspaceTitleAndRecordedPRs(t *testing.T) {
 	ib.mu.Lock()
 	ib.held = &inboxPayload{FetchedAt: rfc3339(feedbackNow), Total: inboxCounts{Mine: 1}, Mine: []inboxRow{{URL: apiPR, Title: "API part", Branch: "me/DEMO-7"}}}
 	ib.mu.Unlock()
-	jira := e.p.o.jira
+	jira := e.p.jira
 	jira.mu.Lock()
 	for key, summary := range map[string]string{"DEMO-7": "Export the report", "PROJ-1003": "Send the invoices", "PROJ-1004": "Read the invoice totals"} {
 		jira.issues[key] = cachedIssue{at: feedbackNow, issue: &jiraIssue{Key: key, Summary: summary}}
