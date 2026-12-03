@@ -39,15 +39,20 @@ package main
 // of the PR and has the inbox read GitHub again.
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // reviewMaxPosted is how many drafts one post names.
@@ -416,4 +421,89 @@ func (rv *reviews) markPosted(ws string, posted []reviewComment, reviewURL strin
 	if err := rv.put(next); err != nil {
 		slog.Warn("cannot keep the drafts posted to GitHub resolved", "workspace", ws, "error", err)
 	}
+}
+
+// planReviews plans the reviews of prs, each with its drafts of byPR (planReview), all at once, in
+// their order.
+func planReviews(ctx context.Context, p *prOps, prs []askspaceReviewPR, byPR map[string][]spaceDraft) []githubPRPlan {
+	out := make([]githubPRPlan, len(prs))
+	var wg sync.WaitGroup
+	for i, pr := range prs {
+		wg.Go(func() { out[i] = planReview(ctx, p, pr, byPR[pr.URL]) })
+	}
+	wg.Wait()
+	return out
+}
+
+// postReview posts a PR's review as planned, with ask's event and body: refused for a PR that cannot
+// take it (its plan's error, a head moved), for the user's own PR an approval or a request for
+// changes, and for a review that comments or requests changes with neither a body nor a comment;
+// else through the write gate (prOps.write), answering its review's address.
+func postReview(ctx context.Context, p *prOps, plan githubPRPlan, ask githubReviewAsk) githubPosted {
+	res := githubPosted{URL: plan.URL, Event: ask.Event, Posted: len(plan.lines), Folded: len(plan.folds)}
+	fail := func(err string) githubPosted { res.Error, res.Posted, res.Folded = err, 0, 0; return res }
+	target, err := reviewTarget(plan.pr)
+	if err != nil {
+		return fail(err.Error())
+	}
+	body := foldedBody(ask.Body, plan.folds)
+	switch words := ghReviewWords[ask.Event]; {
+	case plan.Error != "":
+		return fail(plan.Error)
+	case plan.Moved != "":
+		return fail(fmt.Sprintf("%s's head moved since the space took it (%s, now %s): the space must be brought up to date first; open the review space again",
+			target.name(), shortSHA(plan.Head), shortSHA(plan.Moved)))
+	case plan.Own && words.own != "":
+		return fail(fmt.Sprintf("GitHub does not let you %s your own pull request", words.own))
+	case ask.Event != "approve" && body == "" && len(plan.lines) == 0:
+		return fail("write the review's body: a review that comments or requests changes needs words or comments")
+	case len(body) > maxGitHubText:
+		return fail(fmt.Sprintf("the review's body is %d bytes with the drafts folded into it, at most %d: post fewer at once", len(body), maxGitHubText))
+	}
+	post := ghReviewPost{CommitID: plan.Head, Event: ghReviewEvents[ask.Event], Body: body, Comments: orEmpty(plan.lines)}
+	data, err := json.Marshal(post)
+	if err != nil {
+		return fail(err.Error())
+	}
+	args := []string{"api", "--method", "POST", "repos/" + target.repo + "/pulls/" + strconv.FormatInt(target.number, 10) + "/reviews", "--input", "-"}
+	out, failed := p.write(ctx, "review", target.repo, plan.URL, args, string(data))
+	if failed != nil {
+		return fail(failed.text)
+	}
+	res.OK, res.ReviewURL = true, plan.URL
+	var a struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if json.Unmarshal(out.stdout, &a) == nil && strings.HasPrefix(a.HTMLURL, "https://") {
+		res.ReviewURL = a.HTMLURL
+	}
+	return res
+}
+
+// reviewSpacePR maps a review space's workspace-relative file path ("api-175/pkg/x.go") to its PR: the
+// marker's entry whose worktree holds it, and the file's path in the repo, with slashes
+// ("pkg/x.go"). An absolute path inside root is taken too. ok is false for a root that is no review
+// space of spaces, a path outside every PR's worktree, or the worktree's folder itself.
+func reviewSpacePR(spaces, root, file string) (pr askspaceReviewPR, inRepo string, ok bool) {
+	m, isSpace := askspaceRoot(spaces, root)
+	if !isSpace || m.Kind != askspaceKindReview {
+		return askspaceReviewPR{}, "", false
+	}
+	if filepath.IsAbs(file) {
+		rel, err := filepath.Rel(root, file)
+		if err != nil {
+			return askspaceReviewPR{}, "", false
+		}
+		file = rel
+	}
+	clean := path.Clean(filepath.ToSlash(file))
+	dir, rest, cut := strings.Cut(clean, "/")
+	if !cut || rest == "" || dir == ".." || strings.HasPrefix(clean, "/") {
+		return askspaceReviewPR{}, "", false
+	}
+	i := slices.IndexFunc(m.PRs, func(p askspaceReviewPR) bool { return p.Dir == dir })
+	if i < 0 {
+		return askspaceReviewPR{}, "", false
+	}
+	return m.PRs[i], rest, true
 }

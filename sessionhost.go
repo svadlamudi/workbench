@@ -24,7 +24,6 @@ const (
 	hostITerm     = "iterm"
 	hostTerminal  = "terminal"
 	hostVSCode    = "vscode"
-	hostTmux      = "tmux"
 	hostOther     = "other"
 )
 
@@ -40,20 +39,6 @@ const (
 	iTermBundle    = "com.googlecode.iterm2"
 	terminalBundle = "com.apple.Terminal"
 )
-
-// sessionHost is where a session runs.
-type sessionHost struct {
-	App      string `json:"app"`                // GoLand, iTerm2, Terminal, VS Code, tmux, or the app bundle's name
-	BundleID string `json:"bundleId,omitempty"` // the app's, which `open -b` brings to the front
-	TTY      string `json:"tty,omitempty"`      // e.g. ttys003
-	Kind     string `json:"kind"`               // jetbrains, iterm, terminal, vscode, tmux or other
-	Focus    string `json:"focus"`              // exact, app or none
-	Attach   string `json:"attach,omitempty"`   // in another tmux server: the command attaching a terminal to it
-
-	itermSession string // the iTerm2 session's unique id, from ITERM_SESSION_ID
-	tmuxSocket   string // the other tmux server's socket and the session's id there, from TMUX
-	tmuxSession  string
-}
 
 // hostApps names the apps by bundle id; the bundle's own name, or its id, names the others.
 var hostApps = map[string]string{
@@ -257,23 +242,6 @@ func ttyName(tty string) string {
 	return tty
 }
 
-// forProc is the host as a payload shows it for the live process p: a copy, with the command
-// attaching a terminal to p's session when it runs in another tmux server.
-func (h *sessionHost) forProc(p *claudeProc) *sessionHost {
-	if h == nil {
-		return nil
-	}
-	c := *h
-	if c.Kind == hostTmux && c.tmuxSocket != "" {
-		target := "$" + c.tmuxSession
-		if session, _, ok := tmuxPaneOf(p.Tmux); ok {
-			target = "=" + session
-		}
-		c.Attach = "tmux -S " + dashQuote(c.tmuxSocket) + " attach -t " + dashQuote(target)
-	}
-	return &c
-}
-
 // hostCache keeps where the live sessions outside the terminals run, by pid. An answer stands while
 // its process lives; a pid ps told nothing of is asked about again after procRecheck.
 type hostCache struct {
@@ -326,11 +294,4 @@ func (c *hostCache) of(ctx context.Context, procs []*claudeProc, now time.Time, 
 		}
 	}
 	return out
-}
-
-func dashQuote(s string) string {
-	if dashShellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -391,14 +391,4 @@ func (o *ticketOps) tracked(key string) {
 	o.jira.dropTodo(key)
 }
 
-// inboxBranchNT is the no-ticket key a branch is named after, its last segment; "" for none.
-func inboxBranchNT(branch string) string {
-	if key := branch[strings.LastIndex(branch, "/")+1:]; isNoTicketKey(key) {
-		return key
-	}
-	return ""
-}
-
-const journalKindTicket = "ticket"
-
 const journalTracked = "tracked" // a Jira issue put on the board with no session, which tells it apart from a ticket started

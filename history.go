@@ -337,14 +337,6 @@ func historyFirstDay(asked, today string) (string, error) {
 	return min(max(asked, dayAdd(today, -historyMaxDays)), today), nil
 }
 
-// historyInboxOf is the server's inbox, nil where it does not answer, or while GitHub is off.
-func historyInboxOf(s *server) *inboxOps {
-	if v, ok := inboxBySrv.Load(s); ok && s.cfg.githubOn() {
-		return v.(*inboxOps)
-	}
-	return nil
-}
-
 // historyOf is the history of the days from the first to today, of the ledger and its archive (f)
 // and of what GitHub's part holds (gh).
 func historyOf(f todayFacts, from, today string, gh historySnapshot) historyView {

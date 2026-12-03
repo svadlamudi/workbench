@@ -36,29 +36,6 @@ const (
 // askTools are the tools whose result is the user's answer.
 var askTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
 
-// transcriptInfo is what the dashboard shows of a transcript. A changed file gets a new value, so a
-// response can hold one without copying it.
-type transcriptInfo struct {
-	Path             string   `json:"path"`
-	MTime            string   `json:"mtime"`
-	TranscriptID     string   `json:"transcriptId"`
-	RuntimeID        string   `json:"runtimeId,omitempty"` // the writing process's id; differs after --resume
-	CWD              string   `json:"cwd,omitempty"`       // where claude ran, as its newest line says
-	Title            string   `json:"title,omitempty"`
-	LastPrompt       string   `json:"lastPrompt,omitempty"`
-	PermissionMode   string   `json:"permissionMode,omitempty"`
-	PRs              []string `json:"prs,omitempty"`
-	Turn             string   `json:"turn,omitempty"`
-	TurnAt           string   `json:"turnAt,omitempty"`
-	PendingTool      string   `json:"pendingTool,omitempty"`
-	PendingWorkflows int      `json:"pendingWorkflows,omitempty"` // still running when the turn ended
-	PendingAgents    int      `json:"pendingAgents,omitempty"`    // background agents still running then
-	LastText         string   `json:"lastText,omitempty"`
-
-	mtime  time.Time
-	closed bool // the last turn ended for good: Claude wrote its turn_duration, after its Stop hooks ran
-}
-
 // transcriptLine is the part of a transcript line the dashboard decodes; tool inputs and results,
 // thinking and file snapshots are skipped by the decoder.
 type transcriptLine struct {

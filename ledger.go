@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -560,3 +561,48 @@ type stackRef struct{ Key, Parent, Group, Path string }
 
 // stackSuffix ends the name of a ticket's stack folder, <KEY>-stack.
 const stackSuffix = "-stack"
+
+// stackGroups lists the groups of key's stack, <spaces>/<key>-stack, in natural order (G2 before
+// G10): its folders, not hidden, holding at least one worktree or clone, a folder whose .git is a file
+// or a folder. A folder of logs or plain folders is no group.
+func stackGroups(spaces, key string) []stackGroupDir {
+	if !stackKeyName(key) {
+		return nil
+	}
+	root := filepath.Join(spaces, key+stackSuffix)
+	ents, _ := os.ReadDir(root)
+	var out []stackGroupDir
+	for _, e := range ents {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		g := stackGroupDir{Group: e.Name(), Path: filepath.Join(root, e.Name())}
+		if g.Repos = stackRepos(g.Path); len(g.Repos) > 0 {
+			out = append(out, g)
+		}
+	}
+	slices.SortFunc(out, func(a, b stackGroupDir) int { return naturalCompare(a.Group, b.Group) })
+	return out
+}
+
+// stackRepos are the folders of dir holding a worktree or a clone, sorted.
+func stackRepos(dir string) []string {
+	ents, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range ents {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), ".git")); err == nil {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// stackGroupDir is a group of a stack: its folder name, path and the folders of its worktrees, sorted.
+type stackGroupDir struct {
+	Group string
+	Path  string
+	Repos []string
+}

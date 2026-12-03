@@ -126,11 +126,6 @@ func (j *jiraOps) writeRoutes(mux *http.ServeMux) {
 
 // ---- requests
 
-// writeFailure answers a write refused before its card was claimed.
-func writeFailure(w http.ResponseWriter, code int, key string, err error) {
-	writeJSONCode(w, code, writeFailed{Key: key, Error: err.Error()})
-}
-
 // jiraKey checks an issue's key, name naming it: Workbench's Jira key pattern, as it is; its errors
 // give the config's example key.
 func jiraKey(cfg *config, name, s string) (string, error) {

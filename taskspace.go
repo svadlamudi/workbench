@@ -528,14 +528,6 @@ func (ts *taskspaces) storedFiles(t taskspaceTask) []string {
 	return out
 }
 
-// taskspaceJoin joins names as a sentence lists them: "a", "a and b", "a, b and c".
-func taskspaceJoin(names []string) string {
-	if len(names) < 2 {
-		return strings.Join(names, "")
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
-}
-
 // ---- a task space ----
 
 // taskspaceSlug is the folder name of a task space for a title, before a number makes it unique:
@@ -1090,7 +1082,3 @@ func taskspaceFail(w http.ResponseWriter, code int, err error) {
 	}
 	writeJSONCode(w, code, map[string]string{"error": err.Error()})
 }
-
-// codexEfforts are the model_reasoning_effort values the models of the codex installed (0.160.1)
-// offer; none of them takes minimal or none.
-var codexEfforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}

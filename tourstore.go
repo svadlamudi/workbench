@@ -527,3 +527,20 @@ func modTime(path string) time.Time {
 	}
 	return fi.ModTime()
 }
+
+// walkTarget is what a walkthrough is of: the project's changes, its zero value, or for a
+// walkthrough of code (walkModeCode) the answer of a question's conversation whose code it tours,
+// with its topic, the question that answer answers.
+type walkTarget struct {
+	Mode         string `json:"mode,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Answer       string `json:"answer,omitempty"`
+	Topic        string `json:"topic,omitempty"`
+}
+
+// same reports whether two targets are of the same walkthrough, whatever their topics.
+func (t walkTarget) same(o walkTarget) bool {
+	return t.Mode == o.Mode && t.Conversation == o.Conversation && t.Answer == o.Answer
+}
+
+const walkModeCode = "code"

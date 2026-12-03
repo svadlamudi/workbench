@@ -345,42 +345,6 @@ func firstPrompt(path string) string {
 	return ""
 }
 
-// mainClones are the repos `ticket space` takes: the main checkouts in the folder of the main clones,
-// clones_dir, by name; none without it.
-func (o *ticketTool) mainClones() []string {
-	out := []string{}
-	if o.srcDir == "" {
-		return out
-	}
-	for _, name := range dirNames(o.srcDir) {
-		if ghName(name) && !strings.HasPrefix(name, ".") && isMainCheckout(filepath.Join(o.srcDir, name)) {
-			out = append(out, name)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// errNoClones refuses what takes a main clone while clones_dir is unset.
-var errNoClones = errors.New("Workbench knows no main clones: set clones_dir to the folder that holds them")
-
-// noClone refuses repo, none of the main clones in src: clones_dir, "" when it is unset.
-func noClone(repo, src string) error {
-	if src == "" {
-		return fmt.Errorf("%s is no clone: %w", repo, errNoClones)
-	}
-	return fmt.Errorf("%s is no clone under %s", repo, tildePath(src))
-}
-
-// clonesFolder is the folder of the main clones of server s: its ticket routes', else clones_dir; ""
-// for none.
-func clonesFolder(s *server) string {
-	if o := ticketToolOf(s); o != nil {
-		return o.srcDir
-	}
-	return s.cfg.clonesDir()
-}
-
 // cloneRepo names the main clone that dir is in, or whose worktree it is in; "" when it is in none.
 func (o *ticketOps) cloneRepo(ctx context.Context, dir string) string {
 	common, err := gitRead(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")

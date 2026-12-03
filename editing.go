@@ -1586,3 +1586,11 @@ func goImportPath(path string) string {
 		}
 	}
 }
+
+// noteReviewEdit tells a server's reviews that a save wrote path in the project at root, so that
+// the next review round names it among the reviewer's own edits.
+func noteReviewEdit(s *server, root, path string) {
+	if rv := reviewsOf(s); rv != nil {
+		rv.edited(root, path)
+	}
+}

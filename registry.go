@@ -191,19 +191,3 @@ func pidAlive(pid int) bool {
 	defer p.Release()
 	return p.Signal(syscall.Signal(0)) == nil
 }
-
-// tmuxPaneOf splits a registry tmux field, "<session>:@<window>.%<pane>". tmux keeps ':' and '.'
-// out of session names.
-func tmuxPaneOf(field string) (session, paneID string, ok bool) {
-	session, rest, ok := strings.Cut(field, ":")
-	if !ok || session == "" {
-		return "", "", false
-	}
-	_, paneID, ok = strings.Cut(rest, ".")
-	if !ok || len(paneID) < 2 || paneID[0] != '%' {
-		return "", "", false
-	}
-	return session, paneID, true
-}
-
-func normalizeSpace(s string) string { return strings.Join(strings.Fields(s), " ") }

@@ -131,19 +131,6 @@ func agentQuestionKit(cfg *config, plugins []agentPlugin) agentKit {
 
 // ---- the answers a walkthrough tours
 
-// agentAnswered is an answer of a conversation and the question it answers, which a walkthrough of
-// code tours (walkthrough.go): the conversation's id, the topic (the question as a title, else the
-// conversation's), the questions and the answers that came whole before them, the question and the
-// answer.
-type agentAnswered struct {
-	conv, topic      string
-	earlier          []agentMessage
-	question, answer agentMessage
-}
-
-// cameWhole reports whether a message came whole: with its text, and no error.
-func (m agentMessage) cameWhole() bool { return m.Error == "" && strings.TrimSpace(m.Text) != "" }
-
 // toured reports whether a walkthrough of code can tour an answer of the conversation: a question's
 // that came whole.
 func (c *agentConv) toured() bool {

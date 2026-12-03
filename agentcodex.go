@@ -3,15 +3,9 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,58 +18,11 @@ import (
 // as files codex reads itself (-i), on a later turn too. The model a turn leaves to codex is its
 // config's, which codexConfigModel reads.
 
-var (
-	// tomlBareKey is a TOML key that needs no quotes.
-	tomlBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	// termEscapeRe is a terminal escape an interactive shell may print before a command's output: OSC
-	// (ended by BEL or ST) or CSI.
-	termEscapeRe = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b\\[[0-9;?]*[ -/]*[@-~]")
-)
+var ()
 
 // The sandboxes a turn runs codex in: read-only for the board, the Today page, the workspaces and the
 // walkthroughs; workspace-write for a task space, which codex may write in.
 const ()
-
-// codexWriteSettings hold a workspace-write sandbox to its directory: not /tmp or $TMPDIR, which it
-// would let codex write in too, and no network for the commands codex runs; codex's own web search
-// is live, as every Agent tab's is (codexLive).
-var codexWriteSettings = slices.Concat([]string{"sandbox_workspace_write.network_access=false", "sandbox_workspace_write.exclude_slash_tmp=true",
-	"sandbox_workspace_write.exclude_tmpdir_env_var=true"}, codexLive)
-
-// codexLive turns codex's own web search on, live, whatever its config says, for every Agent tab's
-// turn; its sandbox still keeps the commands codex runs off the network.
-var codexLive = []string{"web_search=" + tomlString("live")}
-
-// tomlKey is name as one TOML key: bare when it can be, else quoted.
-func tomlKey(name string) string {
-	if tomlBareKey.MatchString(name) {
-		return name
-	}
-	return tomlString(name)
-}
-
-// codexServerNames reads the names out of codex mcp list --json, past any terminal escapes an
-// interactive shell printed first.
-func codexServerNames(out []byte) ([]string, error) {
-	out = termEscapeRe.ReplaceAll(out, nil)
-	i := bytes.IndexByte(out, '[')
-	if i < 0 {
-		return nil, errors.New("codex mcp list printed no list")
-	}
-	var servers []struct {
-		Name string `json:"name"`
-	}
-	if err := json.NewDecoder(bytes.NewReader(out[i:])).Decode(&servers); err != nil {
-		return nil, fmt.Errorf("codex mcp list: %w", err)
-	}
-	names := make([]string, 0, len(servers))
-	for _, s := range servers {
-		if s.Name != "" {
-			names = append(names, s.Name)
-		}
-	}
-	return names, nil
-}
 
 // codexConfigPath is codex's config file: config.toml in $CODEX_HOME, else in ~/.codex.
 func codexConfigPath() string {
@@ -221,11 +168,4 @@ func tomlDepth(s string) int {
 		}
 	}
 	return depth
-}
-
-// codexHeading is what a summary of codex's reasoning is about: its first line, its bold heading
-// unmarked, cut short.
-func codexHeading(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return agentLine(strings.Trim(strings.ReplaceAll(line, "**", ""), " #:"), 120)
 }

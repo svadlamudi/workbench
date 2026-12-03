@@ -81,3 +81,32 @@ func writeJSONCode(w http.ResponseWriter, code int, v any) {
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// askspaceDecode reads a request's JSON body, at most maxAskspaceBody bytes, into v.
+func askspaceDecode(r *http.Request, v any) error {
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		return errors.New("send the request as JSON")
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxAskspaceBody)).Decode(v); err != nil {
+		return fmt.Errorf("bad JSON body: %w", err)
+	}
+	return nil
+}
+
+// attachSniff is the type of an image kept, sniffed from its first bytes as browsers sniff them:
+// one of attachTypes, else ok is false.
+func attachSniff(data []byte) (string, bool) {
+	typ := http.DetectContentType(data)
+	_, ok := attachTypes[typ]
+	return typ, ok
+}
+
+const attachHashLen = 32 // hex digits of the sha256 naming a kept image
+
+// attachTypes are the types of the images kept, as http.DetectContentType sniffs them, with the
+// extension each is kept with.
+var attachTypes = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+
+var errAttachType = errors.New("only PNG, JPEG, GIF and WebP images can be attached; SVG, HEIC and other types cannot")
+
+const maxAskspaceBody = 16 << 10

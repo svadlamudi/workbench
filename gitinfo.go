@@ -34,10 +34,6 @@ const (
 // notCommitted is the commit git blame gives lines that are not committed yet.
 var notCommitted = strings.Repeat("0", 40)
 
-func init() {
-	routeRegistrars = append(routeRegistrars, registerGitInfo)
-}
-
 // ---- running git ----
 
 // gitError is a git command that failed: its exit status (-1 when it did not run or was killed)
@@ -151,13 +147,6 @@ func asGitError(err error, stderr string) error {
 }
 
 // ---- the file a git request is about ----
-
-// gitToolFile is a request's file and the repo holding it.
-type gitToolFile struct {
-	toolFile
-	repo string // the repo's root directory, symlinks resolved
-	rel  string // the file relative to it, with slashes, as git names it
-}
 
 // gitLineRange reads start and end, 0-based inclusive lines, at most maxRangeLines apart.
 func gitLineRange(q url.Values) (int, int, error) {
@@ -343,20 +332,6 @@ type historyResult struct {
 	Truncated   bool           `json:"truncated"`             // the history goes on: more than limit commits, or too long to send
 }
 
-// historyText is the text whose lines a history request names, to clamp them: the working file,
-// or HEAD's version (entry) of a deleted one. It answers the status for an error.
-func historyText(ctx context.Context, f gitToolFile, entry gitTreeEntry) ([]byte, int, error) {
-	if f.exists {
-		text, err := readBlameFile(f.path)
-		return text, readFileStatus(err), err
-	}
-	if entry.size > maxFileSize {
-		return nil, http.StatusBadRequest, fmt.Errorf("%s is larger than %d bytes", f.rel, maxFileSize)
-	}
-	text, err := gitTool(ctx, f.repo, nil, "cat-file", "blob", entry.id)
-	return text, gitStatusCode(ctx, err), err
-}
-
 func parseLineLog(out string) []lineLogEntry {
 	list := []lineLogEntry{}
 	for chunk := range strings.SplitSeq(out, "\x1e") {
@@ -532,3 +507,9 @@ type gitTreeEntry struct {
 }
 
 const maxFileSize = 8 << 20
+
+// askspaceBranchRe is a branch name that is safe as git's argument; askspaceBranch checks the
+// rest of git's rules.
+var askspaceBranchRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$`)
+
+const askspaceMerged = "MERGED" // gh's state of a merged pull request

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"regexp"
@@ -163,3 +164,20 @@ const statusVerifying = "verifying"
 
 // ticketKeyRe is the keys the routes accept: one file name in the ledger dir.
 var ticketKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// ghRepo checks a repository: OWNER/NAME, on github.com, in GitHub's shapes.
+func ghRepo(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	owner, name, ok := strings.Cut(s, "/")
+	if !ok || !ghLoginRe.MatchString(owner) || !ghRepoNameRe.MatchString(name) || name == "." || name == ".." {
+		return "", fmt.Errorf("repo %q is not a GitHub repository, OWNER/NAME", s)
+	}
+	return s, nil
+}
+
+// ghLoginRe is a GitHub account's login, a repository's owner or a reviewer: letters, digits and
+// hyphens, 39 at most, a letter or a digit first.
+var ghLoginRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+
+// ghRepoNameRe is a repository's name: letters, digits, dots, underscores and hyphens, 100 at most.
+var ghRepoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)

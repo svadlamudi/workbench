@@ -1247,3 +1247,18 @@ func sanitizePaste(s string) string {
 		return -1
 	}, s)
 }
+
+// conversationDir is the directory claude --resume continues a conversation from, the one its
+// transcript is filed under: <claude_projects_dir>/<the directory, every character but a letter or
+// digit made '-'>/. Of the directories the transcript names, its newest line's comes first (a /cd
+// moves a conversation), then its first line's, which is the answer too when neither is the
+// folder's.
+func conversationDir(path string) string {
+	first, folder := transcriptCwd(path), filepath.Base(filepath.Dir(path))
+	for _, dir := range []string{newestCwd(path), first} {
+		if dir != "" && nonSlugChar.ReplaceAllString(dir, "-") == folder {
+			return dir
+		}
+	}
+	return first
+}

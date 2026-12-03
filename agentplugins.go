@@ -80,10 +80,6 @@ var (
 	agentWarned sync.Map
 )
 
-func init() {
-	checkReports = append(checkReports, agentPluginReport)
-}
-
 // agentWarnOnce logs a warning once per start, by key.
 func agentWarnOnce(key, msg string, args ...any) {
 	if _, seen := agentWarned.LoadOrStore(key, true); !seen {
@@ -850,77 +846,6 @@ func agentEnvHome(env []string) string {
 type agentKindKit struct {
 	name string
 	kit  agentKit
-}
-
-// agentKindKits are the kits of every kind of claude turn of cfg loading plugins, as their command
-// lines make them.
-func agentKindKits(cfg *config, plugins []agentPlugin) []agentKindKit {
-	return []agentKindKit{
-		{"the board and Today", agentBoardKit(cfg, plugins)},
-		{"workspaces", agentWorkspaceKit(cfg, plugins)},
-		{"questions", agentQuestionKit(cfg, plugins)},
-		{"task spaces", agentTaskSpaceKit(cfg, filepath.Join(cfg.spacesDir(), "task-x"), plugins)},
-		{"walkthroughs of a ticket's changes", walkKit(cfg, false, plugins)},
-		{"walkthroughs of a PR space or of code", walkKit(cfg, true, plugins)},
-	}
-}
-
-// agentPluginReport is what -check-config says of agent_plugins: each plugin's folder, MCP servers
-// and skills, which kinds of turn get each skill and why the others don't, or why the plugin is left
-// out; nothing while agent_plugins is empty.
-func agentPluginReport(cfg *config) []string {
-	if len(cfg.AgentPlugins) == 0 {
-		return nil
-	}
-	claudeDir := cfg.claudeConfigDir("")
-	plugins, left := agentPluginsOf(cfg, claudeDir)
-	kinds := agentKindKits(cfg, plugins)
-	out := []string{"agent_plugins, as Claude Code's config " + tildePath(claudeDir) + " installs them:"}
-	var loaded int // plugins and left keep the entries' order: an entry is the next of one of them
-	for _, entry := range cfg.AgentPlugins {
-		if loaded == len(plugins) || plugins[loaded].entry != entry {
-			out = append(out, "- "+entry+": left out: "+left[0].why)
-			left = left[1:]
-			continue
-		}
-		p := plugins[loaded]
-		loaded++
-		out = append(out, "- "+entry+": "+tildePath(p.dir)+when(p.name != entry, " (plugin "+p.name+")"))
-		servers := "none"
-		if len(p.servers) > 0 {
-			servers = strings.Join(p.servers, ", ")
-		}
-		out = append(out, "  MCP servers: "+servers)
-		if len(p.skills) == 0 {
-			out = append(out, "  skills: none")
-		}
-		for _, s := range p.skills {
-			name := p.name + ":" + s.name
-			var in, why []string
-			for _, kind := range kinds {
-				if slices.Contains(kind.kit.skills, name) {
-					in = append(in, kind.name)
-					continue
-				}
-				for _, l := range kind.kit.left {
-					if l.name == name && !slices.Contains(why, l.why) {
-						why = append(why, l.why)
-					}
-				}
-			}
-			line := "  skill " + name + ": "
-			switch {
-			case len(in) == len(kinds):
-				line += "every Claude agent"
-			case len(in) > 0:
-				line += andList(in) + "; left out of the others: " + strings.Join(why, "; ")
-			default:
-				line += "left out: " + strings.Join(why, "; ")
-			}
-			out = append(out, line)
-		}
-	}
-	return out
 }
 
 // checkReports are what -check-config reports of the settings besides their problems, each feature

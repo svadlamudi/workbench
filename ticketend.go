@@ -43,7 +43,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -96,19 +95,6 @@ const (
 	devEnvWaits  = "waits"
 	devEnvParked = "parked"
 )
-
-// belonging is a kind of what a ticket leaves, as a preview lists it and an outcome tells what became
-// of it.
-type belonging struct {
-	Kind  string   `json:"kind"`
-	What  string   `json:"what"`            // the kind counted: "2 terminals", "1 Agent tab conversation"
-	Names []string `json:"names,omitempty"` // which: sessions, titles, files
-	Goes  bool     `json:"goes"`            // a preview's: it goes with the clean; an outcome's: it went
-	Live  bool     `json:"live,omitempty"`  // live work, or what goes with it, which End sessions decides
-	Busy  bool     `json:"busy,omitempty"`  // at work: ending it stops what it does
-	Note  string   `json:"note,omitempty"`  // a preview's: what to know of it; an outcome's: what became of it
-	Why   string   `json:"why,omitempty"`   // why it stays, or how ending it failed
-}
 
 // ticketEnds is what endsOf found a ticket leaves.
 type ticketEnds struct {
@@ -722,28 +708,6 @@ func registeredTo(ticketsDir, key string) []string {
 	slices.Sort(out)
 	return out
 }
-
-// agentSummary is a conversation as GET /api/agent/sessions lists it.
-type agentSummary struct {
-	ID       string    `json:"id"`
-	Title    string    `json:"title"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
-	Agent    string    `json:"agent"`
-	Model    string    `json:"model,omitempty"`
-	Effort   string    `json:"effort,omitempty"`
-	ReadOnly bool      `json:"readOnly,omitempty"`
-	Scope    string    `json:"scope"`
-	Root     string    `json:"root,omitempty"`
-	Kind     string    `json:"kind,omitempty"`
-	Day      string    `json:"day,omitempty"`
-	Messages int       `json:"messages"`
-	Running  bool      `json:"running"`
-	Toured   bool      `json:"toured,omitempty"` // a question's with an answer that came whole, which a walkthrough of code can tour
-}
-
-// agentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
-var agentsBySrv sync.Map // *server -> *agents
 
 // spaceAtWork says why a space's cleanup leaves it alone while something of it is at work, as the
 // Board's Clean up leaves a ticket at work: a terminal, an Agent tab answer being written or a

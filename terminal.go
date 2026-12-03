@@ -3,14 +3,18 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -299,11 +303,67 @@ func (tm *terminals) startClaude(root, prompt string, cols, rows int) (string, e
 // conversation: through the terminals' tmux helper, where there are terminals; nil elsewhere.
 var claudeTaggerOf = func(*server) func(session, id string) error { return nil }
 
-var dashShellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-
 // tmuxPaneFields are read for every pane, joined by \x1f, which tmux prints raw and strips from pane
 // titles.
 var tmuxPaneFields = []string{"session_name", "pane_id", "pane_pid", "pane_current_command",
 	"pane_current_path", "pane_title", "pane_dead", "pane_dead_status", "pane_dead_signal", "pane_dead_time",
 	"window_bell_flag", "window_activity", "session_attached", "session_created", "window_active", "pane_active",
 	"@cb_workspace", "@cb_ticket", "@cb_kind", "@cb_role", "@cb_claude_session"}
+
+func atoiPtr(s string) *int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return nil
+	}
+	return &n
+}
+
+// newestCwd is the directory the newest lines of a transcript name, read off its end.
+func newestCwd(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	return readTail(f, fi.Size()).cwd
+}
+
+// paneAgent is what Workbench started in a pane, by its tags: claude (a ticket session runs claude),
+// codex or shell.
+func paneAgent(p *tmuxPane) string {
+	switch {
+	case p.Kind == "claude" || p.Kind == "ticket" || p.Kind == "" && p.Role == "ticket":
+		return "claude"
+	case p.Kind == "":
+		return "shell"
+	}
+	return p.Kind
+}
+
+// transcriptCwd is the directory a conversation ran in, from the first transcript line naming one:
+// claude keeps a conversation with its directory and resumes it from there.
+func transcriptCwd(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(io.LimitReader(f, 4<<20))
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		var line struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) == nil && filepath.IsAbs(line.Cwd) {
+			return line.Cwd
+		}
+	}
+	return ""
+}
+
+// nonSlugChar is what Claude Code makes '-' of a directory to name the folder of its transcripts.
+var nonSlugChar = regexp.MustCompile(`[^A-Za-z0-9]`)

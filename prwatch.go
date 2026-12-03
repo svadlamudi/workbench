@@ -16,7 +16,6 @@ package main
 // twice; a PR that cannot be read keeps its items' marks until it can.
 
 import (
-	"slices"
 	"time"
 )
 
@@ -62,13 +61,6 @@ func othersWord(it prItem) string {
 		}
 	}
 	return mark
-}
-
-// sentSince reports whether a round sent item id after its newest word of someone else's, mark.
-func sentSince(rounds []reviewRound, id, mark string) bool {
-	return slices.ContainsFunc(rounds, func(r reviewRound) bool {
-		return slices.Contains(r.PRFeedback, id) && !r.Submitted.Before(parseStamp(mark))
-	})
 }
 
 // parseStamp reads GitHub's RFC 3339 time; the zero time for one that does not parse.

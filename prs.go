@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -680,115 +679,6 @@ func (p *prOps) ghRead(args ...string) ([]byte, error) {
 	return stdout, nil
 }
 
-// planReview reads what GitHub has of a PR of a review space and plans its review with drafts: its
-// row (whose it is), its head and state (REST pulls/{n}), and, for drafts to place, its files'
-// patches (pulls/{n}/files), each draft inline on a hunk of its side (placeLine) or folded.
-func planReview(ctx context.Context, p *prOps, pr askspaceReviewPR, drafts []spaceDraft) githubPRPlan {
-	slices.SortFunc(drafts, func(a, b spaceDraft) int { return byPlace(a.c, b.c) })
-	plan := githubPRPlan{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Dir: pr.Dir, Head: pr.Head, Inline: []string{}, Folded: []string{}, pr: pr}
-	for _, d := range drafts {
-		plan.drafts = append(plan.drafts, d.c)
-	}
-	target, err := reviewTarget(pr)
-	if err != nil {
-		plan.Error = err.Error()
-		return plan
-	}
-	plan.Repo = target.repo
-	if row := p.get(ctx, pr.URL, false); row.Error == "" {
-		plan.Own, plan.Title = row.ViewerDidAuthor, cmp.Or(pr.Title, row.Title)
-	}
-	head, state, err := p.prHead(target)
-	switch {
-	case err != nil:
-		plan.Error = fmt.Sprintf("%s could not be read from GitHub: %s", target.name(), err)
-		return plan
-	case state != "open":
-		plan.Error = fmt.Sprintf("%s is %s: only an open pull request takes a review", target.name(), state)
-		return plan
-	case pr.Head == "":
-		plan.Error = fmt.Sprintf("the space records no head of %s: open the review space again", target.name())
-		return plan
-	case !strings.EqualFold(head, pr.Head):
-		plan.Moved = head
-	}
-	if len(drafts) == 0 {
-		return plan
-	}
-	files, err := prPatches(p, target)
-	if err != nil {
-		plan.Error = fmt.Sprintf("the diff of %s could not be read from GitHub: %s", target.name(), err)
-		return plan
-	}
-	for _, d := range drafts {
-		if line, ok := placeLine(d.c, d.inRepo, files); ok {
-			plan.lines, plan.Inline = append(plan.lines, line), append(plan.Inline, d.c.ID)
-			continue
-		}
-		f := d.c
-		f.File = d.inRepo
-		plan.folds, plan.Folded = append(plan.folds, f), append(plan.Folded, d.c.ID)
-	}
-	return plan
-}
-
-// planReviews plans the reviews of prs, each with its drafts of byPR (planReview), all at once, in
-// their order.
-func planReviews(ctx context.Context, p *prOps, prs []askspaceReviewPR, byPR map[string][]spaceDraft) []githubPRPlan {
-	out := make([]githubPRPlan, len(prs))
-	var wg sync.WaitGroup
-	for i, pr := range prs {
-		wg.Go(func() { out[i] = planReview(ctx, p, pr, byPR[pr.URL]) })
-	}
-	wg.Wait()
-	return out
-}
-
-// postReview posts a PR's review as planned, with ask's event and body: refused for a PR that cannot
-// take it (its plan's error, a head moved), for the user's own PR an approval or a request for
-// changes, and for a review that comments or requests changes with neither a body nor a comment;
-// else through the write gate (prOps.write), answering its review's address.
-func postReview(ctx context.Context, p *prOps, plan githubPRPlan, ask githubReviewAsk) githubPosted {
-	res := githubPosted{URL: plan.URL, Event: ask.Event, Posted: len(plan.lines), Folded: len(plan.folds)}
-	fail := func(err string) githubPosted { res.Error, res.Posted, res.Folded = err, 0, 0; return res }
-	target, err := reviewTarget(plan.pr)
-	if err != nil {
-		return fail(err.Error())
-	}
-	body := foldedBody(ask.Body, plan.folds)
-	switch words := ghReviewWords[ask.Event]; {
-	case plan.Error != "":
-		return fail(plan.Error)
-	case plan.Moved != "":
-		return fail(fmt.Sprintf("%s's head moved since the space took it (%s, now %s): the space must be brought up to date first; open the review space again",
-			target.name(), shortSHA(plan.Head), shortSHA(plan.Moved)))
-	case plan.Own && words.own != "":
-		return fail(fmt.Sprintf("GitHub does not let you %s your own pull request", words.own))
-	case ask.Event != "approve" && body == "" && len(plan.lines) == 0:
-		return fail("write the review's body: a review that comments or requests changes needs words or comments")
-	case len(body) > maxGitHubText:
-		return fail(fmt.Sprintf("the review's body is %d bytes with the drafts folded into it, at most %d: post fewer at once", len(body), maxGitHubText))
-	}
-	post := ghReviewPost{CommitID: plan.Head, Event: ghReviewEvents[ask.Event], Body: body, Comments: orEmpty(plan.lines)}
-	data, err := json.Marshal(post)
-	if err != nil {
-		return fail(err.Error())
-	}
-	args := []string{"api", "--method", "POST", "repos/" + target.repo + "/pulls/" + strconv.FormatInt(target.number, 10) + "/reviews", "--input", "-"}
-	out, failed := p.write(ctx, "review", target.repo, plan.URL, args, string(data))
-	if failed != nil {
-		return fail(failed.text)
-	}
-	res.OK, res.ReviewURL = true, plan.URL
-	var a struct {
-		HTMLURL string `json:"html_url"`
-	}
-	if json.Unmarshal(out.stdout, &a) == nil && strings.HasPrefix(a.HTMLURL, "https://") {
-		res.ReviewURL = a.HTMLURL
-	}
-	return res
-}
-
 // prHead reads a PR's head commit and state from GitHub: open, closed or merged.
 func (p *prOps) prHead(pr ghTarget) (head, state string, err error) {
 	out, err := p.ghRead("api", "repos/"+pr.repo+"/pulls/"+strconv.FormatInt(pr.number, 10))
@@ -810,31 +700,6 @@ func (p *prOps) prHead(pr ghTarget) (head, state string, err error) {
 		state = "merged"
 	}
 	return a.Head.SHA, state, nil
-}
-
-// prPatches reads a PR's files from GitHub, every page, and the hunks of each file's patch, by its
-// path; a file GitHub gives no patch of (a binary, a patch too large) has none.
-func prPatches(p *prOps, pr ghTarget) (map[string]fileHunks, error) {
-	out, err := p.ghRead("api", "--paginate", "repos/"+pr.repo+"/pulls/"+strconv.FormatInt(pr.number, 10)+"/files?per_page=100")
-	if err != nil {
-		return nil, err
-	}
-	files := map[string]fileHunks{}
-	dec := json.NewDecoder(strings.NewReader(string(out)))
-	for {
-		var page []struct {
-			Filename string `json:"filename"`
-			Patch    string `json:"patch"`
-		}
-		if err := dec.Decode(&page); errors.Is(err, io.EOF) {
-			return files, nil
-		} else if err != nil {
-			return nil, fmt.Errorf("GitHub's list of files does not parse: %w", err)
-		}
-		for _, f := range page {
-			files[f.Filename] = patchHunks(f.Patch)
-		}
-	}
 }
 
 // readyTicket follows a pull request marked ready for review on the board and in Jira. The ticket of

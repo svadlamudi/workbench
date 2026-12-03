@@ -36,20 +36,6 @@ const (
 	legacyNameCookie = "codebrowse"
 )
 
-// rawTypes are the file types /api/raw serves, so Markdown previews can show images. Anything
-// else (HTML in particular) is refused, since it would run in Workbench's origin.
-var rawTypes = map[string]string{
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif":  "image/gif",
-	".webp": "image/webp",
-	".avif": "image/avif",
-	".bmp":  "image/bmp",
-	".ico":  "image/x-icon",
-	".svg":  "image/svg+xml",
-}
-
 // loginFailDelay is how long a wrong password holds up the login attempts after it.
 var loginFailDelay = time.Second
 
@@ -1484,3 +1470,39 @@ type stackInfo struct {
 // lockGrantIdle is how long the ticket tool has an idle hand-over wait to be taken up, which a nudge
 // says when the lock's own times cannot tell it.
 const lockGrantIdle = 15 * time.Minute
+
+// historyText is the text whose lines a history request names, to clamp them: the working file,
+// or HEAD's version (entry) of a deleted one. It answers the status for an error.
+func historyText(ctx context.Context, f gitToolFile, entry gitTreeEntry) ([]byte, int, error) {
+	if f.exists {
+		text, err := readBlameFile(f.path)
+		return text, readFileStatus(err), err
+	}
+	if entry.size > maxFileSize {
+		return nil, http.StatusBadRequest, fmt.Errorf("%s is larger than %d bytes", f.rel, maxFileSize)
+	}
+	text, err := gitTool(ctx, f.repo, nil, "cat-file", "blob", entry.id)
+	return text, gitStatusCode(ctx, err), err
+}
+
+// gitToolFile is a request's file and the repo holding it.
+type gitToolFile struct {
+	toolFile
+	repo string // the repo's root directory, symlinks resolved
+	rel  string // the file relative to it, with slashes, as git names it
+}
+
+// reviewNotes is what the reviews of a server tell others and hear from them. reviewsOf finds a
+// server's; there are none where terminals are off, or on systems without them.
+type reviewNotes interface {
+	summary(workspace string) *reviewSummary // nil without a review
+	edited(root, path string)                // the reviewer saved path, a file of the project at root
+}
+
+var reviewsOf = func(*server) reviewNotes { return nil }
+
+func init() {
+	routeRegistrars = append(routeRegistrars, registerGitInfo)
+}
+
+func init() { routeRegistrars = append(routeRegistrars, registerProfile) }

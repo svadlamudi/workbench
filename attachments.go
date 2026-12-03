@@ -17,8 +17,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"time"
 )
 
@@ -47,39 +45,13 @@ import (
 // POST /api/attachments answers 403 saying why (attachmentsOff).
 
 const (
-	attachMaxSize   = 20 << 20 // of an image kept
-	attachHashLen   = 32       // hex digits of the sha256 naming a kept image
-	attachSniffLen  = 512      // the first bytes http.DetectContentType reads
-	attachURLPrefix = "/api/attachments/"
+	attachMaxSize = 20 << 20 // of an image kept
 	// attachIgnore is the attachments folder's .gitignore, which keeps everything in the folder out of
 	// git, itself included.
 	attachIgnore = "*\n"
 )
 
-var (
-	// attachTypes are the types of the images kept, as http.DetectContentType sniffs them, with the
-	// extension each is kept with.
-	attachTypes = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
-	// attachDayRe is a day's folder, and attachNameRe a kept image's name, as the routes take them.
-	attachDayRe  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	attachNameRe = regexp.MustCompile(fmt.Sprintf(`^[0-9a-f]{%d}\.(png|jpe?g|gif|webp)$`, attachHashLen))
-
-	errAttachType = errors.New("only PNG, JPEG, GIF and WebP images can be attached; SVG, HEIC and other types cannot")
-	errNotKept    = errors.New("not an image kept in the attachments folder")
-)
-
-// attachment is a kept image as POST /api/attachments answers it: its absolute path, for agents and
-// terminals; the URL showing it; its name, type and size; and its width and height in pixels where
-// the stdlib reads them (not WebP's).
-type attachment struct {
-	Path   string `json:"path"`
-	URL    string `json:"url"`
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Size   int64  `json:"size"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-}
+var ()
 
 func init() {
 	routeRegistrars = append(routeRegistrars, registerAttachments)
@@ -272,14 +244,6 @@ func ignoreAttachments(root string) error {
 	return err
 }
 
-// attachSniff is the type of an image kept, sniffed from its first bytes as browsers sniff them:
-// one of attachTypes, else ok is false.
-func attachSniff(data []byte) (string, bool) {
-	typ := http.DetectContentType(data)
-	_, ok := attachTypes[typ]
-	return typ, ok
-}
-
 // attachDayOf is the first day whose folder keeps name, a regular file of size bytes.
 func attachDayOf(root, name string, size int64) (string, bool) {
 	days, _ := os.ReadDir(root)
@@ -294,15 +258,6 @@ func attachDayOf(root, name string, size int64) (string, bool) {
 	return "", false
 }
 
-// attachmentsDir is docs_dir's folder the images are kept in.
-func attachmentsDir(cfg *config) string { return filepath.Join(cfg.docsDir(), attachmentsFolder) }
-
-// attachmentsHome is a folder images are kept in: docs_dir's, key "", or that of ticket key's space.
-type attachmentsHome struct {
-	dir string
-	key string
-}
-
 // attachmentsHomeOf is where the images of key's review go: its space's attachments folder while it
 // has one (spaceAttachmentsDir), else, as for key "", docs_dir's.
 func attachmentsHomeOf(cfg *config, key string) attachmentsHome {
@@ -310,75 +265,4 @@ func attachmentsHomeOf(cfg *config, key string) attachmentsHome {
 		return attachmentsHome{dir: dir, key: key}
 	}
 	return attachmentsHome{dir: attachmentsDir(cfg)}
-}
-
-// url is where the routes serve the image the home's day folder keeps as name: GET
-// /api/attachments/<day>/<name> for docs_dir's, GET /api/attachments/<KEY>/<day>/<name> for a space's.
-func (h attachmentsHome) url(day, name string) string {
-	if h.key == "" {
-		return attachURLPrefix + day + "/" + name
-	}
-	return attachURLPrefix + h.key + "/" + day + "/" + name
-}
-
-// file finds the image the home's day folder keeps as name: a regular file in the home once symlinks
-// are resolved, there as day/name too. It returns the resolved path; an error says why there is none.
-func (h attachmentsHome) file(day, name string) (string, fs.FileInfo, error) {
-	if !attachDayRe.MatchString(day) || !attachNameRe.MatchString(name) {
-		return "", nil, errNotKept
-	}
-	root, err := filepath.EvalSymlinks(h.dir)
-	if err != nil {
-		return "", nil, errNotKept
-	}
-	want := filepath.Join(root, day, name)
-	if path, err := filepath.EvalSymlinks(want); err != nil || path != want {
-		return "", nil, errNotKept
-	}
-	fi, err := os.Stat(want)
-	if err != nil || !fi.Mode().IsRegular() {
-		return "", nil, errNotKept
-	}
-	return want, fi, nil
-}
-
-// of checks that path, absolute and clean, is an image the home keeps: the home's folder (as it is
-// named, or with its symlinks resolved) then a day's folder and a name as the routes take them, a
-// regular file there once symlinks are resolved. It answers the image with its path as the home names
-// it, its URL, the type of its name and its size.
-func (h attachmentsHome) of(path string) (attachment, error) {
-	rel, ok := strings.CutPrefix(path, h.dir+string(filepath.Separator))
-	if !ok {
-		if real, err := filepath.EvalSymlinks(h.dir); err == nil {
-			rel, ok = strings.CutPrefix(path, real+string(filepath.Separator))
-		}
-	}
-	day, name, two := strings.Cut(rel, string(filepath.Separator))
-	if !ok || !two {
-		return attachment{}, errNotKept
-	}
-	_, fi, err := h.file(day, name)
-	if err != nil {
-		return attachment{}, err
-	}
-	return attachment{Path: filepath.Join(h.dir, day, name), URL: h.url(day, name), Name: name, Type: rawTypes[filepath.Ext(name)], Size: fi.Size()}, nil
-}
-
-// attachmentOf checks that path, which a client names, is an image kept in docs_dir's attachments
-// folder, or in that of ticket key's space (attachmentsHome.of), never another ticket's.
-func attachmentOf(cfg *config, key, path string) (attachment, error) {
-	if !filepath.IsAbs(path) {
-		return attachment{}, errNotKept
-	}
-	path = filepath.Clean(path)
-	homes := []attachmentsHome{{dir: attachmentsDir(cfg)}}
-	if dir := spaceAttachmentsDir(cfg, key); dir != "" {
-		homes = append(homes, attachmentsHome{dir: dir, key: key})
-	}
-	for _, h := range homes {
-		if a, err := h.of(path); err == nil {
-			return a, nil
-		}
-	}
-	return attachment{}, errNotKept
 }

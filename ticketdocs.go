@@ -3,12 +3,19 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // A ticket's docs live in its space, beside its worktrees: its plans, QA reports, hand-off and review
@@ -216,3 +223,423 @@ func briefName(key string) string { return key + briefSuffix }
 
 // attachmentsFolder holds the images kept, in docs_dir and in a ticket space's docs folder.
 const attachmentsFolder = "attachments"
+
+// approvalRound is the round of an approval file of stem, <stem>-approval-<N>.md, its N read as
+// feedbackRound reads a feedback file's; 0 for any other name.
+func approvalRound(name, stem string) int {
+	if n, ok := strings.CutPrefix(name, stem+approvalInfix); ok {
+		return feedbackRound(stem+feedbackInfix+n, stem)
+	}
+	return 0
+}
+
+// askspaceKindOf is the kind of space a folder name may hold: pr for pr-<repo>-<n>, main for main,
+// review for review-<key>, "" for any other name.
+func askspaceKindOf(name string) string {
+	switch {
+	case name == askspaceMainName:
+		return askspaceKindMain
+	case askspacePRNameRe.MatchString(name):
+		return askspaceKindPR
+	case askspaceRevNameRe.MatchString(name):
+		return askspaceKindReview
+	}
+	return ""
+}
+
+// askspacePR reports whether root is a PR space or a review space of spaces (askspaceRoot), whose
+// code is the PRs' authors': a walkthrough's claude runs no git there (walkthrough.go).
+func askspacePR(spaces, root string) bool {
+	m, ok := askspaceRoot(spaces, root)
+	return ok && (m.Kind == askspaceKindPR || m.Kind == askspaceKindReview)
+}
+
+// askspaceReadMark reads the marker at a space's root, else the one of a space made before the rename:
+// fs.ErrNotExist when the folder has neither, an error for one that is no plain file or holds no mark.
+func askspaceReadMark(root string) (askspaceMark, error) {
+	path := filepath.Join(root, askspaceMarker)
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		path = filepath.Join(root, legacyNameAskspaceMarker)
+		fi, err = os.Lstat(path)
+	}
+	if err != nil {
+		return askspaceMark{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return askspaceMark{}, fmt.Errorf("%s is no plain file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return askspaceMark{}, err
+	}
+	defer f.Close()
+	var m askspaceMark
+	if err := json.NewDecoder(io.LimitReader(f, maxAskspaceMarker)).Decode(&m); err != nil {
+		return askspaceMark{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if m.Trees == nil {
+		m.Trees = []askspaceTree{}
+	}
+	return m, nil
+}
+
+// askspaceRoot reports whether root is an ask space of spaces (spaces_dir): a real folder directly
+// in it, named pr-<repo>-<n>, review-<key> or main, holding a marker of that kind as a plain file. Only such a
+// folder is refreshed or removed.
+func askspaceRoot(spaces, root string) (askspaceMark, bool) {
+	if root == "" || spaces == "" || filepath.Dir(root) != filepath.Clean(spaces) {
+		return askspaceMark{}, false
+	}
+	kind := askspaceKindOf(filepath.Base(root))
+	if dir, err := os.Lstat(root); kind == "" || err != nil || !dir.IsDir() {
+		return askspaceMark{}, false
+	}
+	m, err := askspaceReadMark(root)
+	return m, err == nil && m.Kind == kind
+}
+
+// askspaceSlug is a repo's name in a folder name: lower-case ASCII letters and digits in kebab case,
+// at most maxAskspaceSlug characters; "" for a name without any. web/askspaceutil.js spells it alike.
+func askspaceSlug(name string) string {
+	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
+	if len(s) > maxAskspaceSlug {
+		s = strings.TrimRight(s[:maxAskspaceSlug], "-")
+	}
+	return s
+}
+
+// askspaceTargetOf reads a pull request's web address, https://HOST/OWNER/REPO/pull/N, as the ticket
+// routes take one, its number from 1 to maxAskspacePR and its repo's name holding a letter or a
+// digit; url is the address rebuilt from those parts.
+func askspaceTargetOf(raw string) (askspaceTarget, error) {
+	raw = strings.TrimSpace(raw)
+	if !validPRURL(raw) {
+		return askspaceTarget{}, fmt.Errorf("not a pull request link: %q, want https://github.com/OWNER/REPO/pull/N", raw)
+	}
+	host, owner, repo, number := prParts(raw)
+	switch {
+	case number < 1 || number > maxAskspacePR:
+		return askspaceTarget{}, fmt.Errorf("bad pull request number in %q", raw)
+	case !ghName(owner) || !ghName(repo) || askspaceSlug(repo) == "":
+		return askspaceTarget{}, fmt.Errorf("bad repo in %q", raw)
+	}
+	t := askspaceTarget{host: host, owner: owner, repo: repo, number: number}
+	t.url = "https://" + host + "/" + owner + "/" + repo + "/pull/" + strconv.Itoa(number)
+	return t, nil
+}
+
+// attachmentOf checks that path, which a client names, is an image kept in docs_dir's attachments
+// folder, or in that of ticket key's space (attachmentsHome.of), never another ticket's.
+func attachmentOf(cfg *config, key, path string) (attachment, error) {
+	if !filepath.IsAbs(path) {
+		return attachment{}, errNotKept
+	}
+	path = filepath.Clean(path)
+	homes := []attachmentsHome{{dir: attachmentsDir(cfg)}}
+	if dir := spaceAttachmentsDir(cfg, key); dir != "" {
+		homes = append(homes, attachmentsHome{dir: dir, key: key})
+	}
+	for _, h := range homes {
+		if a, err := h.of(path); err == nil {
+			return a, nil
+		}
+	}
+	return attachment{}, errNotKept
+}
+
+// attachmentsDir is docs_dir's folder the images are kept in.
+func attachmentsDir(cfg *config) string { return filepath.Join(cfg.docsDir(), attachmentsFolder) }
+
+// feedbackRound is the round of a review feedback file of key, <key>-feedback-<N>.md; 0 for any
+// other name.
+func feedbackRound(name, key string) int {
+	n, ok := strings.CutPrefix(strings.TrimSuffix(name, ".md"), key+feedbackInfix)
+	if !ok || n == "" || len(n) > 6 || strings.Trim(n, "0123456789") != "" || n[0] == '0' {
+		return 0
+	}
+	round, _ := strconv.Atoi(n)
+	return round
+}
+
+// readTicketDoc reads up to maxTicketDoc bytes of a file, cut at a character boundary.
+func readTicketDoc(path string) (ticketDoc, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return ticketDoc{}, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return ticketDoc{}, errors.New("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxTicketDoc+1))
+	if err != nil {
+		return ticketDoc{}, err
+	}
+	doc := ticketDoc{Name: filepath.Base(path), Path: path, Modified: fi.ModTime().UTC().Format(time.RFC3339Nano), mtime: fi.ModTime()}
+	if len(data) > maxTicketDoc {
+		cut := maxTicketDoc
+		for cut > 0 && !utf8.RuneStart(data[cut]) {
+			cut--
+		}
+		data, doc.Truncated = data[:cut], true
+	}
+	doc.Markdown = strings.ToValidUTF8(string(data), "�")
+	return doc, nil
+}
+
+// taskspaceJoin joins names as a sentence lists them: "a", "a and b", "a, b and c".
+func taskspaceJoin(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// askspaceMark is what an ask space's marker says of it, and what GET /api/askspaces lists.
+type askspaceMark struct {
+	Kind      string             `json:"kind"`
+	URL       string             `json:"url,omitempty"`    // a PR space's pull request
+	Repo      string             `json:"repo,omitempty"`   // its repo as gh names it: OWNER/REPO, HOST/OWNER/REPO off github.com
+	Number    int                `json:"number,omitempty"` // its number
+	Title     string             `json:"title,omitempty"`
+	State     string             `json:"state,omitempty"` // OPEN, CLOSED or MERGED, as gh read it last
+	Base      string             `json:"base,omitempty"`  // its base branch as origin's ref, origin/<base branch>, which names its fork
+	Fork      string             `json:"fork,omitempty"`  // the commit its changes are compared with: where its head left the base, found as it was opened last
+	Key       string             `json:"key,omitempty"`   // a review space's ticket
+	PRs       []askspaceReviewPR `json:"prs,omitempty"`   // a review space's pull requests, each with its worktree
+	Trees     []askspaceTree     `json:"trees"`
+	Created   string             `json:"created"`
+	Refreshed string             `json:"refreshed,omitempty"`
+}
+
+// tree is the worktree of the clone named name in m, nil for none.
+func (m *askspaceMark) tree(name string) *askspaceTree {
+	for i := range m.Trees {
+		if m.Trees[i].Name == name {
+			return &m.Trees[i]
+		}
+	}
+	return nil
+}
+
+// setTree records where a worktree was put: its entry replaced, or added in the clones' order.
+func (m *askspaceMark) setTree(t askspaceTree) {
+	if cur := m.tree(t.Name); cur != nil {
+		*cur = t
+		return
+	}
+	m.Trees = append(m.Trees, t)
+	slices.SortFunc(m.Trees, func(x, y askspaceTree) int { return strings.Compare(x.Name, y.Name) })
+}
+
+// prsOf are the numbers of the pull requests whose head the worktree in the folder dir of m was
+// fetched for: a PR space's PR, a review space's PR of that folder, none for the main space.
+func (m *askspaceMark) prsOf(dir string) []int {
+	switch m.Kind {
+	case askspaceKindPR:
+		if m.Number > 0 {
+			return []int{m.Number}
+		}
+	case askspaceKindReview:
+		for _, pr := range m.PRs {
+			if pr.Dir == dir && pr.Number > 0 {
+				return []int{pr.Number}
+			}
+		}
+	}
+	return nil
+}
+
+// putTree records where a review space's worktree was put: its entry by folder replaced, or added in
+// the folders' order, as two pull requests of one repo have worktrees of one clone.
+func (m *askspaceMark) putTree(t askspaceTree) {
+	if cur := m.treeAt(t.Dir); cur != nil {
+		*cur = t
+		return
+	}
+	m.Trees = append(m.Trees, t)
+	slices.SortFunc(m.Trees, func(x, y askspaceTree) int { return strings.Compare(x.Dir, y.Dir) })
+}
+
+// treeAt is the worktree of m in the folder dir, nil for none.
+func (m *askspaceMark) treeAt(dir string) *askspaceTree {
+	for i := range m.Trees {
+		if m.Trees[i].Dir == dir {
+			return &m.Trees[i]
+		}
+	}
+	return nil
+}
+
+// askspaceTarget is the pull request a PR space is for, as its web address names it.
+type askspaceTarget struct {
+	url, host, owner, repo string
+	number                 int
+}
+
+// name is the PR space's folder name, pr-<repo>-<n>.
+func (t askspaceTarget) name() string {
+	return askspacePRPrefix + askspaceSlug(t.repo) + "-" + strconv.Itoa(t.number)
+}
+
+// ref names the pull request as the page does: repo#n.
+func (t askspaceTarget) ref() string { return t.repo + "#" + strconv.Itoa(t.number) }
+
+// slug is the PR's repo as repoSlug spells a remote: OWNER/REPO, HOST/OWNER/REPO off github.com.
+func (t askspaceTarget) slug() string {
+	if t.host == "github.com" {
+		return t.owner + "/" + t.repo
+	}
+	return t.host + "/" + t.owner + "/" + t.repo
+}
+
+// dir is the worktree folder of the pull request in a review space: <repo>-<n>.
+func (t askspaceTarget) dir() string { return askspaceSlug(t.repo) + "-" + strconv.Itoa(t.number) }
+
+// askspaceTree is a worktree of a space.
+type askspaceTree struct {
+	Name   string `json:"name"`   // the clone's folder name under <clones_dir>
+	Dir    string `json:"dir"`    // the worktree's folder in the space, the clone's name in kebab case
+	Branch string `json:"branch"` // the branch of origin it is compared with: the PR's base, the main space's default branch
+	Head   string `json:"head"`   // the commit Workbench put it at last
+}
+
+// attachment is a kept image as POST /api/attachments answers it: its absolute path, for agents and
+// terminals; the URL showing it; its name, type and size; and its width and height in pixels where
+// the stdlib reads them (not WebP's).
+type attachment struct {
+	Path   string `json:"path"`
+	URL    string `json:"url"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Size   int64  `json:"size"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+// attachmentsHome is a folder images are kept in: docs_dir's, key "", or that of ticket key's space.
+type attachmentsHome struct {
+	dir string
+	key string
+}
+
+// url is where the routes serve the image the home's day folder keeps as name: GET
+// /api/attachments/<day>/<name> for docs_dir's, GET /api/attachments/<KEY>/<day>/<name> for a space's.
+func (h attachmentsHome) url(day, name string) string {
+	if h.key == "" {
+		return attachURLPrefix + day + "/" + name
+	}
+	return attachURLPrefix + h.key + "/" + day + "/" + name
+}
+
+// file finds the image the home's day folder keeps as name: a regular file in the home once symlinks
+// are resolved, there as day/name too. It returns the resolved path; an error says why there is none.
+func (h attachmentsHome) file(day, name string) (string, fs.FileInfo, error) {
+	if !attachDayRe.MatchString(day) || !attachNameRe.MatchString(name) {
+		return "", nil, errNotKept
+	}
+	root, err := filepath.EvalSymlinks(h.dir)
+	if err != nil {
+		return "", nil, errNotKept
+	}
+	want := filepath.Join(root, day, name)
+	if path, err := filepath.EvalSymlinks(want); err != nil || path != want {
+		return "", nil, errNotKept
+	}
+	fi, err := os.Stat(want)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", nil, errNotKept
+	}
+	return want, fi, nil
+}
+
+// of checks that path, absolute and clean, is an image the home keeps: the home's folder (as it is
+// named, or with its symlinks resolved) then a day's folder and a name as the routes take them, a
+// regular file there once symlinks are resolved. It answers the image with its path as the home names
+// it, its URL, the type of its name and its size.
+func (h attachmentsHome) of(path string) (attachment, error) {
+	rel, ok := strings.CutPrefix(path, h.dir+string(filepath.Separator))
+	if !ok {
+		if real, err := filepath.EvalSymlinks(h.dir); err == nil {
+			rel, ok = strings.CutPrefix(path, real+string(filepath.Separator))
+		}
+	}
+	day, name, two := strings.Cut(rel, string(filepath.Separator))
+	if !ok || !two {
+		return attachment{}, errNotKept
+	}
+	_, fi, err := h.file(day, name)
+	if err != nil {
+		return attachment{}, err
+	}
+	return attachment{Path: filepath.Join(h.dir, day, name), URL: h.url(day, name), Name: name, Type: rawTypes[filepath.Ext(name)], Size: fi.Size()}, nil
+}
+
+// ticketDoc is a Markdown file of a ticket's docs folders (ticketDocDirs).
+type ticketDoc struct {
+	Name      string `json:"name"`
+	Path      string `json:"path"` // in its space's docs folder, or in docs_dir
+	Markdown  string `json:"markdown"`
+	Modified  string `json:"modified"`
+	Truncated bool   `json:"truncated,omitempty"` // only the first maxTicketDoc bytes are in markdown
+	Round     int    `json:"round,omitempty"`     // a review feedback or approval file's round
+
+	mtime time.Time
+}
+
+const approvalInfix = "-approval-"
+
+const askspaceKindMain = "main"
+
+const askspaceKindPR = "pr"
+
+const askspaceKindReview = "review"
+
+const askspaceMainName = "main" // the main space's folder
+
+const askspaceMarker = ".workbench-askspace.json" // at a space's root: what the space is, which makes the folder one
+
+// askspacePRNameRe is a PR space's folder name: pr-<repo>-<n>, its repo's name in kebab case.
+var askspacePRNameRe = regexp.MustCompile(`^pr-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]{1,9}$`)
+
+const askspacePRPrefix = "pr-" // a PR space's folder, pr-<repo>-<n>
+
+// askspaceRevNameRe is a review space's folder name: review-<key>, its ticket's key in lower case.
+var askspaceRevNameRe = regexp.MustCompile(`^review-[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+// attachDayRe is a day's folder, and attachNameRe a kept image's name, as the routes take them.
+var attachDayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+var attachNameRe = regexp.MustCompile(fmt.Sprintf(`^[0-9a-f]{%d}\.(png|jpe?g|gif|webp)$`, attachHashLen))
+
+const attachURLPrefix = "/api/attachments/"
+
+var errNotKept = errors.New("not an image kept in the attachments folder")
+
+const feedbackInfix = "-feedback-"
+
+const legacyNameAskspaceMarker = ".codebrowse-askspace.json"
+
+const maxAskspaceMarker = 64 << 10 // bytes of a marker read
+
+const maxAskspacePR = 999999999
+
+const maxAskspaceSlug = 60 // characters of a repo's name in a folder name
+
+const maxTicketDoc = 256 << 10 // the most of a plan or hand-off returned
+
+// rawTypes are the file types /api/raw serves, so Markdown previews can show images. Anything
+// else (HTML in particular) is refused, since it would run in Workbench's origin.
+var rawTypes = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".avif": "image/avif",
+	".bmp":  "image/bmp",
+	".ico":  "image/x-icon",
+	".svg":  "image/svg+xml",
+}

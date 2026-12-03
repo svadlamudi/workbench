@@ -45,7 +45,6 @@ const (
 	tidyMaxTickets       = 60       // tickets of the board the prompt names, the ones updated last
 	tidyMaxTodo          = 25       // issues of the to-do lane it names
 	tidyMaxPRs           = 40       // pull requests of the inbox it names
-	tidyMaxCandidate     = 100      // characters of a candidate's title
 	tidyCalendarDays     = 14       // the days to come the prompt lists
 	tidyCostsFile        = "tidy.jsonl"
 )
@@ -196,18 +195,6 @@ func tidyPrompt(now time.Time, day, dayStart string, c tidyCandidates, current *
 	}
 	b.WriteString("The text:\n<text>\n" + text + "\n</text>\n")
 	return strings.ReplaceAll(b.String(), "\x00", "")
-}
-
-// tidyQuote is a title as the prompt quotes it: one line, without control characters or the quote
-// marks, cut at tidyMaxCandidate characters.
-func tidyQuote(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '«' || r == '»' {
-			return ' '
-		}
-		return r
-	}, s)
-	return agentLine(s, tidyMaxCandidate)
 }
 
 // tidyDecode reads the model's answer: the JSON object in it, alone or fenced, past whatever came

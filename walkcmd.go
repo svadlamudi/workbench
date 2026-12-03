@@ -30,6 +30,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -525,4 +526,68 @@ func (wc *walkClient) events(ctx context.Context, job string, seen *int) (*walkE
 		}
 	}
 	return nil, sc.Err()
+}
+
+// runTour implements `workbench tour`: it reads a walkthrough as JSON on stdin, checks that every
+// file and line range exists, and prints a link that opens it.
+func runTour(args []string) error {
+	fs := flag.NewFlagSet("tour", flag.ExitOnError)
+	cfgPath := fs.String("config", defaultConfigPath(os.Getenv), "config file")
+	noSave := fs.Bool("no-save", false, "don't add the tour to the Walkthroughs list in the UI")
+	base := fs.String("base", "", "base URL of the Workbench server (default: public_url from the config)")
+	projectFlag := fs.String("project", "", "project id, name or path (default: the \"project\" field, or inferred from the file paths)")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage: workbench tour [flags] < tour.json\n\nPrints a link that opens the walkthrough in Workbench.\n\n")
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+	cfg, err := loadConfig(*cfgPath)
+	if err != nil {
+		return err
+	}
+	var t tour
+	dec := json.NewDecoder(os.Stdin)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&t); err != nil {
+		return fmt.Errorf("invalid tour JSON: %w", err)
+	}
+	if *projectFlag != "" {
+		t.Project = *projectFlag
+	}
+	if len(t.Steps) == 0 {
+		return errors.New("tour has no steps")
+	}
+	s := &server{cfg: cfg, projects: map[string]*project{}}
+	for _, p := range cfg.Projects {
+		s.projects[p.ID] = newProject(p, s)
+	}
+	s.discover()
+	p := s.tourProject(&t)
+	if p == nil {
+		return errors.New("cannot determine the project: set \"project\" (id, name or path) or use absolute file paths inside a project")
+	}
+	t.Project = p.ID
+	var problems []string
+	for i := range t.Steps {
+		st := &t.Steps[i]
+		if msg := checkStep(p.Path, st); msg != "" {
+			problems = append(problems, fmt.Sprintf("step %d (%s): %s", i+1, st.Title, msg))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New("invalid tour:\n  " + strings.Join(problems, "\n  "))
+	}
+	baseURL := strings.TrimRight(*base, "/")
+	if baseURL == "" {
+		baseURL = cfg.baseURL()
+	}
+	encoded := encodeTour(&t)
+	if !*noSave {
+		if _, err := saveTour(cfg, p.Path, &t, encoded); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: cannot save tour: %v\n", err)
+		}
+	}
+	fmt.Printf("%s/#tour=%s\n", baseURL, encoded)
+	fmt.Fprintf(os.Stderr, "%q: %d steps in project %s\n", t.Title, len(t.Steps), p.ID)
+	return nil
 }

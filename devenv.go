@@ -916,6 +916,4 @@ func sessionPane(panes []tmuxPane, name string) *tmuxPane {
 	return nil
 }
 
-const journalKindLock = "lock"
-
 const journalRevoked = "revoked" // the user took the lock from its holder

@@ -5,9 +5,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"path"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -123,44 +120,6 @@ func askspaceSlugDir(dir string) bool {
 	return i > 0 && err == nil && n > 0 && askspaceSlug(dir) == dir
 }
 
-// reviewSpacePR maps a review space's workspace-relative file path ("api-175/pkg/x.go") to its PR: the
-// marker's entry whose worktree holds it, and the file's path in the repo, with slashes
-// ("pkg/x.go"). An absolute path inside root is taken too. ok is false for a root that is no review
-// space of spaces, a path outside every PR's worktree, or the worktree's folder itself.
-func reviewSpacePR(spaces, root, file string) (pr askspaceReviewPR, inRepo string, ok bool) {
-	m, isSpace := askspaceRoot(spaces, root)
-	if !isSpace || m.Kind != askspaceKindReview {
-		return askspaceReviewPR{}, "", false
-	}
-	if filepath.IsAbs(file) {
-		rel, err := filepath.Rel(root, file)
-		if err != nil {
-			return askspaceReviewPR{}, "", false
-		}
-		file = rel
-	}
-	clean := path.Clean(filepath.ToSlash(file))
-	dir, rest, cut := strings.Cut(clean, "/")
-	if !cut || rest == "" || dir == ".." || strings.HasPrefix(clean, "/") {
-		return askspaceReviewPR{}, "", false
-	}
-	i := slices.IndexFunc(m.PRs, func(p askspaceReviewPR) bool { return p.Dir == dir })
-	if i < 0 {
-		return askspaceReviewPR{}, "", false
-	}
-	return m.PRs[i], rest, true
-}
-
-// reviewSpacePRs is a review space's ticket key and PRs, from its marker, in its order; false for a
-// root that is no review space of spaces (askspaceRoot).
-func reviewSpacePRs(spaces, root string) (key string, prs []askspaceReviewPR, ok bool) {
-	m, isSpace := askspaceRoot(spaces, root)
-	if !isSpace || m.Kind != askspaceKindReview {
-		return "", nil, false
-	}
-	return m.Key, slices.Clone(m.PRs), true
-}
-
 // reviewSpaceAuthors gives the PRs of the review spaces listed that name no author (their spaces made
 // before Workbench kept it) the author the review list holds for them: what its last fetch read or
 // its cache kept, never fetched for. They stay without one when the review list has no such PR.
@@ -188,8 +147,6 @@ type askspaceRun struct {
 	Cols int    `json:"cols"`
 	Rows int    `json:"rows"`
 }
-
-const askspaceKindReview = "review"
 
 const askspaceRevPrefix = "review-" // a review space's folder, review-<key in lower case>
 

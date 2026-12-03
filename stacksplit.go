@@ -848,20 +848,3 @@ func mergeLines(have, add []byte) []byte {
 	}
 	return out
 }
-
-// askspaceCommonDir is the git directory of the clone whose worktree dir is, "" for none.
-func askspaceCommonDir(ctx context.Context, dir string) string {
-	out, err := gitRead(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil || !filepath.IsAbs(out) {
-		return ""
-	}
-	return askspaceReal(out)
-}
-
-// askspaceReal is path with its symlinks resolved, as it is when it has none or does not exist.
-func askspaceReal(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	return filepath.Clean(path)
-}

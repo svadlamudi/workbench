@@ -726,17 +726,3 @@ type epicChild struct {
 	OnBoard  bool         `json:"onBoard"`
 	Parent   *issueParent `json:"parent"`
 }
-
-type epicRef struct {
-	Key     string `json:"key"`
-	Summary string `json:"summary"`
-}
-
-// issueParent is the issue above a ticket or an issue in Jira (epics.go): its epic, or a sub-task's
-// story or task, with the epic of that one.
-type issueParent struct {
-	Key     string   `json:"key"`
-	Summary string   `json:"summary"`
-	Type    string   `json:"type"` // its issue type's name
-	Epic    *epicRef `json:"epic"` // the parent's own epic, when the parent is no epic; null for none
-}

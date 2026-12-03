@@ -1130,3 +1130,86 @@ func inboxActivity(nodes []*inboxNode, me string, lookback time.Time, idx inboxL
 	slices.SortStableFunc(out, func(a, b inboxEvent) int { return parseRFC3339(b.At).Compare(parseRFC3339(a.At)) })
 	return out
 }
+
+// historyInboxOf is the server's inbox, nil where it does not answer, or while GitHub is off.
+func historyInboxOf(s *server) *inboxOps {
+	if v, ok := inboxBySrv.Load(s); ok && s.cfg.githubOn() {
+		return v.(*inboxOps)
+	}
+	return nil
+}
+
+// inboxBranchNT is the no-ticket key a branch is named after, its last segment; "" for none.
+func inboxBranchNT(branch string) string {
+	if key := branch[strings.LastIndex(branch, "/")+1:]; isNoTicketKey(key) {
+		return key
+	}
+	return ""
+}
+
+// inboxIsMe reports whether a login is the viewer's.
+func inboxIsMe(login, me string) bool { return login != "" && strings.EqualFold(login, me) }
+
+// inboxLater is the later of two times, either "" for none.
+func inboxLater(a, b string) string {
+	if a == "" || b != "" && parseRFC3339(b).After(parseRFC3339(a)) {
+		return b
+	}
+	return a
+}
+
+func inboxOutput(cmd *exec.Cmd) ([]byte, []byte, error) {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// inboxWithin reports whether t is no more than d before now, and not after it.
+func inboxWithin(now, t time.Time, d time.Duration) bool {
+	return !t.IsZero() && !now.Before(t) && now.Sub(t) < d
+}
+
+// taskHandle refuses cross-origin requests that change something.
+func taskHandle(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := termCrossOrigin.Check(r); err != nil {
+			httpErr(w, http.StatusForbidden, err)
+			return
+		}
+		h(w, r)
+	}
+}
+
+type inboxCommit struct {
+	Oid string `json:"oid"`
+}
+
+// inboxFetch is a fetch running: done closes when it ends.
+type inboxFetch struct{ done chan struct{} }
+
+// inboxReviewer is a reviewer asked for: a user or a bot by login, a team by slug.
+type inboxReviewer struct {
+	Typename     string `json:"__typename"`
+	Login        string `json:"login"`
+	Slug         string `json:"slug"`
+	Organization *struct {
+		Login string `json:"login"`
+	} `json:"organization"`
+}
+
+const inboxApproved = "APPROVED"
+
+const inboxChanges = "CHANGES_REQUESTED"
+
+const inboxChecksFailed = "red"
+
+const inboxChecksGreen = "green" // checksOf's words
+
+const inboxPullsURL = "https://github.com/pulls?q="
+
+const inboxRequestEvent = "ReviewRequestedEvent"
+
+const inboxTeam = "Team"
+
+const inboxWorkers = 4 // gh calls at once without the ticket routes' slots

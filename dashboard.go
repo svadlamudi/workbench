@@ -74,95 +74,6 @@ type dashPayload struct {
 	CleaningUp   []string               `json:"cleaningUp"`   // the tickets a run of the Board's Clean up has yet to finish, sorted; empty without a ticket tool
 }
 
-type dashTicket struct {
-	Key          string          `json:"key"`
-	Title        string          `json:"title"` // the Jira summary when the ledger has none
-	JiraURL      *string         `json:"jiraUrl"`
-	NoTicket     bool            `json:"noTicket"` // an nt- key: work with no Jira issue, whose brief is in docs_dir
-	Status       string          `json:"status"`   // a ledger status; before `ticket start` ran, "starting" or "session exited"
-	Column       string          `json:"column"`   // todo, in-progress, awaiting-review, in-review, parked, staging (boardColumn) or done
-	Started      string          `json:"started"`
-	Updated      string          `json:"updated"`
-	Completed    *string         `json:"completed"`
-	Next         string          `json:"next,omitempty"`
-	Notes        string          `json:"notes,omitempty"`
-	Jira         *jiraSync       `json:"jira"`
-	Parent       *issueParent    `json:"parent"` // the issue above it in Jira; null for none, or before it was read
-	Type         string          `json:"type"`   // its issue type's name in Jira, read with its parent; "" when unknown, and for an nt- key
-	Mismatch     string          `json:"mismatch,omitempty"`
-	CI           string          `json:"ci,omitempty"`
-	Refreshed    string          `json:"refreshed,omitempty"`
-	Repos        []dashRepo      `json:"repos"`
-	Space        dashTicketSpace `json:"space"`
-	Local        *ticketLocal    `json:"local"`               // what `ticket clean` would find; null without the ticket routes
-	AutoClean    *autoCleanNote  `json:"autoClean,omitempty"` // why the last refresh could not close it out, while it is to be
-	JiraMerge    *jiraMergeNote  `json:"jiraMerge,omitempty"` // what the refresh keeps of its issue's move to the merged status, while it is merged
-	Review       *reviewSummary  `json:"review,omitempty"`    // the review of its space, when it has one
-	Deploy       *dashDeploy     `json:"deploy"`
-	Sandbox      *dashSandbox    `json:"sandbox,omitempty"`
-	DevEnvLock   string          `json:"devEnvLock,omitempty"`   // active, pending or expired, when the ticket holds the dev env's lock (devEnvLock.hold)
-	DevEnvQueue  int             `json:"devEnvQueue,omitempty"`  // its place in the dev env's queue, 1 next, while its waiter is alive
-	DevEnvParked string          `json:"devEnvParked,omitempty"` // since when the user parked it in the dev env's queue, apart from the line
-	Hook         hookState       `json:"hook"`
-	Flags        []string        `json:"flags"`
-	LastActivity string          `json:"lastActivity"`
-	Sessions     []*dashSession  `json:"sessions"` // live ones, and the ledger's exited ones
-
-	// Of a ticket awaiting review: ready while the walkthrough of its space's changes is current,
-	// writing while one is being written (walkticket.go).
-	Walkthrough string `json:"walkthrough,omitempty"`
-
-	lastActivity time.Time
-}
-
-type dashRepo struct {
-	Name           string  `json:"name"`
-	Branch         string  `json:"branch,omitempty"`
-	Worktree       string  `json:"worktree,omitempty"`
-	WorktreeExists bool    `json:"worktreeExists"`
-	InSpace        bool    `json:"inSpace"`
-	Commit         string  `json:"commit,omitempty"`
-	PR             *dashPR `json:"pr,omitempty"`
-}
-
-type dashPR struct {
-	URL      string  `json:"url"`
-	Number   int     `json:"number"`
-	State    string  `json:"state,omitempty"`
-	CI       string  `json:"ci,omitempty"`
-	MergedAt *string `json:"mergedAt,omitempty"`
-}
-
-type dashTicketSpace struct {
-	Path      string   `json:"path"`
-	Exists    bool     `json:"exists"`
-	Repos     []string `json:"repos,omitempty"`
-	ProjectID string   `json:"projectId,omitempty"`
-}
-
-type dashDeploy struct {
-	Apps     []string `json:"apps"`
-	At       string   `json:"at"`
-	OnDevEnv bool     `json:"onDevEnv"`
-}
-
-// dashSandbox is the ticket's own ephemeral environment (ledgerSandbox), its builds there by app; url
-// is its console's, when that is an http(s) URL.
-type dashSandbox struct {
-	ID       string              `json:"id"`
-	State    string              `json:"state"`
-	Expires  string              `json:"expires"`
-	URL      string              `json:"url,omitempty"`
-	Label    string              `json:"label,omitempty"`
-	Deployed []dashSandboxDeploy `json:"deployed"`
-}
-
-type dashSandboxDeploy struct {
-	App    string `json:"app"`
-	Commit string `json:"commit"`
-	At     string `json:"at"`
-}
-
 type dashSpace struct {
 	Key       string `json:"key"`
 	Path      string `json:"path"`
@@ -200,23 +111,10 @@ type mergedIssue struct {
 	Error    string   `json:"error,omitempty"`
 }
 
-// jiraMergeNote is a merged ticket's merge note as the board shows it, with whether the next refresh
-// tries its issue again.
-type jiraMergeNote struct {
-	mergeNote
-	Retries bool `json:"retries"`
-}
-
 // autoCleanBlock is a ticket a refresh could not close out, and why.
 type autoCleanBlock struct {
 	Key    string `json:"key"`
 	Reason string `json:"reason"`
-}
-
-// autoCleanNote is why the last refresh that tried could not close out a ticket, and when it tried.
-type autoCleanNote struct {
-	Blocked string `json:"blocked"`
-	At      string `json:"at"`
 }
 
 type discoveredPR struct {
@@ -230,14 +128,6 @@ type statusChange struct {
 	Key  string `json:"key"`
 	From string `json:"from"`
 	To   string `json:"to"`
-}
-
-// ticketLocal is what a ticket keeps on this machine for `ticket clean` to remove: its space, the
-// worktrees of its repos that still exist (main checkouts excluded) and its local branches.
-type ticketLocal struct {
-	Space     bool     `json:"space"`
-	Worktrees []string `json:"worktrees"`
-	Branches  []string `json:"branches"` // repo:branch
 }
 
 // The categories of Jira's statuses that the routes go by, as statusCategory.key names them.
@@ -290,14 +180,6 @@ type ticketExtras interface {
 }
 
 var ticketExtrasOf = func(*server) ticketExtras { return nil }
-
-// noteReviewEdit tells a server's reviews that a save wrote path in the project at root, so that
-// the next review round names it among the reviewer's own edits.
-func noteReviewEdit(s *server, root, path string) {
-	if rv := reviewsOf(s); rv != nil {
-		rv.edited(root, path)
-	}
-}
 
 func init() { routeRegistrars = append(routeRegistrars, registerDashboard) }
 
@@ -529,38 +411,6 @@ func (b *dashBuild) sessions(procs []claudeProc, panes []tmuxPane) []*dashSessio
 		out = append(out, s)
 	}
 	sortSessions(out)
-	return out
-}
-
-// joinPanes finds each process's pane, by the strongest evidence first: the pane Claude records in
-// its tmux field, the pane's process being claude itself or its parent (a shell), and last the
-// transcript id Workbench tagged a Claude session with. parent gives a process's parent pid.
-func joinPanes(procs []claudeProc, panes []tmuxPane, parent func(int) int) []*tmuxPane {
-	rounds := []func(p *claudeProc, t *tmuxPane) bool{
-		func(p *claudeProc, t *tmuxPane) bool {
-			session, paneID, ok := tmuxPaneOf(p.Tmux)
-			return ok && t.Session == session && t.PaneID == paneID
-		},
-		func(p *claudeProc, t *tmuxPane) bool { return t.PanePID == p.PID },
-		func(p *claudeProc, t *tmuxPane) bool {
-			pp := parent(p.PID)
-			return pp > 1 && t.PanePID == pp
-		},
-		func(p *claudeProc, t *tmuxPane) bool {
-			return !t.Dead && paneAgent(t) == "claude" && t.ClaudeSession != "" && t.ClaudeSession == p.SessionID
-		},
-	}
-	out := make([]*tmuxPane, len(procs))
-	taken := map[*tmuxPane]bool{}
-	for _, same := range rounds {
-		for i := range procs {
-			for j := range panes {
-				if t := &panes[j]; out[i] == nil && !taken[t] && same(&procs[i], t) {
-					out[i], taken[t] = t, true
-				}
-			}
-		}
-	}
 	return out
 }
 
@@ -1207,35 +1057,6 @@ func captureTmuxPane(ctx context.Context, socket, paneID string) (string, error)
 	return string(out), nil
 }
 
-func parseTmuxPanes(socket, out string) []tmuxPane {
-	var panes []tmuxPane
-	for line := range strings.SplitSeq(out, "\n") {
-		vals := strings.Split(line, "\x1f")
-		if len(vals) != len(tmuxPaneFields) {
-			continue
-		}
-		f := map[string]string{}
-		for i, name := range tmuxPaneFields {
-			f[name] = vals[i]
-		}
-		p := tmuxPane{Socket: socket, Session: f["session_name"], PaneID: f["pane_id"], Workspace: f["@cb_workspace"],
-			Ticket: f["@cb_ticket"], Kind: f["@cb_kind"], Role: f["@cb_role"], ClaudeSession: f["@cb_claude_session"],
-			Command: f["pane_current_command"], CWD: f["pane_current_path"], Title: f["pane_title"],
-			Dead: f["pane_dead"] == "1", Bell: f["window_bell_flag"] == "1",
-			active: f["window_active"] == "1" && f["pane_active"] == "1"}
-		p.PanePID, _ = strconv.Atoi(f["pane_pid"])
-		p.Activity, _ = strconv.ParseInt(f["window_activity"], 10, 64)
-		p.Attached, _ = strconv.Atoi(f["session_attached"])
-		p.Created, _ = strconv.ParseInt(f["session_created"], 10, 64)
-		if p.Dead {
-			p.DeadStatus, p.DeadSignal = atoiPtr(f["pane_dead_status"]), atoiPtr(f["pane_dead_signal"])
-			p.DeadTime, _ = strconv.ParseInt(f["pane_dead_time"], 10, 64)
-		}
-		panes = append(panes, p)
-	}
-	return panes
-}
-
 // attachHint is the command attaching a terminal to a tmux session, e.g. from iTerm.
 func attachHint(socket, session string) string {
 	return "tmux -L " + dashQuote(socket) + " attach -t " + dashQuote("="+session)
@@ -1248,14 +1069,6 @@ func runtimeOf(ti *transcriptInfo, id string) string {
 		return ""
 	}
 	return ti.RuntimeID
-}
-
-func atoiPtr(s string) *int {
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return nil
-	}
-	return &n
 }
 
 func secTime(sec int64) time.Time {

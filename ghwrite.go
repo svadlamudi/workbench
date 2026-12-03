@@ -12,12 +12,12 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -83,11 +83,6 @@ var ghReviewFlags = map[string]string{"approve": "--approve", "request_changes":
 var errGitHubOff = errors.New("GitHub is off: put gh on the login PATH")
 
 var (
-	// ghLoginRe is a GitHub account's login, a repository's owner or a reviewer: letters, digits and
-	// hyphens, 39 at most, a letter or a digit first.
-	ghLoginRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
-	// ghRepoNameRe is a repository's name: letters, digits, dots, underscores and hyphens, 100 at most.
-	ghRepoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 	// ghTeamRe is a team a review is asked of, ORG/SLUG.
 	ghTeamRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 )
@@ -105,16 +100,6 @@ func (p *prOps) writeRoutes(mux *http.ServeMux) {
 }
 
 // ---- requests
-
-// ghRepo checks a repository: OWNER/NAME, on github.com, in GitHub's shapes.
-func ghRepo(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	owner, name, ok := strings.Cut(s, "/")
-	if !ok || !ghLoginRe.MatchString(owner) || !ghRepoNameRe.MatchString(name) || name == "." || name == ".." {
-		return "", fmt.Errorf("repo %q is not a GitHub repository, OWNER/NAME", s)
-	}
-	return s, nil
-}
 
 // ghPRRequest is the pull request a write names.
 type ghPRRequest struct {
@@ -855,16 +840,6 @@ func originRepo(ctx context.Context, dir string) (string, bool) {
 	return "", false
 }
 
-// gitRead runs a read-only git command in dir, without optional locks, so that a status never
-// rewrites the index of a checkout someone works in, and with git's hooks off (gitNoHooks), as a
-// diff refreshes the index all the same.
-func gitRead(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", gitNoHooks, "-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
-}
-
 // writeScopeOf is whose card a write's context applies; the board's for a context that names none.
 func writeScopeOf(ctx context.Context) writeScope {
 	s, _ := ctx.Value(writeScopeKey{}).(writeScope)
@@ -907,14 +882,8 @@ func (m *readyMove) words() string {
 	return " · Jira: " + m.Jira.Output
 }
 
-// writeScope is whose card a write applies: a workspace's, at root, or the board's or the Today page's
-// (workspace false), which write to any repo Workbench knows; or, with tab, no card's but a click on
-// the PRs tab of the workspace at root, which writes to any repo Workbench knows and to the
-// workspace's own (ghthread.go, reviewgithub.go).
-type writeScope struct {
-	workspace bool
-	root      string
-	tab       bool
-}
-
 const inboxHost = "github.com"
+
+// historyBySrv holds GitHub's part of each server's history, whose PRs' repos the GitHub writes know
+// (ghwrite.go).
+var historyBySrv sync.Map // *server -> *historyOps

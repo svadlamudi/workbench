@@ -1908,3 +1908,9 @@ const reviewsTeamARI = "ari:cloud:identity::team/"
 
 // systemLocaleDirs hold the installed locales: macOS and the BSDs, then glibc.
 var systemLocaleDirs = []string{"/usr/share/locale", "/usr/lib/locale"}
+
+// todoCachePath is ~/.cache/workbench/todo.json, or under $XDG_CACHE_HOME when that is set.
+func todoCachePath(getenv func(string) string) string {
+	cache := cmp.Or(getenv("XDG_CACHE_HOME"), filepath.Join(getenv("HOME"), ".cache"))
+	return filepath.Join(cache, "workbench", "todo.json")
+}

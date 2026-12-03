@@ -146,3 +146,30 @@ const maxWriteBody = 1 << 20 // bytes of a write route's JSON body, its texts' e
 // urlEscaper keeps a link target in one piece for the renderer.
 var urlEscaper = strings.NewReplacer("(", "%28", ")", "%29", "<", "%3C", ">", "%3E", " ", "%20", "`", "%60",
 	`\`, "%5C", `"`, "%22", "'", "%27", "|", "%7C")
+
+// writeFailure answers a write refused before its card was claimed.
+func writeFailure(w http.ResponseWriter, code int, key string, err error) {
+	writeJSONCode(w, code, writeFailed{Key: key, Error: err.Error()})
+}
+
+// mergeStep is what moving a ticket to the merged lane did in Jira (toMergedStatus), or to the
+// in-review lane (toReviewStatus): a step of the ticket routes, its command the twg call that failed,
+// else the read it went by last, and the statuses its issue was in as Jira said them, before the
+// first transition and after each one made.
+type mergeStep struct {
+	cliStep
+	Statuses []string `json:"statuses"`
+}
+
+// writeScope is whose card a write applies: a workspace's, at root, or the board's or the Today page's
+// (workspace false), which write to any repo Workbench knows; or, with tab, no card's but a click on
+// the PRs tab of the workspace at root, which writes to any repo Workbench knows and to the
+// workspace's own (ghthread.go, reviewgithub.go).
+type writeScope struct {
+	workspace bool
+	root      string
+	tab       bool
+}
+
+// writeScopeKey keys a write's writeScope in its context.
+type writeScopeKey struct{}

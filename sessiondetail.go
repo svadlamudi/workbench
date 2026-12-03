@@ -25,7 +25,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -455,14 +454,6 @@ func tagText(re *regexp.Regexp, s string) string {
 	return ""
 }
 
-// cutRunes cuts s to n runes, reporting whether it did.
-func cutRunes(s string, n int) (string, bool) {
-	if utf8.RuneCountInString(s) <= n {
-		return s, false
-	}
-	return string([]rune(s)[:n]) + "…", true
-}
-
 // ---- pull requests mentioned ----
 
 // prMentions is what the scan of a transcript for pull request links found, and how far it read.
@@ -698,3 +689,64 @@ func listTmuxPanes(ctx context.Context, socket string) ([]tmuxPane, error) {
 }
 
 const dashTimeout = 5 * time.Second // for a request's tmux and ps calls
+
+// joinPanes finds each process's pane, by the strongest evidence first: the pane Claude records in
+// its tmux field, the pane's process being claude itself or its parent (a shell), and last the
+// transcript id Workbench tagged a Claude session with. parent gives a process's parent pid.
+func joinPanes(procs []claudeProc, panes []tmuxPane, parent func(int) int) []*tmuxPane {
+	rounds := []func(p *claudeProc, t *tmuxPane) bool{
+		func(p *claudeProc, t *tmuxPane) bool {
+			session, paneID, ok := tmuxPaneOf(p.Tmux)
+			return ok && t.Session == session && t.PaneID == paneID
+		},
+		func(p *claudeProc, t *tmuxPane) bool { return t.PanePID == p.PID },
+		func(p *claudeProc, t *tmuxPane) bool {
+			pp := parent(p.PID)
+			return pp > 1 && t.PanePID == pp
+		},
+		func(p *claudeProc, t *tmuxPane) bool {
+			return !t.Dead && paneAgent(t) == "claude" && t.ClaudeSession != "" && t.ClaudeSession == p.SessionID
+		},
+	}
+	out := make([]*tmuxPane, len(procs))
+	taken := map[*tmuxPane]bool{}
+	for _, same := range rounds {
+		for i := range procs {
+			for j := range panes {
+				if t := &panes[j]; out[i] == nil && !taken[t] && same(&procs[i], t) {
+					out[i], taken[t] = t, true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func parseTmuxPanes(socket, out string) []tmuxPane {
+	var panes []tmuxPane
+	for line := range strings.SplitSeq(out, "\n") {
+		vals := strings.Split(line, "\x1f")
+		if len(vals) != len(tmuxPaneFields) {
+			continue
+		}
+		f := map[string]string{}
+		for i, name := range tmuxPaneFields {
+			f[name] = vals[i]
+		}
+		p := tmuxPane{Socket: socket, Session: f["session_name"], PaneID: f["pane_id"], Workspace: f["@cb_workspace"],
+			Ticket: f["@cb_ticket"], Kind: f["@cb_kind"], Role: f["@cb_role"], ClaudeSession: f["@cb_claude_session"],
+			Command: f["pane_current_command"], CWD: f["pane_current_path"], Title: f["pane_title"],
+			Dead: f["pane_dead"] == "1", Bell: f["window_bell_flag"] == "1",
+			active: f["window_active"] == "1" && f["pane_active"] == "1"}
+		p.PanePID, _ = strconv.Atoi(f["pane_pid"])
+		p.Activity, _ = strconv.ParseInt(f["window_activity"], 10, 64)
+		p.Attached, _ = strconv.Atoi(f["session_attached"])
+		p.Created, _ = strconv.ParseInt(f["session_created"], 10, 64)
+		if p.Dead {
+			p.DeadStatus, p.DeadSignal = atoiPtr(f["pane_dead_status"]), atoiPtr(f["pane_dead_signal"])
+			p.DeadTime, _ = strconv.ParseInt(f["pane_dead_time"], 10, 64)
+		}
+		panes = append(panes, p)
+	}
+	return panes
+}

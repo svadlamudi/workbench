@@ -84,7 +84,6 @@ const (
 	todoInterval  = 10 * time.Minute // the To Do lane is fetched again after this
 	issueTTL      = 2 * time.Minute  // an issue is fetched again after this
 	maxTwgResult  = 32 << 20         // the largest twg result read
-	maxTicketDoc  = 256 << 10        // the most of a plan or hand-off returned
 	maxTicketDocs = 20               // plans returned
 	maxPlanDoc    = 2 << 20          // the most of a plan the Plan tab reads whole; it opens a larger one in the editor
 	todoLimit     = "100"            // issues the To Do lane's query asks for
@@ -180,12 +179,6 @@ func newJiraOps(o *ticketTool) *jiraOps {
 		j.cachePath, j.treePath = todoCachePath(os.Getenv), epicsCachePath(os.Getenv)
 	}
 	return j
-}
-
-// todoCachePath is ~/.cache/workbench/todo.json, or under $XDG_CACHE_HOME when that is set.
-func todoCachePath(getenv func(string) string) string {
-	cache := cmp.Or(getenv("XDG_CACHE_HOME"), filepath.Join(getenv("HOME"), ".cache"))
-	return filepath.Join(cache, "workbench", "todo.json")
 }
 
 // epicsCachePath is epics.json beside it.
@@ -1855,15 +1848,6 @@ func twgLine(args ...string) string {
 
 // ---- the walks to the merged and the review status ----
 
-// mergeStep is what moving a ticket to the merged lane did in Jira (toMergedStatus), or to the
-// in-review lane (toReviewStatus): a step of the ticket routes, its command the twg call that failed,
-// else the read it went by last, and the statuses its issue was in as Jira said them, before the
-// first transition and after each one made.
-type mergeStep struct {
-	cliStep
-	Statuses []string `json:"statuses"`
-}
-
 // toMergedStatus takes an issue to the workflow's merged status, its ticket moving to the merged
 // lane, deciding from what Jira says of it now, and answers what it did as a step of the ticket
 // routes. An issue in the merged status is left as it is, and so is one past it, done or in
@@ -2573,18 +2557,6 @@ func projectValues(value, masked string) []string {
 
 // ---- docs ----
 
-// ticketDoc is a Markdown file of a ticket's docs folders (ticketDocDirs).
-type ticketDoc struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"` // in its space's docs folder, or in docs_dir
-	Markdown  string `json:"markdown"`
-	Modified  string `json:"modified"`
-	Truncated bool   `json:"truncated,omitempty"` // only the first maxTicketDoc bytes are in markdown
-	Round     int    `json:"round,omitempty"`     // a review feedback or approval file's round
-
-	mtime time.Time
-}
-
 // ticketDocs are a ticket's files in its docs folders, its space's and docs_dir, a name of both
 // as the space has it: its review hand-off, <KEY>-review.md, a no-ticket item's brief,
 // <key>-brief.md, the review feedback of each round, <KEY>-feedback-<N>.md, and the approval of a
@@ -2693,44 +2665,6 @@ func readTicketDocs(dirs []string, key string, longer []string) ticketDocs {
 	out.QA = out.QA[:min(len(out.QA), maxTicketDocs)]
 	out.Plans = out.Plans[:min(len(out.Plans), maxTicketDocs)]
 	return out
-}
-
-// feedbackRound is the round of a review feedback file of key, <key>-feedback-<N>.md; 0 for any
-// other name.
-func feedbackRound(name, key string) int {
-	n, ok := strings.CutPrefix(strings.TrimSuffix(name, ".md"), key+feedbackInfix)
-	if !ok || n == "" || len(n) > 6 || strings.Trim(n, "0123456789") != "" || n[0] == '0' {
-		return 0
-	}
-	round, _ := strconv.Atoi(n)
-	return round
-}
-
-// readTicketDoc reads up to maxTicketDoc bytes of a file, cut at a character boundary.
-func readTicketDoc(path string) (ticketDoc, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return ticketDoc{}, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return ticketDoc{}, errors.New("not a regular file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxTicketDoc+1))
-	if err != nil {
-		return ticketDoc{}, err
-	}
-	doc := ticketDoc{Name: filepath.Base(path), Path: path, Modified: fi.ModTime().UTC().Format(time.RFC3339Nano), mtime: fi.ModTime()}
-	if len(data) > maxTicketDoc {
-		cut := maxTicketDoc
-		for cut > 0 && !utf8.RuneStart(data[cut]) {
-			cut--
-		}
-		data, doc.Truncated = data[:cut], true
-	}
-	doc.Markdown = strings.ToValidUTF8(string(data), "�")
-	return doc, nil
 }
 
 // ---- the Plan tab ----
@@ -3504,5 +3438,3 @@ type todoIssue struct {
 const categoryInProgress = "indeterminate" // In Progress, in review among them
 
 const categoryNew = "new"
-
-const feedbackInfix = "-feedback-"

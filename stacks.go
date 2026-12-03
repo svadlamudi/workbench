@@ -10,45 +10,12 @@ package main
 
 import (
 	"cmp"
-	"os"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
 // stackLeadKeyRe is a Jira-like key that starts a branch's name, with the dash after it.
 var stackLeadKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]+-[0-9]+-`)
-
-// stackGroupDir is a group of a stack: its folder name, path and the folders of its worktrees, sorted.
-type stackGroupDir struct {
-	Group string
-	Path  string
-	Repos []string
-}
-
-// stackGroups lists the groups of key's stack, <spaces>/<key>-stack, in natural order (G2 before
-// G10): its folders, not hidden, holding at least one worktree or clone, a folder whose .git is a file
-// or a folder. A folder of logs or plain folders is no group.
-func stackGroups(spaces, key string) []stackGroupDir {
-	if !stackKeyName(key) {
-		return nil
-	}
-	root := filepath.Join(spaces, key+stackSuffix)
-	ents, _ := os.ReadDir(root)
-	var out []stackGroupDir
-	for _, e := range ents {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		g := stackGroupDir{Group: e.Name(), Path: filepath.Join(root, e.Name())}
-		if g.Repos = stackRepos(g.Path); len(g.Repos) > 0 {
-			out = append(out, g)
-		}
-	}
-	slices.SortFunc(out, func(a, b stackGroupDir) int { return naturalCompare(a.Group, b.Group) })
-	return out
-}
 
 // stackName is what a group is called: its branch without its owner's prefix (me/) and the key that
 // starts it, KEY's, another Jira-like key's, or the no-ticket prefix nt-<KEY's letters and digits>;

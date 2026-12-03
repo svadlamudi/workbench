@@ -131,17 +131,15 @@ const (
 	reviewMaxSummary  = 16 << 10 // a round's
 	reviewMaxAnchor   = 64 << 10 // the text of the lines kept with a comment, cut after a line
 	reviewMaxHunk     = 1 << 10
-	reviewMaxLines    = 1 << 20 // the highest line a comment may name
-	reviewMaxEdited   = 500     // files the reviewer saved, listed
-	reviewMaxFiles    = 200     // reviews kept
-	reviewReach       = 40      // lines above and below its place where a comment's text is looked for
-	reviewMaxScope    = 2000    // repos and files a round's scope names
-	reviewMaxRest     = 200     // changed files a feedback file lists as still being reviewed
-	approvalInfix     = "-approval-"
-
-	reviewEvery    = 10 * time.Second // how often the dispatcher looks at the queued rounds
-	reviewQuiet    = 30 * time.Second // how long a terminal goes without input before a queued round is typed into it
-	reviewMaxRetry = 10 * time.Minute // the longest wait before a round that failed to go out is tried again
+	reviewMaxLines    = 1 << 20          // the highest line a comment may name
+	reviewMaxEdited   = 500              // files the reviewer saved, listed
+	reviewMaxFiles    = 200              // reviews kept
+	reviewReach       = 40               // lines above and below its place where a comment's text is looked for
+	reviewMaxScope    = 2000             // repos and files a round's scope names
+	reviewMaxRest     = 200              // changed files a feedback file lists as still being reviewed
+	reviewEvery       = 10 * time.Second // how often the dispatcher looks at the queued rounds
+	reviewQuiet       = 30 * time.Second // how long a terminal goes without input before a queued round is typed into it
+	reviewMaxRetry    = 10 * time.Minute // the longest wait before a round that failed to go out is tried again
 )
 
 // A comment's status. A draft is sent with the next round; an outdated comment's text is gone from
@@ -155,9 +153,7 @@ const (
 
 // A round's verdict, and the one POST /api/reviews/submit asks for to approve.
 const (
-	verdictChanges  = "changes"
-	verdictApproved = "approved"
-	verdictApprove  = "approve"
+	verdictApprove = "approve"
 )
 
 // A comment's side: the file as it is, or as it was in the commit its changes are against.
@@ -770,15 +766,6 @@ func nextFeedbackRound(dirs []string, stem string, from int) int {
 		}
 	}
 	return n
-}
-
-// approvalRound is the round of an approval file of stem, <stem>-approval-<N>.md, its N read as
-// feedbackRound reads a feedback file's; 0 for any other name.
-func approvalRound(name, stem string) int {
-	if n, ok := strings.CutPrefix(name, stem+approvalInfix); ok {
-		return feedbackRound(stem+feedbackInfix+n, stem)
-	}
-	return 0
 }
 
 // reviewFile checks a commented file from a request, relative to the workspace or absolute inside it,
@@ -1741,23 +1728,6 @@ func deref[T any](p *T) T {
 }
 
 // ---- submit
-
-// reviewSent is what POST /api/reviews/submit and POST /api/reviews/deliver answer.
-type reviewSent struct {
-	OK        bool            `json:"ok"`
-	Round     int             `json:"round"`
-	Feedback  string          `json:"feedback"`
-	Delivered string          `json:"delivered"`         // typed, resumed, started or none
-	Working   bool            `json:"working,omitempty"` // typed into a claude at work (Send Now), which runs it once its turn ends
-	Session   string          `json:"session"`           // where it went; queued, where it goes, when known
-	Conflict  *submitConflict `json:"conflict,omitempty"`
-	Queued    bool            `json:"queued,omitempty"`  // the round waits to go out once the agent can take it
-	Ahead     []int           `json:"ahead,omitempty"`   // the rounds queued before it, which go first
-	Pending   []int           `json:"pending,omitempty"` // an approval held back: the rounds that have not reached the agent
-	Prompt    string          `json:"prompt"`
-	Status    string          `json:"status"`
-	Output    string          `json:"output,omitempty"` // what failed once the prompt went out
-}
 
 // deliveredNone is how a round's prompt reached no agent: it waits for the user to paste it.
 const deliveredNone = "none"
@@ -3102,69 +3072,6 @@ func joinErrors(a, b string) string {
 	return a + "; " + b
 }
 
-// paneAgent is what Workbench started in a pane, by its tags: claude (a ticket session runs claude),
-// codex or shell.
-func paneAgent(p *tmuxPane) string {
-	switch {
-	case p.Kind == "claude" || p.Kind == "ticket" || p.Kind == "" && p.Role == "ticket":
-		return "claude"
-	case p.Kind == "":
-		return "shell"
-	}
-	return p.Kind
-}
-
-// paneProc is the live Claude process of a pane: the pane's own process or its child, else the one
-// whose tmux field names the pane.
-func paneProc(procs []claudeProc, pane *tmuxPane, parent func(int) int) *claudeProc {
-	for i, p := range procs {
-		if pane.PanePID > 1 && (p.PID == pane.PanePID || parent(p.PID) == pane.PanePID) {
-			return &procs[i]
-		}
-	}
-	for i, p := range procs {
-		if session, id, ok := tmuxPaneOf(p.Tmux); ok && session == pane.Session && id == pane.PaneID {
-			return &procs[i]
-		}
-	}
-	return nil
-}
-
-// panesBySession picks one pane per tmux session: the active pane of its active window.
-func panesBySession(panes []tmuxPane) []*tmuxPane {
-	var out []*tmuxPane
-	at := map[string]int{}
-	for i := range panes {
-		p := &panes[i]
-		if j, ok := at[p.Session]; !ok {
-			at[p.Session] = len(out)
-			out = append(out, p)
-		} else if p.active && !out[j].active {
-			out[j] = p
-		}
-	}
-	return out
-}
-
-// ticketPane is the active pane of the ticket's Claude session in the terminals: a claude session
-// tagged with its key, its own session (ownsTicket) first, then the one active last.
-func ticketPane(panes []tmuxPane, key string) *tmuxPane {
-	rank := func(p *tmuxPane) int {
-		if ownsTicket(key, p.Session, p.Kind, p.Role, p.Ticket) {
-			return 1
-		}
-		return 0
-	}
-	var best *tmuxPane
-	for _, p := range panesBySession(panes) {
-		if p.Ticket == key && paneAgent(p) == sessionClaude &&
-			(best == nil || rank(p) > rank(best) || rank(p) == rank(best) && p.Activity > best.Activity) {
-			best = p
-		}
-	}
-	return best
-}
-
 // unsentPRFeedback is the newest round of PR feedback that has not reached the agent, queued or not,
 // whose items include every item of prs.
 func (r *review) unsentPRFeedback(prs []prFeedback) (reviewRound, bool) {
@@ -3448,47 +3355,86 @@ func (c reviewCount) what() string {
 	return "a review of " + strings.Join(parts, " and ")
 }
 
-// reviewNotes is what the reviews of a server tell others and hear from them. reviewsOf finds a
-// server's; there are none where terminals are off, or on systems without them.
-type reviewNotes interface {
-	summary(workspace string) *reviewSummary // nil without a review
-	edited(root, path string)                // the reviewer saved path, a file of the project at root
+// planReview reads what GitHub has of a PR of a review space and plans its review with drafts: its
+// row (whose it is), its head and state (REST pulls/{n}), and, for drafts to place, its files'
+// patches (pulls/{n}/files), each draft inline on a hunk of its side (placeLine) or folded.
+func planReview(ctx context.Context, p *prOps, pr askspaceReviewPR, drafts []spaceDraft) githubPRPlan {
+	slices.SortFunc(drafts, func(a, b spaceDraft) int { return byPlace(a.c, b.c) })
+	plan := githubPRPlan{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Dir: pr.Dir, Head: pr.Head, Inline: []string{}, Folded: []string{}, pr: pr}
+	for _, d := range drafts {
+		plan.drafts = append(plan.drafts, d.c)
+	}
+	target, err := reviewTarget(pr)
+	if err != nil {
+		plan.Error = err.Error()
+		return plan
+	}
+	plan.Repo = target.repo
+	if row := p.get(ctx, pr.URL, false); row.Error == "" {
+		plan.Own, plan.Title = row.ViewerDidAuthor, cmp.Or(pr.Title, row.Title)
+	}
+	head, state, err := p.prHead(target)
+	switch {
+	case err != nil:
+		plan.Error = fmt.Sprintf("%s could not be read from GitHub: %s", target.name(), err)
+		return plan
+	case state != "open":
+		plan.Error = fmt.Sprintf("%s is %s: only an open pull request takes a review", target.name(), state)
+		return plan
+	case pr.Head == "":
+		plan.Error = fmt.Sprintf("the space records no head of %s: open the review space again", target.name())
+		return plan
+	case !strings.EqualFold(head, pr.Head):
+		plan.Moved = head
+	}
+	if len(drafts) == 0 {
+		return plan
+	}
+	files, err := prPatches(p, target)
+	if err != nil {
+		plan.Error = fmt.Sprintf("the diff of %s could not be read from GitHub: %s", target.name(), err)
+		return plan
+	}
+	for _, d := range drafts {
+		if line, ok := placeLine(d.c, d.inRepo, files); ok {
+			plan.lines, plan.Inline = append(plan.lines, line), append(plan.Inline, d.c.ID)
+			continue
+		}
+		f := d.c
+		f.File = d.inRepo
+		plan.folds, plan.Folded = append(plan.folds, f), append(plan.Folded, d.c.ID)
+	}
+	return plan
 }
 
-// reviewSummary sums up a workspace's review (reviews.go) for its ticket's card: the round being
-// drafted, its open comments (drafts and those sent, unresolved), drafts and outdated ones, the
-// verdict of the last round sent and when, whether it approved part of the work, and the rounds
-// queued to reach the agent.
-type reviewSummary struct {
-	Round      int    `json:"round"`
-	Open       int    `json:"open"`
-	Drafts     int    `json:"drafts"`
-	Outdated   int    `json:"outdated"`
-	Verdict    string `json:"verdict"`              // changes or approved; "" before a round was sent
-	Submitted  string `json:"submitted"`            // when the last round was sent
-	Partial    bool   `json:"partial,omitempty"`    // the last round approved part of the work, its scope
-	Queued     []int  `json:"queued,omitempty"`     // the rounds queued, oldest first
-	QueueError string `json:"queueError,omitempty"` // why the oldest of them failed to go out last
+// prPatches reads a PR's files from GitHub, every page, and the hunks of each file's patch, by its
+// path; a file GitHub gives no patch of (a binary, a patch too large) has none.
+func prPatches(p *prOps, pr ghTarget) (map[string]fileHunks, error) {
+	out, err := p.ghRead("api", "--paginate", "repos/"+pr.repo+"/pulls/"+strconv.FormatInt(pr.number, 10)+"/files?per_page=100")
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]fileHunks{}
+	dec := json.NewDecoder(strings.NewReader(string(out)))
+	for {
+		var page []struct {
+			Filename string `json:"filename"`
+			Patch    string `json:"patch"`
+		}
+		if err := dec.Decode(&page); errors.Is(err, io.EOF) {
+			return files, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("GitHub's list of files does not parse: %w", err)
+		}
+		for _, f := range page {
+			files[f.Filename] = patchHunks(f.Patch)
+		}
+	}
 }
 
-// submitConflict is why POST /api/tickets/submit cannot reach the ticket's Claude session now.
-type submitConflict struct {
-	Reason string `json:"error"` // busy, waiting, external, no-session, no-directory or submitting
-	Detail string `json:"detail,omitempty"`
-	Name   string `json:"name,omitempty"` // the tmux session
+// sentSince reports whether a round sent item id after its newest word of someone else's, mark.
+func sentSince(rounds []reviewRound, id, mark string) bool {
+	return slices.ContainsFunc(rounds, func(r reviewRound) bool {
+		return slices.Contains(r.PRFeedback, id) && !r.Submitted.Before(parseStamp(mark))
+	})
 }
-
-// conflictExternal is the conflict of a ticket whose claude runs outside Workbench's terminals,
-// where the user pastes the prompt.
-const conflictExternal = "external"
-
-// errNotEntered is a prompt typed into a claude whose Enter failed: the text waits in its input, and
-// typing it again would double it.
-var errNotEntered = errors.New("the prompt was typed, but its Enter failed")
-
-var reviewsOf = func(*server) reviewNotes { return nil }
-
-const submitTyped = "typed" // typed into its idle claude
-
-// ticketsBySrv holds each server's ticket routes, which its dashboard reports on.
-var ticketsBySrv sync.Map // *server -> *ticketOps

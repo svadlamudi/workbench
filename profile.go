@@ -19,8 +19,6 @@ import (
 // the blocks among them, what they derive (the lanes' labels, the stage chips), the features they turn
 // on, and GET /api/profile, which tells the page.
 
-func init() { routeRegistrars = append(routeRegistrars, registerProfile) }
-
 // ---- dev_env: the one shared dev environment and its lock
 
 // devEnvConfig is dev_env: the shared dev environment tickets deploy to, one at a time, under a lock

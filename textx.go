@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -195,3 +196,52 @@ var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 var shallowHeading = regexp.MustCompile(`^( {0,3})#{1,2}(\s|$)`)
 
 const snippetLen = 280 // runes kept of prompts, texts and findings
+
+// agentLine puts text on one line, its white space single spaces, cut to n characters.
+func agentLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// blockedText is a reason a ticket was not closed out, trimmed and cut at blockedLen runes: every
+// line of a refusal fits, one per repo of the ticket.
+func blockedText(s string) string {
+	cut, _ := cutRunes(strings.TrimSpace(s), blockedLen)
+	return cut
+}
+
+// cutRunes cuts s to n runes, reporting whether it did.
+func cutRunes(s string, n int) (string, bool) {
+	if utf8.RuneCountInString(s) <= n {
+		return s, false
+	}
+	return string([]rune(s)[:n]) + "…", true
+}
+
+func dashQuote(s string) string {
+	if dashShellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// tidyQuote is a title as the prompt quotes it: one line, without control characters or the quote
+// marks, cut at tidyMaxCandidate characters.
+func tidyQuote(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '«' || r == '»' {
+			return ' '
+		}
+		return r
+	}, s)
+	return agentLine(s, tidyMaxCandidate)
+}
+
+const blockedLen = 2000 // runes kept of why a ticket was not closed out, which the drawer shows whole
+
+var dashShellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+const tidyMaxCandidate = 100 // characters of a candidate's title

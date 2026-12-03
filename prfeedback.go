@@ -1197,31 +1197,6 @@ func repoWithoutOwner(nameWithOwner string) string {
 	return nameWithOwner[strings.LastIndexByte(nameWithOwner, '/')+1:]
 }
 
-// stackRepos are the folders of dir holding a worktree or a clone, sorted.
-func stackRepos(dir string) []string {
-	ents, _ := os.ReadDir(dir)
-	var out []string
-	for _, e := range ents {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(dir, e.Name(), ".git")); err == nil {
-			out = append(out, e.Name())
-		}
-	}
-	return out
-}
-
-// askspaceTree is a worktree of a space.
-type askspaceTree struct {
-	Name   string `json:"name"`   // the clone's folder name under <clones_dir>
-	Dir    string `json:"dir"`    // the worktree's folder in the space, the clone's name in kebab case
-	Branch string `json:"branch"` // the branch of origin it is compared with: the PR's base, the main space's default branch
-	Head   string `json:"head"`   // the commit Workbench put it at last
-}
-
-const askspaceKindPR = "pr"
-
 // inboxBySrv holds each server's inbox.
 var inboxBySrv sync.Map // *server -> *inboxOps
 
@@ -1232,3 +1207,30 @@ const reviewMaxPath = 4 << 10
 const sideNew = "new"
 
 const sideOld = "old"
+
+// reviewSpacePRs is a review space's ticket key and PRs, from its marker, in its order; false for a
+// root that is no review space of spaces (askspaceRoot).
+func reviewSpacePRs(spaces, root string) (key string, prs []askspaceReviewPR, ok bool) {
+	m, isSpace := askspaceRoot(spaces, root)
+	if !isSpace || m.Kind != askspaceKindReview {
+		return "", nil, false
+	}
+	return m.Key, slices.Clone(m.PRs), true
+}
+
+// reviewSent is what POST /api/reviews/submit and POST /api/reviews/deliver answer.
+type reviewSent struct {
+	OK        bool            `json:"ok"`
+	Round     int             `json:"round"`
+	Feedback  string          `json:"feedback"`
+	Delivered string          `json:"delivered"`         // typed, resumed, started or none
+	Working   bool            `json:"working,omitempty"` // typed into a claude at work (Send Now), which runs it once its turn ends
+	Session   string          `json:"session"`           // where it went; queued, where it goes, when known
+	Conflict  *submitConflict `json:"conflict,omitempty"`
+	Queued    bool            `json:"queued,omitempty"`  // the round waits to go out once the agent can take it
+	Ahead     []int           `json:"ahead,omitempty"`   // the rounds queued before it, which go first
+	Pending   []int           `json:"pending,omitempty"` // an approval held back: the rounds that have not reached the agent
+	Prompt    string          `json:"prompt"`
+	Status    string          `json:"status"`
+	Output    string          `json:"output,omitempty"` // what failed once the prompt went out
+}
