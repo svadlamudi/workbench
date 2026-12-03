@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -21,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Defaults of the optional workbench settings, filled in by the accessors below.
@@ -1610,18 +1610,301 @@ func checkTaskModel(s string) error {
 	return nil
 }
 
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
-
-func slugify(s string) string {
-	s = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
-	if s == "" {
-		s = "project"
+// boardColumn is a ticket's board column: its status's (ticketColumn), but staging for a merged one
+// whose issue Jira had in the workflow's staged status as the board last read it: the ledger's
+// jira_sync, or what a move read since (withReads).
+func boardColumn(t ledgerTicket, w workflow) string {
+	if t.Status == statusMerged && t.JiraSync != nil && w.isStaged(t.JiraSync.Status) {
+		return columnStaging
 	}
-	return s
+	return ticketColumn(t.Status)
 }
+
+// checkRemoteControl checks remote_control: left out, or an absolute dir, a name claude.ai/code can
+// show, and at most maxRemoteArgs arguments, none of which is the name or the reattaching flags,
+// which a restart would make start the wrong session.
+func checkRemoteControl(r *remoteControlConfig) error {
+	if r == nil {
+		return nil
+	}
+	var problems []error
+	if r.Dir != "" && !filepath.IsAbs(expandHome(r.Dir)) {
+		problems = append(problems, fmt.Errorf("remote_control.dir %q is not an absolute path (~ for the home folder)", r.Dir))
+	}
+	if r.Name != "" && !remoteNameRe.MatchString(r.Name) {
+		problems = append(problems, fmt.Errorf("remote_control.name %q is not 1 to 64 letters, digits, spaces, dots, dashes and underscores", r.Name))
+	}
+	if len(r.Args) > maxRemoteArgs {
+		problems = append(problems, fmt.Errorf("remote_control.args has %d arguments, at most %d", len(r.Args), maxRemoteArgs))
+	}
+	for _, a := range r.Args {
+		flag, _, _ := strings.Cut(a, "=")
+		if slices.Contains([]string{"--name", "-c", "--continue", "--session-id"}, flag) {
+			problems = append(problems, fmt.Errorf("remote_control.args has %s: set remote_control.name for the name; a restart starts a new session", flag))
+		}
+		if strings.ContainsFunc(a, unicode.IsControl) {
+			problems = append(problems, fmt.Errorf("remote_control.args %q has a control character", a))
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// isUTF8Locale reports whether name is language[_territory].UTF-8 (or .utf8) and installed.
+func isUTF8Locale(name string, localeDirs []string) bool {
+	lang, codeset, ok := strings.Cut(name, ".")
+	codeset, _, _ = strings.Cut(codeset, "@")
+	isUTF8 := strings.EqualFold(codeset, "UTF-8") || strings.EqualFold(codeset, "utf8")
+	if !ok || lang == "" || !isUTF8 || strings.ContainsRune(name, '/') {
+		return false
+	}
+	for _, d := range localeDirs {
+		if fi, err := os.Stat(filepath.Join(d, name)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// jiraMismatch says where Jira and the board disagree, by the rules of `ticket board`. A merged or
+// done ticket is in step with an issue Jira has done, in the workflow's merged status or past it
+// (inStep).
+func jiraMismatch(t ledgerTicket, w workflow) string {
+	j := t.JiraSync
+	if j == nil {
+		return ""
+	}
+	finished := ticketColumn(t.Status) == "done"
+	switch {
+	case j.Category == "done" && !finished:
+		on := ""
+		if j.Resolved != "" {
+			on = " on " + j.Resolved
+		}
+		return fmt.Sprintf("Jira %s%s, board says %s", j.Status, on, t.Status)
+	case finished && j.Category != "done" && !w.inStep(j.Status, j.Category):
+		return fmt.Sprintf("board %s, Jira still %s", t.Status, j.Status)
+	case (t.Status == statusTodo || t.Status == statusParked) && j.Category == "indeterminate":
+		return "board " + t.Status + ", Jira " + j.Status
+	}
+	return ""
+}
+
+// pickUTF8Locale chooses LANG: the first of LC_ALL, LC_CTYPE and LANG that names an installed
+// UTF-8 locale, else en_US.UTF-8. macOS terminals export the bare codeset LC_CTYPE=UTF-8, which
+// as LANG makes setlocale fall back to C, and a shell then draws an emoji as raw bytes.
+func pickUTF8Locale(getenv func(string) string, localeDirs []string) string {
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if v := getenv(k); isUTF8Locale(v, localeDirs) {
+			return v
+		}
+	}
+	return "en_US.UTF-8"
+}
+
+// prependPath puts dir first in a PATH list, dropping its other occurrences.
+func prependPath(dir, path string) string {
+	parts := slices.DeleteFunc(filepath.SplitList(path), func(p string) bool { return p == dir || p == "" })
+	return strings.Join(append([]string{dir}, parts...), string(filepath.ListSeparator))
+}
+
+// reviewPRLines are a review space's pull requests as the reviewer's message names them.
+func reviewPRLines(prs []askspaceReviewPR) []reviewPRLine {
+	out := make([]reviewPRLine, len(prs))
+	for i, pr := range prs {
+		repo := pr.Repo[strings.LastIndexByte(pr.Repo, '/')+1:]
+		out[i] = reviewPRLine{url: pr.URL, ref: repo + "#" + strconv.Itoa(pr.Number), title: pr.Title, dir: pr.Dir, base: pr.Base, fork: pr.Fork}
+	}
+	return out
+}
+
+// reviewsTeamID is a team's ID as the answer compares teams: without the ARI's prefix, in lower case.
+func reviewsTeamID(id string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(id), reviewsTeamARI))
+}
+
+func (c *config) baseURL() string {
+	if c.PublicURL != "" {
+		return strings.TrimRight(c.PublicURL, "/")
+	}
+	host, port, found := strings.Cut(c.Listen, ":")
+	if !found {
+		return "http://" + c.Listen
+	}
+	if host == "" || host == "0.0.0.0" {
+		if h, err := os.Hostname(); err == nil {
+			host = h
+		}
+	}
+	return "http://" + host + ":" + port
+}
+
+// claudeCommand is the pane command running claude, before claude's arguments: claudeScript in an
+// interactive login shell.
+func (c *config) claudeCommand() []string {
+	return []string{c.loginShell(), "-lic", claudeScript, "claude"}
+}
+
+// cliEnvironment is the environment of the programs run through the login shell: the terminals'
+// curated environment (tmuxEnvironment, SHELL the login shell where getenv names none) with ~/go/bin
+// on PATH, where programs built with go install live, which a login shell's files need not add.
+func (c *config) cliEnvironment(getenv func(string) string) []string {
+	env := c.tmuxEnvironment(getenv, systemLocaleDirs)
+	home := envValue(env, "HOME")
+	if home == "" {
+		return env
+	}
+	gobin := filepath.Join(home, "go", "bin")
+	for i, kv := range env {
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok && !slices.Contains(filepath.SplitList(path), gobin) {
+			env[i] = kv + string(filepath.ListSeparator) + gobin
+		}
+	}
+	return env
+}
+
+// codexCmd is what the agent runs as codex: codex_cmd, else codex.
+func (c *config) codexCmd() []string {
+	if len(c.CodexCmd) == 0 {
+		return []string{"codex"}
+	}
+	return append([]string{expandHome(c.CodexCmd[0])}, c.CodexCmd[1:]...)
+}
+
+// codexCommand runs codex as claudeCommand runs claude.
+func (c *config) codexCommand() []string { return []string{c.loginShell(), "-lic", "exec codex"} }
+
+// remoteControl is remote_control, nil when it is left out or checkRemoteControl refuses it.
+func (c *config) remoteControl() *remoteControlConfig {
+	if checkRemoteControl(c.RemoteControl) != nil {
+		return nil
+	}
+	return c.RemoteControl
+}
+
+// reviewPRsMessage is what the reviewer of the review space at space is told, ticket key's pull
+// requests prs (title the space's): the review_prs operation's message (operations.go's reviewPRs).
+func (c *config) reviewPRsMessage(key, space, title string, prs []askspaceReviewPR) (string, error) {
+	return c.reviewPRs(keyOf(key), space, title, reviewPRLines(prs))
+}
+
+// submitPrompt tells a ticket's Claude session that its review hand-off was approved, all of it with
+// nothing to add: the approve operation's message.
+func (c *config) submitPrompt(key string) (string, error) { return c.approvalMessage(key, 0, "", "") }
+
+// tmuxEnvironment is the curated environment of every tmux process, so of the server and its
+// panes: the user's identity, SHELL (the login shell where the user's is not set), PATH with
+// ~/.local/bin first (where claude and codex live), a UTF-8 LANG, TMPDIR and the ssh agent. Nothing
+// else leaks into terminals: not launchd's XPC_*, GIT_OPTIONAL_LOCKS or GOTOOLCHAIN, not TMUX*,
+// ITERM_* or LC_TERMINAL*, nor a parent Claude Code's CLAUDECODE and CLAUDE_CODE_*.
+func (c *config) tmuxEnvironment(getenv func(string) string, localeDirs []string) []string {
+	home, name := getenv("HOME"), getenv("USER")
+	if home == "" || name == "" {
+		if u, err := user.Current(); err == nil {
+			home, name = cmp.Or(home, u.HomeDir), cmp.Or(name, u.Username)
+		}
+	}
+	env := []string{
+		"HOME=" + home,
+		"USER=" + name,
+		"LOGNAME=" + cmp.Or(getenv("LOGNAME"), name),
+		"SHELL=" + cmp.Or(getenv("SHELL"), c.loginShell()),
+		"PATH=" + prependPath(filepath.Join(home, ".local", "bin"), cmp.Or(getenv("PATH"), "/usr/bin:/bin:/usr/sbin:/sbin")),
+		"LANG=" + pickUTF8Locale(getenv, localeDirs),
+		"COLORTERM=truecolor",
+	}
+	for _, k := range []string{"TMPDIR", "SSH_AUTH_SOCK"} {
+		if v := getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+// askspaceReviewPR is a pull request of a review space, as its marker's prs list it.
+type askspaceReviewPR struct {
+	URL    string `json:"url"`
+	Repo   string `json:"repo"` // as gh names it: OWNER/REPO, HOST/OWNER/REPO off github.com
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"`          // OPEN, CLOSED or MERGED, as gh read it last
+	Base   string `json:"base"`           // its base branch as origin's ref, origin/<base branch>
+	Fork   string `json:"fork,omitempty"` // the commit its changes are compared with, as a PR space's fork
+	Dir    string `json:"dir"`            // its worktree's folder in the space, <repo>-<n>
+	Head   string `json:"head"`           // the commit its worktree was put at last: its head as fetched then
+
+	// Its author as gh read it last: the GitHub login, and the name on its profile, "" for none.
+	// A space made before Workbench kept them lists the login the review list read (handleList).
+	Author     string `json:"author,omitempty"`
+	AuthorName string `json:"authorName,omitempty"`
+}
+
+// jiraGoal is a status of the workflow's path that a walk takes an issue forward to (walkTo): its
+// name, and the statuses it leaves as they are, the goal and those past it.
+type jiraGoal struct {
+	name    string
+	reached func(name, category string) bool
+}
+
+// mergeNote is what the refresh keeps of a ticket in a lane Jira follows whose issue it is to take to
+// the lane's status (ticketmerge.go), and when: that the user moved the ticket to the lane leaving
+// Jira as it is, as the refresh then leaves it too; that Jira had the issue at that status, or past
+// it, since the ticket got there (reached), so that the refresh leaves to Jira an issue moved back
+// from there; else how many of its tries failed in a row, and why the last did.
+type mergeNote struct {
+	Leave   bool   `json:"leave,omitempty"`
+	Reached bool   `json:"reached,omitempty"`
+	Tries   int    `json:"tries,omitempty"`
+	Error   string `json:"error,omitempty"`
+	At      string `json:"at"`
+}
+
+// leftAlone reports whether the refresh leaves a ticket's issue as it is: the user chose to, Jira had
+// it at its lane's status since the ticket got there, or maxAutoMergeTries of its tries failed in a
+// row.
+func (n mergeNote) leftAlone() bool { return n.Leave || n.Reached || n.Tries >= maxAutoMergeTries }
+
+// remoteControlConfig is remote_control: set, Workbench keeps `claude remote-control` running.
+type remoteControlConfig struct {
+	Dir  string   `json:"dir,omitempty"`  // where it runs and its sessions work; "" is the home folder
+	Name string   `json:"name,omitempty"` // the name claude.ai/code shows; "" is Workbench on <host>
+	Args []string `json:"args,omitzero"`  // more arguments of claude remote-control, such as --permission-mode auto
+}
+
+// remoteDir is where the server runs: remote_control.dir, ~ expanded, else the home folder.
+func (r *remoteControlConfig) remoteDir() string {
+	return expandHome(cmp.Or(r.Dir, "~"))
+}
+
+// remoteName is the name claude.ai/code shows the server's sessions by.
+func (r *remoteControlConfig) remoteName(host string) string {
+	if r.Name != "" {
+		return r.Name
+	}
+	host, _, _ = strings.Cut(host, ".")
+	return strings.TrimSpace("Workbench " + host)
+}
+
+// claudeScript runs claude from an interactive login shell, which gives it the user's PATH and
+// what the shell's files export, CLAUDE_CONFIG_DIR among them, but not what a parent Claude Code
+// leaked. Its arguments arrive as "$@", never through the shell's parser.
+const claudeScript = `unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET ` +
+	`CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SSE_PORT CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH ` +
+	`CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDE_EFFORT GIT_OPTIONAL_LOCKS; exec claude "$@"`
+
+// defaultDiscover lists the globs whose matching directories become projects automatically,
+// e.g. "~/src/*". Empty by default; set "discover" in the config file. The ticket workspaces in
+// spaces_dir are discovered either way.
+var defaultDiscover = []string{}
+
+const maxAutoMergeTries = 3 // refreshes in a row whose move of a merged ticket's issue may fail before the refresh leaves it alone
+
+// maxRemoteArgs bounds remote_control.args.
+const maxRemoteArgs = 16
+
+// remoteNameRe matches remote_control.name: what claude.ai/code shows the session by.
+var remoteNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
+
+const reviewsTeamARI = "ari:cloud:identity::team/"
+
+// systemLocaleDirs hold the installed locales: macOS and the BSDs, then glibc.
+var systemLocaleDirs = []string{"/usr/share/locale", "/usr/lib/locale"}

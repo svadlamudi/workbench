@@ -243,18 +243,3 @@ func (o *ticketOps) keepsWorkspace(t ledgerTicket) bool {
 	}
 	return false
 }
-
-// cleanupMarksDone reports whether the Board's Clean up marks a ticket done once it cleaned it up: a
-// merged one, as the refresh's close-out marks one Done in Jira, but for one waiting for its release.
-// A merged ticket whose issue the board last read in the staged lane's status, or past the workflow's
-// merged status (pastMerged), Done in Jira say, is marked done, and so is one with no Jira status
-// read, which waits for nothing; one whose issue is at the merged status, merged and waiting for a
-// release, or short of it stays merged, in the merged lane, as the per-ticket Clean Up leaves a
-// merged ticket, and the refresh closes it out once Jira has it done. A done one is done already.
-func (w workflow) cleanupMarksDone(t ledgerTicket) bool {
-	j := t.JiraSync
-	if t.Status != statusMerged {
-		return false
-	}
-	return j == nil || j.Status == "" || w.isStaged(j.Status) || w.pastMerged(j.Status, j.Category) && !w.isMerged(j.Status)
-}

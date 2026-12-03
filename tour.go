@@ -104,31 +104,6 @@ func encodeTour(t *tour) string {
 	return base64.RawURLEncoding.EncodeToString(buf.Bytes())
 }
 
-// tourProject finds the project by id, name or path, else by the absolute file paths.
-func (s *server) tourProject(t *tour) *projectConfig {
-	if t.Project != "" {
-		want := strings.TrimRight(expandHome(t.Project), "/")
-		for _, p := range s.projects {
-			if p.cfg.ID == want || p.cfg.Name == want || p.cfg.Path == want {
-				return p.cfg
-			}
-		}
-		return nil
-	}
-	var best *projectConfig
-	for _, st := range t.Steps {
-		if !filepath.IsAbs(st.File) {
-			continue
-		}
-		for _, p := range s.projects {
-			if strings.HasPrefix(st.File, p.cfg.Path+"/") && (best == nil || len(p.cfg.Path) > len(best.Path)) {
-				best = p.cfg
-			}
-		}
-	}
-	return best
-}
-
 // checkStep validates the file and line ranges of a step, and rewrites the file
 // relative to the project root when possible (shorter links).
 func checkStep(root string, st *tourStep) string {
@@ -168,20 +143,4 @@ func checkStep(root string, st *tourStep) string {
 		}
 	}
 	return ""
-}
-
-func (c *config) baseURL() string {
-	if c.PublicURL != "" {
-		return strings.TrimRight(c.PublicURL, "/")
-	}
-	host, port, found := strings.Cut(c.Listen, ":")
-	if !found {
-		return "http://" + c.Listen
-	}
-	if host == "" || host == "0.0.0.0" {
-		if h, err := os.Hostname(); err == nil {
-			host = h
-		}
-	}
-	return "http://" + host + ":" + port
 }

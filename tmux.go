@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,9 +30,6 @@ var tmuxConf []byte
 // sessionNameRe is the session names Workbench creates and accepts. tmux cannot target names
 // with '.' or ':', and expands '#' in a name as a format.
 var sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-
-// systemLocaleDirs hold the installed locales: macOS and the BSDs, then glibc.
-var systemLocaleDirs = []string{"/usr/share/locale", "/usr/lib/locale"}
 
 var (
 	errNoSession      = errors.New("no such session")
@@ -231,69 +227,6 @@ func (t *tmuxCtl) newSession(n newSessionCmd) error {
 	return err
 }
 
-// tmuxEnvironment is the curated environment of every tmux process, so of the server and its
-// panes: the user's identity, SHELL (the login shell where the user's is not set), PATH with
-// ~/.local/bin first (where claude and codex live), a UTF-8 LANG, TMPDIR and the ssh agent. Nothing
-// else leaks into terminals: not launchd's XPC_*, GIT_OPTIONAL_LOCKS or GOTOOLCHAIN, not TMUX*,
-// ITERM_* or LC_TERMINAL*, nor a parent Claude Code's CLAUDECODE and CLAUDE_CODE_*.
-func (c *config) tmuxEnvironment(getenv func(string) string, localeDirs []string) []string {
-	home, name := getenv("HOME"), getenv("USER")
-	if home == "" || name == "" {
-		if u, err := user.Current(); err == nil {
-			home, name = cmp.Or(home, u.HomeDir), cmp.Or(name, u.Username)
-		}
-	}
-	env := []string{
-		"HOME=" + home,
-		"USER=" + name,
-		"LOGNAME=" + cmp.Or(getenv("LOGNAME"), name),
-		"SHELL=" + cmp.Or(getenv("SHELL"), c.loginShell()),
-		"PATH=" + prependPath(filepath.Join(home, ".local", "bin"), cmp.Or(getenv("PATH"), "/usr/bin:/bin:/usr/sbin:/sbin")),
-		"LANG=" + pickUTF8Locale(getenv, localeDirs),
-		"COLORTERM=truecolor",
-	}
-	for _, k := range []string{"TMPDIR", "SSH_AUTH_SOCK"} {
-		if v := getenv(k); v != "" {
-			env = append(env, k+"="+v)
-		}
-	}
-	return env
-}
-
-// prependPath puts dir first in a PATH list, dropping its other occurrences.
-func prependPath(dir, path string) string {
-	parts := slices.DeleteFunc(filepath.SplitList(path), func(p string) bool { return p == dir || p == "" })
-	return strings.Join(append([]string{dir}, parts...), string(filepath.ListSeparator))
-}
-
-// pickUTF8Locale chooses LANG: the first of LC_ALL, LC_CTYPE and LANG that names an installed
-// UTF-8 locale, else en_US.UTF-8. macOS terminals export the bare codeset LC_CTYPE=UTF-8, which
-// as LANG makes setlocale fall back to C, and a shell then draws an emoji as raw bytes.
-func pickUTF8Locale(getenv func(string) string, localeDirs []string) string {
-	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if v := getenv(k); isUTF8Locale(v, localeDirs) {
-			return v
-		}
-	}
-	return "en_US.UTF-8"
-}
-
-// isUTF8Locale reports whether name is language[_territory].UTF-8 (or .utf8) and installed.
-func isUTF8Locale(name string, localeDirs []string) bool {
-	lang, codeset, ok := strings.Cut(name, ".")
-	codeset, _, _ = strings.Cut(codeset, "@")
-	isUTF8 := strings.EqualFold(codeset, "UTF-8") || strings.EqualFold(codeset, "utf8")
-	if !ok || lang == "" || !isUTF8 || strings.ContainsRune(name, '/') {
-		return false
-	}
-	for _, d := range localeDirs {
-		if fi, err := os.Stat(filepath.Join(d, name)); err == nil && fi.IsDir() {
-			return true
-		}
-	}
-	return false
-}
-
 // raiseFileLimit lets children inherit Workbench's open-file limit. Go raises its own soft
 // limit at startup but hands children the original one (256 under launchd), too few for builds
 // in a terminal; an explicit Setrlimit stops that. The server inherits it from the client that
@@ -369,4 +302,10 @@ func tmuxServerAnswers(socket string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(out) != "", nil
+}
+
+// tmuxClientEnv is the environment minus TMUX*, so a Workbench started inside tmux still finds the
+// socket by its -L name in the default socket dir, where the terminals' server lives.
+func tmuxClientEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TMUX") })
 }

@@ -16,112 +16,12 @@ package main
 // twice; a PR that cannot be read keeps its items' marks until it can.
 
 import (
-	"context"
-	"log/slog"
-	"maps"
-	"path/filepath"
 	"slices"
 	"time"
 )
 
 // watchQueued is why a round the watch found waits: the dispatcher sends it.
 const watchQueued = "PR feedback the watch found, sent once the session can take it"
-
-// watchPRFeedback runs the watch every interval until stop closes.
-func (rv *reviews) watchPRFeedback(every time.Duration, stop <-chan struct{}) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-tick.C:
-			rv.watchPRFeedbackOnce(context.Background())
-		}
-	}
-}
-
-// watchPRFeedbackOnce reads the PRs of each ticket in review once, queuing what is new as a round.
-func (rv *reviews) watchPRFeedbackOnce(ctx context.Context) {
-	o := rv.ops()
-	if o == nil || o.prs == nil || !rv.s.cfg.githubOn() {
-		return
-	}
-	tickets := rv.watched.read(rv.s.cfg.ticketsDir())
-	rv.watched.sweep()
-	for _, t := range tickets {
-		ws := filepath.Join(rv.s.cfg.spacesDir(), t.Key)
-		if t.Status != statusPROpen && t.Status != statusInReview || !isDir(ws) {
-			continue
-		}
-		fb, err := o.prs.workspaceFeedback(ctx, ws, nil, true)
-		if err != nil {
-			slog.Warn("the PR feedback watch cannot read a ticket's PRs", "ticket", t.Key, "error", err)
-			continue
-		}
-		switch n, err := rv.watchTicket(ctx, ws, t.Key, fb.PRs); {
-		case err != nil:
-			slog.Warn("the PR feedback watch cannot queue a round", "ticket", t.Key, "error", err)
-		case n > 0:
-			slog.Info("the PR feedback watch queued a round", "ticket", t.Key, "round", n)
-		}
-	}
-}
-
-// watchTicket queues the items of prs new since the watch last read ws's PRs as a round of PR
-// feedback, answering its number (0 for none), and keeps the marks of what it saw.
-func (rv *reviews) watchTicket(ctx context.Context, ws, key string, prs []prFeedback) (int, error) {
-	marks := watchMarks(prs)
-	rv.mu.Lock()
-	cur := rv.load(ws)
-	var seen map[string]string
-	var rounds []reviewRound
-	if cur != nil {
-		seen, rounds = cur.PRSeen, cur.Rounds
-	}
-	var fresh []string
-	if seen != nil {
-		for id, mark := range marks {
-			if seen[id] != mark && !sentSince(rounds, id, mark) {
-				fresh = append(fresh, id)
-			}
-		}
-	}
-	rv.mu.Unlock()
-	n := 0
-	if len(fresh) > 0 {
-		slices.Sort(fresh)
-		picked, _ := pickPRFeedback(prs, fresh[:min(len(fresh), maxFeedbackSend)])
-		round, _, err := rv.recordPRFeedback(ws, key, picked)
-		if err != nil {
-			return 0, err
-		}
-		rv.snapRound(ctx, ws, round.N)
-		rv.settle(ws, round.N, "", &submitConflict{Reason: "queued", Detail: watchQueued}, nil)
-		n = round.N
-	}
-	return n, rv.keepMarks(ws, marks)
-}
-
-// keepMarks adds marks to what the watch saw of ws's PRs.
-func (rv *reviews) keepMarks(ws string, marks map[string]string) error {
-	rv.mu.Lock()
-	defer rv.mu.Unlock()
-	cur := rv.load(ws)
-	if cur == nil {
-		cur = rv.fresh(ws)
-	}
-	if cur.PRSeen != nil && !watchChanges(cur.PRSeen, marks) {
-		return nil
-	}
-	next := cur.clone()
-	next.PRSeen = maps.Clone(cur.PRSeen)
-	if next.PRSeen == nil {
-		next.PRSeen = map[string]string{}
-	}
-	maps.Copy(next.PRSeen, marks)
-	return rv.put(next)
-}
 
 // watchChanges reports whether marks say anything seen does not.
 func watchChanges(seen, marks map[string]string) bool {

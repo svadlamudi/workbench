@@ -155,12 +155,6 @@ type taskItem struct {
 	Work        *taskWork      `json:"work,omitempty"`
 }
 
-// taskRef is the ticket and the pull request a task is about, each "" for none.
-type taskRef struct {
-	Ticket string `json:"ticket"`
-	PR     string `json:"pr"`
-}
-
 // taskResource is a link, a note or a file kept with a task.
 type taskResource struct {
 	ID    string        `json:"id"` // r and 8 hex digits
@@ -170,22 +164,6 @@ type taskResource struct {
 	Text  string        `json:"text,omitempty"`
 	File  *taskFileInfo `json:"file,omitempty"`
 	Added string        `json:"added"`
-}
-
-// taskFileInfo is what a file resource holds: its name as uploaded, its size and its type as sniffed.
-type taskFileInfo struct {
-	Name string `json:"name"`
-	Size int64  `json:"size"`
-	Type string `json:"type"`
-}
-
-// taskWork is where a task is being worked on: a no-ticket item's session for code, a task space
-// otherwise.
-type taskWork struct {
-	Kind    string `json:"kind"`
-	Key     string `json:"key,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Started string `json:"started"`
 }
 
 // taskList is a day's list as its file keeps it.
@@ -285,17 +263,6 @@ func registerTasks(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/today/tasks", taskHandle(ts.handlePost))
 	mux.HandleFunc("POST /api/today/tasks/files", taskHandle(ts.handleUpload))
 	mux.HandleFunc("GET /api/today/tasks/files/{task}/{rid}", taskHandle(ts.handleFile))
-}
-
-// taskHandle refuses cross-origin requests that change something.
-func taskHandle(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if err := termCrossOrigin.Check(r); err != nil {
-			httpErr(w, http.StatusForbidden, err)
-			return
-		}
-		h(w, r)
-	}
 }
 
 // taskStore keeps a server's lists, and the files of their tasks.

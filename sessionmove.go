@@ -612,19 +612,3 @@ func (o *ticketOps) newItem(ctx context.Context, title string, run func(args ...
 	}
 	return key, true
 }
-
-// knownSummary is a Jira issue's summary as the to-do lane or the issues read lately have it,
-// without asking Jira; "" when neither does.
-func (j *jiraOps) knownSummary(key string) string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.todo != nil {
-		if i := slices.IndexFunc(j.todo.Issues, func(i todoIssue) bool { return i.Key == key }); i >= 0 {
-			return j.todo.Issues[i].Summary
-		}
-	}
-	if c, ok := j.issues[key]; ok && c.issue != nil {
-		return c.issue.Summary
-	}
-	return ""
-}

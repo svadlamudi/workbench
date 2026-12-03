@@ -234,10 +234,6 @@ func (ar *artifacts) handle(h http.HandlerFunc) http.HandlerFunc {
 
 // ---- names
 
-// artifactKey reports whether key names captures: a Jira key or a no-ticket key. ticketKeyRe takes
-// more, _ among it, which ends the key in a capture's name.
-func artifactKey(key string) bool { return jiraKeyRe.MatchString(key) || isNoTicketKey(key) }
-
 // artifactPrefixes start the names of key's captures, in lower case: its key and _, and for a Jira key
 // of a project of letters only, its key without the hyphen and _, as older tickets named them
 // (proj123_). AB1-2's would be ab12_, which is AB-12's.

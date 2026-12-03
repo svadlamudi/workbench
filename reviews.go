@@ -131,14 +131,12 @@ const (
 	reviewMaxSummary  = 16 << 10 // a round's
 	reviewMaxAnchor   = 64 << 10 // the text of the lines kept with a comment, cut after a line
 	reviewMaxHunk     = 1 << 10
-	reviewMaxPath     = 4 << 10
 	reviewMaxLines    = 1 << 20 // the highest line a comment may name
 	reviewMaxEdited   = 500     // files the reviewer saved, listed
 	reviewMaxFiles    = 200     // reviews kept
 	reviewReach       = 40      // lines above and below its place where a comment's text is looked for
 	reviewMaxScope    = 2000    // repos and files a round's scope names
 	reviewMaxRest     = 200     // changed files a feedback file lists as still being reviewed
-	feedbackInfix     = "-feedback-"
 	approvalInfix     = "-approval-"
 
 	reviewEvery    = 10 * time.Second // how often the dispatcher looks at the queued rounds
@@ -163,10 +161,7 @@ const (
 )
 
 // A comment's side: the file as it is, or as it was in the commit its changes are against.
-const (
-	sideNew = "new"
-	sideOld = "old"
-)
+const ()
 
 // How an approval's changes reach the commits a repo has on its branch already: folded into them
 // and force-pushed, or committed on top of them.
@@ -656,13 +651,6 @@ func (r *review) dropResolved() bool {
 	return true
 }
 
-func orEmpty[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
-}
-
 // isOpen reports whether a comment still asks for something: a draft, or sent and not resolved.
 func (c reviewComment) isOpen() bool { return c.Status == reviewDraft || c.Status == reviewSubmitted }
 
@@ -1023,22 +1011,6 @@ func (r *review) rest(scope *reviewScope, set *changeSet) []string {
 
 // repoName names a repo for the agent: its directory, or the workspace root.
 func repoName(repo string) string { return cmp.Or(repo, "the workspace root") }
-
-// counted is "1 file", "3 files".
-func counted(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return strconv.Itoa(n) + " " + word + "s"
-}
-
-// andList joins words as a sentence lists them: "a", "a and b", "a, b and c".
-func andList(words []string) string {
-	if len(words) < 2 {
-		return strings.Join(words, "")
-	}
-	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
-}
 
 // coverage words what a scope covers, in the feedback file's order: the plan, then its repos, each
 // with its changed files when it has some, and its files, or all of the code, then the screenshots and
@@ -2033,16 +2005,6 @@ func roundsWord(ns []int) string {
 	return "rounds " + andList(words)
 }
 
-// claudeSession is the ticket's Claude session in the terminals, the one deliverPrompt types into
-// or resumes; "" when it has none.
-func (o *ticketOps) claudeSession(key string) string {
-	panes, err := o.panes()
-	if pane := ticketPane(panes, key); err == nil && pane != nil {
-		return pane.Session
-	}
-	return ""
-}
-
 // recordChanges records a round asking for changes and writes its feedback file, or finds the round
 // to send again (again; see sendChanges). A scope keeps the round to the drafts, the comments still
 // open and the reviewer's edits of its files, or of every file with Code, and to the comments on
@@ -2690,17 +2652,6 @@ func (rv *reviews) typeIntoIdleClaude(ctx context.Context, o *ticketOps, ws, pro
 	return best.Session, working, nil, o.typePrompt(best.Session, prompt)
 }
 
-// feedbackAsk is what a round's prompt says beyond its file, as the round was recorded: what a round
-// with a scope covers, what the reviewer is still reviewing, the kinds of comments a round of
-// everything carries; and, worked out as the round goes out, never kept, whether the ticket's work is
-// still to be handed off (Early: see handedOff).
-type feedbackAsk struct {
-	Covers  string `json:"covers,omitempty"`
-	Rest    string `json:"rest,omitempty"`
-	Carries string `json:"carries,omitempty"`
-	Early   bool   `json:"-"`
-}
-
 // feedbackPrompt tells the agent to address a round's feedback: a ticket's session as the review_round
 // operation says (operations.go), before or after the hand-off (ask.Early); another workspace's
 // claude, of stem, in its reply. A round with a scope says what it covers, and what the reviewer is
@@ -2976,15 +2927,6 @@ func feedbackMarkdown(f feedbackDoc) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// editsPart is a feedback file's list of the files the reviewer changed, whose edits the agent keeps.
-func editsPart(edited []string) []string {
-	files := make([]string, len(edited))
-	for i, e := range edited {
-		files[i] = "- " + e
-	}
-	return []string{"## Reviewer edits", "The reviewer changed these files directly: keep those edits.", strings.Join(files, "\n")}
-}
-
 // feedbackComment is a comment as a feedback file lists it: its file and lines, which version they
 // are of and since when it is open when either needs saying, their text, and the comment.
 func feedbackComment(c reviewComment, round int) []string {
@@ -3152,3 +3094,406 @@ func (rv *reviews) edited(root, file string) {
 		slog.Warn("cannot note the reviewer's edit in the review", "workspace", ws, "file", rel, "error", err)
 	}
 }
+
+// cliFailure says how a CLI command failed: the command and its first line of output.
+func cliFailure(st cliStep) string {
+	return fmt.Sprintf("%s failed: %s", st.Cmd, cmp.Or(headLine(st.Output), "exit status "+strconv.Itoa(st.ExitCode)))
+}
+
+func joinErrors(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
+}
+
+// paneAgent is what Workbench started in a pane, by its tags: claude (a ticket session runs claude),
+// codex or shell.
+func paneAgent(p *tmuxPane) string {
+	switch {
+	case p.Kind == "claude" || p.Kind == "ticket" || p.Kind == "" && p.Role == "ticket":
+		return "claude"
+	case p.Kind == "":
+		return "shell"
+	}
+	return p.Kind
+}
+
+// paneProc is the live Claude process of a pane: the pane's own process or its child, else the one
+// whose tmux field names the pane.
+func paneProc(procs []claudeProc, pane *tmuxPane, parent func(int) int) *claudeProc {
+	for i, p := range procs {
+		if pane.PanePID > 1 && (p.PID == pane.PanePID || parent(p.PID) == pane.PanePID) {
+			return &procs[i]
+		}
+	}
+	for i, p := range procs {
+		if session, id, ok := tmuxPaneOf(p.Tmux); ok && session == pane.Session && id == pane.PaneID {
+			return &procs[i]
+		}
+	}
+	return nil
+}
+
+// panesBySession picks one pane per tmux session: the active pane of its active window.
+func panesBySession(panes []tmuxPane) []*tmuxPane {
+	var out []*tmuxPane
+	at := map[string]int{}
+	for i := range panes {
+		p := &panes[i]
+		if j, ok := at[p.Session]; !ok {
+			at[p.Session] = len(out)
+			out = append(out, p)
+		} else if p.active && !out[j].active {
+			out[j] = p
+		}
+	}
+	return out
+}
+
+// ticketPane is the active pane of the ticket's Claude session in the terminals: a claude session
+// tagged with its key, its own session (ownsTicket) first, then the one active last.
+func ticketPane(panes []tmuxPane, key string) *tmuxPane {
+	rank := func(p *tmuxPane) int {
+		if ownsTicket(key, p.Session, p.Kind, p.Role, p.Ticket) {
+			return 1
+		}
+		return 0
+	}
+	var best *tmuxPane
+	for _, p := range panesBySession(panes) {
+		if p.Ticket == key && paneAgent(p) == sessionClaude &&
+			(best == nil || rank(p) > rank(best) || rank(p) == rank(best) && p.Activity > best.Activity) {
+			best = p
+		}
+	}
+	return best
+}
+
+// unsentPRFeedback is the newest round of PR feedback that has not reached the agent, queued or not,
+// whose items include every item of prs.
+func (r *review) unsentPRFeedback(prs []prFeedback) (reviewRound, bool) {
+	for i := len(r.Rounds) - 1; i >= 0; i-- {
+		rd := r.Rounds[i]
+		if !rd.fromGitHub() || rd.Delivered != "" {
+			continue
+		}
+		if !slices.ContainsFunc(prs, func(pr prFeedback) bool {
+			return slices.ContainsFunc(pr.Items, func(it prItem) bool { return !slices.Contains(rd.PRFeedback, it.ID) })
+		}) {
+			return rd, true
+		}
+	}
+	return reviewRound{}, false
+}
+
+// handlePRFeedback is POST /api/reviews/pr-feedback {workspace, ids?, prs?, cols?, rows?}, Send to
+// agent: the feedback of the PRs of a ticket's space, or of those prs names, each one of them
+// (workspaceFeedback, what is kept of it; 400 for one it does not list), its
+// unresolved items of ids (the page sends those its confirm counted) or else all of others'
+// (pickPRFeedback), becomes a round asking for changes (recordPRFeedback; a round of them that has
+// not reached the agent yet goes again instead) sent as a submit sends one: behind the rounds queued
+// before it, else into the ticket's session as deliverPrompt reaches it (a new conversation only
+// when the ticket has none), queued while it cannot take it. It answers as POST /api/reviews/submit
+// does (prFeedbackSent). 400 outside a ticket's space, for bad ids and with nothing to send; 502,
+// sending nothing, when gh could not read a PR whose items it would send (feedbackUnread); 409
+// {error: "submitting"} while a round of the workspace or a submit of its ticket is being sent; 503
+// while GitHub is off.
+func (rv *reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
+	req, ws, ok := rv.request(w, r)
+	if !ok {
+		return
+	}
+	if !rv.s.cfg.githubOn() {
+		httpErr(w, http.StatusServiceUnavailable, errGitHubOff)
+		return
+	}
+	if err := feedbackIDs(req.IDs); err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(req.PRs) > maxWorkspacePRs {
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("name at most %d pull requests", maxWorkspacePRs))
+		return
+	}
+	o := rv.ops()
+	if o == nil {
+		httpErr(w, http.StatusServiceUnavailable, errors.New("the ticket routes are off"))
+		return
+	}
+	t, ticket, code, err := rv.ticketOf(ws)
+	switch {
+	case err != nil:
+		httpErr(w, code, err)
+		return
+	case !ticket:
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("%s is no ticket's workspace: PR feedback goes to a ticket's Claude session", ws))
+		return
+	}
+	ctx := context.WithoutCancel(r.Context()) // a round sent goes with its status change
+	fb, err := o.prs.workspaceFeedback(ctx, ws, req.PRs, false)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := feedbackUnread(fb.PRs, req.IDs); err != nil {
+		httpErr(w, http.StatusBadGateway, err)
+		return
+	}
+	picked, skipped := pickPRFeedback(fb.PRs, req.IDs)
+	if len(picked) == 0 {
+		httpErr(w, http.StatusBadRequest, nothingToSend(t.Key, fb.PRs, req.IDs))
+		return
+	}
+	release, ok := rv.claimSend(w, o, ws, t, ticket, "PR feedback of "+t.Key+" is being sent")
+	if !ok {
+		return
+	}
+	defer release()
+	round, code, err := rv.recordPRFeedback(ws, t.Key, picked)
+	if err != nil {
+		httpErr(w, code, err)
+		return
+	}
+	rv.snapRound(context.WithoutCancel(r.Context()), ws, round.N)
+	res := prFeedbackSent{Items: len(round.PRFeedback), Skipped: skipped}
+	_, queued := rv.firstQueued(ws)
+	if ahead := slices.DeleteFunc(queued, func(n int) bool { return n >= round.N }); len(ahead) > 0 {
+		res.reviewSent = rv.queueBehind(o, ws, t, ticket, round, ahead)
+		writeJSON(w, res)
+		return
+	}
+	cols, rows := termSize(strconv.Itoa(req.Cols), strconv.Itoa(req.Rows))
+	if res.reviewSent, err = rv.send(ctx, o, ws, t, ticket, round, true, true, cols, rows); err != nil {
+		httpErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, res)
+}
+
+// keepMarks adds marks to what the watch saw of ws's PRs.
+func (rv *reviews) keepMarks(ws string, marks map[string]string) error {
+	rv.mu.Lock()
+	defer rv.mu.Unlock()
+	cur := rv.load(ws)
+	if cur == nil {
+		cur = rv.fresh(ws)
+	}
+	if cur.PRSeen != nil && !watchChanges(cur.PRSeen, marks) {
+		return nil
+	}
+	next := cur.clone()
+	next.PRSeen = maps.Clone(cur.PRSeen)
+	if next.PRSeen == nil {
+		next.PRSeen = map[string]string{}
+	}
+	maps.Copy(next.PRSeen, marks)
+	return rv.put(next)
+}
+
+// recordPRFeedback records a round of PR feedback, asking for changes, and writes its feedback file,
+// <KEY>-feedback-<N>.md where the review's other rounds go (newDocsDir: the ticket's space's docs
+// folder, else docs_dir), numbered as they are (nextFeedbackRound): the items it sends
+// (prFeedbackMarkdown), and the files the reviewer changed since the last round, which stay for a
+// round of the reviewer's own. A round of PR feedback that has not reached the agent and holds every
+// item of prs (unsentPRFeedback), one whose send failed, say, is the round instead: it goes again
+// rather than a second round of the same comments. It answers the status code of its error.
+func (rv *reviews) recordPRFeedback(ws, key string, prs []prFeedback) (reviewRound, int, error) {
+	rv.mu.Lock()
+	defer rv.mu.Unlock()
+	cur := rv.load(ws)
+	if cur == nil {
+		cur = rv.fresh(ws)
+	}
+	if round, ok := cur.unsentPRFeedback(prs); ok {
+		return round, 0, nil
+	}
+	stem := rv.feedbackStem(ws)
+	dir, err := newDocsDir(rv.s.cfg, stem)
+	if err != nil {
+		return reviewRound{}, http.StatusInternalServerError, err
+	}
+	n := nextFeedbackRound(rv.roundDirs(ws), stem, cur.Round)
+	path := filepath.Join(dir, stem+feedbackInfix+strconv.Itoa(n)+".md")
+	prompt, err := prFeedbackPrompt(rv.s.cfg, key, n, path, prs)
+	if err != nil {
+		return reviewRound{}, http.StatusInternalServerError, err
+	}
+	doc := prFeedbackDoc{Round: n, Key: key, Workspace: ws, PRs: prs, Edited: cur.Edited}
+	if err := writeNewFile(path, []byte(prFeedbackMarkdown(doc))); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return reviewRound{}, http.StatusConflict, fmt.Errorf("%s exists already: send the feedback again", path)
+		}
+		return reviewRound{}, http.StatusInternalServerError, err
+	}
+	ids := []string{}
+	for _, pr := range prs {
+		for _, it := range pr.Items {
+			ids = append(ids, it.ID)
+		}
+	}
+	round := reviewRound{N: n, Verdict: verdictChanges, Submitted: rv.stamp(), Comments: []string{}, Feedback: path, PRFeedback: ids, Prompt: prompt}
+	next := cur.clone()
+	next.Rounds = append(next.Rounds, round)
+	next.Round = n + 1
+	if err := rv.put(next); err != nil {
+		_ = os.Remove(path)
+		return reviewRound{}, http.StatusInternalServerError, fmt.Errorf("cannot keep the review: %w", err)
+	}
+	return round, 0, nil
+}
+
+// watchPRFeedback runs the watch every interval until stop closes.
+func (rv *reviews) watchPRFeedback(every time.Duration, stop <-chan struct{}) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			rv.watchPRFeedbackOnce(context.Background())
+		}
+	}
+}
+
+// watchPRFeedbackOnce reads the PRs of each ticket in review once, queuing what is new as a round.
+func (rv *reviews) watchPRFeedbackOnce(ctx context.Context) {
+	o := rv.ops()
+	if o == nil || o.prs == nil || !rv.s.cfg.githubOn() {
+		return
+	}
+	tickets := rv.watched.read(rv.s.cfg.ticketsDir())
+	rv.watched.sweep()
+	for _, t := range tickets {
+		ws := filepath.Join(rv.s.cfg.spacesDir(), t.Key)
+		if t.Status != statusPROpen && t.Status != statusInReview || !isDir(ws) {
+			continue
+		}
+		fb, err := o.prs.workspaceFeedback(ctx, ws, nil, true)
+		if err != nil {
+			slog.Warn("the PR feedback watch cannot read a ticket's PRs", "ticket", t.Key, "error", err)
+			continue
+		}
+		switch n, err := rv.watchTicket(ctx, ws, t.Key, fb.PRs); {
+		case err != nil:
+			slog.Warn("the PR feedback watch cannot queue a round", "ticket", t.Key, "error", err)
+		case n > 0:
+			slog.Info("the PR feedback watch queued a round", "ticket", t.Key, "round", n)
+		}
+	}
+}
+
+// watchTicket queues the items of prs new since the watch last read ws's PRs as a round of PR
+// feedback, answering its number (0 for none), and keeps the marks of what it saw.
+func (rv *reviews) watchTicket(ctx context.Context, ws, key string, prs []prFeedback) (int, error) {
+	marks := watchMarks(prs)
+	rv.mu.Lock()
+	cur := rv.load(ws)
+	var seen map[string]string
+	var rounds []reviewRound
+	if cur != nil {
+		seen, rounds = cur.PRSeen, cur.Rounds
+	}
+	var fresh []string
+	if seen != nil {
+		for id, mark := range marks {
+			if seen[id] != mark && !sentSince(rounds, id, mark) {
+				fresh = append(fresh, id)
+			}
+		}
+	}
+	rv.mu.Unlock()
+	n := 0
+	if len(fresh) > 0 {
+		slices.Sort(fresh)
+		picked, _ := pickPRFeedback(prs, fresh[:min(len(fresh), maxFeedbackSend)])
+		round, _, err := rv.recordPRFeedback(ws, key, picked)
+		if err != nil {
+			return 0, err
+		}
+		rv.snapRound(ctx, ws, round.N)
+		rv.settle(ws, round.N, "", &submitConflict{Reason: "queued", Detail: watchQueued}, nil)
+		n = round.N
+	}
+	return n, rv.keepMarks(ws, marks)
+}
+
+// mainChoice is a repo's row of the dialog as the user left it: a strategy offered it, and Push when
+// done.
+type mainChoice struct {
+	Strategy string `json:"strategy"`
+	Push     bool   `json:"push,omitempty"`
+}
+
+// reviewCount is what a workspace's review holds: its comments, the drafts never sent among them, its
+// rounds and the queued among those.
+type reviewCount struct {
+	comments, drafts, rounds, queued int
+}
+
+// what words a review's count as a thing the workspace holds: "a review of 3 comments (1 draft) and 2
+// rounds (1 queued)", or "a review of 2 rounds" for a review whose comments all went.
+func (c reviewCount) what() string {
+	var parts []string
+	if c.comments > 0 {
+		p := counted(c.comments, "comment")
+		if c.drafts > 0 {
+			p += " (" + counted(c.drafts, "draft") + ")"
+		}
+		parts = append(parts, p)
+	}
+	if c.rounds > 0 {
+		r := counted(c.rounds, "round")
+		if c.queued > 0 {
+			r += " (" + strconv.Itoa(c.queued) + " queued)"
+		}
+		parts = append(parts, r)
+	}
+	return "a review of " + strings.Join(parts, " and ")
+}
+
+// reviewNotes is what the reviews of a server tell others and hear from them. reviewsOf finds a
+// server's; there are none where terminals are off, or on systems without them.
+type reviewNotes interface {
+	summary(workspace string) *reviewSummary // nil without a review
+	edited(root, path string)                // the reviewer saved path, a file of the project at root
+}
+
+// reviewSummary sums up a workspace's review (reviews.go) for its ticket's card: the round being
+// drafted, its open comments (drafts and those sent, unresolved), drafts and outdated ones, the
+// verdict of the last round sent and when, whether it approved part of the work, and the rounds
+// queued to reach the agent.
+type reviewSummary struct {
+	Round      int    `json:"round"`
+	Open       int    `json:"open"`
+	Drafts     int    `json:"drafts"`
+	Outdated   int    `json:"outdated"`
+	Verdict    string `json:"verdict"`              // changes or approved; "" before a round was sent
+	Submitted  string `json:"submitted"`            // when the last round was sent
+	Partial    bool   `json:"partial,omitempty"`    // the last round approved part of the work, its scope
+	Queued     []int  `json:"queued,omitempty"`     // the rounds queued, oldest first
+	QueueError string `json:"queueError,omitempty"` // why the oldest of them failed to go out last
+}
+
+// submitConflict is why POST /api/tickets/submit cannot reach the ticket's Claude session now.
+type submitConflict struct {
+	Reason string `json:"error"` // busy, waiting, external, no-session, no-directory or submitting
+	Detail string `json:"detail,omitempty"`
+	Name   string `json:"name,omitempty"` // the tmux session
+}
+
+// conflictExternal is the conflict of a ticket whose claude runs outside Workbench's terminals,
+// where the user pastes the prompt.
+const conflictExternal = "external"
+
+// errNotEntered is a prompt typed into a claude whose Enter failed: the text waits in its input, and
+// typing it again would double it.
+var errNotEntered = errors.New("the prompt was typed, but its Enter failed")
+
+var reviewsOf = func(*server) reviewNotes { return nil }
+
+const submitTyped = "typed" // typed into its idle claude
+
+// ticketsBySrv holds each server's ticket routes, which its dashboard reports on.
+var ticketsBySrv sync.Map // *server -> *ticketOps

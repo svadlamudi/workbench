@@ -216,3 +216,6 @@ func threadReplyURL(out []byte) string {
 	}
 	return a.Data.Reply.Comment.URL
 }
+
+// writeScopeKey keys a write's writeScope in its context.
+type writeScopeKey struct{}

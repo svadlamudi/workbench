@@ -2,17 +2,13 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -24,10 +20,6 @@ import (
 // on, and GET /api/profile, which tells the page.
 
 func init() { routeRegistrars = append(routeRegistrars, registerProfile) }
-
-func registerProfile(s *server, mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/profile", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.profile()) })
-}
 
 // ---- dev_env: the one shared dev environment and its lock
 
@@ -683,20 +675,6 @@ type profileFeatures struct {
 	Slack           bool `json:"slack"`
 }
 
-// features are the features on for the server: each one's settings set, and the programs it runs
-// found.
-func (s *server) features() profileFeatures {
-	c := s.cfg
-	w, f := c.jiraWorkflow(), c.jiraFields()
-	return profileFeatures{
-		Jira: w.jira, GitHub: c.githubOn(), TicketTool: c.ticketCLI() != "", DevEnv: c.devEnv() != nil,
-		JiraMerge: w.jira && w.merged != "", JiraReview: w.jira && w.review != "", StagedLane: w.staged != "",
-		JiraTeam: w.jira && c.jiraTeam() != "" && f.Team != "", EpicLink: w.jira && f.EpicLink != "", JiraREST: c.jiraREST() != nil,
-		Clones: c.clonesDir() != "", AutoWalkthrough: c.autoWalkthrough() && c.ticketCLI() != "" && s.terminalsAllowed() && c.path != "",
-		Slack: c.slack() != nil && c.githubOn() && s.terminalsAllowed(),
-	}
-}
-
 // ---- GET /api/profile
 
 // profileAnswer is what GET /api/profile answers: the settings the page words and gates itself by,
@@ -764,36 +742,6 @@ type profileJira struct {
 	TeamField    string   `json:"teamField"`
 }
 
-// profile is GET /api/profile's answer for the server.
-func (s *server) profile() profileAnswer {
-	c := s.cfg
-	w := c.jiraWorkflow()
-	lanes := map[string]string{}
-	for _, id := range []string{statusTodo, statusInReview, statusMerged, columnStaging} {
-		if name := w.laneName(id); name != "" {
-			lanes[id] = name
-		}
-	}
-	a := profileAnswer{
-		Features: s.features(), Shell: c.shellName(), Tool: c.toolName(), Dirs: c.profileDirs(), SpaceDocsFolder: c.spaceDocsFolder(),
-		Jira: profileJira{StartStatus: w.start, ReopenStatus: w.reopenStatus(), ReviewStatus: w.review, MergedStatus: w.merged, StagedStatus: w.staged,
-			Path: orEmpty(w.path), PastMerged: orEmpty(w.past), TeamField: c.jiraFields().Team},
-		Lanes: lanes, Stages: w.stages(), GranularRepos: c.granularRepos(), Operations: c.operations().info(), Previews: c.previews(),
-		PRAnnounce: prAnnounceAnswer(c.prAnnounce()), Texts: map[string]string{},
-	}
-	if e := c.devEnv(); e != nil {
-		a.DevEnv = &profileDevEnv{Name: e.Name, WaitCmd: e.WaitCmd, RejoinCmd: e.RejoinCmd, GrantIdleMinutes: int(lockGrantIdle / time.Minute),
-			QueueGraceMinutes: int(lockQueueGrace / time.Minute)}
-	}
-	a.PRAnnounce.Order, a.PRAnnounce.Last = orEmpty(a.PRAnnounce.Order), orEmpty(a.PRAnnounce.Last)
-	ex := c.examples()
-	a.Examples = map[string]string{"issueKey": ex.IssueKey, "project": ex.project()}
-	for _, id := range uiTexts {
-		a.Texts[id] = c.text(id)
-	}
-	return a
-}
-
 // profileDirs are the folders GET /api/profile names.
 func (c *config) profileDirs() profileDirs {
 	docs := c.docsDir()
@@ -820,47 +768,6 @@ func (c *config) profileDirs() profileDirs {
 type configEntry struct {
 	Value  any    `json:"value"`
 	Source string `json:"source"`
-}
-
-// printedConfig is every setting as -print-config prints it, by key, with the values derived from them;
-// the password and the secret as "<set>".
-func (s *server) printedConfig() map[string]configEntry {
-	c := s.cfg
-	w := c.jiraWorkflow()
-	effective := map[string]any{
-		"password": secretShown(c.Password), "secret": secretShown(c.Secret), "max_gopls": c.maxGopls(), "tmux_socket": c.tmuxSocket(),
-		"ticket_cwd": c.ticketCwd(), "spaces_dir": c.spacesDir(), "tickets_dir": c.ticketsDir(), "claude_sessions_dir": c.claudeSessionsDir(),
-		"claude_projects_dir": c.claudeProjectsDir(), "jira_todo_jql": c.jiraTodoJQL(), "jira_team": c.jiraTeam(), "twg_cli": c.twgCLI(),
-		"docs_dir": c.docsDir(), "artifact_dirs": c.artifactDirs(), "ticket_cli": c.ticketCLI(), "granular_repos": c.granularRepos(),
-		"login_shell": c.loginShell(), "clones_dir": c.clonesDir(), "ticket_reads": orEmpty(c.ticketReads()), "space_docs_folder": c.spaceDocsFolder(),
-		"space_local_files": orEmpty(c.spaceLocalFiles()), "brief_ref": cmp.Or(c.BriefRef, c.defaults().BriefRef, "{brief}"), "texts": c.textOverrides(),
-		"operations": c.operations().modes(), "dev_env": c.devEnv(), "jira_fields": c.jiraFields(), "pr_announce": c.prAnnounce(), "examples": c.examples(),
-		"jira_workflow": jiraWorkflowConfig{StartStatus: w.start, ReopenStatuses: orEmpty(w.reopen), Path: w.path, ReviewStatus: w.review, MergedStatus: w.merged,
-			PastMerged: w.past, StagedStatus: w.staged},
-		"profile_dir": c.profileAt, "walkthrough_timeout": c.walkthroughTimeout().String(), "auto_walkthrough": c.autoWalkthrough(),
-		"day_start": c.dayStartText(), "task_model": c.taskModel(), "jira_rest": c.jiraREST(), "remote_control": c.remoteControl(),
-		"agent_plugins": orEmpty(c.AgentPlugins), "claude_config_dir": c.claudeConfigDir(""), "slack": c.slack(),
-	}
-	out := map[string]configEntry{}
-	v := reflect.ValueOf(c).Elem()
-	for i := range configType.NumField() {
-		f := configType.Field(i)
-		if !f.IsExported() {
-			continue
-		}
-		key := jsonName(f)
-		value, ok := effective[key]
-		if !ok {
-			value = v.Field(i).Interface()
-		}
-		out[key] = configEntry{Value: value, Source: cmp.Or(c.sources[key], sourceDefault)}
-	}
-	docs := c.profileDirs()
-	for key, value := range map[string]any{"shell": c.shellName(), "tool": c.toolName(), "docs_name": docs.DocsName, "docs_label": docs.DocsLabel,
-		"features": s.features(), "lanes": s.profile().Lanes, "stages": w.stages()} {
-		out[key] = configEntry{Value: value, Source: "derived"}
-	}
-	return out
 }
 
 // secretShown is how -print-config shows a secret: "<set>", or "" for none.
@@ -903,8 +810,77 @@ func checkProblems(path string) ([]string, error) {
 	return out, nil
 }
 
-// printedConfigJSON is -print-config's output: every setting of c as JSON, by key.
-func printedConfigJSON(c *config) ([]byte, error) {
-	s := &server{cfg: c, projects: map[string]*project{}}
-	return json.MarshalIndent(s.printedConfig(), "", "  ")
+// sameStatus reports whether two names name the same Jira status: ignoring case, and the spaces
+// around them.
+func sameStatus(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
+
+// cleanupMarksDone reports whether the Board's Clean up marks a ticket done once it cleaned it up: a
+// merged one, as the refresh's close-out marks one Done in Jira, but for one waiting for its release.
+// A merged ticket whose issue the board last read in the staged lane's status, or past the workflow's
+// merged status (pastMerged), Done in Jira say, is marked done, and so is one with no Jira status
+// read, which waits for nothing; one whose issue is at the merged status, merged and waiting for a
+// release, or short of it stays merged, in the merged lane, as the per-ticket Clean Up leaves a
+// merged ticket, and the refresh closes it out once Jira has it done. A done one is done already.
+func (w workflow) cleanupMarksDone(t ledgerTicket) bool {
+	j := t.JiraSync
+	if t.Status != statusMerged {
+		return false
+	}
+	return j == nil || j.Status == "" || w.isStaged(j.Status) || w.pastMerged(j.Status, j.Category) && !w.isMerged(j.Status)
+}
+
+// mergeCandidate reports whether a refresh takes a ticket's issue to the workflow's merged status: a
+// Jira ticket, never an nt- key, merged, whose issue the ledger last read short of there: on its way
+// (the workflow's path), or, for one the board refresh just moved to merged (moved), in any status but
+// one there or past it, or not read at all. A ticket whose note leaves its issue alone is none.
+func (w workflow) mergeCandidate(t ledgerTicket, moved bool, note mergeNote) bool {
+	j := t.JiraSync
+	switch {
+	case t.Status != statusMerged || !jiraKeyRe.MatchString(t.Key) || note.leftAlone():
+		return false
+	case j == nil || j.Status == "":
+		return moved
+	case w.inStep(j.Status, j.Category):
+		return false
+	}
+	return moved || w.pathPlace(j.Status) >= 0
+}
+
+// reviewCandidate reports whether a refresh takes a ticket's issue to the workflow's review status: a
+// Jira ticket, never an nt- key, in review, whose issue the ledger last read short of there, or not at
+// all, that the board refresh just moved to in-review (moved), or whose last try failed. A ticket whose
+// note leaves its issue alone is none, and so is every ticket of a workflow of no review status.
+func (w workflow) reviewCandidate(t ledgerTicket, moved bool, note mergeNote) bool {
+	goal, follows := w.walkGoal(statusInReview)
+	j := t.JiraSync
+	switch {
+	case !follows || t.Status != statusInReview || !jiraKeyRe.MatchString(t.Key) || note.leftAlone():
+		return false
+	case j != nil && j.Status != "" && goal.reached(j.Status, j.Category):
+		return false
+	}
+	return moved || note.Tries > 0
+}
+
+// walkGoal is the goal a move of a ticket to status walks its issue to (walkTo): for merged, the merged
+// status, reached there or past it (inStep); for in-review, the review status, reached there, further
+// along the path, or merged or past it; false for a status the workflow names no goal for.
+func (w workflow) walkGoal(status string) (jiraGoal, bool) {
+	switch {
+	case status == statusMerged && w.merged != "":
+		return jiraGoal{w.merged, w.inStep}, true
+	case status == statusInReview && w.review != "":
+		return jiraGoal{w.review, func(name, category string) bool {
+			return w.pathPlace(name) >= w.pathPlace(w.review) || w.inStep(name, category)
+		}}, true
+	}
+	return jiraGoal{}, false
+}
+
+const categoryDone = "done"
+
+// noTicketPrefix starts the key of work tracked with no Jira issue, nt-<slug>, as the ticket tool
+// names it too. Its brief, <docs_dir>/<key>-brief.md, stands in for the issue.
+const noTicketPrefix = "nt-"

@@ -16,12 +16,6 @@ import (
 // agentFullTimeout bounds a turn with full access, which may build, test and fix.
 const agentFullTimeout = 30 * time.Minute
 
-// codexFullWrite is the sandbox of a codex turn with full access: workspace-write with the network
-// for its commands and /tmp writable (codexFullSettings).
-const codexFullWrite = "workspace-write+network"
-
-var codexFullSettings = []string{"sandbox_workspace_write.network_access=true"}
-
 // fullAccess reports whether a turn of the conversation has full access: every turn of a chat that is
 // not read-only, but a question's and a briefing's answer.
 func (c *agentConv) fullAccess(t agentTurn) bool {

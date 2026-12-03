@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // Claude Code appends each session to <projects dir>/<slug of the launch dir>/<session id>.jsonl, one
@@ -23,7 +22,6 @@ const (
 	transcriptWindow  = 64 << 10 // a first read's initial window, which grows 4x until it suffices
 	transcriptTitle   = 2 << 20  // a first read stops looking further back for a title past this
 	transcriptMaxTail = 8 << 20  // and never reads more than this
-	snippetLen        = 280      // runes kept of prompts, texts and findings
 )
 
 // Where a transcript's last turn stands, from its last conversational entry.
@@ -418,15 +416,6 @@ func lastText(es []turnEntry) string {
 		}
 	}
 	return ""
-}
-
-// textSnippet trims s and cuts it to snippetLen runes.
-func textSnippet(s string) string {
-	s = strings.TrimSpace(s)
-	if utf8.RuneCountInString(s) <= snippetLen {
-		return s
-	}
-	return string([]rune(s)[:snippetLen]) + "…"
 }
 
 // transcriptIndex maps session ids to transcript paths under the projects dir. A project dir is

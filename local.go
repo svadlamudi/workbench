@@ -6,13 +6,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -46,18 +46,12 @@ const (
 	maxLocalGuidance  = 16 << 10 // bytes
 	maxLocalBody      = 1 << 20  // the request body read
 	maxSlug           = 40
-	briefSuffix       = "-brief.md"
 )
 
 var (
 	// criterionMarker is what a pasted criterion may start with: a list marker, an R-xx label, or both.
 	criterionMarker = regexp.MustCompile(`^(?:[-*+•]\s+|\d{1,3}[.)]\s+)?(?:[Rr]-?\d{1,3}\s*[:.)]\s*)?`)
-	// shallowHeading is a Markdown heading of level 1 or 2.
-	shallowHeading = regexp.MustCompile(`^( {0,3})#{1,2}(\s|$)`)
-	fenceLine      = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 )
-
-func briefName(key string) string { return key + briefSuffix }
 
 // localInput is what POST /api/sessions/local takes: a new item, or the key of one to start.
 type localInput struct {
@@ -211,18 +205,6 @@ func (o *ticketOps) startLocal(w http.ResponseWriter, r *http.Request, in localI
 		}
 	}
 	writeJSON(w, item)
-}
-
-// cliFailure says how a CLI command failed: the command and its first line of output.
-func cliFailure(st cliStep) string {
-	return fmt.Sprintf("%s failed: %s", st.Cmd, cmp.Or(headLine(st.Output), "exit status "+strconv.Itoa(st.ExitCode)))
-}
-
-func joinErrors(a, b string) string {
-	if a == "" {
-		return b
-	}
-	return a + "; " + b
 }
 
 // ---- input ----
@@ -383,28 +365,6 @@ func localGuidance(s string) (string, error) {
 	return demoteHeadings(s), nil
 }
 
-// demoteHeadings makes the level 1 and 2 headings of Markdown text level 3, outside code fences, so
-// that none of it reads as a section of the brief.
-func demoteHeadings(s string) string {
-	lines := strings.Split(s, "\n")
-	fence := ""
-	for i, line := range lines {
-		if m := fenceLine.FindStringSubmatch(line); m != nil {
-			switch {
-			case fence == "":
-				fence = m[1]
-			case m[1][0] == fence[0] && len(m[1]) >= len(fence) && strings.TrimSpace(line[len(m[0]):]) == "":
-				fence = ""
-			}
-			continue
-		}
-		if fence == "" {
-			lines[i] = shallowHeading.ReplaceAllString(line, "${1}###${2}")
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
 // ---- the brief ----
 
 // briefFolder is the folder of the briefs, docs_dir, made when it is not there yet as makeDocsDir
@@ -441,25 +401,6 @@ func briefMarkdown(key string, in localInput) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// readBrief reads a brief, which must be a regular file, as GET /api/tickets/docs shows it.
-func readBrief(path string) (string, error) {
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
-		return "", errors.New("not a regular file")
-	}
-	doc, err := readTicketDoc(path)
-	return doc.Markdown, err
-}
-
-// briefTitle is a brief's title, its first "# " line.
-func briefTitle(md string) string {
-	for line := range strings.SplitSeq(md, "\n") {
-		if title, ok := strings.CutPrefix(line, "# "); ok {
-			return strings.TrimSpace(title)
-		}
-	}
-	return ""
-}
-
 // briefOptions reads the "- Model:", "- Effort:" and "- Review effort:" lines of a brief's last
 // ## Options section, leaving out values claude would refuse and review efforts unknown.
 func briefOptions(md string) (model, effort, review string) {
@@ -490,42 +431,6 @@ func briefOptions(md string) (model, effort, review string) {
 		}
 	}
 	return model, effort, review
-}
-
-// writeNewFile writes a file that must not exist yet, whole or not at all: a temporary file in the
-// same directory, linked to the name, which fails with fs.ErrExist rather than replace a file.
-func writeNewFile(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Chmod(0o644)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Link(f.Name(), path); err == nil || errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	// A file system without hard links: create the file exclusively instead.
-	g, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = g.Write(data)
-	if cerr := g.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-	}
-	return err
 }
 
 // ---- keys ----
@@ -624,36 +529,5 @@ func (o *ticketOps) sessionTickets() map[string]bool {
 	return keys
 }
 
-// longerKeys are the known nt- keys that extend key by a hyphen, as nt-fix-login extends nt-fix: the
-// names of their files in docs_dir start with key- too. A key is known by its brief, ledger entry or
-// space. Jira keys have none.
-func longerKeys(key, docsDir, ticketsDir, spacesDir string) []string {
-	if !isNoTicketKey(key) {
-		return nil
-	}
-	found := map[string]bool{}
-	add := func(k string, ok bool) {
-		if ok && k != key && strings.HasPrefix(k, key+"-") && isNoTicketKey(k) {
-			found[k] = true
-		}
-	}
-	for _, name := range dirNames(docsDir) {
-		add(strings.CutSuffix(name, briefSuffix))
-	}
-	for _, name := range dirNames(ticketsDir) {
-		add(strings.CutSuffix(name, ".json"))
-	}
-	for _, name := range dirNames(spacesDir) {
-		add(name, true)
-	}
-	return slices.Sorted(maps.Keys(found))
-}
-
-func dirNames(dir string) []string {
-	ents, _ := os.ReadDir(dir)
-	names := make([]string, len(ents))
-	for i, e := range ents {
-		names[i] = e.Name()
-	}
-	return names
-}
+//go:embed web
+var webFS embed.FS

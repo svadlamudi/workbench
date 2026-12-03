@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1522,12 +1520,6 @@ func isTextData(data []byte) bool {
 	return utf8.Valid(data) && bytes.IndexByte(data[:min(len(data), 8000)], 0) < 0
 }
 
-// contentHash identifies a file's content exactly: the base a save names.
-func contentHash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
 // eolOf names a text's line breaks as Monaco sees them: "lf", "crlf", "mixed", or "" without any. A
 // lone CR is a line break to Monaco too. Monaco turns all of a mixed file's line breaks into its most
 // common one, so saving such a file rewrites the others.
@@ -1593,12 +1585,4 @@ func goImportPath(path string) string {
 			return ""
 		}
 	}
-}
-
-// writeJSONAs writes v as JSON with the status code.
-func writeJSONAs(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }

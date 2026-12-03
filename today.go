@@ -638,22 +638,6 @@ func (d *todayDigester) checkStart(start time.Duration) error {
 		at, weekday, at, weekday, dayDate(newest).Weekday(), now.Format("15:04"), at)
 }
 
-// saveDayStart makes day_start value, one parseDayStart takes, under s.mu, as the project routes
-// change the config: the config file takes it first (writeDayStart), and only then the config,
-// so that no reader sees a value the file did not take. A server without a config file keeps it in
-// memory.
-func (s *server) saveDayStart(value string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cfg.path != "" {
-		if err := s.cfg.writeDayStart(value); err != nil {
-			return err
-		}
-	}
-	s.cfg.setDayStart(value)
-	return nil
-}
-
 // todayFacts are what a digest is made of, as the readers found them.
 type todayFacts struct {
 	now      time.Time     // in the server's zone

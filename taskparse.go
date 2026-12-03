@@ -3,19 +3,11 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"mime"
-	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -155,85 +147,6 @@ type agentTidyCost struct {
 	CostUSD float64   `json:"costUSD"`
 }
 
-// handleTidy tidies a typed task: it checks the request, asks the model, and checks its answer.
-func (a *agents) handleTidy(w http.ResponseWriter, r *http.Request) {
-	var req tidyRequest
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		httpErr(w, http.StatusBadRequest, errors.New("the body must be JSON"))
-		return
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("bad JSON body: %w", err))
-		return
-	}
-	now := a.now()
-	if !a.nearToday(req.Day, now) {
-		httpErr(w, http.StatusBadRequest, errors.New("day must be a date, YYYY-MM-DD, within a day of today"))
-		return
-	}
-	text := strings.TrimSpace(req.Text)
-	if text == "" || len(text) > tidyMaxText || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("the text must be UTF-8 of 1 to %d bytes", tidyMaxText))
-		return
-	}
-	a.mu.Lock()
-	if a.tidying >= a.maxTidying {
-		a.mu.Unlock()
-		writeJSONCode(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("%d tasks are being tidied; the task stays as typed", a.maxTidying)})
-		return
-	}
-	a.tidying++
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		a.tidying--
-		a.mu.Unlock()
-	}()
-	c := tidyContext{day: req.Day, text: text, current: req.Current, cands: a.tidyCandidates()}
-	res, err := a.tidyRun(r.Context(), tidyPrompt(now.In(a.loc), req.Day, a.s.cfg.dayStartText(), c.cands, req.Current, text))
-	a.noteTidy(now, res.costUSD)
-	slog.Info("task tidied", "costUSD", res.costUSD, "durationMs", res.durationMs, "error", err)
-	var out tidyAnswer
-	if err == nil {
-		var ans tidyAnswer
-		if ans, err = tidyDecode(res.text); err == nil {
-			out, err = c.check(ans)
-		}
-	}
-	if err != nil {
-		writeJSONCode(w, http.StatusBadGateway, map[string]string{"error": "the task could not be tidied: " + err.Error()})
-		return
-	}
-	writeJSON(w, out)
-}
-
-// tidyRun asks the tidying claude: task_model at tidyEffort, tidyRules as its whole system prompt,
-// at most tidyTimeout.
-func (a *agents) tidyRun(ctx context.Context, prompt string) (walkResult, error) {
-	return a.textRun(ctx, textCall{kind: "tidy", started: "Tidying the task", model: a.s.cfg.taskModel(), effort: tidyEffort, rules: tidyRules,
-		prompt: prompt, timeout: a.tidyTimeout})
-}
-
-// textCall is one short call of claude that reads text and answers text: what it is for (kind,
-// started its first status), the model ("" for claude's own) and effort, its whole system prompt,
-// the message, and how long it may take.
-type textCall struct {
-	kind, started, model, effort, rules, prompt string
-	timeout                                     time.Duration
-}
-
-// textRun asks claude once, as tidying a task and rewording a review comment (reviewreword.go) do:
-// no tools, no MCP servers, no conversation kept, in tidyDir, which loads no project's CLAUDE.md or
-// memory.
-func (a *agents) textRun(ctx context.Context, c textCall) (walkResult, error) {
-	if c.model != "" && !modelRe.MatchString(c.model) {
-		return walkResult{}, fmt.Errorf("%q is not a model name", c.model)
-	}
-	j := &walkJob{id: randomHex(8), kind: c.kind, cancel: func() {}, changed: make(chan struct{})}
-	argv := slices.Concat(a.launch, a.s.cfg.agentCmd(), textArgs(c.model, c.effort, c.rules, c.prompt))
-	return runClaude(ctx, j, claudeRun{argv: argv, dir: a.tidyDir(), env: a.env, timeout: c.timeout, started: c.started})
-}
-
 // tidyArgs is the tidying claude's command line (textArgs).
 func tidyArgs(model, prompt string) []string { return textArgs(model, tidyEffort, tidyRules, prompt) }
 
@@ -248,67 +161,6 @@ func textArgs(model, effort, rules, prompt string) []string {
 		args = append(args, "--model", model)
 	}
 	return append(append(args, effortArgs(effort)...), "--system-prompt", rules, "--", prompt)
-}
-
-// tidyDir is where the claude of textRun runs, the tidying one's among them: the config file's
-// directory, which is no project and so loads no project's CLAUDE.md or memory; ticket_cwd on a
-// server without a config file.
-func (a *agents) tidyDir() string {
-	if a.s.cfg.path != "" {
-		if dir := filepath.Dir(a.s.cfg.path); isDir(dir) {
-			return dir
-		}
-	}
-	return a.s.cfg.ticketCwd()
-}
-
-// tidyCandidates reads what a tidied task may link to: the ledger's tickets, the to-do lane jira.go
-// keeps in todo.json, and the inbox.go's inbox.json, as they are now.
-func (a *agents) tidyCandidates() tidyCandidates {
-	c := tidyCandidates{keys: map[string]bool{}, urls: map[string]bool{}}
-	var l ledger
-	tickets := l.read(a.s.cfg.ticketsDir())
-	slices.SortStableFunc(tickets, func(x, y ledgerTicket) int { return strings.Compare(y.Updated, x.Updated) })
-	for _, t := range tickets {
-		c.keys[t.Key] = true
-		if len(c.tickets) < tidyMaxTickets {
-			c.tickets = append(c.tickets, tidyCandidate{ref: t.Key, title: t.Title})
-		}
-	}
-	if a.todoCache != "" {
-		if data, err := os.ReadFile(a.todoCache); err == nil {
-			todo, _ := decodeLoose[jiraTodo](data)
-			named := 0
-			for _, is := range todo.Issues {
-				if !jiraKeyRe.MatchString(is.Key) || c.keys[is.Key] {
-					continue
-				}
-				c.keys[is.Key] = true
-				if named++; named <= tidyMaxTodo {
-					c.tickets = append(c.tickets, tidyCandidate{ref: is.Key, title: is.Summary})
-				}
-			}
-		}
-	}
-	if a.inboxCache != "" {
-		if data, err := os.ReadFile(a.inboxCache); err == nil {
-			in, _ := decodeLoose[todayInboxFile](data)
-			for _, row := range in.rows() {
-				for _, key := range []string{row.Ticket, row.TitleKey} {
-					if todayIsKey(key) {
-						c.keys[key] = true
-					}
-				}
-				if validPRURL(row.URL) && !c.urls[row.URL] {
-					c.urls[row.URL] = true
-					if len(c.prs) < tidyMaxPRs {
-						c.prs = append(c.prs, tidyCandidate{ref: row.URL, title: row.Title})
-					}
-				}
-			}
-		}
-	}
-	return c
 }
 
 // tidyPrompt is the message the tidying claude answers: today (the logical day the page is on), the
@@ -584,74 +436,4 @@ func tidyClip(s string, n int) string {
 		cut = cut[:i]
 	}
 	return strings.TrimSpace(cut)
-}
-
-// tidyCosts are what the tasks tidied in the last agentSpendDays days cost, read from tidy.jsonl on
-// first use, which keeps only those once it held more. The caller holds a.mu.
-func (a *agents) tidyCosts() []agentTidyCost {
-	if a.tidied != nil {
-		return a.tidied
-	}
-	a.tidied = []agentTidyCost{}
-	if a.dir == "" {
-		return a.tidied
-	}
-	path := filepath.Join(a.dir, tidyCostsFile)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return a.tidied
-	}
-	from := a.now().AddDate(0, 0, -agentSpendDays-1)
-	read := 0
-	for raw := range bytes.SplitSeq(data, []byte("\n")) {
-		var c agentTidyCost
-		if json.Unmarshal(raw, &c) != nil {
-			continue
-		}
-		read++
-		if c.At.After(from) {
-			a.tidied = append(a.tidied, c)
-		}
-	}
-	if read > len(a.tidied) {
-		var kept bytes.Buffer
-		for _, c := range a.tidied {
-			line, _ := json.Marshal(c)
-			kept.Write(append(line, '\n'))
-		}
-		if err := writeFileAtomic(path, kept.Bytes()); err != nil {
-			slog.Warn("cannot prune the costs of the tasks tidied", "error", err)
-		}
-	}
-	return a.tidied
-}
-
-// noteTidy records what a call of textRun cost, tidying a task or rewording a review comment: in
-// memory, for the spend, and in tidy.jsonl.
-func (a *agents) noteTidy(at time.Time, cost float64) {
-	if cost <= 0 {
-		return
-	}
-	c := agentTidyCost{At: at.UTC(), CostUSD: cost}
-	a.mu.Lock()
-	a.tidied = append(a.tidyCosts(), c)
-	dir := a.dir
-	a.mu.Unlock()
-	if dir == "" {
-		return
-	}
-	line, _ := json.Marshal(c)
-	err := os.MkdirAll(dir, 0o700)
-	if err == nil {
-		var f *os.File
-		if f, err = os.OpenFile(filepath.Join(dir, tidyCostsFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
-			_, err = f.Write(append(line, '\n'))
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-		}
-	}
-	if err != nil {
-		slog.Warn("cannot keep the cost of a task tidied", "error", err)
-	}
 }

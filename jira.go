@@ -585,20 +585,6 @@ func issueURL(i twgIssue) string {
 
 // ---- the To Do lane ----
 
-// todo is the To Do lane without the tickets in the ledger or on the board. Asking for it starts
-// the background fetches.
-func (o *ticketOps) todo(ledger []ledgerTicket, board []*dashTicket) *jiraTodo {
-	onBoard := map[string]bool{}
-	for _, t := range ledger {
-		onBoard[t.Key] = true
-	}
-	for _, t := range board {
-		onBoard[t.Key] = true
-	}
-	o.jira.start()
-	return o.jira.todoWithout(onBoard)
-}
-
 func (j *jiraOps) todoWithout(onBoard map[string]bool) *jiraTodo {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -758,26 +744,6 @@ func (j *jiraOps) saveTodo(t *jiraTodo) {
 	if err != nil {
 		slog.Warn("cannot cache the To Do lane", "path", j.cachePath, "error", err)
 	}
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name()) // fails harmlessly once renamed
-	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }
 
 // ---- start ----
@@ -1929,28 +1895,6 @@ func (j *jiraOps) walkFor(ctx context.Context, key, status string) mergeStep {
 	return j.walkTo(ctx, key, goal)
 }
 
-// jiraGoal is a status of the workflow's path that a walk takes an issue forward to (walkTo): its
-// name, and the statuses it leaves as they are, the goal and those past it.
-type jiraGoal struct {
-	name    string
-	reached func(name, category string) bool
-}
-
-// walkGoal is the goal a move of a ticket to status walks its issue to (walkTo): for merged, the merged
-// status, reached there or past it (inStep); for in-review, the review status, reached there, further
-// along the path, or merged or past it; false for a status the workflow names no goal for.
-func (w workflow) walkGoal(status string) (jiraGoal, bool) {
-	switch {
-	case status == statusMerged && w.merged != "":
-		return jiraGoal{w.merged, w.inStep}, true
-	case status == statusInReview && w.review != "":
-		return jiraGoal{w.review, func(name, category string) bool {
-			return w.pathPlace(name) >= w.pathPlace(w.review) || w.inStep(name, category)
-		}}, true
-	}
-	return jiraGoal{}, false
-}
-
 // walkTo takes an issue forward to goal along the workflow's path as toMergedStatus says, a
 // transition at a time.
 func (j *jiraOps) walkTo(ctx context.Context, key string, goal jiraGoal) mergeStep {
@@ -2041,12 +1985,6 @@ func pickToward(w workflow, list []twgTransition, from, goal string) (twgTransit
 // leadsTo is the status a transition takes an issue to: its target, else its name.
 func (t twgTransition) leadsTo() string { return cmp.Or(t.target(), t.Name) }
 
-// sameStatus reports whether two names name the same Jira status: ignoring case, and the spaces
-// around them.
-func sameStatus(a, b string) bool {
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
-}
-
 // issueRead is an issue's status as a move of its ticket read it in Jira, and when.
 type issueRead struct {
 	at               time.Time
@@ -2064,10 +2002,6 @@ func (j *jiraOps) noteRead(key string, status *twgStatus) {
 	defer j.mu.Unlock()
 	j.reads[key] = issueRead{at: j.now(), status: status.name(), category: status.category()}
 }
-
-// setJira puts on the ledger's tickets the Jira status a move of theirs read since the ledger did
-// (withReads), for the dashboard.
-func (o *ticketOps) setJira(ledger []ledgerTicket) { o.jira.withReads(ledger) }
 
 // withReads sets the Jira state of the ledger's tickets whose issue a move read in Jira (noteRead)
 // after the ledger last read it (jira_sync.checked) to what the move read, and forgets the reads of
@@ -2932,12 +2866,8 @@ var (
 	// takes code spans and HTML before backslash escapes: backticks, <, > and & become entities.
 	mdEscaper = strings.NewReplacer(`\`, `\\`, "`", "&#96;", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`,
 		"<", "&lt;", ">", "&gt;", "&", "&amp;", "~", `\~`, "|", `\|`, "#", `\#`)
-	// urlEscaper keeps a link target in one piece for the renderer.
-	urlEscaper = strings.NewReplacer("(", "%28", ")", "%29", "<", "%3C", ">", "%3E", " ", "%20", "`", "%60",
-		`\`, "%5C", `"`, "%22", "'", "%27", "|", "%7C")
-	urlInText  = regexp.MustCompile(`https?://[^\s<>]+`)
-	paraSplit  = regexp.MustCompile(`\n[ \t]*\n`)
-	codeLangRe = regexp.MustCompile(`^[A-Za-z0-9_+#.-]{1,32}$`)
+	urlInText = regexp.MustCompile(`https?://[^\s<>]+`)
+	paraSplit = regexp.MustCompile(`\n[ \t]*\n`)
 	// lineStartRe matches what would start a list or an underline at the start of a line.
 	lineStartRe = regexp.MustCompile(`^(?:[-+=]|\d{1,9}[.)](?:[ \t]|$))`)
 )
@@ -3472,38 +3402,6 @@ func trimURLEnd(u string) string {
 	return u
 }
 
-// safeURL is an http(s) address ready to be a link target, or "" for anything else.
-func safeURL(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-		return ""
-	}
-	return urlEscaper.Replace(u.String())
-}
-
-// codeFence is a fenced code block, fenced with more backticks than the code holds in a row.
-func codeFence(code, lang string) string {
-	code = strings.TrimRight(strings.ReplaceAll(code, "\r\n", "\n"), "\n")
-	if !codeLangRe.MatchString(lang) {
-		lang = ""
-	}
-	fence := strings.Repeat("`", max(3, longestRun(code, '`')+1))
-	return fence + lang + "\n" + code + "\n" + fence
-}
-
-func longestRun(s string, c byte) int {
-	best, run := 0, 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == c {
-			run++
-			best = max(best, run)
-		} else {
-			run = 0
-		}
-	}
-	return best
-}
-
 func quoteLines(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
@@ -3556,3 +3454,47 @@ func intAttr(attrs map[string]any, name string) int {
 	}
 	return 0
 }
+
+// knownSummary is a Jira issue's summary as the to-do lane or the issues read lately have it,
+// without asking Jira; "" when neither does.
+func (j *jiraOps) knownSummary(key string) string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.todo != nil {
+		if i := slices.IndexFunc(j.todo.Issues, func(i todoIssue) bool { return i.Key == key }); i >= 0 {
+			return j.todo.Issues[i].Summary
+		}
+	}
+	if c, ok := j.issues[key]; ok && c.issue != nil {
+		return c.issue.Summary
+	}
+	return ""
+}
+
+// jiraTodo is the To Do lane (jira.go): the Jira issues jira_todo_jql finds that are not on the
+// board, as last fetched, and how the last fetch went.
+type jiraTodo struct {
+	Checked string      `json:"checked"` // when the issues were fetched; "" before a fetch succeeded
+	OK      bool        `json:"ok"`      // the last fetch succeeded
+	Error   string      `json:"error"`   // why it failed
+	Issues  []todoIssue `json:"issues"`
+}
+
+type todoIssue struct {
+	Key      string       `json:"key"`
+	Summary  string       `json:"summary"`
+	Status   string       `json:"status"`
+	Category string       `json:"category"` // new or indeterminate
+	Priority string       `json:"priority"`
+	Type     string       `json:"type"`
+	Created  string       `json:"created"` // when it was opened, which What's getting old? ages a To Do issue from
+	Updated  string       `json:"updated"`
+	URL      string       `json:"url"`
+	Parent   *issueParent `json:"parent"`
+}
+
+const categoryInProgress = "indeterminate" // In Progress, in review among them
+
+const categoryNew = "new"
+
+const feedbackInfix = "-feedback-"

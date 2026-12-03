@@ -236,13 +236,6 @@ type mainOffer struct {
 	Push     string `json:"push,omitempty"`
 }
 
-// mainChoice is a repo's row of the dialog as the user left it: a strategy offered it, and Push when
-// done.
-type mainChoice struct {
-	Strategy string `json:"strategy"`
-	Push     bool   `json:"push,omitempty"`
-}
-
 // movable reports whether a pull can move the repo's branch: it is behind origin/main and not left
 // alone.
 func (r mainRepo) movable() bool { return r.Note == "" && r.Behind > 0 }

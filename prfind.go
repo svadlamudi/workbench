@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -229,4 +230,11 @@ func comparePRs(a, b string) int {
 	_, oa, ra, na := prParts(a)
 	_, ob, rb, nb := prParts(b)
 	return cmp.Or(strings.Compare(strings.ToLower(oa+"/"+ra), strings.ToLower(ob+"/"+rb)), cmp.Compare(na, nb))
+}
+
+// keyToken reports whether a PR's title or head branch names key as a whole token, in any case: no
+// letter or digit on either side of it, so that PROJ-12 is not found in PROJ-123.
+func keyToken(key string) func(s string) bool {
+	re := regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])` + regexp.QuoteMeta(key) + `(?:[^A-Za-z0-9]|$)`)
+	return re.MatchString
 }

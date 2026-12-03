@@ -314,3 +314,59 @@ func sessionInfoOf(s *dashSession) sessionInfo {
 	}
 	return sessionInfo{name: name, cwd: cmp.Or(s.CWD, s.Workspace), active: s.lastActive}
 }
+
+func journalStr(s string) *string { return &s }
+
+// dashSession is a Claude session, or another terminal of the tmux server.
+type dashSession struct {
+	ID         string          `json:"id"`                   // the transcript id; "tmux:<session>" for other terminals
+	RuntimeID  string          `json:"runtimeId,omitempty"`  // the process's own id, when it differs (after --resume)
+	Agent      string          `json:"agent"`                // claude, codex or shell
+	Ticket     string          `json:"ticket,omitempty"`     // the ticket key
+	TicketFrom string          `json:"ticketFrom,omitempty"` // ledger, tmux or inferred
+	Workspace  string          `json:"workspace,omitempty"`  // the workspace path it works for
+	State      string          `json:"state"`                // waiting, working, starting, idle or exited
+	Detail     string          `json:"detail,omitempty"`
+	Since      string          `json:"since,omitempty"`
+	LastActive string          `json:"lastActive,omitempty"`
+	PID        int             `json:"pid,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	CWD        string          `json:"cwd,omitempty"`
+	Kind       string          `json:"kind,omitempty"`   // the registry's interactive or bg
+	Status     string          `json:"status,omitempty"` // the registry's busy, shell, idle or waiting
+	WaitingFor string          `json:"waitingFor,omitempty"`
+	Version    string          `json:"version,omitempty"`
+	Transcript *transcriptInfo `json:"transcript,omitempty"`
+	Tmux       *tmuxPane       `json:"tmux,omitempty"`
+	Host       *sessionHost    `json:"host,omitempty"`   // where a live claude outside the terminals runs
+	Resume     string          `json:"resume,omitempty"` // the command resuming an exited Claude session
+	Attach     string          `json:"attach,omitempty"` // the command attaching a terminal to its tmux session
+
+	lastActive time.Time
+}
+
+func (s *dashSession) setTimes(since time.Time, ti *transcriptInfo) {
+	s.Since, s.lastActive = rfc3339(since), since
+	if ti != nil && ti.mtime.After(s.lastActive) {
+		s.lastActive = ti.mtime
+	}
+	s.LastActive = rfc3339(s.lastActive)
+}
+
+// sessionMark is what the board did with a session of no ticket: parked or dismissed it, and when.
+type sessionMark struct {
+	State string `json:"state"` // parked or dismissed
+	At    string `json:"at"`
+}
+
+// sessionMarks is where a server keeps the sessions the board parked or dismissed (sessionboard.go).
+// sync hears of the sessions a build lists, whole when no source of them failed, and answers the
+// marks as of then: those of the sessions that showed activity since are dropped. sessionMarksOf
+// finds a server's; there are none where terminals are off, or on systems without them.
+type sessionMarks interface {
+	sync(sessions []*dashSession, whole bool, now time.Time) map[string]sessionMark
+}
+
+const journalKindSession = "session"
+
+var sessionMarksOf = func(*server) sessionMarks { return nil }

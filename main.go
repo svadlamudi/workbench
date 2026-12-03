@@ -3,7 +3,6 @@
 package main
 
 import (
-	"embed"
 	"flag"
 	"fmt"
 	"io"
@@ -13,19 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 )
-
-//go:embed web
-var webFS embed.FS
-
-// subcommands are the commands a feature adds to workbench, by name, each appending its own from init
-// as routeRegistrars do, so that main needs no build tags: workbench <name> args runs one in the
-// server's place and exits with what it returns.
-var subcommands = map[string]func(args []string) int{}
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "tour" {
@@ -100,10 +90,6 @@ func logProfile(c *config) {
 	}
 	slog.Info("profile", "file", c.profileFile)
 }
-
-// checkReports are what -check-config reports of the settings besides their problems, each feature
-// adding its own from init: lines that say what a setting comes to on this machine, never a problem.
-var checkReports []func(c *config) []string
 
 // runCheckConfig is -check-config: it reads the config and the profile as a start does, writing
 // nothing, and prints ok, or each problem on a line of its own and exits 1; then what checkReports
@@ -184,8 +170,4 @@ func goEnv() (goroot, modcache string) {
 		return "", ""
 	}
 	return parts[0], parts[1]
-}
-
-func defaultConfigPath(getenv func(string) string) string {
-	return filepath.Join(getenv("HOME"), ".config", "workbench", "config.json")
 }

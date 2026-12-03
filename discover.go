@@ -12,21 +12,6 @@ import (
 
 const discoverInterval = 10 * time.Second
 
-// defaultDiscover lists the globs whose matching directories become projects automatically,
-// e.g. "~/src/*". Empty by default; set "discover" in the config file. The ticket workspaces in
-// spaces_dir are discovered either way.
-var defaultDiscover = []string{}
-
-func expandHome(p string) string {
-	if p == "~" {
-		return os.Getenv("HOME")
-	}
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		return filepath.Join(os.Getenv("HOME"), rest)
-	}
-	return p
-}
-
 func (s *server) discoverLoop() {
 	for {
 		s.discover()
@@ -110,4 +95,10 @@ func (s *server) uniqueID(name string) string {
 		id = slugify(name) + "-" + strconv.Itoa(i)
 	}
 	return id
+}
+
+// stackGroupProject is the project discovery makes of a group: its id's and name's base, from the
+// stack folder's name and the group's.
+func stackGroupProject(key, group string) (idBase, name string) {
+	return key + stackSuffix + "-" + group, key + stackSuffix + "/" + group
 }

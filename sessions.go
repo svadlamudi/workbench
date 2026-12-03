@@ -5,7 +5,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,29 +25,17 @@ import (
 
 // Session kinds (@cb_kind) and roles (@cb_role).
 const (
-	sessionShell  = "shell"
-	sessionClaude = "claude"
-	sessionCodex  = "codex"
-	ticketRole    = "ticket"
-	adhocRole     = "adhoc"
+	ticketRole = "ticket"
+	adhocRole  = "adhoc"
 )
 
 const (
-	// claudeScript runs claude from an interactive login shell, which gives it the user's PATH and
-	// what the shell's files export, CLAUDE_CONFIG_DIR among them, but not what a parent Claude Code
-	// leaked. Its arguments arrive as "$@", never through the shell's parser.
-	claudeScript = `unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET ` +
-		`CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SSE_PORT CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH ` +
-		`CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDE_EFFORT GIT_OPTIONAL_LOCKS; exec claude "$@"`
 	// inProcessTeammates keeps Claude's agent teams inside claude: under tmux they would split the
 	// pane, and a session's pane is a browser terminal.
 	inProcessTeammates = `{"teammateMode":"in-process"}`
 	// effortEnv is claude's effort as an environment variable. Set by the env of the user's settings,
 	// it outranks --effort and claude's own environment; only a launch's --settings outranks it.
 	effortEnv = "CLAUDE_CODE_EFFORT_LEVEL"
-	// noAutoUpdate keeps oh-my-zsh, where the login shell runs it, from asking to update and so
-	// swallowing an agent's start.
-	noAutoUpdate = "DISABLE_AUTO_UPDATE=true"
 	// maxExtra bounds the extra instructions. The prompt travels once in the tmux call creating a
 	// ticket session, which then fits tmux's one-message limit (maxTmuxCommand) with room to
 	// spare, the ticket operation's message at its cap too (maxTicketStart);
@@ -60,14 +47,11 @@ const (
 	// noDirectory is the error of a resume of a conversation whose directory is gone: claude --resume
 	// only continues a conversation from the directory it lives in.
 	noDirectory = "no-directory"
-	// reviewAuto is the review effort the ticket operation picks itself, as none does.
-	reviewAuto = "auto"
 )
 
 var (
-	jiraKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]+-[0-9]+$`)
-	modelRe   = regexp.MustCompile(`^[A-Za-z0-9._\[\]-]{1,64}$`)
-	uuidRe    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	modelRe = regexp.MustCompile(`^[A-Za-z0-9._\[\]-]{1,64}$`)
+	uuidRe  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// effortLevels are the values claude --help lists for --effort.
 	effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 	// reviewEfforts are the review efforts a ticket session starts with: auto, which leaves the review
@@ -81,15 +65,6 @@ var (
 	// is set, although this tmux passes RGB on to xterm.js.
 	agentEnv = []string{noAutoUpdate, "COLORTERM=truecolor", "CLAUDE_CODE_TMUX_TRUECOLOR=1"}
 )
-
-// claudeCommand is the pane command running claude, before claude's arguments: claudeScript in an
-// interactive login shell.
-func (c *config) claudeCommand() []string {
-	return []string{c.loginShell(), "-lic", claudeScript, "claude"}
-}
-
-// codexCommand runs codex as claudeCommand runs claude.
-func (c *config) codexCommand() []string { return []string{c.loginShell(), "-lic", "exec codex"} }
 
 // termSession is one tmux session as GET /api/sessions reports it.
 type termSession struct {
@@ -293,10 +268,6 @@ func existingDir(path string) (string, error) {
 		return "", fmt.Errorf("%s is not a directory", path)
 	}
 	return real, nil
-}
-
-func hasControlChar(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
 // sessionBase is the stem of a workspace's session names, with its ticket: the key of a ticket
@@ -1127,45 +1098,6 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-// newUUID returns a random (version 4) UUID.
-func newUUID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// requestValues returns a request's parameters: the string, number and boolean fields of a JSON
-// object body over the query string, or else the query string and form fields, as app.js's
-// api() sends them.
-func requestValues(r *http.Request) (url.Values, error) {
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		if err := r.ParseForm(); err != nil {
-			return nil, err
-		}
-		return r.Form, nil
-	}
-	var body map[string]any
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	dec.UseNumber()
-	if err := dec.Decode(&body); err != nil {
-		return nil, fmt.Errorf("bad JSON body: %w", err)
-	}
-	v := r.URL.Query()
-	for k, x := range body {
-		switch x := x.(type) {
-		case string:
-			v.Set(k, x)
-		case json.Number:
-			v.Set(k, x.String())
-		case bool:
-			v.Set(k, strconv.FormatBool(x))
-		}
-	}
-	return v, nil
 }
 
 // maxPaste bounds the text POST /api/sessions/paste types into a session.

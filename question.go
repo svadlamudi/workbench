@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 )
 
 // A question's conversations, Ask a Question's (askspace.js): a conversation of the Agent tab of kind
@@ -62,9 +61,6 @@ var (
 	agentQuestionTools  = slices.Concat(walkPRAllowed, agentWebTools)
 	agentQuestionDenied = append(slices.Clone(agentDenied), "Bash")
 )
-
-// agentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
-var agentsBySrv sync.Map // *server -> *agents
 
 // agentsOf is the server's agents, nil where the agent routes are off.
 func agentsOf(s *server) *agents {

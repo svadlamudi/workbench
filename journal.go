@@ -58,20 +58,16 @@ const (
 // ticket whose issue it took to its lane's status, or could not (ticketmerge.go), apart from the
 // watcher's jira lines of the ledger's Jira status.
 const (
-	journalKindStatus    = "status"
-	journalKindNext      = "next"
-	journalKindPR        = "pr"
-	journalKindCI        = "ci"
-	journalKindDeploy    = "deploy"
-	journalKindLock      = "lock"
-	journalKindQueue     = "queue" // the dev env's lock's
-	journalKindJira      = "jira"
-	journalKindJiraMerge = "jira-merge"
-	journalKindTicket    = "ticket"
-	journalKindBaseline  = "baseline"
-	journalKindReview    = "review"
-	journalKindSession   = "session"
-	journalKindTask      = "task"
+	journalKindStatus   = "status"
+	journalKindNext     = "next"
+	journalKindPR       = "pr"
+	journalKindCI       = "ci"
+	journalKindDeploy   = "deploy"
+	journalKindQueue    = "queue" // the dev env's lock's
+	journalKindJira     = "jira"
+	journalKindBaseline = "baseline"
+	journalKindReview   = "review"
+	journalKindTask     = "task"
 )
 
 // What a line of the lock, queue, ticket, review and session kinds says happened, in its to.
@@ -80,16 +76,13 @@ const (
 	journalGranted   = "granted" // the lock handed to the first waiter, whose session has not taken it up yet
 	journalExpired   = "expired"
 	journalReleased  = "released"
-	journalLapsed    = "lapsed"  // the lock handed to a waiter passed on, its session not having taken it up in time
-	journalRevoked   = "revoked" // the user took the lock from its holder
-	journalJoined    = "joined"  // a ticket joined the queue for the lock
-	journalPassed    = "passed"  // a ticket whose hand-over lapsed went to the back of the queue, passed over until its session takes the lock up
-	journalMoved     = "moved"   // the user moved it in the queue
+	journalLapsed    = "lapsed" // the lock handed to a waiter passed on, its session not having taken it up in time
+	journalJoined    = "joined" // a ticket joined the queue for the lock
+	journalPassed    = "passed" // a ticket whose hand-over lapsed went to the back of the queue, passed over until its session takes the lock up
+	journalMoved     = "moved"  // the user moved it in the queue
 	journalAdded     = "added"
 	journalArchived  = "archived"
 	journalRemoved   = "removed" // a ticket gone from the ledger, or from the queue without the lock
-	journalToDo      = "todo"    // taken back to To Do, which tells its archive apart from a finished ticket's
-	journalTracked   = "tracked" // a Jira issue put on the board with no session, which tells it apart from a ticket started
 	journalSent      = "sent"
 	journalApproved  = "approved"
 	journalStarted   = "started"
@@ -151,8 +144,6 @@ type journalResource struct {
 	URL   string        `json:"url,omitempty"`
 	File  *taskFileInfo `json:"file,omitempty"`
 }
-
-func journalStr(s string) *string { return &s }
 
 // journalDir is where the journal of a server configured from a file is kept; "" without a file.
 func journalDir(cfg *config) string {
@@ -1044,4 +1035,26 @@ func journalSessionLines(prev, cur map[string]journalSession, now time.Time, gap
 			Agent: s.Agent, ID: s.ID, Name: s.Name, CWD: s.CWD, Approx: approx})
 	}
 	return lines
+}
+
+// taskFileInfo is what a file resource holds: its name as uploaded, its size and its type as sniffed.
+type taskFileInfo struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Type string `json:"type"`
+}
+
+// taskRef is the ticket and the pull request a task is about, each "" for none.
+type taskRef struct {
+	Ticket string `json:"ticket"`
+	PR     string `json:"pr"`
+}
+
+// taskWork is where a task is being worked on: a no-ticket item's session for code, a task space
+// otherwise.
+type taskWork struct {
+	Kind    string `json:"kind"`
+	Key     string `json:"key,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Started string `json:"started"`
 }

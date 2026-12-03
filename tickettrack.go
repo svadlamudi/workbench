@@ -12,7 +12,6 @@ import (
 	"maps"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -275,18 +274,6 @@ func trackMatcher(key string, claims map[string]string) func(url, title, branch 
 	}
 }
 
-// keyToken reports whether a PR's title or head branch names key as a whole token, in any case: no
-// letter or digit on either side of it, so that PROJ-12 is not found in PROJ-123.
-func keyToken(key string) func(s string) bool {
-	re := regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])` + regexp.QuoteMeta(key) + `(?:[^A-Za-z0-9]|$)`)
-	return re.MatchString
-}
-
-// repoWithoutOwner is a repository's name without its owner: acme/web is web.
-func repoWithoutOwner(nameWithOwner string) string {
-	return nameWithOwner[strings.LastIndexByte(nameWithOwner, '/')+1:]
-}
-
 // onePerRepo keeps one PR of each repo, of those with an address and a repo name the tool can record:
 // the first of the best match, sorted by repo.
 func onePerRepo(prs []trackedPR) []trackedPR {
@@ -403,3 +390,15 @@ func (o *ticketOps) tracked(key string) {
 	o.jira.forget(key)
 	o.jira.dropTodo(key)
 }
+
+// inboxBranchNT is the no-ticket key a branch is named after, its last segment; "" for none.
+func inboxBranchNT(branch string) string {
+	if key := branch[strings.LastIndex(branch, "/")+1:]; isNoTicketKey(key) {
+		return key
+	}
+	return ""
+}
+
+const journalKindTicket = "ticket"
+
+const journalTracked = "tracked" // a Jira issue put on the board with no session, which tells it apart from a ticket started

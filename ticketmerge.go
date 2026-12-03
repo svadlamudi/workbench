@@ -28,23 +28,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
 const (
-	maxAutoMergeTries = 3                 // refreshes in a row whose move of a merged ticket's issue may fail before the refresh leaves it alone
-	mergeNotesFile    = "jira-merge.json" // the merge notes, beside the To Do lane's cache
+	mergeNotesFile = "jira-merge.json" // the merge notes, beside the To Do lane's cache
 )
 
 // mergeNotesPath is where a server configured from a file keeps the merge notes.
@@ -60,159 +55,7 @@ func mergeNotesOf(s *server) *mergeNotes {
 	return nil
 }
 
-// leftAlone reports whether the refresh leaves a ticket's issue as it is: the user chose to, Jira had
-// it at its lane's status since the ticket got there, or maxAutoMergeTries of its tries failed in a
-// row.
-func (n mergeNote) leftAlone() bool { return n.Leave || n.Reached || n.Tries >= maxAutoMergeTries }
-
-// mergeNotes keeps the merge notes by ticket key, in memory and, on a server configured from a file,
-// in path: replaced whole through a temporary file, so that a reader never sees half of it, and read
-// again whenever it changed since it was read or written last. A file that cannot be read or does not
-// parse leaves the notes as they were, the last good ones, and a change the file does not take stays
-// in memory.
-type mergeNotes struct {
-	path string // "" keeps the notes in memory alone
-	now  func() time.Time
-
-	mu    sync.Mutex
-	notes map[string]mergeNote
-	size  int64     // the file's, as read or written last
-	mtime time.Time // likewise
-}
-
-// all is the notes as of now, a copy.
-func (m *mergeNotes) all() map[string]mergeNote {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.read()
-}
-
-// note is a ticket's note; the zero one when it has none.
-func (m *mergeNotes) note(key string) mergeNote { return m.all()[key] }
-
-// leave notes that the user moved a ticket to a lane Jira follows leaving its issue as it is in Jira.
-func (m *mergeNotes) leave(key string) {
-	m.change(func(notes map[string]mergeNote) { notes[key] = mergeNote{Leave: true, At: rfc3339(m.now())} })
-}
-
-// reached notes that Jira has the issues of tickets, by keys, at their lane's status or past it.
-func (m *mergeNotes) reached(keys ...string) {
-	m.change(func(notes map[string]mergeNote) {
-		for _, key := range keys {
-			notes[key] = mergeNote{Reached: true, At: rfc3339(m.now())}
-		}
-	})
-}
-
-// failed counts a refresh's try at a ticket's issue that failed, and why it did.
-func (m *mergeNotes) failed(key, why string) {
-	m.change(func(notes map[string]mergeNote) {
-		notes[key] = mergeNote{Tries: notes[key].Tries + 1, Error: why, At: rfc3339(m.now())}
-	})
-}
-
-// forget forgets the notes of keys.
-func (m *mergeNotes) forget(keys ...string) {
-	m.change(func(notes map[string]mergeNote) {
-		for _, key := range keys {
-			delete(notes, key)
-		}
-	})
-}
-
-// leftMerged forgets the note of a ticket that left merged at at, unless the note was written since:
-// it was of a merge that is over.
-func (m *mergeNotes) leftMerged(key string, at time.Time) {
-	m.change(func(notes map[string]mergeNote) {
-		if n, ok := notes[key]; ok && parseRFC3339(n.At).Before(at) {
-			delete(notes, key)
-		}
-	})
-}
-
-// change applies f to a copy of the notes and keeps the copy when f changed it, logging a file that
-// does not take it.
-func (m *mergeNotes) change(f func(notes map[string]mergeNote)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	notes := m.read()
-	was := maps.Clone(notes)
-	f(notes)
-	if maps.Equal(notes, was) {
-		return
-	}
-	m.notes = notes
-	if err := m.save(); err != nil {
-		slog.Warn("cannot save the merge notes", "path", m.path, "error", err)
-	}
-}
-
-// read is the notes as of now, a copy for the caller, who holds mu.
-func (m *mergeNotes) read() map[string]mergeNote {
-	if m.path != "" {
-		m.reload()
-	}
-	if m.notes == nil {
-		return map[string]mergeNote{}
-	}
-	return maps.Clone(m.notes)
-}
-
-// reload reads the file again when it changed since it was read or written last, keeping the notes
-// as they were when it cannot be read or does not parse.
-func (m *mergeNotes) reload() {
-	fi, err := os.Stat(m.path)
-	if err != nil || fi.Size() == m.size && fi.ModTime().Equal(m.mtime) {
-		return
-	}
-	m.size, m.mtime = fi.Size(), fi.ModTime()
-	data, err := os.ReadFile(m.path)
-	if err == nil {
-		var notes map[string]mergeNote
-		if notes, err = decodeLoose[map[string]mergeNote](data); err == nil {
-			m.notes = notes
-			return
-		}
-	}
-	slog.Warn("keeping the merge notes read last", "path", m.path, "error", err)
-}
-
-// save writes the notes to the file, the caller holding mu.
-func (m *mergeNotes) save() error {
-	if m.path == "" {
-		return nil
-	}
-	data, err := json.MarshalIndent(m.notes, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(m.path, append(data, '\n')); err != nil {
-		return err
-	}
-	if fi, err := os.Stat(m.path); err == nil {
-		m.size, m.mtime = fi.Size(), fi.ModTime()
-	}
-	return nil
-}
-
 // ---- the refresh
-
-// mergeCandidate reports whether a refresh takes a ticket's issue to the workflow's merged status: a
-// Jira ticket, never an nt- key, merged, whose issue the ledger last read short of there: on its way
-// (the workflow's path), or, for one the board refresh just moved to merged (moved), in any status but
-// one there or past it, or not read at all. A ticket whose note leaves its issue alone is none.
-func (w workflow) mergeCandidate(t ledgerTicket, moved bool, note mergeNote) bool {
-	j := t.JiraSync
-	switch {
-	case t.Status != statusMerged || !jiraKeyRe.MatchString(t.Key) || note.leftAlone():
-		return false
-	case j == nil || j.Status == "":
-		return moved
-	case w.inStep(j.Status, j.Category):
-		return false
-	}
-	return moved || w.pathPlace(j.Status) >= 0
-}
 
 // jiraLeg is a lane of the board whose Jira tickets' issues Jira follows: a ticket moved to status
 // has its issue walked forward to goal first, and a refresh walks there the issues of the tickets it
@@ -462,3 +305,5 @@ func (o *ticketOps) handleJiraMerged(w http.ResponseWriter, r *http.Request) {
 	o.merges.reached(t.Key)
 	writeJSON(w, jiraMergedAnswer{Key: t.Key, Jira: step})
 }
+
+const journalKindJiraMerge = "jira-merge"

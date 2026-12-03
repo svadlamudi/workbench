@@ -269,3 +269,29 @@ func (cs *claudeScreens) noteStale(p *claudeProc, pane *tmuxPane, now time.Time)
 			"age", now.Sub(msTime(at)).Round(time.Second))
 	}
 }
+
+// tmuxPane is a pane of the terminals' tmux server, with the session tags Workbench sets.
+type tmuxPane struct {
+	Socket        string `json:"socket"`
+	Session       string `json:"session"`
+	PaneID        string `json:"paneId"`
+	Workspace     string `json:"workspace,omitempty"`     // @cb_workspace
+	Ticket        string `json:"ticket,omitempty"`        // @cb_ticket
+	Kind          string `json:"kind,omitempty"`          // @cb_kind: shell, claude or codex
+	Role          string `json:"role,omitempty"`          // @cb_role: ticket or adhoc
+	ClaudeSession string `json:"claudeSession,omitempty"` // @cb_claude_session, the launch's transcript id
+	PanePID       int    `json:"panePid"`
+	Command       string `json:"command"`
+	CWD           string `json:"cwd,omitempty"`
+	Title         string `json:"title"`
+	Dead          bool   `json:"dead"`
+	DeadStatus    *int   `json:"deadStatus,omitempty"`
+	DeadSignal    *int   `json:"deadSignal,omitempty"`
+	DeadTime      int64  `json:"deadTime,omitempty"`
+	Bell          bool   `json:"bell"`
+	Activity      int64  `json:"activity"` // the window's last output, unix seconds
+	Attached      int    `json:"attached"`
+	Created       int64  `json:"created,omitempty"`
+
+	active bool // the active pane of its session's active window
+}

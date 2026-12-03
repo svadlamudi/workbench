@@ -18,9 +18,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"maps"
 	"net/http"
-	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -366,14 +368,6 @@ func ghQueryArgs(query, host, owner, repo string, number int) []string {
 	return append(args, "-f", "query="+query, "-f", "owner="+owner, "-f", "repo="+repo, "-F", "number="+strconv.Itoa(number))
 }
 
-// prParts takes a PR address validPRURL accepted apart.
-func prParts(raw string) (host, owner, repo string, number int) {
-	u, _ := url.Parse(raw)
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	number, _ = strconv.Atoi(parts[3])
-	return strings.ToLower(u.Hostname()), parts[0], parts[1], number
-}
-
 // prRowOf is a row naming the PR only, which a fetch fills in.
 func prRowOf(url string) prStatus {
 	_, owner, repo, number := prParts(url)
@@ -612,3 +606,439 @@ func ghFailure(host string, gqlErr error, stderr []byte, err error) string {
 	}
 	return textSnippet(cmp.Or(headLine(msg), err.Error()))
 }
+
+// recordsPR reports whether the ledger records pull request prURL for ticket t, in any repo.
+func recordsPR(t ledgerTicket, prURL string) bool {
+	for _, r := range t.Repos {
+		if r.PR != "" && strings.EqualFold(r.PR, prURL) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewTarget is a review space's PR as the GitHub writes name one: on github.com, of OWNER/NAME.
+func reviewTarget(pr askspaceReviewPR) (ghTarget, error) {
+	if !validPRURL(pr.URL) {
+		return ghTarget{}, fmt.Errorf("%.200q is not a pull request's address", pr.URL)
+	}
+	host, owner, repo, number := prParts(pr.URL)
+	if host != inboxHost {
+		return ghTarget{}, fmt.Errorf("%s is not on %s: Workbench posts reviews there alone", pr.URL, inboxHost)
+	}
+	t := ghTarget{repo: owner + "/" + repo, number: int64(number)}
+	if _, err := ghRepo(t.repo); err != nil {
+		return ghTarget{}, err
+	}
+	return t, nil
+}
+
+// shortSHA is a commit's id as people read it, its first 7 characters.
+func shortSHA(sha string) string { return sha[:min(len(sha), 7)] }
+
+// draftsOf is the open PRs of ticket t, other than marked, that are drafts as GET /api/prs reads them,
+// kept, else read now, and those it cannot read, which may be, named OWNER/REPO#N in order.
+func (p *prOps) draftsOf(ctx context.Context, t ledgerTicket, marked string) []string {
+	var drafts []string
+	for _, r := range t.Repos {
+		if r.PR == "" || strings.EqualFold(r.PR, marked) || r.State != "" && r.State != "OPEN" {
+			continue
+		}
+		if row := p.get(ctx, r.PR, false); row.Error != "" || row.State == "OPEN" && row.Draft {
+			drafts = append(drafts, fmt.Sprintf("%s#%d", prRowOf(r.PR).Repo, prRowOf(r.PR).Number))
+		}
+	}
+	slices.Sort(drafts)
+	return drafts
+}
+
+// ghRead runs a read-only gh command in a PR slot, through the PR routes' runner and timeout, and
+// answers what it printed, or why it failed in gh's words.
+func (p *prOps) ghRead(args ...string) ([]byte, error) {
+	p.slots <- struct{}{}
+	defer func() { <-p.slots }()
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	defer cancel()
+	stdout, stderr, err := p.run(ctx, append([]string{"gh"}, args...))
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("gh timed out after %s", p.timeout)
+	case err != nil:
+		return nil, errors.New(ghFailure(inboxHost, errNoGHAnswer, stderr, err))
+	}
+	return stdout, nil
+}
+
+// planReview reads what GitHub has of a PR of a review space and plans its review with drafts: its
+// row (whose it is), its head and state (REST pulls/{n}), and, for drafts to place, its files'
+// patches (pulls/{n}/files), each draft inline on a hunk of its side (placeLine) or folded.
+func (p *prOps) planReview(ctx context.Context, pr askspaceReviewPR, drafts []spaceDraft) githubPRPlan {
+	slices.SortFunc(drafts, func(a, b spaceDraft) int { return byPlace(a.c, b.c) })
+	plan := githubPRPlan{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Dir: pr.Dir, Head: pr.Head, Inline: []string{}, Folded: []string{}, pr: pr}
+	for _, d := range drafts {
+		plan.drafts = append(plan.drafts, d.c)
+	}
+	target, err := reviewTarget(pr)
+	if err != nil {
+		plan.Error = err.Error()
+		return plan
+	}
+	plan.Repo = target.repo
+	if row := p.get(ctx, pr.URL, false); row.Error == "" {
+		plan.Own, plan.Title = row.ViewerDidAuthor, cmp.Or(pr.Title, row.Title)
+	}
+	head, state, err := p.prHead(target)
+	switch {
+	case err != nil:
+		plan.Error = fmt.Sprintf("%s could not be read from GitHub: %s", target.name(), err)
+		return plan
+	case state != "open":
+		plan.Error = fmt.Sprintf("%s is %s: only an open pull request takes a review", target.name(), state)
+		return plan
+	case pr.Head == "":
+		plan.Error = fmt.Sprintf("the space records no head of %s: open the review space again", target.name())
+		return plan
+	case !strings.EqualFold(head, pr.Head):
+		plan.Moved = head
+	}
+	if len(drafts) == 0 {
+		return plan
+	}
+	files, err := p.prPatches(target)
+	if err != nil {
+		plan.Error = fmt.Sprintf("the diff of %s could not be read from GitHub: %s", target.name(), err)
+		return plan
+	}
+	for _, d := range drafts {
+		if line, ok := placeLine(d.c, d.inRepo, files); ok {
+			plan.lines, plan.Inline = append(plan.lines, line), append(plan.Inline, d.c.ID)
+			continue
+		}
+		f := d.c
+		f.File = d.inRepo
+		plan.folds, plan.Folded = append(plan.folds, f), append(plan.Folded, d.c.ID)
+	}
+	return plan
+}
+
+// planReviews plans the reviews of prs, each with its drafts of byPR (planReview), all at once, in
+// their order.
+func (p *prOps) planReviews(ctx context.Context, prs []askspaceReviewPR, byPR map[string][]spaceDraft) []githubPRPlan {
+	out := make([]githubPRPlan, len(prs))
+	var wg sync.WaitGroup
+	for i, pr := range prs {
+		wg.Go(func() { out[i] = p.planReview(ctx, pr, byPR[pr.URL]) })
+	}
+	wg.Wait()
+	return out
+}
+
+// postReview posts a PR's review as planned, with ask's event and body: refused for a PR that cannot
+// take it (its plan's error, a head moved), for the user's own PR an approval or a request for
+// changes, and for a review that comments or requests changes with neither a body nor a comment;
+// else through the write gate (prOps.write), answering its review's address.
+func (p *prOps) postReview(ctx context.Context, plan githubPRPlan, ask githubReviewAsk) githubPosted {
+	res := githubPosted{URL: plan.URL, Event: ask.Event, Posted: len(plan.lines), Folded: len(plan.folds)}
+	fail := func(err string) githubPosted { res.Error, res.Posted, res.Folded = err, 0, 0; return res }
+	target, err := reviewTarget(plan.pr)
+	if err != nil {
+		return fail(err.Error())
+	}
+	body := foldedBody(ask.Body, plan.folds)
+	switch words := ghReviewWords[ask.Event]; {
+	case plan.Error != "":
+		return fail(plan.Error)
+	case plan.Moved != "":
+		return fail(fmt.Sprintf("%s's head moved since the space took it (%s, now %s): the space must be brought up to date first; open the review space again",
+			target.name(), shortSHA(plan.Head), shortSHA(plan.Moved)))
+	case plan.Own && words.own != "":
+		return fail(fmt.Sprintf("GitHub does not let you %s your own pull request", words.own))
+	case ask.Event != "approve" && body == "" && len(plan.lines) == 0:
+		return fail("write the review's body: a review that comments or requests changes needs words or comments")
+	case len(body) > maxGitHubText:
+		return fail(fmt.Sprintf("the review's body is %d bytes with the drafts folded into it, at most %d: post fewer at once", len(body), maxGitHubText))
+	}
+	post := ghReviewPost{CommitID: plan.Head, Event: ghReviewEvents[ask.Event], Body: body, Comments: orEmpty(plan.lines)}
+	data, err := json.Marshal(post)
+	if err != nil {
+		return fail(err.Error())
+	}
+	args := []string{"api", "--method", "POST", "repos/" + target.repo + "/pulls/" + strconv.FormatInt(target.number, 10) + "/reviews", "--input", "-"}
+	out, failed := p.write(ctx, "review", target.repo, plan.URL, args, string(data))
+	if failed != nil {
+		return fail(failed.text)
+	}
+	res.OK, res.ReviewURL = true, plan.URL
+	var a struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if json.Unmarshal(out.stdout, &a) == nil && strings.HasPrefix(a.HTMLURL, "https://") {
+		res.ReviewURL = a.HTMLURL
+	}
+	return res
+}
+
+// prHead reads a PR's head commit and state from GitHub: open, closed or merged.
+func (p *prOps) prHead(pr ghTarget) (head, state string, err error) {
+	out, err := p.ghRead("api", "repos/"+pr.repo+"/pulls/"+strconv.FormatInt(pr.number, 10))
+	if err != nil {
+		return "", "", err
+	}
+	var a struct {
+		State  string `json:"state"`
+		Merged bool   `json:"merged"`
+		Head   struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	if err := json.Unmarshal(out, &a); err != nil || a.Head.SHA == "" {
+		return "", "", errors.New("GitHub's answer names no head")
+	}
+	state = strings.ToLower(a.State)
+	if a.Merged {
+		state = "merged"
+	}
+	return a.Head.SHA, state, nil
+}
+
+// prPatches reads a PR's files from GitHub, every page, and the hunks of each file's patch, by its
+// path; a file GitHub gives no patch of (a binary, a patch too large) has none.
+func (p *prOps) prPatches(pr ghTarget) (map[string]fileHunks, error) {
+	out, err := p.ghRead("api", "--paginate", "repos/"+pr.repo+"/pulls/"+strconv.FormatInt(pr.number, 10)+"/files?per_page=100")
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]fileHunks{}
+	dec := json.NewDecoder(strings.NewReader(string(out)))
+	for {
+		var page []struct {
+			Filename string `json:"filename"`
+			Patch    string `json:"patch"`
+		}
+		if err := dec.Decode(&page); errors.Is(err, io.EOF) {
+			return files, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("GitHub's list of files does not parse: %w", err)
+		}
+		for _, f := range page {
+			files[f.Filename] = patchHunks(f.Patch)
+		}
+	}
+}
+
+// readyTicket follows a pull request marked ready for review on the board and in Jira. The ticket of
+// the ledger that records it, once none of its other open PRs is a draft, as GET /api/prs reads them,
+// moves from pr-open to in-review (the ticket tool's set KEY status in-review, as the refresh would),
+// which forgets its notes; then a Jira ticket in review has its issue walked forward to the workflow's
+// review status (toReviewStatus), unless the user chose to leave it as it is, noting that Jira reached
+// it, or, when it failed, a try for the refresh to make again; a workflow of no review status, or
+// Jira off, leaves the issue as it is. One with another draft, or a PR that cannot be read, moves
+// nothing yet: the refresh moves it once GitHub has them ready. It holds the CLI lock as a move does,
+// going by the ledger entry read again under it, within o.timeout. nil for a pull request no ticket
+// records, and without a ticket tool, which moves the tickets.
+func (p *prOps) readyTicket(ctx context.Context, prURL string) *readyMove {
+	o := p.o
+	if o.s.cfg.ticketCLI() == "" {
+		return nil
+	}
+	tickets := p.ledgerTickets()
+	i := slices.IndexFunc(tickets, func(t ledgerTicket) bool { return recordsPR(t, prURL) })
+	if i < 0 {
+		return nil
+	}
+	m := &readyMove{Key: tickets[i].Key, Status: tickets[i].Status}
+	defer func() { m.Text = m.words() }()
+	if m.Drafts = p.draftsOf(ctx, tickets[i], prURL); len(m.Drafts) > 0 {
+		return m
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.timeout)
+	defer cancel()
+	if o.lockCLI(ctx) != nil {
+		m.Error = "gave up waiting for another ticket command; the next refresh moves it"
+		return m
+	}
+	defer o.unlockCLI()
+	t, _, err := o.ledgerEntry(m.Key)
+	if err != nil {
+		m.Error = err.Error()
+		return m
+	}
+	m.Status = t.Status
+	if t.Status == statusPROpen {
+		if st := o.runCLI(ctx, "set", t.Key, "status", statusInReview); !st.ok() {
+			m.Error = "could not move it to " + statusInReview + ": " + headLine(st.Output)
+			return m
+		}
+		m.Status = statusInReview
+		o.setNote(t.Key, "")
+		o.merges.forget(t.Key)
+		o.reviews.forget(t.Key)
+	}
+	review := o.s.cfg.jiraWorkflow().review
+	if m.Status != statusInReview || !jiraKeyRe.MatchString(t.Key) || !o.jira.enabled() || review == "" {
+		return m
+	}
+	if m.Leave = o.reviews.note(t.Key).Leave; m.Leave {
+		return m
+	}
+	step := o.jira.toReviewStatus(ctx, t.Key)
+	o.jira.changed(t.Key)
+	m.Jira, m.goal = &step, review
+	if step.ok() {
+		o.reviews.reached(t.Key)
+	} else {
+		o.reviews.failed(t.Key, step.Output)
+	}
+	return m
+}
+
+// githubPosted is how a PR's review went.
+type githubPosted struct {
+	URL       string `json:"url"`
+	OK        bool   `json:"ok"`
+	ReviewURL string `json:"review_url,omitempty"`
+	Event     string `json:"event"`
+	Posted    int    `json:"posted"` // drafts posted inline
+	Folded    int    `json:"folded"` // drafts folded into the body
+	Error     string `json:"error,omitempty"`
+}
+
+// githubReviewAsk is the review a post asks for a PR: its event and body.
+type githubReviewAsk struct {
+	URL   string `json:"url"`
+	Event string `json:"event"`
+	Body  string `json:"body"`
+}
+
+// mergeNotes keeps the merge notes by ticket key, in memory and, on a server configured from a file,
+// in path: replaced whole through a temporary file, so that a reader never sees half of it, and read
+// again whenever it changed since it was read or written last. A file that cannot be read or does not
+// parse leaves the notes as they were, the last good ones, and a change the file does not take stays
+// in memory.
+type mergeNotes struct {
+	path string // "" keeps the notes in memory alone
+	now  func() time.Time
+
+	mu    sync.Mutex
+	notes map[string]mergeNote
+	size  int64     // the file's, as read or written last
+	mtime time.Time // likewise
+}
+
+// all is the notes as of now, a copy.
+func (m *mergeNotes) all() map[string]mergeNote {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.read()
+}
+
+// note is a ticket's note; the zero one when it has none.
+func (m *mergeNotes) note(key string) mergeNote { return m.all()[key] }
+
+// leave notes that the user moved a ticket to a lane Jira follows leaving its issue as it is in Jira.
+func (m *mergeNotes) leave(key string) {
+	m.change(func(notes map[string]mergeNote) { notes[key] = mergeNote{Leave: true, At: rfc3339(m.now())} })
+}
+
+// reached notes that Jira has the issues of tickets, by keys, at their lane's status or past it.
+func (m *mergeNotes) reached(keys ...string) {
+	m.change(func(notes map[string]mergeNote) {
+		for _, key := range keys {
+			notes[key] = mergeNote{Reached: true, At: rfc3339(m.now())}
+		}
+	})
+}
+
+// failed counts a refresh's try at a ticket's issue that failed, and why it did.
+func (m *mergeNotes) failed(key, why string) {
+	m.change(func(notes map[string]mergeNote) {
+		notes[key] = mergeNote{Tries: notes[key].Tries + 1, Error: why, At: rfc3339(m.now())}
+	})
+}
+
+// forget forgets the notes of keys.
+func (m *mergeNotes) forget(keys ...string) {
+	m.change(func(notes map[string]mergeNote) {
+		for _, key := range keys {
+			delete(notes, key)
+		}
+	})
+}
+
+// leftMerged forgets the note of a ticket that left merged at at, unless the note was written since:
+// it was of a merge that is over.
+func (m *mergeNotes) leftMerged(key string, at time.Time) {
+	m.change(func(notes map[string]mergeNote) {
+		if n, ok := notes[key]; ok && parseRFC3339(n.At).Before(at) {
+			delete(notes, key)
+		}
+	})
+}
+
+// change applies f to a copy of the notes and keeps the copy when f changed it, logging a file that
+// does not take it.
+func (m *mergeNotes) change(f func(notes map[string]mergeNote)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	notes := m.read()
+	was := maps.Clone(notes)
+	f(notes)
+	if maps.Equal(notes, was) {
+		return
+	}
+	m.notes = notes
+	if err := m.save(); err != nil {
+		slog.Warn("cannot save the merge notes", "path", m.path, "error", err)
+	}
+}
+
+// read is the notes as of now, a copy for the caller, who holds mu.
+func (m *mergeNotes) read() map[string]mergeNote {
+	if m.path != "" {
+		m.reload()
+	}
+	if m.notes == nil {
+		return map[string]mergeNote{}
+	}
+	return maps.Clone(m.notes)
+}
+
+// reload reads the file again when it changed since it was read or written last, keeping the notes
+// as they were when it cannot be read or does not parse.
+func (m *mergeNotes) reload() {
+	fi, err := os.Stat(m.path)
+	if err != nil || fi.Size() == m.size && fi.ModTime().Equal(m.mtime) {
+		return
+	}
+	m.size, m.mtime = fi.Size(), fi.ModTime()
+	data, err := os.ReadFile(m.path)
+	if err == nil {
+		var notes map[string]mergeNote
+		if notes, err = decodeLoose[map[string]mergeNote](data); err == nil {
+			m.notes = notes
+			return
+		}
+	}
+	slog.Warn("keeping the merge notes read last", "path", m.path, "error", err)
+}
+
+// save writes the notes to the file, the caller holding mu.
+func (m *mergeNotes) save() error {
+	if m.path == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(m.notes, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(m.path, append(data, '\n')); err != nil {
+		return err
+	}
+	if fi, err := os.Stat(m.path); err == nil {
+		m.size, m.mtime = fi.Size(), fi.ModTime()
+	}
+	return nil
+}
+
+// GitHub's events of a review, by the words the review routes take for them (ghReviewFlags).
+var ghReviewEvents = map[string]string{"comment": "COMMENT", "approve": "APPROVE", "request_changes": "REQUEST_CHANGES"}

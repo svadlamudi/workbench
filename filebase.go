@@ -118,11 +118,6 @@ func evalSymlinksMissing(path string) (real string, exists bool, err error) {
 	return "", false, fmt.Errorf("bad path: %w", err)
 }
 
-// pathInside reports whether path is dir or lies inside it; both are clean absolute paths.
-func pathInside(dir, path string) bool {
-	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
-}
-
 // innermostRepo finds the innermost git repo holding real, at or below the project root: the
 // nearest directory with a .git entry (a directory, or a file in a worktree or submodule), as the
 // index finds repos. Repos above the project root are none of its business.
@@ -272,14 +267,6 @@ func fileBaseOf(ctx context.Context, f toolFile, working bool, base string) (*fi
 // NUL in the first 8000 bytes.
 func isBinaryBlob(data []byte) bool {
 	return !utf8.Valid(data) || strings.ContainsRune(string(data[:min(len(data), 8000)]), 0)
-}
-
-// gitTreeEntry is a path's entry in a commit's tree: kind is blob, tree or commit (a submodule),
-// "" when the commit lacks the path.
-type gitTreeEntry struct {
-	kind string
-	id   string
-	size int64
 }
 
 // treeEntry looks a path up in a commit with git ls-tree, the path taken literally.

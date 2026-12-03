@@ -28,23 +28,6 @@ const (
 // procRecheck is how long a start time read from ps is trusted before ps runs again for that pid.
 const procRecheck = 30 * time.Second
 
-// claudeProc is one registry file. The messaging socket is not decoded, and the token in the
-// sibling <pid>.<hash>.key file is never opened.
-type claudeProc struct {
-	PID             int    `json:"pid"`
-	SessionID       string `json:"sessionId"` // the transcript's id; a new one after /clear
-	CWD             string `json:"cwd"`
-	ProcStart       string `json:"procStart"` // `LC_ALL=C TZ=UTC ps -o lstart=` of the process
-	Version         string `json:"version"`
-	Kind            string `json:"kind"` // interactive, bg, daemon or daemon-worker
-	Name            string `json:"name"`
-	Status          string `json:"status"`
-	WaitingFor      string `json:"waitingFor"` // what a waiting session waits for, e.g. "permission prompt"
-	Tmux            string `json:"tmux"`       // "<session>:@<window>.%<pane>" when running inside tmux
-	UpdatedAt       int64  `json:"updatedAt"`
-	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
-}
-
 // procInfo is what ps reported for a pid.
 type procInfo struct {
 	start   string // lstart, whitespace-normalized

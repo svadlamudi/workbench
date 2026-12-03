@@ -38,13 +38,6 @@ func init() {
 	routeRegistrars = append(routeRegistrars, registerGitInfo)
 }
 
-func registerGitInfo(s *server, mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/git/blame", s.handleBlame)
-	mux.HandleFunc("POST /api/git/blame", s.handleBlame)
-	mux.HandleFunc("GET /api/git/history", s.handleHistory)
-	mux.HandleFunc("GET /api/git/remote", s.handleRemote)
-}
-
 // ---- running git ----
 
 // gitError is a git command that failed: its exit status (-1 when it did not run or was killed)
@@ -166,21 +159,6 @@ type gitToolFile struct {
 	rel  string // the file relative to it, with slashes, as git names it
 }
 
-// gitToolFileOf is toolFileOf for the git endpoints, which also need the repo holding the file. It
-// writes the error answer and returns false when the request names no such file.
-func (s *server) gitToolFileOf(w http.ResponseWriter, r *http.Request) (gitToolFile, bool) {
-	f, ok := s.toolFileOf(w, r)
-	if !ok {
-		return gitToolFile{}, false
-	}
-	repo, ok := innermostRepo(f.root, f.real)
-	if !ok {
-		httpErr(w, http.StatusBadRequest, errors.New(noRepoReason))
-		return gitToolFile{}, false
-	}
-	return gitToolFile{toolFile: f, repo: repo, rel: relSlash(repo, f.real)}, true
-}
-
 // gitLineRange reads start and end, 0-based inclusive lines, at most maxRangeLines apart.
 func gitLineRange(q url.Values) (int, int, error) {
 	a, err1 := strconv.Atoi(q.Get("start"))
@@ -232,61 +210,6 @@ type blameCommit struct {
 type blameResult struct {
 	Lines   []blameLine             `json:"lines"`
 	Commits map[string]*blameCommit `json:"commits"`
-}
-
-// handleBlame is GET /api/git/blame?project&path&start&end (0-based, inclusive lines of the working
-// file): who last changed each line, from git blame --porcelain -L. Lines that are not committed
-// come back with an all-zero commit, and so does every line of a file git does not track yet. POST
-// takes the editor's unsaved text as a text/plain body, blamed with --contents, so the lines are
-// the ones the editor shows; its parameters stay in the URL.
-func (s *server) handleBlame(w http.ResponseWriter, r *http.Request) {
-	var contents []byte
-	posted := r.Method == http.MethodPost
-	if posted {
-		body, code, err := blameBody(r, maxFileSize)
-		if err != nil {
-			httpErr(w, code, err)
-			return
-		}
-		contents = body
-	}
-	f, ok := s.gitToolFileOf(w, r)
-	if !ok {
-		return
-	}
-	a, b, err := gitLineRange(r.URL.Query())
-	if err != nil {
-		httpErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if !posted {
-		if contents, err = readBlameFile(f.path); err != nil {
-			httpErr(w, readFileStatus(err), err)
-			return
-		}
-	}
-	n := blameLineCount(contents)
-	if a >= n {
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("line %d is past the end of the file (%d lines)", a+1, n))
-		return
-	}
-	b = min(b, n-1)
-	args := []string{"blame", "--porcelain", "-L", fmt.Sprintf("%d,%d", a+1, b+1)}
-	var stdin io.Reader
-	if posted {
-		args, stdin = append(args, "--contents", "-"), bytes.NewReader(contents)
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), gitToolTimeout)
-	defer cancel()
-	out, err := gitTool(ctx, f.repo, stdin, append(args, "--", f.rel)...)
-	switch {
-	case err != nil && untrackedByHead(err):
-		writeJSON(w, uncommittedBlame(a, b, f.rel))
-	case err != nil:
-		httpErr(w, gitStatusCode(ctx, err), err)
-	default:
-		writeJSON(w, parseBlamePorcelain(string(out)))
-	}
 }
 
 // blameBody reads the text POST /api/git/blame blames, refusing the form encodings: their
@@ -420,87 +343,6 @@ type historyResult struct {
 	Truncated   bool           `json:"truncated"`             // the history goes on: more than limit commits, or too long to send
 }
 
-// handleHistory is GET /api/git/history?project&path&start&end&limit: the commits that changed a
-// range of the working file (0-based, inclusive lines), newest first, each with the range's diff
-// in that commit, from git log -L (limit commits, 20 by default, at most 50). git log follows lines
-// of HEAD's version, so when the working file differs from it the range is first mapped onto
-// HEAD's lines through git diff; start and end in the answer are the lines of HEAD followed.
-func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.gitToolFileOf(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
-	a, b, err := gitLineRange(q)
-	if err != nil {
-		httpErr(w, http.StatusBadRequest, err)
-		return
-	}
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > historyMax {
-		limit = historyDefault
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), gitToolTimeout)
-	defer cancel()
-	res := historyResult{Commits: []lineLogEntry{}, Start: -1, End: -1}
-	head, err := gitTool(ctx, f.repo, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if err != nil { // no commit yet
-		res.Uncommitted = true
-		writeJSON(w, res)
-		return
-	}
-	commit := strings.TrimSpace(string(head))
-	entry, err := treeEntry(ctx, f.repo, commit, f.rel)
-	if err != nil {
-		httpErr(w, gitStatusCode(ctx, err), err)
-		return
-	}
-	if entry.kind != "blob" { // HEAD lacks the file
-		res.Uncommitted = true
-		writeJSON(w, res)
-		return
-	}
-	text, code, err := historyText(ctx, f, entry)
-	if err != nil {
-		httpErr(w, code, err)
-		return
-	}
-	n := blameLineCount(text)
-	if a >= n {
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("line %d is past the end of the file (%d lines)", a+1, n))
-		return
-	}
-	b = min(b, n-1)
-	ha, hb := a+1, b+1
-	if f.exists { // a deleted file's lines are HEAD's already
-		diff, err := gitTool(ctx, f.repo, nil, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", commit, "--", f.rel)
-		if err != nil {
-			httpErr(w, gitStatusCode(ctx, err), err)
-			return
-		}
-		ha, hb = headRange(parseHunkSpans(string(diff)), ha, hb)
-	}
-	if ha > hb {
-		res.Uncommitted = true
-		writeJSON(w, res)
-		return
-	}
-	res.Start, res.End, res.Mapped = ha-1, hb-1, ha != a+1 || hb != b+1
-	out, cut, err := gitToolCapped(ctx, f.repo, maxHistoryBytes, "log", "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature",
-		"-n", strconv.Itoa(limit+1), "--format=%x1e%H%x1f%an%x1f%ae%x1f%at%x1f%s", fmt.Sprintf("-L%d,%d:%s", ha, hb, f.rel), commit)
-	if err != nil {
-		httpErr(w, gitStatusCode(ctx, err), err)
-		return
-	}
-	res.Commits = parseLineLog(string(out))
-	if cut && len(res.Commits) > 0 {
-		res.Commits = res.Commits[:len(res.Commits)-1] // the last one may be cut short
-	}
-	res.Truncated = cut || len(res.Commits) > limit
-	res.Commits = res.Commits[:min(len(res.Commits), limit)]
-	writeJSON(w, res)
-}
-
 // historyText is the text whose lines a history request names, to clamp them: the working file,
 // or HEAD's version (entry) of a deleted one. It answers the status for an error.
 func historyText(ctx context.Context, f gitToolFile, entry gitTreeEntry) ([]byte, int, error) {
@@ -607,20 +449,6 @@ type gitRemoteResp struct {
 	Dirty    bool   `json:"dirty"`    // the file differs from HEAD (or git does not track it): line numbers may not match
 }
 
-// handleRemote is GET /api/git/remote?project&path: what a GitHub link to the file needs. blob points
-// at HEAD's commit when a branch of the remote has it (the default branch included), else at the
-// upstream branch, else at the remote's default branch; refKind says which, so the page can tell
-// the user when the link may show other lines.
-func (s *server) handleRemote(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.gitToolFileOf(w, r)
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), gitToolTimeout)
-	defer cancel()
-	writeJSON(w, gitRemoteInfo(ctx, f.repo, f.rel))
-}
-
 func gitRemoteInfo(ctx context.Context, repo, rel string) gitRemoteResp {
 	out := func(args ...string) string {
 		b, err := gitTool(ctx, repo, nil, args...)
@@ -694,3 +522,13 @@ func githubWebURL(remote string) string {
 	}
 	return "https://github.com/" + path
 }
+
+// gitTreeEntry is a path's entry in a commit's tree: kind is blob, tree or commit (a submodule),
+// "" when the commit lacks the path.
+type gitTreeEntry struct {
+	kind string
+	id   string
+	size int64
+}
+
+const maxFileSize = 8 << 20

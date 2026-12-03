@@ -76,9 +76,6 @@ const (
 	// passOnRetry is how long the dispatcher leaves a lock it had the tool pass on before asking again,
 	// should it still read as run out: the tool found nothing to pass on, or failed.
 	passOnRetry = time.Minute
-	// lockGrantIdle is how long the ticket tool has an idle hand-over wait to be taken up, which a nudge
-	// says when the lock's own times cannot tell it.
-	lockGrantIdle = 15 * time.Minute
 )
 
 // The kinds of notice about the dev env's lock: the user took the lock from the ticket (revoke), the
@@ -918,3 +915,7 @@ func sessionPane(panes []tmuxPane, name string) *tmuxPane {
 	}
 	return nil
 }
+
+const journalKindLock = "lock"
+
+const journalRevoked = "revoked" // the user took the lock from its holder

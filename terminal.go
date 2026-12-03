@@ -3,12 +3,17 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -230,3 +235,75 @@ func termSize(cols, rows string) (int, int) {
 	}
 	return c, r
 }
+
+// pasteMessage puts a multi-line message into session name's claude as one bracketed paste, without
+// Enter: through a tmux buffer of its own, in the one tmux call that checks the pane takes the paste
+// (pasteCommands); raw as pasteRaw tells. A pane that takes none gets nothing, and errNoPaste.
+func pasteMessage(t *tmuxCtl, name, msg string, raw bool) error {
+	buf := "cbmsg-" + randomHex(8)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxTimeout)
+	defer cancel()
+	load := t.command(ctx, "load-buffer", "-b", buf, "-")
+	load.Stdin = strings.NewReader(sanitizePaste(msg))
+	if out, err := load.CombinedOutput(); err != nil {
+		return tmuxError("load-buffer", strings.TrimSpace(string(out)), err)
+	}
+	out, err := t.run(pasteCommands(name, buf, raw)...)
+	if err != nil {
+		_, _ = t.run([]string{"delete-buffer", "-b", buf})
+		return err
+	}
+	if strings.HasPrefix(strings.TrimSpace(out), "cb-nopaste ") {
+		return errNoPaste
+	}
+	return nil
+}
+
+// tmuxClientCmd is the tmux command args for the server on socket, with -u and tmuxClientEnv. It runs
+// the terminals' tmux (findTmux), which a PATH without Homebrew's, as launchd's may be, still finds;
+// with none found, a bare tmux, which fails as a missing tmux does.
+func tmuxClientCmd(ctx context.Context, socket string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, cmp.Or(findTmux(), "tmux"), append([]string{"-u", "-L", socket}, args...)...)
+	cmd.Env = tmuxClientEnv()
+	return cmd
+}
+
+// startClaude starts an ad-hoc Claude session of the workspace at root, as POST /api/sessions does
+// one, working at root and starting on prompt; it answers the session's name. Its launch, which holds
+// the prompt, is not kept: a resume continues its conversation with --resume.
+func (tm *terminals) startClaude(root, prompt string, cols, rows int) (string, error) {
+	if err := tm.ready(); err != nil {
+		return "", err
+	}
+	if cols <= 0 || rows <= 0 {
+		cols, rows = termSize("", "")
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	base, ticket := tm.sessionBase(root)
+	name, err := tm.adhocName(sessionClaude, base, kindSuffix[sessionClaude])
+	if err != nil {
+		return "", err
+	}
+	id := newUUID()
+	argv := withArgs(adhocArgv(sessionClaude, name, id, tm.shell, tm.claude, tm.codex), promptArgs(prompt)...)
+	n := newSessionCmd{name: name, dir: root, cols: cols, rows: rows, env: agentEnv, argv: argv,
+		tags: sessionTags(root, ticket, sessionClaude, adhocRole, id, nil), keepDead: true}
+	if err := tm.tmux.newSession(n); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// claudeTaggerOf finds how a server points a Claude session's @cb_claude_session at another
+// conversation: through the terminals' tmux helper, where there are terminals; nil elsewhere.
+var claudeTaggerOf = func(*server) func(session, id string) error { return nil }
+
+var dashShellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// tmuxPaneFields are read for every pane, joined by \x1f, which tmux prints raw and strips from pane
+// titles.
+var tmuxPaneFields = []string{"session_name", "pane_id", "pane_pid", "pane_current_command",
+	"pane_current_path", "pane_title", "pane_dead", "pane_dead_status", "pane_dead_signal", "pane_dead_time",
+	"window_bell_flag", "window_activity", "session_attached", "session_created", "window_active", "pane_active",
+	"@cb_workspace", "@cb_ticket", "@cb_kind", "@cb_role", "@cb_claude_session"}

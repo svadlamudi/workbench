@@ -622,3 +622,23 @@ func slackArgs(model, settings string, plugins []agentPlugin, connectors bool, t
 	args = append(append(args, "--allowedTools"), tools...)
 	return append(args, "--system-prompt", rules, "--", prompt)
 }
+
+// agentLine puts text on one line, its white space single spaces, cut to n characters.
+func agentLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// taskHandle refuses cross-origin requests that change something.
+func taskHandle(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := termCrossOrigin.Check(r); err != nil {
+			httpErr(w, http.StatusForbidden, err)
+			return
+		}
+		h(w, r)
+	}
+}

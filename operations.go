@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1116,25 +1115,28 @@ func asPaste(msg string) bool { return strings.ContainsAny(msg, "\n\t") }
 // that would take it. Nothing was typed.
 var errNoPaste = errors.New("the session takes no paste right now")
 
-// pasteMessage puts a multi-line message into session name's claude as one bracketed paste, without
-// Enter: through a tmux buffer of its own, in the one tmux call that checks the pane takes the paste
-// (pasteCommands); raw as pasteRaw tells. A pane that takes none gets nothing, and errNoPaste.
-func pasteMessage(t *tmuxCtl, name, msg string, raw bool) error {
-	buf := "cbmsg-" + randomHex(8)
-	ctx, cancel := context.WithTimeout(context.Background(), tmuxTimeout)
-	defer cancel()
-	load := t.command(ctx, "load-buffer", "-b", buf, "-")
-	load.Stdin = strings.NewReader(sanitizePaste(msg))
-	if out, err := load.CombinedOutput(); err != nil {
-		return tmuxError("load-buffer", strings.TrimSpace(string(out)), err)
-	}
-	out, err := t.run(pasteCommands(name, buf, raw)...)
-	if err != nil {
-		_, _ = t.run([]string{"delete-buffer", "-b", buf})
-		return err
-	}
-	if strings.HasPrefix(strings.TrimSpace(out), "cb-nopaste ") {
-		return errNoPaste
-	}
-	return nil
+func defaultConfigPath(getenv func(string) string) string {
+	return filepath.Join(getenv("HOME"), ".config", "workbench", "config.json")
 }
+
+// feedbackAsk is what a round's prompt says beyond its file, as the round was recorded: what a round
+// with a scope covers, what the reviewer is still reviewing, the kinds of comments a round of
+// everything carries; and, worked out as the round goes out, never kept, whether the ticket's work is
+// still to be handed off (Early: see handedOff).
+type feedbackAsk struct {
+	Covers  string `json:"covers,omitempty"`
+	Rest    string `json:"rest,omitempty"`
+	Carries string `json:"carries,omitempty"`
+	Early   bool   `json:"-"`
+}
+
+// agentConfigEnv names, in the agent's environment, the config Workbench runs on, whose twg the
+// gate runs (agentConfigVar).
+const agentConfigEnv = "WORKBENCH_CONFIG"
+
+const reviewCmdAuthor = "reviewer" // --author's default
+
+const reviewCmdName = "review"
+
+// spaceCapturesFolder is the folder of a space's QA captures, in its docs folder (space_docs_folder).
+const spaceCapturesFolder = "qa"

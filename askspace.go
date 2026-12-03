@@ -22,7 +22,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 // The ask space routes make workspaces to ask questions in, beside the ticket and task spaces of
@@ -66,27 +65,20 @@ import (
 // clones, so no space to make.
 
 const (
-	askspacePRPrefix   = "pr-"                      // a PR space's folder, pr-<repo>-<n>
-	askspaceRevPrefix  = "review-"                  // a review space's folder, review-<key in lower case>
-	askspaceMainName   = "main"                     // the main space's folder
-	askspaceMarker     = ".workbench-askspace.json" // at a space's root: what the space is, which makes the folder one
-	askspaceKindPR     = "pr"
-	askspaceKindMain   = "main"
-	askspaceKindReview = "review"
-	askspaceRemote     = "origin"
-	askspaceMainRef    = "main"              // the branch a main space follows when origin's HEAD names none
-	askspacePRRefs     = "refs/workbench/pr" // a clone's PR heads, <askspacePRRefs>/<n>: refs no fetch of origin's branches updates or prunes
-	askspaceMerged     = "MERGED"            // gh's state of a merged pull request
-	maxAskspaceBody    = 16 << 10
-	maxAskspaceRepos   = 20
-	maxAskspacePRs     = 40       // pull requests of a review space
-	maxAskspaceSlug    = 60       // characters of a repo's name in a folder name
-	maxAskspaceTitle   = 200      // characters of a PR's title kept
-	maxAskspaceMarker  = 64 << 10 // bytes of a marker read
-	maxAskspacePR      = 999999999
-	askspaceGHTimeout  = 30 * time.Second
-	// askspaceGitTimeout bounds each git command: a fetch, or a checkout of a large repo.
-	askspaceGitTimeout = 3 * time.Minute
+	askspacePRPrefix  = "pr-"                      // a PR space's folder, pr-<repo>-<n>
+	askspaceMainName  = "main"                     // the main space's folder
+	askspaceMarker    = ".workbench-askspace.json" // at a space's root: what the space is, which makes the folder one
+	askspaceKindMain  = "main"
+	askspaceRemote    = "origin"
+	askspaceMainRef   = "main"              // the branch a main space follows when origin's HEAD names none
+	askspacePRRefs    = "refs/workbench/pr" // a clone's PR heads, <askspacePRRefs>/<n>: refs no fetch of origin's branches updates or prunes
+	askspaceMerged    = "MERGED"            // gh's state of a merged pull request
+	maxAskspaceBody   = 16 << 10
+	maxAskspaceRepos  = 20
+	maxAskspaceSlug   = 60       // characters of a repo's name in a folder name
+	maxAskspaceMarker = 64 << 10 // bytes of a marker read
+	maxAskspacePR     = 999999999
+	askspaceGHTimeout = 30 * time.Second
 )
 
 // The marker and the PR refs of the spaces made before the rename to Workbench, which are read,
@@ -225,14 +217,6 @@ type askspaceMark struct {
 	Trees     []askspaceTree     `json:"trees"`
 	Created   string             `json:"created"`
 	Refreshed string             `json:"refreshed,omitempty"`
-}
-
-// askspaceTree is a worktree of a space.
-type askspaceTree struct {
-	Name   string `json:"name"`   // the clone's folder name under <clones_dir>
-	Dir    string `json:"dir"`    // the worktree's folder in the space, the clone's name in kebab case
-	Branch string `json:"branch"` // the branch of origin it is compared with: the PR's base, the main space's default branch
-	Head   string `json:"head"`   // the commit Workbench put it at last
 }
 
 // askspaceResult is what became of a worktree a space asked for, as POST /api/askspaces answers.
@@ -543,19 +527,6 @@ func (a *askspaces) viewPR(ctx context.Context, t askspaceTarget) (askspaceGHPR,
 	return pr, nil
 }
 
-// askspaceLine is text on one line: its control characters and white space made single spaces, at
-// most n characters.
-func askspaceLine(s string, n int) string {
-	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)), " ")
-	r := []rune(s)
-	return string(r[:min(len(r), n)])
-}
-
 // ---- clones ----
 
 // clones are the main clones the ticket routes know, as Create Workspace offers them.
@@ -651,23 +622,6 @@ func askspaceDefaultBranch(ctx context.Context, clone string) string {
 		return b
 	}
 	return askspaceMainRef
-}
-
-// askspaceCommonDir is the git directory of the clone whose worktree dir is, "" for none.
-func askspaceCommonDir(ctx context.Context, dir string) string {
-	out, err := gitRead(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil || !filepath.IsAbs(out) {
-		return ""
-	}
-	return askspaceReal(out)
-}
-
-// askspaceReal is path with its symlinks resolved, as it is when it has none or does not exist.
-func askspaceReal(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	return filepath.Clean(path)
 }
 
 // ---- worktrees ----
@@ -1430,4 +1384,234 @@ func askspaceFail(w http.ResponseWriter, code int, err error) {
 		slog.Warn("request failed", "code", code, "error", err)
 	}
 	writeJSONCode(w, code, map[string]string{"error": err.Error()})
+}
+
+// prsOf are the numbers of the pull requests whose head the worktree in the folder dir of m was
+// fetched for: a PR space's PR, a review space's PR of that folder, none for the main space.
+func (m *askspaceMark) prsOf(dir string) []int {
+	switch m.Kind {
+	case askspaceKindPR:
+		if m.Number > 0 {
+			return []int{m.Number}
+		}
+	case askspaceKindReview:
+		for _, pr := range m.PRs {
+			if pr.Dir == dir && pr.Number > 0 {
+				return []int{pr.Number}
+			}
+		}
+	}
+	return nil
+}
+
+// putTree records where a review space's worktree was put: its entry by folder replaced, or added in
+// the folders' order, as two pull requests of one repo have worktrees of one clone.
+func (m *askspaceMark) putTree(t askspaceTree) {
+	if cur := m.treeAt(t.Dir); cur != nil {
+		*cur = t
+		return
+	}
+	m.Trees = append(m.Trees, t)
+	slices.SortFunc(m.Trees, func(x, y askspaceTree) int { return strings.Compare(x.Dir, y.Dir) })
+}
+
+// treeAt is the worktree of m in the folder dir, nil for none.
+func (m *askspaceMark) treeAt(dir string) *askspaceTree {
+	for i := range m.Trees {
+		if m.Trees[i].Dir == dir {
+			return &m.Trees[i]
+		}
+	}
+	return nil
+}
+
+// dir is the worktree folder of the pull request in a review space: <repo>-<n>.
+func (t askspaceTarget) dir() string { return askspaceSlug(t.repo) + "-" + strconv.Itoa(t.number) }
+
+// handleRunReviewer is POST /api/askspaces/review/run {path, cols, rows}: starts the reviewer of the
+// review space at path, a terminal session of the space running claude at its root on the review_prs
+// operation's message, named as a Claude session of the workspace is (<project>-<n>), and answers
+// {name}. 400 for a path that is no review space, 409 for one with no pull request yet, 500 when the
+// operation cannot word its message (its prompt file gone or wrong) or tmux fails, 503 without the
+// terminals.
+func (a *askspaces) handleRunReviewer(w http.ResponseWriter, r *http.Request) {
+	var in askspaceRun
+	if err := askspaceDecode(r, &in); err != nil {
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
+	root := filepath.Clean(in.Path)
+	mark, ok := askspaceRoot(a.s.cfg.spacesDir(), root)
+	if !filepath.IsAbs(in.Path) || !ok || mark.Kind != askspaceKindReview {
+		askspaceFail(w, http.StatusBadRequest, fmt.Errorf("%s is no review space", in.Path))
+		return
+	}
+	if len(mark.PRs) == 0 {
+		askspaceFail(w, http.StatusConflict, fmt.Errorf("%s holds no pull request to review yet", filepath.Base(root)))
+		return
+	}
+	msg, err := a.s.cfg.reviewPRsMessage(mark.Key, root, mark.Title, mark.PRs)
+	if err != nil {
+		askspaceFail(w, http.StatusInternalServerError, err)
+		return
+	}
+	o := a.ops()
+	if o == nil || o.term == nil {
+		askspaceFail(w, http.StatusServiceUnavailable, errors.New("the reviewer runs in a terminal, and this server has none"))
+		return
+	}
+	name, err := o.term.startClaude(root, msg, in.Cols, in.Rows)
+	if err != nil {
+		askspaceFail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]string{"name": name})
+}
+
+// openReview makes or refreshes the review space of ticket key with the pull requests urls: those it
+// holds already and those asked for, each read with gh, fetched into the clone of its repo and its
+// worktree put at its head, its marker entry recording its base and fork. Every repo must have its
+// clone before anything is fetched (404, or 409 for a clone of another repo). A PR that fails stays
+// out of the marker, its result saying why; a space made in the request none of whose worktrees was
+// placed is removed again (502). 503 while GitHub is off.
+func (a *askspaces) openReview(ctx context.Context, w http.ResponseWriter, spaces, rawKey string, urls []string) {
+	key, err := askspaceRevKey(rawKey)
+	if err != nil {
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
+	asked, err := askspaceRevTargets(urls)
+	if err != nil {
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
+	if !a.s.cfg.githubOn() {
+		askspaceFail(w, http.StatusServiceUnavailable, errGitHubOff)
+		return
+	}
+	name := askspaceRevName(key)
+	if !a.claim(name) {
+		askspaceFail(w, http.StatusConflict, fmt.Errorf("%s is being made, refreshed or removed", name))
+		return
+	}
+	defer a.release(name)
+	root := filepath.Join(spaces, name)
+	mark, exists, err := a.existing(spaces, root, askspaceKindReview)
+	if err == nil && exists && !strings.EqualFold(mark.Key, key) {
+		err = fmt.Errorf("%s is the review space of %s, not of %s", tildePath(root), mark.Key, key)
+	}
+	if err != nil {
+		askspaceFail(w, http.StatusConflict, err)
+		return
+	}
+	targets, err := askspaceRevAll(mark.PRs, asked)
+	if err != nil {
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
+	clones := make([]string, len(targets))
+	for i, t := range targets {
+		clone, code, err := a.cloneFor(ctx, t)
+		if err != nil {
+			askspaceFail(w, code, err)
+			return
+		}
+		clones[i] = clone
+	}
+	now := rfc3339(a.now())
+	if !exists {
+		mark = askspaceMark{Kind: askspaceKindReview, Key: key, Created: now, Trees: []askspaceTree{}}
+		if err := a.makeRoot(root, mark); err != nil {
+			askspaceFail(w, http.StatusBadGateway, err)
+			return
+		}
+	} else {
+		mark.Refreshed = now
+	}
+	results := make([]askspaceResult, 0, len(targets))
+	added := map[string]string{} // worktree → clone, of those this request added
+	placed := false
+	for i, t := range targets {
+		res, ok := a.placeReviewPR(ctx, &mark, root, clones[i], t)
+		if res.Outcome == askspaceAdded {
+			added[res.Path] = clones[i]
+		}
+		placed = placed || ok
+		results = append(results, res)
+	}
+	if !exists && !placed {
+		a.dropRoot(ctx, root, added)
+		askspaceFail(w, http.StatusBadGateway, fmt.Errorf("the review space was not made: %s", askspaceProblems(results)))
+		return
+	}
+	first := ""
+	if len(mark.PRs) > 0 {
+		first = mark.PRs[0].Title
+	}
+	if o := a.ops(); o != nil && jiraKeyRe.MatchString(key) {
+		mark.Title = cmp.Or(o.jira.knownSummary(key), mark.Title)
+	}
+	mark.Title = askspaceLine(cmp.Or(mark.Title, first), maxAskspaceTitle)
+	a.finish(w, root, mark, !exists, results)
+}
+
+// placeReviewPR reads pull request t, fetches it into clone and puts its worktree in the review space
+// at root at its head, as a PR space's (readPR, placeTree), recording it in mark: its entry in prs,
+// added once its worktree was placed and brought up to date with what gh and the fetch found whether
+// its worktree moved or was kept (one whose fetch failed keeps the entry it had), its head the commit
+// the worktree is at (a kept one's where it was put before), and its tree. ok reports a worktree at
+// the PR's head.
+func (a *askspaces) placeReviewPR(ctx context.Context, mark *askspaceMark, root, clone string, t askspaceTarget) (askspaceResult, bool) {
+	dir := filepath.Join(root, t.dir())
+	pr, head, fork, err := a.readPR(ctx, clone, t)
+	if err != nil {
+		return askspaceResult{Name: t.dir(), Path: dir, Outcome: askspaceFailed, Note: err.Error()}, false
+	}
+	was := ""
+	if cur := mark.treeAt(t.dir()); cur != nil {
+		was = cur.Head
+	}
+	res := a.placeTree(ctx, clone, dir, head, was)
+	res.Name = t.dir()
+	ok := res.Outcome == askspaceAdded || res.Outcome == askspaceMoved || res.Outcome == askspaceCurrent
+	i := slices.IndexFunc(mark.PRs, func(p askspaceReviewPR) bool { return p.Dir == t.dir() })
+	if !ok && i < 0 {
+		return res, false
+	}
+	entry := askspaceReviewPR{URL: t.url, Repo: t.slug(), Number: t.number, Title: pr.Title, State: pr.State,
+		Base: askspaceRemote + "/" + pr.BaseRefName, Fork: fork, Dir: t.dir(), Head: res.Head}
+	if pr.Author != nil {
+		entry.Author, entry.AuthorName = pr.Author.Login, pr.Author.Name
+	}
+	if !ok {
+		entry.Head = mark.PRs[i].Head // kept or failed: its worktree is where it was
+	}
+	if i < 0 {
+		mark.PRs = append(mark.PRs, entry)
+	} else {
+		mark.PRs[i] = entry
+	}
+	if ok {
+		mark.putTree(askspaceTree{Name: filepath.Base(clone), Dir: t.dir(), Branch: pr.BaseRefName, Head: res.Head})
+	}
+	return res, ok
+}
+
+// prRefHeld reports whether a space of spaces other than root holds a worktree of clone at pull
+// request n, a PR space or a review space, whose ref of the PR's head a clean up of root then leaves.
+func (a *askspaces) prRefHeld(spaces, root, clone string, n int) bool {
+	name := filepath.Base(clone)
+	for _, entry := range dirNames(spaces) {
+		other := filepath.Join(spaces, entry)
+		m, ok := askspaceRoot(spaces, other)
+		if other == root || !ok {
+			continue
+		}
+		for _, t := range m.Trees {
+			if t.Name == name && slices.Contains(m.prsOf(t.Dir), n) {
+				return true
+			}
+		}
+	}
+	return false
 }

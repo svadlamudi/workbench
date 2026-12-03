@@ -144,3 +144,6 @@ func inGitRepo(root, dir string) bool {
 	}
 	return false
 }
+
+// alwaysSkip are directories that are never descended into, ignored-files toggle or not.
+var alwaysSkip = map[string]bool{".git": true, "node_modules": true, ".cache": true}

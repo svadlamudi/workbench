@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -866,3 +867,67 @@ func originRepo(ctx context.Context, dir string) (string, bool) {
 	}
 	return "", false
 }
+
+// gitRead runs a read-only git command in dir, without optional locks, so that a status never
+// rewrites the index of a checkout someone works in, and with git's hooks off (gitNoHooks), as a
+// diff refreshes the index all the same.
+func gitRead(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", gitNoHooks, "-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// writeScopeOf is whose card a write's context applies; the board's for a context that names none.
+func writeScopeOf(ctx context.Context) writeScope {
+	s, _ := ctx.Value(writeScopeKey{}).(writeScope)
+	return s
+}
+
+// readyMove is what Ready for review did with the ticket of the pull request it marked (readyTicket):
+// its key, its status on the board after it, its other open PRs still drafts, which hold it back,
+// whether the user chose to leave its issue as it is, its issue's walk to the review status, or why
+// the ticket could not move, and text, all that in words for the toast.
+type readyMove struct {
+	Key    string     `json:"key"`
+	Status string     `json:"status"`
+	Drafts []string   `json:"drafts,omitempty"`
+	Leave  bool       `json:"leave,omitempty"`
+	Error  string     `json:"error,omitempty"`
+	Jira   *mergeStep `json:"jira,omitempty"`
+	Text   string     `json:"text,omitempty"`
+
+	goal string // the review status its issue walked to
+}
+
+// words says what Ready for review did with the ticket, following its own words: " · Jira: In
+// Progress → In Review", or why its issue did not move.
+func (m *readyMove) words() string {
+	switch {
+	case len(m.Drafts) > 0:
+		return fmt.Sprintf(" · %s waits for %s, still a draft, before Jira moves", m.Key, andList(m.Drafts))
+	case m.Error != "":
+		return fmt.Sprintf(" · %s did not move: %s", m.Key, strings.TrimRight(m.Error, ". "))
+	case m.Leave:
+		return " · Jira left as it is, as you chose"
+	case m.Jira == nil:
+		return ""
+	case !m.Jira.ok():
+		return fmt.Sprintf(" · Jira could not move %s to %s: %s", m.Key, m.goal, strings.TrimRight(m.Jira.Output, ". "))
+	case len(m.Jira.Statuses) > 1:
+		return " · Jira: " + strings.Join(m.Jira.Statuses, " → ")
+	}
+	return " · Jira: " + m.Jira.Output
+}
+
+// writeScope is whose card a write applies: a workspace's, at root, or the board's or the Today page's
+// (workspace false), which write to any repo Workbench knows; or, with tab, no card's but a click on
+// the PRs tab of the workspace at root, which writes to any repo Workbench knows and to the
+// workspace's own (ghthread.go, reviewgithub.go).
+type writeScope struct {
+	workspace bool
+	root      string
+	tab       bool
+}
+
+const inboxHost = "github.com"

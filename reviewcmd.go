@@ -43,9 +43,7 @@ import (
 )
 
 const (
-	reviewCmdName    = "review"
 	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]] [--delete <id>[,<id>...] | --delete all] [--round <N> --outcome <file or ->] [--rounds]"
-	reviewCmdAuthor  = "reviewer"      // --author's default
 	reviewCmdTimeout = 5 * time.Minute // of a whole run: a submit waits for the workspace's first index
 	reviewCmdInput   = 4 << 20         // of --comments and --summary-file
 )

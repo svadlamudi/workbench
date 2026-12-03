@@ -51,8 +51,6 @@ const (
 	attachHashLen   = 32       // hex digits of the sha256 naming a kept image
 	attachSniffLen  = 512      // the first bytes http.DetectContentType reads
 	attachURLPrefix = "/api/attachments/"
-	// attachmentsFolder holds the images kept, in docs_dir and in a ticket space's docs folder.
-	attachmentsFolder = "attachments"
 	// attachIgnore is the attachments folder's .gitignore, which keeps everything in the folder out of
 	// git, itself included.
 	attachIgnore = "*\n"

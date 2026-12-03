@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -32,7 +30,6 @@ import (
 const (
 	dashDays    = 30 // done tickets completed within this many days are listed
 	dashMaxDays = 3650
-	dashTimeout = 5 * time.Second // for a request's tmux and ps calls
 	reviewStale = 72 * time.Hour  // in review with no activity for this long
 	quietOutput = 5 * time.Second // a codex pane that printed nothing for this long counts as idle
 	// launchWait is how long a claude may take to register. One that has not by then is stopped at a
@@ -47,44 +44,17 @@ const (
 )
 
 // Session states, the most urgent first.
-const (
-	dashWaiting  = "waiting"
-	dashWorking  = "working"
-	dashStarting = "starting"
-	dashIdle     = "idle"
-	dashExited   = "exited"
-)
+const ()
 
 // detailCheckTerminal is the detail of a claude waiting at a prompt only its terminal shows.
 const detailCheckTerminal = "check the terminal"
 
-// noTicketPrefix starts the key of work tracked with no Jira issue, nt-<slug>, as the ticket tool
-// names it too. Its brief, <docs_dir>/<key>-brief.md, stands in for the issue.
-const noTicketPrefix = "nt-"
-
-// maxNoTicketKey leaves room for a ticket key's session names in tmux's 64 characters: <key>-<n>
-// with n of up to six digits, and <key>-claude as they were before. Jira keys keep to it too.
-const maxNoTicketKey = 64 - len("-999999")
-
-var (
-	noTicketKeyRe = regexp.MustCompile(`^nt-[a-z0-9]+(?:-[a-z0-9]+)*$`)
-	// jiraShapedNT is the nt- keys a case-insensitive file system or a Jira-key match takes for the
-	// Jira issue NT-<n>.
-	jiraShapedNT = regexp.MustCompile(`^nt-[0-9]+$`)
-)
-
-// isNoTicketKey reports a no-ticket key: nt- and a kebab-case slug, in lower case, short enough to
-// name its session, and never Jira-shaped (nt-2026 reads as NT-2026).
-func isNoTicketKey(key string) bool {
-	return len(key) <= maxNoTicketKey && noTicketKeyRe.MatchString(key) && !jiraShapedNT.MatchString(key)
-}
+var ()
 
 var (
 	dashRank       = map[string]int{dashWaiting: 0, dashWorking: 1, dashStarting: 2, dashIdle: 3, dashExited: 4}
-	dashKeyRe      = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-[0-9]+\b`)
 	dashWorktreeRe = regexp.MustCompile(`/\.claude/worktrees/([A-Z][A-Z0-9]+-[0-9]+)(?:/|$)`)
 	dashShells     = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "dash": true, "ksh": true, "tcsh": true, "csh": true, "login": true}
-	dashShellSafe  = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 )
 
 type dashPayload struct {
@@ -102,66 +72,6 @@ type dashPayload struct {
 	Epics        []*dashEpic            `json:"epics"`        // the epics of the tickets and To Do issues; null before Jira's hierarchy was read
 	SessionBoard map[string]sessionMark `json:"sessionBoard"` // the sessions of no ticket parked or dismissed, by id; null where the server keeps none
 	CleaningUp   []string               `json:"cleaningUp"`   // the tickets a run of the Board's Clean up has yet to finish, sorted; empty without a ticket tool
-}
-
-// sessionMark is what the board did with a session of no ticket: parked or dismissed it, and when.
-type sessionMark struct {
-	State string `json:"state"` // parked or dismissed
-	At    string `json:"at"`
-}
-
-// dashSession is a Claude session, or another terminal of the tmux server.
-type dashSession struct {
-	ID         string          `json:"id"`                   // the transcript id; "tmux:<session>" for other terminals
-	RuntimeID  string          `json:"runtimeId,omitempty"`  // the process's own id, when it differs (after --resume)
-	Agent      string          `json:"agent"`                // claude, codex or shell
-	Ticket     string          `json:"ticket,omitempty"`     // the ticket key
-	TicketFrom string          `json:"ticketFrom,omitempty"` // ledger, tmux or inferred
-	Workspace  string          `json:"workspace,omitempty"`  // the workspace path it works for
-	State      string          `json:"state"`                // waiting, working, starting, idle or exited
-	Detail     string          `json:"detail,omitempty"`
-	Since      string          `json:"since,omitempty"`
-	LastActive string          `json:"lastActive,omitempty"`
-	PID        int             `json:"pid,omitempty"`
-	Name       string          `json:"name,omitempty"`
-	CWD        string          `json:"cwd,omitempty"`
-	Kind       string          `json:"kind,omitempty"`   // the registry's interactive or bg
-	Status     string          `json:"status,omitempty"` // the registry's busy, shell, idle or waiting
-	WaitingFor string          `json:"waitingFor,omitempty"`
-	Version    string          `json:"version,omitempty"`
-	Transcript *transcriptInfo `json:"transcript,omitempty"`
-	Tmux       *tmuxPane       `json:"tmux,omitempty"`
-	Host       *sessionHost    `json:"host,omitempty"`   // where a live claude outside the terminals runs
-	Resume     string          `json:"resume,omitempty"` // the command resuming an exited Claude session
-	Attach     string          `json:"attach,omitempty"` // the command attaching a terminal to its tmux session
-
-	lastActive time.Time
-}
-
-// tmuxPane is a pane of the terminals' tmux server, with the session tags Workbench sets.
-type tmuxPane struct {
-	Socket        string `json:"socket"`
-	Session       string `json:"session"`
-	PaneID        string `json:"paneId"`
-	Workspace     string `json:"workspace,omitempty"`     // @cb_workspace
-	Ticket        string `json:"ticket,omitempty"`        // @cb_ticket
-	Kind          string `json:"kind,omitempty"`          // @cb_kind: shell, claude or codex
-	Role          string `json:"role,omitempty"`          // @cb_role: ticket or adhoc
-	ClaudeSession string `json:"claudeSession,omitempty"` // @cb_claude_session, the launch's transcript id
-	PanePID       int    `json:"panePid"`
-	Command       string `json:"command"`
-	CWD           string `json:"cwd,omitempty"`
-	Title         string `json:"title"`
-	Dead          bool   `json:"dead"`
-	DeadStatus    *int   `json:"deadStatus,omitempty"`
-	DeadSignal    *int   `json:"deadSignal,omitempty"`
-	DeadTime      int64  `json:"deadTime,omitempty"`
-	Bell          bool   `json:"bell"`
-	Activity      int64  `json:"activity"` // the window's last output, unix seconds
-	Attached      int    `json:"attached"`
-	Created       int64  `json:"created,omitempty"`
-
-	active bool // the active pane of its session's active window
 }
 
 type dashTicket struct {
@@ -290,19 +200,6 @@ type mergedIssue struct {
 	Error    string   `json:"error,omitempty"`
 }
 
-// mergeNote is what the refresh keeps of a ticket in a lane Jira follows whose issue it is to take to
-// the lane's status (ticketmerge.go), and when: that the user moved the ticket to the lane leaving
-// Jira as it is, as the refresh then leaves it too; that Jira had the issue at that status, or past
-// it, since the ticket got there (reached), so that the refresh leaves to Jira an issue moved back
-// from there; else how many of its tries failed in a row, and why the last did.
-type mergeNote struct {
-	Leave   bool   `json:"leave,omitempty"`
-	Reached bool   `json:"reached,omitempty"`
-	Tries   int    `json:"tries,omitempty"`
-	Error   string `json:"error,omitempty"`
-	At      string `json:"at"`
-}
-
 // jiraMergeNote is a merged ticket's merge note as the board shows it, with whether the next refresh
 // tries its issue again.
 type jiraMergeNote struct {
@@ -343,34 +240,8 @@ type ticketLocal struct {
 	Branches  []string `json:"branches"` // repo:branch
 }
 
-// jiraTodo is the To Do lane (jira.go): the Jira issues jira_todo_jql finds that are not on the
-// board, as last fetched, and how the last fetch went.
-type jiraTodo struct {
-	Checked string      `json:"checked"` // when the issues were fetched; "" before a fetch succeeded
-	OK      bool        `json:"ok"`      // the last fetch succeeded
-	Error   string      `json:"error"`   // why it failed
-	Issues  []todoIssue `json:"issues"`
-}
-
-type todoIssue struct {
-	Key      string       `json:"key"`
-	Summary  string       `json:"summary"`
-	Status   string       `json:"status"`
-	Category string       `json:"category"` // new or indeterminate
-	Priority string       `json:"priority"`
-	Type     string       `json:"type"`
-	Created  string       `json:"created"` // when it was opened, which What's getting old? ages a To Do issue from
-	Updated  string       `json:"updated"`
-	URL      string       `json:"url"`
-	Parent   *issueParent `json:"parent"`
-}
-
 // The categories of Jira's statuses that the routes go by, as statusCategory.key names them.
-const (
-	categoryNew        = "new"
-	categoryInProgress = "indeterminate" // In Progress, in review among them
-	categoryDone       = "done"
-)
+const ()
 
 // untrackedWork is the Jira work the board does not track, which its chip lists: the To Do lane's
 // issues that Jira has in progress, from the fetch that read the lane, so that the two agree.
@@ -400,49 +271,6 @@ func untrackedIn(todo *jiraTodo, epics []*dashEpic, w workflow) *untrackedWork {
 	return u
 }
 
-// issueParent is the issue above a ticket or an issue in Jira (epics.go): its epic, or a sub-task's
-// story or task, with the epic of that one.
-type issueParent struct {
-	Key     string   `json:"key"`
-	Summary string   `json:"summary"`
-	Type    string   `json:"type"` // its issue type's name
-	Epic    *epicRef `json:"epic"` // the parent's own epic, when the parent is no epic; null for none
-}
-
-type epicRef struct {
-	Key     string `json:"key"`
-	Summary string `json:"summary"`
-}
-
-// dashEpic is an epic of the board's tickets or To Do issues, or a To Do issue that is one, with its
-// open children once they were fetched (only so many epics' are).
-type dashEpic struct {
-	Key      string      `json:"key"`
-	Summary  string      `json:"summary"`
-	Status   string      `json:"status"`
-	Category string      `json:"category"`
-	URL      string      `json:"url"`
-	Children []epicChild `json:"children"` // the open ones, in rank order
-	Total    int         `json:"total"`    // its children, open and done
-	Done     int         `json:"done"`
-	Fetched  string      `json:"fetched"`         // when its children were fetched; "" when they were not
-	Error    string      `json:"error,omitempty"` // why the last fetch of them failed; what it fetched before stays
-}
-
-type epicChild struct {
-	Key      string       `json:"key"`
-	Summary  string       `json:"summary"`
-	Status   string       `json:"status"`
-	Category string       `json:"category"`
-	Type     string       `json:"type"`
-	Assignee string       `json:"assignee"`          // the display name; "" when unassigned
-	Account  string       `json:"account,omitempty"` // the assignee's account ID
-	Mine     *bool        `json:"mine,omitempty"`    // assigned to you (mineOf); left out while that cannot be told
-	URL      string       `json:"url"`
-	OnBoard  bool         `json:"onBoard"`
-	Parent   *issueParent `json:"parent"`
-}
-
 // ticketExtras is what the ticket routes add to the payload. ticketExtrasOf finds a server's; there
 // are none where terminals are off, or on systems without them.
 type ticketExtras interface {
@@ -461,57 +289,7 @@ type ticketExtras interface {
 	cleaningUp() []string          // the tickets a run of the Board's Clean up has yet to finish, sorted
 }
 
-// devEnvNotice is what the ticket routes type into each of a ticket's Claude sessions in the terminals
-// about the dev env's lock (devenv.go): that the user took the lock from the ticket (revoke), or that the
-// lock was handed to it while its wait was not running (nudge); queued while a session cannot take it,
-// then delivered, or dropped once it no longer applies. A nudge no session in the terminals could be
-// told is kept too, with no session, saying why (none).
-type devEnvNotice struct {
-	Kind    string `json:"kind"`    // revoke or nudge
-	Ticket  string `json:"ticket"`  // the ticket the lock was taken from, or handed to
-	Session string `json:"session"` // the tmux session it goes to; "" for a nudge none could be told
-	State   string `json:"state"`   // queued, delivered, failed, dropped, or none
-	Detail  string `json:"detail"`  // why it waits, how it went or why it was dropped, in words
-	At      string `json:"at"`      // when the lock was revoked, or handed over (the lock's since)
-	Updated string `json:"updated"` // when it last changed
-	Text    string `json:"text"`    // the notice typed (revokeText, nudgeText), for the user to give a session that could not be told
-}
-
 var ticketExtrasOf = func(*server) ticketExtras { return nil }
-
-// reviewSummary sums up a workspace's review (reviews.go) for its ticket's card: the round being
-// drafted, its open comments (drafts and those sent, unresolved), drafts and outdated ones, the
-// verdict of the last round sent and when, whether it approved part of the work, and the rounds
-// queued to reach the agent.
-type reviewSummary struct {
-	Round      int    `json:"round"`
-	Open       int    `json:"open"`
-	Drafts     int    `json:"drafts"`
-	Outdated   int    `json:"outdated"`
-	Verdict    string `json:"verdict"`              // changes or approved; "" before a round was sent
-	Submitted  string `json:"submitted"`            // when the last round was sent
-	Partial    bool   `json:"partial,omitempty"`    // the last round approved part of the work, its scope
-	Queued     []int  `json:"queued,omitempty"`     // the rounds queued, oldest first
-	QueueError string `json:"queueError,omitempty"` // why the oldest of them failed to go out last
-}
-
-// reviewNotes is what the reviews of a server tell others and hear from them. reviewsOf finds a
-// server's; there are none where terminals are off, or on systems without them.
-type reviewNotes interface {
-	summary(workspace string) *reviewSummary // nil without a review
-	edited(root, path string)                // the reviewer saved path, a file of the project at root
-}
-
-var reviewsOf = func(*server) reviewNotes { return nil }
-
-// walkNotes is what the walkthroughs of a server tell its dashboard of a ticket awaiting review
-// (walkticket.go). walkNotesOf finds a server's; there are none where terminals are off, or on
-// systems without them.
-type walkNotes interface {
-	note(project string) string // how the walkthrough of the project's changes stands: ready, writing or ""
-}
-
-var walkNotesOf = func(*server) walkNotes { return nil }
 
 // noteReviewEdit tells a server's reviews that a save wrote path in the project at root, so that
 // the next review round names it among the reviewer's own edits.
@@ -520,20 +298,6 @@ func noteReviewEdit(s *server, root, path string) {
 		rv.edited(root, path)
 	}
 }
-
-// claudeTaggerOf finds how a server points a Claude session's @cb_claude_session at another
-// conversation: through the terminals' tmux helper, where there are terminals; nil elsewhere.
-var claudeTaggerOf = func(*server) func(session, id string) error { return nil }
-
-// sessionMarks is where a server keeps the sessions the board parked or dismissed (sessionboard.go).
-// sync hears of the sessions a build lists, whole when no source of them failed, and answers the
-// marks as of then: those of the sessions that showed activity since are dropped. sessionMarksOf
-// finds a server's; there are none where terminals are off, or on systems without them.
-type sessionMarks interface {
-	sync(sessions []*dashSession, whole bool, now time.Time) map[string]sessionMark
-}
-
-var sessionMarksOf = func(*server) sessionMarks { return nil }
 
 func init() { routeRegistrars = append(routeRegistrars, registerDashboard) }
 
@@ -832,22 +596,6 @@ func (b *dashBuild) launchTimes(panes []*tmuxPane) map[int]time.Time {
 	return b.started(b.ctx, pids, b.now)
 }
 
-// panesBySession picks one pane per tmux session: the active pane of its active window.
-func panesBySession(panes []tmuxPane) []*tmuxPane {
-	var out []*tmuxPane
-	at := map[string]int{}
-	for i := range panes {
-		p := &panes[i]
-		if j, ok := at[p.Session]; !ok {
-			at[p.Session] = len(out)
-			out = append(out, p)
-		} else if p.active && !out[j].active {
-			out[j] = p
-		}
-	}
-	return out
-}
-
 // liveSession is a live Claude process, in its pane of the terminals or elsewhere. Its state is the
 // registry's, or its screen's where the registry's entry is stale (shown), since its transcript's
 // last turn then.
@@ -931,14 +679,6 @@ func (b *dashBuild) paneSession(pane *tmuxPane) *dashSession {
 	return s
 }
 
-func (s *dashSession) setTimes(since time.Time, ti *transcriptInfo) {
-	s.Since, s.lastActive = rfc3339(since), since
-	if ti != nil && ti.mtime.After(s.lastActive) {
-		s.lastActive = ti.mtime
-	}
-	s.LastActive = rfc3339(s.lastActive)
-}
-
 // claudeState folds a live process's registry entry (on the board, with the status its screen shows
 // where the entry is stale: dashBuild.shown) and transcript into a state. The entry's status is
 // authoritative; the transcript and the ticket hook only say why a busy session is busy.
@@ -1004,18 +744,6 @@ func paneState(pane *tmuxPane, ti *transcriptInfo, now, launched time.Time) (sta
 	return dashWorking, "running " + pane.Command
 }
 
-// paneAgent is what Workbench started in a pane, by its tags: claude (a ticket session runs claude),
-// codex or shell.
-func paneAgent(p *tmuxPane) string {
-	switch {
-	case p.Kind == "claude" || p.Kind == "ticket" || p.Kind == "" && p.Role == "ticket":
-		return "claude"
-	case p.Kind == "":
-		return "shell"
-	}
-	return p.Kind
-}
-
 // transcriptOnlyState reads a state off the transcript alone. A tool_use without a result can also
 // be an open permission prompt; only the registry can tell.
 func transcriptOnlyState(ti *transcriptInfo) (state, detail string) {
@@ -1052,13 +780,6 @@ func backgroundWork(workflows, agents int) string {
 		parts = append(parts, countNoun(agents, "agent"))
 	}
 	return strings.Join(parts, ", ")
-}
-
-func countNoun(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // assign names the session's ticket and workspace.
@@ -1474,32 +1195,6 @@ func prNumber(url string) int {
 
 // ---- tmux ----
 
-// tmuxPaneFields are read for every pane, joined by \x1f, which tmux prints raw and strips from pane
-// titles.
-var tmuxPaneFields = []string{"session_name", "pane_id", "pane_pid", "pane_current_command",
-	"pane_current_path", "pane_title", "pane_dead", "pane_dead_status", "pane_dead_signal", "pane_dead_time",
-	"window_bell_flag", "window_activity", "session_attached", "session_created", "window_active", "pane_active",
-	"@cb_workspace", "@cb_ticket", "@cb_kind", "@cb_role", "@cb_claude_session"}
-
-// listTmuxPanes lists every pane of the tmux server on socket with one list-panes call; no server
-// means no panes. It never starts a server. -u keeps tmux from replacing non-ASCII in titles with '_'
-// when the locale is not UTF-8, as under launchd.
-func listTmuxPanes(ctx context.Context, socket string) ([]tmuxPane, error) {
-	format := "#{" + strings.Join(tmuxPaneFields, "}\x1f#{") + "}"
-	cmd := tmuxClientCmd(ctx, socket, "list-panes", "-a", "-F", format)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, msg)
-	}
-	return parseTmuxPanes(socket, string(out)), nil
-}
-
 // captureTmuxPane reads the screen of a pane of the tmux server on socket (screenCapture).
 func captureTmuxPane(ctx context.Context, socket, paneID string) (string, error) {
 	cmd := tmuxClientCmd(ctx, socket, screenCapture(paneID)...)
@@ -1510,21 +1205,6 @@ func captureTmuxPane(ctx context.Context, socket, paneID string) (string, error)
 		return "", fmt.Errorf("tmux capture-pane: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil
-}
-
-// tmuxClientCmd is the tmux command args for the server on socket, with -u and tmuxClientEnv. It runs
-// the terminals' tmux (findTmux), which a PATH without Homebrew's, as launchd's may be, still finds;
-// with none found, a bare tmux, which fails as a missing tmux does.
-func tmuxClientCmd(ctx context.Context, socket string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, cmp.Or(findTmux(), "tmux"), append([]string{"-u", "-L", socket}, args...)...)
-	cmd.Env = tmuxClientEnv()
-	return cmd
-}
-
-// tmuxClientEnv is the environment minus TMUX*, so a Workbench started inside tmux still finds the
-// socket by its -L name in the default socket dir, where the terminals' server lives.
-func tmuxClientEnv() []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "TMUX") })
 }
 
 func parseTmuxPanes(socket, out string) []tmuxPane {
@@ -1561,80 +1241,7 @@ func attachHint(socket, session string) string {
 	return "tmux -L " + dashQuote(socket) + " attach -t " + dashQuote("="+session)
 }
 
-func dashQuote(s string) string {
-	if dashShellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // ---- helpers ----
-
-// fileCache keeps the last good parse of small files other programs rewrite in place. An unchanged
-// size and mtime reuse the parse; a file that fails to parse (caught mid-write) keeps its previous
-// value until it parses again.
-type fileCache[T any] struct {
-	m map[string]*cachedFile[T]
-}
-
-type cachedFile[T any] struct {
-	size  int64
-	mtime time.Time
-	val   T
-	used  bool
-}
-
-func (c *fileCache[T]) load(path string, decode func([]byte) (T, error)) (T, bool) {
-	var zero T
-	fi, err := os.Stat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		delete(c.m, path)
-		return zero, false
-	}
-	if c.m == nil {
-		c.m = map[string]*cachedFile[T]{}
-	}
-	e := c.m[path]
-	if e != nil && e.size == fi.Size() && e.mtime.Equal(fi.ModTime()) {
-		e.used = true
-		return e.val, true
-	}
-	data, err := os.ReadFile(path)
-	if err == nil {
-		var v T
-		if v, err = decode(data); err == nil {
-			c.m[path] = &cachedFile[T]{size: fi.Size(), mtime: fi.ModTime(), val: v, used: true}
-			return v, true
-		}
-	}
-	if e != nil {
-		e.used = true
-		return e.val, true
-	}
-	return zero, false
-}
-
-// sweep forgets the files not loaded since the last sweep.
-func (c *fileCache[T]) sweep() {
-	for path, e := range c.m {
-		if !e.used {
-			delete(c.m, path)
-		}
-		e.used = false
-	}
-}
-
-// decodeLoose parses JSON into a T. A field of an unexpected type is left empty instead of failing
-// the whole value, so a file written by a newer Claude or ticket CLI still reads.
-func decodeLoose[T any](data []byte) (T, error) {
-	var v T
-	err := json.Unmarshal(data, &v)
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
-		err = nil
-	}
-	return v, err
-}
 
 func runtimeOf(ti *transcriptInfo, id string) string {
 	if ti == nil || ti.RuntimeID == id {
@@ -1651,30 +1258,11 @@ func atoiPtr(s string) *int {
 	return &n
 }
 
-func msTime(ms int64) time.Time {
-	if ms <= 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(ms)
-}
-
 func secTime(sec int64) time.Time {
 	if sec <= 0 {
 		return time.Time{}
 	}
 	return time.Unix(sec, 0)
-}
-
-func parseRFC3339(s string) time.Time {
-	t, _ := time.Parse(time.RFC3339, s)
-	return t
-}
-
-func rfc3339(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }
 
 func laterOf(a, b time.Time) time.Time {

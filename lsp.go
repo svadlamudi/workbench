@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -762,4 +764,15 @@ func uriToPath(uri string) string {
 		return strings.TrimPrefix(uri, "file://")
 	}
 	return u.Path
+}
+
+// contentHash identifies a file's content exactly: the base a save names.
+func contentHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+type fileStat struct {
+	mtime time.Time
+	size  int64
 }

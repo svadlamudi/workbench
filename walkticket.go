@@ -344,19 +344,6 @@ func walkDone(j *walkJob) walkEvent {
 	}
 }
 
-// projectAt is the server's project at path, nil without one, and whether the user removed the
-// discovered project there from the list.
-func (s *server) projectAt(path string) (p *project, hidden bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, p := range s.projects {
-		if p.cfg.Path == path {
-			return p, false
-		}
-	}
-	return nil, slices.Contains(s.cfg.Hidden, path)
-}
-
 // ---- the card's note
 
 // walkSeen is a project's change set's fingerprint as computed last, when, and whether it is being

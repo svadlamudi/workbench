@@ -81,7 +81,6 @@ const (
 	maxJiraFieldValue = 2 << 10  // bytes of a custom field's value, as JSON
 	maxJiraFieldDepth = 4        // arrays and objects nested in a custom field's value
 	maxStoryPoints    = 1000
-	maxWriteBody      = 1 << 20 // bytes of a write route's JSON body, its texts' escapes and all
 )
 
 // The values of an assignee, a team, a parent, a due date and a sprint that are no name: yourself,
@@ -127,52 +126,9 @@ func (j *jiraOps) writeRoutes(mux *http.ServeMux) {
 
 // ---- requests
 
-// writeAction is the action a write's request may name, as the card's proposal carries it.
-type writeAction struct {
-	Action string `json:"action"`
-}
-
-func (a writeAction) actionName() string { return a.Action }
-
-// writeFailed is a write's refusal, or its failure: the issue it names, when it names one, and why.
-type writeFailed struct {
-	Key   string `json:"key,omitempty"`
-	Error string `json:"error"`
-}
-
 // writeFailure answers a write refused before its card was claimed.
 func writeFailure(w http.ResponseWriter, code int, key string, err error) {
 	writeJSONCode(w, code, writeFailed{Key: key, Error: err.Error()})
-}
-
-// writeLine checks a one-line text a write sends, name naming it: UTF-8 with no control characters,
-// of 1 to max characters once its runs of white space are single spaces, which it answers.
-func writeLine(name, s string, max int) (string, error) {
-	if !utf8.ValidString(s) || hasControlChar(s) {
-		return "", fmt.Errorf("%s must be one line of text", name)
-	}
-	s = strings.Join(strings.Fields(s), " ")
-	switch n := utf8.RuneCountInString(s); {
-	case n == 0:
-		return "", fmt.Errorf("%s is empty", name)
-	case n > max:
-		return "", fmt.Errorf("%s is %d characters, at most %d", name, n, max)
-	}
-	return s, nil
-}
-
-// writeText checks a text a write sends as it is, name naming it: UTF-8 with no NULs, not blank, of
-// at most max bytes.
-func writeText(name, s string, max int) error {
-	switch {
-	case !utf8.ValidString(s) || strings.ContainsRune(s, 0):
-		return fmt.Errorf("%s must be UTF-8 text without NULs", name)
-	case strings.TrimSpace(s) == "":
-		return fmt.Errorf("%s is empty", name)
-	case len(s) > max:
-		return fmt.Errorf("%s is %d bytes, at most %d", name, len(s), max)
-	}
-	return nil
 }
 
 // jiraKey checks an issue's key, name naming it: Workbench's Jira key pattern, as it is; its errors
@@ -881,14 +837,6 @@ func (req jiraUpdateRequest) check(cfg *config, name func(kind, id string) strin
 		return u, errors.New("nothing to change: name at least one field besides key")
 	}
 	return u, nil
-}
-
-// labelsWords words labels added (+) or removed (−): "+ label ui", "− labels wip, old".
-func labelsWords(sign string, labels []string) string {
-	if len(labels) == 1 {
-		return sign + " label " + labels[0]
-	}
-	return sign + " labels " + strings.Join(labels, ", ")
 }
 
 // jiraUpdated is POST /api/jira/update's answer: the issue and the fields changed.

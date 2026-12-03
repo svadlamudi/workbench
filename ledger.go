@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,18 +35,7 @@ const (
 )
 
 // The ledger statuses, in the board's order.
-const (
-	statusTodo           = "todo" // not started, or back in the backlog
-	statusResearch       = "research"
-	statusImplementing   = "implementing"
-	statusVerifying      = "verifying"
-	statusAwaitingReview = "awaiting-review"
-	statusPROpen         = "pr-open" // draft PRs open
-	statusInReview       = "in-review"
-	statusMerged         = "merged"
-	statusDone           = "done"
-	statusParked         = "parked"
-)
+const ()
 
 // ledgerReviewPartial is a ticket's review while Workbench approved part of its change: the approval's
 // draft-PR step sets it, then opens the draft PRs of that part, and `ticket board --refresh` leaves the
@@ -438,16 +426,6 @@ func (l *ledger) hook(dir, key string, now time.Time) hookState {
 // status (boardColumn): the ledger keeps it merged, and nothing of it is written to Jira.
 const columnStaging = "staging"
 
-// boardColumn is a ticket's board column: its status's (ticketColumn), but staging for a merged one
-// whose issue Jira had in the workflow's staged status as the board last read it: the ledger's
-// jira_sync, or what a move read since (withReads).
-func boardColumn(t ledgerTicket, w workflow) string {
-	if t.Status == statusMerged && t.JiraSync != nil && w.isStaged(t.JiraSync.Status) {
-		return columnStaging
-	}
-	return ticketColumn(t.Status)
-}
-
 // ticketColumn is the board column of a ledger status. awaiting-review has a column of its own, as in
 // `ticket board`: the ticket session finished, and its hand-off waits for the user's review.
 // Statuses the board does not know count as in progress.
@@ -465,35 +443,6 @@ func ticketColumn(status string) string {
 		return "done"
 	}
 	return "in-progress"
-}
-
-// jiraMismatch says where Jira and the board disagree, by the rules of `ticket board`. A merged or
-// done ticket is in step with an issue Jira has done, in the workflow's merged status or past it
-// (inStep).
-func jiraMismatch(t ledgerTicket, w workflow) string {
-	j := t.JiraSync
-	if j == nil {
-		return ""
-	}
-	finished := ticketColumn(t.Status) == "done"
-	switch {
-	case j.Category == "done" && !finished:
-		on := ""
-		if j.Resolved != "" {
-			on = " on " + j.Resolved
-		}
-		return fmt.Sprintf("Jira %s%s, board says %s", j.Status, on, t.Status)
-	case finished && j.Category != "done" && !w.inStep(j.Status, j.Category):
-		return fmt.Sprintf("board %s, Jira still %s", t.Status, j.Status)
-	case (t.Status == statusTodo || t.Status == statusParked) && j.Category == "indeterminate":
-		return "board " + t.Status + ", Jira " + j.Status
-	}
-	return ""
-}
-
-// safeKey reports whether a ticket key can name a file or directory without leaving its dir.
-func safeKey(key string) bool {
-	return key != "" && key != "." && key != ".." && !strings.ContainsAny(key, "/\\\x00")
 }
 
 func firstLine(data []byte) (string, error) {
@@ -518,3 +467,96 @@ func firstFinding(data []byte) (string, error) {
 	}
 	return textSnippet(heading), nil
 }
+
+// stackIsDir reports whether path is a folder, through a link too.
+func stackIsDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
+// stackKeyName reports whether a folder name can be a ticket's whose stack sits beside it: a name of
+// its own, not hidden.
+func stackKeyName(key string) bool {
+	return key != "" && !strings.HasPrefix(key, ".")
+}
+
+// stackOf says whether path, a project's path or anything under it, is in a stack group,
+// <spaces>/<KEY>-stack/<group>[/...], while the ticket's space, <spaces>/<KEY>, is a folder: without
+// it the stack's folder is a workspace of its own and has no groups. Paths are taken as written.
+func stackOf(spaces, path string) (st stackRef, ok bool) {
+	if !filepath.IsAbs(spaces) || !filepath.IsAbs(path) {
+		return stackRef{}, false
+	}
+	spaces = filepath.Clean(spaces)
+	rel, err := filepath.Rel(spaces, filepath.Clean(path))
+	if err != nil || !filepath.IsLocal(rel) {
+		return stackRef{}, false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 2 {
+		return stackRef{}, false
+	}
+	key, isStack := strings.CutSuffix(parts[0], stackSuffix)
+	if !isStack || !stackKeyName(key) || strings.HasPrefix(parts[1], ".") || !stackIsDir(filepath.Join(spaces, key)) {
+		return stackRef{}, false
+	}
+	return stackRef{Key: key, Parent: filepath.Join(spaces, key), Group: parts[1], Path: filepath.Join(spaces, parts[0], parts[1])}, true
+}
+
+// stackTicketPath is path, or for a path in a ticket's stack, <spaces>/<KEY>-stack or anything under
+// it while <spaces>/<KEY> is a folder, the ticket's space: what the code that tells a path's ticket by
+// the space it is in takes, so that a stack group's sessions, reviews and prompts are its ticket's.
+func stackTicketPath(spaces, path string) string {
+	if sr, ok := stackOf(spaces, path); ok {
+		return sr.Parent
+	}
+	if !filepath.IsAbs(spaces) || !filepath.IsAbs(path) {
+		return path
+	}
+	if clean := filepath.Clean(path); filepath.Dir(clean) == filepath.Clean(spaces) {
+		if key, ok := strings.CutSuffix(filepath.Base(clean), stackSuffix); ok && stackKeyName(key) && stackIsDir(filepath.Join(spaces, key)) {
+			return filepath.Join(filepath.Dir(clean), key)
+		}
+	}
+	return path
+}
+
+// claudeProc is one registry file. The messaging socket is not decoded, and the token in the
+// sibling <pid>.<hash>.key file is never opened.
+type claudeProc struct {
+	PID             int    `json:"pid"`
+	SessionID       string `json:"sessionId"` // the transcript's id; a new one after /clear
+	CWD             string `json:"cwd"`
+	ProcStart       string `json:"procStart"` // `LC_ALL=C TZ=UTC ps -o lstart=` of the process
+	Version         string `json:"version"`
+	Kind            string `json:"kind"` // interactive, bg, daemon or daemon-worker
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	WaitingFor      string `json:"waitingFor"` // what a waiting session waits for, e.g. "permission prompt"
+	Tmux            string `json:"tmux"`       // "<session>:@<window>.%<pane>" when running inside tmux
+	UpdatedAt       int64  `json:"updatedAt"`
+	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
+}
+
+// devEnvNotice is what the ticket routes type into each of a ticket's Claude sessions in the terminals
+// about the dev env's lock (devenv.go): that the user took the lock from the ticket (revoke), or that the
+// lock was handed to it while its wait was not running (nudge); queued while a session cannot take it,
+// then delivered, or dropped once it no longer applies. A nudge no session in the terminals could be
+// told is kept too, with no session, saying why (none).
+type devEnvNotice struct {
+	Kind    string `json:"kind"`    // revoke or nudge
+	Ticket  string `json:"ticket"`  // the ticket the lock was taken from, or handed to
+	Session string `json:"session"` // the tmux session it goes to; "" for a nudge none could be told
+	State   string `json:"state"`   // queued, delivered, failed, dropped, or none
+	Detail  string `json:"detail"`  // why it waits, how it went or why it was dropped, in words
+	At      string `json:"at"`      // when the lock was revoked, or handed over (the lock's since)
+	Updated string `json:"updated"` // when it last changed
+	Text    string `json:"text"`    // the notice typed (revokeText, nudgeText), for the user to give a session that could not be told
+}
+
+// stackRef is a stack group: its ticket's key, the ticket's space (parent), the group's folder name
+// and its path, <spaces>/<KEY>-stack/<Group>.
+type stackRef struct{ Key, Parent, Group, Path string }
+
+// stackSuffix ends the name of a ticket's stack folder, <KEY>-stack.
+const stackSuffix = "-stack"

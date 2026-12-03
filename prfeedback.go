@@ -37,7 +37,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -48,6 +47,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -936,90 +936,6 @@ type prFeedbackSent struct {
 	Skipped []string `json:"skipped"` // resolved, or gone from GitHub
 }
 
-// handlePRFeedback is POST /api/reviews/pr-feedback {workspace, ids?, prs?, cols?, rows?}, Send to
-// agent: the feedback of the PRs of a ticket's space, or of those prs names, each one of them
-// (workspaceFeedback, what is kept of it; 400 for one it does not list), its
-// unresolved items of ids (the page sends those its confirm counted) or else all of others'
-// (pickPRFeedback), becomes a round asking for changes (recordPRFeedback; a round of them that has
-// not reached the agent yet goes again instead) sent as a submit sends one: behind the rounds queued
-// before it, else into the ticket's session as deliverPrompt reaches it (a new conversation only
-// when the ticket has none), queued while it cannot take it. It answers as POST /api/reviews/submit
-// does (prFeedbackSent). 400 outside a ticket's space, for bad ids and with nothing to send; 502,
-// sending nothing, when gh could not read a PR whose items it would send (feedbackUnread); 409
-// {error: "submitting"} while a round of the workspace or a submit of its ticket is being sent; 503
-// while GitHub is off.
-func (rv *reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
-	req, ws, ok := rv.request(w, r)
-	if !ok {
-		return
-	}
-	if !rv.s.cfg.githubOn() {
-		httpErr(w, http.StatusServiceUnavailable, errGitHubOff)
-		return
-	}
-	if err := feedbackIDs(req.IDs); err != nil {
-		httpErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if len(req.PRs) > maxWorkspacePRs {
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("name at most %d pull requests", maxWorkspacePRs))
-		return
-	}
-	o := rv.ops()
-	if o == nil {
-		httpErr(w, http.StatusServiceUnavailable, errors.New("the ticket routes are off"))
-		return
-	}
-	t, ticket, code, err := rv.ticketOf(ws)
-	switch {
-	case err != nil:
-		httpErr(w, code, err)
-		return
-	case !ticket:
-		httpErr(w, http.StatusBadRequest, fmt.Errorf("%s is no ticket's workspace: PR feedback goes to a ticket's Claude session", ws))
-		return
-	}
-	ctx := context.WithoutCancel(r.Context()) // a round sent goes with its status change
-	fb, err := o.prs.workspaceFeedback(ctx, ws, req.PRs, false)
-	if err != nil {
-		httpErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := feedbackUnread(fb.PRs, req.IDs); err != nil {
-		httpErr(w, http.StatusBadGateway, err)
-		return
-	}
-	picked, skipped := pickPRFeedback(fb.PRs, req.IDs)
-	if len(picked) == 0 {
-		httpErr(w, http.StatusBadRequest, nothingToSend(t.Key, fb.PRs, req.IDs))
-		return
-	}
-	release, ok := rv.claimSend(w, o, ws, t, ticket, "PR feedback of "+t.Key+" is being sent")
-	if !ok {
-		return
-	}
-	defer release()
-	round, code, err := rv.recordPRFeedback(ws, t.Key, picked)
-	if err != nil {
-		httpErr(w, code, err)
-		return
-	}
-	rv.snapRound(context.WithoutCancel(r.Context()), ws, round.N)
-	res := prFeedbackSent{Items: len(round.PRFeedback), Skipped: skipped}
-	_, queued := rv.firstQueued(ws)
-	if ahead := slices.DeleteFunc(queued, func(n int) bool { return n >= round.N }); len(ahead) > 0 {
-		res.reviewSent = rv.queueBehind(o, ws, t, ticket, round, ahead)
-		writeJSON(w, res)
-		return
-	}
-	cols, rows := termSize(strconv.Itoa(req.Cols), strconv.Itoa(req.Rows))
-	if res.reviewSent, err = rv.send(ctx, o, ws, t, ticket, round, true, true, cols, rows); err != nil {
-		httpErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, res)
-}
-
 // feedbackIDs checks the items Send to agent is asked to send: at most maxFeedbackSend of GitHub's
 // ids.
 func feedbackIDs(ids []string) error {
@@ -1096,75 +1012,6 @@ func nothingToSend(key string, prs []prFeedback, ids []string) error {
 		return errors.New("nothing to send: the comments are resolved since, or gone from GitHub")
 	}
 	return errors.New("nothing to send: the pull requests have no unresolved comments of others")
-}
-
-// recordPRFeedback records a round of PR feedback, asking for changes, and writes its feedback file,
-// <KEY>-feedback-<N>.md where the review's other rounds go (newDocsDir: the ticket's space's docs
-// folder, else docs_dir), numbered as they are (nextFeedbackRound): the items it sends
-// (prFeedbackMarkdown), and the files the reviewer changed since the last round, which stay for a
-// round of the reviewer's own. A round of PR feedback that has not reached the agent and holds every
-// item of prs (unsentPRFeedback), one whose send failed, say, is the round instead: it goes again
-// rather than a second round of the same comments. It answers the status code of its error.
-func (rv *reviews) recordPRFeedback(ws, key string, prs []prFeedback) (reviewRound, int, error) {
-	rv.mu.Lock()
-	defer rv.mu.Unlock()
-	cur := rv.load(ws)
-	if cur == nil {
-		cur = rv.fresh(ws)
-	}
-	if round, ok := cur.unsentPRFeedback(prs); ok {
-		return round, 0, nil
-	}
-	stem := rv.feedbackStem(ws)
-	dir, err := newDocsDir(rv.s.cfg, stem)
-	if err != nil {
-		return reviewRound{}, http.StatusInternalServerError, err
-	}
-	n := nextFeedbackRound(rv.roundDirs(ws), stem, cur.Round)
-	path := filepath.Join(dir, stem+feedbackInfix+strconv.Itoa(n)+".md")
-	prompt, err := prFeedbackPrompt(rv.s.cfg, key, n, path, prs)
-	if err != nil {
-		return reviewRound{}, http.StatusInternalServerError, err
-	}
-	doc := prFeedbackDoc{Round: n, Key: key, Workspace: ws, PRs: prs, Edited: cur.Edited}
-	if err := writeNewFile(path, []byte(prFeedbackMarkdown(doc))); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return reviewRound{}, http.StatusConflict, fmt.Errorf("%s exists already: send the feedback again", path)
-		}
-		return reviewRound{}, http.StatusInternalServerError, err
-	}
-	ids := []string{}
-	for _, pr := range prs {
-		for _, it := range pr.Items {
-			ids = append(ids, it.ID)
-		}
-	}
-	round := reviewRound{N: n, Verdict: verdictChanges, Submitted: rv.stamp(), Comments: []string{}, Feedback: path, PRFeedback: ids, Prompt: prompt}
-	next := cur.clone()
-	next.Rounds = append(next.Rounds, round)
-	next.Round = n + 1
-	if err := rv.put(next); err != nil {
-		_ = os.Remove(path)
-		return reviewRound{}, http.StatusInternalServerError, fmt.Errorf("cannot keep the review: %w", err)
-	}
-	return round, 0, nil
-}
-
-// unsentPRFeedback is the newest round of PR feedback that has not reached the agent, queued or not,
-// whose items include every item of prs.
-func (r *review) unsentPRFeedback(prs []prFeedback) (reviewRound, bool) {
-	for i := len(r.Rounds) - 1; i >= 0; i-- {
-		rd := r.Rounds[i]
-		if !rd.fromGitHub() || rd.Delivered != "" {
-			continue
-		}
-		if !slices.ContainsFunc(prs, func(pr prFeedback) bool {
-			return slices.ContainsFunc(pr.Items, func(it prItem) bool { return !slices.Contains(rd.PRFeedback, it.ID) })
-		}) {
-			return rd, true
-		}
-	}
-	return reviewRound{}, false
 }
 
 // prFeedbackPrompt tells a ticket's session to address round n of PR feedback, in its file at path, as
@@ -1295,3 +1142,93 @@ func quoted(author string, bot, mine, reply bool, at, url, body string) string {
 	}
 	return "> " + head + "\n>\n" + strings.Join(lines, "\n")
 }
+
+// askspaceLine is text on one line: its control characters and white space made single spaces, at
+// most n characters.
+func askspaceLine(s string, n int) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	r := []rune(s)
+	return string(r[:min(len(r), n)])
+}
+
+// briefTitle is a brief's title, its first "# " line.
+func briefTitle(md string) string {
+	for line := range strings.SplitSeq(md, "\n") {
+		if title, ok := strings.CutPrefix(line, "# "); ok {
+			return strings.TrimSpace(title)
+		}
+	}
+	return ""
+}
+
+// editsPart is a feedback file's list of the files the reviewer changed, whose edits the agent keeps.
+func editsPart(edited []string) []string {
+	files := make([]string, len(edited))
+	for i, e := range edited {
+		files[i] = "- " + e
+	}
+	return []string{"## Reviewer edits", "The reviewer changed these files directly: keep those edits.", strings.Join(files, "\n")}
+}
+
+// inboxEarlier is the earlier of two times, either "" for none.
+func inboxEarlier(a, b string) string {
+	if a == "" || b != "" && parseRFC3339(b).Before(parseRFC3339(a)) {
+		return b
+	}
+	return a
+}
+
+// readBrief reads a brief, which must be a regular file, as GET /api/tickets/docs shows it.
+func readBrief(path string) (string, error) {
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+		return "", errors.New("not a regular file")
+	}
+	doc, err := readTicketDoc(path)
+	return doc.Markdown, err
+}
+
+// repoWithoutOwner is a repository's name without its owner: acme/web is web.
+func repoWithoutOwner(nameWithOwner string) string {
+	return nameWithOwner[strings.LastIndexByte(nameWithOwner, '/')+1:]
+}
+
+// stackRepos are the folders of dir holding a worktree or a clone, sorted.
+func stackRepos(dir string) []string {
+	ents, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range ents {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), ".git")); err == nil {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// askspaceTree is a worktree of a space.
+type askspaceTree struct {
+	Name   string `json:"name"`   // the clone's folder name under <clones_dir>
+	Dir    string `json:"dir"`    // the worktree's folder in the space, the clone's name in kebab case
+	Branch string `json:"branch"` // the branch of origin it is compared with: the PR's base, the main space's default branch
+	Head   string `json:"head"`   // the commit Workbench put it at last
+}
+
+const askspaceKindPR = "pr"
+
+// inboxBySrv holds each server's inbox.
+var inboxBySrv sync.Map // *server -> *inboxOps
+
+const maxAskspaceTitle = 200 // characters of a PR's title kept
+
+const reviewMaxPath = 4 << 10
+
+const sideNew = "new"
+
+const sideOld = "old"

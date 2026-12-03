@@ -5,7 +5,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,9 +24,6 @@ import (
 // review rounds are numbered across both folders, so that a ticket in review as its docs move goes on
 // from its last round. `workbench captures` (capturescmd.go) moves the captures of before into the
 // spaces.
-
-// spaceCapturesFolder is the folder of a space's QA captures, in its docs folder (space_docs_folder).
-const spaceCapturesFolder = "qa"
 
 var errNotOwnFolder = errors.New("a link or a file, not a folder of the space's own")
 
@@ -212,58 +208,11 @@ func isSpaceDocs(cfg *config, folder string, dir fs.FileInfo) bool {
 	return err == nil && os.SameFile(dir, fi)
 }
 
-// linkFile makes a hard link: a variable, so that tests move a file as across file systems.
-var linkFile = os.Link
+// artifactKey reports whether key names captures: a Jira key or a no-ticket key. ticketKeyRe takes
+// more, _ among it, which ends the key in a capture's name.
+func artifactKey(key string) bool { return jiraKeyRe.MatchString(key) || isNoTicketKey(key) }
 
-// moveFile moves the regular file src to dst, never replacing a file there (fs.ErrExist): as a rename
-// does, by a hard link that fails on a name taken, then src's name removed; where the two are on
-// different file systems, or this one makes no hard links, by a copy (copyNewFile). A src it cannot
-// remove takes dst away again, so that the file stays where it was, in one place.
-func moveFile(src, dst string) error {
-	err := linkFile(src, dst)
-	if errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	if err != nil {
-		if err := copyNewFile(src, dst); err != nil {
-			return err
-		}
-	}
-	if err := os.Remove(src); err != nil {
-		_ = os.Remove(dst)
-		return err
-	}
-	return nil
-}
+func briefName(key string) string { return key + briefSuffix }
 
-// copyNewFile copies src to dst, a file it makes (fs.ErrExist for one there), with src's permissions
-// and modification time; a copy cut short goes again.
-func copyNewFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	fi, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if err == nil {
-		err = out.Chmod(fi.Mode().Perm())
-	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chtimes(dst, fi.ModTime(), fi.ModTime())
-	}
-	if err != nil {
-		_ = os.Remove(dst)
-	}
-	return err
-}
+// attachmentsFolder holds the images kept, in docs_dir and in a ticket space's docs folder.
+const attachmentsFolder = "attachments"

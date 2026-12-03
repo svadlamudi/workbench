@@ -89,10 +89,6 @@ type jiraTree struct {
 	Epics   map[string]*jiraEpic `json:"epics"`
 }
 
-func (o *ticketOps) epics(ledger []ledgerTicket, board []*dashTicket, todo *jiraTodo) []*dashEpic {
-	return o.jira.epicsFor(ledger, board, todo)
-}
-
 // epicsFor sets the parents of the board's tickets and To Do issues, and the tickets' types, from what
 // was read of Jira's hierarchy, and lists their epics, and the tickets and To Do issues that are
 // epics, by key, with their children; null before the ledger's keys were read. A ticket not read yet
@@ -700,4 +696,47 @@ func (j *jiraOps) logTree(warnings []string) {
 	if changed && msg != "" {
 		slog.Warn("cannot read the epics from Jira", "error", msg)
 	}
+}
+
+// dashEpic is an epic of the board's tickets or To Do issues, or a To Do issue that is one, with its
+// open children once they were fetched (only so many epics' are).
+type dashEpic struct {
+	Key      string      `json:"key"`
+	Summary  string      `json:"summary"`
+	Status   string      `json:"status"`
+	Category string      `json:"category"`
+	URL      string      `json:"url"`
+	Children []epicChild `json:"children"` // the open ones, in rank order
+	Total    int         `json:"total"`    // its children, open and done
+	Done     int         `json:"done"`
+	Fetched  string      `json:"fetched"`         // when its children were fetched; "" when they were not
+	Error    string      `json:"error,omitempty"` // why the last fetch of them failed; what it fetched before stays
+}
+
+type epicChild struct {
+	Key      string       `json:"key"`
+	Summary  string       `json:"summary"`
+	Status   string       `json:"status"`
+	Category string       `json:"category"`
+	Type     string       `json:"type"`
+	Assignee string       `json:"assignee"`          // the display name; "" when unassigned
+	Account  string       `json:"account,omitempty"` // the assignee's account ID
+	Mine     *bool        `json:"mine,omitempty"`    // assigned to you (mineOf); left out while that cannot be told
+	URL      string       `json:"url"`
+	OnBoard  bool         `json:"onBoard"`
+	Parent   *issueParent `json:"parent"`
+}
+
+type epicRef struct {
+	Key     string `json:"key"`
+	Summary string `json:"summary"`
+}
+
+// issueParent is the issue above a ticket or an issue in Jira (epics.go): its epic, or a sub-task's
+// story or task, with the epic of that one.
+type issueParent struct {
+	Key     string   `json:"key"`
+	Summary string   `json:"summary"`
+	Type    string   `json:"type"` // its issue type's name
+	Epic    *epicRef `json:"epic"` // the parent's own epic, when the parent is no epic; null for none
 }

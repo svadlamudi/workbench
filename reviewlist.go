@@ -78,7 +78,6 @@ const (
 	reviewsTeamTTL     = time.Hour
 	reviewsJiraBatch   = 50
 	reviewsCacheName   = "reviewlist.json"
-	reviewsTeamARI     = "ari:cloud:identity::team/"
 	reviewsNoTeam      = "No team"
 	reviewsYourTeam    = "Your team" // jira_team's name when Jira names it nowhere
 	reviewsIssueBase   = "summary,status,issuetype,parent"
@@ -1336,11 +1335,6 @@ func reviewsTeamsOf(counts map[string]int, names map[string]string, mine string)
 	return append(out, reviewsTeamCount{ID: "", Name: reviewsNoTeam, Count: counts[""]})
 }
 
-// reviewsTeamID is a team's ID as the answer compares teams: without the ARI's prefix, in lower case.
-func reviewsTeamID(id string) string {
-	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(id), reviewsTeamARI))
-}
-
 // reviewsTeamOf reads an issue's Team field: an object with the team's id and its name or title, or
 // the bare ID; none for anything else.
 func reviewsTeamOf(raw json.RawMessage) reviewsTeamRef {
@@ -1549,3 +1543,59 @@ func (rl *reviewListOps) keepIssues(keys []string, issues []twgIssue, now time.T
 		rl.issues[key] = is
 	}
 }
+
+// inboxIsMe reports whether a login is the viewer's.
+func inboxIsMe(login, me string) bool { return login != "" && strings.EqualFold(login, me) }
+
+// inboxLater is the later of two times, either "" for none.
+func inboxLater(a, b string) string {
+	if a == "" || b != "" && parseRFC3339(b).After(parseRFC3339(a)) {
+		return b
+	}
+	return a
+}
+
+func inboxOutput(cmd *exec.Cmd) ([]byte, []byte, error) {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// inboxWithin reports whether t is no more than d before now, and not after it.
+func inboxWithin(now, t time.Time, d time.Duration) bool {
+	return !t.IsZero() && !now.Before(t) && now.Sub(t) < d
+}
+
+type inboxCommit struct {
+	Oid string `json:"oid"`
+}
+
+// inboxFetch is a fetch running: done closes when it ends.
+type inboxFetch struct{ done chan struct{} }
+
+// inboxReviewer is a reviewer asked for: a user or a bot by login, a team by slug.
+type inboxReviewer struct {
+	Typename     string `json:"__typename"`
+	Login        string `json:"login"`
+	Slug         string `json:"slug"`
+	Organization *struct {
+		Login string `json:"login"`
+	} `json:"organization"`
+}
+
+const inboxApproved = "APPROVED"
+
+const inboxChanges = "CHANGES_REQUESTED"
+
+const inboxChecksFailed = "red"
+
+const inboxChecksGreen = "green" // checksOf's words
+
+const inboxPullsURL = "https://github.com/pulls?q="
+
+const inboxRequestEvent = "ReviewRequestedEvent"
+
+const inboxTeam = "Team"
+
+const inboxWorkers = 4 // gh calls at once without the ticket routes' slots

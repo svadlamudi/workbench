@@ -951,9 +951,5 @@ func clipRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
-}
+// askspaceGitTimeout bounds each git command: a fetch, or a checkout of a large repo.
+const askspaceGitTimeout = 3 * time.Minute

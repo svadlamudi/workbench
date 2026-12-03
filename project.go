@@ -20,9 +20,6 @@ const (
 	projectIdleLimit = 30 * time.Minute
 )
 
-// alwaysSkip are directories that are never descended into, ignored-files toggle or not.
-var alwaysSkip = map[string]bool{".git": true, "node_modules": true, ".cache": true}
-
 var generatedRe = regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
 
 type entry struct {
@@ -37,11 +34,6 @@ type entry struct {
 type gitInfo struct {
 	Branch string
 	Dirty  bool
-}
-
-type fileStat struct {
-	mtime time.Time
-	size  int64
 }
 
 type genCache struct {
@@ -495,4 +487,86 @@ func (p *project) stopGopls() {
 		p.lsp.shutdown()
 		p.lsp = nil
 	}
+}
+
+// branches lists the branches of all repos in the project, the root repo's first.
+func (p *project) branches() []string {
+	p.mu.RLock()
+	repos := make([]string, 0, len(p.git))
+	for rel := range p.git {
+		repos = append(repos, rel)
+	}
+	p.mu.RUnlock()
+	sort.Strings(repos)
+	seen := map[string]bool{}
+	res := []string{}
+	for _, rel := range repos {
+		for _, b := range gitBranches(filepath.Join(p.cfg.Path, rel)) {
+			if !seen[b] && len(res) < maxBranches {
+				seen[b] = true
+				res = append(res, b)
+			}
+		}
+	}
+	return res
+}
+
+// changes collects the changes of every repo in the project against base; "" compares with the base
+// a feature names for the repo (server.workspaceRepoBases: a review space's PR's fork) or for the
+// workspace (server.workspaceBase: a PR space's fork from its PR's base), answered under that base's
+// label, else with the default bases. Each repo also says how many commits its HEAD has since it
+// forked from the default base.
+func (p *project) changes(base string) *projectChanges {
+	label := ""
+	var named map[string]namedBase
+	if base == "" {
+		base, label = p.srv.workspaceBase(p.cfg.Path)
+		named = p.srv.workspaceRepoBases(p.cfg.Path)
+	}
+	p.mu.RLock()
+	repos := make([]repoInfo, 0, len(p.git))
+	for rel, g := range p.git {
+		repos = append(repos, repoInfo{Path: rel, Dirty: g.Dirty})
+	}
+	p.mu.RUnlock()
+	sort.Slice(repos, func(i, j int) bool { return repos[i].Path < repos[j].Path }) // the root repo ("") first, so it names the base
+	pc := &projectChanges{Files: []*fileDiff{}, Repos: repos, Deleted: []deletedFile{}}
+	for i := range repos {
+		repo := &repos[i]
+		dir := filepath.Join(p.cfg.Path, repo.Path)
+		repo.Branch = gitBranch(dir)
+		rbase, rlabel := base, label
+		if nb, ok := named[repo.Path]; ok {
+			rbase, rlabel = nb.Base, nb.Label
+		}
+		rc := gitRepoChanges(dir, rbase)
+		if rc == nil {
+			continue
+		}
+		repo.Base, repo.commit = rc.Base, rc.Commit
+		if rlabel != "" && rc.Base == rbase {
+			repo.Base = rlabel
+		}
+		fork := rc.Commit
+		if rbase != "" {
+			fork, _ = gitBase(dir, "")
+		}
+		repo.Ahead = commitsSince(dir, fork)
+		if pc.Base == "" {
+			pc.Base = repo.Base
+		}
+		for frel, d := range rc.Files {
+			d.Repo = repo.Path
+			d.Rel = filepath.Join(repo.Path, frel)
+			d.Path = filepath.Join(p.cfg.Path, d.Rel)
+			pc.Files = append(pc.Files, d)
+		}
+		for _, frel := range rc.Deleted {
+			rel := filepath.Join(repo.Path, frel)
+			pc.Deleted = append(pc.Deleted, deletedFile{Repo: repo.Path, Rel: rel, Path: filepath.Join(p.cfg.Path, rel)})
+		}
+	}
+	sort.Slice(pc.Files, func(i, j int) bool { return pc.Files[i].Rel < pc.Files[j].Rel })
+	sort.Slice(pc.Deleted, func(i, j int) bool { return pc.Deleted[i].Rel < pc.Deleted[j].Rel })
+	return pc
 }

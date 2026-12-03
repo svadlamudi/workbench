@@ -1090,3 +1090,7 @@ func taskspaceFail(w http.ResponseWriter, code int, err error) {
 	}
 	writeJSONCode(w, code, map[string]string{"error": err.Error()})
 }
+
+// codexEfforts are the model_reasoning_effort values the models of the codex installed (0.160.1)
+// offer; none of them takes minimal or none.
+var codexEfforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -88,12 +87,6 @@ type agentReadProgram struct {
 const (
 	// agentReadCommand is the gate's subcommand: <workbench> agent-read twg|gh <read words> [options].
 	agentReadCommand = "agent-read"
-	// agentConfigEnv names, in the agent's environment, the config Workbench runs on, whose twg the
-	// gate runs (agentConfigVar).
-	agentConfigEnv = "WORKBENCH_CONFIG"
-	// agentNoBrowser opens nothing for the agent's gh: its --web runs true, a command that does
-	// nothing, instead of a browser.
-	agentNoBrowser = "GH_BROWSER=true"
 	// agentRawJSON is why the gate refuses the options that take a read's input as raw JSON, which
 	// could ask for what its own options refuse, such as saving the JQL to the user's history.
 	agentRawJSON = "it takes the read's input as raw JSON"
@@ -428,15 +421,6 @@ func agentGate() string {
 	return exe + " " + agentReadCommand
 }
 
-// agentConfigVar tells the agent's commands, the gate among them, the config Workbench runs on, at
-// path, made absolute: they run in another directory.
-func agentConfigVar(path string) string {
-	if abs, err := filepath.Abs(path); err == nil && path != "" {
-		path = abs
-	}
-	return agentConfigEnv + "=" + path
-}
-
 // agentReadRules are the Bash rules of the reads of what the agent reaches, each the gate
 // (agentGate) with the read's program and words and any arguments, and twg whoami and gh pr status
 // with none: twg's while Jira is on, gh's while GitHub is; none where the gate is unknown. No rule
@@ -485,3 +469,8 @@ func agentReadList(program string, reads []agentRead) string {
 	}
 	return strings.Join(out, "; ")
 }
+
+// subcommands are the commands a feature adds to workbench, by name, each appending its own from init
+// as routeRegistrars do, so that main needs no build tags: workbench <name> args runs one in the
+// server's place and exits with what it returns.
+var subcommands = map[string]func(args []string) int{}

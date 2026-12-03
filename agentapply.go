@@ -29,23 +29,6 @@ import (
 // (writeScopeOf): a workspace's GitHub write goes to that workspace's repos alone (ghwrite.go's
 // checkRepo).
 
-// writeDone is how a write went: its route's status and answer, and what became of its card, in
-// words, as the card shows it and as the agent's next turn is told it.
-type writeDone struct {
-	code   int
-	answer any
-	text   string
-}
-
-// writeOK is a write that went through, answering answer, which text words.
-func writeOK(answer any, text string) writeDone { return writeDone{http.StatusOK, answer, text} }
-
-// writeFail is a write refused or failed with err, code its status, the issue it names when it names
-// one (key).
-func writeFail(code int, key string, err error) writeDone {
-	return writeDone{code, writeFailed{Key: key, Error: err.Error()}, err.Error()}
-}
-
 // applyWrite runs a write route for the card it applies, named by conv and ref in the query: a JSON
 // body, the card claimed (claimCard), then write, handed the body and a context that tells whose card
 // it is (writeScopeOf), whose answer the route sends and whose outcome the card records, though the
@@ -90,24 +73,6 @@ func applyWrite(w http.ResponseWriter, r *http.Request, s *server, action string
 	writeJSONCode(w, done.code, done.answer)
 }
 
-// decodeWrite decodes a write's body: one JSON object of the route's fields alone, its action, when it
-// names one, the route's own.
-func decodeWrite[T interface{ actionName() string }](body []byte, action string) (T, error) {
-	var req T
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		return req, fmt.Errorf("bad JSON body: %w", err)
-	}
-	if dec.More() {
-		return req, errors.New("bad JSON body: one object only")
-	}
-	if a := req.actionName(); a != "" && a != action {
-		return req, fmt.Errorf("this route makes %s, not %s", action, a)
-	}
-	return req, nil
-}
-
 // claimCard marks a card of a conversation as being applied, its write action asked with body: 404
 // for a conversation not kept; 400 for a ref that names no answer of it, or a write its scope does
 // not offer; 409 for a card applied, being applied, dismissed or refused. It answers how to record the
@@ -136,25 +101,6 @@ func (a *agents) claimCard(convID, ref, action string, body []byte) (finish func
 		slog.Warn("cannot keep an agent conversation", "conversation", c.ID, "error", err)
 	}
 	return func(ok bool, text string) { a.finishCard(convID, m, ok, text) }, c.scopeOf(), 0, nil
-}
-
-// writeScope is whose card a write applies: a workspace's, at root, or the board's or the Today page's
-// (workspace false), which write to any repo Workbench knows; or, with tab, no card's but a click on
-// the PRs tab of the workspace at root, which writes to any repo Workbench knows and to the
-// workspace's own (ghthread.go, reviewgithub.go).
-type writeScope struct {
-	workspace bool
-	root      string
-	tab       bool
-}
-
-// writeScopeKey keys a write's writeScope in its context.
-type writeScopeKey struct{}
-
-// writeScopeOf is whose card a write's context applies; the board's for a context that names none.
-func writeScopeOf(ctx context.Context) writeScope {
-	s, _ := ctx.Value(writeScopeKey{}).(writeScope)
-	return s
 }
 
 // scopeOf is whose cards a conversation's are: a workspace's, at its root, or the board's or the
@@ -287,12 +233,4 @@ func agentUnknownOutcome(action json.RawMessage) string {
 		where = "GitHub"
 	}
 	return "Workbench stopped while applying it, so how it went is unknown: it may have gone through. Look in " + where + " before asking for it again"
-}
-
-// upperFirst is s with its first letter in upper case.
-func upperFirst(s string) string {
-	for _, r := range s {
-		return strings.ToUpper(string(r)) + s[len(string(r)):]
-	}
-	return s
 }

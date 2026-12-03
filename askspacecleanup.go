@@ -159,30 +159,6 @@ func (a *askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 	return line
 }
 
-// spaceTerminals names the terminals of the space at root, sorted: the tmux sessions with a pane
-// opened for it or working in it. A session that also works outside it is refused, saying where, as
-// killing it would stop that work too.
-func (o *ticketOps) spaceTerminals(root string) ([]string, string) {
-	panes, err := o.panes()
-	if err != nil {
-		return nil, "cannot list its terminals: " + err.Error()
-	}
-	in := func(p tmuxPane) bool { return p.Workspace == root || (!p.Dead && within(root, p.CWD)) }
-	var names []string
-	for _, p := range panes {
-		if in(p) && !slices.Contains(names, p.Session) {
-			names = append(names, p.Session)
-		}
-	}
-	for _, p := range panes {
-		if slices.Contains(names, p.Session) && !p.Dead && !in(p) && p.CWD != "" {
-			return nil, p.Session + " also works in " + o.tilde(p.CWD)
-		}
-	}
-	slices.Sort(names)
-	return names, ""
-}
-
 // spaceAtWork says why a space's cleanup leaves it alone while something of it is at work, as the
 // Board's Clean up leaves a ticket at work: a terminal, an Agent tab answer being written or a
 // walkthrough job; "" for none.

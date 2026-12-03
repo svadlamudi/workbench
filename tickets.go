@@ -98,13 +98,9 @@ const (
 const cleanBlockedBy = "but is blocked by:"
 
 var (
-	// ticketKeyRe is the keys the routes accept: one file name in the ledger dir.
-	ticketKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	// ticketStatuses are the statuses `ticket set` accepts.
 	ticketStatuses = []string{statusTodo, statusResearch, statusImplementing, statusVerifying, statusAwaitingReview, statusPROpen, statusInReview,
 		statusMerged, statusDone, statusParked}
-	ghNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	prPathRe = regexp.MustCompile(`^/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$`)
 )
 
 // errTicketToolOff answers the routes that run the ticket tool while there is none.
@@ -112,9 +108,6 @@ var errTicketToolOff = errors.New("the ticket tool is off: set ticket_cli (docs/
 
 // ghPRFields are the fields of a PR that discovery reads.
 const ghPRFields = "number,url,state,mergedAt,updatedAt"
-
-// ticketsBySrv holds each server's ticket routes, which its dashboard reports on.
-var ticketsBySrv sync.Map // *server -> *ticketOps
 
 func init() {
 	routeRegistrars = append(routeRegistrars, registerTickets)
@@ -213,33 +206,6 @@ func newTicketOps(s *server) *ticketOps {
 	return o
 }
 
-// cliEnvironment is the environment of the programs run through the login shell: the terminals'
-// curated environment (tmuxEnvironment, SHELL the login shell where getenv names none) with ~/go/bin
-// on PATH, where programs built with go install live, which a login shell's files need not add.
-func (c *config) cliEnvironment(getenv func(string) string) []string {
-	env := c.tmuxEnvironment(getenv, systemLocaleDirs)
-	home := envValue(env, "HOME")
-	if home == "" {
-		return env
-	}
-	gobin := filepath.Join(home, "go", "bin")
-	for i, kv := range env {
-		if path, ok := strings.CutPrefix(kv, "PATH="); ok && !slices.Contains(filepath.SplitList(path), gobin) {
-			env[i] = kv + string(filepath.ListSeparator) + gobin
-		}
-	}
-	return env
-}
-
-func envValue(env []string, key string) string {
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, key+"="); ok {
-			return v
-		}
-	}
-	return ""
-}
-
 // handle refuses cross-origin requests itself too: these routes delete worktrees and branches.
 func (o *ticketOps) handle(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -293,15 +259,6 @@ func (o *ticketOps) command(ctx context.Context, argv ...string) *exec.Cmd {
 	return cmd
 }
 
-// cliStep is a command the routes ran, with its output (stdout and stderr in order).
-type cliStep struct {
-	Cmd      string `json:"cmd"`
-	ExitCode int    `json:"exitCode"` // -1 when it could not start, was killed or timed out
-	Output   string `json:"output"`
-}
-
-func (s cliStep) ok() bool { return s.ExitCode == 0 }
-
 // runCLI runs the ticket CLI with args. The caller holds the CLI lock.
 func (o *ticketOps) runCLI(ctx context.Context, args ...string) cliStep {
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
@@ -340,16 +297,6 @@ func (o *ticketOps) display(args []string) string {
 	return strings.Join(parts, " ")
 }
 
-// gitRead runs a read-only git command in dir, without optional locks, so that a status never
-// rewrites the index of a checkout someone works in, and with git's hooks off (gitNoHooks), as a
-// diff refreshes the index all the same.
-func gitRead(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", gitNoHooks, "-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
-}
-
 // cloneOf is the main clone of a ticket's repo: the one its worktree belongs to, else
 // <clones_dir>/<repo>; "" with neither.
 func (o *ticketOps) cloneOf(ctx context.Context, repo, worktree string) string {
@@ -362,11 +309,6 @@ func (o *ticketOps) cloneOf(ctx context.Context, repo, worktree string) string {
 		return ""
 	}
 	return filepath.Join(o.srcDir, repo)
-}
-
-func isDir(path string) bool {
-	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir()
 }
 
 // ---- refresh ----
@@ -1088,50 +1030,6 @@ func choosePR(prs []ghPR, started string) (ghPR, bool) {
 	return best, found
 }
 
-// validPRURL accepts the web address of a pull request, https://<host>/<owner>/<repo>/pull/<n>.
-func validPRURL(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" &&
-		u.Fragment == "" && prPathRe.MatchString(u.Path)
-}
-
-var errNotGitHub = errors.New("not a GitHub remote")
-
-// repoSlug turns a remote URL into gh's [HOST/]OWNER/REPO: git@github.com:o/r.git,
-// ssh://git@github.com/o/r and https://github.com/o/r.git all give o/r, and another host keeps its
-// name, ghe.example.com/o/r. Credentials in the URL are dropped.
-func repoSlug(remote string) (string, error) {
-	remote = strings.TrimSpace(remote)
-	var host, path string
-	if u, err := url.Parse(remote); err == nil && u.Host != "" {
-		switch u.Scheme {
-		case "https", "http", "ssh", "git", "git+ssh", "ssh+git":
-		default:
-			return "", errNotGitHub
-		}
-		host, path = u.Hostname(), u.Path
-	} else {
-		// scp-like: [user@]host:path, where a local path has a slash before any colon.
-		h, p, ok := strings.Cut(remote, ":")
-		if !ok || h == "" || strings.Contains(h, "/") {
-			return "", errNotGitHub
-		}
-		host, path = h[strings.LastIndexByte(h, '@')+1:], p
-	}
-	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
-	owner, repo, ok := strings.Cut(path, "/")
-	if !ok || !ghName(owner) || !ghName(repo) || host == "" {
-		return "", errNotGitHub
-	}
-	switch host = strings.ToLower(host); host {
-	case "github.com", "www.github.com", "ssh.github.com":
-		return owner + "/" + repo, nil
-	}
-	return host + "/" + owner + "/" + repo, nil
-}
-
-func ghName(s string) bool { return ghNameRe.MatchString(s) && s != "." && s != ".." }
-
 // ---- local resources ----
 
 // setLocal adds what each ticket keeps on this machine. Its space and worktrees are looked at on
@@ -1532,31 +1430,11 @@ func (o *ticketOps) handleArchive(w http.ResponseWriter, r *http.Request) {
 
 // ---- submit ----
 
-// submitPrompt tells a ticket's Claude session that its review hand-off was approved, all of it with
-// nothing to add: the approve operation's message.
-func (c *config) submitPrompt(key string) (string, error) { return c.approvalMessage(key, 0, "", "") }
-
 // How POST /api/tickets/submit reached the ticket's Claude session.
 const (
-	submitTyped   = "typed"   // typed into its idle claude
 	submitResumed = "resumed" // its conversation resumed on the prompt
 	submitStarted = "started" // a new conversation started on the prompt
 )
-
-// submitConflict is why POST /api/tickets/submit cannot reach the ticket's Claude session now.
-type submitConflict struct {
-	Reason string `json:"error"` // busy, waiting, external, no-session, no-directory or submitting
-	Detail string `json:"detail,omitempty"`
-	Name   string `json:"name,omitempty"` // the tmux session
-}
-
-// conflictExternal is the conflict of a ticket whose claude runs outside Workbench's terminals,
-// where the user pastes the prompt.
-const conflictExternal = "external"
-
-// errNotEntered is a prompt typed into a claude whose Enter failed: the text waits in its input, and
-// typing it again would double it.
-var errNotEntered = errors.New("the prompt was typed, but its Enter failed")
 
 type submitResult struct {
 	OK     bool   `json:"ok"`
@@ -1853,41 +1731,6 @@ func (o *ticketOps) panes() ([]tmuxPane, error) {
 	return parseTmuxPanes(o.term.tmux.socket, out), nil
 }
 
-// ticketPane is the active pane of the ticket's Claude session in the terminals: a claude session
-// tagged with its key, its own session (ownsTicket) first, then the one active last.
-func ticketPane(panes []tmuxPane, key string) *tmuxPane {
-	rank := func(p *tmuxPane) int {
-		if ownsTicket(key, p.Session, p.Kind, p.Role, p.Ticket) {
-			return 1
-		}
-		return 0
-	}
-	var best *tmuxPane
-	for _, p := range panesBySession(panes) {
-		if p.Ticket == key && paneAgent(p) == sessionClaude &&
-			(best == nil || rank(p) > rank(best) || rank(p) == rank(best) && p.Activity > best.Activity) {
-			best = p
-		}
-	}
-	return best
-}
-
-// paneProc is the live Claude process of a pane: the pane's own process or its child, else the one
-// whose tmux field names the pane.
-func paneProc(procs []claudeProc, pane *tmuxPane, parent func(int) int) *claudeProc {
-	for i, p := range procs {
-		if pane.PanePID > 1 && (p.PID == pane.PanePID || parent(p.PID) == pane.PanePID) {
-			return &procs[i]
-		}
-	}
-	for i, p := range procs {
-		if session, id, ok := tmuxPaneOf(p.Tmux); ok && session == pane.Session && id == pane.PaneID {
-			return &procs[i]
-		}
-	}
-	return nil
-}
-
 // conversationsOf are the Claude conversations the ledger registered to the ticket: its entry's
 // sessions, and the session registry's (sessions/<id>).
 func (o *ticketOps) conversationsOf(t ledgerTicket) map[string]bool {
@@ -2159,19 +2002,6 @@ func (o *ticketOps) ledgerEntry(key string) (ledgerTicket, int, error) {
 	return t, 0, nil
 }
 
-// boolValue reads a flag sent as a JSON boolean or a form value; absent means false.
-func boolValue(v url.Values, name string) (bool, error) {
-	s := v.Get(name)
-	if s == "" {
-		return false, nil
-	}
-	b, err := strconv.ParseBool(s)
-	if err != nil {
-		return false, fmt.Errorf("bad %s %q", name, s)
-	}
-	return b, nil
-}
-
 // boolValueOr reads a flag as boolValue does, absent meaning or.
 func boolValueOr(v url.Values, name string, or bool) (bool, error) {
 	if v.Get(name) == "" {
@@ -2180,19 +2010,58 @@ func boolValueOr(v url.Values, name string, or bool) (bool, error) {
 	return boolValue(v, name)
 }
 
-func writeJSONCode(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-// headLine is the first non-empty line of s.
-func headLine(s string) string {
-	for line := range strings.SplitSeq(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return line
-		}
+// claudeSession is the ticket's Claude session in the terminals, the one deliverPrompt types into
+// or resumes; "" when it has none.
+func (o *ticketOps) claudeSession(key string) string {
+	panes, err := o.panes()
+	if pane := ticketPane(panes, key); err == nil && pane != nil {
+		return pane.Session
 	}
 	return ""
+}
+
+func (o *ticketOps) epics(ledger []ledgerTicket, board []*dashTicket, todo *jiraTodo) []*dashEpic {
+	return o.jira.epicsFor(ledger, board, todo)
+}
+
+// setJira puts on the ledger's tickets the Jira status a move of theirs read since the ledger did
+// (withReads), for the dashboard.
+func (o *ticketOps) setJira(ledger []ledgerTicket) { o.jira.withReads(ledger) }
+
+// spaceTerminals names the terminals of the space at root, sorted: the tmux sessions with a pane
+// opened for it or working in it. A session that also works outside it is refused, saying where, as
+// killing it would stop that work too.
+func (o *ticketOps) spaceTerminals(root string) ([]string, string) {
+	panes, err := o.panes()
+	if err != nil {
+		return nil, "cannot list its terminals: " + err.Error()
+	}
+	in := func(p tmuxPane) bool { return p.Workspace == root || (!p.Dead && within(root, p.CWD)) }
+	var names []string
+	for _, p := range panes {
+		if in(p) && !slices.Contains(names, p.Session) {
+			names = append(names, p.Session)
+		}
+	}
+	for _, p := range panes {
+		if slices.Contains(names, p.Session) && !p.Dead && !in(p) && p.CWD != "" {
+			return nil, p.Session + " also works in " + o.tilde(p.CWD)
+		}
+	}
+	slices.Sort(names)
+	return names, ""
+}
+
+// todo is the To Do lane without the tickets in the ledger or on the board. Asking for it starts
+// the background fetches.
+func (o *ticketOps) todo(ledger []ledgerTicket, board []*dashTicket) *jiraTodo {
+	onBoard := map[string]bool{}
+	for _, t := range ledger {
+		onBoard[t.Key] = true
+	}
+	for _, t := range board {
+		onBoard[t.Key] = true
+	}
+	o.jira.start()
+	return o.jira.todoWithout(onBoard)
 }

@@ -46,10 +46,7 @@ const (
 	inboxTimeout   = 30 * time.Second // one gh call
 	inboxLookback  = 8                // days of activity the recent search reads
 	inboxRateFloor = 500              // with fewer points left, nothing fetches until GitHub's budget resets
-	inboxWorkers   = 4                // gh calls at once without the ticket routes' slots
 	inboxCacheName = "inbox.json"
-	inboxHost      = "github.com"
-	inboxPullsURL  = "https://github.com/pulls?q="
 	inboxTimeShape = "2006-01-02T15:04:05-07:00" // the lookback, as the recent search takes it
 )
 
@@ -138,19 +135,13 @@ const (
 
 // GitHub's words for review states, merge states, check rollups, actors and timeline items.
 const (
-	inboxApproved     = "APPROVED"
-	inboxChanges      = "CHANGES_REQUESTED"
-	inboxDismissed    = "DISMISSED"
-	inboxConflicting  = "CONFLICTING"
-	inboxDirty        = "DIRTY"
-	inboxBehindHead   = "BEHIND"
-	inboxPRMerged     = "MERGED"
-	inboxTeam         = "Team"
-	inboxRequestEvent = "ReviewRequestedEvent"
-	inboxReadyEvent   = "ReadyForReviewEvent"
-	inboxChecksGreen  = "green" // checksOf's words
-	inboxChecksNone   = "none"
-	inboxChecksFailed = "red"
+	inboxDismissed   = "DISMISSED"
+	inboxConflicting = "CONFLICTING"
+	inboxDirty       = "DIRTY"
+	inboxBehindHead  = "BEHIND"
+	inboxPRMerged    = "MERGED"
+	inboxReadyEvent  = "ReadyForReviewEvent"
+	inboxChecksNone  = "none"
 )
 
 // inboxMergeable are the merge states in which an approved PR with green checks is ready to merge.
@@ -267,9 +258,6 @@ func inboxEmpty() inboxPayload {
 
 func init() { routeRegistrars = append(routeRegistrars, registerInbox) }
 
-// inboxBySrv holds each server's inbox.
-var inboxBySrv sync.Map // *server -> *inboxOps
-
 // registerInbox adds GET /api/inbox where the terminals are: gh runs through the login shell, as
 // for the ticket routes. It registers before them, so it finds their slots when it fetches.
 func registerInbox(s *server, mux *http.ServeMux) {
@@ -310,9 +298,6 @@ type inboxOps struct {
 	running *inboxFetch
 	again   bool // a change on GitHub came while running ran: another fetch follows it (inboxAfterChange)
 }
-
-// inboxFetch is a fetch running: done closes when it ends.
-type inboxFetch struct{ done chan struct{} }
 
 func inboxNewOps(s *server) *inboxOps {
 	ib := &inboxOps{s: s, now: time.Now, loc: time.Local, slots: make(chan struct{}, inboxWorkers), ttl: inboxTTL, errTTL: inboxErrTTL,
@@ -416,11 +401,6 @@ func inboxMineKept(s *server) []inboxRow {
 		return nil
 	}
 	return slices.Clone(ib.held.Mine)
-}
-
-// inboxWithin reports whether t is no more than d before now, and not after it.
-func inboxWithin(now, t time.Time, d time.Duration) bool {
-	return !t.IsZero() && !now.Before(t) && now.Sub(t) < d
 }
 
 // stale reports whether what is kept should be fetched again: never fetched, inboxErrTTL after a
@@ -545,13 +525,6 @@ func (ib *inboxOps) runner() (chan struct{}, func(ctx context.Context, argv []st
 		}
 	}
 	return slots, run
-}
-
-func inboxOutput(cmd *exec.Cmd) ([]byte, []byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	return stdout.Bytes(), stderr.Bytes(), err
 }
 
 // inboxSearchSet is the four search strings of a fetch.
@@ -686,14 +659,6 @@ func (idx inboxLedger) join(row *inboxRow, branch string, own bool) {
 	row.OnBoard = row.Ticket != "" && idx.keys[row.Ticket]
 }
 
-// inboxBranchNT is the no-ticket key a branch is named after, its last segment; "" for none.
-func inboxBranchNT(branch string) string {
-	if key := branch[strings.LastIndex(branch, "/")+1:]; isNoTicketKey(key) {
-		return key
-	}
-	return ""
-}
-
 // ---- what gh printed
 
 // inboxResponse is what gh api graphql prints for inboxQuery.
@@ -801,20 +766,6 @@ type inboxNode struct {
 	} `json:"timelineItems"`
 }
 
-type inboxCommit struct {
-	Oid string `json:"oid"`
-}
-
-// inboxReviewer is a reviewer asked for: a user or a bot by login, a team by slug.
-type inboxReviewer struct {
-	Typename     string `json:"__typename"`
-	Login        string `json:"login"`
-	Slug         string `json:"slug"`
-	Organization *struct {
-		Login string `json:"login"`
-	} `json:"organization"`
-}
-
 type inboxComment struct {
 	CreatedAt       string   `json:"createdAt"`
 	ViewerDidAuthor bool     `json:"viewerDidAuthor"`
@@ -919,9 +870,6 @@ func inboxRowOf(n *inboxNode) inboxRow {
 	return row
 }
 
-// inboxIsMe reports whether a login is the viewer's.
-func inboxIsMe(login, me string) bool { return login != "" && strings.EqualFold(login, me) }
-
 // inboxLastHuman is the last comment of a list a person wrote; bots never count.
 func inboxLastHuman(comments []inboxComment) *inboxComment {
 	for i := len(comments) - 1; i >= 0; i-- {
@@ -935,22 +883,6 @@ func inboxLastHuman(comments []inboxComment) *inboxComment {
 // inboxMineComment reports whether the viewer wrote a comment.
 func inboxMineComment(c inboxComment, me string) bool {
 	return c.ViewerDidAuthor || inboxIsMe(actorOf(c.Author).Login, me)
-}
-
-// inboxEarlier is the earlier of two times, either "" for none.
-func inboxEarlier(a, b string) string {
-	if a == "" || b != "" && parseRFC3339(b).Before(parseRFC3339(a)) {
-		return b
-	}
-	return a
-}
-
-// inboxLater is the later of two times, either "" for none.
-func inboxLater(a, b string) string {
-	if a == "" || b != "" && parseRFC3339(b).After(parseRFC3339(a)) {
-		return b
-	}
-	return a
 }
 
 // inboxSince is since when a row of your turn is in your court: the earliest time of its reasons,

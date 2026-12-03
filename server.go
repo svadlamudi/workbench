@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -9,10 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -24,7 +28,6 @@ import (
 )
 
 const (
-	maxFileSize    = 8 << 20
 	maxRawSize     = 32 << 20
 	goplsIdleLimit = 45 * time.Minute
 	cookieName     = "workbench"
@@ -180,12 +183,6 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 
 // ---- helpers ----
 
-func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(v)
-}
-
 // cacheForever lets browsers cache the files next serves for a year without asking again. Directory
 // listings are left alone, and the file server drops the header from its error answers.
 func cacheForever(next http.Handler) http.Handler {
@@ -195,13 +192,6 @@ func cacheForever(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func httpErr(w http.ResponseWriter, code int, err error) {
-	if code >= 500 {
-		slog.Warn("request failed", "code", code, "error", err)
-	}
-	http.Error(w, err.Error(), code)
 }
 
 func (s *server) project(r *http.Request) (*project, error) {
@@ -1130,3 +1120,367 @@ func (s *server) handleHighlights(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, res)
 }
+
+// printedConfigJSON is -print-config's output: every setting of c as JSON, by key.
+func printedConfigJSON(c *config) ([]byte, error) {
+	s := &server{cfg: c, projects: map[string]*project{}}
+	return json.MarshalIndent(s.printedConfig(), "", "  ")
+}
+
+func registerGitInfo(s *server, mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/git/blame", s.handleBlame)
+	mux.HandleFunc("POST /api/git/blame", s.handleBlame)
+	mux.HandleFunc("GET /api/git/history", s.handleHistory)
+	mux.HandleFunc("GET /api/git/remote", s.handleRemote)
+}
+
+func registerProfile(s *server, mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/profile", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.profile()) })
+}
+
+// stackInfoOf is what GET /api/projects says of the project at path: its group's, for a group's own
+// folder; nil for any other project.
+func stackInfoOf(spaces, path string) *stackInfo {
+	if st, ok := stackOf(spaces, path); ok && st.Path == filepath.Clean(path) {
+		return &stackInfo{Key: st.Key, Parent: st.Parent, Group: st.Group}
+	}
+	return nil
+}
+
+// features are the features on for the server: each one's settings set, and the programs it runs
+// found.
+func (s *server) features() profileFeatures {
+	c := s.cfg
+	w, f := c.jiraWorkflow(), c.jiraFields()
+	return profileFeatures{
+		Jira: w.jira, GitHub: c.githubOn(), TicketTool: c.ticketCLI() != "", DevEnv: c.devEnv() != nil,
+		JiraMerge: w.jira && w.merged != "", JiraReview: w.jira && w.review != "", StagedLane: w.staged != "",
+		JiraTeam: w.jira && c.jiraTeam() != "" && f.Team != "", EpicLink: w.jira && f.EpicLink != "", JiraREST: c.jiraREST() != nil,
+		Clones: c.clonesDir() != "", AutoWalkthrough: c.autoWalkthrough() && c.ticketCLI() != "" && s.terminalsAllowed() && c.path != "",
+		Slack: c.slack() != nil && c.githubOn() && s.terminalsAllowed(),
+	}
+}
+
+// gitToolFileOf is toolFileOf for the git endpoints, which also need the repo holding the file. It
+// writes the error answer and returns false when the request names no such file.
+func (s *server) gitToolFileOf(w http.ResponseWriter, r *http.Request) (gitToolFile, bool) {
+	f, ok := s.toolFileOf(w, r)
+	if !ok {
+		return gitToolFile{}, false
+	}
+	repo, ok := innermostRepo(f.root, f.real)
+	if !ok {
+		httpErr(w, http.StatusBadRequest, errors.New(noRepoReason))
+		return gitToolFile{}, false
+	}
+	return gitToolFile{toolFile: f, repo: repo, rel: relSlash(repo, f.real)}, true
+}
+
+// handleBlame is GET /api/git/blame?project&path&start&end (0-based, inclusive lines of the working
+// file): who last changed each line, from git blame --porcelain -L. Lines that are not committed
+// come back with an all-zero commit, and so does every line of a file git does not track yet. POST
+// takes the editor's unsaved text as a text/plain body, blamed with --contents, so the lines are
+// the ones the editor shows; its parameters stay in the URL.
+func (s *server) handleBlame(w http.ResponseWriter, r *http.Request) {
+	var contents []byte
+	posted := r.Method == http.MethodPost
+	if posted {
+		body, code, err := blameBody(r, maxFileSize)
+		if err != nil {
+			httpErr(w, code, err)
+			return
+		}
+		contents = body
+	}
+	f, ok := s.gitToolFileOf(w, r)
+	if !ok {
+		return
+	}
+	a, b, err := gitLineRange(r.URL.Query())
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !posted {
+		if contents, err = readBlameFile(f.path); err != nil {
+			httpErr(w, readFileStatus(err), err)
+			return
+		}
+	}
+	n := blameLineCount(contents)
+	if a >= n {
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("line %d is past the end of the file (%d lines)", a+1, n))
+		return
+	}
+	b = min(b, n-1)
+	args := []string{"blame", "--porcelain", "-L", fmt.Sprintf("%d,%d", a+1, b+1)}
+	var stdin io.Reader
+	if posted {
+		args, stdin = append(args, "--contents", "-"), bytes.NewReader(contents)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), gitToolTimeout)
+	defer cancel()
+	out, err := gitTool(ctx, f.repo, stdin, append(args, "--", f.rel)...)
+	switch {
+	case err != nil && untrackedByHead(err):
+		writeJSON(w, uncommittedBlame(a, b, f.rel))
+	case err != nil:
+		httpErr(w, gitStatusCode(ctx, err), err)
+	default:
+		writeJSON(w, parseBlamePorcelain(string(out)))
+	}
+}
+
+// handleDeleteTour removes an entry of the Walkthroughs list from every folder holding it.
+func (s *server) handleDeleteTour(w http.ResponseWriter, r *http.Request) {
+	id := r.FormValue("id")
+	if id == "" || strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
+		httpErr(w, http.StatusBadRequest, errors.New("bad id"))
+		return
+	}
+	removed := false
+	for _, dir := range tourDirs(s.cfg) {
+		removed = os.Remove(filepath.Join(dir, id+".json")) == nil || removed
+	}
+	if !removed {
+		httpErr(w, http.StatusNotFound, fmt.Errorf("no walkthrough %s in the list", id))
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleHistory is GET /api/git/history?project&path&start&end&limit: the commits that changed a
+// range of the working file (0-based, inclusive lines), newest first, each with the range's diff
+// in that commit, from git log -L (limit commits, 20 by default, at most 50). git log follows lines
+// of HEAD's version, so when the working file differs from it the range is first mapped onto
+// HEAD's lines through git diff; start and end in the answer are the lines of HEAD followed.
+func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	f, ok := s.gitToolFileOf(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	a, b, err := gitLineRange(q)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 || limit > historyMax {
+		limit = historyDefault
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), gitToolTimeout)
+	defer cancel()
+	res := historyResult{Commits: []lineLogEntry{}, Start: -1, End: -1}
+	head, err := gitTool(ctx, f.repo, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil { // no commit yet
+		res.Uncommitted = true
+		writeJSON(w, res)
+		return
+	}
+	commit := strings.TrimSpace(string(head))
+	entry, err := treeEntry(ctx, f.repo, commit, f.rel)
+	if err != nil {
+		httpErr(w, gitStatusCode(ctx, err), err)
+		return
+	}
+	if entry.kind != "blob" { // HEAD lacks the file
+		res.Uncommitted = true
+		writeJSON(w, res)
+		return
+	}
+	text, code, err := historyText(ctx, f, entry)
+	if err != nil {
+		httpErr(w, code, err)
+		return
+	}
+	n := blameLineCount(text)
+	if a >= n {
+		httpErr(w, http.StatusBadRequest, fmt.Errorf("line %d is past the end of the file (%d lines)", a+1, n))
+		return
+	}
+	b = min(b, n-1)
+	ha, hb := a+1, b+1
+	if f.exists { // a deleted file's lines are HEAD's already
+		diff, err := gitTool(ctx, f.repo, nil, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", commit, "--", f.rel)
+		if err != nil {
+			httpErr(w, gitStatusCode(ctx, err), err)
+			return
+		}
+		ha, hb = headRange(parseHunkSpans(string(diff)), ha, hb)
+	}
+	if ha > hb {
+		res.Uncommitted = true
+		writeJSON(w, res)
+		return
+	}
+	res.Start, res.End, res.Mapped = ha-1, hb-1, ha != a+1 || hb != b+1
+	out, cut, err := gitToolCapped(ctx, f.repo, maxHistoryBytes, "log", "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature",
+		"-n", strconv.Itoa(limit+1), "--format=%x1e%H%x1f%an%x1f%ae%x1f%at%x1f%s", fmt.Sprintf("-L%d,%d:%s", ha, hb, f.rel), commit)
+	if err != nil {
+		httpErr(w, gitStatusCode(ctx, err), err)
+		return
+	}
+	res.Commits = parseLineLog(string(out))
+	if cut && len(res.Commits) > 0 {
+		res.Commits = res.Commits[:len(res.Commits)-1] // the last one may be cut short
+	}
+	res.Truncated = cut || len(res.Commits) > limit
+	res.Commits = res.Commits[:min(len(res.Commits), limit)]
+	writeJSON(w, res)
+}
+
+// handleRemote is GET /api/git/remote?project&path: what a GitHub link to the file needs. blob points
+// at HEAD's commit when a branch of the remote has it (the default branch included), else at the
+// upstream branch, else at the remote's default branch; refKind says which, so the page can tell
+// the user when the link may show other lines.
+func (s *server) handleRemote(w http.ResponseWriter, r *http.Request) {
+	f, ok := s.gitToolFileOf(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), gitToolTimeout)
+	defer cancel()
+	writeJSON(w, gitRemoteInfo(ctx, f.repo, f.rel))
+}
+
+func (s *server) handleTours(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, listTours(s.cfg))
+}
+
+// printedConfig is every setting as -print-config prints it, by key, with the values derived from them;
+// the password and the secret as "<set>".
+func (s *server) printedConfig() map[string]configEntry {
+	c := s.cfg
+	w := c.jiraWorkflow()
+	effective := map[string]any{
+		"password": secretShown(c.Password), "secret": secretShown(c.Secret), "max_gopls": c.maxGopls(), "tmux_socket": c.tmuxSocket(),
+		"ticket_cwd": c.ticketCwd(), "spaces_dir": c.spacesDir(), "tickets_dir": c.ticketsDir(), "claude_sessions_dir": c.claudeSessionsDir(),
+		"claude_projects_dir": c.claudeProjectsDir(), "jira_todo_jql": c.jiraTodoJQL(), "jira_team": c.jiraTeam(), "twg_cli": c.twgCLI(),
+		"docs_dir": c.docsDir(), "artifact_dirs": c.artifactDirs(), "ticket_cli": c.ticketCLI(), "granular_repos": c.granularRepos(),
+		"login_shell": c.loginShell(), "clones_dir": c.clonesDir(), "ticket_reads": orEmpty(c.ticketReads()), "space_docs_folder": c.spaceDocsFolder(),
+		"space_local_files": orEmpty(c.spaceLocalFiles()), "brief_ref": cmp.Or(c.BriefRef, c.defaults().BriefRef, "{brief}"), "texts": c.textOverrides(),
+		"operations": c.operations().modes(), "dev_env": c.devEnv(), "jira_fields": c.jiraFields(), "pr_announce": c.prAnnounce(), "examples": c.examples(),
+		"jira_workflow": jiraWorkflowConfig{StartStatus: w.start, ReopenStatuses: orEmpty(w.reopen), Path: w.path, ReviewStatus: w.review, MergedStatus: w.merged,
+			PastMerged: w.past, StagedStatus: w.staged},
+		"profile_dir": c.profileAt, "walkthrough_timeout": c.walkthroughTimeout().String(), "auto_walkthrough": c.autoWalkthrough(),
+		"day_start": c.dayStartText(), "task_model": c.taskModel(), "jira_rest": c.jiraREST(), "remote_control": c.remoteControl(),
+		"agent_plugins": orEmpty(c.AgentPlugins), "claude_config_dir": c.claudeConfigDir(""), "slack": c.slack(),
+	}
+	out := map[string]configEntry{}
+	v := reflect.ValueOf(c).Elem()
+	for i := range configType.NumField() {
+		f := configType.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		key := jsonName(f)
+		value, ok := effective[key]
+		if !ok {
+			value = v.Field(i).Interface()
+		}
+		out[key] = configEntry{Value: value, Source: cmp.Or(c.sources[key], sourceDefault)}
+	}
+	docs := c.profileDirs()
+	for key, value := range map[string]any{"shell": c.shellName(), "tool": c.toolName(), "docs_name": docs.DocsName, "docs_label": docs.DocsLabel,
+		"features": s.features(), "lanes": s.profile().Lanes, "stages": w.stages()} {
+		out[key] = configEntry{Value: value, Source: "derived"}
+	}
+	return out
+}
+
+// profile is GET /api/profile's answer for the server.
+func (s *server) profile() profileAnswer {
+	c := s.cfg
+	w := c.jiraWorkflow()
+	lanes := map[string]string{}
+	for _, id := range []string{statusTodo, statusInReview, statusMerged, columnStaging} {
+		if name := w.laneName(id); name != "" {
+			lanes[id] = name
+		}
+	}
+	a := profileAnswer{
+		Features: s.features(), Shell: c.shellName(), Tool: c.toolName(), Dirs: c.profileDirs(), SpaceDocsFolder: c.spaceDocsFolder(),
+		Jira: profileJira{StartStatus: w.start, ReopenStatus: w.reopenStatus(), ReviewStatus: w.review, MergedStatus: w.merged, StagedStatus: w.staged,
+			Path: orEmpty(w.path), PastMerged: orEmpty(w.past), TeamField: c.jiraFields().Team},
+		Lanes: lanes, Stages: w.stages(), GranularRepos: c.granularRepos(), Operations: c.operations().info(), Previews: c.previews(),
+		PRAnnounce: prAnnounceAnswer(c.prAnnounce()), Texts: map[string]string{},
+	}
+	if e := c.devEnv(); e != nil {
+		a.DevEnv = &profileDevEnv{Name: e.Name, WaitCmd: e.WaitCmd, RejoinCmd: e.RejoinCmd, GrantIdleMinutes: int(lockGrantIdle / time.Minute),
+			QueueGraceMinutes: int(lockQueueGrace / time.Minute)}
+	}
+	a.PRAnnounce.Order, a.PRAnnounce.Last = orEmpty(a.PRAnnounce.Order), orEmpty(a.PRAnnounce.Last)
+	ex := c.examples()
+	a.Examples = map[string]string{"issueKey": ex.IssueKey, "project": ex.project()}
+	for _, id := range uiTexts {
+		a.Texts[id] = c.text(id)
+	}
+	return a
+}
+
+// projectAt is the server's project at path, nil without one, and whether the user removed the
+// discovered project there from the list.
+func (s *server) projectAt(path string) (p *project, hidden bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.projects {
+		if p.cfg.Path == path {
+			return p, false
+		}
+	}
+	return nil, slices.Contains(s.cfg.Hidden, path)
+}
+
+// saveDayStart makes day_start value, one parseDayStart takes, under s.mu, as the project routes
+// change the config: the config file takes it first (writeDayStart), and only then the config,
+// so that no reader sees a value the file did not take. A server without a config file keeps it in
+// memory.
+func (s *server) saveDayStart(value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.path != "" {
+		if err := s.cfg.writeDayStart(value); err != nil {
+			return err
+		}
+	}
+	s.cfg.setDayStart(value)
+	return nil
+}
+
+// tourProject finds the project by id, name or path, else by the absolute file paths.
+func (s *server) tourProject(t *tour) *projectConfig {
+	if t.Project != "" {
+		want := strings.TrimRight(expandHome(t.Project), "/")
+		for _, p := range s.projects {
+			if p.cfg.ID == want || p.cfg.Name == want || p.cfg.Path == want {
+				return p.cfg
+			}
+		}
+		return nil
+	}
+	var best *projectConfig
+	for _, st := range t.Steps {
+		if !filepath.IsAbs(st.File) {
+			continue
+		}
+		for _, p := range s.projects {
+			if strings.HasPrefix(st.File, p.cfg.Path+"/") && (best == nil || len(p.cfg.Path) > len(best.Path)) {
+				best = p.cfg
+			}
+		}
+	}
+	return best
+}
+
+// stackInfo is what GET /api/projects says of a group's project: its ticket's key and space, and the
+// group.
+type stackInfo struct {
+	Key    string `json:"key"`
+	Parent string `json:"parent"`
+	Group  string `json:"group"`
+}
+
+// lockGrantIdle is how long the ticket tool has an idle hand-over wait to be taken up, which a nudge
+// says when the lock's own times cannot tell it.
+const lockGrantIdle = 15 * time.Minute

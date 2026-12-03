@@ -254,3 +254,11 @@ func rewordAnswer(answer string) (string, error) {
 	}
 	return body, nil
 }
+
+// textCall is one short call of claude that reads text and answers text: what it is for (kind,
+// started its first status), the model ("" for claude's own) and effort, its whole system prompt,
+// the message, and how long it may take.
+type textCall struct {
+	kind, started, model, effort, rules, prompt string
+	timeout                                     time.Duration
+}

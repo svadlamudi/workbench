@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -205,28 +204,6 @@ func listTours(cfg *config) []savedTour {
 	return res
 }
 
-func (s *server) handleTours(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, listTours(s.cfg))
-}
-
-// handleDeleteTour removes an entry of the Walkthroughs list from every folder holding it.
-func (s *server) handleDeleteTour(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" || strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
-		httpErr(w, http.StatusBadRequest, errors.New("bad id"))
-		return
-	}
-	removed := false
-	for _, dir := range tourDirs(s.cfg) {
-		removed = os.Remove(filepath.Join(dir, id+".json")) == nil || removed
-	}
-	if !removed {
-		httpErr(w, http.StatusNotFound, fmt.Errorf("no walkthrough %s in the list", id))
-		return
-	}
-	writeJSON(w, map[string]bool{"ok": true})
-}
-
 // walkMeta is a project's generated walkthrough: the tour, what it is of (the change set it
 // describes, or for a walkthrough of code the answer whose code it tours) and the conversation that
 // wrote it, which questions about it continue: claude's session or codex's thread, with the agent
@@ -246,21 +223,6 @@ type walkMeta struct {
 	Effort      string    `json:"effort,omitempty"`
 	Dropped     []string  `json:"dropped,omitempty"` // the steps left out as failing their check twice: "step 7 (title): problem"
 	walkTarget            // none for the changes', as every record kept before walkthroughs of code
-}
-
-// walkTarget is what a walkthrough is of: the project's changes, its zero value, or for a
-// walkthrough of code (walkModeCode) the answer of a question's conversation whose code it tours,
-// with its topic, the question that answer answers.
-type walkTarget struct {
-	Mode         string `json:"mode,omitempty"`
-	Conversation string `json:"conversation,omitempty"`
-	Answer       string `json:"answer,omitempty"`
-	Topic        string `json:"topic,omitempty"`
-}
-
-// same reports whether two targets are of the same walkthrough, whatever their topics.
-func (t walkTarget) same(o walkTarget) bool {
-	return t.Mode == o.Mode && t.Conversation == o.Conversation && t.Answer == o.Answer
 }
 
 // walkCodeKeep is how many walkthroughs of code a project's records keep, those written last; the

@@ -677,3 +677,24 @@ func runFocus(ctx context.Context, argv []string) (string, error) {
 	}
 	return string(out), nil
 }
+
+// listTmuxPanes lists every pane of the tmux server on socket with one list-panes call; no server
+// means no panes. It never starts a server. -u keeps tmux from replacing non-ASCII in titles with '_'
+// when the locale is not UTF-8, as under launchd.
+func listTmuxPanes(ctx context.Context, socket string) ([]tmuxPane, error) {
+	format := "#{" + strings.Join(tmuxPaneFields, "}\x1f#{") + "}"
+	cmd := tmuxClientCmd(ctx, socket, "list-panes", "-a", "-F", format)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, msg)
+	}
+	return parseTmuxPanes(socket, string(out)), nil
+}
+
+const dashTimeout = 5 * time.Second // for a request's tmux and ps calls

@@ -375,3 +375,5 @@ func (o *ticketOps) forgetTodo(key string, res *todoResult) {
 		warn("cannot write to the journal", err)
 	}
 }
+
+const journalToDo = "todo" // taken back to To Do, which tells its archive apart from a finished ticket's

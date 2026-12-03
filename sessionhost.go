@@ -327,3 +327,10 @@ func (c *hostCache) of(ctx context.Context, procs []*claudeProc, now time.Time, 
 	}
 	return out
 }
+
+func dashQuote(s string) string {
+	if dashShellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

@@ -43,6 +43,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -107,12 +108,6 @@ type belonging struct {
 	Busy  bool     `json:"busy,omitempty"`  // at work: ending it stops what it does
 	Note  string   `json:"note,omitempty"`  // a preview's: what to know of it; an outcome's: what became of it
 	Why   string   `json:"why,omitempty"`   // why it stays, or how ending it failed
-}
-
-// reviewCount is what a workspace's review holds: its comments, the drafts never sent among them, its
-// rounds and the queued among those.
-type reviewCount struct {
-	comments, drafts, rounds, queued int
 }
 
 // ticketEnds is what endsOf found a ticket leaves.
@@ -434,27 +429,6 @@ func (e ticketEnds) devEnvWhat() string {
 	return "its place in the " + e.devName + " lock's queue (#" + strconv.Itoa(e.place) + ")"
 }
 
-// what words a review's count as a thing the workspace holds: "a review of 3 comments (1 draft) and 2
-// rounds (1 queued)", or "a review of 2 rounds" for a review whose comments all went.
-func (c reviewCount) what() string {
-	var parts []string
-	if c.comments > 0 {
-		p := counted(c.comments, "comment")
-		if c.drafts > 0 {
-			p += " (" + counted(c.drafts, "draft") + ")"
-		}
-		parts = append(parts, p)
-	}
-	if c.rounds > 0 {
-		r := counted(c.rounds, "round")
-		if c.queued > 0 {
-			r += " (" + strconv.Itoa(c.queued) + " queued)"
-		}
-		parts = append(parts, r)
-	}
-	return "a review of " + strings.Join(parts, " and ")
-}
-
 // rel shows a path from the space, as the workspace shows its files.
 func (e ticketEnds) rel(path string) string {
 	if r, err := filepath.Rel(e.space, path); err == nil && filepath.IsLocal(r) {
@@ -748,3 +722,25 @@ func registeredTo(ticketsDir, key string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// agentSummary is a conversation as GET /api/agent/sessions lists it.
+type agentSummary struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"`
+	Agent    string    `json:"agent"`
+	Model    string    `json:"model,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
+	ReadOnly bool      `json:"readOnly,omitempty"`
+	Scope    string    `json:"scope"`
+	Root     string    `json:"root,omitempty"`
+	Kind     string    `json:"kind,omitempty"`
+	Day      string    `json:"day,omitempty"`
+	Messages int       `json:"messages"`
+	Running  bool      `json:"running"`
+	Toured   bool      `json:"toured,omitempty"` // a question's with an answer that came whole, which a walkthrough of code can tour
+}
+
+// agentsBySrv holds each server's agents, whose questions' answers its walkthroughs tour.
+var agentsBySrv sync.Map // *server -> *agents
