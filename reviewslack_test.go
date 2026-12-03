@@ -31,7 +31,7 @@ const (
 type slackEnv struct {
 	srv  *server
 	mux  *http.ServeMux
-	a    *agents
+	a    *fakeAgentHost
 	sl   *reviewSlack
 	root string
 	log  string
@@ -41,9 +41,9 @@ type slackEnv struct {
 // newSlackEnv sets slack up on srv, whose routes mux serves, the stand-in claude logging into root.
 func newSlackEnv(t *testing.T, srv *server, mux *http.ServeMux, root string) *slackEnv {
 	t.Helper()
-	e := &slackEnv{srv: srv, mux: mux, a: agentsOf(srv), sl: slackOf(srv), root: root, log: filepath.Join(root, "slack-claude.log")}
-	if e.a == nil || e.sl == nil {
-		t.Fatal("no agents or no Slack routes on the server")
+	e := &slackEnv{srv: srv, mux: mux, a: useFakeAgentHost(srv), sl: slackOf(srv), root: root, log: filepath.Join(root, "slack-claude.log")}
+	if e.sl == nil {
+		t.Fatal("no Slack routes on the server")
 	}
 	script, err := filepath.Abs(filepath.Join("testdata", "slack", "claude.sh"))
 	if err != nil {
@@ -53,7 +53,6 @@ func newSlackEnv(t *testing.T, srv *server, mux *http.ServeMux, root string) *sl
 	srv.cfg.AgentCmd = []string{"/bin/sh", script}
 	srv.cfg.AgentPlugins = []string{e.plug}
 	srv.cfg.Slack = &slackConfig{ReadTools: []string{slReadThread, slReadHistory}, ReactTool: slReact}
-	e.a.launch = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	e.streams("message", "done")
 	return e
 }
@@ -278,9 +277,7 @@ func TestSlackReadAndLook(t *testing.T) {
 	if code, _ = e.post(t, "/api/reviews/slack", map[string]string{"link": slLink}); code != http.StatusOK || e.mark(t, slLink).Looking.IsZero() {
 		t.Errorf("read again: %d %+v", code, e.mark(t, slLink))
 	}
-	e.a.mu.Lock()
-	costs := len(e.a.tidyCosts())
-	e.a.mu.Unlock()
+	costs := e.a.tidied()
 	if costs != 3 {
 		t.Errorf("%d costs counted in the spend, want 3", costs)
 	}
@@ -379,8 +376,8 @@ func TestSlackCommentedOnReview(t *testing.T) {
 	}
 	e.sl.mu.Unlock()
 
-	g.drafts()
-	if code, _, body, _ := g.post(t, map[string]any{"ids": []string{}, "reviews": []map[string]any{{"url": rvWeb9, "event": "approve"}}}); code != http.StatusOK {
+	ghReviewEnvDrafts(g)
+	if code, _, body, _ := ghReviewEnvPost(g, t, map[string]any{"ids": []string{}, "reviews": []map[string]any{{"url": rvWeb9, "event": "approve"}}}); code != http.StatusOK {
 		t.Fatalf("approve: %d %s", code, body)
 	}
 	e.sl.bg.Wait()
@@ -388,8 +385,8 @@ func TestSlackCommentedOnReview(t *testing.T) {
 		t.Errorf("an approval with nothing in it ran claude %d times", n)
 	}
 
-	g.drafts(rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why new()?"))
-	if code, _, body, _ := g.post(t, map[string]any{"ids": []string{"d1"}}); code != http.StatusOK {
+	ghReviewEnvDrafts(g, rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why new()?"))
+	if code, _, body, _ := ghReviewEnvPost(g, t, map[string]any{"ids": []string{"d1"}}); code != http.StatusOK {
 		t.Fatalf("post: %d %s", code, body)
 	}
 	e.sl.bg.Wait()
@@ -404,8 +401,8 @@ func TestSlackCommentedOnReview(t *testing.T) {
 		t.Errorf("the other message: %+v", m)
 	}
 
-	g.drafts()
-	if code, _, body, _ := g.post(t, map[string]any{"ids": []string{}, "reviews": []map[string]any{{"url": rvSvc178, "event": "request_changes", "body": "Not yet."},
+	ghReviewEnvDrafts(g)
+	if code, _, body, _ := ghReviewEnvPost(g, t, map[string]any{"ids": []string{}, "reviews": []map[string]any{{"url": rvSvc178, "event": "request_changes", "body": "Not yet."},
 		{"url": rvWeb9, "event": "comment", "body": "One thing."}}}); code != http.StatusOK {
 		t.Fatalf("request changes: %d %s", code, body)
 	}

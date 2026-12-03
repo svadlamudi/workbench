@@ -41,10 +41,8 @@ import (
 //     into the new space. The CLI commands run under the CLI lock, the move after it.
 
 const (
-	idleWait    = time.Minute            // how long a resumed claude may take to go idle before /cd is typed
-	idlePoll    = 500 * time.Millisecond // how often the registry is read meanwhile
-	maxRepos    = 20                     // repos a workspace is made with at once
-	maxFormBody = 64 << 10               // Create Workspace's request
+	maxRepos    = 20       // repos a workspace is made with at once
+	maxFormBody = 64 << 10 // Create Workspace's request
 )
 
 // baseRefRe is the refs `ticket space --base` takes here: a branch name or a remote's branch.

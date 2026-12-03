@@ -50,7 +50,7 @@ func cleanupEnv(t *testing.T) (*ticketEnv, *tmuxCtl) {
 }
 
 // cleanup posts to POST /api/tickets/cleanup and reads the lines of its answer.
-func (e *ticketEnv) cleanup(t *testing.T, body map[string]any) []cleanupLine {
+func ticketEnvCleanup(e *ticketEnv, t *testing.T, body map[string]any) []cleanupLine {
 	t.Helper()
 	rec := call(t, e.mux, "POST", "/api/tickets/cleanup", body)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/x-ndjson" {
@@ -80,7 +80,7 @@ var cleanupKeys = []any{"PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-
 // no candidate, unfinished, keeping nothing or gone, is left alone with why.
 func TestCleanupPreview(t *testing.T) {
 	e, _ := cleanupEnv(t)
-	lines := e.cleanup(t, map[string]any{"keys": cleanupKeys, "dryRun": true})
+	lines := ticketEnvCleanup(e, t, map[string]any{"keys": cleanupKeys, "dryRun": true})
 	want := []string{
 		"PROJ-1 | ok |  | ",
 		"PROJ-2 | ok |  | marks done",
@@ -157,7 +157,7 @@ func TestCleanupCandidates(t *testing.T) {
 	}
 	e.o.setNote("PROJ-10", "an earlier refresh could not")
 	var previewed []string
-	for _, l := range e.cleanup(t, map[string]any{"dryRun": true}) {
+	for _, l := range ticketEnvCleanup(e, t, map[string]any{"dryRun": true}) {
 		previewed = append(previewed, l.Key)
 	}
 	want := []string{"PROJ-1", "PROJ-10", "PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5"}
@@ -179,7 +179,7 @@ func TestCleanupRun(t *testing.T) {
 	for _, key := range []string{"PROJ-1", "PROJ-2", "PROJ-3"} {
 		e.o.setNote(key, "an earlier refresh could not")
 	}
-	lines := e.cleanup(t, map[string]any{"keys": cleanupKeys})
+	lines := ticketEnvCleanup(e, t, map[string]any{"keys": cleanupKeys})
 	want := []string{
 		"PROJ-1 | ok |  | ",
 		"PROJ-2 | ok |  | marks done",
@@ -217,7 +217,7 @@ func TestCleanupRun(t *testing.T) {
 	if notes := e.notes(); !slices.Equal(notes, []string{"PROJ-3"}) { // read before the dashboard forgets those of tickets no refresh closes out
 		t.Errorf("notes left: %v", notes)
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	for key, status := range map[string]string{"PROJ-1": "done", "PROJ-2": "done", "PROJ-5": "merged", "PROJ-7": "in-review"} {
 		if tickets[key].Status != status {
 			t.Errorf("%s is %s, want %s", key, tickets[key].Status, status)
@@ -238,14 +238,14 @@ func TestCleanupHoldsTheSubmitSlot(t *testing.T) {
 	if _, free := e.o.claimSubmit("PROJ-1", "a submit of PROJ-1 is running"); !free {
 		t.Fatal("PROJ-1's submit slot is held")
 	}
-	lines := e.cleanup(t, map[string]any{"keys": []any{"PROJ-1"}})
+	lines := ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-1"}})
 	if len(lines) != 1 || outcome(lines[0]) != "PROJ-1 | not | a submit of PROJ-1 is running | " {
 		t.Errorf("cleanup = %+v", lines)
 	}
 	e.o.releaseSubmit("PROJ-1")
 	writeFile(t, filepath.Join(e.tickets, ".slow"), "1")
 	done := make(chan []cleanupLine, 1)
-	go func() { done <- e.cleanup(t, map[string]any{"keys": []any{"PROJ-1"}}) }()
+	go func() { done <- ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-1"}}) }()
 	if !eventually(30*time.Second, func() bool { return slices.Contains(joined(invocations(t, e.cliLog)), "clean PROJ-1 --dry-run") }) {
 		t.Fatal("the cleanup never started")
 	}
@@ -294,7 +294,7 @@ func TestCleanupValidation(t *testing.T) {
 	if calls := invocations(t, e.cliLog); len(calls) != 0 {
 		t.Errorf("the CLI ran: %q", joined(calls))
 	}
-	if lines := e.cleanup(t, map[string]any{"keys": slices.Repeat([]any{"PROJ-1"}, maxCleanupKeys+1), "dryRun": true}); len(lines) != 1 || !lines[0].OK {
+	if lines := ticketEnvCleanup(e, t, map[string]any{"keys": slices.Repeat([]any{"PROJ-1"}, maxCleanupKeys+1), "dryRun": true}); len(lines) != 1 || !lines[0].OK {
 		t.Errorf("a key named again and again: %+v", lines)
 	}
 	e.srv.cfg.TicketCLI = ""
@@ -344,24 +344,24 @@ func readStatus(name, category string) *twgStatus {
 // is marked done. It forgets no read, so the Board goes on showing them.
 func TestCleanupFollowsJiraReads(t *testing.T) {
 	e, _ := cleanupEnv(t)
-	e.o.jira.noteRead("PROJ-2", readStatus("Ready to Ship", "indeterminate")) // its release rolled back
-	e.o.jira.noteRead("PROJ-5", readStatus("Released", "indeterminate"))      // released since the ledger read it
+	jiraOpsOf(e.srv).noteRead("PROJ-2", readStatus("Ready to Ship", "indeterminate")) // its release rolled back
+	jiraOpsOf(e.srv).noteRead("PROJ-5", readStatus("Released", "indeterminate"))      // released since the ledger read it
 	columns := func() [2]string {
-		_, tickets := e.dashboard(t)
+		_, tickets := ticketEnvDashboard(e, t)
 		return [2]string{tickets["PROJ-2"].Column, tickets["PROJ-5"].Column}
 	}
 	if got := columns(); got != [2]string{"done", columnStaging} {
 		t.Fatalf("the Board shows PROJ-2 and PROJ-5 in %v", got)
 	}
-	preview := e.cleanup(t, map[string]any{"keys": []any{"PROJ-2"}, "dryRun": true})
+	preview := ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-2"}, "dryRun": true})
 	if got := columns(); got != [2]string{"done", columnStaging} {
 		t.Errorf("after a dry run of PROJ-2 the Board shows PROJ-2 and PROJ-5 in %v", got)
 	}
-	lines := append(preview, e.cleanup(t, map[string]any{"keys": []any{"PROJ-5"}, "dryRun": true})...)
+	lines := append(preview, ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-5"}, "dryRun": true})...)
 	if got := []string{outcome(lines[0]), outcome(lines[1])}; !slices.Equal(got, []string{"PROJ-2 | ok |  | ", "PROJ-5 | ok |  | marks done"}) {
 		t.Errorf("preview: %q", got)
 	}
-	run := e.cleanup(t, map[string]any{"keys": []any{"PROJ-2", "PROJ-5"}})
+	run := ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-2", "PROJ-5"}})
 	if got := []string{outcome(run[0]), outcome(run[1])}; !slices.Equal(got, []string{"PROJ-2 | ok |  | ", "PROJ-5 | ok |  | marks done"}) {
 		t.Errorf("run: %q", got)
 	}
@@ -387,9 +387,9 @@ func TestCleanupInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := make(chan []cleanupLine, 1)
-	go func() { preview <- e.cleanup(t, map[string]any{"keys": []any{"PROJ-1"}, "dryRun": true}) }()
+	go func() { preview <- ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-1"}, "dryRun": true}) }()
 	done := make(chan []cleanupLine, 1)
-	go func() { done <- e.cleanup(t, map[string]any{"keys": []any{"PROJ-5", "PROJ-1"}}) }()
+	go func() { done <- ticketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-5", "PROJ-1"}}) }()
 	if !eventually(10*time.Second, func() bool { return slices.Equal(cleaningUp(), []string{"PROJ-1", "PROJ-5"}) }) {
 		t.Errorf("while the run waits: %v", cleaningUp())
 	}

@@ -28,8 +28,8 @@ func newJiraMergeEnv(t *testing.T) (e *ticketEnv, twgLog string) {
 	writeScript(t, filepath.Join(e.bin, "twg"), standInWorkflow, "@LOG@", twgLog, "@TMP@", e.root)
 	e.srv.cfg.TwgCLI, e.srv.cfg.JiraWorkflow = "twg", exampleFlow.config()
 	e.srv.cfg.path = filepath.Join(e.root, "cfg", "config.json")
-	e.o.jira.autoFetch = false
-	e.o.merges.path = filepath.Join(e.root, "cache", mergeNotesFile)
+	jiraOpsOf(e.srv).autoFetch = false
+	ticketOpsOf(e.srv).merges.path = filepath.Join(e.root, "cache", mergeNotesFile)
 	return e, twgLog
 }
 
@@ -43,7 +43,7 @@ func flowOn(t *testing.T, e *ticketEnv) (twgLog string) {
 	twgLog = filepath.Join(e.root, "twg.log")
 	writeScript(t, filepath.Join(e.bin, "twg"), standInWorkflow, "@LOG@", twgLog, "@TMP@", e.root)
 	e.srv.cfg.TwgCLI, e.srv.cfg.JiraWorkflow = "twg", exampleFlow.config()
-	e.o.jira.autoFetch = false
+	jiraOpsOf(e.srv).autoFetch = false
 	return twgLog
 }
 
@@ -90,7 +90,7 @@ func walkOf(key string, ids ...string) []string {
 }
 
 // mergeLines are the jira-merge lines of the env's journal, their times left out.
-func (e *ticketEnv) mergeLines(t *testing.T) []journalLine {
+func ticketEnvMergeLines(e *ticketEnv, t *testing.T) []journalLine {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(e.root, "cfg", journalDirName, "*.jsonl"))
 	if err != nil {
@@ -123,14 +123,12 @@ func mergeLine(key, from, to, text, why string) journalLine {
 
 // The merge notes that Jira reached Ready to Ship, and that the user chose to leave Jira as it is,
 // their times left out.
-var (
-	reachedNote = mergeNote{Reached: true}
-	leaveNote   = mergeNote{Leave: true}
-)
+var reachedNote = mergeNote{Reached: true}
+var leaveNote = mergeNote{Leave: true}
 
 // untimedNotes is the env's merge notes, their times left out.
-func (e *ticketEnv) untimedNotes() map[string]mergeNote {
-	notes := e.o.merges.all()
+func ticketEnvUntimedNotes(e *ticketEnv) map[string]mergeNote {
+	notes := ticketOpsOf(e.srv).merges.all()
 	for key, n := range notes {
 		n.At = ""
 		notes[key] = n
@@ -158,7 +156,7 @@ func TestRefreshMovesMergedIssuesToTheMergedStatus(t *testing.T) {
 	e.ticket(t, "nt-fix-login", statusInReview, "", "")
 	defer e.mergesOnBoard(t, "PROJ-1003", "PROJ-1031", "PROJ-1032", "PROJ-1033", "nt-fix-login")()
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	output := "PROJ-1003: In Progress → In Review → Ready to Ship"
 	want := []mergedIssue{{Key: "PROJ-1003", Goal: readyToShip, Statuses: []string{"In Progress", "In Review", readyToShip}, Output: output}}
 	if !got.OK || !reflect.DeepEqual(got.Jira, want) || len(got.Warnings) != 0 || !slices.Equal(got.Closed, []string{"PROJ-1033"}) {
@@ -173,15 +171,15 @@ func TestRefreshMovesMergedIssuesToTheMergedStatus(t *testing.T) {
 			t.Errorf("Jira has %s %s", key, status)
 		}
 	}
-	if lines := e.mergeLines(t); !reflect.DeepEqual(lines, []journalLine{mergeLine("PROJ-1003", "In Progress", readyToShip, output, "")}) {
+	if lines := ticketEnvMergeLines(e, t); !reflect.DeepEqual(lines, []journalLine{mergeLine("PROJ-1003", "In Progress", readyToShip, output, "")}) {
 		t.Errorf("journal %+v", lines)
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	if tk := tickets["PROJ-1003"]; tk.Status != statusMerged || tk.Jira == nil || tk.Jira.Status != readyToShip || tk.Mismatch != "" ||
 		tk.JiraMerge == nil || tk.JiraMerge.mergeNote != (mergeNote{Reached: true, At: tk.JiraMerge.At}) || tk.JiraMerge.Retries {
 		t.Errorf("PROJ-1003's card: %s, jira %+v, mismatch %q, note %+v", tk.Status, tk.Jira, tk.Mismatch, tk.JiraMerge)
 	}
-	notes := e.untimedNotes()
+	notes := ticketEnvUntimedNotes(e)
 	for key, want := range map[string]mergeNote{"PROJ-1003": reachedNote, "PROJ-1031": reachedNote, "PROJ-1032": reachedNote, "PROJ-12": {}, "nt-fix-login": {}} {
 		if notes[key] != want {
 			t.Errorf("%s's note %+v", key, notes[key])
@@ -200,7 +198,7 @@ func TestRefreshRetriesTheIssuesJiraLagsBehind(t *testing.T) {
 	failMove := filepath.Join(e.root, "fail-move")
 	writeFile(t, failMove, "")
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	why := "twg jira workitem transition: The transition is not valid for the issue."
 	if !got.OK || got.Error != "" || !reflect.DeepEqual(got.Jira, []mergedIssue{{Key: "PROJ-1004", Goal: readyToShip, Statuses: []string{"In Review"}, Error: why}}) ||
 		!slices.Equal(got.Warnings, []string{"PROJ-1004 is merged, but Jira could not move it to Ready to Ship: " + why}) {
@@ -210,7 +208,7 @@ func TestRefreshRetriesTheIssuesJiraLagsBehind(t *testing.T) {
 	if calls := walkCalls(t, twgLog); !slices.Equal(calls, tried) {
 		t.Errorf("twg calls:\n%s", strings.Join(calls, "\n"))
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	if tk := tickets["PROJ-1004"]; tk.JiraMerge == nil || tk.JiraMerge.Tries != 1 || tk.JiraMerge.Error != why || !tk.JiraMerge.Retries ||
 		tk.Mismatch != "board merged, Jira still In Review" {
 		t.Errorf("PROJ-1004's card: note %+v, mismatch %q", tk.JiraMerge, tk.Mismatch)
@@ -219,7 +217,7 @@ func TestRefreshRetriesTheIssuesJiraLagsBehind(t *testing.T) {
 	if err := os.Remove(failMove); err != nil {
 		t.Fatal(err)
 	}
-	got = e.refresh(t)
+	got = ticketEnvRefresh(e, t)
 	output := "PROJ-1004: In Review → Ready to Ship"
 	if !got.OK || !reflect.DeepEqual(got.Jira, []mergedIssue{{Key: "PROJ-1004", Goal: readyToShip, Statuses: []string{"In Review", readyToShip}, Output: output}}) ||
 		len(got.Warnings) != 0 {
@@ -228,10 +226,10 @@ func TestRefreshRetriesTheIssuesJiraLagsBehind(t *testing.T) {
 	if calls := walkCalls(t, twgLog); !slices.Equal(calls, append(tried, walkOf("PROJ-1004", "30")...)) || e.jiraStatus(t, "PROJ-1004") != readyToShip {
 		t.Errorf("twg calls:\n%s\nJira has it %s", strings.Join(calls, "\n"), e.jiraStatus(t, "PROJ-1004"))
 	}
-	if notes := e.untimedNotes(); !maps.Equal(notes, map[string]mergeNote{"PROJ-1004": reachedNote}) {
+	if notes := ticketEnvUntimedNotes(e); !maps.Equal(notes, map[string]mergeNote{"PROJ-1004": reachedNote}) {
 		t.Errorf("notes %+v", notes)
 	}
-	if lines := e.mergeLines(t); !reflect.DeepEqual(lines, []journalLine{mergeLine("PROJ-1004", "In Review", "In Review", "", why),
+	if lines := ticketEnvMergeLines(e, t); !reflect.DeepEqual(lines, []journalLine{mergeLine("PROJ-1004", "In Review", "In Review", "", why),
 		mergeLine("PROJ-1004", "In Review", readyToShip, output, "")}) {
 		t.Errorf("journal %+v", lines)
 	}
@@ -247,16 +245,16 @@ func TestRefreshStopsAfterMaxAutoMergeTries(t *testing.T) {
 	writeFile(t, filepath.Join(e.root, "fail-list"), "")
 	why := "twg jira workitem transition: The issue cannot be read right now."
 	for try := 1; try <= maxAutoMergeTries; try++ {
-		got := e.refresh(t)
-		if note := e.o.merges.note("PROJ-1004"); len(got.Jira) != 1 || got.Jira[0].Error != why || note.Tries != try || note.Error != why {
+		got := ticketEnvRefresh(e, t)
+		if note := ticketOpsOf(e.srv).merges.note("PROJ-1004"); len(got.Jira) != 1 || got.Jira[0].Error != why || note.Tries != try || note.Error != why {
 			t.Fatalf("try %d: refresh %+v, note %+v", try, got, note)
 		}
 	}
 	tries := len(walkCalls(t, twgLog))
-	if got := e.refresh(t); len(got.Jira) != 0 || len(got.Warnings) != 0 || len(walkCalls(t, twgLog)) != tries {
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 0 || len(got.Warnings) != 0 || len(walkCalls(t, twgLog)) != tries {
 		t.Errorf("a refresh after %d tries: %+v", maxAutoMergeTries, got)
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	if note := tickets["PROJ-1004"].JiraMerge; note == nil || note.Tries != maxAutoMergeTries || note.Retries {
 		t.Errorf("the card's note %+v", note)
 	}
@@ -265,11 +263,11 @@ func TestRefreshStopsAfterMaxAutoMergeTries(t *testing.T) {
 	if got := decode[jiraMergedAnswer](t, rec); rec.Code != http.StatusBadGateway || got.Error != "could not move PROJ-1004 to Ready to Ship: "+strings.TrimSuffix(why, ".") {
 		t.Errorf("Move Jira to Ready to Ship: %d %s", rec.Code, rec.Body)
 	}
-	if notes := e.o.merges.all(); len(notes) != 0 {
+	if notes := ticketOpsOf(e.srv).merges.all(); len(notes) != 0 {
 		t.Errorf("notes after Move Jira to Ready to Ship: %+v", notes)
 	}
-	if got := e.refresh(t); len(got.Jira) != 1 || e.o.merges.note("PROJ-1004").Tries != 1 {
-		t.Errorf("the refresh after: %+v, note %+v", got, e.o.merges.note("PROJ-1004"))
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 1 || ticketOpsOf(e.srv).merges.note("PROJ-1004").Tries != 1 {
+		t.Errorf("the refresh after: %+v, note %+v", got, ticketOpsOf(e.srv).merges.note("PROJ-1004"))
 	}
 }
 
@@ -292,15 +290,15 @@ func TestRefreshLeavesJiraAsTheUserChose(t *testing.T) {
 			t.Fatalf("%v: %d %s", body, rec.Code, rec.Body)
 		}
 	}
-	if notes := e.o.merges.all(); len(notes) != 1 || !notes["PROJ-1007"].Leave {
+	if notes := ticketOpsOf(e.srv).merges.all(); len(notes) != 1 || !notes["PROJ-1007"].Leave {
 		t.Errorf("notes %+v", notes)
 	}
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if !got.OK || len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1008" || !slices.Equal(walkCalls(t, twgLog), walkOf("PROJ-1008", "20", "30")) {
 		t.Errorf("refresh = %+v, twg calls %q", got, walkCalls(t, twgLog))
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	if tk := tickets["PROJ-1007"]; tk.JiraMerge == nil || !tk.JiraMerge.Leave || tk.JiraMerge.Retries || tk.Mismatch != "board merged, Jira still In Progress" {
 		t.Errorf("PROJ-1007's card: note %+v, mismatch %q", tk.JiraMerge, tk.Mismatch)
 	}
@@ -312,14 +310,14 @@ func TestRefreshLeavesJiraAsTheUserChose(t *testing.T) {
 	e.readsJira(t, "PROJ-1008", statusMerged, categoryInProgress)
 	e.readsJira(t, "PROJ-1007", statusInReview, categoryInProgress)
 	walked := len(walkCalls(t, twgLog))
-	if got := e.refresh(t); len(got.Jira) != 0 || len(walkCalls(t, twgLog)) != walked {
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 0 || len(walkCalls(t, twgLog)) != walked {
 		t.Errorf("the refresh after PROJ-1007 left Merged: %+v", got)
 	}
-	if notes := e.untimedNotes(); !maps.Equal(notes, map[string]mergeNote{"PROJ-1008": reachedNote}) {
+	if notes := ticketEnvUntimedNotes(e); !maps.Equal(notes, map[string]mergeNote{"PROJ-1008": reachedNote}) {
 		t.Errorf("notes once PROJ-1007 left Merged: %+v", notes)
 	}
 	defer e.mergesOnBoard(t, "PROJ-1007")()
-	if got := e.refresh(t); len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1007" || e.jiraStatus(t, "PROJ-1007") != readyToShip {
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1007" || e.jiraStatus(t, "PROJ-1007") != readyToShip {
 		t.Errorf("the refresh that merged PROJ-1007 again: %+v, Jira has it %s", got, e.jiraStatus(t, "PROJ-1007"))
 	}
 }
@@ -331,12 +329,12 @@ func TestRefreshForgetsTheNoteOfATicketMergedAnew(t *testing.T) {
 	e, twgLog := newJiraMergeEnv(t)
 	e.ticket(t, "PROJ-1007", statusInReview, "In Progress", categoryInProgress)
 	e.inJira(t, "PROJ-1007", "In Progress")
-	e.o.merges.leave("PROJ-1007")
+	ticketOpsOf(e.srv).merges.leave("PROJ-1007")
 	defer e.mergesOnBoard(t, "PROJ-1007")()
-	if got := e.refresh(t); len(got.Jira) != 1 || !slices.Equal(walkCalls(t, twgLog), walkOf("PROJ-1007", "20", "30")) {
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 1 || !slices.Equal(walkCalls(t, twgLog), walkOf("PROJ-1007", "20", "30")) {
 		t.Errorf("refresh = %+v, twg calls %q", got, walkCalls(t, twgLog))
 	}
-	if notes := e.untimedNotes(); !maps.Equal(notes, map[string]mergeNote{"PROJ-1007": reachedNote}) {
+	if notes := ticketEnvUntimedNotes(e); !maps.Equal(notes, map[string]mergeNote{"PROJ-1007": reachedNote}) {
 		t.Errorf("notes %+v", notes)
 	}
 }
@@ -348,7 +346,7 @@ func TestRefreshForgetsTheNoteOfATicketMergedAnew(t *testing.T) {
 func TestJournalForgetsTheNoteOfATicketThatLeftMerged(t *testing.T) {
 	e, twgLog := newJiraMergeEnv(t)
 	noted := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
-	e.o.merges.now = func() time.Time { return noted }
+	ticketOpsOf(e.srv).merges.now = func() time.Time { return noted }
 	look := noted.Add(-50 * time.Second)
 	j := journalNew(e.srv)
 	j.now = func() time.Time { return look }
@@ -361,7 +359,7 @@ func TestJournalForgetsTheNoteOfATicketThatLeftMerged(t *testing.T) {
 	for _, key := range []string{"PROJ-1007", "PROJ-1008", "PROJ-1009"} {
 		entry(key, statusMerged, noted.Add(-time.Hour))
 		e.inJira(t, key, "In Progress")
-		e.o.merges.leave(key)
+		ticketOpsOf(e.srv).merges.leave(key)
 	}
 	j.scan(context.Background())
 
@@ -369,13 +367,13 @@ func TestJournalForgetsTheNoteOfATicketThatLeftMerged(t *testing.T) {
 	entry("PROJ-1009", statusImplementing, noted.Add(-30*time.Second)) // left merged before its note, which a move back to the Ready to Ship lane writes before its ticket set
 	look = noted.Add(50 * time.Second)
 	j.scan(context.Background())
-	if notes := e.untimedNotes(); !maps.Equal(notes, map[string]mergeNote{"PROJ-1008": leaveNote, "PROJ-1009": leaveNote}) {
+	if notes := ticketEnvUntimedNotes(e); !maps.Equal(notes, map[string]mergeNote{"PROJ-1008": leaveNote, "PROJ-1009": leaveNote}) {
 		t.Errorf("notes once PROJ-1007 and PROJ-1009 left Merged: %+v", notes)
 	}
 
 	entry("PROJ-1007", statusMerged, noted.Add(2*time.Minute))
 	entry("PROJ-1009", statusMerged, noted)
-	if got := e.refresh(t); len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1007" || !slices.Equal(walkCalls(t, twgLog), walkOf("PROJ-1007", "20", "30")) {
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1007" || !slices.Equal(walkCalls(t, twgLog), walkOf("PROJ-1007", "20", "30")) {
 		t.Errorf("the refresh after PROJ-1007 came back to Merged: %+v, twg calls %q", got, walkCalls(t, twgLog))
 	}
 }
@@ -390,13 +388,13 @@ func TestRefreshLeavesAnIssueMovedBackInJira(t *testing.T) {
 	for _, by := range []string{"the refresh", "the board", "Jira"} {
 		t.Run("taken there by "+by, func(t *testing.T) {
 			e, twgLog := newJiraMergeEnv(t)
-			e.o.jira.now = func() time.Time { return time.Now().Add(-time.Minute) } // a walk's read, older than the ledger's next, stamped to the second
+			jiraOpsOf(e.srv).now = func() time.Time { return time.Now().Add(-time.Minute) } // a walk's read, older than the ledger's next, stamped to the second
 			e.ticket(t, key, statusInReview, "In Progress", categoryInProgress)
 			e.inJira(t, key, "In Progress")
 			switch by {
 			case "the refresh":
 				merged := e.mergesOnBoard(t, key)
-				e.refresh(t)
+				ticketEnvRefresh(e, t)
 				merged()
 			case "the board":
 				if rec := call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": key, "status": statusMerged}); rec.Code != http.StatusOK {
@@ -405,7 +403,7 @@ func TestRefreshLeavesAnIssueMovedBackInJira(t *testing.T) {
 			case "Jira":
 				e.inJira(t, key, readyToShip)
 				e.readsJira(t, key, statusMerged, categoryInProgress)
-				e.refresh(t)
+				ticketEnvRefresh(e, t)
 			}
 			if status := e.jiraStatus(t, key); status != readyToShip {
 				t.Fatalf("Jira has it %s", status)
@@ -415,27 +413,27 @@ func TestRefreshLeavesAnIssueMovedBackInJira(t *testing.T) {
 			e.readsJira(t, key, statusMerged, categoryInProgress)
 			walked := len(walkCalls(t, twgLog))
 			for range 2 {
-				if got := e.refresh(t); !got.OK || len(got.Jira) != 0 || len(got.Warnings) != 0 {
+				if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != 0 || len(got.Warnings) != 0 {
 					t.Errorf("a refresh after QA reopened it: %+v", got)
 				}
 			}
 			if calls := walkCalls(t, twgLog); len(calls) != walked || e.jiraStatus(t, key) != "In Progress" {
 				t.Errorf("Jira has it %s; twg calls:\n%s", e.jiraStatus(t, key), strings.Join(calls[walked:], "\n"))
 			}
-			_, tickets := e.dashboard(t)
+			_, tickets := ticketEnvDashboard(e, t)
 			if tk := tickets[key]; tk.JiraMerge == nil || !tk.JiraMerge.Reached || tk.JiraMerge.Retries || tk.Mismatch != "board merged, Jira still In Progress" {
 				t.Errorf("the card: note %+v, mismatch %q", tk.JiraMerge, tk.Mismatch)
 			}
 
 			rec := call(t, e.mux, "POST", "/api/tickets/jira-merged", map[string]any{"key": key})
-			if rec.Code != http.StatusOK || e.jiraStatus(t, key) != readyToShip || !e.o.merges.note(key).Reached {
+			if rec.Code != http.StatusOK || e.jiraStatus(t, key) != readyToShip || !ticketOpsOf(e.srv).merges.note(key).Reached {
 				t.Errorf("Move Jira to Ready to Ship: %d %s, Jira has it %s", rec.Code, rec.Body, e.jiraStatus(t, key))
 			}
 
 			e.inJira(t, key, "In Progress")
 			e.readsJira(t, key, statusInReview, categoryInProgress)
 			defer e.mergesOnBoard(t, key)()
-			if got := e.refresh(t); len(got.Jira) != 1 || e.jiraStatus(t, key) != readyToShip {
+			if got := ticketEnvRefresh(e, t); len(got.Jira) != 1 || e.jiraStatus(t, key) != readyToShip {
 				t.Errorf("the refresh that merged it anew: %+v, Jira has it %s", got, e.jiraStatus(t, key))
 			}
 		})
@@ -469,7 +467,7 @@ func TestRefreshWalksUnderTheLockAsTheLedgerSaysThen(t *testing.T) {
 	default:
 	}
 	e.ticket(t, "PROJ-1004", statusInReview, "In Progress", categoryInProgress)
-	e.o.merges.leave("PROJ-1005")
+	ticketOpsOf(e.srv).merges.leave("PROJ-1005")
 	parked := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		parked <- call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": "PROJ-12", "status": statusParked})
@@ -478,7 +476,7 @@ func TestRefreshWalksUnderTheLockAsTheLedgerSaysThen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := e.waitRefresh(t)
+	got := ticketEnvWaitRefresh(e, t)
 	walk := walkOf("PROJ-1003", "20", "30")
 	if !got.OK || len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1003" || got.Jira[0].Error != "" {
 		t.Errorf("refresh = %+v", got)
@@ -516,7 +514,7 @@ func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
 	writeFile(t, hold, "")
 	e.o.timeout = 2 * time.Second
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if !got.OK || len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1003" || got.Jira[0].Error == "" || !slices.Equal(got.Closed, []string{"PROJ-1033"}) ||
 		!slices.Equal(got.Warnings, []string{"Out of time in Jira after 2s: PROJ-1003, PROJ-1004 and PROJ-1005 left to the next refresh"}) {
 		t.Errorf("refresh = %+v", got)
@@ -525,7 +523,7 @@ func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
 		t.Errorf("twg calls:\n%s", strings.Join(calls, "\n"))
 	}
 	for _, key := range keys {
-		if note := e.o.merges.note(key); note != (mergeNote{}) {
+		if note := ticketOpsOf(e.srv).merges.note(key); note != (mergeNote{}) {
 			t.Errorf("%s's note %+v", key, note)
 		}
 	}
@@ -534,12 +532,12 @@ func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.o.timeout = time.Minute
-	if got := e.refresh(t); !got.OK || len(got.Jira) != len(keys) || len(got.Warnings) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != len(keys) || len(got.Warnings) != 0 {
 		t.Errorf("the next refresh = %+v", got)
 	}
 	for _, key := range keys {
-		if e.jiraStatus(t, key) != readyToShip || e.o.merges.note(key) != (mergeNote{Reached: true, At: e.o.merges.note(key).At}) {
-			t.Errorf("Jira has %s %s, its note %+v", key, e.jiraStatus(t, key), e.o.merges.note(key))
+		if e.jiraStatus(t, key) != readyToShip || ticketOpsOf(e.srv).merges.note(key) != (mergeNote{Reached: true, At: ticketOpsOf(e.srv).merges.note(key).At}) {
+			t.Errorf("Jira has %s %s, its note %+v", key, e.jiraStatus(t, key), ticketOpsOf(e.srv).merges.note(key))
 		}
 	}
 }
@@ -556,13 +554,13 @@ func TestRefreshLeavesJiraAloneWhenNothingLags(t *testing.T) {
 	e.ticket(t, "PROJ-14", statusMerged, "", "")
 	e.ticket(t, "PROJ-12", statusInReview, "In Progress", categoryInProgress)
 	e.ticket(t, "nt-docs", statusMerged, "", "")
-	if got := e.refresh(t); !got.OK || len(got.Jira) != 0 || len(got.Warnings) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != 0 || len(got.Warnings) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
 	if calls := walkCalls(t, twgLog); len(calls) != 0 {
 		t.Errorf("twg calls:\n%s", strings.Join(calls, "\n"))
 	}
-	if lines := e.mergeLines(t); len(lines) != 0 {
+	if lines := ticketEnvMergeLines(e, t); len(lines) != 0 {
 		t.Errorf("journal %+v", lines)
 	}
 }
@@ -578,7 +576,7 @@ func TestRefreshMovesJiraBeforeTheCloseOut(t *testing.T) {
 	e.inJira(t, "PROJ-1033", "Done")
 	defer e.mergesOnBoard(t, "PROJ-1003")()
 
-	if got := e.refresh(t); len(got.Jira) != 1 || !slices.Equal(got.Closed, []string{"PROJ-1033"}) {
+	if got := ticketEnvRefresh(e, t); len(got.Jira) != 1 || !slices.Equal(got.Closed, []string{"PROJ-1033"}) {
 		t.Errorf("refresh = %+v", got)
 	}
 	calls := joined(invocations(t, e.cliLog))
@@ -604,8 +602,8 @@ func TestTicketsJiraMerged(t *testing.T) {
 	e.inJira(t, "PROJ-1034", "Blocked")
 	e.mergeEntry(t, "PROJ-12", statusInReview, "In Progress", checked)
 	writeFile(t, filepath.Join(e.tickets, "nt-fix-login.json"), `{"key": "nt-fix-login", "status": "merged"}`)
-	e.o.merges.leave("PROJ-1003")
-	e.o.merges.failed("PROJ-1034", "twg: the token expired")
+	ticketOpsOf(e.srv).merges.leave("PROJ-1003")
+	ticketOpsOf(e.srv).merges.failed("PROJ-1034", "twg: the token expired")
 	post := func(key string) (int, jiraMergedAnswer, []string) {
 		t.Helper()
 		before := len(invocations(t, twgLog))
@@ -622,8 +620,8 @@ func TestTicketsJiraMerged(t *testing.T) {
 		got.Jira.Output != "PROJ-1003: In Progress → In Review → Ready to Ship" || !slices.Equal(calls, walkOf("PROJ-1003", "20", "30")) {
 		t.Errorf("merged: %d %+v, twg calls %q", code, got, calls)
 	}
-	if e.jiraStatus(t, "PROJ-1003") != readyToShip || len(e.o.jira.kick) != 1 {
-		t.Errorf("Jira has it %s; To Do fetch asked for: %v", e.jiraStatus(t, "PROJ-1003"), len(e.o.jira.kick) == 1)
+	if e.jiraStatus(t, "PROJ-1003") != readyToShip || len(jiraOpsOf(e.srv).kick) != 1 {
+		t.Errorf("Jira has it %s; To Do fetch asked for: %v", e.jiraStatus(t, "PROJ-1003"), len(jiraOpsOf(e.srv).kick) == 1)
 	}
 
 	code, got, calls = post("PROJ-1034")
@@ -632,7 +630,7 @@ func TestTicketsJiraMerged(t *testing.T) {
 		!slices.Equal(calls, []string{mergeList("PROJ-1034"), mergeRead("PROJ-1034")}) {
 		t.Errorf("Jira refused: %d %+v, twg calls %q", code, got, calls)
 	}
-	if notes := e.untimedNotes(); !maps.Equal(notes, map[string]mergeNote{"PROJ-1003": reachedNote}) {
+	if notes := ticketEnvUntimedNotes(e); !maps.Equal(notes, map[string]mergeNote{"PROJ-1003": reachedNote}) {
 		t.Errorf("notes %+v", notes)
 	}
 
@@ -675,11 +673,11 @@ func TestTicketsStatusRemembersLeavingJira(t *testing.T) {
 	move(map[string]any{"key": "PROJ-1004", "status": statusMerged, "leaveJira": true, "remember": false})
 	move(map[string]any{"key": "PROJ-1006", "status": statusMerged, "leaveJira": true})
 	move(map[string]any{"key": "nt-fix-login", "status": statusMerged, "leaveJira": true, "remember": true})
-	notes := e.o.merges.all()
+	notes := ticketOpsOf(e.srv).merges.all()
 	if len(notes) != 2 || !notes["PROJ-1003"].Leave || notes["PROJ-1003"].At == "" || !notes["PROJ-1006"].Leave {
 		t.Errorf("notes %+v", notes)
 	}
-	if again := (&mergeNotes{path: e.o.merges.path, now: time.Now}).all(); !maps.Equal(again, notes) {
+	if again := (&mergeNotes{path: ticketOpsOf(e.srv).merges.path, now: time.Now}).all(); !maps.Equal(again, notes) {
 		t.Errorf("the file holds %+v", again)
 	}
 
@@ -690,15 +688,15 @@ func TestTicketsStatusRemembersLeavingJira(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.tickets, ".refuse-set")); err != nil {
 		t.Fatal(err)
 	}
-	if _, kept := e.o.merges.all()["PROJ-1005"]; kept {
+	if _, kept := ticketOpsOf(e.srv).merges.all()["PROJ-1005"]; kept {
 		t.Error("the choice of a move that failed was kept")
 	}
 
-	e.o.merges.failed("PROJ-1004", "twg: the token expired")
+	ticketOpsOf(e.srv).merges.failed("PROJ-1004", "twg: the token expired")
 	move(map[string]any{"key": "PROJ-1003", "status": statusInReview})
 	move(map[string]any{"key": "PROJ-1004", "status": statusParked})
 	move(map[string]any{"key": "PROJ-1006", "status": statusInReview})
-	if notes := e.o.merges.all(); len(notes) != 0 {
+	if notes := ticketOpsOf(e.srv).merges.all(); len(notes) != 0 {
 		t.Errorf("notes after the tickets moved on: %+v", notes)
 	}
 	if rec := call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": "PROJ-1003", "status": statusMerged, "leaveJira": true, "remember": "maybe"}); rec.Code != http.StatusBadRequest {
@@ -816,7 +814,7 @@ func TestJiraLegsFollowTheWorkflow(t *testing.T) {
 		e.inJira(t, key, "In Progress")
 	}
 	e.srv.cfg.JiraWorkflow.ReviewStatus = ""
-	if legs := e.o.legs(); len(legs) != 1 || legs[0].status != statusMerged || legs[0].goal.name != readyToShip {
+	if legs := ticketOpsOf(e.srv).legs(); len(legs) != 1 || legs[0].status != statusMerged || legs[0].goal.name != readyToShip {
 		t.Fatalf("legs without a review status: %+v", legs)
 	}
 	if rec := call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": "PROJ-1003", "status": statusInReview}); rec.Code != http.StatusOK ||
@@ -824,12 +822,12 @@ func TestJiraLegsFollowTheWorkflow(t *testing.T) {
 		t.Errorf("a move to in-review with no review status: %d %s", rec.Code, rec.Body)
 	}
 	e.readsJira(t, "PROJ-1003", statusInReview, categoryInProgress)
-	if got := e.refresh(t); !got.OK || len(got.Jira) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != 0 {
 		t.Errorf("a refresh with a ticket in review: %+v", got)
 	}
 
 	e.srv.cfg.JiraWorkflow = &jiraWorkflowConfig{StartStatus: "In Progress", ReopenStatuses: []string{"To Do"}}
-	if legs := e.o.legs(); len(legs) != 0 {
+	if legs := ticketOpsOf(e.srv).legs(); len(legs) != 0 {
 		t.Fatalf("legs without a merged status: %+v", legs)
 	}
 	if rec := call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": "PROJ-1004", "status": statusMerged}); rec.Code != http.StatusOK ||
@@ -838,7 +836,7 @@ func TestJiraLegsFollowTheWorkflow(t *testing.T) {
 	}
 	e.readsJira(t, "PROJ-1004", statusMerged, categoryInProgress)
 	defer e.mergesOnBoard(t, "PROJ-1005")()
-	if got := e.refresh(t); !got.OK || len(got.Jira) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != 0 {
 		t.Errorf("a refresh with merged tickets: %+v", got)
 	}
 	rec := call(t, e.mux, "POST", "/api/tickets/jira-merged", map[string]any{"key": "PROJ-1004"})

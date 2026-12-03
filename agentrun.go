@@ -2006,3 +2006,36 @@ var termEscapeRe = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b
 
 // tomlBareKey is a TOML key that needs no quotes.
 var tomlBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// runText runs one text turn of claude, as launch and env start it, in dir.
+func runText(ctx context.Context, cfg *config, launch, env []string, dir string, c textCall) (walkResult, error) {
+	if c.model != "" && !modelRe.MatchString(c.model) {
+		return walkResult{}, fmt.Errorf("%q is not a model name", c.model)
+	}
+	j := &walkJob{id: randomHex(8), kind: c.kind, cancel: func() {}, changed: make(chan struct{})}
+	argv := slices.Concat(launch, cfg.agentCmd(), textArgs(c.model, c.effort, c.rules, c.prompt))
+	return runClaude(ctx, j, claudeRun{argv: argv, dir: dir, env: env, timeout: c.timeout, started: c.started})
+}
+
+// tidyDirOf is where a task's turn runs: the config's directory, else the ticket tool's.
+func tidyDirOf(cfg *config) string {
+	if cfg.path != "" {
+		if dir := filepath.Dir(cfg.path); isDir(dir) {
+			return dir
+		}
+	}
+	return cfg.ticketCwd()
+}
+
+// textArgs is the command line of a call textRun makes: print mode streaming JSON, which runClaude
+// reads, no session kept, nothing it may use (--tools "", --permission-mode dontAsk, no MCP server),
+// the model, unless claude's own, at the effort, and rules in place of claude's own system prompt.
+// The prompt goes after --.
+func textArgs(model, effort, rules, prompt string) []string {
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--permission-mode", "dontAsk",
+		"--strict-mcp-config", "--tools", ""}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return append(append(args, effortArgs(effort)...), "--system-prompt", rules, "--", prompt)
+}

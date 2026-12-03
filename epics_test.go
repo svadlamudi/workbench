@@ -73,8 +73,8 @@ func newEpicEnv(t *testing.T) (e *ticketEnv, twgLog string) {
 	twgLog = filepath.Join(e.root, "twg.log")
 	writeScript(t, filepath.Join(e.bin, "twg"), standInEpicTwg, "@DATA@", data, "@LOG@", twgLog, "@TMP@", e.root, "@TODO@", e.srv.cfg.jiraTodoJQL())
 	e.srv.cfg.TwgCLI = "twg"
-	e.o.jira.autoFetch = false
-	e.o.jira.cachePath, e.o.jira.treePath = filepath.Join(e.root, "cache", "todo.json"), filepath.Join(e.root, "cache", "epics.json")
+	jiraOpsOf(e.srv).autoFetch = false
+	jiraOpsOf(e.srv).cachePath, jiraOpsOf(e.srv).treePath = filepath.Join(e.root, "cache", "todo.json"), filepath.Join(e.root, "cache", "epics.json")
 	for key, status := range map[string]string{"DEMO-30": "implementing", "DEMO-31": "research", "DEMO-40": "in-review", "nt-notes": "parked"} {
 		writeFile(t, filepath.Join(e.tickets, key+".json"), fmt.Sprintf(`{"key": %q, "status": %q, "updated": "2026-10-15T09:00:00Z"}`, key, status))
 	}
@@ -121,12 +121,12 @@ func jiraWarnings(r *ticketRefresh) []string {
 	return slices.DeleteFunc(slices.Clone(r.Warnings), func(w string) bool { return !strings.HasPrefix(w, "Jira ") })
 }
 
-func (e *ticketEnv) refreshNow(t *testing.T) *ticketRefresh {
+func ticketEnvRefreshNow(e *ticketEnv, t *testing.T) *ticketRefresh {
 	t.Helper()
 	if rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	r := e.waitRefresh(t)
+	r := ticketEnvWaitRefresh(e, t)
 	if !r.OK {
 		t.Fatalf("refresh = %+v", r)
 	}
@@ -315,7 +315,7 @@ func TestEpicsOfCapsAndOrders(t *testing.T) {
 func TestEpics(t *testing.T) {
 	e, twgLog := newEpicEnv(t)
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	e.o.jira.now = func() time.Time { return clock }
+	jiraOpsOf(e.srv).now = func() time.Time { return clock }
 	if got := e.epicsView(t); got.Epics != nil || got.types()["DEMO-30"] != "" {
 		t.Fatalf("epics before the first read = %+v, types %v", got.Epics, got.types())
 	}
@@ -323,7 +323,7 @@ func TestEpics(t *testing.T) {
 		t.Fatalf("the dashboard ran twg: %q", joined(calls))
 	}
 
-	if warns := jiraWarnings(e.refreshNow(t)); len(warns) != 0 {
+	if warns := jiraWarnings(ticketEnvRefreshNow(e, t)); len(warns) != 0 {
 		t.Errorf("warnings: %q", warns)
 	}
 	calls := joined(invocations(t, twgLog))
@@ -383,11 +383,11 @@ func TestEpics(t *testing.T) {
 	}
 
 	// The cache keeps them for a restart, which reads them without twg.
-	if fi, err := os.Stat(e.o.jira.treePath); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(jiraOpsOf(e.srv).treePath); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("cache file: %v, %v", fi, err)
 	}
 	o := newTicketOps(e.srv)
-	o.jira.cachePath, o.jira.treePath, o.jira.autoFetch = e.o.jira.cachePath, e.o.jira.treePath, false
+	o.jira.cachePath, o.jira.treePath, o.jira.autoFetch = jiraOpsOf(e.srv).cachePath, jiraOpsOf(e.srv).treePath, false
 	o.jira.start()
 	var l ledger
 	board := []*dashTicket{{Key: "DEMO-30"}, {Key: "DEMO-31"}, {Key: "DEMO-40"}}
@@ -407,7 +407,7 @@ func TestEpicsByEpicLink(t *testing.T) {
 	e, twgLog := newEpicEnv(t)
 	writeFile(t, filepath.Join(e.root, "no-parent"), "")
 	var byLink atomic.Bool
-	got, err := e.o.jira.fetchEpic(context.Background(), "DEMO-9", &byLink)
+	got, err := jiraOpsOf(e.srv).fetchEpic(context.Background(), "DEMO-9", &byLink)
 	if err != nil || !byLink.Load() || got.Done != 1 || len(got.Children) != 2 || got.Children[1] != (epicChild{Key: "DEMO-42", Summary: "Report filters",
 		Status: "To Do", Category: "new", Type: "Story", URL: exampleBrowse + "DEMO-42"}) {
 		t.Fatalf("DEMO-9 = %+v, %v; by Epic Link %v", got, err, byLink.Load())
@@ -415,7 +415,7 @@ func TestEpicsByEpicLink(t *testing.T) {
 	open, _ := epicJQL("DEMO-9", false)
 	lopen, ldone := epicJQL("DEMO-9", true)
 	want := []string{"--jql " + open, "--jql " + lopen, "--jql " + ldone}
-	if _, err := e.o.jira.fetchEpic(context.Background(), "DEMO-1", &byLink); err != nil {
+	if _, err := jiraOpsOf(e.srv).fetchEpic(context.Background(), "DEMO-1", &byLink); err != nil {
 		t.Fatal(err)
 	}
 	open1, done1 := epicJQL("DEMO-1", true)
@@ -430,7 +430,7 @@ func TestEpicsByEpicLink(t *testing.T) {
 
 	// When both fail, the error is the parent query's.
 	writeFile(t, filepath.Join(e.root, "fail-children"), "")
-	if _, err := e.o.jira.fetchEpic(context.Background(), "DEMO-2", new(atomic.Bool)); err == nil || err.Error() != "twg jira workitem query: twg: Jira is down" {
+	if _, err := jiraOpsOf(e.srv).fetchEpic(context.Background(), "DEMO-2", new(atomic.Bool)); err == nil || err.Error() != "twg jira workitem query: twg: Jira is down" {
 		t.Errorf("both failing: %v", err)
 	}
 }
@@ -440,7 +440,7 @@ func TestEpicsByEpicLink(t *testing.T) {
 func TestEpicsWithoutEpicLink(t *testing.T) {
 	e, twgLog := newEpicEnv(t)
 	e.srv.cfg.JiraFields = &jiraFieldsConfig{Team: exampleTeamField}
-	e.refreshNow(t)
+	ticketEnvRefreshNow(e, t)
 	for _, c := range invocations(t, twgLog) {
 		if slices.ContainsFunc(c, func(arg string) bool { return strings.Contains(arg, "customfield_") }) {
 			t.Errorf("a read asks for a custom field: %q", c)
@@ -481,7 +481,7 @@ func TestEpicsCapChildren(t *testing.T) {
 	writeFile(t, filepath.Join(data, "open-BIG-1.json"), issues(maxEpicChildren+10, "To Do", "new"))
 	writeFile(t, filepath.Join(data, "done-BIG-1.json"), issues(maxEpicDone+20, "Done", "done"))
 	writeScript(t, filepath.Join(e.bin, "twg"), standInEpicTwg, "@DATA@", data, "@LOG@", twgLog, "@TMP@", e.root, "@TODO@", e.srv.cfg.jiraTodoJQL())
-	got, err := e.o.jira.fetchEpic(context.Background(), "BIG-1", new(atomic.Bool))
+	got, err := jiraOpsOf(e.srv).fetchEpic(context.Background(), "BIG-1", new(atomic.Bool))
 	if err != nil || len(got.Children) != maxEpicChildren || got.Children[0].Key != "BIG-100" || got.Children[maxEpicChildren-1].Key != "BIG-149" || got.Done != maxEpicDone+20 {
 		t.Fatalf("BIG-1: %d children, %d done, %v", len(got.Children), got.Done, err)
 	}
@@ -495,11 +495,11 @@ func TestEpicsCapChildren(t *testing.T) {
 // What twg cannot read becomes a warning of the refresh, and the board keeps what it read before.
 func TestEpicsFailuresAreWarnings(t *testing.T) {
 	e, _ := newEpicEnv(t)
-	e.refreshNow(t)
+	ticketEnvRefreshNow(e, t)
 	before := e.epicsView(t)
 
 	writeFile(t, filepath.Join(e.root, "fail-children"), "")
-	r := e.refreshNow(t)
+	r := ticketEnvRefreshNow(e, t)
 	down := "twg jira workitem query: twg: Jira is down"
 	if warns := jiraWarnings(r); !slices.Equal(warns, []string{"Jira children of DEMO-2: " + down, "Jira children of DEMO-1: " + down, "Jira children of DEMO-9: " + down}) {
 		t.Errorf("warnings: %q", warns)
@@ -515,7 +515,7 @@ func TestEpicsFailuresAreWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(e.root, "fail-get"), "")
-	r = e.refreshNow(t)
+	r = ticketEnvRefreshNow(e, t)
 	if warns := jiraWarnings(r); !slices.Equal(warns, []string{"Jira parents: twg jira workitem get: twg: the token expired"}) {
 		t.Errorf("warnings: %q", warns)
 	}
@@ -528,9 +528,9 @@ func TestEpicsFailuresAreWarnings(t *testing.T) {
 // as that child, and is read in the background, once: the build runs no twg itself.
 func TestEpicsShownKey(t *testing.T) {
 	e, twgLog := newEpicEnv(t)
-	e.refreshNow(t)
+	ticketEnvRefreshNow(e, t)
 	select {
-	case <-e.o.jira.treeKick:
+	case <-jiraOpsOf(e.srv).treeKick:
 	default:
 	}
 	writeFile(t, filepath.Join(e.tickets, "DEMO-33.json"), `{"key": "DEMO-33", "status": "research"}`)
@@ -542,21 +542,21 @@ func TestEpicsShownKey(t *testing.T) {
 	if n := len(invocations(t, twgLog)); n != before {
 		t.Fatalf("the dashboard ran twg: %d calls", n-before)
 	}
-	if len(e.o.jira.treeKick) != 1 || !reflect.DeepEqual(e.o.jira.pending, map[string]bool{"DEMO-33": true}) {
-		t.Fatalf("not handed to the background fetcher: %v", e.o.jira.pending)
+	if len(jiraOpsOf(e.srv).treeKick) != 1 || !reflect.DeepEqual(jiraOpsOf(e.srv).pending, map[string]bool{"DEMO-33": true}) {
+		t.Fatalf("not handed to the background fetcher: %v", jiraOpsOf(e.srv).pending)
 	}
-	<-e.o.jira.treeKick
-	if warns := e.o.jira.fetchTree(context.Background(), treeShown); len(warns) != 0 {
+	<-jiraOpsOf(e.srv).treeKick
+	if warns := jiraOpsOf(e.srv).fetchTree(context.Background(), treeShown); len(warns) != 0 {
 		t.Errorf("warnings: %q", warns)
 	}
 	if calls := joined(invocations(t, twgLog)[before:]); !slices.Equal(calls, []string{"jira workitem get DEMO-33 --fields " + treeFields + "," + exampleEpicLinkField + " -o json"}) {
 		t.Errorf("twg calls: %q", calls)
 	}
 	e.epicsView(t)
-	if len(e.o.jira.treeKick) != 0 {
+	if len(jiraOpsOf(e.srv).treeKick) != 0 {
 		t.Error("a key read was handed over again")
 	}
-	if warns := e.o.jira.fetchTree(context.Background(), treeShown); len(warns) != 0 || len(invocations(t, twgLog)) != before+1 {
+	if warns := jiraOpsOf(e.srv).fetchTree(context.Background(), treeShown); len(warns) != 0 || len(invocations(t, twgLog)) != before+1 {
 		t.Errorf("nothing to read ran twg: %q", warns)
 	}
 }

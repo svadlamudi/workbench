@@ -156,7 +156,7 @@ func jiraEnv(t *testing.T, e *ticketEnv) (*ticketEnv, string) {
 	writeScript(t, filepath.Join(e.bin, "twg"), standInTwg, "@DATA@", data, "@LOG@", twgLog, "@TMP@", e.root, "@REVIEW@", w.review, "@MERGED@", w.merged,
 		"@MERGEDFILE@", strings.ToLower(strings.Join(strings.Fields(w.merged), "-")), "@TEAMFIELD@", cmp.Or(e.srv.cfg.jiraFields().Team, exampleTeamField))
 	e.srv.cfg.TwgCLI = "twg"
-	e.o.jira.autoFetch = false
+	jiraOpsOf(e.srv).autoFetch = false
 	return e, twgLog
 }
 
@@ -488,7 +488,7 @@ func TestJiraToOpen(t *testing.T) {
 			Output: "twg jira workitem get: Issue DEMO-15 does not exist or you do not have permission to see it."}, []string{statusCall("DEMO-15")}},
 	} {
 		before := len(invocations(t, twgLog))
-		if got := e.o.jira.toOpen(ctx, c.key); got != c.step {
+		if got := jiraOpsOf(e.srv).toOpen(ctx, c.key); got != c.step {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.step)
 		}
 		if calls := joined(invocations(t, twgLog)[before:]); !slices.Equal(calls, c.twg) {
@@ -502,12 +502,12 @@ func TestJiraToOpen(t *testing.T) {
 	writeFile(t, filepath.Join(e.root, "progress-DEMO-11"), "")
 	writeFile(t, filepath.Join(e.root, "fail-transition"), "")
 	want := cliStep{Cmd: "twg " + moveBackCall("DEMO-11"), ExitCode: 1, Output: "twg jira workitem transition: The transition is not valid for the issue."}
-	if got := e.o.jira.toOpen(ctx, "DEMO-11"); got != want {
+	if got := jiraOpsOf(e.srv).toOpen(ctx, "DEMO-11"); got != want {
 		t.Errorf("a refused transition: %+v", got)
 	}
 
 	off := newTicketEnv(t)
-	if got := off.o.jira.toOpen(ctx, "DEMO-11"); got != (cliStep{Cmd: read("DEMO-11"), ExitCode: 1, Output: errJiraOff.Error()}) {
+	if got := jiraOpsOf(off.srv).toOpen(ctx, "DEMO-11"); got != (cliStep{Cmd: read("DEMO-11"), ExitCode: 1, Output: errJiraOff.Error()}) {
 		t.Errorf("without twg: %+v", got)
 	}
 }
@@ -517,27 +517,27 @@ func TestJiraToOpen(t *testing.T) {
 func TestJiraToOpenTodoLane(t *testing.T) {
 	e, _ := newExampleJiraEnv(t)
 	ctx := context.Background()
-	if err := e.o.jira.fetchTodo(ctx); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(ctx); err != nil {
 		t.Fatal(err)
 	}
 	lane := func(key string) (status, category string) {
-		for _, i := range e.o.jira.todoWithout(nil).Issues {
+		for _, i := range jiraOpsOf(e.srv).todoWithout(nil).Issues {
 			if i.Key == key {
 				return i.Status, i.Category
 			}
 		}
 		return "", ""
 	}
-	e.o.jira.mu.Lock()
-	for i := range e.o.jira.todo.Issues { // fetched while DEMO-11 was in progress
-		if is := &e.o.jira.todo.Issues[i]; is.Key == "DEMO-11" {
+	jiraOpsOf(e.srv).mu.Lock()
+	for i := range jiraOpsOf(e.srv).todo.Issues { // fetched while DEMO-11 was in progress
+		if is := &jiraOpsOf(e.srv).todo.Issues[i]; is.Key == "DEMO-11" {
 			is.Status, is.Category = "In Progress", "indeterminate"
 		}
 	}
-	e.o.jira.mu.Unlock()
+	jiraOpsOf(e.srv).mu.Unlock()
 	writeFile(t, filepath.Join(e.root, "progress-DEMO-12"), "")
 	for _, key := range []string{"DEMO-11", "DEMO-12"} {
-		if st := e.o.jira.toOpen(ctx, key); !st.ok() {
+		if st := jiraOpsOf(e.srv).toOpen(ctx, key); !st.ok() {
 			t.Fatalf("%s: %+v", key, st)
 		}
 		if status, category := lane(key); status != "Open" || category != categoryNew {
@@ -558,7 +558,7 @@ func TestJiraOpenPreview(t *testing.T) {
 		"DEMO-13": {Status: "Done", Category: categoryDone, Error: "DEMO-13 is Done in Jira; not moving it back"},
 		"DEMO-15": {Error: "twg jira workitem get: Issue DEMO-15 does not exist or you do not have permission to see it."},
 	} {
-		if got := e.o.jira.openPreview(ctx, key); *got != want {
+		if got := jiraOpsOf(e.srv).openPreview(ctx, key); *got != want {
 			t.Errorf("%s: %+v, want %+v", key, *got, want)
 		}
 	}
@@ -567,7 +567,7 @@ func TestJiraOpenPreview(t *testing.T) {
 			t.Errorf("a dry run ran %q", c)
 		}
 	}
-	if got := newTicketEnv(t).o.jira.openPreview(ctx, "DEMO-11"); *got != (jiraBack{Error: errJiraOff.Error()}) {
+	if got := jiraOpsOf(newTicketEnv(t).srv).openPreview(ctx, "DEMO-11"); *got != (jiraBack{Error: errJiraOff.Error()}) {
 		t.Errorf("without twg: %+v", *got)
 	}
 }
@@ -575,7 +575,7 @@ func TestJiraOpenPreview(t *testing.T) {
 func TestJiraIssue(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	e.o.jira.now = func() time.Time { return clock }
+	jiraOpsOf(e.srv).now = func() time.Time { return clock }
 
 	rec := call(t, e.mux, "GET", "/api/jira/issue?key=demo-11", nil)
 	if rec.Code != http.StatusOK {
@@ -684,7 +684,7 @@ func todoKeys(todo *jiraTodo) []string {
 }
 
 // lanes reads GET /api/dashboard's To Do lane and untracked work, from one poll.
-func (e *ticketEnv) lanes(t *testing.T) (*jiraTodo, *untrackedWork) {
+func ticketEnvLanes(e *ticketEnv, t *testing.T) (*jiraTodo, *untrackedWork) {
 	t.Helper()
 	rec := call(t, e.mux, "GET", "/api/dashboard", nil)
 	if rec.Code != http.StatusOK {
@@ -707,17 +707,17 @@ func TestJiraUntrackedSharesTheTodoFetch(t *testing.T) {
 	writeFile(t, filepath.Join(e.tickets, ".jira-untracked.json"),
 		`{"checked": "2026-10-15T11:59:30Z", "issues": [{"key": "DEMO-50", "status": "In Progress", "updated": "2026-10-14", "summary": "Only the CLI saw it"}]}`)
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	e.o.jira.now = func() time.Time { return clock }
-	if todo, untracked := e.lanes(t); todo != nil || untracked != nil {
+	jiraOpsOf(e.srv).now = func() time.Time { return clock }
+	if todo, untracked := ticketEnvLanes(e, t); todo != nil || untracked != nil {
 		t.Fatalf("before the first fetch: todo %+v, untracked %+v", todo, untracked)
 	}
 
-	if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	want := &untrackedWork{Checked: "2026-10-15T12:00:00Z", Issues: []todoIssue{{Key: "DEMO-12", Summary: "Fix the button", Status: "In Progress",
 		Category: categoryInProgress, Priority: "Medium", Type: "Bug", Updated: "2026-10-13T08:00:00Z", URL: "https://example.atlassian.net/browse/DEMO-12"}}}
-	todo, untracked := e.lanes(t)
+	todo, untracked := ticketEnvLanes(e, t)
 	if !reflect.DeepEqual(untracked, want) { // DEMO-10, in progress too, is in the ledger; DEMO-11 and DEMO-13 are Open
 		t.Fatalf("untracked:\n%+v\nwant:\n%+v", untracked, want)
 	}
@@ -726,32 +726,32 @@ func TestJiraUntrackedSharesTheTodoFetch(t *testing.T) {
 			t.Errorf("%s is untracked as of %s, but the lane as of %s is %v", i.Key, untracked.Checked, todo.Checked, todoKeys(todo))
 		}
 	}
-	onBoard := untrackedIn(e.o.todo(nil, []*dashTicket{{Key: "DEMO-12"}}), nil, e.srv.cfg.jiraWorkflow())
+	onBoard := untrackedIn(ticketOpsOf(e.srv).todo(nil, []*dashTicket{{Key: "DEMO-12"}}), nil, e.srv.cfg.jiraWorkflow())
 	if slices.ContainsFunc(onBoard.Issues, func(i todoIssue) bool { return i.Key == "DEMO-12" }) {
 		t.Errorf("DEMO-12 on the board is untracked: %+v", onBoard.Issues)
 	}
 
 	writeFile(t, filepath.Join(e.root, "fail-query"), "")
 	clock = clock.Add(time.Hour)
-	if err := e.o.jira.fetchTodo(context.Background()); err == nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err == nil {
 		t.Fatal("the failed fetch reported no error")
 	}
-	if _, kept := e.lanes(t); !reflect.DeepEqual(kept, want) {
+	if _, kept := ticketEnvLanes(e, t); !reflect.DeepEqual(kept, want) {
 		t.Errorf("after a failed fetch:\n%+v\nwant:\n%+v", kept, want)
 	}
 }
 
 func TestJiraTodo(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
-	e.o.jira.cachePath = filepath.Join(e.root, "cache", "todo.json")
+	jiraOpsOf(e.srv).cachePath = filepath.Join(e.root, "cache", "todo.json")
 	writeFile(t, filepath.Join(e.tickets, "DEMO-10.json"), `{"key": "DEMO-10", "status": "research"}`)
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	e.o.jira.now = func() time.Time { return clock }
+	jiraOpsOf(e.srv).now = func() time.Time { return clock }
 	if todo := e.todo(t); todo != nil {
 		t.Fatalf("todo before the first fetch = %+v", todo)
 	}
 
-	if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	wantCall := "jira workitem query --jql " + exampleJiraTodoJQL + " --fields " + todoFields + "," + exampleEpicLinkField + " -n 100 -o json"
@@ -769,7 +769,7 @@ func TestJiraTodo(t *testing.T) {
 	if got := e.todo(t); !reflect.DeepEqual(got, want) { // DEMO-10 is in the ledger
 		t.Fatalf("todo:\n%+v\nwant:\n%+v", got, want)
 	}
-	board := e.o.todo(nil, []*dashTicket{{Key: "DEMO-12"}})
+	board := ticketOpsOf(e.srv).todo(nil, []*dashTicket{{Key: "DEMO-12"}})
 	if keys := todoKeys(board); !slices.Equal(keys, []string{"DEMO-11", "DEMO-10", "DEMO-13"}) {
 		t.Errorf("without the board's tickets: %v", keys)
 	}
@@ -777,7 +777,7 @@ func TestJiraTodo(t *testing.T) {
 	// A failed fetch keeps the last good issues, marked with the error.
 	writeFile(t, filepath.Join(e.root, "fail-query"), "")
 	clock = clock.Add(time.Hour)
-	if err := e.o.jira.fetchTodo(context.Background()); err == nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err == nil {
 		t.Fatal("the failed fetch reported no error")
 	}
 	failed := e.todo(t)
@@ -788,7 +788,7 @@ func TestJiraTodo(t *testing.T) {
 
 	// The last good list survives a restart in the cache file.
 	o := newTicketOps(e.srv)
-	o.jira.cachePath, o.jira.autoFetch = e.o.jira.cachePath, false
+	o.jira.cachePath, o.jira.autoFetch = jiraOpsOf(e.srv).cachePath, false
 	o.jira.start()
 	cached := o.jira.todoWithout(nil)
 	if cached == nil || !cached.OK || cached.Checked != want.Checked || len(cached.Issues) != 4 {
@@ -801,7 +801,7 @@ func TestJiraTodo(t *testing.T) {
 
 func TestJiraTodoFetchedInTheBackground(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
-	e.o.jira.autoFetch, e.o.jira.interval = true, time.Hour
+	jiraOpsOf(e.srv).autoFetch, jiraOpsOf(e.srv).interval = true, time.Hour
 	queries := func() int {
 		n := 0
 		for _, c := range invocations(t, twgLog) {
@@ -815,7 +815,7 @@ func TestJiraTodoFetchedInTheBackground(t *testing.T) {
 	if !eventually(10*time.Second, func() bool { return queries() == 1 && e.todo(t) != nil }) {
 		t.Fatalf("the first dashboard did not start the fetches: %d queries", queries())
 	}
-	e.o.jira.refetch()
+	jiraOpsOf(e.srv).refetch()
 	if !eventually(10*time.Second, func() bool { return queries() == 2 }) {
 		t.Fatalf("a refetch did not fetch: %d queries", queries())
 	}
@@ -830,7 +830,7 @@ func TestJiraTodoOnRefresh(t *testing.T) {
 	if rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	if got := e.waitRefresh(t); !got.OK {
+	if got := ticketEnvWaitRefresh(e, t); !got.OK {
 		t.Errorf("refresh = %+v", got)
 	}
 	if calls := invocations(t, twgLog); len(calls) != 1 || !slices.Contains(calls[0], "query") {
@@ -852,7 +852,7 @@ func TestJiraNeedsTwg(t *testing.T) {
 	if rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	e.waitRefresh(t)
+	ticketEnvWaitRefresh(e, t)
 	rec := call(t, e.mux, "GET", "/api/jira/issue?key=DEMO-11", nil)
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "twg_cli") {
 		t.Errorf("issue: %d %s", rec.Code, rec.Body)
@@ -898,10 +898,8 @@ func (e *ticketEnv) jiraCall(t *testing.T, twgLog, method, target string, body a
 }
 
 // The twg calls of a start's steps in Jira, readyIssue's, for an issue of DEMO, whose board is 7.
-const (
-	boardsCall = "jira board query --project DEMO -o json"
-	whoamiCall = "whoami -o json"
-)
+const boardsCall = "jira board query --project DEMO -o json"
+const whoamiCall = "whoami -o json"
 
 func readCall(key string) string {
 	return "jira workitem get " + key + " --fields status,assignee," + exampleTeamField + " -o json"
@@ -942,7 +940,7 @@ func TestJiraStart(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
 	tc, record := e.withTerminals(t)
 	site, _ := e.withJiraREST(t, e.moves)
-	if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(e.root, "backlog-DEMO-11"), "")
@@ -977,10 +975,10 @@ func TestJiraStart(t *testing.T) {
 	if tags := mustTmux(t, tc, "display-message", "-p", "-t", targetPane("DEMO-11-1"), "#{@cb_ticket} #{@cb_role} #{window_width}x#{window_height}"); tags != "DEMO-11 ticket 100x30" {
 		t.Errorf("tmux sees %q", tags)
 	}
-	if keys := todoKeys(e.o.jira.todoWithout(nil)); slices.Contains(keys, "DEMO-11") {
+	if keys := todoKeys(jiraOpsOf(e.srv).todoWithout(nil)); slices.Contains(keys, "DEMO-11") {
 		t.Errorf("DEMO-11 is still on the To Do lane: %v", keys)
 	}
-	if len(e.o.jira.kick) != 1 {
+	if len(jiraOpsOf(e.srv).kick) != 1 {
 		t.Error("no refetch was asked for")
 	}
 
@@ -1293,11 +1291,11 @@ func TestJiraAssign(t *testing.T) {
 		{"taken over", "DEMO-13", map[string]any{"key": "https://example.atlassian.net/browse/DEMO-13", "reassign": true}, http.StatusOK,
 			`{"key":"DEMO-13","assigned":true,"team":"` + team + `"}`, []string{readCall("DEMO-13"), withTeam("DEMO-13")}},
 	} {
-		e.o.jira.mu.Lock()
-		e.o.jira.issues[c.key] = cachedIssue{at: time.Now(), issue: &jiraIssue{Key: c.key}}
-		e.o.jira.mu.Unlock()
-		for len(e.o.jira.kick) > 0 {
-			<-e.o.jira.kick
+		jiraOpsOf(e.srv).mu.Lock()
+		jiraOpsOf(e.srv).issues[c.key] = cachedIssue{at: time.Now(), issue: &jiraIssue{Key: c.key}}
+		jiraOpsOf(e.srv).mu.Unlock()
+		for len(jiraOpsOf(e.srv).kick) > 0 {
+			<-jiraOpsOf(e.srv).kick
 		}
 		rec, calls := e.jiraCall(t, twgLog, "POST", "/api/jira/assign", c.body)
 		if rec.Code != c.code || strings.TrimSpace(rec.Body.String()) != c.answer {
@@ -1306,11 +1304,11 @@ func TestJiraAssign(t *testing.T) {
 		if !slices.Equal(calls, c.twg) {
 			t.Errorf("%s, twg calls:\n%s\nwant:\n%s", c.name, strings.Join(calls, "\n"), strings.Join(c.twg, "\n"))
 		}
-		e.o.jira.mu.Lock()
-		_, kept := e.o.jira.issues[c.key]
-		e.o.jira.mu.Unlock()
-		if kept || len(e.o.jira.kick) != 1 {
-			t.Errorf("%s: the issue read is kept %v, %d refetches asked for", c.name, kept, len(e.o.jira.kick))
+		jiraOpsOf(e.srv).mu.Lock()
+		_, kept := jiraOpsOf(e.srv).issues[c.key]
+		jiraOpsOf(e.srv).mu.Unlock()
+		if kept || len(jiraOpsOf(e.srv).kick) != 1 {
+			t.Errorf("%s: the issue read is kept %v, %d refetches asked for", c.name, kept, len(jiraOpsOf(e.srv).kick))
 		}
 	}
 }
@@ -1385,9 +1383,9 @@ func (e *ticketEnv) readTree(keys []string, epics map[string][]string) {
 		}
 		tree.Epics[epic] = e
 	}
-	e.o.jira.mu.Lock()
-	e.o.jira.tree = tree
-	e.o.jira.mu.Unlock()
+	jiraOpsOf(e.srv).mu.Lock()
+	jiraOpsOf(e.srv).tree = tree
+	jiraOpsOf(e.srv).mu.Unlock()
 }
 
 // A search of Jira from the Board by words finds the issues whose text has them, quoted for JQL and
@@ -1396,7 +1394,7 @@ func (e *ticketEnv) readTree(keys []string, epics map[string][]string) {
 // ledger has it, and whether Track on board takes it; one whose key is no Jira key is left out.
 func TestJiraSearch(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
-	if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(e.tickets, "DEMO-10.json"), `{"key": "DEMO-10", "status": "implementing"}`)
@@ -1541,7 +1539,7 @@ func TestJiraSearchScope(t *testing.T) {
 				writeFile(t, filepath.Join(e.tickets, key+".json"), fmt.Sprintf(`{"key": %q, "status": "done"}`, key))
 			}
 			if c.todo {
-				if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+				if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1589,7 +1587,7 @@ func TestJiraSearchJoins(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
 	clock := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
 	var asked atomic.Int32 // the searches that looked for an answer, kept or on its way
-	e.o.jira.now = func() time.Time { asked.Add(1); return clock }
+	jiraOpsOf(e.srv).now = func() time.Time { asked.Add(1); return clock }
 	queries := func() int {
 		return len(slices.DeleteFunc(joined(invocations(t, twgLog)), func(c string) bool { return !strings.HasPrefix(c, "jira workitem query") }))
 	}
@@ -1622,7 +1620,7 @@ func TestJiraSearchAccountUnknown(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
 	logs := captureSlog(t)
 	clock := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
-	e.o.jira.now = func() time.Time { return clock }
+	jiraOpsOf(e.srv).now = func() time.Time { return clock }
 	reads := func() int {
 		return len(slices.DeleteFunc(joined(invocations(t, twgLog)), func(c string) bool { return c != whoamiCall }))
 	}
@@ -1710,7 +1708,7 @@ func TestJiraSearchFails(t *testing.T) {
 func TestJiraSearchCache(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
 	clock := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
-	e.o.jira.now = func() time.Time { return clock }
+	jiraOpsOf(e.srv).now = func() time.Time { return clock }
 	queries := func() int {
 		return len(slices.DeleteFunc(joined(invocations(t, twgLog)), func(c string) bool { return !strings.HasPrefix(c, "jira workitem query") }))
 	}
@@ -1829,7 +1827,7 @@ func TestJiraMyAccount(t *testing.T) {
 	ctx := context.Background()
 	e, twgLog := newExampleJiraEnv(t)
 	for range 2 {
-		if me, err := e.o.jira.myAccount(ctx); me != "me-1" || err != nil {
+		if me, err := jiraOpsOf(e.srv).myAccount(ctx); me != "me-1" || err != nil {
 			t.Errorf("myAccount = %q, %v", me, err)
 		}
 	}
@@ -1839,7 +1837,7 @@ func TestJiraMyAccount(t *testing.T) {
 	for file, want := range map[string]string{"no-account": "twg whoami: no account ID in its answer", "fail-whoami": "twg whoami: twg: the token expired"} {
 		e, _ := newExampleJiraEnv(t)
 		writeFile(t, filepath.Join(e.root, file), "")
-		if me, err := e.o.jira.myAccount(ctx); me != "" || err == nil || err.Error() != want {
+		if me, err := jiraOpsOf(e.srv).myAccount(ctx); me != "" || err == nil || err.Error() != want {
 			t.Errorf("%s: %q, %v; want %q", file, me, err, want)
 		}
 	}
@@ -1870,7 +1868,7 @@ func TestJiraProjectBoard(t *testing.T) {
 				writeFile(t, filepath.Join(e.root, "boards.json"), c.boards)
 			}
 			for range 2 {
-				got, err := e.o.jira.projectBoard(context.Background(), "DEMO")
+				got, err := jiraOpsOf(e.srv).projectBoard(context.Background(), "DEMO")
 				if got != c.want || (err == nil) != (c.err == "") || err != nil && err.Error() != c.err {
 					t.Errorf("%+v, %v; want %+v, %q", got, err, c.want, c.err)
 				}
@@ -1898,7 +1896,7 @@ func TestJiraInBacklog(t *testing.T) {
 		backlog bool
 	}{{"DEMO-11", true}, {"DEMO-13", false}} {
 		before := len(invocations(t, twgLog))
-		if in, err := e.o.jira.inBacklog(ctx, b, c.key); in != c.backlog || err != nil {
+		if in, err := jiraOpsOf(e.srv).inBacklog(ctx, b, c.key); in != c.backlog || err != nil {
 			t.Errorf("%s: %v, %v; want %v", c.key, in, err, c.backlog)
 		}
 		if calls := joined(invocations(t, twgLog)[before:]); !slices.Equal(calls, []string{backlogCall(c.key)}) {
@@ -1907,7 +1905,7 @@ func TestJiraInBacklog(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(e.root, "fail-backlog"), "")
 	want := "twg jira board backlog query: The requested board cannot be viewed because it either does not exist or you do not have permission to view it."
-	if _, err := e.o.jira.inBacklog(ctx, b, "DEMO-11"); err == nil || err.Error() != want {
+	if _, err := jiraOpsOf(e.srv).inBacklog(ctx, b, "DEMO-11"); err == nil || err.Error() != want {
 		t.Errorf("a failed query: %v, want %q", err, want)
 	}
 }
@@ -1930,16 +1928,14 @@ func TestBacklogVariables(t *testing.T) {
 
 // jira_rest in tests: the fixtures' site, its Move issues to board of board 7, the Keychain item and
 // the account and API token it holds, which nothing may log, answer or pass on to anyone but the site.
-const (
-	restSite     = "example.atlassian.net"
-	moveAPI      = "/rest/agile/1.0/board/7/issue"
-	restItem     = "workbench-jira"
-	restEmail    = "ada@example.com"
-	restToken    = "ATATT3xFfGF0-demo-api-token-5b1e"
-	keychainCall = securityCLI + " find-generic-password -s " + restItem + " -a " + restEmail + " -w"
-	itemNotFound = "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
-	tokenGone    = "the Jira API token in Keychain item " + restItem + " is missing or no longer valid: "
-)
+const restSite = "example.atlassian.net"
+const moveAPI = "/rest/agile/1.0/board/7/issue"
+const restItem = "workbench-jira"
+const restEmail = "ada@example.com"
+const restToken = "ATATT3xFfGF0-demo-api-token-5b1e"
+const keychainCall = securityCLI + " find-generic-password -s " + restItem + " -a " + restEmail + " -w"
+const itemNotFound = "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
+const tokenGone = "the Jira API token in Keychain item " + restItem + " is missing or no longer valid: "
 
 // fakeSecurity stands in for macOS's security CLI: a command items knows prints its password, with
 // the newline security prints after it, and any other fails as security does for an item it does not
@@ -1996,8 +1992,8 @@ func (e *ticketEnv) withJiraREST(t *testing.T, answer http.HandlerFunc) (*jiraSi
 	t.Cleanup(tr.CloseIdleConnections)
 	ran := &[]string{}
 	e.srv.cfg.JiraREST = &jiraRESTConfig{Site: restSite, Email: restEmail, Keychain: restItem}
-	e.o.jira.rest.transport = tr
-	e.o.jira.rest.run = fakeSecurity(map[string]string{keychainCall: restToken}, ran)
+	jiraOpsOf(e.srv).rest.transport = tr
+	jiraOpsOf(e.srv).rest.run = fakeSecurity(map[string]string{keychainCall: restToken}, ran)
 	return site, ran
 }
 
@@ -2195,9 +2191,9 @@ func TestJiraStartRESTMoveFails(t *testing.T) {
 			writeFile(t, filepath.Join(e.root, "backlog-DEMO-11"), "")
 			site, _ := e.withJiraREST(t, c.answer)
 			if c.security != nil {
-				e.o.jira.rest.run = c.security
+				jiraOpsOf(e.srv).rest.run = c.security
 			}
-			shorter(e.o.jira.rest)
+			shorter(jiraOpsOf(e.srv).rest)
 
 			rec, calls := e.startJira(t, twgLog, map[string]any{"key": "DEMO-11", "transition": true})
 			done := "assigned DEMO-11 to you, but could not move it onto its board: " + strings.TrimRight(c.reason, ". ")
@@ -2211,12 +2207,12 @@ func TestJiraStartRESTMoveFails(t *testing.T) {
 			if got := site.requests(); len(got) != c.requests || len(got) > 0 && got[0].Host != restSite {
 				t.Errorf("the site took %+v", got)
 			}
-			if kept := keptToken(e.o.jira.rest); kept != c.kept {
+			if kept := keptToken(jiraOpsOf(e.srv).rest); kept != c.kept {
 				t.Errorf("token kept %v, want %v", kept, c.kept)
 			}
-			e.o.jira.mu.Lock()
-			_, board := e.o.jira.boards["DEMO"]
-			e.o.jira.mu.Unlock()
+			jiraOpsOf(e.srv).mu.Lock()
+			_, board := jiraOpsOf(e.srv).boards["DEMO"]
+			jiraOpsOf(e.srv).mu.Unlock()
 			if board != c.board {
 				t.Errorf("board known %v, want %v", board, c.board)
 			}
@@ -2324,7 +2320,7 @@ func TestJiraTokenCommand(t *testing.T) {
 	ran, command := filepath.Join(e.root, "token.log"), filepath.Join(e.bin, "jira-token")
 	writeScript(t, command, "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$(pwd -P)\" \"$HOME\" >> @LOG@\nprintf '%s\\n' "+restToken+"\n", "@LOG@", ran)
 	e.srv.cfg.JiraREST = &jiraRESTConfig{Site: restSite, Email: restEmail, TokenCommand: []string{command, "--site={site}", "{email}"}}
-	e.o.jira.rest.run = runArgv
+	jiraOpsOf(e.srv).rest.run = runArgv
 	var answers []string
 	for _, key := range []string{"DEMO-11", "DEMO-13"} {
 		writeFile(t, filepath.Join(e.root, "backlog-"+key), "")
@@ -2366,13 +2362,13 @@ func TestJiraTokenCommandFails(t *testing.T) {
 			command := filepath.Join(e.bin, "jira-token")
 			writeScript(t, command, "#!/bin/sh\n"+c.script+"\n")
 			e.srv.cfg.JiraREST = &jiraRESTConfig{Site: restSite, Email: restEmail, TokenCommand: []string{command}}
-			e.o.jira.rest.run, e.o.jira.rest.readTimeout = runArgv, cmp.Or(c.timeout, keychainTimeout)
+			jiraOpsOf(e.srv).rest.run, jiraOpsOf(e.srv).rest.readTimeout = runArgv, cmp.Or(c.timeout, keychainTimeout)
 			writeFile(t, filepath.Join(e.root, "backlog-DEMO-11"), "")
 			rec, _ := e.startJira(t, twgLog, map[string]any{"key": "DEMO-11", "transition": true})
 			if got := decode[startRefusal](t, rec); rec.Code != http.StatusBadGateway || got.Jira.Failed != stepBoard || got.Jira.Reason != c.reason {
 				t.Errorf("%d %s\nwant reason %q", rec.Code, rec.Body, c.reason)
 			}
-			if got := site.requests(); len(got) != 0 || keptToken(e.o.jira.rest) {
+			if got := site.requests(); len(got) != 0 || keptToken(jiraOpsOf(e.srv).rest) {
 				t.Errorf("the site took %+v", got)
 			}
 			noToken(t, rec.Body.String(), logs.String(), readText(t, twgLog))
@@ -2437,19 +2433,19 @@ func TestJiraOffWhereTwgIsMissing(t *testing.T) {
 	e, twgLog := newExampleJiraEnv(t)
 	e.srv.cfg.TwgCLI = ""
 	e.srv.cfg.path, e.srv.cfg.tools = filepath.Join(e.root, "cfg", "config.json"), &toolsFound{gh: true}
-	e.o.jira.autoFetch = true
+	jiraOpsOf(e.srv).autoFetch = true
 	if todo := e.todo(t); todo != nil {
 		t.Errorf("todo = %+v", todo)
 	}
 	started := true
-	e.o.jira.once.Do(func() { started = false })
+	jiraOpsOf(e.srv).once.Do(func() { started = false })
 	if started {
 		t.Error("the To Do lane's fetches started")
 	}
 	if rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	e.waitRefresh(t)
+	ticketEnvWaitRefresh(e, t)
 	for _, req := range []struct {
 		method, target string
 		body           any

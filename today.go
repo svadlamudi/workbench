@@ -204,7 +204,9 @@ func registerToday(s *server, mux *http.ServeMux) {
 // historyOpsOf is GitHub's part of the server's history, nil where Today does not answer.
 func historyOpsOf(s *server) *historyOps {
 	if h, ok := historyBySrv.Load(s); ok {
-		return h.(*historyOps)
+		if h, ok := h.(*historyOps); ok {
+			return h
+		}
 	}
 	return nil
 }

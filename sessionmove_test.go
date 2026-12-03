@@ -327,9 +327,9 @@ func TestWorkspaceFacts(t *testing.T) {
 func TestCreateWorkspace(t *testing.T) {
 	m := newMoveEnv(t)
 	m.srv.cfg.DocsDir, m.srv.cfg.BriefRef = filepath.Join(m.root, "docs"), "notes/{key}-brief.md"
-	m.o.jira.mu.Lock()
-	m.o.jira.todo = &jiraTodo{OK: true, Issues: []todoIssue{{Key: "NEW-5", Summary: "Export flakes"}}}
-	m.o.jira.mu.Unlock()
+	jiraOpsOf(m.srv).mu.Lock()
+	jiraOpsOf(m.srv).todo = &jiraTodo{OK: true, Issues: []todoIssue{{Key: "NEW-5", Summary: "Export flakes"}}}
+	jiraOpsOf(m.srv).mu.Unlock()
 	api := filepath.Join(m.clones, "api")
 	create := func(body map[string]any) (int, workspaceCreated) {
 		t.Helper()

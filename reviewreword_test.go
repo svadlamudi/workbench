@@ -17,24 +17,20 @@ import (
 // playing the stream stream names.
 type rewordEnv struct {
 	*reviewEnv
-	a   *agents
+	a   *fakeAgentHost
 	log string
 }
 
 func newRewordEnv(t *testing.T) *rewordEnv {
 	t.Helper()
 	e := &rewordEnv{reviewEnv: newReviewEnv(t)}
-	e.a = agentsOf(e.srv)
-	if e.a == nil {
-		t.Fatal("no agents on the review env's server")
-	}
+	e.a = useFakeAgentHost(e.srv)
 	script, err := filepath.Abs(filepath.Join("testdata", "reword", "claude.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.srv.cfg.AgentCmd = []string{"/bin/sh", script}
 	e.log = filepath.Join(e.root, "claude.log")
-	e.a.launch = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	e.stream("answer")
 	return e
 }
@@ -127,9 +123,7 @@ func TestReviewReword(t *testing.T) {
 			t.Errorf("%s: code %d, %v", stream, code, got)
 		}
 	}
-	e.a.mu.Lock()
-	costs := len(e.a.tidyCosts())
-	e.a.mu.Unlock()
+	costs := e.a.tidied()
 	if costs != 4 {
 		t.Errorf("%d costs counted in the spend, want 4", costs)
 	}

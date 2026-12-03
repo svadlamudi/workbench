@@ -289,9 +289,9 @@ func TestAgentProjects(t *testing.T) {
 
 	e, _ := newJiraEnv(t)
 	writeFile(t, filepath.Join(e.tickets, "INFRA-12.json"), `{"key": "INFRA-12", "status": "implementing"}`)
-	e.o.jira.mu.Lock()
-	e.o.jira.todo = &jiraTodo{Issues: []todoIssue{{Key: "PROJ-1040"}, {Key: "OPS-3"}}}
-	e.o.jira.mu.Unlock()
+	jiraOpsOf(e.srv).mu.Lock()
+	jiraOpsOf(e.srv).todo = &jiraTodo{Issues: []todoIssue{{Key: "PROJ-1040"}, {Key: "OPS-3"}}}
+	jiraOpsOf(e.srv).mu.Unlock()
 	for _, c := range []struct {
 		jql          string
 		main, others []string
@@ -302,7 +302,7 @@ func TestAgentProjects(t *testing.T) {
 		{`project = "Acme Platform"`, nil, []string{"INFRA", "OPS", "PROJ"}},
 	} {
 		e.srv.cfg.JiraTodoJQL = c.jql
-		if main, others := e.o.jira.createProjects(); !slices.Equal(main, c.main) || !slices.Equal(others, c.others) {
+		if main, others := jiraOpsOf(e.srv).createProjects(); !slices.Equal(main, c.main) || !slices.Equal(others, c.others) {
 			t.Errorf("%s: main %q, others %q; want %q, %q", c.jql, main, others, c.main, c.others)
 		}
 	}

@@ -165,7 +165,9 @@ type cachedIssue struct {
 // jiraOpsOf is the server's Jira state, nil without the ticket routes.
 func jiraOpsOf(s *server) *jiraOps {
 	if o, ok := ticketsBySrv.Load(s); ok {
-		return o.(interface{ jiraState() *jiraOps }).jiraState()
+		if o, ok := o.(interface{ jiraState() *jiraOps }); ok {
+			return o.jiraState()
+		}
 	}
 	return nil
 }

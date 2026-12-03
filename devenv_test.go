@@ -47,7 +47,7 @@ func devEnvOn(t *testing.T, e *reviewEnv) {
 	withExampleProfile(t, e.srv.cfg)
 	e.srv.cfg.TicketCLI = filepath.Join(e.root, "bin", "tix")
 	writeScript(t, e.srv.cfg.TicketCLI, standInLockTicket, "@LOG@", e.cliLog)
-	e.o.devEnv.stopDispatch()
+	ticketOpsOf(e.srv).devEnv.stopDispatch()
 }
 
 // newLockEnv is a review env with the dev env dev (devEnvOn), its terminals on a private tmux server,
@@ -57,7 +57,7 @@ func newLockEnv(t *testing.T) (*reviewEnv, *tmuxCtl) {
 	t.Helper()
 	e := newReviewEnv(t)
 	devEnvOn(t, e)
-	e.o.devEnv.nudges = true
+	ticketOpsOf(e.srv).devEnv.nudges = true
 	return e, e.screenTerminals(t)
 }
 
@@ -229,7 +229,7 @@ func TestDevEnvRevokeTellsTheTicketsSessions(t *testing.T) {
 	}
 	nothingTyped(t, adhoc, "a claude terminal of the workspace")
 	nothingTyped(t, other, "another ticket's session")
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, want) {
 		t.Errorf("the notices the dashboard lists: %q", got)
 	}
 }
@@ -246,8 +246,8 @@ func TestDevEnvRevokeNoticeQueues(t *testing.T) {
 	if n := res.Notice; n.State != noticeQueued || n.Detail != "DEMO-7-claude: queued while it waits for an answer (permission prompt)" {
 		t.Fatalf("notice %+v", n)
 	}
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude queued: queued while it waits for an answer (permission prompt)"}) {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude queued: queued while it waits for an answer (permission prompt)"}) {
 		t.Fatalf("after a try while it still asks: %q", got)
 	}
 
@@ -256,14 +256,14 @@ func TestDevEnvRevokeNoticeQueues(t *testing.T) {
 	_, typed := e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "busy.txt", claudeBusy, clock.now())
 	inputLogOf(e.srv).note("DEMO-7-claude", clock.now())
 	clock.add(10 * time.Second)
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude queued: queued, as it got input 10s ago"}) {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude queued: queued, as it got input 10s ago"}) {
 		t.Fatalf("after input: %q", got)
 	}
 	nothingTyped(t, typed, "a terminal typed into")
 	clock.add(reviewQuiet)
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude delivered: typed while it works: Claude Code runs it once its turn ends"}) {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude delivered: typed while it works: Claude Code runs it once its turn ends"}) {
 		t.Fatalf("once quiet: %q", got)
 	}
 	if got := typedLines(t, typed, 1); got[0] != revokeOf(e, "DEMO-7", "", false) {
@@ -306,21 +306,21 @@ func TestDevEnvRevokeNoticeDropped(t *testing.T) {
 		t.Fatalf("notice %+v", res.Notice)
 	}
 	mustTmux(t, tc, "kill-session", "-t", targetSession("DEMO-7-2"))
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	devEnvLockOf(t, e, clock.now(), "DEMO-7", "deploy + test", true)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	handed := []string{"DEMO-7 DEMO-7-2 dropped: dropped, as its session ended", "DEMO-7 DEMO-7-claude queued: queued while it waits for an answer (permission prompt)"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(slices.Sorted(slices.Values(got)), handed) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(slices.Sorted(slices.Values(got)), handed) {
 		t.Errorf("with the lock handed to DEMO-7: notices %q, want %q", got, handed)
 	}
 	devEnvLockOf(t, e, clock.now(), "DEMO-7", "deploy + test", false)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	want := []string{"DEMO-7 DEMO-7-2 dropped: dropped, as its session ended", "DEMO-7 DEMO-7-claude dropped: dropped, as DEMO-7 holds the dev lock again"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(slices.Sorted(slices.Values(got)), want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 	clock.add(noticeShown + time.Second)
-	if got := e.o.devEnvNotices(); len(got) != 0 {
+	if got := ticketOpsOf(e.srv).devEnvNotices(); len(got) != 0 {
 		t.Errorf("notices settled long ago: %q", noticeRows(got))
 	}
 }
@@ -391,8 +391,8 @@ func TestDevEnvRevokeNoticeHandedOver(t *testing.T) {
 	devEnvLockOf(t, e, clock.now(), "DEMO-7", "deploy + test", true)
 	mustTmux(t, tc, "kill-session", "-t", targetSession("DEMO-7-claude"))
 	_, typed := e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "idle.txt", claudeIdle, clock.now())
-	e.o.devEnv.dispatchOnce(context.Background())
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude delivered: typed into its idle claude"}) {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude delivered: typed into its idle claude"}) {
 		t.Errorf("notices %q", got)
 	}
 	if got := typedLines(t, typed, 1); got[0] != revokeOf(e, "DEMO-7", "", false) {
@@ -445,12 +445,12 @@ func TestDevEnvRemoveDropsTheQueuedNotice(t *testing.T) {
 		t.Errorf("remove: %d %v", rec.Code, got)
 	}
 	dropped := []string{"DEMO-7 DEMO-7-claude dropped: dropped, as the user took DEMO-7 out of the dev queue"}
-	if rows := noticeRows(e.o.devEnvNotices()); !slices.Equal(rows, dropped) {
+	if rows := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(rows, dropped) {
 		t.Errorf("notices %q", rows)
 	}
 	mustTmux(t, tc, "kill-session", "-t", targetSession("DEMO-7-claude"))
 	_, typed := e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "idle.txt", claudeIdle, clock.now())
-	e.o.devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
 	nothingTyped(t, typed, "a session whose ticket the user took out of the queue")
 	rec = call(t, e.mux, "POST", "/api/devenv/queue/remove", map[string]any{"key": "DEMO-8"})
 	if got := decode[map[string]any](t, rec); got["ok"] != true || got["dropped"] != nil {
@@ -528,36 +528,36 @@ func TestDevEnvNudgesAnIdleHandOverOnce(t *testing.T) {
 	_, typed := e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "idle.txt", claudeIdle, clock.now())
 	writeFile(t, filepath.Join(e.tickets, "dev.lock"), fmt.Sprintf(`{"ticket":"DEMO-7","reason":"deploy + test","since":%q,"expires":%q,"granted":true}`,
 		rfc3339(clock.now()), rfc3339(clock.now().Add(5*time.Minute))))
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	writeFile(t, filepath.Join(e.tickets, "dev.lock"), fmt.Sprintf(`{"ticket":"DEMO-7","reason":"deploy + test","since":%q,"expires":%q,"idle":true}`,
 		rfc3339(clock.now()), rfc3339(clock.now().Add(time.Hour))))
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	nothingTyped(t, typed, "a hand-over to a waiter whose wait runs, and a lock taken up")
 
 	lock := idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if got := typedLines(t, typed, 1); got[0] != nudgeOf(e, lock, false) {
 		t.Fatalf("claude got %q, want %q", got[0], nudgeOf(e, lock, false))
 	}
 	told := []string{"DEMO-7 DEMO-7-claude delivered: typed into its idle claude"}
-	first := e.o.devEnvNotices()
+	first := ticketOpsOf(e.srv).devEnvNotices()
 	if got := nudgeRows(first); !slices.Equal(got, told) || first[0].At != lock.Since || first[0].Text != nudgeOf(e, lock, false) {
 		t.Fatalf("the nudges listed: %q, %+v", got, first)
 	}
 
 	clock.add(reviewQuiet)
-	e.o.devEnv.dispatchOnce(ctx)
-	if again := e.o.devEnvNotices(); !slices.Equal(again, first) {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if again := ticketOpsOf(e.srv).devEnvNotices(); !slices.Equal(again, first) {
 		t.Errorf("the same hand-over nudged again: %+v", again)
 	}
 
 	clock.add(time.Minute)
 	later := idleGrantOf(t, e, clock.now(), "DEMO-7", "baseline")
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if got := typedLines(t, typed, 2); len(got) != 2 || got[1] != nudgeOf(e, later, false) {
 		t.Errorf("a later hand-over: claude got %q", got)
 	}
-	if got := e.o.devEnvNotices(); len(got) != 1 || got[0].At != later.Since || got[0].State != noticeDelivered {
+	if got := ticketOpsOf(e.srv).devEnvNotices(); len(got) != 1 || got[0].At != later.Since || got[0].State != noticeDelivered {
 		t.Errorf("the later nudge takes the earlier one's place: %+v", got)
 	}
 }
@@ -574,16 +574,16 @@ func TestDevEnvNudgeQueuesAndDrops(t *testing.T) {
 		t.Helper()
 		clock.add(time.Minute)
 		l := idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-		e.o.devEnv.dispatchOnce(ctx)
-		if got := nudgeRows(e.o.devEnvNotices()); !slices.Equal(got, queued) {
+		ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+		if got := nudgeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, queued) {
 			t.Fatalf("a nudge for a session asking: %q", got)
 		}
 		return l
 	}
 	expect := func(what, why string) {
 		t.Helper()
-		e.o.devEnv.dispatchOnce(ctx)
-		if got := nudgeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude dropped: " + why}) {
+		ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+		if got := nudgeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude dropped: " + why}) {
 			t.Errorf("%s: %q", what, got)
 		}
 	}
@@ -620,8 +620,8 @@ func TestDevEnvNudgeNoSessionToTell(t *testing.T) {
 	clock := e.clock()
 	ctx := context.Background()
 	lock := idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := e.o.devEnvNotices(); len(got) != 1 || got[0].Kind != noticeNudge || got[0].Session != "" || got[0].State != noticeNone ||
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := ticketOpsOf(e.srv).devEnvNotices(); len(got) != 1 || got[0].Kind != noticeNudge || got[0].Session != "" || got[0].State != noticeNone ||
 		got[0].Detail != "DEMO-7 has no live Claude session in Workbench's terminals to tell" || got[0].Text != nudgeOf(e, lock, false) || got[0].At != lock.Since {
 		t.Errorf("no session to tell: %+v", got)
 	}
@@ -629,8 +629,8 @@ func TestDevEnvNudgeNoSessionToTell(t *testing.T) {
 	pid := outsideClaudeOf(t, e)
 	clock.add(time.Minute)
 	lock = idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(ctx)
-	got := e.o.devEnvNotices()
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	got := ticketOpsOf(e.srv).devEnvNotices()
 	if len(got) != 1 || got[0].State != noticeNone || got[0].Text != nudgeOf(e, lock, false) ||
 		got[0].Detail != fmt.Sprintf("claude (pid %d) runs DEMO-7 outside Workbench's terminals, in /elsewhere: tell it yourself", pid) {
 		t.Errorf("a claude outside the terminals: %+v", got)
@@ -649,13 +649,13 @@ func TestDevEnvRevokeDropsTheNudge(t *testing.T) {
 	clock := e.clock()
 	e.drawn(t, tc, "DEMO-7-claude", "DEMO-7", e.ws, "permission.txt", claudeWaiting, clock.now())
 	idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
 	if res := revoke(t, e, "DEMO-7", ""); res.Notice.State != noticeQueued {
 		t.Fatalf("notice %+v", res.Notice)
 	}
 	want := []string{"DEMO-7 DEMO-7-claude dropped: dropped, as the user took the dev lock from DEMO-7",
 		"DEMO-7 DEMO-7-claude queued: queued while it waits for an answer (permission prompt)"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 }
@@ -671,13 +671,13 @@ func TestDevEnvNudgeWaitsForInput(t *testing.T) {
 	inputLogOf(e.srv).note("DEMO-7-claude", clock.now())
 	clock.add(2 * time.Second)
 	lock := idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := nudgeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude queued: queued, as it got input 2s ago"}) {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := nudgeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude queued: queued, as it got input 2s ago"}) {
 		t.Fatalf("a nudge for a terminal typed into 2s ago: %q", got)
 	}
 	nothingTyped(t, typed, "a terminal typed into 2s ago")
 	clock.add(reviewQuiet)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if got := typedLines(t, typed, 1); got[0] != nudgeOf(e, lock, false) {
 		t.Errorf("once quiet, claude got %q", got[0])
 	}
@@ -699,16 +699,16 @@ func TestDevEnvNudgeTriesAgainWhenTheTerminalsCannotBeListed(t *testing.T) {
 	broken.bin = failing
 	e.o.term.tmux = &broken
 	lock := idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := e.o.devEnvNotices(); len(got) != 0 {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := ticketOpsOf(e.srv).devEnvNotices(); len(got) != 0 {
 		t.Fatalf("a nudge tried with no terminals listed: %q", noticeRows(got))
 	}
 	e.o.term.tmux = tc
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if got := typedLines(t, typed, 1); got[0] != nudgeOf(e, lock, false) {
 		t.Errorf("at the next look, claude got %q", got[0])
 	}
-	if got := nudgeRows(e.o.devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude delivered: typed into its idle claude"}) {
+	if got := nudgeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, []string{"DEMO-7 DEMO-7-claude delivered: typed into its idle claude"}) {
 		t.Errorf("the nudges listed: %q", got)
 	}
 }
@@ -721,21 +721,21 @@ func TestDevEnvNudgeToldNobodyDroppedOnceItsHandOverEnds(t *testing.T) {
 	ctx := context.Background()
 	outsideClaudeOf(t, e)
 	lock := idleGrantOf(t, e, clock.now(), "DEMO-7", "deploy + test")
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := e.o.devEnvNotices(); len(got) != 1 || got[0].State != noticeNone {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := ticketOpsOf(e.srv).devEnvNotices(); len(got) != 1 || got[0].State != noticeNone {
 		t.Fatalf("a nudge for a claude outside the terminals: %+v", got)
 	}
-	e.o.devEnv.keep(devEnvNotice{Kind: noticeNudge, Ticket: "DEMO-7", Session: "DEMO-7-2", State: noticeFailed, Detail: "typed, but its Enter failed: press Enter in its terminal",
+	ticketOpsOf(e.srv).devEnv.keep(devEnvNotice{Kind: noticeNudge, Ticket: "DEMO-7", Session: "DEMO-7-2", State: noticeFailed, Detail: "typed, but its Enter failed: press Enter in its terminal",
 		At: lock.Since, Updated: rfc3339(clock.now())})
 	clock.add(time.Minute)
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := e.o.devEnvNotices(); len(got) != 2 || got[0].State != noticeNone || got[1].State != noticeFailed {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := ticketOpsOf(e.srv).devEnvNotices(); len(got) != 2 || got[0].State != noticeNone || got[1].State != noticeFailed {
 		t.Fatalf("while the hand-over lasts, the user still tells them: %q", noticeRows(got))
 	}
 	clock.add(lockGrantIdle)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	want := []string{"DEMO-7  dropped: dropped, as the hand-over to DEMO-7 ran out", "DEMO-7 DEMO-7-2 dropped: dropped, as the hand-over to DEMO-7 ran out"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, want) {
 		t.Errorf("once it ran out: %q, want %q", got, want)
 	}
 }
@@ -767,34 +767,34 @@ func TestDevEnvPassesOnALockRunOut(t *testing.T) {
 	}
 	writeLockQueue(t, e, clock.now(), false)
 	devEnvLockOf(t, e, clock.now(), "DEMO-7", "deploy + test", false)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 0 {
 		t.Fatalf("a lock still held: %d calls", n)
 	}
 	clock.add(time.Hour)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 0 {
 		t.Fatalf("the first look after an hour without one: %d calls", n)
 	}
-	e.o.devEnv.dispatchOnce(ctx)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 1 {
 		t.Fatalf("a lock run out: %d calls, want 1", n)
 	}
 	clock.add(passOnRetry)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 2 {
 		t.Errorf("still run out a while later: %d calls, want 2", n)
 	}
 	writeLockQueue(t, e, clock.now(), true)
 	clock.add(passOnRetry)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 2 {
 		t.Errorf("only a ticket passed over waits: %d calls, want 2", n)
 	}
 	writeParkQueue(t, e, clock.now(), time.Minute, time.Minute)
 	clock.add(passOnRetry)
-	e.o.devEnv.dispatchOnce(ctx)
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
 	if n := settles(); n != 2 {
 		t.Errorf("only tickets parked wait: %d calls, want 2", n)
 	}
@@ -809,8 +809,8 @@ func TestDevEnvPassOnFailureNamesTheDevEnv(t *testing.T) {
 	writeLockQueue(t, e, clock.now(), false)
 	devEnvLockOf(t, e, clock.now(), "DEMO-7", "deploy + test", false)
 	clock.add(time.Hour)
-	e.o.devEnv.dispatchOnce(context.Background())
-	e.o.devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
 	if got := logs.String(); !strings.Contains(got, `msg="cannot pass the dev lock on"`) || !strings.Contains(got, "queue: cannot settle") {
 		t.Errorf("the log:\n%s", got)
 	}
@@ -831,7 +831,7 @@ func TestDevEnvRevokeOfAHolderWhoseSessionIsGone(t *testing.T) {
 		t.Errorf("a revoke to none: %+v", res)
 	}
 	want := []string{"DEMO-7 DEMO-7-claude dropped: dropped, as the user took the dev lock from DEMO-7, whose session is gone"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"lock revoke DEMO-7 --to back", "lock revoke DEMO-7 --to none"}) {
@@ -860,9 +860,9 @@ func TestDevEnvRoutesWithoutADevEnv(t *testing.T) {
 	clock := e.clock()
 	devEnvLockOf(t, e, clock.now().Add(-2*time.Hour), "DEMO-7", "deploy + test", false)
 	writeLockQueue(t, e, clock.now(), false)
-	e.o.devEnv.nudges = true
-	e.o.devEnv.dispatchOnce(context.Background())
-	e.o.devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.nudges = true
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
 	e.srv.cfg.builtin, e.srv.cfg.TicketCLI = &settingDefaults{}, ""
 	for path, body := range routes {
 		if rec := call(t, e.mux, "POST", path, body); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "set ticket_cli") {
@@ -1039,13 +1039,13 @@ func TestDevEnvParkNoticeDeliveredQueuedAndDropped(t *testing.T) {
 	}
 	want := []string{"DEMO-8 DEMO-8-1 dropped: dropped, as the user resumed DEMO-8 in the dev queue",
 		"DEMO-8 DEMO-8-1 queued: queued while it waits for an answer (permission prompt)"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, want) {
 		t.Fatalf("notices %q\nwant %q", got, want)
 	}
 	devEnvLockOf(t, e, clock.now(), "DEMO-8", "deploy + test", false)
 	writeParkQueue(t, e, clock.now(), 0, 0)
-	e.o.devEnv.dispatchOnce(ctx)
-	if got := noticeRows(e.o.devEnvNotices()); got[1] != "DEMO-8 DEMO-8-1 dropped: dropped, as DEMO-8 holds the dev lock" {
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(ctx)
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); got[1] != "DEMO-8 DEMO-8-1 dropped: dropped, as DEMO-8 holds the dev lock" {
 		t.Errorf("once DEMO-8 took the lock up: %q", got)
 	}
 }
@@ -1108,12 +1108,12 @@ func TestDevEnvResumeAfterAQueuedParkedRevoke(t *testing.T) {
 	}
 	writeFile(t, queue, fmt.Sprintf(`[{"ticket":"DEMO-7","reason":"deploy + test","since":%[1]q,"seen":%[1]q}]`, rfc3339(clock.now())))
 	clock.add(reviewQuiet + time.Second)
-	e.o.devEnv.dispatchOnce(context.Background())
+	ticketOpsOf(e.srv).devEnv.dispatchOnce(context.Background())
 	if got := typedLines(t, typed, 1); !slices.Equal(got, []string{inLine}) {
 		t.Errorf("the session was told %q, want only %q", got, inLine)
 	}
 	want := []string{"DEMO-7 DEMO-7-claude delivered: typed while it works: Claude Code runs it once its turn ends"}
-	if got := noticeRows(e.o.devEnvNotices()); !slices.Equal(got, want) {
+	if got := noticeRows(ticketOpsOf(e.srv).devEnvNotices()); !slices.Equal(got, want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 }

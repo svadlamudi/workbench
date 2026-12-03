@@ -29,7 +29,6 @@ type endEnv struct {
 	*ticketEnv
 	tc     *tmuxCtl
 	cfg    string
-	agents *agents
 	rv     *reviews
 	drafts *drafts
 	wt     *walkthroughs
@@ -50,9 +49,6 @@ func newEndEnv(t *testing.T) *endEnv {
 	e.srv.cfg.path = filepath.Join(cfg, "config.json")
 	e.srv.cfg.DevEnv = &devEnvConfig{Name: "dev"}
 	x := &endEnv{ticketEnv: e, tc: tc, cfg: cfg}
-	a, _ := agentsBySrv.Load(e.srv)
-	x.agents = a.(*agents)
-	x.agents.dir = filepath.Join(cfg, "agent")
 	rv, _ := reviewsBySrv.Load(e.srv)
 	x.rv = rv.(*reviews)
 	x.rv.dir = filepath.Join(cfg, "reviews")
@@ -86,11 +82,11 @@ func (x *endEnv) space(key string) string { return filepath.Join(x.spaces, key) 
 // space, a walkthrough record and an entry of the Walkthroughs list left in the config dir, its turn
 // among the auto walkthroughs, a queued Pull in latest main, its session names' count, a board mark of
 // its shell and a session registered to it in the ledger.
-func (x *endEnv) leaves(t *testing.T, key string) {
+func endEnvLeaves(x *endEnv, t *testing.T, key string) {
 	t.Helper()
 	space, id, now := x.space(key), strings.ToLower(key), time.Now().UTC().Truncate(time.Second)
 	x.terminal(t, x.tc, key+"-sh-1", key, sessionShell, testShell(t)...)
-	x.chat(t, key, "Why does "+key+" retry?", false)
+	endEnvChat(x, t, key, "Why does "+key+" retry?", false)
 	x.rv.mu.Lock()
 	err := x.rv.put(&review{Workspace: space, Round: 2, Edited: []string{},
 		Comments: []reviewComment{{ID: "c1", File: "web/main.go", Side: "new", Start: 1, End: 1, Anchor: "package main", Body: "Why?", Status: reviewDraft, Created: now, Updated: now}},
@@ -122,21 +118,21 @@ func (x *endEnv) leaves(t *testing.T, key string) {
 
 // chat adds an Agent tab conversation of ticket key's workspace, whose turn runs when running, and
 // returns it with the turn's context, done once the turn was stopped.
-func (x *endEnv) chat(t *testing.T, key, title string, running bool) (string, context.Context) {
+func endEnvChat(x *endEnv, t *testing.T, key, title string, running bool) (string, context.Context) {
 	t.Helper()
-	x.agents.mu.Lock()
-	defer x.agents.mu.Unlock()
-	convs := x.agents.conversations()
+	endAgents(x).mu.Lock()
+	defer endAgents(x).mu.Unlock()
+	convs := endAgents(x).conversations()
 	id := fmt.Sprintf("0e0b1d0a-0000-4000-8000-%012d", len(convs)+1)
 	c := &agentConv{ID: id, Title: title, Created: time.Now(), Updated: time.Now(), Agent: agentClaude, Scope: strings.ToLower(key), Root: x.space(key), Messages: []agentMessage{}}
 	convs[id] = c
-	if err := x.agents.save(c); err != nil {
+	if err := endAgents(x).save(c); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if running {
-		x.agents.running[id] = &walkJob{id: "turn-" + id[len(id)-2:], kind: "agent", project: id, cancel: cancel, changed: make(chan struct{})}
+		endAgents(x).running[id] = &walkJob{id: "turn-" + id[len(id)-2:], kind: "agent", project: id, cancel: cancel, changed: make(chan struct{})}
 	}
 	return id, ctx
 }
@@ -164,14 +160,14 @@ func (x *endEnv) devLock(t *testing.T, holder, waiter string) {
 }
 
 // left lists what ticket key still leaves, kind by kind, as endsOf finds it, but its dev env lock.
-func (x *endEnv) left(t *testing.T, key string) []string {
+func endEnvLeft(x *endEnv, t *testing.T, key string) []string {
 	t.Helper()
 	var out []string
-	if names, _ := x.o.ticketSessions(key); len(names) > 0 {
+	if names, _ := ticketOpsOf(x.srv).ticketSessions(key); len(names) > 0 {
 		out = append(out, "terminals")
 	}
 	space := x.space(key)
-	if len(x.agents.ofWorkspace(space)) > 0 {
+	if len(endAgents(x).ofWorkspace(space)) > 0 {
 		out = append(out, "chats")
 	}
 	if x.rv.count(space) != nil {
@@ -221,9 +217,9 @@ func kinds(bs []belonging) []string {
 // tagged with the key, stay as they are.
 func TestCleanEndsWhatTheTicketLeft(t *testing.T) {
 	x := newEndEnv(t)
-	x.leaves(t, "PROJ-1")
-	x.leaves(t, "PROJ-2")
-	_, turn := x.chat(t, "PROJ-1", "Plan the worker change", true)
+	endEnvLeaves(x, t, "PROJ-1")
+	endEnvLeaves(x, t, "PROJ-2")
+	_, turn := endEnvChat(x, t, "PROJ-1", "Plan the worker change", true)
 	job := x.walkJob(t, "PROJ-1")
 	x.devLock(t, "PROJ-1", "PROJ-2")
 	if err := x.tc.newSession(newSessionCmd{name: "notes-sh", dir: x.root, cols: 80, rows: 24, argv: testShell(t)}); err != nil {
@@ -254,7 +250,7 @@ func TestCleanEndsWhatTheTicketLeft(t *testing.T) {
 	if b := byKind[endDrafts]; !slices.Equal(b.Names, []string{"web/main.go"}) {
 		t.Errorf("drafts named %v", b.Names)
 	}
-	if got := x.left(t, "PROJ-1"); !slices.Equal(got, everything) || turn.Err() != nil || job.Err() != nil {
+	if got := endEnvLeft(x, t, "PROJ-1"); !slices.Equal(got, everything) || turn.Err() != nil || job.Err() != nil {
 		t.Fatalf("the dry run ended %v, turn %v, job %v", got, turn.Err(), job.Err())
 	}
 
@@ -274,13 +270,13 @@ func TestCleanEndsWhatTheTicketLeft(t *testing.T) {
 	if last := res.Steps[len(res.Steps)-1]; last.Cmd != "ticket lock revoke PROJ-1 --to none" || !last.ok() {
 		t.Errorf("the lock's step: %+v", last)
 	}
-	if got := x.left(t, "PROJ-1"); len(got) != 0 {
+	if got := endEnvLeft(x, t, "PROJ-1"); len(got) != 0 {
 		t.Errorf("PROJ-1 still leaves %v", got)
 	}
 	if turn.Err() == nil || job.Err() == nil {
 		t.Errorf("the jobs run on: turn %v, job %v", turn.Err(), job.Err())
 	}
-	if got := x.left(t, "PROJ-2"); !slices.Equal(got, everything) {
+	if got := endEnvLeft(x, t, "PROJ-2"); !slices.Equal(got, everything) {
 		t.Errorf("PROJ-2 leaves %v, want %v", got, everything)
 	}
 	if names := x.sessionNames(t); !slices.Equal(names, []string{"PROJ-2-sh-1", "notes-sh"}) {
@@ -311,8 +307,8 @@ func TestCleanEndsWhatTheTicketLeft(t *testing.T) {
 func TestCleanWithoutEndSessionsKeepsLiveWork(t *testing.T) {
 	x := newEndEnv(t)
 	x.terminal(t, x.tc, "PROJ-1-sh-1", "PROJ-1", sessionShell, sleeper...)
-	idle, _ := x.chat(t, "PROJ-1", "Why does PROJ-1 retry?", false)
-	busy, turn := x.chat(t, "PROJ-1", "Plan the worker change", true)
+	idle, _ := endEnvChat(x, t, "PROJ-1", "Why does PROJ-1 retry?", false)
+	busy, turn := endEnvChat(x, t, "PROJ-1", "Plan the worker change", true)
 	x.devLock(t, "PROJ-1", "PROJ-2")
 	x.sb.mu.Lock()
 	x.sb.load()
@@ -347,7 +343,7 @@ func TestCleanWithoutEndSessionsKeepsLiveWork(t *testing.T) {
 		t.Errorf("live work ended: sessions %v, turn %v", names, turn.Err())
 	}
 	var ids []string
-	for _, c := range x.agents.ofWorkspace(x.space("PROJ-1")) {
+	for _, c := range endAgents(x).ofWorkspace(x.space("PROJ-1")) {
 		ids = append(ids, c.ID)
 	}
 	if !slices.Equal(ids, []string{busy}) || slices.Contains(ids, idle) {
@@ -370,12 +366,12 @@ func TestCleanWithoutEndSessionsKeepsLiveWork(t *testing.T) {
 // first.
 func TestCleanupLeavesBusyWorkAlone(t *testing.T) {
 	x := newEndEnv(t)
-	x.leaves(t, "PROJ-1")
-	x.leaves(t, "PROJ-2")
-	_, turn := x.chat(t, "PROJ-1", "Plan the worker change", true)
+	endEnvLeaves(x, t, "PROJ-1")
+	endEnvLeaves(x, t, "PROJ-2")
+	_, turn := endEnvChat(x, t, "PROJ-1", "Plan the worker change", true)
 	x.devLock(t, "PROJ-2", "PROJ-1")
 
-	lines := x.cleanup(t, map[string]any{"keys": []any{"PROJ-1", "PROJ-2"}, "dryRun": true})
+	lines := ticketEnvCleanup(x.ticketEnv, t, map[string]any{"keys": []any{"PROJ-1", "PROJ-2"}, "dryRun": true})
 	if l := lines[0]; l.OK || l.Reason != "1 Agent tab answer being written in its workspace" || !slices.Contains(kinds(l.Belongings), endJobs) {
 		t.Errorf("PROJ-1's preview = %+v", l)
 	}
@@ -383,17 +379,17 @@ func TestCleanupLeavesBusyWorkAlone(t *testing.T) {
 		t.Errorf("PROJ-2's preview = %+v", l)
 	}
 
-	lines = x.cleanup(t, map[string]any{"keys": []any{"PROJ-1", "PROJ-2"}})
+	lines = ticketEnvCleanup(x.ticketEnv, t, map[string]any{"keys": []any{"PROJ-1", "PROJ-2"}})
 	if l := lines[0]; l.OK || l.Reason != "1 Agent tab answer being written in its workspace" || len(l.Killed) != 0 {
 		t.Errorf("PROJ-1 = %+v", l)
 	}
 	if l := lines[1]; !l.OK || !slices.Equal(l.Killed, []string{"PROJ-2-sh-1"}) || len(l.Belongings) == 0 {
 		t.Errorf("PROJ-2 = %+v", l)
 	}
-	if got := x.left(t, "PROJ-1"); !slices.Equal(got, everything) || turn.Err() != nil {
+	if got := endEnvLeft(x, t, "PROJ-1"); !slices.Equal(got, everything) || turn.Err() != nil {
 		t.Errorf("PROJ-1 leaves %v, its turn %v", got, turn.Err())
 	}
-	if got := x.left(t, "PROJ-2"); len(got) != 0 {
+	if got := endEnvLeft(x, t, "PROJ-2"); len(got) != 0 {
 		t.Errorf("PROJ-2 still leaves %v", got)
 	}
 	if calls := joined(invocations(t, x.cliLog)); !slices.Contains(calls, "lock revoke PROJ-2 --to none") || slices.Contains(calls, "clean PROJ-1") {
@@ -401,24 +397,24 @@ func TestCleanupLeavesBusyWorkAlone(t *testing.T) {
 	}
 
 	// the close-out holds to the same: a walkthrough job of PROJ-1 keeps it merged, and says why
-	x.agents.mu.Lock()
-	clear(x.agents.running)
-	x.agents.mu.Unlock()
+	endAgents(x).mu.Lock()
+	clear(endAgents(x).running)
+	endAgents(x).mu.Unlock()
 	job := x.walkJob(t, "PROJ-1")
 	tk, _, err := x.o.ledgerEntry("PROJ-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if killed, reason := x.o.closeOutSteps(context.Background(), tk); reason != "1 walkthrough job running for its workspace" || len(killed) != 0 || job.Err() != nil {
+	if killed, reason := ticketOpsOf(x.srv).closeOutSteps(context.Background(), tk); reason != "1 walkthrough job running for its workspace" || len(killed) != 0 || job.Err() != nil {
 		t.Errorf("close-out: killed %v, reason %q, job %v", killed, reason, job.Err())
 	}
 	x.wt.mu.Lock()
 	clear(x.wt.running)
 	x.wt.mu.Unlock()
-	if killed, reason := x.o.closeOutSteps(context.Background(), tk); reason != "" || !slices.Equal(killed, []string{"PROJ-1-sh-1"}) {
+	if killed, reason := ticketOpsOf(x.srv).closeOutSteps(context.Background(), tk); reason != "" || !slices.Equal(killed, []string{"PROJ-1-sh-1"}) {
 		t.Errorf("close-out: killed %v, reason %q", killed, reason)
 	}
-	if got := x.left(t, "PROJ-1"); len(got) != 0 {
+	if got := endEnvLeft(x, t, "PROJ-1"); len(got) != 0 {
 		t.Errorf("PROJ-1 still leaves %v once closed out", got)
 	}
 	if calls := joined(invocations(t, x.cliLog)); !slices.Contains(calls, "queue remove PROJ-1") {
@@ -516,7 +512,7 @@ func TestCleanNeverEndsAClaudeOutside(t *testing.T) {
 	want := belonging{Kind: endOutside, What: "a claude outside its terminals", Why: "Workbench never ends it: end it where it runs",
 		Names: []string{fmt.Sprintf("claude (pid %d) works on PROJ-1 outside Workbench, in ~/ws/PROJ-1", pid)}}
 
-	if l := x.cleanup(t, map[string]any{"keys": []any{"PROJ-1"}})[0]; l.OK || !strings.Contains(l.Reason, fmt.Sprintf("claude (pid %d) works on PROJ-1", pid)) {
+	if l := ticketEnvCleanup(x.ticketEnv, t, map[string]any{"keys": []any{"PROJ-1"}})[0]; l.OK || !strings.Contains(l.Reason, fmt.Sprintf("claude (pid %d) works on PROJ-1", pid)) {
 		t.Errorf("the Board's Clean up = %+v", l)
 	}
 	preview := decode[cleanPreview](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "dryRun": true}))
@@ -576,7 +572,7 @@ func TestCleanKeepsTheLockOfAClaudeInAnotherTerminal(t *testing.T) {
 	where := fmt.Sprintf("claude (pid %d) works on PROJ-1 in notes-sh, in %s", pid, x.o.tilde(x.root))
 	keeps := belonging{Kind: endDevEnv, What: "its hold on the dev lock", Why: "a claude on PROJ-1 outside its terminals runs on and may still use dev"}
 
-	if l := x.cleanup(t, map[string]any{"keys": []any{"PROJ-1"}, "dryRun": true})[0]; l.OK || l.Reason != where {
+	if l := ticketEnvCleanup(x.ticketEnv, t, map[string]any{"keys": []any{"PROJ-1"}, "dryRun": true})[0]; l.OK || l.Reason != where {
 		t.Errorf("the Board's Clean up = %+v", l)
 	}
 	preview := decode[cleanPreview](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "dryRun": true}))
@@ -655,8 +651,8 @@ func TestCleanEndsATerminalWorkingInTheSpace(t *testing.T) {
 func TestCleanKeepsTheConversationBeingAnswered(t *testing.T) {
 	x := newEndEnv(t)
 	x.terminal(t, x.tc, "PROJ-1-sh-1", "PROJ-1", sessionShell, sleeper...)
-	x.chat(t, "PROJ-1", "Why does PROJ-1 retry?", false)
-	busy, turn := x.chat(t, "PROJ-1", "Plan the worker change", true)
+	endEnvChat(x, t, "PROJ-1", "Why does PROJ-1 retry?", false)
+	busy, turn := endEnvChat(x, t, "PROJ-1", "Plan the worker change", true)
 
 	preview := decode[cleanPreview](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "dryRun": true}))
 	idle := belonging{Kind: endChats, What: "1 Agent tab conversation", Names: []string{"Why does PROJ-1 retry?"}, Goes: true}
@@ -676,7 +672,7 @@ func TestCleanKeepsTheConversationBeingAnswered(t *testing.T) {
 			t.Errorf("outcome %s = %+v\nwant %+v", want.Kind, got, want)
 		}
 	}
-	if left := x.agents.ofWorkspace(x.space("PROJ-1")); len(left) != 1 || left[0].ID != busy || turn.Err() != nil {
+	if left := endAgents(x).ofWorkspace(x.space("PROJ-1")); len(left) != 1 || left[0].ID != busy || turn.Err() != nil {
 		t.Errorf("conversations left %+v, turn %v", left, turn.Err())
 	}
 }
@@ -685,7 +681,7 @@ func TestCleanKeepsTheConversationBeingAnswered(t *testing.T) {
 // fails, the answer still says what it stopped. Back to To Do's Stop does the same.
 func TestFailedCleanSaysWhatItStopped(t *testing.T) {
 	x := newEndEnv(t)
-	_, turn := x.chat(t, "PROJ-1", "Plan the worker change", true)
+	_, turn := endEnvChat(x, t, "PROJ-1", "Plan the worker change", true)
 	job := x.walkJob(t, "PROJ-1")
 	writeFile(t, filepath.Join(x.tickets, ".fail-PROJ-1"), "ticket: PROJ-1 not cleaned: web: uncommitted changes\n")
 	stopped := []belonging{{Kind: endJobs, What: "2 running jobs", Names: []string{"Agent tab: Plan the worker change", "Walkthrough: generating"},
@@ -806,7 +802,7 @@ func TestCleanKeepsTheWorkspaceStateWhileTheSpaceStays(t *testing.T) {
 	if err := x.drafts.store.put(draftMeta{Project: "proj-1", Path: notes, Base: "new", Updated: time.Now(), Size: len(text)}, []byte(text)); err != nil {
 		t.Fatal(err)
 	}
-	x.chat(t, "PROJ-1", "Why does PROJ-1 retry?", false)
+	endEnvChat(x, t, "PROJ-1", "Why does PROJ-1 retry?", false)
 
 	res := decode[cleanResult](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "killSessions": true}))
 	why := "its workspace stays: ticket clean left files in it"
@@ -815,15 +811,15 @@ func TestCleanKeepsTheWorkspaceStateWhileTheSpaceStays(t *testing.T) {
 			t.Errorf("%s: %+v", kind, b)
 		}
 	}
-	if len(x.drafts.store.within(space)) != 1 || len(x.agents.ofWorkspace(space)) != 1 {
-		t.Fatalf("the workspace's state went: drafts %v, conversations %v", x.drafts.store.within(space), x.agents.ofWorkspace(space))
+	if len(x.drafts.store.within(space)) != 1 || len(endAgents(x).ofWorkspace(space)) != 1 {
+		t.Fatalf("the workspace's state went: drafts %v, conversations %v", x.drafts.store.within(space), endAgents(x).ofWorkspace(space))
 	}
 
 	if err := os.RemoveAll(space); err != nil {
 		t.Fatal(err)
 	}
 	res = decode[cleanResult](t, call(t, x.mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "killSessions": true}))
-	if b, _ := endOf(res.Ended, endDrafts); !res.OK || !b.Goes || len(x.drafts.store.within(space)) != 0 || len(x.agents.ofWorkspace(space)) != 0 {
+	if b, _ := endOf(res.Ended, endDrafts); !res.OK || !b.Goes || len(x.drafts.store.within(space)) != 0 || len(endAgents(x).ofWorkspace(space)) != 0 {
 		t.Errorf("once the space went: %+v", res.Ended)
 	}
 }
@@ -848,7 +844,7 @@ func TestTicketEndParkedPlace(t *testing.T) {
 		"PROJ-5": "its place in the dev lock's queue (#2)",
 	} {
 		e := ticketEnds{key: key, devName: "dev"}
-		e.devEnv, e.place = x.o.devEnvOf("dev", key)
+		e.devEnv, e.place = ticketOpsOf(x.srv).devEnvOf("dev", key)
 		if got := e.devEnvWhat(); got != want {
 			t.Errorf("%s: %q, want %q", key, got, want)
 		}
@@ -891,4 +887,11 @@ func TestCleanGivesUpAParkedPlace(t *testing.T) {
 			t.Errorf("tool takes it %v: ticket calls %q, want %q", toolTakesIt, got, calls)
 		}
 	}
+}
+
+// endAgents is the Agent tab of an end env's server, keeping its conversations in the env's config.
+func endAgents(x *endEnv) *agents {
+	a := agentsOf(x.srv)
+	a.dir = filepath.Join(x.cfg, "agent")
+	return a
 }

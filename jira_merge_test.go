@@ -137,7 +137,7 @@ func newFlowEnv(t *testing.T, f jiraFlow) (e *ticketEnv, twgLog string) {
 	writeScript(t, filepath.Join(e.bin, "twg"), f.standIn(), "@LOG@", twgLog, "@TMP@", e.root)
 	e.srv.cfg.TwgCLI = "twg"
 	e.srv.cfg.JiraWorkflow = f.config()
-	e.o.jira.autoFetch = false
+	jiraOpsOf(e.srv).autoFetch = false
 	return e, twgLog
 }
 
@@ -271,7 +271,7 @@ func TestJiraToMergedStatus(t *testing.T) {
 			for name, content := range c.files {
 				writeFile(t, filepath.Join(e.root, name), content)
 			}
-			got := e.o.jira.toMergedStatus(context.Background(), key)
+			got := jiraOpsOf(e.srv).toMergedStatus(context.Background(), key)
 			if got.cliStep != c.step || !slices.Equal(got.Statuses, c.walked) {
 				t.Errorf("step %+v\nwant %+v %q", got, c.step, c.walked)
 			}
@@ -289,7 +289,7 @@ func TestJiraToMergedStatus(t *testing.T) {
 
 	off := newTicketEnv(t)
 	off.srv.cfg.JiraWorkflow = exampleFlow.config()
-	got := off.o.jira.toMergedStatus(context.Background(), key)
+	got := jiraOpsOf(off.srv).toMergedStatus(context.Background(), key)
 	if got.cliStep != (cliStep{Cmd: read, ExitCode: 1, Output: errJiraOff.Error()}) || len(got.Statuses) != 0 {
 		t.Errorf("without twg: %+v", got)
 	}
@@ -303,14 +303,14 @@ func TestJiraWalkFollowsTheWorkflow(t *testing.T) {
 	e.inJira(t, key, "In Progress")
 	e.srv.cfg.JiraWorkflow.Path = []string{"Backlog", "To Do", "In Progress", "In Review", "Ready to Ship"}
 	writeFile(t, filepath.Join(e.root, "bounce-"+key), "")
-	if got := e.o.jira.toMergedStatus(context.Background(), key); got.ok() || len(got.Statuses) != 5 ||
+	if got := jiraOpsOf(e.srv).toMergedStatus(context.Background(), key); got.ok() || len(got.Statuses) != 5 ||
 		!strings.HasSuffix(got.Output, "short of Ready to Ship after 4 transitions") {
 		t.Errorf("a path of five statuses: %+v", got)
 	}
 
 	e.srv.cfg.JiraWorkflow = &jiraWorkflowConfig{StartStatus: "In Progress", ReopenStatuses: []string{"To Do"}}
 	before := len(invocations(t, twgLog))
-	for _, walk := range []func(context.Context, string) mergeStep{e.o.jira.toMergedStatus, e.o.jira.toReviewStatus} {
+	for _, walk := range []func(context.Context, string) mergeStep{jiraOpsOf(e.srv).toMergedStatus, jiraOpsOf(e.srv).toReviewStatus} {
 		if got := walk(context.Background(), key); got.ok() || !strings.HasPrefix(got.Output, "Jira follows no move to ") || len(got.Statuses) != 0 {
 			t.Errorf("no merged or review status: %+v", got)
 		}
@@ -390,7 +390,7 @@ func TestTicketsStatusMerged(t *testing.T) {
 	if len(calls) != 8 {
 		t.Errorf("twg calls: %q", calls)
 	}
-	if len(e.o.jira.kick) != 1 {
+	if len(jiraOpsOf(e.srv).kick) != 1 {
 		t.Error("no To Do fetch was asked for")
 	}
 
@@ -400,7 +400,7 @@ func TestTicketsStatusMerged(t *testing.T) {
 		got.Jira.Output != "PROJ-1034 is Blocked in Jira, not on the way to "+f.merged || !slices.Equal(calls, []string{mergeList("PROJ-1034"), mergeRead("PROJ-1034")}) {
 		t.Errorf("Jira refused: %d %+v, jira %+v, twg calls %q", code, got, got.Jira, calls)
 	}
-	if _, tickets := e.dashboard(t); tickets["PROJ-1034"].Status != "in-review" {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["PROJ-1034"].Status != "in-review" {
 		t.Errorf("the ticket moved: %s", tickets["PROJ-1034"].Status)
 	}
 
@@ -494,7 +494,7 @@ func TestTicketsStatusMergedInTurn(t *testing.T) {
 			if calls := joined(invocations(t, twgLog)); !slices.Equal(calls, c.twg) || slices.ContainsFunc(calls, f.movesBack(key)) {
 				t.Errorf("twg calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(c.twg, "\n"))
 			}
-			if _, tickets := e.dashboard(t); tickets[key].Status != c.status {
+			if _, tickets := ticketEnvDashboard(e, t); tickets[key].Status != c.status {
 				t.Errorf("the ledger has it %s", tickets[key].Status)
 			}
 		})
@@ -509,7 +509,7 @@ func TestDashboardShowsTheStatusAMoveRead(t *testing.T) {
 	e, _ := newMergeEnv(t)
 	checked := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
 	moved := checked.Add(time.Hour)
-	e.o.jira.now = func() time.Time { return moved }
+	jiraOpsOf(e.srv).now = func() time.Time { return moved }
 	for _, key := range []string{"PROJ-1003", "PROJ-1004"} {
 		e.mergeEntry(t, key, "in-review", f.progress, checked)
 		e.inJira(t, key, f.progress)
@@ -519,7 +519,7 @@ func TestDashboardShowsTheStatusAMoveRead(t *testing.T) {
 			t.Fatalf("%v: %d %s", body, rec.Code, rec.Body)
 		}
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	if got := tickets["PROJ-1003"]; got.Status != statusMerged || got.Jira == nil ||
 		*got.Jira != (jiraSync{Status: f.merged, Category: categoryInProgress, Summary: "Ship it", Checked: rfc3339(moved)}) ||
 		got.Mismatch != "" || slices.Contains(got.Flags, "jira-mismatch") {
@@ -531,16 +531,16 @@ func TestDashboardShowsTheStatusAMoveRead(t *testing.T) {
 
 	// The ticket tool's board --refresh reads Jira again.
 	e.mergeEntry(t, "PROJ-1003", statusMerged, f.staged, moved.Add(time.Minute))
-	_, tickets = e.dashboard(t)
+	_, tickets = ticketEnvDashboard(e, t)
 	if got := tickets["PROJ-1003"].Jira; got == nil || got.Status != f.staged || got.Checked != rfc3339(moved.Add(time.Minute)) {
 		t.Errorf("after the ledger read Jira: %+v", got)
 	}
 	if got := tickets["PROJ-1003"]; got.Column != columnStaging || got.Mismatch != "" || slices.Contains(got.Flags, "jira-mismatch") {
 		t.Errorf("on staging: column %q, mismatch %q, flags %v", got.Column, got.Mismatch, got.Flags)
 	}
-	e.o.jira.mu.Lock()
-	reads := len(e.o.jira.reads)
-	e.o.jira.mu.Unlock()
+	jiraOpsOf(e.srv).mu.Lock()
+	reads := len(jiraOpsOf(e.srv).reads)
+	jiraOpsOf(e.srv).mu.Unlock()
 	if reads != 0 {
 		t.Errorf("%d reads kept", reads)
 	}

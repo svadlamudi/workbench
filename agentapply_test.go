@@ -37,7 +37,7 @@ func TestWriteCardAppliesOnce(t *testing.T) {
 	e, log := newJiraWriteEnv(t)
 	writeFile(t, filepath.Join(e.root, "space-DEMO"), "")
 	body := map[string]any{"project": "DEMO", "type": "Task", "summary": "Export the board"}
-	card := e.newCard(t, agentScopeBoard)
+	card := ticketEnvNewCard(e, t, agentScopeBoard)
 	if rec := e.applyCard(t, "/api/jira/create", card, body); rec.Code != http.StatusOK {
 		t.Fatalf("the first apply: %d %s", rec.Code, rec.Body)
 	}
@@ -55,21 +55,21 @@ func TestWriteCardAppliesOnce(t *testing.T) {
 	// a slow create, its page gone midway, applied meanwhile from another tab
 	slow := filepath.Join(e.root, "slow-create")
 	writeFile(t, slow, "")
-	card = e.newCard(t, agentScopeBoard)
+	card = ticketEnvNewCard(e, t, agentScopeBoard)
 	ctx, leave := context.WithCancel(context.Background())
 	req := httptest.NewRequest("POST", "/api/jira/create?"+url.Values{"conv": {card.conv}, "ref": {card.ref}}.Encode(), strings.NewReader(`{"project":"DEMO","type":"Task","summary":"Export the board"}`)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	first := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() { defer close(done); e.mux.ServeHTTP(first, req) }()
-	if !eventually(10*time.Second, func() bool { return e.outcomeOf(t, card).Applying }) {
+	if !eventually(10*time.Second, func() bool { return ticketEnvOutcomeOf(e, t, card).Applying }) {
 		t.Fatal("the card does not show it is being applied")
 	}
 	view := decode[agentView](t, call(t, e.mux, "GET", "/api/agent/session?id="+card.conv, nil))
 	if m := view.Messages[len(view.Messages)-1]; m.Role != agentApplied || m.Ref != card.ref || !m.Applying || !strings.Contains(string(m.Action), `"action":"jira_create"`) {
 		t.Errorf("another tab sees %+v", m)
 	}
-	if got := agentOutcomeLine(e.outcomeOf(t, card)); !strings.HasSuffix(got, ", which Workbench is applying still: a later message says how it went") {
+	if got := agentOutcomeLine(ticketEnvOutcomeOf(e, t, card)); !strings.HasSuffix(got, ", which Workbench is applying still: a later message says how it went") {
 		t.Errorf("the agent is told %q", got)
 	}
 	rec = e.applyCard(t, "/api/jira/create", card, body)
@@ -119,14 +119,14 @@ func TestWriteCardRefusals(t *testing.T) {
 	body := map[string]any{"key": "DEMO-11", "body": "Looks good"}
 	taskRoot := filepath.Join(e.spaces, "task-invoice-csv")
 	writeFile(t, filepath.Join(taskRoot, agentTaskFile), "# Get the CSV spec for invoices\n")
-	task := e.newCardIn(t, "task-invoice-csv", taskRoot, "")
-	question := e.newCardIn(t, "t-1", filepath.Join(e.spaces, "T-1"), agentKindQuestion)
-	dismissed := e.newCard(t, agentScopeBoard)
+	task := ticketEnvNewCardIn(e, t, "task-invoice-csv", taskRoot, "")
+	question := ticketEnvNewCardIn(e, t, "t-1", filepath.Join(e.spaces, "T-1"), agentKindQuestion)
+	dismissed := ticketEnvNewCard(e, t, agentScopeBoard)
 	if rec := call(t, e.mux, "POST", "/api/agent/applied", map[string]any{"id": dismissed.conv, "ref": dismissed.ref, "dismissed": true,
 		"action": map[string]any{"action": "jira_comment", "key": "DEMO-11", "body": "Looks good"}}); rec.Code != http.StatusOK {
 		t.Fatalf("a dismissal: %d %s", rec.Code, rec.Body)
 	}
-	board := e.newCard(t, agentScopeBoard)
+	board := ticketEnvNewCard(e, t, agentScopeBoard)
 	for _, c := range []struct {
 		route string
 		code  int
@@ -162,10 +162,10 @@ func TestWriteCardRefusals(t *testing.T) {
 // A workspace's Jira card applies as the board's does, once, its outcome recorded in its conversation.
 func TestWorkspaceJiraCard(t *testing.T) {
 	e, log := newJiraWriteEnv(t)
-	card := e.newCardIn(t, "t-1", filepath.Join(e.spaces, "T-1"), "")
+	card := ticketEnvNewCardIn(e, t, "t-1", filepath.Join(e.spaces, "T-1"), "")
 	body := map[string]any{"key": "DEMO-11", "body": "Looks good"}
 	rec := e.applyCard(t, "/api/jira/comment", card, body)
-	if said := e.outcomeOf(t, card); rec.Code != http.StatusOK || said.OK == nil || !*said.OK || said.Text != "Commented on DEMO-11" {
+	if said := ticketEnvOutcomeOf(e, t, card); rec.Code != http.StatusOK || said.OK == nil || !*said.OK || said.Text != "Commented on DEMO-11" {
 		t.Errorf("a workspace's Jira card: %d %s, outcome %+v", rec.Code, rec.Body, said)
 	}
 	if rec := e.applyCard(t, "/api/jira/comment", card, body); rec.Code != http.StatusConflict {

@@ -73,13 +73,11 @@ import (
 // no lock of its own, so its commands run one at a time.
 
 const (
-	ticketCLITimeout = 3 * time.Minute  // a refresh, and every other CLI command
 	localRecheck     = 30 * time.Second // a ticket's local branches are looked up again after this
 	lookupWorkers    = 4                // gh pr list calls at once
 	localWorkers     = 8                // tickets whose branches are looked up at once
 	maxWarnings      = 50
-	promptEnterDelay = 300 * time.Millisecond // between a prompt typed into claude and its Enter
-	autoRefreshDelay = time.Minute            // from the server's start to its first background refresh
+	autoRefreshDelay = time.Minute // from the server's start to its first background refresh
 )
 
 // What started a refresh.
@@ -170,10 +168,7 @@ func (o *ticketOps) prState() *prOps { return o.prs }
 func (o *ticketOps) jiraState() *jiraOps { return o.jira }
 
 func newTicketOps(s *server) *ticketOps {
-	o := &ticketOps{ticketTool: &ticketTool{s: s, term: newTerminals(s), login: s.cfg.loginExec(), env: s.cfg.cliEnvironment(os.Getenv),
-		srcDir: s.cfg.clonesDir(), timeout: ticketCLITimeout, now: time.Now, enterDelay: promptEnterDelay, idleWait: idleWait, idlePoll: idlePoll,
-		cli: make(chan struct{}, 1), branches: map[string]branchCheck{}, submits: map[string]string{}, notes: map[string]autoCleanNote{}},
-		cleanups: map[string]int{}}
+	o := &ticketOps{ticketTool: newTicketTool(s), cleanups: map[string]int{}}
 	o.jira = newJiraOps(o.ticketTool)
 	o.merges = &mergeNotes{now: time.Now}
 	o.reviews = &mergeNotes{now: time.Now}

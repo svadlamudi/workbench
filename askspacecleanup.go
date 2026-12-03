@@ -176,7 +176,9 @@ type spaceEnd interface {
 // spaceEnderOf is the server's ticket routes as a space's cleanup uses them, nil without them.
 func spaceEnderOf(s *server) spaceEnder {
 	if o, ok := ticketsBySrv.Load(s); ok {
-		return o.(spaceEnder)
+		if e, ok := o.(spaceEnder); ok {
+			return e
+		}
 	}
 	return nil
 }

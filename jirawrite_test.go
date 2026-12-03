@@ -178,10 +178,10 @@ func jiraWriteEnv(t *testing.T, e *ticketEnv) string {
 
 // jiraWrite applies a new card of a Jira write (newCard) through its route, and returns the route's
 // answer and the twg calls it made.
-func (e *ticketEnv) jiraWrite(t *testing.T, log, route string, body any) (*httptest.ResponseRecorder, [][]string) {
+func ticketEnvJiraWrite(e *ticketEnv, t *testing.T, log, route string, body any) (*httptest.ResponseRecorder, [][]string) {
 	t.Helper()
 	before := len(standInCalls(t, log))
-	rec := e.applyCard(t, "/api/jira/"+route, e.newCard(t, agentScopeBoard), body)
+	rec := e.applyCard(t, "/api/jira/"+route, ticketEnvNewCard(e, t, agentScopeBoard), body)
 	return rec, argsOf(standInCalls(t, log)[before:])
 }
 
@@ -190,7 +190,7 @@ type writeCard struct{ conv, ref string }
 
 // newCard is a card of a write the agent proposed in a conversation of scope, in an answer of its own:
 // the scope's conversation, made the first time.
-func (e *ticketEnv) newCard(t *testing.T, scope string) writeCard {
+func ticketEnvNewCard(e *ticketEnv, t *testing.T, scope string) writeCard {
 	t.Helper()
 	a := agentsOf(e.srv)
 	if a == nil {
@@ -216,7 +216,7 @@ func (e *ticketEnv) newCard(t *testing.T, scope string) writeCard {
 // newCardIn is a card of a write the agent proposed in a conversation of a workspace's scope, at root,
 // of kind ("" for a chat, agentKindQuestion for a question's), in an answer of its own: that
 // conversation, made the first time.
-func (e *ticketEnv) newCardIn(t *testing.T, scope, root, kind string) writeCard {
+func ticketEnvNewCardIn(e *ticketEnv, t *testing.T, scope, root, kind string) writeCard {
 	t.Helper()
 	a := agentsOf(e.srv)
 	if a == nil {
@@ -246,7 +246,7 @@ func (e *ticketEnv) applyCard(t *testing.T, route string, card writeCard, body a
 }
 
 // outcomeOf is what became of a card, as its conversation keeps it.
-func (e *ticketEnv) outcomeOf(t *testing.T, card writeCard) agentMessage {
+func ticketEnvOutcomeOf(e *ticketEnv, t *testing.T, card writeCard) agentMessage {
 	t.Helper()
 	a := agentsOf(e.srv)
 	a.mu.Lock()
@@ -259,7 +259,7 @@ func (e *ticketEnv) outcomeOf(t *testing.T, card writeCard) agentMessage {
 
 // lastSaid is what the outcome of the last card applied in scope's conversation says, "failed: …"
 // for one that failed, "" for no outcome.
-func (e *ticketEnv) lastSaid(t *testing.T, scope string) string {
+func ticketEnvLastSaid(e *ticketEnv, t *testing.T, scope string) string {
 	t.Helper()
 	a := agentsOf(e.srv)
 	a.mu.Lock()
@@ -366,7 +366,7 @@ func TestJiraWriteRefusals(t *testing.T) {
 		{"link", map[string]any{"key": "DEMO-11", "target": "DEMO-12"}, "type"},
 		{"link", map[string]any{"key": "DEMO-11", "target": "DEMO-12", "type": "Blocks\""}, "type"},
 	} {
-		rec, calls := e.jiraWrite(t, log, c.route, c.body)
+		rec, calls := ticketEnvJiraWrite(e, t, log, c.route, c.body)
 		got := decode[map[string]any](t, rec)
 		if msg, _ := got["error"].(string); rec.Code != http.StatusBadRequest || !strings.Contains(msg, c.error) || len(calls) != 0 {
 			t.Errorf("%s %v: %d %s, twg calls %q; want 400 naming %q", c.route, c.body, rec.Code, rec.Body, calls, c.error)
@@ -398,7 +398,7 @@ func TestJiraWriteNeedsTwg(t *testing.T) {
 		"comment":    {"key": "DEMO-11", "body": "x"},
 		"link":       {"key": "DEMO-11", "target": "DEMO-12", "type": "Blocks"},
 	} {
-		if rec, calls := e.jiraWrite(t, log, route, body); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "twg_cli") || len(calls) != 0 {
+		if rec, calls := ticketEnvJiraWrite(e, t, log, route, body); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "twg_cli") || len(calls) != 0 {
 			t.Errorf("%s: %d %s, twg calls %q", route, rec.Code, rec.Body, calls)
 		}
 	}
@@ -417,7 +417,7 @@ func TestJiraCreate(t *testing.T) {
 	e.srv.cfg.JiraTeam = team
 	e.srv.cfg.JiraTodoJQL = `project = DEMO AND assignee = currentUser() ORDER BY updated DESC`
 	description := "## Why\n\n- users ask for it\n- `csv` is enough\n\n---\nleading --yes stays text"
-	rec, calls := e.jiraWrite(t, log, "create", map[string]any{"action": "jira_create", "project": "DEMO", "type": "Story",
+	rec, calls := ticketEnvJiraWrite(e, t, log, "create", map[string]any{"action": "jira_create", "project": "DEMO", "type": "Story",
 		"summary": "  Export the board as CSV ", "description": description, "parent": "DEMO-12", "assignee": "me", "priority": "High",
 		"labels": []string{"ui", "export"}, "team": "default", "fields": map[string]any{"customfield_12345": 3, "customfield_10011": map[string]any{"id": "10001"}}})
 	if want := `{"key":"DEMO-21","url":"https://example.atlassian.net/browse/DEMO-21","project":"DEMO","type":"Story","summary":"Export the board as CSV","team":"` + team + `","todo":true}`; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
@@ -433,43 +433,43 @@ func TestJiraCreate(t *testing.T) {
 	if !reflect.DeepEqual(calls, want) {
 		t.Errorf("twg calls:\n%q\nwant:\n%q", calls, want)
 	}
-	if keys := todoKeys(e.o.jira.todoWithout(nil)); !slices.Contains(keys, "DEMO-21") {
+	if keys := todoKeys(jiraOpsOf(e.srv).todoWithout(nil)); !slices.Contains(keys, "DEMO-21") {
 		t.Errorf("the To Do lane lists %v", keys)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "Created DEMO-21, in To Do: https://example.atlassian.net/browse/DEMO-21" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "Created DEMO-21, in To Do: https://example.atlassian.net/browse/DEMO-21" {
 		t.Errorf("the card's outcome %q", got)
 	}
 
 	// the least a create takes, in a project the To Do lane's issues name
 	e.srv.cfg.JiraTodoJQL = ""
 	writeFile(t, filepath.Join(e.root, "next-key"), "DEMO-22")
-	rec, calls = e.jiraWrite(t, log, "create", map[string]any{"project": "DEMO", "type": "Task", "summary": "Fix the export", "assignee": "none"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "create", map[string]any{"project": "DEMO", "type": "Task", "summary": "Fix the export", "assignee": "none"})
 	if want := `{"key":"DEMO-22","url":"https://example.atlassian.net/browse/DEMO-22","project":"DEMO","type":"Task","summary":"Fix the export","todo":true}`; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("a short create: %d %s", rec.Code, rec.Body)
 	}
 	if want := [][]string{twgArgs("jira workitem create --space=DEMO --type=Task", "--summary=Fix the export", "--yes", "-o", "json"), e.todoCall()}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("a short create's twg calls:\n%q\nwant:\n%q", calls, want)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "Created DEMO-22, in To Do: https://example.atlassian.net/browse/DEMO-22" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "Created DEMO-22, in To Do: https://example.atlassian.net/browse/DEMO-22" {
 		t.Errorf("a short create's outcome %q", got)
 	}
 
 	// another project, which Jira shows: asked first, then created; the lane does not list its issue
 	writeFile(t, filepath.Join(e.root, "space-OPS"), "")
 	writeFile(t, filepath.Join(e.root, "next-key"), "OPS-7")
-	rec, calls = e.jiraWrite(t, log, "create", map[string]any{"project": "OPS", "type": "Bug", "summary": "Rotate the keys"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "create", map[string]any{"project": "OPS", "type": "Bug", "summary": "Rotate the keys"})
 	if want := `{"key":"OPS-7","url":"https://example.atlassian.net/browse/OPS-7","project":"OPS","type":"Bug","summary":"Rotate the keys","todo":false}`; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("another project's create: %d %s", rec.Code, rec.Body)
 	}
 	if want := [][]string{twgArgs("jira space get OPS -o json"), twgArgs("jira workitem create --space=OPS --type=Bug", "--summary=Rotate the keys", "--yes", "-o", "json"), e.todoCall()}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("another project's twg calls:\n%q\nwant:\n%q", calls, want)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "Created OPS-7, which To Do does not list: https://example.atlassian.net/browse/OPS-7" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "Created OPS-7, which To Do does not list: https://example.atlassian.net/browse/OPS-7" {
 		t.Errorf("another project's outcome %q", got)
 	}
 
 	// a project Jira does not show: refused, nothing created
-	rec, calls = e.jiraWrite(t, log, "create", map[string]any{"project": "NOPE", "type": "Task", "summary": "x"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "create", map[string]any{"project": "NOPE", "type": "Task", "summary": "x"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadRequest ||
 		got["error"] != "NOPE is not a project of the Board, and Jira shows you no such project: twg jira space get: No project could be found with key 'NOPE'." {
 		t.Errorf("a project out of scope: %d %s", rec.Code, rec.Body)
@@ -477,7 +477,7 @@ func TestJiraCreate(t *testing.T) {
 	if want := [][]string{twgArgs("jira space get NOPE -o json")}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("a project out of scope, twg calls %q", calls)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "failed: NOPE is not a project of the Board, and Jira shows you no such project: twg jira space get: No project could be found with key 'NOPE'." {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "failed: NOPE is not a project of the Board, and Jira shows you no such project: twg jira space get: No project could be found with key 'NOPE'." {
 		t.Errorf("a project out of scope's outcome %q", got)
 	}
 }
@@ -490,13 +490,13 @@ func TestJiraCreateFails(t *testing.T) {
 	e, log := newExampleJiraWriteEnv(t)
 	e.srv.cfg.JiraTeam = "00000000-0000-4000-8000-000000000001"
 	body := map[string]any{"project": "DEMO", "type": "Taks", "summary": "Export the board"}
-	e.o.jira.fetchTodo(t.Context())
+	jiraOpsOf(e.srv).fetchTodo(t.Context())
 	writeFile(t, filepath.Join(e.root, "fail-create"), "")
-	rec, calls := e.jiraWrite(t, log, "create", body)
+	rec, calls := ticketEnvJiraWrite(e, t, log, "create", body)
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["error"] != "twg jira workitem create: Issue type 'Taks' does not exist." || len(calls) != 1 {
 		t.Errorf("a create refused: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "failed: twg jira workitem create: Issue type 'Taks' does not exist." {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "failed: twg jira workitem create: Issue type 'Taks' does not exist." {
 		t.Errorf("a create refused, its outcome %q", got)
 	}
 	if err := os.Remove(filepath.Join(e.root, "fail-create")); err != nil {
@@ -504,7 +504,7 @@ func TestJiraCreateFails(t *testing.T) {
 	}
 
 	writeFile(t, filepath.Join(e.root, "create-answers-nothing"), "")
-	rec, calls = e.jiraWrite(t, log, "create", body)
+	rec, calls = ticketEnvJiraWrite(e, t, log, "create", body)
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway ||
 		got["error"] != "twg jira workitem create went through, but its answer names no issue key: look for the issue in Jira before creating it again" ||
 		len(calls) != 2 || calls[1][2] != "query" {
@@ -517,7 +517,7 @@ func TestJiraCreateFails(t *testing.T) {
 	writeFile(t, filepath.Join(e.root, "next-key"), "DEMO-23")
 	writeFile(t, filepath.Join(e.root, "fail-update"), "")
 	writeFile(t, filepath.Join(e.root, "fail-query"), "")
-	rec, calls = e.jiraWrite(t, log, "create", map[string]any{"project": "DEMO", "type": "Task", "summary": "Export the board", "team": "default"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "create", map[string]any{"project": "DEMO", "type": "Task", "summary": "Export the board", "team": "default"})
 	got := decode[map[string]any](t, rec)
 	if rec.Code != http.StatusOK || got["key"] != "DEMO-23" || got["url"] != "https://example.atlassian.net/browse/DEMO-23" || got["todo"] != nil || got["team"] != nil ||
 		got["warning"] != "created DEMO-23, but could not set its team: twg jira workitem update: The team does not exist; the To Do lane could not be read again: twg jira workitem query: twg: the token expired" {
@@ -527,8 +527,8 @@ func TestJiraCreateFails(t *testing.T) {
 		t.Errorf("twg calls %q", calls)
 	}
 	if want := "Created DEMO-23; could not set its team: twg jira workitem update: The team does not exist; the To Do lane could not be read again: " +
-		"twg jira workitem query: twg: the token expired: https://example.atlassian.net/browse/DEMO-23"; e.lastSaid(t, agentScopeBoard) != want {
-		t.Errorf("a create whose team and lane failed, its outcome %q\nwant %q", e.lastSaid(t, agentScopeBoard), want)
+		"twg jira workitem query: twg: the token expired: https://example.atlassian.net/browse/DEMO-23"; ticketEnvLastSaid(e, t, agentScopeBoard) != want {
+		t.Errorf("a create whose team and lane failed, its outcome %q\nwant %q", ticketEnvLastSaid(e, t, agentScopeBoard), want)
 	}
 }
 
@@ -540,7 +540,7 @@ func TestJiraUpdate(t *testing.T) {
 	e, log := newExampleJiraWriteEnv(t)
 	const team = "ari:cloud:identity::team/00000000-0000-4000-8000-000000000001"
 	e.srv.cfg.JiraTeam = team
-	e.o.jira.fetchTodo(t.Context())
+	jiraOpsOf(e.srv).fetchTodo(t.Context())
 	for _, c := range []struct {
 		name    string
 		body    map[string]any
@@ -572,13 +572,13 @@ func TestJiraUpdate(t *testing.T) {
 				t.Fatalf("names: %d %s", rec.Code, rec.Body)
 			}
 		}
-		e.o.jira.mu.Lock()
-		e.o.jira.issues[c.body["key"].(string)] = cachedIssue{at: time.Now(), issue: &jiraIssue{}}
-		e.o.jira.mu.Unlock()
-		for len(e.o.jira.kick) > 0 {
-			<-e.o.jira.kick
+		jiraOpsOf(e.srv).mu.Lock()
+		jiraOpsOf(e.srv).issues[c.body["key"].(string)] = cachedIssue{at: time.Now(), issue: &jiraIssue{}}
+		jiraOpsOf(e.srv).mu.Unlock()
+		for len(jiraOpsOf(e.srv).kick) > 0 {
+			<-jiraOpsOf(e.srv).kick
 		}
-		rec, calls := e.jiraWrite(t, log, "update", c.body)
+		rec, calls := ticketEnvJiraWrite(e, t, log, "update", c.body)
 		got := decode[jiraUpdated](t, rec)
 		key := c.body["key"].(string)
 		if rec.Code != http.StatusOK || got.Key != key || got.URL != "https://example.atlassian.net/browse/"+key || !slices.Equal(got.Changed, c.changed) {
@@ -587,23 +587,23 @@ func TestJiraUpdate(t *testing.T) {
 		if want := [][]string{c.args}; !reflect.DeepEqual(calls, want) {
 			t.Errorf("%s, twg calls:\n%q\nwant:\n%q", c.name, calls, want)
 		}
-		if got := e.lastSaid(t, agentScopeBoard); got != c.said {
+		if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != c.said {
 			t.Errorf("%s, the outcome %q\nwant %q", c.name, got, c.said)
 		}
-		e.o.jira.mu.Lock()
-		_, kept := e.o.jira.issues[key]
-		e.o.jira.mu.Unlock()
-		if kept || len(e.o.jira.kick) != 1 {
-			t.Errorf("%s: the issue read is kept %v, %d refetches asked for", c.name, kept, len(e.o.jira.kick))
+		jiraOpsOf(e.srv).mu.Lock()
+		_, kept := jiraOpsOf(e.srv).issues[key]
+		jiraOpsOf(e.srv).mu.Unlock()
+		if kept || len(jiraOpsOf(e.srv).kick) != 1 {
+			t.Errorf("%s: the issue read is kept %v, %d refetches asked for", c.name, kept, len(jiraOpsOf(e.srv).kick))
 		}
 	}
 
-	rec, calls := e.jiraWrite(t, log, "update", map[string]any{"key": "DEMO-15", "summary": "x"})
+	rec, calls := ticketEnvJiraWrite(e, t, log, "update", map[string]any{"key": "DEMO-15", "summary": "x"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["key"] != "DEMO-15" ||
 		got["error"] != "twg jira workitem update: Issue DEMO-15 does not exist or you do not have permission to see it." || len(calls) != 1 {
 		t.Errorf("an issue Jira does not have: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "failed: twg jira workitem update: Issue DEMO-15 does not exist or you do not have permission to see it." {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "failed: twg jira workitem update: Issue DEMO-15 does not exist or you do not have permission to see it." {
 		t.Errorf("an issue Jira does not have, the outcome %q", got)
 	}
 }
@@ -612,18 +612,18 @@ func TestJiraUpdate(t *testing.T) {
 // jira_rest's site, else as Jira answers a read of the issue.
 func TestJiraWriteURL(t *testing.T) {
 	e, log := newExampleJiraWriteEnv(t)
-	rec, calls := e.jiraWrite(t, log, "comment", map[string]any{"key": "DEMO-13", "body": "Looks good"})
+	rec, calls := ticketEnvJiraWrite(e, t, log, "comment", map[string]any{"key": "DEMO-13", "body": "Looks good"})
 	if got := decode[jiraWritten](t, rec); rec.Code != http.StatusOK || got.URL != "https://example.atlassian.net/browse/DEMO-13" || len(calls) != 2 ||
 		!slices.Equal(calls[1], twgArgs("jira workitem get DEMO-13 --fields status -o json")) {
 		t.Errorf("read from Jira: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
 	e.srv.cfg.JiraREST = &jiraRESTConfig{Site: "rest.example.net", Email: "you@example.com", Keychain: "workbench-jira"}
-	rec, calls = e.jiraWrite(t, log, "comment", map[string]any{"key": "DEMO-13", "body": "Looks good"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "comment", map[string]any{"key": "DEMO-13", "body": "Looks good"})
 	if got := decode[jiraWritten](t, rec); got.URL != "https://rest.example.net/browse/DEMO-13" || len(calls) != 1 {
 		t.Errorf("jira_rest's site: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
-	e.o.jira.fetchTodo(t.Context())
-	rec, calls = e.jiraWrite(t, log, "comment", map[string]any{"key": "DEMO-14", "body": "Looks good"})
+	jiraOpsOf(e.srv).fetchTodo(t.Context())
+	rec, calls = ticketEnvJiraWrite(e, t, log, "comment", map[string]any{"key": "DEMO-14", "body": "Looks good"})
 	if got := decode[jiraWritten](t, rec); got.URL != "https://example.atlassian.net/browse/DEMO-14" || len(calls) != 1 {
 		t.Errorf("the lane's site: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
@@ -636,7 +636,7 @@ func TestJiraWriteURL(t *testing.T) {
 // naming those Jira offers, and twg refusing the move answers its words (502).
 func TestJiraTransition(t *testing.T) {
 	e, log := newExampleJiraWriteEnv(t)
-	e.o.jira.fetchTodo(t.Context())
+	jiraOpsOf(e.srv).fetchTodo(t.Context())
 	list := func(key string) []string { return twgArgs("jira workitem transition --id=" + key + " -o json") }
 	read := func(key string) []string { return twgArgs("jira workitem get " + key + " --fields status -o json") }
 	for _, c := range []struct {
@@ -662,41 +662,41 @@ func TestJiraTransition(t *testing.T) {
 				Warning: "DEMO-12 is In Progress already, so it was not moved, and the comment, which goes with a move, was not posted"},
 			[][]string{list("DEMO-12"), read("DEMO-12")}, "DEMO-12 is In Progress already, so it was not moved, and the comment, which goes with a move, was not posted"},
 	} {
-		for len(e.o.jira.kick) > 0 {
-			<-e.o.jira.kick
+		for len(jiraOpsOf(e.srv).kick) > 0 {
+			<-jiraOpsOf(e.srv).kick
 		}
-		rec, calls := e.jiraWrite(t, log, "transition", c.body)
+		rec, calls := ticketEnvJiraWrite(e, t, log, "transition", c.body)
 		if got := decode[jiraTransitioned](t, rec); rec.Code != http.StatusOK || got != c.answer {
 			t.Errorf("%s: %d %s\nwant %+v", c.name, rec.Code, rec.Body, c.answer)
 		}
 		if !reflect.DeepEqual(calls, c.twg) {
 			t.Errorf("%s, twg calls:\n%q\nwant:\n%q", c.name, calls, c.twg)
 		}
-		if c.answer.Moved && len(e.o.jira.kick) != 1 {
+		if c.answer.Moved && len(jiraOpsOf(e.srv).kick) != 1 {
 			t.Errorf("%s: no refetch asked for", c.name)
 		}
-		if got := e.lastSaid(t, agentScopeBoard); got != c.said {
+		if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != c.said {
 			t.Errorf("%s, the outcome %q\nwant %q", c.name, got, c.said)
 		}
 	}
-	e.o.jira.mu.Lock()
-	read11 := e.o.jira.reads["DEMO-11"]
-	e.o.jira.mu.Unlock()
+	jiraOpsOf(e.srv).mu.Lock()
+	read11 := jiraOpsOf(e.srv).reads["DEMO-11"]
+	jiraOpsOf(e.srv).mu.Unlock()
 	if read11.status != "In Review" || read11.category != categoryInProgress {
 		t.Errorf("the board shows DEMO-11 %+v", read11)
 	}
 
-	rec, calls := e.jiraWrite(t, log, "transition", map[string]any{"key": "DEMO-13", "to": "Won't Do"})
+	rec, calls := ticketEnvJiraWrite(e, t, log, "transition", map[string]any{"key": "DEMO-13", "to": "Won't Do"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusConflict || got["key"] != "DEMO-13" ||
 		got["error"] != "no transition to Won't Do for DEMO-13 from Open; Jira offers Start Progress (to In Progress), Ready for review (to In Review) and Done (to Done)" ||
 		!reflect.DeepEqual(calls, [][]string{list("DEMO-13"), read("DEMO-13")}) {
 		t.Errorf("no such transition: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); !strings.HasPrefix(got, "failed: no transition to Won't Do for DEMO-13 from Open; Jira offers ") {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); !strings.HasPrefix(got, "failed: no transition to Won't Do for DEMO-13 from Open; Jira offers ") {
 		t.Errorf("no such transition, the outcome %q", got)
 	}
 	writeFile(t, filepath.Join(e.root, "fail-transition"), "")
-	rec, calls = e.jiraWrite(t, log, "transition", map[string]any{"key": "DEMO-13", "to": "Done"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "transition", map[string]any{"key": "DEMO-13", "to": "Done"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["error"] != "twg jira workitem transition: The transition is not valid for the issue." || len(calls) != 3 {
 		t.Errorf("a move refused: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
@@ -705,29 +705,29 @@ func TestJiraTransition(t *testing.T) {
 // A comment goes as Markdown, with exec arguments; it forgets what was read of the issue.
 func TestJiraComment(t *testing.T) {
 	e, log := newExampleJiraWriteEnv(t)
-	e.o.jira.fetchTodo(t.Context())
+	jiraOpsOf(e.srv).fetchTodo(t.Context())
 	body := "Blocked on **DEMO-12**:\n\n```go\nx := 1\n```\n--body-format html"
-	e.o.jira.mu.Lock()
-	e.o.jira.issues["DEMO-11"] = cachedIssue{at: time.Now(), issue: &jiraIssue{}}
-	e.o.jira.mu.Unlock()
-	rec, calls := e.jiraWrite(t, log, "comment", map[string]any{"action": "jira_comment", "key": "DEMO-11", "body": body})
+	jiraOpsOf(e.srv).mu.Lock()
+	jiraOpsOf(e.srv).issues["DEMO-11"] = cachedIssue{at: time.Now(), issue: &jiraIssue{}}
+	jiraOpsOf(e.srv).mu.Unlock()
+	rec, calls := ticketEnvJiraWrite(e, t, log, "comment", map[string]any{"action": "jira_comment", "key": "DEMO-11", "body": body})
 	if want := `{"key":"DEMO-11","url":"https://example.atlassian.net/browse/DEMO-11"}`; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("comment: %d %s", rec.Code, rec.Body)
 	}
 	if want := [][]string{{"jira", "workitem", "comment", "create", "--issue-id=DEMO-11", "--body=" + body, "--body-format=markdown"}}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("twg calls:\n%q\nwant:\n%q", calls, want)
 	}
-	e.o.jira.mu.Lock()
-	_, kept := e.o.jira.issues["DEMO-11"]
-	e.o.jira.mu.Unlock()
+	jiraOpsOf(e.srv).mu.Lock()
+	_, kept := jiraOpsOf(e.srv).issues["DEMO-11"]
+	jiraOpsOf(e.srv).mu.Unlock()
 	if kept {
 		t.Error("the issue read before the comment is kept")
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "Commented on DEMO-11" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "Commented on DEMO-11" {
 		t.Errorf("the outcome %q", got)
 	}
 	writeFile(t, filepath.Join(e.root, "fail-comment"), "")
-	rec, _ = e.jiraWrite(t, log, "comment", map[string]any{"key": "DEMO-11", "body": "x"})
+	rec, _ = ticketEnvJiraWrite(e, t, log, "comment", map[string]any{"key": "DEMO-11", "body": "x"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["error"] != "twg jira workitem comment create: Comment body can not be empty!" {
 		t.Errorf("a comment refused: %d %s", rec.Code, rec.Body)
 	}
@@ -737,8 +737,8 @@ func TestJiraComment(t *testing.T) {
 // answer says how Jira words the link from the issue's side; both issues' reads are forgotten.
 func TestJiraLink(t *testing.T) {
 	e, log := newExampleJiraWriteEnv(t)
-	e.o.jira.fetchTodo(t.Context())
-	rec, calls := e.jiraWrite(t, log, "link", map[string]any{"action": "jira_link", "key": "DEMO-11", "target": "DEMO-12", "type": "Blocks"})
+	jiraOpsOf(e.srv).fetchTodo(t.Context())
+	rec, calls := ticketEnvJiraWrite(e, t, log, "link", map[string]any{"action": "jira_link", "key": "DEMO-11", "target": "DEMO-12", "type": "Blocks"})
 	if want := `{"key":"DEMO-11","url":"https://example.atlassian.net/browse/DEMO-11","target":"DEMO-12","type":"Blocks","relation":"blocks"}`; rec.Code != http.StatusOK ||
 		strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("link: %d %s", rec.Code, rec.Body)
@@ -747,20 +747,20 @@ func TestJiraLink(t *testing.T) {
 		twgArgs("jira workitem get DEMO-11 --fields issuelinks -o json")}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("twg calls:\n%q\nwant:\n%q", calls, want)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "Linked DEMO-11: blocks DEMO-12" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "Linked DEMO-11: blocks DEMO-12" {
 		t.Errorf("the outcome %q", got)
 	}
 	writeFile(t, filepath.Join(e.root, "fail-get"), "")
-	rec, _ = e.jiraWrite(t, log, "link", map[string]any{"key": "DEMO-13", "target": "DEMO-14", "type": "Relates"})
+	rec, _ = ticketEnvJiraWrite(e, t, log, "link", map[string]any{"key": "DEMO-13", "target": "DEMO-14", "type": "Relates"})
 	if got := decode[jiraLinked](t, rec); rec.Code != http.StatusOK || got.Relation != "" ||
 		got.Warning != "linked, but reading DEMO-13's links back failed: twg jira workitem get: twg: the token expired" {
 		t.Errorf("a link not read back: %d %s", rec.Code, rec.Body)
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "Linked DEMO-13: relates to DEMO-14; linked, but reading DEMO-13's links back failed: twg jira workitem get: twg: the token expired" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "Linked DEMO-13: relates to DEMO-14; linked, but reading DEMO-13's links back failed: twg jira workitem get: twg: the token expired" {
 		t.Errorf("a link not read back, the outcome %q", got)
 	}
 	writeFile(t, filepath.Join(e.root, "fail-link"), "")
-	rec, calls = e.jiraWrite(t, log, "link", map[string]any{"key": "DEMO-11", "target": "DEMO-12", "type": "Blocked"})
+	rec, calls = ticketEnvJiraWrite(e, t, log, "link", map[string]any{"key": "DEMO-11", "target": "DEMO-12", "type": "Blocked"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["error"] != "twg jira workitem link workitem: No issue link type with name 'Blocked' found." || len(calls) != 1 {
 		t.Errorf("a link refused: %d %s, twg calls %q", rec.Code, rec.Body, calls)
 	}
@@ -890,7 +890,7 @@ func TestJiraWritesReadAsWritten(t *testing.T) {
 			e, log := newExampleJiraWriteEnv(t)
 			e.srv.cfg.JiraTeam = team
 			writeFile(t, filepath.Join(e.root, "space-DEMO"), "")
-			rec, calls := e.jiraWrite(t, log, c.route, c.body)
+			rec, calls := ticketEnvJiraWrite(e, t, log, c.route, c.body)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("%d %s", rec.Code, rec.Body)
 			}
@@ -923,7 +923,7 @@ func TestJiraWritesReadAsWritten(t *testing.T) {
 		{"update", map[string]any{"key": "DEMO-11", "add_labels": []string{"-ppersonal"}}},
 		{"update", map[string]any{"key": "DEMO-11", "sprint": "-sother.atlassian.net"}},
 	} {
-		if rec, calls := e.jiraWrite(t, log, c.route, c.body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "hyphen") || len(calls) != 0 {
+		if rec, calls := ticketEnvJiraWrite(e, t, log, c.route, c.body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "hyphen") || len(calls) != 0 {
 			t.Errorf("%s %v: %d %s, twg calls %q", c.route, c.body, rec.Code, rec.Body, calls)
 		}
 	}

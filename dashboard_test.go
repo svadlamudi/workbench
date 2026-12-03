@@ -20,19 +20,17 @@ import (
 var dashNow = ledgerNow
 
 // Session ids of the synthetic Claude dir.
-const (
-	sidA = "11111111-1111-4111-8111-111111111111" // live, busy after its turn ended: workflows still run
-	sidB = "22222222-2222-4222-8222-222222222222" // live, waiting, in DEMO-1's tmux pane
-	sidC = "33333333-3333-4333-8333-333333333333" // live, idle with a background shell
-	sidD = "44444444-4444-4444-8444-444444444444" // live, idle after an interrupt, started from a shell pane
-	sidE = "55555555-5555-4555-8555-555555555555" // exited in DEMO-3's pane
-	sidF = "66666666-6666-4666-8666-666666666666" // launching in NEW-9's pane
-	sidG = "77777777-7777-4777-8777-777777777777" // DEMO-1's earlier session, later resumed as sidH
-	sidH = "88888888-8888-4888-8888-888888888888"
-	sidJ = "99999999-9999-4999-8999-999999999999" // DEMO-1's session without a transcript
-	sidK = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" // registered to DEMO-2 in sessions/ only
-	sidL = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" // a launch the ledger never heard of, with no transcript
-)
+const sidA = "11111111-1111-4111-8111-111111111111" // live, busy after its turn ended: workflows still run
+const sidB = "22222222-2222-4222-8222-222222222222" // live, waiting, in DEMO-1's tmux pane
+const sidC = "33333333-3333-4333-8333-333333333333" // live, idle with a background shell
+const sidD = "44444444-4444-4444-8444-444444444444" // live, idle after an interrupt, started from a shell pane
+const sidE = "55555555-5555-4555-8555-555555555555" // exited in DEMO-3's pane
+const sidF = "66666666-6666-4666-8666-666666666666" // launching in NEW-9's pane
+const sidG = "77777777-7777-4777-8777-777777777777" // DEMO-1's earlier session, later resumed as sidH
+const sidH = "88888888-8888-4888-8888-888888888888"
+const sidJ = "99999999-9999-4999-8999-999999999999" // DEMO-1's session without a transcript
+const sidK = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" // registered to DEMO-2 in sessions/ only
+const sidL = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" // a launch the ledger never heard of, with no transcript
 
 // dashEnv is a synthetic Claude dir, ticket ledger and spaces dir, with the tmux panes, their screens
 // (by pane id; another pane's cannot be read) and the process start times a test sets. screenReads

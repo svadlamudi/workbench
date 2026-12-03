@@ -12,7 +12,7 @@ import (
 // watchedFeedback reads the env's ticket's PR feedback as the watch does.
 func (e *reviewEnv) watchedFeedback(t *testing.T) []prFeedback {
 	t.Helper()
-	fb, err := e.o.prs.workspaceFeedback(context.Background(), e.ws, nil, true)
+	fb, err := prOpsOf(e.srv).workspaceFeedback(context.Background(), e.ws, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

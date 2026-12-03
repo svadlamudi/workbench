@@ -64,13 +64,13 @@ func newTrackEnv(t *testing.T) *trackEnv {
 	e, twgLog := newExampleJiraEnv(t)
 	writeScript(t, e.srv.cfg.TicketCLI, standInTrack, "@DIR@", e.tickets, "@LOG@", e.cliLog)
 	clock := func() time.Time { return trackNow }
-	e.o.now, e.o.jira.now = clock, clock
+	e.o.now, jiraOpsOf(e.srv).now = clock, clock
 	e.srv.cfg.path = filepath.Join(e.root, "cfg", "config.json")
 	gh := &inboxFake{answers: map[string]inboxAnswer{}}
-	e.o.prs.run = gh.run
+	prOpsOf(e.srv).run = gh.run
 	ib, _ := inboxBySrv.Load(e.srv)
 	ib.(*inboxOps).now = clock
-	if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	return &trackEnv{ticketEnv: e, twgLog: twgLog, gh: gh, ib: ib.(*inboxOps)}
@@ -134,20 +134,20 @@ func (e *trackEnv) merging(t *testing.T, key string) string {
 
 // onLane reports whether the To Do lane fetched last lists key, the ledger and the board aside.
 func (e *trackEnv) onLane(key string) bool {
-	return slices.Contains(todoKeys(e.o.jira.todoWithout(nil)), key)
+	return slices.Contains(todoKeys(jiraOpsOf(e.srv).todoWithout(nil)), key)
 }
 
 // cacheIssue has the drawer's cache hold an issue, as GET /api/jira/issue read it just now.
 func (e *trackEnv) cacheIssue(key string) {
-	e.o.jira.mu.Lock()
-	defer e.o.jira.mu.Unlock()
-	e.o.jira.issues[key] = cachedIssue{at: trackNow, issue: &jiraIssue{Key: key}}
+	jiraOpsOf(e.srv).mu.Lock()
+	defer jiraOpsOf(e.srv).mu.Unlock()
+	jiraOpsOf(e.srv).issues[key] = cachedIssue{at: trackNow, issue: &jiraIssue{Key: key}}
 }
 
 func (e *trackEnv) issueCached(key string) bool {
-	e.o.jira.mu.Lock()
-	defer e.o.jira.mu.Unlock()
-	_, ok := e.o.jira.issues[key]
+	jiraOpsOf(e.srv).mu.Lock()
+	defer jiraOpsOf(e.srv).mu.Unlock()
+	_, ok := jiraOpsOf(e.srv).issues[key]
 	return ok
 }
 
@@ -178,7 +178,7 @@ func recordedStep(key, repo, n, branch string) cliStep {
 // untracked work lists it.
 func TestTicketsTrackFromInbox(t *testing.T) {
 	e := newTrackEnv(t)
-	if todo, untracked := e.lanes(t); !slices.Contains(todoKeys(todo), "DEMO-12") || !slices.Equal(untrackedKeys(untracked), []string{"DEMO-12", "DEMO-10"}) {
+	if todo, untracked := ticketEnvLanes(e.ticketEnv, t); !slices.Contains(todoKeys(todo), "DEMO-12") || !slices.Equal(untrackedKeys(untracked), []string{"DEMO-12", "DEMO-10"}) {
 		t.Fatalf("before: todo %v, untracked %v", todoKeys(todo), untrackedKeys(untracked))
 	}
 	e.cacheIssue("DEMO-12")
@@ -216,10 +216,10 @@ func TestTicketsTrackFromInbox(t *testing.T) {
 	if e.issueCached("DEMO-12") || e.onLane("DEMO-12") {
 		t.Errorf("kept: the issue as read %v, on the To Do lane %v", e.issueCached("DEMO-12"), e.onLane("DEMO-12"))
 	}
-	if _, tickets := e.dashboard(t); tickets["DEMO-12"] == nil || tickets["DEMO-12"].Status != statusPROpen || tickets["DEMO-12"].Column != "in-review" {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets["DEMO-12"] == nil || tickets["DEMO-12"].Status != statusPROpen || tickets["DEMO-12"].Column != "in-review" {
 		t.Errorf("DEMO-12's card: %+v", tickets["DEMO-12"])
 	}
-	if todo, untracked := e.lanes(t); slices.Contains(todoKeys(todo), "DEMO-12") || !slices.Equal(untrackedKeys(untracked), []string{"DEMO-10"}) {
+	if todo, untracked := ticketEnvLanes(e.ticketEnv, t); slices.Contains(todoKeys(todo), "DEMO-12") || !slices.Equal(untrackedKeys(untracked), []string{"DEMO-10"}) {
 		t.Errorf("after: todo %v, untracked %v", todoKeys(todo), untrackedKeys(untracked))
 	}
 	if held, free := e.o.claimSubmit("DEMO-12", "a submit"); !free {
@@ -343,7 +343,7 @@ func TestTicketsTrackStatus(t *testing.T) {
 	if !got.OK || got.Status != statusInReview || len(got.PRs) != 1 || got.Steps[len(got.Steps)-1].Cmd != "ticket set DEMO-12 status in-review" {
 		t.Errorf("awaiting-review asked, with a PR ready for review: %+v", got)
 	}
-	if _, tickets := e.dashboard(t); tickets["DEMO-11"].Status != statusImplementing || tickets["DEMO-13"].Column != "in-review" || tickets["DEMO-12"].Column != "in-review" {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets["DEMO-11"].Status != statusImplementing || tickets["DEMO-13"].Column != "in-review" || tickets["DEMO-12"].Column != "in-review" {
 		t.Errorf("cards: DEMO-11 %+v, DEMO-13 %+v, DEMO-12 %+v", tickets["DEMO-11"], tickets["DEMO-13"], tickets["DEMO-12"])
 	}
 }
@@ -422,8 +422,8 @@ func TestTicketsTrackRefusesEpicsAndFinishedWork(t *testing.T) {
 	if got := decode[todoRefusal](t, rec); rec.Code != http.StatusConflict || got != (todoRefusal{Reason: trackEpic, Detail: "DEMO-12 is an epic: track its children"}) {
 		t.Errorf("an epic: %d %s", rec.Code, rec.Body)
 	}
-	if !e.onLane("DEMO-12") || len(e.o.jira.kick) != 0 {
-		t.Errorf("the epic: on the To Do lane %v, %d kicks", e.onLane("DEMO-12"), len(e.o.jira.kick))
+	if !e.onLane("DEMO-12") || len(jiraOpsOf(e.srv).kick) != 0 {
+		t.Errorf("the epic: on the To Do lane %v, %d kicks", e.onLane("DEMO-12"), len(jiraOpsOf(e.srv).kick))
 	}
 
 	if err := os.Remove(filepath.Join(e.root, "epic-DEMO-12")); err != nil {
@@ -435,11 +435,11 @@ func TestTicketsTrackRefusesEpicsAndFinishedWork(t *testing.T) {
 	if got := decode[todoRefusal](t, rec); rec.Code != http.StatusConflict || got != (todoRefusal{Reason: trackDone, Detail: "DEMO-12 is " + merged + " in Jira"}) {
 		t.Errorf("in the merged status: %d %s", rec.Code, rec.Body)
 	}
-	if todo, untracked := e.lanes(t); slices.Contains(todoKeys(todo), "DEMO-12") || slices.Contains(untrackedKeys(untracked), "DEMO-12") {
+	if todo, untracked := ticketEnvLanes(e.ticketEnv, t); slices.Contains(todoKeys(todo), "DEMO-12") || slices.Contains(untrackedKeys(untracked), "DEMO-12") {
 		t.Errorf("after the refusal: todo %v, untracked %v", todoKeys(todo), untrackedKeys(untracked))
 	}
-	if e.issueCached("DEMO-12") || len(e.o.jira.kick) != 1 {
-		t.Errorf("the issue as read kept %v, %d kicks", e.issueCached("DEMO-12"), len(e.o.jira.kick))
+	if e.issueCached("DEMO-12") || len(jiraOpsOf(e.srv).kick) != 1 {
+		t.Errorf("the issue as read kept %v, %d kicks", e.issueCached("DEMO-12"), len(jiraOpsOf(e.srv).kick))
 	}
 	if calls := e.cliCalls(t); len(calls) != 0 {
 		t.Errorf("ticket calls: %q", calls)
@@ -470,7 +470,7 @@ func TestTicketsTrackStopsAtTheStepThatFails(t *testing.T) {
 	if lines := e.journal(t); !slices.Equal(lines, []string{trackLine("DEMO-12")}) || e.onLane("DEMO-12") {
 		t.Errorf("journal %q, on the To Do lane %v", lines, e.onLane("DEMO-12"))
 	}
-	if _, tickets := e.dashboard(t); tickets["DEMO-12"] == nil || tickets["DEMO-12"].Status != statusResearch {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets["DEMO-12"] == nil || tickets["DEMO-12"].Status != statusResearch {
 		t.Errorf("DEMO-12's card: %+v", tickets["DEMO-12"])
 	}
 
@@ -482,7 +482,7 @@ func TestTicketsTrackStopsAtTheStepThatFails(t *testing.T) {
 	if !got.OK || !got.OnBoard || got.Status != statusInReview || !reflect.DeepEqual(got.Steps, wantSteps) {
 		t.Errorf("tracked again: %+v", got)
 	}
-	if _, tickets := e.dashboard(t); tickets["DEMO-12"] == nil || tickets["DEMO-12"].Status != statusInReview || len(tickets["DEMO-12"].Repos) != 2 {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets["DEMO-12"] == nil || tickets["DEMO-12"].Status != statusInReview || len(tickets["DEMO-12"].Repos) != 2 {
 		t.Errorf("DEMO-12's card once tracked again: %+v", tickets["DEMO-12"])
 	}
 

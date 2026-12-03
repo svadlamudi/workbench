@@ -776,3 +776,13 @@ type fileStat struct {
 	mtime time.Time
 	size  int64
 }
+
+type lspPos struct {
+	Line      int `json:"line"`
+	Character int `json:"character"`
+}
+
+type lspRange struct {
+	Start lspPos `json:"start"`
+	End   lspPos `json:"end"`
+}

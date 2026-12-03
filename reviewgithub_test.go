@@ -102,7 +102,6 @@ type ghReviewEnv struct {
 	*ticketEnv
 	log, space string
 	reads      *ghReads
-	rv         *reviews
 }
 
 // newGHReviewEnv is a ticket env with ABC-12's review space (rvSpaceMarker) whose gh is
@@ -128,14 +127,15 @@ func newGHReviewEnv(t *testing.T) *ghReviewEnv {
 		"api --paginate repos/acme/svc/pulls/178/files?per_page=100": `[{"filename": "a.go", "patch": "@@ -1,4 +1,5 @@\n a\n+b\n c\n d\n e"}]`,
 		"api --paginate repos/acme/web/pulls/9/files?per_page=100":   `[{"filename": "b.go", "patch": "@@ -1,2 +1,3 @@\n a\n+b\n c"}]`,
 	}}
-	e.o.prs.run = e.reads.run
+	prOpsOf(e.srv).run = e.reads.run
 	for _, u := range []string{rvSvc175, rvSvc178, rvWeb9} {
 		row := prRowOf(u)
 		row.Title, row.State, row.Author = "PR", "OPEN", "alice"
-		e.keepRow(row)
+		ticketEnvKeepRow(e.ticketEnv, row)
 	}
-	e.rv = reviewsOf(e.srv).(*reviews)
-	e.rv.stopDispatch()
+	if rv, ok := reviewsOf(e.srv).(interface{ stopDispatch() }); ok {
+		rv.stopDispatch()
+	}
 	ib := historyInboxOf(e.srv)
 	t.Cleanup(func() {
 		if !eventually(30*time.Second, func() bool { ib.mu.Lock(); defer ib.mu.Unlock(); return ib.running == nil }) {
@@ -152,16 +152,16 @@ func rvDraft(id, file, side string, start, end int, body string) reviewComment {
 }
 
 // drafts gives the space's review these comments, as kept.
-func (e *ghReviewEnv) drafts(cs ...reviewComment) {
-	e.rv.mu.Lock()
-	defer e.rv.mu.Unlock()
-	e.rv.byWS[e.space] = &review{Workspace: e.space, Round: 1, Comments: cs, Rounds: []reviewRound{}, Edited: []string{}}
+func ghReviewEnvDrafts(e *ghReviewEnv, cs ...reviewComment) {
+	reviewsOf(e.srv).(*reviews).mu.Lock()
+	defer reviewsOf(e.srv).(*reviews).mu.Unlock()
+	reviewsOf(e.srv).(*reviews).byWS[e.space] = &review{Workspace: e.space, Round: 1, Comments: cs, Rounds: []reviewRound{}, Edited: []string{}}
 }
 
 // comment is a comment of the space's review as kept now.
-func (e *ghReviewEnv) comment(t *testing.T, id string) reviewComment {
+func ghReviewEnvComment(e *ghReviewEnv, t *testing.T, id string) reviewComment {
 	t.Helper()
-	c, ok := e.rv.find(e.space, id)
+	c, ok := reviewsOf(e.srv).(*reviews).find(e.space, id)
 	if !ok {
 		t.Fatalf("no comment %s", id)
 	}
@@ -169,7 +169,7 @@ func (e *ghReviewEnv) comment(t *testing.T, id string) reviewComment {
 }
 
 // post posts to GitHub, answering the route's answer and the gh writes it made.
-func (e *ghReviewEnv) post(t *testing.T, body map[string]any) (int, githubPostAnswer, string, []standInCall) {
+func ghReviewEnvPost(e *ghReviewEnv, t *testing.T, body map[string]any) (int, githubPostAnswer, string, []standInCall) {
 	t.Helper()
 	before := len(standInCalls(t, e.log))
 	if _, ok := body["workspace"]; !ok {
@@ -270,7 +270,7 @@ func TestReviewGitHubFoldedBody(t *testing.T) {
 // draft not picked stays one; one posted cannot be opened again, and no round sends it.
 func TestReviewGitHubPosts(t *testing.T) {
 	e := newGHReviewEnv(t)
-	e.drafts(
+	ghReviewEnvDrafts(e,
 		rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why new()?"),
 		rvDraft("d2", "svc-175/pkg/x.go", sideOld, 10, 11, "The old way was fine."),
 		rvDraft("d3", "svc-175/pkg/x.go", sideNew, 40, 41, "Far away."),
@@ -278,7 +278,7 @@ func TestReviewGitHubPosts(t *testing.T) {
 		rvDraft("d5", "svc-175/README.md", sideNew, 1, 1, "Not in the diff."),
 		rvDraft("d9", "svc-175/pkg/x.go", sideNew, 13, 13, "Not picked."),
 	)
-	code, a, body, calls := e.post(t, map[string]any{"ids": []string{"d1", "d2", "d3", "d4", "d5"},
+	code, a, body, calls := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d1", "d2", "d3", "d4", "d5"},
 		"reviews": []map[string]any{{"url": rvSvc175, "event": "request_changes", "body": "Please look."}}})
 	if code != http.StatusOK {
 		t.Fatalf("post: %d %s", code, body)
@@ -307,17 +307,17 @@ func TestReviewGitHubPosts(t *testing.T) {
 		t.Errorf("gh ran with GH_PROMPT_DISABLED %q", got)
 	}
 	for _, id := range []string{"d1", "d2", "d3", "d4", "d5"} {
-		if c := e.comment(t, id); c.Status != reviewResolved || c.GitHub != want.ReviewURL || c.Round != 0 {
+		if c := ghReviewEnvComment(e, t, id); c.Status != reviewResolved || c.GitHub != want.ReviewURL || c.Round != 0 {
 			t.Errorf("%s after the post: %s %q round %d", id, c.Status, c.GitHub, c.Round)
 		}
 	}
-	if c := e.comment(t, "d9"); c.Status != reviewDraft || c.GitHub != "" {
+	if c := ghReviewEnvComment(e, t, "d9"); c.Status != reviewDraft || c.GitHub != "" {
 		t.Errorf("the draft not picked: %+v", c)
 	}
-	if n := e.rv.count(e.space); n == nil || n.drafts != 1 {
+	if n := reviewsOf(e.srv).(*reviews).count(e.space); n == nil || n.drafts != 1 {
 		t.Errorf("the review's count %+v, want the one draft left", n)
 	}
-	if row, feedback := e.kept(rvSvc175); row || feedback {
+	if row, feedback := ticketEnvKept(e.ticketEnv, rvSvc175); row || feedback {
 		t.Errorf("after the review the row is kept %v, the feedback %v", row, feedback)
 	}
 
@@ -325,14 +325,14 @@ func TestReviewGitHubPosts(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "posted to GitHub") {
 		t.Errorf("opening a posted comment again: %d %s", rec.Code, rec.Body)
 	}
-	e.rv.mu.Lock()
-	e.rv.byWS[e.space].Comments = slices.DeleteFunc(e.rv.byWS[e.space].Comments, func(c reviewComment) bool { return c.ID == "d9" })
-	e.rv.mu.Unlock()
-	if _, _, code, err := e.rv.recordChanges(e.space, "", false, "", "", nil, nil); code != http.StatusBadRequest || err == nil || !strings.Contains(err.Error(), "nothing to send") {
+	reviewsOf(e.srv).(*reviews).mu.Lock()
+	reviewsOf(e.srv).(*reviews).byWS[e.space].Comments = slices.DeleteFunc(reviewsOf(e.srv).(*reviews).byWS[e.space].Comments, func(c reviewComment) bool { return c.ID == "d9" })
+	reviewsOf(e.srv).(*reviews).mu.Unlock()
+	if _, _, code, err := reviewsOf(e.srv).(*reviews).recordChanges(e.space, "", false, "", "", nil, nil); code != http.StatusBadRequest || err == nil || !strings.Contains(err.Error(), "nothing to send") {
 		t.Errorf("a round of the posted comments alone: %d %v", code, err)
 	}
 
-	code, _, body, calls = e.post(t, map[string]any{"ids": []string{"d1"}})
+	code, _, body, calls = ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d1"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, "no draft of this space any more") || len(calls) != 0 {
 		t.Errorf("posting a posted draft again: %d %s, gh writes %d", code, body, len(calls))
 	}
@@ -346,15 +346,15 @@ func TestReviewGitHubEachPROnItsOwn(t *testing.T) {
 	e := newGHReviewEnv(t)
 	own := prRowOf(rvSvc178)
 	own.Title, own.State, own.ViewerDidAuthor = "Mine", "OPEN", true
-	e.keepRow(own)
+	ticketEnvKeepRow(e.ticketEnv, own)
 	e.reads.set("api repos/acme/web/pulls/9", prHeadAnswer("bbbb0090000", "open"))
-	e.drafts(
+	ghReviewEnvDrafts(e,
 		rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why new()?"),
 		rvDraft("d6", "svc-178/a.go", sideNew, 2, 2, "Nice."),
 		rvDraft("d7", "web-9/b.go", sideNew, 2, 2, "Moved."),
 	)
 	writeFile(t, filepath.Join(e.root, "gh-fails-on"), "pulls/175\n")
-	code, a, body, calls := e.post(t, map[string]any{"ids": []string{"d7", "d6", "d1"},
+	code, a, body, calls := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d7", "d6", "d1"},
 		"reviews": []map[string]any{{"url": rvSvc178, "event": "approve"}, {"url": rvWeb9, "event": "comment", "body": "Some notes."}}})
 	if code != http.StatusOK || len(a.Results) != 3 {
 		t.Fatalf("post: %d %s", code, body)
@@ -379,7 +379,7 @@ func TestReviewGitHubEachPROnItsOwn(t *testing.T) {
 		t.Errorf("gh writes %q, want acme/svc#175's alone", argsOf(calls))
 	}
 	for _, id := range []string{"d1", "d6", "d7"} {
-		if c := e.comment(t, id); c.Status != reviewDraft || c.GitHub != "" {
+		if c := ghReviewEnvComment(e, t, id); c.Status != reviewDraft || c.GitHub != "" {
 			t.Errorf("%s of a PR refused: %s %q", id, c.Status, c.GitHub)
 		}
 	}
@@ -387,7 +387,7 @@ func TestReviewGitHubEachPROnItsOwn(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.root, "gh-fails-on")); err != nil {
 		t.Fatal(err)
 	}
-	code, a, body, calls = e.post(t, map[string]any{"ids": []string{"d6"}, "reviews": []map[string]any{{"url": rvSvc175, "event": "approve"}}})
+	code, a, body, calls = ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d6"}, "reviews": []map[string]any{{"url": rvSvc175, "event": "approve"}}})
 	if code != http.StatusOK || len(a.Results) != 2 || !a.Results[0].OK || !a.Results[1].OK || a.Results[1].Event != "comment" || a.Results[1].Posted != 1 {
 		t.Fatalf("an approval without drafts, and a comment on your own: %d %s", code, body)
 	}
@@ -412,8 +412,8 @@ func TestReviewGitHubRefusesEmptyAndClosed(t *testing.T) {
 	e := newGHReviewEnv(t)
 	e.reads.set("api repos/acme/web/pulls/9", prHeadAnswer("aaaa0090000", "closed"))
 	e.reads.set("api repos/acme/svc/pulls/178", "!gh: Not Found (HTTP 404)")
-	e.drafts(rvDraft("d3", "svc-175/pkg/x.go", sideNew, 40, 41, "Far away."), rvDraft("d7", "web-9/b.go", sideNew, 2, 2, "Closed."))
-	code, a, body, calls := e.post(t, map[string]any{"ids": []string{"d3", "d7"}, "reviews": []map[string]any{{"url": rvSvc178, "event": "request_changes"}}})
+	ghReviewEnvDrafts(e, rvDraft("d3", "svc-175/pkg/x.go", sideNew, 40, 41, "Far away."), rvDraft("d7", "web-9/b.go", sideNew, 2, 2, "Closed."))
+	code, a, body, calls := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d3", "d7"}, "reviews": []map[string]any{{"url": rvSvc178, "event": "request_changes"}}})
 	if code != http.StatusOK || len(a.Results) != 3 {
 		t.Fatalf("post: %d %s", code, body)
 	}
@@ -431,7 +431,7 @@ func TestReviewGitHubRefusesEmptyAndClosed(t *testing.T) {
 	}
 
 	e.reads.set("api repos/acme/svc/pulls/178", prHeadAnswer("aaaa1780000", "open"))
-	code, a, body, calls = e.post(t, map[string]any{"reviews": []map[string]any{{"url": rvSvc178, "event": "comment", "body": "  "}}})
+	code, a, body, calls = ghReviewEnvPost(e, t, map[string]any{"reviews": []map[string]any{{"url": rvSvc178, "event": "comment", "body": "  "}}})
 	if code != http.StatusOK || len(a.Results) != 1 || a.Results[0].OK || !strings.Contains(a.Results[0].Error, "needs words or comments") || len(calls) != 0 {
 		t.Errorf("an empty review: %d %s, gh writes %d", code, body, len(calls))
 	}
@@ -445,7 +445,7 @@ func TestReviewGitHubRefusals(t *testing.T) {
 	e := newGHReviewEnv(t)
 	doc := rvDraft("doc", "", "", 1, 1, "On the plan.")
 	doc.Kind, doc.Doc = commentDoc, reviewDoc{Key: "ABC-12", Name: "plan.md"}
-	e.drafts(rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why?"), rvDraft("root", "notes.md", sideNew, 1, 1, "Root."), doc)
+	ghReviewEnvDrafts(e, rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why?"), rvDraft("root", "notes.md", sideNew, 1, 1, "Root."), doc)
 	ticketSpace := filepath.Join(e.spaces, "T-1")
 	for _, c := range []struct {
 		body map[string]any
@@ -461,7 +461,7 @@ func TestReviewGitHubRefusals(t *testing.T) {
 		{map[string]any{"ids": []string{"d1"}, "reviews": []map[string]any{{"url": rvSvc175, "event": "merge"}}}, "event \"merge\""},
 		{map[string]any{"ids": []string{"d1"}, "reviews": []map[string]any{{"url": rvSvc175, "event": "approve"}, {"url": strings.ToUpper(rvSvc175[:8]) + rvSvc175[8:], "event": "comment"}}}, "twice"},
 	} {
-		code, _, body, calls := e.post(t, c.body)
+		code, _, body, calls := ghReviewEnvPost(e, t, c.body)
 		if code != http.StatusBadRequest || !strings.Contains(body, c.want) || len(calls) != 0 {
 			t.Errorf("%v: %d %s, gh writes %d; want 400 naming %q", c.body, code, body, len(calls), c.want)
 		}
@@ -470,14 +470,14 @@ func TestReviewGitHubRefusals(t *testing.T) {
 		t.Errorf("GitHub was read: %q", e.reads.calls)
 	}
 
-	e.rv.claim(e.space)
-	if code, _, body, _ := e.post(t, map[string]any{"ids": []string{"d1"}}); code != http.StatusConflict {
+	reviewsOf(e.srv).(*reviews).claim(e.space)
+	if code, _, body, _ := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d1"}}); code != http.StatusConflict {
 		t.Errorf("a post while one runs: %d %s", code, body)
 	}
-	e.rv.release(e.space)
+	reviewsOf(e.srv).(*reviews).release(e.space)
 
 	e.srv.cfg.tools = &toolsFound{twg: true}
-	if code, _, body, _ := e.post(t, map[string]any{"ids": []string{"d1"}}); code != http.StatusServiceUnavailable || !strings.Contains(body, errGitHubOff.Error()) {
+	if code, _, body, _ := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"d1"}}); code != http.StatusServiceUnavailable || !strings.Contains(body, errGitHubOff.Error()) {
 		t.Errorf("GitHub off: %d %s", code, body)
 	}
 	if rec := call(t, e.mux, "GET", "/api/reviews/github?"+url.Values{"workspace": {e.space}}.Encode(), nil); rec.Code != http.StatusServiceUnavailable {
@@ -492,9 +492,9 @@ func TestReviewGitHubPlan(t *testing.T) {
 	e := newGHReviewEnv(t)
 	own := prRowOf(rvSvc178)
 	own.State, own.ViewerDidAuthor = "OPEN", true
-	e.keepRow(own)
+	ticketEnvKeepRow(e.ticketEnv, own)
 	e.reads.set("api repos/acme/svc/pulls/178", prHeadAnswer("cccc1780000", "open"))
-	e.drafts(
+	ghReviewEnvDrafts(e,
 		rvDraft("d6", "svc-178/a.go", sideNew, 2, 2, "Nice."),
 		rvDraft("d1", "svc-175/pkg/x.go", sideNew, 12, 12, "Why new()?"),
 		rvDraft("d3", "svc-175/pkg/x.go", sideNew, 40, 41, "Far away."),
@@ -525,7 +525,7 @@ func TestReviewGitHubPlan(t *testing.T) {
 func TestReviewGitHubPostsAgentDrafts(t *testing.T) {
 	e := newGHReviewEnv(t)
 	byReviewer := func(c reviewComment) reviewComment { c.Author = reviewCmdAuthor; return c }
-	e.drafts(
+	ghReviewEnvDrafts(e,
 		byReviewer(rvDraft("r1", "svc-175/pkg/x.go", sideNew, 12, 12, "Blocking: new() drops the context.")),
 		rvDraft("u1", "svc-175/pkg/x.go", sideNew, 13, 13, "Mine."),
 		byReviewer(rvDraft("r2", "svc-175/README.md", sideNew, 1, 1, "Say how to run it.")),
@@ -539,7 +539,7 @@ func TestReviewGitHubPostsAgentDrafts(t *testing.T) {
 		!slices.Equal(plan.PRs[0].Folded, []string{"r2"}) || !slices.Equal(plan.PRs[1].Inline, []string{"r3"}) {
 		t.Fatalf("plan %+v", plan)
 	}
-	code, a, body, calls := e.post(t, map[string]any{"ids": []string{"r1", "u1", "r2"}})
+	code, a, body, calls := ghReviewEnvPost(e, t, map[string]any{"ids": []string{"r1", "u1", "r2"}})
 	if code != http.StatusOK || len(a.Results) != 1 || !a.Results[0].OK || a.Results[0].Posted != 2 || a.Results[0].Folded != 1 || len(calls) != 1 {
 		t.Fatalf("post: %d %s %q", code, body, argsOf(calls))
 	}
@@ -549,11 +549,11 @@ func TestReviewGitHubPostsAgentDrafts(t *testing.T) {
 		t.Errorf("the review posted %+v", got)
 	}
 	for _, id := range []string{"r1", "u1", "r2"} {
-		if c := e.comment(t, id); c.Status != reviewResolved || c.GitHub != a.Results[0].ReviewURL {
+		if c := ghReviewEnvComment(e, t, id); c.Status != reviewResolved || c.GitHub != a.Results[0].ReviewURL {
 			t.Errorf("%s after the post: %+v", id, c)
 		}
 	}
-	if c := e.comment(t, "r3"); c.Status != reviewDraft || c.Author != reviewCmdAuthor || c.GitHub != "" {
+	if c := ghReviewEnvComment(e, t, "r3"); c.Status != reviewDraft || c.Author != reviewCmdAuthor || c.GitHub != "" {
 		t.Errorf("the reviewer's draft not picked: %+v", c)
 	}
 }
@@ -567,11 +567,11 @@ func TestPRWorkspaceOfAReviewSpace(t *testing.T) {
 	if got.Kind != prWorkspaceReview || got.Key != "ABC-12" || !slices.Equal(got.PRs, []string{rvSvc175, rvSvc178, rvWeb9}) {
 		t.Fatalf("a review space: %+v", got)
 	}
-	w, _ := e.o.prs.workspaceOf(e.space)
+	w, _ := prOpsOf(e.srv).workspaceOf(e.space)
 	if c := prCheckout(e.space, w.repos, rvSvc178); c != filepath.Join(e.space, "svc-178") {
 		t.Errorf("acme/svc#178's checkout %s", c)
 	}
-	if repos := e.o.prs.workspaceRepos(context.Background(), e.space); !slices.Contains(repos, "acme/svc") || !slices.Contains(repos, "acme/web") {
+	if repos := prOpsOf(e.srv).workspaceRepos(context.Background(), e.space); !slices.Contains(repos, "acme/svc") || !slices.Contains(repos, "acme/web") {
 		t.Errorf("the space's repos %q", repos)
 	}
 }

@@ -140,7 +140,7 @@ func TestFreshInstallProfile(t *testing.T) {
 func TestDefaultsNoTicketTool(t *testing.T) {
 	e := newTicketEnv(t)
 	e.srv.cfg.TicketCLI = ""
-	if got := e.refresh(t); !got.OK || len(got.Changed) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Changed) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
 	for path, body := range map[string]map[string]any{"/api/tickets/status": {"key": "T-1", "status": "parked"}, "/api/tickets/clean": {"key": "T-1"},
@@ -184,7 +184,7 @@ func TestDefaultsNoMergedStatus(t *testing.T) {
 	if got := decode[mergeAnswer](t, rec); rec.Code != http.StatusOK || !got.OK || got.Jira != nil {
 		t.Errorf("a move to merged: %d %s", rec.Code, rec.Body)
 	}
-	if got := e.refresh(t); !got.OK || len(got.Jira) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
 	rec = call(t, e.mux, "POST", "/api/tickets/jira-merged", map[string]any{"key": "DEMO-11"})

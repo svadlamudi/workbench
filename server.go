@@ -765,16 +765,6 @@ func (s *server) handleHints(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res)
 }
 
-type lspPos struct {
-	Line      int `json:"line"`
-	Character int `json:"character"`
-}
-
-type lspRange struct {
-	Start lspPos `json:"start"`
-	End   lspPos `json:"end"`
-}
-
 type symbolOut struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail"`

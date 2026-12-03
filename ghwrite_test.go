@@ -87,11 +87,8 @@ func newGitHubWriteEnv(t *testing.T) (*ticketEnv, string) {
 	ib.mu.Lock()
 	ib.held, ib.ok = &p, true
 	ib.mu.Unlock()
-	h := historyOpsOf(e.srv)
-	h.loadOnce.Do(h.loadCache)
-	h.mu.Lock()
-	h.held.Login, h.held.Merged = "me", []historyPR{{URL: knownHistoryPR, Title: "Fix the export", MergedAt: "2026-10-20T10:00:00Z"}}
-	h.mu.Unlock()
+	historyBySrv.Store(e.srv, heldPRs{knownHistoryPR})
+	t.Cleanup(func() { historyBySrv.Delete(e.srv) })
 	t.Cleanup(func() {
 		if !eventually(30*time.Second, func() bool { ib.mu.Lock(); defer ib.mu.Unlock(); return ib.running == nil }) {
 			t.Error("the inbox's fetch did not end")
@@ -102,10 +99,10 @@ func newGitHubWriteEnv(t *testing.T) (*ticketEnv, string) {
 
 // githubWrite applies a new card of a GitHub write (newCard) through its route, and returns the route's
 // answer and the gh calls it made, gh api's aside.
-func (e *ticketEnv) githubWrite(t *testing.T, log, route string, body any) (*httptest.ResponseRecorder, []standInCall) {
+func ticketEnvGithubWrite(e *ticketEnv, t *testing.T, log, route string, body any) (*httptest.ResponseRecorder, []standInCall) {
 	t.Helper()
 	before := len(standInCalls(t, log))
-	rec := e.applyCard(t, "/api/github/"+route, e.newCard(t, agentScopeBoard), body)
+	rec := e.applyCard(t, "/api/github/"+route, ticketEnvNewCard(e, t, agentScopeBoard), body)
 	return rec, standInCalls(t, log)[before:]
 }
 
@@ -180,7 +177,7 @@ func TestGitHubWriteRefusals(t *testing.T) {
 		{"run/rerun", map[string]any{"repo": "example/api", "run": 18234567890, "number": 3}, "unknown field"},
 		{"run/rerun", map[string]any{"repo": "evil/repo", "run": 18234567890}, "Workbench only writes to the repos of the pull requests it tracks and of the clones it works in; evil/repo is neither"},
 	} {
-		rec, calls := e.githubWrite(t, log, c.route, c.body)
+		rec, calls := ticketEnvGithubWrite(e, t, log, c.route, c.body)
 		got := decode[map[string]any](t, rec)
 		if msg, _ := got["error"].(string); rec.Code != http.StatusBadRequest || !strings.Contains(msg, c.error) || len(calls) != 0 {
 			t.Errorf("%s %v: %d %s, gh calls %q; want 400 naming %q", c.route, c.body, rec.Code, rec.Body, argsOf(calls), c.error)
@@ -251,7 +248,7 @@ func TestGitHubWrites(t *testing.T) {
 			"pr review 188 -R acme/api --comment --body-file -", "One question.",
 			`{"url":"https://github.com/acme/api/pull/188","repo":"acme/api","number":188,"event":"comment"}`, "Left a review comment on acme/api#188"},
 	} {
-		rec, calls := e.githubWrite(t, log, c.route, c.body)
+		rec, calls := ticketEnvGithubWrite(e, t, log, c.route, c.body)
 		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != c.answer {
 			t.Errorf("%s: %d %s\nwant %s", c.name, rec.Code, rec.Body, c.answer)
 		}
@@ -262,7 +259,7 @@ func TestGitHubWrites(t *testing.T) {
 		if len(calls) != 1 || !slices.Equal(calls[0].Args, want) || calls[0].Stdin != c.stdin {
 			t.Errorf("%s, gh calls %+v\nwant %q on %q", c.name, calls, want, c.stdin)
 		}
-		if got := e.lastSaid(t, agentScopeBoard); got != c.said {
+		if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != c.said {
 			t.Errorf("%s, the outcome %q\nwant %q", c.name, got, c.said)
 		}
 	}
@@ -275,7 +272,7 @@ func TestGitHubWrites(t *testing.T) {
 func TestGitHubWriteFails(t *testing.T) {
 	e, log := newGitHubWriteEnv(t)
 	writeFile(t, filepath.Join(e.root, "gh-fails"), "failed to create review: GraphQL: Can not approve your own pull request (addPullRequestReview)\n")
-	rec, calls := e.githubWrite(t, log, "pr/review", map[string]any{"repo": "acme/api", "number": 188, "event": "approve"})
+	rec, calls := ticketEnvGithubWrite(e, t, log, "pr/review", map[string]any{"repo": "acme/api", "number": 188, "event": "approve"})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway ||
 		got["error"] != "failed to create review: GraphQL: Can not approve your own pull request (addPullRequestReview)" || len(calls) != 1 {
 		t.Errorf("a review refused: %d %s, gh calls %d", rec.Code, rec.Body, len(calls))
@@ -284,7 +281,7 @@ func TestGitHubWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(e.root, "gh-logged-out"), "")
-	rec, _ = e.githubWrite(t, log, "pr/ready", map[string]any{"repo": "example/web", "number": 175})
+	rec, _ = ticketEnvGithubWrite(e, t, log, "pr/ready", map[string]any{"repo": "example/web", "number": 175})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["error"] != "gh is not logged in to github.com, or its token expired: run gh auth login" {
 		t.Errorf("gh logged out: %d %s", rec.Code, rec.Body)
 	}
@@ -298,7 +295,7 @@ func TestGitHubWriteRefreshes(t *testing.T) {
 	const pr, other = "https://github.com/example/web/pull/175", "https://github.com/example/web/pull/179"
 	keep := func() {
 		now := time.Now()
-		p := e.o.prs
+		p := prOpsOf(e.srv)
 		p.statuses.mu.Lock()
 		p.statuses.kept[pr], p.statuses.kept[other] = prKept[prStatus]{at: now, v: prRowOf(pr)}, prKept[prStatus]{at: now, v: prRowOf(other)}
 		p.statuses.mu.Unlock()
@@ -307,7 +304,7 @@ func TestGitHubWriteRefreshes(t *testing.T) {
 		p.feedback.mu.Unlock()
 	}
 	kept := func() (row, feedback, otherRow bool) {
-		p := e.o.prs
+		p := prOpsOf(e.srv)
 		p.statuses.mu.Lock()
 		_, row = p.statuses.kept[pr]
 		_, otherRow = p.statuses.kept[other]
@@ -324,7 +321,7 @@ func TestGitHubWriteRefreshes(t *testing.T) {
 
 	keep()
 	writeFile(t, filepath.Join(e.root, "gh-fails"), "GraphQL: Could not resolve to a PullRequest with the number of 175.\n")
-	if rec, _ := e.githubWrite(t, log, "pr/comment", map[string]any{"repo": "example/web", "number": 175, "body": "x"}); rec.Code != http.StatusBadGateway {
+	if rec, _ := ticketEnvGithubWrite(e, t, log, "pr/comment", map[string]any{"repo": "example/web", "number": 175, "body": "x"}); rec.Code != http.StatusBadGateway {
 		t.Fatalf("a failed comment: %d %s", rec.Code, rec.Body)
 	}
 	if row, feedback, _ := kept(); !row || !feedback || inboxReads() != 0 {
@@ -334,7 +331,7 @@ func TestGitHubWriteRefreshes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if rec, _ := e.githubWrite(t, log, "pr/comment", map[string]any{"repo": "example/web", "number": 175, "body": "x"}); rec.Code != http.StatusOK {
+	if rec, _ := ticketEnvGithubWrite(e, t, log, "pr/comment", map[string]any{"repo": "example/web", "number": 175, "body": "x"}); rec.Code != http.StatusOK {
 		t.Fatalf("a comment: %d %s", rec.Code, rec.Body)
 	}
 	if row, feedback, otherRow := kept(); row || feedback || !otherRow {
@@ -366,7 +363,7 @@ func TestGitHubWriteRefreshes(t *testing.T) {
 	ib.mu.Lock()
 	ib.start(ib.now())
 	ib.mu.Unlock()
-	if rec, _ := e.githubWrite(t, log, "run/rerun", map[string]any{"repo": "example/api", "run": 7}); rec.Code != http.StatusOK {
+	if rec, _ := ticketEnvGithubWrite(e, t, log, "run/rerun", map[string]any{"repo": "example/api", "run": 7}); rec.Code != http.StatusOK {
 		t.Fatalf("a rerun: %d %s", rec.Code, rec.Body)
 	}
 	if n := ran.Load(); n != 1 {
@@ -420,8 +417,8 @@ func TestPRCacheForget(t *testing.T) {
 }
 
 // keepRow has Workbench hold a PR's row as GET /api/prs read it, as though GitHub had just answered.
-func (e *ticketEnv) keepRow(row prStatus) {
-	p := e.o.prs
+func ticketEnvKeepRow(e *ticketEnv, row prStatus) {
+	p := prOpsOf(e.srv)
 	p.statuses.mu.Lock()
 	defer p.statuses.mu.Unlock()
 	p.statuses.kept[row.URL] = prKept[prStatus]{at: time.Now(), v: row}
@@ -434,22 +431,22 @@ func TestGitHubReviewWhose(t *testing.T) {
 	e, log := newGitHubWriteEnv(t)
 	theirs, own := prRowOf(knownInboxPR), prRowOf(knownHistoryPR)
 	theirs.Author, own.Author, own.ViewerDidAuthor = "alice", "me", true
-	e.keepRow(theirs)
-	e.keepRow(own)
-	if rec, _ := e.githubWrite(t, log, "pr/review", map[string]any{"repo": "acme/api", "number": 188, "event": "approve"}); rec.Code != http.StatusOK ||
-		e.lastSaid(t, agentScopeBoard) != "Approved alice's acme/api#188" {
-		t.Errorf("someone's: %d %s, the outcome %q", rec.Code, rec.Body, e.lastSaid(t, agentScopeBoard))
+	ticketEnvKeepRow(e, theirs)
+	ticketEnvKeepRow(e, own)
+	if rec, _ := ticketEnvGithubWrite(e, t, log, "pr/review", map[string]any{"repo": "acme/api", "number": 188, "event": "approve"}); rec.Code != http.StatusOK ||
+		ticketEnvLastSaid(e, t, agentScopeBoard) != "Approved alice's acme/api#188" {
+		t.Errorf("someone's: %d %s, the outcome %q", rec.Code, rec.Body, ticketEnvLastSaid(e, t, agentScopeBoard))
 	}
 	for event, why := range map[string]string{"approve": "GitHub does not let you approve your own pull request",
 		"request_changes": "GitHub does not let you request changes on your own pull request"} {
-		rec, calls := e.githubWrite(t, log, "pr/review", map[string]any{"repo": "acme/web", "number": 255, "event": event, "body": "Looks good."})
-		if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadRequest || got["error"] != why || len(calls) != 0 || e.lastSaid(t, agentScopeBoard) != "failed: "+why {
-			t.Errorf("%s of your own: %d %s, gh calls %d, the outcome %q", event, rec.Code, rec.Body, len(calls), e.lastSaid(t, agentScopeBoard))
+		rec, calls := ticketEnvGithubWrite(e, t, log, "pr/review", map[string]any{"repo": "acme/web", "number": 255, "event": event, "body": "Looks good."})
+		if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadRequest || got["error"] != why || len(calls) != 0 || ticketEnvLastSaid(e, t, agentScopeBoard) != "failed: "+why {
+			t.Errorf("%s of your own: %d %s, gh calls %d, the outcome %q", event, rec.Code, rec.Body, len(calls), ticketEnvLastSaid(e, t, agentScopeBoard))
 		}
 	}
-	rec, calls := e.githubWrite(t, log, "pr/review", map[string]any{"repo": "acme/web", "number": 255, "event": "comment", "body": "A note for later."})
-	if rec.Code != http.StatusOK || len(calls) != 1 || e.lastSaid(t, agentScopeBoard) != "Left a review comment on your own acme/web#255" {
-		t.Errorf("a comment on your own: %d %s, gh calls %d, the outcome %q", rec.Code, rec.Body, len(calls), e.lastSaid(t, agentScopeBoard))
+	rec, calls := ticketEnvGithubWrite(e, t, log, "pr/review", map[string]any{"repo": "acme/web", "number": 255, "event": "comment", "body": "A note for later."})
+	if rec.Code != http.StatusOK || len(calls) != 1 || ticketEnvLastSaid(e, t, agentScopeBoard) != "Left a review comment on your own acme/web#255" {
+		t.Errorf("a comment on your own: %d %s, gh calls %d, the outcome %q", rec.Code, rec.Body, len(calls), ticketEnvLastSaid(e, t, agentScopeBoard))
 	}
 }
 
@@ -458,12 +455,12 @@ func TestGitHubReviewWhose(t *testing.T) {
 func TestGitHubReadyAlready(t *testing.T) {
 	e, log := newGitHubWriteEnv(t)
 	writeFile(t, filepath.Join(e.root, "gh-ready-already"), "")
-	rec, calls := e.githubWrite(t, log, "pr/ready", map[string]any{"repo": "acme/api", "number": 175})
+	rec, calls := ticketEnvGithubWrite(e, t, log, "pr/ready", map[string]any{"repo": "acme/api", "number": 175})
 	if want := `{"url":"https://github.com/acme/api/pull/175","repo":"acme/api","number":175,"already":true}`; rec.Code != http.StatusOK ||
 		strings.TrimSpace(rec.Body.String()) != want || len(calls) != 1 {
 		t.Errorf("ready already: %d %s, gh calls %d", rec.Code, rec.Body, len(calls))
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "acme/api#175 was ready for review already: nothing changed" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "acme/api#175 was ready for review already: nothing changed" {
 		t.Errorf("the outcome %q", got)
 	}
 }
@@ -475,7 +472,7 @@ func TestGitHubTarget(t *testing.T) {
 	e, _ := newGitHubWriteEnv(t)
 	own := prRowOf(knownHistoryPR)
 	own.Title, own.Author, own.ViewerDidAuthor, own.Draft, own.State = "Widget report export link", "me", true, true, "OPEN"
-	e.keepRow(own)
+	ticketEnvKeepRow(e, own)
 	rec := call(t, e.mux, "GET", "/api/github/target?repo=acme/web&number=255", nil)
 	got := decode[ghTargetView](t, rec)
 	if rec.Code != http.StatusOK || got.Repo != "acme/web" || !got.Known || got.PR == nil || !got.PR.ViewerDidAuthor || got.PR.Title != own.Title || !got.PR.Draft {
@@ -512,10 +509,10 @@ func TestGitHubWritesOff(t *testing.T) {
 		"run/rerun":    {"repo": "example/api", "run": 7},
 		"pr/review":    {"repo": "acme/api", "number": 188, "event": "approve"},
 	} {
-		rec, calls := e.githubWrite(t, log, route, body)
+		rec, calls := ticketEnvGithubWrite(e, t, log, route, body)
 		if got := decode[map[string]string](t, rec); rec.Code != http.StatusServiceUnavailable || got["error"] != errGitHubOff.Error() || len(calls) != 0 ||
-			e.lastSaid(t, agentScopeBoard) != "failed: "+errGitHubOff.Error() {
-			t.Errorf("%s: %d %s, gh calls %d, the outcome %q", route, rec.Code, rec.Body, len(calls), e.lastSaid(t, agentScopeBoard))
+			ticketEnvLastSaid(e, t, agentScopeBoard) != "failed: "+errGitHubOff.Error() {
+			t.Errorf("%s: %d %s, gh calls %d, the outcome %q", route, rec.Code, rec.Body, len(calls), ticketEnvLastSaid(e, t, agentScopeBoard))
 		}
 	}
 	if rec := call(t, e.mux, "GET", "/api/github/target?repo=example/api", nil); rec.Code != http.StatusServiceUnavailable ||
@@ -558,9 +555,9 @@ func TestWorkspaceWriteCards(t *testing.T) {
 		{"infra", project, "example/web", false},
 		{"gone", filepath.Join(e.spaces, "T-404"), "example/web", false},
 	} {
-		card := e.newCardIn(t, c.scope, c.root, "")
+		card := ticketEnvNewCardIn(e, t, c.scope, c.root, "")
 		rec, calls := apply(card, "pr/comment", comment(c.repo))
-		said := e.outcomeOf(t, card)
+		said := ticketEnvOutcomeOf(e, t, card)
 		if c.ok {
 			if rec.Code != http.StatusOK || len(calls) != 1 || said.OK == nil || !*said.OK {
 				t.Errorf("%s's card to %s: %d %s, gh calls %q, outcome %+v", c.scope, c.repo, rec.Code, rec.Body, argsOf(calls), said)
@@ -575,16 +572,16 @@ func TestWorkspaceWriteCards(t *testing.T) {
 			t.Errorf("%s's card to %s: %d %s, gh calls %q, outcome %q", c.scope, c.repo, rec.Code, rec.Body, argsOf(calls), said.Text)
 		}
 	}
-	rerun := e.newCardIn(t, "t-1", ticket, "")
+	rerun := ticketEnvNewCardIn(e, t, "t-1", ticket, "")
 	if rec, calls := apply(rerun, "run/rerun", map[string]any{"repo": "acme/web", "run": 18234567890}); rec.Code != http.StatusBadRequest || len(calls) != 0 {
 		t.Errorf("a rerun in a repo the history knows, from a workspace: %d %s", rec.Code, rec.Body)
 	}
-	if rec, calls := e.githubWrite(t, log, "pr/comment", comment("example/infra")); rec.Code != http.StatusOK || len(calls) != 1 {
+	if rec, calls := ticketEnvGithubWrite(e, t, log, "pr/comment", comment("example/infra")); rec.Code != http.StatusOK || len(calls) != 1 {
 		t.Errorf("the board's card to example/infra: %d %s", rec.Code, rec.Body)
 	}
 
-	ws := e.newCardIn(t, "t-1", ticket, "")
-	board := e.newCard(t, agentScopeBoard)
+	ws := ticketEnvNewCardIn(e, t, "t-1", ticket, "")
+	board := ticketEnvNewCard(e, t, agentScopeBoard)
 	for _, c := range []struct {
 		query string
 		known bool
@@ -604,3 +601,8 @@ func TestWorkspaceWriteCards(t *testing.T) {
 		t.Errorf("a target of a conversation not kept: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// heldPRs stands in for the history, holding these pull requests.
+type heldPRs []string
+
+func (h heldPRs) heldPRURLs() []string { return h }

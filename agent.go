@@ -3264,12 +3264,7 @@ func (a *agents) noteTidy(at time.Time, cost float64) {
 // no tools, no MCP servers, no conversation kept, in tidyDir, which loads no project's CLAUDE.md or
 // memory.
 func (a *agents) textRun(ctx context.Context, c textCall) (walkResult, error) {
-	if c.model != "" && !modelRe.MatchString(c.model) {
-		return walkResult{}, fmt.Errorf("%q is not a model name", c.model)
-	}
-	j := &walkJob{id: randomHex(8), kind: c.kind, cancel: func() {}, changed: make(chan struct{})}
-	argv := slices.Concat(a.launch, a.s.cfg.agentCmd(), textArgs(c.model, c.effort, c.rules, c.prompt))
-	return runClaude(ctx, j, claudeRun{argv: argv, dir: a.tidyDir(), env: a.env, timeout: c.timeout, started: c.started})
+	return runText(ctx, a.s.cfg, a.launch, a.env, a.tidyDir(), c)
 }
 
 // tidyCandidates reads what a tidied task may link to: the ledger's tickets, the to-do lane jira.go
@@ -3364,14 +3359,7 @@ func (a *agents) tidyCosts() []agentTidyCost {
 // tidyDir is where the claude of textRun runs, the tidying one's among them: the config file's
 // directory, which is no project and so loads no project's CLAUDE.md or memory; ticket_cwd on a
 // server without a config file.
-func (a *agents) tidyDir() string {
-	if a.s.cfg.path != "" {
-		if dir := filepath.Dir(a.s.cfg.path); isDir(dir) {
-			return dir
-		}
-	}
-	return a.s.cfg.ticketCwd()
-}
+func (a *agents) tidyDir() string { return tidyDirOf(a.s.cfg) }
 
 // tidyRun asks the tidying claude: task_model at tidyEffort, tidyRules as its whole system prompt,
 // at most tidyTimeout.

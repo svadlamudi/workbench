@@ -121,7 +121,9 @@ func ticketPane(panes []tmuxPane, key string) *tmuxPane {
 // ticketToolOf is the server's ticket tool, nil without the ticket routes.
 func ticketToolOf(s *server) *ticketTool {
 	if o, ok := ticketsBySrv.Load(s); ok {
-		return o.(interface{ tool() *ticketTool }).tool()
+		if o, ok := o.(interface{ tool() *ticketTool }); ok {
+			return o.tool()
+		}
 	}
 	return nil
 }
@@ -740,3 +742,18 @@ const submitTyped = "typed" // typed into its idle claude
 
 // ticketsBySrv holds each server's ticket routes, which its dashboard reports on.
 var ticketsBySrv sync.Map // *server -> *ticketOps
+
+// newTicketTool is the ticket tool of server s: its CLI and the terminals where a ticket's sessions run.
+func newTicketTool(s *server) *ticketTool {
+	return &ticketTool{s: s, term: newTerminals(s), login: s.cfg.loginExec(), env: s.cfg.cliEnvironment(os.Getenv),
+		srcDir: s.cfg.clonesDir(), timeout: ticketCLITimeout, now: time.Now, enterDelay: promptEnterDelay, idleWait: idleWait, idlePoll: idlePoll,
+		cli: make(chan struct{}, 1), branches: map[string]branchCheck{}, submits: map[string]string{}, notes: map[string]autoCleanNote{}}
+}
+
+const idlePoll = 500 * time.Millisecond // how often the registry is read meanwhile
+
+const idleWait = time.Minute // how long a resumed claude may take to go idle before /cd is typed
+
+const promptEnterDelay = 300 * time.Millisecond // between a prompt typed into claude and its Enter
+
+const ticketCLITimeout = 3 * time.Minute // a refresh, and every other CLI command

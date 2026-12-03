@@ -97,7 +97,7 @@ type ticketEnv struct {
 	root, src, spaces, tickets, bin, cliLog, ghLog, gate string
 	srv                                                  *server
 	mux                                                  *http.ServeMux
-	o                                                    *ticketOps
+	o                                                    *ticketTool
 }
 
 func newTicketEnv(t *testing.T) *ticketEnv {
@@ -123,7 +123,10 @@ func newTicketEnv(t *testing.T) *ticketEnv {
 		TmuxSocket: "cbt-names-" + randomHex(6), ClaudeSessionsDir: filepath.Join(claude, "sessions"), ClaudeProjectsDir: filepath.Join(claude, "projects")})
 	e.mux = http.NewServeMux()
 	e.srv.routes(e.mux, http.NotFoundHandler())
-	e.o = ticketExtrasOf(e.srv).(*ticketOps)
+	if ticketToolOf(e.srv) == nil {
+		registerLowJira(e.srv, e.mux)
+	}
+	e.o = ticketToolOf(e.srv)
 	e.o.login = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	e.o.env = []string{"PATH=" + e.bin + ":/usr/bin:/bin", "HOME=" + root}
 	e.o.srcDir = e.src
@@ -204,21 +207,21 @@ func joined(calls [][]string) []string {
 }
 
 // waitRefresh waits for the running refresh to end and returns its result.
-func (e *ticketEnv) waitRefresh(t *testing.T) *ticketRefresh {
+func ticketEnvWaitRefresh(e *ticketEnv, t *testing.T) *ticketRefresh {
 	t.Helper()
 	e.o.mu.Lock()
-	done := e.o.done
+	done := ticketOpsOf(e.srv).done
 	e.o.mu.Unlock()
 	select {
 	case <-done:
 	case <-time.After(time.Minute):
 		t.Fatal("the refresh did not end")
 	}
-	return e.o.refreshState()
+	return ticketOpsOf(e.srv).refreshState()
 }
 
 // dashboard reads GET /api/dashboard, every ticket included.
-func (e *ticketEnv) dashboard(t *testing.T) (*ticketRefresh, map[string]*dashTicket) {
+func ticketEnvDashboard(e *ticketEnv, t *testing.T) (*ticketRefresh, map[string]*dashTicket) {
 	t.Helper()
 	rec := call(t, e.mux, "GET", "/api/dashboard?days=3650", nil)
 	if rec.Code != http.StatusOK {
@@ -266,7 +269,7 @@ func (e *ticketEnv) openGate(t *testing.T) (release func()) {
 
 func TestTicketsRefresh(t *testing.T) {
 	e := newTicketEnv(t)
-	if refresh, _ := e.dashboard(t); refresh != nil {
+	if refresh, _ := ticketEnvDashboard(e, t); refresh != nil {
 		t.Fatalf("refresh before the first run = %+v", refresh)
 	}
 	rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil)
@@ -276,7 +279,7 @@ func TestTicketsRefresh(t *testing.T) {
 	if st := decode[map[string]*ticketRefresh](t, rec)["refresh"]; st == nil || !st.Running || st.StartedAt == "" || st.FinishedAt != "" {
 		t.Fatalf("started refresh = %+v", st)
 	}
-	got := e.waitRefresh(t)
+	got := ticketEnvWaitRefresh(e, t)
 
 	wantDiscovered := []discoveredPR{
 		{Key: "T-1", Repo: "api", URL: "https://github.com/example/api/pull/12", State: "OPEN"},
@@ -312,7 +315,7 @@ func TestTicketsRefresh(t *testing.T) {
 		t.Errorf("gh calls:\n%s\nwant:\n%s", strings.Join(ghCalls, "\n"), strings.Join(wantGH, "\n"))
 	}
 
-	refresh, tickets := e.dashboard(t)
+	refresh, tickets := ticketEnvDashboard(e, t)
 	if !reflect.DeepEqual(refresh, got) || tickets["T-1"].Status != "in-review" {
 		t.Errorf("dashboard refresh = %+v, T-1 %s", refresh, tickets["T-1"].Status)
 	}
@@ -347,7 +350,7 @@ func TestTicketsRefreshRunsOneAtATime(t *testing.T) {
 	}
 
 	release()
-	if got := e.waitRefresh(t); !got.OK || len(got.Changed) != 1 {
+	if got := ticketEnvWaitRefresh(e, t); !got.OK || len(got.Changed) != 1 {
 		t.Errorf("refresh = %+v", got)
 	}
 	if len(e.o.cli) != 0 {
@@ -359,7 +362,7 @@ func TestTicketsRefreshRunsOneAtATime(t *testing.T) {
 	if third := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); third.Code != http.StatusAccepted {
 		t.Errorf("a refresh after the first ended: %d %s", third.Code, third.Body)
 	}
-	e.waitRefresh(t)
+	ticketEnvWaitRefresh(e, t)
 	wantCLI := []string{"repo T-1 api --pr https://github.com/example/api/pull/12", "repo T-1 web --pr https://github.com/example/web/pull/11",
 		"board --refresh", "set T-3 status parked"}
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls[:4], wantCLI) {
@@ -379,7 +382,7 @@ func TestTicketsRefreshTimesOut(t *testing.T) {
 	if rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("code %d, %s", rec.Code, rec.Body)
 	}
-	got := e.waitRefresh(t)
+	got := ticketEnvWaitRefresh(e, t)
 	if got.OK || got.Running || got.Error != "timed out after 500ms" {
 		t.Errorf("refresh = %+v", got)
 	}
@@ -519,12 +522,12 @@ func (e *ticketEnv) sessionNames(t *testing.T) []string {
 }
 
 // refresh runs a refresh as the Refresh button does and returns how it went.
-func (e *ticketEnv) refresh(t *testing.T) *ticketRefresh {
+func ticketEnvRefresh(e *ticketEnv, t *testing.T) *ticketRefresh {
 	t.Helper()
 	if rec := call(t, e.mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	return e.waitRefresh(t)
+	return ticketEnvWaitRefresh(e, t)
 }
 
 // notes lists the tickets a refresh could not close out, as ticketOps keeps them.
@@ -563,7 +566,7 @@ func TestTicketsCloseOut(t *testing.T) {
 		}
 	}
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	reason := "web: uncommitted changes in ~/ws/CO-2/web; api: 2 commit(s) in ~/ws/CO-2/api that no origin branch has"
 	if !got.OK || got.Trigger != refreshManual || !slices.Equal(got.Closed, []string{"CO-1"}) ||
 		!reflect.DeepEqual(got.Blocked, []autoCleanBlock{{Key: "CO-2", Reason: reason}}) ||
@@ -577,7 +580,7 @@ func TestTicketsCloseOut(t *testing.T) {
 	if names := e.sessionNames(t); !slices.Equal(names, []string{"CO-2-sh-1", "CO-3-sh-1"}) {
 		t.Errorf("sessions left: %v", names)
 	}
-	refresh, tickets := e.dashboard(t)
+	refresh, tickets := ticketEnvDashboard(e, t)
 	if n := tickets["CO-2"].AutoClean; n == nil || n.Blocked != reason || n.At == "" || tickets["CO-2"].Status != "merged" {
 		t.Errorf("CO-2 is %s with note %+v", tickets["CO-2"].Status, n)
 	}
@@ -593,12 +596,12 @@ func TestTicketsCloseOut(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.tickets, ".refuse-CO-2")); err != nil {
 		t.Fatal(err)
 	}
-	got = e.refresh(t)
+	got = ticketEnvRefresh(e, t)
 	if !got.OK || !slices.Equal(got.Closed, []string{"CO-2"}) || len(got.Blocked) != 0 ||
 		!reflect.DeepEqual(got.Changed, []statusChange{{Key: "CO-2", From: "merged", To: "done"}}) {
 		t.Errorf("second refresh = %+v", got)
 	}
-	_, tickets = e.dashboard(t)
+	_, tickets = ticketEnvDashboard(e, t)
 	if tickets["CO-2"].AutoClean != nil || tickets["CO-2"].Status != "done" || len(e.notes()) != 0 {
 		t.Errorf("after the second refresh: CO-2 %s, note %+v, notes %v", tickets["CO-2"].Status, tickets["CO-2"].AutoClean, e.notes())
 	}
@@ -637,7 +640,7 @@ func TestTicketsCloseOutKillsBeforeClean(t *testing.T) {
 			t.Errorf("sessions while %s runs: %v, want %v", step.call, names, step.want)
 		}
 	}
-	if got := e.waitRefresh(t); !slices.Equal(got.Closed, []string{"CO-1"}) {
+	if got := ticketEnvWaitRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-1"}) {
 		t.Errorf("refresh = %+v", got)
 	}
 }
@@ -649,7 +652,7 @@ func TestTicketsCloseOutCleanFails(t *testing.T) {
 	e.ticket(t, "CO-1", "merged", "Done", "done")
 	e.terminal(t, tc, "CO-1-sh-1", "CO-1", sessionShell, testShell(t)...)
 	writeFile(t, filepath.Join(e.tickets, ".fail-CO-1"), "ticket: git worktree remove CO-1 did not finish:\n  "+filepath.Join(e.spaces, "CO-1", "api")+": device busy\n")
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	want := "git worktree remove CO-1 did not finish:; ~/ws/CO-1/api: device busy"
 	if !got.OK || len(got.Closed) != 0 || !reflect.DeepEqual(got.Blocked, []autoCleanBlock{{Key: "CO-1", Reason: want}}) || len(got.Changed) != 0 {
 		t.Errorf("refresh = %+v", got)
@@ -660,7 +663,7 @@ func TestTicketsCloseOutCleanFails(t *testing.T) {
 	if names := e.sessionNames(t); len(names) != 0 {
 		t.Errorf("sessions left: %v", names)
 	}
-	if _, tickets := e.dashboard(t); tickets["CO-1"].Status != "merged" || tickets["CO-1"].AutoClean == nil || tickets["CO-1"].AutoClean.Blocked != want {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["CO-1"].Status != "merged" || tickets["CO-1"].AutoClean == nil || tickets["CO-1"].AutoClean.Blocked != want {
 		t.Errorf("CO-1 is %s with note %+v", tickets["CO-1"].Status, tickets["CO-1"].AutoClean)
 	}
 }
@@ -682,14 +685,14 @@ func TestTicketsCloseOutWaitsForClaude(t *testing.T) {
 			writeProc(t, e.srv.cfg.ClaudeSessionsDir, pid, claudeProc{PID: pid, SessionID: testSessionID, ProcStart: procStartOf(t, pid),
 				Kind: "interactive", Status: step.status, WaitingFor: step.waitingFor})
 		}
-		got := e.refresh(t)
+		got := ticketEnvRefresh(e, t)
 		if !got.OK || len(got.Closed) != 0 || !reflect.DeepEqual(got.Blocked, []autoCleanBlock{{Key: "CO-1", Reason: step.want}}) {
 			t.Errorf("claude %q: refresh = %+v", step.status, got)
 		}
 		if names := e.sessionNames(t); !slices.Equal(names, []string{"CO-1-claude", "CO-1-sh-1"}) {
 			t.Fatalf("claude %q: sessions left: %v", step.status, names)
 		}
-		if _, tickets := e.dashboard(t); tickets["CO-1"].AutoClean == nil || tickets["CO-1"].AutoClean.Blocked != step.want {
+		if _, tickets := ticketEnvDashboard(e, t); tickets["CO-1"].AutoClean == nil || tickets["CO-1"].AutoClean.Blocked != step.want {
 			t.Errorf("claude %q: note %+v", step.status, tickets["CO-1"].AutoClean)
 		}
 	}
@@ -698,7 +701,7 @@ func TestTicketsCloseOutWaitsForClaude(t *testing.T) {
 	}
 
 	writeProc(t, e.srv.cfg.ClaudeSessionsDir, pid, claudeProc{PID: pid, SessionID: testSessionID, ProcStart: procStartOf(t, pid), Kind: "interactive", Status: claudeIdle})
-	if got := e.refresh(t); !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
+	if got := ticketEnvRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
 		t.Errorf("idle claude: refresh = %+v", got)
 	}
 	if names := e.sessionNames(t); len(names) != 0 {
@@ -729,7 +732,7 @@ func TestTicketsCloseOutWaitsForBackgroundJobs(t *testing.T) {
 		t.Fatal("the job did not start in the background")
 	}
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if !got.OK || len(got.Closed) != 0 || !reflect.DeepEqual(got.Blocked, []autoCleanBlock{{Key: "CO-1", Reason: "CO-1-sh-1 is running a background job"}}) {
 		t.Errorf("refresh = %+v", got)
 	}
@@ -749,7 +752,7 @@ func TestTicketsCloseOutWaitsForBackgroundJobs(t *testing.T) {
 	}) {
 		t.Fatal("the shell kept its job")
 	}
-	if got := e.refresh(t); !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
+	if got := ticketEnvRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
 		t.Errorf("once the job ended: refresh = %+v", got)
 	}
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"board --refresh", "clean CO-1 --dry-run", "board --refresh",
@@ -785,7 +788,7 @@ func TestTicketsCloseOutWaitsForCommandsAndClaudeElsewhere(t *testing.T) {
 	writeProc(t, e.srv.cfg.ClaudeSessionsDir, pid, claudeProc{PID: pid, SessionID: testSessionID, ProcStart: start, Kind: "interactive",
 		Status: claudeIdle, CWD: filepath.Join(e.spaces, "CO-2", "web")})
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	want := []autoCleanBlock{
 		{Key: "CO-1", Reason: "CO-1-sh-1 is running sleep"},
 		{Key: "CO-2", Reason: fmt.Sprintf("claude (pid %d) works on CO-2 outside Workbench, in ~/ws/CO-2/web", pid)},
@@ -807,19 +810,19 @@ func TestTicketsCloseOutMarkDoneFails(t *testing.T) {
 	e, _ := newCloseOutEnv(t)
 	e.ticket(t, "CO-1", "merged", "Done", "done")
 	writeFile(t, filepath.Join(e.tickets, ".refuse-set"), "")
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	want := "cleaned up, but ticket set CO-1 status done failed: the ledger is locked"
 	if !got.OK || len(got.Closed) != 0 || !reflect.DeepEqual(got.Blocked, []autoCleanBlock{{Key: "CO-1", Reason: want}}) || len(got.Changed) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
-	if _, tickets := e.dashboard(t); tickets["CO-1"].Status != "merged" || tickets["CO-1"].AutoClean == nil || tickets["CO-1"].AutoClean.Blocked != want {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["CO-1"].Status != "merged" || tickets["CO-1"].AutoClean == nil || tickets["CO-1"].AutoClean.Blocked != want {
 		t.Errorf("CO-1 is %s with note %+v", tickets["CO-1"].Status, tickets["CO-1"].AutoClean)
 	}
 
 	if err := os.Remove(filepath.Join(e.tickets, ".refuse-set")); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.refresh(t); !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
+	if got := ticketEnvRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
 		t.Errorf("second refresh = %+v", got)
 	}
 	if notes := e.notes(); len(notes) != 0 {
@@ -836,7 +839,7 @@ func TestTicketsCloseOutNeedsTheBoardRefresh(t *testing.T) {
 	e, _ := newCloseOutEnv(t)
 	e.ticket(t, "CO-1", "merged", "Done", "done")
 	writeFile(t, filepath.Join(e.tickets, ".board-fails"), "")
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if got.OK || !strings.Contains(got.Error, "board --refresh") || len(got.Closed) != 0 || len(got.Blocked) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
@@ -851,7 +854,7 @@ func TestTicketsCloseOutNeedsTheBoardRefreshInTime(t *testing.T) {
 	e.ticket(t, "CO-1", "merged", "Done", "done")
 	e.o.timeout = time.Second
 	writeFile(t, filepath.Join(e.tickets, ".slow"), "3")
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if got.OK || got.Error != "timed out after 1s" || len(got.Closed) != 0 || len(got.Blocked) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
@@ -867,7 +870,7 @@ func TestTicketsCloseOutNeedsAFreshJiraRead(t *testing.T) {
 	e, _ := newCloseOutEnv(t)
 	e.ticket(t, "CO-2", "merged", "Done", "done")
 	writeFile(t, filepath.Join(e.tickets, ".refuse-CO-2"), "ticket: CO-2 not cleaned:\n  web: uncommitted changes in /x\n")
-	if got := e.refresh(t); len(got.Blocked) != 1 {
+	if got := ticketEnvRefresh(e, t); len(got.Blocked) != 1 {
 		t.Fatalf("refresh = %+v", got)
 	}
 
@@ -877,7 +880,7 @@ func TestTicketsCloseOutNeedsAFreshJiraRead(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.tickets, ".refuse-CO-2")); err != nil {
 		t.Fatal(err)
 	}
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if !got.OK || len(got.Closed) != 0 || len(got.Blocked) != 0 || !slices.Equal(got.Warnings, []string{"jira: twg batch read failed; statuses may be stale"}) {
 		t.Errorf("refresh without Jira = %+v", got)
 	}
@@ -888,7 +891,7 @@ func TestTicketsCloseOutNeedsAFreshJiraRead(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.tickets, ".jira-fails")); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.refresh(t); !slices.Equal(got.Closed, []string{"CO-1", "CO-2"}) || len(got.Blocked) != 0 {
+	if got := ticketEnvRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-1", "CO-2"}) || len(got.Blocked) != 0 {
 		t.Errorf("refresh with Jira = %+v", got)
 	}
 	want := []string{"board --refresh", "clean CO-2 --dry-run", "board --refresh", "board --refresh",
@@ -917,7 +920,7 @@ func TestTicketsCloseOutChangesAreItsOwn(t *testing.T) {
 	if rec := call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": "X-1", "status": "parked"}); rec.Code != http.StatusOK {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
 	}
-	got := e.waitRefresh(t)
+	got := ticketEnvWaitRefresh(e, t)
 	want := []statusChange{{Key: "CO-1", From: "in-review", To: "done"}, {Key: "CO-2", From: "merged", To: "done"}}
 	if !got.OK || !slices.Equal(got.Closed, []string{"CO-1", "CO-2"}) || !reflect.DeepEqual(got.Changed, want) {
 		t.Errorf("refresh = %+v", got)
@@ -950,7 +953,7 @@ func TestTicketsCloseOutHoldsTheSubmitSlot(t *testing.T) {
 	if got := decode[submitConflict](t, rec); rec.Code != http.StatusConflict || got.Reason != "submitting" || got.Detail != "CO-1 is being closed out" {
 		t.Errorf("submit during the close-out: %d %s", rec.Code, rec.Body)
 	}
-	got := e.waitRefresh(t)
+	got := ticketEnvWaitRefresh(e, t)
 	if !slices.Equal(got.Closed, []string{"CO-1"}) || !reflect.DeepEqual(got.Blocked, []autoCleanBlock{{Key: "CO-2", Reason: "a submit of CO-2 is running"}}) {
 		t.Errorf("refresh = %+v", got)
 	}
@@ -984,7 +987,7 @@ func TestTicketsCloseOutOldTicketShowsItsNote(t *testing.T) {
 	if tk, _ := board(); tk != nil {
 		t.Errorf("CO-9 is on the board before a refresh tried it: %+v", tk)
 	}
-	e.refresh(t)
+	ticketEnvRefresh(e, t)
 	if tk, _ := board(); tk == nil || tk.AutoClean == nil || tk.AutoClean.Blocked != "web: uncommitted changes in /x" {
 		t.Errorf("CO-9 after its close-out was blocked: %+v", tk)
 	}
@@ -992,7 +995,7 @@ func TestTicketsCloseOutOldTicketShowsItsNote(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.tickets, ".refuse-CO-9")); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.refresh(t); !slices.Equal(got.Closed, []string{"CO-9"}) {
+	if got := ticketEnvRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-9"}) {
 		t.Errorf("refresh = %+v", got)
 	}
 	if tk, older := board(); tk != nil || older != 1 {
@@ -1010,7 +1013,7 @@ func TestTicketsCloseOutNoteGoesWithTheTicket(t *testing.T) {
 		e.ticket(t, key, "merged", "Done", "done")
 		writeFile(t, filepath.Join(e.tickets, ".refuse-"+key), "ticket: "+key+" not cleaned:\n  web: uncommitted changes in /x\n")
 	}
-	if got := e.refresh(t); len(got.Blocked) != 5 {
+	if got := ticketEnvRefresh(e, t); len(got.Blocked) != 5 {
 		t.Fatalf("refresh = %+v", got)
 	}
 
@@ -1024,7 +1027,7 @@ func TestTicketsCloseOutNoteGoesWithTheTicket(t *testing.T) {
 	if err := os.Remove(filepath.Join(e.tickets, "CO-3.json")); err != nil {
 		t.Fatal(err)
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e, t)
 	if tickets["CO-1"].AutoClean != nil || tickets["CO-2"].AutoClean != nil || tickets["CO-4"].AutoClean == nil {
 		t.Errorf("notes: CO-1 %+v, CO-2 %+v, CO-4 %+v", tickets["CO-1"].AutoClean, tickets["CO-2"].AutoClean, tickets["CO-4"].AutoClean)
 	}
@@ -1034,21 +1037,21 @@ func TestTicketsCloseOutNoteGoesWithTheTicket(t *testing.T) {
 
 	e.ticket(t, "CO-4", "parked", "Done", "done") // as the ticket CLI run elsewhere would
 	writeFile(t, filepath.Join(e.tickets, ".board-fails"), "")
-	if got := e.refresh(t); got.OK {
+	if got := ticketEnvRefresh(e, t); got.OK {
 		t.Fatalf("refresh = %+v", got)
 	}
 	if notes := e.notes(); !slices.Equal(notes, []string{"CO-5"}) {
 		t.Errorf("notes after a refresh that failed: %v", notes)
 	}
 	e.ticket(t, "CO-4", "merged", "Done", "done")
-	if _, tickets := e.dashboard(t); tickets["CO-4"].AutoClean != nil || tickets["CO-5"].AutoClean == nil {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["CO-4"].AutoClean != nil || tickets["CO-5"].AutoClean == nil {
 		t.Errorf("notes: CO-4 %+v, CO-5 %+v", tickets["CO-4"].AutoClean, tickets["CO-5"].AutoClean)
 	}
 
 	if err := os.Remove(filepath.Join(e.tickets, ".board-fails")); err != nil {
 		t.Fatal(err)
 	}
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	blocked := []autoCleanBlock{{Key: "CO-4", Reason: "web: uncommitted changes in /x"}, {Key: "CO-5", Reason: "web: uncommitted changes in /x"}}
 	if !reflect.DeepEqual(got.Blocked, blocked) || len(got.Closed) != 0 {
 		t.Errorf("refresh = %+v", got)
@@ -1083,10 +1086,10 @@ func TestTicketsCloseOutOutlastsTheRefresh(t *testing.T) {
 	if !eventually(30*time.Second, func() bool { return slices.Contains(joined(invocations(t, e.cliLog)), "clean CO-1") }) {
 		t.Fatal("clean never ran")
 	}
-	if st := e.o.refreshState(); !st.Running {
+	if st := ticketOpsOf(e.srv).refreshState(); !st.Running {
 		t.Errorf("the refresh ended before its close-out: %+v", st)
 	}
-	got := e.waitRefresh(t)
+	got := ticketEnvWaitRefresh(e, t)
 	if !got.OK || !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
 		t.Errorf("refresh = %+v", got)
 	}
@@ -1103,7 +1106,7 @@ func TestTicketsAutoRefresh(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		e.o.autoRefresh(ctx, 10*time.Millisecond, 50*time.Millisecond)
+		ticketOpsOf(e.srv).autoRefresh(ctx, 10*time.Millisecond, 50*time.Millisecond)
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
 	boards := func() int {
@@ -1118,7 +1121,7 @@ func TestTicketsAutoRefresh(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the loop did not stop")
 	}
-	if got := e.waitRefresh(t); got.Trigger != refreshAuto || !got.OK {
+	if got := ticketEnvWaitRefresh(e, t); got.Trigger != refreshAuto || !got.OK {
 		t.Errorf("refresh = %+v", got)
 	}
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls[:5], []string{"board --refresh", "clean CO-1 --dry-run", "clean CO-1", "set CO-1 status done", "board --refresh"}) {
@@ -1408,7 +1411,7 @@ func TestTicketsStatusAndArchive(t *testing.T) {
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"set T-3 status parked", "set T-3 status verifying", "archive T-2"}) {
 		t.Errorf("ticket calls: %q", calls)
 	}
-	if _, tickets := e.dashboard(t); tickets["T-3"].Status != "verifying" || tickets["T-4"].Status != statusMerged || tickets["T-2"] != nil {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["T-3"].Status != "verifying" || tickets["T-4"].Status != statusMerged || tickets["T-2"] != nil {
 		t.Errorf("dashboard after: T-3 %s, T-4 %s, T-2 %v", tickets["T-3"].Status, tickets["T-4"].Status, tickets["T-2"])
 	}
 }
@@ -1418,7 +1421,7 @@ func TestTicketsAwaitingReview(t *testing.T) {
 	if rec := call(t, e.mux, "POST", "/api/tickets/status", map[string]any{"key": "T-1", "status": "awaiting-review"}); rec.Code != http.StatusOK {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
 	}
-	if _, tickets := e.dashboard(t); tickets["T-1"].Status != "awaiting-review" || tickets["T-1"].Column != "awaiting-review" {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["T-1"].Status != "awaiting-review" || tickets["T-1"].Column != "awaiting-review" {
 		t.Errorf("T-1 is %s in column %s", tickets["T-1"].Status, tickets["T-1"].Column)
 	}
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"set T-1 status awaiting-review"}) {
@@ -1801,7 +1804,7 @@ func TestTicketsLocal(t *testing.T) {
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	e.o.now = func() time.Time { return clock }
 	local := func() map[string]*ticketLocal {
-		_, tickets := e.dashboard(t)
+		_, tickets := ticketEnvDashboard(e, t)
 		out := map[string]*ticketLocal{}
 		for key, tk := range tickets {
 			out[key] = tk.Local
@@ -2285,7 +2288,7 @@ func TestTicketsSubmitPastesTheBuiltInApproval(t *testing.T) {
 func TestTicketsRefreshWithoutGitHubOrATicketTool(t *testing.T) {
 	e := newTicketEnv(t)
 	e.srv.cfg.tools = &toolsFound{twg: true}
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if !got.OK || len(got.Discovered) != 0 || !reflect.DeepEqual(got.Changed, []statusChange{{Key: "T-1", From: "implementing", To: "in-review"}}) {
 		t.Errorf("refresh without GitHub = %+v", got)
 	}
@@ -2297,7 +2300,7 @@ func TestTicketsRefreshWithoutGitHubOrATicketTool(t *testing.T) {
 	}
 
 	e.srv.cfg.builtin, e.srv.cfg.TicketCLI = &settingDefaults{}, ""
-	if got := e.refresh(t); !got.OK || len(got.Changed) != 0 || len(got.Discovered) != 0 {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Changed) != 0 || len(got.Discovered) != 0 {
 		t.Errorf("refresh without a ticket tool = %+v", got)
 	}
 	for path, body := range map[string]map[string]any{
@@ -2319,7 +2322,7 @@ func TestTicketsRefreshWithoutGitHubOrATicketTool(t *testing.T) {
 func TestTicketsRefreshWithoutAClonesDir(t *testing.T) {
 	e := newTicketEnv(t)
 	e.o.srcDir = ""
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	if !got.OK || !slices.Contains(got.Warnings, "T-1 api: no clone of api known: set clones_dir (docs/configuration.md#clones_dir)") ||
 		!slices.ContainsFunc(got.Discovered, func(d discoveredPR) bool { return d.Key == "T-1" && d.Repo == "web" }) {
 		t.Errorf("refresh = %+v", got)

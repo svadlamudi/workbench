@@ -149,19 +149,6 @@ type agentTidyCost struct {
 // tidyArgs is the tidying claude's command line (textArgs).
 func tidyArgs(model, prompt string) []string { return textArgs(model, tidyEffort, tidyRules, prompt) }
 
-// textArgs is the command line of a call textRun makes: print mode streaming JSON, which runClaude
-// reads, no session kept, nothing it may use (--tools "", --permission-mode dontAsk, no MCP server),
-// the model, unless claude's own, at the effort, and rules in place of claude's own system prompt.
-// The prompt goes after --.
-func textArgs(model, effort, rules, prompt string) []string {
-	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--permission-mode", "dontAsk",
-		"--strict-mcp-config", "--tools", ""}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	return append(append(args, effortArgs(effort)...), "--system-prompt", rules, "--", prompt)
-}
-
 // tidyPrompt is the message the tidying claude answers: today (the logical day the page is on), the
 // time, the zone and day_start, the days to come, then the candidates, the task an edit rewrites and
 // the text, each fenced, the candidates' titles quoted and cut short.

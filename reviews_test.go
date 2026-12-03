@@ -95,7 +95,7 @@ type reviewEnv struct {
 	root, spaces, ws, docs, proj, docsDir, tickets, cliLog string
 	srv                                                    *server
 	mux                                                    *http.ServeMux
-	o                                                      *ticketOps
+	o                                                      *ticketTool
 	rv                                                     *reviews
 }
 
@@ -134,7 +134,10 @@ func newReviewEnv(t *testing.T) *reviewEnv {
 	e.srv.projects["proj"] = newProject(&projectConfig{ID: "proj", Name: "proj", Path: e.proj}, e.srv)
 	e.mux = http.NewServeMux()
 	e.srv.routes(e.mux, http.NotFoundHandler())
-	e.o = ticketExtrasOf(e.srv).(*ticketOps)
+	if ticketToolOf(e.srv) == nil {
+		registerLowTickets(e.srv, e.mux)
+	}
+	e.o = ticketToolOf(e.srv)
 	e.o.term.claude = []string{"/bin/sh", "-c", "exit 0"}
 	tmux := e.o.term.tmux
 	t.Cleanup(func() {
@@ -144,7 +147,7 @@ func newReviewEnv(t *testing.T) *reviewEnv {
 	e.o.login = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	e.o.env = []string{"PATH=/usr/bin:/bin", "HOME=" + root}
 	e.o.srcDir = filepath.Join(root, "src")
-	e.o.jira.autoFetch = false
+	jiraOpsOf(e.srv).autoFetch = false
 	e.rv = reviewsOf(e.srv).(*reviews)
 	e.rv.stopDispatch() // the tests send the queued rounds themselves (dispatchOnce)
 	return e
@@ -684,7 +687,7 @@ func TestReviewSubmitChangesTyped(t *testing.T) {
 
 	// A clean forgets the review, and with it the refs keeping its snapshots and its cache of changes.
 	repo := filepath.Join(e.ws, "web")
-	out := e.o.endReview(ticketEnds{key: "DEMO-7", space: e.ws}, nil)
+	out := ticketOpsOf(e.srv).endReview(ticketEnds{key: "DEMO-7", space: e.ws}, nil)
 	if len(out) != 1 || !strings.HasSuffix(out[0].Note, "; 1 code snapshot of its rounds deleted") {
 		t.Errorf("the clean's review: %+v", out)
 	}
@@ -1862,4 +1865,47 @@ func TestReviewHelpers(t *testing.T) {
 	if got, ok := clipAnchor("a\n" + strings.Repeat("b", reviewMaxAnchor-2) + "\nc"); !ok || got != "a\n"+strings.Repeat("b", reviewMaxAnchor-2) {
 		t.Errorf("clipAnchor kept %d bytes", len(got))
 	}
+}
+
+// lowJira stands in for the ticket routes where a package's tests do not link them: the ticket tool
+// and the Jira state over it.
+type lowJira struct {
+	*ticketTool
+	jira *jiraOps
+}
+
+func (l lowJira) jiraState() *jiraOps { return l.jira }
+
+// registerLowJira gives server s a ticket tool and its Jira state, and the Jira routes on mux, as the
+// ticket routes would, without them.
+func registerLowJira(s *server, mux *http.ServeMux) {
+	if !s.terminalsAllowed() {
+		return
+	}
+	tool := newTicketTool(s)
+	l := lowJira{ticketTool: tool, jira: newJiraOps(tool)}
+	ticketsBySrv.Store(s, l)
+	l.jira.routes(mux)
+}
+
+// lowTickets is lowJira with the PR state too.
+type lowTickets struct {
+	lowJira
+	prs *prOps
+}
+
+func (l lowTickets) prState() *prOps { return l.prs }
+
+// registerLowTickets gives server s a ticket tool, its PR and Jira state, and their routes on mux, as
+// the ticket routes would, without them.
+func registerLowTickets(s *server, mux *http.ServeMux) {
+	if !s.terminalsAllowed() {
+		return
+	}
+	tool := newTicketTool(s)
+	l := lowTickets{lowJira: lowJira{ticketTool: tool, jira: newJiraOps(tool)}, prs: newPROps(tool)}
+	l.prs.jira, l.prs.merges, l.prs.reviews = l.jira, &mergeNotes{now: time.Now}, &mergeNotes{now: time.Now}
+	ticketsBySrv.Store(s, l)
+	l.jira.routes(mux)
+	l.prs.routes(mux)
 }

@@ -43,7 +43,7 @@ func (e *reviewEnv) serveReviews(t *testing.T) {
 
 // reviewCmd runs `workbench review args…` as an agent does, its config the env's, stdin the text given;
 // it never prints the password, and always prints one JSON object.
-func (e *reviewEnv) reviewCmd(t *testing.T, stdin string, args ...string) reviewCmdRun {
+func reviewCmdIn(e *reviewEnv, t *testing.T, stdin string, args ...string) reviewCmdRun {
 	t.Helper()
 	var out, errOut strings.Builder
 	env := map[string]string{agentConfigEnv: e.srv.cfg.path, "HOME": e.root}
@@ -67,7 +67,7 @@ func TestReviewCmdCommentsAndSubmit(t *testing.T) {
 	users := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "The user's point."})
 	comments := `[{"file": "web/main.go", "side": "new", "start": 7, "end": 7, "body": "Log once."},
 		{"kind": "doc", "doc": {"key": "DEMO-7", "name": "` + demoPlanName + `"}, "start": 3, "end": 3, "body": "Why?", "author": "reviewer"}]`
-	r := e.reviewCmd(t, comments, filepath.Join(e.ws, "web"), "--comments", "-", "--submit", "--summary", "Two things.")
+	r := reviewCmdIn(e, t, comments, filepath.Join(e.ws, "web"), "--comments", "-", "--submit", "--summary", "Two things.")
 	path := filepath.Join(e.docs, "DEMO-7-feedback-1.md")
 	if r.code != reviewExitOK || r.out.Workspace != e.ws || r.out.Key != "DEMO-7" || r.out.Author != "reviewer" || len(r.out.Created) != 2 ||
 		r.out.Round != 1 || r.out.Feedback != path || r.out.Delivered == "" || r.out.Error != "" {
@@ -91,7 +91,7 @@ func TestReviewCmdCommentsAndSubmit(t *testing.T) {
 	}
 
 	// Nothing of the agent's left to send: --submit is refused, nothing sent.
-	if r := e.reviewCmd(t, "", "DEMO-7", "--submit"); r.code != reviewExitRefused || !strings.Contains(r.out.Error, "reviewer has no draft comments") || r.out.Round != 0 {
+	if r := reviewCmdIn(e, t, "", "DEMO-7", "--submit"); r.code != reviewExitRefused || !strings.Contains(r.out.Error, "reviewer has no draft comments") || r.out.Round != 0 {
 		t.Errorf("--submit without drafts: %+v", r)
 	}
 	if v := e.get(t, e.ws); len(v.Rounds) != 1 {
@@ -108,7 +108,7 @@ func TestReviewCmdRollsBack(t *testing.T) {
 	writeFile(t, file, `[{"file": "web/main.go", "side": "new", "start": 7, "end": 7, "body": "Fine."},
 		{"file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "Fine too."},
 		{"file": "web/main.go", "side": "sideways", "start": 1, "end": 1, "body": "Refused."}]`)
-	r := e.reviewCmd(t, "", "DEMO-7", "--comments", file, "--submit")
+	r := reviewCmdIn(e, t, "", "DEMO-7", "--comments", file, "--submit")
 	if r.code != reviewExitRefused || r.out.Index == nil || *r.out.Index != 2 || !strings.Contains(r.out.Error, `bad side "sideways"`) ||
 		len(r.out.Created) != 0 || r.out.Round != 0 || !strings.Contains(r.errOut, "--comments element 2") {
 		t.Fatalf("a refused comment: %+v\n%s", r, r.raw)
@@ -123,7 +123,7 @@ func TestReviewCmdRollsBack(t *testing.T) {
 		{"another author", `[{"body": "x", "author": "linter"}]`, "--author sets it"},
 		{"a workspace", `[{"body": "x", "workspace": "/elsewhere"}]`, "names a workspace"},
 	} {
-		if r := e.reviewCmd(t, tc.comments, "DEMO-7", "--comments", "-"); r.code != reviewExitRefused || !strings.Contains(r.out.Error, tc.says) {
+		if r := reviewCmdIn(e, t, tc.comments, "DEMO-7", "--comments", "-"); r.code != reviewExitRefused || !strings.Contains(r.out.Error, tc.says) {
 			t.Errorf("%s: %+v", tc.name, r)
 		}
 	}
@@ -140,7 +140,7 @@ func TestReviewCmdOpenAndResolve(t *testing.T) {
 	gone := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 1, "end": 1, "body": "Done.", "author": "reviewer"})
 	e.update(t, map[string]any{"workspace": e.ws, "id": gone.ID, "status": "resolved"})
 
-	r := e.reviewCmd(t, "", "DEMO-7", "--open")
+	r := reviewCmdIn(e, t, "", "DEMO-7", "--open")
 	if r.code != reviewExitOK || r.out.Open == nil {
 		t.Fatalf("--open: %+v", r)
 	}
@@ -157,17 +157,17 @@ func TestReviewCmdOpenAndResolve(t *testing.T) {
 	}
 
 	for _, ids := range []string{mine.ID + "," + users.ID, linter.ID, "nope"} {
-		if r := e.reviewCmd(t, "", "DEMO-7", "--resolve", ids); r.code != reviewExitRefused || len(r.out.Resolved) != 0 {
+		if r := reviewCmdIn(e, t, "", "DEMO-7", "--resolve", ids); r.code != reviewExitRefused || len(r.out.Resolved) != 0 {
 			t.Errorf("--resolve %s: %+v", ids, r)
 		}
 	}
 	if v := e.get(t, e.ws); commentOf(t, v, mine.ID).Status != reviewDraft || commentOf(t, v, users.ID).Status != reviewDraft {
 		t.Errorf("resolved although refused: %+v", v.Comments)
 	}
-	if r := e.reviewCmd(t, "", "DEMO-7", "--resolve="+mine.ID, "--author", "reviewer"); r.code != reviewExitOK || !slices.Equal(r.out.Resolved, []string{mine.ID}) {
+	if r := reviewCmdIn(e, t, "", "DEMO-7", "--resolve="+mine.ID, "--author", "reviewer"); r.code != reviewExitOK || !slices.Equal(r.out.Resolved, []string{mine.ID}) {
 		t.Errorf("--resolve its own: %+v", r)
 	}
-	if r := e.reviewCmd(t, "", "DEMO-7", "--resolve", linter.ID, "--author=linter", "--open"); r.code != reviewExitOK || len(*r.out.Open) != 1 ||
+	if r := reviewCmdIn(e, t, "", "DEMO-7", "--resolve", linter.ID, "--author=linter", "--open"); r.code != reviewExitOK || len(*r.out.Open) != 1 ||
 		(*r.out.Open)[0].ID != users.ID {
 		t.Errorf("--resolve as the linter, then --open: %+v", r)
 	}
@@ -186,17 +186,17 @@ func TestReviewCmdDelete(t *testing.T) {
 	other := e.comment(t, map[string]any{"workspace": e.ws, "file": "web/main.go", "side": "new", "start": 2, "end": 2, "body": "More.", "author": "reviewer"})
 
 	for _, ids := range []string{mine.ID + "," + users.ID, linter.ID, "nope"} {
-		if r := e.reviewCmd(t, "", "DEMO-7", "--delete", ids); r.code != reviewExitRefused || len(r.out.Deleted) != 0 {
+		if r := reviewCmdIn(e, t, "", "DEMO-7", "--delete", ids); r.code != reviewExitRefused || len(r.out.Deleted) != 0 {
 			t.Errorf("--delete %s: %+v", ids, r)
 		}
 	}
 	if v := e.get(t, e.ws); len(v.Comments) != 5 {
 		t.Errorf("deleted although refused: %+v", v.Comments)
 	}
-	if r := e.reviewCmd(t, "", "DEMO-7", "--delete="+other.ID); r.code != reviewExitOK || !slices.Equal(r.out.Deleted, []string{other.ID}) {
+	if r := reviewCmdIn(e, t, "", "DEMO-7", "--delete="+other.ID); r.code != reviewExitOK || !slices.Equal(r.out.Deleted, []string{other.ID}) {
 		t.Errorf("--delete its own: %+v", r)
 	}
-	r := e.reviewCmd(t, "", "DEMO-7", "--delete", "all")
+	r := reviewCmdIn(e, t, "", "DEMO-7", "--delete", "all")
 	if deleted := slices.Sorted(slices.Values(r.out.Deleted)); r.code != reviewExitOK || !slices.Equal(deleted, slices.Sorted(slices.Values([]string{mine.ID, gone.ID}))) {
 		t.Errorf("--delete all: %+v", r)
 	}
@@ -227,14 +227,14 @@ func TestReviewCmdRefusals(t *testing.T) {
 		{[]string{"DEMO-9"}, reviewExitSetup, "DEMO-9 has no workspace"},
 		{[]string{e.root}, reviewExitSetup, "nor is it in a workspace of Workbench's"},
 	} {
-		if r := e.reviewCmd(t, "", tc.args...); r.code != tc.code || !strings.Contains(r.out.Error, tc.says) {
+		if r := reviewCmdIn(e, t, "", tc.args...); r.code != tc.code || !strings.Contains(r.out.Error, tc.says) {
 			t.Errorf("%q: %+v", tc.args, r)
 		}
 	}
 
 	// A path in a project of no ticket names that project.
 	writeFile(t, filepath.Join(e.proj, "sub", "x.md"), "x\n")
-	if r := e.reviewCmd(t, "", filepath.Join(e.proj, "sub"), "--open"); r.code != reviewExitOK || r.out.Workspace != e.proj || r.out.Key != "" {
+	if r := reviewCmdIn(e, t, "", filepath.Join(e.proj, "sub"), "--open"); r.code != reviewExitOK || r.out.Workspace != e.proj || r.out.Key != "" {
 		t.Errorf("a project's path: %+v", r)
 	}
 
@@ -297,7 +297,7 @@ func TestReviewCmdReviewSpace(t *testing.T) {
 	users := e.comment(t, map[string]any{"workspace": space, "file": "widget-7/main.go", "side": "new", "start": 7, "end": 7, "body": "The user's."})
 	comments := `[{"file": "widget-7/main.go", "side": "new", "start": 6, "end": 7, "body": "Blocking: this logs twice."},
 		{"file": "widget-7/main.go", "side": "old", "start": 6, "end": 6, "body": "Why drop fmt?"}]`
-	r := e.reviewCmd(t, comments, space, "--author", "reviewer", "--comments", "-", "--open")
+	r := reviewCmdIn(e, t, comments, space, "--author", "reviewer", "--comments", "-", "--open")
 	if r.code != reviewExitOK || r.out.Workspace != space || len(r.out.Created) != 2 || r.out.Open == nil || len(*r.out.Open) != 3 {
 		t.Fatalf("a run on the space: %+v\n%s", r, r.raw)
 	}
@@ -317,7 +317,7 @@ func TestReviewCmdReviewSpace(t *testing.T) {
 		}
 	}
 
-	r = e.reviewCmd(t, "", filepath.Join(space, "widget-7"), "--resolve", r.out.Created[1], "--open")
+	r = reviewCmdIn(e, t, "", filepath.Join(space, "widget-7"), "--resolve", r.out.Created[1], "--open")
 	if r.code != reviewExitOK || r.out.Workspace != space || len(r.out.Resolved) != 1 || len(*r.out.Open) != 2 {
 		t.Errorf("a run from a PR's worktree: %+v\n%s", r, r.raw)
 	}
@@ -334,10 +334,10 @@ func TestReviewCmdRoundOutcome(t *testing.T) {
 	}
 
 	outcome := "- web/main.go:6: changed the greeting.\n"
-	if r := e.reviewCmd(t, outcome, "DEMO-7", "--round", "1", "--outcome", "-"); r.code != reviewExitOK || r.out.Outcome != 1 {
+	if r := reviewCmdIn(e, t, outcome, "DEMO-7", "--round", "1", "--outcome", "-"); r.code != reviewExitOK || r.out.Outcome != 1 {
 		t.Fatalf("--outcome: %+v", r)
 	}
-	r := e.reviewCmd(t, "", "DEMO-7", "--rounds")
+	r := reviewCmdIn(e, t, "", "DEMO-7", "--rounds")
 	if r.code != reviewExitOK || r.out.Rounds == nil || len(*r.out.Rounds) != 1 {
 		t.Fatalf("--rounds: %+v", r)
 	}
@@ -361,7 +361,7 @@ func TestReviewCmdRoundOutcome(t *testing.T) {
 		{"", []string{"--round", "x", "--outcome", "-"}, "bad --round"},
 		{"", []string{"--round", "1", "--outcome", "-", "--comments", "-"}, "cannot both read stdin"},
 	} {
-		if r := e.reviewCmd(t, tc.stdin, append([]string{"DEMO-7"}, tc.args...)...); r.code != reviewExitRefused || !strings.Contains(r.out.Error, tc.says) {
+		if r := reviewCmdIn(e, t, tc.stdin, append([]string{"DEMO-7"}, tc.args...)...); r.code != reviewExitRefused || !strings.Contains(r.out.Error, tc.says) {
 			t.Errorf("%q: %+v", tc.args, r)
 		}
 	}

@@ -19,11 +19,9 @@ import (
 	"time"
 )
 
-const (
-	prOpen     = "https://github.com/example/web/pull/12"
-	prMerged   = "https://github.com/example/api/pull/7"
-	prDraftGHE = "https://ghe.example.com/team/app/pull/3"
-)
+const prOpen = "https://github.com/example/web/pull/12"
+const prMerged = "https://github.com/example/api/pull/7"
+const prDraftGHE = "https://ghe.example.com/team/app/pull/3"
 
 func prFixture(t *testing.T, name string) []byte {
 	t.Helper()
@@ -133,11 +131,13 @@ func prServer(t *testing.T, listen string, allow bool, fake func(ctx context.Con
 	s := serverWith(&config{Listen: listen, AllowRemoteTerminals: allow, TmuxSocket: "cbt-names-" + randomHex(6), TicketsDir: t.TempDir()})
 	mux := http.NewServeMux()
 	s.routes(mux, http.NotFoundHandler())
-	ext := ticketExtrasOf(s)
-	if ext == nil {
+	if ticketToolOf(s) == nil {
+		registerLowTickets(s, mux)
+	}
+	p := prOpsOf(s)
+	if p == nil {
 		return mux, nil
 	}
-	p := ext.(*ticketOps).prs
 	p.run = func(ctx context.Context, argv []string) ([]byte, []byte, error) {
 		u := "https://github.com/"
 		for i, a := range argv {

@@ -31,10 +31,8 @@ import (
 var artifactsAt = time.Date(2026, 10, 20, 19, 45, 11, 402915736, time.UTC)
 
 // testMP4 and testWebM are the first bytes of an MP4 and a WebM video, all the routes read of one.
-var (
-	testMP4  = []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41\x00\x00\x00\x08free")
-	testWebM = []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\xf2\x81\x04\x42\xf3\x81\x08\x42\x82\x84webm\x42\x87\x81\x04\x42\x85\x81\x02")
-)
+var testMP4 = []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41\x00\x00\x00\x08free")
+var testWebM = []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\xf2\x81\x04\x42\xf3\x81\x08\x42\x82\x84webm\x42\x87\x81\x04\x42\x85\x81\x02")
 
 // artifactEnv serves the artifact routes of a server whose artifact_dirs are two temporary folders,
 // captures and recordings, with a docs_dir, a spaces_dir, whose spaces' docs folder is ticket-docs,

@@ -723,7 +723,9 @@ func (p *prOps) prRepos() []string {
 		ib.mu.Unlock()
 	}
 	if h, ok := historyBySrv.Load(p.o.s); ok {
-		urls = append(urls, h.(interface{ heldPRURLs() []string }).heldPRURLs()...)
+		if h, ok := h.(interface{ heldPRURLs() []string }); ok {
+			urls = append(urls, h.heldPRURLs()...)
+		}
 	}
 	var out []string
 	for _, u := range urls {

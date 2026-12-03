@@ -57,14 +57,14 @@ func (e *ticketWalkEnv) serve(noWalks bool) {
 
 // run runs `workbench walkthrough args…` as a ticket workflow does, its config the env's file, which
 // WORKBENCH_CONFIG names, unless config names another; it never prints a password.
-func (e *ticketWalkEnv) run(config string, args ...string) walkCmdRun {
+func ticketWalkEnvRun(e *ticketWalkEnv, config string, args ...string) walkCmdRun {
 	e.t.Helper()
-	return <-e.background(config, &syncBuffer{}, args...)
+	return <-ticketWalkEnvBackground(e, config, &syncBuffer{}, args...)
 }
 
 // background runs the command as run does, in the background, writing its output to out as it goes:
 // the channel answers how it went once it ended.
-func (e *ticketWalkEnv) background(config string, out *syncBuffer, args ...string) <-chan walkCmdRun {
+func ticketWalkEnvBackground(e *ticketWalkEnv, config string, out *syncBuffer, args ...string) <-chan walkCmdRun {
 	var errOut syncBuffer
 	env := map[string]string{agentConfigEnv: e.cfg.path, "HOME": e.dir}
 	if config != "" {
@@ -114,7 +114,7 @@ func (e *ticketWalkEnv) said(out *syncBuffer, text string) {
 func TestWalkCmdWritesTheWalkthrough(t *testing.T) {
 	e := newTicketWalkEnv(t)
 	e.serve(false)
-	if r := e.run("", "WT-1", "--wait"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: ready, 3 steps" {
+	if r := ticketWalkEnvRun(e, "", "WT-1", "--wait"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: ready, 3 steps" {
 		t.Fatalf("--wait: %+v", r)
 	}
 	cur := e.current(e.wt, "WT-1")
@@ -125,7 +125,7 @@ func TestWalkCmdWritesTheWalkthrough(t *testing.T) {
 		t.Errorf("claude ran in %q", ran)
 	}
 	for _, target := range []string{"WT-1", filepath.Join(e.spaces, "WT-1"), filepath.Join(e.spaces, "WT-1", "app")} {
-		if r := e.run("", target, "--wait"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: already current, 3 steps" {
+		if r := ticketWalkEnvRun(e, "", target, "--wait"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: already current, 3 steps" {
 			t.Errorf("%s once written: %+v", target, r)
 		}
 	}
@@ -143,13 +143,13 @@ func TestWalkCmdReadsTheProfile(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 	writeJSONFile(t, path, map[string]any{"listen": e.cfg.Listen, "password": e.cfg.Password, "secret": e.cfg.Secret})
 	writeJSONFile(t, filepath.Join(dir, "profile", "profile.json"), map[string]any{"spaces_dir": e.spaces})
-	if r := e.run(path, "WT-1", "--wait"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: ready, 3 steps" {
+	if r := ticketWalkEnvRun(e, path, "WT-1", "--wait"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: ready, 3 steps" {
 		t.Fatalf("spaces_dir from the profile: %+v", r)
 	}
 	if err := os.RemoveAll(filepath.Join(dir, "profile")); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.run(path, "WT-1"); r.code != walkExitRefused || !strings.Contains(r.last(), "WT-1 has no workspace at") {
+	if r := ticketWalkEnvRun(e, path, "WT-1"); r.code != walkExitRefused || !strings.Contains(r.last(), "WT-1 has no workspace at") {
 		t.Errorf("without the profile: %+v", r)
 	}
 }
@@ -160,14 +160,14 @@ func TestWalkCmdBeingWritten(t *testing.T) {
 	e := newTicketWalkEnv(t)
 	e.serve(false)
 	e.makeGate()
-	if r := e.run("", "WT-1"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: writing it; its Walkthrough tab shows the progress" {
+	if r := ticketWalkEnvRun(e, "", "WT-1"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: writing it; its Walkthrough tab shows the progress" {
 		t.Fatalf("a start: %+v", r)
 	}
-	if r := e.run("", "WT-1"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: being written; its Walkthrough tab shows the progress" {
+	if r := ticketWalkEnvRun(e, "", "WT-1"); r.code != walkExitReady || r.last() != "walkthrough of WT-1: being written; its Walkthrough tab shows the progress" {
 		t.Errorf("being written: %+v", r)
 	}
 	out := &syncBuffer{}
-	waited := e.background("", out, "WT-1", "--wait")
+	waited := ticketWalkEnvBackground(e, "", out, "WT-1", "--wait")
 	e.said(out, "walkthrough of WT-1: being written; waiting for it")
 	e.release()
 	if r := <-waited; r.code != walkExitReady || r.last() != "walkthrough of WT-1: already current, 3 steps" {
@@ -201,7 +201,7 @@ func TestWalkCmdAfterARunOfEarlierChanges(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(e.spaces, "WT-1", "app", "util.go"), walkUtil+"\n// shout is loud.\n")
 	out := &syncBuffer{}
-	waited := e.background("", out, "WT-1", "--wait")
+	waited := ticketWalkEnvBackground(e, "", out, "WT-1", "--wait")
 	e.said(out, "walkthrough of WT-1: being written; waiting for it")
 	e.release()
 	if r := <-waited; r.code != walkExitReady || r.last() != "walkthrough of WT-1: ready, 3 steps" || !strings.Contains(r.out, "walkthrough of WT-1: writing it; waiting for it") {
@@ -226,7 +226,7 @@ func TestWalkCmdAfterAFailedRun(t *testing.T) {
 		return walkFailed(errors.New("the stand-in run of the tab"))
 	})
 	out := &syncBuffer{}
-	waited := e.background("", out, "WT-1", "--wait")
+	waited := ticketWalkEnvBackground(e, "", out, "WT-1", "--wait")
 	e.said(out, "walkthrough of WT-1: being written; waiting for it")
 	close(release)
 	waitJob(t, tab)
@@ -249,11 +249,11 @@ func TestWalkCmdAfterAWalkthroughOfCode(t *testing.T) {
 			<-release
 			return walkFailed(errors.New("the stand-in walkthrough of code"))
 		})
-	if r := e.run("", "WT-1"); r.code != walkExitRefused || r.last() != "walkthrough of WT-1: a walkthrough of code is being written in its workspace; run this again once it ends" {
+	if r := ticketWalkEnvRun(e, "", "WT-1"); r.code != walkExitRefused || r.last() != "walkthrough of WT-1: a walkthrough of code is being written in its workspace; run this again once it ends" {
 		t.Errorf("without --wait: %+v", r)
 	}
 	out := &syncBuffer{}
-	waited := e.background("", out, "WT-1", "--wait")
+	waited := ticketWalkEnvBackground(e, "", out, "WT-1", "--wait")
 	e.said(out, "walkthrough of WT-1: a walkthrough of code is being written in its workspace; waiting for it")
 	close(release)
 	waitJob(t, code)
@@ -266,7 +266,7 @@ func TestWalkCmdAfterAWalkthroughOfCode(t *testing.T) {
 func TestWalkCmdFailed(t *testing.T) {
 	e := newTicketWalkEnv(t, "WT_GENERATE=crash")
 	e.serve(false)
-	r := e.run("", "WT-1", "--wait")
+	r := ticketWalkEnvRun(e, "", "WT-1", "--wait")
 	if r.code != walkExitFailed || !strings.HasPrefix(r.last(), "walkthrough of WT-1: failed: claude ended without an answer") ||
 		!strings.Contains(r.last(), "unknown option --frobnicate") {
 		t.Errorf("%+v", r)
@@ -278,7 +278,7 @@ func TestWalkCmdTimesOut(t *testing.T) {
 	e := newTicketWalkEnv(t)
 	e.serve(false)
 	e.makeGate()
-	r := e.run("", "WT-1", "--wait", "--timeout", "2s")
+	r := ticketWalkEnvRun(e, "", "WT-1", "--wait", "--timeout", "2s")
 	if r.code != walkExitTimedOut || r.last() != "walkthrough of WT-1: still being written after 2s; it goes on in Workbench" {
 		t.Errorf("%+v", r)
 	}
@@ -346,7 +346,7 @@ func TestWalkCmdRefuses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before, _ := os.ReadFile(cmp.Or(c.config, e.cfg.path))
-			r := e.run(c.config, c.args...)
+			r := ticketWalkEnvRun(e, c.config, c.args...)
 			if r.code != walkExitRefused || !strings.Contains(r.out+r.errOut, c.says) {
 				t.Errorf("%+v, want it to say %q", r, c.says)
 			}
@@ -367,7 +367,7 @@ func TestWalkCmdRefuses(t *testing.T) {
 func TestWalkCmdHelp(t *testing.T) {
 	e := newTicketWalkEnv(t)
 	for _, help := range []string{"--help", "-h"} {
-		if r := e.run(filepath.Join(e.dir, "configs", "none.json"), help); r.code != walkExitReady || r.out != walkCmdUsage+"\n" || r.errOut != "" {
+		if r := ticketWalkEnvRun(e, filepath.Join(e.dir, "configs", "none.json"), help); r.code != walkExitReady || r.out != walkCmdUsage+"\n" || r.errOut != "" {
 			t.Errorf("%s: %+v", help, r)
 		}
 	}
@@ -378,7 +378,7 @@ func TestWalkCmdHelp(t *testing.T) {
 func TestWalkCmdWithoutWalkthroughs(t *testing.T) {
 	e := newTicketWalkEnv(t)
 	e.serve(true)
-	r := e.run("", "WT-1")
+	r := ticketWalkEnvRun(e, "", "WT-1")
 	if r.code != walkExitRefused || !strings.Contains(r.last(), "walkthrough of WT-1: Workbench at "+e.cfg.Listen+" writes no walkthroughs") {
 		t.Errorf("%+v", r)
 	}

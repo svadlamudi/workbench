@@ -25,14 +25,13 @@ import (
 	"time"
 )
 
-const (
-	walkMainBase = "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello, world\")\n}\n"
-	walkMainNew  = "package main\n\nimport \"fmt\"\n\n// greet says hello to name.\nfunc greet(name string) string {\n\treturn \"hello, \" + name\n}\n\n" +
-		"func main() {\n\tfmt.Println(greet(\"world\"))\n\tfmt.Println(shout(\"bye\"))\n}\n"
-	walkUtil = "package main\n\nimport \"strings\"\n\n// shout upper-cases s and adds an exclamation mark.\nfunc shout(s string) string {\n\treturn strings.ToUpper(s) + \"!\"\n}\n"
-	// walkAnswer is what testdata/walkthrough/ask.jsonl answers.
-	walkAnswer = "`shout` is called from [main](main.go:12) and defined in [util.go](util.go:6-8)."
-)
+const walkMainBase = "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello, world\")\n}\n"
+const walkMainNew = "package main\n\nimport \"fmt\"\n\n// greet says hello to name.\nfunc greet(name string) string {\n\treturn \"hello, \" + name\n}\n\n" +
+	"func main() {\n\tfmt.Println(greet(\"world\"))\n\tfmt.Println(shout(\"bye\"))\n}\n"
+const walkUtil = "package main\n\nimport \"strings\"\n\n// shout upper-cases s and adds an exclamation mark.\nfunc shout(s string) string {\n\treturn strings.ToUpper(s) + \"!\"\n}\n"
+
+// walkAnswer is what testdata/walkthrough/ask.jsonl answers.
+const walkAnswer = "`shout` is called from [main](main.go:12) and defined in [util.go](util.go:6-8)."
 
 // walkSteps are the steps of the walkthrough in testdata/walkthrough/generate.jsonl and fix.jsonl.
 var walkSteps = []tourStep{

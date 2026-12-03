@@ -58,7 +58,7 @@ func newAskspaceEnv(t *testing.T) *askspaceEnv {
 		t.Fatal(err)
 	}
 	e.srv = serverWith(&config{Listen: "127.0.0.1:7878", SpacesDir: e.spaces, path: filepath.Join(e.cfgDir, "config.json")})
-	o := newTicketOps(e.srv)
+	o := newTicketTool(e.srv)
 	o.login = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	o.env = []string{"PATH=" + bin + ":" + filepath.Dir(gitPath) + ":/usr/bin:/bin", "HOME=" + root, "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
 	o.srcDir = e.src

@@ -156,7 +156,9 @@ type prOps struct {
 // prOpsOf is the server's PR state, nil without the ticket routes.
 func prOpsOf(s *server) *prOps {
 	if o, ok := ticketsBySrv.Load(s); ok {
-		return o.(interface{ prState() *prOps }).prState()
+		if o, ok := o.(interface{ prState() *prOps }); ok {
+			return o.prState()
+		}
 	}
 	return nil
 }

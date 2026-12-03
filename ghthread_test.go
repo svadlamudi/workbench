@@ -22,7 +22,7 @@ func (e *ghReviewEnv) keepThreads(url string, ids ...string) {
 		f.Items = append(f.Items, prItem{ID: id, Kind: prItemThread, Author: "alice", Path: "pkg/x.go", Line: 12, Body: "Why?"})
 	}
 	f.Items = append(f.Items, prItem{ID: "IC_1", Kind: prItemComment, Author: "bob", Body: "Nice."})
-	p := e.o.prs
+	p := prOpsOf(e.srv)
 	p.feedback.mu.Lock()
 	defer p.feedback.mu.Unlock()
 	p.feedback.kept[url] = prKept[prFeedback]{at: time.Now(), v: f}
@@ -55,7 +55,7 @@ func TestPRThreadWrites(t *testing.T) {
 	if got := readText(t, filepath.Join(e.root, "gh-env")); got != "1" {
 		t.Errorf("gh ran with GH_PROMPT_DISABLED %q", got)
 	}
-	if row, feedback := e.kept(rvSvc175); row || feedback {
+	if row, feedback := ticketEnvKept(e.ticketEnv, rvSvc175); row || feedback {
 		t.Errorf("after the reply the row is kept %v, the feedback %v", row, feedback)
 	}
 
@@ -139,7 +139,7 @@ func TestPRThreadRefusals(t *testing.T) {
 		t.Errorf("a form post: %d %s", rec.Code, rec.Body)
 	}
 
-	e.o.prs.feedback.forget(rvSvc178)
+	prOpsOf(e.srv).feedback.forget(rvSvc178)
 	rec, calls := e.thread(t, "resolve", body(map[string]any{"url": rvSvc178, "resolved": true}))
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "could not be read from GitHub") || len(calls) != 0 {
 		t.Errorf("feedback not read: %d %s, gh writes %d", rec.Code, rec.Body, len(calls))
@@ -150,7 +150,7 @@ func TestPRThreadRefusals(t *testing.T) {
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway || got["error"] != "gh: Unprocessable Entity (HTTP 422)" || len(calls) != 1 {
 		t.Errorf("gh failing: %d %s, gh writes %d", rec.Code, rec.Body, len(calls))
 	}
-	if _, feedback := e.kept(rvSvc175); !feedback {
+	if _, feedback := ticketEnvKept(e.ticketEnv, rvSvc175); !feedback {
 		t.Error("a failed write forgot the feedback")
 	}
 	if err := os.Remove(filepath.Join(e.root, "gh-fails-on")); err != nil {
@@ -171,7 +171,7 @@ func TestPRThreadRefusals(t *testing.T) {
 // that say so.
 func TestPRTabWritesTo(t *testing.T) {
 	e := newGHReviewEnv(t)
-	p, ctx := e.o.prs, context.Background()
+	p, ctx := prOpsOf(e.srv), context.Background()
 	tab := writeScope{root: e.space, tab: true}
 	if p.writesTo(ctx, writeScope{}, "acme/svc") {
 		t.Error("the board writes to a review space's repo")

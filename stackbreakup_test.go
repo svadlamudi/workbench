@@ -241,17 +241,13 @@ func TestBreakupUndo(t *testing.T) {
 // none and puts the files it left out in a last piece; the prompt lists every file.
 func TestBreakupPropose(t *testing.T) {
 	e := newBreakupEnv(t)
-	a := agentsOf(e.srv)
-	if a == nil {
-		t.Fatal("no agents on the ticket env's server")
-	}
+	a := useFakeAgentHost(e.srv)
 	script, err := filepath.Abs(filepath.Join("testdata", "breakup", "claude.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(e.root, "claude.log")
 	e.srv.cfg.AgentCmd = []string{"/bin/sh", script}
-	a.launch = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	a.env = []string{"PATH=/usr/bin:/bin", "HOME=" + e.root, "AG_LOG=" + log}
 	rec := call(t, e.mux, "POST", "/api/stacks/breakup/propose", map[string]any{"ws": e.space, "mode": "separate", "count": 3, "instructions": "cache first"})
 	got := decode[breakupProposal](t, rec)

@@ -20,6 +20,10 @@ import (
 func cleanupSpacesEnv(t *testing.T) (*askspaceEnv, *tmuxCtl, string, string) {
 	t.Helper()
 	e := newAskspaceEnv(t)
+	tool := ticketToolOf(e.srv)
+	o := newTicketOps(e.srv)
+	o.login, o.env, o.srcDir = tool.login, tool.env, tool.srcDir
+	ticketsBySrv.Store(e.srv, o)
 	tc := startTestTmux(t)
 	e.as.ops().term = &terminals{s: e.srv, tmux: tc, shell: testShell(t), host: "test-host"}
 	work, _ := e.repo(t, "widget", "main")

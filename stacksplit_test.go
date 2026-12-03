@@ -399,7 +399,7 @@ func TestStackSplitJira(t *testing.T) {
 func jiraEnvOn(t *testing.T, e *ticketEnv) {
 	t.Helper()
 	e.srv.cfg.TwgCLI = "twg"
-	e.o.jira.autoFetch = false
+	jiraOpsOf(e.srv).autoFetch = false
 }
 
 func TestGoWorkMap(t *testing.T) {

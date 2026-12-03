@@ -97,7 +97,7 @@ func newTodoEnv(t *testing.T) *todoEnv {
 // back to.
 func (e *todoEnv) reopened(t *testing.T) string {
 	t.Helper()
-	issue, err := e.o.jira.getIssue(context.Background(), "DEMO-13", "status")
+	issue, err := jiraOpsOf(e.srv).getIssue(context.Background(), "DEMO-13", "status")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestTicketsTodoJira(t *testing.T) {
 	writeFile(t, filepath.Join(e.root, "progress-DEMO-11"), "")
 	e.shell(t, "DEMO-11-sh-1", "DEMO-11", filepath.Base(testShell(t)[0]))
 	e.review(t, space)
-	if err := e.o.jira.fetchTodo(context.Background()); err != nil {
+	if err := jiraOpsOf(e.srv).fetchTodo(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if keys := todoKeys(e.todo(t)); slices.Contains(keys, "DEMO-11") {
@@ -264,7 +264,7 @@ func TestTicketsTodoJira(t *testing.T) {
 	if lines := e.journal(t); !slices.Equal(lines, []string{todoLine("DEMO-11")}) {
 		t.Errorf("journal %q", lines)
 	}
-	if len(e.o.jira.kick) != 1 {
+	if len(jiraOpsOf(e.srv).kick) != 1 {
 		t.Error("no To Do fetch was asked for")
 	}
 	if keys := todoKeys(e.todo(t)); !slices.Contains(keys, "DEMO-11") {
@@ -330,10 +330,10 @@ func TestTicketsTodoNoTicket(t *testing.T) {
 		!slices.Equal(cmds, []string{"ticket clean nt-fix-login --reset --dry-run", "ticket clean nt-fix-login --reset", "ticket set nt-fix-login status todo"}) {
 		t.Errorf("run: %d %+v", rec.Code, got)
 	}
-	if calls := e.twgCalls(t); len(calls) != 0 || len(e.o.jira.kick) != 0 {
-		t.Errorf("Jira was asked: %q, %d kicks", calls, len(e.o.jira.kick))
+	if calls := e.twgCalls(t); len(calls) != 0 || len(jiraOpsOf(e.srv).kick) != 0 {
+		t.Errorf("Jira was asked: %q, %d kicks", calls, len(jiraOpsOf(e.srv).kick))
 	}
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e.ticketEnv, t)
 	if tk := tickets["nt-fix-login"]; tk == nil || tk.Status != statusTodo || tk.Column != statusTodo || !tk.NoTicket {
 		t.Errorf("dashboard ticket %+v", tk)
 	}
@@ -527,7 +527,7 @@ func TestTicketsTodoAgain(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.tickets, "DEMO-13.json")); err != nil || e.forgotten(space) || len(e.journal(t)) != 0 {
 		t.Errorf("a failed run went on: entry %v, review forgotten %v, journal %q", err, e.forgotten(space), e.journal(t))
 	}
-	if len(e.o.jira.kick) != 1 {
+	if len(jiraOpsOf(e.srv).kick) != 1 {
 		t.Error("the issue moved in Jira, but no To Do fetch was asked for")
 	}
 
@@ -656,7 +656,7 @@ func TestTicketsTodoNotes(t *testing.T) {
 		!strings.HasPrefix(got.Warnings[1], "cannot write to the journal: ") {
 		t.Errorf("run %+v", got)
 	}
-	if _, tickets := e.dashboard(t); tickets["nt-notes"] == nil || tickets["nt-notes"].Status != statusTodo {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets["nt-notes"] == nil || tickets["nt-notes"].Status != statusTodo {
 		t.Errorf("nt-notes is %+v", tickets["nt-notes"])
 	}
 }

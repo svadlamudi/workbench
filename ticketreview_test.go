@@ -35,7 +35,7 @@ func TestJiraToReviewStatus(t *testing.T) {
 	} {
 		e.inJira(t, key, c.from)
 		before := len(invocations(t, twgLog))
-		step := e.o.jira.toReviewStatus(context.Background(), key)
+		step := jiraOpsOf(e.srv).toReviewStatus(context.Background(), key)
 		calls := joined(invocations(t, twgLog)[before:])
 		if !step.ok() || step.Output != c.output || e.jiraStatus(t, key) != c.want || !slices.Equal(calls, walkOf(key, c.ids...)) {
 			t.Errorf("from %s: %+v, Jira has it %s, twg calls %q", c.from, step, e.jiraStatus(t, key), calls)
@@ -47,7 +47,7 @@ func TestJiraToReviewStatus(t *testing.T) {
 
 	e.inJira(t, key, "In Progress")
 	writeFile(t, filepath.Join(e.root, "fail-move"), "")
-	if step := e.o.jira.toReviewStatus(context.Background(), key); step.ok() || !strings.Contains(step.Output, "The transition is not valid for the issue.") ||
+	if step := jiraOpsOf(e.srv).toReviewStatus(context.Background(), key); step.ok() || !strings.Contains(step.Output, "The transition is not valid for the issue.") ||
 		e.jiraStatus(t, key) != "In Progress" {
 		t.Errorf("Jira refusing: %+v", step)
 	}
@@ -55,7 +55,7 @@ func TestJiraToReviewStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(e.root, "no-review"), "")
-	if step := e.o.jira.toReviewStatus(context.Background(), key); step.ok() ||
+	if step := jiraOpsOf(e.srv).toReviewStatus(context.Background(), key); step.ok() ||
 		step.Output != "no transition toward In Review from In Progress (it offers Won't Do, To Do)" || e.jiraStatus(t, key) != "In Progress" {
 		t.Errorf("no way forward: %+v", step)
 	}
@@ -103,7 +103,7 @@ func TestTicketsStatusInReview(t *testing.T) {
 		!slices.Equal(calls, walkOf("PROJ-1003", f.ids.review)) || e.jiraStatus(t, "PROJ-1003") != f.review {
 		t.Errorf("in review: %d %+v, jira %+v, twg calls %q", code, got, got.Jira, calls)
 	}
-	if n := e.o.reviews.note("PROJ-1003"); !n.Reached {
+	if n := ticketOpsOf(e.srv).reviews.note("PROJ-1003"); !n.Reached {
 		t.Errorf("PROJ-1003's review note %+v", n)
 	}
 
@@ -119,7 +119,7 @@ func TestTicketsStatusInReview(t *testing.T) {
 		!slices.Equal(calls, walkOf("PROJ-1034")) {
 		t.Errorf("Jira refused: %d %+v, jira %+v, twg calls %q", code, got, got.Jira, calls)
 	}
-	if _, tickets := e.dashboard(t); tickets["PROJ-1034"].Status != statusPROpen {
+	if _, tickets := ticketEnvDashboard(e, t); tickets["PROJ-1034"].Status != statusPROpen {
 		t.Errorf("the ticket moved: %s", tickets["PROJ-1034"].Status)
 	}
 
@@ -133,7 +133,7 @@ func TestTicketsStatusInReview(t *testing.T) {
 			t.Errorf("%v: %d %+v, twg calls %q", body, code, got, calls)
 		}
 	}
-	if n := e.o.reviews.note("PROJ-1034"); !n.Leave {
+	if n := ticketOpsOf(e.srv).reviews.note("PROJ-1034"); !n.Leave {
 		t.Errorf("PROJ-1034's review note %+v", n)
 	}
 	want := []string{"set PROJ-1003 status in-review", "set PROJ-1031 status in-review", "set PROJ-1034 status in-review", "set nt-fix-login status in-review",
@@ -172,7 +172,7 @@ func TestReadyTicket(t *testing.T) {
 	e.inJira(t, "PROJ-1003", "In Progress")
 	e.reviewEntry(t, "PROJ-1004", statusPROpen, "In Progress", pr("worker", 7), pr("api", 8))
 	e.inJira(t, "PROJ-1004", "In Progress")
-	e.keepRow(row(pr("api", 8), true))
+	ticketEnvKeepRow(e, row(pr("api", 8), true))
 	e.reviewEntry(t, "PROJ-1031", statusPROpen, "Ready to Ship", pr("worker", 9))
 	e.inJira(t, "PROJ-1031", "Ready to Ship")
 	e.reviewEntry(t, "PROJ-1034", statusPROpen, "Blocked", pr("worker", 10))
@@ -181,13 +181,13 @@ func TestReadyTicket(t *testing.T) {
 	ready := func(url string) (*readyMove, []string) {
 		t.Helper()
 		before := len(invocations(t, twgLog))
-		m := e.o.prs.readyTicket(context.Background(), url)
+		m := prOpsOf(e.srv).readyTicket(context.Background(), url)
 		return m, joined(invocations(t, twgLog)[before:])
 	}
 
 	m, calls := ready(pr("worker", 5))
 	if m == nil || m.Status != statusInReview || m.Jira == nil || !m.Jira.ok() || m.Text != " · Jira: In Progress → In Review" ||
-		!slices.Equal(calls, walkOf("PROJ-1003", "20")) || !e.o.reviews.note("PROJ-1003").Reached {
+		!slices.Equal(calls, walkOf("PROJ-1003", "20")) || !ticketOpsOf(e.srv).reviews.note("PROJ-1003").Reached {
 		t.Errorf("one PR: %+v, twg calls %q", m, calls)
 	}
 
@@ -196,8 +196,8 @@ func TestReadyTicket(t *testing.T) {
 		m.Text != " · PROJ-1004 waits for example/api#8, still a draft, before Jira moves" || len(calls) != 0 {
 		t.Errorf("another PR still a draft: %+v, twg calls %q", m, calls)
 	}
-	e.keepRow(row(pr("worker", 7), false))
-	e.keepRow(row(pr("api", 8), false))
+	ticketEnvKeepRow(e, row(pr("worker", 7), false))
+	ticketEnvKeepRow(e, row(pr("api", 8), false))
 	if m, calls = ready(pr("api", 8)); m == nil || m.Status != statusInReview || m.Text != " · Jira: In Progress → In Review" ||
 		!slices.Equal(calls, walkOf("PROJ-1004", "20")) {
 		t.Errorf("the other PR ready too: %+v, twg calls %q", m, calls)
@@ -212,8 +212,8 @@ func TestReadyTicket(t *testing.T) {
 	m, _ = ready(pr("worker", 10))
 	if m == nil || m.Status != statusInReview || m.Jira == nil || m.Jira.ok() ||
 		m.Text != " · Jira could not move PROJ-1034 to In Review: PROJ-1034 is Blocked in Jira, not on the way to In Review" ||
-		e.o.reviews.note("PROJ-1034").Tries != 1 {
-		t.Errorf("Jira refusing: %+v, note %+v", m, e.o.reviews.note("PROJ-1034"))
+		ticketOpsOf(e.srv).reviews.note("PROJ-1034").Tries != 1 {
+		t.Errorf("Jira refusing: %+v, note %+v", m, ticketOpsOf(e.srv).reviews.note("PROJ-1034"))
 	}
 
 	if m, calls = ready(pr("worker", 11)); m == nil || m.Status != statusInReview || m.Jira != nil || m.Text != "" || len(calls) != 0 {
@@ -236,10 +236,10 @@ func TestReadyTicketLeavesJiraAsChosen(t *testing.T) {
 	url := "https://github.com/example/worker/pull/5"
 	e.reviewEntry(t, "PROJ-1003", statusInReview, "In Progress", url)
 	e.inJira(t, "PROJ-1003", "In Progress")
-	e.o.reviews.leave("PROJ-1003")
-	m := e.o.prs.readyTicket(context.Background(), url)
+	ticketOpsOf(e.srv).reviews.leave("PROJ-1003")
+	m := prOpsOf(e.srv).readyTicket(context.Background(), url)
 	if m == nil || !m.Leave || m.Jira != nil || m.Text != " · Jira left as it is, as you chose" || len(invocations(t, twgLog)) != 0 ||
-		e.jiraStatus(t, "PROJ-1003") != "In Progress" || !e.o.reviews.note("PROJ-1003").Leave {
+		e.jiraStatus(t, "PROJ-1003") != "In Progress" || !ticketOpsOf(e.srv).reviews.note("PROJ-1003").Leave {
 		t.Errorf("ready: %+v, twg calls %q", m, joined(invocations(t, twgLog)))
 	}
 }
@@ -253,10 +253,10 @@ func TestReadyTicketWithoutAReviewStatus(t *testing.T) {
 	url := "https://github.com/example/worker/pull/5"
 	e.reviewEntry(t, "PROJ-1003", statusPROpen, "In Progress", url)
 	e.inJira(t, "PROJ-1003", "In Progress")
-	m := e.o.prs.readyTicket(context.Background(), url)
+	m := prOpsOf(e.srv).readyTicket(context.Background(), url)
 	if m == nil || m.Status != statusInReview || m.Jira != nil || m.Text != "" || len(invocations(t, twgLog)) != 0 ||
-		e.o.reviews.note("PROJ-1003") != (mergeNote{}) {
-		t.Errorf("ready: %+v, twg calls %q, note %+v", m, joined(invocations(t, twgLog)), e.o.reviews.note("PROJ-1003"))
+		ticketOpsOf(e.srv).reviews.note("PROJ-1003") != (mergeNote{}) {
+		t.Errorf("ready: %+v, twg calls %q, note %+v", m, joined(invocations(t, twgLog)), ticketOpsOf(e.srv).reviews.note("PROJ-1003"))
 	}
 	inReview := ledgerTicket{Key: "PROJ-1003", Status: statusInReview, JiraSync: &jiraSync{Status: "In Progress", Category: categoryInProgress}}
 	if e.srv.cfg.jiraWorkflow().reviewCandidate(inReview, true, mergeNote{}) {
@@ -267,7 +267,7 @@ func TestReadyTicketWithoutAReviewStatus(t *testing.T) {
 	}
 
 	e.srv.cfg.TicketCLI, e.srv.cfg.builtin = "", &settingDefaults{}
-	if m := e.o.prs.readyTicket(context.Background(), url); m != nil {
+	if m := prOpsOf(e.srv).readyTicket(context.Background(), url); m != nil {
 		t.Errorf("without a ticket tool: %+v", m)
 	}
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"set PROJ-1003 status in-review"}) {
@@ -293,13 +293,13 @@ func TestRefreshMovesNewlyInReviewIssuesToTheReviewStatus(t *testing.T) {
 		e.inJira(t, key, f.progress)
 	}
 	e.ticket(t, "nt-fix-login", statusPROpen, "", "")
-	e.o.reviews.leave("PROJ-1004")
-	e.o.reviews.failed("PROJ-1005", "twg: the token expired")
+	ticketOpsOf(e.srv).reviews.leave("PROJ-1004")
+	ticketOpsOf(e.srv).reviews.failed("PROJ-1005", "twg: the token expired")
 	for _, key := range []string{"PROJ-1003", "PROJ-1031", "nt-fix-login"} {
 		writeFile(t, filepath.Join(e.tickets, ".review-"+key), "")
 	}
 
-	got := e.refresh(t)
+	got := ticketEnvRefresh(e, t)
 	want := []mergedIssue{
 		{Key: "PROJ-1003", Goal: f.review, Statuses: []string{f.progress, f.review}, Output: "PROJ-1003: " + f.progress + " → " + f.review},
 		{Key: "PROJ-1005", Goal: f.review, Statuses: []string{f.progress, f.review}, Output: "PROJ-1005: " + f.progress + " → " + f.review},
@@ -316,7 +316,7 @@ func TestRefreshMovesNewlyInReviewIssuesToTheReviewStatus(t *testing.T) {
 			t.Errorf("Jira has %s %s", key, status)
 		}
 	}
-	notes := e.o.reviews.all()
+	notes := ticketOpsOf(e.srv).reviews.all()
 	if !notes["PROJ-1003"].Reached || !notes["PROJ-1005"].Reached || !notes["PROJ-1004"].Leave || !notes["PROJ-1031"].Reached {
 		t.Errorf("review notes %+v", notes)
 	}
@@ -328,7 +328,7 @@ func TestRefreshMovesNewlyInReviewIssuesToTheReviewStatus(t *testing.T) {
 	}
 	e.inJira(t, "PROJ-1003", f.progress)
 	before := len(walkCalls(t, twgLog))
-	if got := e.refresh(t); !got.OK || len(got.Jira) != 0 || len(walkCalls(t, twgLog)) != before {
+	if got := ticketEnvRefresh(e, t); !got.OK || len(got.Jira) != 0 || len(walkCalls(t, twgLog)) != before {
 		t.Errorf("a later refresh: %+v, twg calls %q", got, walkCalls(t, twgLog)[before:])
 	}
 }

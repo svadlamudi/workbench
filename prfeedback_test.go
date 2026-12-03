@@ -137,8 +137,13 @@ func newPRFeedbackEnv(t *testing.T) *prFeedbackEnv {
 	writeFile(t, filepath.Join(e.proj, "notes.md"), "# Notes\n")
 	e.srv = serverWith(&config{Listen: "127.0.0.1:7878", TmuxSocket: "cbt-prf-" + randomHex(4), TicketsDir: e.tickets, SpacesDir: e.spaces, DocsDir: e.docsDir})
 	e.srv.routes(e.mux, http.NotFoundHandler())
-	reviewsOf(e.srv).(*reviews).stopDispatch()
-	e.p = ticketExtrasOf(e.srv).(*ticketOps).prs
+	if rv, ok := reviewsOf(e.srv).(interface{ stopDispatch() }); ok {
+		rv.stopDispatch()
+	}
+	if ticketToolOf(e.srv) == nil {
+		registerLowTickets(e.srv, e.mux)
+	}
+	e.p = prOpsOf(e.srv)
 	e.p.run, e.p.now = e.gh.run, e.clock.now
 	return e
 }
@@ -1073,7 +1078,7 @@ func (e *reviewEnv) prFeedbackTicket(t *testing.T) *feedbackGH {
 	prFiles(t, e.ws)
 	prLedger(t, e.tickets, e.ws, statusPROpen)
 	gh := newFeedbackGH(t)
-	e.o.prs.run = gh.run
+	prOpsOf(e.srv).run = gh.run
 	return gh
 }
 
@@ -1191,7 +1196,7 @@ func TestReviewQueuesPRFeedback(t *testing.T) {
 func TestReviewPRFeedbackRefusals(t *testing.T) {
 	e := newReviewEnv(t)
 	clock := e.clock()
-	e.o.prs.now = clock.now
+	prOpsOf(e.srv).now = clock.now
 	gh := e.prFeedbackTicket(t)
 	for _, tc := range []struct {
 		name string
@@ -1350,7 +1355,7 @@ func TestReviewSubmitBehindAPRFeedbackRound(t *testing.T) {
 	}
 	prLedger(t, e.tickets, e.ws, statusImplementing)
 	gh := newFeedbackGH(t)
-	e.o.prs.run = gh.run
+	prOpsOf(e.srv).run = gh.run
 	e.register(t, pid, claudeBusy)
 	if pr := e.sendPRFeedback(t, map[string]any{"workspace": e.ws, "ids": []string{"PRRT_web_1"}}); !pr.Queued || pr.Round != 2 {
 		t.Fatalf("round 2, from GitHub: %+v", pr)

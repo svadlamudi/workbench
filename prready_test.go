@@ -45,8 +45,8 @@ func (e *ticketEnv) prsReady(t *testing.T, log string, body any) (*httptest.Resp
 }
 
 // kept reports whether Workbench keeps a PR's row and its feedback.
-func (e *ticketEnv) kept(url string) (row, feedback bool) {
-	p := e.o.prs
+func ticketEnvKept(e *ticketEnv, url string) (row, feedback bool) {
+	p := prOpsOf(e.srv)
 	p.statuses.mu.Lock()
 	_, row = p.statuses.kept[url]
 	p.statuses.mu.Unlock()
@@ -64,9 +64,9 @@ func (e *ticketEnv) kept(url string) (row, feedback bool) {
 func TestPRsReady(t *testing.T) {
 	e, log, ws := newReadyEnv(t)
 	const other = "https://github.com/example/worker/pull/6"
-	e.keepRow(readyRow("OPEN", true))
-	e.keepRow(prRowOf(other))
-	p := e.o.prs
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
+	ticketEnvKeepRow(e, prRowOf(other))
+	p := prOpsOf(e.srv)
 	p.feedback.mu.Lock()
 	p.feedback.kept[prReadyWorker] = prKept[prFeedback]{at: time.Now(), v: feedbackRowOf(prReadyWorker)}
 	p.feedback.mu.Unlock()
@@ -81,21 +81,21 @@ func TestPRsReady(t *testing.T) {
 	if got := readText(t, filepath.Join(e.root, "gh-env")); got != "1" {
 		t.Errorf("gh ran with GH_PROMPT_DISABLED %q", got)
 	}
-	if row, feedback := e.kept(prReadyWorker); row || feedback {
+	if row, feedback := ticketEnvKept(e, prReadyWorker); row || feedback {
 		t.Errorf("after it the row is kept %v, the feedback %v", row, feedback)
 	}
-	if row, _ := e.kept(other); !row {
+	if row, _ := ticketEnvKept(e, other); !row {
 		t.Error("the other PR's row was forgotten")
 	}
 	inboxReads := func() int { data, _ := os.ReadFile(log + ".api"); return strings.Count(string(data), "\x1e") }
 	if !eventually(10*time.Second, func() bool { return inboxReads() == 1 }) {
 		t.Errorf("the inbox read GitHub %d times after it", inboxReads())
 	}
-	if got := e.lastSaid(t, agentScopeBoard); got != "" {
+	if got := ticketEnvLastSaid(e, t, agentScopeBoard); got != "" {
 		t.Errorf("a card's outcome: %q", got)
 	}
 
-	e.keepRow(readyRow("OPEN", true))
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
 	writeFile(t, filepath.Join(e.root, "gh-ready-already"), "")
 	rec, calls = e.prsReady(t, log, map[string]any{"ws": ws, "repo": "Example/Worker", "number": 8})
 	if want := `{"url":"https://github.com/Example/Worker/pull/8","repo":"Example/Worker","number":8,"already":true,"ticket":{"key":"T-8","status":"in-review"}}`; rec.Code != http.StatusOK ||
@@ -111,7 +111,7 @@ func TestPRsReady(t *testing.T) {
 // site is refused (403). The card's route still applies a card alone.
 func TestPRsReadyRefusals(t *testing.T) {
 	e, log, ws := newReadyEnv(t)
-	e.keepRow(readyRow("OPEN", true))
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
 	ready := func(change map[string]any) map[string]any {
 		body := map[string]any{"ws": ws, "repo": "example/worker", "number": 8}
 		for k, v := range change {
@@ -164,13 +164,13 @@ func TestPRsReadyRefusals(t *testing.T) {
 		{"CLOSED", false, "example/worker#8 is closed: only an open draft can be marked ready for review"},
 		{"CLOSED", true, "example/worker#8 is closed: only an open draft can be marked ready for review"},
 	} {
-		e.keepRow(readyRow(c.state, c.draft))
+		ticketEnvKeepRow(e, readyRow(c.state, c.draft))
 		rec, calls := e.prsReady(t, log, ready(nil))
 		if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadRequest || got["error"] != c.error || len(calls) != 0 {
 			t.Errorf("%s, a draft %v: %d %s, gh calls %q\nwant %q", c.state, c.draft, rec.Code, rec.Body, argsOf(calls), c.error)
 		}
 	}
-	e.keepRow(readyRow("OPEN", true))
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
 	for _, c := range []struct {
 		contentType, site string
 		code              int
@@ -202,7 +202,7 @@ func TestPRsReadyRefusals(t *testing.T) {
 // While GitHub is off, Ready for review answers 503 saying so, and gh runs for nothing.
 func TestPRsReadyGitHubOff(t *testing.T) {
 	e, log, ws := newReadyEnv(t)
-	e.keepRow(readyRow("OPEN", true))
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
 	e.srv.cfg.tools = &toolsFound{twg: true}
 	rec, calls := e.prsReady(t, log, map[string]any{"ws": ws, "repo": "example/worker", "number": 8})
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusServiceUnavailable || got["error"] != errGitHubOff.Error() || len(calls) != 0 {
@@ -221,14 +221,14 @@ func TestPRsReadyFails(t *testing.T) {
 		t.Errorf("a row gh cannot read: %d %s, gh calls %q", rec.Code, rec.Body, argsOf(calls))
 	}
 
-	e.keepRow(readyRow("OPEN", true))
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
 	writeFile(t, filepath.Join(e.root, "gh-fails"), "GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)\n")
 	rec, calls = e.prsReady(t, log, ready)
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadGateway ||
 		got["error"] != "GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)" || len(calls) != 1 {
 		t.Errorf("gh refusing: %d %s, gh calls %d", rec.Code, rec.Body, len(calls))
 	}
-	if row, _ := e.kept(prReadyWorker); !row {
+	if row, _ := ticketEnvKept(e, prReadyWorker); !row {
 		t.Error("a failed write forgot the PR's row")
 	}
 	if err := os.Remove(filepath.Join(e.root, "gh-fails")); err != nil {
@@ -246,7 +246,7 @@ func TestPRsReadyFails(t *testing.T) {
 func TestPRsReadyOnce(t *testing.T) {
 	e, log, ws := newReadyEnv(t)
 	ready := map[string]any{"ws": ws, "repo": "example/worker", "number": 8}
-	e.keepRow(readyRow("OPEN", true))
+	ticketEnvKeepRow(e, readyRow("OPEN", true))
 	gate := filepath.Join(e.root, "gh-gate")
 	writeFile(t, gate, "")
 	first := make(chan *httptest.ResponseRecorder, 1)
@@ -264,7 +264,7 @@ func TestPRsReadyOnce(t *testing.T) {
 	if rec := <-first; rec.Code != http.StatusOK {
 		t.Fatalf("the first click: %d %s", rec.Code, rec.Body)
 	}
-	e.keepRow(readyRow("OPEN", false))
+	ticketEnvKeepRow(e, readyRow("OPEN", false))
 	rec, calls = e.prsReady(t, log, ready)
 	if got := decode[map[string]string](t, rec); rec.Code != http.StatusBadRequest || got["error"] != "example/worker#8 is not a draft: it is ready for review already" || len(calls) != 0 {
 		t.Errorf("a click after it: %d %s, gh calls %q", rec.Code, rec.Body, argsOf(calls))
