@@ -5,7 +5,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/svadlamudi/workbench/web"
 )
 
 // localEnv is a ticket env for POST /api/sessions/local: a docs_dir, a private tmux server and a
@@ -140,7 +141,7 @@ func TestNoTicketSlug(t *testing.T) {
 // The dialog's preview looks translit.json up a character at a time and lower-cases what it finds,
 // so the server spells a title as it does only while each key is one character and each value ASCII.
 func TestTranslitTable(t *testing.T) {
-	data, err := fs.ReadFile(webFS, "web/translit.json")
+	data, err := web.FS.ReadFile("translit.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func TestLocalCreateStarts(t *testing.T) {
 		t.Errorf("tags %q", tags)
 	}
 
-	_, tickets := e.dashboard(t)
+	_, tickets := ticketEnvDashboard(e.ticketEnv, t)
 	if tk := tickets[key]; tk == nil || !tk.NoTicket || tk.JiraURL != nil || tk.Status != "research" || tk.Column != "in-progress" || tk.Title != "Fix the export copy" {
 		t.Errorf("dashboard ticket %+v", tk)
 	}
@@ -317,7 +318,7 @@ func TestLocalCreateTodo(t *testing.T) {
 	if e.tc.hasSession(key + "-1") {
 		t.Error("a session started")
 	}
-	if _, tickets := e.dashboard(t); tickets[key] == nil || tickets[key].Status != statusTodo || !tickets[key].NoTicket {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets[key] == nil || tickets[key].Status != statusTodo || !tickets[key].NoTicket {
 		t.Errorf("dashboard ticket %+v", tickets[key])
 	}
 
@@ -456,7 +457,7 @@ func TestLocalStartExisting(t *testing.T) {
 	if calls := joined(invocations(t, e.cliLog)); !slices.Equal(calls, []string{"set nt-fix-login status research"}) {
 		t.Errorf("ticket calls %q", calls)
 	}
-	if _, tickets := e.dashboard(t); tickets["nt-fix-login"].Status != "research" {
+	if _, tickets := ticketEnvDashboard(e.ticketEnv, t); tickets["nt-fix-login"].Status != "research" {
 		t.Errorf("status %s", tickets["nt-fix-login"].Status)
 	}
 

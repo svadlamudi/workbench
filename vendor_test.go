@@ -6,16 +6,18 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"github.com/svadlamudi/workbench/web"
 )
 
 // monacoDir is the vendored Monaco editor, embedded with the rest of web/.
-const monacoDir = "web/vendor/monaco-0.57.0"
+const monacoDir = "vendor/monaco-0.57.0"
 
 // TestVendoredMonaco checks the embedded Monaco tree against its SHA256SUMS, like
 // `shasum -a 256 -c SHA256SUMS` in that directory: every listed file is there byte for byte, and
 // no file was added without a sum.
 func TestVendoredMonaco(t *testing.T) {
-	sums, err := fs.ReadFile(webFS, monacoDir+"/SHA256SUMS")
+	sums, err := fs.ReadFile(web.FS, monacoDir+"/SHA256SUMS")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +28,7 @@ func TestVendoredMonaco(t *testing.T) {
 			t.Fatalf("bad SHA256SUMS line %q", line)
 		}
 		listed[name] = true
-		data, err := fs.ReadFile(webFS, monacoDir+"/"+name)
+		data, err := fs.ReadFile(web.FS, monacoDir+"/"+name)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -40,7 +42,7 @@ func TestVendoredMonaco(t *testing.T) {
 			t.Errorf("SHA256SUMS does not list %s", need)
 		}
 	}
-	err = fs.WalkDir(webFS, monacoDir, func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(web.FS, monacoDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}

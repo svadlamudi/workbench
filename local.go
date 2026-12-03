@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +24,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/svadlamudi/workbench/web"
 )
 
 // POST /api/sessions/local tracks work with no Jira issue, a no-ticket item, through the ticket
@@ -440,7 +441,7 @@ func briefOptions(md string) (model, effort, review string) {
 // table.
 var translit = sync.OnceValue(func() *strings.Replacer {
 	var table map[string]string
-	data, err := webFS.ReadFile("web/translit.json")
+	data, err := web.FS.ReadFile("translit.json")
 	if err == nil {
 		err = json.Unmarshal(data, &table)
 	}
@@ -528,6 +529,3 @@ func (o *ticketOps) sessionTickets() map[string]bool {
 	}
 	return keys
 }
-
-//go:embed web
-var webFS embed.FS

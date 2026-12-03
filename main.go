@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/svadlamudi/workbench/web"
 )
 
 func main() {
@@ -63,9 +64,8 @@ func main() {
 	s.discover()
 	go s.discoverLoop()
 	go s.reaper()
-	static, _ := fs.Sub(webFS, "web")
 	mux := http.NewServeMux()
-	s.routes(mux, http.FileServerFS(static))
+	s.routes(mux, http.FileServerFS(web.FS))
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	go func() {
