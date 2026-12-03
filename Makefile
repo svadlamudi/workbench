@@ -15,7 +15,7 @@ RETIRE_LEGACY := if [ -e $(LEGACY_UNIT) ]; then systemctl --user disable --now $
 ifeq ($(shell uname -s),Darwin)
 LAUNCH_AGENTS := $(HOME)/Library/LaunchAgents
 # PLIST is the agent that already runs $(BIN), whatever its name, and is kept as it is; else
-# workbench.plist is written as local.workbench.
+# install/workbench.plist is written as local.workbench.
 PLIST := $(or $(shell grep -lF '<string>$(BIN)</string>' $(LAUNCH_AGENTS)/*.plist 2>/dev/null | head -1),$(LAUNCH_AGENTS)/local.workbench.plist)
 plistValue = $(if $(wildcard $(PLIST)),$(shell /usr/libexec/PlistBuddy -c 'Print :$(1)' $(PLIST) 2>/dev/null))
 LABEL := $(or $(call plistValue,Label),local.workbench)
@@ -23,7 +23,7 @@ LOG := $(or $(call plistValue,StandardOutPath),$(HOME)/Library/Logs/workbench.lo
 AGENT := gui/$(shell id -u)/$(LABEL)
 define START_SERVICE
 mkdir -p $(LAUNCH_AGENTS) $(dir $(LOG))
-@[ -e $(PLIST) ] || sed -e 's|@LABEL@|$(LABEL)|' -e 's|@BIN@|$(BIN)|' -e 's|@LOG@|$(LOG)|' -e 's|@HOME@|$(HOME)|g' workbench.plist > $(PLIST)
+@[ -e $(PLIST) ] || sed -e 's|@LABEL@|$(LABEL)|' -e 's|@BIN@|$(BIN)|' -e 's|@LOG@|$(LOG)|' -e 's|@HOME@|$(HOME)|g' install/workbench.plist > $(PLIST)
 launchctl print $(AGENT) >/dev/null 2>&1 || launchctl bootstrap gui/$$(id -u) $(PLIST)
 launchctl kickstart -k $(AGENT)
 @sleep 1
@@ -38,7 +38,7 @@ else
 define START_SERVICE
 mkdir -p $(dir $(UNIT))
 $(RETIRE_LEGACY)
-cp workbench.service $(UNIT)
+cp install/workbench.service $(UNIT)
 systemctl --user daemon-reload
 systemctl --user enable workbench
 systemctl --user restart workbench

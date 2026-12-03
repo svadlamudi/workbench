@@ -15,21 +15,30 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/svadlamudi/workbench/internal/agent"
+	"github.com/svadlamudi/workbench/internal/agentrun"
+	_ "github.com/svadlamudi/workbench/internal/askspace"
+	"github.com/svadlamudi/workbench/internal/cli"
+	configpkg "github.com/svadlamudi/workbench/internal/config"
+	serverpkg "github.com/svadlamudi/workbench/internal/server"
+	"github.com/svadlamudi/workbench/internal/terminal"
+	_ "github.com/svadlamudi/workbench/internal/tickets"
+	_ "github.com/svadlamudi/workbench/internal/today"
 	"github.com/svadlamudi/workbench/web"
 )
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "tour" {
-		if err := runTour(os.Args[2:]); err != nil {
+		if err := cli.RunTour(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	if len(os.Args) > 1 && subcommands[os.Args[1]] != nil {
-		os.Exit(subcommands[os.Args[1]](os.Args[2:]))
+	if len(os.Args) > 1 && agentrun.Subcommands[os.Args[1]] != nil {
+		os.Exit(agentrun.Subcommands[os.Args[1]](os.Args[2:]))
 	}
-	cfgPath := flag.String("config", defaultConfigPath(os.Getenv), "config file")
+	cfgPath := flag.String("config", configpkg.DefaultConfigPath(os.Getenv), "config file")
 	printPassword := flag.Bool("print-password", false, "print the login password and exit")
 	checkConfig := flag.Bool("check-config", false, "check the config and the profile beside it, print ok or each problem, and exit")
 	printConfig := flag.Bool("print-config", false, "print every setting in effect as JSON, each with where it comes from, and exit")
@@ -44,7 +53,7 @@ func main() {
 	case *printPrompt != "":
 		os.Exit(runPrintPrompt(*cfgPath, *printPrompt, os.Stdout))
 	}
-	cfg, err := loadConfig(*cfgPath)
+	cfg, err := configpkg.LoadConfig(*cfgPath)
 	if err != nil {
 		slog.Error("cannot load config", "error", err)
 		os.Exit(1)
@@ -54,23 +63,23 @@ func main() {
 		return
 	}
 	logProfile(cfg)
-	cfg.settleTmuxSocket(tmuxServerAnswers)
-	probeTools(cfg, cfg.cliEnvironment(os.Getenv), probeWait)
+	cfg.SettleTmuxSocket(terminal.TmuxServerAnswers)
+	serverpkg.ProbeTools(cfg, cfg.CLIEnvironment(os.Getenv), serverpkg.ProbeWait)
 	goroot, modcache := goEnv()
-	s := &server{cfg: cfg, projects: map[string]*project{}, readRoots: []string{goroot, modcache}}
+	s := &serverpkg.Server{Cfg: cfg, Projects: map[string]*serverpkg.Project{}, ReadRoots: []string{goroot, modcache}}
 	for _, p := range cfg.Projects {
-		s.projects[p.ID] = newProject(p, s)
+		s.Projects[p.ID] = serverpkg.NewProject(p, s)
 	}
-	s.discover()
-	go s.discoverLoop()
-	go s.reaper()
+	s.Discover()
+	go s.DiscoverLoop()
+	go s.Reaper()
 	mux := http.NewServeMux()
-	s.routes(mux, http.FileServerFS(web.FS))
+	s.Routes(mux, http.FileServerFS(web.FS))
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		slog.Info("listening", "addr", cfg.Listen, "config", *cfgPath)
-		if err := http.ListenAndServe(cfg.Listen, s.handler(mux)); err != nil {
+		if err := http.ListenAndServe(cfg.Listen, s.Handler(mux)); err != nil {
 			slog.Error("server failed", "error", err)
 			os.Exit(1)
 		}
@@ -79,23 +88,23 @@ func main() {
 	// signal does not reach: they end before Workbench does. tmux and its sessions live on.
 	sig := <-stop
 	slog.Info("stopping", "signal", sig.String())
-	s.stopFeatures(time.Now().Add(stopWait))
+	s.StopFeatures(time.Now().Add(stopWait))
 }
 
 // logProfile says which profile the start read, if any.
-func logProfile(c *config) {
-	if c.profileFile == "" {
-		slog.Info("no profile", "folder", c.profileAt)
+func logProfile(c *configpkg.Config) {
+	if c.ProfileFile == "" {
+		slog.Info("no profile", "folder", c.ProfileAt)
 		return
 	}
-	slog.Info("profile", "file", c.profileFile)
+	slog.Info("profile", "file", c.ProfileFile)
 }
 
 // runCheckConfig is -check-config: it reads the config and the profile as a start does, writing
-// nothing, and prints ok, or each problem on a line of its own and exits 1; then what checkReports
+// nothing, and prints ok, or each problem on a line of its own and exits 1; then what CheckReports
 // say of the settings.
 func runCheckConfig(path string, out io.Writer) int {
-	problems, err := checkProblems(path)
+	problems, err := configpkg.CheckProblems(path)
 	if err != nil {
 		problems = []string{err.Error()}
 	}
@@ -109,8 +118,8 @@ func runCheckConfig(path string, out io.Writer) int {
 	if err != nil {
 		return code
 	}
-	if c, cerr := readConfig(path); cerr == nil {
-		for _, report := range checkReports {
+	if c, cerr := configpkg.ReadConfig(path); cerr == nil {
+		for _, report := range agentrun.CheckReports {
 			if lines := report(c); len(lines) > 0 {
 				fmt.Fprintln(out, strings.Join(lines, "\n"))
 			}
@@ -121,13 +130,13 @@ func runCheckConfig(path string, out io.Writer) int {
 
 // runPrintConfig is -print-config: every setting in effect as JSON, after the start probe.
 func runPrintConfig(path string, out io.Writer) int {
-	c, err := readConfig(path)
+	c, err := configpkg.ReadConfig(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	probeTools(c, c.cliEnvironment(os.Getenv), probeWait)
-	data, err := printedConfigJSON(c)
+	serverpkg.ProbeTools(c, c.CLIEnvironment(os.Getenv), serverpkg.ProbeWait)
+	data, err := serverpkg.PrintedConfigJSON(c)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -139,14 +148,14 @@ func runPrintConfig(path string, out io.Writer) int {
 // runPrintPrompt is -print-prompt OP: the message Workbench types for the operation, as the config
 // words it, the values of each call as tokens.
 func runPrintPrompt(path, op string, out io.Writer) int {
-	c, err := readConfig(path)
+	c, err := configpkg.ReadConfig(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	c.binary, _ = os.Executable()
-	probeTools(c, c.cliEnvironment(os.Getenv), probeWait)
-	text, err := c.printPrompt(op)
+	c.Binary, _ = os.Executable()
+	serverpkg.ProbeTools(c, c.CLIEnvironment(os.Getenv), serverpkg.ProbeWait)
+	text, err := c.PrintPrompt(op)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

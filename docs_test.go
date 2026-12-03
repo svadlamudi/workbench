@@ -4,20 +4,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/svadlamudi/workbench/internal/config"
+	"github.com/svadlamudi/workbench/internal/testkit"
 )
 
 // configuration.md quotes the built-in rounds that hand their protocol to the ticket operation's skill
 // in the words Workbench types them, so that a skill's author knows what the skill is handed.
 func TestDocsQuoteTheDeferredRounds(t *testing.T) {
-	c := exampleConfig(t)
-	pr, err := c.prFeedbackMessage("PROJ-123", 2, "<path>", "3 comments", "api#7 and web#9")
+	c := config.ExampleConfig(t)
+	pr, err := c.PRFeedbackMessage("PROJ-123", 2, "<path>", "3 comments", "api#7 and web#9")
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := readText(t, "docs/configuration.md")
+	doc := testkit.ReadText(t, "docs/configuration.md")
 	for _, msg := range []string{
-		deferredReviewRound("/ticket", "PROJ-123", "2", "<path>", feedbackAsk{}),
-		deferredReviewRound("/ticket", "PROJ-123", "2", "<path>", feedbackAsk{Early: true}),
+		config.DeferredReviewRound("/ticket", "PROJ-123", "2", "<path>", config.FeedbackAsk{}),
+		config.DeferredReviewRound("/ticket", "PROJ-123", "2", "<path>", config.FeedbackAsk{Early: true}),
 		pr,
 	} {
 		if !strings.Contains(doc, "`"+msg+"`") {
@@ -29,10 +32,10 @@ func TestDocsQuoteTheDeferredRounds(t *testing.T) {
 // configuration.md's summary of the built-in ticket prompt says what the prompt makes of the review
 // effort's line, as the prompt's step 4 does.
 func TestDocsSayWhatTheBuiltinTicketMakesOfAReviewEffort(t *testing.T) {
-	doc := readText(t, "docs/configuration.md")
+	doc := testkit.ReadText(t, "docs/configuration.md")
 	_, summary, ok := strings.Cut(doc, "\n- **`ticket`**:")
 	summary, _, _ = strings.Cut(summary, "\n")
-	want := "a `" + reviewLine("<level>") + "` line after the steps says how thoroughly to review the change before the hand-off"
+	want := "a `" + config.ReviewLine("<level>") + "` line after the steps says how thoroughly to review the change before the hand-off"
 	if !ok || !strings.Contains(summary, want) {
 		t.Errorf("configuration.md's summary of the built-in ticket prompt does not say %q:\n%s", want, summary)
 	}
@@ -41,7 +44,7 @@ func TestDocsSayWhatTheBuiltinTicketMakesOfAReviewEffort(t *testing.T) {
 // The README never sends a contributor to `make hooks` without the deny-list it needs: its hook fails
 // closed, and without one refuses every push.
 func TestReadmeHooksNeedADenyList(t *testing.T) {
-	for i, line := range strings.Split(readText(t, "README.md"), "\n") {
+	for i, line := range strings.Split(testkit.ReadText(t, "README.md"), "\n") {
 		if strings.Contains(line, "make hooks") && !strings.Contains(line, "deny-list") {
 			t.Errorf("README.md:%d sends you to make hooks without naming the deny-list it needs: %s", i+1, line)
 		}
@@ -51,7 +54,7 @@ func TestReadmeHooksNeedADenyList(t *testing.T) {
 // make install checks the config and the profile with the new binary before it starts the service,
 // and says the service runs only once systemd, or launchd on macOS, says so.
 func TestMakeInstallChecksTheConfig(t *testing.T) {
-	makefile := strings.Split(readText(t, "Makefile"), "\n")
+	makefile := strings.Split(testkit.ReadText(t, "Makefile"), "\n")
 	recipe := func(head string, body func(string) bool, end func(string) bool) (lines []string) {
 		in := false
 		for _, line := range makefile {
@@ -96,7 +99,7 @@ func TestMakeInstallChecksTheConfig(t *testing.T) {
 // contracts.md tells a ticket tool's author that Workbench passes the tool none of its folders, which
 // the tool's own settings name, and what of the ledger `space` records.
 func TestContractsSayTheToolKeepsItsOwnSettings(t *testing.T) {
-	doc := readText(t, "docs/contracts.md")
+	doc := testkit.ReadText(t, "docs/contracts.md")
 	runs := doc[strings.Index(doc, "### How Workbench runs it"):strings.Index(doc, "### The commands Workbench runs")]
 	for _, want := range []string{"**With none of its settings.**", "`tickets_dir`", "`spaces_dir`", "`clones_dir`", "`docs_dir`"} {
 		if !strings.Contains(runs, want) {
