@@ -1131,17 +1131,26 @@ test('names a ticket\'s docs by what follows its key', () => {
 
 const {
   isNoTicketKey, isNoTicket, hasLive, noTicketSlug, noTicketKey, boardKeys, criteriaLines, criterionId, noTicketProblem, localRequest,
-  drawerTabs, drawerTab, briefPath, briefOf, plansOf, briefTitle, statusAfterLaunch, NO_TICKET_LIMITS,
+  drawerTabs, drawerTab, briefPath, briefOf, plansOf, briefTitle, briefOptions, briefFields, NO_TICKET_LIMITS,
 } = require('../web/dashutil.js');
 
-test('knows a todo or parked item moved to research once its session started', () => {
-  assert.strictEqual(statusAfterLaunch('parked', { started: true, name: 'nt-x-1' }), 'research', 'the server moved it');
-  assert.strictEqual(statusAfterLaunch('todo', { started: true, name: 'nt-x-1' }), 'research', 'out of To Do too');
-  assert.strictEqual(statusAfterLaunch('todo', { existing: true, name: 'nt-x-1' }), 'todo');
-  assert.strictEqual(statusAfterLaunch('parked', { started: true, error: 'ticket set nt-x status research failed: boom' }), 'parked', 'the move failed');
-  assert.strictEqual(statusAfterLaunch('parked', { existing: true, name: 'nt-x-1' }), 'parked', 'a session ran already: nothing moved');
-  assert.strictEqual(statusAfterLaunch('research', { started: true }), 'research');
-  assert.strictEqual(statusAfterLaunch('parked', null), 'parked');
+test('reads back what a brief was made of, as local.go writes one', () => {
+  const md = '# Fix the copy\n\nKey: nt-fix (no Jira ticket)\n\n## Acceptance criteria\n\n- R-01: it reads well\n- R-02: no typos: none\n\n## Guidance\n\nLook at the footer.\n\n### Notes\n\nAnd the header.\n\n## Options\n\n- Model: opus\n';
+  assert.deepStrictEqual(briefFields(md), { title: 'Fix the copy', criteria: ['it reads well', 'no typos: none'], guidance: 'Look at the footer.\n\n### Notes\n\nAnd the header.' });
+  assert.deepStrictEqual(briefFields('# Bare\n\nKey: nt-bare (no Jira ticket)\n\n## Acceptance criteria\n\n## Guidance\n'), { title: 'Bare', criteria: [], guidance: '' }, 'none given');
+  assert.deepStrictEqual(briefFields('## Guidance\n\n```\n## Options\n```\n\n## Options\n\n- Effort: low\n'), { title: '', criteria: [], guidance: '```\n## Options\n```' }, 'up to the last Options');
+  assert.deepStrictEqual(briefFields(undefined), { title: '', criteria: [], guidance: '' });
+});
+
+test('reads the options a brief starts its item with, as local.go does', () => {
+  const brief = opts => `# Fix the copy\n\nKey: nt-fix\n\n## Acceptance criteria\n\n- R-01: it reads well\n\n## Options\n\n${opts}\n`;
+  assert.deepStrictEqual(briefOptions(brief('- Model: opus\n- Effort: high\n- Review effort: max')), { model: 'opus', effort: 'high', review: 'max' });
+  assert.deepStrictEqual(briefOptions(brief('- Model: `claude-opus-5-5[1m]`\n- Effort: XHigh')), { model: 'claude-opus-5-5[1m]', effort: 'xhigh', review: '' }, 'backticks go, case folds');
+  assert.deepStrictEqual(briefOptions(brief('- Model: not a model!\n- Effort: huge\n- Review effort: extreme')), { model: '', effort: '', review: '' }, 'values claude refuses');
+  assert.deepStrictEqual(briefOptions(brief('- Effort: low') + '\n## Notes\n\n- Model: sonnet\n'), { model: '', effort: 'low', review: '' }, 'the section ends at the next heading');
+  assert.deepStrictEqual(briefOptions('## Options\n\n- Model: haiku\n\n## Options\n\n- Effort: max\n'), { model: '', effort: 'max', review: '' }, 'the last Options section');
+  assert.deepStrictEqual(briefOptions('# Fix the copy\n'), { model: '', effort: '', review: '' });
+  assert.deepStrictEqual(briefOptions(undefined), { model: '', effort: '', review: '' });
 });
 
 test('keeps a no-ticket item\'s key as it is, never as a Jira key', () => {

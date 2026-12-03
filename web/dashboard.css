@@ -702,6 +702,8 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 .cu-row[data-state="cleaned"] .cu-plan { color: var(--ok-text); font-family: var(--ui-font); }
 .cu-row[data-state="failed"] .cu-plan { color: var(--err); font-family: var(--ui-font); }
 .cu-row[data-state="blocked"] .cu-key, .cu-row[data-state="blocked"] .cu-title { opacity: .7; }
+.cu-force { display: flex; align-items: center; gap: 6px; width: max-content; margin-top: 2px; color: var(--text); font-size: 12px; cursor: pointer; }
+.dash-clean .form .cu-row .cu-force input { margin: 0; accent-color: var(--err); }
 
 /* ---- New Ticket Session dialog */
 .dash-new .form { overflow: auto; }

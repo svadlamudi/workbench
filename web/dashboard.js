@@ -1454,14 +1454,14 @@
 
   // openTicket shows a ticket's workspace tab: its space when it exists, else a tab waiting for the space
   // a live session of the ticket creates. With no session to create it, an active ticket offers to start
-  // one, and a no-ticket item waiting in the to-do lane or Parked starts at once, as a drop on Research
-  // starts it (dashutil.launchLane); a finished ticket without a space has nothing to show.
+  // one in the New Ticket Session dialog, which moves a no-ticket item waiting in the to-do lane or
+  // Parked to Research (dashutil.launchLane); a finished ticket without a space has nothing to show.
   function openTicket(t) {
-    const path = t.space && t.space.path, lane = dashutil.launchLane(t);
+    const path = t.space && t.space.path;
     switch (dashutil.openAction(t)) {
       case 'open': openPath(path); break;
       case 'wait': if (CB.ws) CB.ws.openTicket(t.key, path); else openPath(path); break;
-      case 'start': if (lane) launch(t.key, lane); else newTicketSession(t.key); break;
+      case 'start': newTicketSession(t.key); break;
       default: toast(`${t.key} has no workspace on disk`);
     }
   }
@@ -2952,8 +2952,12 @@
   // brief, and its session starts the same way unless it is to wait in the to-do lane. Both sides take
   // the review effort, Auto whenever the dialog opens. The side last used comes back, but a ticket to
   // start (prefill) opens the Jira ticket side. fill, the Agent tab's proposal, picks the side (mode jira
-  // or local) and fills in its fields: {title, acs, guidance, model, effort, review, extra, start}.
-  // Without a ticket tool the dialog has the Jira ticket side alone.
+  // or local) and fills in its fields: {title, acs, guidance, model, effort, review, extra, start}; a drop
+  // of a no-ticket item gives the lane it lands on, which the item moves to once its session runs. A
+  // no-ticket item of the board to start opens the No ticket side on its brief, which stays as
+  // written: its title, criteria and guidance shown read-only, its options filled in when fill names
+  // none, and Start starting its session as the Jira ticket side does. Without a ticket tool the
+  // dialog has the Jira ticket side alone.
   function newTicketSession(prefill = '', fill = null) {
     closeHelp();
     document.querySelector('.modal.dash-new')?.remove();
@@ -2995,12 +2999,15 @@
     for (const [box, kind] of [[ntGuide, 'guidance'], [extra, 'instructions']]) CB.attach?.textarea(box, { kind });
     const modes = $('.dn-mode', m);
     const review = reviewPicker($('.dn-review', m), () => update());
-    let mode = fill && fill.mode ? (fill.mode === 'local' ? 'local' : 'jira') : !prefill && store.get('board.newMode', 'jira') === 'local' ? 'local' : 'jira';
+    // item is the no-ticket item of the board to start, whose brief the No ticket side shows
+    const item = dashutil.isNoTicketKey(prefill) && ticket(prefill) && sides.some(([id]) => id === 'local') ? prefill : '';
+    let mode = item ? 'local' : fill && fill.mode ? (fill.mode === 'local' ? 'local' : 'jira') : !prefill && store.get('board.newMode', 'jira') === 'local' ? 'local' : 'jira';
     if (!sides.some(([id]) => id === mode)) mode = 'jira';
     let conflict = null; // {key, name, detail} of a dead session a Start ran into (409)
     let dead = null;     // the dead session Start replaces, for the key typed
-    const dirty = () => tk.value.trim() !== String(prefill || '').trim() || !!model.value.trim() || !!effort.value || review.value() !== 'auto' ||
-      !!extra.value.trim() || !!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim();
+    let preset = { model: '', effort: '', review: 'auto' }; // the options a no-ticket item's brief filled in
+    const dirty = () => tk.value.trim() !== String(prefill || '').trim() || model.value.trim() !== preset.model || effort.value !== preset.effort || review.value() !== preset.review ||
+      !!extra.value.trim() || (!item && (!!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim()));
     const close = () => { m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; };
     const cancel = () => { close(); keepFocus(opener); };
     // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was typed.
@@ -3015,16 +3022,18 @@
       }
       cancel();
     };
+    // startKey is the ticket Start starts: the item on its No ticket side, else the key typed.
+    const startKey = () => (item && mode === 'local' ? item : dashutil.parseTicketKey(tk.value));
     const update = () => {
-      const key = dashutil.parseTicketKey(tk.value);
+      const key = startKey();
       dead = key ? dashutil.deadPane(data, key) || (conflict && conflict.key === key ? conflict : null) : null;
       hint.innerHTML = ticketHint(key, extra.value, dead, review.value());
       const criteria = dashutil.criteriaLines(ntAcs.value);
-      ntHint.innerHTML = localHint(ntTitle.value, ntStart.checked, review.value());
+      ntHint.innerHTML = item ? ticketHint(item, '', dead, review.value()) : localHint(ntTitle.value, ntStart.checked, review.value());
       ntPreview.innerHTML = criteriaPreview(criteria);
       ntBox.classList.toggle('hidden', !criteria.length);
       ntNote.textContent = ntStart.checked ? '' : `it waits in ${P.laneName(TODO)} until you start it`;
-      ok.textContent = mode === 'local' ? (ntStart.checked ? 'Start Session' : `Add to ${P.laneName(TODO)}`) : dead ? 'Replace Session' : 'Start Session';
+      ok.textContent = mode === 'local' && !item ? (ntStart.checked ? 'Start Session' : `Add to ${P.laneName(TODO)}`) : dead ? 'Replace Session' : 'Start Session';
     };
     const warnModel = () => {
       const note = dashutil.modelNote(model.value);
@@ -3091,16 +3100,17 @@
     }
 
     async function submit() {
-      if (mode === 'local') { submitLocal(); return; }
+      if (mode === 'local' && !item) { submitLocal(); return; }
       err.textContent = '';
-      const key = dashutil.parseTicketKey(tk.value), mdl = model.value.trim();
+      const key = startKey(), mdl = model.value.trim(), more = mode === 'local' ? '' : extra.value.trim();
       if (!key) { err.textContent = `Enter a ticket key such as ${P.get().examples.issueKey}, or a Jira link`; tk.focus(); return; }
       if (mdl && !dashutil.validModel(mdl)) { err.textContent = 'A model is an alias such as opus, or a full model name'; model.focus(); return; }
-      const replace = !!dead, lane = dashutil.launchLane(ticket(key));
+      const t = ticket(key), replace = !!dead;
+      const lane = fill && fill.lane && key === prefill && t ? fill.lane : dashutil.launchLane(t);
       ok.disabled = true;
       keepTitles(key, summaryOf(key));
       try {
-        const res = await startTicket(key, mdl, effort.value, extra.value.trim(), replace, review.value());
+        const res = await startTicket(key, mdl, effort.value, more, replace, review.value());
         if (res.dead) { // its session died meanwhile: keep everything typed and offer Replace
           conflict = { key, name: res.name, detail: 'exited' };
           update();
@@ -3110,9 +3120,9 @@
         }
         close();
         showStarted(key, res, replace);
-        // a no-ticket item waiting in the to-do lane or Parked leaves it once its session runs, as its
-        // launch from the board moves it
-        if (lane && !res.existing) moveTo(key, lane);
+        // a no-ticket item waiting in the to-do lane or Parked leaves it once its session runs, for the
+        // lane it was dropped on
+        if (lane && !res.existing && t.status !== lane) moveTo(key, lane);
       } catch (e) {
         err.textContent = e.message;
         ok.disabled = false;
@@ -3130,9 +3140,41 @@
       ntGuide.value = fill.guidance || '';
       ntStart.checked = fill.start !== false;
     }
+    if (item) {
+      ntTitle.value = ticket(item).title || '';
+      for (const x of [ntTitle, ntAcs, ntGuide]) { x.readOnly = true; x.title = `${item}'s brief stays as written`; }
+      ntStart.checked = true;
+      ntStart.closest('.ds-check').classList.add('hidden');
+    }
     setMode(mode);
     warnModel();
-    (mode === 'local' ? ntTitle : tk).focus();
+    (item ? ok : mode === 'local' ? ntTitle : tk).focus();
+    const optsGiven = !!(fill && (fill.model || fill.effort || fill.review));
+    if (dashutil.isNoTicketKey(prefill) && (item || !optsGiven)) fillFromBrief();
+
+    // fillFromBrief shows the item's brief on the No ticket side, and fills in the model, effort and
+    // review effort it names, as POST /api/sessions/local starts it with, unless fill named options or
+    // something was typed meanwhile.
+    async function fillFromBrief() {
+      const docs = await fetchDocs(prefill);
+      if (!m.isConnected) return;
+      const md = (dashutil.briefOf(docs && docs.value, prefill) || {}).markdown;
+      if (item && md) {
+        const f = dashutil.briefFields(md);
+        ntTitle.value = f.title || ntTitle.value;
+        ntAcs.value = f.criteria.join('\n');
+        ntGuide.value = f.guidance;
+      }
+      if (!optsGiven && !dirty()) {
+        const o = dashutil.briefOptions(md);
+        model.value = o.model;
+        effort.value = o.effort;
+        review.set(o.review);
+        preset = { model: o.model, effort: o.effort, review: review.value() };
+        warnModel();
+      }
+      update();
+    }
   }
 
   // ticketHint says what Start will do with the key, and warns when the ticket's session died (Start
@@ -3264,39 +3306,6 @@
       setTimeout(render, FLASH + 50);
       setTimeout(() => { const c = secsEl && secsEl.querySelector(`.bcard[data-id="${CSS.escape('t:' + key)}"]`); if (c) bringIntoView(c); }, 0);
     }
-  }
-
-  // launch starts a no-ticket item's session from the board, as a drop on Research or Implementing
-  // does, and then moves the item there; the card waits in that lane, dimmed, and the session shows
-  // beside the board. An exited session of the item goes to the New Ticket Session dialog, whose
-  // Replace restarts it.
-  async function launch(key, status) {
-    const t = ticket(key);
-    if (!t) return;
-    moves.set(key, { status, until: Date.now() + MOVE_WAIT });
-    render();
-    let res;
-    try { res = await startLocal({ key, start: true }); } catch (e) {
-      moves.delete(key);
-      toast(`Cannot start ${key}: ${e.message}`, 6000);
-      render();
-      return;
-    }
-    if (res.dead) { moves.delete(key); render(); newTicketSession(key); return; }
-    const name = res.name || '', began = res.existing ? `${key} already has a session` : `Started ${key}`;
-    if (CB.ws && res.workspace) CB.ws.open(res.workspace, { activate: false });
-    showSession(name, res.workspace);
-    const now = dashutil.statusAfterLaunch(t.status, res);
-    if (now === status) { toast(now === t.status ? began : `${began}; it moved to ${P.statusLabel(status)}`); poll(); return; }
-    const r = await post('tickets/status', { key, status }).catch(failed);
-    if (!r.ok || (r.json && r.json.ok === false)) {
-      moves.delete(key);
-      toast(`${began}, but cannot move it to ${P.statusLabel(status)}: ${said(r)}`, 8000);
-      render();
-      return;
-    }
-    toast(`${began}; it moved to ${P.statusLabel(status)}`);
-    poll();
   }
 
   // ---- the keyboard
@@ -3703,7 +3712,7 @@
     if (rule.refuse) toast(`${card.key}: ${rule.refuse}`, 5000);
     else if (rule.act === 'start') startDialog(card.key);
     else if (rule.act === dashutil.TRACK) trackIssue(card.key, rule.status);
-    else if (rule.act === 'launch') launch(card.key, rule.status);
+    else if (rule.act === 'launch') newTicketSession(card.key, { lane: rule.status });
     else if (rule.act === 'status') moveTo(card.key, rule.status);
     else if (rule.act === 'done') markDone(card.key);
     else if (rule.act === 'merge') moveClean(card.key);

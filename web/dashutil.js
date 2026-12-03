@@ -692,8 +692,8 @@ Object.assign(dashutil, (() => {
   // onto a working lane: the start dialog), {act: 'track', status} (one of your to-do issues Jira has
   // in progress onto Awaiting review or the review lane: Track on board, with no session; refused for
   // one Jira has in its To Do category, which a working lane starts), {act: 'launch', status} (a todo,
-  // parked or research no-ticket item without a live session onto Research or Implementing: its
-  // session starts, and it moves there), {act: 'status', status} (the ticket tool's set), {act:
+  // parked or research no-ticket item without a live session onto Research or Implementing: the New
+  // Ticket Session dialog, whose start moves it there), {act: 'status', status} (the ticket tool's set), {act:
   // 'done'} (mark done and clean up), {act: 'submit'} (an awaiting-review ticket onto the review
   // lane: commit and open draft PRs, which a bare one, with no session to do it, is moved for
   // instead), {act: 'todo'} (a ticket onto the to-do lane: the dialog sending it back there, or a toast
@@ -1004,7 +1004,7 @@ Object.assign(dashutil, (() => {
 // whose brief (<key>-brief.md in the docs dir: title, acceptance criteria R-01…, guidance) stands in
 // for the issue. The New Ticket Session dialog creates them through POST /api/sessions/local.
 Object.assign(dashutil, (() => {
-  const { TODO, isNoTicket, isNoTicketKey, validModel, hasLive, REVIEW_EFFORTS } = dashutil;
+  const { TODO, isNoTicket, isNoTicketKey, validModel, hasLive, EFFORTS, REVIEW_EFFORTS } = dashutil;
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
   const list = v => (Array.isArray(v) ? v : []);
   // The statuses of a no-ticket item waiting for its session, which moves it to research once it starts.
@@ -1127,14 +1127,28 @@ Object.assign(dashutil, (() => {
   // plansOf is a ticket's plans; a no-ticket item's brief, should the server list it, is not one.
   const plansOf = (docs, key) => list(docs && docs.plans).filter(p => p && !(isNoTicketKey(key) && p.name === briefName(key)));
 
-  // statusAfterLaunch is the status of a no-ticket item once POST /api/sessions/local {key, start}
-  // answered res: a todo or parked item whose session started moved to research there.
-  const statusAfterLaunch = (status, res) => (WAITING.includes(status) && res && res.started && !res.error ? LAUNCH_LANE : status);
+  // briefOptions is the model, effort and review effort a brief's last ## Options section names, as
+  // local.go's briefOptions reads them: '' for each it leaves out or names a value claude would refuse.
+  function briefOptions(md) {
+    const opts = { model: '', effort: '', review: '' };
+    const lines = String(md || '').split('\n'), start = lines.map(l => l.trim()).lastIndexOf('## Options');
+    if (start < 0) return opts;
+    for (const line of lines.slice(start + 1)) {
+      if (line.startsWith('#')) break;
+      const m = /^(?:- )?([^:]*):(.*)$/.exec(line.trim());
+      if (!m) continue;
+      const name = m[1].trim().toLowerCase(), value = m[2].trim().replace(/^`+|`+$/g, '');
+      if (name === 'model' && validModel(value)) opts.model = value;
+      else if (name === 'effort' && EFFORTS.includes(value.toLowerCase())) opts.effort = value.toLowerCase();
+      else if (name === 'review effort' && REVIEW_EFFORTS.includes(value.toLowerCase())) opts.review = value.toLowerCase();
+    }
+    return opts;
+  }
 
-  // launchLane is the lane starting a ticket's session (opening its card with nothing to open, or Start
-  // Session…) launches it onto, as a drop there does: Research for a no-ticket item waiting in the to-do
-  // lane or Parked with no live session, which its launch moves out of there while a ticket tool does;
-  // '' for a ticket whose session the New Ticket Session dialog starts.
+  // launchLane is the lane the New Ticket Session dialog moves a ticket to once it started its
+  // session, opened on a card with nothing to open or by Start Session…: Research for a no-ticket item
+  // waiting in the to-do lane or Parked with no live session, while a ticket tool moves it; '' for a
+  // ticket whose session starts where it is.
   const launchLane = t => (P.feature('ticketTool') && isNoTicket(t) && WAITING.includes(t.status) && !hasLive(t) ? LAUNCH_LANE : '');
 
   // briefTitle is a brief's title, its first '# ' heading; '' when it has none.
@@ -1143,10 +1157,21 @@ Object.assign(dashutil, (() => {
     return m ? m[1].trim() : '';
   }
 
+  // briefFields is what a brief, as local.go's briefMarkdown writes one, was made of: its title, its
+  // acceptance criteria without their R-xx labels, and its guidance, up to its last ## Options.
+  function briefFields(md) {
+    const lines = String(md || '').split(/\r\n|\r|\n/), at = h => lines.findIndex(l => l.trim() === h);
+    const acs = at('## Acceptance criteria'), guide = at('## Guidance'), opts = lines.map(l => l.trim()).lastIndexOf('## Options');
+    const criteria = acs < 0 ? [] : lines.slice(acs + 1, guide > acs ? guide : undefined)
+      .map(l => /^- R-\d+:\s*(.*)$/.exec(l.trim())).filter(Boolean).map(m => m[1]);
+    const guidance = guide < 0 ? '' : lines.slice(guide + 1, opts > guide ? opts : undefined).join('\n').replace(/^\s*\n/, '').trimEnd();
+    return { title: briefTitle(md), criteria, guidance };
+  }
+
   return {
     NO_TICKET_LIMITS: { title: MAX_TITLE, criteria: MAX_CRITERIA, criterion: MAX_CRITERION, guidance: MAX_GUIDANCE },
     noTicketSlug, noTicketKey, boardKeys, criteriaLines, criterionId, noTicketProblem, localRequest, drawerTabs, drawerTab,
-    briefPath, briefOf, plansOf, briefTitle, statusAfterLaunch, launchLane,
+    briefPath, briefOf, plansOf, briefTitle, briefOptions, briefFields, launchLane,
   };
 })());
 

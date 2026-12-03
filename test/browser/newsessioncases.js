@@ -12,7 +12,11 @@
 // Agent tab's fill picks its stop; Start Ticket Session has the row too, a pick other than Auto making
 // a click beside it ask, its level going to POST /api/jira/start; the starts the Agent tab's cards
 // apply (CB.dash.startSession and createItem) send the level to each route, Auto none; and a start
-// whose session died opens New Ticket Session filled in with its options, which Replace sends. It
+// whose session died opens New Ticket Session filled in with its options, which Replace sends; a drop
+// of a no-ticket item waiting in To Do on a working lane opens New Ticket Session for it on the No
+// ticket side, its brief's title, criteria and guidance read-only and its options filled in, starting
+// nothing, whose Start opens its workspace and terminal, leaving the
+// board, and moves it to the lane it was dropped on. It
 // writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
@@ -249,9 +253,47 @@
     await until(() => !dialog());
   }
 
+  // ---- a no-ticket item dropped on a working lane opens New Ticket Session, its brief's options filled in
+  async function ntDrop() {
+    await board();
+    const card = $('.bcard[data-id="t:nt-tidy-docs"]');
+    const to = $(`.ep-col[data-sec="${CSS.escape(card.closest('.ep-col').dataset.sec)}"][data-lane="implementing"]`);
+    const dt = new DataTransfer();
+    const shown = [], opened = [];
+    CB.term = { size: () => ({ cols: 120, rows: 32 }), show: (name, opts) => shown.push([name, !!(opts && opts.keepDashboard)]) };
+    CB.ws = { openTicket: (key, path) => opened.push([key, path]), open() {} };
+    POSTS.length = 0;
+    card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await sleep(30);
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await until(() => dialog() && $('.model', dialog()).value);
+    check('the drop opens New Ticket Session for the item and starts nothing', [!!dialog(), $('.tk', dialog()).value, POSTS.length], [true, 'nt-tidy-docs', 0]);
+    check('on the No ticket side', $('[data-mode="local"]', dialog()).getAttribute('aria-checked'), 'true');
+    check('showing its brief\'s title, criteria and guidance, read-only, and no Start a session now',
+      [...['.nt-title', '.nt-acs', '.nt-guide'].map(s => [$(s, dialog()).value, $(s, dialog()).readOnly]), !!$('.nt-start', dialog()).getClientRects().length],
+      [['Tidy the docs', true], ['no dead links\none style', true], ['Start with the README.', true], false]);
+    check('its Start button reads Start Session', $('.ok', dialog()).textContent, 'Start Session');
+    check('filled in with its brief\'s model, effort and review effort', [$('.model', dialog()).value, $('.effort', dialog()).value, picked().checked], ['sonnet', 'high', ['light']]);
+    const asked = ASKED.length;
+    $('#modalBack').click();
+    check('the brief\'s options are no typing: a click beside it closes it at once', [ASKED.length - asked, !!dialog()], [0, false]);
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); // no drag: nothing
+    card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await sleep(30);
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await until(() => dialog() && $('.model', dialog()).value);
+    $('.ok', dialog()).click();
+    await until(() => posted('tickets/status').length);
+    check('its Start starts the session with them', posted('sessions/ticket').map(b => [b.ticket, b.model, b.effort, b.review]), [['nt-tidy-docs', 'sonnet', 'high', 'light']]);
+    check('and opens its workspace and terminal, leaving the board', [opened, shown], [[['nt-tidy-docs', '/ws/nt-tidy-docs']], [['nt-tidy-docs-1', false]]]);
+    check('then moves it to the lane it was dropped on', posted('tickets/status').map(b => [b.key, b.status]), [['nt-tidy-docs', 'implementing']]);
+    delete CB.term;
+    delete CB.ws;
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart]) {
+    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart, ntDrop]) {
       OUT.phase = phase.name;
       await phase();
       write();

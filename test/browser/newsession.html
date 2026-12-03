@@ -49,17 +49,22 @@ window.CB = {
   chords: [], help: [],
 };
 
-// GET /api/dashboard: PROJ-5 in progress, no session, and PROJ-11 to do in Jira.
+// GET /api/dashboard: PROJ-5 in progress, no session, nt-tidy-docs waiting in To Do, and PROJ-11 to
+// do in Jira; GET /api/tickets/docs: nt-tidy-docs's brief, naming its options.
 const ago = min => new Date(Date.now() - min * 60000).toISOString();
 window.DASHBOARD = {
   generatedAt: ago(0), refreshEvery: 0, epics: [], sessions: [], untracked: { checked: ago(2), issues: [] },
   todo: { ok: true, checked: ago(2), issues: [{ key: 'PROJ-11', summary: 'Ship the invoices', type: 'Task', status: 'To Do', category: 'new', url: 'https://example.atlassian.net/browse/PROJ-11' }] },
   tickets: [{ key: 'PROJ-5', title: 'Export invoices as CSV', status: 'implementing', column: 'in-progress', started: '2026-10-20', updated: ago(30),
     refreshed: ago(12), lastActivity: ago(30), jira: { status: 'In Progress', category: 'indeterminate', checked: ago(12) }, jiraUrl: 'https://example.atlassian.net/browse/PROJ-5',
+    repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, local: { space: false, worktrees: [], branches: [] } },
+  { key: 'nt-tidy-docs', title: 'Tidy the docs', status: 'todo', column: 'todo', noTicket: true, started: '2026-10-21', updated: ago(40), lastActivity: ago(40),
     repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, local: { space: false, worktrees: [], branches: [] } }],
 };
+const BRIEF = '# Tidy the docs\n\nKey: nt-tidy-docs (no Jira ticket)\n\n## Acceptance criteria\n\n- R-01: no dead links\n- R-02: one style\n\n## Guidance\n\nStart with the README.\n\n## Options\n\n- Model: sonnet\n- Effort: high\n- Review effort: light\n';
 async function api(path) {
   if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  if (path === 'tickets/docs') return { brief: { name: 'nt-tidy-docs-brief.md', markdown: BRIEF }, plans: [] };
   throw new Error('no route ' + path);
 }
 
