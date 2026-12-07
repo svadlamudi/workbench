@@ -25,7 +25,7 @@ The session runs in tmux, in the ticket's workspace: a worktree of each repo on 
 
 [![The ticket's workspace: the Workspaces list, the api worktree in the project tree, export.go open, and a shell with the branch, origin/main three commits ahead and the diff's stat](../workspace.png)](../workspace.png)
 
-[![The workspace with the Env tab: a sandbox, masked logins and Open & Copy Password](../env.png)](../env.png)
+[![The workspace with the Env tab: a sandbox, masked logins and Sign in](../env.png)](../env.png)
 
 No-ticket work goes the same way: **New no-ticket item…** keys it `nt-<slug>`, with a brief in place of the Jira issue.
 

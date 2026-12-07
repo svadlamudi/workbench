@@ -25,7 +25,8 @@
     term: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 6l2 2-2 2M8.5 10.5h3"/>', 12),
     eye: svg('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>', 12),
     eyeOff: svg('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/>', 12),
-    key: svg('<circle cx="5" cy="10.5" r="2.8"/><path d="M7 8.5l6-6M11 4.5l1.8 1.8M9.5 6l1.4 1.4"/>', 12),
+    check: svg('<path d="M3 8.5l3.2 3L13 4.5"/>', 12),
+    chevron: svg('<path d="M6 4l4 4-4 4"/>', 12),
   };
   const CREDS_FRESH = 60000; // ms the logins read stay fresh
 
@@ -121,45 +122,67 @@
     return box.outerHTML;
   };
 
+  // FOLDED holds the sections the person folded, by title, kept between visits; Commands starts folded.
+  const FOLD_KEY = 'cb.env.folded';
+  const folded = (() => { try { const v = JSON.parse(localStorage.getItem(FOLD_KEY)); return new Set(Array.isArray(v) ? v : ['Commands']); } catch { return new Set(['Commands']); } })();
+  const saveFolds = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); } catch { /* private mode */ } };
+
+  // section is one part of a card: a head to fold it by, with a count, then its rows.
+  const section = (title, rows, { count = 0, extra = '', cls = '' } = {}) => {
+    const shut = folded.has(title);
+    return `<section class="ev-sec${cls ? ' ' + cls : ''}${shut ? ' folded' : ''}">` +
+      `<button class="ev-sec-head" data-act="fold" data-sec="${h(title)}" aria-expanded="${!shut}" title="${shut ? 'Show' : 'Fold'} ${h(title)}">` +
+      `${ICON.chevron}<span class="ev-sec-title">${h(title)}</span>${count ? `<span class="ev-count">${count}</span>` : ''}${extra}</button>` +
+      (shut ? '' : `<div class="ev-rows">${rows}</div>`) + `</section>`;
+  };
+
+  // val is a value to copy by clicking it: its text, then the copy mark a hover or a copy shows.
+  const val = (act, i, j, inner, title, cls = '') =>
+    `<button class="ev-val${cls ? ' ' + cls : ''}" data-act="${act}" data-i="${i}"${j == null ? '' : ` data-j="${j}"`} title="${h(title)}"><span class="ev-v">${inner}</span><span class="ev-cp">${ICON.copy}${ICON.check}</span></button>`;
+  const row = (label, body, title = label) => `<div class="ev-row"><span class="ev-label" title="${h(title)}">${h(label)}</span>${body}</div>`;
+  const openIcon = (url, what) => `<a class="ev-icon" href="${h(url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(what)}">${ICON.open}</a>`;
+  const affixed = r => (r.pre ? `<span class="ev-aff">${h(r.pre)}</span>` : '') + `<span class="ev-mid">${h(r.mid)}</span>` + (r.suf ? `<span class="ev-aff">${h(r.suf)}</span>` : '');
+
   function cardHTML(c, i) {
     const by = c.source === U.SOURCE_LEDGER ? 'From the ticket tool' : `Set${c.by ? ' by ' + c.by : ''}${c.updated ? ', ' + c.updated : ''}${c.alsoLedger ? ', over the ticket tool\'s' : ''}`;
+    const kind = c.kind && !c.title.toLowerCase().startsWith(c.kind) ? `<span class="ev-kind">${h(c.kind)}</span>` : '';
     const head = `<div class="ev-card-head">` +
       `<span class="ev-dot" data-tone="${h(c.tone)}"></span>` +
-      `<span class="ev-title" title="${h(c.name)}">${h(c.title)}</span>` +
-      (c.kind && !c.title.toLowerCase().startsWith(c.kind) ? `<span class="ev-kind">${h(c.kind)}</span>` : '') +
+      `<span class="ev-title" title="${h(c.name)}">${h(c.title)}</span>${kind}` +
       (c.status ? `<span class="ev-status" data-tone="${h(c.tone)}">${h(c.status)}</span>` : '') +
-      `</div>`;
-    const exp = c.expires ? `<div class="ev-exp${c.expired ? ' past' : c.expiresSoon ? ' soon' : ''}">${h(c.expires)}</div>` : '';
-    const url = c.url ? `<div class="ev-url"><a class="ev-url-link" href="${h(c.url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(c.url)}">${ICON.open}<span>${h(c.urlText)}</span></a>` +
-      `<button class="ev-icon" data-act="copy-url" data-i="${i}" title="Copy the URL">${ICON.copy}</button></div>` : '';
-    const links = c.links.length ? `<div class="ev-links">${c.links.map((l, j) =>
-      `<span class="ev-linkrow"><a class="ev-link" href="${h(l.url)}" target="_blank" rel="noopener noreferrer" title="${h(l.url)}">${ICON.open}${h(l.label)}</a>` +
-      `<button class="ev-icon sm" data-act="copy-link" data-i="${i}" data-j="${j}" title="Copy ${h(l.url)}">${ICON.copy}</button></span>`).join('')}</div>` : '';
-    const logins = loginsHTML(c, i);
-    const fields = c.fields.length ? `<dl class="ev-fields">${c.fields.map((f, j) =>
-      `<dt>${h(f.label)}</dt><dd><button class="ev-val" data-act="copy-field" data-i="${i}" data-j="${j}" title="Copy">${h(f.value)}</button></dd>`).join('')}</dl>` : '';
-    const cmds = c.commands.length ? `<div class="ev-sec"><div class="ev-sec-title">Commands</div>${c.commands.map((m, j) =>
-      `<div class="ev-cmd"><span class="ev-cmd-label">${h(m.label)}</span><code class="ev-cmd-text" title="${h(m.cmd)}">${h(m.cmd)}</code>` +
-      `<button class="ev-icon" data-act="copy-cmd" data-i="${i}" data-j="${j}" title="Copy the command">${ICON.copy}</button>` +
-      `<button class="ev-icon" data-act="type-cmd" data-i="${i}" data-j="${j}" title="Type it into a new terminal of this workspace (not run: press Enter there)">${ICON.term}</button></div>`).join('')}</div>` : '';
-    const deps = c.deployed.length ? `<div class="ev-sec"><div class="ev-sec-title">Deployed</div>${c.deployed.map(d =>
-      `<div class="ev-dep${d.here ? '' : ' gone'}"><span class="ev-app">${h(d.app)}</span>` +
-      (d.commit ? `<code class="ev-commit">${h(d.commit)}</code>` : '') + (d.ref ? `<span class="ev-ref">${h(d.ref)}</span>` : '') +
-      (d.when ? `<span class="ev-when" title="${h(d.at)}">${h(d.when)}</span>` : '') + `</div>`).join('')}</div>` : '';
-    const note = c.note ? markdown(c.note) : '';
+      `</div>` +
+      (c.expires ? `<div class="ev-exp${c.expired ? ' past' : c.expiresSoon ? ' soon' : ''}">${h(c.expires)}</div>` : '');
+
+    const linkRows = (c.url ? [row('Main', val('copy-url', i, null, h(c.urlText), `Copy ${c.url}`, 'ev-url') + openIcon(c.url, c.url))] : [])
+      .concat(c.links.map((l, j) => row(l.label, val('copy-link', i, j, h(U.shortURL(l.url)), `Copy ${l.url}`, 'ev-url') + openIcon(l.url, l.url))));
+    const links = linkRows.length ? section('Links', linkRows.join('')) : '';
+
+    const parts = U.cardSections(c.fields, c.commands);
+    const rowCmd = m => `<button class="ev-act" data-act="type-cmd" data-i="${i}" data-j="${m.j}" title="Type ${h(m.cmd)} into a new terminal of this workspace (not run: press Enter there)">${ICON.term}${h(m.label)}</button>`;
+    const fields = parts.fields.map(sec => section(sec.title,
+      sec.rows.map(r => row(r.label, val('copy-field', i, r.j, affixed(r), `Copy ${r.value}`) + (r.cmds || []).map(rowCmd).join(''))).join(''), { count: sec.rows.length })).join('');
+
+    const deps = c.deployed.length ? section('Deployed', c.deployed.map(d => row(d.app,
+      `<span class="ev-dep${d.here ? '' : ' gone'}">${d.commit ? `<code class="ev-commit">${h(d.commit)}</code>` : ''}${d.ref ? `<span class="ev-ref">${h(d.ref)}</span>` : ''}</span>` +
+      (d.when ? `<span class="ev-when" title="${h(d.at)}">${h(d.when)}</span>` : ''))).join(''), { count: c.deployed.length }) : '';
+
+    const termIcon = j => `<button class="ev-icon" data-act="type-cmd" data-i="${i}" data-j="${j}" title="Type it into a new terminal of this workspace (not run: press Enter there)">${ICON.term}</button>`;
+    const cmds = parts.commands.map(sec => section(sec.title,
+      sec.rows.map(r => row(r.label, val('copy-cmd', i, r.j, affixed(r), `Copy ${r.cmd}`, 'ev-cmd-text') + termIcon(r.j))).join(''), { count: sec.rows.length })).join('');
+
+    const note = c.note ? `<section class="ev-sec ev-note">${markdown(c.note)}</section>` : '';
     const foot = `<div class="ev-foot"><span class="ev-by">${h(by)}</span>` +
       (c.source === U.SOURCE_SET ? `<button class="ev-remove" data-act="remove" data-i="${i}" title="Remove this env from the workspace; the skill may set it again">Remove</button>` : '') + `</div>`;
-    return `<div class="ev-card" data-tone="${h(c.tone)}">${head}<div class="ev-body">${exp}${url}${logins}${links}${fields}${cmds}${deps}${note}${foot}</div></div>`;
+    return `<div class="ev-card" data-tone="${h(c.tone)}">${head}<div class="ev-body">${links}${loginsHTML(c, i)}${fields}${deps}${cmds}${note}${foot}</div></div>`;
   }
 
   // loginsHTML is a card's Logins section: each login's label, its user to copy, its password masked
-  // (revealed while asked) to copy, and Open & Copy Password where it has a page to sign in on.
+  // (revealed while asked) to copy, and Sign in, which copies the password and opens its page.
   function loginsHTML(c, i) {
     if (!c.credsFile) return '';
     const ws = here(), cr = credsOf(ws, c.name);
     loadCreds(ws, c.name);
     const v = U.loginsView(cr.data, c.url);
-    const title = `<div class="ev-sec-title">${ICON.key}Logins${cr.ask ? ' <span class="spin"></span>' : ''}</div>`;
     let body;
     if (cr.err) body = `<div class="ev-err-sm">Cannot read the logins: ${h(cr.err)}</div>`;
     else if (v.missing) body = `<div class="ev-dim">Not fetched yet: its tool writes them to ${h(v.file)}${c.commands.some(m => /login|cred/i.test(m.label)) ? ' (see Commands)' : ''}.</div>`;
@@ -168,20 +191,20 @@
     else {
       body = v.logins.map((l, j) => {
         const on = revealed.has(`${ws}#${c.name}#${j}`), pw = on ? ((cr.data.logins[j] || {}).password || '') : U.MASK;
-        return `<div class="ev-login"><span class="ev-role">${h(l.label)}</span>` +
-          `<button class="ev-val ev-user" data-act="copy-user" data-i="${i}" data-j="${j}" title="Copy the user">${h(l.user)}</button>` +
-          `<button class="ev-icon sm" data-act="copy-user" data-i="${i}" data-j="${j}" title="Copy the user">${ICON.copy}</button>` +
-          `<span class="ev-pw${on ? ' on' : ''}">${h(pw)}</span>` +
-          `<button class="ev-icon sm" data-act="reveal" data-i="${i}" data-j="${j}" title="${on ? 'Hide' : 'Show'} the password" aria-pressed="${on}">${on ? ICON.eyeOff : ICON.eye}</button>` +
-          `<button class="ev-icon sm" data-act="copy-pass" data-i="${i}" data-j="${j}" title="Copy the password">${ICON.copy}</button>` +
-          (l.url ? `<button class="ev-signin" data-act="sign-in" data-i="${i}" data-j="${j}" title="Copy the password and open ${h(l.url)}">Open &amp; Copy Password</button>` : '') +
+        return `<div class="ev-row ev-login"><span class="ev-label ev-role" title="${h(l.label)}">${h(l.label)}</span>` +
+          val('copy-user', i, j, h(l.user), 'Copy the user', 'ev-user') +
+          val('copy-pass', i, j, h(pw), 'Copy the password', 'ev-pw' + (on ? ' on' : '')) +
+          `<button class="ev-icon" data-act="reveal" data-i="${i}" data-j="${j}" title="${on ? 'Hide' : 'Show'} the password" aria-pressed="${on}">${on ? ICON.eyeOff : ICON.eye}</button>` +
+          (l.url ? `<button class="ev-signin" data-act="sign-in" data-i="${i}" data-j="${j}" title="Copy the password and open ${h(l.url)}">${ICON.open}Sign in</button>` : '') +
           `</div>`;
       }).join('');
     }
-    return `<div class="ev-sec ev-logins">${title}${body}</div>`;
+    return section('Logins', body, { count: v.logins.length, extra: cr.ask ? '<span class="spin"></span>' : '', cls: 'ev-logins' });
   }
 
-  let cards = [];
+  // drawn is the pane's HTML as last drawn: a render that would draw the same leaves the page alone, so
+  // the board's poll every few seconds keeps a hover, a selection and a copy's tick where they are.
+  let cards = [], drawn = '';
   function render() {
     if (!pane || !shown()) return;
     const ws = here(), r = readOf(ws), m = modelOf(ws);
@@ -196,7 +219,10 @@
         `<p class="ev-dim">A skill or tool working here sets one with</p><code class="ev-example">${h(U.EXAMPLE)}</code>` +
         `<p class="ev-dim">and the ticket tool's sandbox and dev env lock show here by themselves.</p></div>`
       : '<div class="ev-empty"><span class="spin"></span></div>';
-    pane.innerHTML = head + err + `<div class="ev-list">${body}</div>`;
+    const html = head + err + `<div class="ev-list">${body}</div>`;
+    if (html === drawn && pane.firstChild) return;
+    drawn = html;
+    pane.innerHTML = html;
   }
 
   // ---- acting
@@ -231,11 +257,19 @@
     track();
   }
 
+  // flash marks b copied for a moment: its copy mark turns into a tick.
+  function flash(b) {
+    b.classList.add('copied');
+    setTimeout(() => b.classList.remove('copied'), 1200);
+  }
+
   pane.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const c = cards[+b.dataset.i];
+    if (b.classList.contains('ev-val')) flash(b);
     switch (b.dataset.act) {
+      case 'fold': { const t = b.dataset.sec; if (folded.has(t)) folded.delete(t); else folded.add(t); saveFolds(); render(); break; }
       case 'refresh': { const ws = here(); load(ws); for (const x of cards) if (x.credsFile) loadCreds(ws, x.name, true); break; }
       case 'copy-url': if (c) copy(c.url, 'the URL'); break;
       case 'copy-link': { const l = c && c.links[+b.dataset.j]; if (l) copy(l.url, 'the URL'); break; }

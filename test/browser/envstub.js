@@ -2,7 +2,7 @@
 // envstub.js: the routes of the Env tab's test over roundsstub.js's server, for env.html: GET
 // /api/dashboard answers ACME-12 with its own sandbox in the ledger and the dev env's lock held for
 // it; GET /api/envs answers the envs a skill set for its space (ENVS.set: the sandbox, laid over the
-// ledger's, and a local stack with a link, a field, two commands and a note); POST /api/envs/remove
+// ledger's, with a name, three hosts, a command and three SSH commands, and a local stack with a link, a field, two commands and a note); POST /api/envs/remove
 // removes one; GET /api/envs/creds answers the sandbox's two logins (ENVS.logins). Anything else goes to
 // roundsstub.js's server.
 (() => {
@@ -12,6 +12,8 @@
     set: [
       { name: 'sandbox', kind: 'sandbox', title: 'Sandbox e1', status: 'ready', url: 'https://e1-web.example.test', expires: iso(now + 30 * hour), author: 'ticket',
         credsFile: '/home/me/.cache/tool/ACME-12-e1.json', links: [{ label: 'Mail', url: 'https://e1-mail.example.test' }],
+        fields: [{ label: 'Name', value: 'ACME-12' }, ...['api', 'web', 'worker'].map(a => ({ label: `${a} host`, value: `e1-${a}.example.test` }))],
+        commands: [{ label: 'Status', cmd: 'tool sandbox ACME-12' }, ...['api', 'web', 'worker'].map(a => ({ label: `SSH ${a}`, cmd: `tool sandbox ACME-12 ssh ${a}` }))],
         deployed: [{ app: 'api', commit: 'abc1234', ref: 'main', at: iso(now - hour) }], created: iso(now - 5 * hour), updated: iso(now - hour) },
       { name: 'local', kind: 'local', status: 'running', author: 'dev-up', links: [{ label: 'Grafana', url: 'http://localhost:3000' }, { label: 'Bad', url: 'javascript:alert(1)' }],
         fields: [{ label: 'Port', value: '8080' }], commands: [{ label: 'Logs', cmd: 'docker compose logs -f api' }, { label: 'Down', cmd: 'docker compose down' }],

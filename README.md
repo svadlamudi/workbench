@@ -47,7 +47,7 @@ The ticket's workspace: a worktree of each repo on the ticket's branch, the edit
 
 The ticket's sandbox as its tools report it: its URL, logins to copy (masked), hosts, commands and what is deployed.
 
-[![The Env tab with a sandbox, masked logins and Open & Copy Password](docs/env.png)](docs/env.png)
+[![The Env tab with a sandbox, masked logins and Sign in](docs/env.png)](docs/env.png)
 
 ### 3. It comes back for review
 

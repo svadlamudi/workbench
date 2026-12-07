@@ -181,6 +181,97 @@ const envutil = (() => {
     };
   }
 
+  const GROUP_MIN = 3; // fields or commands sharing a word before a card gathers them
+
+  // affixes is what every one of values starts and ends with, cut back so each keeps something of its
+  // own: the parts a card dims so the rest stands out. Fewer than two values share nothing.
+  function affixes(values) {
+    const v = list(values).map(str);
+    if (v.length < 2) return { pre: '', suf: '' };
+    let pre = v[0], suf = v[0];
+    for (const x of v) {
+      while (!x.startsWith(pre)) pre = pre.slice(0, -1);
+      while (!x.endsWith(suf)) suf = suf.slice(1);
+    }
+    const shortest = Math.min(...v.map(x => x.length));
+    if (pre.length >= shortest) pre = pre.slice(0, Math.max(0, shortest - 1));
+    while (suf && v.some(x => x.length - pre.length - suf.length < 1)) suf = suf.slice(1);
+    return { pre, suf };
+  }
+
+  const titleWord = w => w.charAt(0).toUpperCase() + w.slice(1) + (/s$/i.test(w) ? '' : 's');
+
+  // fieldSections are a card's fields in sections: those whose labels end in the same word, GROUP_MIN
+  // or more ('auth host', 'cloud host', …), each its own section titled by that word ('Hosts') and
+  // labelled by the rest, their shared start and end set apart (affixes); then the others as Details.
+  // Each row keeps j, its place among the fields.
+  function fieldSections(fields) {
+    const rows = list(fields).map((f, j) => ({ label: str(f && f.label), value: str(f && f.value), j }));
+    const byWord = new Map();
+    for (const r of rows) {
+      const m = /^(.+?)\s+(\S+)$/.exec(r.label.trim());
+      if (!m) continue;
+      const w = m[2].toLowerCase();
+      if (!byWord.has(w)) byWord.set(w, []);
+      byWord.get(w).push({ ...r, label: m[1] });
+    }
+    const out = [], used = new Set();
+    for (const [w, rs] of byWord) {
+      if (rs.length < GROUP_MIN) continue;
+      const { pre, suf } = affixes(rs.map(r => r.value));
+      out.push({ title: titleWord(w), rows: rs.map(r => ({ ...r, pre, mid: r.value.slice(pre.length, r.value.length - suf.length), suf })) });
+      for (const r of rs) used.add(r.j);
+    }
+    const rest = rows.filter(r => !used.has(r.j)).map(r => ({ ...r, pre: '', mid: r.value, suf: '' }));
+    if (rest.length) out.unshift({ title: 'Details', rows: rest });
+    return out;
+  }
+
+  // commandSections are a card's commands in sections: those whose labels start with the same word,
+  // GROUP_MIN or more ('SSH auth', 'SSH cloud', …), each a section of that word ('SSH') labelled by the
+  // rest, their commands' shared start and end set apart (affixes); the others first, as Commands.
+  // Each row keeps j, its place among the commands.
+  function commandSections(commands) {
+    const rows = list(commands).map((c, j) => ({ label: str(c && c.label), cmd: str(c && c.cmd), j: c && Number.isInteger(c.j) ? c.j : j }));
+    const byWord = new Map();
+    for (const r of rows) {
+      const m = /^(\S+)\s+(.+)$/.exec(r.label.trim());
+      if (!m) continue;
+      if (!byWord.has(m[1])) byWord.set(m[1], []);
+      byWord.get(m[1]).push({ ...r, label: m[2] });
+    }
+    const out = [], used = new Set();
+    for (const [w, rs] of byWord) {
+      if (rs.length < GROUP_MIN) continue;
+      const { pre, suf } = affixes(rs.map(r => r.cmd));
+      out.push({ title: w, rows: rs.map(r => ({ ...r, pre, mid: r.cmd.slice(pre.length, r.cmd.length - suf.length), suf })) });
+      for (const r of rs) used.add(r.j);
+    }
+    const rest = rows.filter(r => !used.has(r.j)).map(r => ({ ...r, pre: '', mid: r.cmd, suf: '' }));
+    if (rest.length) out.unshift({ title: 'Commands', rows: rest });
+    return out;
+  }
+
+  // cardSections are a card's fields and commands in sections (fieldSections, commandSections), a
+  // command labelled '<word> <name>' put beside the row of that name in a gathered section instead
+  // ('SSH auth' on the row auth of Hosts) as its action, labelled by the word. Details takes none.
+  function cardSections(fields, commands) {
+    const fields_ = fieldSections(fields), used = new Set();
+    const rowsByName = new Map();
+    for (const sec of fields_) {
+      if (sec.title === 'Details') continue;
+      for (const r of sec.rows) { r.cmds = []; const k = r.label.toLowerCase(); if (!rowsByName.has(k)) rowsByName.set(k, r); }
+    }
+    list(commands).forEach((c, j) => {
+      const m = /^(\S+)\s+(.+)$/.exec(str(c && c.label).trim()), r = m && rowsByName.get(m[2].toLowerCase());
+      if (!r || !str(c.cmd)) return;
+      r.cmds.push({ label: m[1], cmd: c.cmd, j });
+      used.add(j);
+    });
+    const rest = list(commands).map((c, j) => ({ ...c, j })).filter(c => !used.has(c.j));
+    return { fields: fields_, commands: commandSections(rest) };
+  }
+
   // model is the tab's view of a workspace: its cards, and how many are in trouble.
   function model(set, derived, now = Date.now()) {
     const cards = merge(set, derived).map(e => card(e, now));
@@ -209,7 +300,7 @@ const envutil = (() => {
   const EXAMPLE = 'workbench env <KEY or path> set sandbox --kind sandbox --status ready --url https://… --cmd "SSH=ssh …"';
 
   return { TAB, SHORTCUT, TONES, SOURCE_LEDGER, SOURCE_SET, EXAMPLE, safeURL, slug, toneOf, expiresText, sandboxEnv, devEnvEnv, fromTicket, byLabel, overlay, merge, card, model,
-    stripTitle, stripTone, workspaceOf, shortURL, MASK, loginsView };
+    stripTitle, stripTone, workspaceOf, shortURL, MASK, loginsView, affixes, fieldSections, commandSections, cardSections };
 })();
 
 if (typeof module !== 'undefined') module.exports = envutil;

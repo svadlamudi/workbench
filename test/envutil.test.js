@@ -128,3 +128,40 @@ test('workspaceOf: a stack group shows its ticket\'s envs', () => {
   assert.strictEqual(u.workspaceOf({ path: '/ws/DEMO-7' }), '/ws/DEMO-7');
   assert.strictEqual(u.workspaceOf({ path: '/ws/DEMO-7-stack/G1', stack: { parent: '/ws/DEMO-7' } }), '/ws/DEMO-7');
 });
+
+test('affixes: what values share at both ends, each keeping something of its own', () => {
+  assert.deepStrictEqual(u.affixes(['e1-api.x.test', 'e1-web.x.test', 'e1-worker.x.test']), { pre: 'e1-', suf: '.x.test' });
+  assert.deepStrictEqual(u.affixes(['solo']), { pre: '', suf: '' });
+  assert.deepStrictEqual(u.affixes(['a', 'ab']), { pre: '', suf: '' });
+  assert.deepStrictEqual(u.affixes(['x-1', 'x-1']), { pre: 'x-', suf: '' });
+  assert.deepStrictEqual(u.affixes(['host-a', 'host-ab']), { pre: 'host-', suf: '' });
+});
+
+test('fieldSections gathers fields ending in one word, three or more, the rest as Details', () => {
+  const secs = u.fieldSections([{ label: 'Id', value: 'e1' }, { label: 'api host', value: 'e1-api.t' }, { label: 'web host', value: 'e1-web.t' },
+    { label: 'Port', value: '80' }, { label: 'worker host', value: 'e1-worker.t' }, { label: 'db url', value: 'pg://' }, { label: 'cache url', value: 'redis://' }]);
+  assert.deepStrictEqual(secs.map(s => [s.title, s.rows.map(r => [r.label, r.j])]),
+    [['Details', [['Id', 0], ['Port', 3], ['db url', 5], ['cache url', 6]]], ['Hosts', [['api', 1], ['web', 2], ['worker', 4]]]]);
+  assert.deepStrictEqual(secs[1].rows.map(r => [r.pre, r.mid, r.suf, r.value]),
+    [['e1-', 'api', '.t', 'e1-api.t'], ['e1-', 'web', '.t', 'e1-web.t'], ['e1-', 'worker', '.t', 'e1-worker.t']]);
+  assert.deepStrictEqual(u.fieldSections([{ label: 'Port', value: '80' }])[0].rows[0], { label: 'Port', value: '80', j: 0, pre: '', mid: '80', suf: '' });
+  assert.deepStrictEqual(u.fieldSections([]), []);
+  assert.deepStrictEqual(u.fieldSections([{ label: 'a status', value: '1' }, { label: 'b status', value: '2' }, { label: 'c status', value: '3' }]).map(s => s.title), ['Status']);
+});
+
+test('commandSections gathers commands starting with one word, three or more, in a section of it', () => {
+  const secs = u.commandSections([{ label: 'Status', cmd: 's' }, { label: 'SSH api', cmd: 't ssh api' }, { label: 'Logs api', cmd: 'l' }, { label: 'SSH web', cmd: 't ssh web' },
+    { label: 'SSH worker', cmd: 't ssh worker' }, { label: 'Logs web', cmd: 'l2' }]);
+  assert.deepStrictEqual(secs.map(s => [s.title, s.rows.map(r => [r.label, r.j])]),
+    [['Commands', [['Status', 0], ['Logs api', 2], ['Logs web', 5]]], ['SSH', [['api', 1], ['web', 3], ['worker', 4]]]]);
+  assert.deepStrictEqual(secs[1].rows.map(r => [r.pre, r.mid, r.suf, r.cmd]), [['t ssh ', 'api', '', 't ssh api'], ['t ssh ', 'web', '', 't ssh web'], ['t ssh ', 'worker', '', 't ssh worker']]);
+  assert.deepStrictEqual(u.commandSections([]), []);
+});
+
+test('cardSections puts a command named for a gathered row beside it, the rest in sections', () => {
+  const p = u.cardSections([{ label: 'Id', value: 'e1' }, { label: 'api host', value: 'e1-api.t' }, { label: 'web host', value: 'e1-web.t' }, { label: 'worker host', value: 'e1-worker.t' }],
+    [{ label: 'Status', cmd: 's' }, { label: 'SSH api', cmd: 'ssh a' }, { label: 'SSH Web', cmd: 'ssh w' }, { label: 'Logs api', cmd: 'l' }, { label: 'SSH db', cmd: 'ssh d' }, { label: 'Id e1', cmd: 'x' }]);
+  assert.deepStrictEqual(p.fields.map(s => [s.title, s.rows.map(r => [r.label, (r.cmds || []).map(c => [c.label, c.cmd, c.j])])]),
+    [['Details', [['Id', []]]], ['Hosts', [['api', [['SSH', 'ssh a', 1], ['Logs', 'l', 3]]], ['web', [['SSH', 'ssh w', 2]]], ['worker', []]]]]);
+  assert.deepStrictEqual(p.commands.map(s => [s.title, s.rows.map(r => [r.label, r.j])]), [['Commands', [['Status', 0], ['SSH db', 4], ['Id e1', 5]]]]);
+});
