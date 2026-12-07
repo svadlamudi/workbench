@@ -29,9 +29,11 @@ No-ticket work goes the same way: **New no-ticket item…** keys it `nt-<slug>`,
 
 ## 3. Review its hand-off
 
-When the card reaches **Awaiting review**, click it: the details show the hand-off, what changed and each criterion's verdict. **Review** opens its workspace; **Alt+2** shows the same details beside the code.
+When the card reaches **Awaiting review**, click it: the details show the hand-off, what changed and each criterion's verdict. **Review** opens its workspace; **Alt+2** shows the same details beside the code, the Jira issue on Details.
 
 [![The details drawer over the Board, on the hand-off](../ticket.png)](../ticket.png)
+
+[<img src="../pane-ticket.png" width="420" alt="The Ticket tab on Details: the ticket on this machine, then its Jira issue">](../pane-ticket.png)
 
 Review it and send your comments back as rounds: [Reviewing changes](review.md).
 
@@ -47,7 +49,9 @@ Review it and send your comments back as rounds: [Reviewing changes](review.md).
 
 1. Press **Commit & Open Draft PRs…** on the hand-off, or approve in Submit Review.
 2. The session commits and opens draft PRs; the card moves to PR open.
-3. Follow the PRs in the **PRs** tab, and send their reviewers' comments back with **Send to agent…**.
+3. Follow the PRs in the **PRs** tab: their CI, reviews and merge state. **Get PR feedback** lists their reviewers' threads, and **Send to agent…** sends them back as a round.
+
+[<img src="../prs.png" width="420" alt="The PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file">](../prs.png)
 
 ## 6. Merge and clean up
 

@@ -1,0 +1,39 @@
+{
+  "issue": {
+    "type": "Story", "status": "In Progress", "category": "indeterminate", "priority": "Medium",
+    "assignee": "Jo Example", "reporter": "Sam Rivera", "labels": ["billing", "export"],
+    "parent": { "key": "PROJ-3", "summary": "Invoices accountants can take elsewhere", "status": "In Progress" },
+    "links": [{ "type": "relates to", "direction": "outward", "key": "PROJ-16", "summary": "Let accountants pick the export's columns" }],
+    "created": 4560, "updated": 95,
+    "description": "Accountants reconcile a month of invoices in a spreadsheet, and today they copy each invoice out by hand.\n\n## What we want\n\nAn **Export CSV** button on the invoices page that downloads the invoices the filters show, in the order the list shows them.\n\n## Acceptance criteria\n\n- The button sits in the filter bar, after Apply.\n- The file holds the invoices the filters show, newest first: a row per invoice, with its number, customer, issue and due dates, amount, currency and status.\n- With no invoices in the period, the button is disabled and says why.\n\n## Out of scope\n\nPicking the columns: see PROJ-16.",
+    "comments": [
+      { "author": "Sam Rivera", "at": 4380, "body": "Support asked for this twice last month: both accountants want the due date in the file too." },
+      { "author": "Jo Example", "at": 4300, "body": "Added the due date to the criteria. Starting on it today." }
+    ]
+  },
+  "prs": [
+    {
+      "repo": "api", "number": 41, "draft": true, "checks": "green", "mergeState": "BEHIND", "additions": 96, "deletions": 2, "updated": 55,
+      "reviewDecision": "REVIEW_REQUIRED", "reviewRequested": ["lee"],
+      "reviewers": [{ "login": "dana", "state": "COMMENTED", "at": 70 }],
+      "items": [
+        { "kind": "thread", "author": "dana", "at": 70, "file": "api/export.go", "on": "_ = cw.Write(exportColumns)", "resolved": true,
+          "body": "A failed write is dropped here: check cw.Error() after the flush.",
+          "replies": [{ "author": "jo-example", "mine": true, "at": 50, "body": "Done: it logs and stops at the first failed write." }] },
+        { "kind": "review", "author": "dana", "at": 70, "state": "COMMENTED", "body": "Reads well. One thing on the writes." }
+      ]
+    },
+    {
+      "repo": "web", "number": 58, "draft": true, "checks": "running", "mergeState": "BEHIND", "additions": 74, "deletions": 3, "updated": 20,
+      "reviewDecision": "REVIEW_REQUIRED", "reviewRequested": ["dana"],
+      "reviewers": [{ "login": "lee", "state": "COMMENTED", "at": 25 }],
+      "items": [
+        { "kind": "thread", "author": "lee", "at": 25, "file": "web/src/invoices/ExportButton.tsx", "on": "return <a className=\"button secondary\"",
+          "body": "Name the file after the period here too, with `download={name}`, so that a browser that ignores the header still saves it right." },
+        { "kind": "thread", "author": "lee", "at": 24, "file": "web/src/invoices/FilterBar.tsx", "on": "<ExportButton filters={filters} count={count} />",
+          "body": "This exports what was applied, not what is picked: say so in the button's title, or it will surprise people." },
+        { "kind": "review", "author": "lee", "at": 24, "state": "COMMENTED", "body": "Two small things; happy once they are in." }
+      ]
+    }
+  ]
+}

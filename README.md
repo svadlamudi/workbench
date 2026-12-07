@@ -76,7 +76,7 @@ The right panel keeps everything about the ticket beside its code:
 | [Rounds](docs/rounds.png) | Alt+6 | every review round and its comments |
 | [Env](docs/env.png) | Alt+7 | the sandbox and the dev env |
 | [Walkthrough](docs/walkthrough.png) | F8 steps | the tours of the code |
-| PRs | | the pull requests, their CI and review comments |
+| [PRs](docs/prs.png) | | the pull requests, their CI and review threads |
 | Agent | | a chat with Claude Code or Codex about the workspace |
 
 ### 4. Review everything
@@ -151,9 +151,15 @@ Rebase, merge or update each repo onto origin/main, and the ticket's session doe
 
 [![Pull In Latest Main: api to merge, 2 behind; web to rebase, 1 behind](docs/pull-main.png)](docs/pull-main.png)
 
-#### Approve, merge and clean up
+#### Open the pull requests, and answer their reviews
 
-Approve, from Submit Review or the hand-off's Commit & Open Draft PRs…, and the agent commits and opens draft PRs. The PRs tab follows their CI and reviews and sends their comments back to the agent. Each refresh moves the ticket, and its Jira issue, along as the PRs merge, and Clean up removes its workspace once it ships.
+Approve, from Submit Review or the hand-off's Commit & Open Draft PRs…, and the agent commits and opens draft PRs. The PRs tab follows their CI, reviews and merge state, lists every reviewer's thread by file, and sends the ones you pick back to the agent.
+
+[![The PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file](docs/prs.png)](docs/prs.png)
+
+#### Merge and clean up
+
+Each refresh moves the ticket, and its Jira issue, along as the PRs merge, and Clean up removes its workspace once it ships.
 
 ### Along the way
 

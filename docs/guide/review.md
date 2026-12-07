@@ -73,4 +73,6 @@ Once the PRs are open, the **PRs** tab lists them with their CI and reviews:
 1. Press **Get PR feedback** to list what the reviewers said, by PR and file.
 2. **Next** and **Previous** (**Alt+F9**, **Alt+Shift+F9**) walk the unresolved comments.
 3. Press **Send to agent…** to hand them to the ticket's session as a review round.
-4. **Ready for review** takes a draft PR out of draft; **Copy PR list** copies a message naming the PRs, to post in a chat.
+4. **Ready for review** takes a draft PR out of draft; **Copy for chat** copies a message naming the PRs, to post in a chat.
+
+[<img src="../prs.png" width="420" alt="The PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file">](../prs.png)

@@ -334,6 +334,71 @@ async function rounds(w, srv, spots) {
   for (const c of plan.round2) await comment(w, srv, spots, c);
 }
 
+// remote makes the answers remote.json's made-up Jira issue and pull requests give, as Workbench's
+// routes would answer were Jira and GitHub on (the world has neither): GET /api/jira/issue,
+// /api/prs/workspace, /api/prs and /api/prs/feedback. Its times are minutes before now, and each
+// review thread sits on the line of the space its "on" text is on.
+function remote(w) {
+  const r = JSON.parse(readFileSync(join(here, 'remote.json'), 'utf8')), i = r.issue;
+  const ago = n => new Date(Date.now() - n * 60000).toISOString().replace(/\.\d+Z$/, 'Z'), now = ago(0);
+  const issue = {
+    key: KEY, url: `https://example.atlassian.net/browse/${KEY}`, summary: TITLE, status: i.status, category: i.category, type: i.type,
+    priority: i.priority, assignee: i.assignee, mine: true, reporter: i.reporter, labels: i.labels, parent: i.parent, links: i.links,
+    created: ago(i.created), updated: ago(i.updated), description: i.description,
+    comments: i.comments.map(c => ({ author: c.author, created: ago(c.at), body: c.body })),
+  };
+  const prs = r.prs.map(p => ({ ...p, url: `https://github.com/acme/${p.repo}/pull/${p.number}`, title: `${KEY}: ${TITLE}` }));
+  const workspace = {
+    workspace: w.space, kind: 'ticket', key: KEY, title: TITLE, session: '', prs: prs.map(p => p.url),
+    heads: Object.fromEntries(prs.map(p => [p.url, { branch: `me/${KEY}`, base: 'main' }])), recorded: prs.map(p => ({ repo: p.repo, url: p.url })),
+  };
+  const status = prs.map(p => {
+    const threads = p.items.filter(it => it.kind === 'thread'), open = threads.filter(t => !t.resolved);
+    return {
+      url: p.url, repo: `acme/${p.repo}`, number: p.number, title: p.title, state: 'OPEN', draft: p.draft, author: 'jo-example', viewerDidAuthor: true,
+      reviewDecision: p.reviewDecision, approvedBy: [], changesRequestedBy: [], reviewRequested: p.reviewRequested,
+      reviewers: p.reviewers.map(x => ({ login: x.login, state: x.state, at: ago(x.at) })), comments: { count: 0, authors: [] },
+      threads: { unresolved: open.length, total: threads.length, authors: [...new Set(open.map(t => t.author))].map(login => ({ login })) },
+      checks: p.checks, failing: [], mergeable: 'MERGEABLE', mergeState: p.mergeState, additions: p.additions, deletions: p.deletions,
+      updatedAt: ago(p.updated), fetchedAt: now,
+    };
+  });
+  const item = (p, it, n) => {
+    const url = `${p.url}#discussion_r${p.number}0${n}`;
+    const base = { id: `PRRT_${p.repo}${p.number}_${n}`, kind: it.kind, url, author: it.author, mine: !!it.mine, at: ago(it.at), body: it.body, resolved: !!it.resolved, outdated: false };
+    if (it.kind !== 'thread') return { ...base, state: it.state, url: `${p.url}#pullrequestreview-${p.number}0${n}` };
+    return {
+      ...base, path: it.file.split('/').slice(1).join('/'), line: lineOf(join(w.space, it.file), it.on), side: 'new', hunk: '',
+      file: join(w.space, it.file), rel: it.file, replies: (it.replies || []).map(x => ({ author: x.author, mine: !!x.mine, at: ago(x.at), body: x.body, url: url + 'r' })),
+    };
+  };
+  const feedback = {
+    workspace: w.space, kind: 'ticket', key: KEY, fetchedAt: now, rate: { cost: 1, remaining: 4990, resetAt: ago(-60), low: false },
+    prs: prs.map(p => ({ url: p.url, repo: `acme/${p.repo}`, number: p.number, title: p.title, state: 'OPEN', draft: p.draft,
+      checkout: join(w.space, p.repo), fetchedAt: now, items: p.items.map((it, n) => item(p, it, n)) })),
+  };
+  return { issue, workspace, status, feedback };
+}
+
+// REMOTE is the page's expression that answers the routes of remote's answers itself, as the browser
+// tests' stubs do, and turns the profile's Jira and GitHub on, until the page loads again.
+const REMOTE = answers => `(() => {
+  const A = ${JSON.stringify(answers)}, inner = window.fetch, p = wbprofile.get();
+  wbprofile.set({ ...p, features: { ...p.features, jira: true, github: true } });
+  const ROUTES = {
+    'GET /api/jira/issue': q => (q.get('key') === A.issue.key ? A.issue : null),
+    'GET /api/prs/workspace': () => A.workspace,
+    'GET /api/prs': q => A.status.filter(s => q.getAll('url').includes(s.url)),
+    'GET /api/prs/feedback': () => A.feedback,
+  };
+  window.fetch = async (url, opts = {}) => {
+    const u = new URL(String(url && url.url || url), location.origin), route = ROUTES[String(opts.method || 'GET').toUpperCase() + ' ' + u.pathname];
+    const body = route && route(u.searchParams);
+    return body ? new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }) : inner(url, opts);
+  };
+  return true;
+})()`;
+
 // environment tells Workbench of PROJ-12's sandbox as the ticket tool would, with the file its tool
 // keeps the sandbox's logins in, 0600, which the Env tab shows masked.
 async function environment(w, srv) {
@@ -642,8 +707,8 @@ async function fontsFor(page, o, origin) {
 // round (review-round.png); the Rounds tab; the palette; the Artifacts tab's gallery and its QA report;
 // the lightbox on a capture, its before beside its after, and on the recording at the frame of its
 // comment (capture, compare, video); a file's diff in edit mode beside its draft (diff); Pull in
-// latest main; the Env tab, once the sandbox is set (environment); the Ticket tab on the hand-off (the
-// demo has no Jira); a shell terminal; the walkthrough of tour.json; the Board, its workspaces' pane
+// latest main; the Env tab, once the sandbox is set (environment); the Ticket tab on its Jira issue
+// and the PRs tab with its feedback, both of remote.json (REMOTE); a shell terminal; the walkthrough of tour.json; the Board, its workspaces' pane
 // folded; Today, its automatic briefing off, as the stand-in agent writes none; the ticket's hand-off
 // in its details over the Board; New Ticket Session; and Ask a Question. A shot of a panel or a page
 // ends below what it shows.
@@ -754,12 +819,20 @@ async function shots(w, o, srv) {
     await page.waitFor(`document.querySelectorAll('#rpEnv .ev-login').length === 2`, 'the Env tab and its logins');
     await snap('env.png', await below(page, '#rpanel', '#rpEnv .ev-card'));
 
+    await page.eval(REMOTE(remote(w)));
     await page.eval(`CB.rp.show('ticket')`);
     await page.waitFor(`document.querySelector('#rpTicket').textContent.includes(${JSON.stringify(TITLE)})`, 'the Ticket tab');
-    // the demo has no Jira, whose issue the Details show: the hand-off instead
-    await page.eval(`[...document.querySelectorAll('#rpTicket button, #rpTicket [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
-    await sleep(1200);
+    await page.eval(`[...document.querySelectorAll('#rpTicket button, #rpTicket [role="tab"]')].find(b => b.textContent.trim().startsWith('Details')).click()`);
+    await page.waitFor(`document.querySelector('#rpTicket').textContent.includes('Accountants reconcile')`, 'the Jira issue');
+    await sleep(800);
     await snap('pane-ticket.png', await rectOf(page, '#rpanel'));
+
+    await page.eval(`CB.rp.show('prs')`);
+    await page.waitFor(`!!document.querySelector('#rpPRs [data-pp="feedback"]') && /web#58|#58/.test(document.querySelector('#rpPRs').textContent)`, 'the PRs tab');
+    await page.eval(`document.querySelector('#rpPRs [data-pp="feedback"]').click()`);
+    await page.waitFor(`document.querySelector('#rpPRs').textContent.includes('Name the file after the period')`, 'the PRs\' feedback');
+    await sleep(800);
+    await snap('prs.png', await rectOf(page, '#rpanel'));
 
     await page.eval(`CB.rp.show('terminal')`);
     const shell = await page.eval(`CB.term.newSession('shell')`);
@@ -772,6 +845,8 @@ async function shots(w, o, srv) {
     const link = run(w, o.workbench, ['tour', '-config', join(w.config, 'config.json'), '-base', srv.origin, '-project', w.space, '-no-save'],
       { input: readFileSync(join(here, 'tour.json')), stdio: ['pipe', 'pipe', 'pipe'] }).trim().split('\n').pop();
     if (!link.startsWith(srv.origin)) throw new Error(`workbench tour printed no link: ${link}`);
+    // a new document, not the same one at another #: REMOTE's answers and features end here
+    await page.go(srv.origin + '/favicon.svg');
     await page.go(link);
     await page.eval(IN_PAGE(w.home));
     await page.waitFor(`!!(window.CB && CB.rp && document.querySelector('#rpanel') && /Export CSV reaches/.test(document.querySelector('#rpanel').textContent))`, 'the walkthrough');
