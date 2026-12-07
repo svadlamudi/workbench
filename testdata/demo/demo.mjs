@@ -1,9 +1,11 @@
-// demo.mjs builds the demo world, a ticket of a made-up team in review, and takes the README's
-// screenshots of reviewing it, docs/review-plan.png and docs/review-round.png, from a Workbench running
-// in that world. Nothing in the world is anyone's own: the team is Acme (examples/profile), the ticket
-// PROJ-12, "Export invoices as CSV", with repos api and web of this folder (repos/), its plans, QA
-// report and hand-off (docs/), captures rendered from app/invoices.html, and the review comments of
-// comments.json, sent through Workbench's own routes.
+// demo.mjs builds the demo world, a ticket of a made-up team in review beside the rest of the team's
+// board, and takes the README's screenshots from a Workbench running in that world: of reviewing it,
+// docs/review-plan.png and docs/review-round.png, and of A look around, docs/rounds.png, env.png,
+// board.png, today.png and ticket.png. Nothing in the world is anyone's own: the team is Acme
+// (examples/profile), the ticket PROJ-12, "Export invoices as CSV", with repos api and web of this
+// folder (repos/), its plans, QA report and hand-off (docs/), captures rendered from
+// app/invoices.html, and the review comments of comments.json, sent through Workbench's own routes;
+// the other tickets of the board are board.json's, written into the ledger as they are.
 //
 //   node testdata/demo/demo.mjs world --out DIR --workbench BIN   build the world in DIR (new or empty)
 //   node testdata/demo/demo.mjs shots --out DIR --workbench BIN   take the screenshots in it, into --docs
@@ -19,7 +21,7 @@
 // Workbench does. BIN is a build of this tree: go build -o /tmp/workbench . from its root.
 //
 // The world, all of it in DIR: home/, the HOME every program of the demo runs with: code/ the clones,
-// code/spaces/PROJ-12 the ticket's space, tickets/ the ledger, bin/tix the ticket tool (tix.mjs) and
+// code/spaces/PROJ-12 the ticket's space, tickets/ the ledger, .cache/tix the sandbox's made-up logins, bin/tix the ticket tool (tix.mjs) and
 // bin/agent, which stands in for claude and codex (agent.mjs); config/, Workbench's config folder,
 // examples/profile as its profile; logs/. Workbench answers on 127.0.0.1 only, its terminals on a tmux
 // socket of their own, which the demo refuses to share with a tmux server already running and stops
@@ -35,7 +37,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 const KEY = 'PROJ-12', TITLE = 'Export invoices as CSV', REPOS = ['api', 'web'], DOCS = 'ticket-docs';
 const AUTHOR = { name: 'Jo Example', email: 'you@example.com' };
-const WINDOW = { width: 1440, height: 900 }; // the screenshots' window: the Plan tab is its right panel, 640 by 844
+const WINDOW = { width: 1600, height: 950 }; // the screenshots' window, as the README's others: the Plan tab is its right panel, 640 wide
 const CAPTURE = { width: 1280, height: 800 };
 const SHOT_MARGIN = 16; // px of the page around the Submit Review dialog in its screenshot
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -161,6 +163,25 @@ function ticket(w) {
   tix(w, 'set', KEY, 'next', 'review the hand-off');
 }
 
+// team writes the rest of the team's board into the ledger beside PROJ-12, as board.json has it, its
+// times made of the days, minutes and hours it gives relative to now.
+function team(w) {
+  const day = n => { const d = new Date(Date.now() - n * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const minutesAgo = n => new Date(Date.now() - n * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const hoursOn = n => new Date(Date.now() + n * 3600000).toISOString().replace(/\.\d+Z$/, 'Z');
+  for (const t of JSON.parse(readFileSync(join(here, 'board.json'), 'utf8')).tickets) {
+    const sandbox = t.sandbox && { ...t.sandbox, expires: hoursOn(t.sandbox.expires),
+      deployed: Object.fromEntries(Object.entries(t.sandbox.deployed || {}).map(([app, d]) => [app, { ...d, at: minutesAgo(d.at) }])) };
+    const entry = {
+      key: t.key, title: t.title, jira: t.key.startsWith('nt-') ? '' : `https://example.atlassian.net/browse/${t.key}`, status: t.status,
+      started: day(t.started), updated: minutesAgo(t.updated), completed: t.completed === undefined ? null : day(t.completed),
+      next: t.next || '', notes: '', review: '', ci: t.ci || '', refreshed: minutesAgo(5), repos: t.repos || {}, sessions: {}, deploy: {},
+      ...(sandbox ? { sandbox } : {}), jira_sync: null,
+    };
+    writeFileSync(join(w.tickets, t.key + '.json'), JSON.stringify(entry, null, 2) + '\n');
+  }
+}
+
 // revise is the ticket session's answer to review round 1: the plan and the hand-off revised in place
 // (docs/round2), and the ticket handed off again.
 function revise(w) {
@@ -184,12 +205,13 @@ const tmuxAnswers = (w, socket) => spawnSync(tmuxBin(), ['-L', socket, 'list-ses
 async function serve(w, o) {
   if (!tmuxBin()) throw new Error('tmux is not installed: the review rounds go to a ticket session in tmux');
   if (tmuxAnswers(w, o.tmuxSocket)) throw new Error(`a tmux server answers on the socket ${o.tmuxSocket} already: pick another --tmux-socket`);
+  const origin = `http://127.0.0.1:${o.port}`;
+  if (await fetch(origin + '/api/session').then(() => true, () => false)) throw new Error(`something answers on ${origin} already: pick another --port`);
   mkdirSync(w.logs, { recursive: true });
   mkdirSync(w.tmp, { recursive: true });
   const log = openSync(join(w.logs, 'workbench.log'), 'a');
   const proc = spawn(o.workbench, ['-config', join(w.config, 'config.json')], { env: w.env, cwd: w.home, stdio: ['ignore', log, log] });
   closeSync(log);
-  const origin = `http://127.0.0.1:${o.port}`;
   let exited = false;
   proc.on('exit', () => { exited = true; });
   for (let i = 0; ; i++) {
@@ -266,6 +288,26 @@ async function rounds(w, srv, spots) {
   const outdated = after.comments.filter(c => c.status === 'outdated').length;
   if (outdated !== 3) throw new Error(`round 1 left ${outdated} comments outdated, not 3: ${JSON.stringify(after.comments.map(c => [c.status, c.body]))}`);
   for (const c of plan.round2) await comment(w, srv, spots, c);
+}
+
+// environment tells Workbench of PROJ-12's sandbox as the ticket tool would, with the file its tool
+// keeps the sandbox's logins in, 0600, which the Env tab shows masked.
+async function environment(w, srv) {
+  const dir = join(w.home, '.cache', 'tix'), creds = join(dir, `${KEY}-e1.json`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(creds, JSON.stringify([
+    { role: 'partner', email: 'partner@example.test', password: randomBytes(9).toString('base64url'), console_url: 'https://e1-web.example.test/login' },
+    { role: 'admin', email: 'admin@example.test', password: randomBytes(9).toString('base64url'), console_url: 'https://e1-web.example.test/login' },
+  ], null, 2) + '\n', { mode: 0o600 });
+  const minutesAgo = n => new Date(Date.now() - n * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  await api(srv, 'POST', '/api/envs/set', { workspace: w.space, env: {
+    name: 'sandbox', kind: 'sandbox', title: 'Sandbox e1', status: 'ready', author: 'tix', url: 'https://e1-web.example.test',
+    expires: new Date(Date.now() + 46 * 3600000).toISOString().replace(/\.\d+Z$/, 'Z'), credsFile: creds,
+    links: [{ label: 'Mail', url: 'https://e1-mail.example.test' }],
+    fields: [{ label: 'Id', value: 'e1' }, { label: 'api host', value: 'e1-api.example.test' }],
+    commands: [{ label: 'Status', cmd: `tix sandbox ${KEY}` }, { label: 'SSH api', cmd: `tix sandbox ${KEY} ssh api` }],
+    deployed: [{ app: 'api', commit: 'uncommitted', ref: 'me/PROJ-12', at: minutesAgo(35) }, { app: 'web', commit: 'uncommitted', ref: 'me/PROJ-12', at: minutesAgo(33) }],
+  } });
 }
 
 // ---- Chrome
@@ -455,6 +497,12 @@ async function checkShown(page, w, clip, name) {
   }
 }
 
+// below is the rectangle of within, down to the lowest of the elements of sel in it and a margin.
+const below = async (page, within, sel) => {
+  const r = await rectOf(page, within);
+  const bottom = await page.eval(`Math.max(...[...document.querySelectorAll(${JSON.stringify(sel)})].map(e => e.getBoundingClientRect().bottom))`);
+  return { ...r, height: Math.min(r.height, Math.ceil(bottom + SHOT_MARGIN - r.y)) };
+};
 const rectOf = (page, sel) => page.eval(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
 
 // fontsFor makes the page take its fonts from --fonts, and lets no other request leave Workbench's
@@ -476,8 +524,11 @@ async function fontsFor(page, o, origin) {
   });
 }
 
-// shots takes the two screenshots: the Plan tab with its comments, then, two more drafts later, the
-// Submit Review dialog opened from the Artifacts tab, the code left out of the round.
+// shots takes the screenshots: the Plan tab with its comments, then, two more drafts later, the Submit
+// Review dialog opened from the Artifacts tab, the code left out of the round; the Rounds tab; the Env
+// tab, once the sandbox is set (environment); the Board, its workspaces' pane folded; Today, its
+// automatic briefing off, as the stand-in agent writes none; and the ticket's hand-off in its details
+// over the Board. A shot of a panel or a page ends below what it shows.
 async function shots(w, o, srv) {
   const out = resolve(o.docs || join(w.dir, 'shots'));
   mkdirSync(out, { recursive: true });
@@ -489,7 +540,7 @@ async function shots(w, o, srv) {
     await page.send('Network.setCookie', { name, value, url: srv.origin + '/', httpOnly: true, sameSite: 'Strict' });
     await fontsFor(page, o, srv.origin);
     await page.go(srv.origin + '/favicon.svg');
-    await page.eval(`(() => { localStorage.clear(); localStorage.setItem('cb.af.view.${KEY}', '"report"'); })()`);
+    await page.eval(`(() => { localStorage.clear(); localStorage.setItem('cb.af.view.${KEY}', '"report"'); localStorage.setItem('cb.today.autoBrief', 'false'); })()`);
     await page.go(srv.origin + '/');
     await page.eval(IN_PAGE(w.home));
     await page.waitFor(`!!(window.CB && CB.ws && CB.rp && CB.dash && CB.dash.data() && (CB.dash.data().tickets || []).some(t => t.key === '${KEY}' && t.space && t.space.exists))`, 'the board');
@@ -523,7 +574,30 @@ async function shots(w, o, srv) {
     await checkShown(page, w, round, 'review-round.png');
     await page.shot(join(out, 'review-round.png'), round);
     await page.eval(`document.querySelector('.modal.rv-submit .cancel').click()`);
-    console.log(`demo: ${join(out, 'review-plan.png')} (${plan.width}x${plan.height}), ${join(out, 'review-round.png')} (${round.width}x${round.height})`);
+    const taken = [['review-plan.png', plan], ['review-round.png', round]];
+
+    const snap = async (file, clip) => { await sleep(600); await checkShown(page, w, clip, file); await page.shot(join(out, file), clip); taken.push([file, clip]); };
+    await page.eval(`CB.rp.show('rounds')`);
+    await page.waitFor(`document.querySelectorAll('#rpRounds .rd-card').length > 0`, 'the Rounds tab');
+    await snap('rounds.png', await rectOf(page, '#rpanel'));
+
+    await environment(w, srv);
+    await page.eval(`CB.rp.show('env')`);
+    await page.waitFor(`document.querySelectorAll('#rpEnv .ev-login').length === 2`, 'the Env tab and its logins');
+    await snap('env.png', await below(page, '#rpanel', '#rpEnv .ev-card'));
+
+    await page.eval(`CB.dash.show(); CB.dash.setView('board'); document.querySelector('[data-act="fold"]').click()`);
+    await page.waitFor(`document.querySelectorAll('article.bcard').length >= 11`, 'the Board');
+    await snap('board.png', await below(page, 'body', '.lane'));
+    await page.eval(`CB.dash.setView('today')`);
+    await sleep(1500);
+    await snap('today.png', await below(page, 'body', '.td-page > *'));
+    await page.eval(`CB.dash.setView('board'); CB.dash.details('${KEY}')`);
+    await page.waitFor(`!!document.querySelector('aside.dd:not(.hidden)') && document.querySelector('aside.dd').textContent.includes('${TITLE}')`, 'the ticket\'s details');
+    await page.eval(`[...document.querySelectorAll('aside.dd button, aside.dd [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
+    await sleep(1500);
+    await snap('ticket.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    console.log(`demo: ${taken.map(([f, c]) => `${join(out, f)} (${c.width}x${c.height})`).join(', ')}`);
   } finally {
     await chrome.close();
   }
@@ -538,6 +612,7 @@ async function buildWorld(w, o) {
   configure(w, o);
   repos(w);
   ticket(w);
+  team(w);
   const chrome = await launch(w, o, true);
   let spots;
   try { spots = await captures(w, chrome); } finally { await chrome.close(); }

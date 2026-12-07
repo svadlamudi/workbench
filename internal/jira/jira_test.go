@@ -650,7 +650,7 @@ func TestJiraStart(t *testing.T) {
 // command for that.
 func TestJiraStartStopsAtTheStepThatFails(t *testing.T) {
 	refused := "The requested board cannot be viewed because it either does not exist or you do not have permission to view it."
-	needsREST := "moving an issue onto a board needs jira_rest since twg 1.3.8, which has no command for it; set up jira_rest with an API token (README › Jira writes)"
+	needsREST := "moving an issue onto a board needs jira_rest since twg 1.3.8, which has no command for it; set up jira_rest with an API token (docs/guide/setup.md › Jira writes)"
 	boards := func(list string) string {
 		return `{"apiVersion":"v2","command":"jira.board.query","data":{"boards":[` + list + `],"startAt":0,"maxResults":50,"isLast":true}}`
 	}
@@ -1667,7 +1667,7 @@ func TestJiraStartRESTMoveFails(t *testing.T) {
 			tokenGone + "POST " + moveAPI + ": 401 Unauthorized", 1, false, false},
 		{"401 for a token of 128 characters", siteAnswering(http.StatusUnauthorized, ""), testkit.FakeSecurity(map[string]string{keychainCall: cut}, &[]string{}),
 			tokenGone + "POST " + moveAPI + ": 401 Unauthorized; the token is 128 characters long, as security's password prompt cuts what is pasted into it: " +
-				"store it again from the clipboard (README › Jira writes)", 1, false, false},
+				"store it again from the clipboard (docs/guide/setup.md › Jira writes)", 1, false, false},
 		{"403", siteAnswering(http.StatusForbidden, `{"errorMessages":["You do not have permission to rank issues."],"errors":{}}`), nil,
 			refused + "POST " + moveAPI + ": 403 Forbidden: You do not have permission to rank issues.", 1, true, false},
 		{"server error", siteAnswering(http.StatusInternalServerError, "<html><body>Something went wrong.</body></html>"), nil,

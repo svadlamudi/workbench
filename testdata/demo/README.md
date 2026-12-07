@@ -1,10 +1,13 @@
 # The demo world
 
-`demo.mjs` builds a world in which a made-up team has a ticket in review, runs Workbench in it, and
-takes the README's screenshots of that review: `docs/review-plan.png` (the Plan tab with its comments)
-and `docs/review-round.png` (Submit Review… from the Artifacts tab). Nothing in the world is anyone's
-own: the team is Acme of `examples/profile`, the ticket `PROJ-12`, "Export invoices as CSV", in an
-invoicing app with the repos `api` and `web`.
+`demo.mjs` builds a world in which a made-up team has a ticket in review beside the rest of its board,
+runs Workbench in it, and takes the README's screenshots: of that review, `docs/review-plan.png` (the
+Plan tab with its comments) and `docs/review-round.png` (Submit Review… from the Artifacts tab); and of
+its A look around, `docs/rounds.png` (the Rounds tab), `docs/env.png` (the Env tab, the ticket's
+sandbox with its logins masked), `docs/board.png` (the Board), `docs/today.png` (Today) and
+`docs/ticket.png` (the ticket's hand-off in its details over the Board). Nothing in the world is
+anyone's own: the team is Acme of `examples/profile`, the ticket `PROJ-12`, "Export invoices as CSV",
+in an invoicing app with the repos `api` and `web`.
 
     go build -o /tmp/workbench .
     node testdata/demo/demo.mjs all --out /tmp/workbench-demo --workbench /tmp/workbench --docs docs
@@ -13,7 +16,7 @@ invoicing app with the repos `api` and `web`.
 (`<out>/shots` by default). `world` and `shots` do one each, and `serve` runs Workbench in a world
 built before, on `--port`, until Ctrl-C: its password is in `<out>/config/config.json`. Take the
 screenshots on a world just built, as `all` does: `shots` adds round 2's last two drafts after the
-Plan tab's shot, and the cards say how long ago each comment was left. Look at both images before
+Plan tab's shot, and the cards say how long ago each comment was left. Look at every image before
 committing them: the leak guard (`tools/leakcheck`) passes an image only once its sha256 is in the
 `images-reviewed.txt` beside the deny-list, the maintainer's own, where one is installed.
 
@@ -23,6 +26,7 @@ committing them: the leak guard (`tools/leakcheck`) passes an image only once it
 | `repos/<repo>/main`, `repos/<repo>/ticket` | each repo's main branch, and the ticket's changes, left uncommitted in its worktree |
 | `docs/round1`, `docs/round2` | the ticket's plans, QA report and hand-off as review round 1 reads them, and as the ticket session revised them for round 2 |
 | `app/invoices.html` | the app's invoices page, which the QA captures are rendered from: `?state=before`, `after` or `empty` |
+| `board.json` | the rest of the team's board: the other tickets, in every lane, written into the ledger with their times relative to now |
 | `comments.json` | the review comments: round 1's, sent; round 2's, drafts; and the two `shots` adds before Submit Review… |
 | `tix.mjs` | the ticket tool (`ticket_cli`): the ledger of the world, in the protocol of `docs/contracts.md` |
 | `agent.mjs` | what runs wherever an agent would: it notes what it was asked, in `<out>/logs/agent.log`, and does nothing |
@@ -46,7 +50,11 @@ ticket's session, a new one in tmux running `bin/agent`. Its answer is `docs/rou
 hand-off revised, which leaves three of round 1's comments outdated, and the ticket handed off again.
 Round 2's drafts follow. `shots` opens the space in Chrome, shows the Plan tab with a sent comment
 picked, adds the last two drafts, and opens Submit Review… from the Artifacts tab with the code left
-out of the round.
+out of the round. It then shows the Rounds tab; sets the ticket's sandbox (`POST /api/envs/set`) with
+a file of two made-up logins, 0600 in `home/.cache/tix`, and shows the Env tab; folds the workspaces'
+pane and shows the Board; Today, its automatic briefing turned off, as the stand-in agent writes none;
+and the ticket's details over the Board, on its hand-off. The demo refuses a `--port` something
+answers on already.
 
 Options: `--port` (7979), `--tmux-socket` (`workbench-demo`; the demo refuses a socket a tmux server
 answers on already, and stops the one it started), `--cdp-port` (9339, Chrome's debugging port),

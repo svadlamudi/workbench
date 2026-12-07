@@ -81,7 +81,7 @@ type SettingDefaults struct {
 var BuiltinDefaults = SettingDefaults{}
 
 // legacyNameConfigDir is the config's folder under ~/.config before the rename to Workbench, where a
-// start still looks for the config (checkConfigMoved, README › Renamed from codebrowse).
+// start still looks for the config (checkConfigMoved, docs/guide/install.md › Renamed from codebrowse).
 const legacyNameConfigDir = "codebrowse"
 
 // legacyNameTmuxSocket is the terminals' tmux socket of before the rename, which a start keeps while a
@@ -338,7 +338,7 @@ func ReadConfig(path string) (*Config, error) {
 
 // checkConfigMoved refuses to create the default config at path while the config of before the rename
 // is still in its old folder: a new one would have a new password and none of the old one's projects.
-// Moving the folder is the deploy's (README › Renamed from codebrowse), never Workbench's.
+// Moving the folder is the deploy's (docs/guide/install.md › Renamed from codebrowse), never Workbench's.
 func checkConfigMoved(path string, getenv func(string) string) error {
 	if path != DefaultConfigPath(getenv) {
 		return nil
@@ -1223,7 +1223,7 @@ func parseJiraTeam(s string) (string, error) {
 
 // JiraRESTConfig is jira_rest: the Jira Cloud site whose REST API a start moves issues onto their
 // board through itself, the account of the classic API token it signs in with, and where the token
-// comes from: a macOS Keychain item, or a command that prints it (README › Jira writes).
+// comes from: a macOS Keychain item, or a command that prints it (docs/guide/setup.md › Jira writes).
 type JiraRESTConfig struct {
 	Site         string   `json:"site"`                    // the site's host name, e.g. example.atlassian.net
 	Email        string   `json:"email"`                   // the email of the Atlassian account the token belongs to

@@ -20,7 +20,7 @@ To Do → In Progress → In Review → Ready to Ship, then Released.
 2. Edit `profile.json` for your team, and merge the keys of `config-additions.json` into
    `~/.config/workbench/config.json`, changed to your paths; then delete `config-additions.json`
    from the copy. Its `jira_rest.token_command` names a script of yours that prints your Jira API
-   token; on a Mac, a Keychain item can hold the token instead (README › Jira writes). Its
+   token; on a Mac, a Keychain item can hold the token instead (docs/guide/setup.md › Jira writes). Its
    `operations` name Acme's skills: unless you have skills of those names, delete `operations`, or
    an entry of it, to have Workbench type its built-in prompts, which need no skill. Its
    `agent_plugins` gives every Claude agent Acme's Claude Code plugin `acme-observability`, whose

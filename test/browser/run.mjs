@@ -23,7 +23,7 @@
 // Reviewer Drafts… (reword.html and rewordcases.js), a ticket's space switched between the groups of
 // its stack (stacks.html, stackstub.js and stackscases.js) and a reload left on one of the groups
 // (stacksboot.html and stacksbootcases.js), and Break Up Changes: where it is offered, its dialog's
-// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), each page in a Chrome of its own, with its
+// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), each page in a Chrome of its own, with its
 // own profile in a temporary folder, removed after, and no debugging port; Chrome dumps the page
 // once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
@@ -39,7 +39,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviewboard.html', 'reword.html', 'stacks.html', 'stacksboot.html', 'breakup.html', 'rounds.html', 'overview.html', 'wsswitch.html', 'panes.html', 'wsscopes.html', 'comments.html'];
+const PAGES = ['harness.html', 'agent.html', 'walkthrough.html', 'board.html', 'clean.html', 'cleanup.html', 'newsession.html', 'boot.html', 'swipe.html', 'confirm.html', 'terminal.html', 'palette.html', 'paletteide.html', 'palettework.html', 'paletteeditor.html', 'queue.html', 'reviewboard.html', 'reword.html', 'stacks.html', 'stacksboot.html', 'breakup.html', 'rounds.html', 'overview.html', 'wsswitch.html', 'panes.html', 'wsscopes.html', 'comments.html', 'env.html'];
 
 // chrome is the Chrome to run: $CHROME, macOS's, or one on PATH; '' for none.
 function chrome() {

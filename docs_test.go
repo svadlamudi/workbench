@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -41,13 +42,27 @@ func TestDocsSayWhatTheBuiltinTicketMakesOfAReviewEffort(t *testing.T) {
 	}
 }
 
-// The README never sends a contributor to `make hooks` without the deny-list it needs: its hook fails
-// closed, and without one refuses every push.
+// The README and its guides never send a contributor to `make hooks` without the deny-list it needs:
+// its hook fails closed, and without one refuses every push.
 func TestReadmeHooksNeedADenyList(t *testing.T) {
-	for i, line := range strings.Split(testkit.ReadText(t, "README.md"), "\n") {
-		if strings.Contains(line, "make hooks") && !strings.Contains(line, "deny-list") {
-			t.Errorf("README.md:%d sends you to make hooks without naming the deny-list it needs: %s", i+1, line)
+	guides, err := filepath.Glob("docs/guide/*.md")
+	if err != nil || len(guides) == 0 {
+		t.Fatalf("no guides in docs/guide: %v", err)
+	}
+	mentions := 0
+	for _, file := range append([]string{"README.md"}, guides...) {
+		for i, line := range strings.Split(testkit.ReadText(t, file), "\n") {
+			if !strings.Contains(line, "make hooks") {
+				continue
+			}
+			mentions++
+			if !strings.Contains(line, "deny-list") {
+				t.Errorf("%s:%d sends you to make hooks without naming the deny-list it needs: %s", file, i+1, line)
+			}
 		}
+	}
+	if mentions == 0 {
+		t.Error("neither the README nor a guide says how to install the hooks: the check would pass on nothing")
 	}
 }
 

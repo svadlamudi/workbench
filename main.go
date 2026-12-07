@@ -20,6 +20,7 @@ import (
 	_ "github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/cli"
 	configpkg "github.com/svadlamudi/workbench/internal/config"
+	_ "github.com/svadlamudi/workbench/internal/envs"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/terminal"
 	_ "github.com/svadlamudi/workbench/internal/tickets"

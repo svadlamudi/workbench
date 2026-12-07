@@ -1202,7 +1202,7 @@ func (j *JiraOps) toBoard(ctx context.Context, key string) (string, error) {
 }
 
 // jiraRESTHint ends the error of a move onto a board that jira_rest is not set up for.
-const jiraRESTHint = "set up jira_rest with an API token (README › Jira writes)"
+const jiraRESTHint = "set up jira_rest with an API token (docs/guide/setup.md › Jira writes)"
 
 // errNeedsJiraREST is the board step's error for an issue in its board's backlog without jira_rest:
 // twg 1.3.8 has no twg api, nor any other command that moves an issue onto a board.
@@ -1560,7 +1560,7 @@ func promptCut(rc *config.JiraRESTConfig, t *apiToken) string {
 	if rc.EffectiveTokenCommand() != nil || len(t.secret) != securityPromptMax {
 		return ""
 	}
-	return fmt.Sprintf("; the token is %d characters long, as security's password prompt cuts what is pasted into it: store it again from the clipboard (README › Jira writes)", securityPromptMax)
+	return fmt.Sprintf("; the token is %d characters long, as security's password prompt cuts what is pasted into it: store it again from the clipboard (docs/guide/setup.md › Jira writes)", securityPromptMax)
 }
 
 // accountRefused is the error of a call Jira refused jira_rest's account (403): the token is good,

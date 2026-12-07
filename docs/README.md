@@ -1,6 +1,23 @@
 # Workbench docs
 
-Documentation for Workbench: how to set it up for your workflow, what it expects of the tools around it, and how it works inside. For installing and using it, see the [main README](../README.md).
+Documentation for Workbench: how to set it up for your workflow, what it expects of the tools around it, and how it works inside. For installing and using it, see the [main README](../README.md) and its [guides](guide/README.md).
+
+## Guides
+
+| Guide | What it covers |
+| --- | --- |
+| [Installing Workbench](guide/install.md) | Requirements by OS, `make install`, the service, renamed from codebrowse |
+| [Reading and editing code](guide/code.md) | Navigation, search, the palette, the editor, projects, editing, keyboard shortcuts, deep links |
+| [Reviewing changes](guide/review.md) | Changes against main, review marks, comments on the plan and captures, review rounds, pull requests |
+| [Walkthroughs](guide/walkthroughs.md) | Step-by-step tours of code, a ticket's written before you review it, `workbench tour` and `workbench walkthrough` |
+| [The Board and tickets](guide/board.md) | The Board's lanes, refresh and close-out, a ticket's work from start to Submit, Pull in latest main, sessions |
+| [Today and the Queue](guide/today.md) | Today's overseer and cards, the standup, and the dev env's lock and queue |
+| [Agents, ask spaces and questions](guide/agent.md) | The Agent tab, its access and plugins, ask spaces and Ask a Question |
+| [Your setup](guide/setup.md) | The profile, the ticket tool, the skills, the ticket check, configuration, Jira writes |
+| [Security](guide/security.md) | Sign-in, what may be read and written, remote access, what the agents and commands may do |
+| [Development](guide/development.md) | Building, testing, the leak guard, the demo screenshots, the source layout |
+
+## Reference
 
 | Doc | What it covers |
 | --- | --- |
@@ -13,6 +30,6 @@ Documentation for Workbench: how to set it up for your workflow, what it expects
 | [Task spaces](taskspaces.md) | Work on this: a task of the Today page's list becomes a no-ticket item with its session, or a task space with `TASK.md` and its agent. |
 | [Ask spaces](askspaces.md) | PR, review and main workspaces to ask questions in: a pull request at its head compared with its base, a ticket's pull requests each compared with its own (with Run Reviewer), or the latest main of the repos picked, beside the read-only agent; their routes, folders, refresh, cleanup and journal lines. |
 
-The [example profile](../examples/profile/README.md) configures every integration for a fictional team, and the [demo world](../testdata/demo/README.md), a ticket of that team's in review, is where the README's review screenshots are taken.
+The [example profile](../examples/profile/README.md) configures every integration for a fictional team, and the [demo world](../testdata/demo/README.md), a ticket of that team's in review, is where the README's screenshots are taken.
 
 These docs are Markdown with Mermaid diagrams, so they read best in Workbench itself: open one and switch to Preview or Editor and Preview with the buttons at the top right.

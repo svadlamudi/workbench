@@ -346,9 +346,9 @@ test('entering a place shows the tab it left, a board left showing its terminal 
 
 test('offers the Ticket tab beside the editor while the workspace has a ticket, never beside the board', () => {
   assert.strictEqual(u.TICKET_TAB, 'ticket');
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'rounds', 'prs', 'plan', 'artifacts', 'stacks']);
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks']);
-  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks'], 'no ticket unless told');
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env']);
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env']);
+  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env'], 'no ticket unless told');
   assert.deepStrictEqual(u.placeTabs('board', { ticket: true }), ['agent'], 'the board: its Agent');
   assert.deepStrictEqual(u.placeTabs('board', { beside: true, ticket: true }), ['agent', 'terminal'], 'and the Terminal once a session showed there');
   assert.ok(u.RP_PLACES.editor.includes('ticket') && !u.RP_PLACES.board.includes('ticket'));
@@ -367,7 +367,7 @@ test('a workspace keeps its PRs tab in storage, the board never has one', () => 
 });
 
 test('the Plan tab: each workspace keeps it, after the PRs tool; a workspace not seen yet takes the Terminal for it; never beside the board', () => {
-  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-4), ['prs', 'plan', 'artifacts', 'stacks'], 'after PRs, before Artifacts and Stacks');
+  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-5), ['prs', 'plan', 'artifacts', 'stacks', 'env'], 'after PRs, before Artifacts, Stacks and Env');
   assert.ok(!u.RP_PLACES.board.includes('plan'));
   assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 5 }, board: { tab: 'plan', shown: true, w: 1, at: 1 } }),
     { 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, max: false, at: 5, ...u.FRAME } });
@@ -387,7 +387,7 @@ test('a workspace keeps its Artifacts tab like its PRs tab: in storage; a worksp
 });
 
 test('a workspace keeps its Stacks tab in storage, but one not seen yet takes the Terminal for it; never beside the board', () => {
-  assert.strictEqual(u.RP_PLACES.editor[u.RP_PLACES.editor.length - 1], 'stacks', 'last on the strip');
+  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-2), ['stacks', 'env'], 'last on the strip but the Env tool');
   assert.ok(!u.RP_PLACES.board.includes('stacks'));
   const places = u.cleanPlaces({ 'ws:/h/ws/ACME-12': { tab: 'stacks', shown: true, w: 380, at: 9 }, board: { tab: 'stacks', shown: true, w: 1, at: 1 } });
   assert.deepStrictEqual(places, { 'ws:/h/ws/ACME-12': { tab: 'stacks', shown: true, w: 380, max: false, at: 9, ...u.FRAME } });

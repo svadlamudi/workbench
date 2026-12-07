@@ -169,6 +169,7 @@
     ['rounds', 'Rounds', 'Alt+6', 'changes', () => 'The review\'s rounds, their comments and what changed after each', () => offered('rounds'), ['review', 'round', 'history', 'feedback', 'comments']],
     ['prs', 'PRs', '', 'pr', () => 'The workspace\'s pull requests and their reviewers\' comments', () => offered('prs'), ['pull requests', 'github', 'feedback']],
     ['stacks', 'Stacks', 'Alt+5', 'stack', () => 'The groups of the ticket\'s stack and where each is at', () => offered('stacks'), ['stack', 'groups', 'chain', 'split']],
+    ['env', 'Env', 'Alt+7', 'env', () => 'The environments the workspace\'s work runs on: sandboxes, dev envs', () => offered('env'), ['environment', 'sandbox', 'dev env', 'deploy', 'lock', 'staging']],
     ['walkthrough', 'Walkthrough', '', 'walk', () => 'The workspace\'s changes, step by step', () => true, ['tour', 'steps']],
   ];
   for (const [tab, title, keys, icon, subtitle, offers, keywords] of TOOLS) {

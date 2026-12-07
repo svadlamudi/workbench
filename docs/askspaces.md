@@ -4,7 +4,7 @@ An **ask space** is a workspace to ask questions in rather than to change code i
 
 - A **PR space**, `<spaces_dir>/pr-<repo>-<n>/<repo>`, holds pull request `n` of the repo at its head. Its changes are compared with its fork, the commit where its head left the PR's base (`origin/<base>`, or once merged the merge commit's first parent), so the Changes view, a review tab, the agent's snapshot and a walkthrough show exactly the PR's diff, as `origin/<base>` moves on and once the PR is merged too.
 - The **main space**, `<spaces_dir>/main/<repo>`, holds each repo you pick at its freshly fetched `origin/main`, for questions on how the code works now.
-- A **review space**, `<spaces_dir>/review-<key>/<repo>-<n>`, holds a ticket's pull requests, other people's work to review, a worktree each at its head, each compared with its own fork as a PR space's is; **Run Reviewer** has Claude review them ([The review space](#the-review-space)).
+- A **review space**, `<spaces_dir>/review-<key>/<repo>-<n>`, holds a ticket's pull requests, other people's work to review, a worktree each at its head, each compared with its own fork as a PR space's is; **Run Reviewer** has Claude review them ([A review space](#a-review-space)).
 
 **Ask a question** at the end of the Dashboard's header (or **A** on the Dashboard) asks how code works in one of them, or in a ticket's workspace, in a conversation that reads and explains only, whose answers can become walkthroughs of their code: see [Ask a Question](#ask-a-question).
 
@@ -246,7 +246,7 @@ The message is the `review_prs` operation's ([configuration.md › Session opera
 
 Then the tab closes, the project list reloads, and the journal gets its line.
 
-A space made before the rename (README › Renamed from codebrowse) has its marker and its PR's ref under their names of then (`LegacyNameAskspaceMarker`, `legacyNameAskspacePRRefs`): the marker is read when the space has no other (`AskspaceReadMark`), so the space keeps its walkthroughs without a shell and its fork; the ref holds the head as the new one does, and goes with it; and the next marker written, as the space is opened again, replaces the old one.
+A space made before the rename ([Installing › Renamed from codebrowse](guide/install.md#renamed-from-codebrowse)) has its marker and its PR's ref under their names of then (`LegacyNameAskspaceMarker`, `legacyNameAskspacePRRefs`): the marker is read when the space has no other (`AskspaceReadMark`), so the space keeps its walkthroughs without a shell and its fork; the ref holds the head as the new one does, and goes with it; and the next marker written, as the space is opened again, replaces the old one.
 
 ## The journal
 

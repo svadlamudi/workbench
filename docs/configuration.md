@@ -53,7 +53,7 @@ Number, *config.json only*. Default 3. How many gopls processes run at once.
 
 #### `tmux_socket`
 
-Name, *config.json only*. Default `workbench`, or `codebrowse` while a tmux server still answers on that socket of before the rename (README › Renamed from codebrowse). The `tmux -L` socket of the terminals' server.
+Name, *config.json only*. Default `workbench`, or `codebrowse` while a tmux server still answers on that socket of before the rename ([Installing › Renamed from codebrowse](guide/install.md#renamed-from-codebrowse)). The `tmux -L` socket of the terminals' server.
 
 #### `day_start`
 
@@ -226,7 +226,7 @@ Team. Default: none, and teams are left alone. The Jira team that a start gives 
 
 #### `jira_rest`
 
-Block. Default: none. The Jira site whose REST API a start moves an issue onto its board through, which twg has no command for since twg 1.3.8, and the classic Atlassian API token it signs in with: `{"site": "example.atlassian.net", "email": "you@example.com", "keychain": "workbench-jira"}`, or `token_command` in place of `keychain`. README › Jira writes has the recipes.
+Block. Default: none. The Jira site whose REST API a start moves an issue onto its board through, which twg has no command for since twg 1.3.8, and the classic Atlassian API token it signs in with: `{"site": "example.atlassian.net", "email": "you@example.com", "keychain": "workbench-jira"}`, or `token_command` in place of `keychain`. [Your setup › Jira writes](guide/setup.md#jira-writes) has the recipes.
 
 | Field | What it is |
 | --- | --- |
@@ -636,7 +636,7 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
 | `workbench -check-config` | reads the config and the profile as a start does, writing nothing, and prints `ok`, or each problem on a line of its own (the file, the key and what would do; a key of `config.json` no setting has, and a setting it writes twice, among them) and exits 1; then, with `agent_plugins` set, what each plugin comes to ([`agent_plugins`](#agent_plugins)), which is never a problem |
 | `workbench -print-config` | prints every setting in effect as JSON, `{"<key>": {"value": …, "source": "default" \| "profile" \| "config"}}`, with the password and the secret as `"<set>"`, each operation as its mode (`skill /commit, /draft-pr`, `prompt @prompts/pull-main.md`, `builtin (defers to /ticket)`), and the derived values (`shell`, `tool`, `docs_name`, `docs_label`, `features`, `lanes`, `stages`) with source `derived` |
 | `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main`, `review_prs` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
-| `workbench tour` | reads a walkthrough's JSON on stdin, checks it and prints its link (README › Walkthroughs) |
+| `workbench tour` | reads a walkthrough's JSON on stdin, checks it and prints its link ([Walkthroughs](guide/walkthroughs.md)) |
 | `workbench walkthrough KEY [--wait] [--timeout D]` | has the running Workbench write the walkthrough of a ticket's changes ([contracts.md › Walkthroughs](contracts.md#walkthroughs)) |
 | `workbench review KEY [--author NAME] [--comments FILE] [--submit] [--summary TEXT \| --summary-file FILE] [--open] [--resolve IDS]` | leaves an agent's review comments in the running Workbench and sends them as a round of its own ([contracts.md › The session protocol](contracts.md#5-the-session-protocol)) |
 | `workbench captures [KEY… \| --all] --from FOLDER [--dry-run]` | moves tickets' QA captures out of a folder into their workspaces ([contracts.md › Ticket docs](contracts.md#4-ticket-docs-and-captures)) |

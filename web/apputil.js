@@ -251,7 +251,8 @@ const apputil = (() => {
   // or comments (rounds.js offers it), the PRs tool where the workspace has pull requests (prs.js
   // offers it), the Plan tab where its ticket has a plan (plan.js offers it), the
   // Artifacts tool where its ticket has QA captures or reports (artifacts.js offers it), the Stacks tool
-  // where its ticket's work is split into a stack (stacks.js offers it), beside the board the Agent,
+  // where its ticket's work is split into a stack (stacks.js offers it), the Env tool beside any
+  // workspace (env.js), beside the board the Agent,
   // and the Terminal once a session showed there (placeTabs).
   const TICKET_TAB = 'ticket';
   const RP_PLACES = {
@@ -260,6 +261,7 @@ const apputil = (() => {
       'plan',
       'artifacts',
       'stacks',
+      'env',
     ],
     board: ['agent', 'terminal'],
   };

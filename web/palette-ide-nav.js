@@ -789,6 +789,7 @@
     ['rounds', 'Rounds', 'Alt+6', pl => !!pl.ticket && !pl.ask],
     ['prs', 'PRs', '', pl => !!pl.ticket || pl.kind === 'PR space'],
     ['stacks', 'Stacks', 'Alt+5', (pl, path) => !!pl.ticket && has(CB.ws, 'stacks') && CB.ws.stacks(path).length > 0],
+    ['env', 'Env', 'Alt+7', () => true],
     ['walkthrough', 'Walkthrough', '', () => true],
   ];
   // showTool shows a workspace, then one of its tools, once that offers itself there (the workspace's

@@ -51,6 +51,7 @@ The built-in prompts ([configuration.md › Session operations](configuration.md
 | `set KEY status implementing`, `set KEY status verifying`, `set KEY status awaiting-review` | as the work moves on; awaiting-review once the hand-off is written, after each review round too |
 | `repo KEY <repo> --commit <sha>`, `repo KEY <repo> --pr <url>` | after it committed, pushed and opened a PR: the board shows both |
 | the dev env's `wait_cmd`, `rejoin_cmd` and `release_cmd` | around its work on the dev env (§3) |
+| `workbench env KEY set <name> …`, `workbench env KEY remove <name>` | optional: as it makes, deploys to or deletes an environment the work runs on, so that the Env tab shows it (§4 › Environments) |
 
 A session leaves to Workbench the statuses that follow Workbench's own messages: pr-open once an approval of everything reached the session, implementing with its `next` once a round asking for changes did (a ticket in research keeps its status and gets the `next` alone), and in-review once Ready for review leaves none of the ticket's open PRs a draft.
 
@@ -250,6 +251,34 @@ For example `proj-123_before_reports_overview.png` and `proj-123_after_r2_report
 
 A ticket's workspace keeps its walkthroughs in `<docs folder>/walkthroughs/`: `changes.json`, the record of the walkthrough of its changes; `code/<conversation>-<answer>.json`, those of the walkthroughs of code its questions' answers toured; `tours/`, its entries of the Walkthroughs list; `.backups/`, what a move set aside. Any other workspace's are in `<config dir>/walkthroughs/` and `<config dir>/tours/`, and what the config folder still holds of a ticket workspace's moves there once Workbench finds the workspace. The automatic walkthrough (`auto_walkthrough`) keeps the tickets waiting for one in `<config dir>/walkthroughs/.auto.json`.
 
+### Environments
+
+The Env tab beside a workspace shows the environments its work runs on: an ephemeral sandbox, the shared dev env, a local stack, a staging host. The ledger's `sandbox` and the dev env's lock (§2, §3) show there by themselves; anything else, or more of them, a skill or tool tells Workbench of with `workbench env`, which signs in to the running Workbench as `workbench review` does and prints one JSON object:
+
+```
+workbench env PROJ-123 set sandbox --kind sandbox --status creating --author tix
+workbench env PROJ-123 set sandbox --status ready --url https://e1-web.example.test --expires 2026-12-05T15:00:00Z \
+    --link "Mail=https://e1-mail.example.test" --field "Id=e1" --cmd "SSH=ssh e1-api.example.test" --creds-file ~/.cache/tix/PROJ-123-e1.json
+workbench env PROJ-123 set sandbox --deployed api=abc1234@main
+workbench env PROJ-123 remove sandbox
+workbench env ~/src/notes set local --kind local --status running --url http://localhost:8080
+```
+
+- The target is a ticket's key, a path in a ticket's workspace, or a path in any of Workbench's projects.
+- `<name>` (and `--kind`, `--author` and a deploy's app) are lower-case letters, digits and dashes, starting with a letter, at most 32. An env named as one the ledger tells of, `sandbox` or the dev env's name, lays over it in the tab: what the skill gives wins (a status with its own tone), the ledger filling in the rest, such as the dev env's lock under the hosts and commands a skill adds.
+- `set` changes only what it is given. `--link`, `--field`, `--cmd` and `--deployed` replace the item of their label (app), an empty value (`--field Id=`) removing it; `--deployed` stamps the time now. `--clear <field>` empties `kind`, `title`, `status`, `tone`, `url`, `expires`, `note`, `creds`, `links`, `fields`, `commands` or `deployed`; `--replace` starts the env afresh. `--patch <file or ->` reads the whole change as JSON (`{"kind": …, "deployed": [{"app": "api", "commit": "abc1234", "at": "2026-12-04T10:00:00Z"}], "replace": true}`), the options applying after it: a tool that keeps the env's state itself sends it whole, its deploys' own times kept.
+- `--tone` is `ok`, `info`, `warn`, `bad` or `dim`; left out, the page guesses it from the status's words (ready, running, created: ok; creating, deploying: info; parked, unknown: warn; failed, error, gone, expired: bad). An env past `--expires` shows as bad.
+- Links are http or https. A field never holds a secret: one whose label names a password, token, API key, private key or credential is refused; give a command that prints it instead. Commands are shown, copied, or typed into a new terminal of the workspace for the user to run, never run by Workbench.
+- **Logins.** An env never holds a password; it may name the file its tool keeps the environment's logins in, `--creds-file <file>` (`credsFile` in a patch, absolute), whose logins the card shows: each user, its password masked with Show and Copy, and Open & Copy Password for its sign-in page. Workbench reads the file only as the tab asks (`GET /api/envs/creds`), keeps nothing of it, and refuses it unless it is a regular file of the user's, no link, 64 KiB at most, readable by its owner alone (`chmod 600`), outside Workbench's config folder. Its shape, a JSON array or `{"logins": [...]}`:
+
+  ```json
+  [{"role": "partner", "email": "p@example.test", "password": "…", "console_url": "https://e1-web.example.test"}]
+  ```
+
+  each login's label as `label`, `role` or `name`; its user as `user`, `username`, `email` or `login`; its password as `password`, `pass` or `secret`; its sign-in page as `url`, `login_url` or `console_url` (else the env's URL). Until the tool writes the file the card says where it will be.
+- A ticket's space keeps its envs in `<docs folder>/env/envs.json`, which `<tool> clean` removes with the space; another workspace in `<config dir>/envs/`. Workbench writes both; nothing else should.
+- The exit code is 0, 1 for a request refused or bad input, 2 for no workspace, no Workbench, or a password refused. A skill should treat a failure as a warning: the environment works without the tab.
+
 ## 5. The session protocol
 
 A ticket session is Claude Code in a terminal of Workbench's: a tmux session named `<KEY>-<n>` (`PROJ-123-1`, then `PROJ-123-2`), claude named the same (`-n`), started in `ticket_cwd` on the conversation `--session-id` names, its first message its argument. Workbench tells it what to do in the messages of the operations ([configuration.md › Session operations](configuration.md#session-operations)), and reads what it does from the ledger and the ticket's documents.
@@ -301,7 +330,7 @@ On the routes, `author` is optional on `POST /api/reviews/comments` (all three k
 
 **A review space's reviewer.** Run Reviewer's session takes the same command to the review space, by its path, `workbench review <spaces_dir>/review-<key> --author reviewer --comments <file>`, each comment's `file` its PR's folder first (`api-175/pkg/x.go`), on the PR's head (`new`) or its fork (`old`); the space is no ticket's workspace, so the command finds it among Workbench's projects, the deepest holding the path, a path in a PR's folder naming the space too. Its comments are drafts for the user, never submitted by it: the user edits them and posts those picked with Submit to GitHub…, the reviewer's beside theirs, each posted resolved with its review's address ([askspaces.md › Run Reviewer](askspaces.md#run-reviewer)).
 
-**Links.** A session that explains code may link to it in Workbench, `http://host:7878/#p=<project>&f=<path>&l=<lines>`, or tour it with `workbench tour` (README › Deep links, Walkthroughs).
+**Links.** A session that explains code may link to it in Workbench, `http://host:7878/#p=<project>&f=<path>&l=<lines>`, or tour it with `workbench tour` ([Deep links](guide/code.md#deep-links), [Walkthroughs](guide/walkthroughs.md)).
 
 ## 6. The ticket check
 
