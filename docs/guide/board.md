@@ -23,17 +23,21 @@ The session runs in tmux, in the ticket's workspace: a worktree of each repo on 
 1. Press **Attach** on the card to open its workspace with its terminal. Its sessions keep running when you close the tab.
 2. Press **Alt+7** for the Env tab: the sandbox or dev env it deploys to, with its URL and logins to copy.
 
-[<img src="../terminal.png" width="420" alt="A shell in the right panel: the ticket's branch, origin/main three commits ahead, and the diff's stat">](../terminal.png) [<img src="../env.png" width="420" alt="The Env tab with a sandbox, masked logins and Open & Copy Password">](../env.png)
+[![The ticket's workspace: the Workspaces list, the api worktree in the project tree, export.go open, and a shell with the branch, origin/main three commits ahead and the diff's stat](../workspace.png)](../workspace.png)
+
+[![The workspace with the Env tab: a sandbox, masked logins and Open & Copy Password](../env.png)](../env.png)
 
 No-ticket work goes the same way: **New no-ticket item…** keys it `nt-<slug>`, with a brief in place of the Jira issue.
 
 ## 3. Review its hand-off
 
-When the card reaches **Awaiting review**, click it: the details show the hand-off, what changed and each criterion's verdict. **Review** opens its workspace; **Alt+2** shows the same details beside the code, the Jira issue on Details.
+When the card reaches **Awaiting review**, click it: the details show the hand-off, what changed and each criterion's verdict. **Review** opens its workspace; **Alt+2** shows the same hand-off beside the code.
 
-[![The details drawer over the Board, on the hand-off](../ticket.png)](../ticket.png)
+[![The workspace with the Ticket tab on the hand-off: the changes in api and web, and each acceptance criterion's verdict](../handoff.png)](../handoff.png)
 
-[<img src="../pane-ticket.png" width="420" alt="The Ticket tab on Details: the ticket on this machine, then its Jira issue">](../pane-ticket.png)
+The Ticket tab's **Details** shows the ticket on this machine and its Jira issue.
+
+[![The workspace with the Ticket tab on Details: the ticket on this machine, then its Jira issue](../pane-ticket.png)](../pane-ticket.png)
 
 Review it and send your comments back as rounds: [Reviewing changes](review.md).
 
@@ -51,7 +55,7 @@ Review it and send your comments back as rounds: [Reviewing changes](review.md).
 2. The session commits and opens draft PRs; the card moves to PR open.
 3. Follow the PRs in the **PRs** tab: their CI, reviews and merge state. **Get PR feedback** lists their reviewers' threads, and **Send to agent…** sends them back as a round.
 
-[<img src="../prs.png" width="420" alt="The PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file">](../prs.png)
+[![The workspace with the PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file](../prs.png)](../prs.png)
 
 ## 6. Merge and clean up
 

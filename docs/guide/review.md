@@ -64,7 +64,7 @@ A comment follows its passage as the agent revises the plan, and turns outdated,
 
 Press **Alt+6** for the Rounds tab: the drafts of the round you are writing, then each round sent, newest first, with what came of it and its comments as they stand now.
 
-[<img src="../rounds.png" width="420" alt="The Rounds tab: round 2's drafts and round 1's comments, some outdated">](../rounds.png)
+[![The workspace with the Rounds tab: round 2's drafts and round 1's comments, some outdated](../rounds.png)](../rounds.png)
 
 ## Answer the pull requests' reviews
 
@@ -75,4 +75,4 @@ Once the PRs are open, the **PRs** tab lists them with their CI and reviews:
 3. Press **Send to agent…** to hand them to the ticket's session as a review round.
 4. **Ready for review** takes a draft PR out of draft; **Copy for chat** copies a message naming the PRs, to post in a chat.
 
-[<img src="../prs.png" width="420" alt="The PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file">](../prs.png)
+[![The workspace with the PRs tab: two draft PRs with their CI, reviewers and threads, and their feedback by file](../prs.png)](../prs.png)

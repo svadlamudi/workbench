@@ -37,11 +37,11 @@ A Claude Code session takes the ticket from research to a hand-off for your revi
 
 [![Start Ticket Session with PROJ-18 typed, the command it runs, the model, effort and review level](docs/start.png)](docs/start.png)
 
-#### Terminals beside the code
+#### Its workspace, with terminals beside the code
 
-Shells and Claude Code or Codex sessions in tmux, beside the workspace: they keep running when you close the tab or restart Workbench.
+The ticket's workspace: a worktree of each repo on the ticket's branch, the editor, and shells and Claude Code or Codex sessions in tmux beside it. They keep running when you close the tab or restart Workbench.
 
-[![A shell in the right panel: the ticket's branch, origin/main three commits ahead, and the diff's stat](docs/terminal.png)](docs/terminal.png)
+[![The ticket's workspace: the Workspaces list, the api worktree in the project tree, export.go open, and a shell with the branch, origin/main three commits ahead and the diff's stat](docs/workspace.png)](docs/workspace.png)
 
 #### The environment it runs on
 
@@ -53,9 +53,9 @@ The ticket's sandbox as its tools report it: its URL, logins to copy (masked), h
 
 #### The hand-off
 
-What changed in each repo and each acceptance criterion's verdict, with Review and Commit & Open Draft PRs one click away.
+What changed in each repo and each acceptance criterion's verdict, in the Ticket tab beside the workspace's changes, with Review and Commit & Open Draft PRs one click away.
 
-[![The details drawer over the Board, on the hand-off](docs/ticket.png)](docs/ticket.png)
+[![The workspace with the Ticket tab on the hand-off: the changes in api and web, and each acceptance criterion's verdict](docs/handoff.png)](docs/handoff.png)
 
 #### A walkthrough of the change
 
@@ -69,8 +69,8 @@ The right panel keeps everything about the ticket beside its code:
 
 | Tool | Key | What it shows |
 | --- | --- | --- |
-| Terminal | Alt+F12 | the ticket's sessions and shells |
-| [Ticket](docs/pane-ticket.png) | Alt+2 | the Jira issue, the hand-off and the comments |
+| [Terminal](docs/workspace.png) | Alt+F12 | the ticket's sessions and shells |
+| [Ticket](docs/pane-ticket.png) | Alt+2 | the Jira issue, the [hand-off](docs/handoff.png) and the comments |
 | [Plan](docs/review-plan.png) | Alt+3 | the plan, to read and comment on |
 | [Artifacts](docs/artifacts.png) | Alt+4 | the QA captures and reports |
 | [Rounds](docs/rounds.png) | Alt+6 | every review round and its comments |

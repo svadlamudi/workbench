@@ -702,16 +702,18 @@ async function fontsFor(page, o, origin) {
   });
 }
 
-// shots takes the screenshots into --docs: the Plan tab with its comments (review-plan.png), then, two
-// more drafts later, the Submit Review dialog opened from the Artifacts tab, the code left out of the
-// round (review-round.png); the Rounds tab; the palette; the Artifacts tab's gallery and its QA report;
-// the lightbox on a capture, its before beside its after, and on the recording at the frame of its
-// comment (capture, compare, video); a file's diff in edit mode beside its draft (diff); Pull in
-// latest main; the Env tab, once the sandbox is set (environment); the Ticket tab on its Jira issue
-// and the PRs tab with its feedback, both of remote.json (REMOTE); a shell terminal; the walkthrough of tour.json; the Board, its workspaces' pane
-// folded; Today, its automatic briefing off, as the stand-in agent writes none; the ticket's hand-off
-// in its details over the Board; New Ticket Session; and Ask a Question. A shot of a panel or a page
-// ends below what it shows.
+// shots takes the screenshots into --docs. A tab's shot is the whole window: the workspace, its
+// Workspaces pane folded, with a file in the editor beside the tab. The Plan tab with its comments
+// (review-plan.png), then, two more drafts later, the Submit Review dialog opened from the Artifacts
+// tab, the code left out of the round (review-round.png); the Rounds tab; the palette; the Artifacts
+// tab's gallery and its QA report; the lightbox on a capture, its before beside its after, and on the
+// recording at the frame of its comment (capture, compare, video); a file's diff in edit mode beside
+// its draft (diff); Pull in latest main; the Env tab, once the sandbox is set (environment); with
+// remote.json's answers (REMOTE), the Ticket tab on the hand-off (handoff) and on its Jira issue
+// (pane-ticket), and the PRs tab with its feedback; the workspace whole, its project tree and a shell
+// terminal (workspace); the walkthrough of tour.json; the Board; Today, its automatic briefing off, as
+// the stand-in agent writes none; the ticket's hand-off in its details over the Board; New Ticket
+// Session; and Ask a Question. A dialog's shot ends below what it shows.
 async function shots(w, o, srv) {
   const out = resolve(o.docs || join(w.dir, 'shots'));
   mkdirSync(out, { recursive: true });
@@ -729,13 +731,27 @@ async function shots(w, o, srv) {
     await page.waitFor(`!!(window.CB && CB.ws && CB.rp && CB.dash && CB.dash.data() && (CB.dash.data().tickets || []).some(t => t.key === '${KEY}' && t.space && t.space.exists))`, 'the board');
     await page.eval(`CB.ws.open(${JSON.stringify(w.space)}, { activate: true })`);
     await page.waitFor(`!!(CB.ws.active() && CB.ws.active().path === ${JSON.stringify(w.space)} && CB.ws.active().pid && CB.rp.ticket() === '${KEY}')`, 'the space');
+    const WHOLE = { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height };
+    // setFold folds the Workspaces pane to its rail, or unfolds it, as its own button does
+    const setFold = async on => {
+      if ((await page.eval(`!!document.querySelector('.folded .wn-rail')`)) === on) return;
+      await page.eval(`document.querySelector(${JSON.stringify(on ? '.wn-head [data-act="fold"]' : '.wn-rail [data-act="fold"]')}).click()`);
+      await sleep(400);
+    };
+    // workspace shows the space as one works in it: the sidebar's view, and file of the space in the editor
+    const workspace = async (file, view = 'changes') => {
+      await page.eval(`CB.views.show(${JSON.stringify(view)}); CB.groups.open(${JSON.stringify(join(w.space, file))}, { focus: false }); true`);
+      await page.waitFor(`[...document.querySelectorAll('.monaco-editor .view-line')].some(l => l.offsetWidth)`, `${file} in the editor`);
+    };
+    await setFold(true);
+    await workspace('api/export.go');
     await page.eval(`CB.rp.show('plan')`);
     await page.waitFor(`document.querySelectorAll('#rpPlan .dc-card').length >= 4 && !!document.querySelector('#rpPlan .dc-strip')`, 'the plan and its comments');
     const sent = JSON.parse(readFileSync(join(here, 'comments.json'), 'utf8')).round1.comments[0].body;
     await page.eval(`[...document.querySelectorAll('#rpPlan .dc-thread .cb-cm[data-id]')].find(c => c.textContent.includes(${JSON.stringify(sent)})).click()`);
     await page.eval('document.fonts.ready.then(() => true)');
     await sleep(500);
-    const plan = await rectOf(page, '#rpanel');
+    const plan = WHOLE;
     await checkShown(page, w, plan, 'review-plan.png');
     await page.shot(join(out, 'review-plan.png'), plan);
 
@@ -762,7 +778,7 @@ async function shots(w, o, srv) {
     const snap = async (file, clip) => { await sleep(600); await checkShown(page, w, clip, file); await page.shot(join(out, file), clip); taken.push([file, clip]); };
     await page.eval(`CB.rp.show('rounds')`);
     await page.waitFor(`document.querySelectorAll('#rpRounds .rd-card').length > 0`, 'the Rounds tab');
-    await snap('rounds.png', await rectOf(page, '#rpanel'));
+    await snap('rounds.png', WHOLE);
 
     await page.eval(`CB.palette.open({ query: 'export' })`);
     await page.waitFor(`document.querySelectorAll('.modal.pal [role="option"]').length > 2`, 'the palette');
@@ -773,17 +789,17 @@ async function shots(w, o, srv) {
     await page.waitFor(`!!document.querySelector('#rpArtifacts [data-af-view="gallery"]')`, 'the Artifacts tab');
     await page.eval(`document.querySelector('#rpArtifacts [data-af-view="gallery"]').click()`);
     await page.waitFor(`[...document.querySelectorAll('#rpArtifacts img')].filter(i => i.complete && i.naturalWidth).length >= 3`, 'the gallery');
-    await snap('artifacts.png', await rectOf(page, '#rpanel'));
+    await snap('artifacts.png', WHOLE);
     await page.eval(`document.querySelector('#rpArtifacts [data-af-view="report"]').click(); CB.rp.maximize(true)`);
     await page.waitFor(`[...document.querySelectorAll('#rpArtifacts img')].filter(i => i.complete && i.naturalWidth).length >= 2 && /QA 1|PROJ-12 QA/.test(document.querySelector('#rpArtifacts').textContent)`, 'the QA report');
-    await snap('qa-report.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await snap('qa-report.png', WHOLE);
     await page.eval(`CB.rp.maximize(false)`);
     await page.eval(`CB.artifacts.open('${KEY.toLowerCase()}_after_invoices_overview.png')`);
     await page.waitFor(`[...document.querySelectorAll('.modal.af-lb img')].some(i => i.complete && i.naturalWidth)`, 'the lightbox');
-    await snap('capture.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await snap('capture.png', WHOLE);
     await press(page, 'c');
     await page.waitFor(`document.querySelectorAll('.modal.af-lb img').length >= 2 && [...document.querySelectorAll('.modal.af-lb img')].every(i => i.complete)`, 'the before beside the after');
-    await snap('compare.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await snap('compare.png', WHOLE);
     await escape(page);
     await escape(page);
 
@@ -795,19 +811,19 @@ async function shots(w, o, srv) {
     await page.eval(`document.querySelector('.modal.af-lb .af-card .cb-cm[data-id]').click()`);
     await page.waitFor(`(() => { const v = document.querySelector('.modal.af-lb video'); return v.paused && v.readyState >= 2 && v.currentTime > 3
       && [...document.querySelectorAll('.modal.af-lb .af-pin[data-id]')].some(p => !p.closest('.af-card') && p.offsetWidth); })()`, 'the frame of the comment');
-    await snap('video.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await snap('video.png', WHOLE);
     await escape(page);
     await escape(page);
 
     const button = join(w.space, 'web', 'src', 'invoices', 'ExportButton.tsx');
     await page.eval(`CB.rp.hide(); CB.views.show('changes'); CB.groups.open(${JSON.stringify(button)}, { kind: 'review', preview: true, focus: true })`);
     await page.waitFor(`!!(CB.review.active() && [...document.querySelectorAll('.cb-cm')].some(c => c.offsetWidth && c.textContent.includes('Screen readers need the reason')))`, 'the diff and its comment');
-    await page.eval(`document.querySelector('.wn-head [data-act="fold"]').click(); document.querySelector('.cb-rv-seg [data-a="unified"]').click()`);
+    await page.eval(`document.querySelector('.cb-rv-seg [data-a="unified"]').click()`);
     await sleep(800);
     await page.eval(`CB.review.active().setMode('edit')`);
     await page.waitFor(`!!document.querySelector('.cb-rv-editing')`, 'the diff in edit mode');
-    await snap('diff.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
-    await page.eval(`CB.review.active().setMode('review'); document.querySelector('[title^="Unfold the pane"]').click()`);
+    await snap('diff.png', WHOLE);
+    await page.eval(`CB.review.active().setMode('review'); CB.review.active().setLayout && CB.review.active().setLayout('side')`);
 
     await page.eval(`CB.pullMain.open(${JSON.stringify(w.space)})`);
     await page.waitFor(`(() => { const m = document.querySelector('.modal.pm-dialog'); return !!m && /2 behind/.test(m.textContent) && /1 behind/.test(m.textContent); })()`, 'Pull in latest main');
@@ -815,32 +831,42 @@ async function shots(w, o, srv) {
     await escape(page);
 
     await environment(w, srv);
+    await workspace('api/export.go');
     await page.eval(`CB.rp.show('env')`);
     await page.waitFor(`document.querySelectorAll('#rpEnv .ev-login').length === 2`, 'the Env tab and its logins');
-    await snap('env.png', await below(page, '#rpanel', '#rpEnv .ev-card'));
+    await snap('env.png', WHOLE);
 
     await page.eval(REMOTE(remote(w)));
+    await workspace('web/src/invoices/ExportButton.tsx');
     await page.eval(`CB.rp.show('ticket')`);
     await page.waitFor(`document.querySelector('#rpTicket').textContent.includes(${JSON.stringify(TITLE)})`, 'the Ticket tab');
+    await page.eval(`[...document.querySelectorAll('#rpTicket button, #rpTicket [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
+    await page.waitFor(`document.querySelector('#rpTicket').textContent.includes('Acceptance criteria')`, 'the hand-off');
+    await snap('handoff.png', WHOLE);
+
     await page.eval(`[...document.querySelectorAll('#rpTicket button, #rpTicket [role="tab"]')].find(b => b.textContent.trim().startsWith('Details')).click()`);
     await page.waitFor(`document.querySelector('#rpTicket').textContent.includes('Accountants reconcile')`, 'the Jira issue');
     await sleep(800);
-    await snap('pane-ticket.png', await rectOf(page, '#rpanel'));
+    await snap('pane-ticket.png', WHOLE);
 
     await page.eval(`CB.rp.show('prs')`);
     await page.waitFor(`!!document.querySelector('#rpPRs [data-pp="feedback"]') && /web#58|#58/.test(document.querySelector('#rpPRs').textContent)`, 'the PRs tab');
     await page.eval(`document.querySelector('#rpPRs [data-pp="feedback"]').click()`);
     await page.waitFor(`document.querySelector('#rpPRs').textContent.includes('Name the file after the period')`, 'the PRs\' feedback');
     await sleep(800);
-    await snap('prs.png', await rectOf(page, '#rpanel'));
+    await snap('prs.png', WHOLE);
 
+    await setFold(false);
+    await workspace('api/export.go', 'project');
+    await page.eval(`document.querySelector('#tree [data-p="api"]').click()`);
+    await page.waitFor(`!!document.querySelector('#tree [data-p="api/export.go"]')`, 'the api worktree in the project tree');
     await page.eval(`CB.rp.show('terminal')`);
     const shell = await page.eval(`CB.term.newSession('shell')`);
     if (!shell) throw new Error('no shell terminal started');
     await sleep(1500);
     await page.eval(`CB.term.input(${JSON.stringify(shell)}, 'clear; cd api && git log --oneline -2 && git fetch -q && git log --oneline -3 origin/main && git status -sb && git diff --stat main\\r')`);
     await page.waitFor(`document.querySelector('#rpTerm').textContent.includes('Document the page size') && document.querySelector('#rpTerm').textContent.includes('## me/')`, 'the shell');
-    await snap('terminal.png', await rectOf(page, '#rpanel'));
+    await snap('workspace.png', WHOLE);
 
     const link = run(w, o.workbench, ['tour', '-config', join(w.config, 'config.json'), '-base', srv.origin, '-project', w.space, '-no-save'],
       { input: readFileSync(join(here, 'tour.json')), stdio: ['pipe', 'pipe', 'pipe'] }).trim().split('\n').pop();
@@ -850,12 +876,12 @@ async function shots(w, o, srv) {
     await page.go(link);
     await page.eval(IN_PAGE(w.home));
     await page.waitFor(`!!(window.CB && CB.rp && document.querySelector('#rpanel') && /Export CSV reaches/.test(document.querySelector('#rpanel').textContent))`, 'the walkthrough');
-    await page.eval(`CB.views.show(''); document.querySelector('.wn-head [data-act="fold"]').click()`);
+    await page.eval(`CB.views.show('')`);
+    await setFold(true);
     await sleep(1500);
-    await snap('walkthrough.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
-    await page.eval(`document.querySelector('[title^="Unfold the pane"]').click()`);
+    await snap('walkthrough.png', WHOLE);
 
-    await page.eval(`CB.dash.show(); CB.dash.setView('board'); document.querySelector('[data-act="fold"]').click()`);
+    await page.eval(`CB.dash.show(); CB.dash.setView('board')`);
     await page.waitFor(`document.querySelectorAll('article.bcard').length >= 11`, 'the Board');
     await snap('board.png', await below(page, 'body', '.lane'));
     await page.eval(`CB.dash.setView('today')`);
@@ -865,7 +891,7 @@ async function shots(w, o, srv) {
     await page.waitFor(`!!document.querySelector('aside.dd:not(.hidden)') && document.querySelector('aside.dd').textContent.includes('${TITLE}')`, 'the ticket\'s details');
     await page.eval(`[...document.querySelectorAll('aside.dd button, aside.dd [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
     await sleep(1500);
-    await snap('ticket.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await snap('ticket.png', WHOLE);
     await escape(page);
 
     await page.eval(`CB.dash.start('')`);

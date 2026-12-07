@@ -2,8 +2,9 @@
 
 `demo.mjs` builds a world in which a made-up team has a ticket in review beside the rest of its board,
 runs Workbench in it, and takes the README's screenshots into `docs/`: the Board, Today, the ticket's
-details, New Ticket Session, Ask a Question, the palette, a shell terminal, the Ticket, PRs, Plan,
-Artifacts, Rounds, Env and Walkthrough tabs, the QA report, the lightbox on a capture, its before
+details, New Ticket Session, Ask a Question, the palette, the ticket's workspace with a shell
+terminal, the workspace with each of its Ticket (on the hand-off and on Details), PRs, Plan,
+Artifacts, Rounds, Env and Walkthrough tabs open, the QA report, the lightbox on a capture, its before
 beside its after and on a recording at the frame of its comment, a file's diff in edit mode beside its
 comment, Submit Review… and Pull in latest main. Nothing in the world is anyone's own: the team is
 Acme of `examples/profile`, the ticket `PROJ-12`, "Export invoices as CSV", in an invoicing app with
@@ -59,7 +60,8 @@ drafts follow, the one on the recording with the still of its frame (`POST /api/
 `shots` opens the space in Chrome and goes through the screenshots in the order `demo.mjs`'s `shots`
 lists them: it sets the ticket's sandbox (`POST /api/envs/set`) with a file of two made-up logins,
 0600 in `home/.cache/tix`, before the Env tab, starts a shell for the terminal, and makes the
-walkthrough's link with `workbench tour < tour.json`. The world has no Jira and no GitHub: for the
+walkthrough's link with `workbench tour < tour.json`. A tab's shot is the whole window, the
+Workspaces pane folded and a file open beside the tab. The world has no Jira and no GitHub: for the
 Ticket and PRs tabs, the page answers `GET /api/jira/issue`, `/api/prs/workspace`, `/api/prs` and
 `/api/prs/feedback` itself with `remote.json`'s issue and PRs, in the shape Workbench's routes give
 them, and turns the profile's Jira and GitHub on, as the browser tests' stubs do, until the
