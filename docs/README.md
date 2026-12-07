@@ -4,18 +4,18 @@ Documentation for Workbench: how to set it up for your workflow, what it expects
 
 ## Guides
 
-| Guide | What it covers |
-| --- | --- |
-| [Installing Workbench](guide/install.md) | Requirements by OS, `make install`, the service, renamed from codebrowse |
-| [Reading and editing code](guide/code.md) | Navigation, search, the palette, the editor, projects, editing, keyboard shortcuts, deep links |
-| [Reviewing changes](guide/review.md) | Changes against main, review marks, comments on the plan and captures, review rounds, pull requests |
-| [Walkthroughs](guide/walkthroughs.md) | Step-by-step tours of code, a ticket's written before you review it, `workbench tour` and `workbench walkthrough` |
-| [The Board and tickets](guide/board.md) | The Board's lanes, refresh and close-out, a ticket's work from start to Submit, Pull in latest main, sessions |
-| [Today and the Queue](guide/today.md) | Today's overseer and cards, the standup, and the dev env's lock and queue |
-| [Agents, ask spaces and questions](guide/agent.md) | The Agent tab, its access and plugins, ask spaces and Ask a Question |
-| [Your setup](guide/setup.md) | The profile, the ticket tool, the skills, the ticket check, configuration, Jira writes |
-| [Security](guide/security.md) | Sign-in, what may be read and written, remote access, what the agents and commands may do |
-| [Development](guide/development.md) | Building, testing, the leak guard, the demo screenshots, the source layout |
+| Guide | How to | In depth |
+| --- | --- | --- |
+| [Installing Workbench](guide/install.md) | Install it, sign in, add a project, move over from codebrowse | [every detail](guide/in-depth/install.md) |
+| [Your setup](guide/setup.md) | Wire in your profile, ticket tool, skills and Jira writes | [every detail](guide/in-depth/setup.md) |
+| [Today and the Queue](guide/today.md) | Start your day: who waits on you, what to wrap up, your list, the standup | [every detail](guide/in-depth/today.md) |
+| [Working a ticket](guide/board.md) | Start a ticket session, follow it, review its hand-off, pull in main, approve, clean up | [every detail](guide/in-depth/board.md) |
+| [Reviewing changes](guide/review.md) | Review the code, the plan and the QA evidence, comment on screenshots and videos, send rounds | [every detail](guide/in-depth/review.md) |
+| [Walkthroughs](guide/walkthroughs.md) | Follow a walkthrough, have one written, write your own | [every detail](guide/in-depth/walkthroughs.md) |
+| [Reading and editing code](guide/code.md) | Navigate, search, edit and save, hand code to Claude, link to a line | [every detail](guide/in-depth/code.md) |
+| [Agents, ask spaces and questions](guide/agent.md) | Chat beside your work, open a PR or main to ask about it, ask how code works | [every detail](guide/in-depth/agent.md) |
+| [Security](guide/security.md) | Sign-in, what may be read and written, remote access, what the agents and commands may do | |
+| [Development](guide/development.md) | Build, test, the leak guard, retake the screenshots | |
 
 ## Reference
 

@@ -1,0 +1,29 @@
+{
+  "title": "How Export CSV reaches the invoices",
+  "steps": [
+    {
+      "title": "The button",
+      "file": "web/src/invoices/ExportButton.tsx",
+      "lines": "7-12",
+      "note": "**Export CSV** links to the export of the invoices the filters show.\n\n- With none listed it is disabled, its tooltip saying why ([line 9](L9)).\n- Otherwise it is a download link to `exportUrl` ([line 11](L11))."
+    },
+    {
+      "title": "The URL",
+      "file": "web/src/api.ts",
+      "lines": "23-24",
+      "note": "`exportUrl` carries the list's filters as the query, so the file holds what the page shows."
+    },
+    {
+      "title": "The route",
+      "file": "api/main.go",
+      "lines": "12-13",
+      "note": "The api serves the export beside the list, `GET /api/invoices/export.csv`."
+    },
+    {
+      "title": "The export",
+      "file": "api/export.go",
+      "lines": "16-31",
+      "note": "`handleExport` parses the same filter as the list, names the file after the period, and writes a row per invoice as it reads them.\n\n- The header row comes first ([line 25](L25)), so an empty period still gives a valid file."
+    }
+  ]
+}

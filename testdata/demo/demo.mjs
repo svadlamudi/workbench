@@ -1,11 +1,11 @@
 // demo.mjs builds the demo world, a ticket of a made-up team in review beside the rest of the team's
-// board, and takes the README's screenshots from a Workbench running in that world: of reviewing it,
-// docs/review-plan.png and docs/review-round.png, and of A look around, docs/rounds.png, env.png,
-// board.png, today.png and ticket.png. Nothing in the world is anyone's own: the team is Acme
-// (examples/profile), the ticket PROJ-12, "Export invoices as CSV", with repos api and web of this
-// folder (repos/), its plans, QA report and hand-off (docs/), captures rendered from
-// app/invoices.html, and the review comments of comments.json, sent through Workbench's own routes;
-// the other tickets of the board are board.json's, written into the ledger as they are.
+// board, and takes the README's screenshots from a Workbench running in that world (shots says which).
+// Nothing in the world is anyone's own: the team is Acme (examples/profile), the ticket PROJ-12,
+// "Export invoices as CSV", with repos api and web of this folder (repos/), each clone's origin a bare
+// repository of the world that moved on after the ticket's branches left it, its plans, QA report and
+// hand-off (docs/), captures and a recording rendered from app/invoices.html, the review comments of
+// comments.json, sent through Workbench's own routes, and the walkthrough of tour.json; the other
+// tickets of the board are board.json's, written into the ledger as they are.
 //
 //   node testdata/demo/demo.mjs world --out DIR --workbench BIN   build the world in DIR (new or empty)
 //   node testdata/demo/demo.mjs shots --out DIR --workbench BIN   take the screenshots in it, into --docs
@@ -39,6 +39,7 @@ const KEY = 'PROJ-12', TITLE = 'Export invoices as CSV', REPOS = ['api', 'web'],
 const AUTHOR = { name: 'Jo Example', email: 'you@example.com' };
 const WINDOW = { width: 1600, height: 950 }; // the screenshots' window, as the README's others: the Plan tab is its right panel, 640 wide
 const CAPTURE = { width: 1280, height: 800 };
+const VIDEO = `${KEY.toLowerCase()}_after_export.webm`; // the QA recording of the export
 const SHOT_MARGIN = 16; // px of the page around the Submit Review dialog in its screenshot
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -100,14 +101,14 @@ function script(path, body) {
 }
 
 // tools puts the ticket tool and the agent's stand-in in the world's bin, run by the node running
-// this, and gives the login shell the world's PATH.
+// this, and gives the login shell the world's PATH, and a prompt that names no user or machine.
 function tools(w) {
   mkdirSync(w.bin, { recursive: true });
   for (const f of ['tix.mjs', 'agent.mjs']) copyFileSync(join(here, f), join(w.bin, f));
   const vars = ['TIX_TICKETS', 'TIX_CLONES', 'TIX_SPACES', 'TIX_DOCS', 'DEMO_AGENT_LOG'].map(k => `${k}=${q(w.env[k])}`).join(' ');
   script(join(w.bin, 'tix'), `${vars} exec ${q(process.execPath)} ${q(join(w.bin, 'tix.mjs'))} "$@"`);
   script(join(w.bin, 'agent'), `DEMO_AGENT_LOG=${q(w.env.DEMO_AGENT_LOG)} exec ${q(process.execPath)} ${q(join(w.bin, 'agent.mjs'))} "$@"`);
-  writeFileSync(join(w.home, '.profile'), `PATH=${q(w.env.PATH)}\nexport PATH\n`);
+  writeFileSync(join(w.home, '.profile'), `PATH=${q(w.env.PATH)}\nexport PATH\nPS1='\\W $ '\nexport PS1\n`);
 }
 
 // configure writes Workbench's config, its machine keys as examples/profile/config-additions.json
@@ -145,6 +146,39 @@ function repos(w) {
   }
 }
 
+// origins gives each clone an origin, a bare repository of the world (origin/), whose main then moves
+// on by UPSTREAM's commits, made in a clone of its own: the ticket's branches, made from the clone's
+// main, fall behind origin/main, which Pull in latest main offers to bring them up to.
+function origins(w) {
+  for (const name of REPOS) {
+    const bare = join(w.dir, 'origin', name + '.git'), clone = join(w.clones, name);
+    git(w, w.dir, 'clone', '-q', '--bare', clone, bare);
+    git(w, clone, 'remote', 'add', 'origin', bare);
+    git(w, clone, 'fetch', '-q', 'origin');
+    git(w, clone, 'branch', '-q', '--set-upstream-to=origin/main', 'main');
+  }
+}
+
+// UPSTREAM are the commits that land on origin's main after the ticket's branches left it: a line
+// added to a file, by repo.
+const UPSTREAM = {
+  api: [['README.md', '\nInvoices are listed newest first.\n', 'Say how the invoices are ordered'], ['README.md', '\nThe list is paged 50 at a time.\n', 'Document the page size']],
+  web: [['README.md', '\nThe invoices list keeps its filters in the URL.\n', 'Note where the list keeps its filters']],
+};
+
+function upstream(w) {
+  for (const [name, commits] of Object.entries(UPSTREAM)) {
+    const tmp = join(w.tmp, 'upstream-' + name);
+    git(w, w.dir, 'clone', '-q', join(w.dir, 'origin', name + '.git'), tmp);
+    for (const [file, line, subject] of commits) {
+      writeFileSync(join(tmp, file), readFileSync(join(tmp, file), 'utf8') + line);
+      git(w, tmp, 'commit', '-q', '-am', subject);
+    }
+    git(w, tmp, 'push', '-q', 'origin', 'main');
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 // at sets a file's times to the given minutes ago.
 const at = (path, minutesAgo) => { const t = new Date(Date.now() - minutesAgo * 60000); utimesSync(path, t, t); };
 
@@ -153,7 +187,11 @@ const at = (path, minutesAgo) => { const t = new Date(Date.now() - minutesAgo * 
 function ticket(w) {
   tix(w, 'start', KEY, '--title', TITLE, '--jira', `https://example.atlassian.net/browse/${KEY}`);
   tix(w, 'space', KEY, ...REPOS);
-  for (const name of REPOS) cpSync(join(here, 'repos', name, 'ticket'), join(w.space, name), { recursive: true });
+  for (const name of REPOS) {
+    cpSync(join(here, 'repos', name, 'ticket'), join(w.space, name), { recursive: true });
+    git(w, join(w.space, name), 'add', '-A');
+    git(w, join(w.space, name), 'commit', '-q', '-m', `${KEY}: ${TITLE}`);
+  }
   const ages = { 'PROJ-12-dialog-plan.md': 4320, 'PROJ-12-export-plan.md': 4200, 'PROJ-12-qa-1.md': 2900, 'PROJ-12-review.md': 2880 };
   for (const [name, age] of Object.entries(ages)) {
     copyFileSync(join(here, 'docs', 'round1', name), join(w.docs, name));
@@ -256,7 +294,8 @@ function lineOf(path, text) {
 }
 
 // comment leaves one of comments.json's comments as a draft: on lines of a doc, on a capture at the
-// spot of its element (spots), or on lines of a file of the space.
+// spot of its element (spots), a recording's at its time on the still of that frame (uploaded first),
+// or on lines of a file of the space.
 async function comment(w, srv, spots, c) {
   const workspace = w.space;
   if (c.doc) {
@@ -268,6 +307,11 @@ async function comment(w, srv, spots, c) {
     const s = spots[c.capture] && spots[c.capture][c.on];
     if (!s) throw new Error(`no spot of ${c.on} on ${c.capture}`);
     const media = c.shape === 'box' ? { shape: 'box', x: s.x, y: s.y, w: s.w, h: s.h } : { shape: 'point', x: s.x + s.w / 2, y: s.y + s.h / 2 };
+    if (c.time !== undefined) {
+      const res = await fetch(`${srv.origin}/api/attachments?key=${KEY}`, { method: 'POST', headers: { cookie: srv.cookie, 'content-type': 'image/png' }, body: readFileSync(stillOf(w, c.capture)) });
+      if (!res.ok) throw new Error(`POST /api/attachments: ${res.status} ${(await res.text()).trim()}`);
+      Object.assign(media, { time: c.time, still: (await res.json()).path });
+    }
     return api(srv, 'POST', '/api/reviews/comments', { workspace, kind: 'media', media: { key: KEY, name: c.capture, ...media }, body: c.body });
   }
   const start = lineOf(join(w.space, c.file), c.at);
@@ -356,7 +400,7 @@ async function launch(w, o, offline) {
   const args = ['--headless=new', '--use-mock-keychain', '--password-store=basic', `--user-data-dir=${w.chrome}`, `--remote-debugging-port=${o.cdpPort}`,
     '--remote-debugging-address=127.0.0.1', `--window-size=${WINDOW.width},${WINDOW.height}`, '--force-device-scale-factor=1', `--host-resolver-rules=${rules.join(', ')}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update',
-    '--disable-default-apps', '--disable-client-side-phishing-detection', '--disable-features=Translate,MediaRouter,OptimizationHints', '--mute-audio', 'about:blank'];
+    '--disable-default-apps', '--disable-3d-apis', '--disable-client-side-phishing-detection', '--disable-features=Translate,MediaRouter,OptimizationHints', '--mute-audio', 'about:blank'];
   const proc = spawn(chromeBin(o), args, { stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '', version = null;
   proc.stderr.on('data', d => { err = (err + d).slice(-4000); });
@@ -432,8 +476,9 @@ async function tab(chrome, size) {
   return t;
 }
 
-// captures renders the QA captures of the space from app/invoices.html, and answers where the
-// elements comments.json puts its spots on sit in each, as shares of the capture's width and height.
+// captures renders the QA captures of the space from app/invoices.html, and records the export as a
+// video (record); it answers where the elements comments.json puts its spots on sit in each, as
+// shares of the capture's width and height.
 async function captures(w, chrome) {
   const qa = join(w.docs, 'qa'), spots = {};
   mkdirSync(qa, { recursive: true });
@@ -442,14 +487,67 @@ async function captures(w, chrome) {
   for (const [name, state] of Object.entries(shots)) {
     const file = `${KEY.toLowerCase()}_${name}.png`;
     await page.go(pathToFileURL(join(here, 'app', 'invoices.html')).href + '?state=' + state);
-    spots[file] = await page.eval(`Object.fromEntries(['#export', '.tip'].map(s => [s, document.querySelector(s)]).filter(([, e]) => e).map(([s, e]) => {
-      const r = e.getBoundingClientRect(), pad = 6;
-      return [s, { x: (r.left - pad) / innerWidth, y: (r.top - pad) / innerHeight, w: (r.width + 2 * pad) / innerWidth, h: (r.height + 2 * pad) / innerHeight }];
-    }))`);
+    spots[file] = await page.eval(spotsOf(['#export', '.tip']));
     await page.shot(join(qa, file));
     at(join(qa, file), 2900);
   }
+  const video = join(qa, VIDEO);
+  spots[VIDEO] = await record(page, video, stillOf(w, VIDEO));
+  at(video, 2900);
   await page.close();
+  return spots;
+}
+
+// stillOf is where the still of a recording's last frame is kept in the world.
+const stillOf = (w, name) => join(w.tmp, name + '.still.png');
+
+// spotsOf is the page's expression answering where each of sels sits, as shares of the page's width
+// and height, a few pixels around it.
+const spotsOf = sels => `Object.fromEntries(${JSON.stringify(sels)}.map(s => [s, document.querySelector(s)]).filter(([, e]) => e).map(([s, e]) => {
+  const r = e.getBoundingClientRect(), pad = 6;
+  return [s, { x: (r.left - pad) / innerWidth, y: (r.top - pad) / innerHeight, w: (r.width + 2 * pad) / innerWidth, h: (r.height + 2 * pad) / innerHeight }];
+}))`;
+
+// FRAMES are the recording's states of app/invoices.html and how long each shows, in ms: the list, the
+// pointer on Export CSV, then the download's toast once it is pressed.
+const FRAMES = [['idle', 1200], ['after', 900], ['exported', 2200]];
+
+// record writes the recording of the export to path, a WebM a MediaRecorder makes in the page as a
+// browser records a tab, of a canvas showing each of FRAMES in turn, and answers the spots of its
+// last frame, whose still it writes to still: a comment on that frame is drawn on it.
+async function record(page, path, still) {
+  const frames = [];
+  let spots = {};
+  for (const [state, ms] of FRAMES) {
+    await page.go(pathToFileURL(join(here, 'app', 'invoices.html')).href + '?state=' + state);
+    if (state === 'exported') spots = await page.eval(spotsOf(['#export', '.toast']));
+    frames.push([(await page.send('Page.captureScreenshot', { format: 'png' })).data, ms]);
+  }
+  writeFileSync(still, Buffer.from(frames[frames.length - 1][0], 'base64'));
+  await page.go('about:blank');
+  const webm = await page.eval(`(async frames => {
+    const imgs = await Promise.all(frames.map(([data]) => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = 'data:image/png;base64,' + data; })));
+    const c = document.body.appendChild(document.createElement('canvas'));
+    c.width = ${CAPTURE.width}; c.height = ${CAPTURE.height};
+    const ctx = c.getContext('2d'), parts = [];
+    ctx.drawImage(imgs[0], 0, 0);
+    const rec = new MediaRecorder(c.captureStream(25), { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 2000000 });
+    rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    const stopped = new Promise(r => { rec.onstop = r; });
+    rec.start();
+    for (let i = 0; i < imgs.length; i++) {
+      for (const end = performance.now() + frames[i][1]; performance.now() < end; await new Promise(r => setTimeout(r, 40))) ctx.drawImage(imgs[i], 0, 0);
+    }
+    rec.stop();
+    await stopped;
+    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  })(${JSON.stringify(frames)})`);
+  const bytes = Buffer.from(webm, 'base64');
+  if (bytes.length < 10000) throw new Error(`the recording came out ${bytes.length} bytes`);
+  writeFileSync(path, bytes);
   return spots;
 }
 
@@ -458,7 +556,8 @@ async function captures(w, chrome) {
 // IN_PAGE are the page's helpers of a screenshot: homeShown shows the world's home as ~ wherever the
 // page names it, as Workbench shows a home under /Users or /home (and macOS's /private/tmp as /tmp);
 // textIn answers the text the page shows within a rectangle, inputs' values among it, and whether a
-// canvas, whose text cannot be read, is in it.
+// canvas, whose text cannot be read, is in it: an editor's own (its minimap) draws the file it shows,
+// a file of the world, and does not count.
 const IN_PAGE = home => `(() => {
   const homes = ${JSON.stringify([...new Set([home, home.replace(/^\/private(?=\/(tmp|var)\/)/, '')])])};
   const tilde = s => homes.reduce((t, h) => t.split(h).join('~'), s);
@@ -477,7 +576,7 @@ const IN_PAGE = home => `(() => {
         if ([...range.getClientRects()].some(meets)) out.push(n.nodeValue);
       }
       for (const e of document.querySelectorAll('input, textarea')) if (meets(e.getBoundingClientRect())) out.push(e.value, e.placeholder || '');
-      const canvas = [...document.querySelectorAll('canvas')].some(c => meets(c.getBoundingClientRect()));
+      const canvas = [...document.querySelectorAll('canvas')].some(c => !c.closest('.monaco-editor, .monaco-diff-editor') && meets(c.getBoundingClientRect()));
       return { text: out.join('\\n'), canvas };
     },
   };
@@ -496,6 +595,20 @@ async function checkShown(page, w, clip, name) {
     if (lines.length) throw new Error(`${name} would show ${JSON.stringify(word)}: ${lines.slice(0, 5).join(' | ')}`);
   }
 }
+
+// around is the rectangle of an element and a margin of the page around it, as the Submit Review dialog's.
+const around = async (page, sel) => {
+  const box = await rectOf(page, sel), x = Math.max(0, Math.floor(box.x - SHOT_MARGIN)), y = Math.max(0, Math.floor(box.y - SHOT_MARGIN));
+  return { x, y, width: Math.min(WINDOW.width - x, Math.ceil(box.x + box.width + SHOT_MARGIN) - x), height: Math.min(WINDOW.height - y, Math.ceil(box.y + box.height + SHOT_MARGIN) - y) };
+};
+
+// press presses a key as typed; escape presses Esc, which closes the dialog or the lightbox shown.
+const press = async (page, key, code = key.length === 1 ? 'Key' + key.toUpperCase() : key, keyCode = key.length === 1 ? key.toUpperCase().charCodeAt(0) : 27) => {
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, ...(key.length === 1 ? { text: key } : {}) });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+  await sleep(300);
+};
+const escape = page => press(page, 'Escape');
 
 // below is the rectangle of within, down to the lowest of the elements of sel in it and a margin.
 const below = async (page, within, sel) => {
@@ -524,11 +637,16 @@ async function fontsFor(page, o, origin) {
   });
 }
 
-// shots takes the screenshots: the Plan tab with its comments, then, two more drafts later, the Submit
-// Review dialog opened from the Artifacts tab, the code left out of the round; the Rounds tab; the Env
-// tab, once the sandbox is set (environment); the Board, its workspaces' pane folded; Today, its
-// automatic briefing off, as the stand-in agent writes none; and the ticket's hand-off in its details
-// over the Board. A shot of a panel or a page ends below what it shows.
+// shots takes the screenshots into --docs: the Plan tab with its comments (review-plan.png), then, two
+// more drafts later, the Submit Review dialog opened from the Artifacts tab, the code left out of the
+// round (review-round.png); the Rounds tab; the palette; the Artifacts tab's gallery and its QA report;
+// the lightbox on a capture, its before beside its after, and on the recording at the frame of its
+// comment (capture, compare, video); a file's diff in edit mode beside its draft (diff); Pull in
+// latest main; the Env tab, once the sandbox is set (environment); the Ticket tab on the hand-off (the
+// demo has no Jira); a shell terminal; the walkthrough of tour.json; the Board, its workspaces' pane
+// folded; Today, its automatic briefing off, as the stand-in agent writes none; the ticket's hand-off
+// in its details over the Board; New Ticket Session; and Ask a Question. A shot of a panel or a page
+// ends below what it shows.
 async function shots(w, o, srv) {
   const out = resolve(o.docs || join(w.dir, 'shots'));
   mkdirSync(out, { recursive: true });
@@ -581,10 +699,86 @@ async function shots(w, o, srv) {
     await page.waitFor(`document.querySelectorAll('#rpRounds .rd-card').length > 0`, 'the Rounds tab');
     await snap('rounds.png', await rectOf(page, '#rpanel'));
 
+    await page.eval(`CB.palette.open({ query: 'export' })`);
+    await page.waitFor(`document.querySelectorAll('.modal.pal [role="option"]').length > 2`, 'the palette');
+    await snap('palette.png', await around(page, '.modal.pal'));
+    await escape(page);
+
+    await page.eval(`CB.rp.show('artifacts')`);
+    await page.waitFor(`!!document.querySelector('#rpArtifacts [data-af-view="gallery"]')`, 'the Artifacts tab');
+    await page.eval(`document.querySelector('#rpArtifacts [data-af-view="gallery"]').click()`);
+    await page.waitFor(`[...document.querySelectorAll('#rpArtifacts img')].filter(i => i.complete && i.naturalWidth).length >= 3`, 'the gallery');
+    await snap('artifacts.png', await rectOf(page, '#rpanel'));
+    await page.eval(`document.querySelector('#rpArtifacts [data-af-view="report"]').click(); CB.rp.maximize(true)`);
+    await page.waitFor(`[...document.querySelectorAll('#rpArtifacts img')].filter(i => i.complete && i.naturalWidth).length >= 2 && /QA 1|PROJ-12 QA/.test(document.querySelector('#rpArtifacts').textContent)`, 'the QA report');
+    await snap('qa-report.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await page.eval(`CB.rp.maximize(false)`);
+    await page.eval(`CB.artifacts.open('${KEY.toLowerCase()}_after_invoices_overview.png')`);
+    await page.waitFor(`[...document.querySelectorAll('.modal.af-lb img')].some(i => i.complete && i.naturalWidth)`, 'the lightbox');
+    await snap('capture.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await press(page, 'c');
+    await page.waitFor(`document.querySelectorAll('.modal.af-lb img').length >= 2 && [...document.querySelectorAll('.modal.af-lb img')].every(i => i.complete)`, 'the before beside the after');
+    await snap('compare.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await escape(page);
+    await escape(page);
+
+    await page.eval(`CB.artifacts.open('${VIDEO}')`);
+    await page.waitFor(`(() => { const v = document.querySelector('.modal.af-lb video'); return !!v && v.readyState >= 1; })()`, 'the recording');
+    // a MediaRecorder's WebM says how long it is only once read through: seek past its end first
+    await page.eval(`(() => { document.querySelector('.modal.af-lb video').currentTime = 1e6; return true; })()`);
+    await page.waitFor(`Number.isFinite(document.querySelector('.modal.af-lb video').duration)`, 'the recording\'s length');
+    await page.eval(`document.querySelector('.modal.af-lb .af-card .cb-cm[data-id]').click()`);
+    await page.waitFor(`(() => { const v = document.querySelector('.modal.af-lb video'); return v.paused && v.readyState >= 2 && v.currentTime > 3
+      && [...document.querySelectorAll('.modal.af-lb .af-pin[data-id]')].some(p => !p.closest('.af-card') && p.offsetWidth); })()`, 'the frame of the comment');
+    await snap('video.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await escape(page);
+    await escape(page);
+
+    const button = join(w.space, 'web', 'src', 'invoices', 'ExportButton.tsx');
+    await page.eval(`CB.rp.hide(); CB.views.show('changes'); CB.groups.open(${JSON.stringify(button)}, { kind: 'review', preview: true, focus: true })`);
+    await page.waitFor(`!!(CB.review.active() && [...document.querySelectorAll('.cb-cm')].some(c => c.offsetWidth && c.textContent.includes('Screen readers need the reason')))`, 'the diff and its comment');
+    await page.eval(`document.querySelector('.wn-head [data-act="fold"]').click(); document.querySelector('.cb-rv-seg [data-a="unified"]').click()`);
+    await sleep(800);
+    await page.eval(`CB.review.active().setMode('edit')`);
+    await page.waitFor(`!!document.querySelector('.cb-rv-editing')`, 'the diff in edit mode');
+    await snap('diff.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await page.eval(`CB.review.active().setMode('review'); document.querySelector('[title^="Unfold the pane"]').click()`);
+
+    await page.eval(`CB.pullMain.open(${JSON.stringify(w.space)})`);
+    await page.waitFor(`(() => { const m = document.querySelector('.modal.pm-dialog'); return !!m && /2 behind/.test(m.textContent) && /1 behind/.test(m.textContent); })()`, 'Pull in latest main');
+    await snap('pull-main.png', await around(page, '.modal.pm-dialog'));
+    await escape(page);
+
     await environment(w, srv);
     await page.eval(`CB.rp.show('env')`);
     await page.waitFor(`document.querySelectorAll('#rpEnv .ev-login').length === 2`, 'the Env tab and its logins');
     await snap('env.png', await below(page, '#rpanel', '#rpEnv .ev-card'));
+
+    await page.eval(`CB.rp.show('ticket')`);
+    await page.waitFor(`document.querySelector('#rpTicket').textContent.includes(${JSON.stringify(TITLE)})`, 'the Ticket tab');
+    // the demo has no Jira, whose issue the Details show: the hand-off instead
+    await page.eval(`[...document.querySelectorAll('#rpTicket button, #rpTicket [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
+    await sleep(1200);
+    await snap('pane-ticket.png', await rectOf(page, '#rpanel'));
+
+    await page.eval(`CB.rp.show('terminal')`);
+    const shell = await page.eval(`CB.term.newSession('shell')`);
+    if (!shell) throw new Error('no shell terminal started');
+    await sleep(1500);
+    await page.eval(`CB.term.input(${JSON.stringify(shell)}, 'clear; cd api && git log --oneline -2 && git fetch -q && git log --oneline -3 origin/main && git status -sb && git diff --stat main\\r')`);
+    await page.waitFor(`document.querySelector('#rpTerm').textContent.includes('Document the page size') && document.querySelector('#rpTerm').textContent.includes('## me/')`, 'the shell');
+    await snap('terminal.png', await rectOf(page, '#rpanel'));
+
+    const link = run(w, o.workbench, ['tour', '-config', join(w.config, 'config.json'), '-base', srv.origin, '-project', w.space, '-no-save'],
+      { input: readFileSync(join(here, 'tour.json')), stdio: ['pipe', 'pipe', 'pipe'] }).trim().split('\n').pop();
+    if (!link.startsWith(srv.origin)) throw new Error(`workbench tour printed no link: ${link}`);
+    await page.go(link);
+    await page.eval(IN_PAGE(w.home));
+    await page.waitFor(`!!(window.CB && CB.rp && document.querySelector('#rpanel') && /Export CSV reaches/.test(document.querySelector('#rpanel').textContent))`, 'the walkthrough');
+    await page.eval(`CB.views.show(''); document.querySelector('.wn-head [data-act="fold"]').click()`);
+    await sleep(1500);
+    await snap('walkthrough.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await page.eval(`document.querySelector('[title^="Unfold the pane"]').click()`);
 
     await page.eval(`CB.dash.show(); CB.dash.setView('board'); document.querySelector('[data-act="fold"]').click()`);
     await page.waitFor(`document.querySelectorAll('article.bcard').length >= 11`, 'the Board');
@@ -597,6 +791,21 @@ async function shots(w, o, srv) {
     await page.eval(`[...document.querySelectorAll('aside.dd button, aside.dd [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
     await sleep(1500);
     await snap('ticket.png', { x: 0, y: 0, width: WINDOW.width, height: WINDOW.height });
+    await escape(page);
+
+    await page.eval(`CB.dash.start('')`);
+    await page.waitFor(`!!document.querySelector('.modal.dash-new input')`, 'New Ticket Session');
+    await page.eval(`document.querySelector('.modal.dash-new input').focus()`);
+    await page.send('Input.insertText', { text: 'PROJ-18' });
+    await sleep(800);
+    await snap('start.png', await around(page, '.modal.dash-new'));
+    await escape(page);
+
+    await page.eval(`CB.askSpace.ask({ question: 'How does the invoices list read its filters from the URL?' })`);
+    await page.waitFor(`!!document.querySelector('#aqText')`, 'Ask a Question');
+    await page.eval(`document.querySelector('#aqText').closest('.modal').classList.add('demo-ask')`);
+    await snap('ask.png', await around(page, '.modal.demo-ask'));
+    await escape(page);
     console.log(`demo: ${taken.map(([f, c]) => `${join(out, f)} (${c.width}x${c.height})`).join(', ')}`);
   } finally {
     await chrome.close();
@@ -611,7 +820,9 @@ async function buildWorld(w, o) {
   tools(w);
   configure(w, o);
   repos(w);
+  origins(w);
   ticket(w);
+  upstream(w);
   team(w);
   const chrome = await launch(w, o, true);
   let spots;

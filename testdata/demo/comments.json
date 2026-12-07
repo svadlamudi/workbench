@@ -17,6 +17,7 @@
     { "doc": "PROJ-12-export-plan.md", "at": "3. web: an **Export CSV** button", "lines": 2, "body": "Keep the button in the bar on narrow screens too: today the bar wraps." },
     { "doc": "PROJ-12-dialog-plan.md", "at": "Option 3 for now", "body": "Agreed: park it for a follow-up, once someone asks for other columns." },
     { "capture": "proj-12_after_invoices_empty.png", "shape": "point", "on": ".tip", "body": "The tooltip covers the top of the list: open it above the button." },
+    { "capture": "proj-12_after_export.webm", "shape": "point", "on": ".toast", "time": 3.4, "body": "Name the folder the file went to: the toast says only that it downloaded." },
     { "doc": "PROJ-12-qa-1.md", "at": "| R-03 |", "body": "No capture shows the file itself: add one of it open in a spreadsheet." },
     { "file": "web/src/invoices/ExportButton.tsx", "at": "return <button className=\"secondary\" disabled", "body": "Screen readers need the reason too: aria-describedby, or the words beside the button." }
   ],

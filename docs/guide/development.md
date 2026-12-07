@@ -12,7 +12,7 @@ make hooks                                                      # with a deny-li
 make restart                                                    # deploy to the user service
 ```
 
-The screenshots of [A look around](../../README.md#a-look-around) and the two of review, `docs/review-plan.png` and `docs/review-round.png`, are taken in a made-up world that `testdata/demo/demo.mjs` builds and runs a build of Workbench in ([testdata/demo/README.md](../../testdata/demo/README.md)). To retake them, run the line below, look at every image, then list their sha256 in the `images-reviewed.txt` beside your deny-list, without which the leak guard refuses them:
+The screenshots of [A ticket, start to finish](../../README.md#a-ticket-start-to-finish), but `docs/screenshot.png`, `docs/review-changes.png`, `docs/review-oldcode.png` and `docs/review-filter.png`, are taken in a made-up world that `testdata/demo/demo.mjs` builds and runs a build of Workbench in ([testdata/demo/README.md](../../testdata/demo/README.md)). To retake them, run the line below, look at every image, then list their sha256 in the `images-reviewed.txt` beside your deny-list, without which the leak guard refuses them:
 
 ```sh
 go build -o /tmp/workbench . && node testdata/demo/demo.mjs all --out /tmp/workbench-demo --workbench /tmp/workbench --docs docs

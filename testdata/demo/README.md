@@ -1,13 +1,13 @@
 # The demo world
 
 `demo.mjs` builds a world in which a made-up team has a ticket in review beside the rest of its board,
-runs Workbench in it, and takes the README's screenshots: of that review, `docs/review-plan.png` (the
-Plan tab with its comments) and `docs/review-round.png` (Submit Review… from the Artifacts tab); and of
-its A look around, `docs/rounds.png` (the Rounds tab), `docs/env.png` (the Env tab, the ticket's
-sandbox with its logins masked), `docs/board.png` (the Board), `docs/today.png` (Today) and
-`docs/ticket.png` (the ticket's hand-off in its details over the Board). Nothing in the world is
-anyone's own: the team is Acme of `examples/profile`, the ticket `PROJ-12`, "Export invoices as CSV",
-in an invoicing app with the repos `api` and `web`.
+runs Workbench in it, and takes the README's screenshots into `docs/`: the Board, Today, the ticket's
+details, New Ticket Session, Ask a Question, the palette, a shell terminal, the Ticket, Plan,
+Artifacts, Rounds, Env and Walkthrough tabs, the QA report, the lightbox on a capture, its before
+beside its after and on a recording at the frame of its comment, a file's diff in edit mode beside its
+comment, Submit Review… and Pull in latest main. Nothing in the world is anyone's own: the team is
+Acme of `examples/profile`, the ticket `PROJ-12`, "Export invoices as CSV", in an invoicing app with
+the repos `api` and `web`.
 
     go build -o /tmp/workbench .
     node testdata/demo/demo.mjs all --out /tmp/workbench-demo --workbench /tmp/workbench --docs docs
@@ -18,43 +18,49 @@ built before, on `--port`, until Ctrl-C: its password is in `<out>/config/config
 screenshots on a world just built, as `all` does: `shots` adds round 2's last two drafts after the
 Plan tab's shot, and the cards say how long ago each comment was left. Look at every image before
 committing them: the leak guard (`tools/leakcheck`) passes an image only once its sha256 is in the
-`images-reviewed.txt` beside the deny-list, the maintainer's own, where one is installed.
+`images-reviewed.txt` beside the deny-list, the maintainer's own, where one is installed. The guard reads an image's bytes too: should a run of them spell a denied term by chance, save the image again losslessly (its pixels the same, its bytes not) and list the new sum.
 
 | File | What it is |
 | --- | --- |
 | `demo.mjs` | the world, Workbench in it, and the screenshots |
-| `repos/<repo>/main`, `repos/<repo>/ticket` | each repo's main branch, and the ticket's changes, left uncommitted in its worktree |
+| `repos/<repo>/main`, `repos/<repo>/ticket` | each repo's main branch, and the ticket's changes, a commit on its branch |
 | `docs/round1`, `docs/round2` | the ticket's plans, QA report and hand-off as review round 1 reads them, and as the ticket session revised them for round 2 |
-| `app/invoices.html` | the app's invoices page, which the QA captures are rendered from: `?state=before`, `after` or `empty` |
+| `app/invoices.html` | the app's invoices page, which the QA captures are rendered from (`?state=before`, `after` or `empty`) and the recording of the export (`idle`, `after`, `exported`) |
 | `board.json` | the rest of the team's board: the other tickets, in every lane, written into the ledger with their times relative to now |
-| `comments.json` | the review comments: round 1's, sent; round 2's, drafts; and the two `shots` adds before Submit Review… |
+| `comments.json` | the review comments: round 1's, sent; round 2's, drafts, one on a frame of the recording; and the two `shots` adds before Submit Review… |
+| `tour.json` | the walkthrough `shots` shows, made a link by `workbench tour` |
 | `tix.mjs` | the ticket tool (`ticket_cli`): the ledger of the world, in the protocol of `docs/contracts.md` |
 | `agent.mjs` | what runs wherever an agent would: it notes what it was asked, in `<out>/logs/agent.log`, and does nothing |
 
 The world, all of it in `--out`:
 
 - `home/`, the `HOME` of every program the demo runs, with a `PATH` of the system's folders and
-  `home/bin`: `code/api` and `code/web`, the clones; `code/spaces/PROJ-12`, the ticket's space, with a
+  `home/bin`, and a shell prompt naming no user or machine: `code/api` and `code/web`, the clones; `code/spaces/PROJ-12`, the ticket's space, with a
   worktree of each on `me/PROJ-12` and its docs folder `ticket-docs`, captures in `ticket-docs/qa`;
   `tickets/`, the ledger; `bin/tix` and `bin/agent`.
 - `config/`, Workbench's config folder: `config.json`, with the machine keys of
   `examples/profile/config-additions.json` and every agent command `bin/agent`; `profile/`, a copy of
   `examples/profile`; `reviews/`, the review of the space.
+- `origin/api.git`, `origin/web.git`: the clones' `origin`, whose `main` moved on by three commits
+  after the ticket's branches left it, for Pull in latest main.
 - `logs/`: Workbench's log and the agent's.
 
-How the review comes about: the ticket tool starts `PROJ-12` and makes its space; the plans, the QA
-report and the hand-off of round 1 go into its docs folder, and the captures are rendered in headless
-Chrome. Workbench then takes round 1's comments, on the plans, the hand-off, a capture and a line of
-code, through `POST /api/reviews/comments`, and sends the round (`POST /api/reviews/submit`) to the
-ticket's session, a new one in tmux running `bin/agent`. Its answer is `docs/round2`: the plan and the
-hand-off revised, which leaves three of round 1's comments outdated, and the ticket handed off again.
-Round 2's drafts follow. `shots` opens the space in Chrome, shows the Plan tab with a sent comment
-picked, adds the last two drafts, and opens Submit Review… from the Artifacts tab with the code left
-out of the round. It then shows the Rounds tab; sets the ticket's sandbox (`POST /api/envs/set`) with
-a file of two made-up logins, 0600 in `home/.cache/tix`, and shows the Env tab; folds the workspaces'
-pane and shows the Board; Today, its automatic briefing turned off, as the stand-in agent writes none;
-and the ticket's details over the Board, on its hand-off. The demo refuses a `--port` something
-answers on already.
+How the review comes about: the ticket tool starts `PROJ-12` and makes its space; each repo's changes
+are committed on its branch, and `origin`'s `main` moves on. The plans, the QA report and the hand-off
+of round 1 go into its docs folder, and the captures are rendered in headless Chrome, the recording
+too: the page's frames played into a canvas that a `MediaRecorder` records as WebM. Workbench then
+takes round 1's comments, on the plans, the hand-off, a capture and a line of code, through
+`POST /api/reviews/comments`, and sends the round (`POST /api/reviews/submit`) to the ticket's
+session, a new one in tmux running `bin/agent`. Its answer is `docs/round2`: the plan and the hand-off
+revised, which leaves three of round 1's comments outdated, and the ticket handed off again. Round 2's
+drafts follow, the one on the recording with the still of its frame (`POST /api/attachments`).
+
+`shots` opens the space in Chrome and goes through the screenshots in the order `demo.mjs`'s `shots`
+lists them: it sets the ticket's sandbox (`POST /api/envs/set`) with a file of two made-up logins,
+0600 in `home/.cache/tix`, before the Env tab, starts a shell for the terminal, and makes the
+walkthrough's link with `workbench tour < tour.json`. Chrome runs with `--disable-3d-apis`, so that a
+terminal draws its text in the page rather than in WebGL, where the demo could not read it. The demo
+refuses a `--port` something answers on already.
 
 Options: `--port` (7979), `--tmux-socket` (`workbench-demo`; the demo refuses a socket a tmux server
 answers on already, and stops the one it started), `--cdp-port` (9339, Chrome's debugging port),

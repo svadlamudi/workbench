@@ -1,36 +1,179 @@
 # Workbench
 
-Workbench is a code browser, editor and review tool for Go that runs in your browser, with terminals, a ticket board and coding agents beside the code. It grew out of [codebrowse](https://github.com/binwiederhier/codebrowse), a small code browser for Go: it keeps codebrowse's editor and navigation, and its license, the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). It's handy when your code lives on a remote dev box or VM and you want to read it, jump around, find usages, review a branch and make edits without starting an IDE, and when Claude Code sessions do your tickets' work for you to review.
-
-![Workbench](docs/screenshot.png)
+An all-in-one workbench for Go teams that hand their tickets to coding agents: a code browser, editor and review tool in your browser, with terminals, a board of your tickets and Claude Code sessions beside the code. Handy when your code lives on a remote dev box and you want to read it, review a branch and make edits without starting an IDE.
 
 ## Contents
 
-- [A look around](#a-look-around): screenshots of the Board, Today, a ticket, review rounds and more
+- [A ticket, start to finish](#a-ticket-start-to-finish): every feature along a ticket's way, a line and a picture each
 - [Quick start](#quick-start): install it and open it
-- [What's built in, and what needs more](#whats-built-in-and-what-needs-more): the features each package or tool turns on
-- [Guides](#guides): using Workbench, page by page
+- [What's built in, and what needs more](#whats-built-in-and-what-needs-more)
+- [Guides](#guides): how to do each thing, step by step
 - [Reference](#reference): configuration, conventions and internals
 - [For AI coding agents](#for-ai-coding-agents)
 
-## A look around
+## A ticket, start to finish
 
-Taken in the made-up world of [testdata/demo](testdata/demo/README.md): a team's invoicing app, its board and a ticket, `PROJ-12`, in its second round of review.
+Follow one ticket through Workbench, from your morning to its merge. Every picture is of the made-up world of [testdata/demo](testdata/demo/README.md): a team's invoicing app, its board, and `PROJ-12`, "Export invoices as CSV", in its second round of review.
 
-| The Board | Today |
-|---|---|
-| [![The Board: a lane per status, from To Do through Research, Implementing, Verifying and Awaiting review to In Review, a card per ticket with its key, its age and flags such as a sandbox or the round it is in](docs/board.png)](docs/board.png) | [![Today: who is waiting on you, what you can wrap up, today's list with tasks proposed from the board, what is getting old, yesterday's standup and the week's numbers, under the overseer's next step](docs/today.png)](docs/today.png) |
-| **The Board** follows each ticket from To Do to Done, its sessions' state on the card. | **Today** sums up what needs you, with an overseer that briefs you. See [Today](docs/guide/today.md). |
+### 1. Plan your day
 
-| A ticket's details | Review rounds | A workspace's environments |
-|---|---|---|
-| [![A ticket's details over the Board: its hand-off, with what changed in each repo and each criterion's verdict, and Review and Commit & Open Draft PRs at the top](docs/ticket.png)](docs/ticket.png) | [![The Rounds tab: round 2's drafts on the plan, the code, the QA report and a capture, then round 1, changes requested, with its summary and its comments, open or outdated](docs/rounds.png)](docs/rounds.png) | [![The Env tab: the ticket's sandbox, ready, with its URL to open or copy, two logins with their passwords masked and Open & Copy Password, its hosts, the commands to reach it and the builds deployed on it](docs/env.png)](docs/env.png) |
-| The hand-off, plans and comments of a ticket, beside the Board. | Each round sent to the agent, what it covered and what came of it. | The sandbox the ticket runs on: its URL, logins, hosts and builds. |
+#### Today: what needs you
 
-| Changes against main | Comments on the plan | A round of several kinds |
-|---|---|---|
-| [![Changes against main, with reviewed files checked off](docs/review-changes.png)](docs/review-changes.png) | [![The Plan tab: a draft and a sent comment under their passages, the outline counting them, and the strip with an outdated comment and one on the other plan](docs/review-plan.png)](docs/review-plan.png) | [![Submit Review… from the Artifacts tab: the plan, the captures and the QA reports and the hand-off checked, the code left out for a round of its own](docs/review-round.png)](docs/review-round.png) |
-| A branch's diff against main, with review marks like GitHub's Viewed. | Comments on the plan, which follow their passage as the agent revises it. | One round can carry comments on code, the plan, captures and the hand-off. |
+Who is waiting on you, what you can wrap up, today's list, what is getting old, yesterday's standup and your week, under an overseer that says what to do next.
+
+[![Today's six cards under the overseer's next step](docs/today.png)](docs/today.png)
+
+#### The Board
+
+Every ticket from To Do to Done, each card with its age, its session's state and flags such as a sandbox or the review round it is in.
+
+[![The Board: lanes from To Do to In Review, a card per ticket](docs/board.png)](docs/board.png)
+
+### 2. Hand it to an agent
+
+#### Start a ticket with one key
+
+A Claude Code session takes the ticket from research to a hand-off for your review, in a workspace of its own, at the review effort you pick.
+
+[![Start Ticket Session with PROJ-18 typed, the command it runs, the model, effort and review level](docs/start.png)](docs/start.png)
+
+#### Terminals beside the code
+
+Shells and Claude Code or Codex sessions in tmux, beside the workspace: they keep running when you close the tab or restart Workbench.
+
+[![A shell in the right panel: the ticket's branch, origin/main three commits ahead, and the diff's stat](docs/terminal.png)](docs/terminal.png)
+
+#### The environment it runs on
+
+The ticket's sandbox as its tools report it: its URL, logins to copy (masked), hosts, commands and what is deployed.
+
+[![The Env tab with a sandbox, masked logins and Open & Copy Password](docs/env.png)](docs/env.png)
+
+### 3. It comes back for review
+
+#### The hand-off
+
+What changed in each repo and each acceptance criterion's verdict, with Review and Commit & Open Draft PRs one click away.
+
+[![The details drawer over the Board, on the hand-off](docs/ticket.png)](docs/ticket.png)
+
+#### A walkthrough of the change
+
+A step-by-step tour across files and repos, each step its lines and a note, written before you start reviewing.
+
+[![A walkthrough of how Export CSV reaches the invoices, its first step highlighted](docs/walkthrough.png)](docs/walkthrough.png)
+
+#### A ticket's tools, a key apart
+
+The right panel keeps everything about the ticket beside its code:
+
+| Tool | Key | What it shows |
+| --- | --- | --- |
+| Terminal | Alt+F12 | the ticket's sessions and shells |
+| [Ticket](docs/pane-ticket.png) | Alt+2 | the Jira issue, the hand-off and the comments |
+| [Plan](docs/review-plan.png) | Alt+3 | the plan, to read and comment on |
+| [Artifacts](docs/artifacts.png) | Alt+4 | the QA captures and reports |
+| [Rounds](docs/rounds.png) | Alt+6 | every review round and its comments |
+| [Env](docs/env.png) | Alt+7 | the sandbox and the dev env |
+| [Walkthrough](docs/walkthrough.png) | F8 steps | the tours of the code |
+| PRs | | the pull requests, their CI and review comments |
+| Agent | | a chat with Claude Code or Codex about the workspace |
+
+### 4. Review everything
+
+#### The branch against main
+
+Step through every change, check off what you have read, and see the old code of any change.
+
+[![Changes against main with reviewed files checked off](docs/review-changes.png)](docs/review-changes.png)
+
+#### Comment, and fix it yourself
+
+Comment on any line of the diff; press E to edit the new side right there, with go to definition and gopls's diagnostics.
+
+[![A file's diff in edit mode, a draft comment under line 9, the Changes view beside it](docs/diff.png)](docs/diff.png)
+
+#### Comment on the plan
+
+Comments under the passages they are about, which follow their passage as the agent revises the plan.
+
+[![The Plan tab with a draft and a sent comment](docs/review-plan.png)](docs/review-plan.png)
+
+#### The QA report, with its evidence
+
+Each criterion's verdict with the before and after screenshots that prove it.
+
+[![The QA report: four criteria passed, each with its before and after captures](docs/qa-report.png)](docs/qa-report.png)
+
+#### Every capture, by round
+
+The QA screenshots and recordings, newest round first, each before beside its after.
+
+[![The Artifacts gallery: a recording, then the before and after of the invoices page](docs/artifacts.png)](docs/artifacts.png)
+
+#### Comment on a screenshot
+
+Draw a box or drop a point on a capture and say what to change.
+
+[![The lightbox with a box comment on the Export CSV button and its card](docs/capture.png)](docs/capture.png)
+
+#### Before beside after
+
+Compare a pair zoomed and panned together, or swipe one over the other.
+
+[![The before and after of the invoices page side by side](docs/compare.png)](docs/compare.png)
+
+#### Comment on a frame of a video
+
+Play a QA recording, pause on a frame, and pin a comment to that moment; the agent gets the still with the spot drawn on it.
+
+[![The lightbox on a WebM paused at 0:03.4, a point comment on the download's toast](docs/video.png)](docs/video.png)
+
+### 5. Send it back for another round
+
+#### Submit a review round
+
+One round can carry comments on code, the plan, the captures and the hand-off. Request changes and the agent researches, fixes and verifies again; leave a kind out for a round of its own.
+
+[![Submit Review with Request changes picked and the code left out of the round](docs/review-round.png)](docs/review-round.png)
+
+#### Follow every round
+
+Each round sent to the agent: what it covered, what came of it, and its comments as they stand now.
+
+[![The Rounds tab: round 2's drafts and round 1's comments, some outdated](docs/rounds.png)](docs/rounds.png)
+
+### 6. Bring it up to date and ship it
+
+#### Pull in the latest main
+
+Rebase, merge or update each repo onto origin/main, and the ticket's session does it, fixing the conflicts by the plan.
+
+[![Pull In Latest Main: api to merge, 2 behind; web to rebase, 1 behind](docs/pull-main.png)](docs/pull-main.png)
+
+#### Approve, merge and clean up
+
+Approve, from Submit Review or the hand-off's Commit & Open Draft PRs…, and the agent commits and opens draft PRs. The PRs tab follows their CI and reviews and sends their comments back to the agent. Each refresh moves the ticket, and its Jira issue, along as the PRs merge, and Clean up removes its workspace once it ships.
+
+### Along the way
+
+#### Read Go like an IDE, in the browser
+
+Type-accurate go to definition, usages and implementations from gopls, editor groups, and the changes against main beside the code.
+
+[![An editor with a Go file, the project tree and the changes against main](docs/screenshot.png)](docs/screenshot.png)
+
+#### Find anything with ⌘K
+
+One box for files, symbols, tickets, workspaces, commands and questions for the agent, the likely one first.
+
+[![The palette searching for export: the workspace, two tickets and six files](docs/palette.png)](docs/palette.png)
+
+#### Ask how code works
+
+An agent that only reads goes through the code across repos and answers with links to it; an answer becomes a walkthrough in one click.
+
+[![Ask a Question with a question typed and the repos to read](docs/ask.png)](docs/ask.png)
 
 ## Quick start
 
@@ -81,18 +224,20 @@ What needs something you have not installed or set up stays off, and the rest wo
 
 ## Guides
 
-| Guide | What it covers |
+| Guide | How to |
 | --- | --- |
-| [Installing Workbench](docs/guide/install.md) | Requirements by OS, `make install`, the service, renamed from codebrowse |
-| [Reading and editing code](docs/guide/code.md) | Navigation, search, the palette, the editor, projects, editing, keyboard shortcuts, deep links |
-| [Reviewing changes](docs/guide/review.md) | Changes against main, review marks, comments on the plan and captures, review rounds, pull requests |
-| [Walkthroughs](docs/guide/walkthroughs.md) | Step-by-step tours of code, a ticket's written before you review it, `workbench tour` and `workbench walkthrough` |
-| [The Board and tickets](docs/guide/board.md) | The Board's lanes, refresh and close-out, a ticket's work from start to Submit, Pull in latest main, sessions |
-| [Today and the Queue](docs/guide/today.md) | Today's overseer and cards, the standup, and the dev env's lock and queue |
-| [Agents, ask spaces and questions](docs/guide/agent.md) | The Agent tab, its access and plugins, ask spaces and Ask a Question |
-| [Your setup](docs/guide/setup.md) | The profile, the ticket tool, the skills, the ticket check, configuration, Jira writes |
-| [Security](docs/guide/security.md) | Sign-in, what may be read and written, remote access, what the agents and commands may do |
-| [Development](docs/guide/development.md) | Building, testing, the leak guard, the demo screenshots, the source layout |
+| [Installing Workbench](docs/guide/install.md) | Install it, sign in, add a project, move over from codebrowse |
+| [Your setup](docs/guide/setup.md) | Wire in your profile, ticket tool, skills and Jira writes |
+| [Today and the Queue](docs/guide/today.md) | Start your day: who waits on you, what to wrap up, your list, the standup |
+| [Working a ticket](docs/guide/board.md) | Start a ticket session, follow it, review its hand-off, pull in main, approve, clean up |
+| [Reviewing changes](docs/guide/review.md) | Review the code, the plan and the QA evidence, comment on screenshots and videos, send rounds |
+| [Walkthroughs](docs/guide/walkthroughs.md) | Follow a walkthrough, have one written, write your own |
+| [Reading and editing code](docs/guide/code.md) | Navigate, search, edit and save, hand code to Claude, link to a line |
+| [Agents, ask spaces and questions](docs/guide/agent.md) | Chat beside your work, open a PR or main to ask about it, ask how code works |
+| [Security](docs/guide/security.md) | Sign-in, what may be read and written, remote access |
+| [Development](docs/guide/development.md) | Build, test, retake the screenshots |
+
+Each guide links to its page in depth, with every detail.
 
 ## Reference
 
