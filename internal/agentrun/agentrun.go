@@ -1999,9 +1999,9 @@ const attachSniffLen = 512 // the first bytes http.DetectContentType reads
 var ClaudeModels = []AgentModelName{{"claude-opus-5-5", "Opus 5.5"}, {"claude-fable-5-1", "Fable 5.1"}, {"claude-sonnet-5-5", "Sonnet 5.5"},
 	{"claude-haiku-5-5", "Haiku 5.5"}}
 
-// CodexEfforts are the model_reasoning_effort values the models of the codex installed (0.160.1)
-// offer; none of them takes minimal or none.
-var CodexEfforts = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+// CodexEfforts are the model_reasoning_effort values the models of the codex installed offer
+// (terminal.CodexEffortLevels).
+var CodexEfforts = terminal.CodexEffortLevels
 
 // CodexLive turns codex's own web search on, live, whatever its config says, for every Agent tab's
 // turn; its sandbox still keeps the commands codex runs off the network.

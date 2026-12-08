@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   parseTicketKey, validModel, ticketPrompt, stateRank, bestState, relTime, ago, sessionLabel, groupByTicket,
-  tmuxStates, chunkText, backoff, EFFORTS, REVIEW_EFFORTS, MODELS, modelNote,
+  tmuxStates, chunkText, backoff, EFFORTS, REVIEW_EFFORTS, PLAN_EFFORTS, PLANNERS, PLANNER_EFFORTS, CODEX_EFFORTS, MODELS, modelNote,
+  plannerValue, plannerEffort, optionLines, planFields, previewVars,
   TICKET_STATUSES, lanes, isFinished, laneOf, recentDone, boardLanes, cardSessions, prChips, prSummary, localOf, localSummary,
   killable, busyKillable, resumeCommand, refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, autoCleanText, autoCleanTip,
   lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
@@ -73,6 +74,46 @@ test('says a review effort other than auto in the ticket prompt, before the extr
   withProfile(PROFILE_OFF, () => {
     assert.match(ticketPrompt('ABC-1', 'x', 'medium'), /judge that by the change's risk\.\n5\. [^]*\n\nReview effort: medium\n\nx$/);
   });
+});
+
+test('says the plan options in the ticket prompt after the review effort, one block, as the server types them', () => {
+  assert.deepStrictEqual(PLAN_EFFORTS, ['auto', 'light', 'medium', 'high', 'max']);
+  assert.deepStrictEqual(PLANNERS, ['session', 'fable', 'codex']);
+  assert.deepStrictEqual(PLANNER_EFFORTS, { fable: EFFORTS, codex: [...EFFORTS, 'ultra'] });
+  assert.deepStrictEqual(CODEX_EFFORTS, PLANNER_EFFORTS.codex);
+  const all = { review: 'high', plan: 'max', planner: 'codex', plannerEffort: 'xhigh' };
+  assert.strictEqual(ticketPrompt('ABC-1', '', all), '/ticket ABC-1\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh');
+  assert.strictEqual(ticketPrompt('nt-fix-login', ' be quick ', { plan: 'light' }), '/ticket nt-fix-login\n\nPlan effort: light\n\nbe quick');
+  assert.strictEqual(ticketPrompt('ABC-1', '', { planner: 'fable' }), '/ticket ABC-1\n\nPlanner: fable');
+  assert.strictEqual(ticketPrompt('ABC-1', '', { review: 'light', planner: 'fable', plannerEffort: 'max' }), '/ticket ABC-1\n\nReview effort: light\nPlanner: fable at max');
+  assert.strictEqual(ticketPrompt('ABC-1', 'x', { review: 'auto', plan: 'auto', planner: 'session' }), '/ticket ABC-1\n\nx', 'the defaults add nothing');
+  const placing = 'Take {key} at plan {plan}, by {planner}{options}';
+  withProfile({ ...PROFILE, previews: { ...PROFILE.previews, ticketStartOptions: placing, ticketStartNoTicketOptions: placing } }, () => {
+    assert.strictEqual(ticketPrompt('ABC-1', '', all), 'Take ABC-1 at plan max, by codex at xhigh\n\nReview effort: high', 'a prompt that places {plan} and {planner} takes no line for them');
+    assert.strictEqual(ticketPrompt('ABC-1', 'x', { plan: 'light' }), 'Take ABC-1 at plan light, by session\n\nx');
+  });
+  withProfile({ ...PROFILE, previews: { ...PROFILE.previews, ticketStartOptions: 'Take {key}: {review}, {plan}, {planner}' } }, () => {
+    assert.strictEqual(ticketPrompt('ABC-1', '', all), 'Take ABC-1: high, max, codex at xhigh', 'one that places all three takes no {options}');
+  });
+  withProfile(PROFILE_OFF, () => {
+    assert.match(ticketPrompt('ABC-1', 'x', all), /judge that by the change's risk\.\n5\. [^]*\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nx$/);
+  });
+});
+
+test('says a planner, clamps its effort to the planner\'s, and sends the plan options but the defaults', () => {
+  assert.deepStrictEqual([plannerValue(''), plannerValue('session', 'high'), plannerValue('fable'), plannerValue('codex', 'ultra')], ['session', 'session', 'fable', 'codex at ultra']);
+  assert.strictEqual(plannerEffort('fable', 'ultra'), 'max', 'ultra going to Fable becomes max');
+  assert.strictEqual(plannerEffort('codex', 'ultra'), 'ultra');
+  assert.strictEqual(plannerEffort('codex', 'xhigh'), 'xhigh', 'an effort both take stays');
+  assert.strictEqual(plannerEffort('session', 'high'), '', 'the session plans at its own effort');
+  assert.strictEqual(plannerEffort('fable', ''), '', 'default stays default');
+  assert.deepStrictEqual(optionLines({ review: 'max', plan: 'high', planner: 'fable' }, name => name === 'plan'), ['Review effort: max', 'Planner: fable'], 'but those placed');
+  assert.deepStrictEqual(optionLines('light'), ['Review effort: light'], 'a string is the review effort');
+  assert.deepStrictEqual(planFields({ plan: 'max', planner: 'codex', plannerEffort: 'ultra' }), { plan: 'max', planner: 'codex', plannerEffort: 'ultra' });
+  assert.deepStrictEqual(planFields({ plan: 'auto', planner: 'session', plannerEffort: 'high' }), {}, 'auto, the session and its effort go as none');
+  assert.deepStrictEqual(planFields({ planner: 'fable' }), { planner: 'fable' });
+  assert.deepStrictEqual(previewVars('ABC-1', { planner: 'codex', plannerEffort: 'low' }),
+    { key: 'ABC-1', key_lower: 'abc-1', session_id: '<its session id>', review: 'auto', plan: 'auto', planner: 'codex at low' });
 });
 
 test('words the ticket prompt as the server previews it for the key\'s kind, the built-in one with no skill to run', () => {
@@ -1144,13 +1185,22 @@ test('reads back what a brief was made of, as local.go writes one', () => {
 
 test('reads the options a brief starts its item with, as local.go does', () => {
   const brief = opts => `# Fix the copy\n\nKey: nt-fix\n\n## Acceptance criteria\n\n- R-01: it reads well\n\n## Options\n\n${opts}\n`;
-  assert.deepStrictEqual(briefOptions(brief('- Model: opus\n- Effort: high\n- Review effort: max')), { model: 'opus', effort: 'high', review: 'max' });
-  assert.deepStrictEqual(briefOptions(brief('- Model: `claude-opus-5-5[1m]`\n- Effort: XHigh')), { model: 'claude-opus-5-5[1m]', effort: 'xhigh', review: '' }, 'backticks go, case folds');
-  assert.deepStrictEqual(briefOptions(brief('- Model: not a model!\n- Effort: huge\n- Review effort: extreme')), { model: '', effort: '', review: '' }, 'values claude refuses');
-  assert.deepStrictEqual(briefOptions(brief('- Effort: low') + '\n## Notes\n\n- Model: sonnet\n'), { model: '', effort: 'low', review: '' }, 'the section ends at the next heading');
-  assert.deepStrictEqual(briefOptions('## Options\n\n- Model: haiku\n\n## Options\n\n- Effort: max\n'), { model: '', effort: 'max', review: '' }, 'the last Options section');
-  assert.deepStrictEqual(briefOptions('# Fix the copy\n'), { model: '', effort: '', review: '' });
-  assert.deepStrictEqual(briefOptions(undefined), { model: '', effort: '', review: '' });
+  const none = { model: '', effort: '', review: '', plan: '', planner: '', plannerEffort: '' };
+  assert.deepStrictEqual(briefOptions(brief('- Model: opus\n- Effort: high\n- Review effort: max')), { ...none, model: 'opus', effort: 'high', review: 'max' });
+  assert.deepStrictEqual(briefOptions(brief('- Model: `claude-opus-5-5[1m]`\n- Effort: XHigh')), { ...none, model: 'claude-opus-5-5[1m]', effort: 'xhigh' }, 'backticks go, case folds');
+  assert.deepStrictEqual(briefOptions(brief('- Model: not a model!\n- Effort: huge\n- Review effort: extreme')), none, 'values claude refuses');
+  assert.deepStrictEqual(briefOptions(brief('- Effort: low') + '\n## Notes\n\n- Model: sonnet\n'), { ...none, effort: 'low' }, 'the section ends at the next heading');
+  assert.deepStrictEqual(briefOptions('## Options\n\n- Model: haiku\n\n## Options\n\n- Effort: max\n'), { ...none, effort: 'max' }, 'the last Options section');
+  assert.deepStrictEqual(briefOptions('# Fix the copy\n'), none);
+  assert.deepStrictEqual(briefOptions(undefined), none);
+  assert.deepStrictEqual(briefOptions(brief('- Review effort: high\n- Plan effort: max\n- Planner: codex at xhigh')),
+    { ...none, review: 'high', plan: 'max', planner: 'codex', plannerEffort: 'xhigh' }, 'the plan options local.go writes');
+  assert.deepStrictEqual(briefOptions(brief('- Plan effort: `High`\n- Planner: Fable')), { ...none, plan: 'high', planner: 'fable' });
+  for (const [line, want] of [['- Plan effort: thorough', none], ['- Planner: gemini', none], ['- Planner: fable at ultra', none], ['- Planner: fable at', none],
+    ['- Planner: codex at low at high', none], ['- Planner: session at high', none], ['- Planner: session', { ...none, planner: 'session' }],
+    ['- Planner: Codex  at ULTRA', { ...none, planner: 'codex', plannerEffort: 'ultra' }]]) {
+    assert.deepStrictEqual(briefOptions(brief(line)), want, line);
+  }
 });
 
 test('keeps a no-ticket item\'s key as it is, never as a Jira key', () => {
@@ -1213,6 +1263,15 @@ test('checks a new item as the server does', () => {
   assert.strictEqual(field({ model: 'opus 4' }), 'model');
   for (const review of ['', ...REVIEW_EFFORTS]) assert.strictEqual(field({ review }), undefined, review);
   assert.deepStrictEqual(noTicketProblem({ ...ok, review: 'thorough' }), { field: 'review', message: 'A review effort is one of auto, light, medium, high, max' });
+  for (const plan of ['', ...PLAN_EFFORTS]) assert.strictEqual(field({ plan }), undefined, plan);
+  for (const planner of ['', ...PLANNERS]) assert.strictEqual(field({ planner }), undefined, planner);
+  assert.strictEqual(field({ planner: 'codex', plannerEffort: 'ultra' }), undefined);
+  assert.deepStrictEqual(noTicketProblem({ ...ok, plan: 'deep' }), { field: 'plan', message: 'A plan effort is one of auto, light, medium, high, max' });
+  assert.deepStrictEqual(noTicketProblem({ ...ok, planner: 'gemini' }), { field: 'planner', message: 'A planner is one of session, fable, codex' });
+  assert.deepStrictEqual(noTicketProblem({ ...ok, planner: 'session', plannerEffort: 'high' }),
+    { field: 'plannerEffort', message: 'A planner effort takes a planner, fable or codex: the session plans at its own effort' });
+  assert.strictEqual(field({ plannerEffort: 'high' }), 'plannerEffort', 'an effort without a planner');
+  assert.deepStrictEqual(noTicketProblem({ ...ok, planner: 'fable', plannerEffort: 'ultra' }), { field: 'plannerEffort', message: 'A fable effort is one of low, medium, high, xhigh, max' });
 });
 
 test('builds the body of a new item\'s request', () => {
@@ -1224,6 +1283,10 @@ test('builds the body of a new item\'s request', () => {
     { title: 'Fix', acs: [], guidance: '', start: false, review: 'light' });
   assert.deepStrictEqual(localRequest({ title: 'Fix', criteria: [], guidance: '', review: 'auto' }), { title: 'Fix', acs: [], guidance: '', start: true },
     'auto goes as no review effort');
+  assert.deepStrictEqual(localRequest({ title: 'Fix', criteria: [], guidance: '', review: 'high', plan: 'max', planner: 'codex', plannerEffort: 'xhigh', start: false }),
+    { title: 'Fix', acs: [], guidance: '', start: false, review: 'high', plan: 'max', planner: 'codex', plannerEffort: 'xhigh' });
+  assert.deepStrictEqual(localRequest({ title: 'Fix', criteria: [], guidance: '', plan: 'auto', planner: 'session' }), { title: 'Fix', acs: [], guidance: '', start: true },
+    'auto and the session go as no plan options');
 });
 
 test('starts a parked or research no-ticket item without a live session from Research and Implementing', () => {

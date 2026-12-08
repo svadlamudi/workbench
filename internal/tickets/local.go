@@ -39,15 +39,15 @@ import (
 
 // POST /api/sessions/local tracks work with no Jira issue, a no-ticket item, through the ticket
 // lifecycle. A new item gets a key, nt-<slug of its title>, and a brief standing in for the issue,
-// <docs_dir>/<key>-brief.md: its title, acceptance criteria (R-01…), guidance, and the model, effort
-// and review effort it starts with. Unlike the item's other docs (ticketdocs.go) the brief stays in
-// docs_dir, as it outlives the item's space: it comes before the space, and Back to To Do takes the
-// space and keeps the brief, which `ticket clean --reset` brings back to docs_dir should the space's
-// docs folder hold one; a plain `ticket clean`, of the finished item, removes it. `ticket start <key>
-// --title T --jira <brief_ref>` puts it on the board; its session then starts on the ticket's first
-// prompt in <key>-<n> through the launcher of every ticket session, or, not started now, it waits in
-// the to-do lane. An item's key alone starts it later, from its brief as its docs folders hold it
-// (FindTicketDoc).
+// <docs_dir>/<key>-brief.md: its title, acceptance criteria (R-01…), guidance, and the model, effort,
+// review effort and plan options it starts with. Unlike the item's other docs (ticketdocs.go) the
+// brief stays in docs_dir, as it outlives the item's space: it comes before the space, and Back to To
+// Do takes the space and keeps the brief, which `ticket clean --reset` brings back to docs_dir should
+// the space's docs folder hold one; a plain `ticket clean`, of the finished item, removes it. `ticket
+// start <key> --title T --jira <brief_ref>` puts it on the board; its session then starts on the
+// ticket's first prompt in <key>-<n> through the launcher of every ticket session, or, not started
+// now, it waits in the to-do lane. An item's key alone starts it later, from its brief as its docs
+// folders hold it (FindTicketDoc).
 
 const (
 	maxLocalTitle     = 200      // characters
@@ -65,11 +65,34 @@ var (
 
 // localInput is what POST /api/sessions/local takes: a new item, or the key of one to start.
 type localInput struct {
-	key                                    string
-	title, guidance, model, effort, review string
-	criteria                               []string
-	start, replace                         bool
-	cols, rows                             int
+	key             string
+	title, guidance string
+	launch          briefLaunch
+	criteria        []string
+	start, replace  bool
+	cols, rows      int
+}
+
+// briefLaunch are the options an item's session starts with, as its brief's ## Options section
+// keeps them: claude's model and effort, the review effort, the plan effort, the planner and its
+// effort; "" for each left to its default.
+type briefLaunch struct {
+	model, effort, review, plan, planner, plannerEffort string
+}
+
+// ticketInput is the launch of key's session with these options.
+func (l briefLaunch) ticketInput(key string) terminal.TicketInput {
+	return terminal.TicketInput{Ticket: key, Model: l.model, Effort: l.effort, Review: l.review, Plan: l.plan, Planner: l.planner, PlannerEffort: l.plannerEffort}
+}
+
+// or is l with what it leaves out taken from def, the planner and its effort together.
+func (l briefLaunch) or(def briefLaunch) briefLaunch {
+	out := briefLaunch{model: cmp.Or(l.model, def.model), effort: cmp.Or(l.effort, def.effort), review: cmp.Or(l.review, def.review), plan: cmp.Or(l.plan, def.plan),
+		planner: l.planner, plannerEffort: l.plannerEffort}
+	if l.planner == "" {
+		out.planner, out.plannerEffort = def.planner, def.plannerEffort
+	}
+	return out
 }
 
 // LocalItem is what POST /api/sessions/local answers.
@@ -86,17 +109,19 @@ type LocalItem struct {
 	Error string `json:"error,omitempty"`
 }
 
-// handleLocal is POST /api/sessions/local {title, acs, guidance, model?, effort?, review?, start?,
-// cols, rows}, or {key, model?, effort?, review?, replace?, cols, rows} for an item created before.
+// handleLocal is POST /api/sessions/local {title, acs, guidance, model?, effort?, review?, plan?,
+// planner?, plannerEffort?, start?, cols, rows}, or {key, model?, effort?, review?, plan?, planner?,
+// plannerEffort?, replace?, cols, rows} for an item created before.
 //
 // A new item gets the first free key of nt-<slug>, nt-<slug>-2…, and its brief, never written over
 // an existing one, in docs_dir, which the first brief makes; `ticket start` registers it. With start
 // (the default) its session starts as a ticket session does; otherwise, or should the session not
 // start, `ticket set <key> status todo` leaves it waiting in the to-do lane. A key starts its item's
-// session, which needs the ledger entry and the brief; the model, effort and review effort default to
-// the brief's, an existing session answers 409 {name, error, dead} as POST /api/sessions/ticket does,
-// replace included, and an item in the to-do lane or parked moves to research. The answer is {key,
-// title, brief, started, name?, sessionId?, workspace, error?}.
+// session, which needs the ledger entry and the brief; the model, effort, review effort and plan
+// options default to the brief's (the planner and its effort together), an existing session answers
+// 409 {name, error, dead} as POST /api/sessions/ticket does, replace included, and an item in the
+// to-do lane or parked moves to research. The answer is {key, title, brief, started, name?,
+// sessionId?, workspace, error?}.
 func (o *TicketOps) handleLocal(w http.ResponseWriter, r *http.Request) {
 	in, err := readLocalInput(r)
 	if err != nil {
@@ -153,7 +178,7 @@ func (o *TicketOps) createLocal(w http.ResponseWriter, r *http.Request, in local
 		return
 	}
 	if in.start {
-		started, _, err := o.Term.StartTicket(terminal.TicketInput{Ticket: key, Model: in.model, Effort: in.effort, Review: in.review}, false, in.cols, in.rows)
+		started, _, err := o.Term.StartTicket(in.launch.ticketInput(key), false, in.cols, in.rows)
 		if err == nil {
 			item.Started, item.Name, item.SessionID, item.Workspace = true, started.Name, started.SessionID, started.Workspace
 			httpx.WriteJSON(w, item)
@@ -197,8 +222,7 @@ func (o *TicketOps) startLocal(w http.ResponseWriter, r *http.Request, in localI
 		httpx.HTTPErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	model, effort, review := briefOptions(brief)
-	launch := terminal.TicketInput{Ticket: in.key, Model: cmp.Or(in.model, model), Effort: cmp.Or(in.effort, effort), Review: cmp.Or(in.review, review)}
+	launch := in.launch.or(briefOptions(brief)).ticketInput(in.key)
 	started, code, err := o.Term.StartTicket(launch, in.replace, in.cols, in.rows)
 	if err != nil {
 		terminal.WriteStartError(w, code, err)
@@ -234,10 +258,14 @@ func readLocalInput(r *http.Request) (localInput, error) {
 	if in.replace, err = textx.BoolValue(v, "replace"); err != nil {
 		return localInput{}, err
 	}
-	if in.model, in.effort, err = terminal.LaunchOptions(v.Get("model"), v.Get("effort")); err != nil {
+	l := &in.launch
+	if l.model, l.effort, err = terminal.LaunchOptions(v.Get("model"), v.Get("effort")); err != nil {
 		return localInput{}, err
 	}
-	if in.review, err = terminal.ReviewOption(v.Get("review")); err != nil {
+	if l.review, err = terminal.ReviewOption(v.Get("review")); err != nil {
+		return localInput{}, err
+	}
+	if l.plan, l.planner, l.plannerEffort, err = terminal.PlanOptions(v.Get("plan"), v.Get("planner"), v.Get("plannerEffort")); err != nil {
 		return localInput{}, err
 	}
 	in.cols, in.rows = terminal.TermSize(v.Get("cols"), v.Get("rows"))
@@ -395,15 +423,22 @@ func briefMarkdown(key string, in localInput) string {
 	if in.guidance != "" {
 		parts = append(parts, in.guidance)
 	}
+	l := in.launch
 	var opts []string
-	if in.model != "" {
-		opts = append(opts, "- Model: "+in.model)
+	if l.model != "" {
+		opts = append(opts, "- Model: "+l.model)
 	}
-	if in.effort != "" {
-		opts = append(opts, "- Effort: "+in.effort)
+	if l.effort != "" {
+		opts = append(opts, "- Effort: "+l.effort)
 	}
-	if in.review != "" && in.review != keyspkg.ReviewAuto {
-		opts = append(opts, "- "+configpkg.ReviewLine(in.review))
+	if l.review != "" && l.review != keyspkg.ReviewAuto {
+		opts = append(opts, "- "+configpkg.ReviewLine(l.review))
+	}
+	if l.plan != "" && l.plan != keyspkg.PlanAuto {
+		opts = append(opts, "- "+configpkg.PlanLine(l.plan))
+	}
+	if l.planner != "" && l.planner != keyspkg.PlannerSession {
+		opts = append(opts, "- "+configpkg.PlannerLine(l.planner, l.plannerEffort))
 	}
 	if len(opts) > 0 {
 		parts = append(parts, "## Options", strings.Join(opts, "\n"))
@@ -411,9 +446,11 @@ func briefMarkdown(key string, in localInput) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// briefOptions reads the "- Model:", "- Effort:" and "- Review effort:" lines of a brief's last
-// ## Options section, leaving out values claude would refuse and review efforts unknown.
-func briefOptions(md string) (model, effort, review string) {
+// briefOptions reads the "- Model:", "- Effort:", "- Review effort:", "- Plan effort:" and "- Planner:"
+// lines of a brief's last ## Options section, leaving out values claude would refuse, review and
+// plan efforts unknown, and a planner, "fable" or "codex at xhigh", unknown or at an effort it lacks.
+func briefOptions(md string) briefLaunch {
+	var l briefLaunch
 	lines := strings.Split(md, "\n")
 	start := -1
 	for i, line := range lines {
@@ -422,7 +459,7 @@ func briefOptions(md string) (model, effort, review string) {
 		}
 	}
 	if start < 0 {
-		return "", "", ""
+		return l
 	}
 	for _, line := range lines[start:] {
 		if strings.HasPrefix(line, "#") {
@@ -430,17 +467,25 @@ func briefOptions(md string) (model, effort, review string) {
 		}
 		name, value, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "- "), ":")
 		value = strings.Trim(strings.TrimSpace(value), "`")
+		lower := strings.ToLower(value)
 		switch name = strings.ToLower(strings.TrimSpace(name)); {
 		case !ok:
 		case name == "model" && terminal.ModelRe.MatchString(value):
-			model = value
-		case name == "effort" && slices.Contains(terminal.EffortLevels, strings.ToLower(value)):
-			effort = strings.ToLower(value)
-		case name == "review effort" && slices.Contains(terminal.ReviewEfforts, strings.ToLower(value)):
-			review = strings.ToLower(value)
+			l.model = value
+		case name == "effort" && slices.Contains(terminal.EffortLevels, lower):
+			l.effort = lower
+		case name == "review effort" && slices.Contains(terminal.ReviewEfforts, lower):
+			l.review = lower
+		case name == "plan effort" && slices.Contains(terminal.PlanEfforts, lower):
+			l.plan = lower
+		case name == "planner":
+			planner, effort, _ := strings.Cut(lower, " at ")
+			if _, p, e, err := terminal.PlanOptions("", planner, effort); err == nil && p != "" {
+				l.planner, l.plannerEffort = p, e
+			}
 		}
 	}
-	return model, effort, review
+	return l
 }
 
 // ---- keys ----

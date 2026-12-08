@@ -897,6 +897,9 @@
     return board('details', key);
   }
 
+  // planOf are an action's plan options as the board's flows take them: planner_effort as plannerEffort.
+  const planOf = a => ({ plan: a.plan, planner: a.planner, plannerEffort: a.planner_effort });
+
   // APPLY runs each action a card applies but the writes to Jira and GitHub (write), its outcome {ok,
   // text}: the board's flows, today's list, GitHub in a new tab, or the editor. Beside Today, Jira
   // stays as it is but for those writes: a ticket session started there leaves its issue where it is
@@ -904,17 +907,17 @@
   // refresh, which takes it to the merged status, one moved to the review lane its issue as it is
   // (leaveJira, remember false).
   const APPLY = {
-    start_ticket: (a, c) => board('startSession', a.key, { model: a.model, effort: a.effort, review: a.review, extra: a.extra, lane: a.lane,
+    start_ticket: (a, c) => board('startSession', a.key, { model: a.model, effort: a.effort, review: a.review, ...planOf(a), extra: a.extra, lane: a.lane,
       ...(c.scope === TODAY ? { transition: false } : {}) }),
     start_no_ticket: a => board('createItem', { title: a.title, acs: a.acs, guidance: a.guidance, model: a.model, effort: a.effort, review: a.review,
-      start: a.start !== false }),
+      ...planOf(a), start: a.start !== false }),
     set_status: (a, c) => board('move', a.key, a.status, c.scope === TODAY ? { leaveJira: true, remember: false } : {}),
     refresh: () => board('refreshNow'),
     archive: a => archive(a.key),
     clean_up: a => (onBoard(a.key) ? opened(board('clean', a.key), `Opened Clean Up for ${a.key}`) : { ok: false, text: `${a.key} is not on the board` }),
     open_ticket: a => opened(details(a.key), `Showed ${a.key}'s details`),
     attach: a => board('attach', a.key),
-    prefill_new_session: a => opened(board('newTicketSession', a.mode === 'local' ? '' : a.key || '', a),
+    prefill_new_session: a => opened(board('newTicketSession', a.mode === 'local' ? '' : a.key || '', { ...a, ...planOf(a) }),
       `Opened New Ticket Session${a.mode === 'local' ? ' on its No ticket side' : a.key ? ' for ' + a.key : ''}, filled in`),
     open_file: (a, c) => openPath(c, a.path, { line: a.line }),
     open_review: (a, c) => openPath(c, a.path, { review: true }),

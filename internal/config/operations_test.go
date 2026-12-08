@@ -168,14 +168,14 @@ func TestOperationCaps(t *testing.T) {
 	if _, err := c.PullMainMessage("PROJ-1", strings.Repeat("x", 9<<10)); err == nil || err.Error() != "operations.pull_main renders 9.0 KiB for PROJ-1, more than 8 KiB" {
 		t.Errorf("a pull over 8 KiB: %v", err)
 	}
-	if _, err := c.TicketMessage("PROJ-1", "", strings.Repeat("e", 8<<10), "id"); err != nil {
+	if _, err := c.TicketMessage("PROJ-1", TicketOptions{}, strings.Repeat("e", 8<<10), "id"); err != nil {
 		t.Errorf("8 KiB of extra instructions: %v", err)
 	}
-	if _, err := c.TicketMessage("PROJ-1", "", strings.Repeat("e", 12<<10), "id"); err == nil || !strings.Contains(err.Error(), "more than 12 KiB") {
+	if _, err := c.TicketMessage("PROJ-1", TicketOptions{}, strings.Repeat("e", 12<<10), "id"); err == nil || !strings.Contains(err.Error(), "more than 12 KiB") {
 		t.Errorf("12 KiB of extra instructions: %v", err)
 	}
 	c.Operations = nil
-	if msg, err := c.TicketMessage("PROJ-1", "", "  Look at the export first.\n\nThen the totals.  ", "id"); err != nil ||
+	if msg, err := c.TicketMessage("PROJ-1", TicketOptions{}, "  Look at the export first.\n\nThen the totals.  ", "id"); err != nil ||
 		!strings.HasSuffix(msg, "until I approve the work in a message here.\n\nLook at the export first.\n\nThen the totals.") {
 		t.Errorf("the built-in and the extra: %q, %v", msg, err)
 	}
@@ -208,19 +208,19 @@ var operationRenders = map[string][]struct {
 }{
 	"ticket": {
 		{"a Jira key", func(c *Config) (string, error) {
-			return c.TicketMessage("PROJ-1001", "", "", "11111111-2222-4333-8444-555555555555")
+			return c.TicketMessage("PROJ-1001", TicketOptions{}, "", "11111111-2222-4333-8444-555555555555")
 		}},
 		{"a Jira key, extra instructions", func(c *Config) (string, error) {
-			return c.TicketMessage("PROJ-1001", "", "Look at the export first.", "11111111-2222-4333-8444-555555555555")
+			return c.TicketMessage("PROJ-1001", TicketOptions{}, "Look at the export first.", "11111111-2222-4333-8444-555555555555")
 		}},
 		{"a no-ticket item", func(c *Config) (string, error) {
-			return c.TicketMessage("nt-export-csv", "", "", "11111111-2222-4333-8444-555555555555")
+			return c.TicketMessage("nt-export-csv", TicketOptions{}, "", "11111111-2222-4333-8444-555555555555")
 		}},
 		{"a Jira key, review effort light, extra instructions", func(c *Config) (string, error) {
-			return c.TicketMessage("PROJ-1001", "light", "Look at the export first.", "11111111-2222-4333-8444-555555555555")
+			return c.TicketMessage("PROJ-1001", TicketOptions{Review: "light"}, "Look at the export first.", "11111111-2222-4333-8444-555555555555")
 		}},
 		{"a no-ticket item, review effort max", func(c *Config) (string, error) {
-			return c.TicketMessage("nt-export-csv", "max", "", "11111111-2222-4333-8444-555555555555")
+			return c.TicketMessage("nt-export-csv", TicketOptions{Review: "max"}, "", "11111111-2222-4333-8444-555555555555")
 		}},
 	},
 	"approve": {
@@ -331,7 +331,7 @@ func TestTicketReviewEffort(t *testing.T) {
 		{"", "", "", builtinEnd},
 	} {
 		c.Operations = &OperationsConfig{Ticket: OpValue{Text: tc.op}}
-		got, err := c.TicketMessage("PROJ-1", tc.review, tc.extra, "id")
+		got, err := c.TicketMessage("PROJ-1", TicketOptions{Review: tc.review}, tc.extra, "id")
 		if err != nil || (tc.op == "" && !strings.HasSuffix(got, tc.want)) || (tc.op != "" && got != tc.want) {
 			t.Errorf("%q, review %q, extra %q: %q, %v; want %q", tc.op, tc.review, tc.extra, got, err, tc.want)
 		}
@@ -343,7 +343,7 @@ func TestTicketReviewEffort(t *testing.T) {
 		"PROJ-1":          "Work on {key}.[[ Its brief is {brief}; review effort {review}.]]",
 	} {
 		c.Operations = &OperationsConfig{Ticket: OpValue{Text: tpl}}
-		if got, err := c.TicketMessage(key, "light", "", "id"); err != nil || got != "Work on "+key+".\n\nReview effort: light" {
+		if got, err := c.TicketMessage(key, TicketOptions{Review: "light"}, "", "id"); err != nil || got != "Work on "+key+".\n\nReview effort: light" {
 			t.Errorf("%q for %s, review light: %q, %v", tpl, key, got, err)
 		}
 	}
@@ -356,6 +356,93 @@ func TestTicketReviewEffort(t *testing.T) {
 	}
 }
 
+// The plan options are lines of the first message after the review effort's, one block under one
+// blank line: the plan effort other than auto, then the planner other than the session, "at" its
+// effort when one is given; before the extra instructions, for a skill, a prompt and the built-in
+// alike. A prompt whose fill places {plan} or {planner} takes no line for it, the other options
+// keeping theirs; {plan} is auto and {planner} session for none.
+func TestTicketPlanOptions(t *testing.T) {
+	c := ExampleConfig(t)
+	const builtinEnd = "until a message approves the work."
+	all := TicketOptions{Review: "high", Plan: "max", Planner: "codex", PlannerEffort: "xhigh"}
+	for _, tc := range []struct {
+		op    string
+		opts  TicketOptions
+		extra string
+		want  string
+	}{
+		{"/ticket", TicketOptions{Plan: "light"}, "", "/ticket PROJ-1\n\nPlan effort: light"},
+		{"/ticket", TicketOptions{Plan: "auto", Planner: "session"}, "Be brief.", "/ticket PROJ-1\n\nBe brief."},
+		{"/ticket", TicketOptions{Planner: "fable"}, "", "/ticket PROJ-1\n\nPlanner: fable"},
+		{"/ticket", TicketOptions{Planner: "fable", PlannerEffort: "max"}, "", "/ticket PROJ-1\n\nPlanner: fable at max"},
+		{"/ticket", TicketOptions{Review: "light", Planner: "codex"}, "", "/ticket PROJ-1\n\nReview effort: light\nPlanner: codex"},
+		{"/ticket", all, "Be brief.", "/ticket PROJ-1\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nBe brief."},
+		{"Start {key}.", TicketOptions{Plan: "medium", Planner: "fable", PlannerEffort: "low"}, "", "Start PROJ-1.\n\nPlan effort: medium\nPlanner: fable at low"},
+		{"Start {key}, plan {plan}.", all, "", "Start PROJ-1, plan max.\n\nReview effort: high\nPlanner: codex at xhigh"},
+		{"Start {key}, planned by {planner}.", all, "", "Start PROJ-1, planned by codex at xhigh.\n\nReview effort: high\nPlan effort: max"},
+		{"Start {key}: {review}, {plan}, {planner}.", all, "Be brief.", "Start PROJ-1: high, max, codex at xhigh.\n\nBe brief."},
+		{"Start {key}: {review}, {plan}, {planner}.", TicketOptions{}, "", "Start PROJ-1: auto, auto, session."},
+		{"Start {key}.[[ Plan {plan}.]]", TicketOptions{Plan: "light"}, "", "Start PROJ-1. Plan light."},
+		{"", all, "Be brief.", builtinEnd + "\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nBe brief."},
+	} {
+		c.Operations = &OperationsConfig{Ticket: OpValue{Text: tc.op}}
+		got, err := c.TicketMessage("PROJ-1", tc.opts, tc.extra, "id")
+		if err != nil || (tc.op == "" && !strings.HasSuffix(got, tc.want)) || (tc.op != "" && got != tc.want) {
+			t.Errorf("%q, %+v, extra %q: %q, %v; want %q", tc.op, tc.opts, tc.extra, got, err, tc.want)
+		}
+	}
+	// {plan} in an optional segment the fill drops places nothing: the line says the plan effort.
+	c.Operations = &OperationsConfig{Ticket: OpValue{Text: "Work on {key}.[[ Its Jira issue is {issue}; plan {plan}.]]"}}
+	if got, err := c.TicketMessage("nt-fix-the-copy", TicketOptions{Plan: "high"}, "", "id"); err != nil || got != "Work on nt-fix-the-copy.\n\nPlan effort: high" {
+		t.Errorf("{plan} in a dropped segment: %q, %v", got, err)
+	}
+	// {plan} and {planner} are the ticket operation's placeholders alone
+	for name, want := range map[string]bool{"ticket": true, "approve": false, "pull_main": false} {
+		if err := checkOpTemplate(name, "{key} {plan} {planner}"); (err == nil) != want {
+			t.Errorf("operations.%s with {plan} and {planner}: %v", name, err)
+		}
+	}
+}
+
+// PlannerValue says a planner as the first message and {planner} do: session for none, the planner,
+// and "at" its effort.
+func TestPlannerValue(t *testing.T) {
+	for _, tc := range []struct{ planner, effort, want string }{
+		{"", "", "session"}, {"session", "", "session"}, {"fable", "", "fable"}, {"codex", "xhigh", "codex at xhigh"}, {"fable", "max", "fable at max"},
+	} {
+		if got := PlannerValue(tc.planner, tc.effort); got != tc.want {
+			t.Errorf("PlannerValue(%q, %q) = %q, want %q", tc.planner, tc.effort, got, tc.want)
+		}
+	}
+	if got := PlannerLine("codex", "xhigh"); got != "Planner: codex at xhigh" {
+		t.Errorf("PlannerLine: %q", got)
+	}
+	if got := PlanLine("max"); got != "Plan effort: max" {
+		t.Errorf("PlanLine: %q", got)
+	}
+}
+
+// The previews of a start with plan options leave each option a token, {options} standing for the
+// lines of those the prompt does not place: none when it places all three.
+func TestTicketOptionsPreviews(t *testing.T) {
+	c := ExampleConfig(t)
+	for op, want := range map[string]string{
+		"/ticket":                   "/ticket {key}{options}",
+		"Start {key}, plan {plan}.": "Start {key}, plan {plan}.{options}",
+		"Start {key}: {review}, {plan}, {planner}.":    "Start {key}: {review}, {plan}, {planner}.",
+		"Start {key}.[[ Issue {issue}, plan {plan}.]]": "Start {key}. Issue {key}, plan {plan}.{options}",
+	} {
+		c.Operations = &OperationsConfig{Ticket: OpValue{Text: op}}
+		if got := c.Previews()["ticketStartOptions"]; got != want {
+			t.Errorf("%q: ticketStartOptions %q, want %q", op, got, want)
+		}
+	}
+	c.Operations = &OperationsConfig{Ticket: OpValue{Text: "Start {key}.[[ Issue {issue}, plan {plan}, {review}, {planner}.]]"}}
+	if p := c.Previews(); p["ticketStartOptions"] != "Start {key}. Issue {key}, plan {plan}, {review}, {planner}." || p["ticketStartNoTicketOptions"] != "Start {key}.{options}" {
+		t.Errorf("a segment a no-ticket item drops: %q", p)
+	}
+}
+
 // The built-in prompts say what a session without skills needs to know: the main clones, when it is
 // to clear the plan's gate, the QA report's shape the Artifacts tab reads, and, without a ticket tool,
 // that the approval is the user's message; a command they have the session run quotes its program as
@@ -363,7 +450,7 @@ func TestTicketReviewEffort(t *testing.T) {
 func TestBuiltinPromptWording(t *testing.T) {
 	on := ExampleConfig(t)
 	on.Operations = &OperationsConfig{}
-	ticket, err := on.TicketMessage("PROJ-1", "", "", "id")
+	ticket, err := on.TicketMessage("PROJ-1", TicketOptions{}, "", "id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +479,7 @@ func TestBuiltinPromptWording(t *testing.T) {
 	}
 
 	off := BareConfig(t)
-	ticket, err = off.TicketMessage("PROJ-1", "", "", "id")
+	ticket, err = off.TicketMessage("PROJ-1", TicketOptions{}, "", "id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +501,7 @@ func TestBuiltinPromptWording(t *testing.T) {
 	}
 
 	on.TicketCLI = "/home/me/My Tools/tix"
-	ticket, err = on.TicketMessage("PROJ-1", "", "", "id")
+	ticket, err = on.TicketMessage("PROJ-1", TicketOptions{}, "", "id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +522,7 @@ func TestBuiltinPromptWording(t *testing.T) {
 		}
 	}
 	on.Operations = &OperationsConfig{Ticket: OpValue{Text: "Run {ticket_cli} on {key}; wait with {lock_wait}."}}
-	if got, err := on.TicketMessage("PROJ-1", "", "", "id"); err != nil || got != `Run /home/me/My Tools/tix on PROJ-1; wait with '/home/me/My Tools/tix' lock PROJ-1 --wait forever --reason "deploy + test".` {
+	if got, err := on.TicketMessage("PROJ-1", TicketOptions{}, "", "id"); err != nil || got != `Run /home/me/My Tools/tix on PROJ-1; wait with '/home/me/My Tools/tix' lock PROJ-1 --wait forever --reason "deploy + test".` {
 		t.Errorf("a template: %q, %v", got, err)
 	}
 }
@@ -505,6 +592,7 @@ func TestOperationsInfo(t *testing.T) {
 	for name, want := range map[string]string{
 		"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
 		"ticketStartReview": "/ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
+		"ticketStartOptions": "/ticket {key}{options}", "ticketStartNoTicketOptions": "/ticket {key}{options}",
 		"submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.",
 	} {
 		if previews[name] != want {
@@ -530,6 +618,7 @@ func TestPrintPrompt(t *testing.T) {
 	c := ExampleConfig(t)
 	got, err := c.PrintPrompt("ticket")
 	if err != nil || got != "# ticket, a Jira key\n/ticket {key}\n\n# ticket, a Jira key, with a review effort\n/ticket {key}\n\nReview effort: {review}\n\n"+
+		"# ticket, a Jira key, with every option\n/ticket {key}\n\nReview effort: {review}\nPlan effort: {plan}\nPlanner: {planner}\n\n"+
 		"# ticket, a no-ticket item\n/ticket {key}\n" {
 		t.Errorf("ticket: %q, %v", got, err)
 	}

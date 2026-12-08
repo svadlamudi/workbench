@@ -811,14 +811,14 @@ type jiraNotStarted struct {
 	Jira  jiraStep `json:"jira"`
 }
 
-// handleStart is POST /api/jira/start {key, model?, effort?, review?, extra?, transition, reassign?,
-// cols, rows, replace?}: the ticket session, started and refused as POST /api/sessions/ticket starts and
-// refuses it. With transition the issue is readied in Jira first (readyIssue), reassign saying you
-// agreed to take it over from someone else: a start the session would refuse is refused before Jira
-// is touched, and when a step in Jira fails no session starts and it answers 502 {key, error, jira},
-// so that the card stays in the To Do lane and starting again takes up where it failed. It answers
-// {name, key, sessionId, workspace, jira: {assigned, team?, board?, transitioned, transition?,
-// status?}}.
+// handleStart is POST /api/jira/start {key, model?, effort?, review?, plan?, planner?, plannerEffort?,
+// extra?, transition, reassign?, cols, rows, replace?}: the ticket session, started and refused as
+// POST /api/sessions/ticket starts and refuses it. With transition the issue is readied in Jira first
+// (readyIssue), reassign saying you agreed to take it over from someone else: a start the session
+// would refuse is refused before Jira is touched, and when a step in Jira fails no session starts and
+// it answers 502 {key, error, jira}, so that the card stays in the To Do lane and starting again takes
+// up where it failed. It answers {name, key, sessionId, workspace, jira: {assigned, team?, board?,
+// transitioned, transition?, status?}}.
 func (j *JiraOps) handleStart(w http.ResponseWriter, r *http.Request) {
 	v, err := httpx.RequestValues(r)
 	if err != nil {
@@ -843,7 +843,8 @@ func (j *JiraOps) handleStart(w http.ResponseWriter, r *http.Request) {
 		httpx.HTTPErr(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	in := terminal.TicketInput{Ticket: v.Get("key"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Extra: v.Get("extra")}
+	in := terminal.TicketInput{Ticket: v.Get("key"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Plan: v.Get("plan"),
+		Planner: v.Get("planner"), PlannerEffort: v.Get("plannerEffort"), Extra: v.Get("extra")}
 	replace, _ := strconv.ParseBool(v.Get("replace"))
 	cols, rows := terminal.TermSize(v.Get("cols"), v.Get("rows"))
 	ctx := context.WithoutCancel(r.Context()) // a client that leaves does not stop a start halfway

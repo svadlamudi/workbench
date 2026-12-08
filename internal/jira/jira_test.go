@@ -576,7 +576,8 @@ func TestJiraStart(t *testing.T) {
 	}
 	testkit.WriteFile(t, filepath.Join(e.Root, "backlog-DEMO-11"), "")
 
-	rec, calls := e.startJira(t, twgLog, map[string]any{"key": "DEMO-11", "transition": true, "model": "opus", "review": "medium", "cols": 100, "rows": 30})
+	rec, calls := e.startJira(t, twgLog, map[string]any{"key": "DEMO-11", "transition": true, "model": "opus", "review": "medium", "plan": "high",
+		"planner": "fable", "plannerEffort": "low", "cols": 100, "rows": 30})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("start: %d %s", rec.Code, rec.Body)
 	}
@@ -598,7 +599,7 @@ func TestJiraStart(t *testing.T) {
 	}
 	if !testkit.Eventually(5*time.Second, func() bool {
 		data, _ := os.ReadFile(record)
-		return strings.HasPrefix(string(data), "DEMO-11\n"+got.SessionID+"\n") && strings.Contains(string(data), "\n\nReview effort: medium\n")
+		return strings.HasPrefix(string(data), "DEMO-11\n"+got.SessionID+"\n") && strings.Contains(string(data), "\n\nReview effort: medium\nPlan effort: high\nPlanner: fable at low\n")
 	}) {
 		data, _ := os.ReadFile(record)
 		t.Errorf("the session runs %q", data)
@@ -637,7 +638,8 @@ func TestJiraStart(t *testing.T) {
 
 	for _, body := range []map[string]any{{"key": "nope"}, {"key": "DEMO-16", "transition": "maybe"}, {"key": "DEMO-16", "effort": "ultracode"}, {},
 		{"key": "nope", "transition": true}, {"key": "DEMO-14", "effort": "ultracode", "transition": true},
-		{"key": "DEMO-14", "extra": strings.Repeat("x", terminal.MaxExtra+1), "transition": true}, {"key": "DEMO-14", "transition": true, "reassign": "maybe"}} {
+		{"key": "DEMO-14", "extra": strings.Repeat("x", terminal.MaxExtra+1), "transition": true}, {"key": "DEMO-14", "transition": true, "reassign": "maybe"},
+		{"key": "DEMO-14", "planner": "fable", "plannerEffort": "ultra", "transition": true}, {"key": "DEMO-14", "plan": "deep", "transition": true}} {
 		if rec, calls := e.startJira(t, twgLog, body); rec.Code != http.StatusBadRequest || len(calls) != 0 {
 			t.Errorf("%v: %d %s, twg calls %q", body, rec.Code, rec.Body, calls)
 		}

@@ -94,7 +94,7 @@ var opCommon = []string{"key", "key_lower", "space", "docs", "captures", "clones
 
 // opPlaceholders are the placeholders each operation's template takes; board takes no template.
 var opPlaceholders = map[string][]string{
-	"ticket":       slices.Concat(opCommon, []string{"issue", "brief", "session_id", "lock_wait", "lock_release", "review"}),
+	"ticket":       slices.Concat(opCommon, []string{"issue", "brief", "session_id", "lock_wait", "lock_release", "review", "plan", "planner"}),
 	"approve":      slices.Concat(opCommon, []string{"round", "approval", "covers"}),
 	"review_round": slices.Concat(opCommon, []string{"read", "round", "path", "covers", "rest", "carries", "before_handoff", "after_handoff", "lock_wait", "lock_release"}),
 	"pr_feedback":  slices.Concat(opCommon, []string{"round", "path", "comments", "prs"}),
@@ -375,44 +375,55 @@ func shellWord(s string) string {
 
 // ---- the ticket's first message
 
-// TicketMessage is the first message of ticket key's session: the ticket operation's skill and the
-// key, its prompt filled in, or the built-in; then, with a review effort other than auto, a blank line
-// and the line saying it (ReviewLine), unless the prompt filled in places {review} itself (fillPlaces);
-// then, with extra instructions, a blank line and them.
-func (c *Config) TicketMessage(key, review, extra, sessionID string) (string, error) {
-	return c.ticketStart(KeyOf(key), review, extra, sessionID)
+// TicketOptions are the options a ticket's first message gives its session, each "" for its
+// default: the review effort and the plan effort (auto leaving each to the session's judgment of the
+// change's risk), and the planner, who drafts the plan (the session itself, else a Fable subagent or
+// Codex), with the planner's effort (its own default for none).
+type TicketOptions struct {
+	Review        string
+	Plan          string
+	Planner       string
+	PlannerEffort string
 }
 
-func (c *Config) ticketStart(k opKey, review, extra, sessionID string) (string, error) {
-	e := c.OpEnvOf(k)
-	o := c.EffectiveOperations().ticket
-	var msg string
-	var err error
-	placed := false
-	switch {
-	case o.skill():
-		msg = o.skills[0] + " " + k.key
-	case o.prompt():
-		issue, brief := k.key, ""
-		if k.noTicket {
-			issue, brief = "", c.briefPath(k.key)
-		}
-		var tpl string
-		if tpl, err = c.opTemplate("ticket", o); err != nil {
-			return "", err
-		}
-		vars := e.vars("issue", issue, "brief", brief, "session_id", sessionID, "lock_wait", e.lockWait, "lock_release", e.lockRelease,
-			"review", cmp.Or(review, keys.ReviewAuto))
-		placed = fillPlaces(tpl, "review", vars)
-		msg, err = capOp("ticket", k.key, FillText(tpl, vars), MaxOpMessage)
-	default:
-		msg, err = capOp("ticket", k.key, e.builtinTicket(c.briefPath(k.key), sessionID), MaxOpMessage)
+// optionVars are the placeholders of the options a ticket prompt takes, each with its value: auto
+// for no review or plan effort, session for no planner (PlannerValue).
+func (o TicketOptions) optionVars() []string {
+	return []string{"review", cmp.Or(o.Review, keys.ReviewAuto), "plan", cmp.Or(o.Plan, keys.PlanAuto), "planner", PlannerValue(o.Planner, o.PlannerEffort)}
+}
+
+// lines are the lines of a ticket's first message saying the options given, review effort, plan
+// effort then planner, but for those the prompt places itself (placed).
+func (o TicketOptions) lines(placed func(name string) bool) []string {
+	var out []string
+	if o.Review != "" && o.Review != keys.ReviewAuto && !placed("review") {
+		out = append(out, ReviewLine(o.Review))
 	}
+	if o.Plan != "" && o.Plan != keys.PlanAuto && !placed("plan") {
+		out = append(out, PlanLine(o.Plan))
+	}
+	if o.Planner != "" && o.Planner != keys.PlannerSession && !placed("planner") {
+		out = append(out, PlannerLine(o.Planner, o.PlannerEffort))
+	}
+	return out
+}
+
+// TicketMessage is the first message of ticket key's session: the ticket operation's skill and the
+// key, its prompt filled in, or the built-in; then, with options other than their defaults, a blank
+// line and the lines saying them, one under the other (ReviewLine, PlanLine, PlannerLine), but for
+// those the prompt filled in places itself ({review}, {plan}, {planner}: fillPlaces); then, with
+// extra instructions, a blank line and them.
+func (c *Config) TicketMessage(key string, opts TicketOptions, extra, sessionID string) (string, error) {
+	return c.ticketStart(KeyOf(key), opts, extra, sessionID)
+}
+
+func (c *Config) ticketStart(k opKey, opts TicketOptions, extra, sessionID string) (string, error) {
+	msg, placed, err := c.ticketPrompt(k, opts, sessionID)
 	if err != nil {
 		return "", err
 	}
-	if review != "" && review != keys.ReviewAuto && !placed {
-		msg += "\n\n" + ReviewLine(review)
+	if lines := opts.lines(placed); len(lines) > 0 {
+		msg += "\n\n" + strings.Join(lines, "\n")
 	}
 	if extra = strings.TrimSpace(extra); extra != "" {
 		msg += "\n\n" + extra
@@ -420,8 +431,73 @@ func (c *Config) ticketStart(k opKey, review, extra, sessionID string) (string, 
 	return capOp("ticket", k.key, msg, MaxTicketStart)
 }
 
+// ticketPrompt is the ticket operation's message for ticket k, before the options' lines: its skill
+// and the key, its prompt filled in, or the built-in; and placed, which tells the options whose
+// placeholders the prompt places itself (fillPlaces), none but a prompt's.
+func (c *Config) ticketPrompt(k opKey, opts TicketOptions, sessionID string) (msg string, placed func(name string) bool, err error) {
+	e := c.OpEnvOf(k)
+	o := c.EffectiveOperations().ticket
+	placed = func(string) bool { return false }
+	switch {
+	case o.skill():
+		return o.skills[0] + " " + k.key, placed, nil
+	case o.prompt():
+		issue, brief := k.key, ""
+		if k.noTicket {
+			issue, brief = "", c.briefPath(k.key)
+		}
+		tpl, err := c.opTemplate("ticket", o)
+		if err != nil {
+			return "", nil, err
+		}
+		vars := e.vars(append([]string{"issue", issue, "brief", brief, "session_id", sessionID, "lock_wait", e.lockWait, "lock_release", e.lockRelease},
+			opts.optionVars()...)...)
+		placed = func(name string) bool { return fillPlaces(tpl, name, vars) }
+		msg, err = capOp("ticket", k.key, FillText(tpl, vars), MaxOpMessage)
+		return msg, placed, err
+	default:
+		msg, err = capOp("ticket", k.key, e.builtinTicket(c.briefPath(k.key), sessionID), MaxOpMessage)
+		return msg, placed, err
+	}
+}
+
+// ticketStartOptions is a ticket's first message with each option a token, as the page previews it
+// for options other than a review effort alone: {review}, {plan} and {planner} where the prompt
+// places them, and {options} where the lines of the others go, for the page to fill with the lines
+// of those given. A prompt that places all three takes no {options}.
+func (c *Config) ticketStartOptions(k opKey) (string, error) {
+	msg, placed, err := c.ticketPrompt(k, TicketOptions{Review: "{review}", Plan: "{plan}", Planner: "{planner}"}, "{session_id}")
+	if err != nil {
+		return "", err
+	}
+	if !placed("review") || !placed("plan") || !placed("planner") {
+		msg += "{options}"
+	}
+	return msg, nil
+}
+
 // ReviewLine is the line of a ticket's first message that gives its session the review effort.
 func ReviewLine(review string) string { return "Review effort: " + review }
+
+// PlanLine is the line of a ticket's first message that gives its session the plan effort: how much
+// research its plan takes.
+func PlanLine(plan string) string { return "Plan effort: " + plan }
+
+// PlannerLine is the line of a ticket's first message that names who drafts its plan, a planner other
+// than the session, with the planner's effort when one is given.
+func PlannerLine(planner, effort string) string { return "Planner: " + PlannerValue(planner, effort) }
+
+// PlannerValue is a planner as a ticket's first message and the {planner} placeholder say it:
+// session for none, else the planner, "at" its effort when one is given ("codex at xhigh").
+func PlannerValue(planner, effort string) string {
+	if planner == "" || planner == keys.PlannerSession {
+		return keys.PlannerSession
+	}
+	if effort == "" {
+		return planner
+	}
+	return planner + " at " + effort
+}
 
 // ---- approvals
 
@@ -1025,9 +1101,11 @@ func (o operations) Modes() map[string]string {
 }
 
 // Previews are the messages the page shows before it sends one, rendered with tokens it fills in:
-// {key}, {key_lower}, {session_id}, {review} and {choices}. A ticket's start previews with no review
-// effort, and with one (ticketStartReview, ticketStartNoTicketReview). A message that cannot be
-// rendered previews as why.
+// {key}, {key_lower}, {session_id}, {review}, {plan}, {planner}, {options} and {choices}. A ticket's
+// start previews with no option, with a review effort (ticketStartReview, ticketStartNoTicketReview),
+// and with plan options, each option a token and {options} for the lines of those the prompt does not
+// place (ticketStartOptions, ticketStartNoTicketOptions). A message that cannot be rendered previews
+// as why.
 func (c *Config) Previews() map[string]string {
 	out := map[string]string{}
 	set := func(name, msg string, err error) {
@@ -1036,14 +1114,19 @@ func (c *Config) Previews() map[string]string {
 		}
 		out[name] = msg
 	}
-	msg, err := c.ticketStart(previewKey(false), "", "", "{session_id}")
+	review := TicketOptions{Review: "{review}"}
+	msg, err := c.ticketStart(previewKey(false), TicketOptions{}, "", "{session_id}")
 	set("ticketStart", msg, err)
-	msg, err = c.ticketStart(previewKey(true), "", "", "{session_id}")
+	msg, err = c.ticketStart(previewKey(true), TicketOptions{}, "", "{session_id}")
 	set("ticketStartNoTicket", msg, err)
-	msg, err = c.ticketStart(previewKey(false), "{review}", "", "{session_id}")
+	msg, err = c.ticketStart(previewKey(false), review, "", "{session_id}")
 	set("ticketStartReview", msg, err)
-	msg, err = c.ticketStart(previewKey(true), "{review}", "", "{session_id}")
+	msg, err = c.ticketStart(previewKey(true), review, "", "{session_id}")
 	set("ticketStartNoTicketReview", msg, err)
+	msg, err = c.ticketStartOptions(previewKey(false))
+	set("ticketStartOptions", msg, err)
+	msg, err = c.ticketStartOptions(previewKey(true))
+	set("ticketStartNoTicketOptions", msg, err)
 	msg, err = c.approval(previewKey(false), "", "", "")
 	set("submit", msg, err)
 	msg, err = c.pullMain(previewKey(false), "{choices}")
@@ -1061,9 +1144,13 @@ func (c *Config) PrintPrompt(name string) (string, error) {
 	var forms []form
 	switch name {
 	case "ticket":
-		forms = []form{{"a Jira key", func() (string, error) { return c.ticketStart(previewKey(false), "", "", "{session_id}") }},
-			{"a Jira key, with a review effort", func() (string, error) { return c.ticketStart(previewKey(false), "{review}", "", "{session_id}") }},
-			{"a no-ticket item", func() (string, error) { return c.ticketStart(previewKey(true), "", "", "{session_id}") }}}
+		start := func(noTicket bool, opts TicketOptions) func() (string, error) {
+			return func() (string, error) { return c.ticketStart(previewKey(noTicket), opts, "", "{session_id}") }
+		}
+		forms = []form{{"a Jira key", start(false, TicketOptions{})},
+			{"a Jira key, with a review effort", start(false, TicketOptions{Review: "{review}"})},
+			{"a Jira key, with every option", start(false, TicketOptions{Review: "{review}", Plan: "{plan}", Planner: "{planner}"})},
+			{"a no-ticket item", start(true, TicketOptions{})}}
 	case "approve":
 		forms = []form{{"everything, no approval file", func() (string, error) { return c.approval(previewKey(false), "", "", "") }},
 			{"everything, with an approval file", func() (string, error) { return c.approval(previewKey(false), "{round}", "{approval}", "") }},

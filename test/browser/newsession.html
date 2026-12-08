@@ -1,7 +1,7 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Workbench: New Ticket Session's review effort, in a browser</title>
-<!-- The browser tests of the Review row of New Ticket Session and Start Ticket Session, and of the
-     review effort the Agent tab's starts pass on (run.mjs runs it in headless Chrome): dashboard.js
+<html><head><meta charset="utf-8"><title>Workbench: New Ticket Session's review effort and plan options, in a browser</title>
+<!-- The browser tests of the Review row and the plan options' rows (Planner, Plan) of New Ticket
+     Session and Start Ticket Session, and of the options the Agent tab's starts pass on (run.mjs runs it in headless Chrome): dashboard.js
      and its helpers as they are, with stubs of what app.js gives it, GET /api/dashboard answered with
      a ticket in progress and an issue to do, and the POSTs that start sessions recorded in POSTS and
      answered as the server answers a start. newsessioncases.js writes its findings as JSON into
@@ -61,7 +61,7 @@ window.DASHBOARD = {
   { key: 'nt-tidy-docs', title: 'Tidy the docs', status: 'todo', column: 'todo', noTicket: true, started: '2026-10-21', updated: ago(40), lastActivity: ago(40),
     repos: [], sessions: [], flags: [], hook: {}, space: { exists: false, path: '' }, local: { space: false, worktrees: [], branches: [] } }],
 };
-const BRIEF = '# Tidy the docs\n\nKey: nt-tidy-docs (no Jira ticket)\n\n## Acceptance criteria\n\n- R-01: no dead links\n- R-02: one style\n\n## Guidance\n\nStart with the README.\n\n## Options\n\n- Model: sonnet\n- Effort: high\n- Review effort: light\n';
+const BRIEF = '# Tidy the docs\n\nKey: nt-tidy-docs (no Jira ticket)\n\n## Acceptance criteria\n\n- R-01: no dead links\n- R-02: one style\n\n## Guidance\n\nStart with the README.\n\n## Options\n\n- Model: sonnet\n- Effort: high\n- Review effort: light\n- Plan effort: high\n- Planner: codex at ultra\n';
 async function api(path) {
   if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
   if (path === 'tickets/docs') return { brief: { name: 'nt-tidy-docs-brief.md', markdown: BRIEF }, plans: [] };

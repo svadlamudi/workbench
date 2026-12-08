@@ -415,15 +415,19 @@ Each operation's value is one of:
 | `pull_main` | `S KEY CHOICES`, `CHOICES` the repos' sorted `repo=strategy[,push]` words | the template, or the built-in |
 | `review_prs` | `S URL URL…`, the links of the review space's pull requests in the marker's order, then a blank line and the drafts note ([askspaces.md › Run Reviewer](askspaces.md#run-reviewer)) | the template, the note its `{drafts}`, or the built-in, which ends with the note |
 
-A ticket's first message is followed, when the session starts with a review effort other than Auto (New Ticket Session's or Start Ticket Session's Review row, a no-ticket item's brief, the agents' start cards), by a blank line and the line `Review effort: light` (or `medium`, `high`, `max`), unless the `ticket` prompt places `{review}` itself; then, when New Ticket Session gives extra instructions, by a blank line and them. The skill or prompt decides what each level runs; Auto adds nothing, leaving it to the operation's own judgment. With `/ticket`:
+A ticket's first message is followed, when the session starts with options other than their defaults (New Ticket Session's or Start Ticket Session's Planner, Plan and Review rows, a no-ticket item's brief, the agents' start cards), by a blank line and a line for each, one under the other: `Review effort: light` (or `medium`, `high`, `max`) for a review effort other than Auto; `Plan effort: light` (or `medium`, `high`, `max`) for a plan effort, how much research the plan takes, other than Auto; and `Planner: fable` or `Planner: codex`, with `at <effort>` after it when the planner's effort is not its default (`Planner: codex at xhigh`), for a planner other than the session, never `Planner: session`. A line the `ticket` prompt places itself (`{review}`, `{plan}`, `{planner}`) is left out. Then, when New Ticket Session gives extra instructions, come a blank line and them. The skill or prompt decides what each level and planner runs; Auto and the session add nothing, leaving it to the operation's own judgment. With `/ticket`:
 
 ```text
 /ticket PROJ-123
 
 Review effort: light
+Plan effort: max
+Planner: codex at xhigh
 
 <extra instructions>
 ```
+
+Fable takes the efforts of claude's `--effort` (`low`, `medium`, `high`, `xhigh`, `max`), Codex those of its models' `model_reasoning_effort` (the same and `ultra`), on the model its own config names; no effort leaves each at its own default.
 
 An approval with skills `S1 … Sn` is one message:
 
@@ -460,6 +464,8 @@ A template takes these placeholders; any other is refused as Workbench starts, a
 | `{issue}`, `{brief}` | the Jira key, `""` for a no-ticket item; the item's brief, `<docs_dir>/<key>-brief.md`, `""` for a Jira key | `ticket` |
 | `{session_id}` | the conversation the session starts on | `ticket` |
 | `{review}` | the review effort the session starts with, `light`, `medium`, `high` or `max`, else `auto`; a template whose fill places it gets no `Review effort:` line, which one in an optional segment the fill drops still gets | `ticket` |
+| `{plan}` | the plan effort the session starts with, `light`, `medium`, `high` or `max`, else `auto`; placed, as `{review}` is, it takes the `Plan effort:` line's place | `ticket` |
+| `{planner}` | who drafts the plan: `session`, `fable` or `codex`, with ` at <effort>` after a planner's effort (`codex at xhigh`); placed, it takes the `Planner:` line's place | `ticket` |
 | `{lock_wait}`, `{lock_release}` | `dev_env.wait_cmd` with the full path as `{cli}` (in single quotes when a shell would not read it as one word, as the built-in prompts give their commands), the key and the fallback window's reason; `dev_env.release_cmd` likewise; `""` without a dev env | `ticket`, `review_round` |
 | `{round}`, `{approval}`, `{covers}` | the approval's round and its file, both `""` for an approval without a file; what a partial approval covers, `""` for everything | `approve` |
 | `{read}` | the round's head: `KEY review feedback, round N[ (covers …)]: read PATH[, with comments on …,]` | `review_round` |
@@ -529,6 +535,11 @@ A text is wording Workbench has a built-in for, which you may replace. Its repla
 | `ui.review_medium` | none | A moderate review |
 | `ui.review_high` | none | A thorough review |
 | `ui.review_max` | none | The most thorough review |
+| `ui.plan_auto` | none | The session picks the planning depth from the change's risk |
+| `ui.plan_light` | none | A quick plan from one pass over the code |
+| `ui.plan_medium` | none | A plan with focused research |
+| `ui.plan_high` | none | Parallel research across the repos and a self-critique of the plan |
+| `ui.plan_max` | none | High, plus an independent audit of the plan before you see it |
 | `agent.workflow` | the values the agents' prompts are filled with, below | built by code: the board's and Today's agents' "How their workflow runs" |
 | `agent.workspace_workflow` | as `agent.workflow` | built by code: the workspace agent's |
 
@@ -600,6 +611,7 @@ The page reads the settings it words itself by and the features it shows from `G
   },
   "previews": {"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
     "ticketStartReview": "/ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
+    "ticketStartOptions": "/ticket {key}{options}", "ticketStartNoTicketOptions": "/ticket {key}{options}",
     "submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.", "pullMain": "Bring {key}'s branches up to date …"},
   "prAnnounce": {"label": "Copy for chat", "tip": "Copy the PR links for chat, in merge order:", "copied": "{links} of {key} for chat",
     "header": "[{key}]:[[ {title}]]", "line": "{Repo}: {url}", "order": ["lib", "infra", "api"], "last": ["web"],
@@ -610,7 +622,10 @@ The page reads the settings it words itself by and the features it shows from `G
     "ui.approve_partial_note": "The ticket stays in review until you approve Everything: its PRs stay drafts.",
     "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review.",
     "ui.review_auto": "The session picks the review from the change's risk", "ui.review_light": "The lightest review, for trivial changes such as copy or a colour",
-    "ui.review_medium": "A moderate review", "ui.review_high": "A thorough review", "ui.review_max": "The most thorough review"}
+    "ui.review_medium": "A moderate review", "ui.review_high": "A thorough review", "ui.review_max": "The most thorough review",
+    "ui.plan_auto": "The session picks the planning depth from the change's risk", "ui.plan_light": "A quick plan from one pass over the code",
+    "ui.plan_medium": "A plan with focused research", "ui.plan_high": "Parallel research across the repos and a self-critique of the plan",
+    "ui.plan_max": "High, plus an independent audit of the plan before you see it"}
 }
 ```
 
@@ -622,7 +637,7 @@ The page reads the settings it words itself by and the features it shows from `G
 | `devEnv` | the dev env, `null` without one: its name, its commands' templates, and the lock's timings ([contracts.md](contracts.md#3-the-dev-envs-lock)) |
 | `jira`, `lanes`, `stages` | the workflow, the lanes' labels and the stage chips of [`jira_workflow`](#jira_workflow) |
 | `operations` | per operation: `mode` (`skill`, `prompt` or `builtin`), `skills`, the `label` the page names it by, the prompt `file`, and `defersTo`, the `ticket` operation's skill that a built-in round hands its protocol to |
-| `previews` | the messages Workbench would type, with `{key}`, `{key_lower}`, `{session_id}`, `{review}` and `{choices}` left as tokens for the page to fill: a Jira ticket's start, a no-ticket item's, each again with a review effort (`ticketStartReview`, `ticketStartNoTicketReview`), an approval of everything, a pull |
+| `previews` | the messages Workbench would type, with `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{plan}`, `{planner}`, `{options}` and `{choices}` left as tokens for the page to fill: a Jira ticket's start, a no-ticket item's, each again with a review effort (`ticketStartReview`, `ticketStartNoTicketReview`) and with plan options (`ticketStartOptions`, `ticketStartNoTicketOptions`: each option a token where the prompt places it, and `{options}` where the lines of the others go), an approval of everything, a pull |
 | `prAnnounce`, `examples`, `texts` | the PR announcement's wording, the example key and its project, and the `ui.*` texts, resolved |
 
 The page loads it before it draws anything, and tries again after 1, 2 and 4 seconds; once those fail too it shows `Cannot start Workbench: GET /api/profile answered …` with a Reload button, rather than a page worded without your settings.
@@ -635,7 +650,7 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
 | `workbench -print-password` | prints the login password |
 | `workbench -check-config` | reads the config and the profile as a start does, writing nothing, and prints `ok`, or each problem on a line of its own (the file, the key and what would do; a key of `config.json` no setting has, and a setting it writes twice, among them) and exits 1; then, with `agent_plugins` set, what each plugin comes to ([`agent_plugins`](#agent_plugins)), which is never a problem |
 | `workbench -print-config` | prints every setting in effect as JSON, `{"<key>": {"value": …, "source": "default" \| "profile" \| "config"}}`, with the password and the secret as `"<set>"`, each operation as its mode (`skill /commit, /draft-pr`, `prompt @prompts/pull-main.md`, `builtin (defers to /ticket)`), and the derived values (`shell`, `tool`, `docs_name`, `docs_label`, `features`, `lanes`, `stages`) with source `derived` |
-| `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main`, `review_prs` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
+| `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main`, `review_prs` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort and with every option, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{plan}`, `{planner}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
 | `workbench tour` | reads a walkthrough's JSON on stdin, checks it and prints its link ([Walkthroughs](guide/walkthroughs.md)) |
 | `workbench walkthrough KEY [--wait] [--timeout D]` | has the running Workbench write the walkthrough of a ticket's changes ([contracts.md › Walkthroughs](contracts.md#walkthroughs)) |
 | `workbench review KEY [--author NAME] [--comments FILE] [--submit] [--summary TEXT \| --summary-file FILE] [--open] [--resolve IDS]` | leaves an agent's review comments in the running Workbench and sends them as a round of its own ([contracts.md › The session protocol](contracts.md#5-the-session-protocol)) |

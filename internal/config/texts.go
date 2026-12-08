@@ -217,12 +217,18 @@ var textIDs = map[string]textSpec{
 	"ui.review_medium":         {builtin: "A moderate review"},
 	"ui.review_high":           {builtin: "A thorough review"},
 	"ui.review_max":            {builtin: "The most thorough review"},
+	"ui.plan_auto":             {builtin: "The session picks the planning depth from the change's risk"},
+	"ui.plan_light":            {builtin: "A quick plan from one pass over the code"},
+	"ui.plan_medium":           {builtin: "A plan with focused research"},
+	"ui.plan_high":             {builtin: "Parallel research across the repos and a self-critique of the plan"},
+	"ui.plan_max":              {builtin: "High, plus an independent audit of the plan before you see it"},
 }
 
 // UITexts are the texts the page shows, which GET /api/profile serves resolved: the review efforts'
-// are the tips of New Ticket Session's Review stops.
+// are the tips of New Ticket Session's Review stops, the plan efforts' those of its Plan stops.
 var UITexts = []string{"ui.status_starting", "ui.status_exited", "ui.approve_partial_note", "ui.approve_finish_note",
-	"ui.review_auto", "ui.review_light", "ui.review_medium", "ui.review_high", "ui.review_max"}
+	"ui.review_auto", "ui.review_light", "ui.review_medium", "ui.review_high", "ui.review_max",
+	"ui.plan_auto", "ui.plan_light", "ui.plan_medium", "ui.plan_high", "ui.plan_max"}
 
 // textsFolder is the folder of the profile whose <id>.md files replace texts.
 const textsFolder = "texts"

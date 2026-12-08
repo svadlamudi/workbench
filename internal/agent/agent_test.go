@@ -1713,14 +1713,17 @@ func TestAgentModelsRoute(t *testing.T) {
 	}
 }
 
-// The page offers the models and efforts the server takes: wtutil.js lists ClaudeModels and
-// CodexEfforts as agent.go does.
+// The page offers the models and efforts the server takes: wtutil.js lists ClaudeModels as agent.go
+// does, and codex's efforts as dashutil.js's CODEX_EFFORTS, CodexEfforts.
 func TestAgentModelsMatchThePage(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("web", "wtutil.js"))
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join("web", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
 	}
-	page := string(data)
+	page, du := read("wtutil.js"), read("dashutil.js")
 	for _, m := range agentrun.ClaudeModels {
 		if want := fmt.Sprintf("{ id: '%s', label: '%s' }", m.ID, m.Label); !strings.Contains(page, want) {
 			t.Errorf("wtutil.js lacks %s", want)
@@ -1729,8 +1732,11 @@ func TestAgentModelsMatchThePage(t *testing.T) {
 	if n := strings.Count(page, "{ id: 'claude-"); n != len(agentrun.ClaudeModels) {
 		t.Errorf("wtutil.js offers %d claude models, agent.go %d", n, len(agentrun.ClaudeModels))
 	}
-	if want := "codex: ['" + strings.Join(agentrun.CodexEfforts, "', '") + "']"; !strings.Contains(page, want) {
+	if want := "codex: du.CODEX_EFFORTS"; !strings.Contains(page, want) {
 		t.Errorf("wtutil.js lacks %s", want)
+	}
+	if want := "const CODEX_EFFORTS = ['" + strings.Join(agentrun.CodexEfforts, "', '") + "'];"; !strings.Contains(du, want) {
+		t.Errorf("dashutil.js lacks %s", want)
 	}
 }
 

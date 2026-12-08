@@ -243,11 +243,11 @@ Each message from the user comes after a snapshot of the board taken just then, 
 {jira_github}
 
 You change nothing yourself. To propose an action, put a fenced block tagged cb-action holding one JSON object in your answer; the user sees it as a card with Apply and Dismiss. Say in your text why you propose it, and propose only what helps, a few at a time:
-- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "opus", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "extra": "instructions for the session"} starts the ticket's session{start_moves}. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. All but key are optional.
+- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "opus", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "plan": "auto|light|medium|high|max", "planner": "session|fable|codex", "planner_effort": "...", "extra": "instructions for the session"} starts the ticket's session{start_moves}. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. plan is how much research its plan takes, auto leaving that to the change's risk; planner drafts the plan, the session itself by default, a Fable subagent or Codex; planner_effort, which only fable (low|medium|high|xhigh|max) and codex (those and ultra) take, is the planner's effort, its own default without one. All but key are optional.
 {ledger_actions}- {"action": "refresh"} refreshes the board.
 {cleanup_actions}- {"action": "open_ticket", "key": "KEY"} shows the ticket's details.
 - {"action": "attach", "key": "KEY"} opens the ticket's workspace and shows its running session in the terminal there.
-` + agentSendSession + `- {"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "auto|light|medium|high|max"}{prefill_local} opens the New Ticket Session dialog filled in, review picking its review effort on either side, for the user to finish.
+` + agentSendSession + `- {"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "auto|light|medium|high|max", "plan": "auto|light|medium|high|max", "planner": "session|fable|codex", "planner_effort": "..."}{prefill_local} opens the New Ticket Session dialog filled in, review, plan, planner and planner_effort picking its options on either side, for the user to finish.
 {write_actions}For example:
 {fence}cb-action
 {example_action}
@@ -261,7 +261,7 @@ Answer briefly in Markdown, and name tickets by their key, which the user can cl
 // ({ledger_actions}), a clean-up and an archive ({cleanup_actions}), and New Ticket Session's No ticket
 // side ({prefill_local}); its example then moves a ticket, else it shows one ({example_action}).
 const (
-	agentLedgerActions = `- {"action": "start_no_ticket", "title": "...", "acs": ["acceptance criterion", "..."], "guidance": "...", "model": "...", "effort": "...", "review": "...", "start": true} creates a no-ticket item and starts its session, its review effort as start_ticket's and kept in its brief; "start": false leaves it waiting in {lane_todo}.
+	agentLedgerActions = `- {"action": "start_no_ticket", "title": "...", "acs": ["acceptance criterion", "..."], "guidance": "...", "model": "...", "effort": "...", "review": "...", "plan": "...", "planner": "...", "planner_effort": "...", "start": true} creates a no-ticket item and starts its session, its review effort and plan options as start_ticket's and kept in its brief; "start": false leaves it waiting in {lane_todo}.
 - {"action": "set_status", "key": "KEY", "status": "todo|research|implementing|verifying|awaiting-review|pr-open|in-review|merged|done|parked"} moves a ticket; {set_status_rules}
 `
 	agentCleanupActions = `- {"action": "clean_up", "key": "KEY"} opens the Clean Up dialog, which shows what {clean} would remove before anything goes.
@@ -301,7 +301,7 @@ You change nothing yourself. To propose an action, put a fenced block tagged cb-
 - {"action": "add_task", "text": "...", "ticket": "KEY", "pr": "https://github.com/OWNER/REPO/pull/N"} adds an item to today's list; ticket and pr are optional. Use it for what only the user can do: answer a review thread, review a pull request's code, approve a plan, merge.
 - {"action": "open_pr", "url": "https://github.com/OWNER/REPO/pull/N"} opens a pull request on GitHub, where the user replies, reviews or merges.
 ` + agentSendSession + `- {"action": "show_on_board", "filter": "waiting|turn|working"} or {"action": "show_on_board", "key": "KEY"} switches to the board, filtered to those sessions or at the ticket.
-- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "...", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "extra": "..."} starts a ticket's session; started from here, its Jira issue stays as it is. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. All but key are optional.
+- {"action": "start_ticket", "key": "KEY", "lane": "research|implementing|verifying", "model": "...", "effort": "low|medium|high|xhigh|max", "review": "auto|light|medium|high|max", "plan": "auto|light|medium|high|max", "planner": "session|fable|codex", "planner_effort": "...", "extra": "..."} starts a ticket's session; started from here, its Jira issue stays as it is. review is how thoroughly the session reviews its change before the hand-off, auto leaving that to the change's risk. plan is how much research its plan takes, auto leaving that to the change's risk; planner drafts the plan, the session itself by default, a Fable subagent or Codex; planner_effort, which only fable (low|medium|high|xhigh|max) and codex (those and ultra) take, is the planner's effort, its own default without one. All but key are optional.
 - {board_actions} work as on the board{today_moves}.
 {write_actions}For example:
 {fence}cb-action
@@ -2068,11 +2068,11 @@ func agentBoardFill(cfg *configpkg.Config, agent string, projects agentProjects,
 // agentBoardActions are the board's actions the Today page's prompt names as working there too
 // ({board_actions}): those writing the ledger only while a ticket tool does (ledger).
 func agentBoardActions(ledger bool) string {
-	prefill, rest := `{"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "..."}`, []string{`{"action": "open_ticket", "key": "KEY"}`, `{"action": "attach", "key": "KEY"}`}
+	prefill, rest := `{"action": "prefill_new_session", "mode": "jira", "key": "KEY", "review": "...", "plan": "...", "planner": "...", "planner_effort": "..."}`, []string{`{"action": "open_ticket", "key": "KEY"}`, `{"action": "attach", "key": "KEY"}`}
 	if !ledger {
 		return textx.AndList(append([]string{prefill, `{"action": "refresh"}`}, rest...))
 	}
-	return textx.AndList(append([]string{`{"action": "start_no_ticket", "title": "...", "acs": ["..."], "guidance": "...", "model": "...", "effort": "...", "review": "...", "start": true}`,
+	return textx.AndList(append([]string{`{"action": "start_no_ticket", "title": "...", "acs": ["..."], "guidance": "...", "model": "...", "effort": "...", "review": "...", "plan": "...", "planner": "...", "planner_effort": "...", "start": true}`,
 		prefill + ` or {"action": "prefill_new_session", "mode": "local", "title": "...", "acs": ["..."], "guidance": "..."}`,
 		`{"action": "set_status", "key": "KEY", "status": "todo|research|implementing|verifying|awaiting-review|pr-open|in-review|merged|done|parked"}`,
 		`{"action": "refresh"}`, `{"action": "clean_up", "key": "KEY"}`}, rest...))

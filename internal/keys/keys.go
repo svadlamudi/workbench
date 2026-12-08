@@ -138,6 +138,12 @@ var prPathRe = regexp.MustCompile(`^/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+
 // ReviewAuto is the review effort the ticket operation picks itself, as none does.
 const ReviewAuto = "auto"
 
+// PlanAuto is the plan effort the ticket operation picks itself, as none does.
+const PlanAuto = "auto"
+
+// PlannerSession is the planner of a ticket session that drafts its plan itself, as none does.
+const PlannerSession = "session"
+
 const SessionClaude = "claude"
 
 const SessionCodex = "codex"

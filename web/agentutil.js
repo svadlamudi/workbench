@@ -18,7 +18,7 @@ const agentutil = (() => {
   const wu = typeof wtutil !== 'undefined' ? wtutil : require('./wtutil.js');
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
   const ST = typeof stackutil !== 'undefined' ? stackutil : typeof require === 'function' ? require('./stackutil.js') : null;
-  const { TODO, TICKET_STATUSES, EFFORTS, REVIEW_EFFORTS } = du;
+  const { TODO, TICKET_STATUSES, EFFORTS, REVIEW_EFFORTS, PLAN_EFFORTS, PLANNERS, PLANNER_EFFORTS, CODEX_EFFORTS } = du;
   const KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/;
   // An item of today's list, as tasks.go makes its id.
   const TASK_ID = /^t[0-9a-f]{8}$/;
@@ -381,6 +381,10 @@ const agentutil = (() => {
     return p && p !== '..' && !p.startsWith('../') ? p : undefined;
   }
 
+  // PLAN_SPECS are the plan options of a ticket session's start: the plan effort, the planner and its
+  // effort, the effort checked against its planner's once the fields are read (plannerProblem).
+  const PLAN_SPECS = [['plan', oneOf(PLAN_EFFORTS)], ['planner', oneOf(PLANNERS)], ['planner_effort', oneOf(CODEX_EFFORTS)]];
+
   // SPECS are the actions agentSystemPrompt (agent.go) describes, each with its fields: [name, check,
   // required]; WORKSPACE_SPECS those agentWorkspacePrompt describes, TODAY_SPECS those of
   // agentTodayPrompt, the overseer's beside Today, QUESTION_SPECS those of agentQuestionPrompt, a
@@ -389,9 +393,9 @@ const agentutil = (() => {
   // board's, Today's, a workspace's and a question's alike.
   const SPECS = {
     start_ticket: [['key', key, true], ['lane', oneOf(START_LANES)], ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)],
-      ['extra', text(MAX_EXTRA)]],
+      ...PLAN_SPECS, ['extra', text(MAX_EXTRA)]],
     start_no_ticket: [['title', title, true], ['acs', criteria], ['guidance', text(MAX_TEXT)], ['model', model], ['effort', oneOf(EFFORTS)],
-      ['review', oneOf(REVIEW_EFFORTS)], ['start', bool]],
+      ['review', oneOf(REVIEW_EFFORTS)], ...PLAN_SPECS, ['start', bool]],
     set_status: [['key', key, true], ['status', oneOf(TICKET_STATUSES), true]],
     refresh: [],
     clean_up: [['key', key, true]],
@@ -399,7 +403,7 @@ const agentutil = (() => {
     open_ticket: [['key', key, true]],
     attach: [['key', key, true]],
     prefill_new_session: [['mode', oneOf(['jira', 'local'])], ['key', key], ['title', title], ['acs', criteria], ['guidance', text(MAX_TEXT)],
-      ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)], ['extra', text(MAX_EXTRA)]],
+      ['model', model], ['effort', oneOf(EFFORTS)], ['review', oneOf(REVIEW_EFFORTS)], ...PLAN_SPECS, ['extra', text(MAX_EXTRA)]],
     nudge_session: [['key', key, true], ['text', nudgeText, true]],
     jira_create: [['project', project, true], ['type', jiraName, true], ['summary', oneLineOf(SUMMARY_MAX), true], ['description', markdownOf(JIRA_TEXT_MAX)],
       ['parent', parentOf(false)], ['assignee', assignee], ['priority', jiraName], ['labels', labelsOf('jira', LABELS_MAX)], ['team', teamOf(false)], ['fields', fields]],
@@ -497,8 +501,17 @@ const agentutil = (() => {
     if (a.action === 'show_on_board' && !a.filter === !a.key) return { error: a.key ? 'It shows the board at a ticket or filtered, not both' : 'It names no ticket or filter to show' };
     if (a.action === 'prefill_new_session') a.mode = a.mode || (a.title && !a.key ? 'local' : 'jira');
     if (a.action === 'start_ticket' && !P.feature('ticketTool')) delete a.lane; // the move to a lane is the ticket tool's
-    const why = writeProblem(a);
+    const why = plannerProblem(a) || writeProblem(a);
     return why ? { error: why } : { action: a };
+  }
+
+  // plannerProblem says what is wrong with a planner's effort its start names: one with no planner, or
+  // the session, which plans at its own, or one its planner lacks (ultra for fable); '' for none.
+  function plannerProblem(a) {
+    if (!a.planner_effort) return '';
+    const levels = PLANNER_EFFORTS[a.planner];
+    if (!levels) return `planner_effort ${quoted(a.planner_effort)} takes a planner, fable or codex: the session plans at its own effort`;
+    return levels.includes(a.planner_effort) ? '' : `planner_effort ${quoted(a.planner_effort)} is not one of ${a.planner}'s: ${levels.join(', ')}`;
   }
 
   // The fields of an update and of a pull request's edit that change something.
@@ -968,6 +981,8 @@ const agentutil = (() => {
     add('Lane', a.lane && label(a.lane));
     add('Model', a.model);
     add('Effort', a.effort);
+    add('Planner', a.planner && du.plannerValue(a.planner, a.planner_effort));
+    add('Plan', a.plan, a.plan && P.text('ui.plan_' + a.plan));
     add('Review', a.review, a.review && P.text('ui.review_' + a.review));
     add('Criteria', list(a.acs).map((c, i) => `${du.criterionId(i)} ${c}`));
     add('Guidance', a.guidance && clip(oneLine(a.guidance), DETAIL_MAX));

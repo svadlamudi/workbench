@@ -16,7 +16,13 @@
 // of a no-ticket item waiting in To Do on a working lane opens New Ticket Session for it on the No
 // ticket side, its brief's title, criteria and guidance read-only and its options filled in, starting
 // nothing, whose Start opens its workspace and terminal, leaving the
-// board, and moves it to the lane it was dropped on. It
+// board, and moves it to the lane it was dropped on. The plan options: the Planner and Plan rows after
+// Model and Effort, Plan's stops and tips as Review's, Planner's effort a slider disabled at default
+// while the session plans, running default then the planner's efforts, named beside it and in its
+// aria-valuetext, a switch of planner clamping it (ultra to Fable's max), the session resetting it;
+// each dialog opening on the defaults, a pick asking before a click beside drops it; the options in
+// the hint's tip and in each start's request, the Agent tab's fill and a brief's options filling the
+// rows. It
 // writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
@@ -60,8 +66,8 @@
   async function row() {
     await open('PROJ-5');
     const g = group();
-    check('the Review row is a radio group named Review effort, after Model and Effort', [g.getAttribute('role'), g.getAttribute('aria-label'),
-      !!g.closest('.dn-field').previousElementSibling.matches('.dn-modelwarn'), g.closest('.dn-field').querySelector('label').textContent],
+    check('the Review row is a radio group named Review effort, just after the Plan row', [g.getAttribute('role'), g.getAttribute('aria-label'),
+      !!g.closest('.dn-field').previousElementSibling.querySelector('.dn-plan'), g.closest('.dn-field').querySelector('label').textContent],
     ['radiogroup', 'Review effort', true, 'Review']);
     check('its stops read Auto, then Light to Max, each a radio', stops().map(b => [b.textContent, b.getAttribute('role')]),
       [['Auto', 'radio'], ['Light', 'radio'], ['Medium', 'radio'], ['High', 'radio'], ['Max', 'radio']]);
@@ -274,6 +280,7 @@
       [['Tidy the docs', true], ['no dead links\none style', true], ['Start with the README.', true], false]);
     check('its Start button reads Start Session', $('.ok', dialog()).textContent, 'Start Session');
     check('filled in with its brief\'s model, effort and review effort', [$('.model', dialog()).value, $('.effort', dialog()).value, picked().checked], ['sonnet', 'high', ['light']]);
+    check('and its plan options', [planState().plan, planState().planner, planState().effort.text], ['high', 'codex', 'ultra']);
     const asked = ASKED.length;
     $('#modalBack').click();
     check('the brief\'s options are no typing: a click beside it closes it at once', [ASKED.length - asked, !!dialog()], [0, false]);
@@ -284,16 +291,155 @@
     await until(() => dialog() && $('.model', dialog()).value);
     $('.ok', dialog()).click();
     await until(() => posted('tickets/status').length);
-    check('its Start starts the session with them', posted('sessions/ticket').map(b => [b.ticket, b.model, b.effort, b.review]), [['nt-tidy-docs', 'sonnet', 'high', 'light']]);
+    check('its Start starts the session with them', posted('sessions/ticket').map(b => [b.ticket, b.model, b.effort, b.review, b.plan, b.planner, b.plannerEffort]),
+      [['nt-tidy-docs', 'sonnet', 'high', 'light', 'high', 'codex', 'ultra']]);
     check('and opens its workspace and terminal, leaving the board', [opened, shown], [[['nt-tidy-docs', '/ws/nt-tidy-docs']], [['nt-tidy-docs-1', false]]]);
     check('then moves it to the lane it was dropped on', posted('tickets/status').map(b => [b.key, b.status]), [['nt-tidy-docs', 'implementing']]);
     delete CB.term;
     delete CB.ws;
   }
 
+  // ---- the plan options: Planner and Plan rows, the planner's effort slider
+  const plan = () => $('.dn-plan', dialog());
+  const plannerStops = () => [...$('.dn-planner', dialog()).querySelectorAll('[data-planner]')];
+  const range = () => $('.dn-pe-range', dialog());
+  // planState is what the rows show: the plan effort and planner checked, and the slider's state
+  const planState = (m = dialog()) => ({
+    plan: $('.dn-plan [aria-checked="true"]', m).dataset.plan, planner: $('.dn-planner [aria-checked="true"]', m).dataset.planner,
+    effort: { disabled: $('.dn-pe-range', m).disabled, value: $('.dn-pe-range', m).value, max: $('.dn-pe-range', m).max,
+      text: $('.dn-pe-range', m).getAttribute('aria-valuetext'), name: $('.dn-pe-name', m).textContent },
+  });
+  const slide = to => { range().value = String(to); range().dispatchEvent(new Event('input', { bubbles: true })); };
+  const off = { disabled: true, value: '0', max: '0', text: 'default', name: 'default' };
+
+  async function planRows() {
+    await open('PROJ-5');
+    const fields = [...dialog().querySelectorAll('.form > .dn-field')].map(f => f.querySelector(':scope > label').textContent);
+    check('Planner, then Plan, then Review, after Model and Effort', [fields, !!$('.dn-planner', dialog()).closest('.dn-field').previousElementSibling.matches('.dn-modelwarn')],
+      [['Planner', 'Plan', 'Review'], true]);
+    check('the Plan row is a radio group named Plan effort, its stops Auto then Light to Max, each tip the profile\'s text',
+      [plan().getAttribute('role'), plan().getAttribute('aria-label'), [...plan().children].map(b => [b.textContent, b.getAttribute('role'), b.title])],
+      ['radiogroup', 'Plan effort', [['Auto', 'radio', "The session picks the planning depth from the change's risk"], ['Light', 'radio', 'A quick plan from one pass over the code'],
+        ['Medium', 'radio', 'A plan with focused research'], ['High', 'radio', 'Parallel research across the repos and a self-critique of the plan'],
+        ['Max', 'radio', 'High, plus an independent audit of the plan before you see it']]]);
+    check('the Planner row is a radio group of Session, Fable and Codex, beside a slider named Planner effort',
+      [$('.dn-planner', dialog()).getAttribute('aria-label'), plannerStops().map(b => b.textContent), range().type, range().getAttribute('aria-label')],
+      ['Planner', ['Session', 'Fable', 'Codex'], 'range', 'Planner effort']);
+    check('it opens on Auto and the session, the slider disabled at default', planState(), { plan: 'auto', planner: 'session', effort: off });
+    const [auto, light] = [...plan().children].map(b => b.getBoundingClientRect());
+    check('Plan\'s Auto is set apart from the levels, as Review\'s', light.left - auto.right >= 8, true);
+    plannerStops()[2].click();
+    check('Codex enables the slider: default, then its six efforts', planState().effort, { disabled: false, value: '0', max: '6', text: 'default', name: 'default' });
+    check('the slider takes the keyboard', [range().tabIndex >= 0, getComputedStyle(range()).display !== 'none'], [true, true]);
+    slide(6);
+    check('its last stop is ultra, named beside it and in its aria-valuetext', planState().effort, { disabled: false, value: '6', max: '6', text: 'ultra', name: 'ultra' });
+    plannerStops()[1].click();
+    check('switching to Fable clamps ultra to its max', planState(), { plan: 'auto', planner: 'fable', effort: { disabled: false, value: '5', max: '5', text: 'max', name: 'max' } });
+    slide(4);
+    plannerStops()[2].click();
+    check('an effort both take stays through a switch', planState().effort.text, 'xhigh');
+    plannerStops()[0].click();
+    check('the session disables the slider and takes it back to default', planState(), { plan: 'auto', planner: 'session', effort: off });
+    plannerStops()[2].click();
+    check('a planner picked again starts at default', planState().effort.text, 'default');
+    close();
+  }
+
+  async function planRequests() {
+    await open('PROJ-7');
+    $('[data-plan="high"]', dialog()).click();
+    $('[data-planner="codex"]', dialog()).click();
+    slide(4);
+    stops()[3].click();
+    check('the hint\'s tip has the options\' lines, one block after the review effort\'s', $('.tk-hint code', dialog()).title,
+      '/ticket PROJ-7\n\nReview effort: high\nPlan effort: high\nPlanner: codex at xhigh');
+    POSTS.length = 0;
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/ticket').length);
+    check('Start Session sends the plan options to POST /api/sessions/ticket', posted('sessions/ticket').map(b => [b.ticket, b.review, b.plan, b.planner, b.plannerEffort]),
+      [['PROJ-7', 'high', 'high', 'codex', 'xhigh']]);
+    await until(() => !dialog());
+    await open('PROJ-8');
+    check('the dialog opens on the defaults again', planState(), { plan: 'auto', planner: 'session', effort: off });
+    $('[data-planner="fable"]', dialog()).click();
+    POSTS.length = 0;
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/ticket').length);
+    check('a planner at default sends no effort, and Auto no plan effort', posted('sessions/ticket').map(b => [b.planner, 'plannerEffort' in b, 'plan' in b]), [['fable', false, false]]);
+    await until(() => !dialog());
+    await open('PROJ-8');
+    POSTS.length = 0;
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/ticket').length);
+    check('the defaults send none of them', posted('sessions/ticket').map(b => ['plan', 'planner', 'plannerEffort'].filter(f => f in b)), [[]]);
+    await until(() => !dialog());
+
+    await open('', { mode: 'local', title: 'Fix the copy', start: false });
+    $('[data-plan="max"]', dialog()).click();
+    $('[data-planner="fable"]', dialog()).click();
+    slide(2);
+    POSTS.length = 0;
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/local').length);
+    check('Add to To Do sends them to POST /api/sessions/local', posted('sessions/local').map(b => [b.title, b.plan, b.planner, b.plannerEffort]), [['Fix the copy', 'max', 'fable', 'medium']]);
+    await until(() => !dialog());
+
+    await open();
+    $('[data-planner="codex"]', dialog()).click();
+    $('#modalBack').click();
+    check('with a planner picked, a click beside the dialog asks first', [await answer(true), ASKED.length > 0], [DISCARD, true]);
+    await until(() => !dialog());
+  }
+
+  async function planFill() {
+    await open('PROJ-5', { mode: 'jira', plan: 'light', planner: 'codex', plannerEffort: 'ultra' });
+    check('the Agent tab\'s fill picks the plan options', planState(), { plan: 'light', planner: 'codex', effort: { disabled: false, value: '6', max: '6', text: 'ultra', name: 'ultra' } });
+    close();
+    await open('PROJ-5', { mode: 'jira', plan: 'deep', planner: 'fable', plannerEffort: 'ultra' });
+    check('unknown values leave the defaults: Auto, and default for an effort its planner lacks', [planState().plan, planState().planner, planState().effort.text], ['auto', 'fable', 'default']);
+    close();
+    CB.dash.start('PROJ-9');
+    await until(() => $('.modal.dash-start'));
+    const m = $('.modal.dash-start');
+    check('Start Ticket Session has the rows, on the defaults', planState(m), { plan: 'auto', planner: 'session', effort: off });
+    $('.dn-plan [data-plan="max"]', m).click();
+    $('#modalBack').click();
+    check('a plan effort picked there asks before a click beside drops it', [await answer(false), m.isConnected], [DISCARD, true]);
+    $('.dn-planner [data-planner="fable"]', m).click();
+    POSTS.length = 0;
+    $('.ok', m).click();
+    await until(() => posted('jira/start').length);
+    check('its Start Session sends them to POST /api/jira/start', posted('jira/start').map(b => [b.key, b.plan, b.planner, 'plannerEffort' in b]), [['PROJ-9', 'max', 'fable', false]]);
+    await until(() => !$('.modal.dash-start'));
+  }
+
+  async function planFlows() {
+    const start = async (key, opts, path) => {
+      POSTS.length = 0;
+      const r = await CB.dash.startSession(key, opts);
+      return [r.ok, posted(path).map(b => [b.ticket || b.key, b.plan, b.planner, b.plannerEffort])];
+    };
+    const opts = { plan: 'max', planner: 'codex', plannerEffort: 'xhigh' };
+    check('the Agent tab\'s starts send the plan options: a no-ticket item\'s', await start('nt-fix-the-copy', opts, 'sessions/local'), [true, [['nt-fix-the-copy', 'max', 'codex', 'xhigh']]]);
+    check('a board ticket\'s', await start('PROJ-5', opts, 'sessions/ticket'), [true, [['PROJ-5', 'max', 'codex', 'xhigh']]]);
+    check('an issue to do\'s', await start('PROJ-11', opts, 'jira/start'), [true, [['PROJ-11', 'max', 'codex', 'xhigh']]]);
+    POSTS.length = 0;
+    const r = await CB.dash.createItem({ title: 'Fix the copy', plan: 'light', planner: 'fable', start: false });
+    check('a new item\'s', [r.ok, posted('sessions/local').map(b => [b.plan, b.planner, 'plannerEffort' in b])], [true, [['light', 'fable', false]]]);
+    POSTS.length = 0;
+    const bad = await CB.dash.createItem({ title: 'Fix the copy', planner: 'fable', plannerEffort: 'ultra' });
+    check('and refuses an effort its planner lacks before it asks the server', [bad.ok, bad.text, POSTS.length], [false, 'A fable effort is one of low, medium, high, xhigh, max', 0]);
+    POSTS.length = 0;
+    await CB.dash.startSession('PROJ-6', { review: 'light', ...opts });
+    await until(() => dialog());
+    check('a start whose session died opens New Ticket Session with its plan options', planState(), { plan: 'max', planner: 'codex', effort: { disabled: false, value: '4', max: '6', text: 'xhigh', name: 'xhigh' } });
+    close();
+    await until(() => !dialog());
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart, ntDrop]) {
+    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart, planRows, planRequests, planFill, planFlows, ntDrop]) {
       OUT.phase = phase.name;
       await phase();
       write();

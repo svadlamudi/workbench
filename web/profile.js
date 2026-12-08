@@ -35,7 +35,8 @@ const wbprofile = (() => {
       reviewPrs: { mode: 'builtin', skills: [], label: 'the built-in reviewer prompt' },
       board: { mode: 'builtin', skills: [], label: '' },
     },
-    previews: { ticketStart: '', ticketStartNoTicket: '', ticketStartReview: '', ticketStartNoTicketReview: '', submit: '', pullMain: '' },
+    previews: { ticketStart: '', ticketStartNoTicket: '', ticketStartReview: '', ticketStartNoTicketReview: '', ticketStartOptions: '', ticketStartNoTicketOptions: '',
+      submit: '', pullMain: '' },
     prAnnounce: { label: 'Copy PR list', tip: 'Copy the PR links:', copied: '{links} of {key}', header: '{key}:[[ {title}]]', line: '{repo}: {url}', order: [], last: [], names: {} },
     examples: { issueKey: 'PROJ-123', project: 'PROJ' },
     texts: {
@@ -48,6 +49,11 @@ const wbprofile = (() => {
       'ui.review_medium': 'A moderate review',
       'ui.review_high': 'A thorough review',
       'ui.review_max': 'The most thorough review',
+      'ui.plan_auto': "The session picks the planning depth from the change's risk",
+      'ui.plan_light': 'A quick plan from one pass over the code',
+      'ui.plan_medium': 'A plan with focused research',
+      'ui.plan_high': 'Parallel research across the repos and a self-critique of the plan',
+      'ui.plan_max': 'High, plus an independent audit of the plan before you see it',
     },
   });
 
@@ -182,7 +188,7 @@ const wbprofile = (() => {
   }
 
   // preview is what the server types for an operation, its tokens filled with vars: {key},
-  // {key_lower}, {session_id}, {review}, {choices}.
+  // {key_lower}, {session_id}, {review}, {plan}, {planner}, {options}, {choices}.
   const preview = (name, vars) => fill((get().previews || {})[name] || '', vars);
 
   // laneName is a lane's label: the workflow names the to-do, in-review, merged and staged lanes;

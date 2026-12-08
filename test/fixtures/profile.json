@@ -151,7 +151,9 @@
     "submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.",
     "ticketStart": "/ticket {key}",
     "ticketStartNoTicket": "/ticket {key}",
+    "ticketStartNoTicketOptions": "/ticket {key}{options}",
     "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
+    "ticketStartOptions": "/ticket {key}{options}",
     "ticketStartReview": "/ticket {key}\n\nReview effort: {review}"
   },
   "prAnnounce": {
@@ -179,6 +181,11 @@
   "texts": {
     "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review.",
     "ui.approve_partial_note": "The ticket stays in review until you approve Everything: its PRs stay drafts.",
+    "ui.plan_auto": "The session picks the planning depth from the change's risk",
+    "ui.plan_high": "Parallel research across the repos and a self-critique of the plan",
+    "ui.plan_light": "A quick plan from one pass over the code",
+    "ui.plan_max": "High, plus an independent audit of the plan before you see it",
+    "ui.plan_medium": "A plan with focused research",
     "ui.review_auto": "The session picks the review from the change's risk",
     "ui.review_high": "A thorough review",
     "ui.review_light": "The lightest review, for trivial changes such as copy or a colour",

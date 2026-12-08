@@ -18,7 +18,7 @@ const wtutil = (() => {
   // can be typed in, and '' leaves the agent's default.
   const AGENTS = ['claude', 'codex'];
   const AGENT_LABELS = { claude: 'Claude', codex: 'Codex' };
-  const AGENT_EFFORTS = { claude: du.EFFORTS, codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] };
+  const AGENT_EFFORTS = { claude: du.EFFORTS, codex: du.CODEX_EFFORTS };
   const AGENT_MODELS = {
     claude: [
       { id: 'claude-opus-5-5', label: 'Opus 5.5' },

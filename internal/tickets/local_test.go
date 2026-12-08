@@ -169,12 +169,12 @@ func TestBriefMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := localInput{title: "Fix the export copy", criteria: []string{"The dialog says Export CSV", "No user-facing text says download link"},
-		guidance: guidance, model: "opus", effort: "high", review: "light"}
+		guidance: guidance, launch: briefLaunch{model: "opus", effort: "high", review: "light"}}
 	if got := briefMarkdown("nt-fix-the-export-copy", in); got != want {
 		t.Errorf("brief:\n%s\nwant:\n%s", got, want)
 	}
-	if m, e, r := briefOptions(want); m != "opus" || e != "high" || r != "light" {
-		t.Errorf("briefOptions = %q, %q, %q", m, e, r)
+	if got := briefOptions(want); got != in.launch {
+		t.Errorf("briefOptions = %+v", got)
 	}
 	if got := github.BriefTitle(want); got != "Fix the export copy" {
 		t.Errorf("briefTitle = %q", got)
@@ -183,14 +183,54 @@ func TestBriefMarkdown(t *testing.T) {
 	if bare != "# T\n\nKey: nt-t (no Jira ticket)\n\n## Acceptance criteria\n\n## Guidance\n" {
 		t.Errorf("a bare brief: %q", bare)
 	}
-	if m, e, r := briefOptions(bare); m != "" || e != "" || r != "" {
-		t.Errorf("briefOptions of a brief without options = %q, %q, %q", m, e, r)
+	if got := briefOptions(bare); got != (briefLaunch{}) {
+		t.Errorf("briefOptions of a brief without options = %+v", got)
 	}
-	if m, e, r := briefOptions("## Options\n\n- Model: `sonnet`\n- Effort: ultracode\n- Review effort: thorough\n- Colour: red\n"); m != "sonnet" || e != "" || r != "" {
-		t.Errorf("briefOptions keeps only what claude takes, and the review efforts it knows: %q, %q, %q", m, e, r)
+	if got := briefOptions("## Options\n\n- Model: `sonnet`\n- Effort: ultracode\n- Review effort: thorough\n- Colour: red\n"); got != (briefLaunch{model: "sonnet"}) {
+		t.Errorf("briefOptions keeps only what claude takes, and the review efforts it knows: %+v", got)
 	}
-	if m, e, r := briefOptions("## Options\n- Model: a b\n- effort: MAX\n- review effort: `Medium`\n## Later\n- Model: opus\n- Review effort: max\n"); m != "" || e != "max" || r != "medium" {
-		t.Errorf("briefOptions reads its own section: %q, %q, %q", m, e, r)
+	if got := briefOptions("## Options\n- Model: a b\n- effort: MAX\n- review effort: `Medium`\n## Later\n- Model: opus\n- Review effort: max\n"); got != (briefLaunch{effort: "max", review: "medium"}) {
+		t.Errorf("briefOptions reads its own section: %+v", got)
+	}
+}
+
+// A brief keeps the plan options its item starts with, plan effort then planner after the review
+// effort, a planner's effort after "at", and briefOptions reads them back; auto and the session
+// leave their lines out. Plan efforts, planners and planner efforts it does not know, an effort its
+// planner lacks among them, it leaves out, the planner with its effort.
+func TestBriefPlanOptions(t *testing.T) {
+	for _, tc := range []struct {
+		launch briefLaunch
+		lines  string
+	}{
+		{briefLaunch{review: "high", plan: "max", planner: "codex", plannerEffort: "xhigh"}, "- Review effort: high\n- Plan effort: max\n- Planner: codex at xhigh\n"},
+		{briefLaunch{plan: "light"}, "- Plan effort: light\n"},
+		{briefLaunch{planner: "fable"}, "- Planner: fable\n"},
+		{briefLaunch{model: "opus", planner: "fable", plannerEffort: "max"}, "- Model: opus\n- Planner: fable at max\n"},
+	} {
+		md := briefMarkdown("nt-t", localInput{title: "T", launch: tc.launch})
+		if !strings.HasSuffix(md, "## Options\n\n"+tc.lines) {
+			t.Errorf("%+v: brief %q", tc.launch, md)
+		}
+		if got := briefOptions(md); got != tc.launch {
+			t.Errorf("%+v: briefOptions = %+v", tc.launch, got)
+		}
+	}
+	if md := briefMarkdown("nt-t", localInput{title: "T", launch: briefLaunch{plan: "auto", planner: "session"}}); strings.Contains(md, "Options") {
+		t.Errorf("auto and the session: %q", md)
+	}
+	for md, want := range map[string]briefLaunch{
+		"## Options\n- Plan effort: thorough\n- Planner: gemini\n":          {},
+		"## Options\n- Plan effort: `High`\n- Planner: Codex at ULTRA\n":    {plan: "high", planner: "codex", plannerEffort: "ultra"},
+		"## Options\n- Planner: fable at ultra\n":                           {},
+		"## Options\n- Planner: fable at\n":                                 {},
+		"## Options\n- Planner: session\n":                                  {planner: "session"},
+		"## Options\n- Planner: session at high\n- Plan effort: auto\n":     {plan: "auto"},
+		"## Options\n- Planner: codex at low\n## Later\n- Planner: fable\n": {planner: "codex", plannerEffort: "low"},
+	} {
+		if got := briefOptions(md); got != want {
+			t.Errorf("briefOptions(%q) = %+v, want %+v", md, got, want)
+		}
 	}
 }
 
@@ -368,6 +408,9 @@ func TestLocalValidation(t *testing.T) {
 		{"title": "ok", "acs": strings.Repeat("c\n", MaxLocalCriteria+1)}, {"title": "ok", "acs": []string{strings.Repeat("x", MaxLocalCriterion+1)}},
 		{"title": "ok", "acs": 5}, {"title": "ok", "acs": []any{"a", 1}}, {"title": "ok", "guidance": strings.Repeat("g", MaxLocalGuidance+1)},
 		{"title": "ok", "model": "a b"}, {"title": "ok", "effort": "ultracode"}, {"title": "ok", "review": "thorough"}, {"key": "nt-fix-login", "review": "xhigh"},
+		{"title": "ok", "plan": "thorough"}, {"title": "ok", "planner": "gemini"}, {"title": "ok", "plannerEffort": "high"},
+		{"title": "ok", "planner": "session", "plannerEffort": "high"}, {"title": "ok", "planner": "fable", "plannerEffort": "ultra"},
+		{"key": "nt-fix-login", "planner": "codex", "plannerEffort": "huge"},
 		{"title": "ok", "start": "maybe"}, {"title": "ok", "replace": "maybe"},
 		{"key": "NT-FIX-LOGIN"}, {"key": "nt-2026"}, {"key": "PROJ-1"}, {"key": "nt-fix-login", "title": "x"},
 		{"key": "nt-fix-login", "acs": []string{"x"}}, {"key": "nt-fix-login", "guidance": "x"}, {"key": "nt-fix-login", "start": false},
@@ -480,6 +523,39 @@ func TestLocalReviewEffortKept(t *testing.T) {
 	}{
 		{map[string]any{"key": waiting.Key}, "/ticket nt-fix-the-totals\n\nReview effort: medium\n----\n"},
 		{map[string]any{"key": other.Key, "review": "max"}, "/ticket nt-fix-the-footer\n\nReview effort: max\n----\n"},
+	} {
+		got := e.item(t, tc.body)
+		if !got.Started || got.Error != "" {
+			t.Fatalf("%v: %+v", tc.body, got)
+		}
+		if !testkit.Eventually(5*time.Second, func() bool {
+			data, _ := os.ReadFile(e.Record)
+			return strings.Contains(string(data), got.SessionID+"\n"+tc.want)
+		}) {
+			data, _ := os.ReadFile(e.Record)
+			t.Errorf("%v: the stand-in got %q, want %q", tc.body, data, tc.want)
+		}
+	}
+}
+
+// An item keeps its plan options in its brief as it does its review effort, and its later launch
+// starts on them; the request's planner, the session too, wins with its own effort, none falling back
+// to the brief's.
+func TestLocalPlanOptionsKept(t *testing.T) {
+	e := NewLocalEnv(t)
+	waiting := e.item(t, map[string]any{"title": "Fix the totals", "start": false, "review": "high", "plan": "Max", "planner": "Codex", "plannerEffort": "XHigh"})
+	if b := testkit.ReadString(t, waiting.Brief); waiting.Started || !strings.HasSuffix(b, "## Options\n\n- Review effort: high\n- Plan effort: max\n- Planner: codex at xhigh\n") {
+		t.Errorf("item %+v, brief %q", waiting, b)
+	}
+	other := e.item(t, map[string]any{"title": "Fix the footer", "start": false, "plan": "light", "planner": "fable", "plannerEffort": "max"})
+	third := e.item(t, map[string]any{"title": "Fix the header", "start": false, "plan": "medium", "planner": "codex"})
+	for _, tc := range []struct {
+		body map[string]any
+		want string
+	}{
+		{map[string]any{"key": waiting.Key}, "/ticket nt-fix-the-totals\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n----\n"},
+		{map[string]any{"key": other.Key, "planner": "codex"}, "/ticket nt-fix-the-footer\n\nPlan effort: light\nPlanner: codex\n----\n"},
+		{map[string]any{"key": third.Key, "plan": "high", "planner": "session"}, "/ticket nt-fix-the-header\n\nPlan effort: high\n----\n"},
 	} {
 		got := e.item(t, tc.body)
 		if !got.Started || got.Error != "" {

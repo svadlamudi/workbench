@@ -12,7 +12,7 @@ To Do → In Progress → In Review → Ready to Ship, then Released.
 | `profile.json` | the workflow's settings, each with a value |
 | `config-additions.json` | the machine's paths, the shell and the Jira token's command, which belong in `config.json` |
 | `prompts/` | prompt templates: `pull-main.md`, which `profile.json` uses, and a starting point for each other operation |
-| `texts/` | a text that replaces a built-in one, by its ID (`ui.status_exited.md`); `ui.review_auto.md` … `ui.review_max.md` would word the tips of the Review row's stops as `/ticket` runs each review effort |
+| `texts/` | a text that replaces a built-in one, by its ID (`ui.status_exited.md`); `ui.review_auto.md` … `ui.review_max.md` would word the tips of the Review row's stops as `/ticket` runs each review effort, and `ui.plan_auto.md` … `ui.plan_max.md` the Plan row's as it plans at each plan effort |
 
 ## Use it
 
@@ -47,7 +47,8 @@ an approval runs `/commit` then `/draft-pr`, Pull in latest main types `prompts/
 review rounds and PR feedback are left to the built-in prompts, which hand them to `/ticket`'s Review
 rounds; `/board` is only named to the agents. A session started with a review effort other than Auto
 gets the line `Review effort: light` (or `medium`, `high`, `max`) after `/ticket PROJ-123`, which
-`/ticket` acts on; a prompt places it itself with `{review}`. To try another prompt of `prompts/`, point its operation
+`/ticket` acts on, and plan options under it, `Plan effort: max` and `Planner: codex at xhigh`; a
+prompt places them itself with `{review}`, `{plan}` and `{planner}`. To try another prompt of `prompts/`, point its operation
 at it, as in `"review_round": "@prompts/review-round.md"`.
 
 Every key, its default and what it does: [docs/configuration.md](../../docs/configuration.md). What

@@ -3,6 +3,7 @@
 package terminal
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -120,6 +121,24 @@ func TestNewTicketLaunch(t *testing.T) {
 			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9"),
 		},
 		{
+			name:   "plan options, after the review effort's line, one block",
+			in:     TicketInput{Ticket: "PROJ-9", Review: "high", Plan: " Max ", Planner: "Codex", PlannerEffort: "XHigh", Extra: "Only the copy."},
+			prompt: "/ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy.",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy."),
+		},
+		{
+			name:   "a planner alone, at its own effort",
+			in:     TicketInput{Ticket: "PROJ-9", Planner: "fable"},
+			prompt: "/ticket PROJ-9\n\nPlanner: fable",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9\n\nPlanner: fable"),
+		},
+		{
+			name:   "plan effort auto and the session, which add nothing",
+			in:     TicketInput{Ticket: "PROJ-9", Plan: "auto", Planner: "session"},
+			prompt: "/ticket PROJ-9",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9"),
+		},
+		{
 			name:   "browse link",
 			in:     TicketInput{Ticket: "https://example.atlassian.net/browse/PROJ-77", Model: "opus"},
 			prompt: "/ticket PROJ-77",
@@ -190,6 +209,12 @@ func TestNewTicketLaunchRejects(t *testing.T) {
 		{"effort claude does not list", TicketInput{Ticket: "PROJ-1", Effort: "ultracode"}},
 		{"unknown review effort", TicketInput{Ticket: "PROJ-1", Review: "thorough"}},
 		{"an effort for a review effort", TicketInput{Ticket: "PROJ-1", Review: "xhigh"}},
+		{"unknown plan effort", TicketInput{Ticket: "PROJ-1", Plan: "thorough"}},
+		{"unknown planner", TicketInput{Ticket: "PROJ-1", Planner: "gemini"}},
+		{"a planner effort without a planner", TicketInput{Ticket: "PROJ-1", PlannerEffort: "high"}},
+		{"a planner effort for the session", TicketInput{Ticket: "PROJ-1", Planner: "session", PlannerEffort: "high"}},
+		{"ultra for fable", TicketInput{Ticket: "PROJ-1", Planner: "fable", PlannerEffort: "ultra"}},
+		{"unknown codex effort", TicketInput{Ticket: "PROJ-1", Planner: "codex", PlannerEffort: "minimal"}},
 		{"extra too long", TicketInput{Ticket: "PROJ-1", Extra: strings.Repeat("x", MaxExtra+1)}},
 		{"extra with NUL", TicketInput{Ticket: "PROJ-1", Extra: "a\x00b"}},
 		{"extra not UTF-8", TicketInput{Ticket: "PROJ-1", Extra: "\xff"}},
@@ -560,6 +585,17 @@ func TestSessionsAPI_Ticket(t *testing.T) {
 	if rec := testkit.Call(t, mux, "POST", "/api/sessions/ticket", map[string]any{"ticket": "PROJ-43", "review": "thorough"}); rec.Code != http.StatusBadRequest ||
 		!strings.Contains(rec.Body.String(), `invalid review effort "thorough", want one of auto, light, medium, high, max`) {
 		t.Errorf("a review effort it does not take: %d %s", rec.Code, rec.Body)
+	}
+	for body, want := range map[string]string{
+		`{"ticket": "PROJ-43", "plan": "thorough"}`:                           `invalid plan effort "thorough", want one of auto, light, medium, high, max`,
+		`{"ticket": "PROJ-43", "planner": "gemini"}`:                          `invalid planner "gemini", want one of session, fable, codex`,
+		`{"ticket": "PROJ-43", "plannerEffort": "high"}`:                      `a planner effort takes a planner, fable or codex: the session plans at its own effort`,
+		`{"ticket": "PROJ-43", "planner": "session", "plannerEffort": "low"}`: `a planner effort takes a planner, fable or codex: the session plans at its own effort`,
+		`{"ticket": "PROJ-43", "planner": "fable", "plannerEffort": "ultra"}`: `invalid planner effort "ultra" for fable, want one of low, medium, high, xhigh, max`,
+	} {
+		if rec := testkit.Call(t, mux, "POST", "/api/sessions/ticket", json.RawMessage(body)); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
 	}
 	if rec := testkit.Call(t, mux, "POST", "/api/sessions/resume?name=PROJ-42-1", nil); rec.Code != http.StatusConflict {
 		t.Errorf("resume of a running session: %d %s", rec.Code, rec.Body)

@@ -17,6 +17,18 @@ const dashutil = (() => {
   // review to the ticket operation's judgment of the change's risk, then the levels, lightest first.
   const REVIEW_EFFORTS = ['auto', 'light', 'medium', 'high', 'max'];
   const isReviewLevel = r => REVIEW_EFFORTS.includes(r) && r !== 'auto';
+  // The plan efforts a ticket session starts with, how much research its plan takes, as the server
+  // takes them: auto, which leaves that to the ticket operation's judgment of the change's risk, then
+  // the levels, lightest first.
+  const PLAN_EFFORTS = ['auto', 'light', 'medium', 'high', 'max'];
+  const isPlanLevel = p => PLAN_EFFORTS.includes(p) && p !== 'auto';
+  // codex's model_reasoning_effort values; no effort leaves its config.toml's.
+  const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  // Who drafts a ticket session's plan: the session itself, a Fable subagent or Codex; and the efforts
+  // of each but the session, which plans at its own.
+  const PLANNERS = ['session', 'fable', 'codex'];
+  const PLANNER_EFFORTS = { fable: EFFORTS, codex: CODEX_EFFORTS };
+  const isPlanner = p => PLANNERS.includes(p) && p !== 'session';
   // claude --model aliases (claude 2.1.301 takes these, sonnet, opus and fable also with [1m]); full
   // model names work too.
   const MODELS = ['fable', 'opus', 'sonnet', 'haiku', 'opusplan', 'best'];
@@ -68,18 +80,72 @@ const dashutil = (() => {
       : `“${m}” is not one of ${known}; check the spelling, or use a full model name`;
   }
 
+  // ticketOptions are a ticket session's options, each '' for its default: {review, plan, planner,
+  // plannerEffort}, the review effort and the plan effort, who drafts the plan and at what effort. A
+  // string stands for the review effort alone.
+  function ticketOptions(opts) {
+    const o = typeof opts === 'string' ? { review: opts } : opts || {};
+    return { review: o.review || '', plan: o.plan || '', planner: o.planner || '', plannerEffort: o.plannerEffort || '' };
+  }
+
+  // plannerValue says a planner as the first message and the {planner} token do: session for none,
+  // else the planner, "at" its effort when one is given ('codex at xhigh').
+  const plannerValue = (planner, effort = '') => (!isPlanner(planner) ? 'session' : effort ? `${planner} at ${effort}` : planner);
+
+  // plannerEffort is the planner's effort that effort becomes for planner: none for the session, an
+  // effort the planner lacks (ultra for Fable) its highest, as a switch of planner clamps it.
+  function plannerEffort(planner, effort) {
+    const levels = PLANNER_EFFORTS[planner];
+    if (!levels || !effort) return '';
+    return levels.includes(effort) ? effort : levels[levels.length - 1];
+  }
+
+  // optionLines are the lines of a ticket's first message saying its options, as the server adds them
+  // (operations.go's TicketOptions.lines): the review effort, the plan effort, then the planner, each
+  // other than its default, but for those the ticket prompt places itself (placed).
+  function optionLines(opts, placed = () => false) {
+    const o = ticketOptions(opts), lines = [];
+    if (isReviewLevel(o.review) && !placed('review')) lines.push('Review effort: ' + o.review);
+    if (isPlanLevel(o.plan) && !placed('plan')) lines.push('Plan effort: ' + o.plan);
+    if (isPlanner(o.planner) && !placed('planner')) lines.push('Planner: ' + plannerValue(o.planner, o.plannerEffort));
+    return lines;
+  }
+
+  // planFields are the plan options a start sends the server, each left out at its default: plan,
+  // planner and plannerEffort, the last with a planner but the session alone.
+  function planFields(opts) {
+    const o = ticketOptions(opts), out = {};
+    if (isPlanLevel(o.plan)) out.plan = o.plan;
+    if (isPlanner(o.planner)) {
+      out.planner = o.planner;
+      if (o.plannerEffort) out.plannerEffort = o.plannerEffort;
+    }
+    return out;
+  }
+
   // previewVars fill the tokens of what GET /api/profile previews for a key: the key, in lower case
-  // too, the session id the server picks once the session starts, and the review effort, auto for
-  // none.
-  const previewVars = (key, review = '') => ({ key, key_lower: String(key).toLowerCase(), session_id: '<its session id>', review: review || 'auto' });
+  // too, the session id the server picks once the session starts, and the options, the review and
+  // plan efforts auto and the planner session for none (opts as ticketOptions takes them).
+  function previewVars(key, opts = '') {
+    const o = ticketOptions(opts);
+    return { key, key_lower: String(key).toLowerCase(), session_id: '<its session id>', review: o.review || 'auto', plan: o.plan || 'auto',
+      planner: plannerValue(o.planner, o.plannerEffort) };
+  }
 
   // ticketPrompt is the prompt a ticket session starts claude with, as the server words it: the
-  // preview of the ticket operation for the key's kind, with the review effort when it is a level
-  // (the line the server adds, or where the ticket prompt places it), then the extra instructions after
-  // a blank line.
-  const ticketPrompt = (key, extra = '', review = '') =>
-    P.preview((isNoTicketKey(key) ? 'ticketStartNoTicket' : 'ticketStart') + (isReviewLevel(review) ? 'Review' : ''), previewVars(key, review)) +
-    (extra.trim() ? '\n\n' + extra.trim() : '');
+  // preview of the ticket operation for the key's kind, then the extra instructions after a blank
+  // line. With a review effort alone it is the preview with one, which has its line or places it; with
+  // plan options, the preview of every option, whose {options} takes the lines of the options given
+  // that it does not place itself as a token (optionLines). opts are as ticketOptions takes them.
+  function ticketPrompt(key, extra = '', opts = '') {
+    const o = ticketOptions(opts), kind = isNoTicketKey(key) ? 'ticketStartNoTicket' : 'ticketStart';
+    let msg;
+    if (isPlanLevel(o.plan) || isPlanner(o.planner)) {
+      const raw = (P.get().previews || {})[kind + 'Options'] || '', lines = optionLines(o, name => raw.includes(`{${name}}`));
+      msg = P.preview(kind + 'Options', { ...previewVars(key, o), options: lines.length ? '\n\n' + lines.join('\n') : '' });
+    } else msg = P.preview(kind + (isReviewLevel(o.review) ? 'Review' : ''), previewVars(key, o));
+    return msg + (extra.trim() ? '\n\n' + extra.trim() : '');
+  }
 
   const stateRank = st => { const i = STATES.indexOf(st); return i < 0 ? STATES.length : i; };
 
@@ -619,7 +685,8 @@ const dashutil = (() => {
   }
 
   return {
-    STATES, DISPLAY_STATES, EFFORTS, REVIEW_EFFORTS, MODELS, parseTicketKey, isNoTicketKey, isNoTicket, validModel, modelNote, previewVars, ticketPrompt, stateRank, bestState,
+    STATES, DISPLAY_STATES, EFFORTS, REVIEW_EFFORTS, PLAN_EFFORTS, CODEX_EFFORTS, PLANNERS, PLANNER_EFFORTS, MODELS, parseTicketKey, isNoTicketKey, isNoTicket, validModel,
+    modelNote, ticketOptions, plannerValue, plannerEffort, optionLines, planFields, previewVars, ticketPrompt, stateRank, bestState,
     displayState, stateLabel, bestDisplayState, relTime, ago, sessionLabel, sessionName, ownsTicket, groupByTicket, tmuxStates, chunkText, backoff,
     TODO, STAGING, TICKET_STATUSES, jiraWorkflow, lanes, isFinished, sameStatus, staged, laneOf, ticketLane, recentDone, needsYou, boardLanes, cardSessions, hasLive, hasSpace,
     ticketStatus, openAction, paneAction, resumableOutside, projectSlug, sessionCwd, shellQuote, resumeLine, deadPane,
@@ -1004,7 +1071,7 @@ Object.assign(dashutil, (() => {
 // whose brief (<key>-brief.md in the docs dir: title, acceptance criteria R-01…, guidance) stands in
 // for the issue. The New Ticket Session dialog creates them through POST /api/sessions/local.
 Object.assign(dashutil, (() => {
-  const { TODO, isNoTicket, isNoTicketKey, validModel, hasLive, EFFORTS, REVIEW_EFFORTS } = dashutil;
+  const { TODO, isNoTicket, isNoTicketKey, validModel, hasLive, EFFORTS, REVIEW_EFFORTS, PLAN_EFFORTS, PLANNERS, PLANNER_EFFORTS, planFields } = dashutil;
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
   const list = v => (Array.isArray(v) ? v : []);
   // The statuses of a no-ticket item waiting for its session, which moves it to research once it starts.
@@ -1068,9 +1135,9 @@ Object.assign(dashutil, (() => {
   // criterionId is the id the brief gives the criterion at index i: R-01, R-02…
   const criterionId = i => 'R-' + String(i + 1).padStart(2, '0');
 
-  // noTicketProblem checks a new item ({title, criteria, guidance, model, review}) as the server does:
-  // {field, message} of the first problem, null when there is none.
-  function noTicketProblem({ title = '', criteria = [], guidance = '', model = '', review = '' }) {
+  // noTicketProblem checks a new item ({title, criteria, guidance, model, review, plan, planner,
+  // plannerEffort}) as the server does: {field, message} of the first problem, null when there is none.
+  function noTicketProblem({ title = '', criteria = [], guidance = '', model = '', review = '', plan = '', planner = '', plannerEffort = '' }) {
     const t = String(title).trim();
     if (!t) return { field: 'title', message: 'Give the work a title' };
     if (chars(t) > MAX_TITLE) return { field: 'title', message: `A title has at most ${MAX_TITLE} characters` };
@@ -1080,17 +1147,24 @@ Object.assign(dashutil, (() => {
     if (utf8(String(guidance)) > MAX_GUIDANCE) return { field: 'guidance', message: 'The guidance has at most 16 KiB' };
     if (model && !validModel(model)) return { field: 'model', message: 'A model is an alias such as opus, or a full model name' };
     if (review && !REVIEW_EFFORTS.includes(review)) return { field: 'review', message: `A review effort is one of ${REVIEW_EFFORTS.join(', ')}` };
+    if (plan && !PLAN_EFFORTS.includes(plan)) return { field: 'plan', message: `A plan effort is one of ${PLAN_EFFORTS.join(', ')}` };
+    if (planner && !PLANNERS.includes(planner)) return { field: 'planner', message: `A planner is one of ${PLANNERS.join(', ')}` };
+    if (plannerEffort && !PLANNER_EFFORTS[planner]) return { field: 'plannerEffort', message: 'A planner effort takes a planner, fable or codex: the session plans at its own effort' };
+    if (plannerEffort && !PLANNER_EFFORTS[planner].includes(plannerEffort)) {
+      return { field: 'plannerEffort', message: `A ${planner} effort is one of ${PLANNER_EFFORTS[planner].join(', ')}` };
+    }
     return null;
   }
 
   // localRequest is the body of POST /api/sessions/local for a new item, but for the terminal size:
-  // a review effort of auto goes as none, which it is.
-  function localRequest({ title, criteria, guidance, model, effort, review, start }) {
+  // a review or plan effort of auto goes as none, which it is, and so does the session as planner
+  // (planFields).
+  function localRequest({ title, criteria, guidance, model, effort, review, plan, planner, plannerEffort, start }) {
     const body = { title: String(title).trim(), acs: list(criteria), guidance: String(guidance || ''), start: start !== false };
     if (model) body.model = model;
     if (effort) body.effort = effort;
     if (review && review !== 'auto') body.review = review;
-    return body;
+    return { ...body, ...planFields({ plan, planner, plannerEffort }) };
   }
 
   // The details drawer's tabs: a Jira ticket's, a no-ticket item's, whose brief takes the place of the
@@ -1127,10 +1201,11 @@ Object.assign(dashutil, (() => {
   // plansOf is a ticket's plans; a no-ticket item's brief, should the server list it, is not one.
   const plansOf = (docs, key) => list(docs && docs.plans).filter(p => p && !(isNoTicketKey(key) && p.name === briefName(key)));
 
-  // briefOptions is the model, effort and review effort a brief's last ## Options section names, as
-  // local.go's briefOptions reads them: '' for each it leaves out or names a value claude would refuse.
+  // briefOptions is the model, effort, review effort, plan effort and planner a brief's last ## Options
+  // section names, as local.go's briefOptions reads them: '' for each it leaves out or names a value
+  // claude would refuse, and for a planner, "codex at xhigh", unknown or at an effort it lacks.
   function briefOptions(md) {
-    const opts = { model: '', effort: '', review: '' };
+    const opts = { model: '', effort: '', review: '', plan: '', planner: '', plannerEffort: '' };
     const lines = String(md || '').split('\n'), start = lines.map(l => l.trim()).lastIndexOf('## Options');
     if (start < 0) return opts;
     for (const line of lines.slice(start + 1)) {
@@ -1141,6 +1216,12 @@ Object.assign(dashutil, (() => {
       if (name === 'model' && validModel(value)) opts.model = value;
       else if (name === 'effort' && EFFORTS.includes(value.toLowerCase())) opts.effort = value.toLowerCase();
       else if (name === 'review effort' && REVIEW_EFFORTS.includes(value.toLowerCase())) opts.review = value.toLowerCase();
+      else if (name === 'plan effort' && PLAN_EFFORTS.includes(value.toLowerCase())) opts.plan = value.toLowerCase();
+      else if (name === 'planner') {
+        const v = value.toLowerCase(), at = v.indexOf(' at ');
+        const [planner, effort] = at < 0 ? [v, ''] : [v.slice(0, at).trim(), v.slice(at + 4).trim()];
+        if (PLANNERS.includes(planner) && (!effort || (PLANNER_EFFORTS[planner] || []).includes(effort))) [opts.planner, opts.plannerEffort] = [planner, effort];
+      }
     }
     return opts;
   }

@@ -56,6 +56,28 @@ test('takes a review effort on the actions that start a ticket session or fill i
   assert.ok(!a.actionDetails({ action: 'start_ticket', key: 'PROJ-1' }).some(([k]) => k === 'Review'), 'no row without one');
 });
 
+test('takes the plan options on the actions that start a ticket session or fill in its dialog, a planner effort its planner\'s', () => {
+  for (const action of ['start_ticket', 'start_no_ticket', 'prefill_new_session']) {
+    const raw = { action, key: 'PROJ-1', title: 'Fix login' };
+    if (action === 'start_ticket') delete raw.title;
+    if (action === 'start_no_ticket') delete raw.key;
+    const all = a.checkAction({ ...raw, plan: 'max', planner: 'codex', planner_effort: 'ultra' }).action;
+    assert.deepStrictEqual([all.plan, all.planner, all.planner_effort], ['max', 'codex', 'ultra'], action);
+    assert.strictEqual(a.checkAction({ ...raw, planner: 'fable', planner_effort: 'xhigh' }).action.planner_effort, 'xhigh', action);
+    assert.strictEqual(a.checkAction({ ...raw, plan: 'deep' }).error, 'plan "deep" is not one of auto, light, medium, high, max', action);
+    assert.strictEqual(a.checkAction({ ...raw, planner: 'gemini' }).error, 'planner "gemini" is not one of session, fable, codex', action);
+    assert.strictEqual(a.checkAction({ ...raw, planner: 'fable', planner_effort: 'ultra' }).error, 'planner_effort "ultra" is not one of fable\'s: low, medium, high, xhigh, max', action);
+    for (const planner of [undefined, 'session']) {
+      assert.strictEqual(a.checkAction({ ...raw, planner, planner_effort: 'high' }).error,
+        'planner_effort "high" takes a planner, fable or codex: the session plans at its own effort', `${action} ${planner}`);
+    }
+  }
+  const rows = a.actionDetails({ action: 'start_ticket', key: 'PROJ-1', model: 'opus', plan: 'high', planner: 'codex', planner_effort: 'xhigh', review: 'light' });
+  assert.deepStrictEqual(rows.slice(-4), [['Model', 'opus'], ['Planner', 'codex at xhigh'], ['Plan', 'high', 'Parallel research across the repos and a self-critique of the plan'],
+    ['Review', 'light', 'The lightest review, for trivial changes such as copy or a colour']]);
+  assert.ok(!a.actionDetails({ action: 'start_ticket', key: 'PROJ-1' }).some(([k]) => k === 'Plan' || k === 'Planner'), 'no rows without them');
+});
+
 test('refuses what is no known action, or lacks or botches a field', () => {
   const bad = [
     null, [], 'set_status', {}, { action: 'rm_rf' }, { action: 'toString' }, { action: '__proto__' },

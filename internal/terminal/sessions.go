@@ -51,6 +51,10 @@ const (
 	// NoConversation is the error of a resume of a conversation claude never wrote, which claude
 	// --resume would refuse with "No conversation found".
 	NoConversation = "no-conversation"
+	// PlannerFable and PlannerCodex are the planners other than the session: a Fable subagent, and
+	// Codex CLI on the model its config names.
+	PlannerFable = "fable"
+	PlannerCodex = keys.SessionCodex
 	// NoDirectory is the error of a resume of a conversation whose directory is gone: claude --resume
 	// only continues a conversation from the directory it lives in.
 	NoDirectory = "no-directory"
@@ -64,6 +68,18 @@ var (
 	// ReviewEfforts are the review efforts a ticket session starts with: auto, which leaves the review
 	// to the ticket operation's own judgment, then the levels, lightest first.
 	ReviewEfforts = []string{keys.ReviewAuto, "light", "medium", "high", "max"}
+	// PlanEfforts are the plan efforts a ticket session starts with, how much research its plan
+	// takes: auto, which leaves that to the ticket operation's own judgment, then the levels, lightest
+	// first.
+	PlanEfforts = []string{keys.PlanAuto, "light", "medium", "high", "max"}
+	// CodexEffortLevels are the model_reasoning_effort values the models of the codex installed
+	// (0.160.1) offer; none of them takes minimal or none.
+	CodexEffortLevels = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+	// Planners are who drafts a ticket session's plan: the session itself, then a Fable subagent or
+	// Codex, each at one of its efforts (PlannerEfforts).
+	Planners = []string{keys.PlannerSession, PlannerFable, PlannerCodex}
+	// PlannerEfforts are the efforts of each planner but the session, which plans at its own.
+	PlannerEfforts = map[string][]string{PlannerFable: EffortLevels, PlannerCodex: CodexEffortLevels}
 	// kindSuffix lists the kinds of ad-hoc sessions, and names shells and codex <base>-<suffix>-<n>;
 	// claude sessions are <base>-<n> (sessionnames.go).
 	kindSuffix = map[string]string{keys.SessionShell: "sh", keys.SessionClaude: "claude", keys.SessionCodex: "codex"}
@@ -375,7 +391,11 @@ type TicketInput struct {
 	Model  string // optional, claude --model
 	Effort string // optional, claude --effort
 	Review string // optional, the review effort (ReviewEfforts); "" is auto
-	Extra  string // optional instructions after the ticket operation's message
+	Plan   string // optional, the plan effort (PlanEfforts); "" is auto
+	// Planner, optional, drafts the plan (Planners), "" is the session; PlannerEffort, optional, is its
+	// effort (PlannerEfforts), "" its own default.
+	Planner, PlannerEffort string
+	Extra                  string // optional instructions after the ticket operation's message
 }
 
 // ticketLaunch is a checked ticket session: its key, claude's model and effort, and the first prompt.
@@ -387,10 +407,11 @@ type ticketLaunch struct {
 // file gone or wrong, or its message over its cap.
 var errTicketPrompt = errors.New("the ticket operation cannot word the first prompt")
 
-// newTicketLaunch checks the dialog's input, the key, the model and effort, the review effort and
-// the extra instructions, and words the first prompt of the session sessionID: the ticket operation's
-// message (TicketMessage), its review effort's line, then the extra instructions. A message the extra
-// instructions alone make too long is the input's error; any other the config's, errTicketPrompt.
+// newTicketLaunch checks the dialog's input, the key, the model and effort, the review effort, the
+// plan options and the extra instructions, and words the first prompt of the session sessionID: the
+// ticket operation's message (TicketMessage), its options' lines, then the extra instructions. A
+// message the extra instructions alone make too long is the input's error; any other the config's,
+// errTicketPrompt.
 func newTicketLaunch(cfg *configpkg.Config, in TicketInput, sessionID string) (ticketLaunch, error) {
 	key, ok := ParseTicketKey(in.Ticket)
 	if !ok {
@@ -400,20 +421,23 @@ func newTicketLaunch(cfg *configpkg.Config, in TicketInput, sessionID string) (t
 	if err != nil {
 		return ticketLaunch{}, err
 	}
-	review, err := ReviewOption(in.Review)
-	if err != nil {
+	var opts configpkg.TicketOptions
+	if opts.Review, err = ReviewOption(in.Review); err != nil {
+		return ticketLaunch{}, err
+	}
+	if opts.Plan, opts.Planner, opts.PlannerEffort, err = PlanOptions(in.Plan, in.Planner, in.PlannerEffort); err != nil {
 		return ticketLaunch{}, err
 	}
 	extra := strings.TrimSpace(in.Extra)
 	if len(extra) > MaxExtra || strings.ContainsRune(extra, 0) || !utf8.ValidString(extra) {
 		return ticketLaunch{}, fmt.Errorf("extra instructions must be UTF-8 text of at most %d bytes", MaxExtra)
 	}
-	prompt, err := cfg.TicketMessage(key, review, extra, sessionID)
+	prompt, err := cfg.TicketMessage(key, opts, extra, sessionID)
 	switch {
 	case err == nil:
 		return ticketLaunch{key: key, model: model, effort: effort, prompt: prompt}, nil
 	case extra != "":
-		if _, alone := cfg.TicketMessage(key, review, "", sessionID); alone == nil {
+		if _, alone := cfg.TicketMessage(key, opts, "", sessionID); alone == nil {
 			return ticketLaunch{}, err
 		}
 	}
@@ -490,6 +514,31 @@ func ReviewOption(review string) (string, error) {
 	return review, nil
 }
 
+// PlanOptions checks a ticket session's plan options, each optional, and returns them trimmed, in
+// lower case: the plan effort, "", auto or a level of PlanEfforts; the planner, "" or one of
+// Planners; and the planner's effort, "" or one of the planner's (PlannerEfforts), which only a
+// planner other than the session takes.
+func PlanOptions(plan, planner, effort string) (string, string, string, error) {
+	plan, planner, effort = strings.ToLower(strings.TrimSpace(plan)), strings.ToLower(strings.TrimSpace(planner)), strings.ToLower(strings.TrimSpace(effort))
+	if plan != "" && !slices.Contains(PlanEfforts, plan) {
+		return "", "", "", fmt.Errorf("invalid plan effort %q, want one of %s", plan, strings.Join(PlanEfforts, ", "))
+	}
+	if planner != "" && !slices.Contains(Planners, planner) {
+		return "", "", "", fmt.Errorf("invalid planner %q, want one of %s", planner, strings.Join(Planners, ", "))
+	}
+	if effort == "" {
+		return plan, planner, "", nil
+	}
+	levels, ok := PlannerEfforts[planner]
+	switch {
+	case !ok:
+		return "", "", "", fmt.Errorf("a planner effort takes a planner, %s: the session plans at its own effort", strings.Join(Planners[1:], " or "))
+	case !slices.Contains(levels, effort):
+		return "", "", "", fmt.Errorf("invalid planner effort %q for %s, want one of %s", effort, planner, strings.Join(levels, ", "))
+	}
+	return plan, planner, effort, nil
+}
+
 // FillTicketCommand is a ticket_command with its placeholders filled in.
 func FillTicketCommand(cmd []string, key, sessionID, prompt string) []string {
 	fill := strings.NewReplacer("{key}", key, "{session_id}", sessionID, "{prompt}", prompt)
@@ -535,11 +584,11 @@ func ParseJiraKey(s string) (string, bool) {
 	return key, keys.JiraKeyRe.MatchString(key) && len(key) <= keys.MaxNoTicketKey
 }
 
-// handleTicket is POST /api/sessions/ticket {ticket, cols, rows, model?, effort?, review?, extra?,
-// replace?}: Claude Code on the ticket's first prompt in a new session <KEY>-<n>, from ticket_cwd.
-// When the ticket has its own session already it answers 409 {name, error, dead} with that session's
-// name, dead telling whether its claude exited; with replace, one whose claude exited starts again
-// with the new options in its pane, keeping its name.
+// handleTicket is POST /api/sessions/ticket {ticket, cols, rows, model?, effort?, review?, plan?,
+// planner?, plannerEffort?, extra?, replace?}: Claude Code on the ticket's first prompt in a new
+// session <KEY>-<n>, from ticket_cwd. When the ticket has its own session already it answers 409
+// {name, error, dead} with that session's name, dead telling whether its claude exited; with replace,
+// one whose claude exited starts again with the new options in its pane, keeping its name.
 func (tm *Terminals) handleTicket(w http.ResponseWriter, r *http.Request) {
 	v, err := httpx.RequestValues(r)
 	if err != nil {
@@ -548,7 +597,8 @@ func (tm *Terminals) handleTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	replace, _ := strconv.ParseBool(v.Get("replace"))
 	cols, rows := TermSize(v.Get("cols"), v.Get("rows"))
-	in := TicketInput{Ticket: v.Get("ticket"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Extra: v.Get("extra")}
+	in := TicketInput{Ticket: v.Get("ticket"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Plan: v.Get("plan"),
+		Planner: v.Get("planner"), PlannerEffort: v.Get("plannerEffort"), Extra: v.Get("extra")}
 	started, code, err := tm.StartTicket(in, replace, cols, rows)
 	if err != nil {
 		WriteStartError(w, code, err)
