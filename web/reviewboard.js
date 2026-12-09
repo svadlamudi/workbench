@@ -921,9 +921,9 @@
   // addFromSlack shows Add Slack PRs…: a box for a Slack message's link (link, a paste's) and what it
   // makes of it. Add has the server read the message (POST /api/reviews/slack), which takes a while,
   // and starts its cards as Add PRs… does a pasted message's (reviewboardutil.pastesOf), keeping the
-  // link; Add & Start Review that and its review (⌘Enter). Enter in the box is Add. Why a read failed
-  // shows in the dialog, which stays; closed meanwhile, the answer is dropped. Once read, the message
-  // gets the looking reaction (lookAt). It shows the board in Review mode first.
+  // link; Add & Start Review that and its review (Enter, as the primary button), ⌘Enter Add alone.
+  // Why a read failed shows in the dialog, which stays; closed meanwhile, the answer is dropped. Once
+  // read, the message gets the looking reaction (lookAt). It shows the board in Review mode first.
   function addFromSlack(link = '') {
     if (CB.ws && typeof CB.ws.showDashboard === 'function') CB.ws.showDashboard();
     if (CB.dash && typeof CB.dash.setBoardMode === 'function') CB.dash.setBoardMode(u.REVIEW);
@@ -989,8 +989,8 @@
     back.onclick = close;
     m.addEventListener('keydown', e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-      else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(true); }
-      else if (e.key === 'Enter' && e.target === box) { e.preventDefault(); add(false); }
+      else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(false); }
+      else if (e.key === 'Enter' && e.target === box) { e.preventDefault(); add(true); }
     });
     box.value = link;
     show();

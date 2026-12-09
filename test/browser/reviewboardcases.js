@@ -303,6 +303,24 @@
     check('removing one ticket\'s card leaves the other\'s', [!!card('NEW-11'), qa('.rb-card').map(c => c.dataset.id).filter(x => /NEW-1[12]|lib\/pull\/12|web\/pull\/12/.test(x))], [false, ['rb:NEW-12']]);
     menuOf('NEW-12').find(i => i.label === 'Remove from Review Board').action();
 
+    for (const n of [13, 14]) EXTRA.push({ url: `https://github.com/acme/lib/pull/${n}`, repo: 'acme/lib', number: n, title: `Lib ${n}`, author: 'carol', created: ago(600), updated: ago(60),
+      additions: 1, deletions: 1, files: 1, key: '', ticket: null, team: { id: '', name: '' }, mine: false, section: 'other', merged: '', closed: '', reviews: [] });
+    const slackKey = async (n, meta) => {
+      SLACK.read = [200, { link: SLINK, channel: 'C0123ABCD', ts: '1700000000.123456', react: false, prs: [], text: `[NEW-${n}]: Keyed\n• github.com/acme/lib/pull/${n}` }];
+      q('[data-rb="add-slack"]').click();
+      const box = q('.modal.rb-slackadd .rb-slack-link');
+      box.value = SLINK;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: meta, bubbles: true, cancelable: true }));
+      await until(() => !q('.modal.rb-slackadd') && !!card(`NEW-${n}`));
+    };
+    const dialogs = REVIEW_DIALOGS.length;
+    await slackKey(13, false);
+    check('Enter in the link box is Add & Start Review, the primary button', REVIEW_DIALOGS.slice(dialogs).map(r => r.key), ['NEW-13']);
+    await slackKey(14, true);
+    check('⌘Enter is Add alone', [REVIEW_DIALOGS.slice(dialogs).map(r => r.key), !!card('NEW-14')], [['NEW-13'], true]);
+    for (const n of [13, 14]) menuOf(`NEW-${n}`).find(i => i.label === 'Remove from Review Board').action();
+
     // ---- moving a card: dragged onto a lane, or Move to
     const W7 = 'https://github.com/acme/worker/pull/7';
     const laneOf = id => q(`.rb-lane[data-lane="${id}"]`);
