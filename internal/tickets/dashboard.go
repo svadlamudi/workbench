@@ -27,6 +27,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/keys"
 	ledgerpkg "github.com/svadlamudi/workbench/internal/ledger"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
+	spacespkg "github.com/svadlamudi/workbench/internal/spaces"
 	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/textx"
 	"github.com/svadlamudi/workbench/internal/tickettool"
@@ -263,6 +264,7 @@ type DashBuild struct {
 	registered map[string]string              // session id -> ticket key, from the ledger's sessions/ dir
 	ledgerKeys map[string]string              // the same from both the ticket files and sessions/
 	Known      map[string]bool                `json:"-"` // ticket keys of the ledger and the spaces dir
+	asks       map[string]string              // the ask spaces of the spaces dir, folder name -> kind; no tickets
 	hooks      map[string]ledgerpkg.HookState // by ticket key
 	tag        func(session, id string) error
 	launches   map[int]time.Time // when the process of a pane whose claude has not registered started, by pid
@@ -275,7 +277,7 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	cfg := d.srv.Cfg
 	b := &DashBuild{dashboard: d, ctx: ctx, now: now, socket: cfg.EffectiveTmuxSocket(),
 		SpacesDir: filepath.Clean(cfg.EffectiveSpacesDir()), ticketsDir: cfg.EffectiveTicketsDir(), projects: d.projectPaths(),
-		ledgerKeys: map[string]string{}, Known: map[string]bool{}, hooks: map[string]ledgerpkg.HookState{}, tag: d.retag, workflow: cfg.EffectiveJiraWorkflow()}
+		ledgerKeys: map[string]string{}, Known: map[string]bool{}, asks: map[string]string{}, hooks: map[string]ledgerpkg.HookState{}, tag: d.retag, workflow: cfg.EffectiveJiraWorkflow()}
 	if env := cfg.EffectiveDevEnv(); env != nil {
 		b.env = env.Name
 	}
@@ -360,7 +362,8 @@ func (d *dashboard) projectPaths() map[string]string {
 	return paths
 }
 
-// spaces lists the ticket workspaces, <spaces dir>/<KEY>.
+// spaces lists the workspaces of the spaces dir: the tickets', <spaces dir>/<KEY>, and the ask spaces
+// (spacespkg.AskspaceRoot), which it keeps apart as no ticket's.
 func (b *DashBuild) spaces() []dashSpace {
 	out := []dashSpace{}
 	ents, _ := os.ReadDir(b.SpacesDir)
@@ -369,7 +372,11 @@ func (b *DashBuild) spaces() []dashSpace {
 		if fi, err := os.Stat(path); err != nil || !fi.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		b.Known[e.Name()] = true
+		if m, ok := spacespkg.AskspaceRoot(b.SpacesDir, path); ok {
+			b.asks[e.Name()] = m.Kind
+		} else {
+			b.Known[e.Name()] = true
+		}
 		out = append(out, dashSpace{Key: e.Name(), Path: path, ProjectID: b.projects[path]})
 	}
 	return out
@@ -647,10 +654,25 @@ func backgroundWork(workflows, agents int) string {
 	return strings.Join(parts, ", ")
 }
 
-// assign names the session's ticket and workspace.
+// assign names the session's ticket and workspace. A session working in an ask space has the space's
+// kind and no ticket, unless the ledger registered it to one: the tag Workbench gave sessions of an ask
+// space before it knew them apart names the space's folder.
 func (b *DashBuild) assign(s *boardpkg.DashSession) {
 	s.Ticket, s.TicketFrom = b.TicketOf(s)
 	s.Workspace = b.workspaceOf(s)
+	if s.Askspace = cmp.Or(b.askspaceOf(s.Workspace), b.askspaceOf(s.CWD)); s.Askspace != "" && s.TicketFrom != "ledger" {
+		s.Ticket, s.TicketFrom = "", ""
+	}
+}
+
+// askspaceOf is the kind of the ask space holding path, "" for a path in none.
+func (b *DashBuild) askspaceOf(path string) string {
+	rel, ok := strings.CutPrefix(path, b.SpacesDir+string(filepath.Separator))
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return b.asks[name]
 }
 
 // TicketOf names a session's ticket: registered in the ledger (under the transcript id or the

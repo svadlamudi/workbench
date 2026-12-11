@@ -27,6 +27,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/httpx"
 	"github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/ledger"
+	spacespkg "github.com/svadlamudi/workbench/internal/spaces"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
 
@@ -295,11 +296,14 @@ func existingDir(path string) (string, error) {
 
 // SessionBase is the stem of a workspace's session names, with its ticket: the key of a ticket
 // space, <spaces_dir>/<KEY>, or of a group of its stack (StackTicketPath), else the workspace's project
-// id.
+// id. An ask space (spaces.AskspaceRoot) names its sessions after its folder but is no ticket's.
 func (tm *Terminals) SessionBase(workspace string) (base, ticket string) {
 	spaces := tm.S.Cfg.EffectiveSpacesDir()
 	if space := ledger.StackTicketPath(spaces, workspace); filepath.Dir(space) == filepath.Clean(spaces) {
 		if key := filepath.Base(space); SessionNameRe.MatchString(key) {
+			if _, ask := spacespkg.AskspaceRoot(spaces, space); ask {
+				return key, ""
+			}
 			return key, key
 		}
 	}

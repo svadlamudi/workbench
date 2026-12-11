@@ -23,6 +23,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/httpx"
 	"github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/server"
+	spacespkg "github.com/svadlamudi/workbench/internal/spaces"
 	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
@@ -388,8 +389,12 @@ func TestSessionBase(t *testing.T) {
 	s.Projects["codebrowse"] = &server.Project{Cfg: &configpkg.ProjectConfig{ID: "codebrowse", Path: "/src/codebrowse"}}
 	s.Projects["proj-1003"] = &server.Project{Cfg: &configpkg.ProjectConfig{ID: "proj-1003", Path: filepath.Join(spaces, "PROJ-1003")}}
 	tm := &Terminals{S: s}
+	testkit.WriteFile(t, filepath.Join(spaces, "review-abc-12", spacespkg.AskspaceMarker), testkit.RvSpaceMarker)
+	testkit.WriteFile(t, filepath.Join(spaces, "review-abc-13", "README.md"), "no marker")
 	for _, tc := range []struct{ workspace, base, ticket string }{
 		{filepath.Join(spaces, "PROJ-1003"), "PROJ-1003", "PROJ-1003"},
+		{filepath.Join(spaces, "review-abc-12"), "review-abc-12", ""},
+		{filepath.Join(spaces, "review-abc-13"), "review-abc-13", "review-abc-13"},
 		{filepath.Join(spaces, "SPIKE"), "SPIKE", "SPIKE"},
 		{filepath.Join(spaces, "with space"), "with-space", ""},
 		{filepath.Join(spaces, "PROJ-1003", "web"), "web", ""},

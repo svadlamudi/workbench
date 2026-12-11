@@ -79,6 +79,7 @@ type DashSession struct {
 	Ticket     string          `json:"ticket,omitempty"`     // the ticket key
 	TicketFrom string          `json:"ticketFrom,omitempty"` // ledger, tmux or inferred
 	Workspace  string          `json:"workspace,omitempty"`  // the workspace path it works for
+	Askspace   string          `json:"askspace,omitempty"`   // the kind of the ask space it works in (pr, review or main), which is no ticket's
 	State      string          `json:"state"`                // waiting, working, starting, idle or exited
 	Detail     string          `json:"detail,omitempty"`
 	Since      string          `json:"since,omitempty"`

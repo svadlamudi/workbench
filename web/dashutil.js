@@ -362,9 +362,9 @@ const dashutil = (() => {
   // boardLanes sorts the dashboard into lanes: {id, name, items, older}. The to-do lane holds the Jira
   // issues of data.todo whose key is not on the board, in Jira's order, then the tickets of status todo,
   // newest first, and is left out while empty with neither Jira nor the ticket tool to fill it. The
-  // Sessions lane holds the sessions of no ticket on the board and is left out when it has none; the
-  // Done lane keeps the tickets completed within doneDays unless showOlder, counting the rest in
-  // older, with those the server left out as completed before its own window (data.doneOlder). moves
+  // Sessions lane holds the sessions of no ticket on the board but those of an ask space (a PR or a
+  // review space, the review board's), and is left out when it has none; the Done lane keeps the
+  // tickets completed within doneDays unless showOlder, counting the rest in older, with those the server left out as completed before its own window (data.doneOlder). moves
   // maps ticket keys to the status a move is taking them to.
   function boardLanes(data, { showOlder = false, doneDays = 14, now = Date.now(), moves = new Map() } = {}) {
     const tickets = list(data && data.tickets).filter(t => t && t.key);
@@ -372,7 +372,7 @@ const dashutil = (() => {
     const byId = new Map(lanes().map(l => [l.id, { ...l, items: [], older: 0 }]));
     const todo = byId.get(TODO), waiting = [];
     for (const i of list(data && data.todo && data.todo.issues)) if (i && i.key && !onBoard.has(i.key)) todo.items.push(i);
-    for (const s of list(data && data.sessions)) if (s && !(s.ticket && onBoard.has(s.ticket))) byId.get('sessions').items.push(s);
+    for (const s of list(data && data.sessions)) if (s && !s.askspace && !(s.ticket && onBoard.has(s.ticket))) byId.get('sessions').items.push(s);
     for (const t of tickets) {
       const lane = byId.get(ticketLane(t, moves.get(t.key) || t.status));
       if (lane === todo) waiting.push(t);

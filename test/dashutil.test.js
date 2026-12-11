@@ -341,6 +341,13 @@ test('leaves the Sessions lane out when every session has a ticket card', () => 
   assert.strictEqual(boardLanes({}).length, require('../web/dashutil.js').lanes().length - 1);
 });
 
+test('keeps the sessions of review and PR spaces off the implementation board', () => {
+  const sessions = [{ id: 'r', state: 'idle', askspace: 'review' }, { id: 'p', state: 'working', askspace: 'pr' }, { id: 'x', state: 'idle' }];
+  const lane = boardLanes({ sessions }, { now: NOW }).find(l => l.id === 'sessions');
+  assert.deepStrictEqual(lane.items.map(s => s.id), ['x']);
+  assert.ok(!boardLanes({ sessions: sessions.slice(0, 2) }, { now: NOW }).some(l => l.id === 'sessions'));
+});
+
 test('leaves the to-do lane out while it has nothing, with neither Jira nor a ticket tool to fill it', () => {
   withProfile(PROFILE_OFF, () => {
     assert.deepStrictEqual(boardLanes({}).map(l => l.id), ['research', 'implementing', 'verifying', 'awaiting-review', 'in-review', 'merged', 'done', 'parked']);

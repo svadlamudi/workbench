@@ -22,6 +22,7 @@ import (
 	keyspkg "github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/ledger"
 	"github.com/svadlamudi/workbench/internal/server"
+	spacespkg "github.com/svadlamudi/workbench/internal/spaces"
 	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/timex"
@@ -470,6 +471,31 @@ func TestDashboardPlaceholderTicketStatus(t *testing.T) {
 	n9 := findTicket(e.Build(dashDays).Tickets, "NEW-9")
 	if n9 == nil || n9.Status != "session exited" || n9.Column != "in-progress" || len(n9.Sessions) != 1 || n9.Sessions[0].State != keyspkg.DashExited {
 		t.Errorf("NEW-9 after its session exited: %+v", n9)
+	}
+}
+
+// A review space's session is the review board's: no ticket stands in for the space's folder, which
+// sessions started there before were tagged with, and the session carries the space's kind.
+func TestDashboardAskspaceSessionsHaveNoTicket(t *testing.T) {
+	e := DemoEnv(t)
+	testkit.WriteFile(t, filepath.Join(e.ws("review-abc-12"), spacespkg.AskspaceMarker), testkit.RvSpaceMarker)
+	e.panes = append(e.panes, board.TmuxPane{Socket: "cbt-test", Session: "review-abc-12-1", PaneID: "%10", Kind: "claude", Role: "adhoc",
+		Ticket: "review-abc-12", Workspace: e.ws("review-abc-12"), Command: "sh", Created: testkit.DashNow.Add(-2 * time.Second).Unix(), Active: true})
+	got := e.Build(dashDays)
+	if r := findTicket(got.Tickets, "review-abc-12"); r != nil {
+		t.Errorf("the review space is on the board as a ticket: %+v", r)
+	}
+	var s *board.DashSession
+	for _, x := range got.Sessions {
+		if x.Tmux != nil && x.Tmux.Session == "review-abc-12-1" {
+			s = x
+		}
+	}
+	if s == nil || s.Askspace != spacespkg.AskspaceKindReview || s.Ticket != "" || s.TicketFrom != "" || s.Workspace != e.ws("review-abc-12") {
+		t.Errorf("the review space's session: %+v", s)
+	}
+	if n9 := findTicket(got.Tickets, "NEW-9"); n9 == nil || n9.Status != "starting" {
+		t.Errorf("a ticket space's session still stands in for its ticket: %+v", n9)
 	}
 }
 
