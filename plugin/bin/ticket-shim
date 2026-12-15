@@ -1,0 +1,51 @@
+#!/bin/bash
+# The ticket command outside Claude Code, for a terminal and for Workbench: /ticket:setup installs it as
+# ~/.local/bin/ticket. It finds the installed ticket plugin on every run, as each plugin update moves the install,
+# and runs that install's bin/ticket with the same arguments. The install is the newest user-scope one of a
+# ticket@<marketplace> entry in Claude Code's installed_plugins.json (TICKET_PLUGINS_FILE stands in for it in
+# tests), else the project-scope one for this folder or the nearest one above it: as bin/ticket finds its team.
+# installed_plugins.json is in Claude Code's folder: CLAUDE_CONFIG_DIR, else the ticket config's claude_dir (~ the
+# home folder, a relative one in the config's folder), else ~/.claude, as bin/ticket reads it.
+set -uo pipefail
+INSTALL_IT="claude plugin install ticket@workbench"
+command -v jq >/dev/null 2>&1 || { echo "ticket: jq is missing; install it (brew install jq)" >&2; exit 1; }
+CONFIG_FILE=${TICKET_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ticket/config.json}
+claude=${CLAUDE_CONFIG_DIR:-}
+if [[ -z $claude && -z ${TICKET_PLUGINS_FILE:-} && -f $CONFIG_FILE ]]; then
+  claude=$(jq -r '.claude_dir | strings' "$CONFIG_FILE" 2>/dev/null)
+  # shellcheck disable=SC2088
+  case $claude in
+    ""|/*) ;;
+    "~") claude=$HOME ;;
+    "~/"*) claude=$HOME/${claude#\~/} ;;
+    *) dir=${CONFIG_FILE%/*}; [[ $CONFIG_FILE == */* ]] || dir=.
+       case $dir in /*) ;; .) dir=$PWD ;; "") dir=/ ;; *) dir=$PWD/${dir#./} ;; esac
+       claude=$dir/${claude#./} ;;
+  esac
+fi
+PLUGINS_FILE=${TICKET_PLUGINS_FILE:-${claude:-$HOME/.claude}/plugins/installed_plugins.json}
+
+# plugin_install, as bin/ticket holds it.
+IFS= read -r -d '' PLUGIN_JQ <<'JQ' || :
+def plugin_install($n; $pwds):
+  def under($p): ($p | type) == "string" and $p != "" and any($pwds[]; . == $p or startswith(($p | rtrimstr("/")) + "/"));
+  [.plugins // {} | objects | to_entries[] | select(.key | startswith($n + "@")) | .value | arrays | .[]
+    | objects | select((.installPath // "") != "")] as $all
+  | ([$all[] | select(.scope == "user")] | sort_by(.lastUpdated // "") | last)
+    // ([$all[] | select(.scope != "user" and under(.projectPath))] | sort_by([(.projectPath | length), (.lastUpdated // "")]) | last)
+  | if . != null then {kind: "install", path: .installPath}
+    else [$all[] | .projectPath | strings | select(. != "")] | unique
+      | if length > 0 then {kind: "project", paths: join(", ")} else {kind: "none"} end end;
+JQ
+
+[[ -f $PLUGINS_FILE ]] || { echo "ticket: the ticket plugin isn't installed ($INSTALL_IT)" >&2; exit 1; }
+IFS=$'\t' read -r kind value < <(jq -r --arg pwd "$PWD" --arg pwdp "$(pwd -P)" "$PLUGIN_JQ"'plugin_install("ticket"; [$pwd, $pwdp])
+  | if .kind == "install" then "install\t\(.path)" elif .kind == "project" then "project\t\(.paths)" else "none" end' "$PLUGINS_FILE" 2>/dev/null)
+case ${kind:-} in
+  install) install=$value ;;
+  project) echo "ticket: there is only a project-scope install of the ticket plugin, for $value; install it for the user ($INSTALL_IT)" >&2; exit 1 ;;
+  none) echo "ticket: the ticket plugin isn't installed ($INSTALL_IT)" >&2; exit 1 ;;
+  *) echo "ticket: cannot read $PLUGINS_FILE to find the ticket plugin" >&2; exit 1 ;;
+esac
+[[ -x $install/bin/ticket ]] || { echo "ticket: the ticket plugin's install at $install has no bin/ticket; reinstall it ($INSTALL_IT)" >&2; exit 1; }
+exec "$install/bin/ticket" "$@"

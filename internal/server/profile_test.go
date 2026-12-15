@@ -17,15 +17,21 @@ import (
 
 // test/fixtures/profile.json is what GET /api/profile answers for the example profile, and
 // profile-off.json for no profile on a machine without twg and gh: the page's tests run with them.
+// profile-pull-prompt.json is the pull operation and its preview of the example profile with Pull in
+// latest main its prompts/pull-main.md.
 func TestProfileFixtureUpToDate(t *testing.T) {
 	off := configpkg.BareConfig(t)
 	off.ArtifactDirs = []string{"/tmp"}
-	for file, c := range map[string]*configpkg.Config{"profile.json": configpkg.ExampleConfig(t), "profile-off.json": off} {
+	prompt := configpkg.ExampleConfig(t)
+	prompt.Operations.PullMain = configpkg.OpValue{Text: "@prompts/pull-main.md"}
+	pull := ServerWith(prompt).Profile()
+	for file, answer := range map[string]any{"profile.json": ServerWith(configpkg.ExampleConfig(t)).Profile(), "profile-off.json": ServerWith(off).Profile(),
+		"profile-pull-prompt.json": map[string]any{"operation": pull.Operations["pullMain"], "preview": pull.Previews["pullMain"]}} {
 		var data bytes.Buffer
 		enc := json.NewEncoder(&data)
 		enc.SetEscapeHTML(false)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(ServerWith(c).Profile()); err != nil {
+		if err := enc.Encode(answer); err != nil {
 			t.Fatal(err)
 		}
 		path := filepath.Join("test", "fixtures", file)
@@ -113,8 +119,8 @@ func TestPrintConfig(t *testing.T) {
 		}
 	}
 	ops, _ := printed["operations"].Value.(map[string]any)
-	if ops["ticket"] != "skill /ticket" || ops["approve"] != "skill /commit, /draft-pr" || ops["pull_main"] != "prompt @prompts/pull-main.md" ||
-		ops["review_round"] != "builtin (defers to /ticket)" || printed["operations"].Source != configpkg.SourceProfile {
+	if ops["ticket"] != "skill /ticket:ticket" || ops["approve"] != "skill /ticket:commit, /ticket:draft-pr" || ops["pull_main"] != "skill /ticket:pull-main" ||
+		ops["review_round"] != "builtin (defers to /ticket:ticket)" || printed["operations"].Source != configpkg.SourceProfile {
 		t.Errorf("operations: %+v", printed["operations"])
 	}
 	for _, f := range reflect.VisibleFields(configpkg.ConfigType) {

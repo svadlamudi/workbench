@@ -989,19 +989,35 @@ func (c *Config) EffectiveTmuxSocket() string {
 	return cmp.Or(c.TmuxSocket, c.socket, DefaultTmuxSocket)
 }
 func (c *Config) EffectiveTicketCwd() string {
+	if v, ok := c.pluginString("ticket_cwd"); ok {
+		return fsx.ExpandHome(v)
+	}
 	return fsx.ExpandHome(cmp.Or(c.TicketCwd, c.Defaults().TicketCwd, "~"))
 }
 func (c *Config) EffectiveSpacesDir() string {
+	if v, ok := c.pluginString("spaces_dir"); ok {
+		return fsx.ExpandHome(v)
+	}
 	return dataPath(cmp.Or(c.SpacesDir, c.Defaults().SpacesDir), "spaces")
 }
 func (c *Config) EffectiveTicketsDir() string {
+	if v, ok := c.pluginString("tickets_dir"); ok {
+		return fsx.ExpandHome(v)
+	}
 	return dataPath(cmp.Or(c.TicketsDir, c.Defaults().TicketsDir), "tickets")
 }
+
+// EffectiveTicketCLI is the ticket tool's path: ticket_cli, else the installed ticket plugin's tool
+// (ticketCLI); "" for none.
 func (c *Config) EffectiveTicketCLI() string {
-	return fsx.ExpandHome(c.orSet("ticket_cli", c.TicketCLI, c.Defaults().TicketCLI))
+	cli, _ := c.ticketCLI()
+	return cli
 }
 func (c *Config) EffectiveTwgCLI() string { return fsx.ExpandHome(cmp.Or(c.TwgCLI, defaultTwgCLI)) }
 func (c *Config) EffectiveDocsDir() string {
+	if v, ok := c.pluginString("docs_dir"); ok {
+		return fsx.ExpandHome(v)
+	}
 	return dataPath(cmp.Or(c.DocsDir, c.Defaults().DocsPath), "docs")
 }
 func (c *Config) EffectiveJiraTodoJQL() string {
@@ -1034,8 +1050,12 @@ func DataDir() string {
 	return filepath.Join(os.Getenv("HOME"), ".local", "share", "workbench")
 }
 
-// clonesDir is the folder of the main clones, ~ expanded; "" for none.
+// EffectiveClonesDir is the folder of the main clones, ~ expanded: clones_dir, else the built-in default, else the
+// ticket plugin's src_dir (ticketpluginconfig.go); "" for none.
 func (c *Config) EffectiveClonesDir() string {
+	if v, ok := c.pluginString("clones_dir"); ok {
+		return fsx.ExpandHome(v)
+	}
 	return fsx.ExpandHome(c.orSet("clones_dir", c.ClonesDir, c.Defaults().ClonesDir))
 }
 
@@ -1080,6 +1100,9 @@ func (c *Config) EffectiveTicketReads() []string {
 
 // EffectiveSpaceDocsFolder is a ticket space's folder of the ticket's documents.
 func (c *Config) EffectiveSpaceDocsFolder() string {
+	if v, ok := c.pluginString("space_docs_folder"); ok {
+		return v
+	}
 	return cmp.Or(c.SpaceDocsFolder, c.Defaults().SpaceDocsFolder, "ticket-docs")
 }
 
@@ -1088,6 +1111,9 @@ func (c *Config) EffectiveSpaceDocsFolder() string {
 func (c *Config) EffectiveSpaceLocalFiles() []string {
 	if c.SpaceLocalFiles != nil || c.sets("space_local_files") {
 		return slices.Clone(c.SpaceLocalFiles)
+	}
+	if v, ok := c.pluginList("space_local_files"); ok {
+		return v
 	}
 	return slices.Clone(c.Defaults().SpaceLocalFiles)
 }
@@ -1310,13 +1336,17 @@ func (r *JiraRESTConfig) EffectiveTokenCommand() []string {
 }
 
 // EffectiveGranularRepos are the repos whose row in Pull in latest main starts on merging origin/main in rather than
-// rebasing onto it, in lower case: granular_repos, else the built-in default. LoadConfig refuses a
+// rebasing onto it, in lower case: granular_repos, else the built-in default, else the ticket plugin's repos marked
+// granular. LoadConfig refuses a
 // value parseRepoNames does not take; here it means the default.
 func (c *Config) EffectiveGranularRepos() []string {
 	if c.GranularRepos != nil || c.sets("granular_repos") {
 		if repos, err := parseRepoNames(c.GranularRepos); err == nil {
 			return repos
 		}
+	}
+	if v, ok := c.pluginList("granular_repos"); ok {
+		return v
 	}
 	return append([]string{}, c.Defaults().GranularList...)
 }
@@ -1764,7 +1794,10 @@ func (c *Config) ClaudeCommand() []string {
 
 // CLIEnvironment is the environment of the programs run through the login shell: the terminals'
 // curated environment (TmuxEnvironment, SHELL the login shell where getenv names none) with ~/go/bin
-// on PATH, where programs built with go install live, which a login shell's files need not add.
+// on PATH, where programs built with go install live, which a login shell's files need not add. It never
+// holds the CLAUDE_CODE_SESSION_ID of a Claude session Workbench was started from, which the ticket
+// tool's start, session and ticket-check take for the session to register: Workbench passes --session
+// where it means to register one.
 func (c *Config) CLIEnvironment(getenv func(string) string) []string {
 	env := c.TmuxEnvironment(getenv, SystemLocaleDirs)
 	home := textx.EnvValue(env, "HOME")

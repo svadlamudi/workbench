@@ -1,0 +1,2314 @@
+#!/bin/bash
+# The ticket ledger: one JSON file per ticket in the config's tickets_dir (TICKET_ROOT moves it, as tests do to a
+# scratch ledger), a session registry the ticket-check hook reads, a lock that serialises use of the team's single
+# shared dev env (dev_env.name) with a first-come, first-served queue of the tickets waiting for it, where the user
+# can park a ticket apart from the line until they resume it, and each ticket's wtg space (<spaces_dir>/<KEY>),
+# whose docs folder (space.docs) holds the ticket's docs and QA captures. A repo a space needs that has no clone in
+# src_dir yet is cloned there from the team's clone_base first.
+# Used by the ticket plugin's skills (/ticket:ticket, /ticket:commit, /ticket:draft-pr, /ticket:board, …) and by
+# Workbench; every command is safe to run by hand.
+# TICKET_SRC, TICKET_WTG and TICKET_CLONE_BASE likewise stand in for the main clones in src_dir, the installed wtg
+# and the org a missing repo is cloned from, so that tests (test-space-clone.sh) run on scratch clones, a wtg
+# stand-in and a folder of bare repos; such tests move XDG_DATA_HOME into scratch too, since wtg keeps its spaces'
+# state there and clean reads and removes it. TICKET_LOCK_TTL_MIN, TICKET_LOCK_GRANT_MIN,
+# TICKET_LOCK_GRANT_IDLE_MIN, TICKET_LOCK_HEARTBEAT_S, TICKET_QUEUE_GRACE_S, TICKET_REVOKE_KEEP_MIN and
+# TICKET_LOCK_WAIT_CAP_S set the dev env lock's timings, for tests to shorten (test-lock-push.sh,
+# test-queue-park.sh), and TICKET_CLAUDE_SESSIONS stands in for Claude Code's registry of its running sessions
+# (<Claude Code's folder>/sessions), by which the lock's queue tells a ticket with a live Claude session, so that tests read a
+# fake one.
+# Install it by renaming a copy into place, never by writing over the file: bash reads a script as it runs it,
+# so a lock --wait still running the file written over would read on into the new one mid-function.
+#   cp ticket ~/bin/ticket.new && mv -f ~/bin/ticket.new ~/bin/ticket
+# Install it before the Workbench and the skills that write a ticket's docs into its space (SPACE_DOCS), or with
+# them: a clean from before leaves the space's docs folder behind (files left in), until this one cleans the ticket
+# again.
+set -uo pipefail
+command -v jq >/dev/null 2>&1 || { echo "ticket: jq is missing; install it (brew install jq)" >&2; exit 1; }
+
+# The config (ticket config prints it): the built-in defaults, then the team's team.json, then the user's config.json, merged
+# deep (objects key by key; arrays and scalars replace); then the TICKET_* variables override single values, as the
+# tests do. The team is TICKET_TEAM, an absolute path or the name of an installed plugin, or else the user config's
+# "team": a path (a relative one is in the user config's folder) or a plugin's name.
+CONFIG_SCHEMA=1
+CONFIG_FILE=${TICKET_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ticket/config.json}
+# Claude Code's folder: CLAUDE_CONFIG_DIR, else the user config's claude_dir, else ~/.claude. It holds the plugins
+# (installed_plugins.json, which TICKET_PLUGINS_FILE stands in for), the sessions and, by default, the ledger
+# ({claude_dir}/tickets). config_team settles it before it looks a plugin up, and config_load for the rest.
+CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+PLUGINS_FILE=${TICKET_PLUGINS_FILE:-$CLAUDE_DIR/plugins/installed_plugins.json}
+IFS= read -r -d '' CONFIG_DEFAULTS <<'JSON' || :
+{
+  "schema": 1,
+  "team": "",
+  "branch_prefix": "",
+  "claude_dir": "",
+  "src_dir": "~/src",
+  "spaces_dir": "{src_dir}/ws",
+  "tickets_dir": "{claude_dir}/tickets",
+  "docs_dir": "{tickets_dir}/docs",
+  "session_dir": "{src_dir}",
+  "node_bin": "",
+  "obsidian_board": "",
+  "workbench": {"url": "http://localhost:7878", "cli": "~/.local/bin/workbench"},
+  "clone_base": "",
+  "github_org": "",
+  "jira": {"browse": "", "merged_statuses": []},
+  "brief_ref": "{docs_dir}/{key}-brief.md",
+  "space": {"docs": "ticket-docs", "captures": "qa", "local_files": ["ticket-docs/"], "links": {}},
+  "repos": {},
+  "order": [],
+  "go": {"common_repo": ""},
+  "dev_env": {"name": "dev", "hosts": ""},
+  "qa_env": {"default": "none", "adapter": ""},
+  "tools": {"reviewer": "", "hunt": "", "qa": "", "style": "", "plan": "", "ideate": "", "handoff": "", "context": "", "audit": ""},
+  "review": {
+    "heavy": [],
+    "model": "claude-opus-5-5",
+    "style_guide": "",
+    "style_sections": [],
+    "extra_code_rules": [],
+    "code_rules": [
+      "Code should be self-documenting. Do not add comments that restate what code does. Comments explain why.",
+      "No change-narration comments (\"now\", \"previously\", \"changed to\", \"fixed\", \"new:\"), and no comments describing the edit itself.",
+      "Match the surrounding file's idiom: naming, hoisted constants, comment density, existing helper reuse."
+    ]
+  },
+  "references": [],
+  "user_references": []
+}
+JSON
+# The commands, which the dev env's name must not shadow.
+COMMANDS='["start","set","repo","space","gowork","clean","deploy","devenv","sandbox","sandboxes","lock","unlock","queue","touch","session","board","ls","archive","config","help"]'
+
+# plugin_install(name; pwds), over installed_plugins.json: where the plugin is installed, as {kind: "install", path}: the
+# newest user-scope install, else the project-scope one for the folder the tool runs in or the nearest folder above
+# it, that folder being any of pwds (its logical and physical paths, as /tmp is /private/tmp); else {kind:
+# "project", paths} naming the projects it is installed for, or {kind: "none"}. bin/ticket-shim holds the same
+# text, so that the ticket command and the team it reads come from installs found alike.
+IFS= read -r -d '' PLUGIN_JQ <<'JQ' || :
+def plugin_install($n; $pwds):
+  def under($p): ($p | type) == "string" and $p != "" and any($pwds[]; . == $p or startswith(($p | rtrimstr("/")) + "/"));
+  [.plugins // {} | objects | to_entries[] | select(.key | startswith($n + "@")) | .value | arrays | .[]
+    | objects | select((.installPath // "") != "")] as $all
+  | ([$all[] | select(.scope == "user")] | sort_by(.lastUpdated // "") | last)
+    // ([$all[] | select(.scope != "user" and under(.projectPath))] | sort_by([(.projectPath | length), (.lastUpdated // "")]) | last)
+  | if . != null then {kind: "install", path: .installPath}
+    else [$all[] | .projectPath | strings | select(. != "")] | unique
+      | if length > 0 then {kind: "project", paths: join(", ")} else {kind: "none"} end end;
+JQ
+
+# config_path PATH: a path of the user config's, ~ being the home folder and a relative one in the config's folder.
+# shellcheck disable=SC2088
+config_path() { case $1 in /*) echo "$1" ;; "~") echo "$HOME" ;; "~/"*) echo "$HOME/${1#\~/}" ;; *) echo "$USER_DIR/${1#./}" ;; esac; }
+
+# config_team: TEAM_DIR, the team's folder (empty for none), and TEAM_PROBLEM when a team is named but not found;
+# TEAM_NAME, the team as named, and TEAM_PATH, the folder a team named as a path would be, found or not.
+# shellcheck disable=SC2088
+config_team() {
+  local t=${TICKET_TEAM:-} kind="" name value
+  TEAM_DIR="" TEAM_PROBLEM="" TEAM_NAME=$t TEAM_PATH=""
+  case $t in
+    /*) TEAM_DIR=$t ;;
+    "~/"*) TEAM_DIR=$HOME/${t#\~/} ;;
+    */*) TEAM_PROBLEM="TICKET_TEAM: $t is a relative path; give an absolute path or a plugin's name"; return 0 ;;
+  esac
+  if [[ -z $TEAM_DIR ]]; then
+    [[ -n $t || -f $CONFIG_FILE ]] || return 0
+    local ufile=/dev/null pass claude=""
+    [[ ! -f $CONFIG_FILE ]] || ufile=$CONFIG_FILE
+    # The plugins are in Claude Code's folder, which the user config may name: a second pass looks there.
+    for pass in 1 2; do
+      local pfile=/dev/null
+      [[ ! -f $PLUGINS_FILE ]] || pfile=$PLUGINS_FILE
+      IFS=$'\037' read -r kind name value claude < <(jq -n -r --arg env "$t" --arg pwd "$PWD" --arg pwdp "$(pwd -P)" \
+        --rawfile u "$ufile" --rawfile p "$pfile" "$PLUGIN_JQ"'
+        ($u | try (fromjson | objects) catch {}) as $c
+        | (if $env != "" then $env else $c.team end) as $team
+        | if $team == null or $team == "" then ["none", ""]
+          elif ($team | type) != "string" then ["type", ($team | tojson)]
+          elif $team | contains("/") then ["path", $team]
+          elif $p == "" then ["nofile", $team]
+          else ($p | try fromjson catch null) as $j
+            | if ($j | type) != "object" then ["badfile", $team]
+              else ($j | plugin_install($team; [$pwd, $pwdp])) as $i
+                | if $i.kind == "install" then ["install", $team, $i.path]
+                  elif $i.kind == "project" then ["project", $team, $i.paths] else ["none", $team] end end end
+        | .[2] //= "" | .[3] = (($c.claude_dir | strings) // "") | join("\u001f")')
+      [[ $pass == 1 && -n $claude && -z ${CLAUDE_CONFIG_DIR:-} && -z ${TICKET_PLUGINS_FILE:-} ]] || break
+      CLAUDE_DIR=$(config_path "$claude")
+      [[ $PLUGINS_FILE != "$CLAUDE_DIR/plugins/installed_plugins.json" ]] || break
+      PLUGINS_FILE=$CLAUDE_DIR/plugins/installed_plugins.json
+      case $kind in install|project|nofile|badfile|none) [[ -n $name ]] || break ;; *) break ;; esac
+    done
+    [[ -n $t ]] || TEAM_NAME=$name
+    local missing="team: $name is neither a folder nor an installed plugin"
+    case $kind in
+      type) TEAM_PROBLEM="team: $name must be a string"; return 0 ;;
+      path) TEAM_DIR=$(config_path "$name") ;;
+      install) TEAM_DIR=$value ;;
+      project) TEAM_PROBLEM="$missing (only a project-scope install, for $value)"; return 0 ;;
+      nofile) TEAM_PROBLEM="$missing (there is no $PLUGINS_FILE)"; return 0 ;;
+      badfile) TEAM_PROBLEM="$missing (cannot read $PLUGINS_FILE)"; return 0 ;;
+      none) [[ -z $name ]] || TEAM_PROBLEM=$missing; return 0 ;;
+      *) TEAM_PROBLEM="team: cannot tell which team ${t:-the user config} names"; return 0 ;;
+    esac
+  fi
+  [[ $kind == install ]] || TEAM_PATH=$TEAM_DIR
+  if [[ ! -d $TEAM_DIR ]]; then TEAM_PROBLEM="team: $TEAM_DIR is not a folder"; TEAM_DIR=""
+  elif [[ ! -f $TEAM_DIR/team.json ]]; then TEAM_PROBLEM="team: $TEAM_DIR has no team.json"; TEAM_DIR=""; fi
+}
+
+# The config's checks and its resolution, in one jq pass over the defaults ($d) and the raw team and user files. Each
+# layer must be a JSON object of this schema, or every command stops (STOPS). The merged config's types are checked
+# against the defaults': a string key takes a number or true/false as a string and null as "", while anything else
+# where a string or an object belongs is a load problem (LOAD_PROBLEMS), as are a dev env name that cannot name its
+# files, an empty folder, and a relative adapter or reference with no team folder to resolve it against; every
+# command but help, config --files and config --check stops on one. CHECK_PROBLEMS are what only config --check
+# reports. It prints the shell assignments of all of these and of the values the commands use.
+IFS= read -r -d '' CONFIG_JQ <<'JQ' || :
+def tname: if type == "array" then "list" else type end;
+def article: if . == "object" then "an object" else "a \(.)" end;
+def show: tojson | if length > 60 then .[:57] + "..." else . end;
+def dotted: map(tostring) | join(".");
+def at($p): reduce $p[] as $k (.; if type == "object" then .[$k] else null end);
+def tilde: if type == "string" and startswith("~/") then $home + .[1:] else . end;
+def layer($raw; $name):
+  if $raw == null then {v: {}}
+  else ($raw | try {v: fromjson} catch {stop: "\($name) is not JSON"})
+    | if .stop then .
+      elif (.v | type) != "object" then {stop: "\($name) is not a JSON object"}
+      elif (.v | has("schema") | not) or .v.schema == $schema then .
+      elif (.v.schema | type) == "number" and .v.schema > $schema then
+        {stop: "\($name) is schema \(.v.schema), newer than this tool reads (\($schema)): update the ticket plugin"}
+      else {stop: "\($name): schema \(.v.schema | show) must be the number \($schema)"} end end;
+def lists: [["jira", "merged_statuses"], ["space", "local_files"], ["order"], ["review", "heavy"], ["review", "code_rules"],
+  ["review", "extra_code_rules"], ["references"], ["user_references"]];
+def string_maps: [["space", "links"], ["tools"]];
+def shell_keys: [["claude_dir"], ["tickets_dir"], ["src_dir"], ["spaces_dir"], ["clone_base"], ["branch_prefix"], ["docs_dir"], ["session_dir"],
+  ["dev_env", "name"], ["obsidian_board"], ["jira", "browse"], ["space", "docs"], ["space", "captures"], ["brief_ref"],
+  ["go", "common_repo"], ["qa_env", "adapter"], ["workbench", "cli"], ["workbench", "url"], ["github_org"]];
+def folders: ["tickets_dir", "src_dir", "spaces_dir", "docs_dir", "session_dir"];
+# typed($m): each key the defaults have, under parents that are objects in $m, with the type it wants and $m's value.
+def typed($m): ($d | [paths | select(all(.[]; type == "string"))]) as $ps
+  | $ps[] as $p
+  | select(all(range(1; $p | length) as $i | $p[:$i]; . as $q | $m | at($q) | type == "object"))
+  | {p: $p, want: ($d | getpath($p) | tname), v: ($m | at($p))};
+def type_problem:
+  if .p | IN(lists[]) then
+    if (.v | type) == "array" and all(.v[]; type == "string") then empty
+    else .msg = "\(.p | dotted): must be a list of \(if .p[-1] | endswith("references") then "file paths" else "strings" end)" end
+  elif .want == "string" and (.v == null or (.v | type) == "number" or (.v | type) == "boolean") then
+    (if (.v | type) == "number" or (.v | type) == "boolean" then .msg = "\(.p | dotted): \(.v | show) must be a string" else empty end)
+  elif (.v | tname) == .want or (.p == ["dev_env"] and .v == null) then empty
+  else .msg = "\(.p | dotted): \(.v | show) must be \(.want | article)"
+    | .fatal = (.want == "object" or (.p | IN(shell_keys[]))) end;
+
+layer(if $has_t == "1" then $traw else null end; $team_file) as $T
+| layer(if $has_u == "1" then $uraw else null end; $user_file) as $U
+| [$T.stop, $U.stop | strings] as $stops
+| if $stops != [] then "STOPS=\($stops | join("\n") | @sh)"
+  else
+  # dev_env null, in the last layer to set it, is no dev env; an object after a null takes the defaults' keys again.
+  ($d * $T.v * $U.v | if (.dev_env | type) == "object" then .dev_env = $d.dev_env * .dev_env else . end) as $m
+  # Claude Code's folder: CLAUDE_CONFIG_DIR, else the user config's claude_dir (~ and its folder resolved), else ~/.claude.
+  | ($U.v.claude_dir | if type == "string" and . != "" then
+      (if . == "~" then $home elif startswith("~/") then tilde elif startswith("/") then . else $user_dir + "/" + . end)
+      else "" end) as $claude_user
+  | (if $claude_env != "" then $claude_env elif $claude_user != "" then $claude_user else $home + "/.claude" end) as $claude_dir
+  | [typed($m) | type_problem] as $types
+  # Wrong types made right for what follows: a string from a number or true/false, "" for null, and the default for
+  # an object, or for a string key the commands read, that isn't one.
+  | (reduce typed($m) as $k ($m;
+      if ($k.v | tname) == $k.want then .
+      elif $k.want == "string" and (($k.v | type) == "number" or ($k.v | type) == "boolean") then setpath($k.p; $k.v | tostring)
+      elif $k.want == "string" and $k.v == null then setpath($k.p; "")
+      elif $k.p == ["dev_env"] and $k.v == null then .
+      elif $k.want == "object" or ($k.p | IN(shell_keys[])) then setpath($k.p; $d | getpath($k.p))
+      else . end)) as $n
+  | $n
+  | if $e_root != "" then .tickets_dir = $e_root else . end
+  | if $e_src != "" then .src_dir = $e_src | .spaces_dir = "{src_dir}/ws" else . end
+  | if $e_clone != "__unset__" then .clone_base = $e_clone else . end
+  | if $e_prefix != "" then .branch_prefix = $e_prefix else . end
+  | if $e_jira != "" then .jira.browse = $e_jira else . end
+  | if $e_wb != "" then .workbench.cli = $e_wb else . end
+  | def fill($c): if type == "string" then
+        gsub("\\{src_dir\\}"; $c.src_dir) | gsub("\\{tickets_dir\\}"; $c.tickets_dir) | gsub("\\{team_dir\\}"; $team_dir)
+        | gsub("\\{plugins\\}"; $claude_dir + "/plugins/cache") | tilde
+      else . end;
+    .src_dir |= tilde | .tickets_dir |= (gsub("\\{claude_dir\\}"; $claude_dir) | tilde)
+  | . as $c | .spaces_dir |= fill($c) | .docs_dir |= fill($c) | .session_dir |= fill($c)
+  | . as $c | .brief_ref |= gsub("\\{docs_dir\\}"; $c.docs_dir)
+  | .node_bin |= fill($c) | .obsidian_board |= fill($c) | .workbench.cli |= fill($c)
+  | .review.style_guide |= fill($c)
+  | .space.links |= with_entries(.value |= fill($c))
+  # A relative adapter or reference is in the team folder; with no team, it is nowhere.
+  | def team_path($key): tilde | if startswith("/") then {v: .} elif $team_dir != "" then {v: ($team_dir + "/" + .)}
+      else {p: "\($key): \(show) is relative, and there is no team folder to resolve it against"} end;
+    (.qa_env.adapter | if . == "" then {v: ""} else team_path("qa_env.adapter") end) as $a
+  | [.references | arrays | .[] | strings | team_path("references")] as $refs
+  | .qa_env.adapter = ($a.v // "")
+  | .references |= (if type == "array" then [.[] | if type == "string" then team_path("references").v // empty else . end] else . end)
+  | .user_references |= (if type == "array" then map(if type != "string" or startswith("/") then . elif startswith("~/") then tilde
+      else $user_dir + "/" + . end) else . end)
+  | .team_dir = $team_dir | .claude_dir = $claude_dir
+  | (.dev_env | if . == null then "" else .name end) as $dev
+  | ($m | at(["dev_env", "name"])) as $raw_dev
+  | ([$types[] | select(.fatal) | .msg]
+    + (if .dev_env == null or (.dev_env.name | test("^[a-z][a-z0-9]*$")) then [] else
+        ["dev_env.name: \($raw_dev | show) must be lowercase letters and digits, starting with a letter"] end)
+    + [folders[] as $f | select(.[$f] == "") | "\($f): \($m | at([$f]) | show) must name a folder"]
+    + [$a.p // empty] + [$refs[] | .p // empty]) as $load
+  | ([$types[] | select(.fatal | not) | .msg]
+    + [string_maps[] as $s | ($m | at($s)) as $o | select(($o | type) == "object")
+        | $o | to_entries[] | select(.value | type != "string") | "\($s | dotted).\(.key): \(.value | show) must be a string"]
+    + (if $dev | IN($commands[]) then
+        ["dev_env.name: \(.dev_env.name | tojson) is a ticket command already, so ticket \(.dev_env.name) cannot show the dev env; ticket devenv does"]
+       else [] end)
+    + (if (($m.branch_prefix | type) == "string" or $e_prefix != "") and .branch_prefix != "" and (.branch_prefix | endswith("/") | not) then
+        ["branch_prefix: \(.branch_prefix | tojson) should end in /"] else [] end)
+    + (if ($m | at(["qa_env", "default"]) | type) == "string" and (.qa_env.default | IN("none", "sandbox", "dev") | not) then
+        ["qa_env.default: \(.qa_env.default | tojson) is none of none, sandbox, dev"] else [] end)
+    + (if .qa_env.default == "sandbox" and .qa_env.adapter == "" and $a.p == null then
+        ["qa_env.default is sandbox but qa_env.adapter names no adapter"] else [] end)
+    + [.repos | objects | to_entries[] | .key as $r | .value
+        | if type != "object" then "repos.\($r): \(show) must be an object"
+          elif (.checks // [] | type) != "array" then "repos.\($r).checks: \(.checks | show) must be a list"
+          else .checks // [] | .[]
+            | if type != "object" then "repos.\($r).checks: \(show) must be an object"
+              else (if (.stage | IN("gate", "lint", "test")) then empty
+                  else "repos.\($r).checks: \(.name // "?") has stage \(.stage | tojson), none of gate, lint, test" end),
+                (if (.run // "") == "" then "repos.\($r).checks: \(.name // "?") has nothing to run" else empty end),
+                (if has("timeout") and ((.timeout | type) != "number" or .timeout <= 0 or .timeout != (.timeout | floor)) then
+                  "repos.\($r).checks: \(.name // "?") has timeout \(.timeout | tojson), not a whole number of seconds above 0"
+                 else empty end) end end]) as $check
+  | @sh "ROOT=\(.tickets_dir) SRC=\(.src_dir) WS=\(.spaces_dir) CLONE_BASE=\(.clone_base) BRANCH_PREFIX=\(.branch_prefix)
+  DOCS_DIR=\(.docs_dir) SESSION_DIR=\(.session_dir) DEV=\($dev) VAULT_BOARD=\(.obsidian_board) JIRA=\(.jira.browse)
+  SPACE_DOCS=\(.space.docs) SPACE_CAPTURES=\(.space.captures) BRIEF_REF=\(.brief_ref) GO_COMMON=\(.go.common_repo)
+  QA_ADAPTER=\(.qa_env.adapter) WORKBENCH_CLI=\(.workbench.cli) WORKBENCH_URL=\(.workbench.url) GITHUB_ORG=\(.github_org)
+  DEV_HEADER=\(if $dev == "" then "" else ($dev | ascii_upcase) + "\t" end) CLAUDE_DIR=\($claude_dir)
+  CLAUDE_DIR_SET=\(if $claude_env != "" then "CLAUDE_CONFIG_DIR" elif $claude_user != "" then "claude_dir" else "" end)",
+    # The merged statuses as jq literals, for the board's refresh: "Ready to Ship","Released".
+    "JIRA_MERGED_STATUSES=\([.jira.merged_statuses | arrays | .[] | strings | tojson] | join(",") | @sh)",
+    # The space's local files as one ERE: an entry ending in / is a folder, any other a file, matched whole.
+    "LOCAL_FILES_RE=\([.space.local_files | arrays | .[] | strings | gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)")
+      | if endswith("/") then "^" + . else "^" + . + "$" end] | if length == 0 then "^$" else join("|") end | @sh)",
+    "LOAD_PROBLEMS=\($load | join("\n") | @sh)", "CHECK_PROBLEMS=\($check | join("\n") | @sh)", "CONFIG_JSON=\(tojson | @sh)"
+  end
+JQ
+
+# TICKET_WTG, when set, is the only wtg run: a stand-in that isn't there never falls back to the real one.
+wtg_bin() {
+  if [[ -n ${TICKET_WTG:-} ]]; then
+    [[ -x $TICKET_WTG ]] || { echo "ticket: TICKET_WTG=$TICKET_WTG is not executable" >&2; return 1; }
+    echo "$TICKET_WTG"; return 0
+  fi
+  command -v wtg 2>/dev/null || { [[ -x $HOME/go/bin/wtg ]] && echo "$HOME/go/bin/wtg"; }
+}
+
+# config_files_json PROBLEM: the files the config comes from, as JSON, for Workbench to stamp (config --files --json):
+# a change to any of them can change the merged config. git's global config gives branch_prefix when no layer does.
+config_files_json() {
+  local wtg conf="" user=$CONFIG_FILE
+  [[ $user == /* ]] || user=$USER_DIR/${CONFIG_FILE##*/}
+  wtg=$(wtg_bin 2>/dev/null) && [[ -n $wtg ]] && conf=$("$wtg" config path 2>/dev/null)
+  jq -n --arg user "$user" --arg team "$TEAM_NAME" --arg team_dir "${TEAM_DIR:-$TEAM_PATH}" --arg plugins "$PLUGINS_FILE" \
+    --arg claude_dir "$CLAUDE_DIR" --arg wtg "$conf" --arg problem "$1" --arg from_git "${BRANCH_FROM_GIT:-}" \
+    --arg git_global "${GIT_CONFIG_GLOBAL:-}" --arg home "$HOME" --arg xdg "${XDG_CONFIG_HOME:-$HOME/.config}" \
+    --argjson user_exists "$([[ -f $CONFIG_FILE ]] && echo true || echo false)" '
+    def text: if . == "" then null else . end;
+    {user: $user, user_exists: $user_exists, team: ($team | text), team_dir: ($team_dir | text),
+     team_json: ($team_dir | text | if . == null then null else . + "/team.json" end), plugins: $plugins,
+     claude_dir: $claude_dir, wtg_config: ($wtg | text),
+     git_config: (if $from_git == "" then [] elif $git_global != "" then [$git_global]
+       else [$home + "/.gitconfig", $xdg + "/git/config"] end),
+     problem: ($problem | text)}'
+}
+
+# tell_problems LINES: each line on stderr as the tool's.
+tell_problems() { sed 's/^/ticket: /' <<<"$1" >&2; }
+
+# config_load: the config's values, CONFIG_JSON (the merged and resolved config) and its problems. A file that
+# isn't a JSON object of this schema stops every command; a load problem stops all but help, config --files and
+# config --check, which show it (CONFIG_LENIENT).
+config_load() {
+  local out tfile=/dev/null ufile=/dev/null has_u=""
+  # The user's references are theirs, beside the user config: a relative one is in its folder.
+  USER_DIR=${CONFIG_FILE%/*}
+  case $CONFIG_FILE in */*) ;; *) USER_DIR=. ;; esac
+  case $USER_DIR in /*) ;; .) USER_DIR=$PWD ;; "") USER_DIR=/ ;; *) USER_DIR=$PWD/${USER_DIR#./} ;; esac
+  config_team
+  [[ -z $TEAM_DIR ]] || tfile=$TEAM_DIR/team.json
+  [[ ! -f $CONFIG_FILE ]] || { ufile=$CONFIG_FILE has_u=1; }
+  out=$(jq -n -r --argjson d "$CONFIG_DEFAULTS" --argjson schema "$CONFIG_SCHEMA" --argjson commands "$COMMANDS" \
+    --arg has_t "${TEAM_DIR:+1}" --rawfile traw "$tfile" --arg team_file "$TEAM_DIR/team.json" \
+    --arg has_u "$has_u" --rawfile uraw "$ufile" --arg user_file "$CONFIG_FILE" \
+    --arg home "$HOME" --arg claude_env "${CLAUDE_CONFIG_DIR:-}" --arg team_dir "$TEAM_DIR" --arg user_dir "$USER_DIR" \
+    --arg e_root "${TICKET_ROOT:-}" --arg e_src "${TICKET_SRC:-}" --arg e_clone "${TICKET_CLONE_BASE-__unset__}" \
+    --arg e_prefix "${TICKET_BRANCH_PREFIX:-}" --arg e_jira "${TICKET_JIRA:-}" --arg e_wb "${TICKET_WORKBENCH:-}" \
+    "$CONFIG_JQ" 2>&1) || { echo "ticket: could not read the config: $out" >&2; exit 1; }
+  STOPS="" LOAD_PROBLEMS="" CHECK_PROBLEMS=""
+  eval "$out" || { echo "ticket: could not read the config" >&2; exit 1; }
+  if [[ -n $STOPS ]]; then
+    [[ -z $CONFIG_FILES_JSON ]] || { config_files_json "$STOPS"; exit 0; }
+    tell_problems "$STOPS"; exit 1
+  fi
+  [[ -z $TEAM_PROBLEM ]] || LOAD_PROBLEMS=$TEAM_PROBLEM${LOAD_PROBLEMS:+$'\n'$LOAD_PROBLEMS}
+  [[ -z $LOAD_PROBLEMS || -n $CONFIG_LENIENT ]] || { tell_problems "$LOAD_PROBLEMS"; exit 1; }
+  # With no branch_prefix, a branch is the user's GitHub login's, or their login's, as CONFIG_JSON says too (cfg).
+  BRANCH_FROM_GIT=""
+  if [[ -z $BRANCH_PREFIX ]]; then
+    BRANCH_FROM_GIT=1 BRANCH_PREFIX=$(git config --global github.user 2>/dev/null); BRANCH_PREFIX=${BRANCH_PREFIX:-${USER:-me}}/
+  fi
+  # A team found by a plugin lookup read this file; Workbench stamps it.
+  PLUGINS_FILE=${TICKET_PLUGINS_FILE:-$CLAUDE_DIR/plugins/installed_plugins.json}
+}
+
+# cfg KEY: one value of the config: a string as it is, an array one item a line, an object as JSON, null or a
+# missing key nothing, but null for an object the config holds none of (dev_env: null).
+cfg() {
+  jq -r --arg k "$1" --arg bp "$BRANCH_PREFIX" --argjson d "$CONFIG_DEFAULTS" '.branch_prefix = $bp | ($k | split(".")) as $p
+    | getpath($p) | if . == null then (if ($d | try getpath($p) catch null | type) == "object" then "null" else empty end)
+      elif type == "array" then .[] | (if type == "string" then . else tojson end) elif type == "object" then tojson else tostring end' <<<"$CONFIG_JSON"
+}
+
+# help, config --files and config --check run on a config with a load problem, to show it.
+CONFIG_LENIENT="" CONFIG_FILES_JSON=""
+[[ -n ${TICKET_LIB:-} ]] || case ${1:-}:${2:-} in :|help:*|-h:*|--help:*|config:--files|config:--check) CONFIG_LENIENT=1 ;; esac
+[[ -z $CONFIG_LENIENT || ${1:-}:${2:-}:${3:-} != config:--files:--json ]] || CONFIG_FILES_JSON=1
+config_load
+SESSIONS=$ROOT/sessions
+STATE=$ROOT/.state
+LOCK=$ROOT/$DEV.lock
+QUEUE=$ROOT/$DEV.queue
+DEV_FILE=$ROOT/$DEV.json
+UNTRACKED=$ROOT/.jira-untracked.json
+LOCK_TTL_MIN=${TICKET_LOCK_TTL_MIN:-90}
+# The lock handed to the first waiter waits GRANT_MIN minutes for it to confirm, or GRANT_IDLE_MIN for a waiter
+# whose wait isn't running but whose ticket has a live Claude session, for that session to hear of it (Workbench
+# tells it) and take it up. A waiter is woken as soon as the lock or the line changes (WAKE), and when the lock it
+# waits behind runs out, and otherwise polls every LOCK_HEARTBEAT_S seconds, whole, to show it is alive; one that
+# hasn't polled for QUEUE_GRACE_S has died, unless its ticket has a live Claude session. The holder a revoke
+# queues again keeps its place for REVOKE_KEEP_MIN minutes without polling, for its session to hear of the revoke
+# and wait again, and is handed the lock in its turn for GRANT_MIN, as the revoke's notice already has its session
+# wait again. lock --wait forever gives up after WAIT_CAP_S.
+GRANT_MIN=${TICKET_LOCK_GRANT_MIN:-5}
+GRANT_IDLE_MIN=${TICKET_LOCK_GRANT_IDLE_MIN:-15}
+LOCK_HEARTBEAT_S=${TICKET_LOCK_HEARTBEAT_S:-60}
+QUEUE_GRACE_S=${TICKET_QUEUE_GRACE_S:-180}
+REVOKE_KEEP_MIN=${TICKET_REVOKE_KEEP_MIN:-60}
+WAIT_CAP_S=${TICKET_LOCK_WAIT_CAP_S:-$(( 12 * 60 * 60 ))}
+# Claude Code's registry of its running sessions: a <pid>.json each, naming its sessionId, cwd and procStart.
+CLAUDE_SESSIONS=${TICKET_CLAUDE_SESSIONS:-$CLAUDE_DIR/sessions}
+# Work with no Jira ticket is keyed nt-<slug>; its brief, <docs_dir>/<key>-brief.md, stands in for the issue.
+NO_TICKET_PREFIX=nt- BRIEF_SUFFIX=-brief.md
+# A ticket's docs, its plans, QA reports, hand-off and review rounds, live in its space, in <space.docs>/ beside the
+# worktrees, and its QA captures in <space.docs>/<space.captures>/; clean removes them with the space. A ticket
+# without a space, or started before docs moved there, keeps them in DOCS_DIR. An nt- item's brief stays in
+# DOCS_DIR, as it outlives the space: Workbench writes it before the space exists, and it waits there in To Do once
+# clean --reset took the space; a plain clean, of a finished item, removes it too.
+# review=partial: Workbench approved part of the change, whose draft PRs cover that part only, so the ticket
+# stays in review. A status that means the whole change was approved clears it.
+REVIEW_PARTIAL=partial
+APPROVED_STATUSES='"pr-open","in-review","merged","done"'
+# The working lanes: a ticket taken up, neither waiting in To Do or Parked nor finished.
+WORKING_STATUSES='"research","implementing","verifying","awaiting-review","pr-open","in-review"'
+mkdir -p "$SESSIONS" "$ROOT/archive"
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+today() { date +%Y-%m-%d; }
+die() { echo "ticket: $*" >&2; exit 1; }
+# self_path: this tool's own path, which its QA env adapter sources (TICKET_CLI).
+self_path() { local d; d=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) && echo "$d/$(basename "${BASH_SOURCE[0]}")"; }
+# qa_adapter COMMAND ARGS...: the team's QA env adapter (qa_env.adapter) runs the command in this process's place,
+# with TICKET_CLI naming this tool: sandbox and sandboxes are the adapter's, as an ephemeral env is the team's own.
+qa_adapter() {
+  [[ -n $QA_ADAPTER ]] || die "this team has no QA env adapter (qa_env.adapter)"
+  [[ -x $QA_ADAPTER ]] || die "the QA env adapter $QA_ADAPTER is not executable (qa_env.adapter)"
+  TICKET_CLI=$(self_path) || die "cannot tell where this tool is, which the QA env adapter needs"
+  export TICKET_CLI
+  exec "$QA_ADAPTER" "$@"
+}
+file() { echo "$ROOT/$1.json"; }
+# need_dev: stops a command of the dev env's when the config has none (dev_env: null).
+need_dev() { [[ -n $DEV ]] || die "this config has no dev env"; }
+# A key, as Workbench's ticketKeyRe takes one: a Jira key, or nt-<slug>, never a path. It names the ticket's
+# files beside the ledger and its space in spaces_dir, which clean removes, so ../api must never be one.
+KEY_RE='^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'
+valid_key() { [[ $1 =~ $KEY_RE ]] || die "bad key $1: letters, digits, - and _, from a letter or digit, 64 at most"; }
+require() { valid_key "$1"; [[ -f "$(file "$1")" ]] || die "unknown ticket $1 (run: ticket start $1)"; same_key "$1"; }
+# APFS is case-insensitive: k-1.json would open K-1's ledger, and wtg's k-1.yaml K-1's space.
+same_key() { local k; k=$(jq -r .key "$(file "$1")"); [[ $k == "$1" ]] || die "unknown ticket $1; the ledger has $k (keys are case-sensitive)"; }
+need() { [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"; }
+save() { printf '%s\n' "$2" >"$1"; }
+
+# Ticket files only: the dev env's <name>.json, the lock, its queue and dot-files (Jira untracked list) live beside them. Paths may contain spaces.
+TICKET_FILES=()
+load_tickets() {
+  TICKET_FILES=()
+  local f
+  while IFS= read -r f; do TICKET_FILES+=("$f"); done < <(find "$ROOT" -maxdepth 1 -name '*.json' ! -name "$DEV.json" ! -name '.*' | sort)
+}
+
+# tildify path: the path with the home folder as ~, as help shows paths.
+# shellcheck disable=SC2088
+tildify() { if [[ $1 == "$HOME"/* ]]; then echo "~/${1#"$HOME"/}"; else echo "$1"; fi; }
+
+usage() {
+  local src docs brief clone gowork devenv
+  # With no dev env, the lines of its commands speak of the dev env.
+  local DEV=${DEV:-dev env}
+  src=$(tildify "$SRC") docs=$(tildify "$DOCS_DIR") brief=${BRIEF_REF//\{key\}/<key>}
+  brief=$(tildify "$brief")
+  if [[ -n $CLONE_BASE ]]; then
+    clone="a REPO with no clone in $src is first cloned there, in full, from the org
+                                                      (${CLONE_BASE%/}/REPO.git), never over a folder already there"
+  else
+    clone="a REPO with no clone in $src is refused: the team sets no clone_base
+                                                      to clone it from"
+  fi
+  if [[ -n $GO_COMMON ]]; then gowork="the GOWORK that builds REPO as CI will: off, its own go.work, or REPO paired with KEY's changed $GO_COMMON"
+  else gowork="the GOWORK that builds REPO as CI will: off, or its own go.work (the team sets no go.common_repo)"; fi
+  if [[ $DEV == "dev env" ]]; then devenv=$(printf '  %-50s  %s' devenv "what is on the dev env, who holds the lock and who waits for it (this config has none)")
+  else devenv=$(printf '  %-50s  %s' "devenv, $DEV" "what is on $DEV, who holds the lock and who waits for it"); fi
+  cat <<EOF
+usage: ticket <command> [args]
+
+  start KEY [--title T] [--session ID] [--jira URL]   create the ledger entry (idempotent) and register the session
+                                                      (ID, else CLAUDE_CODE_SESSION_ID: the Claude session running it); a session
+                                                      taking up a todo ticket starts it, today, at research
+  set KEY FIELD VALUE                                 set status|title|notes|next|review (status also stamps completed, and
+                                                      started, today, as it takes a todo ticket up to a working lane);
+                                                      status todo, refused while the ticket is finished, records a PR that
+                                                      may be open, or still has its space, a worktree or a session registered,
+                                                      empties repos, sessions and next
+  repo KEY REPO [--branch B] [--worktree P] [--pr URL] [--commit SHA]
+  space KEY REPO... [--base REF]                      create or grow KEY's wtg space; new branches start at a fresh origin/main (or REF);
+                                                      $clone
+  gowork KEY REPO                                     $gowork
+  clean KEY [--reset] [--dry-run] [--force]           remove a merged ticket's space or worktrees and its merged branches;
+                                                      the space goes with its $SPACE_DOCS/, the ticket's docs and QA captures,
+                                                      which nothing backs up, and an nt- item's brief with them; a place
+                                                      the user parked it in, in the $DEV queue, goes too;
+                                                      --reset, for a ticket going back to To Do in any status, also deletes
+                                                      its unmerged branches (never origin's, nor another ticket's),
+                                                      releases its $DEV lock to the first waiter and takes it out of the $DEV
+                                                      queue, and keeps an nt- item's brief in $docs; it refuses a
+                                                      finished ticket, or one recording a PR that may be open, unless --force;
+                                                      --force discards what blocks it, backed up under .backups/ first
+  deploy KEY APP [APP...]                             record that KEY's build of APP is on $DEV
+$devenv
+EOF
+  local qa_help=""
+  if [[ -n $QA_ADAPTER && -x $QA_ADAPTER ]] && qa_help=$(TICKET_CLI=$(self_path) "$QA_ADAPTER" help 2>/dev/null) && [[ -n $qa_help ]]; then
+    printf '%s\n' "$qa_help"
+  else
+    local qa="which this team has none of"; [[ -z $QA_ADAPTER ]] || qa="$(tildify "$QA_ADAPTER") here, whose help didn't run"
+    cat <<EOF
+  sandbox KEY COMMAND...                              the ticket's own ephemeral QA env, through the team's adapter
+                                                      (qa_env.adapter), $qa
+  sandboxes                                           every ticket's QA env, through the same adapter
+EOF
+  fi
+  cat <<EOF
+  lock KEY [--reason R] [--wait SECS|forever] [--ttl MIN]
+                                                      take the $DEV lock if it is free and nobody waits for it; --wait queues
+                                                      for it, first come, first served, and gives up after SECS (forever:
+                                                      12 hours), keeping the place for a while, and for as long as a Claude
+                                                      session of the ticket lives; re-running as the holder extends it, or
+                                                      takes up the lock handed to it; a parked ticket never takes it, and
+                                                      its --wait waits on, parked, until the user resumes it
+  lock revoke KEY [--to back|front|POS|none|parked]   take the lock from its holder KEY: it goes to the first waiter, and KEY
+                                                      queues again (at the back by default), its place kept for an hour
+                                                      for its session to wait again; none, for a holder whose session is
+                                                      gone, leaves it out of the queue; parked parks it there
+  unlock KEY [--force]                                release the $DEV lock; it goes straight to the first waiter, to take
+                                                      up within 5 minutes (15 when its wait isn't running) or pass on
+  queue [--json]                                      who holds the $DEV lock and who waits for it, in order, then who is parked
+  queue move KEY POS                                  move a waiter to place POS (1 is next); one passed over is back in line;
+                                                      a parked one has no place to move until resumed
+  queue park KEY                                      park a waiter: it waits apart from the line, never handed the lock nor
+                                                      dropped, while the others take their turns, until resumed or removed;
+                                                      the ticket the lock is being handed to hands it on to the next first
+  queue resume KEY [--to back|front|POS]              put a parked waiter back in line, at the back by default, as a waiter
+                                                      again; a free lock then goes to the first waiter
+  queue remove KEY                                    take a waiter, parked or not, out of the queue; its wait ends
+  queue settle                                        pass a lock that ran out, or a hand-over that lapsed, to the first
+                                                      waiter, as every change to the lock or the queue does first
+                                                      (Workbench runs it while no waiter polls)
+  touch SESSION                                       stamp last_active for the session's ticket (hook)
+  session [SESSION]                                   print the ticket key registered for a session (CLAUDE_CODE_SESSION_ID by default)
+  board [--refresh] [--days N] [--obsidian] [--json]  the kanban board; --refresh pulls GitHub PR state and Jira status
+  ls                                                  one line per ticket, including old ones
+  archive KEY                                         move a finished ticket, or one back in Jira's To Do, out of the board
+  config [KEY|--files [--json]|--check]               the merged config (defaults, team, user), one value of it, its files, or a check
+
+status values: todo research implementing verifying awaiting-review pr-open in-review merged done parked
+review values: partial (part of the change approved: board --refresh leaves the status alone while PRs are open) or "";
+               status pr-open, in-review, merged or done clears it
+keys: a Jira key, or nt-<slug> for work with no Jira ticket, whose --jira defaults to its brief ($brief);
+      letters, digits, - and _, from a letter or digit, 64 at most
+EOF
+}
+
+# warn_dev_split: a warning for each other dev env whose lock or queue the ledger holds, as one left by a config
+# that named the dev env otherwise: its holder and waiters aren't this one's.
+warn_dev_split() {
+  local f name seen=" "
+  [[ -n $DEV ]] || return 0
+  for f in "$ROOT"/*.lock "$ROOT"/*.queue; do
+    [[ -f $f ]] || continue
+    name=${f##*/}; name=${name%.*}
+    [[ $name != "$DEV" && $name =~ ^[a-z][a-z0-9]*$ && $seen != *" $name "* ]] || continue
+    seen+="$name "
+    echo "ticket: the ledger holds $name's ${f##*.}; this config's dev env is $DEV" >&2
+  done
+}
+
+session_of() { [[ -f "$SESSIONS/$1" ]] && head -1 "$SESSIONS/$1" | tr -d '[:space:]'; }
+
+cmd_start() {
+  # The session is the Claude session running the command, as Claude Code tells its tools (CLAUDE_CODE_SESSION_ID),
+  # unless --session names another; any id is taken as it is.
+  local key=$1; shift; valid_key "$key"; local title="" session=${CLAUDE_CODE_SESSION_ID:-} jira=${JIRA:+$JIRA/$key} tmp f
+  [[ $key == "$NO_TICKET_PREFIX"* ]] && jira=${BRIEF_REF//\{key\}/$key}
+  while [[ $# -gt 0 ]]; do case $1 in
+    --title) need "$@"; title=$2; shift 2 ;; --session) need "$@"; session=$2; shift 2 ;; --jira) need "$@"; jira=$2; shift 2 ;; *) die "unknown option $1" ;;
+  esac; done
+  f=$(file "$key")
+  [[ -f "$f" ]] && same_key "$key"
+  if [[ ! -f "$f" ]]; then
+    jq -n --arg key "$key" --arg title "$title" --arg jira "$jira" --arg now "$(now)" --arg day "$(today)" \
+      '{key:$key,title:$title,jira:$jira,status:"research",started:$day,updated:$now,completed:null,next:"",notes:"",repos:{},sessions:{},deploy:{}}' >"$f"
+  elif [[ -n "$title" ]]; then
+    tmp=$(jq --arg t "$title" --arg now "$(now)" '.title=$t | .updated=$now' "$f") && save "$f" "$tmp"
+  fi
+  if [[ -n "$session" ]]; then
+    echo "$key" >"$SESSIONS/$session"
+    # A session belongs to one ticket at a time; drop it from any ticket it was registered to before.
+    load_tickets
+    local other
+    for other in "${TICKET_FILES[@]}"; do
+      [[ "$other" == "$f" ]] && continue
+      if jq -e --arg s "$session" '.sessions[$s]' "$other" >/dev/null 2>&1; then
+        tmp=$(jq --arg s "$session" 'del(.sessions[$s])' "$other") && save "$other" "$tmp"
+      fi
+    done
+    # A session taking up a ticket that waits in To Do starts it, today, as ticket start begins at research.
+    tmp=$(jq --arg s "$session" --arg now "$(now)" --arg day "$(today)" \
+      '.sessions[$s]={last_active:$now} | .updated=$now | if .status == "todo" then .status="research" | .started=$day else . end' "$f") && save "$f" "$tmp"
+  fi
+  echo "$key: $(jq -r .status "$f")${session:+ (session $session registered)}"
+}
+
+cmd_set() {
+  local key=$1 field=$2 value=${3-} tmp f; require "$key"; f=$(file "$key")
+  case $field in
+    status|title|notes|next|review) ;;
+    *) die "settable fields: status title notes next review" ;;
+  esac
+  if [[ $field == status ]]; then
+    case $value in todo|research|implementing|verifying|awaiting-review|pr-open|in-review|merged|done|parked) ;; *) die "bad status $value" ;; esac
+  fi
+  if [[ $field == review ]]; then
+    case $value in "$REVIEW_PARTIAL"|"") ;; *) die "bad review $value ($REVIEW_PARTIAL or \"\")" ;; esac
+  fi
+  # todo is not started, or back in the backlog, where the ledger forgets the ticket's repos (with their PRs and
+  # CI), sessions, next step and partial approval: so not for a finished ticket, nor while a PR it records may be
+  # open, and only once clean --reset took its space and worktrees and dropped its session registrations, which
+  # the ticket-check hook goes by.
+  local todo=0 was open left registered; [[ $field == status && $value == todo ]] && todo=1
+  if [[ $todo -eq 1 ]]; then
+    was=$(jq -r .status "$f")
+    case $was in merged|done) die "$key is $was; a finished ticket doesn't go back to To Do" ;; esac
+    open=$(open_prs "$f")
+    [[ -z $open ]] || die "$key records PRs that may be open ($open), which todo would forget; close them first, or refresh"
+    left=$(left_on_disk "$key" | head -1)
+    [[ -z $left ]] || die "$key still has $left on disk; run ticket clean $key --reset first"
+    registered=$(registered_sessions "$key")
+    [[ -z $registered ]] || die "$key still has sessions registered ($registered); run ticket clean $key --reset first"
+  fi
+  # A ticket leaving To Do for a working lane starts today, as one a session takes up does (cmd_start): PR discovery
+  # passes over the PRs of an earlier attempt merged before then.
+  tmp=$(jq --arg k "$field" --arg v "$value" --arg now "$(now)" --arg day "$(today)" --argjson approved "[$APPROVED_STATUSES]" \
+    --argjson working "[$WORKING_STATUSES]" '
+    .status as $was | .[$k]=$v | .updated=$now
+    | if $k=="status" and $was=="todo" and ($v | IN($working[])) then .started=$day else . end
+    | if $k=="status" and ($v=="merged" or $v=="done") and .completed==null then .completed=$day else . end
+    | if $k=="status" and ($v!="merged" and $v!="done") then .completed=null else . end
+    | if ($k=="review" and $v=="") or ($k=="status" and ($v | IN($approved[]))) then del(.review) else . end
+    | if $k=="status" and $v=="todo" then .repos={} | .sessions={} | .next="" | del(.ci) | del(.review) else . end' "$f") && save "$f" "$tmp"
+  echo "$key: $field=$value"
+}
+
+# registered_sessions key: the sessions registered to the ticket, space separated.
+registered_sessions() { grep -l -x "$1" "$SESSIONS"/* 2>/dev/null | xargs -n 1 basename 2>/dev/null | paste -s -d ' ' -; }
+
+# open_prs file: the PRs a ledger entry records that may be open, comma separated: OPEN, or not refreshed since
+# they were recorded, as a partial approval records them.
+open_prs() {
+  jq -r '[(.repos // {})[] | select((.pr // "") != "" and ((.state // "") | IN("MERGED","CLOSED") | not)) | .pr] | join(", ")' "$1"
+}
+
+cmd_repo() {
+  local key=$1 repo=$2 tmp f; shift 2; require "$key"; f=$(file "$key")
+  local args=(--arg r "$repo" --arg now "$(now)"); local expr='.repos[$r] //= {} | .updated=$now'
+  while [[ $# -gt 0 ]]; do case $1 in
+    --branch) need "$@"; args+=(--arg branch "$2"); expr+=' | .repos[$r].branch=$branch'; shift 2 ;;
+    --worktree) need "$@"; args+=(--arg wt "$2"); expr+=' | .repos[$r].worktree=$wt'; shift 2 ;;
+    --pr) need "$@"; args+=(--arg pr "$2"); expr+=' | .repos[$r].pr=$pr'; shift 2 ;;
+    --commit) need "$@"; args+=(--arg c "$2"); expr+=' | .repos[$r].commit=$c'; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac; done
+  tmp=$(jq "${args[@]}" "$expr" "$f") && save "$f" "$tmp"
+  echo "$key: $(jq -c --arg r "$repo" '.repos[$r]' "$f")"
+}
+
+cmd_deploy() {
+  local key=$1 tmp f apps; shift; require "$key"; [[ $# -gt 0 ]] || die "deploy needs at least one app"
+  f=$(file "$key"); apps=$(printf '%s\n' "$@" | jq -R . | jq -sc .)
+  tmp=$(jq --argjson apps "$apps" --arg dev "$DEV" --arg now "$(now)" '.deploy[$dev]={apps:$apps,at:$now} | .updated=$now' "$f") && save "$f" "$tmp"
+  jq -n --arg key "$key" --argjson apps "$apps" --arg now "$(now)" '{ticket:$key,apps:$apps,at:$now}' >"$DEV_FILE"
+  echo "$DEV: $key build of $* recorded"
+}
+
+lock_holder() { [[ -f "$LOCK" ]] && jq -r '.ticket // ""' "$LOCK" 2>/dev/null; }
+in_queue() { [[ -f "$QUEUE" ]] && jq -e --arg k "$1" 'any(.[]?; .ticket? == $k)' "$QUEUE" >/dev/null 2>&1; }
+parked_in_queue() { [[ -f "$QUEUE" ]] && jq -e --arg k "$1" 'any(.[]?; .ticket? == $k and (.parked? // "") != "")' "$QUEUE" >/dev/null 2>&1; }
+
+# The lock is <dev>.lock (LOCK), {ticket, reason, since, expires}, plus granted: true while it waits for the waiter it was
+# handed to, and idle: true beside it when that waiter's wait wasn't running. The tickets waiting for it queue in
+# <dev>.queue (QUEUE), a JSON array of {ticket, reason, since, seen} in the order they get it: since is when the ticket
+# joined, seen its waiter's last poll, kept, on the holder a revoke queued again, until when it keeps its place
+# without polling, ended when its wait ran out or was stopped, passed when the lock handed to it lapsed, until
+# its session runs ticket lock again or the user moves it, and parked when the user parked it, until they resume
+# it. A missing file is a free lock, or an empty queue.
+# - A waiter (lock --wait) joins at the back and polls, refreshing seen, whenever it is woken (WAKE) and at least
+#   every LOCK_HEARTBEAT_S; its wait runs while it polls and hasn't run out. One whose seen is QUEUE_GRACE_S old, that is kept no longer, and whose ticket has no
+#   live Claude session (live_tickets) has died, and is dropped and never handed the lock: a ticket keeps its place
+#   for as long as its session lives, its wait running or not.
+# - The lock is pushed, not raced for: a release, or an expired lock any command finds, hands it straight to the
+#   first waiter for GRANT_MIN minutes, or for GRANT_IDLE_MIN (idle) when its wait isn't running but its ticket has
+#   a live session, which Workbench then tells; the waiter, or that session running ticket lock, confirms by
+#   extending it to the full TTL. A hand-over not confirmed in time passes on, and its ticket goes to the back of
+#   the queue while it has a live session, passed over until its session runs ticket lock again, or the user
+#   moves it. lock without --wait takes the lock only when nobody waits, or the ticket is first. With no waiter
+#   polling, as when every one is kept only by its session, Workbench runs queue settle, which passes on what any
+#   command would.
+# - The user parks a waiter (queue park) to hold it apart while the others use the lock: parked, it is never
+#   handed the lock nor dropped as dead, polling or not, session or not, and the line's places (move, resume,
+#   revoke --to POS, and the views) leave it out. Its polls keep seen fresh but leave it parked, lock without --wait
+#   never takes the lock for it, its --wait waits on, saying so once, and queue move refuses it. Parking the ticket
+#   the lock is being handed to hands the lock on first, and lock revoke --to parked parks the holder it takes the
+#   lock from. queue resume puts it back in line, at the back by default, as a waiter again, and refuses one whose
+#   wait isn't running and whose ticket has no live session, which the line would drop as dead: it stays parked.
+#   queue remove takes it out, and so does any clean of the ticket, a plain one of a finished ticket too, as nothing
+#   else would.
+# - The holder extends its own lock, expired or not, until another ticket has it.
+# - Every change runs inside the claim and replaces the files whole, so a reader never sees one half written.
+#   Waiters still running the CLI from before the queue take only an expired lock, inside the claim's directory
+#   and with noclobber, so a lock handed over stops them; one can still take an expired lock in the moment before
+#   a queued waiter's next poll hands it on. Waiters still running the queue's CLI from before Claude sessions
+#   kept places, until their waits end (an hour at most), drop a waiter kept only by its ticket's session, and
+#   hand a free or expired lock to the first waiter alive by its last poll, passed over or its wait ended, for
+#   GRANT_MIN and never idle, so that Workbench tells it nothing: install while nobody waits. Waiters still running
+#   the CLI from before parking know nothing of it, and hand the lock to a parked waiter or drop it as any other.
+# The claim is the kernel's lock on CLAIM_LOCK (lockf on fd 9), which the kernel gives back however its holder
+# dies, then, under it, the directory CLAIM, the only claim the CLI from before the queue takes, so that it keeps
+# that out too. While a process holds the kernel's lock no other process of this CLI is inside, so a directory
+# still in its way after CLAIM_LEFT_S was left by a process that died inside, and is cleared, with the temp files
+# it left. Taking the claim is retried every CLAIM_RETRY_S (a tenth of a second) for CLAIM_WAIT_S.
+CLAIM=$ROOT/.$DEV-claim CLAIM_LOCK=$ROOT/.$DEV-claim.lock
+CLAIM_RETRY_S=0.1 CLAIM_WAIT_S=10 CLAIM_LEFT_S=3
+# A signal that comes while the claim is being taken or held is held over until it is given back, so that a
+# waiter killed then gives it back first, even when its mkdir had just succeeded. die gives it back too.
+DEV_SIGNAL=""
+claim() {
+  local tries=$(( CLAIM_WAIT_S * 10 )) in_way=0
+  trap 'DEV_SIGNAL=129' HUP; trap 'DEV_SIGNAL=130' INT; trap 'DEV_SIGNAL=143' TERM
+  { exec 9>>"$CLAIM_LOCK"; } 2>/dev/null || { trap - HUP INT TERM; die "cannot open $CLAIM_LOCK"; }
+  while :; do
+    if /usr/bin/lockf -s -t 0 9; then
+      mkdir "$CLAIM" 2>/dev/null && break
+      if (( ++in_way >= CLAIM_LEFT_S * 10 )); then
+        in_way=0; rm -f "$LOCK".tmp.* "$QUEUE".tmp.*; rmdir "$CLAIM" 2>/dev/null && continue
+      fi
+    fi
+    [[ -z $DEV_SIGNAL ]] || { exec 9>&-; trap - HUP INT TERM; exit "$DEV_SIGNAL"; }
+    (( tries-- > 0 )) || { exec 9>&-; trap - HUP INT TERM; return 1; }
+    sleep "$CLAIM_RETRY_S"
+  done
+  trap unclaim EXIT
+}
+unclaim() {
+  rm -f "$LOCK.tmp.$$" "$QUEUE.tmp.$$"; rmdir "$CLAIM" 2>/dev/null; exec 9>&-; trap - EXIT HUP INT TERM
+  [[ -z $DEV_SIGNAL ]] || exit "$DEV_SIGNAL"
+}
+claim_busy() { die "the $DEV lock is busy: another ticket command kept its claim ($CLAIM_LOCK, $CLAIM) for $CLAIM_WAIT_S s; try again"; }
+
+# Waiters are pushed to rather than left to poll: each waiting lock --wait holds a named pipe, WAKE/<key>.<pid>,
+# open on WAKE_FD and blocks reading it between its polls; a change to the lock or the line, by any command, writes
+# a line into every pipe (wake_waiters), so the waiter polls at once. Both ends open the pipe read-write, so neither
+# ever blocks on the other: a pipe whose waiter died swallows the line, and goes once its pid is gone. A change that
+# only refreshes a waiter's seen wakes nobody, or the waiters would wake each other for ever.
+WAKE=$ROOT/.$DEV-wake WAKE_FD=8
+WAKE_PIPE="" WAKE_READ=""
+wake_waiters() {
+  local f pid
+  for f in "$WAKE"/*; do
+    [[ -p $f && $f != "$WAKE_PIPE" ]] || continue
+    pid=${f##*.}
+    if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then { printf '\n' >&6; } 6<>"$f" 2>/dev/null
+    else rm -f "$f"; fi
+  done
+}
+# wake_open KEY: this waiter's pipe, made and opened once per wait.
+wake_open() {
+  [[ -z $WAKE_PIPE ]] || return 0
+  mkdir -p "$WAKE" && mkfifo "$WAKE/$1.$$" 2>/dev/null && eval "exec $WAKE_FD<>\"\$WAKE/\$1.\$\$\"" || return 1
+  WAKE_PIPE=$WAKE/$1.$$
+}
+wake_close() {
+  [[ -n $WAKE_PIPE ]] || return 0
+  eval "exec $WAKE_FD>&-"; rm -f "$WAKE_PIPE"; WAKE_PIPE=""
+}
+# wake_wait SECS: blocks until a change wakes this waiter or SECS (whole) pass, in a reader of its own so that the
+# shell's wait stays open to the signals that stop it (wait_stopped). Without a pipe, it sleeps.
+wake_wait() {
+  if [[ -n $WAKE_PIPE ]]; then ( read -r -t "$1" -u "$WAKE_FD" ) & else sleep "$1" & fi
+  WAKE_READ=$!
+  wait "$WAKE_READ"
+  WAKE_READ=""
+}
+
+# The lock and its queue in jq. $lock and $queue hold the files' text ("null" and "[]" for missing files), $now
+# the time in epoch seconds, $grace QUEUE_GRACE_S, $grant GRANT_MIN, $grant_idle GRANT_IDLE_MIN, $keep
+# REVOKE_KEEP_MIN, and $sessions the tickets found to have a live Claude session, of those dev_jq looked for.
+# state reads them, a lock file that won't parse counting as expired, as it always did; apply runs one change to
+# the state and prints the lock and the queue to write back ("-" for unchanged), then the outcome, its message,
+# the waiter's place, whether the change wakes the waiters (the lock or the line changed, more than a seen) and
+# any notes.
+IFS= read -r -d '' DEV_JQ <<'EOF' || :
+def at: try fromdate catch 0;
+def iso: todate;
+def expired: ((.expires // "") | at) < $now;
+def kept: ((.kept // "") | at) >= $now;
+def stale: ((.seen // "") | at) < $now - $grace;
+# A waiter's wait runs while it polls and hasn't run out; a holder a revoke queued again has yet to wait again.
+def polling: (stale | not) and (.ended // "") == "" and (.kept // "") == "";
+def session: .ticket as $t | any($sessions[]; . == $t);
+# Parked by the user (queue park): it waits apart from the line, and the user's hold stands, polling or not,
+# session or not, until they resume it or take it out.
+def parked: (.parked // "") != "";
+# A waiter lives by its wait, a place kept or its ticket's session; a parked one is alive regardless.
+def lives: (stale | not) or kept or session;
+def alive: lives or parked;
+# Passed over after the lock handed to it lapsed, until its session runs ticket lock again.
+def passed: (.passed // "") != "";
+# The lock passes by a waiter passed over or parked.
+def skipped: passed or parked;
+def holder: .lock.ticket // "";
+def free: .lock == null or (.lock | (.bad // false) or expired);
+def names: if length < 2 then join("") else (.[:-1] | join(", ")) + " and " + .[-1] end;
+def note($s): .notes += [$s];
+def queued($t): any(.queue[]; .ticket == $t);
+def is_parked($t): any(.queue[]; .ticket == $t and parked);
+# The line is the queue but the parked: a waiter's place in it, from 1, null for one parked or not queued; how
+# many wait in it; and the index in the queue at which a waiter goes to be #$p of it, the back past its end.
+def place($t): [.queue[] | select(parked | not) | .ticket] | index($t) | if . == null then null else . + 1 end;
+def line_length: [.queue[] | select(parked | not)] | length;
+def slot($p): [.queue | to_entries[] | select(.value | parked | not) | .key][$p - 1] // (.queue | length);
+def waiting_text: "\(line_length) waiting" + ([.queue[] | select(parked)] | length | if . > 0 then ", \(.) parked" else "" end);
+# The waiter the lock goes to next: the first one neither passed over nor parked, or null.
+def next_up: .queue | map(select(skipped | not)) | .[0];
+def entry($t; $r): {ticket: $t, reason: $r, since: ($now | iso), seen: ($now | iso)};
+def lock_for($t; $r; $min): {ticket: $t, reason: $r, since: ($now | iso), expires: ($now + $min * 60 | iso)};
+# The tickets whose liveness may rest on a Claude session, which dev_jq looks for: the waiters whose wait isn't
+# running, and the ticket of a hand-over that lapsed, which goes to the back of the queue rather than out of it
+# while it has one. ticketed: every waiter, for queue and devenv to show.
+def unpolled: (.queue[] | select(polling | not) | .ticket), (if (.lock.granted // false) and free then holder else empty end);
+def ticketed: .queue[] | .ticket;
+# Messages are a line each, as apply prints them one per line.
+def oneline: tostring | gsub("[\\r\\n]+"; " ");
+def reason_text: if (.reason // "") != "" then " (\(.reason | oneline))" else "" end;
+def lock_tag:
+  if (.ticket // "") == "" or expired then "expired"
+  elif .granted // false then "handed over" + (if .idle // false then " while its wait wasn't running" else "" end) + ", not yet confirmed"
+  else "active" end;
+def lock_text: if (.ticket // "") == "" then "unreadable [expired]" else "\(.ticket) since \(.since), expires \(.expires)\(reason_text) [\(lock_tag)]" end;
+
+def read_lock:
+  if . == "" then {ticket: "", bad: true}
+  else (try fromjson catch {ticket: "", bad: true})
+    | if . == null then null
+      elif type == "object" and ((.ticket // "") | type) == "string" and (.ticket // "") != "" then .
+      else {ticket: "", bad: true} end
+  end;
+def read_queue:
+  (try fromjson catch [])
+  | if type == "array" then [.[] | select(type == "object" and ((.ticket // "") | type) == "string" and (.ticket // "") != "")] else [] end
+  | reduce .[] as $e ([]; if any(.[]; .ticket == $e.ticket) then . else . + [$e] end);
+def state: {lock: ($lock | read_lock), queue: ($queue | read_queue), notes: [], result: "", line: "", where: ""};
+
+# Dead waiters go, and so does the holder of a live lock, which waits for nothing.
+def prune: holder as $h | free as $f | .queue |= map(select(alive and ($f or .ticket != $h)));
+def lapsed($then):
+  if .lock == null then .
+  elif .lock.bad // false then note("\($dev) lock: the lock file is unreadable; \($then)")
+  elif .lock.granted // false then note("\($dev) lock: \(holder) did not take its turn by \(.lock.expires); \($then)"
+    + (if .requeued then ", and \(holder) is queued again at the back, passed over until its session runs ticket lock \(holder) or the user moves it" else "" end))
+  else note("\($dev) lock: \(holder)'s lock expired at \(.lock.expires); \($then)") end;
+# A hand-over that lapsed sends its ticket to the back of the queue while the ticket has a live Claude session, its
+# wait not running (ended) and passed over until its session runs ticket lock again, so that it doesn't hold the
+# lock up again meanwhile. lapsed says so (requeued); the caller replaces the lock.
+def requeue_lapsed:
+  if free and (.lock.granted // false) and (.lock | session) then
+    .lock as $l
+    | .queue |= map(select(.ticket != $l.ticket))
+        + [entry($l.ticket; $l.reason // "") + {seen: ($l.since // ""), ended: ($now | iso), passed: ($now | iso)}]
+    | .requeued = true
+  else . end;
+# The lock goes to the first waiter neither passed over nor parked: for GRANT_MIN minutes, or for GRANT_IDLE_MIN,
+# marked idle, when that waiter's wait isn't running but its ticket has a live session. A holder a revoke queued
+# again, whose place is still kept, gets GRANT_MIN: the revoke's notice has its session wait again, which takes
+# the lock up, and a session that can't hear of the revoke yet can't hear of its turn either.
+def hand_on:
+  if free | not then .
+  else requeue_lapsed
+    | (.queue | map(skipped | not) | index(true)) as $i
+    | if $i == null then (if .requeued then lapsed("it is free") | .lock = null else . end)
+      else .queue[$i] as $next
+        | (($next | polling | not) and ($next | session) and ($next | kept | not)) as $idle
+        | lapsed("it passes to \($next.ticket)" + (if $idle then ", whose wait isn't running" else "" end))
+        | .lock = lock_for($next.ticket; $next.reason // ""; if $idle then $grant_idle else $grant end) + {granted: true}
+            + (if $idle then {idle: true} else {} end)
+        | .queue |= del(.[$i])
+        | .handed = $next.ticket
+      end
+  end;
+# How a change that handed the lock over to an idle waiter says so.
+def idle_text:
+  if .lock.idle // false then " (its wait isn't running: its Claude session has until \(.lock.expires) to take it up with ticket lock \(.handed))"
+  else "" end;
+def take($key; $reason; $ttl):
+  requeue_lapsed | lapsed("taking it over") | .lock = lock_for($key; $reason; $ttl) | .queue |= map(select(.ticket != $key)) | .result = "taken";
+def extend($key; $reason; $ttl):
+  .result = (if .lock.granted // false then "confirmed" else "extended" end)
+  | .lock |= (.expires = ($now + $ttl * 60 | iso) | del(.granted, .idle) | if $reason != "" then .reason = $reason else . end)
+  | .queue |= map(select(.ticket != $key));
+# A waiter polling keeps its own place alive from then on, so a place kept for it after a revoke ends, and so do
+# the marks of a wait that ran out and of a pass-over. A park stays: only the user ends it.
+def join($key; $reason):
+  if queued($key) then .queue |= map(if .ticket == $key then .seen = ($now | iso) | del(.kept, .ended, .passed) | if $reason != "" then .reason = $reason else . end else . end)
+  else .queue += [entry($key; $reason)] end;
+# A queued ticket's lock without --wait: its session is about, so a pass-over ends, though its wait isn't running,
+# and a park stays.
+def refresh($key): .queue |= map(if .ticket == $key then .seen = ($now | iso) | del(.passed) else . end);
+# Where a waiter is: its place in the line and who is ahead of it, or, parked, since when, which stays the same
+# while it is parked, so that a wait says it once.
+def behind($key):
+  if is_parked($key) then "parked by the user since \(first(.queue[] | select(.ticket == $key)) | .parked): the lock skips it until the user resumes it"
+  else place($key) as $p
+    | ((if .lock != null and holder != "" then ["\(holder) (\(if free then "expired" elif .lock.granted // false then "its turn, not yet confirmed" else "holder" end))"] else [] end)
+       + [[.queue[] | select(parked | not)][:$p - 1][] | .ticket + (if passed then " (passed over)" else "" end)]) as $ahead
+    | "queued #\($p)" + (if $ahead == [] then "" else " behind " + ($ahead | names) end)
+  end;
+
+# One attempt at the lock. $join: queue for it (--wait). $queued: this waiter joined earlier, so an entry gone
+# since was taken out. $woke: this waiter's last poll was a grace period ago, so the others were most likely
+# suspended along with it (the Mac asleep): it drops nobody, and passes over no lapsed lock, this time.
+# $timeout: "" while the wait goes on; on its last poll, how long it waited: still queued, its wait has run out
+# (ended), and it says whether the ticket's session keeps its place. A parked ticket never takes the lock.
+def lock_step($key; $reason; $ttl; $join; $queued; $woke; $timeout):
+  (if holder == $key then extend($key; $reason; $ttl)
+   elif $queued and (queued($key) | not) then .result = "dropped"
+   else (if $woke then . else prune end)
+     | (if $join then join($key; $reason) else refresh($key) end)
+     | if (if $woke then .lock == null else free end) and (is_parked($key) | not) and (next_up | . == null or .ticket == $key)
+       then take($key; $reason; $ttl)
+       else (if $woke then . else hand_on end) | .result = (if $join then "queued" else "held" end) end
+   end)
+  | if .result == "queued" and $timeout != "" then
+      .queue |= map(if .ticket == $key then .ended = ($now | iso) else . end) | .result = "ended"
+    else . end
+  | if .result == "taken" then .line = "\($dev) lock: \($key) until \(.lock.expires)"
+    elif .result == "confirmed" then .line = "\($dev) lock: \($key) until \(.lock.expires) (its turn in the queue)"
+    elif .result == "extended" then .line = "\($dev) lock: \($key) still holds it, until \(.lock.expires)"
+    elif .result == "dropped" then .line = "\($dev) lock: \($key) is no longer in the queue, taken out (ticket queue remove, or clean --reset) or dropped after it stopped polling; not waiting any more"
+    elif .result == "ended" then .where = behind($key)
+      | .line = "\($dev) lock: no turn within \($timeout); \($key) stays \(.where), "
+        + (if is_parked($key) then "its place held with no wait running too; ticket lock \($key) --wait forever waits on"
+           elif any(.queue[]; .ticket == $key and session) then "its place kept while its Claude session lives; ticket lock \($key) --wait forever waits on"
+           else "and keeps its place if ticket lock \($key) --wait runs again within \($grace) s" end)
+    else (if queued($key) then .where = behind($key) else . end)
+      | .line = "\($dev) lock: " + (if .lock == null then "free" else "held by \(.lock | lock_text)" end)
+        + (if .where != "" then "; \($key) is \(.where)"
+           elif (.queue | length) > 0 then "; \(waiting_text); ticket lock \($key) --wait forever joins the queue"
+           else "" end)
+    end;
+
+def release($key; $force):
+  prune
+  | holder as $h
+  | if .lock == null then hand_on | .result = "free" | .line = (if .handed then "\($dev) lock: handed to \(.handed), first in the queue\(idle_text)" else "\($dev) lock: free" end)
+    elif $h == $key or $force then
+      .lock = null | hand_on | .result = "released"
+      | .line = (if $h == $key then "\($dev) lock: released by \($key)" elif $h == "" then "\($dev) lock: unreadable lock file removed by \($key)"
+                 else "\($dev) lock: \($h)'s lock released by \($key) (--force)" end)
+        + (if .handed then "; handed to \(.handed)\(idle_text)" else "; free" end)
+    else .result = "refused"
+      | .line = (if $h == "" then "the \($dev) lock file is unreadable (ticket unlock \($key) --force removes it)"
+                 else "\($dev) lock is held by \($h), not \($key) (use --force to override)" end)
+        + (if is_parked($key) then "; \($key) is parked in the queue" elif queued($key) then "; \($key) is queued #\(place($key))" else "" end)
+    end;
+
+# The user's override: the lock goes to the first waiter, and its holder queues again, its place kept for
+# REVOKE_KEEP_MIN minutes without polling, for its session to hear of the revoke and wait again; or, to none, for a
+# holder whose session is gone, it leaves the queue, as nothing of it is left to wait again; or, to parked, it waits
+# parked, as queue park leaves a waiter.
+def revoke($key; $to):
+  prune
+  | if holder != $key then .result = "refused"
+      | .line = "\($key) does not hold the \($dev) lock" + (if .lock == null then "; it is free" else " (\(.lock | lock_text))" end)
+    else .lock as $old
+      | .lock = null
+      | .queue |= map(select(.ticket != $key))
+      | hand_on
+      | .result = "revoked"
+      | .line = "\($dev) lock: revoked from \($key)"
+        + (if .handed then "; handed to \(.handed)\(idle_text)" else "; free, as nobody else waits" + (if any(.queue[]; parked) then " in line" else "" end) end)
+      | if $to == "none" then .line += ". \($key) leaves the queue, as its session is gone."
+        else (if $to == "back" or $to == "parked" then (.queue | length) elif $to == "front" then 0 else slot($to | tonumber) end) as $i
+          | (entry($key; $old.reason // "") + {kept: ($now + $keep * 60 | iso)} + (if $to == "parked" then {parked: ($now | iso)} else {} end)) as $e
+          | .queue |= .[:$i] + [$e] + .[$i:]
+          | .line += (if $to == "parked" then ". \($key) waits parked, apart from the line, until the user resumes it"
+                      else ". \($key) is queued again at #\(place($key)) of \(line_length)" + (if $to == "back" or $to == "front" then " (\($to))" else "" end)
+                        + ", its place kept until \($e.kept)" end)
+            + "; its session must stop using \($dev) now, and wait for the lock again."
+        end
+    end;
+
+# move and remove judge whether the ticket waits by the queue as read: a waiter whose wait stopped polling is
+# dropped by the prune, which remove reports as done, and move as the reason it cannot move it. The user moving a
+# ticket passed over puts it back in line, in its new place; one parked has no place in it to move, until resumed.
+def move($key; $pos):
+  (.queue | map(select(.ticket == $key)) | .[0]) as $was
+  | prune
+  | (.queue | map(.ticket) | index($key)) as $i
+  | if $i == null then .result = "refused"
+      | .line = "\($key) is not in the \($dev) queue"
+        + (if $was then "; its wait stopped polling (last seen \($was.seen // "never")) and its ticket has no live Claude session, so it was dropped" else "" end)
+    elif .queue[$i] | parked then .result = "refused"
+      | .line = "\($key) is parked, apart from the line: resume it first (ticket queue resume \($key) --to \($pos))"
+    else .queue[$i] as $e
+      | .queue |= del(.[$i])
+      | slot($pos) as $j
+      | .queue |= .[:$j] + [$e | del(.passed)] + .[$j:]
+      | .result = "moved"
+      | .line = "\($dev) queue: \($key) is #\(place($key)) of \(line_length)" + (if $e | passed then ", no longer passed over" else "" end)
+      | hand_on
+      | .line += (if .handed then "; handed the free \($dev) lock to \(.handed)\(idle_text)" else "" end)
+    end;
+
+def remove($key):
+  queued($key) as $was
+  | is_parked($key) as $was_parked
+  | prune
+  | if $was | not then .result = "refused" | .line = "\($key) is not in the \($dev) queue"
+    else .queue |= map(select(.ticket != $key))
+      | hand_on
+      | .result = "removed"
+      | .line = "\($dev) queue: \($key) removed" + (if $was_parked then " from its parked place" else "" end) + "; \(waiting_text)"
+        + (if .handed then "; handed the free \($dev) lock to \(.handed)\(idle_text)" else "" end)
+    end;
+
+# The user's hold on a waiter: parked, it waits apart from the line while the others take their turns, never
+# handed the lock nor dropped as dead, until the user resumes it or takes it out. Parking the ticket the lock is
+# being handed to (granted, not yet confirmed) hands the lock on to the next waiter first, and parks the ticket
+# as a waiter whose wait isn't running, last seen when the lock was handed to it; a wait of it still running takes
+# its parked place up at its next poll. Parking a parked waiter changes nothing; parking the holder is a revoke's.
+def park($key):
+  prune
+  | if holder == $key and (.lock.granted // false) then .lock as $l
+      | .lock = null
+      | .queue |= map(select(.ticket != $key)) + [entry($key; $l.reason // "") + {seen: ($l.since // ""), ended: ($now | iso), parked: ($now | iso)}]
+      | hand_on
+      | .result = "parked"
+      | .line = "\($dev) queue: \($key) parked; the lock handed to it "
+        + (if .handed then "goes to \(.handed)\(idle_text)" else "is free, as nobody waits in line" end)
+    elif is_parked($key) then .line = "\($dev) queue: \($key) is parked already, since \(first(.queue[] | select(.ticket == $key)) | .parked)"
+      | hand_on
+      | .result = "parked"
+      | .line += (if .handed then "; handed the free \($dev) lock to \(.handed)\(idle_text)" else "" end)
+    elif queued($key) then .queue |= map(if .ticket == $key then .parked = ($now | iso) else . end)
+      | .line = "\($dev) queue: \($key) parked, apart from the line, until the user resumes it; \(waiting_text)"
+      | hand_on
+      | .result = "parked"
+      | .line += (if .handed then "; handed the free \($dev) lock to \(.handed)\(idle_text)" else "" end)
+    else .result = "refused"
+      | .line = "\($key) is not in the \($dev) queue"
+        + (if holder == $key then "; it holds the \($dev) lock, which ticket lock revoke \($key) --to parked takes from it, parking it" else "" end)
+    end;
+
+# A parked waiter back in line: at the back by default, after those who waited meanwhile, at the front, or at
+# place POS of the line, no longer passed over, as the user put it there. In line, it lives as any waiter does, so
+# one whose wait isn't running (last seen a grace ago, or ended), with no place kept and no live Claude session of
+# its ticket, which the line would drop as dead, stays parked, refused, for the user to resume once its session
+# waits again, or remove. A free lock then goes to the first waiter, as after any change. Resuming one not parked
+# changes nothing, and says where it is.
+def resume($key; $to):
+  prune
+  | (.queue | map(.ticket) | index($key)) as $i
+  | if $i == null then .result = "refused" | .line = "\($key) is not in the \($dev) queue"
+    elif .queue[$i] | parked | not then .line = "\($dev) queue: \($key) is not parked; it is #\(place($key)) of \(line_length)"
+      | hand_on
+      | .result = "resumed"
+      | .line += (if .handed then "; handed the free \($dev) lock to \(.handed)\(idle_text)" else "" end)
+    elif .queue[$i] | lives | not then .queue[$i] as $e
+      | .result = "refused"
+      | .line = "\($key) stays parked: its wait isn't running (last seen \($e.seen // "never")) and its ticket has no live Claude session, so the line would drop it as dead; resume it once its session waits again (ticket lock \($key) --wait forever), or remove it"
+    else .queue[$i] as $e
+      | .queue |= del(.[$i])
+      | (if $to == "back" then (.queue | length) elif $to == "front" then 0 else slot($to | tonumber) end) as $j
+      | .queue |= .[:$j] + [$e | del(.parked, .passed)] + .[$j:]
+      | .result = "resumed"
+      | .line = "\($dev) queue: \($key) resumed, #\(place($key)) of \(line_length)" + (if $to == "back" or $to == "front" then " (\($to))" else "" end)
+        + (if $e | passed then ", no longer passed over" else "" end)
+      | hand_on
+      | .line += (if .handed then "; handed the free \($dev) lock to \(.handed)\(idle_text)" else "" end)
+    end;
+
+# A wait stopped by a signal marks its entry ended on its way out, as a wait that ran out does, and changes nothing
+# else.
+def stop($key): .queue |= map(if .ticket == $key then .ended = ($now | iso) else . end) | .result = "stopped";
+
+# What every change does first, asked for alone: a lock that ran out, or a hand-over that lapsed, passes to the
+# first waiter, and the dead waiters go. Workbench runs it while no waiter polls to do it, as when every one is
+# kept only by its ticket's session.
+def settle:
+  prune
+  | hand_on
+  | .result = "settled"
+  | .line = if .handed then "\($dev) lock: handed to \(.handed), first in the queue\(idle_text)"
+      else "\($dev) lock: " + (if .lock == null then "free" else "held by \(.lock | lock_text)" end) + "; nothing to pass on" end;
+
+# clean --reset ($all): the ticket gives the lock up, and leaves the queue. A plain clean, of a finished ticket,
+# gives up its parked place alone, which nothing else would ever drop, and leaves its hold or its place in line be.
+def leave($key; $all):
+  prune
+  | (holder == $key and $all) as $held
+  | (if $all then queued($key) else is_parked($key) end) as $waiting
+  | (if $held then .lock = null else . end)
+  | (if $waiting then .queue |= map(select(.ticket != $key)) else . end)
+  | hand_on
+  | .result = "left"
+  | .line = ([(if $held then "released the lock" + (if .handed then ", handed to \(.handed)\(idle_text)" else ", free" end) else empty end),
+              (if $waiting then (if $all then "left the queue" else "left its parked place in the queue" end) else empty end)]
+             | if . == [] then "" else "\($dev): " + join("; ") end);
+
+# The queue as the waiters' heartbeats leave it unchanged.
+def unseen: if type == "array" then map(if type == "object" then del(.seen) else . end) else . end;
+def apply(op):
+  ($lock | try fromjson catch "unparseable") as $lock0
+  | ($queue | try fromjson catch "unparseable") as $queue0
+  | state | op
+  | ((.lock.bad // false) or .lock == $lock0) as $same_lock
+  | (if $same_lock then "-" else (.lock | tojson) end),
+    (if .queue == $queue0 then "-" else (.queue | tojson) end),
+    .result, .line, .where,
+    ($same_lock and (.queue | unseen) == ($queue0 | unseen) | not),
+    .notes[];
+
+# queue --json: the lock with granted, idle and its state (active or expired), and each waiter with until when its
+# place is kept without polling ("" when it is not), when its wait ran out, when it was passed over and when it was
+# parked ("" for none of them), whether its ticket has a live Claude session, whether it is alive (a parked one is)
+# and its place among the live ones in line (null for a dead one, and for a parked one, which is not in line).
+def view:
+  holder as $h | free as $f
+  | {lock: (if .lock == null then null
+            else .lock | {ticket: (.ticket // ""), reason: (.reason // ""), since: (.since // ""), expires: (.expires // ""),
+                          granted: (.granted // false), idle: ((.granted // false) and (.idle // false)),
+                          state: (if (.ticket // "") == "" or expired then "expired" else "active" end)} end),
+     queue: ([.queue[] | select($f or .ticket != $h)
+              | {ticket, reason: (.reason // ""), since: (.since // ""), seen: (.seen // ""), kept: (if kept then .kept else "" end),
+                 ended: (.ended // ""), passed: (.passed // ""), parked: (.parked // ""), session: session, alive: alive}]
+             | reduce range(length) as $i (.; .[$i].pos = (if .[$i].alive and .[$i].parked == "" then ([.[:$i][] | select(.alive and .parked == "")] | length) + 1 else null end)))};
+def lock_line: "lock: " + (if .lock == null then "free" else .lock | lock_text end);
+def waiter_text: "\(.ticket) since \(.since)\(reason_text)"
+  + (if .kept != "" then " [revoked: its place kept until \(.kept), for its session to wait again]"
+     elif .alive | not then " [stale: last seen \(.seen)]"
+     elif .passed != "" then " [passed over at \(.passed), as the lock handed to it lapsed; back in line once its session runs ticket lock \(.ticket), or once moved]"
+     elif .ended != "" then " [its wait ended at \(.ended); "
+       + (if .session then "its Claude session keeps its place]" else "its place kept until \((.seen | at) + $grace | iso)]" end)
+     elif stale then " [not polling since \(.seen); its Claude session keeps its place]"
+     else "" end);
+# A parked waiter, since when it was parked, and whether it can be resumed into the line now.
+def parked_text: "\(.ticket) since \(.parked)\(reason_text)"
+  + (if lives then "" else " [not polling since \(.seen), and its ticket has no live Claude session: resumed once its session waits again]" end);
+# The line, then the parked apart, after it.
+def in_line: [.queue[] | select(parked | not)];
+def parked_waiters: [.queue[] | select(parked)];
+def queue_line: "queue: " + (in_line | if . == [] then "empty" else [.[] | (if .alive then "#\(.pos) " else "" end) + waiter_text] | join(", ") end),
+  (parked_waiters | select(. != []) | "parked: " + ([.[] | parked_text] | join(", ")));
+def queue_lines: (in_line | if . == [] then "queue: empty" else "queue:", (.[] | "  " + (if .alive then "#\(.pos)" else "-" end) + " " + waiter_text) end),
+  (parked_waiters | select(. != []) | "parked:", (.[] | "  " + parked_text));
+EOF
+
+dev_settings() {
+  [[ $GRANT_MIN =~ ^[0-9]+$ && $GRANT_IDLE_MIN =~ ^[0-9]+$ && $QUEUE_GRACE_S =~ ^[0-9]+$ && $REVOKE_KEEP_MIN =~ ^[0-9]+$ ]] \
+    || die "TICKET_LOCK_GRANT_MIN, TICKET_LOCK_GRANT_IDLE_MIN, TICKET_QUEUE_GRACE_S and TICKET_REVOKE_KEEP_MIN take whole numbers"
+}
+
+# Ticket keys and Claude session ids as the files name them, safe in a path.
+SAFE_KEY='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+SAFE_SESSION_ID='^[A-Za-z0-9][A-Za-z0-9-]*$'
+# Claude rewrites a session's file as its status changes: one caught being written, whose process lives, is read
+# again after SESSION_REREAD_S.
+SESSION_REREAD_S=0.1
+# live_tickets KEY...: those of the tickets that have a live Claude session, as a JSON array. A session is live as
+# Workbench judges it: an interactive or bg entry of CLAUDE_SESSIONS whose pid answers kill -0 and still has the
+# start time Claude recorded (procStart, `LC_ALL=C TZ=UTC ps -o lstart=`), as a crashed session leaves its file
+# behind and its pid can be reused; when ps can't run, kill -0 alone decides. A session registered to a ticket
+# (sessions/<session id>, which ticket start --session writes and the ticket-check hook reads) is that ticket's
+# alone, wherever it works; one registered to none is the ticket's whose space it works in, or a worktree its
+# ledger records, a main checkout aside: every session started in one works there.
+live_tickets() {
+  local keys=() docs=() pids=() ids=() cwds=() starts=() ran=() files=() k f stem doc rows pid id cwd start
+  local reads ps_out ps_rc=0 p a b c d e i registered worktrees="" found=" " out="" reread
+  for k in "$@"; do [[ $k =~ $SAFE_KEY ]] && keys+=("$k"); done
+  [[ ${#keys[@]} -gt 0 ]] || { echo '[]'; return 0; }
+  for reads in 1 2; do
+    docs=() pids=() ids=() cwds=() starts=() reread=false
+    for f in "$CLAUDE_SESSIONS"/*.json; do
+      stem=${f##*/}; stem=${stem%.json}
+      [[ $stem =~ ^[0-9]+$ && -f $f ]] || continue
+      doc=""; IFS= read -r -d '' doc 2>/dev/null <"$f"
+      docs+=("$stem" "$doc")
+    done
+    [[ ${#docs[@]} -gt 0 ]] || break
+    # A row per live candidate: pid, sessionId, cwd and procStart; ? and the file's pid for one that won't parse.
+    rows=$(jq -rn '$ARGS.positional as $a | range(0; $a | length; 2) as $i | ($a[$i + 1] | try fromjson catch null) as $s
+      | if ($s | type) != "object" then "?\u001f" + $a[$i]
+        elif ($s.pid | type) == "number" and $s.pid > 1 and ($s.pid | tostring) == $a[$i] and (($s.kind // "") | IN("interactive", "bg")) then
+          [($s.pid | tostring), ($s.sessionId // "" | tostring), ($s.cwd // "" | tostring),
+           ($s.procStart // "" | tostring | [splits("\\s+")] | map(select(. != "")) | join(" "))] | join("\u001f")
+        else empty end' --args "${docs[@]}")
+    while IFS=$'\x1f' read -r pid id cwd start; do
+      if [[ $pid == "?" ]]; then kill -0 "$id" 2>/dev/null && reread=true; continue; fi
+      [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null || continue
+      pids+=("$pid") ids+=("$id") cwds+=("$cwd") starts+=("$start")
+    done <<<"$rows"
+    [[ $reread == true && $reads -eq 1 ]] || break
+    sleep "$SESSION_REREAD_S"
+  done
+  [[ ${#pids[@]} -gt 0 ]] || { echo '[]'; return 0; }
+  ps_out=$(IFS=,; LC_ALL=C TZ=UTC ps -o pid=,lstart= -p "${pids[*]}" 2>/dev/null) || ps_rc=$?
+  while read -r p a b c d e; do [[ $p =~ ^[0-9]+$ ]] && ran[p]="$a $b $c $d $e"; done <<<"$ps_out"
+  for k in "${keys[@]}"; do [[ -f $ROOT/$k.json ]] && files+=("$ROOT/$k.json"); done
+  [[ ${#files[@]} -eq 0 ]] \
+    || worktrees=$(jq -r '.key as $k | (.repos // {})[] | (.worktree // "") | strings | select(startswith("/")) | $k + "\u001f" + .' "${files[@]}" 2>/dev/null)
+  for (( i = 0; i < ${#pids[@]}; i++ )); do
+    # ps exits 1 when none of the pids is left, and more when it can't run at all.
+    [[ $ps_rc -gt 1 || -z ${starts[i]} || ${ran[${pids[i]}]-} == "${starts[i]}" ]] || continue
+    registered=""
+    if [[ ${ids[i]} =~ $SAFE_SESSION_ID && -f $SESSIONS/${ids[i]} ]]; then
+      IFS= read -r registered <"$SESSIONS/${ids[i]}"; registered=${registered//[[:space:]]/}
+    fi
+    for k in "${keys[@]}"; do
+      [[ $found != *" $k "* ]] || continue
+      if [[ -n $registered ]]; then
+        [[ $registered == "$k" ]] || continue
+      elif [[ ${cwds[i]} != "$WS/$k" && ${cwds[i]} != "$WS/$k/"* ]] && ! works_in "$k" "${cwds[i]}" "$worktrees"; then
+        continue
+      fi
+      found+="$k " out+="${out:+,}\"$k\""
+    done
+  done
+  echo "[$out]"
+}
+# works_in KEY CWD WORKTREES: whether CWD is in one of KEY's worktrees, given as KEY<US>path lines, other than a
+# main checkout ($SRC/<repo>).
+works_in() {
+  local key wt
+  while IFS=$'\x1f' read -r key wt; do
+    [[ $key == "$1" && -n $wt && ${wt%/*} != "$SRC" ]] || continue
+    [[ $2 == "$wt" || $2 == "$wt/"* ]] && return 0
+  done <<<"$3"
+  return 1
+}
+
+# dev_jq ask program [jq options]: runs a program of DEV_JQ's over the lock and the queue as they are on disk, with
+# $sessions the tickets that have a live Claude session among those ask, a DEV_JQ filter over the state (unpolled,
+# ticketed), names. Both passes read the same files at the same moment. Should the sessions not be read, the
+# heartbeats alone decide.
+dev_jq() {
+  local ask=$1 program=$2 lock=null queue='[]' now keys=() k sessions='[]'; shift 2
+  [[ -f $LOCK ]] && lock=$(cat "$LOCK")
+  [[ -f $QUEUE ]] && queue=$(cat "$QUEUE")
+  now=$(date -u +%s)
+  while IFS= read -r k; do [[ -n $k ]] && keys+=("$k"); done < <(dev_jq_on "$lock" "$queue" "$now" '[]' -r "$@" \
+    "$DEV_JQ state | [$ask] | unique | .[] | strings")
+  [[ ${#keys[@]} -eq 0 ]] || sessions=$(live_tickets "${keys[@]}") || sessions='[]'
+  dev_jq_on "$lock" "$queue" "$now" "$sessions" "$@" "$DEV_JQ $program"
+}
+# dev_jq_on lock queue now sessions jq-options... program: runs the program over the lock's and the queue's text.
+dev_jq_on() {
+  local lock=$1 queue=$2 now=$3 sessions=$4; shift 4
+  jq -n --arg dev "$DEV" --arg lock "$lock" --arg queue "$queue" --argjson now "$now" --argjson grace "$QUEUE_GRACE_S" --argjson grant "$GRANT_MIN" \
+    --argjson grant_idle "$GRANT_IDLE_MIN" --argjson keep "$REVOKE_KEEP_MIN" --argjson sessions "$sessions" "$@"
+}
+# dev_view [-r] filter: the lock and the queue as view shows them, read without the claim, as the files are only
+# ever replaced whole.
+dev_view() {
+  dev_settings
+  if [[ $1 == -r ]]; then dev_jq ticketed "state | view | $2" -r; else dev_jq ticketed "state | view | $1"; fi
+}
+# dev_apply [--ask TICKETS] op [jq options]: runs one change to the lock and the queue inside the claim and writes
+# them back, each replaced whole; it looks for the Claude sessions of the tickets TICKETS names (dev_jq), by
+# default those whose liveness may rest on one. Leaves the outcome in DEV_RESULT, its message in DEV_LINE and a
+# waiter's place in DEV_WHERE, prints any notes (a lapsed lock passed on) to stderr, and wakes the waiters once the
+# claim is given back if the lock or the line changed. Returns 2 when the claim stayed busy.
+DEV_RESULT="" DEV_LINE="" DEV_WHERE=""
+dev_apply() {
+  local ask=unpolled op out new_lock new_queue wake notes
+  [[ $1 == --ask ]] && { ask=$2; shift 2; }
+  op=$1; shift
+  dev_settings
+  claim || return 2
+  out=$(dev_jq "$ask" "apply($op)" -r "$@") || { unclaim; die "could not read the $DEV lock ($LOCK) and its queue ($QUEUE)"; }
+  { IFS= read -r new_lock; IFS= read -r new_queue; IFS= read -r DEV_RESULT; IFS= read -r DEV_LINE; IFS= read -r DEV_WHERE
+    IFS= read -r wake; notes=$(cat); } <<<"$out"
+  if [[ $new_lock == null ]]; then rm -f "$LOCK"
+  elif [[ $new_lock != - ]]; then { save "$LOCK.tmp.$$" "$new_lock" && mv -f "$LOCK.tmp.$$" "$LOCK"; } || { unclaim; die "could not write $LOCK"; }
+  fi
+  if [[ $new_queue == '[]' ]]; then rm -f "$QUEUE"
+  elif [[ $new_queue != - ]]; then { save "$QUEUE.tmp.$$" "$new_queue" && mv -f "$QUEUE.tmp.$$" "$QUEUE"; } || { unclaim; die "could not write $QUEUE"; }
+  fi
+  unclaim
+  [[ $wake != true ]] || wake_waiters
+  [[ -z $notes ]] || printf '%s\n' "$notes" >&2
+}
+# dev_change op [jq options]: a change asked for by hand or by Workbench, which says what it did, or dies saying
+# why it did nothing.
+dev_change() {
+  dev_apply "$@" || claim_busy
+  [[ $DEV_RESULT != refused ]] || die "$DEV_LINE"
+  echo "$DEV_LINE"
+}
+
+# duration_text SECS: SECS in whole hours or minutes where it divides into them.
+duration_text() {
+  if (( $1 > 0 && $1 % 3600 == 0 )); then echo "$(( $1 / 3600 )) h"
+  elif (( $1 > 0 && $1 % 60 == 0 )); then echo "$(( $1 / 60 )) min"
+  else echo "$1 s"; fi
+}
+
+cmd_lock() {
+  local key=$1; shift; require "$key"; local reason="" wait=0 ttl=$LOCK_TTL_MIN waited
+  while [[ $# -gt 0 ]]; do case $1 in
+    --reason) need "$@"; reason=$2; shift 2 ;; --wait) need "$@"; wait=$2; shift 2 ;; --ttl) need "$@"; ttl=$2; shift 2 ;; *) die "unknown option $1" ;;
+  esac; done
+  if [[ $wait == forever ]]; then
+    [[ $WAIT_CAP_S =~ ^[0-9]+$ && $WAIT_CAP_S -gt 0 ]] || die "TICKET_LOCK_WAIT_CAP_S takes seconds (> 0)"
+    wait=$WAIT_CAP_S waited="$(duration_text "$WAIT_CAP_S"), the cap of --wait forever"
+  else
+    [[ $wait =~ ^[0-9]+$ ]] || die "--wait takes seconds, or forever"
+    waited="$wait s"
+  fi
+  [[ $ttl =~ ^[0-9]+$ && $ttl -gt 0 ]] || die "--ttl takes minutes (> 0)"
+  [[ $LOCK_HEARTBEAT_S =~ ^[0-9]+$ && $LOCK_HEARTBEAT_S -gt 0 ]] || die "TICKET_LOCK_HEARTBEAT_S takes whole seconds (> 0)"
+  local join=false rc
+  [[ $wait -gt 0 ]] && join=true
+  # The pipe opens before the first poll, so that a change made between a poll and the wait after it still wakes it.
+  [[ $join == false ]] || wake_open "$key" || echo "$DEV lock: cannot make a wake pipe in $WAKE; polling every $LOCK_HEARTBEAT_S s" >&2
+  lock_wait "$key" "$reason" "$ttl" "$join" "$wait" "$waited"; rc=$?
+  wake_close
+  return "$rc"
+}
+
+# lock_wait KEY REASON TTL JOIN WAIT WAITED: cmd_lock's attempts at the lock, one per poll, until it is taken, or
+# refused, or the wait runs out.
+lock_wait() {
+  local key=$1 reason=$2 ttl=$3 join=$4 wait=$5 waited=$6
+  local queued=false woke polled=0 now_s shown="" timeout ask deadline=$(( $(date +%s) + wait ))
+  while :; do
+    now_s=$(date +%s); woke=false timeout="" ask=unpolled
+    [[ $polled -gt 0 && $(( now_s - polled )) -gt $QUEUE_GRACE_S ]] && woke=true
+    # The poll at the deadline is the last: still queued, it marks the wait run out, and looks for the ticket's
+    # session to say whether that keeps its place.
+    [[ $join == true && $now_s -ge $deadline ]] && timeout=$waited ask='unpolled, $key'
+    polled=$now_s
+    if dev_apply --ask "$ask" "lock_step(\$key; \$reason; \$ttl; $join; $queued; $woke; \$timeout)" \
+      --arg key "$key" --arg reason "$reason" --argjson ttl "$ttl" --arg timeout "$timeout"; then
+      case $DEV_RESULT in
+        taken|confirmed|extended) echo "$DEV_LINE"; return 0 ;;
+        held|dropped|ended) echo "$DEV_LINE" >&2; return 1 ;;
+      esac
+      queued=true
+      [[ $DEV_WHERE == "$shown" ]] || { echo "$DEV lock: $DEV_WHERE" >&2; shown=$DEV_WHERE; }
+    elif [[ $join == false ]]; then
+      claim_busy
+    fi
+    if [[ -n $timeout ]]; then
+      if [[ $queued == true && $shown == parked* ]]; then
+        echo "$DEV lock: no turn within $waited; $key stays $shown, its place held with no wait running too" >&2
+      elif [[ $queued == true ]]; then
+        echo "$DEV lock: no turn within $waited; $key stays $shown, and keeps its place if ticket lock $key --wait runs again within $QUEUE_GRACE_S s, or while a Claude session of $key lives" >&2
+      else
+        echo "$DEV lock: no turn within $waited; another ticket command kept the claim, so $key never joined the queue" >&2
+      fi
+      return 1
+    fi
+    WAIT_KEY=$key
+    trap 'wait_stopped 129' HUP; trap 'wait_stopped 130' INT; trap 'wait_stopped 143' TERM
+    wake_wait "$(next_poll_in "$deadline")"
+    trap - HUP INT TERM
+  done
+}
+
+# next_poll_in DEADLINE: whole seconds until a waiter polls again unwoken: the heartbeat, cut short by its wait's
+# deadline and by the lock running out, which only a poll (or Workbench's queue settle) passes on.
+next_poll_in() {
+  local now_s secs=$LOCK_HEARTBEAT_S expires
+  now_s=$(date +%s)
+  (( $1 - now_s < secs )) && secs=$(( $1 - now_s ))
+  expires=$(jq -r '.expires // "" | try fromdate catch empty' "$LOCK" 2>/dev/null)
+  [[ $expires =~ ^[0-9]+$ && $expires -ge $now_s ]] && (( expires + 1 - now_s < secs )) && secs=$(( expires + 1 - now_s ))
+  (( secs > 0 )) || secs=1
+  echo "$secs"
+}
+
+# A wait stopped between its polls (its background task stopped, ^C) marks its entry ended on its way out, as one
+# that ran out (stop): the place stays its ticket's while a Claude session of it lives, and the lock reaches that
+# session idle, which Workbench tells, rather than through a wait that seems to poll for QUEUE_GRACE_S more. One
+# stopped while it holds the claim, or killed outright, leaves its entry as it was.
+WAIT_KEY=""
+wait_stopped() {
+  trap - HUP INT TERM
+  [[ -z $WAKE_READ ]] || kill "$WAKE_READ" 2>/dev/null
+  wake_close
+  dev_apply --ask empty 'stop($key)' --arg key "$WAIT_KEY" 2>/dev/null
+  exit "$1"
+}
+
+cmd_revoke() {
+  local key=$1 to=back; shift
+  while [[ $# -gt 0 ]]; do case $1 in
+    --to) need "$@"; to=$2; shift 2 ;; *) die "unknown option $1" ;;
+  esac; done
+  [[ $to == back || $to == front || $to == none || $to == parked || $to =~ ^[1-9][0-9]*$ ]] || die "--to takes back, front, none, parked or a place from 1"
+  dev_change 'revoke($key; $to)' --arg key "$key" --arg to "$to"
+}
+
+cmd_unlock() {
+  local key=$1 force=false
+  case ${2-} in "") ;; --force) force=true ;; *) die "unknown option $2" ;; esac
+  dev_change "release(\$key; $force)" --arg key "$key"
+}
+
+cmd_queue() {
+  case ${1-} in
+    "") dev_view -r 'lock_line, queue_lines' ;;
+    --json) dev_view . ;;
+    move)
+      [[ $# -eq 3 ]] || die "queue move KEY POS"
+      [[ $3 =~ ^[1-9][0-9]*$ ]] || die "queue move takes a place from 1"
+      dev_change 'move($key; $pos)' --arg key "$2" --argjson pos "$3" ;;
+    remove)
+      [[ $# -eq 2 ]] || die "queue remove KEY"
+      dev_change 'remove($key)' --arg key "$2" ;;
+    park)
+      [[ $# -eq 2 ]] || die "queue park KEY"
+      dev_change 'park($key)' --arg key "$2" ;;
+    resume)
+      [[ $# -eq 2 || ( $# -eq 4 && $3 == --to ) ]] || die "queue resume KEY [--to back|front|POS]"
+      local to=back; [[ $# -eq 4 ]] && to=$4
+      [[ $to == back || $to == front || $to =~ ^[1-9][0-9]*$ ]] || die "--to takes back, front or a place from 1"
+      dev_change 'resume($key; $to)' --arg key "$2" --arg to "$to" ;;
+    settle)
+      [[ $# -eq 1 ]] || die "queue settle"
+      dev_change settle ;;
+    *) die "unknown queue command $1 (ticket help)" ;;
+  esac
+}
+
+cmd_devenv() {
+  if [[ -f "$DEV_FILE" ]]; then echo "on $DEV: $(jq -r '"\(.ticket) build of \(.apps|join(", ")) since \(.at)"' "$DEV_FILE")"; else echo "on $DEV: unknown (nothing recorded)"; fi
+  dev_view -r 'lock_line, queue_line'
+}
+
+cmd_touch() {
+  local session=$1 key f tmp; key=$(session_of "$session"); [[ -n "$key" ]] || return 0
+  f=$(file "$key"); [[ -f "$f" ]] || return 0
+  tmp=$(jq --arg s "$session" --arg now "$(now)" '.sessions[$s].last_active=$now | .updated=$now' "$f") && save "$f" "$tmp"
+}
+
+# Pull PR state and CI from GitHub into the ledger. All PRs merged -> merged (dated by the last merge);
+# any open PR -> pr-open while draft, in-review once ready, unless a partial approval keeps the ticket in
+# review (review=partial); a todo ticket stays todo. CI is the worst check across the PRs: red beats running
+# beats green; skipped and neutral checks are ignored.
+refresh() {
+  local f key tmp
+  for f in "${TICKET_FILES[@]}"; do
+    key=$(jq -r .key "$f")
+    local prs; prs=$(jq -r '.repos | to_entries[] | select(.value.pr) | "\(.key) \(.value.pr)"' "$f")
+    [[ -n "$prs" ]] || continue
+    local all_merged=1 any_open=0 any_draft=0 ci="" last_merge="" repo url info
+    while read -r repo url; do
+      [[ -n "$url" ]] || continue
+      info=$(gh pr view "$url" --json state,isDraft,mergedAt,statusCheckRollup 2>/dev/null) || { ci="unknown"; all_merged=0; continue; }
+      local state draft merged checks
+      state=$(jq -r .state <<<"$info"); draft=$(jq -r .isDraft <<<"$info"); merged=$(jq -r '.mergedAt // ""' <<<"$info")
+      checks=$(jq -r '
+        [.statusCheckRollup[]? | ((.conclusion // "") as $c | if $c != "" then $c else (.status // .state // "") end)]
+        | map(select(. != "" and . != "SKIPPED" and . != "NEUTRAL"))
+        | if any(IN("FAILURE","ERROR","TIMED_OUT","CANCELLED","ACTION_REQUIRED","STARTUP_FAILURE","STALE")) then "red"
+          elif any(IN("PENDING","IN_PROGRESS","QUEUED","EXPECTED","WAITING","REQUESTED")) then "running"
+          elif length > 0 then "green" else "none" end' <<<"$info")
+      tmp=$(jq --arg r "$repo" --arg st "$state" --arg ci "$checks" --arg m "$merged" '.repos[$r].state=$st | .repos[$r].ci=$ci | .repos[$r].merged_at=(if $m=="" then null else $m end)' "$f") && save "$f" "$tmp"
+      [[ $state == MERGED ]] || all_merged=0
+      [[ $state == OPEN ]] && any_open=1
+      [[ $state == OPEN && $draft == true ]] && any_draft=1
+      [[ -n "$merged" && "$merged" > "$last_merge" ]] && last_merge=$merged
+      case "$ci:$checks" in
+        red:*|*:red) ci=red ;;
+        running:*|*:running) ci=running ;;
+        unknown:*) ;;
+        *) ci=$checks ;;
+      esac
+    done <<<"$prs"
+    local status review new; status=$(jq -r .status "$f"); review=$(jq -r '.review // ""' "$f"); new=$status
+    if [[ $all_merged -eq 1 && $status != done && $status != todo ]]; then new=merged
+    elif [[ $any_open -eq 1 && $review != "$REVIEW_PARTIAL" && $status =~ ^(research|implementing|verifying|awaiting-review|pr-open|in-review)$ ]]; then
+      if [[ $any_draft -eq 1 ]]; then new=pr-open; else new=in-review; fi
+    fi
+    tmp=$(jq --arg ci "$ci" --arg now "$(now)" '.ci=$ci | .refreshed=$now' "$f") && save "$f" "$tmp"
+    if [[ $new != "$status" ]]; then
+      cmd_set "$key" status "$new" >/dev/null
+      if [[ $new == merged && -n "$last_merge" ]]; then
+        tmp=$(jq --arg d "${last_merge:0:10}" '.completed=$d' "$f") && save "$f" "$tmp"
+      fi
+    fi
+  done
+}
+
+# twg prints a YAML wrapper whose output_files.stdout names the full JSON result; some setups
+# print the JSON itself. Either way the JSON lands in $1.
+twg_json() { # outfile, twg args...
+  local out=$1; shift; local raw path
+  raw=$(twg "$@" 2>/dev/null) || return 1
+  if [[ $raw == \{* ]]; then printf '%s\n' "$raw" >"$out"; return 0; fi
+  path=$(sed -n 's/^  stdout: "\(.*\)"$/\1/p' <<<"$raw" | head -1)
+  [[ -n "$path" && -f "$path" ]] && cp "$path" "$out"
+}
+
+# Jira status for every board ticket with a Jira-shaped key, plus the user's in-progress Jira
+# work that the board doesn't track. Failures leave the previous values in place.
+refresh_jira() {
+  local f key keys=() tmp jf
+  # Classes rather than [A-Z]: in a single-byte locale such as en_US.ISO8859-1 that range matches lower case too (nt-2026).
+  for f in "${TICKET_FILES[@]}"; do key=$(jq -r .key "$f"); [[ $key =~ ^[[:upper:]][[:upper:][:digit:]]+-[[:digit:]]+$ ]] && keys+=("$key"); done
+  jf=$(mktemp)
+  if [[ ${#keys[@]} -gt 0 ]] && twg_json "$jf" jira workitem get "${keys[@]}" --fields summary,status,resolutiondate -o json; then
+    for f in "${TICKET_FILES[@]}"; do
+      key=$(jq -r .key "$f")
+      local j; j=$(jq -c --arg k "$key" '(if (.data|type) == "array" then .data[] else .data.items[]?.data end) | select(.key == $k) | {status: .status.name, category: .status.statusCategory.key, resolved: ((.resolutiondate // "") | .[0:10]), summary: .summary}' "$jf")
+      [[ -n "$j" ]] || continue
+      tmp=$(jq --argjson j "$j" --arg now "$(now)" '.jira_sync=$j | .jira_sync.checked=$now' "$f") && save "$f" "$tmp"
+    done
+  elif [[ ${#keys[@]} -gt 0 ]]; then
+    echo "jira: twg batch read failed; statuses may be stale" >&2
+  fi
+  # The merged statuses sit in Jira's In Progress category, waiting on a release; JQL takes no empty list.
+  local merged=""; [[ -z $JIRA_MERGED_STATUSES ]] || merged=" AND status NOT IN ($JIRA_MERGED_STATUSES)"
+  if twg_json "$jf" jira workitem query --jql "assignee = currentUser() AND statusCategory = \"In Progress\"$merged ORDER BY updated DESC" --fields summary,status,updated -n 100 -o json; then
+    local tracked; tracked=$(jq -nc '$ARGS.positional' --args ${keys[@]+"${keys[@]}"})
+    jq --argjson tracked "$tracked" --arg now "$(now)" '{checked: $now, issues: [.data.issues[]? | select(.key as $k | $tracked | index($k) | not) | {key, status: .status.name, updated: (.updated | .[0:10]), summary}]}' "$jf" >"$UNTRACKED"
+  else
+    echo "jira: twg query failed; untracked list may be stale" >&2
+  fi
+  rm -f "$jf"
+}
+
+# Table rows for a status group, newest activity first. Every cell is non-empty because BSD
+# column collapses adjacent tabs. Timestamps render in local time.
+rows() { # jq predicate on .status, e.g. IN("merged","done")
+  jq -rs --arg dev "$DEV" "
+    map(select(.status | $1))
+    | sort_by(.updated) | reverse | .[]
+    | (.sessions | to_entries | sort_by(.value.last_active) | last) as \$s
+    | ([.repos | to_entries[] | \"\\(.key)\\(if .value.pr then \":#\" + (.value.pr | split(\"/\") | last) else \"\" end)\\(if .value.state==\"MERGED\" then \"✓\" else \"\" end)\"] | join(\" \")) as \$repos
+    | [.key, .status, (.jira_sync.status // \"-\" | .[0:15]), ((.title // \"\") | if . == \"\" then \"-\" else .[0:48] end), (if \$repos == \"\" then \"-\" else \$repos end), (.ci // \"-\"),
+       (if \$dev == \"\" then empty elif .deploy[\$dev] then \$dev + \" \" + (.deploy[\$dev].at | fromdate | localtime | strftime(\"%m-%d %H:%M\")) else \"-\" end),
+       (if \$s then (\$s.value.last_active | fromdate | localtime | strftime(\"%Y-%m-%d %H:%M\")) else \"-\" end),
+       (if \$s then \$s.key[0:8] else \"-\" end),
+       (.completed // \"-\")]
+    | @tsv" "${TICKET_FILES[@]}"
+}
+
+print_table() { # rows
+  { printf 'KEY\tSTATUS\tJIRA\tTITLE\tREPOS/PRS\tCI\t%sLAST ACTIVE\tSESSION\tDONE\n' "$DEV_HEADER"; printf '%s\n' "$1"; } | column -t -s $'\t'
+}
+print_group() { # title, predicate
+  local out; out=$(rows "$2"); [[ -n "$out" ]] || return 0
+  printf '\n%s\n' "$1"; print_table "$out"
+}
+
+cmd_board() {
+  local do_refresh=0 days=30 obsidian=0 as_json=0
+  while [[ $# -gt 0 ]]; do case $1 in
+    --refresh) do_refresh=1; shift ;; --days) need "$@"; days=$2; shift 2 ;; --obsidian) obsidian=1; shift ;; --json) as_json=1; shift ;; *) die "unknown option $1" ;;
+  esac; done
+  [[ $days =~ ^[0-9]+$ ]] || die "--days takes a number"
+  [[ $obsidian -eq 0 || -n $VAULT_BOARD ]] \
+    || die "board --obsidian writes to obsidian_board, which the user config ($(tildify "$CONFIG_FILE")) doesn't set: set it to the board's Markdown file in the vault"
+  load_tickets
+  [[ ${#TICKET_FILES[@]} -gt 0 ]] || { echo "no tickets yet (ticket start KEY)"; return 0; }
+  [[ $do_refresh -eq 1 ]] && { refresh; refresh_jira; }
+  if [[ $as_json -eq 1 ]]; then jq -s . "${TICKET_FILES[@]}"; return 0; fi
+  local cutoff; cutoff=$(date -v-"$days"d +%Y-%m-%d)
+  echo "Ticket board — $(date '+%Y-%m-%d %H:%M %Z')$( [[ $do_refresh -eq 1 ]] && echo ' (refreshed from GitHub)')"
+  [[ -z $DEV ]] || cmd_devenv | sed 's/^/  /'
+  jq -r 'select(.sandbox) | "  sandbox: \(.key) \(.sandbox.id) \(.sandbox.state // "-"), expires \(.sandbox.expires // "-")"' "${TICKET_FILES[@]}"
+  print_group "TO DO" 'IN("todo")'
+  print_group "IN PROGRESS" 'IN("research","implementing","verifying")'
+  print_group "AWAITING REVIEW" 'IN("awaiting-review")'
+  print_group "IN REVIEW" 'IN("pr-open","in-review")'
+  print_group "PARKED" 'IN("parked")'
+  local out; out=$(rows 'IN("merged","done")' | awk -F'\t' -v c="$cutoff" '$10 != "-" && $10 >= c')
+  if [[ -n "$out" ]]; then printf '\nDONE (last %s days; ticket ls shows all)\n' "$days"; print_table "$out"; fi
+  print_mismatches
+  printf '\nresume a session: claude --resume <session id>   (ids above are prefixes; full ids in %s)\n' "$SESSIONS"
+  [[ $obsidian -eq 1 ]] && write_obsidian "$days"
+  return 0
+}
+
+# Where Jira and the board disagree, and Jira work in progress that the board doesn't know about.
+print_mismatches() {
+  local out
+  local merged_statuses; merged_statuses=$(jq -cn "[$JIRA_MERGED_STATUSES]")
+  out=$(jq -r --argjson merged "$merged_statuses" '
+    select(.jira_sync) |
+    if (.jira_sync.category == "done") and (.status | IN("merged","done") | not) then "\(.key)\tJira \(.jira_sync.status)\(if .jira_sync.resolved != "" then " on " + .jira_sync.resolved else "" end), board says \(.status)"
+    elif (.status | IN("merged","done")) and (.jira_sync.category != "done") and (.jira_sync.status | IN($merged[])| not) then "\(.key)\tboard \(.status), Jira still \(.jira_sync.status)"
+    elif (.status | IN("todo","parked")) and (.jira_sync.category == "indeterminate") then "\(.key)\tboard \(.status), Jira \(.jira_sync.status)"
+    else empty end' "${TICKET_FILES[@]}")
+  if [[ -f "$UNTRACKED" ]]; then
+    out+=$'\n'$(jq -r '.issues[] | "\(.key)\tJira \(.status) (updated \(.updated)), not on the board: \(.summary | .[0:60])"' "$UNTRACKED")
+  fi
+  out=$(sed '/^$/d' <<<"$out")
+  [[ -n "$out" ]] || return 0
+  printf '\nJIRA MISMATCHES\n'; column -t -s $'\t' <<<"$out"
+}
+
+write_obsidian() {
+  mkdir -p "$(dirname "$VAULT_BOARD")"
+  local cutoff; cutoff=$(date -v-"$1"d +%Y-%m-%d)
+  {
+    echo "# Ticket board"
+    echo
+    echo "Updated $(date '+%Y-%m-%d %H:%M'). Source of truth: \`$(tildify "$ROOT")\`; regenerate with \`ticket board --obsidian\`."
+    echo
+    [[ -z $DEV ]] || cmd_devenv | sed 's/^/- /'
+    local group title statuses filter items
+    for group in "To Do|todo" "In progress|research,implementing,verifying" "Awaiting review|awaiting-review" "In review|pr-open,in-review" "Parked|parked" "Done|merged,done"; do
+      title=${group%%|*}; statuses=${group##*|}
+      filter=$(printf '%s' "$statuses" | jq -R 'split(",")')
+      items=$(jq -rs --argjson st "$filter" --arg c "$cutoff" '
+        map(select(.status as $s | $st | index($s)) | select(.completed == null or .completed >= $c))
+        | sort_by(.updated) | reverse | .[]
+        | "- [" + (if .status=="merged" or .status=="done" then "x" else " " end) + "] **"
+          + (if (.jira // "") | startswith("http") then "[\(.key)](\(.jira))" else .key end) + "** \(.title)"
+          + " — `\(.status)`"
+          + (if .completed then " — done \(.completed)" else "" end)
+          + ([.repos | to_entries[] | select(.value.pr) | " [\(.key) #\(.value.pr | split("/") | last)](\(.value.pr))"] | join(""))
+          + (if .next != "" then "\n  - next: \(.next)" else "" end)' "${TICKET_FILES[@]}")
+      [[ -n "$items" ]] || continue
+      echo; echo "## $title"; echo; echo "$items"
+    done
+  } >"$VAULT_BOARD"
+  echo "wrote $VAULT_BOARD"
+}
+
+cmd_ls() {
+  load_tickets
+  [[ ${#TICKET_FILES[@]} -gt 0 ]] || { echo "no tickets"; return 0; }
+  jq -r '"\(.key)\t\(.status)\t\(.started)\t\(.completed // "-")\t\(.title | if . == "" then "-" else . end)"' "${TICKET_FILES[@]}" | column -t -s $'\t'
+}
+
+cmd_archive() {
+  local key=$1 dest; require "$key"; dest="$ROOT/archive/$key.json"
+  [[ -e "$dest" ]] && dest="$ROOT/archive/$key.$(date +%Y%m%d%H%M%S).json"
+  mv "$(file "$key")" "$dest"
+  grep -l -x "$key" "$SESSIONS"/* 2>/dev/null | xargs rm -f
+  echo "$key archived to $dest"
+}
+
+# wtg gives each ticket a space, <spaces_dir>/<KEY>, holding a linked worktree per repo on <branch_prefix><KEY>.
+# wtg itself branches from whatever the main checkout has checked out and never fetches, so the branch is
+# made here first, from a freshly fetched origin/main; wtg then checks the existing branch out as-is.
+WTG_SPACES=${XDG_DATA_HOME:-$HOME/.local/share}/wtg/spaces
+WTG_INSTALL="wtg is required for spaces; install: go install github.com/geoffamey/wtg@latest"
+# wtg_value FILE SECTION KEY: a key's string value in wtg's TOML config, or nothing where it isn't set.
+wtg_value() {
+  awk -v sec="$2" -v key="$3" -v q="'" '
+    /^[[:space:]]*\[/ { s = $0; sub(/^[[:space:]]*\[[[:space:]]*/, "", s); sub(/[[:space:]]*\].*$/, "", s); in_sec = (s == sec); next }
+    in_sec && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") {
+      v = $0; sub(/^[^=]*=[[:space:]]*/, "", v)
+      if (substr(v, 1, 1) == "\"") { v = substr(v, 2); sub(/".*$/, "", v) }
+      else if (substr(v, 1, 1) == q) { v = substr(v, 2); sub(q ".*$", "", v) }
+      else { sub(/[[:space:]]*#.*$/, "", v); sub(/[[:space:]]+$/, "", v) }
+      print v; exit
+    }' "$1"
+}
+# wtg_dir PATH: a folder of wtg's config as a path to compare: ~ and $HOME expanded, no trailing /, links resolved.
+# shellcheck disable=SC2016,SC2088
+wtg_dir() {
+  local p=$1
+  case $p in "~") p=$HOME ;; "~/"*) p=$HOME/${p#\~/} ;; '$HOME'|'${HOME}') p=$HOME ;; '$HOME/'*) p=$HOME/${p#\$HOME/} ;; '${HOME}/'*) p=$HOME/${p#\$\{HOME\}/} ;; esac
+  [[ $p == / ]] || p=${p%/}
+  if [[ -d $p ]]; then (cd -P "$p" 2>/dev/null && pwd -P) || echo "$p"; else echo "$p"; fi
+}
+# wtg_problem WTG: why WTG can't make this config's spaces, or nothing: wtg finds its repos in discovery.root_dir
+# and makes its spaces in spaces.root_dir, which must be src_dir and spaces_dir.
+wtg_problem() {
+  local conf disc spaces
+  conf=$("$1" config path 2>/dev/null) && [[ -n $conf ]] || { echo "wtg cannot tell where its config is (wtg config path)"; return 0; }
+  if [[ ! -f $conf ]]; then
+    echo "wtg has no config at $conf; write one with discovery.root_dir $(tildify "$SRC") and spaces.root_dir $(tildify "$WS") (or run /ticket:setup)"
+    return 0
+  fi
+  disc=$(wtg_value "$conf" discovery root_dir); disc=${disc:-"~/repos"}
+  spaces=$(wtg_value "$conf" spaces root_dir); spaces=${spaces:-"~/spaces"}
+  [[ $(wtg_dir "$disc") == "$(wtg_dir "$SRC")" && $(wtg_dir "$spaces") == "$(wtg_dir "$WS")" ]] && return 0
+  echo "wtg's config $conf has discovery.root_dir $disc and spaces.root_dir $spaces; set them to $(tildify "$SRC") and $(tildify "$WS") (or run /ticket:setup)"
+}
+# wtg colours its output even when piped.
+plain() { sed $'s/\x1b\\[[0-9;]*m//g'; }
+# wtg has no lock of its own, and two changes to one space at once lose one of them. Held until exit; the
+# commands run under it get 7>&- so that a detached git gc can't go on holding it. A run that finds it held says
+# so before it waits, as a clone can hold it for minutes.
+lock_wtg() {
+  mkdir -p "$STATE"; exec 7>>"$STATE/wtg.lock"
+  /usr/bin/lockf -s -t 0 7 && return 0
+  echo "ticket: waiting for $STATE/wtg.lock, held by another ticket space or clean" >&2
+  /usr/bin/lockf -s -t 600 7 || die "another ticket space or clean has held $STATE/wtg.lock for 10 minutes"
+}
+checked_out_at() { # main clone, branch -> the worktree that has the branch checked out
+  git -C "$1" worktree list --porcelain | awk -v b="branch refs/heads/$2" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}'
+}
+space_worktrees() { sed -n 's/^ *worktree_path: //p' "$WTG_SPACES/$1.yaml" 2>/dev/null; }
+worktree_of() { # key, repo -> the ledger's worktree, else the repo's place in the key's space
+  local wt; wt=$(jq -r --arg r "$2" '.repos[$r].worktree // ""' "$(file "$1")")
+  echo "${wt:-$WS/$1/$2}"
+}
+ahead_behind() { # worktree
+  local n; n=$(git -C "$1" rev-list --left-right --count HEAD...origin/main 2>/dev/null) || { echo "no origin/main"; return 0; }
+  echo "${n%%[[:space:]]*} ahead, ${n##*[[:space:]]} behind origin/main"
+}
+
+SPACE_BRANCH="" SPACE_CREATED=()
+# A failed `ticket space` takes back the branches it made, unless a worktree has them checked out by then.
+drop_created() {
+  local r
+  for r in ${SPACE_CREATED[@]+"${SPACE_CREATED[@]}"}; do
+    [[ -n "$(checked_out_at "$SRC/$r" "$SPACE_BRANCH")" ]] || git -C "$SRC/$r" branch --quiet -D "$SPACE_BRANCH" 2>/dev/null
+  done
+}
+
+# A repo a space needs that has no clone in src_dir yet is cloned there from the team's clone_base, by its plain
+# name. The clone is full, as the space branches from origin/main and merges against it, and is made in CLONE_TMP,
+# outside the src_dir that wtg scans but on its filesystem, then renamed into place, so that src_dir never holds part
+# of one.
+# Clones are made only under the wtg lock, so what CLONE_TMP holds as one starts was left by a run that died.
+CLONE_TMP=$STATE/.clone
+REPO_RE='^[a-z0-9][a-z0-9._-]*$'
+clone_url() { echo "${CLONE_BASE%/}/$1.git"; }
+# has_clone repo: whether $SRC/repo is there, dying when what is there is no clone, which is never cloned over.
+has_clone() { [[ -e $SRC/$1 || -L $SRC/$1 ]] || return 1; [[ -d $SRC/$1/.git ]] || die "$SRC/$1 is not a clone"; }
+plain_repo() {
+  [[ $1 =~ $REPO_RE && $1 != ws ]] \
+    || die "bad repo $1: a repo with no clone in $SRC is cloned by its name in $CLONE_BASE, lowercase letters, digits, ., _ and -, from a letter or digit, never ws, a path or a URL"
+  [[ $1 != *.git ]] || die "bad repo $1: name the repo without .git, as ${1%.git}"
+}
+# reachable repo: dies unless the org has the repo, with the main branch a space branches from, where the user's
+# access reaches it.
+reachable() {
+  local url out; url=$(clone_url "$1")
+  out=$(git ls-remote --exit-code "$url" HEAD refs/heads/main 2>&1 </dev/null)
+  case $? in
+    0) grep -q $'\trefs/heads/main$' <<<"$out" || die "$url has no main branch, which a space branches from; nothing was cloned" ;;
+    2) die "$url is empty, with no HEAD to clone; nothing was cloned" ;;
+    *) die "$url isn't there, or the user's access can't reach it; nothing was cloned:"$'\n'"$out" ;;
+  esac
+}
+# clone_repo repo: clones it into $SRC/repo, unless a clone is there by then. Run under the wtg lock. The clone
+# goes into place by rename(2), which, unlike mv, never moves it into a folder or link that appeared there after
+# the last look: it refuses anything there but an empty folder.
+clone_repo() {
+  local url out; url=$(clone_url "$1")
+  has_clone "$1" && return 0
+  trap 'rm -rf "${CLONE_TMP:?}"' EXIT
+  rm -rf "${CLONE_TMP:?}"; mkdir -p "$SRC" "$CLONE_TMP" || die "could not make $CLONE_TMP to clone $url in"
+  [[ "$(stat -L -f %d "$SRC")" == "$(stat -L -f %d "$CLONE_TMP")" ]] \
+    || die "$CLONE_TMP is not on $SRC's filesystem, so a clone made there can't be renamed into place"
+  echo "ticket: cloning $url into $SRC/$1" >&2
+  out=$(git clone --quiet --no-local --origin origin "$url" "$CLONE_TMP/$1" 2>&1 </dev/null 7>&-) \
+    || die "git clone $url failed, and left nothing in $SRC:"$'\n'"$out"
+  if ! has_clone "$1"; then
+    if out=$(perl -e 'rename $ARGV[0], $ARGV[1] or die "$!\n"' "$CLONE_TMP/$1" "$SRC/$1" 2>&1); then
+      echo "ticket: cloned $url into $SRC/$1" >&2
+    else
+      has_clone "$1" || die "could not move the clone of $url from $CLONE_TMP/$1 to $SRC/$1: $out"
+    fi
+  fi
+  rm -rf "${CLONE_TMP:?}"; trap - EXIT
+}
+
+cmd_space() {
+  local key=$1; shift; require "$key"
+  local base=origin/main repos=() clones=() r
+  while [[ $# -gt 0 ]]; do case $1 in
+    --base) need "$@"; base=$2; shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *) [[ " ${repos[*]-} " == *" $1 "* ]] || repos+=("$1"); shift ;;
+  esac; done
+  [[ ${#repos[@]} -gt 0 ]] || die "space needs at least one repo"
+  for r in "${repos[@]}"; do
+    has_clone "$r" && continue
+    [[ -n $CLONE_BASE ]] || die "no clone of $r in $SRC, and the team sets no clone_base to clone it from: clone it there first"
+    plain_repo "$r"; clones+=("$r")
+  done
+  local wtg why; wtg=$(wtg_bin) || die "$WTG_INSTALL"
+  why=$(wtg_problem "$wtg"); [[ -z $why ]] || die "$why"
+  for r in ${clones[@]+"${clones[@]}"}; do reachable "$r"; done
+  SPACE_BRANCH=$BRANCH_PREFIX$key
+  local branch=$SPACE_BRANCH space listed main holder from out new=()
+  lock_wtg
+  for r in ${clones[@]+"${clones[@]}"}; do clone_repo "$r"; done
+  trap drop_created EXIT
+  space=$("$wtg" path "$key" 2>/dev/null)
+  listed=$(space_worktrees "$key")
+  for r in "${repos[@]}"; do
+    [[ -n $space && -e $space/$r ]] && continue
+    main=$SRC/$r
+    holder=$(checked_out_at "$main" "$branch")
+    # A worktree deleted by hand stays registered until pruned.
+    [[ -n $holder && ! -e $holder ]] && { git -C "$main" worktree prune; holder=$(checked_out_at "$main" "$branch"); }
+    [[ -z $holder ]] || die "$branch is checked out at $holder; keep working there, or ask the user"
+    git -C "$main" fetch --quiet origin main 7>&- || die "git fetch origin main failed in $main"
+    if ! git -C "$main" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+      from=$base
+      git -C "$main" ls-remote --exit-code --heads origin "$branch" >/dev/null 7>&-
+      case $? in
+        0) git -C "$main" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" 7>&- || die "git fetch $branch failed in $main"
+           # A ticket pushed earlier resumes from its remote branch, unless that branch has merged since.
+           git -C "$main" merge-base --is-ancestor "origin/$branch" origin/main || from=origin/$branch ;;
+        2) git -C "$main" update-ref -d "refs/remotes/origin/$branch" ;;
+        *) die "git ls-remote origin failed in $main" ;;
+      esac
+      git -C "$main" branch --quiet "$branch" "$from" || die "could not create $branch from $from in $main"
+      SPACE_CREATED+=("$r")
+    fi
+    # wtg still lists a worktree that was deleted by hand, and won't add it again.
+    if [[ -n $space ]] && grep -qxF "$space/$r" <<<"$listed"; then
+      git -C "$main" worktree add --quiet "$space/$r" "$branch" 7>&- || die "could not restore $space/$r"
+    else
+      new+=("$r")
+    fi
+  done
+  if [[ ${#new[@]} -gt 0 && -z $space ]]; then
+    out=$("$wtg" new --branch "$branch" "$key" "${new[@]}" </dev/null 2>&1 7>&-) || die "wtg new failed:"$'\n'"$(plain <<<"$out")"
+    space=$("$wtg" path "$key") || die "wtg new left no space for $key"
+  elif [[ ${#new[@]} -gt 0 ]]; then
+    out=$("$wtg" add "$key" "${new[@]}" </dev/null 2>&1 7>&-) || die "wtg add failed:"$'\n'"$(plain <<<"$out")"
+  fi
+  for r in "${repos[@]}"; do
+    [[ "$(git -C "$space/$r" branch --show-current 2>/dev/null)" == "$branch" ]] && git -C "$space/$r" rev-parse --verify --quiet HEAD >/dev/null \
+      || die "$space/$r is not on $branch"
+  done
+  trap - EXIT
+  # wtg takes go.work's go line from the main checkouts' go.mod, which can trail the branches' go.mod; Go
+  # then refuses to run in the space at all.
+  if [[ -f $space/go.work ]]; then
+    (cd "$space" && env -u GOWORK go work use >/dev/null 2>&1 7>&-) || echo "ticket: go work use failed in $space; Go may refuse its go.work" >&2
+  fi
+  # The team's links (space.links), such as a web repo's node_modules shared with its main clone: each is made
+  # where its folder is in the space and nothing is there yet.
+  local link target
+  while IFS=$'\x1f' read -r link target; do
+    [[ -n $link && $link != /* && -d $space/$(dirname "$link") && ! -e $space/$link && ! -L $space/$link ]] || continue
+    if [[ -e $target ]]; then ln -s "$target" "$space/$link"
+    else echo "ticket: $target is missing, so the space's $link, which links to it, isn't made" >&2; fi
+  done < <(jq -r '.space.links | to_entries[] | select(.value | type == "string") | .key + "\u001f" + .value' <<<"$CONFIG_JSON")
+  for r in "${repos[@]}"; do cmd_repo "$key" "$r" --branch "$branch" --worktree "$space/$r" >/dev/null; done
+  echo "$key space: $space"
+  for r in "${repos[@]}"; do
+    printf '  %-10s %s at %s, %s\n' "$r" "$branch" "$(git -C "$space/$r" rev-parse --short HEAD)" "$(ahead_behind "$space/$r")"
+  done
+}
+
+gover() { sed -n -E 's/^go[[:space:]]+([^[:space:]]+).*/\1/p' "$1" 2>/dev/null | head -1; }
+newest() { printf '%s\n' "$@" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1; }
+# What the hook counts as a repo's changes: commits, edits and untracked files since it left origin/main,
+# less the space's local files (space.local_files: the ticket's docs, local build files).
+changed_since_main() { # worktree
+  local base files; base=$(git -C "$1" merge-base HEAD origin/main 2>/dev/null) || return 1
+  files=$({ git -C "$1" diff --name-only "$base" --; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null)
+  [[ -n $files ]] && grep -q -v -E "$LOCAL_FILES_RE" <<<"$files"
+}
+
+# CI builds a repo against the version of the team's shared Go module (go.common_repo) its go.mod pins, so that is
+# the default (off). A ticket that changes the shared module too pairs the repo with the ticket's worktree of it,
+# as it will build once the module is tagged and go.mod bumped. The space's go.work instead joins every Go repo in
+# the space into one build list, which CI never builds. A go.work inside the worktree (a compat pin, a main
+# checkout's) wins. A team with no shared module builds each repo off, or by its own go.work.
+cmd_gowork() {
+  local key=$1 repo=$2 dir shared branch work; require "$key"
+  dir=$(worktree_of "$key" "$repo")
+  [[ -f $dir/go.mod ]] || { echo off; return 0; }
+  [[ -f $dir/go.work ]] && { echo "$dir/go.work"; return 0; }
+  [[ -n $GO_COMMON && $repo != "$GO_COMMON" ]] || { echo off; return 0; }
+  shared=$(worktree_of "$key" "$GO_COMMON")
+  # As in the hook, a recorded checkout counts only while it is on the ticket's branch.
+  branch=$(jq -r --arg r "$GO_COMMON" '.repos[$r].branch // ""' "$(file "$key")")
+  if [[ ! -f $shared/go.mod ]] || [[ -n $branch && "$(git -C "$shared" branch --show-current 2>/dev/null)" != "$branch" ]] \
+    || ! changed_since_main "$shared"; then echo off; return 0; fi
+  mkdir -p "$STATE/$key"; work=$STATE/$key/$repo.work
+  printf 'go %s\n\nuse (\n\t"%s"\n\t"%s"\n)\n' "$(newest "$(gover "$dir/go.mod")" "$(gover "$shared/go.mod")")" "$dir" "$shared" >"$work.$$" && mv -f "$work.$$" "$work"
+  echo "$work"
+}
+
+is_main_checkout() { [[ "$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" == "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]]; }
+# STALE names a branch whose tracking ref origin no longer backs (clean --reset finds it so): a branch deleted on
+# origin leaves its tracking ref behind until the next ticket space drops it, so the commits only it has are no
+# copy anyone keeps.
+STALE=""
+unpushed() { # dir, refs... -> how many of their commits no origin branch has
+  git -C "$1" rev-list --count "${@:2}" --not ${STALE:+"--exclude=origin/$STALE"} --remotes=origin 2>/dev/null || echo "?"
+}
+# origin_has main branch: whether origin has the branch, as origin itself says, its tracking ref then brought up
+# to date; false when origin lacks it or cannot be asked.
+origin_has() {
+  git -C "$1" ls-remote --exit-code --heads origin "$2" >/dev/null 2>&1 7>&- \
+    && git -C "$1" fetch --quiet origin "+refs/heads/$2:refs/remotes/origin/$2" 2>/dev/null 7>&-
+}
+# A ledger entry can name what another ticket works in, as when work moved onto another ticket's branch, which
+# clean --reset leaves to that ticket. owner_of_worktree key worktree: the other ticket whose space holds the
+# worktree, or whose ledger entry or wtg space lists it; nothing when none does.
+owner_of_worktree() {
+  local rest=${2#"$WS/"} f k
+  if [[ $rest != "$2" && ${rest%%/*} != "$1" ]]; then echo "${rest%%/*}"; return 0; fi
+  load_tickets
+  for f in ${TICKET_FILES[@]+"${TICKET_FILES[@]}"}; do
+    k=$(jq -r .key "$f"); [[ $k == "$1" ]] && continue
+    jq -e --arg w "$2" 'any((.repos // {})[]; .worktree == $w)' "$f" >/dev/null 2>&1 && { echo "$k"; return 0; }
+  done
+  for f in "$WTG_SPACES"/*.yaml; do
+    k=$(basename "$f" .yaml); [[ -f $f && $k != "$1" ]] || continue
+    space_worktrees "$k" | grep -qxF -- "$2" && { echo "$k"; return 0; }
+  done
+  return 0
+}
+# owner_of_branch key repo branch: the other ticket whose ledger entry has the branch in the repo, or whose wtg
+# space is on it; nothing when none does.
+owner_of_branch() {
+  local f k
+  load_tickets
+  for f in ${TICKET_FILES[@]+"${TICKET_FILES[@]}"}; do
+    k=$(jq -r .key "$f"); [[ $k == "$1" ]] && continue
+    jq -e --arg r "$2" --arg b "$3" '(.repos // {})[$r].branch? == $b' "$f" >/dev/null 2>&1 && { echo "$k"; return 0; }
+  done
+  for f in "$WTG_SPACES"/*.yaml; do
+    k=$(basename "$f" .yaml); [[ -f $f && $k != "$1" ]] || continue
+    [[ "$(sed -n 's/^branch: //p' "$f" | head -1)" == "$3" ]] && { echo "$k"; return 0; }
+  done
+  return 0
+}
+# reset_refusal key status file: why clean --reset leaves a ticket alone short of --force: a finished one, whose
+# unmerged branches plain clean keeps, or one recording PRs that may be open, which the reset would cut off.
+reset_refusal() {
+  local open
+  case $2 in merged|done) echo "$1 is $2"; return 0 ;; esac
+  open=$(open_prs "$3")
+  [[ -z $open ]] || echo "$1 records PRs that may be open: $open"
+}
+# What clean would still remove of a ticket: its space, or the docs a space wtg no longer knows left, then the
+# worktrees the ledger or the space lists, except main checkouts, which clean leaves alone, and another ticket's,
+# which clean --reset leaves. One path per line.
+left_on_disk() { # key
+  local wtg space wt
+  wtg=$(wtg_bin) && space=$("$wtg" path "$1" 2>/dev/null) && [[ -n $space && -e $space ]] && echo "$space"
+  [[ -n $space ]] || docs_of "$WS/$1"
+  { jq -r '.repos[].worktree // empty' "$(file "$1")"; space_worktrees "$1"; } | while IFS= read -r wt; do
+    [[ -n $wt && -e $wt ]] && ! is_main_checkout "$wt" || continue
+    [[ $wt == "$WS/$1/"* || ( -n $space && $wt == "$space/"* ) || -z "$(owner_of_worktree "$1" "$wt")" ]] && echo "$wt"
+  done
+}
+
+# back_up_lost saves what clean --force discards under dir: per repo, the uncommitted changes as a patch
+# against HEAD (with HEAD's id), the untracked files up to 10 MB each as a tarball (larger ones listed in
+# skipped, or with BACKUP_LARGE, as clean --reset sets it for a ticket that may be at work, copied whole under
+# large/), and the commits no origin branch has as a bundle per ref. Arguments: dir, then repo|worktree for
+# each dirty worktree, then --, then repo|dir|ref|stale for each ref with unpushed commits, stale the branch
+# whose tracking ref doesn't count (STALE).
+BACKUP_LARGE=0
+back_up_lost() {
+  local dir=$1 r wt ref stale name list size p; shift
+  mkdir -p "$dir" || return 1
+  while [[ $# -gt 0 && $1 != -- ]]; do
+    r=${1%%|*} wt=${1#*|}; shift
+    mkdir -p "$dir/$r" || return 1
+    git -C "$wt" rev-parse HEAD >"$dir/$r/HEAD" && git -C "$wt" diff --binary HEAD >"$dir/$r/uncommitted.patch" || return 1
+    echo "$wt" >"$dir/$r/worktree"
+    list=$(mktemp) || return 1
+    while IFS= read -r -d '' p; do
+      size=$(stat -f %z "$wt/$p" 2>/dev/null || echo 0)
+      if [[ $size -le 10485760 ]]; then printf '%s\0' "$p" >>"$list"
+      elif [[ $BACKUP_LARGE -eq 1 ]]; then mkdir -p "$(dirname "$dir/$r/large/$p")" && cp -p "$wt/$p" "$dir/$r/large/$p" || { rm -f "$list"; return 1; }
+      else echo "$p ($size bytes)" >>"$dir/$r/skipped"; fi
+    done < <(git -C "$wt" ls-files --others --exclude-standard -z)
+    if [[ -s $list ]]; then (cd "$wt" && tar --null -T "$list" -czf "$dir/$r/untracked.tgz") || { rm -f "$list"; return 1; }; fi
+    rm -f "$list"
+  done
+  [[ ${1-} == -- ]] && shift
+  while [[ $# -gt 0 ]]; do
+    IFS='|' read -r r wt ref stale <<<"$1"; shift
+    mkdir -p "$dir/$r" || return 1
+    name=${ref#refs/heads/}; name=${name//\//-}
+    git -C "$wt" bundle create --quiet "$dir/$r/$name.bundle" "$ref" --not ${stale:+"--exclude=origin/$stale"} --remotes=origin || return 1
+    echo "$ref $(git -C "$wt" rev-parse "$ref")" >>"$dir/$r/refs" || return 1
+  done
+}
+# worktree_held worktree: what a forced removal discards there and back_up_lost saves, as one hash: its HEAD,
+# its uncommitted changes, and its untracked files by path and content.
+worktree_held() {
+  local sum
+  sum=$({ git -C "$1" rev-parse --verify --quiet HEAD; git -C "$1" diff --binary HEAD
+    git -C "$1" ls-files --others --exclude-standard -z | (cd "$1" && xargs -0 shasum -- 2>&1); } 2>/dev/null | shasum)
+  echo "${sum%% *}"
+}
+
+# docs_of root: the ticket's docs folder in its space's root, root/<space.docs>, while the two are folders of their
+# own rather than links, and root is no git checkout, whose folder of that name is the repo's own; nothing, and
+# false, otherwise.
+docs_of() {
+  [[ -d $1 && ! -L $1 && ! -e $1/.git && ! -L $1/.git && -d $1/$SPACE_DOCS && ! -L $1/$SPACE_DOCS ]] && echo "$1/$SPACE_DOCS"
+}
+# docs_text dir: what a docs folder holds, as clean's plan says it: its docs (the Markdown files at its top), its
+# captures (the files of <space.captures>/) and any other files, the hidden ones among them.
+docs_text() {
+  local docs captures all text
+  docs=$(entries "$1" -maxdepth 1 -type f -name '*.md' ! -name '.*')
+  captures=$(entries "$1/$SPACE_CAPTURES" ! -type d ! -name '.*')
+  all=$(entries "$1" ! -type d)
+  text="$(counted "$docs" doc), $(counted "$captures" capture)"
+  (( all == docs + captures )) || text+=", $(counted $(( all - docs - captures )) "other file")"
+  echo "$text"
+}
+# entries dir tests...: how many of dir's entries, at any depth, pass find's tests; links are counted, never followed.
+entries() { local dir=$1; shift; find "$dir" -mindepth 1 "$@" -print0 2>/dev/null | tr -dc '\0' | wc -c | tr -d ' '; }
+counted() { if [[ $1 -eq 1 ]]; then echo "1 $2"; else echo "$1 $2s"; fi; }
+# remove_docs root: removes the ticket's docs folder from its space's root, if it is still a folder of its own.
+remove_docs() {
+  docs_of "$1" >/dev/null || return 0
+  rm -rf "${1:?}/${SPACE_DOCS:?}" || echo "ticket: could not remove all of $1/$SPACE_DOCS" >&2
+}
+# is_file path: whether path is a regular file of its own, rather than a link.
+is_file() { [[ -f $1 && ! -L $1 ]]; }
+# keep_brief brief aside: moves an nt- item's brief out of its space's docs into DOCS_DIR, where the item waits in
+# To Do, first moving whatever else DOCS_DIR holds under its name into the folder aside, and printing where that
+# went. It fails when either move does.
+keep_brief() {
+  local to=$DOCS_DIR/${1##*/}
+  if [[ -e $to || -L $to ]] && ! { is_file "$to" && cmp -s "$1" "$to"; }; then
+    mkdir -p "$2" && mv "$to" "$2/" || return 1
+    echo "$2/${to##*/}"
+  fi
+  mkdir -p "$DOCS_DIR" && mv -f "$1" "$to"
+}
+
+# Removes a finished ticket's space and older worktrees, and deletes the branches whose PR merged. Refuses
+# while a worktree it would remove holds uncommitted work, or a branch it would drop holds commits no origin
+# branch has, unless --force: that first saves what would be lost (back_up_lost) under .backups/<KEY>-<time>.
+# Main checkouts, and branches checked out anywhere else, are left alone. A real run holds the wtg lock from
+# before its checks, and removes a worktree or a branch only as it found it: one that moved on or picked up
+# changes since stays (git itself refuses to remove a worktree holding changes), and fails the run.
+# --reset cleans up a ticket going back to To Do, in any status but finished and with no PR that may be open,
+# unless --force: it also deletes the branches that haven't merged, unless a worktree the clean leaves has them
+# checked out, leaves the worktrees and branches another ticket's space or ledger entry has, releases the dev
+# env's lock to the first waiter when the ticket holds it, and takes the ticket out of its queue. Branches on
+# origin are never touched, and count as a copy only while origin has them; the plan says which ones the
+# ticket resumes from when it starts again.
+# The space goes with its docs folder, the ticket's docs and QA captures, which nothing backs up: removing them is what
+# cleaning the space up is for. Only a folder of the space's own goes, never a link, and nothing beside it: what
+# else is left in the space stays, and is named. A space wtg no longer knows, deleted by hand, loses the docs left
+# at its place, <spaces>/<KEY>, and that folder once it is empty.
+# An nt- item's brief, in DOCS_DIR, is the item itself while it waits in To Do: --reset keeps it there, and moves
+# there one the space's docs hold, which readers take first, setting aside in .backups/ a different one DOCS_DIR
+# has; a plain clean, of a finished item, removes it as it removes the rest of its docs.
+# A sandbox the ledger records goes too, through the team's QA env adapter.
+cmd_clean() {
+  local key=$1 dry=0 force=0 reset=0; shift; require "$key"
+  while [[ $# -gt 0 ]]; do
+    case $1 in --dry-run) dry=1 ;; --force) force=1 ;; --reset) reset=1 ;; *) die "unknown option $1" ;; esac
+    shift
+  done
+  local f status; f=$(file "$key"); status=$(jq -r .status "$f")
+  [[ $dry -eq 1 || $reset -eq 1 || $status == merged || $status == done ]] || die "$key is $status; clean is for merged or done tickets"
+  [[ $dry -eq 1 ]] || lock_wtg
+  local wtg space="" r wt br state main holder n owner local_br on_origin held plan="" blocked="" refuse="" checked=" "
+  local removals=() links=() branches=() dirty=() ahead=()
+  wtg=$(wtg_bin) && space=$("$wtg" path "$key" 2>/dev/null)
+  [[ $reset -eq 1 ]] && refuse=$(reset_refusal "$key" "$status" "$f")
+  while IFS=$'\x1f' read -r r wt br state; do
+    main=$SRC/$r STALE=""
+    if [[ $reset -eq 1 && -n $wt && $wt != "$WS/$key/"* && ( -z $space || $wt != "$space/"* ) ]]; then
+      owner=$(owner_of_worktree "$key" "$wt")
+      [[ -z $owner ]] || { plan+="  $r: keep $wt, $owner's"$'\n'; checked+="$wt "; wt=""; }
+    fi
+    if [[ -n $wt && -d $wt ]]; then
+      if is_main_checkout "$wt"; then plan+="  $r: $wt is a main checkout; left alone"$'\n'; continue; fi
+      main=$(dirname "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)")
+    fi
+    # Merged commits count as pushed only once origin/main has them.
+    git -C "$main" fetch --quiet origin main 2>/dev/null 7>&-
+    local_br=0 on_origin=0
+    [[ -n $br ]] && git -C "$main" rev-parse --verify --quiet "refs/heads/$br" >/dev/null && local_br=1
+    if [[ $reset -eq 1 && $local_br -eq 1 ]]; then
+      if origin_has "$main" "$br"; then on_origin=1; else STALE=$br; fi
+    fi
+    if [[ -n $wt && -d $wt ]]; then
+      held=""
+      [[ -z "$(git -C "$wt" status --porcelain)" ]] || { blocked+="  $r: uncommitted changes in $wt"$'\n'; dirty+=("$r|$wt"); [[ $dry -eq 1 || $force -eq 0 ]] || held=$(worktree_held "$wt"); }
+      n=$(unpushed "$wt" HEAD); [[ $n == 0 ]] || { blocked+="  $r: $n commit(s) in $wt that no origin branch has"$'\n'; ahead+=("$r|$wt|HEAD|$STALE"); }
+      checked+="$wt "; removals+=("$main|$wt|$(git -C "$wt" rev-parse --verify --quiet HEAD)|$held")
+      if [[ -n $space && $wt == "$space/"* ]]; then plan+="  $r: remove $wt (wtg delete)"$'\n'
+      else plan+="  $r: remove $wt (git worktree remove)"$'\n'; fi
+    elif [[ -n $wt ]]; then
+      plan+="  $r: $wt is already gone"$'\n'
+    fi
+    [[ $local_br -eq 1 ]] || continue
+    holder=$(checked_out_at "$main" "$br")
+    # Under --reset a worktree in the space goes too, and one deleted by hand is pruned first, so neither keeps the branch.
+    [[ $reset -eq 1 && -n $holder ]] && { [[ ! -e $holder ]] || [[ -n $space && $holder == "$space/"* ]]; } && holder=""
+    owner=""
+    [[ $reset -eq 1 && $br != "$BRANCH_PREFIX$key" ]] && owner=$(owner_of_branch "$key" "$r" "$br")
+    if [[ -n $owner ]]; then
+      plan+="  $r: keep branch $br, $owner's"$'\n'
+    elif [[ $reset -eq 0 && $state != MERGED ]]; then
+      plan+="  $r: keep branch $br (PR ${state:-not recorded})"$'\n'
+    elif [[ -n $holder && $holder != "$wt" ]]; then
+      plan+="  $r: keep branch $br, checked out at $holder"$'\n'
+    else
+      n=$(unpushed "$main" "refs/heads/$br"); [[ $n == 0 ]] || { blocked+="  $r: $n commit(s) on $br that no origin branch has"$'\n'; ahead+=("$r|$main|refs/heads/$br|$STALE"); }
+      if [[ $reset -eq 1 ]]; then plan+="  $r: delete local branch $br"$'\n'; else plan+="  $r: delete merged branch $br"$'\n'; fi
+      # ticket space resumes a ticket from its branch on origin, unless that merged.
+      [[ $on_origin -eq 1 ]] && ! git -C "$main" merge-base --is-ancestor "refs/remotes/origin/$br" refs/remotes/origin/main 2>/dev/null \
+        && plan+="  $r: origin keeps $br, which the ticket resumes from when it starts again"$'\n'
+      branches+=("$main|$br|$(git -C "$main" rev-parse --verify --quiet "refs/heads/$br")")
+    fi
+  done < <(jq -r '.repos | to_entries[] | [.key, (.value.worktree // ""), (.value.branch // ""), (.value.state // "")] | join("\u001f")' "$f")
+  STALE=""
+  # The space goes whole, with the worktrees its wtg state lists that the ledger doesn't know about.
+  if [[ -n $space ]]; then
+    while IFS= read -r wt; do
+      [[ -n $wt && $checked != *" $wt "* ]] || continue
+      r=$(basename "$wt")
+      if [[ -L $wt ]]; then plan+="  $r: remove the link $wt (wtg delete)"$'\n'; links+=("$wt"); continue; fi
+      [[ -d $wt ]] || continue
+      held=""
+      [[ -z "$(git -C "$wt" status --porcelain)" ]] || { blocked+="  $r: uncommitted changes in $wt"$'\n'; dirty+=("$r|$wt"); [[ $dry -eq 1 || $force -eq 0 ]] || held=$(worktree_held "$wt"); }
+      n=$(unpushed "$wt" HEAD); [[ $n == 0 ]] || { blocked+="  $r: $n commit(s) in $wt that no origin branch has"$'\n'; ahead+=("$r|$wt|HEAD"); }
+      removals+=("$(dirname "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)")|$wt|$(git -C "$wt" rev-parse --verify --quiet HEAD)|$held")
+      plan+="  $r: remove $wt (wtg delete)"$'\n'
+    done < <(space_worktrees "$key")
+  fi
+  local root=${space:-$WS/$key} docs
+  if docs=$(docs_of "$root"); then plan+="  space: remove $docs: $(docs_text "$docs")"$'\n'
+  elif [[ -L $root/$SPACE_DOCS ]]; then plan+="  space: keep $root/$SPACE_DOCS, a link rather than the space's own folder"$'\n'; fi
+  local brief="" drop_brief="" docs_brief=$DOCS_DIR/$key$BRIEF_SUFFIX
+  if [[ $key == "$NO_TICKET_PREFIX"* && $reset -eq 1 ]]; then
+    if [[ -n $docs ]] && is_file "$docs/$key$BRIEF_SUFFIX"; then
+      brief=$docs/$key$BRIEF_SUFFIX
+      plan+="  brief: move $brief to $DOCS_DIR, where the item waits in To Do"
+      [[ -e $docs_brief || -L $docs_brief ]] && ! { is_file "$docs_brief" && cmp -s "$brief" "$docs_brief"; } \
+        && plan+=", setting aside the other one there in $ROOT/.backups"
+      plan+=$'\n'
+    elif is_file "$docs_brief"; then
+      plan+="  brief: keep $docs_brief, where the item waits in To Do"$'\n'
+    fi
+  elif [[ $key == "$NO_TICKET_PREFIX"* ]] && is_file "$docs_brief"; then
+    drop_brief=$docs_brief; plan+="  brief: remove $drop_brief"$'\n'
+  fi
+  local leave=0 all=false how=clean
+  if [[ -z $DEV ]]; then
+    [[ $reset -eq 0 ]] || how="clean --reset" all=true
+  elif [[ $reset -eq 1 ]]; then
+    how="clean --reset" all=true
+    [[ "$(lock_holder)" == "$key" ]] && { leave=1; plan+="  $DEV: release the lock"$'\n'; }
+    in_queue "$key" && { leave=1; plan+="  $DEV: leave the queue"$'\n'; }
+  elif parked_in_queue "$key"; then
+    leave=1; plan+="  $DEV: leave its parked place in the queue"$'\n'
+  fi
+  local sandbox; sandbox=$(jq -r '.sandbox.id // ""' "$f")
+  [[ -z $sandbox ]] || plan+="  sandbox: delete $sandbox"$'\n'
+  [[ -n $plan ]] || plan="  nothing to remove"$'\n'
+  if [[ $dry -eq 1 ]]; then
+    printf '%s %s would:\n%s' "$key" "$how" "$plan"
+    if [[ -n $blocked && $force -eq 1 ]]; then printf 'and with --force discard, after backing it up under %s:\n%s' "$ROOT/.backups" "$blocked"
+    elif [[ -n $blocked ]]; then printf 'but is blocked by:\n%s' "$blocked"; fi
+    if [[ -n $refuse && $force -eq 1 ]]; then printf 'and with --force goes ahead although %s\n' "$refuse"
+    elif [[ -n $refuse ]]; then printf 'but refuses without --force, as %s\n' "$refuse"; fi
+    return 0
+  fi
+  [[ -z $refuse || $force -eq 1 ]] || die "$key not reset: $refuse; --force resets it all the same"
+  [[ -z $blocked || $force -eq 1 ]] || die "$key not cleaned:"$'\n'"$blocked"
+  local aside=$ROOT/.backups/$key-$(date +%Y%m%d-%H%M%S) backup="" saved="" set_aside="" x tip p out kept=""
+  if [[ -n $blocked ]]; then
+    backup=$aside
+    BACKUP_LARGE=$reset
+    back_up_lost "$backup" ${dirty[@]+"${dirty[@]}"} -- ${ahead[@]+"${ahead[@]}"} || die "could not back up what --force would discard to $backup; nothing was removed"
+    # A run that stops from here on may have discarded some of it already, so its failures say where it went.
+    saved="; what --force would discard is backed up in $backup"
+  fi
+  # The brief moves before anything goes, so that one with nowhere to go stops the clean with nothing removed.
+  if [[ -n $brief ]]; then
+    set_aside=$(keep_brief "$brief" "$aside") \
+      || die "could not move $brief to $DOCS_DIR${set_aside:+ (the other one there is set aside in $set_aside)}, so nothing was removed$saved"
+  fi
+  # wtg delete, its prompt answered, would force out whatever its worktrees hold by then, and it prompts for any
+  # branch ahead of origin/main: each worktree goes here instead, only as it was checked. git refuses to remove
+  # one holding changes; one whose changes were backed up is forced out, but only while it holds just what it
+  # held when checked (worktree_held), so that changes it picked up since, during the backup too, stay. One that
+  # only had unpushed commits, which the backup bundled, goes as the rest do.
+  for x in ${removals[@]+"${removals[@]}"}; do
+    IFS='|' read -r main wt tip held <<<"$x"
+    [[ -e $wt ]] || continue
+    [[ "$(git -C "$wt" rev-parse --verify --quiet HEAD)" == "$tip" ]] \
+      || die "$wt moved on since clean checked it, so it and the rest stay as they are; run ticket clean $key again$saved"
+    if [[ -n $held ]]; then
+      [[ "$(worktree_held "$wt")" == "$held" ]] || die "$wt changed since clean checked it, so it and the rest stay as they are; run ticket clean $key again$saved"
+      git -C "$main" worktree remove --force --force "$wt" || die "git worktree remove --force $wt failed$saved"
+    else
+      out=$(git -C "$main" worktree remove "$wt" 2>&1) || die "$wt changed since clean checked it, so it and the rest stay as they are: ${out#fatal: }$saved"
+    fi
+  done
+  for p in ${links[@]+"${links[@]}"}; do [[ ! -L $p ]] || rm -f "${p:?}"; done
+  # What wtg delete leaves of a space once its worktrees are gone: its state, the go.work wtg wrote, and the
+  # ticket's docs.
+  if [[ -n $space ]]; then
+    while IFS= read -r p; do [[ -e $p || -L $p ]] && die "$p is still there, so $key's space stays$saved"; done < <(space_worktrees "$key")
+    remove_docs "$space"
+    rm -f "${space:?}/go.work" "${space:?}/go.work.sum" "${WTG_SPACES:?}/${key:?}.yaml"; rmdir "$space" 2>/dev/null
+    [[ -e $space ]] && echo "ticket: files left in $space: $(ls -A "$space" | tr '\n' ' ')" >&2
+  elif [[ -n $docs ]]; then
+    remove_docs "$root"; rmdir "$root" 2>/dev/null
+    [[ -e $root ]] && echo "ticket: files left in $root: $(ls -A "$root" | tr '\n' ' ')" >&2
+  fi
+  # A finished item's brief goes once its space has.
+  [[ -z $drop_brief ]] || rm -f "${drop_brief:?}" || echo "ticket: could not remove $drop_brief" >&2
+  # A branch goes only from the commit it was checked at; one that moved on since keeps what came after.
+  for x in ${branches[@]+"${branches[@]}"}; do
+    IFS='|' read -r main br tip <<<"$x"
+    git -C "$main" worktree prune
+    holder=$(checked_out_at "$main" "$br")
+    if [[ -n $holder ]]; then kept+="  $br in $main, checked out at $holder since"$'\n'
+    elif git -C "$main" update-ref -d "refs/heads/$br" "$tip" 2>/dev/null; then git -C "$main" config --remove-section "branch.$br" 2>/dev/null
+    elif git -C "$main" rev-parse --verify --quiet "refs/heads/$br" >/dev/null; then kept+="  $br in $main, which moved on since"$'\n'
+    fi
+  done
+  grep -l -x "$key" "$SESSIONS"/* 2>/dev/null | xargs rm -f
+  rm -rf "${STATE:?}/${key:?}"
+  # The lock goes to the first waiter, and only while the ticket still holds it: another ticket may have taken it
+  # over since, had it expired meanwhile.
+  local left=""
+  if [[ $leave -eq 1 ]]; then
+    if dev_apply 'leave($key; $all)' --arg key "$key" --argjson all "$all"; then left=$DEV_LINE
+    elif [[ $all == true ]]; then left="$DEV: the lock stayed busy, so run ticket unlock $key and ticket queue remove $key"
+    else left="$DEV: the lock stayed busy, so run ticket queue remove $key"; fi
+  fi
+  local gone=""
+  if [[ -n $sandbox ]]; then
+    gone=$(qa_adapter sandbox "$key" delete --for-clean 2>&1 7>&-) || gone="sandbox: $sandbox stays: ${gone#ticket: }; run ticket sandbox $key delete"
+  fi
+  printf '%s cleaned:\n%s' "$key" "$plan"
+  [[ -z $left ]] || echo "$left"
+  [[ -z $gone ]] || echo "$gone"
+  [[ -z $backup ]] || printf 'forced; what it discarded is backed up in %s\n' "$backup"
+  [[ -z $set_aside ]] || printf 'the other brief %s had is set aside in %s\n' "$(tildify "$DOCS_DIR")" "$set_aside"
+  [[ -z $kept ]] || die "kept branches that changed since clean checked them:"$'\n'"$kept"
+}
+
+# config [KEY | --files [--json] | --check]: the merged config, one value of it, where it came from, or whether it holds up.
+cmd_config() {
+  case ${1:-} in
+    "") jq --arg bp "$BRANCH_PREFIX" '.branch_prefix = $bp' <<<"$CONFIG_JSON" ;;
+    --files)
+      if [[ ${2:-} == --json ]]; then config_files_json "$LOAD_PROBLEMS"; return; fi
+      [[ -z ${2:-} ]] || die "config --files [--json]"
+      echo "defaults: built in (schema $CONFIG_SCHEMA)"
+      if [[ -n $TEAM_PROBLEM ]]; then echo "$TEAM_PROBLEM"
+      elif [[ -n $TEAM_DIR ]]; then echo "team: $TEAM_DIR/team.json"; else echo "team: none"; fi
+      if [[ -f $CONFIG_FILE ]]; then echo "user: $CONFIG_FILE"; else echo "user: $CONFIG_FILE (missing)"; fi
+      local problem
+      while IFS= read -r problem; do
+        [[ -z $problem || $problem == "$TEAM_PROBLEM" ]] || echo "problem: $problem"
+      done <<<"$LOAD_PROBLEMS"
+      [[ -z $LOAD_PROBLEMS ]] ;;
+    --check)
+      local problems=$LOAD_PROBLEMS$'\n'$CHECK_PROBLEMS ref refs
+      [[ -n $QA_ADAPTER && ! -x $QA_ADAPTER ]] && problems+=$'\n'"qa_env.adapter: $QA_ADAPTER is not executable"
+      [[ -z $CLAUDE_DIR_SET || -d $CLAUDE_DIR ]] || problems+=$'\n'"claude_dir: $CLAUDE_DIR, from $CLAUDE_DIR_SET, is not a folder"
+      local wtg; if wtg=$(wtg_bin 2>/dev/null) && [[ -n $wtg ]]; then problems+=$'\n'$(wtg_problem "$wtg"); else problems+=$'\n'$WTG_INSTALL; fi
+      if refs=$(jq -r '.user_references | if type == "array" then .[] | strings else empty end' <<<"$CONFIG_JSON"); then
+        while IFS= read -r ref; do
+          [[ -z $ref || -f $ref ]] || problems+=$'\n'"user_references: $ref is not a file"
+        done <<<"$refs"
+      else
+        problems+=$'\n'"user_references: could not be read"
+      fi
+      problems=$(awk 'NF && !seen[$0]++' <<<"$problems")
+      if [[ -n $problems ]]; then echo "$problems"; return 1; fi
+      echo "config ok" ;;
+    -*) die "config [KEY | --files [--json] | --check]" ;;
+    *) cfg "$1" ;;
+  esac
+}
+
+# Sourced with TICKET_LIB=1 (a team's QA env adapter), the tool stops here: its functions and config, no command.
+[[ -z ${TICKET_LIB:-} ]] || return 0
+# help shows a load problem before the usage it still prints.
+[[ -z $LOAD_PROBLEMS ]] || case ${1:-help} in help|-h|--help) tell_problems "$LOAD_PROBLEMS" ;; esac
+[[ $# -gt 0 ]] || { usage; exit 1; }
+cmd=$1; shift
+# exit is read with the dispatch, as bash reads a script as it runs it: a command still running when this file
+# is written over never reads on into what the file holds by then.
+case $cmd in lock|unlock|queue|devenv|deploy) need_dev ;; esac
+case $cmd in lock|unlock|queue|board|devenv|"$DEV") warn_dev_split ;; esac
+case $cmd in
+  start) [[ $# -ge 1 ]] || die "start needs KEY"; cmd_start "$@" ;;
+  set) [[ $# -eq 3 ]] || die "set KEY FIELD VALUE"; cmd_set "$@" ;;
+  repo) [[ $# -ge 2 ]] || die "repo KEY REPO ..."; cmd_repo "$@" ;;
+  space) [[ $# -ge 2 ]] || die "space KEY REPO... [--base REF]"; cmd_space "$@" ;;
+  gowork) [[ $# -eq 2 ]] || die "gowork KEY REPO"; cmd_gowork "$@" ;;
+  clean) [[ $# -ge 1 ]] || die "clean KEY [--reset] [--dry-run] [--force]"; cmd_clean "$@" ;;
+  deploy) [[ $# -ge 2 ]] || die "deploy KEY APP..."; cmd_deploy "$@" ;;
+  devenv) cmd_devenv ;;
+  sandbox|sandboxes) qa_adapter "$cmd" "$@" ;;
+  lock) [[ $# -ge 1 ]] || die "lock KEY ..."
+    if [[ $1 == revoke ]]; then shift; [[ $# -ge 1 ]] || die "lock revoke KEY [--to back|front|POS|none|parked]"; cmd_revoke "$@"; else cmd_lock "$@"; fi ;;
+  unlock) [[ $# -ge 1 ]] || die "unlock KEY [--force]"; cmd_unlock "$@" ;;
+  queue) cmd_queue "$@" ;;
+  touch) [[ $# -eq 1 ]] || die "touch SESSION"; cmd_touch "$1" ;;
+  session) [[ $# -le 1 && -n ${1:-${CLAUDE_CODE_SESSION_ID:-}} ]] || die "session SESSION (or CLAUDE_CODE_SESSION_ID)"
+    session_of "${1:-$CLAUDE_CODE_SESSION_ID}" ;;
+  board) cmd_board "$@" ;;
+  ls) cmd_ls ;;
+  archive) [[ $# -eq 1 ]] || die "archive KEY"; cmd_archive "$1" ;;
+  config) cmd_config "$@" ;;
+  help|-h|--help) usage ;;
+  # The dev env's own name runs devenv too: ticket <name> shows that env.
+  "${DEV:-devenv}") cmd_devenv ;;
+  *) die "unknown command $cmd (ticket help)" ;;
+esac; exit

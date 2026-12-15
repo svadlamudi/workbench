@@ -886,9 +886,9 @@ func TestPRFeedbackPrompt(t *testing.T) {
 	c := configpkg.ExampleConfig(t)
 	path := feedbackPath(c, "DEMO-7")
 	want := "DEMO-7 review feedback, round 3 (from GitHub: 8 comments on worker#7 and web#12): read " + path +
-		" and address every comment in code (research, implement, QA as /ticket does), keep the reviewer's own edits, " +
+		" and address every comment in code (research, implement, QA as /ticket:ticket does), keep the reviewer's own edits, " +
 		"and write nothing to GitHub: no reply, comment, review, reaction, resolve, label, or PR title or body edit " +
-		"(not even the gh pr edit /ticket asks for), which the user does; then update the hand-off with a \"Review round 3\" section " +
+		"(not even the gh pr edit /ticket:ticket asks for), which the user does; then update the hand-off with a \"Review round 3\" section " +
 		"answering each comment and set the ticket awaiting-review again."
 	if got, err := PRFeedbackPrompt(c, "DEMO-7", 3, path, []PRFeedback{worker, web}); err != nil || got != want {
 		t.Errorf("prompt:\n%s, %v\nwant:\n%s", got, err, want)

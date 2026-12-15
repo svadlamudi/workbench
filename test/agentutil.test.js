@@ -140,10 +140,10 @@ test('holds back a proposal still streaming, and takes a last one left open once
 test('words each action for its card', () => {
   const cases = [
     [{ action: 'start_ticket', key: 'PROJ-1', lane: 'implementing', model: 'opus', extra: 'be\nquick' }, 'Start a session for PROJ-1 and move it to Implementing', 'Start Session',
-      [['Runs', '/ticket PROJ-1 in a new tmux session, PROJ-1-<n>'], ['Lane', 'Implementing'], ['Model', 'opus'], ['Instructions', 'be quick']]],
+      [['Runs', '/ticket:ticket PROJ-1 in a new tmux session, PROJ-1-<n>'], ['Lane', 'Implementing'], ['Model', 'opus'], ['Instructions', 'be quick']]],
     [{ action: 'start_no_ticket', title: 'Fix login', acs: ['works', 'fast'], start: false }, 'Create the no-ticket item “Fix login” and put it in To Do', 'Add to To Do',
       [['Session', 'none yet: it waits in To Do'], ['Criteria', ['R-01 works', 'R-02 fast']]]],
-    [{ action: 'start_no_ticket', title: 'Fix login' }, 'Create the no-ticket item “Fix login” and start its session', 'Create & Start', [['Session', '/ticket on its new nt- key']]],
+    [{ action: 'start_no_ticket', title: 'Fix login' }, 'Create the no-ticket item “Fix login” and start its session', 'Create & Start', [['Session', '/ticket:ticket on its new nt- key']]],
     [{ action: 'set_status', key: 'AB-1', status: 'awaiting-review' }, 'Move AB-1 to Awaiting review', 'Move', [['Runs', 'tix set AB-1 status awaiting-review']]],
     [{ action: 'set_status', key: 'AB-1', status: 'merged' }, 'Move AB-1 to Ready to Ship', 'Move',
       [['Runs', 'tix set AB-1 status merged'], ['Jira', 'first moves AB-1 to Ready to Ship; if Jira cannot, you are asked before the card moves']]],
@@ -645,7 +645,7 @@ test('words the overseer\'s actions, and what a ticket session started does in J
   assert.strictEqual(a.actionTitle({ action: 'show_on_board', filter: 'waiting' }), 'Show the board filtered to sessions waiting for you');
   assert.deepStrictEqual(['open_pr', 'show_on_board', 'add_task', 'nudge_session'].map(x => a.isView({ action: x })), [true, true, false, false]);
   const start = { action: 'start_ticket', key: 'PROJ-1031', model: 'opus' };
-  const runs = ['Runs', '/ticket PROJ-1031 in a new tmux session, PROJ-1031-<n>'];
+  const runs = ['Runs', '/ticket:ticket PROJ-1031 in a new tmux session, PROJ-1031-<n>'];
   assert.deepStrictEqual(a.actionDetails(start, today), [runs, ['Jira', 'stays as it is'], ['Model', 'opus']], 'started beside Today, Jira stays');
   const merged = { action: 'set_status', key: 'PROJ-1031', status: 'merged' }, setMerged = ['Runs', 'tix set PROJ-1031 status merged'];
   assert.deepStrictEqual(a.actionDetails(merged, today), [setMerged, ['Jira', 'the next refresh moves PROJ-1031 to Ready to Ship']],

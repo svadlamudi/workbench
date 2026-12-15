@@ -1367,7 +1367,7 @@ func (s *Server) PrintedConfig() map[string]configpkg.ConfigEntry {
 		if !ok {
 			value = v.Field(i).Interface()
 		}
-		out[key] = configpkg.ConfigEntry{Value: value, Source: cmp.Or(c.Sources[key], configpkg.SourceDefault)}
+		out[key] = configpkg.ConfigEntry{Value: value, Source: c.SettingSource(key)}
 	}
 	docs := c.ProfileDirs()
 	for key, value := range map[string]any{"shell": c.ShellName(), "tool": c.ToolName(), "docs_name": docs.DocsName, "docs_label": docs.DocsLabel,

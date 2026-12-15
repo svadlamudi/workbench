@@ -85,19 +85,19 @@ Path. Default: `$SHELL` when it is an absolute path to an executable file named 
 
 #### `clones_dir`
 
-Path. Default: none. The folder of your main clones, `<clones_dir>/<repo>`: Create Workspace and Code tasks offer them, ask spaces take worktrees of them and fetch PRs into them, the refresh looks up a ticket's PRs on GitHub through the `origin` of a repo's clone when the ledger records no worktree of it, resumed conversations may run in it, and the agents' GitHub cards know its repos. Unset, Workbench knows no main clones: the dialogs that pick repos say `Set clones_dir to pick repos`, Create Workspace refuses with `Workbench knows no main clones: set clones_dir to the folder that holds them`, the refresh warns `no clone of api known: set clones_dir (docs/configuration.md#clones_dir)` for a repo whose worktree is gone, and a resumed conversation may run in `spaces_dir` and the projects' folders. A folder Workbench cannot read gets a warning at start. Example: `~/code`.
+Path. Default: none, or the [ticket plugin](#from-the-ticket-plugin)'s `src_dir`. The folder of your main clones, `<clones_dir>/<repo>`: Create Workspace and Code tasks offer them, ask spaces take worktrees of them and fetch PRs into them, the refresh looks up a ticket's PRs on GitHub through the `origin` of a repo's clone when the ledger records no worktree of it, resumed conversations may run in it, and the agents' GitHub cards know its repos. Unset, Workbench knows no main clones: the dialogs that pick repos say `Set clones_dir to pick repos`, Create Workspace refuses with `Workbench knows no main clones: set clones_dir to the folder that holds them`, the refresh warns `no clone of api known: set clones_dir (docs/configuration.md#clones_dir)` for a repo whose worktree is gone, and a resumed conversation may run in `spaces_dir` and the projects' folders. A folder Workbench cannot read gets a warning at start. Example: `~/code`.
 
 #### `spaces_dir`
 
-Path. Default `<data>/spaces`. The workspaces Workbench and the ticket tool make: a ticket's, `<spaces_dir>/<KEY>`, with a worktree per repo and its docs folder; a task space, `task-<slug>`; the ask spaces, `pr-<repo>-<n>` and `main`. Every folder in it is a project. Example: `~/code/spaces`.
+Path. Default `<data>/spaces`, or the [ticket plugin](#from-the-ticket-plugin)'s `spaces_dir`. The workspaces Workbench and the ticket tool make: a ticket's, `<spaces_dir>/<KEY>`, with a worktree per repo and its docs folder; a task space, `task-<slug>`; the ask spaces, `pr-<repo>-<n>` and `main`. Every folder in it is a project. Example: `~/code/spaces`.
 
 #### `ticket_cwd`
 
-Path. Default `~`. Where a ticket session starts, before it moves into its workspace, and where the dashboard's agent runs its turns beside the board. It must exist when a ticket session starts.
+Path. Default `~`, or the [ticket plugin](#from-the-ticket-plugin)'s `session_dir`. Where a ticket session starts, before it moves into its workspace, and where the dashboard's agent runs its turns beside the board. It must exist when a ticket session starts.
 
 #### `docs_dir`
 
-Path. Default `<data>/docs`, made with its parents by the first file Workbench writes there; a `docs_dir` you set is made that way only in a folder that is there, so that a clone that holds it and is gone is not made again as an empty folder (the write fails with `cannot make docs_dir …`). The no-ticket items' briefs, `<key>-brief.md`, which outlive their workspaces; the docs of a ticket without a workspace (its plans, QA reports, hand-off and review rounds, [contracts.md › Ticket docs](contracts.md#4-ticket-docs-and-captures)); and the images pasted into Workbench, `<docs_dir>/attachments/<YYYY-MM-DD>/<hash>.<ext>`, beside a `.gitignore` that keeps them out of the commits of a repo the folder may sit in. The Markdown files right in it open and save from every workspace. Example: `~/notes/docs`.
+Path. Default `<data>/docs`, or the [ticket plugin](#from-the-ticket-plugin)'s `docs_dir`; made with its parents by the first file Workbench writes there; a `docs_dir` you set is made that way only in a folder that is there, so that a clone that holds it and is gone is not made again as an empty folder (the write fails with `cannot make docs_dir …`). The no-ticket items' briefs, `<key>-brief.md`, which outlive their workspaces; the docs of a ticket without a workspace (its plans, QA reports, hand-off and review rounds, [contracts.md › Ticket docs](contracts.md#4-ticket-docs-and-captures)); and the images pasted into Workbench, `<docs_dir>/attachments/<YYYY-MM-DD>/<hash>.<ext>`, beside a `.gitignore` that keeps them out of the commits of a repo the folder may sit in. The Markdown files right in it open and save from every workspace. Example: `~/notes/docs`.
 
 #### `artifact_dirs`
 
@@ -111,11 +111,43 @@ Paths. Defaults `~/.claude/sessions` and `~/.claude/projects`. Claude Code's own
 
 #### `ticket_cli`
 
-Path. Default: none, and the ticket tool is off. The program that keeps the ticket ledger, which the dashboard runs to refresh, move, clean up and archive tickets, to make no-ticket items, workspaces and the board's records of PRs, and to change the dev env's lock and queue. Workbench runs it through the login shell, from the home folder, one command at a time, as [contracts.md › The ticket tool](contracts.md#1-the-ticket-tool) says. Its file name is the name Workbench shows its commands by (`tix clean PROJ-123`). Unset, every route that needs it answers 503 `the ticket tool is off: set ticket_cli (docs/configuration.md#ticket_cli)`, the page hides what runs it, and a refresh only fetches Jira; a review round, an approval or a round of PR feedback still reaches its session, and the ledger is left as it is (no `set`). Example: `~/bin/tix`.
+Path. Default: the installed ticket plugin's `bin/ticket`, else none, and the ticket tool is off. The program that keeps the ticket ledger, which the dashboard runs to refresh, move, clean up and archive tickets, to make no-ticket items, workspaces and the board's records of PRs, and to change the dev env's lock and queue. Workbench runs it through the login shell, from the home folder, one command at a time, as [contracts.md › The ticket tool](contracts.md#1-the-ticket-tool) says. Its file name is the name Workbench shows its commands by (`tix clean PROJ-123`, the plugin's `ticket clean PROJ-123`). Without a tool, every route that needs it answers 503 `the ticket tool is off: set ticket_cli (docs/configuration.md#ticket_cli)`, the page hides what runs it, and a refresh only fetches Jira; a review round, an approval or a round of PR feedback still reaches its session, and the ledger is left as it is (no `set`). Example: `~/bin/tix`.
+
+Left out of both files, it is the `bin/ticket` of the [ticket plugin](ticket-plugin.md) when Claude Code has it installed: of the user-scope installs of a plugin named `ticket` in `<claude_config_dir>/plugins/installed_plugins.json`, from any marketplace, whose `bin/ticket` is an executable file, the one updated last (`lastUpdated`). Each version of a plugin installs in a folder of its own, so Workbench looks the tool up each time it runs it, reading the file again once it changes: a plugin installed, updated or removed while Workbench runs counts at its next command, with no restart. A `ticket_cli` that either file sets wins, and one set to `""` keeps the ticket tool off with the plugin installed. `-print-config` gives the plugin's tool the source `plugin`, and `-check-config` names it, or says that no plugin is installed and the ticket tool is off.
+
+##### From the ticket plugin
+
+The plugin's tool keeps settings of its own, which name the same folders. While the ticket tool is the plugin's (`ticket_cli` left out), Workbench takes from `<plugin>/bin/ticket config`, the plugin's merged config, each of these that neither file sets and the built-in defaults leave out:
+
+| Workbench's setting | The plugin's key |
+| --- | --- |
+| `tickets_dir` | `tickets_dir` |
+| `spaces_dir` | `spaces_dir` |
+| `clones_dir` | `src_dir` |
+| `docs_dir` | `docs_dir` |
+| `ticket_cwd` | `session_dir` |
+| `space_docs_folder` | `space.docs` |
+| `space_local_files` | `space.local_files` |
+| `granular_repos` | the repos whose `granular` is true |
+| `dev_env` | `dev_env.name`, the rest of `dev_env` keeping Workbench's defaults; a `dev_env` of `null` is no dev env |
+
+A setting either file sets wins, even set empty, as for `ticket_cli`; a `ticket_cli` you set takes none of the plugin's config.
+
+Workbench runs `ticket config` as it runs every command of the ticket tool ([contracts.md › How Workbench runs it](contracts.md#how-workbench-runs-it)): through the login shell, in the terminals' environment, from the home folder, so that it reads the files the tool itself reads; a `TICKET_*` variable of Workbench's own process does not reach it. A run has 10 seconds, after which its process group gets SIGTERM and its output is closed 2 seconds later, whatever children of it still hold it; Workbench reads at most 1 MB of its output and keeps the first 20 lines of its stderr. The first read waits for the first run; every later read answers at once with the last result, while a run in the background replaces it when:
+
+- a file it came from changed (its time or size): the files `ticket config --files --json`, run first, names as `user` (the user's config), `team_json` (the team's `team.json`) and `plugins` (the `installed_plugins.json` a team pack is found in), which it lists even for a config that fails. For a tool older than that option, Workbench watches `~/.config/ticket/config.json`, `~/.claude/plugins/installed_plugins.json` and `<claude_config_dir>/plugins/installed_plugins.json` (which a team pack's install or update changes), and the `team.json` of the last config's `team_dir`;
+- the last run failed a minute ago or more, its files unchanged;
+- the plugin is updated, which installs its tool in a new folder.
+
+Workbench leaves out a value it would refuse in its own files, and `-check-config` counts each as a problem: a folder that is not an absolute path (`~` for the home folder), a `space.docs` that is no folder's name, a `space.local_files` entry that is absolute or goes up, a repo name GitHub would not take, and a dev env name that is not one such as `dev` or is reserved (`sessions`, `archive`, an `nt-` key). A `session_dir` that is not a folder leaves ticket sessions starting in `~`, which `-check-config` says.
+
+A `ticket config` that exits non-zero, or runs out of time, means the plugin's setup is broken: a team it names that cannot be found, or a value of the wrong type. Workbench then keeps its own settings and built-in defaults for every one of these keys, and runs it again a minute later; a start logs the failure and goes on, and the server runs as before. `-check-config` counts it as a problem, in the tool's words, and exits 1. `-print-config` gives each value Workbench takes the source `plugin`, and each key it would have taken from a failed `ticket config` the source `plugin (failed: <the first line of its message>)`; `-check-config` lists the keys it took.
+
+Two of the plugin's defaults change Workbench's own when you install it and set neither key. The plugin's dev env is named `dev`, so Workbench's dev env is on, named `dev`: the Queue view, the lock's chips and Today's rows show, and ticket sessions take the lock with `ticket lock`. Set `dev_env` to `null`, in Workbench's files or in the plugin's config, to keep it off; Workbench takes the plugin's `null` as no dev env, the queue off, from the source `plugin`. Or name yours in the plugin's config. And the plugin's `space.local_files` is `["ticket-docs/"]`, so Workbench treats a `ticket-docs/` folder in a repo's worktree as local: Pull in latest main leaves it out of the repo's uncommitted files, and the built-in approval and pull prompts never commit or stash it. Set `space_local_files` to keep Workbench's own list.
 
 #### `tickets_dir`
 
-Path. Default `<data>/tickets`. The ledger the ticket tool writes, a `<KEY>.json` per ticket with the files beside it ([contracts.md › The ledger](contracts.md#2-the-ledger)). Workbench passes the tool no folder: its own settings name this folder, `spaces_dir` and `clones_dir` too ([contracts.md › How Workbench runs it](contracts.md#how-workbench-runs-it)). A folder that is not there holds no tickets. One Workbench may not read, or one gone once it held tickets, is warned of (`journal: cannot read the ticket ledger`), and the journal records nothing until it can read it again. Example: `~/tickets`.
+Path. Default `<data>/tickets`, or the [ticket plugin](#from-the-ticket-plugin)'s `tickets_dir`. The ledger the ticket tool writes, a `<KEY>.json` per ticket with the files beside it ([contracts.md › The ledger](contracts.md#2-the-ledger)). Workbench passes the tool no folder: its own settings name this folder, `spaces_dir` and `clones_dir` too ([contracts.md › How Workbench runs it](contracts.md#how-workbench-runs-it)). A folder that is not there holds no tickets. One Workbench may not read, or one gone once it held tickets, is warned of (`journal: cannot read the ticket ledger`), and the journal records nothing until it can read it again. Example: `~/tickets`.
 
 #### `ticket_reads`
 
@@ -137,15 +169,15 @@ Argv. Default: none. Runs in a tmux pane in place of Claude Code for a new ticke
 
 #### `space_docs_folder`
 
-Folder name. Default `ticket-docs`. The folder of a ticket's documents in its workspace, `<spaces_dir>/<KEY>/<space_docs_folder>`, beside the repos' worktrees: its plans, QA reports, hand-off and review rounds, and in fixed subfolders its QA captures (`qa`), the annotated copies of the review's comments on them (`attachments`) and its walkthroughs (`walkthroughs`). One folder's name: letters, digits, dots, dashes and underscores, starting with a letter or a digit, 64 at most. Pick a name no repo of the workspace has.
+Folder name. Default `ticket-docs`, or the [ticket plugin](#from-the-ticket-plugin)'s `space.docs`. The folder of a ticket's documents in its workspace, `<spaces_dir>/<KEY>/<space_docs_folder>`, beside the repos' worktrees: its plans, QA reports, hand-off and review rounds, and in fixed subfolders its QA captures (`qa`), the annotated copies of the review's comments on them (`attachments`) and its walkthroughs (`walkthroughs`). One folder's name: letters, digits, dots, dashes and underscores, starting with a letter or a digit, 64 at most. Pick a name no repo of the workspace has.
 
 #### `space_local_files`
 
-List of paths. Default none. What a ticket workspace adds to its repos' worktrees, which is no part of the work: Pull in latest main leaves these out of a repo's uncommitted files, and the built-in approval and pull prompts tell the session never to commit or stash them. Each is a slash path relative to the repo, matched exactly, or a folder ending in `/`, matched with everything under it; 32 at most, none starting with `/` or going up. Example: `["web/node_modules", "go.work", "go.work.sum"]`. The workspace's docs folder sits beside the worktrees, not in them, and needs no entry.
+List of paths. Default none, or the [ticket plugin](#from-the-ticket-plugin)'s `space.local_files`. What a ticket workspace adds to its repos' worktrees, which is no part of the work: Pull in latest main leaves these out of a repo's uncommitted files, and the built-in approval and pull prompts tell the session never to commit or stash them. Each is a slash path relative to the repo, matched exactly, or a folder ending in `/`, matched with everything under it; 32 at most, none starting with `/` or going up. Example: `["web/node_modules", "go.work", "go.work.sum"]`. The workspace's docs folder sits beside the worktrees, not in them, and needs no entry.
 
 #### `granular_repos`
 
-List of repo names. Default none. The repos whose history keeps small commits: Pull in latest main starts their row on Merge rather than Rebase, so that the branch's commits are never rewritten, an approval takes changes into their commits as a follow-up commit rather than an amend, and the built-in approval prompt has the session commit them in small steps that each build. A repo is matched by its `origin`'s name on GitHub, else by its name in the ledger, ignoring case. A name GitHub would not take (letters, digits, `.`, `_` and `-`) keeps Workbench from starting. Example: `["api", "worker"]`.
+List of repo names. Default none, or the repos the [ticket plugin](#from-the-ticket-plugin)'s config marks `granular`. The repos whose history keeps small commits: Pull in latest main starts their row on Merge rather than Rebase, so that the branch's commits are never rewritten, an approval takes changes into their commits as a follow-up commit rather than an amend, and the built-in approval prompt has the session commit them in small steps that each build. A repo is matched by its `origin`'s name on GitHub, else by its name in the ledger, ignoring case. A name GitHub would not take (letters, digits, `.`, `_` and `-`) keeps Workbench from starting. Example: `["api", "worker"]`.
 
 ### Ticket sessions
 
@@ -157,7 +189,7 @@ Block. Default: every operation's built-in prompt. What Workbench asks a ticket'
 
 #### `dev_env`
 
-Block. Default: none, and the dev env is off. One shared environment your tickets deploy to and test on, one ticket at a time under a lock that the sessions take with the ticket tool, first come, first served: the Dashboard's Queue view, the lock's chips and Today's rows ([contracts.md › The dev env's lock](contracts.md#3-the-dev-envs-lock)). It needs `ticket_cli`. Unset, the Queue view, the chips and the lock lines are gone, no lock file is read, and `/api/devenv/*` answers 503 `the dev env is off: set dev_env.name (docs/configuration.md#dev_env)`.
+Block. Default: none, and the dev env is off; with the [ticket plugin](#from-the-ticket-plugin), `{"name": <its dev_env.name>}`, the rest its defaults, or none when the plugin's `dev_env` is `null`. One shared environment your tickets deploy to and test on, one ticket at a time under a lock that the sessions take with the ticket tool, first come, first served: the Dashboard's Queue view, the lock's chips and Today's rows ([contracts.md › The dev env's lock](contracts.md#3-the-dev-envs-lock)). It needs `ticket_cli`. Unset, the Queue view, the chips and the lock lines are gone, no lock file is read, and `/api/devenv/*` answers 503 `the dev env is off: set dev_env.name (docs/configuration.md#dev_env)`.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
@@ -415,10 +447,10 @@ Each operation's value is one of:
 | `pull_main` | `S KEY CHOICES`, `CHOICES` the repos' sorted `repo=strategy[,push]` words | the template, or the built-in |
 | `review_prs` | `S URL URL…`, the links of the review space's pull requests in the marker's order, then a blank line and the drafts note ([askspaces.md › Run Reviewer](askspaces.md#run-reviewer)) | the template, the note its `{drafts}`, or the built-in, which ends with the note |
 
-A ticket's first message is followed, when the session starts with options other than their defaults (New Ticket Session's or Start Ticket Session's Planner, Plan and Review rows, a no-ticket item's brief, the agents' start cards), by a blank line and a line for each, one under the other: `Review effort: light` (or `medium`, `high`, `max`) for a review effort other than Auto; `Plan effort: light` (or `medium`, `high`, `max`) for a plan effort, how much research the plan takes, other than Auto; and `Planner: fable` or `Planner: codex`, with `at <effort>` after it when the planner's effort is not its default (`Planner: codex at xhigh`), for a planner other than the session, never `Planner: session`. A line the `ticket` prompt places itself (`{review}`, `{plan}`, `{planner}`) is left out. Then, when New Ticket Session gives extra instructions, come a blank line and them. The skill or prompt decides what each level and planner runs; Auto and the session add nothing, leaving it to the operation's own judgment. With `/ticket`:
+A ticket's first message is followed, when the session starts with options other than their defaults (New Ticket Session's or Start Ticket Session's Planner, Plan and Review rows, a no-ticket item's brief, the agents' start cards), by a blank line and a line for each, one under the other: `Review effort: light` (or `medium`, `high`, `max`) for a review effort other than Auto; `Plan effort: light` (or `medium`, `high`, `max`) for a plan effort, how much research the plan takes, other than Auto; and `Planner: fable` or `Planner: codex`, with `at <effort>` after it when the planner's effort is not its default (`Planner: codex at xhigh`), for a planner other than the session, never `Planner: session`. A line the `ticket` prompt places itself (`{review}`, `{plan}`, `{planner}`) is left out. Then, when New Ticket Session gives extra instructions, come a blank line and them. The skill or prompt decides what each level and planner runs; Auto and the session add nothing, leaving it to the operation's own judgment. With `/ticket:ticket`:
 
 ```text
-/ticket PROJ-123
+/ticket:ticket PROJ-123
 
 Review effort: light
 Plan effort: max
@@ -431,17 +463,17 @@ Fable takes the efforts of claude's `--effort` (`low`, `medium`, `high`, `xhigh`
 
 An approval with skills `S1 … Sn` is one message:
 
-- everything, with nothing to add: `PROJ-123 has been reviewed and approved. Run /commit PROJ-123, then /draft-pr PROJ-123.`
-- with the approval file of round N: `PROJ-123 has been reviewed and approved, round 3: read <path>, then run /commit PROJ-123, then /draft-pr PROJ-123.`
-- in part: `PROJ-123 has been approved in part, round 3 (covers api): read <path>, then run /commit PROJ-123 and /draft-pr PROJ-123 for what it covers only, as /ticket's Review rounds say.`, the last clause where `ticket` is a skill.
+- everything, with nothing to add: `PROJ-123 has been reviewed and approved. Run /ticket:commit PROJ-123, then /ticket:draft-pr PROJ-123.`
+- with the approval file of round N: `PROJ-123 has been reviewed and approved, round 3: read <path>, then run /ticket:commit PROJ-123, then /ticket:draft-pr PROJ-123.`
+- in part: `PROJ-123 has been approved in part, round 3 (covers api): read <path>, then run /ticket:commit PROJ-123 and /ticket:draft-pr PROJ-123 for what it covers only, as /ticket:ticket's Review rounds say.`, the last clause where `ticket` is a skill.
 
 Without skills the approval's head is `PROJ-123 has been reviewed and approved.`, `PROJ-123 has been reviewed and approved, round 3: read <path> first.` or `PROJ-123 has been approved in part, round 3 (covers api): read <path> first, and act on what it covers only.`
 
-`review_round` and `pr_feedback` left to the built-in hand their protocol to the `ticket` operation when that is a skill, here `/ticket`, in these words:
+`review_round` and `pr_feedback` left to the built-in hand their protocol to the `ticket` operation when that is a skill, here `/ticket:ticket`, in these words:
 
-- a round after the hand-off: `PROJ-123 review feedback, round 2: read <path> and address every comment (research, implement, QA as /ticket does), keep the reviewer's own edits, then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again.`
-- a round before it: `PROJ-123 review feedback, round 2: read <path> and address every comment as /ticket's Review rounds say for a round before the hand-off (in Phase 1: revise the plan and build nothing before the gate), keep the reviewer's own edits, then answer each comment in the hand-off's "Review round 2" section if it is written by then, else in your report of the round, and set the status as those Review rounds say.`
-- PR feedback: `PROJ-123 review feedback, round 2 (from GitHub: 3 comments on api#7 and web#9): read <path> and address every comment in code (research, implement, QA as /ticket does), keep the reviewer's own edits, and write nothing to GitHub: no reply, comment, review, reaction, resolve, label, or PR title or body edit (not even the gh pr edit /ticket asks for), which the user does; then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again.`
+- a round after the hand-off: `PROJ-123 review feedback, round 2: read <path> and address every comment (research, implement, QA as /ticket:ticket does), keep the reviewer's own edits, then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again.`
+- a round before it: `PROJ-123 review feedback, round 2: read <path> and address every comment as /ticket:ticket's Review rounds say for a round before the hand-off (in Phase 1: revise the plan and build nothing before the gate), keep the reviewer's own edits, then answer each comment in the hand-off's "Review round 2" section if it is written by then, else in your report of the round, and set the status as those Review rounds say.`
+- PR feedback: `PROJ-123 review feedback, round 2 (from GitHub: 3 comments on api#7 and web#9): read <path> and address every comment in code (research, implement, QA as /ticket:ticket does), keep the reviewer's own edits, and write nothing to GitHub: no reply, comment, review, reaction, resolve, label, or PR title or body edit (not even the gh pr edit /ticket:ticket asks for), which the user does; then update the hand-off with a "Review round 2" section answering each comment and set the ticket awaiting-review again.`
 
 The skill the `ticket` operation names, which gets them, should have a "Review rounds" section saying how it takes a round before the hand-off and one after it, a first phase that ends at the plan's gate, as the round before the hand-off assumes, and no PR title or body of its own to edit while a round of PR feedback runs: the message overrides a `gh pr edit` the skill asks for. With a ticket prompt, or the built-in, the built-in rounds spell the protocol out. Without a skill for `ticket`, start a round's prompt of your own from [`examples/profile/prompts/review-round.md`](../examples/profile/prompts/review-round.md) and [`pr-feedback.md`](../examples/profile/prompts/pr-feedback.md), or from what `workbench -print-prompt review_round` prints with `ticket` left out.
 
@@ -505,7 +537,7 @@ An operation's template and its rendered message are 8 KiB at most, and a ticket
 
 ### What the agents are told
 
-The agents' prompts name the operations: a ticket session is Claude Code running `/ticket KEY` (else *the ticket prompt*), an approved ticket's work is committed by `/commit KEY and /draft-pr KEY` (else *its session*), and `/board prints the board` where `board` is set.
+The agents' prompts name the operations: a ticket session is Claude Code running `/ticket:ticket KEY` (else *the ticket prompt*), an approved ticket's work is committed by `/ticket:commit KEY and /ticket:draft-pr KEY` (else *its session*), and `/ticket:board prints the board` where `board` is set.
 
 ## Templates and texts
 
@@ -553,7 +585,7 @@ A feature is on when the settings it needs are set and the programs it runs are 
 | --- | --- | --- |
 | Jira, through twg: the To Do lane, epics, the Board's search, an issue's details, start's Jira steps, Assign to me, the walks, the agents' Jira reads and cards | `twg_cli` is set, or the start found `twg` on the login PATH | nothing runs twg; its routes answer `Jira is off: set twg_cli or put twg on the login PATH`; a ticket session starts from a typed key without touching Jira; the agents' chats leave Jira out of what they say they read, and the board's offers no Explain the Jira mismatches |
 | GitHub, through gh: Today's PR inbox, the refresh's PR discovery, PR state and CI on cards, the PRs tab's reads, Ready for review, the agents' GitHub reads and cards, the history's merged PRs, ask spaces' PRs | the start found `gh` on the login PATH | nothing runs gh: the inbox and history stay empty, the refresh records no PR, its routes answer `GitHub is off: put gh on the login PATH`; the PRs tab lists the PR links the ledger records, and the PR announcement still works; the agents' chats leave GitHub out of what they say they read, and Today's offers no Which PRs need me?, nor its band's quick question of that name; the + menu offers no Open PR Workspace…, Ask a Question no pull request to read, and a PR's row no Open PR workspace |
-| The ticket tool: Refresh's `board --refresh`, Clean Up, Back to To Do, moves, Track on board, Submit, review rounds' `set`, no-ticket items, Create Workspace, Pull in latest main, the close-out | `ticket_cli` | its routes answer `the ticket tool is off: set ticket_cli (docs/configuration.md#ticket_cli)`; review rounds, approvals and PR feedback rounds still go out, running no `set`; a ticket session's card names no status, as no ledger entry will follow it; the page leaves out Move to, Clean Up, Back to To Do, Archive, Commit & Open Draft PRs, Track on board, Create Workspace, Pull in latest main, the no-ticket items (New Ticket Session's No ticket side, the To Do lane's +, Today's Start as No-Ticket Item, Work on Task's Code kind) and every drop on a lane that would run the tool, and Today's close-out chips open a ticket's details in place of Clean Up; the agents propose none of them (no `set_status`, `clean_up`, `archive` or `start_no_ticket`, and New Ticket Session filled in on its Jira side alone); a refresh only fetches Jira's To Do issues, and its tooltip says so (`Read the board again` with Jira off too); Approve tells no session, as no ledger entry is made, so the built-in ticket prompt has the session wait for your approval in its terminal (paste what `workbench -print-prompt approve` prints there, the key filled in) |
+| The ticket tool: Refresh's `board --refresh`, Clean Up, Back to To Do, moves, Track on board, Submit, review rounds' `set`, no-ticket items, Create Workspace, Pull in latest main, the close-out | `ticket_cli`, or the ticket plugin installed | its routes answer `the ticket tool is off: set ticket_cli (docs/configuration.md#ticket_cli)`; review rounds, approvals and PR feedback rounds still go out, running no `set`; a ticket session's card names no status, as no ledger entry will follow it; the page leaves out Move to, Clean Up, Back to To Do, Archive, Commit & Open Draft PRs, Track on board, Create Workspace, Pull in latest main, the no-ticket items (New Ticket Session's No ticket side, the To Do lane's +, Today's Start as No-Ticket Item, Work on Task's Code kind) and every drop on a lane that would run the tool, and Today's close-out chips open a ticket's details in place of Clean Up; the agents propose none of them (no `set_status`, `clean_up`, `archive` or `start_no_ticket`, and New Ticket Session filled in on its Jira side alone); a refresh only fetches Jira's To Do issues, and its tooltip says so (`Read the board again` with Jira off too); Approve tells no session, as no ledger entry is made, so the built-in ticket prompt has the session wait for your approval in its terminal (paste what `workbench -print-prompt approve` prints there, the key filled in) |
 | The board of tickets | `tickets_dir` holds tickets | the Board shows sessions, and the To Do lane while Jira is on; the ticket lanes, Research to Parked, stay, empty |
 | The dev env's lock: the Queue view and its routes, the lock's chips, Today's lock chip and rows, the journal's lock and deploy lines, the agents' lock lines | `dev_env.name` and `ticket_cli` | `/api/devenv/*` answers `the dev env is off: set dev_env.name (docs/configuration.md#dev_env)`; no lock file is read; no Queue view |
 | Jira follows merges: a move to the merged lane, the refresh's walks, Move Jira to the merged status, the To Do lane's status clause | Jira on and `jira_workflow.merged_status` | a move to merged runs only the ticket tool's `set`; `/api/tickets/jira-merged` answers 503 |
@@ -578,7 +610,7 @@ A server started from a config file looks for `twg` and `gh` once as it starts, 
 
 ## `GET /api/profile`
 
-The page reads the settings it words itself by and the features it shows from `GET /api/profile`, behind the login like every `/api/` route. It never holds the password, the secret, `jira_rest` or `jira_team`. The example profile's answer, the `pullMain` preview cut short (whole in `test/fixtures/profile.json`, and a fresh install's in `test/fixtures/profile-off.json`):
+The page reads the settings it words itself by and the features it shows from `GET /api/profile`, behind the login like every `/api/` route. It never holds the password, the secret, `jira_rest` or `jira_team`. The example profile's answer (whole in `test/fixtures/profile.json`, and a fresh install's in `test/fixtures/profile-off.json`):
 
 ```json
 {
@@ -601,24 +633,24 @@ The page reads the settings it words itself by and the features it shows from `G
     {"id": "staging", "name": "Released", "short": "Released", "lanes": ["staging"]}],
   "granularRepos": ["api", "worker"],
   "operations": {
-    "ticket": {"mode": "skill", "skills": ["/ticket"], "label": "/ticket"},
-    "approve": {"mode": "skill", "skills": ["/commit", "/draft-pr"], "label": "/commit and /draft-pr"},
-    "reviewRound": {"mode": "builtin", "skills": [], "label": "the built-in review round prompt", "defersTo": "/ticket"},
-    "prFeedback": {"mode": "builtin", "skills": [], "label": "the built-in PR feedback prompt", "defersTo": "/ticket"},
-    "pullMain": {"mode": "prompt", "skills": [], "label": "the pull prompt", "file": "prompts/pull-main.md"},
+    "ticket": {"mode": "skill", "skills": ["/ticket:ticket"], "label": "/ticket:ticket"},
+    "approve": {"mode": "skill", "skills": ["/ticket:commit", "/ticket:draft-pr"], "label": "/ticket:commit and /ticket:draft-pr"},
+    "reviewRound": {"mode": "builtin", "skills": [], "label": "the built-in review round prompt", "defersTo": "/ticket:ticket"},
+    "prFeedback": {"mode": "builtin", "skills": [], "label": "the built-in PR feedback prompt", "defersTo": "/ticket:ticket"},
+    "pullMain": {"mode": "skill", "skills": ["/ticket:pull-main"], "label": "/ticket:pull-main"},
     "reviewPrs": {"mode": "builtin", "skills": [], "label": "the built-in reviewer prompt"},
-    "board": {"mode": "skill", "skills": ["/board"], "label": "/board"}
+    "board": {"mode": "skill", "skills": ["/ticket:board"], "label": "/ticket:board"}
   },
-  "previews": {"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
-    "ticketStartReview": "/ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
-    "ticketStartOptions": "/ticket {key}{options}", "ticketStartNoTicketOptions": "/ticket {key}{options}",
-    "submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.", "pullMain": "Bring {key}'s branches up to date …"},
+  "previews": {"ticketStart": "/ticket:ticket {key}", "ticketStartNoTicket": "/ticket:ticket {key}",
+    "ticketStartReview": "/ticket:ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket:ticket {key}\n\nReview effort: {review}",
+    "ticketStartOptions": "/ticket:ticket {key}{options}", "ticketStartNoTicketOptions": "/ticket:ticket {key}{options}",
+    "submit": "{key} has been reviewed and approved. Run /ticket:commit {key}, then /ticket:draft-pr {key}.", "pullMain": "/ticket:pull-main {key} {choices}"},
   "prAnnounce": {"label": "Copy for chat", "tip": "Copy the PR links for chat, in merge order:", "copied": "{links} of {key} for chat",
     "header": "[{key}]:[[ {title}]]", "line": "{Repo}: {url}", "order": ["lib", "infra", "api"], "last": ["web"],
     "names": {"infra": "InfraOps"}},
   "examples": {"issueKey": "PROJ-123", "project": "PROJ"},
-  "texts": {"ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs",
-    "ui.status_exited": "Its session exited before /ticket added it to the ledger",
+  "texts": {"ui.status_starting": "Not in the ledger yet: /ticket:ticket adds it once it runs",
+    "ui.status_exited": "Its session exited before /ticket:ticket added it to the ledger",
     "ui.approve_partial_note": "The ticket stays in review until you approve Everything: its PRs stay drafts.",
     "ui.approve_finish_note": "Nothing else is left to approve: pick Everything instead to finish the review, which marks the PRs ready for review.",
     "ui.review_auto": "The session picks the review from the change's risk", "ui.review_light": "The lightest review, for trivial changes such as copy or a colour",
@@ -648,8 +680,8 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
 | --- | --- |
 | `workbench [-config FILE]` | runs the server, with `FILE` as `config.json` (default `~/.config/workbench/config.json`) |
 | `workbench -print-password` | prints the login password |
-| `workbench -check-config` | reads the config and the profile as a start does, writing nothing, and prints `ok`, or each problem on a line of its own (the file, the key and what would do; a key of `config.json` no setting has, and a setting it writes twice, among them) and exits 1; then, with `agent_plugins` set, what each plugin comes to ([`agent_plugins`](#agent_plugins)), which is never a problem |
-| `workbench -print-config` | prints every setting in effect as JSON, `{"<key>": {"value": …, "source": "default" \| "profile" \| "config"}}`, with the password and the secret as `"<set>"`, each operation as its mode (`skill /commit, /draft-pr`, `prompt @prompts/pull-main.md`, `builtin (defers to /ticket)`), and the derived values (`shell`, `tool`, `docs_name`, `docs_label`, `features`, `lanes`, `stages`) with source `derived` |
+| `workbench -check-config` | reads the config and the profile as a start does, writing nothing, and prints `ok`, or each problem on a line of its own (the file, the key and what would do; a key of `config.json` no setting has, a setting it writes twice, and a `ticket config` that failed while the ticket tool is the plugin's, among them) and exits 1; then the ticket plugin's tool and the settings taken from its config ([From the ticket plugin](#from-the-ticket-plugin)), and, with `agent_plugins` set, what each plugin comes to ([`agent_plugins`](#agent_plugins)), none of which is a problem |
+| `workbench -print-config` | prints every setting in effect as JSON, `{"<key>": {"value": …, "source": "default" \| "profile" \| "config" \| "plugin"}}` (`plugin` for a `ticket_cli` that is the [ticket plugin](ticket-plugin.md)'s tool, and for the settings [taken from its config](#from-the-ticket-plugin); `plugin (failed: …)` for those its config would have given when `ticket config` failed), with the password and the secret as `"<set>"`, each operation as its mode (`skill /ticket:commit, /ticket:draft-pr`, `prompt @prompts/pull-main.md`, `builtin (defers to /ticket:ticket)`), and the derived values (`shell`, `tool`, `docs_name`, `docs_label`, `features`, `lanes`, `stages`) with source `derived` |
 | `workbench -print-prompt OP` | prints the message Workbench types for operation `OP` (`ticket`, `approve`, `review_round`, `pr_feedback`, `pull_main`, `review_prs` or `board`) as your settings word it, each form under a `# OP, <form>` line (a Jira key, again with a review effort and with every option, and a no-ticket item; an approval of everything, with a file and in part; a round after and before the hand-off), the values of a call as tokens: `{key}`, `{key_lower}`, `{session_id}`, `{review}`, `{plan}`, `{planner}`, `{round}`, `{path}`, `{choices}`… A starting point for a prompt of your own. |
 | `workbench tour` | reads a walkthrough's JSON on stdin, checks it and prints its link ([Walkthroughs](guide/walkthroughs.md)) |
 | `workbench walkthrough KEY [--wait] [--timeout D]` | has the running Workbench write the walkthrough of a ticket's changes ([contracts.md › Walkthroughs](contracts.md#walkthroughs)) |
@@ -666,7 +698,7 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
 
 ## An example: the Acme profile
 
-[`examples/profile`](../examples/profile) is the profile of a fictional team, Acme: Jira project `PROJ` on `example.atlassian.net`, repos `api`, `web`, `worker` and others under `acme`, a shared environment named `dev`, the workflow To Do → In Progress → In Review → Ready to Ship, then Released, and a ticket tool called `tix`. Its `profile.json`:
+[`examples/profile`](../examples/profile) is the profile of a fictional team, Acme: Jira project `PROJ` on `example.atlassian.net`, repos `api`, `web`, `worker` and others under `acme`, a shared environment named `dev`, the workflow To Do → In Progress → In Review → Ready to Ship, then Released, a ticket tool called `tix`, and the [ticket plugin](ticket-plugin.md)'s skills. Its `profile.json`:
 
 ```json
 {
@@ -677,10 +709,10 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
   "granular_repos": ["api", "worker"],
   "agent_plugins": ["acme-observability"],
   "operations": {
-    "ticket": "/ticket",
-    "approve": ["/commit", "/draft-pr"],
-    "pull_main": "@prompts/pull-main.md",
-    "board": "/board"
+    "ticket": "/ticket:ticket",
+    "approve": ["/ticket:commit", "/ticket:draft-pr"],
+    "pull_main": "/ticket:pull-main",
+    "board": "/ticket:board"
   },
   "dev_env": {
     "name": "dev",
@@ -721,7 +753,7 @@ The page loads it before it draws anything, and tries again after 1, 2 and 4 sec
     "read_tools": ["mcp__claude_ai_Slack__slack_read_thread", "mcp__claude_ai_Slack__slack_read_channel"],
     "react_tool": "mcp__claude_ai_Slack__slack_add_reaction"
   },
-  "texts": {"ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs"}
+  "texts": {"ui.status_starting": "Not in the ledger yet: /ticket:ticket adds it once it runs"}
 }
 ```
 
@@ -741,4 +773,4 @@ and the machine's keys it adds to `config.json` (`config-additions.json`):
 }
 ```
 
-With it a ticket session starts on `/ticket PROJ-123`, an approval runs `/commit` then `/draft-pr`, Pull in latest main types `prompts/pull-main.md` (with the built-in pull's guardrails: what each choice does, the push only with `,push` and with a lease after a rebase, the work stashed but never the local files or the docs, a stop at a conflict or a refused push), review rounds and PR feedback go to the built-in prompts, which hand them to `/ticket`'s Review rounds, `prompts/` holds a starting point for every other operation, and `texts/ui.status_exited.md` replaces a built-in text. Its skills are Acme's: copied, delete `operations`, or an entry of it, unless you have skills of those names, and Workbench types its built-in prompts. Its lanes read To Do, Research, Implementing, Verifying, Awaiting review, In Review, Ready to Ship, Released, Done and Parked.
+With it a ticket session starts on `/ticket:ticket PROJ-123`, an approval runs `/ticket:commit` then `/ticket:draft-pr`, Pull in latest main types `/ticket:pull-main PROJ-123` and the choices, review rounds and PR feedback go to the built-in prompts, which hand them to `/ticket:ticket`'s Review rounds, `prompts/` holds a starting point for every operation (`pull-main.md` with the built-in pull's guardrails: what each choice does, the push only with `,push` and with a lease after a rebase, the work stashed but never the local files or the docs, a stop at a conflict or a refused push), and `texts/ui.status_exited.md` replaces a built-in text. Its skills are the [ticket plugin](ticket-plugin.md)'s: install the plugin, or delete `operations`, or an entry of it, and Workbench types its built-in prompts. Its `ticket_cli` names a ticket tool of Acme's own, `~/bin/tix`: with the plugin installed, leave `ticket_cli` out, and Workbench runs the plugin's `ticket` ([`ticket_cli`](#ticket_cli)). Its lanes read To Do, Research, Implementing, Verifying, Awaiting review, In Review, Ready to Ship, Released, Done and Parked.

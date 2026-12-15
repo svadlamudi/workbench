@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "clone_base": "git@github.com:acme",
+  "github_org": "acme",
+  "jira": {"browse": "https://example.atlassian.net/browse", "merged_statuses": ["Ready to Ship"]},
+  "space": {
+    "docs": "ticket-docs",
+    "captures": "qa",
+    "local_files": ["ticket-docs/", "go.work", "go.work.sum", "node_modules"],
+    "links": {"web/node_modules": "{src_dir}/web/node_modules"}
+  },
+  "order": ["lib", "api", "worker", "web"],
+  "go": {"common_repo": "lib"},
+  "dev_env": {"name": "dev", "hosts": "{env}-{app}.example.test"},
+  "qa_env": {"default": "dev", "adapter": ""}
+}

@@ -159,7 +159,7 @@
   async function requests() {
     await open('PROJ-7');
     stops()[1].click();
-    check('the hint\'s tip is the first message, the review effort\'s line in it', $('.tk-hint code', dialog()).title, '/ticket PROJ-7\n\nReview effort: light');
+    check('the hint\'s tip is the first message, the review effort\'s line in it', $('.tk-hint code', dialog()).title, '/ticket:ticket PROJ-7\n\nReview effort: light');
     POSTS.length = 0;
     $('.ok', dialog()).click();
     await until(() => posted('sessions/ticket').length);
@@ -176,7 +176,7 @@
     await open('', { mode: 'local', title: 'Fix the copy', start: false });
     stops()[2].click();
     $('.nt-start', dialog()).click();
-    check('the No ticket side\'s tip says the level too', [...dialog().querySelectorAll('.nt-hint code[title]')].at(-1).title, '/ticket nt-fix-the-copy\n\nReview effort: medium');
+    check('the No ticket side\'s tip says the level too', [...dialog().querySelectorAll('.nt-hint code[title]')].at(-1).title, '/ticket:ticket nt-fix-the-copy\n\nReview effort: medium');
     $('.nt-start', dialog()).click();
     POSTS.length = 0;
     $('.ok', dialog()).click();
@@ -352,7 +352,7 @@
     slide(4);
     stops()[3].click();
     check('the hint\'s tip has the options\' lines, one block after the review effort\'s', $('.tk-hint code', dialog()).title,
-      '/ticket PROJ-7\n\nReview effort: high\nPlan effort: high\nPlanner: codex at xhigh');
+      '/ticket:ticket PROJ-7\n\nReview effort: high\nPlan effort: high\nPlanner: codex at xhigh');
     POSTS.length = 0;
     $('.ok', dialog()).click();
     await until(() => posted('sessions/ticket').length);

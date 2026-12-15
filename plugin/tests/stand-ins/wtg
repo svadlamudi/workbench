@@ -1,0 +1,30 @@
+#!/bin/bash
+# wtg stand-in for ticket's tests: what ticket asks of wtg (config path, path, new --branch, add), done with plain
+# git worktree commands on the main clones in TICKET_SRC, each space a folder of TICKET_SRC/ws with its state, as
+# wtg keeps it, in XDG_DATA_HOME/wtg/spaces/<space>.yaml. Every call is logged to WTG_STANDIN_LOG when it is set.
+set -uo pipefail
+[[ -z ${WTG_STANDIN_LOG:-} ]] || echo "$*" >>"$WTG_STANDIN_LOG"
+[[ ${1-} == config ]] || { src=${TICKET_SRC:?} spaces=${XDG_DATA_HOME:?}/wtg/spaces; ws=$src/ws; }
+die() { echo "wtg stand-in: $*" >&2; exit 1; }
+# add space branch repo...: a worktree of each repo in the space, on the branch, which ticket made beforehand.
+add() {
+  local space=$1 branch=$2 r; shift 2
+  for r in "$@"; do
+    [[ -d $src/$r/.git ]] || die "no repo $r in $src"
+    git -C "$src/$r" worktree add --quiet "$ws/$space/$r" "$branch" || die "git worktree add failed for $r"
+    printf '  - repo: %s\n    worktree_path: %s\n' "$r" "$ws/$space/$r" >>"$spaces/$space.yaml"
+  done
+}
+case ${1-} in
+  config) [[ ${2-} == path ]] || die "config $*"; echo "${WTG_STANDIN_CONFIG:?}" ;;
+  path) [[ -f $spaces/${2:?}.yaml ]] || die "no space $2"; echo "$ws/$2" ;;
+  new) [[ ${2-} == --branch && $# -ge 5 ]] || die "new --branch BRANCH SPACE REPO..."
+    branch=$3 space=$4; shift 4
+    [[ ! -e $spaces/$space.yaml ]] || die "space $space exists"
+    mkdir -p "$ws/$space" "$spaces" && printf 'name: %s\nbranch: %s\nworktrees:\n' "$space" "$branch" >"$spaces/$space.yaml" || exit 1
+    add "$space" "$branch" "$@" ;;
+  add) [[ $# -ge 3 && -f $spaces/${2-}.yaml ]] || die "add SPACE REPO..., for a space that exists"
+    space=$2; shift 2
+    add "$space" "$(sed -n 's/^branch: //p' "$spaces/$space.yaml")" "$@" ;;
+  *) die "not stood in for: $*" ;;
+esac

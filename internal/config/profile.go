@@ -67,6 +67,12 @@ func (c *Config) EffectiveDevEnv() *DevEnvConfig {
 	if env == nil && !c.sets("dev_env") {
 		env = c.Defaults().DevEnv
 	}
+	if name, ok := c.pluginString("dev_env"); ok {
+		env = nil
+		if name != "" {
+			env = &DevEnvConfig{Name: name}
+		}
+	}
 	if env == nil || env.Name == "" || c.EffectiveTicketCLI() == "" {
 		return nil
 	}
@@ -124,6 +130,15 @@ func (e *DevEnvConfig) releaseCommand(cli, key string) string {
 	return FillText(e.ReleaseCmd, map[string]string{"cli": cli, "key": key})
 }
 
+// checkDevEnvName checks a dev env's name, which names the lock's files: dev_env.name, and the ticket
+// plugin's.
+func checkDevEnvName(name string) error {
+	if !devEnvNameRe.MatchString(name) || name == "sessions" || name == "archive" || strings.HasPrefix(name, NoTicketPrefix) {
+		return fmt.Errorf("dev_env.name %q is not a name such as dev (lower-case letters, digits, dashes and underscores, 32 at most; not sessions, archive or an %s key): it names the lock's files", name, NoTicketPrefix)
+	}
+	return nil
+}
+
 // checkDevEnv checks dev_env: a name of its lock files, its windows with one fallback, its commands'
 // templates, and a ticket tool to take the lock with; every problem, joined.
 func (c *Config) checkDevEnv() error {
@@ -134,8 +149,8 @@ func (c *Config) checkDevEnv() error {
 	var problems []error
 	add := func(err error) { problems = append(problems, err) }
 	switch {
-	case e.Name != "" && (!devEnvNameRe.MatchString(e.Name) || e.Name == "sessions" || e.Name == "archive" || strings.HasPrefix(e.Name, NoTicketPrefix)):
-		add(fmt.Errorf("dev_env.name %q is not a name such as dev (lower-case letters, digits, dashes and underscores, 32 at most; not sessions, archive or an %s key): it names the lock's files", e.Name, NoTicketPrefix))
+	case e.Name != "" && checkDevEnvName(e.Name) != nil:
+		add(checkDevEnvName(e.Name))
 	case e.Name != "" && c.EffectiveTicketCLI() == "":
 		add(errors.New("dev_env needs ticket_cli, which takes and gives back its lock: set it, or leave dev_env out"))
 	}
@@ -794,8 +809,8 @@ func (c *Config) TextOverrides() map[string]string {
 }
 
 // CheckProblems are what -check-config reports: every problem a start would stop at, each key of
-// config.json no setting names, and each setting config.json sets more than once, which a start only
-// warns of.
+// config.json no setting names, each setting config.json sets more than once, which a start only
+// warns of, and a failing `ticket config` of the ticket plugin in use, which a start runs past.
 func CheckProblems(path string) ([]string, error) {
 	c, _, problems, err := ReadSettings(path)
 	if err != nil {
@@ -810,6 +825,9 @@ func CheckProblems(path string) ([]string, error) {
 	}
 	for _, twice := range c.twice {
 		out = append(out, path+": "+twice+": keep one")
+	}
+	if p := TicketPluginConfigProblem(c); p != "" {
+		out = append(out, p)
 	}
 	return out, nil
 }

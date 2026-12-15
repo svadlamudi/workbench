@@ -93,70 +93,70 @@ func TestNewTicketLaunch(t *testing.T) {
 		{
 			name:   "key only",
 			in:     TicketInput{Ticket: "PROJ-123"},
-			prompt: "/ticket PROJ-123",
-			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-123"),
+			prompt: "/ticket:ticket PROJ-123",
+			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-123"),
 		},
 		{
 			name:   "key, model, effort and extra instructions",
 			in:     TicketInput{Ticket: "proj-123", Model: " claude-opus-5-5[1m] ", Effort: "High", Extra: "\n  Only the backend.\nNo deploy;  \n"},
-			prompt: "/ticket PROJ-123\n\nOnly the backend.\nNo deploy;",
+			prompt: "/ticket:ticket PROJ-123\n\nOnly the backend.\nNo deploy;",
 			argv: sh("-n", "PROJ-123-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"high"},"teammateMode":"in-process"}`, "--model", "claude-opus-5-5[1m]",
-				"--effort", "high", "/ticket PROJ-123\n\nOnly the backend.\nNo deploy;"),
+				"--effort", "high", "/ticket:ticket PROJ-123\n\nOnly the backend.\nNo deploy;"),
 		},
 		{
 			name:   "effort only",
 			in:     TicketInput{Ticket: "PROJ-1", Effort: "max"},
-			prompt: "/ticket PROJ-1",
-			argv:   sh("-n", "PROJ-1-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"},"teammateMode":"in-process"}`, "--effort", "max", "/ticket PROJ-1"),
+			prompt: "/ticket:ticket PROJ-1",
+			argv:   sh("-n", "PROJ-1-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"},"teammateMode":"in-process"}`, "--effort", "max", "/ticket:ticket PROJ-1"),
 		},
 		{
 			name:   "review effort, after the message and before the extra instructions",
 			in:     TicketInput{Ticket: "PROJ-9", Review: " Light ", Extra: "Only the copy."},
-			prompt: "/ticket PROJ-9\n\nReview effort: light\n\nOnly the copy.",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9\n\nReview effort: light\n\nOnly the copy."),
+			prompt: "/ticket:ticket PROJ-9\n\nReview effort: light\n\nOnly the copy.",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9\n\nReview effort: light\n\nOnly the copy."),
 		},
 		{
 			name:   "review effort auto, which adds nothing",
 			in:     TicketInput{Ticket: "PROJ-9", Review: "auto"},
-			prompt: "/ticket PROJ-9",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9"),
+			prompt: "/ticket:ticket PROJ-9",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9"),
 		},
 		{
 			name:   "plan options, after the review effort's line, one block",
 			in:     TicketInput{Ticket: "PROJ-9", Review: "high", Plan: " Max ", Planner: "Codex", PlannerEffort: "XHigh", Extra: "Only the copy."},
-			prompt: "/ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy.",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy."),
+			prompt: "/ticket:ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy.",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy."),
 		},
 		{
 			name:   "a planner alone, at its own effort",
 			in:     TicketInput{Ticket: "PROJ-9", Planner: "fable"},
-			prompt: "/ticket PROJ-9\n\nPlanner: fable",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9\n\nPlanner: fable"),
+			prompt: "/ticket:ticket PROJ-9\n\nPlanner: fable",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9\n\nPlanner: fable"),
 		},
 		{
 			name:   "plan effort auto and the session, which add nothing",
 			in:     TicketInput{Ticket: "PROJ-9", Plan: "auto", Planner: "session"},
-			prompt: "/ticket PROJ-9",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-9"),
+			prompt: "/ticket:ticket PROJ-9",
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9"),
 		},
 		{
 			name:   "browse link",
 			in:     TicketInput{Ticket: "https://example.atlassian.net/browse/PROJ-77", Model: "opus"},
-			prompt: "/ticket PROJ-77",
-			argv:   sh("-n", "PROJ-77-1", "--settings", `{"teammateMode":"in-process"}`, "--model", "opus", "/ticket PROJ-77"),
+			prompt: "/ticket:ticket PROJ-77",
+			argv:   sh("-n", "PROJ-77-1", "--settings", `{"teammateMode":"in-process"}`, "--model", "opus", "/ticket:ticket PROJ-77"),
 		},
 		{
 			name:   "board link",
 			in:     TicketInput{Ticket: "https://example.atlassian.net/jira/software/projects/PROJ/boards/1?selectedIssue=PROJ-78"},
-			prompt: "/ticket PROJ-78",
-			argv:   sh("-n", "PROJ-78-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket PROJ-78"),
+			prompt: "/ticket:ticket PROJ-78",
+			argv:   sh("-n", "PROJ-78-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-78"),
 		},
 		{
 			name:     "ticket_command placeholders",
 			in:       TicketInput{Ticket: "PROJ-5", Model: "opus", Extra: "say {key} and {prompt}"},
 			override: []string{"/bin/sh", "/qa/fake-claude.sh", "{key}", "--sid={session_id}", "{prompt}"},
-			prompt:   "/ticket PROJ-5\n\nsay {key} and {prompt}",
-			argv:     []string{"/bin/sh", "/qa/fake-claude.sh", "PROJ-5", "--sid=" + testkit.TestSessionID, "/ticket PROJ-5\n\nsay {key} and {prompt}"},
+			prompt:   "/ticket:ticket PROJ-5\n\nsay {key} and {prompt}",
+			argv:     []string{"/bin/sh", "/qa/fake-claude.sh", "PROJ-5", "--sid=" + testkit.TestSessionID, "/ticket:ticket PROJ-5\n\nsay {key} and {prompt}"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -563,7 +563,7 @@ func TestSessionsAPI_Ticket(t *testing.T) {
 	if got["name"] != "PROJ-42-1" || got["key"] != "PROJ-42" || got["workspace"] != filepath.Join(spaces, "PROJ-42") || !UUIDRe.MatchString(got["sessionId"]) {
 		t.Fatalf("response %v", got)
 	}
-	want := "PROJ-42\n" + got["sessionId"] + "\n/ticket PROJ-42\n\nReview effort: light\n\nBackend only;\n----\n"
+	want := "PROJ-42\n" + got["sessionId"] + "\n/ticket:ticket PROJ-42\n\nReview effort: light\n\nBackend only;\n----\n"
 	if !testkit.Eventually(5*time.Second, func() bool { data, _ := os.ReadFile(record); return string(data) == want }) {
 		data, _ := os.ReadFile(record)
 		t.Fatalf("the stand-in got %q, want %q", data, want)
@@ -684,7 +684,7 @@ func TestSessionsAPI_TicketReplace(t *testing.T) {
 	if !testkit.Eventually(5*time.Second, func() bool { return len(testkit.Runs(record)) == 2 }) {
 		t.Fatalf("runs %q", testkit.Runs(record))
 	}
-	if got := testkit.Runs(record)[1]; got != "FAIL-1\n"+second["sessionId"]+"\n/ticket FAIL-1\n\nopus, stay\n" {
+	if got := testkit.Runs(record)[1]; got != "FAIL-1\n"+second["sessionId"]+"\n/ticket:ticket FAIL-1\n\nopus, stay\n" {
 		t.Errorf("the replacement ran with %q", got)
 	}
 	if s, err := tm.Session("FAIL-1-1"); err != nil || s.Dead || s.ClaudeSession != second["sessionId"] {
@@ -711,7 +711,7 @@ func TestSessionsAPI_TicketRunsClaude(t *testing.T) {
 	}
 	sid := testkit.Decode[map[string]string](t, rec)["sessionId"]
 	want := "--session-id\n" + sid + "\n-n\nPROJ-3-1\n--settings\n" + SessionSettings("high") + "\n--model\nopus\n--effort\nhigh\n" +
-		"/ticket PROJ-3\n\n<b>&</b>\nenv truecolor 1\n"
+		"/ticket:ticket PROJ-3\n\n<b>&</b>\nenv truecolor 1\n"
 	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 1 && r[0] == want }) {
 		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
 	}

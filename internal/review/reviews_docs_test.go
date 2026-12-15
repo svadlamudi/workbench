@@ -1201,7 +1201,7 @@ func TestFeedbackPromptCarries(t *testing.T) {
 	}
 	const path = "/w/ticket-docs/DEMO-7-feedback-3.md"
 	cfg := configpkg.ExampleConfig(t)
-	today := "DEMO-7 review feedback, round 3: read " + path + " and address every comment (research, implement, QA as /ticket does), " +
+	today := "DEMO-7 review feedback, round 3: read " + path + " and address every comment (research, implement, QA as /ticket:ticket does), " +
 		"keep the reviewer's own edits, then update the hand-off with a \"Review round 3\" section answering each comment and set the ticket awaiting-review again."
 	for _, tc := range []struct {
 		key  string

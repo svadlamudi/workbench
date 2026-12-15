@@ -1,0 +1,6 @@
+#!/bin/bash
+# mv stand-in for ticket's tests, first on the CLI's PATH: runs /bin/mv, after rename-race for its last argument,
+# so that a CLI moving a clone into place with mv meets the same race as one renaming it.
+set -uo pipefail
+"$(dirname "$0")/../rename-race" "${!#}" || exit 1
+exec /bin/mv "$@"

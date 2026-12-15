@@ -1201,15 +1201,15 @@ func TestAgentWorkflowTexts(t *testing.T) {
 		t.Fatal(err)
 	}
 	board := agentRules(cfg, walkthrough.AgentClaude, agentProjects{})
-	if !strings.Contains(board, "\n\nOur workflow: /ticket KEY on a ticket, deployed to dev; lanes To Do to Ready to Ship, then Released.\n\nEach message") ||
+	if !strings.Contains(board, "\n\nOur workflow: /ticket:ticket KEY on a ticket, deployed to dev; lanes To Do to Ready to Ship, then Released.\n\nEach message") ||
 		strings.Contains(board, "How their workflow runs") {
 		t.Errorf("the board's rules:\n%s", board)
 	}
-	if ws := agentWorkspaceRules(cfg, walkthrough.AgentClaude, "/w/PROJ-1", "PROJ-1", agentProjects{}); !strings.Contains(ws, "\n\nDocs in ticket-docs, with the board command /board on dev.\n\n") {
+	if ws := agentWorkspaceRules(cfg, walkthrough.AgentClaude, "/w/PROJ-1", "PROJ-1", agentProjects{}); !strings.Contains(ws, "\n\nDocs in ticket-docs, with the board command /ticket:board on dev.\n\n") {
 		t.Errorf("the workspace's rules:\n%s", ws)
 	}
 	cfg.DevEnv, cfg.JiraWorkflow.StagedStatus = nil, ""
-	if board := agentRules(cfg, walkthrough.AgentClaude, agentProjects{}); !strings.Contains(board, "Our workflow: /ticket KEY on a ticket; lanes To Do to Ready to Ship.\n") {
+	if board := agentRules(cfg, walkthrough.AgentClaude, agentProjects{}); !strings.Contains(board, "Our workflow: /ticket:ticket KEY on a ticket; lanes To Do to Ready to Ship.\n") {
 		t.Errorf("the segments of what is off are kept:\n%s", board)
 	}
 }

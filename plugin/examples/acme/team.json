@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "github_org": "acme",
+  "jira": {"browse": "https://example.atlassian.net/browse", "merged_statuses": ["Ready to Ship"]},
+  "space": {"docs": "ticket-docs", "captures": "qa", "local_files": ["ticket-docs/", "go.work", "go.work.sum", "node_modules"]},
+  "order": ["api", "worker", "web"],
+  "qa_env": {"default": "none"},
+  "review": {
+    "heavy": ["invoices", "exports", "accounts", "auth"],
+    "code_rules": [
+      "Code should be self-documenting. Do not add comments that restate what code does. Comments explain why.",
+      "No change-narration comments (\"now\", \"previously\", \"changed to\", \"fixed\", \"new:\"), and no comments describing the edit itself.",
+      "Match the surrounding file's idiom: naming, hoisted constants, comment density, existing helper reuse."
+    ]
+  },
+  "repos": {
+    "api": {
+      "granular": true,
+      "checks": [
+        {"stage": "gate", "name": "go build ./...", "files": "\\.go$", "run": "go build ./...", "go": true},
+        {"stage": "lint", "name": "gofmt: files need formatting", "files": "\\.go$", "run": "{team_dir}/checks/gofmt.sh"},
+        {"stage": "lint", "name": "golangci-lint (new issues)", "files": "\\.go$", "run": "{team_dir}/checks/golangci.sh", "go": true},
+        {"stage": "test", "name": "go test on changed packages", "files": "\\.go$", "run": "{team_dir}/checks/go-test.sh", "go": true, "lock": "api-db", "timeout": 900}
+      ],
+      "rules": {"files": "\\.go$", "exclude": "(_mock\\.go$|\\.pb\\.go$)"}
+    },
+    "worker": {
+      "granular": true,
+      "checks": [
+        {"stage": "gate", "name": "go build ./...", "files": "\\.go$", "run": "go build ./...", "go": true},
+        {"stage": "lint", "name": "gofmt: files need formatting", "files": "\\.go$", "run": "{team_dir}/checks/gofmt.sh"},
+        {"stage": "lint", "name": "golangci-lint (new issues)", "files": "\\.go$", "run": "{team_dir}/checks/golangci.sh", "go": true},
+        {"stage": "test", "name": "go test on changed packages", "files": "\\.go$", "run": "{team_dir}/checks/go-test.sh", "go": true, "timeout": 900}
+      ],
+      "rules": {"files": "\\.go$", "exclude": "(_mock\\.go$|\\.pb\\.go$)"}
+    },
+    "web": {
+      "granular": false,
+      "checks": [
+        {"stage": "gate", "name": "tsc errors", "files": "^src/.*\\.(ts|tsx)$", "run": "{team_dir}/checks/tsc.sh", "node": true},
+        {"stage": "lint", "name": "eslint", "files": "^src/.*\\.(ts|tsx)$", "run": "{team_dir}/checks/eslint.sh", "node": true},
+        {"stage": "test", "name": "vitest (changed files)", "files": "^src/.*\\.(ts|tsx)$", "run": "{team_dir}/checks/vitest.sh", "node": true, "timeout": 600}
+      ],
+      "rules": {"files": "^src/.*\\.(ts|tsx)$"}
+    }
+  }
+}

@@ -1,0 +1,13 @@
+#!/bin/bash
+# rename-race path, run by the mv and perl stand-ins with the path they move to: when RENAME_RACE is that path,
+# first puts there what RENAME_RACE_KIND says, as something outside ticket might just before a clone is renamed
+# into place: folder (holding user-file.txt), link (dangling), or clone (of TICKET_CLONE_BASE's repo of the path's
+# name, marked by .git/raced).
+set -uo pipefail
+[[ -n ${RENAME_RACE:-} && $1 == "$RENAME_RACE" ]] || exit 0
+case ${RENAME_RACE_KIND:-folder} in
+  folder) mkdir -p "$1" && echo mine >"$1/user-file.txt" ;;
+  link) ln -s "$1.nowhere" "$1" ;;
+  clone) "${REAL_GIT:?}" clone -q "${TICKET_CLONE_BASE:?}/$(basename "$1").git" "$1" && touch "$1/.git/raced" ;;
+  *) echo "rename-race: no kind $RENAME_RACE_KIND" >&2; exit 1 ;;
+esac

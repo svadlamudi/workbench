@@ -6,10 +6,10 @@
   "granular_repos": ["api", "worker"],
   "agent_plugins": ["acme-observability"],
   "operations": {
-    "ticket": "/ticket",
-    "approve": ["/commit", "/draft-pr"],
-    "pull_main": "@prompts/pull-main.md",
-    "board": "/board"
+    "ticket": "/ticket:ticket",
+    "approve": ["/ticket:commit", "/ticket:draft-pr"],
+    "pull_main": "/ticket:pull-main",
+    "board": "/ticket:board"
   },
   "dev_env": {
     "name": "dev",
@@ -69,6 +69,6 @@
     "react_tool": "mcp__claude_ai_Slack__slack_add_reaction"
   },
   "texts": {
-    "ui.status_starting": "Not in the ledger yet: /ticket adds it once it runs"
+    "ui.status_starting": "Not in the ledger yet: /ticket:ticket adds it once it runs"
   }
 }

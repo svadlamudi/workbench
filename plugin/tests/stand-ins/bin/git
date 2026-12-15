@@ -1,0 +1,20 @@
+#!/bin/bash
+# git stand-in for ticket's tests, first on the CLI's PATH: runs the real git (REAL_GIT), logging each ls-remote
+# and clone run without -C to GIT_STANDIN_LOG when that is set, but for what GIT_STANDIN asks of a clone:
+#   partial  leaves part of a clone at its destination, as a clone cut off partway does, and fails;
+#   gate     holds the clone, once logged, until the file GIT_STANDIN_GATE exists (a minute at most).
+set -uo pipefail
+case ${1-} in
+  ls-remote|clone) [[ -z ${GIT_STANDIN_LOG:-} ]] || echo "$1 $$ ${*:2}" >>"$GIT_STANDIN_LOG" ;;
+esac
+if [[ ${1-} == clone ]]; then
+  dest=${!#}
+  case ${GIT_STANDIN:-} in
+    partial)
+      mkdir -p "$dest/.git/objects/pack" && echo "ref: refs/heads/main" >"$dest/.git/HEAD" && echo half >"$dest/half.txt"
+      echo "fatal: early EOF" >&2; exit 128 ;;
+    gate)
+      for (( i = 0; i < 1200; i++ )); do [[ -e ${GIT_STANDIN_GATE:?} ]] && break; sleep 0.05; done ;;
+  esac
+fi
+exec "${REAL_GIT:?}" "$@"

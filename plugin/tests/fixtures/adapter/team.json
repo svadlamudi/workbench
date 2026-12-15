@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "clone_base": "",
+  "qa_env": {"default": "sandbox", "adapter": "bin/stub-adapter"},
+  "references": ["references/qa-env.md", "/elsewhere/repos.md"]
+}

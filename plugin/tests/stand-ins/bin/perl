@@ -1,0 +1,6 @@
+#!/bin/bash
+# perl stand-in for ticket's tests, first on the CLI's PATH: runs /usr/bin/perl, after rename-race for its last
+# argument, the path ticket renames a clone to.
+set -uo pipefail
+"$(dirname "$0")/../rename-race" "${!#}" || exit 1
+exec /usr/bin/perl "$@"

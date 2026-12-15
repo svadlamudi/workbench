@@ -62,7 +62,8 @@ import (
 //
 // None needs a ledger entry, as the tool's commands do not: an archived ticket can still hold the lock
 // or wait for it. Without a dev env each answers 503 naming the setting to set, and the dispatcher
-// never starts.
+// idles: it starts with the routes all the same, so that a dev env that appears while Workbench runs
+// (one the ticket plugin's config gives, say) is dispatched with no restart.
 //
 // The dispatcher, started with the routes, reads the lock every noticeEvery. A lock that ran out, or a
 // hand-over that lapsed, while a ticket waits that was not passed over, has the tool pass it on
@@ -232,8 +233,9 @@ type devEnvOps struct {
 	quiet  time.Duration // how long a terminal goes without input before a queued notice is typed into it
 	nudges bool          // the dispatcher nudges idle hand-overs (devEnvNudges)
 
-	stop     chan struct{} // closed to stop the dispatcher
-	stopOnce sync.Once
+	stop        chan struct{} // closed to stop the dispatcher
+	stopOnce    sync.Once
+	dispatching bool // the routes started the dispatcher
 
 	mu       sync.Mutex
 	notices  []ledgerpkg.DevEnvNotice // the queued ones, then the settled ones kept for noticeShown, by when they were made
@@ -248,16 +250,15 @@ func newDevEnvOps(o *TicketOps) *devEnvOps {
 	return &devEnvOps{o: o, quiet: review.ReviewQuiet, nudges: devEnvNudges, stop: make(chan struct{})}
 }
 
-// routes registers the routes, and with a dev env starts the dispatcher, which stops with the server.
+// routes registers the routes, and starts the dispatcher, which stops with the server and idles while
+// there is no dev env.
 func (q *devEnvOps) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/devenv/revoke", q.o.Handle(q.o.NeedsTool(q.needsEnv(q.handleRevoke))))
 	mux.HandleFunc("POST /api/devenv/queue/move", q.o.Handle(q.o.NeedsTool(q.needsEnv(q.handleMove))))
 	mux.HandleFunc("POST /api/devenv/queue/remove", q.o.Handle(q.o.NeedsTool(q.needsEnv(q.handleRemove))))
 	mux.HandleFunc("POST /api/devenv/queue/park", q.o.Handle(q.o.NeedsTool(q.needsEnv(q.handlePark))))
 	mux.HandleFunc("POST /api/devenv/queue/resume", q.o.Handle(q.o.NeedsTool(q.needsEnv(q.handleResume))))
-	if q.o.S.Cfg.EffectiveDevEnv() == nil {
-		return
-	}
+	q.dispatching = true
 	go q.dispatch(noticeEvery, q.stop)
 	q.o.S.OnStop(func(time.Time) { q.StopDispatch() })
 }

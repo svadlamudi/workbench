@@ -7,7 +7,7 @@ Each guide is the steps of one task, with screenshots, in the order a ticket mee
 | Guide | How to | In depth |
 | --- | --- | --- |
 | [Installing Workbench](install.md) | Install it, sign in, add a project, move over from codebrowse | [every detail](in-depth/install.md) |
-| [Your setup](setup.md) | Wire in your profile, ticket tool, skills and Jira writes | [every detail](in-depth/setup.md) |
+| [Your setup](setup.md) | Install the ticket plugin; wire in your profile, ticket tool, skills and Jira writes | [every detail](in-depth/setup.md) |
 | [Today and the Queue](today.md) | Start your day: who waits on you, what to wrap up, your list, the standup | [every detail](in-depth/today.md) |
 | [Working a ticket](board.md) | Start a ticket session, follow it, review its hand-off, pull in main, approve, clean up | [every detail](in-depth/board.md) |
 | [Reviewing changes](review.md) | Review the code, the plan and the QA evidence, comment on screenshots and videos, send rounds | [every detail](in-depth/review.md) |

@@ -19,7 +19,7 @@ func TestExampleProfileLoads(t *testing.T) {
 	got := []any{c.ToolName(), env.Name, env.Window("baseline").Reason, env.Window("deploy").Reason, w.ReopenStatus(), w.Review, w.Merged, w.Staged,
 		c.EffectiveSpaceDocsFolder(), c.EffectiveGranularRepos(), c.EffectiveExamples().Project(), c.EffectiveOperations().TicketSession(), c.Text("ui.status_exited")}
 	want := []any{"tix", "dev", "baseline", "deploy + test", "To Do", "In Review", "Ready to Ship", "Released", "ticket-docs",
-		[]string{"api", "worker"}, "PROJ", "/ticket KEY", "Its session exited before /ticket added it to the ledger"}
+		[]string{"api", "worker"}, "PROJ", "/ticket:ticket KEY", "Its session exited before /ticket:ticket added it to the ledger"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)
 	}

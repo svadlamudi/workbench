@@ -21,7 +21,7 @@ Install them in this order: on macOS Homebrew first, as most rows use it.
 | gh, signed in | everything GitHub: PRs, CI, the PR inbox, the PRs tab, review spaces | `brew install gh`, then `gh auth login` | [cli.github.com](https://cli.github.com/), then `gh auth login` | `gh auth status` |
 | twg, signed in | everything Jira: the To Do lane, issue details, status walks | Atlassian's TWG CLI, from wherever your organization gets it (ask your Atlassian admin; tested with twg 1.3.8), then `twg login` (or `twg setup`) | the same | `twg whoami` |
 | Codex (optional) | the Agent tab's Codex chats | Node.js (the row below), then `npm install -g @openai/codex`, then run `codex` once to sign in | the same | `codex --version` |
-| A ticket tool | the Board of tickets, ticket sessions, workspaces, review rounds, approvals | yours: see [The ticket tool](setup.md#the-ticket-tool) | the same | `<ticket_cli> board` |
+| A ticket tool | the Board of tickets, ticket sessions, workspaces, review rounds, approvals | the ticket plugin, `claude plugin install ticket@workbench` ([Install the ticket plugin](setup.md#install-the-ticket-plugin)), or yours ([The ticket tool](setup.md#the-ticket-tool)) | the same | `ticket board`, or `<ticket_cli> board` |
 | Node.js with npm, and Chrome (optional) | installing Codex; `make test`'s frontend and browser tests | `brew install node` | `sudo apt install nodejs npm` | `node --version && npm --version` |
 
 Workbench runs these programs through your login shell, so each must be on your **login** PATH (`~/.zprofile` for zsh, `~/.profile` or `~/.bash_profile` for bash); Workbench adds `~/go/bin` itself.

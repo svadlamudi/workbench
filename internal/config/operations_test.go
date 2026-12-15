@@ -573,13 +573,13 @@ func TestOperationsForTheAgents(t *testing.T) {
 func TestOperationsInfo(t *testing.T) {
 	info := ExampleConfig(t).EffectiveOperations().Info()
 	want := map[string]OpInfo{
-		"ticket":      {Mode: "skill", Skills: []string{"/ticket"}, Label: "/ticket"},
-		"approve":     {Mode: "skill", Skills: []string{"/commit", "/draft-pr"}, Label: "/commit and /draft-pr"},
-		"reviewRound": {Mode: "builtin", Skills: []string{}, Label: "the built-in review round prompt", DefersTo: "/ticket"},
-		"prFeedback":  {Mode: "builtin", Skills: []string{}, Label: "the built-in PR feedback prompt", DefersTo: "/ticket"},
-		"pullMain":    {Mode: "prompt", Skills: []string{}, Label: "the pull prompt", File: "prompts/pull-main.md"},
+		"ticket":      {Mode: "skill", Skills: []string{"/ticket:ticket"}, Label: "/ticket:ticket"},
+		"approve":     {Mode: "skill", Skills: []string{"/ticket:commit", "/ticket:draft-pr"}, Label: "/ticket:commit and /ticket:draft-pr"},
+		"reviewRound": {Mode: "builtin", Skills: []string{}, Label: "the built-in review round prompt", DefersTo: "/ticket:ticket"},
+		"prFeedback":  {Mode: "builtin", Skills: []string{}, Label: "the built-in PR feedback prompt", DefersTo: "/ticket:ticket"},
+		"pullMain":    {Mode: "skill", Skills: []string{"/ticket:pull-main"}, Label: "/ticket:pull-main"},
 		"reviewPrs":   {Mode: "builtin", Skills: []string{}, Label: "the built-in reviewer prompt"},
-		"board":       {Mode: "skill", Skills: []string{"/board"}, Label: "/board"},
+		"board":       {Mode: "skill", Skills: []string{"/ticket:board"}, Label: "/ticket:board"},
 	}
 	if !reflect.DeepEqual(info, want) {
 		t.Errorf("info %+v", info)
@@ -588,18 +588,20 @@ func TestOperationsInfo(t *testing.T) {
 	if bare["ticket"].Label != "the built-in ticket prompt" || bare["reviewRound"].DefersTo != "" || !reflect.DeepEqual(bare["board"], OpInfo{Mode: "builtin", Skills: []string{}}) {
 		t.Errorf("bare %+v", bare)
 	}
-	previews := ExampleConfig(t).Previews()
+	c := ExampleConfig(t)
+	previews := c.Previews()
 	for name, want := range map[string]string{
-		"ticketStart": "/ticket {key}", "ticketStartNoTicket": "/ticket {key}",
-		"ticketStartReview": "/ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket {key}\n\nReview effort: {review}",
-		"ticketStartOptions": "/ticket {key}{options}", "ticketStartNoTicketOptions": "/ticket {key}{options}",
-		"submit": "{key} has been reviewed and approved. Run /commit {key}, then /draft-pr {key}.",
+		"ticketStart": "/ticket:ticket {key}", "ticketStartNoTicket": "/ticket:ticket {key}",
+		"ticketStartReview": "/ticket:ticket {key}\n\nReview effort: {review}", "ticketStartNoTicketReview": "/ticket:ticket {key}\n\nReview effort: {review}",
+		"ticketStartOptions": "/ticket:ticket {key}{options}", "ticketStartNoTicketOptions": "/ticket:ticket {key}{options}",
+		"submit": "{key} has been reviewed and approved. Run /ticket:commit {key}, then /ticket:draft-pr {key}.", "pullMain": "/ticket:pull-main {key} {choices}",
 	} {
 		if previews[name] != want {
 			t.Errorf("preview %s: %q, want %q", name, previews[name], want)
 		}
 	}
-	if pull := previews["pullMain"]; !strings.HasPrefix(pull, "Bring {key}'s branches up to date with origin/main, each repo as chosen: {choices}.") ||
+	c.Operations.PullMain = OpValue{Text: "@prompts/pull-main.md"}
+	if pull := c.Previews()["pullMain"]; !strings.HasPrefix(pull, "Bring {key}'s branches up to date with origin/main, each repo as chosen: {choices}.") ||
 		!strings.Contains(pull, "never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/{key}/ticket-docs") ||
 		!strings.Contains(pull, "with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create a branch on origin, and stop at a refused push.") ||
 		!strings.Contains(pull, "Run the repo's quick checks") || !strings.Contains(pull, "\"Main pulled in\" section at the end of /home/me/code/spaces/{key}/ticket-docs/{key}-review.md") ||
@@ -617,12 +619,12 @@ func TestOperationsInfo(t *testing.T) {
 func TestPrintPrompt(t *testing.T) {
 	c := ExampleConfig(t)
 	got, err := c.PrintPrompt("ticket")
-	if err != nil || got != "# ticket, a Jira key\n/ticket {key}\n\n# ticket, a Jira key, with a review effort\n/ticket {key}\n\nReview effort: {review}\n\n"+
-		"# ticket, a Jira key, with every option\n/ticket {key}\n\nReview effort: {review}\nPlan effort: {plan}\nPlanner: {planner}\n\n"+
-		"# ticket, a no-ticket item\n/ticket {key}\n" {
+	if err != nil || got != "# ticket, a Jira key\n/ticket:ticket {key}\n\n# ticket, a Jira key, with a review effort\n/ticket:ticket {key}\n\nReview effort: {review}\n\n"+
+		"# ticket, a Jira key, with every option\n/ticket:ticket {key}\n\nReview effort: {review}\nPlan effort: {plan}\nPlanner: {planner}\n\n"+
+		"# ticket, a no-ticket item\n/ticket:ticket {key}\n" {
 		t.Errorf("ticket: %q, %v", got, err)
 	}
-	if got, err := c.PrintPrompt("board"); err != nil || got != "/board\n" {
+	if got, err := c.PrintPrompt("board"); err != nil || got != "/ticket:board\n" {
 		t.Errorf("board: %q, %v", got, err)
 	}
 	c.Operations = &OperationsConfig{}

@@ -195,7 +195,7 @@ make password   # prints the generated login password
 Open http://127.0.0.1:7878, sign in and add a project. On a remote dev box, keep it on `127.0.0.1` and reach it through an SSH tunnel: `ssh -L 7878:localhost:7878 <host>`.
 
 - [Installing Workbench](docs/guide/install.md): every requirement, the service on Linux and macOS, `make` targets, and moving over from codebrowse.
-- [Your setup](docs/guide/setup.md): wire in your tracker, your ticket tool and your skills through the profile.
+- [Your setup](docs/guide/setup.md): install the ticket plugin, and wire in your tracker, your ticket tool and your skills through the profile.
 
 ## What's built in, and what needs more
 
@@ -223,17 +223,17 @@ What needs something you have not installed or set up stays off, and the rest wo
 
 **Turned on by your setup**:
 
-- **A ticket tool** (`ticket_cli`): the Board of tickets, the ledger, ticket workspaces, approvals, Pull in latest main and clean up ([The ticket tool](docs/guide/setup.md#the-ticket-tool)).
+- **A ticket tool**: the Board of tickets, the ledger, ticket workspaces, approvals, Pull in latest main and clean up. Install the [ticket plugin](docs/ticket-plugin.md) (`claude plugin install ticket@workbench`), whose tool Workbench finds by itself, or name a tool of your own in `ticket_cli` ([Your workflow](docs/guide/setup.md#your-workflow-the-ticket-tool-and-the-skills)).
 - **`dev_env`** in the profile: the Queue, the lock of a dev environment your tickets share.
 - **`pr_announce`**: Copy PR list. **`slack`**: Add Slack PRs on the Reviews board.
-- **Skills: none required.** Workbench types a built-in prompt at every step (start a ticket, approve, address a review round or PR feedback, pull in main). Name a skill in the profile's `operations` only for a step your team does its own way ([The skills](docs/guide/setup.md#the-skills)).
+- **Skills: none required.** Workbench types a built-in prompt at every step (start a ticket, approve, address a review round or PR feedback, pull in main). Name the ticket plugin's skills in the profile's `operations`, or a skill of your own for a step your team does its own way ([The skills](docs/guide/setup.md#the-skills)).
 
 ## Guides
 
 | Guide | How to |
 | --- | --- |
 | [Installing Workbench](docs/guide/install.md) | Install it, sign in, add a project, move over from codebrowse |
-| [Your setup](docs/guide/setup.md) | Wire in your profile, ticket tool, skills and Jira writes |
+| [Your setup](docs/guide/setup.md) | Install the ticket plugin; wire in your profile, ticket tool, skills and Jira writes |
 | [Today and the Queue](docs/guide/today.md) | Start your day: who waits on you, what to wrap up, your list, the standup |
 | [Working a ticket](docs/guide/board.md) | Start a ticket session, follow it, review its hand-off, pull in main, approve, clean up |
 | [Reviewing changes](docs/guide/review.md) | Review the code, the plan and the QA evidence, comment on screenshots and videos, send rounds |
@@ -251,6 +251,7 @@ Each guide links to its page in depth, with every detail.
 | --- | --- |
 | [Configuration](docs/configuration.md) | Every setting of `config.json` and the profile, with its type, default and effect |
 | [Conventions](docs/contracts.md) | What Workbench expects of a ticket tool, the ledger, the dev env's lock, a ticket's documents and captures |
+| [The ticket plugin](docs/ticket-plugin.md) | The ticket tool and skills this repository ships as a Claude Code plugin: install, config, team packs |
 | [Architecture](docs/architecture.md) | The Go server, package by package, and its HTTP API |
 | [Frontend](docs/frontend.md) | The browser UI, script by script |
 | [History](docs/history.md) | Every durable store of past work: paths, formats, retention |

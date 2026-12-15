@@ -1,0 +1,490 @@
+#!/bin/bash
+# The ticket check: the scripted steps of a ticket's passes, run on its worktrees in four stages.
+#   gate   whether the change compiles at all: the team's gate checks (build, typecheck, generated code)
+#   lint   the team's lint checks
+#   test   the team's test checks, on what changed
+#   rules  a model review of the changed files' diffs against the repo's rules files, the team's style guide and
+#          code rules
+# The checks come from the config (`ticket config`): each repo's `repos.<name>.checks`, run for a repo when their
+# `files` regex matches a changed file that still exists (see run_check). A repo with no checks has none.
+# Piped a session id that `ticket start KEY --session <id>` registered ({"session_id":"<id>"}), or else run in a
+# Claude session that ticket start registered (CLAUDE_CODE_SESSION_ID), it checks that ticket and always reports: a
+# pass, or a block with the findings to fix or explain. `--stage <name>` runs one stage, as a round's steps do in
+# parallel; without it the gate runs, then the other three at once (tests only when the gate passed). Each stage's outcome is cached by the changes' fingerprint (the changed files, and the
+# checks, code rules and team check scripts they are judged by), so a stage that passed for unchanged code answers
+# at once, and two runs of one stage never overlap: the second waits and reuses the result.
+# The worktrees are the repos the ledger records (a worktree and branch each) and the ticket's space
+# (<spaces_dir>/<KEY>/<repo>), each with changes against origin/main; the space's local files never count. A repo
+# the team doesn't declare gets a rules review of all its changed files, or with review.undeclared_repos "skip"
+# is left out, fingerprint and all.
+# TICKET_CLI names the ticket tool; it defaults to the one beside this script.
+set -uo pipefail
+
+STAGES=(gate lint test rules)
+usage() { echo "usage: ticket-check [--stage gate|lint|test|rules] <<<'{\"session_id\":\"<id>\"}'" >&2; exit 2; }
+stage=all
+case $# in
+  0) ;;
+  2) [[ $1 == --stage && " ${STAGES[*]} " == *" $2 "* ]] || usage; stage=$2 ;;
+  *) usage ;;
+esac
+
+TICKET_CLI=${TICKET_CLI:-$(cd "$(dirname "$0")" && pwd)/ticket}
+export TICKET_CLI
+session=""
+[[ -t 0 ]] || session=$(jq -r 'objects | .session_id // "" | strings' 2>/dev/null)
+session=${session:-${CLAUDE_CODE_SESSION_ID:-}}
+CONFIG=$("$TICKET_CLI" config) || { echo "ticket-check: could not read the config ($TICKET_CLI config); nothing checked." >&2; exit 1; }
+eval "$(jq -r '@sh "TICKETS=\(.tickets_dir) SPACES=\(.spaces_dir) TEAM_DIR=\(.team_dir // "") NODE_BIN=\(.node_bin // "")
+  MODEL=\(.review.model // "") STYLE_PATTERN=\(.review.style_guide // "") UNDECLARED=\(.review.undeclared_repos // "review")"' <<<"$CONFIG")"
+TICKET=""
+[[ -n "$session" ]] && TICKET=$("$TICKET_CLI" session "$session" 2>/dev/null)
+# shellcheck disable=SC2153 # TICKETS comes from the config, set by the eval above
+if [[ -z "$TICKET" || ! -f "$TICKETS/$TICKET.json" ]]; then
+  echo "ticket-check: session '$session' is not registered to a ticket (ticket start KEY --session <id>); nothing checked." >&2
+  exit 1
+fi
+export TICKET TICKETS_DIR=$TICKETS TEAM_DIR
+# The space's local files as one ERE: an entry ending in / is a folder, any other a file, matched whole.
+LOCAL_FILES_RE=$(jq -r '.space.local_files // [] | map(gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)") | if endswith("/") then "^" + . else "^" + . + "$" end)
+  | if length == 0 then "^$" else join("|") end' <<<"$CONFIG")
+
+# The repos to look at, in the team's order, then those only the ledger records, then those only the space holds.
+# With review.undeclared_repos "skip", only the team's: a repo it doesn't declare is no part of the check.
+candidate_repos() {
+  local d
+  jq -r '.repos // {} | keys_unsorted[]' <<<"$CONFIG"
+  [[ $UNDECLARED != skip ]] || return 0
+  jq -r '.repos // {} | keys_unsorted[]' "$TICKETS/$TICKET.json" 2>/dev/null
+  for d in "$SPACES/$TICKET"/*/; do [[ -e $d.git ]] && basename "$d"; done
+}
+
+# The ledger records each repo's worktree (`ticket space`, an older worktree, or a main checkout);
+# default to the ticket's space.
+wt() {
+  local recorded=""
+  [[ -f "$TICKETS/$TICKET.json" ]] && recorded=$(jq -r --arg r "$1" '.repos[$r].worktree // ""' "$TICKETS/$TICKET.json" 2>/dev/null)
+  echo "${recorded:-$SPACES/$TICKET/$1}"
+}
+
+# Changed files per worktree: tracked changes since the merge base plus untracked files. Sorted in the C
+# locale, so sessions started from terminals with different locales agree on the fingerprint.
+changed_files() {
+  local dir=$1 base
+  base=$(git -C "$dir" merge-base HEAD origin/main 2>/dev/null) || return 0
+  { git -C "$dir" diff --name-only --diff-filter=AMR "$base"; git -C "$dir" ls-files --others --exclude-standard; } | LC_ALL=C sort -u
+}
+
+# macOS bash 3.2 has no associative arrays: one file list per repo in a temp dir.
+# Stages run in background subshells that read these lists: a run that is stopped stops them first, so none
+# goes on to find no changed files and cache a pass.
+lists=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$lists"' EXIT
+fl() { cat "$lists/$1" 2>/dev/null; }
+repos_with_changes=""
+all_hash_input=""
+seen=" "
+while IFS= read -r r; do
+  [[ -n $r && $seen != *" $r "* ]] || continue
+  seen+="$r "
+  dir=$(wt "$r"); [[ -d "$dir" ]] || continue
+  # A recorded checkout counts only while it is on the ticket's branch; a main checkout moves on to other work.
+  branch=$(jq -r --arg r "$r" '.repos[$r].branch // ""' "$TICKETS/$TICKET.json")
+  [[ -z $branch || "$(git -C "$dir" branch --show-current 2>/dev/null)" == "$branch" ]] || continue
+  list=$(changed_files "$dir" | grep -v -E "$LOCAL_FILES_RE" || true)
+  [[ -n "$list" ]] || continue
+  printf '%s\n' "$list" >"$lists/$r"
+  repos_with_changes+="$r "
+  # One shasum per repo rather than per file. Its lines keep
+  # each path, so moving or renaming an untracked file changes the fingerprint too. Regular files only:
+  # an untracked symlink to a FIFO or a device would block the read.
+  all_hash_input+=$(cd "$dir" && while IFS= read -r f; do [[ -f $f ]] && printf '%s\0' "$f"; done <<<"$list" | xargs -0 shasum -- 2>/dev/null)$'\n'
+  # Deleted paths change the branch too but have nothing to hash above. Only deletions are added: a full
+  # name-status would also move when a new file is staged or committed, which changes no code.
+  all_hash_input+=$(git -C "$dir" diff --no-renames --name-only --diff-filter=D "$(git -C "$dir" merge-base HEAD origin/main)" 2>/dev/null)$'\n'
+done < <(candidate_repos)
+# The config the outcome rests on: each changed repo's checks and rules, the code rules, and the team's check scripts,
+# so an edited check or an updated team pack runs again.
+for r in $repos_with_changes; do
+  all_hash_input+="config $r $(jq -c --arg r "$r" '.repos[$r] // {} | {checks, rules}' <<<"$CONFIG")"$'\n'
+done
+all_hash_input+="code_rules $(jq -c '(.review.code_rules // []) + (.review.extra_code_rules // [])' <<<"$CONFIG")"$'\n'
+if [[ -n $TEAM_DIR && -d $TEAM_DIR/checks ]]; then
+  all_hash_input+=$(cd "$TEAM_DIR/checks" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -- 2>/dev/null)$'\n'
+fi
+hash=$(shasum <<<"$all_hash_input" | cut -d' ' -f1)
+state=$TICKETS/.state/$TICKET
+mkdir -p "$state"
+
+
+report() { jq -n --arg m "$1" '{systemMessage: $m}'; }
+if [[ -z "$repos_with_changes" ]]; then
+  report "$TICKET: no changes against origin/main in its worktrees; nothing to check."; exit 0
+fi
+
+# The style guide: the newest file the configured path or glob names (sort -V), none when nothing is configured.
+newest_match() { # path or glob
+  local IFS=
+  shopt -s nullglob
+  # shellcheck disable=SC2086 # the glob expands; with IFS empty nothing splits
+  set -- $1
+  shopt -u nullglob
+  [[ $# -gt 0 ]] && printf '%s\n' "$@" | sort -V | tail -1
+}
+STYLEGUIDE=""
+[[ -z $STYLE_PATTERN ]] || STYLEGUIDE=$(newest_match "$STYLE_PATTERN")
+
+diff_for() { # dir, files...
+  local dir=$1; shift; local base
+  base=$(git -C "$dir" merge-base HEAD origin/main)
+  git -C "$dir" diff "$base" -- "$@"
+  for f in "$@"; do git -C "$dir" ls-files --error-unmatch "$f" >/dev/null 2>&1 || git -C "$dir" diff --no-index /dev/null "$f"; done
+}
+existing() { # repo, extended regex -> the repo's changed files matching it that still exist
+  local dir; dir=$(wt "$1")
+  grep -E -- "$2" <<<"$(fl "$1")" | while IFS= read -r f; do [[ -n $f && -f "$dir/$f" ]] && echo "$f"; done
+}
+# relative_to SUB: the repo-relative paths on stdin, relative to the folder SUB of the repo.
+relative_to() {
+  local sub=${1%/} up="" p f
+  if [[ -z $sub ]]; then cat; return 0; fi
+  p=$sub
+  while [[ -n $p && $p != . && $p != / ]]; do up+="../"; p=$(dirname "$p"); done
+  while IFS= read -r f; do
+    if [[ $f == "$sub/"* ]]; then echo "${f#"$sub/"}"; else echo "$up$f"; fi
+  done
+}
+
+# Build as CI will: the ticket tool says which work file pairs the repo with the ticket's other worktrees.
+gowork_for() { # repo, dir
+  local g
+  if g=$("$TICKET_CLI" gowork "$TICKET" "$1" 2>/dev/null); then echo "$g"
+  elif [[ -f "$2/go.work" ]]; then echo "$2/go.work"
+  else echo off; fi
+}
+
+# with_timeout SECONDS COMMAND...: the command, stopped with its whole process group after SECONDS (0: never). The
+# command runs in a process group of its own, so a TERM, INT or HUP to the runner is passed on to that group: a
+# stopped run leaves no check behind holding its locks.
+with_timeout() {
+  local t=$1; shift
+  if [[ ! $t =~ ^[0-9]+$ || $t -eq 0 ]]; then "$@"; return; fi
+  perl -e 'my $t = shift; my $pid = fork; die "fork: $!" unless defined $pid;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
+    $SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { kill "TERM", -$pid; exit 143 };
+    $SIG{ALRM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; print STDERR "ticket-check: timed out after ${t}s\n"; exit 124 };
+    alarm $t; waitpid $pid, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$t" "$@"
+}
+
+# run_check STAGE REPO CHECK: one of the repo's checks (a JSON object of the config), when its files regex matches a
+# changed file that still exists. It runs from the worktree's dir through bash -c, with TICKET, REPO, WORKTREE, BASE,
+# FILES (the matching files, one a line, relative to dir), STATE, TICKETS_DIR, TICKET_CLI and TEAM_DIR; GOWORK when
+# go; node_bin first on PATH when node; holding the named lock, shared across tickets, when lock; stopped after
+# timeout seconds when timeout. {team_dir} in run is "$TEAM_DIR", quoted, so a team folder may hold spaces.
+# Exit 0 passes. 3 couldn't run, and so do 126 and 127 (a script missing or not executable): the output's last 80
+# lines under "## [env] [repo] name". Anything else is a finding: the last 80 lines under "## [repo] name". A check
+# with headed: true writes its own "## " sections, kept as they are; lines it prints before the first go under
+# "## [env] [repo] name: stderr", and output with no section at all gets the usual heading.
+run_check() {
+  local s=$1 r=$2 name files_re run sub go node lock timeout tbad headed dir wdir base matched files out rc heading stray
+  eval "$(jq -r '@sh "name=\(.name // .run // "") files_re=\(.files // ".") run=\(.run // "") sub=\(.dir // "") go=\(.go // false)
+    node=\(.node // false) lock=\(.lock // "") headed=\(.headed // false) timeout=\(.timeout // 0 | tostring)
+    tbad=\(if (.timeout // 0) | (type == "number" and . >= 0 and . == floor) then "" else "bad" end)"' <<<"$3")"
+  matched=$(existing "$r" "$files_re")
+  [[ -n $matched ]] || return 0
+  if [[ -n $tbad ]]; then
+    problems+="## [env] [$r] $name: timeout $timeout is not a whole number of seconds (repos.$r.checks); it ran without one"$'\n\n'
+    timeout=0
+  fi
+  dir=$(wt "$r"); wdir=$dir${sub:+/${sub%/}}
+  base=$(git -C "$dir" merge-base HEAD origin/main 2>/dev/null)
+  files=$(relative_to "$sub" <<<"$matched")
+  run=${run//\{team_dir\}/\"\$TEAM_DIR\"}
+  out=$(
+    {
+      cd "$wdir" 2>/dev/null || { echo "no folder ${sub%/} in $dir"; exit 3; }
+      export REPO=$r WORKTREE=$dir BASE=$base FILES=$files STATE=$state
+      if [[ $go == true ]]; then GOWORK=$(gowork_for "$r" "$dir"); export GOWORK; fi
+      [[ $node == true && -n $NODE_BIN ]] && export PATH="$NODE_BIN:$PATH"
+      if [[ -n $lock ]]; then
+        exec 9>>"$TICKETS/.state/$lock.lock"
+        /usr/bin/lockf -s 9
+      fi
+      with_timeout "$timeout" bash -c "$run" 2>&1
+    } </dev/null
+  ); rc=$?
+  [[ $rc -eq 0 ]] && return 0
+  if [[ $headed == true && $rc -ne 126 && $rc -ne 127 ]] && grep -q '^## ' <<<"$out"; then
+    stray=$(awk '/^## /{exit} {print}' <<<"$out")
+    problems+=$(awk 'p || /^## /{p=1; print}' <<<"$out")$'\n\n'
+    [[ -z ${stray//[[:space:]]/} ]] || problems+="## [env] [$r] $name: stderr"$'\n'"$(tail -n 80 <<<"$stray")"$'\n\n'
+    return 0
+  fi
+  case $rc in
+    3|126|127) heading="## [env] [$r] $name" ;;
+    *) heading="## [$r] $name" ;;
+  esac
+  problems+="$heading"$'\n'"$(tail -n 80 <<<"$out")"$'\n\n'
+}
+
+run_checks() { # stage
+  local s=$1 r check
+  for r in $repos_with_changes; do
+    while IFS= read -r check; do
+      [[ -n $check ]] && run_check "$s" "$r" "$check"
+    done <<<"$(jq -c --arg r "$r" --arg s "$s" '.repos[$r].checks // [] | .[] | select(.stage == $s)' <<<"$CONFIG")"
+  done
+  return 0
+}
+stage_gate() { run_checks gate; }
+stage_lint() { run_checks lint; }
+stage_test() { run_checks test; }
+
+# The files whose diff the rules stage reviews: the repo's changed files matching its rules' files, less its
+# rules' exclude (generated code); every changed file when the repo says nothing.
+rules_files() { # repo
+  local inc exc
+  inc=$(jq -r --arg r "$1" '.repos[$r].rules.files // "."' <<<"$CONFIG")
+  exc=$(jq -r --arg r "$1" '.repos[$r].rules.exclude // ""' <<<"$CONFIG")
+  if [[ -n $exc ]]; then existing "$1" "$inc" | grep -v -E -- "$exc"; else existing "$1" "$inc"; fi
+}
+
+stage_rules() {
+  local r f files
+  if [[ -n $STYLE_PATTERN && ! -f $STYLEGUIDE ]]; then
+    problems+="## [env] the style guide was not found at $STYLE_PATTERN (review.style_guide); install it, then run the rules stage again"$'\n\n'
+    return 0
+  fi
+  for r in $repos_with_changes; do
+    files=()
+    while IFS= read -r f; do [[ -n $f ]] && files+=("$f"); done <<<"$(rules_files "$r")"
+    [[ ${#files[@]} -gt 0 ]] && diff_for "$(wt "$r")" "${files[@]}" >>"$lists/$r.diff"
+  done
+  for r in $repos_with_changes; do [[ -s "$lists/$r.diff" ]] && review_repo "$r"; done
+  return 0
+}
+
+# The repo's own agent rules: top-level instruction files, plus each .claude/rules file whose
+# frontmatter globs match a changed file (a rule without globs always applies).
+repo_rules() { # repo
+  local dir f globs pat matched changed c
+  dir=$(wt "$1"); changed=$(fl "$1")
+  for f in CLAUDE.md AGENTS.md .claude/CLAUDE.md; do
+    [[ -f "$dir/$f" ]] && printf '<rule file="%s">\n%s\n</rule>\n' "$f" "$(cat "$dir/$f")"
+  done
+  for f in "$dir"/.claude/rules/*.md; do
+    [[ -f "$f" ]] || continue
+    globs=$(awk '/^---$/{n++; next} n==1 && /^globs:/' "$f" | sed -E 's/^globs:[[:space:]]*//; s/[]["\,]/ /g')
+    matched=0
+    if [[ -z "${globs// /}" ]]; then
+      matched=1
+    else
+      set -f
+      for pat in $globs; do
+        while IFS= read -r c; do
+          # shellcheck disable=SC2053 # the globs match as patterns
+          # [[ == ]] lets * cross slashes, but ** still needs its own slash, so also try the
+          # pattern with a leading **/ removed and with /**/ collapsed to / (dir/**/x matches dir/x).
+          if [[ -n "$c" ]] && { [[ "$c" == $pat ]] || [[ "$c" == ${pat#\*\*/} ]] || [[ "$c" == ${pat//\/\*\*\//\/} ]]; }; then matched=1; break; fi
+        done <<<"$changed"
+        [[ $matched -eq 1 ]] && break
+      done
+      set +f
+    fi
+    [[ $matched -eq 1 ]] && printf '<rule file=".claude/rules/%s">\n%s\n</rule>\n' "$(basename "$f")" "$(cat "$f")"
+  done
+}
+
+# The numbered rules of the prompt: the repo's rules files, the style guide when there is one, then the code rules:
+# the team's review.code_rules, then the user's review.extra_code_rules.
+rule_list() { # repo
+  local n=1 rule
+  if [[ -n $STYLEGUIDE ]]; then
+    echo "$n. The $1 repository's own agent rules in <repo_rules>. Where they are more specific than the style guide, they win."
+    n=$((n+1)); echo "$n. The team's style guide section(s) in <styleguide>."
+  else
+    echo "$n. The $1 repository's own agent rules in <repo_rules>."
+  fi
+  while IFS= read -r rule; do
+    [[ -n $rule ]] || continue
+    n=$((n+1)); echo "$n. $rule"
+  done <<<"$(jq -r '(.review.code_rules // []) + (.review.extra_code_rules // []) | .[]' <<<"$CONFIG")"
+}
+
+# review_failure REVIEW: what a review call that gave no verdict said: a result's text (else its error), then its
+# is_error, subtype and api_error when it has them, then the call's stderr; output that isn't a JSON object as it is.
+review_failure() {
+  local summary
+  if summary=$(jq -r 'select(type == "object") | [
+      ((.result // .error // .message // ((.errors // []) | map(tostring) | join("; "))) | tostring | select(. != "")),
+      ([(if has("is_error") then "is_error: \(.is_error)" else empty end), (if .subtype then "subtype: \(.subtype)" else empty end),
+        (if .api_error then "api_error: \(.api_error)" else empty end)] | join(", ") | select(. != "") | "(\(.))")] | .[]' <<<"$1" 2>/dev/null) \
+    && [[ -n $summary ]]; then
+    printf '%s\n' "$summary"
+  else
+    printf '%s\n' "$1"
+  fi
+  cat "$lists/review.err" 2>/dev/null
+}
+
+review_chunk() { # repo, chunk-label, rules, repo_rules_text, diff
+  local r=$1 label=$2 rules=$3 repo_rules_text=$4 diff=$5 prompt schema review violations guide=""
+  [[ -z $STYLEGUIDE ]] || guide="<styleguide>
+$rules
+</styleguide>
+
+"
+  prompt="You are reviewing a diff from the $r repository for compliance with its rules only, not correctness.
+Judge ONLY lines the diff adds or changes. Ignore pre-existing code. Report a violation only when an added line clearly breaks one of these rules:
+
+$(rule_list "$r")
+
+Ignore repo rules about workflow (git, PRs, commands to run); judge only the code in the diff.
+Name the rule file in each violation's \"rule\" field. Return {\"violations\": []} when nothing clearly breaks a rule.
+
+<repo_rules>
+$repo_rules_text
+</repo_rules>
+
+$guide<diff>
+$diff
+</diff>"
+  schema='{"type":"object","properties":{"violations":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer"},"rule":{"type":"string"},"detail":{"type":"string"}},"required":["file","rule","detail"]}}},"required":["violations"]}'
+  # The prompt goes over stdin: a large diff plus rules exceeds the argv size limit. stderr stays
+  # out of the captured JSON.
+  review=$(printf '%s' "$prompt" | claude -p --model "$MODEL" --effort high --tools "" --no-session-persistence --output-format json --json-schema "$schema" 2>"$lists/review.err")
+  violations=$(jq -r '(.structured_output // (.result | fromjson? // {})) | .violations // empty | .[] | "- \(.file):\(.line // "?") [\(.rule)] \(.detail)"' <<<"$review" 2>/dev/null)
+  if ! jq -e '(.structured_output // (.result | fromjson? // null)) | .violations' <<<"$review" >/dev/null 2>&1; then
+    problems+="## [env] [$r] rules review$label did not return a verdict"$'\n'"$(review_failure "$review" | cut -c 1-300 | head -n 10)"$'\n\n'
+  elif [[ -n "$violations" ]]; then
+    problems+="## [$r] repo rules + style guide review$label"$'\n'"$violations"$'\n\n'
+  fi
+}
+
+# guide_section FROM TO: the style guide's lines from the first matching FROM up to the next matching TO (to the
+# end without one).
+guide_section() {
+  FROM=$1 TO=$2 awk 'BEGIN { f = ENVIRON["FROM"]; t = ENVIRON["TO"] } $0 ~ f { p = 1 } t != "" && $0 ~ t { exit } p' "$STYLEGUIDE"
+}
+
+# One review per repo, split into chunks when the diff is too large for a single call; a file's
+# diff never straddles chunks because the split happens at "diff --git" boundaries.
+review_repo() { # repo
+  local r=$1 rules="" repo_rules_text diff limit=400000 paths section
+  diff=$(cat "$lists/$r.diff")
+  # The style guide's sections for the kinds of files the diff holds, each once, in the config's order.
+  if [[ -n $STYLEGUIDE ]]; then
+    paths=$(sed -n 's#^+++ ##p' <<<"$diff" | sed 's#^b/##')
+    while IFS= read -r section; do
+      [[ -n $section ]] || continue
+      grep -q -E -- "$(jq -r '.files // "."' <<<"$section")" <<<"$paths" \
+        && rules+=$(guide_section "$(jq -r '.from // ""' <<<"$section")" "$(jq -r '.to // ""' <<<"$section")")$'\n'
+    done <<<"$(jq -c '.review.style_sections // [] | .[]' <<<"$CONFIG")"
+  fi
+  repo_rules_text=$(repo_rules "$r")
+  if [[ ${#diff} -le $limit ]]; then review_chunk "$r" "" "$rules" "$repo_rules_text" "$diff"; return; fi
+  local chunk="" n=0 file_diff
+  while IFS= read -r -d '' file_diff; do
+    if [[ -n "$chunk" && $(( ${#chunk} + ${#file_diff} )) -gt $limit ]]; then
+      n=$((n+1)); review_chunk "$r" " (part $n)" "$rules" "$repo_rules_text" "$chunk"; chunk=""
+    fi
+    chunk+="$file_diff"
+  done < <(awk 'BEGIN{RS="diff --git "; ORS=""} NR>1{printf "diff --git %s%c", $0, 0}' <<<"$diff")
+  [[ -n "$chunk" ]] && { n=$((n+1)); review_chunk "$r" " (part $n)" "$rules" "$repo_rules_text" "$chunk"; }
+}
+
+# Each stage keeps <stage>.passed or <stage>.blocked (the fingerprint it judged) and <stage>.reason in the
+# ticket's state; started, passed, blocked and blocked.reason sum them up for Workbench's card.
+passed_now() { [[ "$(cat "$state/$1.passed" 2>/dev/null)" == "$hash" ]]; }
+blocked_now() { [[ "$(cat "$state/$1.blocked" 2>/dev/null)" == "$hash" && -f "$state/$1.reason" ]]; }
+# macOS bash 3.2 has no {fd} allocation: one fixed descriptor per stage, so stages run at once in subshells
+# each hold their own lock. 9 is a check's named lock, held in the check's own subshell.
+stage_fd() { case $1 in gate) echo 4 ;; lint) echo 5 ;; test) echo 6 ;; rules) echo 7 ;; esac; }
+
+# run_stage writes the stage's result, passed, cached or blocked, to $lists/<stage>.result. Its lock is on a
+# descriptor the stage's child processes inherit, so a stage killed by its caller's timeout holds it until its
+# last child exits.
+run_stage() { # stage
+  local s=$1 fd seen
+  if passed_now "$s"; then echo cached >"$lists/$s.result"; return 0; fi
+  seen=$(cat "$state/$s.blocked" 2>/dev/null)
+  fd=$(stage_fd "$s")
+  eval "exec $fd>>\"\$state/\$s.lock\""
+  /usr/bin/lockf -s "$fd"
+  # Another run settled these exact changes while this one waited: its outcome stands. A block found before
+  # this run began is checked again, so one that came from the environment (a service down, no review verdict)
+  # gets a fresh verdict.
+  if passed_now "$s"; then echo cached >"$lists/$s.result"
+  elif [[ $seen != "$hash" ]] && blocked_now "$s"; then echo blocked >"$lists/$s.result"
+  else
+    echo "$$ $hash" >"$state/$s.started"; touch "$state/started"
+    problems=""
+    "stage_$s"
+    if [[ ! -d $lists ]]; then
+      echo died >"$lists/$s.result" 2>/dev/null
+    elif [[ -n $problems ]]; then
+      printf '%s' "$problems" >"$state/$s.reason"; echo "$hash" >"$state/$s.blocked"; echo blocked >"$lists/$s.result"
+    else
+      echo "$hash" >"$state/$s.passed"; rm -f "$state/$s.blocked" "$state/$s.reason"; echo passed >"$lists/$s.result"
+    fi
+    rm -f "$state/$s.started"
+  fi
+  eval "exec $fd>&-"
+}
+
+# A stage's started file names its run's pid; one whose run is gone (killed) is left over and doesn't count.
+running_stages() {
+  local f pid
+  for f in "$state"/*.started; do
+    [[ -f $f && $f != "$state/started" ]] || continue
+    read -r pid _ <"$f"
+    if kill -0 "$pid" 2>/dev/null; then echo "$f"; else rm -f "$f"; fi
+  done
+}
+aggregate() {
+  local s all=1 reason=""
+  for s in "${STAGES[@]}"; do
+    passed_now "$s" || all=0
+    blocked_now "$s" && reason+=$(cat "$state/$s.reason")$'\n\n'
+  done
+  [[ $all -eq 1 ]] && echo "$hash" >"$state/passed"
+  # The card shows the current changes' block alone: an earlier candidate's goes once nothing blocks these.
+  if [[ -n $reason ]]; then
+    printf '%s' "$TICKET worktree checks failed. Fix these, or say why a finding doesn't apply:"$'\n\n'"$reason" >"$state/blocked.reason"
+    echo "$hash" >"$state/blocked"
+  else
+    rm -f "$state/blocked" "$state/blocked.reason"
+  fi
+  [[ -n "$(running_stages)" ]] || rm -f "$state/started"
+}
+
+if [[ $stage == all ]]; then
+  run_stage gate
+  run_stage lint & run_stage rules &
+  if [[ "$(cat "$lists/gate.result")" == blocked ]]; then echo skipped >"$lists/test.result"; else run_stage test & fi
+  wait
+  ran=(gate lint test rules)
+else
+  run_stage "$stage"
+  ran=("$stage")
+fi
+aggregate
+
+reason="" fresh=0 skipped=""
+for s in "${ran[@]}"; do
+  case $(cat "$lists/$s.result" 2>/dev/null) in
+    blocked) reason+="# $s"$'\n\n'$(cat "$state/$s.reason")$'\n\n' ;;
+    passed) fresh=1 ;;
+    skipped) skipped=$s ;;
+    cached) ;;
+    *) reason+="# $s"$'\n\n'"The stage ended without a result; run it again."$'\n\n' ;;
+  esac
+done
+[[ -n $skipped && -n $reason ]] && reason+="# $skipped"$'\n\n'"Not run: the gate failed."$'\n'
+label=$([[ $stage == all ]] && echo checks || echo "$stage stage")
+if [[ -n $reason ]]; then
+  jq -n --arg r "$TICKET $label failed. Fix these, or say why a finding doesn't apply:"$'\n\n'"$reason" '{decision: "block", reason: $r}'
+elif [[ $fresh -eq 1 ]]; then
+  report "$TICKET $label passed for changed worktrees: ${repos_with_changes% }."
+else
+  report "$TICKET $label passed earlier for these exact changes in: ${repos_with_changes% }."
+fi

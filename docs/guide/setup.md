@@ -1,6 +1,6 @@
 # Your setup
 
-Wire Workbench into how your team works: a profile for your workflow, a ticket tool that keeps your ledger, optionally skills for your sessions, and the token Jira writes need. [In depth](in-depth/setup.md) has every detail.
+Wire Workbench into how your team works: a profile for your workflow, the ticket plugin or a ticket tool of your own that keeps your ledger, optionally skills for your sessions, and the token Jira writes need. [In depth](in-depth/setup.md) has every detail.
 
 | You want | You need |
 | --- | --- |
@@ -8,8 +8,8 @@ Wire Workbench into how your team works: a profile for your workflow, a ticket t
 | Ask spaces (a PR's, or the latest main's) and Ask a Question on them | `clones_dir`, holding a clone of each repo, its `origin` the GitHub repo |
 | Jira's To Do lane, issue details, Jira following your tickets | `twg`, and `jira_workflow` in the profile; `jira_rest` for a start to move an issue onto its board |
 | Ticket sessions: a Claude session per ticket, typed its prompt, its review rounds and PR feedback | Claude Code and tmux. Without a ticket tool there is no ledger: the session works in worktrees it makes itself, and you approve in its terminal |
-| The Board's ticket lanes, workspaces made by Create Workspace, Approve's commit and draft PRs, Pull in latest main, no-ticket items, Clean Up | a ticket tool (`ticket_cli`), `tickets_dir`, `spaces_dir` and `clones_dir` |
-| Ticket sessions that work your team's way (its tests, its QA environment, its commit style) | a skill or a prompt per operation; without one, Workbench's built-in prompt does the job with git, gh, twg and the ticket tool |
+| The Board's ticket lanes, workspaces made by Create Workspace, Approve's commit and draft PRs, Pull in latest main, no-ticket items, Clean Up | the [ticket plugin](../ticket-plugin.md), whose config gives the folders; or a ticket tool of your own (`ticket_cli`), and `tickets_dir`, `spaces_dir` and `clones_dir` |
+| Ticket sessions that work your team's way (its tests, its QA environment, its commit style) | the ticket plugin's skills with your team's pack, or a skill or a prompt per operation of your own; without one, Workbench's built-in prompt does the job with git, gh, twg and the ticket tool |
 | The Queue of a shared dev environment | the ticket tool's lock commands, and `dev_env` |
 
 ## Your setup: the profile
@@ -23,16 +23,38 @@ Workbench keeps two files in `~/.config/workbench/`: **`config.json`**, this mac
    ```
 
 2. Edit `profile/profile.json` for your team: your Jira statuses and fields (`jira_workflow`, `jira_fields`), your dev environment (`dev_env`), the repos that keep small commits (`granular_repos`), and the PR announcement (`pr_announce`).
-3. Delete its `operations`, or the entries of skills you don't have: Workbench then types its built-in prompts, which need no skill.
-4. Merge the keys of `examples/profile/config-additions.json` into `config.json`, changed to your paths: your clones (`clones_dir`), the workspaces (`spaces_dir`), the ledger (`tickets_dir`), your docs (`docs_dir`) and your ticket tool (`ticket_cli`).
+3. Its `operations` name the [ticket plugin](../ticket-plugin.md)'s skills: keep them with the plugin installed ([Install the ticket plugin](#install-the-ticket-plugin)). Without it, delete `operations`, or the entries of skills you don't have: Workbench then types its built-in prompts, which need no skill.
+4. Merge the keys of `examples/profile/config-additions.json` into `config.json`, changed to your paths: your clones (`clones_dir`), the workspaces (`spaces_dir`), the ledger (`tickets_dir`), your docs (`docs_dir`) and your ticket tool (`ticket_cli`). With the ticket plugin, leave all five out: Workbench runs its tool and takes the folders from its config.
 5. Check it: `~/.local/bin/workbench -check-config` prints ok, or each problem with its file and key.
 6. Restart: `make restart` in the checkout.
 
 ## Your workflow: the ticket tool and the skills
 
-Workbench doesn't ship the two pieces that run the ticket workflow: a **ticket tool**, a program that keeps the ledger of your tickets, and, optionally, **skills**, the Claude Code slash commands a ticket's session runs at each step.
+Two pieces run the ticket workflow: a **ticket tool**, a program that keeps the ledger of your tickets, and, optionally, **skills**, the Claude Code slash commands a ticket's session runs at each step. The [ticket plugin](../ticket-plugin.md), in this repository's [`plugin/`](../../plugin/README.md), is both. Install it, or write your own.
 
-### The ticket tool
+### Install the ticket plugin
+
+1. Install it in Claude Code:
+
+   ```sh
+   claude plugin marketplace add https://github.com/svadlamudi/workbench
+   claude plugin install ticket@workbench
+   ```
+
+   It needs git and jq, and wtg for ticket workspaces: `go install github.com/geoffamey/wtg@latest`. wtg's config must name the plugin's folders: its `discovery.root_dir` the plugin's `src_dir`, and its `spaces.root_dir` the plugin's `spaces_dir`.
+
+2. Run `/ticket:setup` in a Claude Code session: it writes the plugin's config, checks what it needs, and prints the settings for Workbench.
+3. Leave `ticket_cli` and the folders (`tickets_dir`, `spaces_dir`, `clones_dir`, `docs_dir`, `ticket_cwd`) out of `config.json` and the profile: Workbench runs the plugin's `ticket`, wherever an update puts it, and takes the folders from the plugin's config, with its workspace docs folder, the repos it marks granular and its dev env's name.
+4. Name the plugin's skills in the profile's `operations`, as the example profile does: `/ticket:ticket`, `/ticket:commit` and `/ticket:draft-pr`, `/ticket:pull-main` and `/ticket:board`.
+5. Check it: `~/.local/bin/workbench -check-config` names the plugin's tool and the settings it takes from the plugin's config. Restart Workbench.
+
+Your team's repos and their checks, its QA environment and its reviewer come from a team pack, a plugin of your team's own: [Team packs](../ticket-plugin.md#team-packs).
+
+### Or write your own
+
+Write the ticket tool, the skills or both where your team works differently.
+
+#### The ticket tool
 
 `ticket_cli` names the program, in any language. Workbench reads the ledger's files and changes them only through the tool's commands. The tool keeps its own settings, naming the same folders as Workbench's; exits 0 on success, or non-zero with the reason on the first line; finishes within 3 minutes; and takes a Jira key (`PROJ-123`) or a no-ticket key (`nt-export-csv`) wherever a command takes `KEY`. Its commands, in the order worth writing them:
 
@@ -58,7 +80,7 @@ To check it, with a key nothing else uses and a repo of `clones_dir`:
 
 [docs/contracts.md](../contracts.md) has the ledger's fields and the lock's protocol.
 
-### The skills
+#### The skills
 
 **No skill is required**: each entry of the profile's `operations` is a skill (`"/ticket"`), a prompt template (`"@prompts/<name>.md"`), or left out, and then Workbench types its built-in prompt. Write a skill where your team works differently.
 

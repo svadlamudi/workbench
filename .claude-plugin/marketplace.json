@@ -1,0 +1,18 @@
+{
+  "name": "workbench",
+  "owner": {
+    "name": "Workbench",
+    "url": "https://github.com/svadlamudi/workbench"
+  },
+  "metadata": {
+    "description": "The Claude Code plugins of Workbench: the ticket workflow its ticket sessions run."
+  },
+  "plugins": [
+    {
+      "name": "ticket",
+      "source": "./plugin",
+      "description": "Take a Jira ticket, or a no-ticket item, from research to a hand-off for review, then commit, open draft PRs, pull in main and show the board. Works alone or with Workbench; a team pack adds a team's repos, checks and tools.",
+      "category": "development"
+    }
+  ]
+}

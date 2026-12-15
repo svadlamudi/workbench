@@ -56,17 +56,17 @@ test('offers the model aliases and warns softly about other models', () => {
 });
 
 test('appends extra instructions to the ticket prompt after a blank line', () => {
-  assert.strictEqual(ticketPrompt('ABC-1'), '/ticket ABC-1');
-  assert.strictEqual(ticketPrompt('ABC-1', '  \n '), '/ticket ABC-1');
-  assert.strictEqual(ticketPrompt('ABC-1', ' use the new API\nand test it\n'), '/ticket ABC-1\n\nuse the new API\nand test it');
-  assert.strictEqual(ticketPrompt('nt-fix-login'), '/ticket nt-fix-login', 'a no-ticket item\'s, from its own preview');
+  assert.strictEqual(ticketPrompt('ABC-1'), '/ticket:ticket ABC-1');
+  assert.strictEqual(ticketPrompt('ABC-1', '  \n '), '/ticket:ticket ABC-1');
+  assert.strictEqual(ticketPrompt('ABC-1', ' use the new API\nand test it\n'), '/ticket:ticket ABC-1\n\nuse the new API\nand test it');
+  assert.strictEqual(ticketPrompt('nt-fix-login'), '/ticket:ticket nt-fix-login', 'a no-ticket item\'s, from its own preview');
 });
 
 test('says a review effort other than auto in the ticket prompt, before the extra instructions, as the server types it', () => {
   assert.deepStrictEqual(REVIEW_EFFORTS, ['auto', 'light', 'medium', 'high', 'max']);
-  assert.strictEqual(ticketPrompt('ABC-1', '', 'light'), '/ticket ABC-1\n\nReview effort: light');
-  assert.strictEqual(ticketPrompt('nt-fix-login', ' be quick ', 'max'), '/ticket nt-fix-login\n\nReview effort: max\n\nbe quick');
-  assert.strictEqual(ticketPrompt('ABC-1', 'be quick', 'auto'), '/ticket ABC-1\n\nbe quick', 'auto adds nothing');
+  assert.strictEqual(ticketPrompt('ABC-1', '', 'light'), '/ticket:ticket ABC-1\n\nReview effort: light');
+  assert.strictEqual(ticketPrompt('nt-fix-login', ' be quick ', 'max'), '/ticket:ticket nt-fix-login\n\nReview effort: max\n\nbe quick');
+  assert.strictEqual(ticketPrompt('ABC-1', 'be quick', 'auto'), '/ticket:ticket ABC-1\n\nbe quick', 'auto adds nothing');
   withProfile({ ...PROFILE, previews: { ...PROFILE.previews, ticketStart: 'Take {key} up at review {review}', ticketStartReview: 'Take {key} up at review {review}' } }, () => {
     assert.strictEqual(ticketPrompt('ABC-1', '', 'high'), 'Take ABC-1 up at review high', 'a prompt that places {review} takes no line');
     assert.strictEqual(ticketPrompt('ABC-1'), 'Take ABC-1 up at review auto');
@@ -82,11 +82,11 @@ test('says the plan options in the ticket prompt after the review effort, one bl
   assert.deepStrictEqual(PLANNER_EFFORTS, { fable: EFFORTS, codex: [...EFFORTS, 'ultra'] });
   assert.deepStrictEqual(CODEX_EFFORTS, PLANNER_EFFORTS.codex);
   const all = { review: 'high', plan: 'max', planner: 'codex', plannerEffort: 'xhigh' };
-  assert.strictEqual(ticketPrompt('ABC-1', '', all), '/ticket ABC-1\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh');
-  assert.strictEqual(ticketPrompt('nt-fix-login', ' be quick ', { plan: 'light' }), '/ticket nt-fix-login\n\nPlan effort: light\n\nbe quick');
-  assert.strictEqual(ticketPrompt('ABC-1', '', { planner: 'fable' }), '/ticket ABC-1\n\nPlanner: fable');
-  assert.strictEqual(ticketPrompt('ABC-1', '', { review: 'light', planner: 'fable', plannerEffort: 'max' }), '/ticket ABC-1\n\nReview effort: light\nPlanner: fable at max');
-  assert.strictEqual(ticketPrompt('ABC-1', 'x', { review: 'auto', plan: 'auto', planner: 'session' }), '/ticket ABC-1\n\nx', 'the defaults add nothing');
+  assert.strictEqual(ticketPrompt('ABC-1', '', all), '/ticket:ticket ABC-1\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh');
+  assert.strictEqual(ticketPrompt('nt-fix-login', ' be quick ', { plan: 'light' }), '/ticket:ticket nt-fix-login\n\nPlan effort: light\n\nbe quick');
+  assert.strictEqual(ticketPrompt('ABC-1', '', { planner: 'fable' }), '/ticket:ticket ABC-1\n\nPlanner: fable');
+  assert.strictEqual(ticketPrompt('ABC-1', '', { review: 'light', planner: 'fable', plannerEffort: 'max' }), '/ticket:ticket ABC-1\n\nReview effort: light\nPlanner: fable at max');
+  assert.strictEqual(ticketPrompt('ABC-1', 'x', { review: 'auto', plan: 'auto', planner: 'session' }), '/ticket:ticket ABC-1\n\nx', 'the defaults add nothing');
   const placing = 'Take {key} at plan {plan}, by {planner}{options}';
   withProfile({ ...PROFILE, previews: { ...PROFILE.previews, ticketStartOptions: placing, ticketStartNoTicketOptions: placing } }, () => {
     assert.strictEqual(ticketPrompt('ABC-1', '', all), 'Take ABC-1 at plan max, by codex at xhigh\n\nReview effort: high', 'a prompt that places {plan} and {planner} takes no line for them');
@@ -1121,7 +1121,7 @@ test('marks a ticket done without a dialog only when nothing of it is left here'
 });
 
 test('hands an approved ticket to its own claude session', () => {
-  assert.strictEqual(submitPrompt('A-1'), 'A-1 has been reviewed and approved. Run /commit A-1, then /draft-pr A-1.');
+  assert.strictEqual(submitPrompt('A-1'), 'A-1 has been reviewed and approved. Run /ticket:commit A-1, then /ticket:draft-pr A-1.');
   withProfile(PROFILE_OFF, () => assert.ok(submitPrompt('A-1').startsWith('A-1 has been reviewed and approved.\n\nCommit the work and open draft pull requests:\n1. In each worktree under /home/me/.local/share/workbench/spaces/A-1 '),
     'without an approve skill, the built-in prompt the server previews'));
   const claude = (session, extra = {}) => ({ id: session, state: 'idle', agent: 'claude', tmux: { session, ticket: 'A-1', kind: 'claude' }, ...extra });

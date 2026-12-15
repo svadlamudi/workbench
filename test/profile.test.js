@@ -12,6 +12,7 @@ const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8')
 const CASES = JSON.parse(read('testdata', 'texts', 'cases.json'));
 const ON = JSON.parse(read('test', 'fixtures', 'profile.json'));
 const OFF = JSON.parse(read('test', 'fixtures', 'profile-off.json'));
+const PULL_PROMPT = JSON.parse(read('test', 'fixtures', 'profile-pull-prompt.json'));
 
 // answer is a fetch answer of status with body.
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, statusText: status === 500 ? 'Internal Server Error' : '',
@@ -103,7 +104,7 @@ test('features, texts and examples of the example profile and of none', () => {
   P.set(ON);
   assert.strictEqual(P.feature('devEnv'), true);
   assert.strictEqual(P.feature('nope'), false);
-  assert.strictEqual(P.text('ui.status_starting'), 'Not in the ledger yet: /ticket adds it once it runs');
+  assert.strictEqual(P.text('ui.status_starting'), 'Not in the ledger yet: /ticket:ticket adds it once it runs');
   assert.strictEqual(P.text('ui.approve_partial_note'), 'The ticket stays in review until you approve Everything: its PRs stay drafts.');
   assert.strictEqual(P.get().examples.issueKey, 'PROJ-123');
   P.set(OFF);
@@ -116,14 +117,17 @@ test('features, texts and examples of the example profile and of none', () => {
 
 test('names the operations, and fills the previews of what is typed', () => {
   P.set(ON);
-  assert.deepStrictEqual(P.op('ticket'), { mode: 'skill', skills: ['/ticket'], label: '/ticket' });
-  assert.strictEqual(P.opLabel('ticket', 'PROJ-12'), '/ticket PROJ-12');
-  assert.strictEqual(P.opLabel('ticket'), '/ticket');
-  assert.strictEqual(P.opLabel('approve', 'PROJ-12'), '/commit PROJ-12 and /draft-pr PROJ-12');
+  assert.deepStrictEqual(P.op('ticket'), { mode: 'skill', skills: ['/ticket:ticket'], label: '/ticket:ticket' });
+  assert.strictEqual(P.opLabel('ticket', 'PROJ-12'), '/ticket:ticket PROJ-12');
+  assert.strictEqual(P.opLabel('ticket'), '/ticket:ticket');
+  assert.strictEqual(P.opLabel('approve', 'PROJ-12'), '/ticket:commit PROJ-12 and /ticket:draft-pr PROJ-12');
+  assert.strictEqual(P.opLabel('pullMain', 'PROJ-12'), '/ticket:pull-main PROJ-12');
+  assert.strictEqual(P.op('reviewRound').defersTo, '/ticket:ticket');
+  assert.strictEqual(P.preview('ticketStart', { key: 'PROJ-12' }), '/ticket:ticket PROJ-12');
+  assert.strictEqual(P.preview('submit', { key: 'nt-fix-login' }), 'nt-fix-login has been reviewed and approved. Run /ticket:commit nt-fix-login, then /ticket:draft-pr nt-fix-login.');
+  assert.strictEqual(P.preview('pullMain', { key: 'PROJ-12', choices: 'api=rebase,push' }), '/ticket:pull-main PROJ-12 api=rebase,push');
+  P.set({ ...ON, operations: { ...ON.operations, pullMain: PULL_PROMPT.operation }, previews: { ...ON.previews, pullMain: PULL_PROMPT.preview } });
   assert.strictEqual(P.opLabel('pullMain', 'PROJ-12'), 'the pull prompt for PROJ-12');
-  assert.strictEqual(P.op('reviewRound').defersTo, '/ticket');
-  assert.strictEqual(P.preview('ticketStart', { key: 'PROJ-12' }), '/ticket PROJ-12');
-  assert.strictEqual(P.preview('submit', { key: 'nt-fix-login' }), 'nt-fix-login has been reviewed and approved. Run /commit nt-fix-login, then /draft-pr nt-fix-login.');
   assert.strictEqual(P.preview('pullMain', { key: 'PROJ-12', choices: 'api=rebase,push' }),
     "Bring PROJ-12's branches up to date with origin/main, each repo as chosen: api=rebase,push. Leave any repo not named alone. In each named repo's worktree under /home/me/code/spaces/PROJ-12:\n1. Check that it is on the ticket's branch with no rebase, merge or cherry-pick in progress, then run `git fetch origin main`. Stash the uncommitted changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/PROJ-12/ticket-docs, and bring them back at the end, still uncommitted.\n2. rebase: `git rebase origin/main`. squash: rebase, then squash the branch's commits into one with the first one's message. merge: `git merge origin/main`. update, for a branch with no commits of its own: `git merge --ff-only origin/main`. skip: nothing.\n3. At a conflict you cannot resolve with confidence, put the repo back as it was and say what decision it needs.\n4. Run the repo's quick checks (its build, and the tests of the packages the branch changes) before any push.\n5. With ,push: push once done, with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create a branch on origin, and stop at a refused push.\nThen record each head you rebased, squashed or merged with `/home/me/bin/tix repo PROJ-12 <repo> --commit <sha>`, add a dated entry for this pull to a \"Main pulled in\" section at the end of /home/me/code/spaces/PROJ-12/ticket-docs/PROJ-12-review.md if the hand-off is written, and report per repo what moved, each conflict, the checks and the push.");
   P.set(OFF);

@@ -64,6 +64,7 @@ func main() {
 		return
 	}
 	logProfile(cfg)
+	logTicketPluginConfig(cfg)
 	cfg.SettleTmuxSocket(terminal.TmuxServerAnswers)
 	serverpkg.ProbeTools(cfg, cfg.CLIEnvironment(os.Getenv), serverpkg.ProbeWait)
 	goroot, modcache := goEnv()
@@ -101,9 +102,17 @@ func logProfile(c *configpkg.Config) {
 	slog.Info("profile", "file", c.ProfileFile)
 }
 
+// logTicketPluginConfig warns once at start when the ticket plugin's `ticket config` fails: Workbench runs
+// on its own settings for the keys it would have taken from it.
+func logTicketPluginConfig(c *configpkg.Config) {
+	if _, err := c.TicketPluginConfig(); err != nil {
+		slog.Warn("the ticket plugin's config failed; Workbench keeps its own settings", "error", err)
+	}
+}
+
 // runCheckConfig is -check-config: it reads the config and the profile as a start does, writing
-// nothing, and prints ok, or each problem on a line of its own and exits 1; then what CheckReports
-// say of the settings.
+// nothing, and prints ok, or each problem on a line of its own and exits 1; then what TicketCLIReport,
+// TicketPluginConfigReport and CheckReports say of the settings.
 func runCheckConfig(path string, out io.Writer) int {
 	problems, err := configpkg.CheckProblems(path)
 	if err != nil {
@@ -120,7 +129,7 @@ func runCheckConfig(path string, out io.Writer) int {
 		return code
 	}
 	if c, cerr := configpkg.ReadConfig(path); cerr == nil {
-		for _, report := range agentrun.CheckReports {
+		for _, report := range append([]func(*configpkg.Config) []string{configpkg.TicketCLIReport, configpkg.TicketPluginConfigReport}, agentrun.CheckReports...) {
 			if lines := report(c); len(lines) > 0 {
 				fmt.Fprintln(out, strings.Join(lines, "\n"))
 			}

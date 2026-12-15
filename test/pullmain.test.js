@@ -1,8 +1,8 @@
 // Tests for web/wbutil.js's Pull in latest main: the repos GET /api/workspace/main-status answers,
 // each row's offered strategies and the choice it starts on, the choices remembered and queued, what
 // each row says will happen, Pull In's words, what it types, the badge of the repos behind
-// origin/main, and how a Pull In went, with the pull a skill's (SKILL), a prompt's (the example
-// profile, test/fixtures/profile.json) or the built-in's (profile-off.json). Run with: node --test
+// origin/main, and how a Pull In went, with the pull a skill's (SKILL), a prompt's (PROMPT) or the
+// built-in's (profile-off.json). Run with: node --test
 // test/
 const test = require('node:test');
 const assert = require('node:assert');
@@ -18,6 +18,10 @@ const OFF = JSON.parse(read('test', 'fixtures', 'profile-off.json'));
 // the choices as its arguments.
 const SKILL = { ...ON, operations: { ...ON.operations, pullMain: { mode: 'skill', skills: ['/pull-main'], label: '/pull-main' } },
   previews: { ...ON.previews, pullMain: '/pull-main {key} {choices}' } };
+// PROMPT is the example profile with Pull in latest main its prompt, prompts/pull-main.md
+// (test/fixtures/profile-pull-prompt.json).
+const PULL_PROMPT = JSON.parse(read('test', 'fixtures', 'profile-pull-prompt.json'));
+const PROMPT = { ...ON, operations: { ...ON.operations, pullMain: PULL_PROMPT.operation }, previews: { ...ON.previews, pullMain: PULL_PROMPT.preview } };
 
 test.beforeEach(() => P.set(SKILL));
 test.afterEach(() => P.reset());
@@ -326,7 +330,7 @@ test('the strategies, in the order a row offers them, have their words and what 
 });
 
 test('a pull by a prompt: what Pull In types is the prompt filled in, and its words name it with the choices', () => {
-  P.set(ON);
+  P.set(PROMPT);
   const choices = w.pullChoices(REPOS), picked = w.pullRepos(REPOS, choices), words = 'api=merge,push docs=update infra=skip web=rebase,push worker=skip';
   const cmd = w.pullCommand('PROJ-1040', REPOS, choices);
   assert.strictEqual(cmd, `Bring PROJ-1040's branches up to date with origin/main, each repo as chosen: ${words}. Leave any repo not named alone. In each named repo's worktree under /home/me/code/spaces/PROJ-1040:\n1. Check that it is on the ticket's branch with no rebase, merge or cherry-pick in progress, then run \`git fetch origin main\`. Stash the uncommitted changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/PROJ-1040/ticket-docs, and bring them back at the end, still uncommitted.\n2. rebase: \`git rebase origin/main\`. squash: rebase, then squash the branch's commits into one with the first one's message. merge: \`git merge origin/main\`. update, for a branch with no commits of its own: \`git merge --ff-only origin/main\`. skip: nothing.\n3. At a conflict you cannot resolve with confidence, put the repo back as it was and say what decision it needs.\n4. Run the repo's quick checks (its build, and the tests of the packages the branch changes) before any push.\n5. With ,push: push once done, with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create a branch on origin, and stop at a refused push.\nThen record each head you rebased, squashed or merged with \`/home/me/bin/tix repo PROJ-1040 <repo> --commit <sha>\`, add a dated entry for this pull to a "Main pulled in" section at the end of /home/me/code/spaces/PROJ-1040/ticket-docs/PROJ-1040-review.md if the hand-off is written, and report per repo what moved, each conflict, the checks and the push.`);

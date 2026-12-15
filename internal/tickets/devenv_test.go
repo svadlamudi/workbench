@@ -1127,3 +1127,24 @@ func TestDevEnvResumeAfterAQueuedParkedRevoke(t *testing.T) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 }
+
+// A server with no dev env at its start runs the dispatcher all the same, idle: a dev env that appears
+// while it runs, as one the ticket plugin's config gives, is dispatched with no restart.
+func TestDevEnvDispatcherIdlesWithoutDevEnv(t *testing.T) {
+	e := review.NewReviewEnv(t)
+	q := TicketOpsOf(e.Srv).devEnv
+	q.nudges = true
+	if e.Srv.Cfg.EffectiveDevEnv() != nil || !q.dispatching {
+		t.Fatalf("no dev env: dev env %+v, dispatching %v", e.Srv.Cfg.EffectiveDevEnv(), q.dispatching)
+	}
+	q.dispatchOnce(context.Background())
+	if !q.looked.IsZero() {
+		t.Error("the dispatcher looked at a lock with no dev env")
+	}
+	devEnvOn(t, e)
+	q.nudges = true
+	q.dispatchOnce(context.Background())
+	if q.looked.IsZero() {
+		t.Error("the dispatcher did not look at the lock of the dev env that appeared")
+	}
+}

@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/svadlamudi/workbench/internal/board"
@@ -261,18 +260,7 @@ func (o *TicketTool) UnlockCLI() { <-o.CLI }
 // Command runs argv through the login shell, from the home directory, in a process group of its own
 // that ctx's end stops as a whole.
 func (o *TicketTool) Command(ctx context.Context, argv ...string) *exec.Cmd {
-	args := append(slices.Clone(o.Login), argv...)
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	cmd.Env, cmd.Dir = o.Env, textx.EnvValue(o.Env, "HOME")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return nil
-	}
-	cmd.WaitDelay = 10 * time.Second
-	return cmd
+	return config.GroupCommand(ctx, o.Login, o.Env, 10*time.Second, argv...)
 }
 
 // RunCLI runs the ticket CLI with args. The caller holds the CLI lock.

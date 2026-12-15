@@ -20,8 +20,8 @@ func TestDocsQuoteTheDeferredRounds(t *testing.T) {
 	}
 	doc := testkit.ReadText(t, "docs/configuration.md")
 	for _, msg := range []string{
-		config.DeferredReviewRound("/ticket", "PROJ-123", "2", "<path>", config.FeedbackAsk{}),
-		config.DeferredReviewRound("/ticket", "PROJ-123", "2", "<path>", config.FeedbackAsk{Early: true}),
+		config.DeferredReviewRound("/ticket:ticket", "PROJ-123", "2", "<path>", config.FeedbackAsk{}),
+		config.DeferredReviewRound("/ticket:ticket", "PROJ-123", "2", "<path>", config.FeedbackAsk{Early: true}),
 		pr,
 	} {
 		if !strings.Contains(doc, "`"+msg+"`") {

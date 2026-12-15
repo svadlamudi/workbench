@@ -1,0 +1,8 @@
+#!/bin/bash
+# stat stand-in for ticket's tests, first on the CLI's PATH: runs /usr/bin/stat, but with STAT_STANDIN_DEVICE set,
+# gives that device for a path under STAT_STANDIN_UNDER, as if it were on another filesystem.
+set -uo pipefail
+if [[ -n ${STAT_STANDIN_DEVICE:-} && $# -eq 4 && $1 == -L && $2 == -f && $3 == %d && $4 == "${STAT_STANDIN_UNDER:?}"* ]]; then
+  echo "$STAT_STANDIN_DEVICE"; exit 0
+fi
+exec /usr/bin/stat "$@"

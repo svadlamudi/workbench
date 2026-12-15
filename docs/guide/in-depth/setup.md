@@ -23,13 +23,13 @@ make restart                           # in the checkout: rebuilds and restarts 
 
 Run by hand from `make build`, stop `./workbench` and start it again instead.
 
-Its `operations` name Acme's skills (`/ticket`, `/commit`, `/draft-pr`, `/board`) and a `pull_main` template, `prompts/pull-main.md`: unless you have skills of those names, delete `operations`, or an entry of it, and Workbench types its built-in prompts instead, which need no skill. Keep a template only once you have read it against its operation under [The skills](#the-skills).
+Its `operations` name the [ticket plugin](../../ticket-plugin.md)'s skills (`/ticket:ticket`, `/ticket:commit`, `/ticket:draft-pr`, `/ticket:pull-main`, `/ticket:board`): keep them with the plugin installed ([Install the ticket plugin](#install-the-ticket-plugin)). Without it, delete `operations`, or an entry of it, and Workbench types its built-in prompts instead, which need no skill. `prompts/` holds a template for each operation, `pull-main.md` among them: use one only once you have read it against its operation under [The skills](#the-skills).
 
 Then wire in your own tools:
 
 - **Your tracker**: Jira, through the `twg` CLI on your login PATH (or `twg_cli`). `jira_workflow` names your statuses (where a start, a move into review and a merge take an issue, and the way forward between them), `jira_fields` your site's Team and Epic Link fields, and `jira_rest` the token a start moves issues onto their board with ([Jira writes](#jira-writes)). Without twg the Jira features stay off.
-- **Your ticket tool**: `ticket_cli`, a program that keeps the ledger of your tickets in `tickets_dir` and takes the commands [docs/contracts.md](../../contracts.md) lists (`board --refresh`, `start`, `set`, `repo`, `space`, `clean`, `archive`, and the lock's). Without one the Board shows your sessions and Jira's To Do lane, and ticket sessions still run, keeping no ledger: the session waits in its terminal for your approval, and the features that need the ledger are off.
-- **Your skills or prompts**: `operations` says how a ticket's Claude session is asked to start the work, act on an approval, address a review round or PR feedback, and pull in the latest main: a skill such as `/ticket`, a prompt of your own (inline, or a file such as `@prompts/pull-main.md`), or nothing, for Workbench's built-in prompt, which does the job with git, gh and your ticket tool alone. `workbench -print-prompt ticket` prints what Workbench would type with your settings.
+- **Your ticket tool**: the [ticket plugin](../../ticket-plugin.md)'s `ticket`, which Workbench finds while `ticket_cli` is left out, or `ticket_cli`, a program of your own that keeps the ledger of your tickets in `tickets_dir` and takes the commands [docs/contracts.md](../../contracts.md) lists (`board --refresh`, `start`, `set`, `repo`, `space`, `clean`, `archive`, and the lock's). Without one the Board shows your sessions and Jira's To Do lane, and ticket sessions still run, keeping no ledger: the session waits in its terminal for your approval, and the features that need the ledger are off.
+- **Your skills or prompts**: `operations` says how a ticket's Claude session is asked to start the work, act on an approval, address a review round or PR feedback, and pull in the latest main: a skill such as the ticket plugin's `/ticket:ticket`, a prompt of your own (inline, or a file such as `@prompts/pull-main.md`), or nothing, for Workbench's built-in prompt, which does the job with git, gh and your ticket tool alone. `workbench -print-prompt ticket` prints what Workbench would type with your settings.
 - **A dev environment's lock**: `dev_env` names the one environment your tickets deploy to in turn, and the commands their sessions take its lock with; the Queue view follows the lock.
 - **The PR announcement**: `pr_announce` words the PRs tab's Copy PR list, which copies a ticket's PRs in the order they merge in, to post them in a chat.
 - **Slack**: `slack` names the tools of your Claude Code that read a Slack message and add a reaction to it, which turns on the review board's Add Slack PRs: a message announcing PRs, by its link, becomes a card, and gets 👀 as it does and 📝 once a review of one of its PRs comments.
@@ -38,7 +38,7 @@ Then wire in your own tools:
 
 ## Your workflow: the ticket tool and the skills
 
-Workbench doesn't ship the two pieces that run the ticket workflow: a **ticket tool**, a program that keeps the ledger of your tickets, and, optionally, **skills**, the Claude Code slash commands a ticket's session is asked to run at each step. This section says what each must do, in enough detail for you, or an agent, to write them. [docs/contracts.md](../../contracts.md) is the full contract.
+Two pieces run the ticket workflow: a **ticket tool**, a program that keeps the ledger of your tickets, and, optionally, **skills**, the Claude Code slash commands a ticket's session is asked to run at each step. The [ticket plugin](../../ticket-plugin.md), in this repository's [`plugin/`](../../../plugin/README.md), is both: install it, or write your own. This section says how to install the plugin, then what each piece must do, in enough detail for you, or an agent, to write them. [docs/contracts.md](../../contracts.md) is the full contract.
 
 | You want | You need |
 | --- | --- |
@@ -46,9 +46,26 @@ Workbench doesn't ship the two pieces that run the ticket workflow: a **ticket t
 | Ask spaces (a PR's, or the latest main's) and Ask a Question on them | `clones_dir`, holding a clone of each repo, its `origin` the GitHub repo |
 | Jira's To Do lane, issue details, Jira following your tickets | `twg`, and `jira_workflow` in the profile; `jira_rest` for a start to move an issue onto its board |
 | Ticket sessions: a Claude session per ticket, typed its prompt, its review rounds and PR feedback | Claude Code and tmux. Without a ticket tool there is no ledger: the session works in worktrees it makes itself, and you approve in its terminal |
-| The Board's ticket lanes, workspaces made by Create Workspace, Approve's commit and draft PRs, Pull in latest main, no-ticket items, Clean Up | a ticket tool (`ticket_cli`), `tickets_dir`, `spaces_dir` and `clones_dir` |
-| Ticket sessions that work your team's way (its tests, its QA environment, its commit style) | a skill or a prompt per operation; without one, Workbench's built-in prompt does the job with git, gh, twg and the ticket tool |
+| The Board's ticket lanes, workspaces made by Create Workspace, Approve's commit and draft PRs, Pull in latest main, no-ticket items, Clean Up | the ticket plugin, whose config gives the folders; or a ticket tool of your own (`ticket_cli`), and `tickets_dir`, `spaces_dir` and `clones_dir` |
+| Ticket sessions that work your team's way (its tests, its QA environment, its commit style) | the ticket plugin's skills with your team's pack, or a skill or a prompt per operation of your own; without one, Workbench's built-in prompt does the job with git, gh, twg and the ticket tool |
 | The Queue of a shared dev environment | the ticket tool's lock commands, and `dev_env` |
+
+### Install the ticket plugin
+
+```sh
+claude plugin marketplace add https://github.com/svadlamudi/workbench
+claude plugin install ticket@workbench
+```
+
+Then, in a Claude Code session, `/ticket:setup` writes the plugin's own config (`~/.config/ticket/config.json`: your branch prefix, your clones' folder, your team pack, Workbench's address), checks git, jq, gh, twg, wtg and Workbench and says what each one missing turns off, installs `~/.local/bin/ticket` for your terminal, and prints the settings that point Workbench at the plugin:
+
+- **The tool.** Leave `ticket_cli` out of both files: Workbench runs the `bin/ticket` of the plugin's install, which it finds in `<claude_config_dir>/plugins/installed_plugins.json` each time, as every update installs in a folder of its own ([configuration.md › `ticket_cli`](../../configuration.md#ticket_cli)). `-check-config` names it, and `-print-config` gives it the source `plugin`.
+- **The folders.** Leave them out too. The tool keeps its own settings, and Workbench takes from them what its files leave unset: `tickets_dir` its `tickets_dir`, `spaces_dir` its `spaces_dir`, `clones_dir` its `src_dir`, `docs_dir` its `docs_dir`, `ticket_cwd` its `session_dir`, `space_docs_folder` its `space.docs`, `space_local_files` its `space.local_files`, `granular_repos` the repos it marks `granular`, and `dev_env`'s name its `dev_env.name` ([configuration.md › From the ticket plugin](../../configuration.md#from-the-ticket-plugin)). A value you set wins. `-check-config` lists what it took.
+- **The skills.** `operations`: `{"ticket": "/ticket:ticket", "approve": ["/ticket:commit", "/ticket:draft-pr"], "pull_main": "/ticket:pull-main", "board": "/ticket:board"}`. Leave `review_round` and `pr_feedback` out: the built-in rounds hand their protocol to `/ticket:ticket`'s Review rounds.
+
+A team pack, a plugin of your team's own, adds its repos and their checks, its QA environment, the skills of its reviewer and QA, and the text its sessions read; without one the plugin runs on its defaults and built-in steps ([docs/ticket-plugin.md](../../ticket-plugin.md) has every key, the team packs and the fallbacks).
+
+The rest of this section is for writing your own tool or skills instead.
 
 ### The ticket tool
 
@@ -82,11 +99,11 @@ To check it, use a key nothing else uses, such as `PROJ-9999`, and a repo of `cl
 4. `<ticket_cli> set PROJ-9999 status implementing`: the card moves to Implementing. Press Refresh: `board --refresh` runs without an error.
 5. `<ticket_cli> set PROJ-9999 status done`, `<ticket_cli> clean PROJ-9999 --dry-run`, then `<ticket_cli> clean PROJ-9999` and `<ticket_cli> archive PROJ-9999`: the workspace, the branch and `sessions/test-session` are gone, the main clone untouched, and the card leaves the Board.
 
-`features.ticketTool` in `/api/profile` only says `ticket_cli` is set, not that the tool works: these steps do.
+`features.ticketTool` in `/api/profile` only says there is a ticket tool, `ticket_cli` or the plugin's, not that it works: these steps do.
 
 ### The skills
 
-Each entry of the profile's `operations` is a skill (`"/ticket"`, or a plugin's `"/my-plugin:ticket"`), a prompt template (inline, or `"@prompts/<name>.md"`), or left out, and then Workbench types its built-in prompt. **No skill is required.** Write one where your team works differently from the built-in prompt.
+Each entry of the profile's `operations` is a skill (`"/ticket"`, or a plugin's, such as `"/ticket:ticket"`), a prompt template (inline, or `"@prompts/<name>.md"`), or left out, and then Workbench types its built-in prompt. **No skill is required.** Write one where your team works differently from the built-in prompt.
 
 To write one, start from Workbench's built-in prompt. `~/.local/bin/workbench -print-prompt <operation>` prints what Workbench would type with your settings: the built-in prompt only while `operations` leaves that operation out, and with `ticket` set to a skill, `review_round` and `pr_feedback` hand their rounds to that skill. So print it before you add the operation to `operations`, or take the entry out while you print it. A skill that does at least what that prompt asks, your team's way, works with Workbench. Every skill:
 

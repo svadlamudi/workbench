@@ -1,0 +1,18 @@
+#!/bin/bash
+# A QA env adapter for test-config.sh that records what the ticket tool asks of it (ADAPTER_LOG), with the
+# TICKET_CLI it was given, and runs on the tool's own functions: sandbox KEY delete forgets the ledger's sandbox, and
+# ADAPTER_FAIL makes every command but help fail; ADAPTER_HELP_FAIL makes help fail after its line.
+set -uo pipefail
+if [[ ${1-} == help ]]; then
+  echo "  sandbox KEY stub                                    the stub adapter's own help line"
+  [[ -z ${ADAPTER_HELP_FAIL:-} ]] || exit 1
+  exit 0
+fi
+echo "$* | TICKET_CLI=${TICKET_CLI:-}" >>"${ADAPTER_LOG:?}"
+# shellcheck source=/dev/null
+TICKET_LIB=1 source "$TICKET_CLI" || exit 1
+[[ -z ${ADAPTER_FAIL:-} ]] || die "the stub was told to fail"
+case "${1-} ${3-}" in
+  "sandbox delete") f=$(file "$2"); tmp=$(jq 'del(.sandbox)' "$f") && save "$f" "$tmp"; echo "$2: stub sandbox deleted, beside $DEV" ;;
+  *) echo "stub: $*" ;;
+esac

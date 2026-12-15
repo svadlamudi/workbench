@@ -688,7 +688,7 @@ func TestTicketSessionsTakeNoTicketKeys(t *testing.T) {
 	if got.Name != "nt-fix-login-1" || got.Key != "nt-fix-login" || got.Workspace != filepath.Join(spaces, "nt-fix-login") {
 		t.Fatalf("response %+v", got)
 	}
-	want := "nt-fix-login\n" + got.SessionID + "\n/ticket nt-fix-login\n----\n"
+	want := "nt-fix-login\n" + got.SessionID + "\n/ticket:ticket nt-fix-login\n----\n"
 	if !testkit.Eventually(5*time.Second, func() bool { data, _ := os.ReadFile(record); return string(data) == want }) {
 		data, _ := os.ReadFile(record)
 		t.Fatalf("the stand-in got %q, want %q", data, want)
