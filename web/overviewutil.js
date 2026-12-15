@@ -192,7 +192,10 @@ const overviewutil = (() => {
   }
 
   const isClaude = s => s.agent === 'claude' || (!s.agent && !!s.tmux && s.tmux.kind === 'claude');
-  const dotState = s => (s.state === 'idle' && isClaude(s) && s.detail !== 'interrupted' ? 'turn' : s.state || '');
+  const dotState = s => {
+    if (s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return s.state || '';
+    return s.detail === 'background shell' ? 'working' : 'turn';
+  };
 
   // sort puts the cards waiting on you first, then the busiest, each most recently active first.
   const sort = cs => [...list(cs)].sort((a, b) => RANK[a.status] - RANK[b.status] || b.activity - a.activity || a.name.localeCompare(b.name));

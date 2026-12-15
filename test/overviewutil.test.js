@@ -50,6 +50,11 @@ test('a ticket space folds its stack groups in and tells its ticket\'s ask, lane
   assert.deepStrictEqual(c.prs, { n: 2, merged: 1, open: 1, failing: 1 });
 });
 
+test('a claude whose turn ended on a background shell still running works: it is not the user\'s turn', () => {
+  const shell = { ...dash, sessions: [{ id: 'd', agent: 'claude', cwd: '/src/gadget/sub', state: 'idle', detail: 'background shell', lastActive: at(5) }] };
+  assert.strictEqual(byPath(u.cards(ctx({ dash: shell })))['/src/gadget'].status, 'working');
+});
+
 test('without a ticket the ask comes from the task, the ask space, the conversation title, else the last prompt', () => {
   const cs = byPath(u.cards(ctx()));
   assert.deepStrictEqual(['/s/nt-tidy-docs', '/src/gadget', '/s/task', '/s/pr-9'].map(p => [cs[p].kind, cs[p].ask, cs[p].askFrom, cs[p].status]), [

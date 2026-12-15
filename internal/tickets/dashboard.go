@@ -623,6 +623,9 @@ func transcriptOnlyState(ti *boardpkg.TranscriptInfo) (state, detail string) {
 	case transcript.TurnAsking:
 		return keys.DashWaiting, "input needed"
 	case transcript.TurnEnded:
+		if bg := backgroundWork(ti.PendingWorkflows, ti.PendingAgents); bg != "" {
+			return keys.DashWorking, "background: " + bg
+		}
 		return keys.DashIdle, "your turn"
 	case transcript.TurnInterrupted:
 		return keys.DashIdle, "interrupted"

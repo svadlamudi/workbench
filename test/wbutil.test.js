@@ -175,6 +175,7 @@ test('a claude session whose turn ended shows apart from an idle shell', () => {
   assert.strictEqual(status({ state: 'idle', agent: 'shell' }, { state: 'idle', agent: 'claude', detail: 'your turn' }), 'turn');
   assert.strictEqual(status({ state: 'idle', tmux: { kind: 'claude' }, detail: 'your turn' }), 'turn');
   assert.strictEqual(status({ state: 'idle', agent: 'claude', detail: 'interrupted' }), 'idle', 'the user stopped it');
+  assert.strictEqual(status({ state: 'idle', agent: 'claude', detail: 'background shell' }), 'working', 'its background shell wakes it');
   assert.strictEqual(status({ state: 'idle', agent: 'claude' }, { state: 'working', agent: 'claude' }), 'turn', 'a reply it waits for goes first');
   assert.strictEqual(status({ state: 'idle', agent: 'claude' }, { state: 'waiting', agent: 'claude' }), 'waiting');
 });

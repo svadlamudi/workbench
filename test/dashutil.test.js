@@ -223,7 +223,7 @@ test('tells a claude session whose turn ended from an idle shell', () => {
   const turn = { state: 'idle', agent: 'claude', detail: 'your turn' };
   const shell = { state: 'idle', agent: 'shell', detail: 'shell' };
   assert.strictEqual(displayState(turn), 'turn');
-  assert.strictEqual(displayState({ state: 'idle', agent: 'claude', detail: 'background shell' }), 'turn');
+  assert.strictEqual(displayState({ state: 'idle', agent: 'claude', detail: 'background shell' }), 'working', 'its turn ended on a background shell, which wakes it: not the user\'s turn');
   assert.strictEqual(displayState({ state: 'idle', tmux: { kind: 'claude' }, detail: 'your turn' }), 'turn');
   assert.strictEqual(displayState({ state: 'idle', agent: 'claude', detail: 'interrupted' }), 'idle');
   assert.strictEqual(displayState(shell), 'idle');

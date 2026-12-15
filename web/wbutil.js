@@ -251,7 +251,10 @@ const wbutil = (() => {
   const isClaude = s => s.agent === 'claude' || (!s.agent && !!s.tmux && s.tmux.kind === 'claude');
   // dotState is the state a session gives its workspace's dot (dashutil.displayState does the same
   // for the board and the terminal's tabs).
-  const dotState = s => (s.state === 'idle' && isClaude(s) && s.detail !== 'interrupted' ? 'turn' : s.state);
+  const dotState = s => {
+    if (s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return s.state;
+    return s.detail === 'background shell' ? 'working' : 'turn';
+  };
 
   // inWorkspace reports whether a dashboard session belongs to a workspace ({path, key}): by its
   // workspace tag when it has one, else by its ticket, else by its working directory. A ticket

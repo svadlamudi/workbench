@@ -2932,8 +2932,11 @@ func agentSessionText(s *boardpkg.DashSession, where bool) string {
 		name = s.Agent + " " + s.ID[:min(8, len(s.ID))]
 	}
 	state := s.State
-	if state == keyspkg.DashIdle && s.Agent == "claude" && s.Detail != "interrupted" {
+	if state == keyspkg.DashIdle && s.Agent == "claude" && s.Detail != "interrupted" && s.Detail != "background shell" {
 		state = "your turn"
+	}
+	if state == keyspkg.DashIdle && s.Detail == "background shell" {
+		state = keyspkg.DashWorking
 	}
 	text := name + " " + state
 	if s.Detail != "" && s.Detail != "your turn" && s.Detail != "shell" {

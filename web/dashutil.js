@@ -153,10 +153,15 @@ const dashutil = (() => {
   const bestState = states => states.reduce((best, st) => (stateRank(st) < stateRank(best) ? st : best), '');
 
   const isClaude = s => s.agent === 'claude' || (!s.agent && !!s.tmux && s.tmux.kind === 'claude');
+  const BACKGROUND_SHELL = 'background shell'; // the detail of an idle claude whose background shell runs
 
   // displayState is the state a session shows as: 'turn' for a claude session whose turn ended (an
-  // interrupted one excepted: the user stopped it), else its state.
-  const displayState = s => (s && s.state === 'idle' && isClaude(s) && s.detail !== 'interrupted' ? 'turn' : (s && s.state) || '');
+  // interrupted one excepted: the user stopped it), 'working' for one whose turn ended on a background
+  // shell still running (it carries on by itself when the shell ends), else its state.
+  const displayState = s => {
+    if (!s || s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return (s && s.state) || '';
+    return s.detail === BACKGROUND_SHELL ? 'working' : 'turn';
+  };
   const stateLabel = st => (st === 'turn' ? 'your turn' : st || 'unknown');
   const displayRank = st => { const i = DISPLAY_STATES.indexOf(st); return i < 0 ? DISPLAY_STATES.length : i; };
 

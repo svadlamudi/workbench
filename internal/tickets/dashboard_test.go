@@ -617,6 +617,7 @@ func TestPaneState(t *testing.T) {
 		{board.TmuxPane{Kind: "ticket"}, nil, fresh, keyspkg.DashStarting, "launching"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnAsking, PendingTool: "AskUserQuestion"}, fresh, keyspkg.DashWaiting, "input needed"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded}, fresh, keyspkg.DashIdle, "your turn"},
+		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingAgents: 2}, fresh, keyspkg.DashWorking, "background: 2 agents"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnTool, PendingTool: "Bash"}, fresh, keyspkg.DashWorking, "running Bash"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnTool, PendingTool: "Bash"}, stuck, keyspkg.DashWaiting, "check the terminal"}, // resumed, at the trust dialog
 		{board.TmuxPane{Kind: "codex", Activity: now.Add(-time.Second).Unix()}, nil, old, keyspkg.DashWorking, "output"},

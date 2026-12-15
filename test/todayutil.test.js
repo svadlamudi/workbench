@@ -236,7 +236,8 @@ test('needs you: waiting sessions, hand-offs with their own session folded in, s
   assert.deepStrictEqual([turn.title, turn.detail], ['web-claude-2', 'Tab order audit'], 'its transcript title');
   const untitled = { ...data().sessions.find(x => x.id === 's-free-2'), transcript: null };
   const said = detail => u.needsYou({ sessions: [{ ...untitled, detail }], tickets: [] })[0].detail;
-  assert.deepStrictEqual([said('your turn'), said('background shell')], ['', 'background shell'], 'what the board says of it, but the words the row says already');
+  assert.strictEqual(said('your turn'), '', 'what the board says of it, but the words the row says already');
+  assert.deepStrictEqual(u.needsYou({ sessions: [{ ...untitled, detail: 'background shell' }], tickets: [] }), [], 'a background shell still runs: it carries on by itself');
   assert.match(round.detail, /^round could not reach the agent: its session is not at its prompt$/);
   assert.deepStrictEqual(round.acts.map(a => a.act), ['review', 'details']);
   assert.deepStrictEqual([blocked.detail, blocked.acts[0]], ['web/a.ts:3 hoist the literal', { act: 'details', label: 'Details', key: 'DEMO-620' }]);

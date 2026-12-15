@@ -2674,3 +2674,18 @@ func TestAgentSandboxWords(t *testing.T) {
 		t.Fatalf("agentSandboxWords = %q, want %q", got, want)
 	}
 }
+
+func TestAgentSessionTextBackgroundShell(t *testing.T) {
+	session := func(state, detail string) *boardpkg.DashSession {
+		return &boardpkg.DashSession{ID: "s1", Agent: "claude", State: state, Detail: detail, Tmux: &boardpkg.TmuxPane{Session: "PROJ-7-1"}}
+	}
+	for _, c := range []struct{ state, detail, want string }{
+		{keys.DashIdle, "your turn", "PROJ-7-1 your turn"},
+		{keys.DashIdle, "interrupted", "PROJ-7-1 idle (interrupted)"},
+		{keys.DashIdle, "background shell", "PROJ-7-1 working (background shell)"},
+	} {
+		if got := agentSessionText(session(c.state, c.detail), false); got != c.want {
+			t.Errorf("%s/%s: got %q, want %q", c.state, c.detail, got, c.want)
+		}
+	}
+}

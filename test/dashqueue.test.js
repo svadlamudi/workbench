@@ -201,7 +201,7 @@ test('the holder\'s session as the board says it: waiting on you and for what, a
     { state: 'waiting', text: 'waits on you: permission prompt', tone: 'warn', since: at(-12), id: 'sid', name: 'PROJ-1024-1', tmux: 'PROJ-1024-1' });
   assert.deepStrictEqual([s({ state: 'idle', detail: 'your turn' }), s({ state: 'idle', detail: 'interrupted' }), s({ state: 'idle', detail: 'background shell' }),
     s({ state: 'working', detail: 'running Bash' }), s({ state: 'working', detail: '' }), s({ state: 'starting', detail: 'launching' })].map(x => [x.state, x.text, x.tone]),
-  [['turn', 'at its turn', 'warn'], ['idle', 'idle (interrupted)', 'dim'], ['turn', 'at its turn', 'warn'], ['working', 'working: running Bash', 'info'], ['working', 'working', 'info'],
+  [['turn', 'at its turn', 'warn'], ['idle', 'idle (interrupted)', 'dim'], ['working', 'working: background shell', 'info'], ['working', 'working: running Bash', 'info'], ['working', 'working', 'info'],
     ['starting', 'starting', 'info']]);
   assert.deepStrictEqual(holderSession({ state: 'gone' }), { state: 'gone', text: 'session gone', tone: 'bad', since: '', id: '', name: '', tmux: '' });
   assert.strictEqual(holderSession(null), null, 'an older server says nothing of it');
