@@ -39,6 +39,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/journal"
 	"github.com/svadlamudi/workbench/internal/keys"
 	ledgerpkg "github.com/svadlamudi/workbench/internal/ledger"
+	"github.com/svadlamudi/workbench/internal/memo"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/spaces"
 	"github.com/svadlamudi/workbench/internal/terminal"
@@ -258,12 +259,16 @@ type Reviews struct {
 	Queued  map[string]bool      `json:"-"` // the workspaces with queued rounds
 	retryAt map[string]time.Time // by workspace: when its oldest queued round, which failed to go out, is tried again
 	watched ledgerpkg.Ledger     // the ledger as the PR feedback watch reads it, its goroutine's alone (prwatch.go)
+
+	rounds memo.Memo[roundRepoChange] // the repos' diffs of rounds, by what they depend on (repoRound)
+	heads  memo.Memo[prHeadNow]       // the review spaces' PRs' heads on GitHub, by repo#number (prHead)
 }
 
 func newReviews(s *serverpkg.Server) *Reviews {
 	rv := &Reviews{S: s, Now: time.Now, every: ReviewEvery, quiet: ReviewQuiet, maxComments: reviewMaxComments, maxFiles: reviewMaxFiles,
 		rewordTimeout: rewordTimeout, maxRewording: rewordMaxRunning,
-		stop: make(chan struct{}), byWS: map[string]*Review{}, sending: map[string]bool{}, Queued: map[string]bool{}, retryAt: map[string]time.Time{}}
+		stop: make(chan struct{}), byWS: map[string]*Review{}, sending: map[string]bool{}, Queued: map[string]bool{}, retryAt: map[string]time.Time{},
+		rounds: memo.Memo[roundRepoChange]{Max: roundsKept}, heads: memo.Memo[prHeadNow]{TTL: prHeadTTL, Max: roundsKept}}
 	if s.Cfg.Path != "" {
 		rv.Dir = filepath.Join(filepath.Dir(s.Cfg.Path), "reviews")
 	}
@@ -287,14 +292,17 @@ func (rv *Reviews) handle(h http.HandlerFunc) http.HandlerFunc {
 
 // Review is a workspace's review as it is kept.
 type Review struct {
-	Workspace string            `json:"workspace"`
-	Round     int               `json:"round"` // the round being drafted
-	Comments  []ReviewComment   `json:"comments"`
-	Rounds    []ReviewRound     `json:"rounds"`
-	Edited    []string          `json:"edited"`              // the files the reviewer saved since the last round, from the workspace
-	HandedOff bool              `json:"handedOff,omitempty"` // a round reached the ticket's session once its work was handed off (handedOff)
-	PRSeen    map[string]string `json:"prSeen,omitempty"`    // the PR feedback watch's marks of what it saw (prwatch.go): item id -> its newest word of others'
-	Updated   time.Time         `json:"updated"`
+	Workspace string                 `json:"workspace"`
+	Round     int                    `json:"round"` // the round being drafted
+	Comments  []ReviewComment        `json:"comments"`
+	Rounds    []ReviewRound          `json:"rounds"`
+	Edited    []string               `json:"edited"`              // the files the reviewer saved since the last round, from the workspace
+	HandedOff bool                   `json:"handedOff,omitempty"` // a round reached the ticket's session once its work was handed off (handedOff)
+	PRSeen    map[string]string      `json:"prSeen,omitempty"`    // the PR feedback watch's marks of what it saw (prwatch.go): item id -> its newest word of others'
+	Published []PublishRecord        `json:"published,omitempty"` // a review space's reviews posted to GitHub (rereview.go)
+	Checks    map[string]ThreadCheck `json:"checks,omitempty"`    // published draft id -> the agent's check and yours (rereview.go)
+	Verdicts  map[string]PRVerdict   `json:"verdicts,omitempty"`  // a review space's PR -> the verdict and summary its reviewer suggests (rereview.go)
+	Updated   time.Time              `json:"updated"`
 }
 
 // ReviewComment is a comment on lines start-end of a file's side, anchor their text when the comment
@@ -319,6 +327,16 @@ type ReviewComment struct {
 	Created time.Time   `json:"created"`
 	Updated time.Time   `json:"updated"`
 	GitHub  string      `json:"github,omitempty"` // a review space's draft posted to GitHub: the review's address, the comment resolved (reviewgithub.go)
+
+	// The triage of a draft (draftfields.go)
+	Triage     string           `json:"triage,omitempty"`   // you, agent or fyi
+	Reason     string           `json:"reason,omitempty"`   // why it needs you
+	Severity   string           `json:"severity,omitempty"` // blocking, point, question or nit
+	Out        bool             `json:"out,omitempty"`      // left out of the round and of GitHub
+	Original   string           `json:"original,omitempty"` // the agent's words before the user's first edit
+	Seen       bool             `json:"seen,omitempty"`
+	TriagedBy  string           `json:"triagedBy,omitempty"`
+	Resolution *DraftResolution `json:"resolution,omitempty"`
 }
 
 // ReviewRound is a round sent: its verdict, the comments it sent or resolved, its feedback or
@@ -341,6 +359,7 @@ type ReviewRound struct {
 	Attempts    int                    `json:"attempts,omitempty"`   // tries to send it that failed
 	LastError   string                 `json:"lastError,omitempty"`  // why the last one did
 	PRFeedback  []string               `json:"prFeedback,omitempty"` // a round of PR feedback's: the ids of the GitHub threads, reviews and comments it sent
+	Auto        bool                   `json:"auto,omitempty"`       // the PR feedback watch queued it, not the user: it reads "sent automatically" (A-04)
 	Snapshots   map[string]string      `json:"snapshots,omitempty"`  // repo -> the commit of its work tree as the round went out (roundsnap.go)
 	SnapRefs    []snapRef              `json:"snapRefs,omitempty"`   // the refs keeping them, which a clean deletes
 	Outcome     *RoundOutcome          `json:"outcome,omitempty"`    // what came of it, as the agent that took it records it (roundoutcome.go)
@@ -457,9 +476,16 @@ func (rv *Reviews) load(ws string) *Review {
 				break
 			}
 			r = &x
-			r.Round = max(r.Round, 1)
+			// the number the next send takes, past any round file already on disk, so what the page
+			// names ("Send round N") is what a send makes
+			r.Round = nextFeedbackRound(rv.roundDirs(ws), rv.FeedbackStem(ws), r.Round)
 			r.Comments, r.Rounds, r.Edited = textx.OrEmpty(r.Comments), textx.OrEmpty(r.Rounds), textx.OrEmpty(r.Edited)
 			r.numberListed()
+			for i := range r.Rounds { // rounds answered before a recorded outcome took them off the queue
+				if o := r.Rounds[i].Outcome; o != nil {
+					r.Rounds[i].take(o.At)
+				}
+			}
 		}
 	}
 	rv.byWS[ws] = r
@@ -484,6 +510,35 @@ func (r *Review) numberListed() {
 			}
 		}
 	}
+}
+
+// unsentDrafts counts the drafts the next round would send: a draft, or an outdated one, no round
+// took, not left out.
+func (r *Review) unsentDrafts() int {
+	n := 0
+	for _, c := range r.Comments {
+		if (c.Status == ReviewDraft || c.Status == ReviewOutdated) && c.Round == 0 && !c.Out {
+			n++
+		}
+	}
+	return n
+}
+
+// Unpublished counts a workspace's drafts nothing has taken yet: a draft or outdated comment no round
+// sent and no publish posted to GitHub. A review space with any is never cleaned up on its own (M-29).
+func (rv *Reviews) Unpublished(ws string) int {
+	rv.Mu.Lock()
+	defer rv.Mu.Unlock()
+	r, n := rv.load(ws), 0
+	if r == nil {
+		return 0
+	}
+	for _, c := range r.Comments {
+		if (c.Status == ReviewDraft || c.Status == ReviewOutdated) && c.Round == 0 && c.GitHub == "" {
+			n++
+		}
+	}
+	return n
 }
 
 // Fresh is the review of a workspace that has none yet, at the round after those whose feedback
@@ -618,6 +673,7 @@ func (r *Review) clone() *Review {
 		rd.Comments, rd.PRFeedback = textx.OrEmpty(slices.Clone(rd.Comments)), slices.Clone(rd.PRFeedback)
 		c.Rounds[i] = rd
 	}
+	c.Published, c.Checks, c.Verdicts = slices.Clone(r.Published), maps.Clone(r.Checks), maps.Clone(r.Verdicts)
 	return &c
 }
 
@@ -1320,6 +1376,7 @@ type ReviewRequest struct {
 	IDs       []string          `json:"ids"`     // the PR feedback items Send to agent sends
 	PRs       []string          `json:"prs"`     // the PRs those items are of, which Send to agent reads alone
 	Outcome   string            `json:"outcome"` // what came of a round (roundoutcome.go)
+	Results   []RoundResult     `json:"results"` // its tests, QA and CI (roundoutcome.go)
 
 	// Rewording's (reviewreword.go): how to reword the draft id names
 	Instruction string `json:"instruction"`
@@ -1330,6 +1387,8 @@ type ReviewRequest struct {
 	// Pull in latest main's (pullmain.go): each repo's choice, and Send Now
 	Repos map[string]MainChoice `json:"repos"`
 	Now   bool                  `json:"now"`
+
+	draftFields
 }
 
 func readReviewRequest(r *http.Request) (ReviewRequest, error) {
@@ -1452,14 +1511,19 @@ func (rv *Reviews) commentAnchor(ctx context.Context, ws, file, side, base strin
 
 // ReviewView is a review as GET /api/reviews answers it.
 type ReviewView struct {
-	Workspace     string          `json:"workspace"`
-	Key           string          `json:"key"`
-	Round         int             `json:"round"`
-	Comments      []ReviewComment `json:"comments"`
-	Rounds        []ReviewRound   `json:"rounds"`
-	Edited        []string        `json:"edited"`
-	Committed     []string        `json:"committed"`               // the repos whose commit or PR the ticket's ledger records (see committedRepos)
-	BeforeHandoff bool            `json:"beforeHandoff,omitempty"` // a ticket's work not handed off for review yet (handedOff), which an approval waits for
+	Workspace     string               `json:"workspace"`
+	Key           string               `json:"key"`
+	Round         int                  `json:"round"`
+	Comments      []ReviewComment      `json:"comments"`
+	Rounds        []ReviewRound        `json:"rounds"`
+	Edited        []string             `json:"edited"`
+	Committed     []string             `json:"committed"`               // the repos whose commit or PR the ticket's ledger records (see committedRepos)
+	BeforeHandoff bool                 `json:"beforeHandoff,omitempty"` // a ticket's work not handed off for review yet (handedOff), which an approval waits for
+	Verdicts      map[string]PRVerdict `json:"verdicts,omitempty"`      // a review space's: the verdict and summary its reviewer suggests per PR
+	// Published and Checks are a review space's reviews posted, each with its re-review note, and
+	// the check of each published draft (rereview.go): what the Rounds pane draws a review from.
+	Published []PublishRecord        `json:"published,omitempty"`
+	Checks    map[string]ThreadCheck `json:"checks,omitempty"`
 }
 
 func (rv *Reviews) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -1470,7 +1534,7 @@ func (rv *Reviews) handleGet(w http.ResponseWriter, r *http.Request) {
 	if err := rv.reanchor(r.Context(), ws, req.Base); err != nil {
 		slog.Warn("cannot keep the comments anchored again", "workspace", ws, "error", err)
 	}
-	httpx.WriteJSON(w, rv.view(ws))
+	httpx.WriteJSONTagged(w, r, rv.view(ws))
 }
 
 // view is a workspace's review as GET /api/reviews answers it, its comments in their order (byPlace).
@@ -1481,7 +1545,7 @@ func (rv *Reviews) view(ws string) ReviewView {
 		r = rv.Fresh(ws)
 	}
 	v := ReviewView{Workspace: ws, Round: r.Round, Comments: slices.Clone(r.Comments), Rounds: slices.Clone(r.Rounds), Edited: slices.Clone(r.Edited),
-		Committed: []string{}}
+		Committed: []string{}, Verdicts: maps.Clone(r.Verdicts), Published: slices.Clone(r.Published), Checks: maps.Clone(r.Checks)}
 	rv.Mu.Unlock()
 	slices.SortFunc(v.Comments, byPlace)
 	if t, ok, _, _ := rv.TicketOf(ws); ok {
@@ -1524,6 +1588,10 @@ func (rv *Reviews) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := req.draftFields.check(); err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
+	}
 	switch req.Kind {
 	case commentMedia:
 		rv.createMedia(w, r, req, ws)
@@ -1561,8 +1629,8 @@ func (rv *Reviews) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := rv.stamp()
-	rv.add(w, ws, ReviewComment{File: file, Side: req.Side, Start: *req.Start, End: *req.End, Anchor: anchor, Hunk: hunkLine(req.Hunk), Body: body,
-		Author: req.Author, Status: ReviewDraft, Created: now, Updated: now})
+	rv.add(w, ws, req.draftFields.newDraft(ReviewComment{File: file, Side: req.Side, Start: *req.Start, End: *req.End, Anchor: anchor, Hunk: hunkLine(req.Hunk), Body: body,
+		Author: req.Author, Status: ReviewDraft, Created: now, Updated: now}))
 }
 
 // add keeps a new comment in ws's review, a resolved one going to make room for it, and answers it.
@@ -1639,6 +1707,9 @@ func (rv *Reviews) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if err == nil && req.Status != "" && req.Status != ReviewResolved && req.Status != "open" {
 		err = fmt.Errorf("bad status %q: resolved or open", req.Status)
 	}
+	if err == nil {
+		err = req.draftFields.check()
+	}
 	if err == nil && req.Status == "open" && was.GitHub != "" {
 		err = errors.New("the comment was posted to GitHub with a review: answer it there")
 	}
@@ -1679,6 +1750,8 @@ func (rv *Reviews) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if req.Body != nil {
 		c.Body = body
 	}
+	req.draftFields.edited(c, was, req.Author, req.Body)
+	req.draftFields.apply(c, req.Author)
 	if placed {
 		c.Start, c.End, c.Anchor = start, end, anchor
 		if c.Status == ReviewOutdated {
@@ -2013,7 +2086,7 @@ func (rv *Reviews) recordChanges(ws, key string, early bool, author, summary str
 	}
 	in := func(file string) bool { return author == "" && scope.covers(file, set.repoOf) }
 	covered := func(c ReviewComment) bool {
-		return (author == "" || c.Author == author) && scope.coversComment(c, set.repoOf)
+		return !c.leftOut() && (author == "" || c.Author == author) && scope.coversComment(c, set.repoOf)
 	}
 	waiting := map[int]bool{}
 	for _, n := range cur.queuedRounds() {
@@ -2252,7 +2325,7 @@ func (rv *Reviews) setPrompt(ws string, n int, prompt string) {
 // settle notes how a try to send round n went: sent by mode, else queued, unless no conflict says
 // why it reached nobody, a workspace of no ticket having no claude terminal or an approval left to
 // the user (see approve): then its prompt waits for the user to paste it, off the queue. A transient
-// conflict is no failed try; any other conflict or error is, and the dispatcher waits longer before
+// conflict is no failed try, and takes back what an earlier try failed on; any other conflict or error is, and the dispatcher waits longer before
 // each next try (RetryDelay).
 func (rv *Reviews) settle(ws string, n int, mode string, conflict *tickettool.SubmitConflict, err error) {
 	rv.Mu.Lock()
@@ -2291,6 +2364,11 @@ func (rv *Reviews) settle(ws string, n int, mode string, conflict *tickettool.Su
 			}
 			rv.retryAt[ws] = rv.Now().Add(RetryDelay(rv.every, rd.Attempts))
 		}
+	case rd.LastError != "":
+		// the round reached an agent that is only busy and takes it once idle: what failed the
+		// try before no longer holds, so the round waits and is no longer stuck
+		rd.LastError, rd.Attempts = "", 0
+		delete(rv.retryAt, ws)
 	default:
 		return
 	}
@@ -2769,7 +2847,7 @@ func (rv *Reviews) queuedOnDisk() []string {
 			Rounds    []ReviewRound `json:"rounds"`
 		}
 		if json.Unmarshal(data, &r) == nil && r.Workspace != "" && rv.File(r.Workspace) == filepath.Join(rv.Dir, e.Name()) &&
-			slices.ContainsFunc(r.Rounds, ReviewRound.Queued) {
+			slices.ContainsFunc(r.Rounds, func(rd ReviewRound) bool { return rd.Queued() && rd.Outcome == nil }) {
 			wss = append(wss, r.Workspace)
 		}
 	}
@@ -3040,7 +3118,14 @@ func (rv *Reviews) Summary(ws string) *board.ReviewSummary {
 	}
 	if n := len(r.Rounds); n > 0 {
 		last := r.Rounds[n-1]
+		s.Sent = last.N
 		s.Verdict, s.Submitted, s.Partial = last.Verdict, timex.RFC3339(last.Submitted), last.Verdict == journal.VerdictApproved && last.Scope != nil
+		for _, c := range r.Comments {
+			left := c.Status != ReviewResolved && (c.Resolution == nil || c.Resolution.Did == "" && !c.Resolution.Declined)
+			if left && slices.Contains(last.Comments, c.ID) {
+				s.LastOpen++
+			}
+		}
 	}
 	if s.Queued = r.queuedRounds(); len(s.Queued) > 0 {
 		s.QueueError = r.Rounds[r.roundAt(s.Queued[0])].LastError
@@ -3173,7 +3258,7 @@ func (rv *Reviews) handlePRFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	round, code, err := rv.recordPRFeedback(ws, t.Key, picked)
+	round, code, err := rv.recordPRFeedback(ws, t.Key, picked, false)
 	if err != nil {
 		httpx.HTTPErr(w, code, err)
 		return
@@ -3220,8 +3305,9 @@ func (rv *Reviews) keepMarks(ws string, marks map[string]string) error {
 // (PRFeedbackMarkdown), and the files the reviewer changed since the last round, which stay for a
 // round of the reviewer's own. A round of PR feedback that has not reached the agent and holds every
 // item of prs (unsentPRFeedback), one whose send failed, say, is the round instead: it goes again
-// rather than a second round of the same comments. It answers the status code of its error.
-func (rv *Reviews) recordPRFeedback(ws, key string, prs []github.PRFeedback) (ReviewRound, int, error) {
+// rather than a second round of the same comments. auto marks a round the watch queued. It answers
+// the status code of its error.
+func (rv *Reviews) recordPRFeedback(ws, key string, prs []github.PRFeedback, auto bool) (ReviewRound, int, error) {
 	rv.Mu.Lock()
 	defer rv.Mu.Unlock()
 	cur := rv.load(ws)
@@ -3255,7 +3341,7 @@ func (rv *Reviews) recordPRFeedback(ws, key string, prs []github.PRFeedback) (Re
 			ids = append(ids, it.ID)
 		}
 	}
-	round := ReviewRound{N: n, Verdict: journal.VerdictChanges, Submitted: rv.stamp(), Comments: []string{}, Feedback: path, PRFeedback: ids, Prompt: prompt}
+	round := ReviewRound{N: n, Verdict: journal.VerdictChanges, Submitted: rv.stamp(), Comments: []string{}, Feedback: path, PRFeedback: ids, Prompt: prompt, Auto: auto}
 	next := cur.clone()
 	next.Rounds = append(next.Rounds, round)
 	next.Round = n + 1
@@ -3280,7 +3366,8 @@ func (rv *Reviews) watchPRFeedback(every time.Duration, stop <-chan struct{}) {
 	}
 }
 
-// watchPRFeedbackOnce reads the PRs of each ticket in review once, queuing what is new as a round.
+// watchPRFeedbackOnce reads the PRs of each ticket in review once, queuing what is new as a round. It
+// runs only with watch_pr_feedback set (A-04: the setting is the consent to send on its own).
 func (rv *Reviews) watchPRFeedbackOnce(ctx context.Context) {
 	prs := github.PROpsOf(rv.S)
 	if prs == nil || !rv.S.Cfg.GithubOn() {
@@ -3308,15 +3395,18 @@ func (rv *Reviews) watchPRFeedbackOnce(ctx context.Context) {
 }
 
 // watchTicket queues the items of prs new since the watch last read ws's PRs as a round of PR
-// feedback, answering its number (0 for none), and keeps the marks of what it saw.
+// feedback marked auto, answering its number (0 for none), and keeps the marks of what it saw. While
+// the review holds drafts not sent it queues nothing and keeps no marks, so that what is new waits
+// for the next read after the user's round rather than jumping ahead of it (A-04).
 func (rv *Reviews) watchTicket(ctx context.Context, ws, key string, prs []github.PRFeedback) (int, error) {
 	marks := github.WatchMarks(prs)
 	rv.Mu.Lock()
 	cur := rv.load(ws)
 	var seen map[string]string
 	var rounds []ReviewRound
+	drafting := 0
 	if cur != nil {
-		seen, rounds = cur.PRSeen, cur.Rounds
+		seen, rounds, drafting = cur.PRSeen, cur.Rounds, cur.unsentDrafts()
 	}
 	var fresh []string
 	if seen != nil {
@@ -3327,11 +3417,15 @@ func (rv *Reviews) watchTicket(ctx context.Context, ws, key string, prs []github
 		}
 	}
 	rv.Mu.Unlock()
+	if len(fresh) > 0 && drafting > 0 {
+		slog.Info("the PR feedback watch waits for the drafts not sent", "ticket", key, "drafts", drafting, "new", len(fresh))
+		return 0, nil
+	}
 	n := 0
 	if len(fresh) > 0 {
 		slices.Sort(fresh)
 		picked, _ := github.PickPRFeedback(prs, fresh[:min(len(fresh), github.MaxFeedbackSend)])
-		round, _, err := rv.recordPRFeedback(ws, key, picked)
+		round, _, err := rv.recordPRFeedback(ws, key, picked, true)
 		if err != nil {
 			return 0, err
 		}

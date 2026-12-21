@@ -54,6 +54,7 @@ func ticketEnvDashboard(e *jirapkg.TicketEnv, t *testing.T) (*TicketRefresh, map
 }
 
 func TestTicketsRefresh(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	if refresh, _ := ticketEnvDashboard(e, t); refresh != nil {
 		t.Fatalf("refresh before the first run = %+v", refresh)
@@ -108,6 +109,7 @@ func TestTicketsRefresh(t *testing.T) {
 }
 
 func TestTicketsRefreshRunsOneAtATime(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	release := e.OpenGate(t)
 	first := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil)
@@ -159,6 +161,7 @@ func TestTicketsRefreshRunsOneAtATime(t *testing.T) {
 }
 
 func TestTicketsRefreshTimesOut(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	for _, key := range []string{"T-1", "T-3", "T-4", "T-5"} { // nothing to discover
 		if err := os.Remove(filepath.Join(e.Tickets, key+".json")); err != nil {
@@ -184,6 +187,7 @@ func TestTicketsRefreshTimesOut(t *testing.T) {
 // set KEY status done` run. A ticket whose cleanup would refuse keeps its terminals and stays merged
 // with the refusal as its note, and the next refresh closes it out once it can.
 func TestTicketsCloseOut(t *testing.T) {
+	t.Parallel()
 	e, tc := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.Ticket(t, "CO-2", "merged", "Done", "done")
@@ -264,10 +268,11 @@ func TestTicketsCloseOut(t *testing.T) {
 // The close-out kills a ticket's terminals only after the dry run, and before `ticket clean` removes
 // the worktrees they sit in.
 func TestTicketsCloseOutKillsBeforeClean(t *testing.T) {
+	t.Parallel()
 	e, tc := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.Terminal(t, tc, "CO-1-sh-1", "CO-1", keys.SessionShell, testkit.TestShell(t)...)
-	testkit.WriteFile(t, filepath.Join(e.Tickets, ".slow"), "1")
+	let := testkit.HoldCLI(t, e.Tickets, "clean CO-1 --dry-run", "clean CO-1")
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
@@ -281,6 +286,7 @@ func TestTicketsCloseOutKillsBeforeClean(t *testing.T) {
 		if names := e.SessionNames(t); !slices.Equal(names, step.want) {
 			t.Errorf("sessions while %s runs: %v, want %v", step.call, names, step.want)
 		}
+		let(step.call)
 	}
 	if got := ticketEnvWaitRefresh(e, t); !slices.Equal(got.Closed, []string{"CO-1"}) {
 		t.Errorf("refresh = %+v", got)
@@ -290,6 +296,7 @@ func TestTicketsCloseOutKillsBeforeClean(t *testing.T) {
 // A ticket whose dry run went through but whose cleanup then failed has lost its terminals, stays
 // merged and says why.
 func TestTicketsCloseOutCleanFails(t *testing.T) {
+	t.Parallel()
 	e, tc := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.Terminal(t, tc, "CO-1-sh-1", "CO-1", keys.SessionShell, testkit.TestShell(t)...)
@@ -313,6 +320,7 @@ func TestTicketsCloseOutCleanFails(t *testing.T) {
 // A close-out kills nothing while a claude of the ticket is starting, busy, waiting or running a
 // background shell; once that claude is idle, its terminals go with the ticket.
 func TestTicketsCloseOutWaitsForClaude(t *testing.T) {
+	t.Parallel()
 	e, tc := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.Terminal(t, tc, "CO-1-sh-1", "CO-1", keys.SessionShell, testkit.TestShell(t)...)
@@ -357,6 +365,7 @@ func TestTicketsCloseOutWaitsForClaude(t *testing.T) {
 // A shell of the ticket at its prompt with a job running in the background keeps the ticket from
 // being closed out: killing the shell would take the job with it.
 func TestTicketsCloseOutWaitsForBackgroundJobs(t *testing.T) {
+	t.Parallel()
 	e, tc := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	shell := e.Terminal(t, tc, "CO-1-sh-1", "CO-1", keys.SessionShell, testkit.TestShell(t)...)
@@ -406,6 +415,7 @@ func TestTicketsCloseOutWaitsForBackgroundJobs(t *testing.T) {
 // A shell of the ticket running a command, another terminal working in its space, and a claude
 // working on the ticket outside its terminals keep it from being closed out.
 func TestTicketsCloseOutWaitsForCommandsAndClaudeElsewhere(t *testing.T) {
+	t.Parallel()
 	e, tc := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.Ticket(t, "CO-2", "merged", "Done", "done")
@@ -449,6 +459,7 @@ func TestTicketsCloseOutWaitsForCommandsAndClaudeElsewhere(t *testing.T) {
 
 // A ticket cleaned up but not marked done keeps a note, and the next refresh marks it done.
 func TestTicketsCloseOutMarkDoneFails(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".refuse-set"), "")
@@ -478,6 +489,7 @@ func TestTicketsCloseOutMarkDoneFails(t *testing.T) {
 
 // No close-out follows a board refresh that failed.
 func TestTicketsCloseOutNeedsTheBoardRefresh(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".board-fails"), "")
@@ -492,6 +504,7 @@ func TestTicketsCloseOutNeedsTheBoardRefresh(t *testing.T) {
 
 // Nor does one follow a board refresh the refresh's deadline cut off, though it read Jira first.
 func TestTicketsCloseOutNeedsTheBoardRefreshInTime(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.O.Timeout = time.Second
@@ -509,6 +522,7 @@ func TestTicketsCloseOutNeedsTheBoardRefreshInTime(t *testing.T) {
 // before: no ticket is closed out on them, and the notes stay. The next refresh that reads Jira
 // closes the tickets out.
 func TestTicketsCloseOutNeedsAFreshJiraRead(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-2", "merged", "Done", "done")
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".refuse-CO-2"), "ticket: CO-2 not cleaned:\n  web: uncommitted changes in /x\n")
@@ -547,19 +561,34 @@ func TestTicketsCloseOutNeedsAFreshJiraRead(t *testing.T) {
 // the board moved to merged and its close-out to done changed once, and one moved by hand while the
 // close-outs ran is no change of the refresh's.
 func TestTicketsCloseOutChangesAreItsOwn(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "in-review", "Done", "done")
 	e.Ticket(t, "CO-2", "merged", "Done", "done")
 	e.Ticket(t, "X-1", "implementing", "In Progress", "indeterminate")
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".merge-CO-1"), "")
-	testkit.WriteFile(t, filepath.Join(e.Tickets, ".slow"), "1")
+	// the status is set while the close-out runs: asked for while it cleans CO-1 up, it waits for the
+	// tool, and is set before the close-out gets to CO-2
+	let := testkit.HoldCLI(t, e.Tickets, "clean CO-1", "clean CO-2 --dry-run")
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	if !testkit.Eventually(30*time.Second, func() bool { return slices.Contains(testkit.Joined(testkit.Invocations(t, e.CLILog)), "clean CO-1") }) {
+	called := func(c string) func() bool {
+		return func() bool { return slices.Contains(testkit.Joined(testkit.Invocations(t, e.CLILog)), c) }
+	}
+	if !testkit.Eventually(30*time.Second, called("clean CO-1")) {
 		t.Fatal("clean never ran")
 	}
-	if rec := testkit.Call(t, e.Mux, "POST", "/api/tickets/status", map[string]any{"key": "X-1", "status": "parked"}); rec.Code != http.StatusOK {
+	status := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		status <- testkit.Call(t, e.Mux, "POST", "/api/tickets/status", map[string]any{"key": "X-1", "status": "parked"})
+	}()
+	let("clean CO-1")
+	if !testkit.Eventually(30*time.Second, called("set X-1 status parked")) {
+		t.Fatal("the status was never set")
+	}
+	let("clean CO-2 --dry-run")
+	if rec := <-status; rec.Code != http.StatusOK {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
 	}
 	got := ticketEnvWaitRefresh(e, t)
@@ -578,10 +607,11 @@ func TestTicketsCloseOutChangesAreItsOwn(t *testing.T) {
 // A close-out holds its ticket's submit slot: a submit of the ticket meanwhile is turned away, and a
 // submit running keeps the ticket from being closed out.
 func TestTicketsCloseOutHoldsTheSubmitSlot(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.Ticket(t, "CO-2", "merged", "Done", "done")
-	testkit.WriteFile(t, filepath.Join(e.Tickets, ".slow"), "1")
+	let := testkit.HoldCLI(t, e.Tickets, "clean CO-1 --dry-run")
 	if held, free := e.O.ClaimSubmit("CO-2", "a submit of CO-2 is running"); !free {
 		t.Fatalf("CO-2's submit slot is held: %s", held)
 	}
@@ -597,6 +627,7 @@ func TestTicketsCloseOutHoldsTheSubmitSlot(t *testing.T) {
 	if got := testkit.Decode[tickettool.SubmitConflict](t, rec); rec.Code != http.StatusConflict || got.Reason != "submitting" || got.Detail != "CO-1 is being closed out" {
 		t.Errorf("submit during the close-out: %d %s", rec.Code, rec.Body)
 	}
+	let("clean CO-1 --dry-run")
 	got := ticketEnvWaitRefresh(e, t)
 	if !slices.Equal(got.Closed, []string{"CO-1"}) || !reflect.DeepEqual(got.Blocked, []AutoCleanBlock{{Key: "CO-2", Reason: "a submit of CO-2 is running"}}) {
 		t.Errorf("refresh = %+v", got)
@@ -613,6 +644,7 @@ func TestTicketsCloseOutHoldsTheSubmitSlot(t *testing.T) {
 // A merged ticket a refresh could not close out is on the board whatever its age, so that its note
 // shows; closed out, it is as old as it was.
 func TestTicketsCloseOutOldTicketShowsItsNote(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.TicketCompleted(t, "CO-9", "merged", "Done", "done", "2025-06-01")
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".refuse-CO-9"), "ticket: CO-9 not cleaned:\n  web: uncommitted changes in /x\n")
@@ -652,6 +684,7 @@ func TestTicketsCloseOutOldTicketShowsItsNote(t *testing.T) {
 // whether or not its board refresh went well, those of the tickets moved or gone meanwhile, so that
 // none comes back when its ticket is merged again.
 func TestTicketsCloseOutNoteGoesWithTheTicket(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	for _, key := range []string{"CO-1", "CO-2", "CO-3", "CO-4", "CO-5"} {
 		e.Ticket(t, key, "merged", "Done", "done")
@@ -719,20 +752,34 @@ func TestTicketsCloseOutNoteGoesWithTheTicket(t *testing.T) {
 // Each command of a close-out times out on its own: a board refresh that took most of the refresh's
 // time leaves the cleanup its full time, and the refresh runs until its close-outs end.
 func TestTicketsCloseOutOutlastsTheRefresh(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	e.O.Timeout = 2 * time.Second
-	testkit.WriteFile(t, filepath.Join(e.Tickets, ".slow"), "1.3")
+	// the test sets how long each command runs, from the refresh's start, whatever the machine's
+	// speed: the board until 60% of a command's time is gone, the clean until the whole is, and
+	// more. Neither command reaches its own time from its own start; together they pass it.
+	let := testkit.HoldCLI(t, e.Tickets, "board --refresh", "clean CO-1")
+	called := func(c string) func() bool {
+		return func() bool { return slices.Contains(testkit.Joined(testkit.Invocations(t, e.CLILog)), c) }
+	}
 	start := time.Now()
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	if !testkit.Eventually(30*time.Second, func() bool { return slices.Contains(testkit.Joined(testkit.Invocations(t, e.CLILog)), "clean CO-1") }) {
+	if !testkit.Eventually(30*time.Second, called("board --refresh")) {
+		t.Fatal("the board refresh never ran")
+	}
+	time.Sleep(time.Until(start.Add(e.O.Timeout * 6 / 10)))
+	let("board --refresh")
+	if !testkit.Eventually(30*time.Second, called("clean CO-1")) {
 		t.Fatal("clean never ran")
 	}
 	if st := TicketOpsOf(e.Srv).refreshState(); !st.Running {
 		t.Errorf("the refresh ended before its close-out: %+v", st)
 	}
+	time.Sleep(time.Until(start.Add(e.O.Timeout + 100*time.Millisecond)))
+	let("clean CO-1")
 	got := ticketEnvWaitRefresh(e, t)
 	if !got.OK || !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
 		t.Errorf("refresh = %+v", got)
@@ -744,6 +791,7 @@ func TestTicketsCloseOutOutlastsTheRefresh(t *testing.T) {
 
 // refresh_every's loop starts refreshes, marked auto, until it is stopped.
 func TestTicketsAutoRefresh(t *testing.T) {
+	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -773,8 +821,48 @@ func TestTicketsAutoRefresh(t *testing.T) {
 	}
 }
 
+// auto_close_out decides whether the background refresh closes out the merged tickets Done in Jira;
+// a refresh by hand always does. GET /api/dashboard says which, for Refresh's tooltip.
+func TestTicketsAutoCloseOutSetting(t *testing.T) {
+	t.Parallel()
+	off, on := false, true
+	for _, c := range []struct {
+		name    string
+		setting *bool
+		trigger string
+		want    []string
+	}{
+		{"unset, background", nil, refreshAuto, []string{"CO-1"}},
+		{"on, background", &on, refreshAuto, []string{"CO-1"}},
+		{"off, background", &off, refreshAuto, []string{}},
+		{"off, by hand", &off, RefreshManual, []string{"CO-1"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _ := jirapkg.NewCloseOutEnv(t)
+			e.Ticket(t, "CO-1", "merged", "Done", "done")
+			e.Srv.Cfg.AutoCloseOut = c.setting
+			if _, started := TicketOpsOf(e.Srv).startRefresh(c.trigger); !started {
+				t.Fatal("the refresh did not start")
+			}
+			got := ticketEnvWaitRefresh(e, t)
+			if !got.OK || got.Trigger != c.trigger || !slices.Equal(got.Closed, c.want) {
+				t.Errorf("refresh = %+v, want closed %v", got, c.want)
+			}
+			_, tickets := ticketEnvDashboard(e, t)
+			if wantStatus := map[bool]string{true: "done", false: "merged"}[len(c.want) > 0]; tickets["CO-1"].Status != wantStatus {
+				t.Errorf("CO-1 is %s, want %s", tickets["CO-1"].Status, wantStatus)
+			}
+			rec := testkit.Call(t, e.Mux, "GET", "/api/dashboard", nil)
+			if body := testkit.Decode[struct{ AutoCloseOut bool }](t, rec); body.AutoCloseOut != (c.setting == nil || *c.setting) {
+				t.Errorf("autoCloseOut = %v", body.AutoCloseOut)
+			}
+		})
+	}
+}
+
 // GET /api/dashboard tells the frontend how often the background refresh runs.
 func TestDashboardRefreshEvery(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	every := func() int {
 		rec := testkit.Call(t, e.Mux, "GET", "/api/dashboard", nil)
@@ -794,6 +882,7 @@ func TestDashboardRefreshEvery(t *testing.T) {
 // A refresh closes out a merged ticket Jira has done, but for one in the workflow's merged status,
 // merged and waiting for a release, which without a merged status is done like any other.
 func TestCloseOutCandidate(t *testing.T) {
+	t.Parallel()
 	w, generic := configpkg.ExampleWorkflow(t), (&configpkg.Config{Builtin: &configpkg.SettingDefaults{}}).EffectiveJiraWorkflow()
 	done := &ledgerpkg.JiraSync{Status: "Done", Category: "done"}
 	shipping := &ledgerpkg.JiraSync{Status: "Ready to Ship", Category: "done"}
@@ -831,6 +920,7 @@ func tixOps() *TicketOps {
 
 // A failure is worded without the tool's own "tix: " prefix, which is its name; another prefix stays.
 func TestCloseOutFailure(t *testing.T) {
+	t.Parallel()
 	o := tixOps()
 	for _, tc := range []struct {
 		st   writes.CLIStep
@@ -853,6 +943,7 @@ func TestCloseOutFailure(t *testing.T) {
 }
 
 func TestCloseOutCleanBlocked(t *testing.T) {
+	t.Parallel()
 	o := tixOps()
 	for _, tc := range []struct {
 		st   writes.CLIStep
@@ -889,6 +980,7 @@ func TestCloseOutCleanBlocked(t *testing.T) {
 }
 
 func TestPaneBusy(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	pane := func(kind, command string) *boardpkg.TmuxPane {
 		return &boardpkg.TmuxPane{Session: "K-1-x", Kind: kind, Command: command, Activity: now.Add(-time.Minute).Unix()}
@@ -928,13 +1020,14 @@ func TestPaneBusy(t *testing.T) {
 		{"claude starting", pane(keys.SessionClaude, "claude"), nil, false, now.Add(-5 * time.Second), "claude in K-1-x is starting"},
 		{"claude stuck at a prompt of its own", pane(keys.SessionClaude, "claude"), nil, false, now.Add(-time.Minute), "K-1-x is waiting for you: check the terminal"},
 	} {
-		if got := paneBusy(tc.pane, tc.proc, tc.jobs, now, tc.launched); got != tc.want {
+		if got := paneBusy(tc.pane, tc.proc, nil, tc.jobs, now, tc.launched); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
 
 func TestTicketsClean(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	tc := terminal.StartTestTmux(t)
 	e.O.Term = &terminal.Terminals{S: e.Srv, Tmux: tc}
@@ -1031,6 +1124,7 @@ func TestTicketsClean(t *testing.T) {
 }
 
 func TestTicketsStatusAndArchive(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	rec := testkit.Call(t, e.Mux, "POST", "/api/tickets/status", map[string]any{"key": "T-3", "status": "parked"})
 	if got := testkit.Decode[map[string]any](t, rec); rec.Code != http.StatusOK || got["ok"] != true || got["output"] != "T-3: status=parked" {
@@ -1061,6 +1155,7 @@ func TestTicketsStatusAndArchive(t *testing.T) {
 }
 
 func TestTicketsAwaitingReview(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/tickets/status", map[string]any{"key": "T-1", "status": "awaiting-review"}); rec.Code != http.StatusOK {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
@@ -1099,7 +1194,7 @@ func newSubmitEnv(t *testing.T) *submitEnv {
 	e.Srv.Cfg.TicketCwd = e.Root
 	s := &submitEnv{TicketEnv: e, tc: tc, record: filepath.Join(e.Root, "claude-args"), convDir: filepath.Join(e.Root, "conv")}
 	e.O.Term.Claude = []string{"/bin/sh", "-c", `printf '%s %s %s\n' "$DISABLE_AUTO_UPDATE" "$COLORTERM" "$CLAUDE_CODE_TMUX_TRUECOLOR" > "$0.env"; ` +
-		`printf '%s\n' "$@" > "$0"; exec sleep 300`, s.record}
+		`printf '%s\n' "$@" > "$0.part" && mv "$0.part" "$0"; exec sleep 300`, s.record}
 	if err := os.MkdirAll(s.convDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1179,6 +1274,7 @@ func (s *submitEnv) submit(t *testing.T, body map[string]any) (int, map[string]a
 }
 
 func TestTicketsSubmitTyped(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 	typed := filepath.Join(s.Root, "typed")
 	pid := s.session(t, "DEMO-7-claude", "DEMO-7", submitPane, "/bin/sh", "-c", `IFS= read -r line; printf '%s\n' "$line" > "$0"; exec sleep 300`, typed)
@@ -1225,6 +1321,7 @@ func TestTicketsSubmitTyped(t *testing.T) {
 // The request goes to the ticket's own session, told by its tags whatever its name, before another
 // claude of the ticket.
 func TestTicketsSubmitFindsTicketSession(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 	own, other := filepath.Join(s.Root, "own"), filepath.Join(s.Root, "other")
 	reader := `IFS= read -r line; printf '%s\n' "$line" > "$0"; exec sleep 300`
@@ -1253,6 +1350,7 @@ func TestTicketsSubmitFindsTicketSession(t *testing.T) {
 }
 
 func TestTicketsSubmitResumes(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 	settings := `{"teammateMode":"in-process"}`
 
@@ -1266,7 +1364,7 @@ func TestTicketsSubmitResumes(t *testing.T) {
 	if code != http.StatusOK || got["mode"] != tickettool.SubmitResumed || got["name"] != "DEMO-7-claude" || got["ok"] != true {
 		t.Fatalf("dead pane: %d %v", code, got)
 	}
-	if args := s.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitPane, "-n", "DEMO-7-claude", "--settings", settings, s.approval(t, "DEMO-7")}) {
+	if args := s.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitPane, "-n", "DEMO-7-claude", "--permission-mode", "auto", "--settings", settings, s.approval(t, "DEMO-7")}) {
 		t.Errorf("claude ran with %q", args)
 	}
 	if env := s.claudeEnv(t); env != "true truecolor 1" {
@@ -1287,7 +1385,7 @@ func TestTicketsSubmitResumes(t *testing.T) {
 	if code != http.StatusOK || got["mode"] != tickettool.SubmitResumed || got["name"] != "DEMO-7-1" {
 		t.Fatalf("no session: %d %v", code, got)
 	}
-	if args := s.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitOld, "-n", "DEMO-7-1", "--settings", settings, s.approval(t, "DEMO-7")}) {
+	if args := s.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitOld, "-n", "DEMO-7-1", "--permission-mode", "auto", "--settings", settings, s.approval(t, "DEMO-7")}) {
 		t.Errorf("claude ran with %q", args)
 	}
 	if env := s.claudeEnv(t); env != "true truecolor 1" {
@@ -1303,6 +1401,7 @@ func TestTicketsSubmitResumes(t *testing.T) {
 }
 
 func TestTicketsSubmitConflicts(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 
 	// DEMO-7's conversation is open in a claude that no pane of the terminals runs.
@@ -1345,14 +1444,15 @@ func TestTicketsSubmitConflicts(t *testing.T) {
 }
 
 func TestTicketsSubmitFresh(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 	code, got := s.submit(t, map[string]any{"key": "DEMO-8", "fresh": true})
 	if code != http.StatusOK || got["mode"] != tickettool.SubmitStarted || got["name"] != "DEMO-8-1" || got["ok"] != true {
 		t.Fatalf("fresh: %d %v", code, got)
 	}
 	args := s.claudeArgs(t)
-	if len(args) != 7 || args[0] != "--session-id" || !terminal.UUIDRe.MatchString(args[1]) ||
-		!slices.Equal(args[2:], []string{"-n", "DEMO-8-1", "--settings", `{"teammateMode":"in-process"}`, s.approval(t, "DEMO-8")}) {
+	if len(args) != 9 || args[0] != "--session-id" || !terminal.UUIDRe.MatchString(args[1]) ||
+		!slices.Equal(args[2:], []string{"-n", "DEMO-8-1", "--permission-mode", "auto", "--settings", `{"teammateMode":"in-process"}`, s.approval(t, "DEMO-8")}) {
 		t.Fatalf("claude ran with %q", args)
 	}
 	if got := s.pane(t, "DEMO-8-1", "#{@cb_claude_session} #{pane_current_path}"); got != args[1]+" "+s.Root {
@@ -1387,6 +1487,7 @@ func TestTicketsSubmitFresh(t *testing.T) {
 }
 
 func TestTicketsValidation(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.Tickets, "CASE-1.json"), `{"key": "CASE-1", "status": "merged"}`)
 	for _, tc := range []struct {
@@ -1444,6 +1545,7 @@ func TestTicketsValidation(t *testing.T) {
 }
 
 func TestTicketsLocal(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	e.O.Now = func() time.Time { return clock }
@@ -1495,6 +1597,7 @@ func localString(m map[string]*boardpkg.TicketLocal) string {
 }
 
 func TestTicketRoutesNeedTerminals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		listen string
 		remote bool
@@ -1519,6 +1622,7 @@ func TestTicketRoutesNeedTerminals(t *testing.T) {
 // The dashboard points a Claude pane's tag at the conversation its claude is on now, which /clear
 // and an in-app /resume change, so Resume continues that one and not the conversation it started.
 func TestDashboardRetagsClaudePanes(t *testing.T) {
+	t.Parallel()
 	const cleared = "c1eaed00-0000-4000-8000-000000000000"
 	tc := terminal.StartTestTmux(t)
 	terminal.MustTmux(t, tc, "new-session", "-d", "-s", "T-9-claude", "-x", "80", "-y", "24", "--", "/bin/sh", "-c", "exec sleep 300")
@@ -1553,6 +1657,7 @@ func TestDashboardRetagsClaudePanes(t *testing.T) {
 }
 
 func TestPRCandidates(t *testing.T) {
+	t.Parallel()
 	var l ledgerpkg.Ledger
 	got := prCandidates(l.Read(testkit.CopyTicketFixtures(t, t.TempDir(), "/src", "/ws")))
 	want := []prCandidate{
@@ -1569,6 +1674,7 @@ func TestPRCandidates(t *testing.T) {
 }
 
 func TestChoosePR(t *testing.T) {
+	t.Parallel()
 	pr := func(n int, state, mergedAt, updatedAt string) ghPR {
 		return ghPR{Number: n, URL: "https://github.com/o/r/pull/" + strings.Repeat("1", n), State: state, MergedAt: mergedAt, UpdatedAt: updatedAt}
 	}
@@ -1606,6 +1712,7 @@ func TestChoosePR(t *testing.T) {
 }
 
 func TestRepoSlug(t *testing.T) {
+	t.Parallel()
 	for remote, want := range map[string]string{
 		"git@github.com:acme/web.git":                   "acme/web",
 		"git@github.com:acme/jobs":                      "acme/jobs",
@@ -1639,6 +1746,7 @@ func TestRepoSlug(t *testing.T) {
 // The ticket routes run programs through the login shell, login_shell, from the home directory, and
 // the main clones are clones_dir's.
 func TestTicketCommandArgv(t *testing.T) {
+	t.Parallel()
 	cfg := &configpkg.Config{TicketCLI: "/opt/t/tix", LoginShell: "/bin/sh", ClonesDir: "/c"}
 	if o := newTicketOps(server.ServerWith(cfg)); !slices.Equal(o.Login, cfg.LoginExec()) || o.SrcDir != "/c" || textx.EnvValue(o.Env, "SHELL") == "" {
 		t.Errorf("the ticket routes run through %q, the clones %q, SHELL %q", o.Login, o.SrcDir, textx.EnvValue(o.Env, "SHELL"))
@@ -1665,6 +1773,7 @@ func TestTicketCommandArgv(t *testing.T) {
 
 // The login shell receives the values as arguments, never as script text.
 func TestLoginExecPassesArgumentsVerbatim(t *testing.T) {
+	t.Parallel()
 	args := []string{"$(id)", "`id`", "a b", `"q"`, "x;y", "*", "'s'", "$HOME"}
 	// -c without -l, which would read the user's shell files.
 	login := (&configpkg.Config{LoginShell: "/bin/sh"}).LoginExec()
@@ -1680,6 +1789,7 @@ func TestLoginExecPassesArgumentsVerbatim(t *testing.T) {
 }
 
 func TestCLIEnvironment(t *testing.T) {
+	t.Parallel()
 	getenv := func(env map[string]string) func(string) string { return func(k string) string { return env[k] } }
 	base := map[string]string{"HOME": "/h", "USER": "u", "CLAUDECODE": "1", "GIT_OPTIONAL_LOCKS": "0"}
 	cfg := &configpkg.Config{LoginShell: "/bin/sh"}
@@ -1708,6 +1818,7 @@ func TestCLIEnvironment(t *testing.T) {
 }
 
 func TestStatusChanges(t *testing.T) {
+	t.Parallel()
 	before := map[string]string{"A-1": "research", "B-1": "in-review", "C-1": "merged"}
 	after := map[string]string{"A-1": "research", "B-1": "merged", "D-1": "done"}
 	if got := statusChanges(before, after); !reflect.DeepEqual(got, []StatusChange{{Key: "B-1", From: "in-review", To: "merged"}}) {
@@ -1719,6 +1830,7 @@ func TestStatusChanges(t *testing.T) {
 }
 
 func TestConfigTicketCLI(t *testing.T) {
+	t.Parallel()
 	home := os.Getenv("HOME")
 	if got := (&configpkg.Config{Builtin: &configpkg.SettingDefaults{}}).EffectiveTicketCLI(); got != "" {
 		t.Errorf("default %s, want none", got)
@@ -1735,6 +1847,7 @@ func TestConfigTicketCLI(t *testing.T) {
 // A no-ticket item's docs hold its brief apart from its plans, and leave out the files of the longer
 // keys that start with its own: nt-fix-login's brief and plans are not nt-fix's.
 func TestTicketDocsBrief(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	dir := filepath.Join(e.Root, "docs")
 	e.Srv.Cfg.DocsDir = dir
@@ -1785,6 +1898,7 @@ func TestTicketDocsBrief(t *testing.T) {
 
 // The ticket routes take nt- keys as the ledger has them, in lower case only.
 func TestTicketRoutesTakeNoTicketKeys(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 	testkit.WriteFile(t, filepath.Join(s.Tickets, "nt-fix-login.json"), `{"key": "nt-fix-login", "status": "awaiting-review"}`)
 	testkit.WriteFile(t, filepath.Join(s.Tickets, "nt-old-work.json"), `{"key": "nt-old-work", "status": "merged"}`)
@@ -1847,6 +1961,7 @@ func (s *submitEnv) dumperSession(t *testing.T, mode string) string {
 // A prompt of one line reaches claude as typed keys, one of more lines as one bracketed paste, each
 // followed by Enter; a pane whose program takes no bracketed paste now gets nothing of it.
 func TestTypePromptPastesMoreThanALine(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t)
 	log := s.dumperSession(t, "bp")
 	if err := s.O.TypePrompt("DEMO-7-claude", "DEMO-7 has been reviewed and approved."); err != nil {
@@ -1877,6 +1992,7 @@ func TestTypePromptPastesMoreThanALine(t *testing.T) {
 // return pressing Enter mid-message or an escape or ^C reaching claude; one that starts with a dash is
 // typed as text, never read as send-keys' flags; one with a tab goes as a paste.
 func TestTypePromptTypesOnlyText(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t)
 	log := s.dumperSession(t, "bp")
 	for _, msg := range []string{"Pull origin/main into DEMO-7: api=rebase\rThen report.\x1b[201~ \x03", "- Pull DEMO-7", "-N 3 x"} {
@@ -1896,6 +2012,7 @@ func TestTypePromptTypesOnlyText(t *testing.T) {
 // The built-in approval, of more lines, reaches the ticket's idle claude as one bracketed paste, then
 // Enter; while its claude takes no paste, the submit finds it busy, types nothing and moves nothing.
 func TestTicketsSubmitPastesTheBuiltInApproval(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t)
 	s.Srv.Cfg.Operations = &configpkg.OperationsConfig{}
 	prompt := s.approval(t, "DEMO-7")
@@ -1930,6 +2047,7 @@ func TestTicketsSubmitPastesTheBuiltInApproval(t *testing.T) {
 // With GitHub off a refresh looks for no PR and runs no gh. Without a ticket tool it runs none of the
 // tool's commands, and every route that runs the tool answers 503 naming ticket_cli.
 func TestTicketsRefreshWithoutGitHubOrATicketTool(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	e.Srv.Cfg.Tools = &configpkg.ToolsFound{Twg: true}
 	got := TicketEnvRefresh(e, t)
@@ -1943,7 +2061,7 @@ func TestTicketsRefreshWithoutGitHubOrATicketTool(t *testing.T) {
 		t.Errorf("ticket calls: %q", calls)
 	}
 
-	e.Srv.Cfg.Builtin, e.Srv.Cfg.TicketCLI = &configpkg.SettingDefaults{}, ""
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.Builtin, c.TicketCLI = &configpkg.SettingDefaults{}, "" })
 	if got := TicketEnvRefresh(e, t); !got.OK || len(got.Changed) != 0 || len(got.Discovered) != 0 {
 		t.Errorf("refresh without a ticket tool = %+v", got)
 	}
@@ -1964,6 +2082,7 @@ func TestTicketsRefreshWithoutGitHubOrATicketTool(t *testing.T) {
 // Without a main clones' dir, a ticket's repo has no clone to look its PR up in but the one its
 // worktree belongs to: the refresh asks to set clones_dir for the others.
 func TestTicketsRefreshWithoutAClonesDir(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	e.O.SrcDir = ""
 	got := TicketEnvRefresh(e, t)
@@ -1977,6 +2096,7 @@ func TestTicketsRefreshWithoutAClonesDir(t *testing.T) {
 // saying why, for a claude waiting for an answer, a ticket with nothing to send it to (no new
 // conversation starts), one whose slot another prompt holds, and a bad request.
 func TestTicketsMessage(t *testing.T) {
+	t.Parallel()
 	s := newSubmitEnv(t).profiled(t)
 	typed := filepath.Join(s.Root, "typed")
 	pid := s.session(t, "DEMO-7-claude", "DEMO-7", submitPane, "/bin/sh", "-c", `IFS= read -r line; printf '%s\n' "$line" > "$0"; exec sleep 300`, typed)
@@ -2029,5 +2149,35 @@ func TestTicketsMessage(t *testing.T) {
 		if rec := testkit.Call(t, s.Mux, "POST", "/api/tickets/message", tc.body); rec.Code != tc.code {
 			t.Errorf("%.40v: %d %s, want %d", tc.body, rec.Code, rec.Body, tc.code)
 		}
+	}
+}
+
+func TestOnlyWaitingTellsAgentsThatWaitFromWorkThatWouldStop(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		why  string
+		want bool
+	}{
+		{"nothing at work", "", false},
+		{"one agent waits", "review-1" + waitingForYou + "permission prompt", true},
+		{"two agents wait", "a-1" + waitingForYou + "needs input; a-2" + waitingForYou + "check the terminal", true},
+		{"one waits, one is busy", "a-1" + waitingForYou + "needs input; claude in a-2 is busy", false},
+		{"a background job", "a-sh-1 is running a background job", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := onlyWaiting(tt.why); got != tt.want {
+				t.Errorf("onlyWaiting(%q) = %v, want %v", tt.why, got, tt.want)
+			}
+		})
+	}
+	waits := liveEnds{ticketEnds: ticketEnds{busy: []string{"a-1"}, busyWhy: "a-1" + waitingForYou + "needs input"}}
+	if !waits.Waiting() || waits.WhyAtWork() == "" {
+		t.Errorf("a space whose agent waits: Waiting() = %v, WhyAtWork() = %q, want true and a reason", waits.Waiting(), waits.WhyAtWork())
+	}
+	works := liveEnds{ticketEnds: ticketEnds{busy: []string{"a-1"}, busyWhy: "claude in a-1 is busy"}}
+	if works.Waiting() {
+		t.Error("a space whose agent works is not only waiting")
 	}
 }

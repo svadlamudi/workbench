@@ -180,6 +180,20 @@ func TextSnippet(s string) string {
 	return string([]rune(s)[:SnippetLen]) + "…"
 }
 
+// TextBody trims s and keeps it whole up to BodyLen runes; a longer one is cut after its last whole
+// line or word that fits, never mid-word.
+func TextBody(s string) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) <= BodyLen {
+		return s
+	}
+	cut := string([]rune(s)[:BodyLen])
+	if i := strings.LastIndexAny(cut, " \n\t"); i > len(cut)/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " \n\t,;:") + "…"
+}
+
 // UpperFirst is s with its first letter in upper case.
 func UpperFirst(s string) string {
 	for _, r := range s {
@@ -196,6 +210,8 @@ var NonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 var shallowHeading = regexp.MustCompile(`^( {0,3})#{1,2}(\s|$)`)
 
 const SnippetLen = 280 // runes kept of prompts, texts and findings
+
+const BodyLen = 4000 // runes kept of a message shown whole (the agent's last one)
 
 // AgentLine puts text on one line, its white space single spaces, cut to n characters.
 func AgentLine(s string, n int) string {

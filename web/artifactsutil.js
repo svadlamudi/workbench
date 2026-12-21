@@ -179,7 +179,7 @@ const artifactsutil = (() => {
       const refs = m ? refsIn(m[2], names, key) : [];
       if (refs.length !== 1 || out.has(refs[0])) continue;
       const note = noteOf(m[2], refs[0]);
-      if (note) out.set(refs[0], note);
+      if (note && !/^[^:]*:\s*$/.test(note)) out.set(refs[0], note);
     }
     return out;
   }
@@ -318,6 +318,13 @@ const artifactsutil = (() => {
   // notes, Findings and Artifacts (refsIn, notesOf), and the captures it names in its criteria's
   // Artifacts column or its Artifacts list (named). ok is false for one without its title or its
   // verdict, which shows as written.
+  // said is what a report's first "<name>:" line says, wherever it stands and however it is marked
+  // ("**Verdict:** PASS", "- Verdict: PASS", "> Verdict: **PASS**", "## Verdict: PASS"); '' for none.
+  function said(lines, name) {
+    const re = new RegExp(`^\\s*(?:[-*>]\\s+|#{1,6}\\s+)?[*_]{0,2}${name}[*_]{0,2}\\s*:[*_]{0,2}\\s*(.*?)\\s*$`, 'i');
+    for (const l of lines) { const m = re.exec(l); if (m && m[1].replace(/[*_`]/g, '').trim()) return m[1].replace(/^[*_]+|[*_]+$/g, '').trim(); }
+    return '';
+  }
   function parseQAReport(markdown, names = [], key = '') {
     const md = String(markdown || ''), lines = md.split('\n');
     const titleAt = lines.findIndex(l => /^# /.test(l)), title = QA_TITLE.exec(titleAt >= 0 ? lines[titleAt].trim() : '');
@@ -332,9 +339,12 @@ const artifactsutil = (() => {
     const buildTable = tablesOf(build || '')[0], findingTable = tablesOf(findings || '')[0];
     const criteria = criteriaOf(text('criteria') || '', names, key), listed = refsIn(artifacts || '', names, key);
     const run = RUN.exec(head.run || '');
+    // a report of another shape (its title or its head not as a ticket session writes them) still
+    // says how it ended: its first "Verdict:" line wherever it stands, bold or in a list (A2-36)
+    const anywhere = said(lines, 'verdict'), verdict = head.verdict || anywhere;
     return {
-      ok: !!title && !!head.verdict, key: title ? title[1] : '', n: title ? +title[2] : 0,
-      run: { n: run ? +run[1] : 0, why: run && run[2] ? run[2].trim() : '' }, verdict: verdictOf(head.verdict || ''),
+      ok: !!title && !!head.verdict, said: !!verdict, ended: !!(head.finished || said(lines, 'finished')), key: title ? title[1] : '', n: title ? +title[2] : 0,
+      run: { n: run ? +run[1] : 0, why: run && run[2] ? run[2].trim() : '' }, verdict: verdictOf(verdict || ''),
       started: head.started || '', finished: head.finished || '', worker: head.worker || '',
       build: buildTable ? rowsBy(buildTable, BUILD_COLUMNS) : [], environment: lineOf(build, 'Environment'), beforeEvidence: lineOf(build, 'Before evidence'),
       sections: sections.map(s => s.title), criteria,
@@ -422,9 +432,9 @@ const artifactsutil = (() => {
   function roundsOf(listing) {
     const l = listing || {}, arts = list(l.artifacts), names = arts.map(a => a.name), of = new Map();
     const reports = list(l.reports).filter(r => r && +r.round > 0).sort((a, b) => b.round - a.round);
-    let all;
+    let all, parsed = [];
     if (reports.length) {
-      const parsed = reports.map(r => ({ r, q: parseQAReport(r.markdown, names, l.key), at: stamp(r.modified) }));
+      parsed = reports.map(r => ({ r, q: parseQAReport(r.markdown, names, l.key), at: stamp(r.modified) }));
       for (const a of arts) {
         const t = stamp(a.modified), named = parsed.find(p => p.q.named.has(a.name)), after = [...parsed].reverse().find(p => p.at >= t);
         of.set(a.name, named ? `qa-${named.r.round}` : after ? `qa-${after.r.round}` : SINCE);
@@ -440,13 +450,26 @@ const artifactsutil = (() => {
       all = [...fb.map(x => ({ id: `r${x.f.round}`, n: +x.f.round, label: `Review round ${x.f.round}`, sub: `captured after round ${x.f.round}'s feedback`, at: x.f.modified, source: x.f.name })),
         { id: INITIAL, n: 0, label: 'Initial QA', sub: 'before the first review round', at: '', source: '' }];
     }
-    const used = new Set(of.values());
-    return { rounds: all.filter(r => used.has(r.id)), of };
+    // cited: what each run shows, the captures placed in it and, for a QA run, every one its report
+    // names: a capture two reports name is in both runs (runCounts), under the newer in Every run
+    const cited = new Map();
+    const put = (id, name) => { if (!cited.has(id)) cited.set(id, new Set()); cited.get(id).add(name); };
+    for (const [name, id] of of) put(id, name);
+    for (const p of parsed) for (const a of arts) if (p.q.named.has(a.name)) put(`qa-${p.r.round}`, a.name);
+    return { rounds: all.filter(r => cited.has(r.id)), of, cited };
+  }
+  // runCounts is the run picker's numbers: {total, runs: Map id → n}: a run's count is the captures
+  // it shows (a capture two runs cite counts in both), total the distinct captures of every run.
+  function runCounts(rounds) {
+    const c = (rounds && rounds.cited) || new Map(), all = new Set();
+    for (const names of c.values()) for (const n of names) all.add(n);
+    return { total: all.size, runs: new Map([...c].map(([id, names]) => [id, names.size])) };
   }
 
   // ---- the gallery
 
-  const PHASE_FILTERS = ['all', 'before', 'after', OTHER];
+  const PAIRS = 'pairs';
+  const PHASE_FILTERS = ['all', 'before', 'after', OTHER, PAIRS];
   const DEFAULT_FILTERS = { round: '', phase: 'all', comments: false, text: '' };
 
   // cleanFilters is the gallery's filters as kept for a ticket, those it cannot have back to their
@@ -476,13 +499,15 @@ const artifactsutil = (() => {
   // that the listing no longer has, as artifacts.js makes them of their comments (a.gone), shown in a
   // section of their own, GONE, with all rounds. It answers {sections, order (the names in the order
   // the tiles show), shown, phases (each phase's count), commented, rounds (each round's own
-  // captures), why (nothing matches)}.
+  // captures), pairs (the afters shown beside a before), why (nothing matches)}. The phase PAIRS
+  // shows only those pairs, before beside after.
   function galleryOf(listing, { rounds = roundsOf(listing), filters = DEFAULT_FILTERS, counts = new Map(), cites = new Map(), gone = [] } = {}) {
     const l = listing || {}, f = cleanFilters(filters), q = f.text.trim().toLowerCase();
     const items = list(l.artifacts).map(a => ({ a, name: a.name, p: parseName(a.name, l.key), round: rounds.of.get(a.name) || '', t: stamp(a.modified) }));
     const roundOf = new Map(rounds.rounds.map(r => [r.id, r]));
     const open = it => ((counts.get(it.name) || {}).open || 0) > 0;
-    const inRound = it => !f.round || it.round === f.round;
+    const shows = (id, it) => it.round === id || (f.round === id && !!rounds.cited && !!rounds.cited.get(id) && rounds.cited.get(id).has(it.name));
+    const inRound = it => !f.round || shows(f.round, it);
     const named = it => !q || it.p.label.toLowerCase().includes(q) || it.name.toLowerCase().includes(q);
     const matches = it => named(it) && (!f.comments || open(it));
     // a capture gone has comments, whichever their state: it shows with all rounds, its name matching
@@ -497,6 +522,8 @@ const artifactsutil = (() => {
       if (it.p.phase === 'before' && (!befores.has(it.p.pair) || byTime(it, befores.get(it.p.pair)) > 0)) befores.set(it.p.pair, it);
       if (it.p.phase === 'after') hasAfter.add(it.p.pair);
     }
+    const paired = it => it.p.phase === 'after' && befores.has(it.p.pair) && (matches(it) || matches(befores.get(it.p.pair)));
+    const pairs = items.filter(it => inRound(it) && paired(it)).length;
     const counted = new Map();
     for (const it of items) counted.set(it.round, (counted.get(it.round) || 0) + 1);
     const tile = (it, section) => ({ ...it, other: it.round !== section, roundLabel: (roundOf.get(it.round) || {}).label || '' });
@@ -504,11 +531,15 @@ const artifactsutil = (() => {
     const seen = name => { if (!order.includes(name)) order.push(name); };
     for (const r of rounds.rounds) {
       if (f.round && r.id !== f.round) continue;
-      const mine = items.filter(it => it.round === r.id).sort(byTime), groups = [];
+      const mine = items.filter(it => shows(r.id, it)).sort(byTime), groups = [];
       const grid = (kind, label, its, note = '') => { if (its.length) groups.push({ kind, label, note, items: its.map(it => tile(it, r.id)) }); };
-      if (f.phase === 'all') {
-        const rows = mine.filter(it => it.p.phase === 'after' && befores.has(it.p.pair) && (matches(it) || matches(befores.get(it.p.pair))))
-          .map(it => { const b = befores.get(it.p.pair); return { state: it.p.label, variant: it.p.variant, after: tile(it, r.id), before: tile(b, r.id), cites: citesFor(cites, [it.name, b.name]) }; });
+      const pairRows = () => mine.filter(paired)
+        .map(it => { const b = befores.get(it.p.pair); return { state: it.p.label, variant: it.p.variant, after: tile(it, r.id), before: tile(b, r.id), cites: citesFor(cites, [it.name, b.name]) }; });
+      if (f.phase === PAIRS) {
+        const rows = pairRows();
+        if (rows.length) groups.push({ kind: 'pairs', label: 'Before and after', note: '', rows });
+      } else if (f.phase === 'all') {
+        const rows = pairRows();
         if (rows.length) groups.push({ kind: 'pairs', label: 'Before and after', note: '', rows });
         grid('after', 'After only', mine.filter(it => it.p.phase === 'after' && !befores.has(it.p.pair) && matches(it)));
         grid('before', 'Before only', mine.filter(it => it.p.phase === 'before' && !hasAfter.has(it.p.pair) && matches(it)), 'No after captured');
@@ -519,14 +550,14 @@ const artifactsutil = (() => {
       for (const g of groups) for (const x of g.rows || g.items) { if (g.rows) { seen(x.before.name); seen(x.after.name); } else seen(x.name); }
       sections.push({ round: r, n: counted.get(r.id) || 0, groups });
     }
-    const lostShown = lost.filter(it => f.phase === 'all' || it.p.phase === f.phase);
+    const lostShown = f.phase === PAIRS ? [] : lost.filter(it => f.phase === 'all' || it.p.phase === f.phase);
     if (lostShown.length) {
       sections.push({ round: GONE_ROUND, n: lostShown.length, groups: [{ kind: GONE, label: 'Gone from the folders', note: 'Their comments go with every round, outdated, until resolved',
         items: lostShown.map(it => ({ ...it, other: false, roundLabel: GONE_ROUND.label })) }] });
       for (const it of lostShown) seen(it.name);
     }
     const commented = items.filter(it => inRound(it) && named(it) && open(it)).length + lost.length;
-    return { sections, order, shown: order.length, phases, commented, rounds: counted, why: order.length || !items.length ? '' : whyNone(f, roundOf.get(f.round), items) };
+    return { sections, order, shown: order.length, phases, pairs, commented, rounds: counted, why: order.length || !items.length ? '' : whyNone(f, roundOf.get(f.round), items) };
   }
 
   // otherGroups groups the captures of no phase by their lead word, a group per word two of them share
@@ -551,6 +582,7 @@ const artifactsutil = (() => {
 
   // whyNone says why the filters leave no capture, when it can tell.
   function whyNone(f, round, items) {
+    if (f.phase === PAIRS && !f.text.trim() && !f.comments) return `no state has both a before and an after${round ? ` in ${round.label}` : ''}`;
     const phase = { before: 'before', after: 'after', other: 'other' }[f.phase];
     if (round && phase && !f.text.trim() && !f.comments && !items.some(it => it.round === round.id && it.p.phase === f.phase)) return `${round.label} took no ${phase} captures`;
     if (f.comments && !f.text.trim()) return 'no capture has open comments';
@@ -628,15 +660,15 @@ const artifactsutil = (() => {
   // ---- the strip's button
 
   // toolOf says whether the strip offers the tool for a ticket's last listing (on: it has a capture, a
-  // QA report or a hand-off) and titles its button: "Artifacts: 9 captures, QA 2 (Alt+4)", with the
-  // open comments on its captures, QA reports and hand-off (comments): "… QA 2 · 3 comments (Alt+4)".
+  // QA report or a hand-off) and titles its button: "QA (Alt+4)" over "9 captures, QA 2", with the
+  // open comments on its captures, QA reports and hand-off (comments): "… QA 2 · 3 comments".
   function toolOf(listing, comments = 0) {
-    if (!listing) return { on: false, n: 0, title: `Artifacts (${SHORTCUT})` };
+    if (!listing) return { on: false, n: 0, title: `QA (${SHORTCUT})` };
     const n = list(listing.artifacts).length, reports = list(listing.reports).map(r => +r.round || 0);
     const on = n > 0 || reports.length > 0 || !!listing.handoff;
     const from = reports.length ? `QA ${Math.max(...reports)}` : listing.handoff ? 'from the hand-off' : '';
     const what = [plural(n, 'capture') + (listing.more ? '+' : ''), from].filter(Boolean).join(', ') + (comments > 0 ? ` · ${plural(comments, 'comment')}` : '');
-    return { on, n, title: on ? `Artifacts: ${what} (${SHORTCUT})` : `Artifacts (${SHORTCUT})` };
+    return { on, n, title: on ? `QA (${SHORTCUT})\n${what}` : `QA (${SHORTCUT})` };
   }
 
   // ---- the folders
@@ -766,12 +798,266 @@ const artifactsutil = (() => {
     return '';
   }
 
+  // ---- the QA stage (FB05 live, FB06 evidence)
+
+  // acceptanceStateOf reads a criteria row's verdict cell as the stage shows it: pass, partial, fail,
+  // unverified, running (being checked), waits (for an env or a sign-in), open (no verdict yet) or
+  // other: a verdict in a word of the report's own (BLOCKED, SKIPPED), which shows as itself (word)
+  // and is a verdict given, not one awaited.
+  function acceptanceStateOf(cell) {
+    const s = plainCell(cell), l = s.toLowerCase();
+    if (!s) return { state: 'open', text: 'not yet' };
+    for (const v of ['pass', 'partial', 'fail', 'unverified']) if (l.startsWith(v)) return { state: v, text: s.replace(/\*\*/g, '') };
+    if (/\bwait/.test(l)) return { state: 'waits', text: s };
+    if (/running|checking|in progress|testing/.test(l)) return { state: 'running', text: s };
+    if (/^(tbd|todo|pending|not yet|n\/a|-+|—|\?)(\s|$)/.test(l)) return { state: 'open', text: s };
+    return { state: 'other', text: s, word: (/^[a-z][a-z-]*(?: [a-z-]+)?/.exec(l.replace(/\*/g, '')) || [l])[0].slice(0, 16) };
+  }
+
+  // runStateOf is a QA run's state for the pane's head (A2-36): the report's own Verdict line decides
+  // once it gives one, wherever the report says it (a report with a verdict is finished, whatever
+  // words its rows use and whatever its shape; "running" is not one), else a report that says when
+  // it finished is finished, else the run is live while the listing says so, else its rows decide,
+  // and a report with neither rows nor a verdict is "Finished". {live, status, tone, tally}: tally
+  // is the line beside the bar, "11 of 12 pass · 1 blocked", naming only what is not a pass.
+  // A dropped row (a verdict of the report's own words that the Ticket's rule reads as dropped:
+  // ticketpaneutil.DROPPED, the same rule) is out of the total. With split (ticketpaneutil.runSplit,
+  // known) the tally counts the Ticket's criteria and names the rest: "12 of 12 pass · 1 dropped ·
+  // 3 not in this run · 6 of 6 checks pass" (tallyTip the ids not in the run); the status still reads
+  // every row, so a failing check fails the run.
+  const WAITING = { running: 'checking', waits: 'waits for env', open: 'not yet', unverified: 'unverified', partial: 'partial', fail: 'fail' };
+  const DROPPED = /^\s*(?:dropped|descoped|de-scoped|out of scope|removed|n\/a)\b/i;
+  const dropped = r => !!r && r.state === 'other' && DROPPED.test(str(r.text));
+  const UNFINISHED = /^\s*$|running|in progress|checking|testing|pending|\bwait|tbd|not yet/i; // a Verdict line that is not one yet
+  function tallyOf(rows) {
+    const rs = list(rows).filter(r => !dropped(r)), pass = rs.filter(r => r.state === 'pass').length, rest = new Map();
+    for (const r of rs) if (r.state !== 'pass') { const w = r.state === 'other' ? r.word || 'other' : WAITING[r.state] || r.state; rest.set(w, (rest.get(w) || 0) + 1); }
+    return { n: rs.length, pass, dropped: list(rows).length - rs.length, rest: [...rest].map(([w, k]) => `${k} ${w}`) };
+  }
+  function runStateOf({ rows = [], live = null, q = null, split = null } = {}) {
+    const all = list(rows), rs = all.filter(r => !dropped(r)), n = rs.length, count = st => rs.filter(r => r.state === st).length, pass = count('pass'), fails = count('fail') + count('partial');
+    // a report whose every row has a verdict Workbench knows is written: the head, the bar and the tally then read
+    // the report's rows, and a live counter left from before it ("20 of 21" over 31 rows) is dropped
+    const settled = n > 0 && rs.every(r => ['pass', 'partial', 'fail', 'unverified'].includes(r.state));
+    const told = !!q && (q.said !== undefined ? q.said : q.ok) && !(q.verdict && q.verdict.verdict === OTHER && UNFINISHED.test(q.verdict.text || ''));
+    const done = settled || told || !!(q && q.ended), on = !done && live ? live : null;
+    let tally = '', tallyTip = '';
+    if (split && split.known) {
+      const c = tallyOf(split.criteria), k = tallyOf(split.checks), m = list(split.missing);
+      tally = [c.n ? `${c.pass} of ${c.n} pass` : '', ...c.rest, c.dropped ? `${c.dropped} dropped` : '', m.length ? `${m.length} not in this run` : '', k.n ? `${k.pass} of ${k.n} checks pass` : ''].filter(Boolean).join(' · ');
+      tallyTip = m.length ? `Not in this run: ${m.join(', ')}` : '';
+    } else {
+      const t = tallyOf(all);
+      tally = t.n || t.dropped ? [`${t.pass} of ${t.n} pass`, ...t.rest, t.dropped ? `${t.dropped} dropped` : ''].filter(Boolean).join(' · ') : '';
+    }
+    const tip = tallyTip ? { tallyTip } : {};
+    if (on) return { live: on, status: `Running · ${on.checked} of ${on.total}`, tone: 'prog', tally, ...tip };
+    const v = told ? q.verdict : null, word = v ? (v.verdict === 'other' ? v.text : v.verdict) : q && (q.ended || !n) ? 'finished' : !n ? '' : fails ? 'fail' : pass === n ? 'pass' : 'unverified';
+    return { live: null, status: word ? word[0].toUpperCase() + word.slice(1).toLowerCase() : '', tone: /^fail/i.test(word) ? 'fail' : /^pass/i.test(word) ? 'done' : '', tally, ...tip };
+  }
+
+  // cropSource is what a comment's crop in the rail shows: a still capture as it was commented on,
+  // plain (its spot marked by the pane's own pin: the annotated copy's ring is for the agent, Z6-25),
+  // else the annotated copy, the one thing left of what it was left on. {url, plain}; url '' for none.
+  function cropSource(media, capture, status) {
+    const plain = !!capture && !capture.gone && capture.kind === 'image' && status !== 'outdated' && !!capture.url;
+    return { url: plain ? capture.url : String((media && media.annotatedUrl) || ''), plain };
+  }
+
+  // critTitle is the words a criterion's row shows: the first of candidates that says something (the
+  // report's own words, the ticket's words for it, its QA note), a note cut to its first sentence;
+  // '' when none does, for the row to say so rather than stand blank (Z6-04).
+  function critTitle(candidates) {
+    for (const c of list(candidates)) {
+      const t = str(c).replace(/\s+/g, ' ').trim();
+      if (t) return (/^(.+?[.!?])(?:\s|$)/.exec(t) || [t, t])[1];
+    }
+    return '';
+  }
+
+  // inlineCode is a line of a report with its `code` spans as <code>, the rest escaped by esc.
+  const inlineCode = (text, esc) => str(text).split(/(`[^`\n]+`)/).map(p => (/^`[^`]+`$/.test(p) ? `<code>${esc(p.slice(1, -1))}</code>` : esc(p))).join('');
+  // uncitedOf are the captures of the run shown that no criterion cites, in the list's order: a
+  // capture of an older run is that run's (the run picker lists it), not something this run left out.
+  // of is roundsOf's capture → run id; run is the run shown ('' while there is no report: every
+  // capture then is the hand-off's).
+  // idWidth is the criteria list's id column in characters: its longest id ("R-01", or a word such
+  // as "Keep-green"), no less than ID_MIN and no more than ID_MAX, past which an id is cut.
+  const ID_MIN = 4, ID_MAX = 16;
+  const idWidth = ids => Math.min(ID_MAX, Math.max(ID_MIN, ...list(ids).map(id => String(id == null ? '' : id).length)));
+  const uncitedOf = (order, cited, of, run) => list(order).filter(n => !cited.has(n) && (!run || !of || !of.has(n) || of.get(n) === run || of.get(n) === SINCE));
+
+  // acceptanceOf is the rows of a report's criteria tables as the stage's acceptance table shows them:
+  // [{id, title, state, text, evidence}].
+  function acceptanceOf(markdown, names = [], key = '') {
+    const out = [];
+    for (const t of tablesOf(markdown)) {
+      const cols = criteriaColumns(t.head);
+      if (!cols) continue;
+      for (const cells of t.rows) {
+        const c = criterionOf(cells, cols, names, key);
+        if (c) out.push({ id: c.id, title: c.title, ...acceptanceStateOf(cells[cols.verdict]), evidence: c.evidence, captures: list(c.captures) });
+      }
+    }
+    return out;
+  }
+
+  // runOf is what the listing says of QA run n beyond its report: {run, env, live: {checked, total}|null}.
+  function runOf(listing, n) {
+    const r = list(listing && listing.runs).find(x => x && +x.run === +n);
+    return { run: +n, env: r ? str(r.env) : '', live: r && r.live ? { checked: +r.live.checked || 0, total: +r.live.total || 0 } : null };
+  }
+
+  const str = v => (v == null ? '' : String(v));
+
+  // staleOf says a QA run is older than the code (a3-31): a round asking for changes reached the
+  // agent, or was answered by it, after the run's report was written (modified). It answers the
+  // newest such round, {round, at}, or null while the run is as new as the code Workbench knows of.
+  function staleOf(modified, rounds) {
+    const ran = Date.parse(str(modified)) || 0;
+    if (!ran) return null;
+    const when = r => Math.max(Date.parse(str(r.outcome && r.outcome.at)) || 0, Date.parse(str(r.deliveredAt)) || 0);
+    const later = list(rounds).filter(r => r && r.verdict !== 'approved' && when(r) > ran);
+    return later.length ? { round: later[later.length - 1].n, at: when(later[later.length - 1]) } : null;
+  }
+  // RERUN_QA is what Run QA again puts in the message box for the user to send.
+  const rerunText = key => `Run QA again on the current code of ${key}: the last run is older than the changes since.`;
+
+  // qaStageOf is the head of the QA stage: the newest run, its env and whether it is live, the title
+  // and the line beside it, and the chips that filter the gallery by run.
+  function qaStageOf(listing) {
+    const l = listing || {}, arts = list(l.artifacts), reports = list(l.reports).filter(r => r && +r.round > 0).sort((a, b) => b.round - a.round);
+    const videos = arts.filter(a => a.kind === 'video').length;
+    if (!reports.length) return { run: 0, env: '', live: null, title: 'QA evidence', sub: `${plural(arts.length, 'capture')} · no QA report yet`, chips: [] };
+    const n = +reports[0].round, run = runOf(l, n), prev = reports[1] ? runOf(l, reports[1].round) : null;
+    const on = run.env ? ` · on ${run.env}` : '';
+    const chips = [{ round: `qa-${n}`, label: `QA run ${n}` }];
+    if (prev) chips.push({ round: `qa-${prev.run}`, label: `QA run ${prev.run}${prev.env && prev.env !== run.env ? ` · ${prev.env}` : ''}` });
+    chips.push({ round: '', label: 'All' });
+    if (run.live) {
+      return { run: n, env: run.env, live: run.live, title: `QA run ${n}${on}`, chips,
+        sub: `QA agent running · ${run.live.checked} of ${run.live.total} criteria checked` };
+    }
+    const lo = +reports[reports.length - 1].round;
+    const parts = [`QA run${lo === n ? '' : 's'} ${lo === n ? n : `${lo}–${n}`}`, plural(arts.length, 'capture')];
+    if (videos) parts.push(plural(videos, 'video'));
+    parts.push(plural(reports.length, 'report'));
+    return { run: n, env: run.env, live: null, title: 'QA evidence', sub: parts.join(' · '), chips };
+  }
+
+  // ---- the evidence side of the maximized QA pane (FB06): the capture picked and the newest report
+
+  // clock is a time in a video as the pins show it: "0:42", "1:02:05".
+  function clock(s) {
+    const t = Math.max(0, Math.floor(+s || 0)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = String(t % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  }
+
+  // evidencePick is the capture the evidence side shows: the one selected while the gallery shows it,
+  // else the first video it shows, else its first capture; '' for none. kinds maps a name to its kind.
+  function evidencePick(order, sel, kinds) {
+    const names = list(order);
+    if (sel && names.includes(sel)) return sel;
+    return names.find(n => kinds.get(n) === 'video') || names[0] || '';
+  }
+
+  // videoMarks places the pins of a video's comments on its timeline: [{n, st, time, at (0..1, null
+  // while the length is not known), clock, text}], in time order; a comment with no time is at 0.
+  function videoMarks(pins, length = 0) {
+    return list(pins).map(p => {
+      const time = Math.max(0, +(p.c && p.c.media && p.c.media.time) || 0);
+      return { n: p.n, st: p.st, time, at: length > 0 ? Math.min(1, time / length) : null, clock: clock(time), text: str(p.c && p.c.body).trim() };
+    }).sort((a, b) => a.time - b.time || a.n - b.n);
+  }
+
+  // reportTitle names the report beside the evidence: "Report · QA run 10", or "Report · hand-off".
+  const reportTitle = run => (+run > 0 ? `Report · QA run ${+run}` : 'Report · hand-off');
+
+  // signInRows are the criteria of a live run that wait for a real sign-in or an env.
+  const signInRows = rows => list(rows).filter(r => r.state === 'waits');
+
+  // ---- the QA pane's Report as fold lines, its head chip and the viewer's tool row (D39)
+
+  // independentOf says whether a QA report was written by a worker that wrote none of the code: one
+  // with a Worker line, unless that line names the builder; a live run's report not yet written is
+  // the QA worker's too (live). A hand-off never is.
+  const BUILDER = /\b(builder|implementer|implementor|author of the (?:code|change)|same (?:session|agent|worker))\b/i;
+  const independentOf = (q, { live = false } = {}) => (q && q.ok !== false && str(q.worker).trim() ? !BUILDER.test(q.worker) : !!live);
+
+  // tookMs is the time between two of a report's stamps ("2026-10-20 22:05 UTC") in milliseconds,
+  // which the pane words as every pane does (paneutil.took: "took 29m"); -1 when either does not
+  // read or they run backwards.
+  function tookMs(started, finished) {
+    const at = s => Date.parse(str(s).trim().replace(/\s*UTC$/i, 'Z').replace(/^(\d{4}-\d{2}-\d{2})\s+/, '$1T'));
+    const ms = at(finished) - at(started);
+    return Number.isFinite(ms) && ms >= 0 ? ms : -1;
+  }
+
+  // foldKey is a report section's key, by which its fold is found and remembered: its title in
+  // lower case, anything but letters and digits a dash.
+  const foldKey = title => str(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'section';
+
+  // foldMeta is the dim line of a report section's fold: its criteria by verdict ("4 · all pass",
+  // "4 · 1 fail"), else the count of its rows or items, else its first words; a section saying None
+  // counts 0, one that is only captures counts them. f: {criteria: [state…], rows, items, captures, text}.
+  const FOLD_WORDS = 64;
+  function foldMeta(f = {}) {
+    const crit = list(f.criteria);
+    if (crit.length) {
+      const fails = crit.filter(s => s === 'fail' || s === 'partial').length, pass = crit.filter(s => s === 'pass').length;
+      return `${crit.length} · ${fails ? `${fails} fail` : pass === crit.length ? 'all pass' : `${pass} pass`}`;
+    }
+    const text = str(f.text).replace(/\s+/g, ' ').trim();
+    if (/^none\.?$/i.test(text)) return '0';
+    if (+f.rows > 0) return String(+f.rows);
+    if (!text && +f.captures > 0) return String(+f.captures);
+    if (+f.items > 0 && !(+f.items === 1 && text.length <= FOLD_WORDS)) return String(+f.items);
+    return text.length > FOLD_WORDS ? text.slice(0, FOLD_WORDS).replace(/\s+\S*$/, '') + '…' : text;
+  }
+
+  // foldsOpen are the sections of a report open as it first shows: the first that says something,
+  // and every one with a failed criterion or a finding. sections: [{key, empty, fails, findings}].
+  function foldsOpen(sections) {
+    const all = list(sections), first = all.find(s => !s.empty);
+    return all.filter(s => s === first || +s.fails > 0 || +s.findings > 0).map(s => s.key);
+  }
+
+  // toolSplit says which tools of a row leave it for its ⋯ when the row is room px wide: none while
+  // they all fit; else the last of order go first (order: ids from the first to give way to the
+  // last), until the rest fit beside the ⋯ (always there). items: [{id, w}], gap between them.
+  function toolSplit(items, room, { gap = 0, order = [] } = {}) {
+    const all = list(items), total = xs => xs.reduce((s, x) => s + (+x.w || 0), 0) + Math.max(0, xs.length - 1) * gap;
+    const out = [];
+    let kept = all.slice();
+    for (const id of order) {
+      if (total(kept) <= room + 0.5) break;
+      if (!kept.some(x => x.id === id)) continue;
+      kept = kept.filter(x => x.id !== id);
+      out.push(id);
+    }
+    return out;
+  }
+
+
+  // summaryLine is the pane's collapsed line (pa-scale, D43): the run, how many of its criteria pass
+  // and the verdict word, "QA 2 · 4/4 pass" (running while live, the report's own verdict once it
+  // has one, else fail with a failure, else open); the
+  // run alone without criteria, '' without a run. At most 24 chars.
+  function summaryLine({ run = '', pass = 0, fail = 0, total = 0, live = false, verdict = '' } = {}) {
+    if (!run) return '';
+    if (!total) return String(run).slice(0, 24);
+    const word = live ? 'running' : verdict ? String(verdict).toLowerCase() : fail ? 'fail' : pass === total ? 'pass' : 'open';
+    const line = `${run} · ${pass}/${total} ${word}`;
+    return line.length > 24 ? line.slice(0, 23) + '…' : line;
+  }
+
   return {
+    critTitle, cropSource, independentOf, tookMs, foldKey, foldMeta, foldsOpen, toolSplit,
+    acceptanceStateOf, acceptanceOf, runOf, qaStageOf, staleOf, rerunText, signInRows, PAIRS, clock, evidencePick, videoMarks, reportTitle,
     SHORTCUT, KINDS, OTHER, SINCE, INITIAL, GONE, POINT_DRAG, THUMB_EDGES, DEFAULT_FILTERS, prefixesOf, parseName, typeLabel, stamp, refsIn, notesOf, tablesOf,
-    criteriaColumns, verdictOf, criterionOf, criteriaOf, summaryOf, parseQAReport, sectionsOf, citesOf, sectionOrder, roundsOf, cleanFilters, filtered,
+    criteriaColumns, verdictOf, criterionOf, criteriaOf, summaryOf, parseQAReport, sectionsOf, citesOf, sectionOrder, roundsOf, runCounts, cleanFilters, filtered,
     galleryOf, regionOf, movedRegion, pinsOf, plainDiagram, videoLength, toolOf, savedIn, sharedFolders, shortPath, goneFrom, SKIPPED_WHY, skippedTip,
-    gifDelays, frameAt, frameStart, thumbEdge, paneKey, lbKey,
-  };
+    gifDelays, frameAt, frameStart, thumbEdge, paneKey, lbKey, summaryLine, runStateOf, DROPPED, uncitedOf, idWidth, inlineCode };
 })();
 
 if (typeof module !== 'undefined') module.exports = artifactsutil;

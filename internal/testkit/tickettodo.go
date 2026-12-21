@@ -9,7 +9,8 @@ import (
 // StandInTodo plays the ticket CLI for Back to To Do, logging and refusing overlaps as StandInTicket
 // does. clean KEY --reset removes KEY's space, unless .refuse-KEY lists what blocks it (which its dry
 // run lists under "but is blocked by:", and only --force gets past) or .fail-KEY makes it fail with
-// what that holds; while .slow exists it sleeps for the seconds in it first. set fails while
+// what that holds; while .slow exists it sleeps for the seconds in it first, and a call HoldCLI holds
+// waits, logged, until the test lets it go. set fails while
 // .refuse-set exists and refuses status todo while KEY's space exists, as the CLI does; archive fails
 // while .refuse-archive exists.
 const StandInTodo = `#!/bin/sh
@@ -17,6 +18,7 @@ dir=@DIR@ log=@LOG@ spaces=@SPACES@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
 rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
+` + holdCall + `
 case "$1" in
 clean)
 	if [ -e "$dir/.slow" ]; then sleep "$(cat "$dir/.slow")"; fi

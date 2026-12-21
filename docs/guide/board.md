@@ -51,7 +51,7 @@ Review it and send your comments back as rounds: [Reviewing changes](review.md).
 
 ## 5. Approve it
 
-1. Press **Commit & Open Draft PRs…** on the hand-off, or approve in Submit Review.
+1. Press **Commit & open draft PRs…** on the hand-off, or approve in Submit Review.
 2. The session commits and opens draft PRs; the card moves to PR open.
 3. Follow the PRs in the **PRs** tab: their CI, reviews and merge state. **Get PR feedback** lists their reviewers' threads, and **Send to agent…** sends them back as a round.
 

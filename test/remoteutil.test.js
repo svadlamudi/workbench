@@ -37,6 +37,15 @@ test('the menu heads with the state, its starts and its last exit', () => {
   assert.strictEqual(lines[2], 'Last exit: 0');
 });
 
+test('the menu says the permission mode the server runs in and where it comes from', () => {
+  const st = (permissionMode, modeSource) => ({ enabled: true, running: true, dir: '/w', sessions: 0, permissionMode, modeSource });
+  assert.strictEqual(u.modeLine(st('plan', 'settings')), 'Permission mode: plan · from Settings › Agent permissions');
+  assert.strictEqual(u.modeLine(st('default', 'args')), 'Permission mode: default · set by remote_control.args in the config');
+  assert.strictEqual(u.modeLine(st('auto', 'default')), 'Permission mode: auto · Workbench\'s default, as Settings › Agent permissions has none');
+  assert.strictEqual(u.modeLine(st('', '')), '', 'an older server says none');
+  assert.deepStrictEqual(u.headLines(st('plan', 'settings'), NOW), ['Remote Control is running in /w', 'Permission mode: plan · from Settings › Agent permissions']);
+});
+
 test('a restart warns of the sessions it ends', () => {
   assert.deepStrictEqual(u.restartQuestion({ sessions: 3 }),
     { title: 'Restart Remote Control?', text: 'It ends the 3 sessions running through it, here and on claude.ai/code.', ok: 'Restart', danger: true });
@@ -48,4 +57,11 @@ test('the status bar has the item, and the page loads its scripts after the term
   assert.match(html, /<button id="sbRemote" class="sb-remote hidden"><\/button>/);
   const at = name => html.indexOf(`src="${name}"`);
   assert.ok(at('terminal.js') > 0 && at('remoteutil.js') > at('terminal.js') && at('remote.js') > at('remoteutil.js'));
+});
+
+test('a change of mode waiting for the remote session in use says so under the mode', () => {
+  const st = { enabled: true, running: true, dir: '/w', sessions: 1, permissionMode: 'auto', modeSource: 'settings', pendingMode: 'plan' };
+  assert.strictEqual(u.pendingLine(st), 'Restarts with plan when the remote session ends');
+  assert.deepStrictEqual(u.headLines(st, NOW).slice(1, 3), ['Permission mode: auto · from Settings › Agent permissions', 'Restarts with plan when the remote session ends']);
+  assert.strictEqual(u.pendingLine({ ...st, pendingMode: '' }), '', 'none waits: no line');
 });

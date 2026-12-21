@@ -289,7 +289,7 @@ test('while a box of its dialog uploads, Enter that would send the dialog waits,
   assert.strictEqual(u.sendsText(key('Enter', 'TEXTAREA', { metaKey: true, isComposing: true })), false, 'an IME composing');
   assert.strictEqual(u.sendsText(key('a', 'INPUT', { metaKey: true })), false);
   assert.match(u.HOLDS, /\.modal/);
-  for (const sel of ['.ok', '[data-c="save"]', '[data-td="note-save"]']) assert.ok(u.SENDS.split(', ').includes(sel), sel);
+  for (const sel of ['.ok', '[data-c="save"]']) assert.ok(u.SENDS.split(', ').includes(sel), sel);
 });
 
 test('a composer\'s chips upload at once, eight at most, and hand over the uploaded ones', async () => {
@@ -309,8 +309,11 @@ test('a composer\'s chips upload at once, eight at most, and hand over the uploa
   ups[1].reject(new Error('the server did not answer'));
   await added;
   assert.ok(!c.busy());
-  assert.deepStrictEqual(c.ready(), [{ path: kept(1).path, url: kept(1).url, type: 'image/png' }]);
+  assert.deepStrictEqual(c.ready(), [{ path: kept(1).path, url: kept(1).url, type: 'image/png', name: 'a.png' }], 'with the name its file was attached under');
+  assert.deepStrictEqual([u.imageNames(c.ready()), u.imageNames([{ path: '/p/x.png' }]), u.imageNames([{ path: '/p/x.png', name: 'image' }])], [{ [kept(1).path]: 'a.png' }, null, null]);
   assert.deepStrictEqual(warned, ['Cannot attach b.png: the server did not answer']);
+  assert.strictEqual(u.chipTip({ ...c.items()[0], size: 78848 }), 'a.png · 77 KB', 'an uploaded chip keeps the name its file came with, not the name the server keeps it under');
+  assert.strictEqual(c.items()[0].name, 'a.png');
   assert.deepStrictEqual(released, ['blob:b.png'], 'the failed one\'s thumbnail let go');
 
   // another chat's list, which an upload of the first still ends in
@@ -340,7 +343,7 @@ test('a composer\'s chips upload at once, eight at most, and hand over the uploa
   c.drop(mine[0].id);
   const out = c.take();
   assert.strictEqual(out.length, 6);
-  assert.ok(out.every(im => Object.keys(im).join() === 'path,url,type'));
+  assert.ok(out.every(im => ['path,url,type', 'path,url,type,name'].includes(Object.keys(im).join())), 'a question\'s image: where it is, and the name it was attached with when it had one');
   assert.strictEqual(mine.length, 0);
   assert.ok(released.includes('blob:n1.png'), 'the thumbnails of the images handed over let go');
 });
@@ -387,4 +390,21 @@ test('the images a text names go with it as a question\'s: the folder\'s first e
   const stuck = await u.questionImages(u.markdownImage(huge.path), { ...deps, fit: async f => f });
   assert.deepStrictEqual(stuck, []);
   assert.deepStrictEqual(warned, ['Image 1 cannot go with the question: it is 9.0 MiB, over the 3.75 MiB an image may be']);
+});
+
+test('fileTip: an image shown from its file says the file and, once known, its size, never its folder', () => {
+  assert.deepStrictEqual([u.fileTip('/srv/docs/attachments/2026-01-01/ab.png'), u.fileTip('/srv/docs/attachments/2026-01-01/ab.png', 78848), u.fileTip('')], ['ab.png', 'ab.png · 77 KB', 'image']);
+  assert.strictEqual(u.fileTip('export-dialog.png', 14336), 'export-dialog.png · 14 KB', 'the name an image was attached with, once a question keeps it');
+});
+
+test('chipTip: a chip says its file and size, never the server path', () => {
+  const cases = [
+    [{ name: 'shot.png', size: 78848, path: '/srv/docs/attachments/2026-01-01/ab.png', state: 'ok' }, 'shot.png · 77 KB'],
+    [{ name: 'big.png', size: 3 << 20, state: 'ok' }, 'big.png · 3.0 MB'],
+    [{ name: 'tiny.png', size: 1, state: 'ok' }, 'tiny.png · 1 byte'],
+    [{ name: 'shot.png', state: 'busy' }, 'Uploading shot.png…'],
+    [{ path: '/srv/docs/attachments/x.png', state: 'ok' }, 'image'],
+    [null, 'image'],
+  ];
+  for (const [it, want] of cases) assert.strictEqual(u.chipTip(it), want, JSON.stringify(it));
 });

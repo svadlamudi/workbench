@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/config"
 	gitpkg "github.com/svadlamudi/workbench/internal/git"
 	lsppkg "github.com/svadlamudi/workbench/internal/lsp"
+	"github.com/svadlamudi/workbench/internal/memo"
 )
 
 const (
@@ -65,6 +67,9 @@ type Project struct {
 	usedMu   sync.Mutex
 	used     time.Time
 	Git      map[string]gitInfo `json:"-"` // rel dir of each repo root ("" = project root)
+	flightMu sync.Mutex
+	flights  map[string]*changesFlight // SharedChanges's reads, by base
+	kept     memo.Memo[repoPart]       // each repo's part of a change set, by what it was read from (keptRepoChanges)
 }
 
 func NewProject(cfg *config.ProjectConfig, srv *Server) *Project {
@@ -284,10 +289,11 @@ func (p *Project) notifyChanges(old, cur map[string]lsppkg.FileStat) {
 	}
 }
 
-// gitStatus returns the checked-out branch and whether tracked files have changes, git's hooks off
-// (GitNoHooks): a status that refreshes the index runs post-index-change.
+// gitStatus returns the checked-out branch and whether tracked files have changes, with no optional
+// locks, so that indexing never holds index.lock against the user's own git commands, and git's
+// hooks off (GitNoHooks): a status that refreshes the index runs post-index-change.
 func gitStatus(dir string) gitInfo {
-	out, err := exec.Command("git", "-c", gitpkg.GitNoHooks, "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no").Output()
+	out, err := exec.Command("git", "--no-optional-locks", "-c", gitpkg.GitNoHooks, "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no").Output()
 	if err != nil {
 		return gitInfo{Branch: GitBranch(dir)}
 	}
@@ -535,42 +541,200 @@ func (p *Project) Changes(base string) *gitpkg.ProjectChanges {
 	p.Mu.RUnlock()
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Path < repos[j].Path }) // the root repo ("") first, so it names the base
 	pc := &gitpkg.ProjectChanges{Files: []*gitpkg.FileDiff{}, Repos: repos, Deleted: []gitpkg.DeletedFile{}}
+	// the repos are read at once, as many as there are up to changesWorkers; each fills its own slot,
+	// merged in order
+	found := make([]*repoFound, len(repos))
+	sem := make(chan struct{}, max(1, min(len(repos), changesWorkers)))
+	var wg sync.WaitGroup
 	for i := range repos {
-		repo := &repos[i]
-		dir := filepath.Join(p.Cfg.Path, repo.Path)
-		repo.Branch = GitBranch(dir)
 		rbase, rlabel := base, label
-		if nb, ok := named[repo.Path]; ok {
+		if nb, ok := named[repos[i].Path]; ok {
 			rbase, rlabel = nb.Base, nb.Label
 		}
-		rc := gitpkg.GitRepoChanges(dir, rbase)
-		if rc == nil {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			found[i] = p.keptRepoChanges(&repos[i], rbase, rlabel)
+		}()
+	}
+	wg.Wait()
+	for i := range repos {
+		f := found[i]
+		if f == nil {
 			continue
 		}
-		repo.Base, repo.Commit = rc.Base, rc.Commit
-		if rlabel != "" && rc.Base == rbase {
-			repo.Base = rlabel
-		}
-		fork := rc.Commit
-		if rbase != "" {
-			fork, _ = gitpkg.GitBase(dir, "")
-		}
-		repo.Ahead = gitpkg.CommitsSince(dir, fork)
 		if pc.Base == "" {
-			pc.Base = repo.Base
+			pc.Base = repos[i].Base
 		}
-		for frel, d := range rc.Files {
-			d.Repo = repo.Path
-			d.Rel = filepath.Join(repo.Path, frel)
-			d.Path = filepath.Join(p.Cfg.Path, d.Rel)
-			pc.Files = append(pc.Files, d)
-		}
-		for _, frel := range rc.Deleted {
-			rel := filepath.Join(repo.Path, frel)
-			pc.Deleted = append(pc.Deleted, gitpkg.DeletedFile{Repo: repo.Path, Rel: rel, Path: filepath.Join(p.Cfg.Path, rel)})
-		}
+		pc.Files = append(pc.Files, f.files...)
+		pc.Deleted = append(pc.Deleted, f.deleted...)
 	}
 	sort.Slice(pc.Files, func(i, j int) bool { return pc.Files[i].Rel < pc.Files[j].Rel })
 	sort.Slice(pc.Deleted, func(i, j int) bool { return pc.Deleted[i].Rel < pc.Deleted[j].Rel })
 	return pc
+}
+
+// changesWorkers is how many repos Changes reads at once: a review space holds 7 or 8, read in one
+// wave (perf-r21 item 5: 6 took two), and each read is a few git processes walking that repo's tree.
+const changesWorkers = 8
+
+// repoFound is one repo's part of a change set: its files and its deleted files, with paths in the
+// project.
+type repoFound struct {
+	files   []*gitpkg.FileDiff
+	deleted []gitpkg.DeletedFile
+}
+
+// repoChanges reads one repo of the project against base, filling in repo's branch, base and
+// commits ahead; nil when it has nothing to diff against (no commit yet).
+func (p *Project) repoChanges(repo *gitpkg.RepoInfo, base, label string) *repoFound {
+	dir := filepath.Join(p.Cfg.Path, repo.Path)
+	repo.Branch = GitBranch(dir)
+	rc := gitpkg.GitRepoChanges(dir, base)
+	if rc == nil {
+		return nil
+	}
+	repo.Base, repo.Commit = rc.Base, rc.Commit
+	if label != "" && rc.Base == base {
+		repo.Base = label
+	}
+	fork := rc.Commit
+	if base != "" {
+		fork, _ = gitpkg.GitBase(dir, "")
+	}
+	repo.Ahead = gitpkg.CommitsSince(dir, fork)
+	f := &repoFound{}
+	for frel, d := range rc.Files {
+		d.Repo = repo.Path
+		d.Rel = filepath.Join(repo.Path, frel)
+		d.Path = filepath.Join(p.Cfg.Path, d.Rel)
+		f.files = append(f.files, d)
+	}
+	for _, frel := range rc.Deleted {
+		rel := filepath.Join(repo.Path, frel)
+		f.deleted = append(f.deleted, gitpkg.DeletedFile{Repo: repo.Path, Rel: rel, Path: filepath.Join(p.Cfg.Path, rel)})
+	}
+	return f
+}
+
+// repoPart is one repo's part of a change set as read at one state of the repo: the repo as the read
+// filled it in (branch, base, fork commit, commits ahead) and its files.
+type repoPart struct {
+	repo  gitpkg.RepoInfo
+	found *repoFound
+}
+
+// keptRepoChanges is repoChanges kept by what its answer depends on: the repo, the base and label
+// asked, and the repo's state (gitpkg.RepoStamp: its refs, HEAD, and the work tree as git status
+// lists it). A later call at the same state gets the kept part, or joins the read out for it; a
+// state that moved forgets the part read at the old one. A repo git cannot stamp is read each time.
+func (p *Project) keptRepoChanges(repo *gitpkg.RepoInfo, base, label string) *repoFound {
+	dir := filepath.Join(p.Cfg.Path, repo.Path)
+	stamp, err := gitpkg.RepoStamp(context.Background(), dir)
+	if err != nil {
+		return p.repoChanges(repo, base, label)
+	}
+	of := repo.Path + "\x00" + base + "\x00" + label + "\x00"
+	p.kept.Forget(func(k string) bool { return strings.HasPrefix(k, of) && k != of+stamp })
+	asked := *repo
+	part, _ := p.kept.Do(of+stamp, func() (repoPart, error) {
+		r := asked
+		return repoPart{repo: r, found: p.repoChanges(&r, base, label)}, nil
+	})
+	repo.Branch, repo.Base, repo.Commit, repo.Ahead = part.repo.Branch, part.repo.Base, part.repo.Commit, part.repo.Ahead
+	return part.found.copied()
+}
+
+// copied is a copy of f whose file entries a caller may change without changing the kept part.
+func (f *repoFound) copied() *repoFound {
+	if f == nil {
+		return nil
+	}
+	c := &repoFound{files: make([]*gitpkg.FileDiff, len(f.files)), deleted: append([]gitpkg.DeletedFile(nil), f.deleted...)}
+	for i, d := range f.files {
+		dd := *d
+		c.files[i] = &dd
+	}
+	return c
+}
+
+// PrefetchChanges starts SharedChanges's read of base unless one is out, for the rail's hover or
+// press (POST /api/changes/prefetch): the switch that follows finds each repo's part kept, or waits
+// on the read already out. It returns at once; done, when not nil, is told as the read ends.
+func (p *Project) PrefetchChanges(base string, done func()) {
+	p.flightMu.Lock()
+	busy := p.flights[base] != nil
+	p.flightMu.Unlock()
+	if busy {
+		if done != nil {
+			done()
+		}
+		return
+	}
+	go func() {
+		if done != nil {
+			defer done()
+		}
+		WaitFirstIndex(context.Background(), p, ChangesIndexWait)
+		p.SharedChanges(base)
+	}()
+}
+
+// SharedChanges is Changes for GET /api/changes: identical calls share one read, and no caller gets
+// a read that started before it asked. A call while a read of the same base is out waits for the next
+// read, which starts as that one ends and which every call in the meantime shares: at most one read
+// out and one waiting per base, however many ask. Each repo's part is kept by the repo's state
+// (keptRepoChanges), so a read of a repo that has not moved since costs its stamp: two git processes.
+func (p *Project) SharedChanges(base string) *gitpkg.ProjectChanges {
+	p.flightMu.Lock()
+	if p.flights == nil {
+		p.flights = map[string]*changesFlight{}
+	}
+	f := p.flights[base]
+	if f == nil {
+		f = &changesFlight{}
+		p.flights[base] = f
+	}
+	if f.running == nil {
+		c := &changesCall{done: make(chan struct{})}
+		f.running = c
+		p.flightMu.Unlock()
+		p.runChanges(base, f, c)
+		return c.pc
+	}
+	if f.next == nil {
+		f.next = &changesCall{done: make(chan struct{})}
+	}
+	c := f.next
+	p.flightMu.Unlock()
+	<-c.done
+	return c.pc
+}
+
+// changesFlight is a base's read out and the one waiting to start after it.
+type changesFlight struct{ running, next *changesCall }
+
+// changesCall is one read of the changes, shared by every caller of it: done closes once pc is set.
+type changesCall struct {
+	done chan struct{}
+	pc   *gitpkg.ProjectChanges
+}
+
+// runChanges does the read c, then starts the next one if a caller is waiting for it.
+func (p *Project) runChanges(base string, f *changesFlight, c *changesCall) {
+	defer func() {
+		close(c.done)
+		p.flightMu.Lock()
+		next := f.next
+		f.running, f.next = next, nil
+		if next == nil {
+			delete(p.flights, base)
+		}
+		p.flightMu.Unlock()
+		if next != nil {
+			go p.runChanges(base, f, next)
+		}
+	}()
+	c.pc = p.Changes(base)
 }

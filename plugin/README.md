@@ -62,7 +62,7 @@ The plugin runs on its defaults, and every step a team would do its own way fall
 
 ## With Workbench
 
-Leave `ticket_cli` out of Workbench's settings: Workbench finds this plugin's `ticket` in Claude Code's installed plugins each time it runs it. It takes its folders, the workspace's docs folder and local files, the granular repos and the dev env's name from this plugin's config, wherever its own settings leave them out. Name the skills in the profile's `operations`, as `/ticket:setup` prints them ([With Workbench](../docs/ticket-plugin.md#with-workbench)).
+Leave `ticket_cli` out of Workbench's settings: Workbench finds this plugin's `ticket` in Claude Code's installed plugins each time it runs it. It takes its folders, the workspace's docs folder and local files, the granular repos, the dev env's name and each repo's `build` (the build check's command) from this plugin's config, wherever its own settings leave them out. Name the skills in the profile's `operations`, as `/ticket:setup` prints them ([With Workbench](../docs/ticket-plugin.md#with-workbench)).
 
 ## Updates
 

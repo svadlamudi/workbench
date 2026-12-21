@@ -1,0 +1,1 @@
+{"agentType":"reviewer","isBuiltIn":false,"description":"Work on the page","name":"reviewer","spawnDepth":0,"requestShape":"background","requestNonInteractive":true,"model":"opus[1m]","taskKind":"in_process_teammate","teamName":"session-cccccccc","color":"yellow","planModeRequired":false,"permissionMode":"auto"}

@@ -16,6 +16,7 @@ import (
 	boardpkg "github.com/svadlamudi/workbench/internal/board"
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/jira"
+	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
@@ -39,6 +40,7 @@ func ticketEnvLanes(e *jira.TicketEnv, t *testing.T) (*jira.JiraTodo, *untracked
 // each of them on the lane as well. A failed fetch keeps them as the lane keeps its issues, and the
 // ticket tool's own .jira-untracked.json is never read.
 func TestJiraUntrackedSharesTheTodoFetch(t *testing.T) {
+	t.Parallel()
 	e, _ := jira.NewExampleJiraEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.Tickets, "DEMO-10.json"), `{"key": "DEMO-10", "status": "research"}`)
 	testkit.WriteFile(t, filepath.Join(e.Tickets, ".jira-untracked.json"),
@@ -79,6 +81,7 @@ func TestJiraUntrackedSharesTheTodoFetch(t *testing.T) {
 }
 
 func TestJiraTodo(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewExampleJiraEnv(t)
 	jira.JiraOpsOf(e.Srv).CachePath = filepath.Join(e.Root, "cache", "todo.json")
 	testkit.WriteFile(t, filepath.Join(e.Tickets, "DEMO-10.json"), `{"key": "DEMO-10", "status": "research"}`)
@@ -137,6 +140,7 @@ func TestJiraTodo(t *testing.T) {
 }
 
 func TestJiraTodoOnRefresh(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewExampleJiraEnv(t)
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
@@ -155,6 +159,7 @@ func TestJiraTodoOnRefresh(t *testing.T) {
 // A server built in a test, without twg_cli, never runs twg: not for the To Do lane, a refresh, an
 // issue, a search or Assign to me, which answer 503.
 func TestJiraNeedsTwg(t *testing.T) {
+	t.Parallel()
 	e := jira.NewTicketEnv(t)
 	textx.WriteScript(t, filepath.Join(e.Bin, "twg"), "#!/bin/sh\ntouch "+textx.DashQuote(filepath.Join(e.Root, "ran"))+"\n")
 	if todo := todoOf(e, t); todo != nil {
@@ -185,9 +190,12 @@ func TestJiraNeedsTwg(t *testing.T) {
 // no fetch of the To Do lane, its refresh reads no Jira, and the Jira routes answer as Jira off, naming
 // the fix, twg never run.
 func TestJiraOffWhereTwgIsMissing(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewExampleJiraEnv(t)
 	e.Srv.Cfg.TwgCLI = ""
-	e.Srv.Cfg.Path, e.Srv.Cfg.Tools = filepath.Join(e.Root, "cfg", "config.json"), &config.ToolsFound{GH: true}
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) {
+		c.Path, c.Tools = filepath.Join(e.Root, "cfg", "config.json"), &config.ToolsFound{GH: true}
+	})
 	jira.JiraOpsOf(e.Srv).AutoFetch = true
 	if todo := todoOf(e, t); todo != nil {
 		t.Errorf("todo = %+v", todo)
@@ -221,6 +229,7 @@ func TestJiraOffWhereTwgIsMissing(t *testing.T) {
 
 // GET /api/dashboard tells the start dialog whether Move to In Progress sets a team.
 func TestDashboardJiraTeam(t *testing.T) {
+	t.Parallel()
 	e := jira.NewTicketEnv(t)
 	team := func() bool {
 		return testkit.Decode[struct {

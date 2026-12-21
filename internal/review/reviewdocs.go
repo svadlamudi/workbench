@@ -91,8 +91,8 @@ const (
 
 // docLabels names a doc by its role in a feedback file's bullet, docWords in its notes.
 var (
-	docLabels = map[string]string{jira.DocPlan: "Plan", jira.DocBrief: "Brief", jira.DocQA: "QA report", jira.DocHandoff: "Hand-off"}
-	docWords  = map[string]string{jira.DocPlan: "The plan", jira.DocBrief: "The brief", jira.DocQA: "The QA report", jira.DocHandoff: "The hand-off"}
+	docLabels = map[string]string{jira.DocPlan: "Plan", jira.DocBrief: "Brief", jira.DocQA: "QA report", jira.DocHandoff: "Hand-off", jira.DocResearch: "Research"}
+	docWords  = map[string]string{jira.DocPlan: "The plan", jira.DocBrief: "The brief", jira.DocQA: "The QA report", jira.DocHandoff: "The hand-off", jira.DocResearch: "The research"}
 )
 
 var errDocTooLarge = fmt.Errorf("a doc of more than %d MiB", jira.MaxPlanDoc>>20)
@@ -123,9 +123,11 @@ type docRequest struct {
 func (c ReviewComment) IsDoc() bool   { return c.Kind == commentDoc }
 func (c ReviewComment) isLines() bool { return c.Kind == "" }
 
-// onPlan reports whether a doc is one a round of the plan covers, a plan or an nt- item's brief,
+// onPlan reports whether a doc is one a round of the plan covers, a plan, its research or an nt- item's brief,
 // rather than a QA report or the hand-off.
-func (d reviewDoc) onPlan() bool { return d.Role == jira.DocPlan || d.Role == jira.DocBrief }
+func (d reviewDoc) onPlan() bool {
+	return d.Role == jira.DocPlan || d.Role == jira.DocBrief || d.Role == jira.DocResearch
+}
 
 // sameDoc reports whether two versions of a comment's doc were found the same: at the same path,
 // under the same headings, and outdated for the same reason.
@@ -199,7 +201,7 @@ func (rv *Reviews) createDoc(w http.ResponseWriter, req ReviewRequest, ws string
 	}
 	now := rv.stamp()
 	c.Created, c.Updated = now, now
-	rv.add(w, ws, c)
+	rv.add(w, ws, req.draftFields.newDraft(c))
 }
 
 // docOf checks the doc a request's comment is on, in ws's review: the workspace a ticket's, its key
@@ -226,8 +228,8 @@ func (rv *Reviews) docOf(ws string, in *docRequest) (reviewDoc, []string, int, e
 	if len(in.Name) <= reviewMaxDocName && utf8.ValidString(in.Name) && !textx.HasControlChar(in.Name) && !strings.Contains(in.Name, "/") {
 		role, run = jira.DocRole(in.Name, in.Key, keys.LongerKeys(in.Key, cfg.EffectiveDocsDir(), cfg.EffectiveTicketsDir(), cfg.EffectiveSpacesDir()))
 	}
-	if role != jira.DocPlan && role != jira.DocBrief && role != jira.DocQA && role != jira.DocHandoff {
-		return reviewDoc{}, nil, http.StatusBadRequest, fmt.Errorf("%s is none of %s's plans, QA reports or hand-off", in.Name, in.Key)
+	if role != jira.DocPlan && role != jira.DocBrief && role != jira.DocQA && role != jira.DocHandoff && role != jira.DocResearch {
+		return reviewDoc{}, nil, http.StatusBadRequest, fmt.Errorf("%s is none of %s's research, plans, QA reports or hand-off", in.Name, in.Key)
 	}
 	path := spaces.FindTicketDoc(cfg, in.Key, in.Name)
 	if path == "" {

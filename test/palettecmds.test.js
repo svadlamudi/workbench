@@ -24,6 +24,7 @@ const call = name => (...args) => { calls.push([name, ...args]); };
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null, getElementById: () => null };
 globalThis.paletteutil = require('../web/paletteutil.js');
+globalThis.wbutil = require('../web/wbutil.js');
 globalThis.wbprofile = P;
 globalThis.dashutil = require('../web/dashutil.js');
 globalThis.themes = require('../web/theme.js');
@@ -33,8 +34,10 @@ globalThis.store = { get: (k, d) => (mem.has(k) ? mem.get(k) : d), set: (k, v) =
 globalThis.openHelp = call('openHelp');
 globalThis.focusMain = call('focusMain');
 const ui = { rpShown: true, rpMax: false, rpTab: 'terminal', planOffered: false, artifactsOffered: true, prsOffered: false, stacksOffered: false, stackGroup: '', theme: 'material-darker' };
+const handlers = {};
+const fire = ev => { for (const fn of handlers[ev] || []) fn(); };
 globalThis.CB = {
-  chords: [], help: [], on() {}, emit() {},
+  chords: [], help: [], on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); }, emit() {},
   ws: { showDashboard: call('ws.showDashboard'), active: () => null },
   dash: { setView: call('dash.setView'), visible: () => false, view: () => 'board' },
   views: { show: call('views.show') },
@@ -139,16 +142,12 @@ test('the built-in commands: unique ids, a title, a section and an effect each, 
   }
 });
 
-test('the Dashboard\'s views apply as the profile has them, and show the Dashboard first', () => {
-  assert.ok(applies('view.today', BOARD) && applies('view.board', EDITOR) && applies('view.queue', BOARD));
-  P.set(OFF);
-  assert.ok(!applies('view.queue', BOARD), 'no Queue without a dev env');
-  P.set(ON);
-  const board = pal.commands().find(c => c.id === 'view.board');
-  assert.strictEqual(board.here(BOARD), true, 'the Board is where a palette over it opened');
-  assert.strictEqual(board.here(EDITOR), false);
-  board.run(EDITOR);
-  assert.deepStrictEqual(calls, [['ws.showDashboard'], ['dash.setView', 'board']]);
+test('the palette lists Home once, Today as its keyword, and no Dashboard view twin of a top tab (D-30)', () => {
+  const ids = pal.commands().map(c => c.id);
+  assert.deepStrictEqual(['view.today', 'view.board', 'view.queue'].filter(id => ids.includes(id)), [], 'the top tabs are the places (place.tab.<id>)');
+  const homes = pal.commands().filter(c => (typeof c.title === 'function' ? c.title() : c.title) === 'Home' || /^(tab|place\.tab|home)\.?home|^home\.show$/.test(c.id));
+  assert.deepStrictEqual(homes.map(c => c.id), ['dash.show'], 'Home is listed once');
+  assert.deepStrictEqual(['home', 'today'].map(k => homes[0].keywords.includes(k)), [true, true], 'typing Today finds Home: Today is no page of its own');
 });
 
 test('Board: Implementation and Board: Review switch the Board\'s mode, Review only with GitHub on', () => {
@@ -200,15 +199,30 @@ test('the sidebar views and the tools apply beside a workspace, each as its stri
   assert.ok(!applies('panel.hide', EDITOR) && !applies('panel.maximize', EDITOR), 'no panel shown');
   ui.rpShown = true;
   ui.rpMax = true;
-  assert.strictEqual(pal.row('panel.maximize', EDITOR).title, 'Restore the Right Panel');
+  assert.strictEqual(pal.row('panel.maximize', EDITOR).title, 'Restore Pane');
   ui.rpMax = false;
   const run = id => pal.commands().find(c => c.id === id).run(EDITOR);
   run('view.changes');
   run('tool.terminal');
   run('tool.agent');
   run('panel.maximize');
-  run('help.shortcuts');
-  assert.deepStrictEqual(calls, [['views.show', 'changes', { focus: true }], ['term.open'], ['agent.open'], ['rp.maximize', true], ['openHelp']]);
+  assert.deepStrictEqual(calls, [['views.show', 'changes', { focus: true }], ['term.open'], ['agent.open'], ['rp.maximize', true]]);
+});
+
+test('⌘K: one row a place (D-29, D-36): Help has the keyboard\'s words, no "Show the" or "Show Draft" twin', () => {
+  CB.helpOverlay = { open: call('help.open') };
+  const ids = pal.commands().map(c => c.id);
+  assert.deepStrictEqual(['help.shortcuts', 'comments.show', 'qa.evidence'].filter(id => ids.includes(id)), []);
+  const titles = pal.commands().map(c => (typeof c.title === 'function' ? c.title(EDITOR) : c.title));
+  assert.deepStrictEqual(titles.filter(t => /^Show (the|Draft) /.test(t)), []);
+  const help = pal.row('help.overlay', EDITOR);
+  for (const [query, hit] of [['keyboard shortcuts', true], ['keyboard', true], ['keymap', true], ['help', true], ['colours', true], ['terminal', false]]) {
+    assert.strictEqual(!!paletteutil.matchRow(query, help), hit, query);
+  }
+  assert.ok(applies('help.overlay', EDITOR) && 'editor' in pal.commands().find(c => c.id === 'help.overlay').suggest, 'Help is suggested where Keyboard Shortcuts was');
+  pal.commands().find(c => c.id === 'help.overlay').run(EDITOR);
+  assert.deepStrictEqual(calls, [['help.open']], 'Help opens on the section it showed last');
+  delete CB.helpOverlay;
 });
 
 test('Workspaces: Work, Reviews and All pick the Tree\'s and the Grid\'s tab and show it; not with the Tabs', () => {
@@ -261,11 +275,34 @@ test('the Stacks tool beside a workspace with a stack (Alt+5), and Split Off Sta
     ui.stackGroup = 'G4';
     assert.ok(applies('stack.split', EDITOR) && !applies('stack.split', BOARD));
     const split = pal.row('stack.split', EDITOR);
-    assert.deepStrictEqual([split.title, split.effect, split.subtitle], ['Split Off Stack…', 'dialog', 'Move G4\'s worktrees into a workspace and ticket of their own']);
+    assert.deepStrictEqual([split.title, split.effect, split.subtitle], ['Split Off Stack…', 'dialog', 'Move G4 into a workspace and ticket of its own']);
     pal.commands().find(c => c.id === 'stack.split').run(EDITOR);
     pal.commands().find(c => c.id === 'tool.stacks').run(EDITOR);
     assert.deepStrictEqual(calls, [['stacks.split'], ['rp.show', 'stacks', 'api']]);
   } finally { ui.stacksOffered = false; ui.stackGroup = ''; }
+});
+
+test('Break Up Changes… and Stacks are found where they could apply: greyed with the reason, never hidden (a3-33)', () => {
+  assert.ok(!applies('stack.breakup', EDITOR), 'no Break Up on this page at all');
+  const why = { text: '' };
+  CB.breakup = { open: call('breakup.open'), offered: () => !why.text, whyNot: () => why.text };
+  try {
+    assert.ok(applies('stack.breakup', EDITOR) && !applies('stack.breakup', BOARD));
+    assert.strictEqual(pal.row('stack.breakup', EDITOR).off, undefined, 'it applies: a live row');
+    assert.ok(applies('tool.stacks', EDITOR), 'no stack yet, but one can be made here: Stacks is listed');
+    assert.strictEqual(pal.row('tool.stacks', EDITOR).off, 'No stack yet: Break Up Changes… makes one');
+    ui.stacksOffered = true;
+    assert.strictEqual(pal.row('tool.stacks', EDITOR).off, undefined, 'a stack: a live row');
+    ui.stacksOffered = false;
+    why.text = 'A group is already split: break up the ticket\'s own space';
+    assert.ok(applies('stack.breakup', EDITOR), 'still listed');
+    assert.strictEqual(pal.row('stack.breakup', EDITOR).off, why.text);
+    assert.ok(!applies('tool.stacks', EDITOR), 'nothing to make a stack of here: Stacks is not offered');
+    why.text = 'KEY-1 already has PRs: a change is broken up before its first PR';
+    assert.strictEqual(pal.row('stack.breakup', EDITOR).off, why.text, 'a ticket with PRs: greyed with why');
+    assert.ok(!applies('tool.stacks', EDITOR), 'and no Stacks row: none can be made');
+    assert.ok(pal.commands().find(c => c.id === 'stack.breakup').keywords.includes('break'));
+  } finally { delete CB.breakup; ui.stacksOffered = false; }
 });
 
 test('Theme lists the themes as its choices, the current one checked, and sets the one picked', () => {
@@ -282,5 +319,43 @@ test('the empty state suggests the origin\'s commands, and none of them writes',
     const sugg = pal.commands().filter(c => c.suggest && (Array.isArray(c.suggest) ? c.suggest.includes(origin) : origin in c.suggest));
     assert.ok(sugg.length >= 1, origin);
     assert.ok(sugg.every(c => !c.effect || c.effect === 'read'), origin);
+  }
+});
+
+test('one command a pane and a top tab: the tools named as their pane heads name them, no "Pane:" or "Go to" twin', () => {
+  const PANES = { comments: ['Comments', 'right'], terminal: ['Terminals', 'bottom'], artifacts: ['QA', 'right'], ticket: ['Ticket', 'right'], find: ['Find', 'left'], project: ['Project', 'left'] };
+  CB.panes = { list: () => Object.keys(PANES), get: id => (PANES[id] ? { id, title: PANES[id][0], slot: PANES[id][1] } : null), active: () => '', show: call('panes.show') };
+  CB.shell = { tabs: { list: () => [{ id: 'board', label: 'Board' }, { id: 'stats', label: 'Stats' }, { id: 'settings', label: 'Settings', hidden: true }], current: () => '', show: call('tabs.show') } };
+  fire('ready');
+  const ids = pal.commands().map(c => c.id);
+  assert.deepStrictEqual(ids.filter(id => id.startsWith('pane.')), ['pane.comments', 'pane.find'], 'a pane with a command of its own gets no second one');
+  assert.deepStrictEqual(ids.filter(id => /^(tab|place\.tab)\./.test(id)), ['place.tab.board', 'place.tab.stats'], 'a top tab once, hidden ones left out');
+  assert.deepStrictEqual(['tool.artifacts', 'tool.terminal', 'pane.comments', 'pane.find'].map(id => pal.row(id, EDITOR).title), ['QA', 'Terminals', 'Comments', 'Find']);
+  assert.deepStrictEqual(['pane.comments', 'pane.find'].map(id => pal.row(id, EDITOR).subtitle), ['In the right slot', 'In the left slot']);
+  assert.deepStrictEqual(['draft', 'drafts', 'triage', 'round'].map(q => !!paletteutil.matchRow(q, pal.row('pane.comments', EDITOR))), [true, true, true, true], 'Comments takes Show Draft Comments\' words (D-29)');
+  assert.deepStrictEqual(['evidence', 'captures', 'report'].map(q => !!paletteutil.matchRow(q, pal.row('tool.artifacts', EDITOR))), [true, true, true], 'QA takes Show the QA evidence\'s words');
+  CB.dock = { slotOf: id => (id === 'comments' ? 'bottom' : 'left') };
+  CB.rp.slots = { key: () => 'all' };
+  assert.strictEqual(pal.row('pane.comments', EDITOR).subtitle, 'In the bottom slot', 'the slot it is docked in now');
+  delete CB.dock;
+  delete CB.rp.slots;
+});
+
+test('a Workspaces scope change says what now shows, with Undo; picking the one shown says nothing', () => {
+  const st = { scope: 'all' }, said = [];
+  Object.assign(CB.ws, { nav: () => 'grid', scope: () => st.scope, setScope: v => { st.scope = v; } });
+  CB.overview = { show() {}, view: () => 'grid' };
+  globalThis.toastAction = (msg, label, run) => said.push([msg, label, run]);
+  try {
+    pal.commands().find(c => c.id === 'ws.scope.reviews').run(EDITOR);
+    assert.deepStrictEqual(said.map(x => x.slice(0, 2)), [['Showing review spaces only', 'Undo']]);
+    said[0][2]();
+    assert.strictEqual(st.scope, 'all', 'Undo puts the scope back');
+    pal.commands().find(c => c.id === 'ws.scope.all').run(EDITOR);
+    assert.strictEqual(said.length, 1, 'no change, no toast');
+  } finally {
+    for (const k of ['nav', 'scope', 'setScope']) delete CB.ws[k];
+    delete CB.overview;
+    delete globalThis.toastAction;
   }
 });

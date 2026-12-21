@@ -8,8 +8,10 @@
      kept in CALLS: a write route applies a card once, records how it went in its conversation as the
      server does, and answers. agentcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/walkthrough.css">
 <link rel="stylesheet" href="../../web/agent.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #host { width: 560px; height: 3600px; display: flex; flex-direction: column; }
   #host > .rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -216,6 +218,8 @@ window.fetch = async (url, opts = {}) => {
 };
 </script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/profile.js"></script>
 <script>
 // read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
@@ -230,6 +234,7 @@ document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/markdown.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/paneutil.js"></script>
 <script src="../../web/wtutil.js"></script>
 <script src="../../web/agentutil.js"></script>
 <script src="../../web/agent.js"></script>

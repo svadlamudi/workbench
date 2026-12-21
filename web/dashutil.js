@@ -88,6 +88,95 @@ const dashutil = (() => {
     return { review: o.review || '', plan: o.plan || '', planner: o.planner || '', plannerEffort: o.plannerEffort || '' };
   }
 
+  const QA_ENVS = ['sandbox', 'dev'];
+  const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+  // permissionPick is the permission mode a start's Permissions row preselects: Settings'
+  // ticket_defaults.permission_mode when set, else Auto, as Settings and the server take it unset.
+  const permissionPick = setting => (PERMISSION_MODES.includes(setting) ? setting : 'auto');
+
+  // startOptions are a start's options past the efforts, each '' (repos []) for its default: the
+  // repos picked, the QA env (sandbox or dev), claude's permission mode and the step to stop after.
+  function startOptions(opts) {
+    const o = opts || {};
+    return {
+      repos: [...new Set(list(o.repos).map(r => String(r).trim()).filter(Boolean))],
+      qaEnv: QA_ENVS.includes(o.qaEnv) ? o.qaEnv : '',
+      permissionMode: PERMISSION_MODES.includes(o.permissionMode) ? o.permissionMode : '',
+      stopAfter: o.stopAfter === 'research' ? 'research' : '',
+    };
+  }
+
+  // startFields are what a start sends POST /api/sessions/ticket of them, each left out at its
+  // default, the repos comma-separated.
+  function startFields(opts) {
+    const o = startOptions(opts), out = {};
+    if (o.repos.length) out.repos = o.repos.join(',');
+    if (o.qaEnv) out.qaEnv = o.qaEnv;
+    if (o.permissionMode) out.permissionMode = o.permissionMode;
+    if (o.stopAfter) out.stopAfter = o.stopAfter;
+    return out;
+  }
+
+  // startLines are the lines the server adds for them to the first message, before the extra
+  // instructions (sessions.go startLines).
+  function startLines(opts) {
+    const o = startOptions(opts), lines = [];
+    if (o.repos.length) lines.push('Repos: ' + o.repos.join(', '));
+    if (o.qaEnv) lines.push('QA env: ' + o.qaEnv);
+    if (o.stopAfter) lines.push('Stop after: ' + o.stopAfter);
+    return lines;
+  }
+
+  // cleanBlockers reads what blocks a clean up: the dry run's "blocked by:" lines (commits no origin
+  // branch has, uncommitted changes), the terminals at work (busy, as busyKillable lists them) and
+  // the drafts queued for a round (queued: {round, n}). Each blocker has its fix.
+  function cleanBlockers(output, { busy = [], queued = null } = {}) {
+    const out = [];
+    const text = String(output || '');
+    const at = text.indexOf('blocked by:');
+    if (at >= 0) {
+      for (const line of text.slice(at + 'blocked by:'.length).split('\n')) {
+        let m = line.match(/^\s+([^:]+):\s+(\d+) commit\(s\) (?:in|on) \S+ that no origin branch has/);
+        if (m) { out.push({ kind: 'unpushed', repo: m[1], detail: `${m[1]}: ${m[2]} commit${m[2] === '1' ? '' : 's'} not pushed`, fix: 'Push to GitHub…' }); continue; }
+        m = line.match(/^\s+([^:]+):\s+uncommitted changes in /);
+        if (m) { out.push({ kind: 'unpushed', repo: m[1], detail: `${m[1]}: uncommitted changes`, fix: 'Commit…' }); continue; }
+        if (/^\S/.test(line)) break;
+      }
+    }
+    for (const b of list(busy)) out.push({ kind: 'terminal', name: b.name, detail: `terminal “${b.name}” is running`, fix: 'Stop ' + String(b.name).replace(/^.*[-·\s]/, '') });
+    if (queued && +queued.n > 0) out.push({ kind: 'queued', detail: `round ${queued.round}: ${queued.n} draft${+queued.n === 1 ? '' : 's'} queued`, fix: 'Send or drop' });
+    return out;
+  }
+
+  // parkedText is Park's toast, beside its Undo: what Undo restores, as it cannot start a stopped agent again.
+  const parkedText = (key, from) => `Parked ${key} · Undo moves it back to ${P.statusLabel(from)}`;
+
+  // cleanTitle is the Clean up dialog's title: the action and what it acts on.
+  const cleanTitle = key => (key ? `Clean up ${key}` : 'Clean up workspace');
+
+  // cleanLabel is the Clean up dialog's button: all it does, in sentence case. A ticket that is not
+  // merged or done is marked done first (done), a move to the merged lane moves first (merge), and
+  // force says it discards what blocks it.
+  const cleanLabel = ({ merge = false, done = false, force = false } = {}) => {
+    const first = merge ? 'Move & ' : done ? 'Mark done & ' : '', clean = force ? 'force clean up' : 'clean up';
+    return first ? first + clean : clean[0].toUpperCase() + clean.slice(1);
+  };
+
+  // cleanDoneNote is the line under what goes for a ticket Clean up marks done first: why (its PRs
+  // are open, or it is not merged yet), what the one action does, and what stays.
+  const cleanDoneNote = t => {
+    const n = openPRs(t), why = n > 1 ? `Its ${n} PRs are still open` : n === 1 ? 'Its PR is still open' : 'It is not merged yet';
+    return `${why}; cleaning up marks the ticket done and removes its workspace. ${n ? `The ${n > 1 ? 'branches and the PRs' : 'branch and the PR'} stay` : 'Its unmerged branches stay'}.`;
+  };
+
+  // cleanBlockersText is the clean up dialog's line under its blockers.
+  function cleanBlockersText(blockers) {
+    const n = list(blockers).length;
+    if (!n) return '';
+    const all = n === 1 ? 'it is' : n === 2 ? 'both are' : `all ${n === 3 ? 'three' : n} are`;
+    return `Clean up enables when ${all} settled · Force clean up (⋯) discards ${n === 1 ? 'it' : n === 2 ? 'both' : `all ${n === 3 ? 'three' : n}`}`;
+  }
+
   // plannerValue says a planner as the first message and the {planner} token do: session for none,
   // else the planner, "at" its effort when one is given ('codex at xhigh').
   const plannerValue = (planner, effort = '') => (!isPlanner(planner) ? 'session' : effort ? `${planner} at ${effort}` : planner);
@@ -144,7 +233,9 @@ const dashutil = (() => {
       const raw = (P.get().previews || {})[kind + 'Options'] || '', lines = optionLines(o, name => raw.includes(`{${name}}`));
       msg = P.preview(kind + 'Options', { ...previewVars(key, o), options: lines.length ? '\n\n' + lines.join('\n') : '' });
     } else msg = P.preview(kind + (isReviewLevel(o.review) ? 'Review' : ''), previewVars(key, o));
-    return msg + (extra.trim() ? '\n\n' + extra.trim() : '');
+    const start = startLines(opts && typeof opts === 'object' ? opts : {});
+    const tail = [start.join('\n'), extra.trim()].filter(Boolean).join('\n\n');
+    return msg + (tail ? '\n\n' + tail : '');
   }
 
   const stateRank = st => { const i = STATES.indexOf(st); return i < 0 ? STATES.length : i; };
@@ -162,33 +253,35 @@ const dashutil = (() => {
     if (!s || s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return (s && s.state) || '';
     return s.detail === BACKGROUND_SHELL ? 'working' : 'turn';
   };
-  const stateLabel = st => (st === 'turn' ? 'your turn' : st || 'unknown');
-  const displayRank = st => { const i = DISPLAY_STATES.indexOf(st); return i < 0 ? DISPLAY_STATES.length : i; };
-
-  // bestDisplayState is the display state most worth a look, '' for none.
-  const bestDisplayState = states => states.reduce((best, st) => (displayRank(st) < displayRank(best) ? st : best), '');
+  const stateLabel = st => (st === 'turn' ? 'your turn' : st === 'waiting' ? 'asks you' : st || 'unknown');
+  // leadState is the state most worth a look among sessions', '' for none: what a card, a tab's dot,
+  // Today and the palette lead with, as Home places a workspace (sessutil.stateOf,
+  // steputil.bucketOf). A session that asks you is first; one whose turn merely ended goes behind
+  // one at work unless the workspace's step is yours (yours), where DISPLAY_STATES is the order.
+  const LEAD_STATES = ['waiting', 'working', 'starting', 'turn', 'idle', 'exited'];
+  const leadRank = (st, yours = false) => { const order = yours ? DISPLAY_STATES : LEAD_STATES, i = order.indexOf(st); return i < 0 ? order.length : i; };
+  const leadState = (states, yours = false) => states.reduce((best, st) => (leadRank(st, yours) < leadRank(best, yours) ? st : best), '');
+  // bestDisplayState is leadState by the name Today and the palette call it.
+  const bestDisplayState = leadState;
+  const yourStep = step => !!step && step.actor === 'you';
 
   const millis = t => (typeof t === 'number' ? t : Date.parse(t || ''));
   const ms = t => millis(t) || 0;
 
-  // relTime is how long ago (or ahead) a time is, compactly: 'now', '42s', '5m', '3h', '2d'; '' for
-  // no time. ago says which side of now it is.
+  // relTime is how long ago (or ahead) a time is in the one duration clock, paneutil.took: 'now',
+  // '42s', '5m', '30h', '2d' (days from 48h); '' for no time, for the callers that add their own
+  // words. ago is a moment in the one clock every view
+  // speaks (TB9): paneutil.when, "5m ago", "Thu 23:20", "in 2d". paneutil loads after this file, so it
+  // is looked up when ago runs.
   function relTime(t, now = Date.now()) {
     const at = millis(t);
     if (!t || Number.isNaN(at)) return '';
     const s = Math.round(Math.abs(now - at) / 1000);
-    if (s < 5) return 'now';
-    if (s < 60) return s + 's';
-    if (s < 3600) return Math.floor(s / 60) + 'm';
-    if (s < 86400) return Math.floor(s / 3600) + 'h';
-    return Math.floor(s / 86400) + 'd';
+    return s < 5 ? 'now' : clock().took(s * 1000);
   }
 
-  function ago(t, now = Date.now()) {
-    const r = relTime(t, now);
-    if (r === 'now') return 'just now';
-    return r && (millis(t) > now ? 'in ' + r : r + ' ago');
-  }
+  const clock = () => (typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js'));
+  const ago = (t, now = Date.now()) => (t ? clock().when(millis(t), now) : '');
 
   // sessionLabel names a terminal session on its tab: a claude session by its name, as the board's
   // rows do (PROJ-12-4, or PROJ-12-claude as ticket sessions were named before), another by its kind,
@@ -259,7 +352,7 @@ const dashutil = (() => {
     const states = new Map();
     for (const s of allSessions(data)) {
       const name = s.tmux && s.tmux.session, st = displayState(s);
-      if (name && displayRank(st) < displayRank(states.get(name))) states.set(name, st);
+      if (name && leadRank(st) < leadRank(states.get(name))) states.set(name, st);
     }
     return states;
   }
@@ -395,6 +488,20 @@ const dashutil = (() => {
   // cardSessions picks the sessions a ticket card lists: the live ones, then exited ones whose tmux
   // pane is still there to resume, most urgent first; more counts those left out. An active ticket
   // whose sessions all ended outside Workbench (a reboot ends them all) lists the latest it can resume.
+  // withTicketSessions puts back the sessions GET /api/dashboard names by id in its tickets (a live one
+  // is sent once, at the top: perf r36) as the top-level session of that id, so each view reads
+  // ticket.sessions as objects, as before. An id with no session at the top is left out. It changes
+  // data in place and returns it.
+  function withTicketSessions(data) {
+    const byId = new Map(list(data && data.sessions).filter(s => s && s.id).map(s => [s.id, s]));
+    for (const t of list(data && data.tickets)) {
+      if (t && Array.isArray(t.sessions) && t.sessions.some(s => typeof s === 'string')) {
+        t.sessions = t.sessions.map(s => (typeof s === 'string' ? byId.get(s) : s)).filter(Boolean);
+      }
+    }
+    return data;
+  }
+
   function cardSessions(t, max = 3) {
     const all = list(t.sessions).filter(Boolean);
     const rank = (a, b) => stateRank(a.state) - stateRank(b.state) || String(sessionKey(a)).localeCompare(String(sessionKey(b)));
@@ -516,6 +623,26 @@ const dashutil = (() => {
     return { state: named(state), ci: ['red', 'running', 'green'].find(c => checks.includes(c)) || '', count: prs.length, prs, tip };
   }
 
+  // LANE_TIPS say what each lane means and who acts there, for its head's tooltip.
+  const LANE_TIPS = {
+    todo: 'Not started: issues assigned to you and items waiting. You start one from its card, or by dropping it on a working lane.',
+    research: 'An agent reads the ticket and the code and writes a plan. You answer its questions.',
+    implementing: 'An agent writes the change. You answer when it asks.',
+    verifying: 'The change is built: an agent tests it and checks it against the ticket. You answer when it asks.',
+    'awaiting-review': 'The agent is done and waits for you: look over the change, then open its pull requests.',
+    'in-review': 'Its pull requests are open: reviewers act, and the agent answers their comments.',
+    merged: 'Its pull requests merged: it waits to ship. You clean up its workspace.',
+    staging: 'Shipped, as Jira says. Nothing left to do but clean up.',
+    done: 'Finished and cleaned up. Older ones hide after two weeks.',
+    parked: 'Set aside by you: nothing runs until you move it back.',
+  };
+  // laneTip is a lane's tooltip: its name, how many cards it holds, and what it means.
+  const laneTip = (id, name, n) => [`${name}: ${plural(n, 'card')}`, LANE_TIPS[id]].filter(Boolean).join('\n');
+
+  // boardEmpty reports a board with nothing on it at all: no card in any section, no epic of yours and
+  // no session, once the board's data is in. A new user's board, which says what it is for instead.
+  const boardEmpty = (data, sections) => !!data && list(sections).every(s => !s.count && !s.key) && !list(data.sessions).length && !list(data.tickets).length;
+
   // localOf is what a ticket has on disk: {space, worktrees, branches}. Without the server's local
   // field it falls back to the ticket's space and its old-style worktrees, with branches unknown.
   function localOf(t) {
@@ -581,12 +708,12 @@ const dashutil = (() => {
     return { moved: changed.filter(x => !x.error), stuck: all.filter(x => x.error), changed };
   }
 
-  // refreshSummary is the toast a finished refresh shows: the tickets it moved, the issues it walked
-  // in Jira to their goal, the merged status unless it names another (`PROJ-12: Jira In Progress → In
-  // Review → Ready to Ship`), and those it could not, with why, and the tickets it closed out (merged
-  // and Done in Jira, so cleaned up and marked done), each by name when one or two, the PRs it found
-  // and its warnings, or its error. Naming a ticket closed out says it moved to Done. Without warnings
-  // (their banner was dismissed) it leaves the warnings out.
+  // refreshSummary is the one line a finished refresh ends with, its parts joined by " · ": the tickets
+  // it moved on the Board, the issues it moved in Jira toward their goal (the merged status unless it
+  // names another) and those it could not, with why, the tickets it closed out (merged and Done in
+  // Jira, so cleaned up and marked done), each by name when one or two, the PRs it found, then its
+  // warnings; "Up to date" when it changed nothing; or its error. Naming a ticket closed out says it
+  // moved to Done. Without warnings (their banner was dismissed) it leaves the warnings out.
   function refreshSummary(r, { warnings = true } = {}) {
     if (!r) return '';
     if (r.running) return 'Refreshing…';
@@ -595,20 +722,21 @@ const dashutil = (() => {
     const changed = list(r.changed).filter(c => !(c && c.to === 'done' && closed.includes(c.key)));
     const { moved, stuck } = jiraMoves(r);
     const goal = x => x.goal || jiraWorkflow().mergedStatus || '';
-    const goalOf = xs => { const goals = new Set(xs.map(goal)); return goals.size === 1 && goal(xs[0]) ? ` to ${goal(xs[0])}` : ' on'; };
+    const goalOf = xs => { const goals = new Set(xs.map(goal)); return goals.size === 1 && goal(xs[0]) ? ` to ${goal(xs[0])}` : ''; };
     const found = list(r.discovered).length, warned = warnings ? list(r.warnings).length : 0;
     const parts = [];
+    const named = xs => (xs.length <= 2 ? xs.map(x => x.key || x).join(', ') : String(xs.length));
     if (changed.length && changed.length <= 2) parts.push(...changed.map(c => `${c.key} ${P.statusLabel(c.from)} → ${P.statusLabel(c.to)}`));
-    else if (changed.length) parts.push(`${changed.length} tickets moved`);
-    if (moved.length && moved.length <= 2) parts.push(...moved.map(x => `${x.key}: Jira ${x.statuses.join(' → ')}`));
-    else if (moved.length) parts.push(`${moved.length} issues moved${goalOf(moved)} in Jira`);
-    if (stuck.length && stuck.length <= 2) parts.push(...stuck.map(x => `${x.key}: Jira not moved${goal(x) ? ' to ' + goal(x) : ''} (${sentence(x.error)})`));
-    else if (stuck.length) parts.push(`Jira could not move ${stuck.length} issues${goalOf(stuck)}`);
-    if (closed.length && closed.length <= 2) parts.push(`Closed out ${closed.join(', ')} (Done in Jira)`);
-    else if (closed.length) parts.push(`${closed.length} tickets closed out`);
-    if (found) parts.push(plural(found, 'PR') + ' found');
-    return (parts.length ? 'Refreshed: ' + parts.join(', ') : 'Refreshed: nothing changed') + (warned ? ` (${plural(warned, 'warning')})` : '');
+    else if (changed.length) parts.push(`moved ${changed.length} on the Board`);
+    if (moved.length) parts.push(`moved ${named(moved)} in Jira${goalOf(moved)}`);
+    if (stuck.length && stuck.length <= 2) parts.push(...stuck.map(x => `${x.key} not moved in Jira${goal(x) ? ' to ' + goal(x) : ''} (${sentence(x.error)})`));
+    else if (stuck.length) parts.push(`Jira could not move ${stuck.length}${goalOf(stuck)}`);
+    if (closed.length) parts.push(`closed out ${named(closed)}`);
+    if (found) parts.push('found ' + plural(found, 'PR'));
+    const line = parts.join(' · ');
+    return (line ? line.replace(/^(moved|closed|found)\b/, w => w[0].toUpperCase() + w.slice(1)) : REFRESHED_NOTHING) + (warned ? ` (${plural(warned, 'warning')})` : '');
   }
+  const REFRESHED_NOTHING = 'Up to date';
 
   // refreshToasts reports whether a finished refresh shows its toast: one run by hand, or that this
   // page asked for while it ran (mine), always; a background one only when it moved a ticket or an
@@ -640,6 +768,8 @@ const dashutil = (() => {
 
   // autoCleanText says why a refresh could not close out a ticket (merged and Done in Jira), from its
   // autoClean note, as its card's flag is read out; '' for none.
+  // The word the flag carries on a card, so that it is no bare glyph.
+  const AUTO_CLEAN_WORD = 'auto-clean blocked';
   const autoCleanText = t => (t && t.autoClean && t.autoClean.blocked ? 'Auto-clean blocked: ' + t.autoClean.blocked : '');
 
   // autoCleanTip is that flag's tooltip: the whole reason, when the close-out was tried, and that the
@@ -691,12 +821,12 @@ const dashutil = (() => {
 
   return {
     STATES, DISPLAY_STATES, EFFORTS, REVIEW_EFFORTS, PLAN_EFFORTS, CODEX_EFFORTS, PLANNERS, PLANNER_EFFORTS, MODELS, parseTicketKey, isNoTicketKey, isNoTicket, validModel,
-    modelNote, ticketOptions, plannerValue, plannerEffort, optionLines, planFields, previewVars, ticketPrompt, stateRank, bestState,
-    displayState, stateLabel, bestDisplayState, relTime, ago, sessionLabel, sessionName, ownsTicket, groupByTicket, tmuxStates, chunkText, backoff,
-    TODO, STAGING, TICKET_STATUSES, jiraWorkflow, lanes, isFinished, sameStatus, staged, laneOf, ticketLane, recentDone, needsYou, boardLanes, cardSessions, hasLive, hasSpace,
+    modelNote, ticketOptions, startOptions, startFields, startLines, cleanBlockers, cleanBlockersText, parkedText, cleanTitle, cleanLabel, cleanDoneNote, QA_ENVS, PERMISSION_MODES, permissionPick, plannerValue, plannerEffort, optionLines, planFields, previewVars, ticketPrompt, stateRank, bestState,
+    displayState, stateLabel, bestDisplayState, leadState, leadRank, yourStep, relTime, ago, sessionLabel, sessionName, ownsTicket, groupByTicket, tmuxStates, chunkText, backoff,
+    TODO, STAGING, TICKET_STATUSES, jiraWorkflow, lanes, isFinished, sameStatus, staged, laneOf, ticketLane, recentDone, needsYou, boardLanes, withTicketSessions, cardSessions, hasLive, hasSpace,
     ticketStatus, openAction, paneAction, resumableOutside, projectSlug, sessionCwd, shellQuote, resumeLine, deadPane,
-    prChips, openPRs, endedPRs, prSummary, localOf, localSummary, killable, busyKillable, resumeSession, resumeCommand, jiraMoves,
-    refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, autoCleanText, autoCleanTip, lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
+    prChips, openPRs, endedPRs, prSummary, laneTip, boardEmpty, localOf, localSummary, killable, busyKillable, resumeSession, resumeCommand, jiraMoves,
+    refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, AUTO_CLEAN_WORD, autoCleanText, autoCleanTip, lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
   };
 })();
 
@@ -717,14 +847,18 @@ Object.assign(dashutil, (() => {
   // The lanes a to-do issue in progress is tracked onto by a drop, asking for the lane's status: the
   // one it takes when no open PR of yours is found, as with PRs the server puts it in the review lane.
   const TRACK_LANES = ['awaiting-review', 'in-review'];
-  const START_FIRST = 'Start it first: drag it to a working lane';
+  const START_FIRST = 'Start it first, from its card';
+  const START_FIRST_LABEL = 'Start it first';
+  // A to-do issue dropped on a working lane opens Start session on it, the lane picking only the
+  // button it gives the keyboard: Research only on Research, Start session elsewhere.
+  const startAction = lane => (lane === 'research' ? 'research' : 'start');
+  const START_LABELS = { research: 'Research only…', start: 'Start session…' };
   // The status a ticket waits in once its work is done.
   const AWAITING_REVIEW = 'awaiting-review';
   // The status a track that stopped after the ticket tool's start leaves a ticket in, which Track on
   // board takes up again.
   const TRACK_LEFT = 'research';
-  // A no-ticket item with no live session starts from these statuses on these lanes.
-  const LAUNCH_FROM = [TODO, 'parked', 'research'];
+  // The working lanes a no-ticket item waiting in the to-do lane moves to.
   const LAUNCH_LANES = ['research', 'implementing'];
   const PARKED = 'parked', DONE = 'done', MERGED = 'merged';
   // The lanes a session card of no ticket moves between, and what a drop there does to it.
@@ -736,6 +870,8 @@ Object.assign(dashutil, (() => {
   // writes nothing of it.
   const stagingFollows = () => `${P.laneName(STAGING)} follows Jira: a refresh moves a merged ticket here once Jira says so`;
   const OPEN_PRS = 'Close its open PRs first';
+  // A refusing rule's lane label, short enough for a lane's head; its sentence is the head's tooltip.
+  const STAGING_LABEL = 'Follows Jira', IN_REVIEW_LABEL = 'Still in review';
   const inReview = () => `Refresh, or move it out of ${P.laneName('in-review')} first`;
   // The statuses of a ticket only its sessions know of, before its ticket session wrote its ledger entry.
   const NO_ENTRY = ['starting', 'session exited'];
@@ -745,7 +881,7 @@ Object.assign(dashutil, (() => {
 
   // The acts of a drop that the ticket tool does (POST /api/tickets/track, /status, /clean, /submit and
   // /todo, and /api/sessions/local for a launch), whose routes answer 503 while there is none.
-  const TOOL_ACTS = [TRACK, 'launch', 'status', 'done', 'submit', 'merge', TODO];
+  const TOOL_ACTS = [TRACK, 'status', 'done', 'submit', 'merge', TODO];
 
   // trackable reports whether Track on board takes an issue ({key, category}): a Jira issue that Jira
   // has in progress, or in review, while a ticket tool records it.
@@ -760,12 +896,11 @@ Object.assign(dashutil, (() => {
   const retrackable = t => P.feature('ticketTool') && bareTicket(t) && !isNoTicket(t) && t.status === TRACK_LEFT;
 
   // dropRule is what dropping a card ({kind: 'todo' | 'ticket' | 'session', key, status, lane, mine,
-  // category, noTicket, live, bare, openPRs, endedPRs}) on a lane does: {act: 'start'} (a to-do issue
-  // onto a working lane: the start dialog), {act: 'track', status} (one of your to-do issues Jira has
-  // in progress onto Awaiting review or the review lane: Track on board, with no session; refused for
-  // one Jira has in its To Do category, which a working lane starts), {act: 'launch', status} (a todo,
-  // parked or research no-ticket item without a live session onto Research or Implementing: the New
-  // Ticket Session dialog, whose start moves it there), {act: 'status', status} (the ticket tool's set), {act:
+  // category, noTicket, live, bare, openPRs, endedPRs}) on a lane does: {act: 'start', action} (a to-do issue
+  // the board does not track onto a working lane: Start session opens on it, action, 'research' or
+  // 'start', the button the lane gives the keyboard: startAction), {act: 'track', status} (one of your to-do issues Jira has in progress onto Awaiting
+  // review or the review lane: Track on board, with no session; refused for one Jira has in its To Do
+  // category, which starts from its card), {act: 'status', status} (the ticket tool's set), {act:
   // 'done'} (mark done and clean up), {act: 'submit'} (an awaiting-review ticket onto the review
   // lane: commit and open draft PRs, which a bare one, with no session to do it, is moved for
   // instead), {act: 'todo'} (a ticket onto the to-do lane: the dialog sending it back there, or a toast
@@ -774,14 +909,13 @@ Object.assign(dashutil, (() => {
   // onto the merged lane is {act: 'merge'}: the move there & Clean Up, which moves one with nothing on
   // this machine at once (keepsNothing). A ticket only its sessions know (NO_ENTRY) has no ledger
   // entry to change. A todo item leaves the to-do lane for Parked or Done as any ticket does
-  // (waitingRule) and for a working lane only to start: a Jira one as a to-do issue, a no-ticket one by
-  // its launch. The staged lane refuses every drop (stagingFollows), and a ticket in it moves as one in
+  // (waitingRule) and for a working lane as a move alone. The staged lane refuses every drop of a ticket or an issue (stagingFollows), a session's being none of its business, and a ticket in it moves as one in
   // the merged lane does. Without a ticket tool a lane takes no drop the tool does (TOOL_ACTS), nor
   // says why it would refuse one: a drop starts a session or marks a session's place, and the staged
   // lane still says why it takes none.
   function dropRule(card, lane) {
     if (!card || !lane || lane === card.lane) return null;
-    if (lane === STAGING) return { act: 'status', refuse: stagingFollows() };
+    if (lane === STAGING) return card.kind === 'session' ? null : { act: 'status', refuse: stagingFollows(), label: STAGING_LABEL };
     if (card.lane === STAGING && lane === card.status) return null;
     const rule = laneRule(card, lane);
     return rule && TOOL_ACTS.includes(rule.act) && !P.feature('ticketTool') ? null : rule;
@@ -789,11 +923,10 @@ Object.assign(dashutil, (() => {
 
   // laneRule is dropRule's for a lane other than the staged one, whatever the ticket tool.
   function laneRule(card, lane) {
-    if (card.kind === 'todo') return START_LANES.includes(lane) ? { act: 'start' } : TRACK_LANES.includes(lane) ? trackRule(card, lane) : null;
+    if (card.kind === 'todo') return START_LANES.includes(lane) ? { act: 'start', action: startAction(lane) } : TRACK_LANES.includes(lane) ? trackRule(card, lane) : null;
     if (card.kind === 'session') return Object.hasOwn(SESSION_DROPS, lane) ? { act: SESSION_DROPS[lane] } : null;
     if (card.kind !== 'ticket' || !card.status || NO_ENTRY.includes(card.status)) return null;
     if (lane === TODO) return backRule(card);
-    if (card.noTicket && !card.live && LAUNCH_FROM.includes(card.status) && LAUNCH_LANES.includes(lane)) return { act: 'launch', status: lane };
     if (lane === DONE) return { act: 'done' };
     if (card.status === TODO) return waitingRule(card, lane);
     if (lane === 'in-review' && card.status === AWAITING_REVIEW && !card.bare) return { act: 'submit' };
@@ -804,35 +937,34 @@ Object.assign(dashutil, (() => {
   // trackRule is what dropping a to-do card onto a lane of TRACK_LANES does: tracks one of your to-do
   // issues there once Jira has it in progress, else refuses, saying to start it. An epic's child that
   // is no to-do issue of yours is no work of yours to track, so the lane takes no drop of it.
-  const trackRule = (card, lane) => (!card.mine ? null : trackable(card) ? { act: TRACK, status: lane } : { act: TRACK, refuse: START_FIRST });
+  const trackRule = (card, lane) => (!card.mine ? null : trackable(card) ? { act: TRACK, status: lane } : { act: TRACK, refuse: START_FIRST, label: START_FIRST_LABEL });
 
   // backRule is what sending a ticket back to the to-do lane does: {act: 'todo'}, with refuse saying why
   // it cannot go while a PR of it may be open (its repos' in the ledger, or a status saying so while the
   // ledger records no PR ended); null for a merged or done ticket, which Clean Up suits.
   function backRule(card) {
     if (isFinished(card.status)) return null;
-    if (+card.openPRs > 0) return { act: TODO, refuse: OPEN_PRS };
-    return PR_STATUSES.includes(card.status) && !(+card.endedPRs > 0) ? { act: TODO, refuse: inReview() } : { act: TODO };
+    if (+card.openPRs > 0) return { act: TODO, refuse: OPEN_PRS, label: OPEN_PRS };
+    return PR_STATUSES.includes(card.status) && !(+card.endedPRs > 0) ? { act: TODO, refuse: inReview(), label: IN_REVIEW_LABEL } : { act: TODO };
   }
 
-  // waitingRule is what dropping a todo item elsewhere than the to-do lane and Done does: Parked takes
-  // it, a working lane starts a Jira ticket as it starts a to-do issue, and a no-ticket item's live
-  // session takes it onto Research or Implementing, as it would a parked one; no other lane does.
+  // waitingRule is what dropping a todo item elsewhere than the to-do lane and Done does: Parked and
+  // the working lanes take it, as a move and no more (a session starts from the card, never from a
+  // drag); a no-ticket item goes to Research or Implementing alone. No other lane does.
   function waitingRule(card, lane) {
     if (lane === PARKED) return { act: 'status', status: lane };
-    if (!card.noTicket) return START_LANES.includes(lane) ? { act: 'start' } : null;
-    return card.live && LAUNCH_LANES.includes(lane) ? { act: 'status', status: lane } : null;
+    return (card.noTicket ? LAUNCH_LANES : START_LANES).includes(lane) && TICKET_STATUSES.includes(lane) ? { act: 'status', status: lane } : null;
   }
 
   const DROP_LABELS = {
-    start: 'Start a ticket session', launch: 'Start its session', done: 'Mark done & clean up', merge: 'Move & clean up', submit: 'Commit & open draft PRs',
+    done: 'Mark done & clean up', merge: 'Move & clean up', submit: 'Commit & open draft PRs',
     park: 'Park', dismiss: 'Dismiss from the board', restore: 'Restore to Implementing', [TRACK]: `${TRACK_LABEL} (no session)`,
   };
   // backLabel names sending a ticket back to the to-do lane: Back to and the lane's name.
   const backLabel = () => `Back to ${P.laneName(TODO)}`;
   // dropLabel says what a drop does, for the lane it would land on (named name), or why it does
-  // nothing there (a rule's refuse).
-  const dropLabel = (rule, name) => (rule ? rule.refuse || (rule.act === TODO ? backLabel() : DROP_LABELS[rule.act]) || `Move to ${name}` : '');
+  // nothing there in a lane's few words (a rule's label, else its refuse).
+  const dropLabel = (rule, name) => (rule ? (rule.refuse && (rule.label || rule.refuse)) || (rule.act === TODO ? backLabel() : rule.act === 'start' ? START_LABELS[rule.action] : DROP_LABELS[rule.act]) || `Move to ${name}` : '');
 
   // What POST /api/tickets/todo's refusals (409 {error, detail}) say of a ticket (key), by the first
   // line of their detail, and what to do. An open-prs detail says which PRs, or why they may be open.
@@ -841,9 +973,9 @@ Object.assign(dashutil, (() => {
   const TODO_BUSY = 'busy';
   const TODO_REFUSALS = {
     todo: key => `${key} is in ${P.laneName(TODO)} already`,
-    finished: key => `${key} is merged or done: Clean Up suits it, not ${backLabel()}`,
+    finished: key => `${key} is merged or done: Clean up suits it, not ${backLabel()}`,
     'open-prs': (key, detail) => detail || `${key} has open PRs: close them first`,
-    blocked: () => `${P.get().tool} clean --reset refuses until what blocks it is fixed, or Force`,
+    blocked: () => `${backLabel()} refuses until what blocks it is fixed, or Force`,
     [TODO_BUSY]: (key, detail) => `Sessions of ${key} are at work${paren(detail)}: tick Stop to end them`,
     submitting: (key, detail) => `A submit or review round of ${key} is running${paren(detail)}; try again once it is through`,
   };
@@ -1016,8 +1148,10 @@ Object.assign(dashutil, (() => {
   // {text, short, tone, tip}, 'Round 4 queued' while rounds wait to reach the agent (a warning once
   // one failed to go out), 'Approved' while the last round sent approved the work and nothing is open
   // since ('Approved in part' while it approved some of the work, partial), else 'Round 2 · 3
-  // comments', the round being drafted and its open comments, sent or not; short says the same in the
-  // card's footer: 'R4 queued', 'Approved', 'Part approved', 'R2·3'. null while the review holds
+  // comments', the round and its open comments ('Round 2 · 7 comments to send' while some are drafted: the
+  // number a send takes, as the header counts it); short says the same in the
+  // card's footer, in words too: 'Round 4 queued' ('3 rounds queued'), 'Approved', 'Part approved', 'Round 2 · 3 open',
+  // 'Round 2 · 7 to send'. null while the review holds
   // nothing.
   function reviewChip(r, now = Date.now()) {
     if (!r || typeof r !== 'object') return null;
@@ -1027,18 +1161,22 @@ Object.assign(dashutil, (() => {
     const when = r.submitted ? ' ' + ago(r.submitted, now) : '';
     const approved = r.verdict === VERDICT_APPROVED, approval = r.partial ? 'Approved in part' : 'Approved';
     const last = approved ? approval + when : r.verdict ? 'Changes asked for' + when : '';
-    const lines = [last && 'Last round: ' + last, open && plural(open, 'open comment') + (drafts ? `, ${drafts} not sent yet` : ''),
+    const lines = [last && 'Last round: ' + last, open && plural(open, 'open comment') + (outdated ? ' on current lines' : '') + (drafts ? `, ${drafts} not sent yet` : ''),
       outdated && plural(outdated, 'outdated comment')];
     if (queued.length) {
       const rounds = queued.length === 1 ? `Round ${queued[0]}` : `Rounds ${queued.slice(0, -1).join(', ')} and ${queued[queued.length - 1]}`;
-      const wait = `${rounds} ${queued.length === 1 ? 'goes' : 'go'} to the agent once its session is idle`;
-      return { text: `${rounds} queued`, short: `R${queued.join(',')} queued`, tone: r.queueError ? 'warn' : 'info',
+      const wait = `${rounds} ${queued.length === 1 ? 'goes' : 'go'} when the agent is idle`;
+      return { text: `${rounds} queued`, short: queued.length === 1 ? `Round ${queued[0]} queued` : `${queued.length} rounds queued`, tone: r.queueError ? 'warn' : 'info',
         tip: [wait, r.queueError && 'Last try: ' + r.queueError, ...lines].filter(Boolean).join('\n') };
     }
     if (approved && !open) return { text: approval, short: r.partial ? 'Part approved' : 'Approved', tone: r.partial ? 'info' : 'ok', tip: last };
     if (!r.verdict && !open && !outdated) return null;
-    return { text: open ? `Round ${round} · ${plural(open, 'comment')}` : `Round ${round}`, short: open ? `R${round}·${open}` : `R${round}`,
-      tone: drafts ? 'warn' : 'info', tip: lines.filter(Boolean).join('\n') };
+    // with drafts the number is what a send takes, as the header's "Send round N · n" counts it
+    if (drafts) return { text: `Round ${round} · ${plural(drafts, 'comment')} to send`, short: `Round ${round} · ${drafts} to send`, tone: 'you', tip: lines.filter(Boolean).join('\n') };
+    // with none, it is the last round sent, the newest the Rounds pane lists: round counts the one being drafted
+    const sent = r.verdict ? Math.max(1, +r.sent || round - 1) : round;
+    return { text: open ? `Round ${sent} · ${plural(open, 'comment')}` : `Round ${sent}`, short: open ? `Round ${sent} · ${open} open` : `Round ${sent}`,
+      tone: 'none', tip: lines.filter(Boolean).join('\n') };
   }
 
   // walkNote is the note an awaiting-review ticket's card shows of the walkthrough of its workspace's
@@ -1066,7 +1204,7 @@ Object.assign(dashutil, (() => {
   const qaLabel = d => (d && +d.round > 0 ? `QA ${+d.round}` : String((d && d.name) || ''));
 
   return {
-    START_LANES, stagingFollows, backLabel, TRACK, TRACK_LABEL, TRACK_LEFT, trackable, bareTicket, retrackable, untracked, dropRule, dropLabel, startTitles, keepsNothing, doneAction,
+    START_LANES, startAction, stagingFollows, backLabel, TRACK, TRACK_LABEL, TRACK_LEFT, trackable, bareTicket, retrackable, untracked, dropRule, dropLabel, startTitles, keepsNothing, doneAction,
     submitPrompt, submitTarget, submitBlocked, submitProblem, todoProblem, todoRetry, todoPlan, reviewAside, originKept, priorityLevel, issueKind,
     cardKind, linkPhrase, docLabel, canReview, reviewChip, walkNote, feedbackOf, feedbackLabel, qaOf, qaLabel,
   };
@@ -1093,10 +1231,11 @@ Object.assign(dashutil, (() => {
   // noTicketSlug is the kebab-case of a title that a new item's key is made of, as the server
   // (local.go) makes it: the letters translit (web/translit.json) knows spelled in ASCII, lower case,
   // each run of characters other than a-z and 0-9 one '-', at most 40 characters, cut after a word
-  // unless that loses over half of it. 'item' stands in for a title without any, and goes before one
-  // of digits only, whose key would be Jira-shaped.
+  // unless that loses over half of it. A title that starts nt- loses that, so no key reads nt-nt-.
+  // 'item' stands in for a title without any, and goes before one of digits only, whose key would be
+  // Jira-shaped.
   function noTicketSlug(title, translit = {}) {
-    let s = Array.from(String(title ?? ''), c => translit[c] ?? c).join('').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    let s = Array.from(String(title ?? ''), c => translit[c] ?? c).join('').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').replace(/^(nt-)+/, '');
     if (s.length > MAX_SLUG) {
       let cut = s.slice(0, MAX_SLUG);
       const i = cut.lastIndexOf('-');
@@ -1176,13 +1315,26 @@ Object.assign(dashutil, (() => {
   // Jira details and which has no Jira comments, and an epic's, its children first. Docked beside a
   // workspace (docked: the right panel's Ticket tab), the details leave the plans to the Plan tab
   // there.
-  const PLANS_TAB = 'plans';
+  const PLANS_TAB = 'plans', PRS_TAB = 'prs';
   const TICKET_TABS = [['details', 'Details'], ['handoff', 'Hand-off'], [PLANS_TAB, 'Plans'], ['comments', 'Comments']];
   const BRIEF_TABS = [['brief', 'Brief'], ['handoff', 'Hand-off'], [PLANS_TAB, 'Plans']];
   const EPIC_TABS = [['children', 'Children'], ...TICKET_TABS];
-  function drawerTabs(noTicket, epic = false, docked = false) {
-    const tabs = noTicket ? BRIEF_TABS : epic ? EPIC_TABS : TICKET_TABS;
-    return docked ? tabs.filter(([id]) => id !== PLANS_TAB) : tabs;
+  // prs is how many pull requests the view lists: with some, a PRs tab follows the first tab, so that
+  // they show once, under the tabs.
+  function drawerTabs(noTicket, epic = false, docked = false, prs = 0) {
+    const base = noTicket ? BRIEF_TABS : epic ? EPIC_TABS : TICKET_TABS;
+    const tabs = docked ? base.filter(([id]) => id !== PLANS_TAB) : base;
+    const first = tabs.findIndex(([id]) => id === 'details' || id === 'brief');
+    return prs > 0 ? [...tabs.slice(0, first + 1), [PRS_TAB, 'PRs'], ...tabs.slice(first + 1)] : tabs;
+  }
+
+  // headStatus is the status a details view's header shows, once: the lane the ledger has the ticket
+  // in (ledger, its label), and Jira's status only where it says something else: not the lane's name,
+  // and not the status of the workflow the lane stands for (goal, the stage over the lane). Jira's alone for an issue
+  // the board does not track.
+  function headStatus(ledger, jira, goal = '') {
+    const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    return { ledger: ledger || '', jira: jira && norm(jira) !== norm(ledger) && norm(jira) !== norm(goal) ? jira : '' };
   }
 
   // drawerTab is the tab of tabs to show for the one asked for, maybe the other kind of drawer's:
@@ -1256,7 +1408,7 @@ Object.assign(dashutil, (() => {
 
   return {
     NO_TICKET_LIMITS: { title: MAX_TITLE, criteria: MAX_CRITERIA, criterion: MAX_CRITERION, guidance: MAX_GUIDANCE },
-    noTicketSlug, noTicketKey, boardKeys, criteriaLines, criterionId, noTicketProblem, localRequest, drawerTabs, drawerTab,
+    noTicketSlug, noTicketKey, boardKeys, criteriaLines, criterionId, noTicketProblem, localRequest, drawerTabs, drawerTab, headStatus,
     briefPath, briefOf, plansOf, briefTitle, briefOptions, briefFields, launchLane,
   };
 })());
@@ -1412,7 +1564,7 @@ Object.assign(dashutil, (() => {
 // /api/sessions/move); and Create Workspace for one of no ticket (POST /api/sessions/workspace). A
 // ticket card's session mark lists its sessions with what each offers.
 Object.assign(dashutil, (() => {
-  const { DISPLAY_STATES, paneAction, resumableOutside, hasConversation, outsideTerminals, displayState, bestDisplayState, sessionName, parseTicketKey, cardSessions } = dashutil;
+  const { paneAction, resumableOutside, hasConversation, outsideTerminals, displayState, leadState, leadRank, yourStep, sessionName, parseTicketKey, cardSessions } = dashutil;
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
   const list = v => (Array.isArray(v) ? v : []);
   const DEFAULT_BASE = 'origin/main'; // what the ticket tool's space starts a workspace from without --base
@@ -1444,18 +1596,17 @@ Object.assign(dashutil, (() => {
   // sessionBadge is the session mark of a ticket's card, {state, count}: the display state most worth
   // a look of the sessions the card lists (cardSessions: the live ones, those whose pane is left to
   // resume in, or the latest to resume of an active ticket) and how many they are; null for none.
-  function sessionBadge(t) {
+  // The state is the one the card leads with (leadState): yours says its workspace's step is yours.
+  function sessionBadge(t, { yours = false } = {}) {
     const { rows } = cardSessions(t || {}, Infinity);
-    return rows.length ? { state: bestDisplayState(rows.map(displayState)), count: rows.length } : null;
+    return rows.length ? { state: leadState(rows.map(displayState), yours), count: rows.length } : null;
   }
-
-  const displayRank = s => { const i = DISPLAY_STATES.indexOf(displayState(s)); return i < 0 ? DISPLAY_STATES.length : i; };
 
   // sessionMenu is the mark's menu: {items, more}, the first max of those sessions by the state they
   // show as, the one the mark shows first, each {s, name, state, acts} (sessionActs), and how many it
   // leaves out.
-  function sessionMenu(t, max = 8) {
-    const rows = cardSessions(t || {}, Infinity).rows.sort((a, b) => displayRank(a) - displayRank(b));
+  function sessionMenu(t, max = 8, { yours = false } = {}) {
+    const rows = cardSessions(t || {}, Infinity).rows.sort((a, b) => leadRank(displayState(a), yours) - leadRank(displayState(b), yours));
     return { items: rows.slice(0, max).map(s => ({ s, name: sessionName(s), state: displayState(s), acts: sessionActs(s) })), more: Math.max(0, rows.length - max) };
   }
 
@@ -1534,6 +1685,18 @@ Object.assign(dashutil, (() => {
     return [...t].slice(0, MAX_TITLE).join('');
   }
 
+  // repoRow is the Repos row of New ticket workspace: with more clones than fit a line (REPO_ROW + 1),
+  // the REPO_ROW picked last (lastPicked: {name: time}; before any pick, the first listed) and any
+  // picked now, in the listed order, and how many "More…" opens; all of them once it is open.
+  const REPO_ROW = 6;
+  function repoRow(names, { picked = [], lastPicked = {}, open = false } = {}) {
+    const all = list(names), on = new Set(list(picked)), when = n => +(lastPicked || {})[n] || 0;
+    if (open || all.length <= REPO_ROW + 1) return { shown: all, more: 0 };
+    const top = new Set(all.map((n, i) => ({ n, i })).sort((a, b) => when(b.n) - when(a.n) || a.i - b.i).slice(0, REPO_ROW).map(x => x.n));
+    const shown = all.filter(n => top.has(n) || on.has(n));
+    return { shown, more: all.length - shown.length };
+  }
+
   // baseChoices are the bases Create Workspace offers: origin/main, then the branch the
   // conversation's directory is on.
   const baseChoices = branch => [DEFAULT_BASE, ...(branch && branch !== DEFAULT_BASE ? [branch] : [])];
@@ -1584,9 +1747,26 @@ Object.assign(dashutil, (() => {
     });
   }
 
-  return {
+  // cardSummary is what a ticket's card says on hover, in one place: {key, title, lane, next, sessions,
+  // more, prs, flags}: the next step ({word, text, tone}, of steputil's step; null without one), its
+  // sessions with the state each shows ({name, state, label}; more those left out), its pull requests
+  // with their state and checks ({ref, state, ci}) and what is wrong with it in words (flags' tips).
+  // rest is a step's sentence without its leading word, which the card says before it.
+  const rest = (word, next) => { const n = String(next || ''); return n.toLowerCase().startsWith(word.toLowerCase() + ' ') ? n.slice(word.length + 1) : n; };
+  function cardSummary(t, { step = null, lane = '', flags = [], max = 4 } = {}) {
+    const prs = dashutil.prSummary(t), draft = t.status === 'pr-open', { items, more } = sessionMenu(t, max, { yours: yourStep(step) });
+    return {
+      key: t.key, title: t.title || (t.jira && t.jira.summary) || t.key, lane,
+      next: step && step.word ? { word: step.word, text: rest(step.word, step.next), tone: step.tone || '' } : null,
+      sessions: items.map(i => ({ name: i.name || 'session', state: i.state || '', label: dashutil.stateLabel(i.state) })), more,
+      prs: prs ? prs.prs.map(p => ({ ref: `${p.repo} ${p.number ? '#' + p.number : 'PR'}`, state: (p.state === 'open' && draft ? 'draft' : p.state) || '', ci: p.ci || '' })) : [],
+      flags: list(flags).map(f => f && f.tip).filter(Boolean),
+    };
+  }
+
+  return { cardSummary,
     rowAction, sessionActs, sessionBadge, sessionMenu, placeOf, attachTip, resumeTip, moveKind, moveOffer, createOffer, busyNote, cdCommand, moveProblem, workspaceTitle,
-    baseChoices, workspaceRequest, submitOutside, strandedSessions,
+    REPO_ROW, repoRow, baseChoices, workspaceRequest, submitOutside, strandedSessions,
   };
 })());
 
@@ -1660,8 +1840,10 @@ Object.assign(dashutil, (() => {
   const NO_EPIC = ''; // the section key of the cards of no epic
   // The lanes of the work in progress: an epic with a ticket in one of them comes first.
   const WORK_LANES = ['research', 'implementing', 'verifying', 'awaiting-review', 'in-review'];
+  // The lanes nothing is in flight in: a section with cards in these alone is a backlog.
+  const BACKLOG_LANES = ['todo', 'done'];
   // The colours a key or a name is told by: the square of an epic's pill, an assignee's avatar.
-  const TINTS = ['#A57FE8', '#579DFF', '#2AACB8', '#7FB13B', '#D9A630', '#F18D13', '#F15B50', '#DA62AC'];
+  const TINTS = ['var(--g-6b)', 'var(--g-77)', 'var(--g-7e)', 'var(--g-8a)', 'var(--g-8e)', 'var(--g-99)', 'var(--g-9e)', 'var(--g-a8)'];
 
   // tint is the colour of a key or a name, always the same one.
   const tint = s => TINTS[parseInt(hash(String(s || '')), 16) % TINTS.length];
@@ -1740,7 +1922,7 @@ Object.assign(dashutil, (() => {
       if (!secs.has(key)) {
         const e = epics.get(key) || {};
         secs.set(key, { key, summary: e.summary || summary, status: e.status || '', category: e.category || '', url: e.url || '',
-          total: +e.total || 0, done: +e.done || 0, fetched: e.fetched || '', error: e.error || '', active: false, count: 0, dismissed: 0,
+          total: +e.total || 0, done: +e.done || 0, fetched: e.fetched || '', error: e.error || '', active: false, live: false, count: 0, dismissed: 0,
           lanes: new Map(ticketLanes.map(l => [l.id, []])) });
       }
       return secs.get(key);
@@ -1755,6 +1937,7 @@ Object.assign(dashutil, (() => {
         s.lanes.get(l.id).push(c ? { ...it, assignee: c.assignee || '' } : it);
         s.count++;
         if (WORK_LANES.includes(l.id)) s.active = true;
+        if (!BACKLOG_LANES.includes(l.id)) s.live = true;
       }
     }
     if (lanes.some(l => l.id === 'todo')) {
@@ -1780,30 +1963,96 @@ Object.assign(dashutil, (() => {
     for (const [lane, items] of placed) {
       none.lanes.get(lane).unshift(...items);
       none.count += items.length;
+      if (WORK_LANES.includes(lane)) none.active = true;
+      if (!BACKLOG_LANES.includes(lane)) none.live = true;
     }
-    return [...secs.values()].sort((a, b) => (a.key === NO_EPIC) - (b.key === NO_EPIC) || b.active - a.active || compareKeys(a.key, b.key));
+    return [...secs.values()].sort((a, b) => sectionRank(a) - sectionRank(b) || (a.key === NO_EPIC) - (b.key === NO_EPIC) || compareKeys(a.key, b.key));
   }
 
-  // The columns that stay open with no card: Done, which holds Show older, and the to-do lane, which
-  // says why it has no issues and holds the + adding a no-ticket item to it.
-  const OPEN_EMPTY = ['done', 'todo'];
+  // sectionRank orders the sections by what is going on in them: work in progress first, then cards
+  // anywhere past the backlog (review, deploy, parked), then the sections that hold a backlog only.
+  const sectionRank = s => (s.active ? 0 : s.live ? 1 : 2);
 
-  // columnFolded reports whether a lane's column folds to a narrow strip: collapsed by hand (collapsed
-  // holds those lanes), or with no card (n) unless it stays open (OPEN_EMPTY). While a filter is on
-  // (filtering) exactly the columns with no card fold, Done and the to-do lane too, and the folds made by
-  // hand count for nothing.
-  const columnFolded = (id, n, collapsed, { filtering = false } = {}) =>
-    (filtering ? !n : collapsed.has(id) || (!n && !OPEN_EMPTY.includes(id)));
+  // sectionFolded reports whether a section shows as its head alone: folded by hand (folds, the fold
+  // keys), or holding nothing but a backlog and done cards (not live) unless opened by hand (opened).
+  const sectionFolded = (s, folds, opened) => folds.has(foldKey(s.key)) || (!s.live && !opened.has(foldKey(s.key)));
 
-  // boardColumns are the columns all the sections (secs) share, so that a column lines
-  // up across them, {id, name, folded}: a lane each but Sessions, whose cards are in Implementing,
-  // folded in every section alike, by the cards all of them hold in it (columnFolded).
-  function boardColumns(secs, lanes, { collapsed = new Set(), filtering = false } = {}) {
+  // toggleSection folds or unfolds a section by hand: {folds, opened} as the store keeps them, sorted.
+  // A backlog-only section, folded by itself, opens through opened; any other folds through folds.
+  function toggleSection(s, folds, opened) {
+    const k = foldKey(s.key), f = new Set(folds), o = new Set(opened);
+    if (sectionFolded(s, f, o)) { f.delete(k); if (!s.live) o.add(k); } else if (s.live) f.add(k); else o.delete(k);
+    return { folds: [...f].sort(), opened: [...o].sort() };
+  }
+
+  // capLane cuts a lane's cards to the first cap while it holds more than cap + 1 and is not open:
+  // {items, more}, more the cards left out.
+  function capLane(items, cap, open = false) {
+    const all = list(items);
+    return open || all.length <= cap + 1 ? { items: all, more: 0 } : { items: all.slice(0, cap), more: all.length - cap };
+  }
+
+  // columnFolded reports whether a lane's column folds to a narrow strip, in every lane of the board
+  // at once: as the user folded or unfolded it by hand (folds: {lane id: true | false}), else when no
+  // lane has a card in it (n) and it holds nothing else (open: Done while it holds Show older, the
+  // lane of the card whose details show). While a filter is on (filtering) exactly the columns with
+  // no card fold, and the folds made by hand count for nothing.
+  const columnFolded = (id, n, folds = {}, { filtering = false, open = [] } = {}) =>
+    (filtering ? !n : folds && typeof folds[id] === 'boolean' ? folds[id] && !open.includes(id) : !n && !open.includes(id));
+
+  // boardColumns are the columns every lane of the board (secs, its sections) shares, so that a
+  // column has the same place and width in each: {id, name, n, folded}, a lane each but Sessions,
+  // whose cards are in Implementing; n is the column's cards across the lanes (columnFolded), auto
+  // whether it folds with no fold by hand.
+  function boardColumns(secs, lanes, { folds = {}, filtering = false, open = [] } = {}) {
     return lanes.filter(l => l.id !== 'sessions').map(l => {
       const n = list(secs).reduce((sum, s) => sum + (s.lanes.get(l.id) || []).length, 0);
-      return { id: l.id, name: l.name, folded: columnFolded(l.id, n, collapsed, { filtering }) };
+      return { id: l.id, name: l.name, n, folded: columnFolded(l.id, n, folds, { filtering, open }), auto: columnFolded(l.id, n, {}, { open }) };
     });
   }
+
+  // The widths the columns are laid out by: the least an open column takes while the board shares its
+  // width among them (COL_MIN; under that it scrolls sideways), the widths a column's edge drags it
+  // to (COL_MIN_SET to COL_MAX_SET), a folded strip's and the gap between columns. COL_MIN lets six
+  // open columns and four strips share a laptop's board (1198px: a 1280px screen's, less the right
+  // strip, the board's padding and its scrollbar) with no sideways scroll. COL_MIN and STRIP_W are
+  // their widths at text size 13: they grow with the text (scaled, by --k), so a larger size keeps the
+  // words a line of a title has at 13 (Z8-13); a width set by hand stays as it was set.
+  const COL_MIN = 162, COL_MIN_SET = 190, COL_MAX_SET = 400, STRIP_W = 36, LANE_GAP = 8;
+
+  // colWidth is a width the user set for a column, kept within COL_MIN_SET and COL_MAX_SET; 0 for
+  // none (one the store holds that is no number).
+  const colWidth = w => (Number.isFinite(+w) && +w > 0 ? Math.round(Math.min(COL_MAX_SET, Math.max(COL_MIN_SET, +w))) : 0);
+
+  // colTemplate is the grid-template-columns every row of the board takes (its header and each lane):
+  // a strip for a folded column, the width set by hand (widths: {lane id: px}) for one that has it,
+  // and an equal share of what is left for the rest, COL_MIN at least and COL_MAX_SET at most, so
+  // that a column alone never stretches its cards across the board.
+  const scaled = px => `calc(${px}px * var(--k, 1))`;
+  const colTemplate = (cols, widths = {}) => list(cols).map(c => (c.folded ? scaled(STRIP_W) : colWidth(widths[c.id]) ? colWidth(widths[c.id]) + 'px' : `minmax(${scaled(COL_MIN)}, ${COL_MAX_SET}px)`)).join(' ');
+
+  // colsWidth is the least width the columns take (colTemplate) at text scale k: what the board
+  // scrolls sideways under; colsMin is the same as CSS, its scaled part by --k.
+  const colsWidth = (cols, widths = {}, k = 1) => list(cols).reduce((sum, c) => sum + (c.folded ? STRIP_W * k : colWidth(widths[c.id]) || COL_MIN * k), 0) + Math.max(0, list(cols).length - 1) * LANE_GAP;
+  function colsMin(cols, widths = {}) {
+    const all = list(cols), fixed = all.reduce((sum, c) => sum + (!c.folded && colWidth(widths[c.id]) ? colWidth(widths[c.id]) : 0), 0) + Math.max(0, all.length - 1) * LANE_GAP;
+    const grows = all.reduce((sum, c) => sum + (c.folded ? STRIP_W : colWidth(widths[c.id]) ? 0 : COL_MIN), 0);
+    return grows ? `calc(${fixed}px + ${scaled(grows)})` : fixed + 'px';
+  }
+
+  // colPrefs are the columns' folds and widths as the store keeps them, checked: {folds, widths}.
+  // legacy is the lanes folded by hand before the folds were the board's (board.collapsed): a bare
+  // lane id folded it everywhere, as Parked starts, and the folds of one section alone are dropped.
+  function colPrefs(folds, widths, legacy = ['parked']) {
+    const f = {}, w = {};
+    if (folds && typeof folds === 'object' && !Array.isArray(folds)) { for (const [k, v] of Object.entries(folds)) if (typeof v === 'boolean') f[k] = v; }
+    else for (const k of list(legacy)) if (typeof k === 'string' && k && !k.includes('/')) f[k] = true;
+    if (widths && typeof widths === 'object') for (const [k, v] of Object.entries(widths)) if (colWidth(v)) w[k] = colWidth(v);
+    return { folds: f, widths: w };
+  }
+
+  // cellKey names a lane's cell of a column (a section's cards in one lane), for the cells shown whole.
+  const cellKey = (sec, lane) => `${sec || '~none'}|${lane}`;
 
   // sectionColumns are a section's columns, the board's (boardColumns) each with the section's cards.
   const sectionColumns = (sec, cols) => cols.map(c => ({ ...c, items: sec.lanes.get(c.id) || [] }));
@@ -1816,24 +2065,12 @@ Object.assign(dashutil, (() => {
     return { done, total, pct: total ? Math.round((done / total) * 100) : 0, text: `${done}/${total}`, tip: total ? `${done} of ${total} children done` : 'No children' };
   }
 
-  // dropTarget is where a card ({section, lane, …}, as dropRule takes it) dropped on a column
-  // ({section, lane}) lands: that lane of the card's own section, since the board
-  // never changes an epic, and what the drop does there; rule null where it does nothing.
-  const dropTarget = (card, col) => ({ section: (card && card.section) || NO_EPIC, lane: (col && col.lane) || '', rule: dropRule(card, col && col.lane) });
 
   // foldKey names a section among the collapsed ones the store keeps: the epic's key, '~none' for the
   // section of no epic.
   const foldKey = key => key || '~none';
   // foldsOf reads the collapsed sections the store kept.
   const foldsOf = v => new Set(list(v).filter(k => typeof k === 'string' && k));
-  // toggleFold is the collapsed sections with the section of fold key collapsed or expanded, as the
-  // store keeps them.
-  const toggleFold = (folds, key) => {
-    const s = new Set(folds);
-    if (!s.delete(key)) s.add(key);
-    return [...s].sort();
-  };
-
   // assigneeChip words an epic child's assignee for its row in the epic's drawer, {text, tip, none};
   // null for an issue with none to tell, a to-do issue that is no child.
   function assigneeChip(item) {
@@ -1900,7 +2137,7 @@ Object.assign(dashutil, (() => {
     if (!jira || !jira.failed) return msg;
     const move = `Move to ${jiraWorkflow().startStatus}`;
     if (jira.assignee) return `${msg}. Checked again, ${move} takes it over from ${jira.assignee}; unchecked, it leaves Jira alone`;
-    return `${msg}. Start Session tries again, skipping what is done; unchecked, ${move} leaves Jira alone`;
+    return `${msg}. Start session tries again, skipping what is done; unchecked, ${move} leaves Jira alone`;
   }
 
   // epicChildren is what the epic drawer lists of an epic: its open children, each with its ticket
@@ -1922,8 +2159,8 @@ Object.assign(dashutil, (() => {
   }
 
   return {
-    NO_EPIC, tint, epicKeys, isEpic, epicOf, sectionOf, parentPill, yourEpics, epicSections, columnFolded, boardColumns, sectionColumns, epicProgress, dropTarget,
-    foldKey, foldsOf, toggleFold, assigneeChip, initials, assigneeBadge, startNote, jiraPlan, jiraDone, startFailure, epicChildren,
+    NO_EPIC, tint, epicKeys, isEpic, epicOf, sectionOf, parentPill, yourEpics, epicSections, sectionFolded, toggleSection, capLane, columnFolded, boardColumns, COL_MIN, COL_MIN_SET, COL_MAX_SET, STRIP_W, LANE_GAP, colWidth, colTemplate, colsWidth, colsMin, colPrefs, cellKey, sectionColumns, epicProgress,
+    foldKey, foldsOf, assigneeChip, initials, assigneeBadge, startNote, jiraPlan, jiraDone, startFailure, epicChildren,
   };
 })());
 
@@ -1942,9 +2179,29 @@ Object.assign(dashutil, (() => {
   // dashViews are the Dashboard's views, as its tabs list them: the Queue only with a dev env, whose
   // lock it shows. The pull requests to review are the Board's Review mode, not a view.
   const dashViews = () => [TODAY, BOARD, ...(P.feature('devEnv') ? [QUEUE] : [])];
-  // The display states the Board filters by, as its chips list them, and what each says of a card.
-  const FILTER_STATES = ['waiting', 'turn', 'working'];
-  const FILTER_WORDS = { waiting: 'waiting for you', turn: 'at your turn', working: 'working' };
+  // The display states the Board filters by, as its chips list them, and what each says of a card:
+  // Home's You, Stopped and Working for the tickets on the Board (homeStates). One chip counts what
+  // needs you, whatever kind of ask it is, as the step of its workspace says (steputil): a session at
+  // your turn counts with those waiting for you (chipState).
+  const FILTER_STATES = ['waiting', 'stopped', 'working'];
+  const FILTER_WORDS = { waiting: 'waiting for you', stopped: 'stopped', working: 'working' };
+  const chipState = st => (st === 'turn' ? 'waiting' : st);
+  // ST is steputil, looked up when a chip is worded: it loads after this file in the page.
+  const ST = () => (typeof steputil !== 'undefined' ? steputil : typeof require === 'function' ? require('./steputil.js') : null);
+  // The bucket (steputil.BUCKETS) each chip counts, whose word it says.
+  const CHIP_BUCKETS = { waiting: 'you', stopped: 'stopped', working: 'working' };
+  // bucketWord is the one table's word for a bucket, in lower case.
+  function bucketWord(id) {
+    const st = ST();
+    const word = !st ? id : st.bucketWord ? st.bucketWord(id) : (list(st.BUCKETS).find(b => b[0] === id) || [])[1];
+    return String(word || id).toLowerCase();
+  }
+  // chipLabel is the words after a filter chip's number: the bucket's word, "1 needs you" and "2 need you".
+  function chipLabel(state, n) {
+    if (!CHIP_BUCKETS[state]) return String(state || '');
+    const word = bucketWord(CHIP_BUCKETS[state]);
+    return +n === 1 ? word : word.replace(/^needs\b/, 'need');
+  }
   // stages are the stages of the Jira board the Board's stage chips show, named as the workflow names
   // its statuses (wbprofile.stages), each with the lanes it spans (the start status spans Workbench's
   // four working lanes) and a name a narrow board shows; none while Jira is off.
@@ -1954,17 +2211,17 @@ Object.assign(dashutil, (() => {
   const DAY_START = '08:00';
   const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
 
-  // cardStates are the display states of a card's live sessions: those of a ticket's sessions not
-  // exited, or that of a session of no ticket ({session}) while it lives; none for a to-do issue or
-  // an epic's child, which has no sessions.
+  // cardStates are the display states of a card's live sessions: those of a ticket's agent sessions
+  // not exited (a plain shell never counts for a ticket, D40), or that of a session of no ticket
+  // ({session}) while it lives; none for a to-do issue or an epic's child, which has no sessions.
   function cardStates(item) {
     if (!item) return [];
     if (item.session) return item.session.state === 'exited' ? [] : [displayState(item.session)];
-    return list(item.sessions).filter(s => s && s.state !== 'exited').map(displayState);
+    return list(item.sessions).filter(s => s && s.agent !== 'shell' && s.state !== 'exited').map(displayState);
   }
 
   // filterSet is the states of filters (a Set or an array) that the Board filters by.
-  const filterSet = filters => new Set([...(filters || [])].filter(st => FILTER_STATES.includes(st)));
+  const filterSet = filters => new Set([...(filters || [])].map(chipState).filter(st => FILTER_STATES.includes(st)));
 
   // keepCards is the board's sections with every lane keeping the cards keep(item, lane) keeps, and
   // without the sections left with none; each counts the cards it keeps.
@@ -1994,22 +2251,65 @@ Object.assign(dashutil, (() => {
     return n;
   }
 
-  // stageTip is a stage chip's tooltip: the cards in the stage (n) and the lanes they are in, and what
-  // a click does, pressed or not.
-  function stageTip(stage, n, pressed = false) {
-    const st = stageOf(stage);
-    if (!st) return '';
-    const lanes = st.lanes.length > 1 ? ` (${st.lanes.map(id => P.statusLabel(id)).join(', ')})` : '';
-    return `${plural(n, 'card')} in ${st.name}${lanes}\n${pressed ? 'Click again or press Esc to show every stage' : 'Click to show only these'}`;
-  }
-
   // filterSections is the board's sections (epicSections) as filters show them: every lane keeps the
   // cards one of whose live sessions shows one of the filters' states, the to-do lane none, and a section
   // with no card left goes; each counts the cards it keeps. With no filter they are as they were.
-  function filterSections(sections, filters) {
+  function filterSections(sections, filters, statesOf = cardStates) {
     const on = filterSet(filters);
     if (!on.size) return list(sections);
-    return keepCards(sections, (it, lane) => lane !== TODO && cardStates(it).some(st => on.has(st)));
+    return keepCards(sections, (it, lane) => lane !== TODO && list(statesOf(it)).some(st => on.has(chipState(st))));
+  }
+
+  // askState is the kind of need an open ask is: at your turn 'turn', any other 'waiting'. Home's
+  // line tells them apart (inventoryCounts); the Board's chip counts both as needing you.
+  const askState = a => (a && a.kind === 'turn' ? 'turn' : 'waiting');
+
+  // inventoryStates is a card's states as the inventory reads its workspace (item, CB.inventory's,
+  // with asks its open asks): 'waiting' when its step is yours (item.step.actor) or an ask is open,
+  // and 'working' while its agent works; null without an item, so the card's own sessions count
+  // (cardStates).
+  // homeStates is a card's states by the state Home gives its workspace (homeutil.stateOf), so that
+  // the Board's chips and Home count the same tickets: yours need you, a stopped one is stopped, ask
+  // or no ask, an agent at work is working, and no ticket is two of them.
+  const homeStates = state => ({ stopped: ['stopped'], you: ['waiting'], agent: ['working'] })[state] || [];
+
+  // edgeState is the state a card's left edge shows: its workspace's, by the state Home gives it
+  // (home, homeutil.stateOf) when it has one: stopped red, yours orange (full when an ask is open,
+  // hasAsk, or a session asks you, lead 'waiting'; the lighter turn else), an agent at work blue;
+  // else the state its sessions lead with (lead, leadState).
+  function edgeState(home, lead, hasAsk) {
+    if (home === 'stopped') return 'stopped';
+    if (home === 'you') return hasAsk || lead === 'waiting' ? 'waiting' : 'turn';
+    if (home === 'agent') return 'working';
+    return lead || '';
+  }
+
+  function inventoryStates(item, asks) {
+    if (!item) return null;
+    const out = [];
+    if ((item.step && item.step.actor === 'you') || list(asks).length) out.push('waiting');
+    if (item.state === 'work') out.push('working');
+    return out;
+  }
+
+  // inventoryCounts are the session chips' numbers as Home counts: open asks at your turn
+  // (turn) and every other open ask (waiting), out of asks (CB.asks.list()), and the workspaces whose
+  // agent works (working), out of items (CB.inventory.all()).
+  function inventoryCounts(asks, items) {
+    const n = { waiting: 0, turn: 0, working: list(items).filter(it => it && (it.agentWorking || it.state === 'work') && !it.hidden).length };
+    for (const a of list(asks)) if (a && (a.state == null || a.state === 'open')) n[askState(a)]++;
+    return n;
+  }
+
+  // drawerNext is the drawer's rows for what comes next: Next is the step of the ticket's workspace
+  // (step, item.step of the inventory), as every other surface says it, and the ledger's own next line
+  // (ticketNext, written by the ticket's session) shows under it as the agent's note unless it says
+  // the same; with no step the ledger's line is all there is to show as Next. [{label, text}].
+  function drawerNext(step, ticketNext) {
+    const said = String((step && step.next) || '').trim(), note = String(ticketNext ?? '').trim();
+    const same = (a, b) => a.replace(/[.\s]+$/, '').toLowerCase() === b.replace(/[.\s]+$/, '').toLowerCase();
+    if (!said) return note ? [{ label: 'Next', text: note }] : [];
+    return [{ label: 'Next', text: said }, ...(note && !same(note, said) ? [{ label: "Agent's note", text: note }] : [])];
   }
 
   // KEY is a Jira key in upper case.
@@ -2106,16 +2406,16 @@ Object.assign(dashutil, (() => {
   }
 
   // filterCounts counts, for each state the Board filters by, the cards a filter on it shows, and in
-  // total the cards a filter could show, the to-do lane's left out: {waiting, turn, working, total}. A
-  // card counts once however many of its sessions show the state, so a chip's number is what it shows.
-  function filterCounts(sections) {
-    const n = { waiting: 0, turn: 0, working: 0, total: 0 };
+  // total the cards a filter could show, the to-do lane's left out: {waiting, stopped, working, total}.
+  // A card counts once however many of its sessions show the state, so a chip's number is what it shows.
+  function filterCounts(sections, statesOf = cardStates) {
+    const n = { waiting: 0, stopped: 0, working: 0, total: 0 };
     for (const s of list(sections)) {
       for (const [id, items] of s.lanes) {
         if (id === TODO) continue;
         for (const it of items) {
           n.total++;
-          for (const st of new Set(cardStates(it))) if (FILTER_STATES.includes(st)) n[st]++;
+          for (const st of new Set(list(statesOf(it)).map(chipState))) if (FILTER_STATES.includes(st)) n[st]++;
         }
       }
     }
@@ -2133,6 +2433,7 @@ Object.assign(dashutil, (() => {
   // those are more (a card may have several), and what a click does.
   function filterTip(state, { cards = 0, sessions = 0, pressed = false } = {}) {
     const what = FILTER_WORDS[state] || state;
+    if (state === 'stopped' && !pressed) return `${cards} stopped: the agent stopped, nothing moves until you resume it. Click shows only these.`;
     if (!cards && !pressed) return `No card has a session ${what}`;
     const count = plural(cards, 'card') + (sessions > cards ? ' · ' + plural(sessions, 'session') : '');
     return `${count} ${what}\n${pressed ? 'Click again to show every card' : 'Show only these cards'}`;
@@ -2161,7 +2462,7 @@ Object.assign(dashutil, (() => {
   }
 
   return {
-    dashViews, FILTER_STATES, stages, DAY_START, cardStates, stageSections, stageCounts, stageTip, filterSections, filterCounts, filterLabel, filterTip, dayKey, initialView,
+    dashViews, FILTER_STATES, chipState, chipLabel, drawerNext, stages, DAY_START, cardStates, inventoryStates, homeStates, edgeState, inventoryCounts, stageSections, stageCounts, filterSections, filterCounts, filterLabel, filterTip, dayKey, initialView,
     searchKey, searchSections, noMatchText, shownTip, clearedNote,
   };
 })());
@@ -2263,7 +2564,7 @@ Object.assign(dashutil, (() => {
   // The shortest query searched in Jira, and the most issues a search answers.
   const JIRA_SEARCH_MIN = 2, JIRA_SEARCH_LIMIT = 20;
   // What a row of the issues found offers, in its order, by what each is called there.
-  const HIT_ACTS = { assign: 'Assign to me', show: 'Show', [TRACK]: TRACK_LABEL, start: 'Start…', jira: 'Open in Jira', copy: 'Copy Ticket' };
+  const HIT_ACTS = { assign: 'Assign to me', show: 'Show', [TRACK]: TRACK_LABEL, start: 'Start…', jira: 'Open in Jira', copy: 'Copy ticket' };
   // The answers of GET /api/jira/search that asking again cannot change: a query it refuses, and a
   // server that may not run twg.
   const SEARCH_FINAL = [400, 503];
@@ -2291,7 +2592,7 @@ Object.assign(dashutil, (() => {
   // is not yours (mine false; null tells nothing); Show when the board has a card of it (shown), or,
   // one of your epics, its section (section), else Track on board for one the server says it takes
   // (trackable) that the ledger lacks, while a ticket tool records it; Start…, but for an epic of
-  // yours, whose section holds its work; and Open in Jira for one with a link, Copy Ticket beside it.
+  // yours, whose section holds its work; and Open in Jira for one with a link, Copy ticket beside it.
   function hitActs(hit, shown, section = false) {
     const acts = hit.mine === false ? ['assign'] : [];
     if (shown || section) acts.push('show');
@@ -2382,13 +2683,13 @@ Object.assign(dashutil, (() => {
   // lane's Jira status (wbprofile.jiraGoal) first when jiraFollows; with clean, Clean Up opening first,
   // as the move to the merged lane & Clean Up does for a ticket that keeps something on this machine.
   const moveTip = (t, status, { clean = false } = {}) => (jiraFollows(t, status) ? `Move ${t.key} to ${P.jiraGoal(status)} in Jira, then ` : '') +
-    `${P.get().tool} set ${t.key} status ${status}` + (clean ? '; Clean Up opens first, to clean up its workspace after the move, or keep it' : '');
+    `${jiraFollows(t, status) ? 'move it' : `Move ${t.key}`} to ${P.statusLabel(status)} on the board` + (clean ? '; Clean up opens first, to clean up its workspace after the move, or keep it' : '');
 
   // mergeFirst says what the move to the merged lane & Clean Up does with ticket t, in that order:
   // Move & Clean Up moves it first, a Jira ticket's issue in Jira too, as the ticket tool's clean
   // cleans only merged tickets, then cleans it up; Just Move keeps its workspace.
-  const mergeFirst = t => `Move & Clean Up moves ${t.key} to ${P.statusLabel(MERGED)} first${jiraFollows(t, MERGED) ? ', in Jira too' : ''}, ` +
-    `as ${P.get().tool} clean cleans only merged tickets, then cleans it up; Just Move only moves it, keeping its workspace.`;
+  const mergeFirst = t => `Move & clean up moves ${t.key} to ${P.statusLabel(MERGED)} first${jiraFollows(t, MERGED) ? ', in Jira too' : ''}, ` +
+    `as Clean up only works on merged or done tickets, then cleans it up; Just move only moves it, keeping its workspace.`;
 
   // cleanRun runs a Clean Up's steps in order: move, the move a clean needs first when it has one (the
   // move to the merged lane & Clean Up's, answering {ok, text}), then clean, the ticket tool's clean with
@@ -2538,8 +2839,8 @@ Object.assign(dashutil, (() => {
   return { workspaceTicket };
 })());
 
-// Copy Ticket: a details view's header, the drawer's and a dock's, has Copy Ticket beside Open in
-// Jira, and its ▾ Copy Key and Copy Link: the ticket as Markdown ready to paste into a chat, a doc or
+// Copy ticket: a details view's header, the drawer's and a dock's, has Copy ticket beside Open in
+// Jira, and its ▾ Copy key and Copy link: the ticket as Markdown ready to paste into a chat, a doc or
 // an agent, with its rich text beside it, which a paste into a chat or a doc keeps the links of.
 Object.assign(dashutil, (() => {
   const list = v => (Array.isArray(v) ? v : []);
@@ -2592,7 +2893,7 @@ Object.assign(dashutil, (() => {
     return m && m[1].trim() === title ? (md.slice(0, m.index) + md.slice(m.index + m[0].length)).trim() : md.trim();
   }
 
-  // ticketCopy is what Copy Ticket puts on the clipboard of key: {markdown, what}, the Markdown, and
+  // ticketCopy is what Copy ticket puts on the clipboard of key: {markdown, what}, the Markdown, and
   // what its toast says was copied. Its heading is the key, linked to the issue's page (url), and the
   // summary; the line under it the fields (ticketFields); then the description, Workbench's Markdown
   // of Jira's, and the comments, each under its author and day, their own headings set under those
@@ -2621,7 +2922,7 @@ Object.assign(dashutil, (() => {
     return { markdown: parts.join('\n\n') + '\n', what };
   }
 
-  // keyLinkHTML is Copy Link's rich text: the key, linked to the issue's page; '' without one.
+  // keyLinkHTML is Copy link's rich text: the key, linked to the issue's page; '' without one.
   const keyLinkHTML = (key, url) => (url ? `<a href="${escHTML(url)}">${escHTML(key)}</a>` : '');
 
   return { copyDay, ticketFields, nestHeadings, ticketCopy, keyLinkHTML };
@@ -2753,7 +3054,8 @@ Object.assign(dashutil, (() => {
   }
 
   // sandboxMark is a ticket's sandbox flag on its Board card, the ticket's own ephemeral environment as
-  // the ticket tool last read it: {tone, text, tip}, tone ok while it is up, warn when it expires within
+  // the ticket tool last read it: {tone, text, head, runs, tip} (head its state and expiry, runs its
+  // builds, which the drawer's line shows as they are), tone ok while it is up, warn when it expires within
   // SANDBOX_SOON_MS or its state is unknown, bad once it failed, is gone or ran out, and '' while it is
   // being made; null for a ticket without one.
   const SANDBOX_SOON_MS = 24 * 3600 * 1000;
@@ -2765,10 +3067,100 @@ Object.assign(dashutil, (() => {
     let tone = base, when = '';
     if (!Number.isNaN(exp) && exp <= now) [tone, when] = ['bad', `, ran out ${ago(s.expires, now)}`];
     else if (!Number.isNaN(exp)) [tone, when] = [tone !== 'bad' && exp - now < SANDBOX_SOON_MS ? 'warn' : tone, `, expires ${ago(s.expires, now)} (${clockAt(s.expires, now)})`];
-    const builds = list(s.deployed).filter(d => d && str(d.app)).map(d => `${d.app}${str(d.commit) ? ' ' + d.commit : ''}`);
-    return { tone, text: str(s.id),
-      tip: `Sandbox ${s.id}${str(s.label) ? ` (${s.label})` : ''}: ${word}${when}\n` + (builds.length ? 'Runs ' + builds.join(', ') : 'Runs none of its builds yet') +
-        (str(s.url) ? '\n' + s.url : '') };
+    // a build's commit as every view shows it (envutil.buildOf): one hash length, uncommitted marked
+    const E = typeof envutil !== 'undefined' ? envutil : require('./envutil.js');
+    const builds = list(s.deployed).filter(d => d && str(d.app)).map(d => `${d.app}${str(d.commit) ? ' ' + E.buildOf(d.commit).text : ''}`);
+    const head = `${s.id}${str(s.label) ? ` (${s.label})` : ''}: ${word}${when}`, runs = builds.length ? 'Runs ' + builds.join(', ') : 'Runs none of its builds yet';
+    return { tone, text: str(s.id), head, runs, tip: `Sandbox ${head}\n${runs}` + (str(s.url) ? '\n' + s.url : '') };
+  }
+
+  // SESSION_WORDS are a session mark's words, by the state it shows.
+  // A waiting session waits on you (a question, a permission): it asks you, as Home says it.
+  const SESSION_WORDS = { waiting: 'asks you', turn: 'your turn', working: 'working', starting: 'starting', exited: 'stopped', ended: 'ended', idle: 'idle' };
+  const sessionWord = state => SESSION_WORDS[state] || '';
+
+  // markState is the state a card's session mark shows, its lead session's (state) read with the card's
+  // edge (edgeState): stopped (exited) only where the edge is red, a session that ended on a workspace
+  // that is not stopped 'ended', and a red edge's mark stopped whatever its sessions show.
+  const markState = (state, edge) => (edge === 'stopped' ? 'exited' : state === 'exited' ? 'ended' : state);
+
+  // dockWord is the words of each state a card's dock shows (dockState's keys), all in this one place:
+  // the shared state words of the Tree, the header and ⌘J take its place once they exist.
+  function dockWord(key) {
+    return {
+      stopped: 'Stopped', asks: 'Asks you', review: 'Review', turn: 'Your turn', clean: 'Clean-up blocked', check: 'Check blocked',
+      blocked: 'Blocked', working: 'working', ended: 'ended',
+    }[key] || '';
+  }
+
+  // dockState is the one state a card's dock shows at its right end, by priority: Stopped (a red edge,
+  // or a session mark stopped) › Asks you › Review (its hand-off waits on you: canReview, act 'review')
+  // › Your turn › Clean-up blocked, Check blocked, each a chip {kind: 'chip', key, word, tone}; else,
+  // while nothing needs you, quiet words {kind: 'quiet'}: working while an agent works, ended once its
+  // sessions are done; null with no session and nothing blocked. Review is over Your turn: an agent
+  // that handed its work off waits at your turn, and the hand-off is what that turn is. A finished
+  // ticket (merged or done: finished) is never your turn, as Home files it under Done: only an
+  // explicit ask (an ask open, a session waiting on you) still asks you there.
+  // edge is the card's state (edgeState), mark its session mark's (markState), '' for none.
+  function dockState({ edge = '', mark = '', review = false, cleanBlocked = false, checkBlocked = false, finished = false } = {}) {
+    const chip = (key, tone, more) => ({ kind: 'chip', key, word: dockWord(key), ...more, tone });
+    if (edge === 'stopped' || mark === 'exited') return chip('stopped', 'stop');
+    if (edge === 'waiting' || mark === 'waiting') return chip('asks', 'you');
+    if (review) return chip('review', 'you', { act: 'review' });
+    if (!finished && (edge === 'turn' || mark === 'turn')) return chip('turn', 'you');
+    if (cleanBlocked) return chip('clean', 'block', { short: dockWord('blocked') });
+    if (checkBlocked) return chip('check', 'block', { short: dockWord('blocked') });
+    if (edge === 'working' || edge === 'starting' || mark === 'working' || mark === 'starting') return { kind: 'quiet', key: 'working', word: dockWord('working'), tone: 'work' };
+    return mark ? { kind: 'quiet', key: 'ended', word: dockWord('ended'), tone: 'dim' } : null;
+  }
+
+  // dockRound is the round a card's dock shows after its PRs: Merged once its pull requests merged
+  // (prs: prSummary), else its review's in short (review: reviewChip), as 'Round 7 · 32 open' or
+  // 'Approved'; '' for none.
+  const dockRound = (prs, review) => (prs && prs.state === 'merged' ? 'Merged' : (review && review.short) || '');
+
+  // dockRoundShort is dockRound in a narrow dock: a tick once merged or approved, else the round and
+  // its open comments, R7 · 32; '' with no review.
+  function dockRoundShort(prs, review) {
+    if ((prs && prs.state === 'merged') || (review && review.verdict === 'approved')) return '✓';
+    if (!review || !review.round) return '';
+    return `R${review.round}${review.open ? ` · ${review.open}` : ''}`;
+  }
+
+  // dockRoundNum is dockRound in the narrowest dock: a tick once merged or approved, else the round's
+  // number alone, its open count dropped; '' with no review.
+  function dockRoundNum(prs, review) {
+    if ((prs && prs.state === 'merged') || (review && review.verdict === 'approved')) return '✓';
+    return review && review.round ? String(review.round) : '';
+  }
+
+  // offBoardText is what the need-you chip adds for the n places Home's Needs you holds with no card
+  // on the Board: {text: ' +n', label, tip}.
+  const offBoardText = n => ({ text: ` +${n}`, label: `${n} more with no card on the Board`,
+    tip: `+${n} ${n === 1 ? 'needs' : 'need'} you with no card on the Board (an ask of no workspace, a review space or a project): Home lists ${n === 1 ? 'it' : 'them'}` });
+
+  // LANE_STAGES are the stages of a workspace (steputil.stageWord) each lane stands for, as
+  // shellutil.stageOf places a status: In Review is Review until its PRs are open, then Ship. A lane
+  // is the ticket's status; its workspace can be at another stage.
+  const LANE_STAGES = { research: ['Research', 'Plan'], implementing: ['Implement'], verifying: ['QA'], 'awaiting-review': ['Review'], 'in-review': ['Review', 'Ship'],
+    merged: ['Ship', 'Shipped'], staging: ['Ship', 'Shipped'], done: ['Ship', 'Shipped', 'Done'] };
+
+  // stepChip is the stage of a card's workspace when its lane says another: {word, tip}, null when
+  // they agree, the workspace has no stage, or the lane (To Do, Parked) stands for none.
+  function stepChip(lane, stage, laneName = '') {
+    const stages = LANE_STAGES[lane], word = String(stage || '');
+    if (!stages || !word || stages.includes(word)) return null;
+    return { word, tip: `Its workspace is at ${word}; the lane${laneName ? ` (${laneName})` : ''} is its ticket's status` };
+  }
+
+  // footFlags picks what a card's footer shows of its flags ({icon, tone, tip, word}): the worst of those
+  // that say something is wrong (tone bad, then warn), {icon, tone, tip, word, more}, more how many others are
+  // wrong too, its tip every flag's line, those wrong first; null while none is wrong.
+  function footFlags(flags) {
+    const rank = f => ({ bad: 0, warn: 1 })[f.tone] ?? 2;
+    const all = list(flags).slice().sort((a, b) => rank(a) - rank(b)), wrong = all.filter(f => rank(f) < 2);
+    if (!wrong.length) return null;
+    return { icon: wrong[0].icon, tone: wrong[0].tone, word: wrong[0].word || '', more: wrong.length - 1, tip: all.map(f => f.tip).join('\n') };
   }
 
   // HOLDER says how the session of the lock's holder stands, by its display state (dashutil's, gone
@@ -2969,7 +3361,7 @@ Object.assign(dashutil, (() => {
     return { tone, text: `${str(n && n.ticket)} · ${who}: ${str(n && n.detail)}${when ? ` (${when})` : ''}` };
   }
 
-  return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, sandboxMark, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, parkOutcome, parkText,
+  return { REVOKE_PLACES, clockAt, holdOf, idleOf, queueCount, devEnvMark, sandboxMark, footFlags, sessionWord, markState, dockWord, dockState, dockRound, dockRoundShort, dockRoundNum, offBoardText, stepChip, holderSession, nudgeOf, queueView, revokePlan, cliWords, revokeOutcome, parkOutcome, parkText,
     resumeText, queueOutcome, removeText, stepPlace, dropPlace, noticeLine };
 })());
 
@@ -2995,15 +3387,17 @@ Object.assign(dashutil, (() => {
   function cleanupLabel(n) {
     if (!n) return { text: 'Clean up 0', tip: 'No finished ticket has a workspace left' };
     const which = n === 1 ? 'the finished ticket that keeps' : `the ${n} finished tickets that keep`;
-    return { text: `Clean up ${n}`, tip: `Clean up ${which} a workspace, as the refresh closes one out: idle terminals killed, ${P.get().tool} clean, ` +
+    return { text: `Clean up ${n}`, tip: `Clean up ${which} a workspace, as the refresh closes one out: idle terminals killed, its workspace removed, ` +
       'and a merged one marked done; it shows what goes and asks first' };
   }
 
-  // cleanupWhat is the dialog's line on what a cleanup removes.
-  const cleanupWhat = () => `Each cleanup kills the ticket's idle terminals, then ${P.get().tool} clean removes its space, the docs and captures in its ` +
-    `${P.get().spaceDocsFolder} with it, its worktrees, and its branches once merged; what else the ticket left goes with it, as each row lists: ` +
-    'its Agent tab conversations, its review (set aside first), its editor drafts, a queued pull, its hold on the dev env. Nothing is forced: ' +
-    'a ticket it would refuse, or with work running, is left as it is.';
+  // cleanupWhat is the dialog's one line on what a cleanup removes; cleanupGoes is all it
+  // removes, [icon, words] each, and CLEANUP_KEEPS what it leaves, for the dialog's What goes fold.
+  const cleanupWhat = () => 'Removes each workspace and its merged branches; nothing is forced.';
+  const cleanupGoes = () => [['terminal', 'Its idle terminals'], ['folder', `Its space, with the docs and captures in its ${P.get().spaceDocsFolder}`],
+    ['branch', 'Its worktrees, and its branches once merged'], ['bot', 'Its Agent tab conversations'], ['comment', 'Its review, set aside first'],
+    ['diff', 'Its editor drafts'], ['refresh', 'A queued pull'], ['lock', 'Its hold on the dev env']];
+  const CLEANUP_KEEPS = 'A ticket it would refuse, or with work running, is left as it is; each row says what goes for it.';
 
   // cleanupLane names the lane of a candidate, as the Board names it.
   const cleanupLane = t => { const lane = ticketLane(t); return lane === STAGING ? P.laneName(STAGING) : P.statusLabel(lane); };
@@ -3110,7 +3504,60 @@ Object.assign(dashutil, (() => {
     return { lines, rest };
   }
 
-  return { CLEANUP_LOST, END_KEPT, END_KEPT_BY, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, endLines, endSummary, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines };
+  return { CLEANUP_LOST, END_KEPT, END_KEPT_BY, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupGoes, CLEANUP_KEEPS, cleanupLane, endLines, endSummary, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines };
+})());
+
+// Clean Up of a workspace that is no ticket's on the Board and no ask space (POST
+// /api/workspaces/cleanup): which folders it is for, and how its dialog words the server's line.
+Object.assign(dashutil, (() => {
+  const list = v => (Array.isArray(v) ? v : []);
+  const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
+  const tilde = p => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~').replace(/\/+$/, '');
+
+  // localWorkspace says whether path is a workspace folder right in spaces (the spaces dir as the
+  // profile names it, or as the Board's data has it, or both in a list): not a ticket's stack, not a shelf (a dot or underscore folder, archive). False while
+  // spaces is unknown, so that no project of the config is ever offered a clean up.
+  function localWorkspace(path, spaces) {
+    const p = tilde(path), dirs = (Array.isArray(spaces) ? spaces : [spaces]).map(tilde).filter(Boolean), name = p.split('/').pop();
+    if (!p || !name || !dirs.includes(p.split('/').slice(0, -1).join('/'))) return false;
+    return !/^[._]/.test(name) && name.toLowerCase() !== 'archive' && !name.endsWith('-stack');
+  }
+
+  // wsCleanTree words a worktree's state: '' while nothing of it would be lost.
+  function wsCleanTree(t) {
+    if (!t) return '';
+    if (t.unreadable) return 'git cannot read it';
+    return [t.dirty ? plural(t.dirty, 'uncommitted file') : '', t.unpushed ? `${plural(t.unpushed, 'commit')} no remote branch holds` : ''].filter(Boolean).join(' · ');
+  }
+
+  // wsCleanPlan is what the dialog shows of the server's line (a preview's or an outcome's): a row
+  // per worktree, {name, branch, note, warn}, then one for the terminals that end and one for what
+  // else the folder holds; the context line; whether Force is offered (blocked) and what the action
+  // says. A line that is neither ok nor forceable cannot go at all (stuck names why).
+  function wsCleanPlan(line) {
+    const l = line || {}, trees = list(l.trees), sessions = list(l.sessions), others = list(l.others);
+    const rows = trees.map(t => { const note = wsCleanTree(t); return { name: t.name, branch: t.branch || '', note: note || 'nothing unsaved', warn: !!note }; });
+    if (sessions.length) rows.push({ name: `Ends ${plural(sessions.length, 'terminal')}`, branch: '', note: sessions.join(', '), warn: !!l.atWork });
+    if (others.length) rows.push({ name: 'Also in the folder', branch: '', note: others.join(', '), warn: true });
+    const blocked = !l.ok && !!l.forceable;
+    return {
+      rows, blocked, stuck: !l.ok && !l.forceable ? String(l.reason || 'It cannot be cleaned up') : '',
+      goes: trees.length ? `Removes ${plural(trees.length, 'worktree')} and the folder. Branches stay in the clones.` : 'Removes the folder. It holds no worktree.',
+      action: trees.length ? `Remove ${plural(trees.length, 'worktree')}` : 'Remove folder',
+      force: 'Force: remove it with what is unsaved' + (l.atWork ? ', ending the terminal at work' : ''),
+    };
+  }
+
+  // wsCleanDone is the toast of a workspace cleaned up.
+  // spacesDirOf is the folder the Board's spaces (data.spaces) sit in, as the server has it; '' for none.
+  function spacesDirOf(data) {
+    const sp = list(data && data.spaces).find(x => x && typeof x.path === 'string' && x.path.includes('/'));
+    return sp ? sp.path.slice(0, sp.path.lastIndexOf('/')) : '';
+  }
+
+  const wsCleanDone = (name, line) => `Removed ${name}` + (list(line && line.killed).length ? `; ended ${line.killed.join(', ')}` : '');
+
+  return { localWorkspace, spacesDirOf, wsCleanTree, wsCleanPlan, wsCleanDone };
 })());
 
 if (typeof module !== 'undefined') module.exports = dashutil;

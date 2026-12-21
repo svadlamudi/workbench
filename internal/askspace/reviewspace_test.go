@@ -182,6 +182,7 @@ func TestReviewSpaceRefusals(t *testing.T) {
 		{"two PRs in one folder", map[string]any{"kind": "review", "key": "ABC-12", "urls": []string{f.Link7, "https://github.com/other/widget/pull/7"}}, http.StatusBadRequest, "would share the folder widget-7"},
 		{"a repo with no clone", map[string]any{"kind": "review", "key": "ABC-12", "urls": []string{f.Link7, "https://github.com/acme/nowhere/pull/5"}}, http.StatusNotFound, "no clone of nowhere"},
 		{"a folder of the space's name that is none", map[string]any{"kind": "review", "key": "ABC-99", "urls": []string{f.Link7}}, http.StatusConflict, "is no space Workbench made"},
+		{"guidance too long", map[string]any{"kind": "review", "key": "ABC-12", "urls": []string{f.Link7}, "guidance": strings.Repeat("x", 2001)}, http.StatusBadRequest, "at most 2000 bytes"},
 		{"no PR could be placed", map[string]any{"kind": "review", "key": "ABC-12", "urls": []string{"https://github.com/acme/widget/pull/404"}}, http.StatusBadGateway, "the review space was not made"},
 	} {
 		if rec := e.Open(t, c.body); rec.Code != c.code || !strings.Contains(testkit.ErrorOf(t, rec), c.want) {
@@ -287,12 +288,22 @@ func TestReviewSpaceBases(t *testing.T) {
 }
 
 // Run reviewer starts a Claude session of the review space at the space's root, never in a worktree,
-// on the review_prs operation's message naming each PR, its worktree and its fork; a path that is no
-// review space is refused and starts nothing.
+// on the review_prs operation's message naming each PR, its worktree and its fork, then the guidance
+// the space keeps; a path that is no review space is refused and starts nothing.
 func TestReviewSpaceRunReviewer(t *testing.T) {
 	f := NewReviewFixture(t)
 	e := f.E
 	a := f.Review(t, "ABC-12", f.Link7, f.Link12)
+	guided := map[string]any{"kind": "review", "key": "ABC-12", "urls": []string{f.Link7, f.Link12}, "guidance": "  Focus on the migration;\nskip the generated code.\n"}
+	if rec := e.Open(t, guided); rec.Code != http.StatusOK {
+		t.Fatalf("a refresh with guidance: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Open(t, map[string]any{"kind": "review", "key": "ABC-12", "urls": []string{f.Link7}}); rec.Code != http.StatusOK {
+		t.Fatalf("a refresh without guidance: %d %s", rec.Code, rec.Body)
+	}
+	if m, err := spacespkg.AskspaceReadMark(a.Path); err != nil || m.Guidance != "Focus on the migration;\nskip the generated code." {
+		t.Errorf("the mark keeps the guidance, trimmed, through a refresh without any: %q %v", m.Guidance, err)
+	}
 	record := filepath.Join(t.TempDir(), "claude-runs")
 	e.Srv.Cfg.ClaudeSessionsDir = t.TempDir()
 	tm := &terminal.Terminals{S: e.Srv, Tmux: terminal.StartTestTmux(t), Shell: testkit.Sleeper, Codex: testkit.Sleeper, Host: "test-host",
@@ -310,6 +321,9 @@ func TestReviewSpaceRunReviewer(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	name := testkit.Decode[map[string]string](t, rec)["name"]
+	if m, err := spacespkg.AskspaceReadMark(a.Path); err != nil || m.Reviewer != name || m.ReviewerAt == "" {
+		t.Errorf("the mark records the reviewer %q: %+v %v", name, m, err)
+	}
 	var run string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if data, err := os.ReadFile(record); err == nil && strings.Contains(string(data), "----") {
@@ -321,9 +335,14 @@ func TestReviewSpaceRunReviewer(t *testing.T) {
 	if len(args) < 8 || args[0] != a.Path || !slices.Contains(args, "--session-id") || !slices.Contains(args, name) {
 		t.Fatalf("%s ran %q", name, args)
 	}
-	if msg := strings.Join(args[7:], "\n"); !strings.HasPrefix(msg, "Review the pull requests of ABC-12 (“Bound the token refresh”)") ||
+	// a review space's claude starts in Settings' permission mode, auto while ticket_defaults sets none
+	if i := slices.Index(args, "--permission-mode"); i < 0 || i+1 >= len(args) || args[i+1] != "auto" {
+		t.Errorf("%s ran without --permission-mode auto: %q", name, args)
+	}
+	if msg := strings.Join(args[slices.Index(args, "--settings")+2:], "\n"); !strings.HasPrefix(msg, "Review the pull requests of ABC-12 (“Bound the token refresh”)") ||
 		!strings.Contains(msg, "- widget#7 “Bound the token refresh” ("+f.Link7+") in widget-7/, compared with origin/main at "+f.Fork7) ||
-		!strings.Contains(msg, "gadget#12") {
+		!strings.Contains(msg, "gadget#12") ||
+		!strings.HasSuffix(msg, "Guidance for this review from the person who asked for it (follow it where it does not conflict with the steps above):\nFocus on the migration;\nskip the generated code.") {
 		t.Errorf("the reviewer's message:\n%s", msg)
 	}
 	if got := terminal.MustTmux(t, tm.Tmux, "display-message", "-p", "-t", terminal.TargetPane(name), "#{@cb_workspace} #{@cb_kind} #{@cb_role} [#{@cb_launch}]"); got != a.Path+" claude adhoc []" {
@@ -462,5 +481,38 @@ func TestReviewPRsDraftsNote(t *testing.T) {
 	c.Binary = ""
 	if note := c.OpEnvOf(configpkg.KeyOf("ABC-12")).DraftsNote("/s/review-abc-12", prs); !strings.Contains(note, "`workbench review /s/review-abc-12 --open`") {
 		t.Errorf("no binary known:\n%s", note)
+	}
+}
+
+func TestReviewerGuidance(t *testing.T) {
+	const head = "\n\nGuidance for this review from the person who asked for it (follow it where it does not conflict with the steps above):\n"
+	cases := []struct {
+		name, in, kept, msg, err string
+	}{
+		{name: "none", in: "", kept: "", msg: "Review."},
+		{name: "spaces only", in: " \n\t ", kept: "", msg: "Review."},
+		{name: "trimmed", in: "  skip the generated code\n", kept: "skip the generated code", msg: "Review." + head + "skip the generated code"},
+		{name: "lines kept", in: "focus on the migration\nskip vendor/", kept: "focus on the migration\nskip vendor/", msg: "Review." + head + "focus on the migration\nskip vendor/"},
+		{name: "at the limit", in: strings.Repeat("x", 2000), kept: strings.Repeat("x", 2000), msg: "Review." + head + strings.Repeat("x", 2000)},
+		{name: "past the limit", in: strings.Repeat("x", 2001), err: "at most 2000 bytes"},
+		{name: "a NUL", in: "a\x00b", err: "UTF-8 text"},
+		{name: "not UTF-8", in: "a\xffb", err: "UTF-8 text"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			kept, err := askspaceGuidance(c.in)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err %v, want %q", err, c.err)
+				}
+				return
+			}
+			if err != nil || kept != c.kept {
+				t.Fatalf("kept %q %v, want %q", kept, err, c.kept)
+			}
+			if got := reviewerGuidance("Review.", kept); got != c.msg {
+				t.Errorf("message %q, want %q", got, c.msg)
+			}
+		})
 	}
 }

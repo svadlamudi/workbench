@@ -44,7 +44,7 @@ func NewReviewEnv(t *testing.T) *ReviewEnv {
 	testkit.GitEnv(t)
 	serverpkg.EditSetReindexDelay(t, time.Hour)
 	root := testkit.RealTempDir(t)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache")) // where the terminals write their tmux config
+	testkit.CacheHome(t, filepath.Join(root, "cache")) // where the terminals write their tmux config
 	e := &ReviewEnv{Root: root, Spaces: filepath.Join(root, "ws"), Proj: filepath.Join(root, "proj"), docsDir: filepath.Join(root, "docs"),
 		Tickets: filepath.Join(root, "tickets"), CLILog: filepath.Join(root, "ticket.log")}
 	e.WS = filepath.Join(e.Spaces, "DEMO-7")
@@ -74,6 +74,7 @@ func NewReviewEnv(t *testing.T) *ReviewEnv {
 	e.Srv.Projects["proj"] = serverpkg.NewProject(&configpkg.ProjectConfig{ID: "proj", Name: "proj", Path: e.Proj}, e.Srv)
 	e.Mux = http.NewServeMux()
 	e.Srv.Routes(e.Mux, http.NotFoundHandler())
+	t.Cleanup(func() { e.Srv.StopFeatures(time.Now().Add(10 * time.Second)) })
 	if tickettool.TicketToolOf(e.Srv) == nil {
 		github.RegisterLowTickets(e.Srv, e.Mux)
 	}
@@ -105,7 +106,7 @@ func (e *ReviewEnv) terminalsOn(t *testing.T, tc *terminal.TmuxCtl) (*terminal.T
 	t.Helper()
 	record := filepath.Join(e.Root, "claude-args")
 	e.O.Term = &terminal.Terminals{S: e.Srv, Tmux: tc, Shell: testkit.TestShell(t), Host: "test-host",
-		Claude: []string{"/bin/sh", "-c", `printf '%s\n' "$@" > "$0"; exec sleep 300`, record}}
+		Claude: []string{"/bin/sh", "-c", `printf '%s\n' "$@" > "$0.part" && mv "$0.part" "$0"; exec sleep 300`, record}}
 	e.O.EnterDelay = 0
 	return tc, record
 }

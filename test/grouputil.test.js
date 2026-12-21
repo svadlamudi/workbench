@@ -234,6 +234,12 @@ test('Copy Path formats: line spans, relative paths, deep links and GitHub links
   assert.equal(gu.relTo('/w/p/x/y.go', '/w/p'), 'x/y.go');
   assert.equal(gu.relTo('/w/p/x/y.go', '/w/p/'), 'x/y.go');
   assert.equal(gu.relTo('/w/px/y.go', '/w/p'), '/w/px/y.go');
+  const gone = new Error('lstat /home/me/w/p/web/foo.js: no such file or directory');
+  assert.equal(gu.openFailText('/home/me/w/p/web/foo.js', '/home/me/w/p', gone), "web/foo.js isn't in this worktree any more", 'no system call, no path on disk');
+  assert.equal(gu.openFailText('/home/me/w/p/web/foo.js', '', gone), "foo.js isn't in this worktree any more", 'outside a project: the bare name');
+  assert.equal(gu.openFailText('/w/p/a.bin', '/w/p', new Error('open /w/p/a.bin: permission denied')), 'Cannot open a.bin: permission denied');
+  assert.equal(gu.openFailText('/w/p/d', '/w/p', new Error('is a directory')), 'Cannot open d: is a directory');
+  assert.equal(gu.openFailText('/w/p/d', '/w/p', null), 'Cannot open d');
   assert.equal(gu.relTo('/w/p/y.go', null), '/w/p/y.go');
   assert.equal(gu.deepLink('http://h:1/', 'cb', '/w/p/a b.go', 7, 7, false), 'http://h:1/#p=cb&f=%2Fw%2Fp%2Fa+b.go&c=7');
   assert.equal(gu.deepLink('http://h:1/', 'cb', '/w/p/a.go', 7, 9, true), 'http://h:1/#p=cb&f=%2Fw%2Fp%2Fa.go&l=7-9');

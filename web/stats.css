@@ -1,0 +1,68 @@
+/* stats.css: the Stats top tab (stats.js): How am I doing? by Day / Week / Month, the other stats, a
+   ticket's own cycle when opened from its → Stats, and the history table. */
+
+.sx-page { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px; font-size: var(--fs-sm, 12px); color: var(--g-bd); }
+/* each section's head: History with the period it is by, Now with nothing to pick */
+.sx-head { display: flex; align-items: center; gap: 12px; min-height: var(--h-btn, 28px); }
+.sx-head h2 { margin: 0; font-size: var(--fs-lg, 14px); font-weight: 700; color: var(--g-ff); }
+.sx-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--g-2a); border-radius: 7px; background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+.sx-seg button { height: var(--h-ctl, 24px); padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--g-9e); font: inherit; font-size: var(--fs-xs, 11.5px); cursor: pointer; }
+.sx-seg button:hover { color: var(--g-e6); }
+.sx-seg button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+.sx-seg[hidden] { display: none; }
+/* three tiles a row across the whole page, so the two rows line up at any width */
+.sx-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+/* a row's tiles are as tall as its tallest, so a row reads as one */
+.sx-tiles { align-items: stretch; }
+.sx-tile { background: var(--g-20); border: 1px solid var(--g-2c); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.sx-l { font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dimmer); font-weight: 600; }
+.sx-v { font-size: var(--fs-5xl, 22px); font-weight: 700; color: var(--g-ff); font-variant-numeric: tabular-nums; }
+.sx-d { font-size: var(--fs-2xs, 11px); color: var(--text-dim); min-height: 14px; }
+/* the way a count went is no verdict: fewer reviews is no failure, so its arrow is neutral */
+.sx-up, .sx-down { color: var(--text-dim); }
+/* bars are neutral grey: blue would say an agent is working. The current period is the lighter one. */
+.sx-dim { color: var(--text-dim); }
+.sx-wait { grid-column: 1 / -1; }
+.sx-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 48px 0; text-align: center; }
+.sx-empty b { font-size: var(--fs-lg, 14px); font-weight: 600; color: var(--text); }
+.sx-empty span { color: var(--text-dim); }
+.sx-sec { font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dimmer); font-weight: 600; }
+.sx-card { background: var(--g-20); border: 1px solid var(--g-2c); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.sx-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.sx-chip { height: var(--h-pill, 20px); padding: 0 8px; border-radius: 4px; background: color-mix(in srgb, var(--done) 14%, transparent); color: var(--done); font-size: var(--fs-2xs, 11px); font-weight: 600; display: inline-flex; align-items: center; }
+
+/* right now: the same counts Home and Needs you show (item.step), never a count of its own */
+
+/* a tile: its head opens the list behind it; a bar per period, each a button; the axis's two ends */
+.sx-open { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.sx-open { cursor: pointer; }
+button.sx-open:hover .sx-l { color: var(--g-d6); }
+.sx-cols { display: flex; align-items: stretch; gap: 3px; height: 56px; margin-top: 6px; }
+.sx-bar { flex: 1; display: flex; align-items: flex-end; padding: 0; border: 0; border-radius: 2px; background: none; min-width: 0; }
+button.sx-bar { cursor: pointer; }
+.sx-bar i { display: block; width: 100%; background: var(--g-3a); border-radius: 2px 2px 0 0; min-height: 1px; }
+.sx-bar.now i { background: var(--g-8a); }
+.sx-bar.nr i { background: var(--g-26); }
+.sx-bar:hover { background: color-mix(in srgb, var(--overlay) 5%, transparent); }
+.sx-bar:hover i, .sx-bar[aria-pressed="true"] i { background: var(--text-strong); }
+.sx-axis { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-2xs, 11px); color: var(--text-dimmer); border-top: 1px solid var(--g-33); padding-top: 3px; }
+.sx-keys { display: flex; flex-wrap: wrap; gap: 6px; }
+.sx-key { height: var(--h-ctl, 24px); display: inline-flex; align-items: center; padding: 0 8px; border: 1px solid var(--g-35); border-radius: 4px; background: var(--g-26); color: var(--g-da); font: inherit; font-size: var(--fs-xs, 11.5px); }
+button.sx-key { cursor: pointer; }
+button.sx-key:hover { border-color: var(--accent); color: var(--text-strong); }
+/* the list behind a bar: its head, then a close at its right */
+.sx-behind .sx-bhead { display: flex; align-items: center; gap: 8px; }
+.sx-behind .sx-close { margin-left: auto; }
+.sx-bar i { transition: height var(--motion-size) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease); }
+
+.sx-hist, .sx-now { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* A very wide window (2200 and up, as Home's reader): Now sits beside the history, and a chart with
+   bars worth reading grows with the page to about half its height; one with three bars or fewer
+   grows less, so a lone bar does not tower (N-L10). */
+@media (min-width: 2200px) {
+  .sx-page { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); align-items: start; column-gap: 18px; }
+  .sx-ticketslot { grid-column: 1 / -1; }
+  .sx-extra { grid-template-columns: 1fr; }
+  .sx-period .sx-tile:not([data-few]) .sx-cols { height: clamp(56px, 45vh, 640px); }
+  .sx-period .sx-tile[data-few] .sx-cols { height: clamp(56px, 30vh, 420px); }
+}

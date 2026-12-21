@@ -266,8 +266,15 @@ func TestPRsCache(t *testing.T) {
 	if p.Get(ctx, prMerged, false); calls.Load() != 6 {
 		t.Errorf("a failure long after: %d calls", calls.Load())
 	}
+	if _, ok := p.Statuses.Kept[testkit.PROpen]; !ok || len(p.Statuses.Kept) != 2 {
+		t.Errorf("a row past its time but within %s is not kept for a stale answer: %v", prStale, p.Statuses.Kept)
+	}
+	clock = clock.Add(prStale)
+	if p.Get(ctx, prMerged, false); calls.Load() != 7 {
+		t.Errorf("a failure a day after: %d calls", calls.Load())
+	}
 	if _, ok := p.Statuses.Kept[testkit.PROpen]; ok || len(p.Statuses.Kept) != 1 {
-		t.Errorf("a row past its time is kept: %v", p.Statuses.Kept)
+		t.Errorf("a row past %s is kept: %v", prStale, p.Statuses.Kept)
 	}
 }
 

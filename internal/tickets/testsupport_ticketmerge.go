@@ -8,6 +8,7 @@ import (
 
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/jira"
+	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/textx"
 )
 
@@ -21,7 +22,7 @@ func NewJiraMergeEnv(t *testing.T) (e *jira.TicketEnv, twgLog string) {
 	twgLog = filepath.Join(e.Root, "twg.log")
 	textx.WriteScript(t, filepath.Join(e.Bin, "twg"), config.StandInWorkflow, "@LOG@", twgLog, "@TMP@", e.Root)
 	e.Srv.Cfg.TwgCLI, e.Srv.Cfg.JiraWorkflow = "twg", config.ExampleFlow.Config()
-	e.Srv.Cfg.Path = filepath.Join(e.Root, "cfg", "config.json")
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.Path = filepath.Join(e.Root, "cfg", "config.json") })
 	jira.JiraOpsOf(e.Srv).AutoFetch = false
 	TicketOpsOf(e.Srv).Merges.Path = filepath.Join(e.Root, "cache", mergeNotesFile)
 	return e, twgLog

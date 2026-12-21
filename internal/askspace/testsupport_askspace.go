@@ -73,6 +73,7 @@ func NewAskspaceEnv(t *testing.T) *AskspaceEnv {
 	e.Mux.HandleFunc("GET /api/askspaces/repos", e.As.Handle(e.As.handleRepos))
 	e.Mux.HandleFunc("POST /api/askspaces/remove", e.As.Handle(e.As.handleRemove))
 	e.Mux.HandleFunc("POST /api/askspaces/cleanup", e.As.Handle(e.As.handleCleanup))
+	e.Mux.HandleFunc("POST /api/workspaces/cleanup", e.As.Handle(e.As.handleWorkspaceCleanup))
 	return e
 }
 

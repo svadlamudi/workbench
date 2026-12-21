@@ -78,17 +78,20 @@ type localInput struct {
 // effort; "" for each left to its default.
 type briefLaunch struct {
 	model, effort, review, plan, planner, plannerEffort string
+	repos, qaEnv, permissionMode, stopAfter             string // repos comma-separated, so launches compare
 }
 
 // ticketInput is the launch of key's session with these options.
 func (l briefLaunch) ticketInput(key string) terminal.TicketInput {
-	return terminal.TicketInput{Ticket: key, Model: l.model, Effort: l.effort, Review: l.review, Plan: l.plan, Planner: l.planner, PlannerEffort: l.plannerEffort}
+	return terminal.TicketInput{Ticket: key, Model: l.model, Effort: l.effort, Review: l.review, Plan: l.plan, Planner: l.planner, PlannerEffort: l.plannerEffort,
+		Repos: terminal.RepoList([]string{l.repos}), QAEnv: l.qaEnv, PermissionMode: l.permissionMode, StopAfter: l.stopAfter}
 }
 
 // or is l with what it leaves out taken from def, the planner and its effort together.
 func (l briefLaunch) or(def briefLaunch) briefLaunch {
 	out := briefLaunch{model: cmp.Or(l.model, def.model), effort: cmp.Or(l.effort, def.effort), review: cmp.Or(l.review, def.review), plan: cmp.Or(l.plan, def.plan),
-		planner: l.planner, plannerEffort: l.plannerEffort}
+		planner: l.planner, plannerEffort: l.plannerEffort,
+		repos: cmp.Or(l.repos, def.repos), qaEnv: cmp.Or(l.qaEnv, def.qaEnv), permissionMode: cmp.Or(l.permissionMode, def.permissionMode), stopAfter: cmp.Or(l.stopAfter, def.stopAfter)}
 	if l.planner == "" {
 		out.planner, out.plannerEffort = def.planner, def.plannerEffort
 	}
@@ -268,6 +271,12 @@ func readLocalInput(r *http.Request) (localInput, error) {
 	if l.plan, l.planner, l.plannerEffort, err = terminal.PlanOptions(v.Get("plan"), v.Get("planner"), v.Get("plannerEffort")); err != nil {
 		return localInput{}, err
 	}
+	start := terminal.TicketInput{Repos: terminal.RepoList(v["repos"]), QAEnv: v.Get("qaEnv"), PermissionMode: v.Get("permissionMode"), StopAfter: v.Get("stopAfter")}
+	repos, qaEnv, mode, stopAfter, err := terminal.StartOptions(start, configpkg.TicketDefaults{})
+	if err != nil {
+		return localInput{}, err
+	}
+	l.repos, l.qaEnv, l.permissionMode, l.stopAfter = strings.Join(repos, ", "), qaEnv, mode, stopAfter
 	in.cols, in.rows = terminal.TermSize(v.Get("cols"), v.Get("rows"))
 	if in.key != "" {
 		switch {
@@ -440,14 +449,26 @@ func briefMarkdown(key string, in localInput) string {
 	if l.planner != "" && l.planner != keyspkg.PlannerSession {
 		opts = append(opts, "- "+configpkg.PlannerLine(l.planner, l.plannerEffort))
 	}
+	if l.repos != "" {
+		opts = append(opts, "- "+configpkg.ReposLine(terminal.RepoList([]string{l.repos})))
+	}
+	if l.qaEnv != "" {
+		opts = append(opts, "- "+configpkg.QAEnvLine(l.qaEnv))
+	}
+	if l.permissionMode != "" {
+		opts = append(opts, "- Permission mode: "+l.permissionMode)
+	}
+	if l.stopAfter != "" {
+		opts = append(opts, "- "+configpkg.StopAfterLine(l.stopAfter))
+	}
 	if len(opts) > 0 {
 		parts = append(parts, "## Options", strings.Join(opts, "\n"))
 	}
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-// briefOptions reads the "- Model:", "- Effort:", "- Review effort:", "- Plan effort:" and "- Planner:"
-// lines of a brief's last ## Options section, leaving out values claude would refuse, review and
+// briefOptions reads the "- Model:", "- Effort:", "- Review effort:", "- Plan effort:", "- Planner:",
+// "- Repos:", "- QA env:", "- Permission mode:" and "- Stop after:" lines of a brief's last ## Options section, leaving out values claude would refuse, review and
 // plan efforts unknown, and a planner, "fable" or "codex at xhigh", unknown or at an effort it lacks.
 func briefOptions(md string) briefLaunch {
 	var l briefLaunch
@@ -483,6 +504,16 @@ func briefOptions(md string) briefLaunch {
 			if _, p, e, err := terminal.PlanOptions("", planner, effort); err == nil && p != "" {
 				l.planner, l.plannerEffort = p, e
 			}
+		case name == "repos":
+			if repos, _, _, _, err := terminal.StartOptions(terminal.TicketInput{Repos: terminal.RepoList([]string{value})}, configpkg.TicketDefaults{}); err == nil {
+				l.repos = strings.Join(repos, ", ")
+			}
+		case name == "qa env" && slices.Contains(terminal.QAEnvs, lower):
+			l.qaEnv = lower
+		case name == "permission mode" && slices.Contains(terminal.PermissionModes, value):
+			l.permissionMode = value
+		case name == "stop after" && slices.Contains(terminal.StopAfters, lower):
+			l.stopAfter = lower
 		}
 	}
 	return l
@@ -511,10 +542,14 @@ var Translit = sync.OnceValue(func() *strings.Replacer {
 
 // noTicketSlug is a title in kebab case, the letters translit knows spelled in ASCII: lower-case
 // ASCII letters and digits, at most maxSlug long, cut after a word unless that loses over half of
-// it. "item" stands in for a title without any, and goes before one of digits only, whose key would
+// it. A title that starts nt- loses that, so no key reads nt-nt-. "item" stands in for a title
+// without any, and goes before one of digits only, whose key would
 // be Jira-shaped.
 func noTicketSlug(title string) string {
 	s := strings.Trim(textx.NonSlug.ReplaceAllString(strings.ToLower(Translit().Replace(title)), "-"), "-")
+	for strings.HasPrefix(s, configpkg.NoTicketPrefix) {
+		s = strings.TrimPrefix(s, configpkg.NoTicketPrefix)
+	}
 	if len(s) > maxSlug {
 		cut := s[:maxSlug]
 		if i := strings.LastIndexByte(cut, '-'); s[maxSlug] != '-' && i >= maxSlug/2 {

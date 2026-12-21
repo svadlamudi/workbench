@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Changes pane's foot, Send round and Approve in place, in a browser</title>
+<!-- The browser test of the Changes pane's foot in a ticket's own workspace under review (changes.js
+     paintFoot, reviewutil.reviewFoot) and of every way to approve or send a round from inside the
+     workspace (run.mjs runs it in headless Chrome): changes.html's page and stand-in server
+     (roundsstub.js, commentsstub.js, changesstub.js), the dashboard's ticket and POST
+     /api/reviews/submit answered by changesfootcases.js. It writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/commentsstub.js"></script>
+<script src="../test/browser/changesstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/changesfootcases.js"></script>
+</body></html>

@@ -8,7 +8,7 @@ Documentation for Workbench: how to set it up for your workflow, what it expects
 | --- | --- | --- |
 | [Installing Workbench](guide/install.md) | Install it, sign in, add a project, move over from codebrowse | [every detail](guide/in-depth/install.md) |
 | [Your setup](guide/setup.md) | Install the ticket plugin; wire in your profile, ticket tool, skills and Jira writes | [every detail](guide/in-depth/setup.md) |
-| [Today and the Queue](guide/today.md) | Start your day: who waits on you, what to wrap up, your list, the standup | [every detail](guide/in-depth/today.md) |
+| [Today and the Queue](guide/today.md) | Where the day starts now, and the dev env queue | [every detail](guide/in-depth/today.md) |
 | [Working a ticket](guide/board.md) | Start a ticket session, follow it, review its hand-off, pull in main, approve, clean up | [every detail](guide/in-depth/board.md) |
 | [Reviewing changes](guide/review.md) | Review the code, the plan and the QA evidence, comment on screenshots and videos, send rounds | [every detail](guide/in-depth/review.md) |
 | [Walkthroughs](guide/walkthroughs.md) | Follow a walkthrough, have one written, write your own | [every detail](guide/in-depth/walkthroughs.md) |

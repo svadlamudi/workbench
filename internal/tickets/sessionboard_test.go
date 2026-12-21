@@ -24,6 +24,7 @@ import (
 // The dashboard lists the marks with the sessions, after dropping those of the sessions that came
 // back; a server without a board lists none.
 func TestDashboardSessionBoard(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	e.Srv.Cfg.Listen, e.Srv.Cfg.Path = "127.0.0.1:7878", filepath.Join(e.root, "cfg", "config.json")
 	if got := e.Build(dashDays).SessionBoard; got != nil {

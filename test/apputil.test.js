@@ -137,6 +137,10 @@ test('Markdown modes are remembered per kind of tab, a review starting on its di
   assert.strictEqual(u.mdModeOf('review', undefined, 'preview'), 'preview', 'the last pick in review tabs');
   assert.strictEqual(u.mdModeOf('review', 'split', 'preview'), 'split', 'the file’s own pick first');
   assert.strictEqual(u.mdModeOf('file', 'Rendered', 'nonsense'), 'split', 'unknown modes fall back to the first');
+  assert.strictEqual(u.mdModeOf('file', undefined, null, '', true), 'preview', 'a narrow editor shows the Preview alone where it would split');
+  assert.strictEqual(u.mdModeOf('file', 'split', null, '', true), 'split', 'the file’s own pick holds in a narrow editor');
+  assert.strictEqual(u.mdModeOf('file', undefined, 'source', '', true), 'source', 'narrow changes only a split');
+  assert.strictEqual(u.mdModeOf('file', undefined, null, 'split', true), 'split', 'a tab that shows it split already stays');
   assert.strictEqual(u.mdModeOf('file', null, 'source'), 'source');
 });
 
@@ -268,131 +272,81 @@ test('a reload brings its walkthrough back apart from the rest of its address; a
   assert.deepStrictEqual(u.reloadLink(null, 'reload'), { link: null, tour: null });
 });
 
-test('the right panel\'s places come back from storage as each was left, what makes no sense left out', () => {
+// slots is a stored v3 place, the defaults where a slot is not given.
+const slots = (over = {}) => ({ left: { tab: 'project', shown: true, w: 340, max: false }, right: { tab: 'comments', shown: false, w: 0, max: false }, bottom: { tab: 'terminal', shown: true, h: 280, max: false }, at: 0, ...over });
+
+test('each place keeps its three slots in storage, what makes no sense taken from its defaults', () => {
   const stored = {
-    board: { tab: 'terminal', shown: true, w: 500, at: 3 },
-    'ws:/h/ws/A': { tab: 'walkthrough', shown: false, w: 700, at: 2 },
-    'ws:/h/ws/B': { tab: 'agent', shown: true },
-    editor: { tab: 'terminal', shown: false, w: 'wide', at: null },
-    'ws:/h/ws/C': { tab: 'walkthrough', shown: 'yes', w: 1, at: 1 },
-    'ws:/h/ws/D': { tab: 'files', shown: true, w: 1, at: 1 },
-    'ws:/h/ws/E': null,
-    'ws:/h/ws/PROJ-1': { tab: 'ticket', shown: true, w: 520, at: 4 },
+    'ws:/h/ws/A': { left: { tab: 'find', shown: true, w: 412.4, max: true }, right: { tab: 'plan', shown: true, w: 900, max: true }, bottom: { tab: 'agent', shown: false, h: 200 }, at: 3 },
+    'ws:/h/ws/B': { left: { tab: 'files', w: 10 }, right: { tab: 'terminal', shown: 'yes' }, bottom: { tab: 'plan', h: 20 }, at: 'x' },
+    'ws:/h/ws/C': { right: { tab: 'probe-pane', shown: true, w: 500 }, at: 4 },
+    'ws:/h/ws/D': null,
+    board: { bottom: { tab: 'agent', shown: true, h: 300 }, at: 5 },
   };
-  const F = u.FRAME;
   assert.deepStrictEqual(u.cleanPlaces(stored), {
-    board: { tab: 'terminal', shown: true, w: 500, max: false, at: 3, ...F },
-    'ws:/h/ws/A': { tab: 'walkthrough', shown: false, w: 700, max: false, at: 2, ...F },
-    'ws:/h/ws/B': { tab: 'agent', shown: true, w: 0, max: false, at: 0, ...F },
-    editor: { tab: 'terminal', shown: false, w: 0, max: false, at: 0, ...F },
-    'ws:/h/ws/PROJ-1': { tab: 'ticket', shown: true, w: 520, max: false, at: 4, ...F },
+    'ws:/h/ws/A': { left: { tab: 'find', shown: true, w: 412, max: true }, right: { tab: 'plan', shown: true, w: 900, max: true }, bottom: { tab: 'agent', shown: false, h: 200, max: false }, at: 3 },
+    'ws:/h/ws/B': slots(),
+    'ws:/h/ws/C': slots({ right: { tab: 'probe-pane', shown: true, w: 500, max: false }, at: 4 }),
+    board: slots({ bottom: { tab: 'agent', shown: true, h: 300, max: false }, at: 5 }),
   });
-  assert.deepStrictEqual(u.cleanPlaces({ board: { tab: 'walkthrough', shown: true, w: 1, at: 1 } }), {}, 'the board has no Walkthrough tab');
-  assert.deepStrictEqual(u.cleanPlaces({ board: { tab: 'ticket', shown: true, w: 1, at: 1 } }), {}, 'nor a Ticket tab');
   for (const bad of [null, 'junk', 3, [{ tab: 'agent', shown: true }], undefined]) assert.deepStrictEqual(u.cleanPlaces(bad), {}, JSON.stringify(bad));
+  assert.strictEqual(u.PLACES_V, 3);
 });
 
-test('a place not left yet: the board hidden on its Agent tab, a workspace with the defaults, not as another left it', () => {
-  const places = u.cleanPlaces({
+test('v1 and v2 places migrate: a right Terminal or Agent goes to the bottom, the sidebar to the left, a bottom Find to the left Find', () => {
+  const v2 = {
     'ws:/h/ws/A': { tab: 'terminal', shown: true, w: 600, max: true, at: 10, side: '', sideW: 500, bot: true, botTab: 'find', botH: 400 },
     'ws:/h/ws/B': { tab: 'walkthrough', shown: false, w: 900, at: 20, side: 'changes', sideW: 200 },
-    editor: { tab: 'terminal', shown: false, w: 0, at: 40 },
+    'ws:/h/ws/C': { tab: 'files', shown: true, w: 1, at: 1 },
     board: { tab: 'agent', shown: true, w: 0, at: 30 },
-  });
-  assert.strictEqual(u.placeState(places, 'ws:/h/ws/A'), places['ws:/h/ws/A'], 'a place left keeps its state');
-  assert.deepStrictEqual(places['ws:/h/ws/A'], { tab: 'terminal', shown: true, w: 600, max: true, at: 10, side: '', sideW: 500, bot: true, botTab: 'find', botH: 400 }, 'its frame and maximized too');
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/C'), { tab: 'terminal', shown: true, w: 0, max: false, ...u.FRAME }, 'the Terminal at the default width, the default frame');
-  assert.deepStrictEqual(u.placeState({}, 'board'), { tab: 'agent', shown: false, w: 0, max: false, ...u.FRAME });
-  assert.deepStrictEqual(u.placeState({}, 'editor'), { tab: 'terminal', shown: false, w: 0, max: false, ...u.FRAME }, 'the editor of no workspace keeps the panel hidden');
-  assert.deepStrictEqual(u.FRAME, { side: 'project', sideW: 340, bot: false, botTab: null, botH: 280 });
+    editor: { tab: 'walkthrough', shown: true, at: 2, side: 'project', bot: true, botTab: 'usages' },
+  };
+  assert.deepStrictEqual(u.cleanPlaces(v2), {
+    'ws:/h/ws/A': { left: { tab: 'find', shown: true, w: 500, max: false }, right: { tab: 'comments', shown: false, w: 600, max: false }, bottom: { tab: 'terminal', shown: true, h: 400, max: true }, at: 10 },
+    'ws:/h/ws/B': { left: { tab: 'changes', shown: true, w: 200, max: false }, right: { tab: 'walkthrough', shown: false, w: 900, max: false }, bottom: { tab: 'terminal', shown: false, h: 280, max: false }, at: 20 },
+    board: { left: { tab: 'project', shown: true, w: 340, max: false }, right: { tab: 'comments', shown: false, w: 0, max: false }, bottom: { tab: 'agent', shown: true, h: 280, max: false }, at: 30 },
+    editor: { left: { tab: 'project', shown: true, w: 340, max: false }, right: { tab: 'walkthrough', shown: true, w: 0, max: false }, bottom: { tab: 'terminal', shown: false, h: 280, max: false }, at: 2 },
+  }, 'only Find of the old bottom panel comes back');
+  assert.deepStrictEqual(u.cleanPlaces({ board: { tab: 'walkthrough', shown: true, w: 1, at: 1 } }), {}, 'the board never had a Walkthrough tab');
+  const legacy = { side: 'changes', sideW: 420, bot: true, botTab: 'find', botH: 300, w: 760 };
+  assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/B': { tab: 'prs', shown: true, at: 3 } }, legacy)['ws:/h/ws/B'],
+    { left: { tab: 'find', shown: true, w: 420, max: false }, right: { tab: 'prs', shown: true, w: 760, max: false }, bottom: { tab: 'terminal', shown: false, h: 300, max: false }, at: 3 }, 'v1: the frame and width every place had then');
 });
 
-test('a frame keeps what makes sense of the stored one, the rest from the fallback', () => {
-  assert.deepStrictEqual(u.cleanFrame({}), u.FRAME);
-  assert.deepStrictEqual(u.cleanFrame({ side: 'files', sideW: 100, bot: 'yes', botTab: 'find', botH: 'tall' }), u.FRAME, 'none of it');
-  assert.deepStrictEqual(u.cleanFrame({ side: 'changes', sideW: 412.4, bot: true, botTab: 'find', botH: 81 }), { side: 'changes', sideW: 412, bot: true, botTab: 'find', botH: 81 });
-  assert.deepStrictEqual(u.cleanFrame({ side: '', bot: false, botTab: '<x>' }), { ...u.FRAME, side: '', botTab: null }, 'the sidebar hidden');
-  assert.deepStrictEqual(u.SIDE_VIEWS, ['', 'project', 'changes']);
+test('a place not left yet: the board with its Agent hidden at the bottom, a workspace with the Terminals, where the agent runs, never as another left it', () => {
+  const places = u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { right: { tab: 'prs', shown: true, w: 700 }, at: 9 } });
+  assert.strictEqual(u.placeState(places, 'ws:/h/ws/DEMO-7'), places['ws:/h/ws/DEMO-7'], 'a workspace seen before keeps its own');
+  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), slots(), 'Project at 340 px, the right hidden, the Terminals at the bottom');
+  assert.deepStrictEqual(u.placeState({}, 'board'), slots({ bottom: { tab: 'agent', shown: false, h: 280, max: false } }));
+  assert.deepStrictEqual(u.placeState({}, 'editor'), slots({ bottom: { tab: 'terminal', shown: false, h: 280, max: false } }), 'the editor of no workspace keeps the bottom hidden');
+  assert.deepStrictEqual(u.SLOTS.left, { tab: 'project', shown: true, w: 340, max: false });
+});
+
+test('entering a place keeps its slots; a right tool the place does not offer leaves the right slot hidden', () => {
+  const at = (place, tab, ticket = false) => u.placeEntry(place, slots({ right: { tab, shown: true, w: 0, max: true } }), ticket).right;
+  assert.deepStrictEqual(at('editor', 'walkthrough'), { tab: 'walkthrough', shown: true, w: 0, max: true });
+  assert.deepStrictEqual(at('editor', 'ticket', true), { tab: 'ticket', shown: true, w: 0, max: true }, 'a workspace with a ticket');
+  assert.deepStrictEqual(at('editor', 'ticket'), { tab: 'comments', shown: false, w: 0, max: false }, 'one without hides the right slot');
+  assert.deepStrictEqual(at('board', 'prs').shown, false, 'a top-tab view has no right slot');
+  const entry = u.placeEntry('board', slots({ bottom: { tab: 'terminal', shown: true, h: 300, max: false } }));
+  assert.deepStrictEqual(entry.bottom, { tab: 'terminal', shown: true, h: 300, max: false }, 'the bottom slot opens under the board');
+});
+
+test('the right slot offers the workspace\'s tools in strip order, the Ticket tab only with a ticket; the Terminal and Agent are the bottom slot\'s', () => {
+  assert.strictEqual(u.TICKET_TAB, 'ticket');
+  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['walkthrough', 'comments', 'ticket', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env']);
+  assert.deepStrictEqual(u.placeTabs('editor'), ['walkthrough', 'comments', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env'], 'no ticket unless told');
+  assert.deepStrictEqual(u.placeTabs('board', { ticket: true }), [], 'nothing on the right of a top-tab view');
+  assert.deepStrictEqual(['project', 'changes', 'find', 'agent', 'terminal', 'plan', 'comments'].map(u.slotOf), ['left', 'left', 'left', 'bottom', 'bottom', 'right', 'right']);
+  assert.deepStrictEqual(u.BOTTOM_TABS, ['agent', 'terminal']);
   assert.deepStrictEqual(u.BOTTOM_KEPT, ['find']);
 });
 
-test('places stored before each kept its own frame keep the look every place had then; places stored after keep their own', () => {
-  const legacy = { side: 'changes', sideW: 420, bot: true, botTab: 'find', botH: 300, w: 760 };
-  const stored = { 'ws:/h/ws/A': { tab: 'agent', shown: true, w: 500, at: 2 }, 'ws:/h/ws/B': { tab: 'terminal', shown: true, at: 3 } };
-  assert.deepStrictEqual(u.cleanPlaces(stored, legacy), {
-    'ws:/h/ws/A': { tab: 'agent', shown: true, w: 500, max: false, at: 2, side: 'changes', sideW: 420, bot: true, botTab: 'find', botH: 300 },
-    'ws:/h/ws/B': { tab: 'terminal', shown: true, w: 760, max: false, at: 3, side: 'changes', sideW: 420, bot: true, botTab: 'find', botH: 300 },
-  }, 'the width set last for one that has none');
-  assert.deepStrictEqual(u.cleanPlaces(stored, { side: 'x', sideW: 0, botH: 0, w: 0 })['ws:/h/ws/B'], { tab: 'terminal', shown: true, w: 0, max: false, at: 3, ...u.FRAME }, 'nothing stored then: the defaults');
-  const own = { 'ws:/h/ws/A': { tab: 'agent', shown: true, w: 500, at: 2, side: '', sideW: 200, bot: false, botTab: 'usages', botH: 90 } };
-  assert.deepStrictEqual(u.cleanPlaces(own, legacy)['ws:/h/ws/A'], { tab: 'agent', shown: true, w: 500, max: false, at: 2, side: '', sideW: 200, bot: false, botTab: 'usages', botH: 90 });
-});
-
-test('entering a place shows the tab it left, a board left showing its terminal shows it again', () => {
-  const at = (place, tab, shown, beside = false) => u.placeEntry(place, { tab, shown, w: 0, at: 0 }, beside);
-  assert.deepStrictEqual(at('editor', 'walkthrough', true), { tab: 'walkthrough', shown: true, beside: false });
-  assert.deepStrictEqual(at('editor', 'terminal', false, true), { tab: 'terminal', shown: false, beside: false }, 'beside counts beside the board only');
-  assert.deepStrictEqual(at('board', 'agent', true), { tab: 'agent', shown: true, beside: false });
-  assert.deepStrictEqual(at('board', 'terminal', true), { tab: 'terminal', shown: true, beside: true }, 'a reload on the board brings its terminal back');
-  assert.deepStrictEqual(at('board', 'terminal', false), { tab: 'agent', shown: false, beside: false }, 'a terminal hidden there goes from the board\'s tabs');
-  assert.deepStrictEqual(at('board', 'terminal', false, true), { tab: 'terminal', shown: false, beside: true }, 'unless a session shows beside the board already');
-  assert.deepStrictEqual(at('board', 'walkthrough', true), { tab: 'agent', shown: false, beside: false }, 'a tab the place does not offer hides the panel');
-  assert.deepStrictEqual(u.placeEntry('editor', { tab: 'ticket', shown: true }, false, true), { tab: 'ticket', shown: true, beside: false }, 'a workspace with a ticket');
-  assert.deepStrictEqual(at('editor', 'ticket', true), { tab: 'terminal', shown: false, beside: false }, 'one without hides the panel');
-  assert.deepStrictEqual(u.placeEntry('board', { tab: 'ticket', shown: true }, false, true), { tab: 'agent', shown: false, beside: false }, 'never beside the board');
-  assert.deepStrictEqual(at('editor', 'prs', true), { tab: 'prs', shown: true, beside: false }, 'the PRs tool beside a workspace');
-  assert.deepStrictEqual(at('board', 'prs', true), { tab: 'agent', shown: false, beside: false }, 'the board has no PRs tool');
-});
-
-test('offers the Ticket tab beside the editor while the workspace has a ticket, never beside the board', () => {
-  assert.strictEqual(u.TICKET_TAB, 'ticket');
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: true }), ['terminal', 'walkthrough', 'agent', 'ticket', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env']);
-  assert.deepStrictEqual(u.placeTabs('editor', { ticket: false }), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env']);
-  assert.deepStrictEqual(u.placeTabs('editor'), ['terminal', 'walkthrough', 'agent', 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env'], 'no ticket unless told');
-  assert.deepStrictEqual(u.placeTabs('board', { ticket: true }), ['agent'], 'the board: its Agent');
-  assert.deepStrictEqual(u.placeTabs('board', { beside: true, ticket: true }), ['agent', 'terminal'], 'and the Terminal once a session showed there');
-  assert.ok(u.RP_PLACES.editor.includes('ticket') && !u.RP_PLACES.board.includes('ticket'));
-});
-
-test('a workspace not seen yet never takes the panel of the one left last', () => {
-  const places = { 'ws:/h/ws/DEMO-7': { tab: 'prs', shown: false, w: 700, at: 9 }, 'ws:/h/ws/DEMO-6': { tab: 'agent', shown: true, w: 500, max: true, at: 3 } };
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 0, max: false, ...u.FRAME });
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/DEMO-7'), places['ws:/h/ws/DEMO-7'], 'a workspace seen before keeps its own');
-});
-
-test('a workspace keeps its PRs tab in storage, the board never has one', () => {
-  assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { tab: 'prs', shown: true, w: 640, at: 5 }, board: { tab: 'prs', shown: true, w: 1, at: 1 } }),
-    { 'ws:/h/ws/DEMO-7': { tab: 'prs', shown: true, w: 640, max: false, at: 5, ...u.FRAME } });
-  assert.ok(u.RP_PLACES.editor.includes('prs') && !u.RP_PLACES.board.includes('prs'));
-});
-
-test('the Plan tab: each workspace keeps it, after the PRs tool; a workspace not seen yet takes the Terminal for it; never beside the board', () => {
-  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-5), ['prs', 'plan', 'artifacts', 'stacks', 'env'], 'after PRs, before Artifacts, Stacks and Env');
-  assert.ok(!u.RP_PLACES.board.includes('plan'));
-  assert.deepStrictEqual(u.cleanPlaces({ 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 5 }, board: { tab: 'plan', shown: true, w: 1, at: 1 } }),
-    { 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, max: false, at: 5, ...u.FRAME } });
-  const places = { 'ws:/h/ws/DEMO-7': { tab: 'plan', shown: true, w: 900, at: 9 } };
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 0, max: false, ...u.FRAME }, 'a workspace not seen yet: the defaults');
-  assert.strictEqual(u.placeState(places, 'ws:/h/ws/DEMO-7'), places['ws:/h/ws/DEMO-7'], 'its own workspace keeps it');
-  assert.deepStrictEqual(u.placeEntry('editor', { tab: 'plan', shown: true }, false, false), { tab: 'plan', shown: true, beside: false }, 'its tool tells whether it applies');
-  assert.deepStrictEqual(u.placeEntry('board', { tab: 'plan', shown: true }, false, true), { tab: 'agent', shown: false, beside: false });
-});
-
-test('a workspace keeps its Artifacts tab like its PRs tab: in storage; a workspace not seen yet starts on the Terminal', () => {
-  assert.ok(u.RP_PLACES.editor.includes('artifacts') && !u.RP_PLACES.board.includes('artifacts'));
-  const places = u.cleanPlaces({ 'ws:/h/ws/PROJ-1024': { tab: 'artifacts', shown: true, w: 880, at: 9 }, board: { tab: 'artifacts', shown: true, w: 1, at: 1 } });
-  assert.deepStrictEqual(places, { 'ws:/h/ws/PROJ-1024': { tab: 'artifacts', shown: true, w: 880, max: false, at: 9, ...u.FRAME } });
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 0, max: false, ...u.FRAME }, 'a workspace not seen yet: the defaults');
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/PROJ-1024'), places['ws:/h/ws/PROJ-1024']);
-});
-
-test('a workspace keeps its Stacks tab in storage, but one not seen yet takes the Terminal for it; never beside the board', () => {
-  assert.deepStrictEqual(u.RP_PLACES.editor.slice(-2), ['stacks', 'env'], 'last on the strip but the Env tool');
-  assert.ok(!u.RP_PLACES.board.includes('stacks'));
-  const places = u.cleanPlaces({ 'ws:/h/ws/ACME-12': { tab: 'stacks', shown: true, w: 380, at: 9 }, board: { tab: 'stacks', shown: true, w: 1, at: 1 } });
-  assert.deepStrictEqual(places, { 'ws:/h/ws/ACME-12': { tab: 'stacks', shown: true, w: 380, max: false, at: 9, ...u.FRAME } });
-  assert.deepStrictEqual(u.placeState(places, 'ws:/h/ws/notes'), { tab: 'terminal', shown: true, w: 0, max: false, ...u.FRAME }, 'a workspace not seen yet: the defaults');
-  assert.deepStrictEqual(u.placeEntry('board', { tab: 'stacks', shown: true }, false, true), { tab: 'agent', shown: false, beside: false });
+test('a frame of a v2 place keeps what makes sense, the rest from the fallback', () => {
+  assert.deepStrictEqual(u.cleanFrame({}), u.FRAME);
+  assert.deepStrictEqual(u.cleanFrame({ side: 'files', sideW: 100, bot: 'yes', botTab: 'find', botH: 'tall' }), u.FRAME, 'none of it');
+  assert.deepStrictEqual(u.cleanFrame({ side: 'changes', sideW: 412.4, bot: true, botTab: 'find', botH: 81 }), { side: 'changes', sideW: 412, bot: true, botTab: 'find', botH: 81 });
+  assert.deepStrictEqual(u.SIDE_VIEWS, ['', 'project', 'changes']);
 });
 
 test('the Stacks tab has its pane, its strip button and its scripts in the page', () => {
@@ -435,4 +389,100 @@ test('File Structure selects the name typed, its case first, keeping the outline
   assert.strictEqual(u.structureBest(names, 'newserver'), 2);
   assert.strictEqual(u.structureBest(names, ''), 0);
   assert.strictEqual(u.structureBest([], 'x'), 0);
+});
+
+test('the side slots fit the window: the editor keeps its width and nothing passes the edge', () => {
+  const total = w => w.left + w.right;
+  assert.deepStrictEqual(u.fitWidths({ room: 1300, left: 240, right: 560 }), { left: 240, right: 560 }, 'room for all');
+  const tight = u.fitWidths({ room: 1200, left: 300, right: 560 });
+  assert.ok(total(tight) <= 1200 - u.EDITOR_MIN, 'the editor keeps its minimum');
+  assert.strictEqual(tight.left, 300, 'the right slot gives first');
+  const opened = u.fitWidths({ room: 1200, left: 300, right: 560, keep: 'right' });
+  assert.ok(opened.right > tight.right && opened.left >= u.SIDE_MIN, 'the slot just opened keeps more, the other gives');
+  assert.ok(total(opened) <= 1200 - u.EDITOR_MIN);
+  assert.deepStrictEqual(u.fitWidths({ room: 1300, left: 0, right: 2000 }), { left: 0, right: 1300 - u.EDITOR_MIN }, 'one slot alone leaves the editor its width too');
+  assert.deepStrictEqual(u.fitWidths({ room: 1300, left: 40, right: 50 }), { left: u.SIDE_MIN, right: u.RIGHT_MIN }, 'never narrower than the minimum');
+  assert.deepStrictEqual(u.fitWidths({ room: 1300 }), { left: 0, right: 0 }, 'hidden slots take nothing');
+  const laptop = u.fitWidths({ room: 1150, left: 340, right: 486 });
+  assert.strictEqual(1150 - total(laptop), u.EDITOR_MIN, 'a laptop window with both slots open leaves the editor a readable width');
+  assert.ok(u.EDITOR_MIN >= 480);
+  assert.deepStrictEqual(laptop, { left: 290, right: 380 }, 'the right slot gives first, to where its pane still reads, then the left');
+  assert.deepStrictEqual(u.fitWidths({ room: 1150, left: 340, right: 486, keep: 'right' }), { left: 240, right: 430 }, 'the slot that gives first stops where its pane still reads, then the other gives');
+  const narrow = u.fitWidths({ room: 600, left: 340, right: 486 });
+  assert.deepStrictEqual(narrow, { left: u.SIDE_MIN, right: u.RIGHT_MIN }, 'a window too narrow for all keeps the slots at their minimums');
+});
+
+test('the Tree folds before the side slots lose more than a fifth of the width asked', () => {
+  const sides = { left: 340, right: 547 };
+  assert.strictEqual(u.squeezed({ room: 1310, ...sides }), false, 'beside the rail the slots nearly keep their widths');
+  assert.strictEqual(u.squeezed({ room: 1088, ...sides }), true, 'beside the Tree they would be cut to their minimums');
+  assert.strictEqual(u.squeezed({ room: 928, left: 0, right: 547 }), false, 'one slot beside the Tree still fits');
+  assert.strictEqual(u.squeezed({ room: 500 }), false, 'no slot open: nothing to give');
+});
+
+test('the right slot opens wide enough to read a ticket, narrower on a small window', () => {
+  assert.strictEqual(u.rightDefault(1440), 547);
+  assert.strictEqual(u.rightDefault(1920), 600);
+  assert.strictEqual(u.rightDefault(1280), 486);
+  assert.strictEqual(u.rightDefault(800), 380);
+});
+
+test('the bottom slot leaves the editor its rows', () => {
+  assert.strictEqual(u.fitBottom(300, 900), 300);
+  assert.strictEqual(u.fitBottom(2000, 900), 740);
+  assert.strictEqual(u.fitBottom(10, 900), 80);
+});
+
+test('a stored place may hold any pane in a slot once panes dock', () => {
+  const stored = { 'ws:/w/PROJ-12': { left: { tab: 'agent', shown: true, w: 300 }, right: { tab: 'ticket', shown: true, w: 560 }, bottom: { tab: 'terminal', shown: true, h: 260 }, at: 4 } };
+  assert.strictEqual(u.cleanPlaces(stored, null, { docked: true })['ws:/w/PROJ-12'].left.tab, 'agent');
+  assert.notStrictEqual(u.cleanPlaces(stored)['ws:/w/PROJ-12'].left.tab, 'agent', 'not without docking');
+});
+
+test('a Markdown file opens on its preview alone in an editor too narrow to split, side by side where there is room', () => {
+  assert.strictEqual(u.mdModeOf('file', undefined, null, '', 960), 'preview', 'a 960px editor: the preview half would cut tables');
+  assert.strictEqual(u.mdModeOf('file', undefined, null, '', u.MD_SPLIT_MIN), 'split');
+  assert.strictEqual(u.mdModeOf('file', undefined, null, '', 0), 'split', 'no width known: as before');
+  assert.strictEqual(u.mdModeOf('file', undefined, 'split', '', 960), 'split', 'a pick made before wins');
+  assert.strictEqual(u.mdModeOf('file', 'source', null, '', 960), 'source');
+  assert.strictEqual(u.mdModeOf('review', undefined, null, '', 960), 'source', 'a review still starts on its diff');
+});
+
+test('the tree hoists a branch every repo shares', () => {
+  const repo = (name, branch) => ({ name, dir: true, branch });
+  const eight = Array.from({ length: 8 }, (_, i) => repo(`r${i}`, 'me/KEY-1'));
+  const plain = [{ name: 'docs', dir: true }, { name: 'notes', dir: true }, { name: 'README.md' }];
+  for (const [entries, root, want] of [
+    [[...eight, ...plain], '', { branch: 'me/KEY-1', except: [] }],
+    [[...eight.slice(0, 7), repo('r7', 'main'), ...plain], '', { branch: 'me/KEY-1', except: ['r7'] }],
+    [[repo('a1', 'a'), repo('a2', 'a'), repo('b1', 'b'), repo('b2', 'b')], '', { branch: '', except: ['a1', 'a2', 'b1', 'b2'] }],
+    [[repo('api', 'me/KEY-1'), ...plain], '', { branch: '', except: ['api'] }],
+    [plain, '', { branch: '', except: [] }],
+    [eight.slice(0, 2), 'main', { branch: '', except: ['r0', 'r1'] }],
+    [null, '', { branch: '', except: [] }],
+  ]) assert.deepStrictEqual(u.sharedBranch(entries, root), want);
+});
+
+test("a tree row's change colour has its words in its tooltip", () => {
+  for (const [cls, want] of [['chg-M', 'Modified, not reviewed yet'], ['chg-A', 'Added, not reviewed yet'], ['chg-done', 'Changed, reviewed'], ['', ''], ['test', '']]) {
+    assert.strictEqual(u.changeTitle(cls), want, cls);
+  }
+});
+
+test("a tree row's change mark is a Changes row's status letter, a tick once reviewed whole (Z6-20)", () => {
+  for (const [cls, want] of [['chg-M', 'M'], ['chg-A', 'A'], ['chg-D', 'D'], ['chg-done', '✓'], ['', ''], ['chg-', '']]) assert.strictEqual(u.changeMark(cls), want, cls);
+});
+
+test('the first index finishing leaves the changes the switch read standing', () => {
+  const ready = { files: [] };
+  const cases = [
+    ['indexing, then ready, one bump', { index: 'indexing' }, { index: 'ready', version: 4 }, 3, ready, true],
+    ['two bumps: a file moved as well', { index: 'indexing' }, { index: 'ready', version: 5 }, 3, ready, false],
+    ['ready before: an edit or a commit', { index: 'ready' }, { index: 'ready', version: 4 }, 3, ready, false],
+    ['still indexing', { index: 'indexing' }, { index: 'indexing', version: 4 }, 3, ready, false],
+    ['the changes came back while it indexed', { index: 'indexing' }, { index: 'ready', version: 4 }, 3, { indexing: true }, false],
+    ['no changes read yet', { index: 'indexing' }, { index: 'ready', version: 4 }, 3, null, false],
+    ['the first poll of the project', {}, { index: 'ready', version: 4 }, 3, ready, false],
+  ];
+  for (const [name, prev, st, was, changes, want] of cases) assert.strictEqual(u.indexedOnly(prev, st, was, changes), want, name);
 });

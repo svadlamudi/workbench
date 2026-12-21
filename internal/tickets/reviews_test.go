@@ -85,6 +85,15 @@ func TestReviewSubmitChangesTyped(t *testing.T) {
 	if rec := testkit.Call(t, e.Mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.WS}}.Encode(), nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("the base to now answers %d", rec.Code)
 	}
+	// a batch: each round's changes as asked alone, up to the next round (none here: now), and a round
+	// that is not there says so in its place
+	batch := testkit.Decode[review.RoundBatch](t, testkit.Call(t, e.Mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.WS}, "rounds": {"1,9"}}.Encode(), nil))
+	if len(batch.Changes) != 2 || !reflect.DeepEqual(batch.Changes[0], changes) || batch.Changes[1].From != 9 || batch.Changes[1].Error != "no round 9" {
+		t.Errorf("the batch of rounds 1 and 9: %+v", batch)
+	}
+	if rec := testkit.Call(t, e.Mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.WS}, "rounds": {"2-1"}}.Encode(), nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("a bad batch answers %d", rec.Code)
+	}
 	// round 1 from the base: the reviewed file as round 1 had it, against the branch it forked from
 	base := testkit.Decode[review.RoundChanges](t, testkit.Call(t, e.Mux, "GET", "/api/reviews/rounds/changes?"+url.Values{"workspace": {e.WS}, "from": {"base"}, "to": {"1"}}.Encode(), nil))
 	if len(base.Repos) != 1 || base.Repos[0].Error != "" || len(base.Repos[0].Files) != 1 || base.Repos[0].Files[0].Rel != "web/main.go" {
@@ -122,7 +131,7 @@ func TestReviewSubmitChangesTyped(t *testing.T) {
 		}
 	}
 	if card == nil || card.Status != "implementing" || card.Review == nil ||
-		!reflect.DeepEqual(*card.Review, boardpkg.ReviewSummary{Round: 2, Open: 1, Verdict: journal.VerdictChanges, Submitted: timex.RFC3339(v.Rounds[0].Submitted)}) {
+		!reflect.DeepEqual(*card.Review, boardpkg.ReviewSummary{Round: 2, Sent: 1, Open: 1, LastOpen: 1, Verdict: journal.VerdictChanges, Submitted: timex.RFC3339(v.Rounds[0].Submitted)}) {
 		t.Errorf("the card: %+v, review %+v", card, card.Review)
 	}
 

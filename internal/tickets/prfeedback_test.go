@@ -16,6 +16,7 @@ import (
 // No query a gh call sends writes to GitHub: every one is a read-only query, and no code builds a
 // mutation but the PRs tab's thread writes (ghthread.go), which go through the write gate.
 func TestPRQueriesAreReadOnly(t *testing.T) {
+	t.Parallel()
 	for name, q := range map[string]string{"prQuery": github.PRQuery, "prFeedbackQuery": github.PRFeedbackQuery, "prThreadsQuery": github.PRThreadsQuery, "inboxQuery": github.InboxQuery,
 		"trackSearchQuery": trackSearchQuery, "findArgs": strings.TrimPrefix(github.FindArgs("DEMO-7", []string{"me/DEMO-7"})[4], "query=")} {
 		if !strings.HasPrefix(q, "query(") && !strings.HasPrefix(q, "fragment ") || strings.Contains(strings.ToLower(q), "mutation") {

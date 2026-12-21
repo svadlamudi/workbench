@@ -408,7 +408,7 @@ func (b *ConvBuilder) last() *ConvMessage {
 
 // toolDetail says what a tool call works on, in a line: the command a Bash call describes or runs,
 // the file a Read or Edit names, a search's pattern, a fetch's address; for other tools the first of
-// the inputs that usually say it.
+// the inputs that usually say it. A question to the user is kept whole, not cut to a line.
 func toolDetail(name string, input json.RawMessage) string {
 	var in map[string]any
 	if json.Unmarshal(input, &in) != nil {
@@ -443,6 +443,11 @@ func toolDetail(name string, input json.RawMessage) string {
 		}
 	default:
 		d = str("file_path", "notebook_path", "url", "query", "pattern", "description", "skill", "command", "prompt", "key", "path", "name", "action")
+	}
+	if name == "AskUserQuestion" {
+		// a question to the user is read whole: the feed pins it, every line
+		d, _ = textx.CutRunes(strings.TrimSpace(d), convText)
+		return d
 	}
 	d, _ = textx.CutRunes(textx.HeadLine(d), convDetail)
 	return d
@@ -682,7 +687,7 @@ func ListTmuxPanes(ctx context.Context, socket string) ([]board.TmuxPane, error)
 	out, err := cmd.Output()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
-		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") {
+		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") || strings.Contains(msg, "server exited unexpectedly") {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, msg)

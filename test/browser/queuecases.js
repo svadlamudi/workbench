@@ -11,7 +11,9 @@
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 4000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(10); } return true; }
+  async function until(fn, ms = 4000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(10); } return true; }
+  // upon is until for what a change sets going: it answers in the microtask of the change (upon.js)
+  const upon = (fn, ms = 4000, label) => window.upon(fn, ms).then(ok => { if (!ok && label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return ok; });
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const q = s => document.querySelector(s);
   const words = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
@@ -19,9 +21,31 @@
   const posted = async n => { await until(() => POSTS.length >= n); await sleep(30); return POSTS.slice(n - 1); };
   const answer = async ok => { await until(() => !!q('.cf-dialog')); const d = q('.cf-dialog'), said = [words(q('.cf-title', d)), words(q('.cf-text', d))]; q(ok ? '.cf-dialog .cf-ok' : '.cf-dialog .cf-cancel').click(); await until(() => !q('.cf-dialog')); return said; };
 
+  // motion (CB.motion): the run asks for reduced motion and draws no frames; motionOn lifts both the
+  // helper's reading and the sheets' reduced-motion rules for a case, settle ends what runs, and
+  // motionOn(false) puts them back
+  const REDUCE = [];
+  function motionOn(on) {
+    if (!on) { CB.motion.reduced(null); for (const [sheet, i, text] of REDUCE.reverse()) sheet.insertRule(text, i); REDUCE.length = 0; return; }
+    CB.motion.reduced(false);
+    for (const sheet of document.styleSheets) {
+      for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+        const r = sheet.cssRules[i];
+        if (r.media && /prefers-reduced-motion:\s*reduce/.test(r.media.mediaText)) { REDUCE.push([sheet, i, r.cssText]); sheet.deleteRule(i); }
+      }
+    }
+  }
+  const moving = () => document.getAnimations().filter(a => !['cb-pulse', 'ld-turn', 'st-pulse'].includes(a.animationName));
+  const times = el => (el ? el.getAnimations().map(a => Math.round(a.effect.getTiming().duration)).sort((x, y) => x - y) : 'not on the page');
+  const settle = async () => { for (const a of document.getAnimations()) if (a.effect.getTiming().iterations !== Infinity) a.finish(); await sleep(30); };
+  const LINE = JSON.parse(JSON.stringify(BOARD.devEnv.queue)), LOCK = JSON.parse(JSON.stringify(BOARD.devEnv.lock));
+
   try {
+    motionOn(true);
     CB.emit('dashboard');
-    await until(() => !!q('.q-parkedrow'));
+    await upon(() => !!q('.q-parkedrow'));
+    check('MO-board: the Queue\'s first paint, motion on, moves nothing', moving().map(a => a.animationName || a.effect.target.className), []);
+    motionOn(false);
     check('the Parked card lists the parked apart from the line, with since when and its actions',
       [words(q('#qParkHead')), [...document.querySelectorAll('.q-parkedrow')].map(r => r.dataset.key), /parked \S/.test(words(q('.q-parkedrow .q-meta'))),
         [...document.querySelectorAll('.q-parkedrow button.tbtn')].map(words), q('.q-parkcard').classList.contains('hidden')],
@@ -118,6 +142,90 @@
     CB.queue.resume('PROJ-1038');
     await sleep(50);
     check('from a Board card, it says why in a toast', [POSTS.length, TOASTS.slice()], [7, [`Cannot resume PROJ-1038 yet: ${why}.`]]);
+    // a holder with nobody in line: the two cards, as ever
+    VIEW = 'queue';
+    const shownCards = () => [...document.querySelectorAll('.q-card')].filter(c => c.getClientRects().length).length;
+    const lock = BOARD.devEnv.lock;
+    Object.assign(BOARD.devEnv, { queue: [] });
+    for (const t of BOARD.tickets) { delete t.devEnvQueue; delete t.devEnvParked; }
+    CB.emit('dashboard');
+    await sleep(120);
+    check('a holder with no line keeps two cards, and no free line', [!!lock, shownCards(), !!q('.q-free') && q('.q-free').classList.contains('hidden')], [true, 2, true]);
+    // a free lock with no line: one line in words in place of the two cards, no command
+    Object.assign(BOARD.devEnv, { lock: null, queue: [] });
+    CB.emit('dashboard');
+    await sleep(120);
+    check('a free lock nobody waits for is one line, in words, no command', [shownCards(), words(q('.q-free')), !!q('.q-free code')],
+      [0, "Nobody holds or waits for the dev lock. A ticket's agent joins the line when it needs dev.", false]);
+
+    // ---- MO-board-5: the free line and the two cards trade places, the rows of the line move, come and go
+    motionOn(true);
+    const free = q('.q-free').getBoundingClientRect();
+    Object.assign(BOARD.devEnv, { lock: LOCK, queue: LINE.filter(w => w.ticket === 'PROJ-1035') });
+    CB.emit('dashboard');
+    await upon(() => shownCards() === 2);
+    const cards = [...document.querySelectorAll('.q-card')].filter(c => c.getClientRects().length);
+    check('MO-board-5: the line\'s two cards are there at once in the free line\'s place, each fading 4px in over --motion-fast; the free line is gone at once',
+      [q('.q-free').classList.contains('hidden'), cards[0].getBoundingClientRect().top <= free.bottom, cards.map(times)], [true, true, [[120], [120]]]);
+    await settle();
+    Object.assign(BOARD.devEnv, { queue: LINE.filter(w => !w.parked).map(w => ({ ...w })) });
+    CB.emit('dashboard');
+    await upon(() => document.querySelectorAll('.q-waiter').length === 2);
+    check('MO-board-5: a waiter joins: its row is there at once and fades in over --motion-fast, and the count cross-fades over --motion-fade',
+      [[...document.querySelectorAll('.q-waiter')].map(r => r.dataset.key), times(q('.q-waiter[data-key="PROJ-1036"]')), words(q('.q-count')), times(q('.q-count'))], [['PROJ-1035', 'PROJ-1036'], [120], '2', [100]]);
+    await settle();
+    Object.assign(BOARD.devEnv, { queue: LINE.filter(w => !w.parked).reverse().map((w, i) => ({ ...w, pos: i + 1 })) });
+    CB.emit('dashboard');
+    await upon(() => q('.q-waiter').dataset.key === 'PROJ-1036');
+    check('MO-board-5: the line reordered: each row is in its new place at once and slides there from its old one over --motion-size',
+      [...document.querySelectorAll('.q-waiter')].map(r => [r.dataset.key, times(r).join()]), [['PROJ-1036', '170'], ['PROJ-1035', '170']]);
+    await settle();
+    Object.assign(BOARD.devEnv, { queue: [] });
+    CB.emit('dashboard');
+    await upon(() => !document.querySelector('.q-waiter:not(.mo-ghost)'));
+    check('MO-board-5: the line empties: its rows leave as ghosts, fading over --motion-fast', [...document.querySelectorAll('.q-waiter.mo-ghost')].map(times), [[120], [120]]);
+    await settle();
+    // reduced motion: back to a free lock and to the two cards, nothing moves
+    motionOn(false);
+    Object.assign(BOARD.devEnv, { lock: null, queue: [] });
+    CB.emit('dashboard');
+    await upon(() => shownCards() === 0);
+    const still = moving().length;
+    Object.assign(BOARD.devEnv, { lock: LOCK, queue: LINE.filter(w => !w.parked).map(w => ({ ...w })) });
+    CB.emit('dashboard');
+    await upon(() => document.querySelectorAll('.q-waiter').length === 2);
+    check('MO-board-5: under reduced motion the free line and the cards trade places, and rows come, with nothing moving', [still, moving().length, !!q('.mo-ghost')], [0, 0, false]);
+
+    // ---- the one answer state (G-02): before the board's first poll answers, the page draws nothing for
+    // 300ms, then two skeleton rows, at 3s "Still loading…", never that nobody holds the lock; a failed
+    // first poll says Can't load the queue. with Try again, which asks the board's poll again; an empty
+    // answer is the free line, no skeleton
+    const ANSWERED = BOARD, page = () => q('.q-page');
+    const seen = () => ({ sk: page().querySelectorAll('.pa-sk').length, still: [...page().querySelectorAll('.pa-still')].map(e => e.textContent), cards: shownCards(),
+      nobody: /Nobody/.test(page().innerText) });
+    window.BOARD = null;
+    CB.emit('dashboard');
+    await sleep(50);
+    check('G-02: the queue before the board\'s first answer, under 300ms: nothing drawn', seen(), { sk: 0, still: [], cards: 0, nobody: false });
+    await sleep(350);
+    check('G-02: at 400ms, two skeleton rows', seen(), { sk: 2, still: [], cards: 0, nobody: false });
+    await sleep(2800);
+    check('G-02: at 3.2s, "Still loading…" under them', seen(), { sk: 2, still: ['Still loading…'], cards: 0, nobody: false });
+    FAILED = 'boom';
+    CB.emit('dashboard-failed', { error: 'boom' });
+    await until(() => page().querySelector('.pa-err'));
+    const failed = page().querySelector('.pa-err'), polls = REFRESHES;
+    check('G-02: the board\'s first poll failed: Can\'t load the queue., its words, Try again, no skeleton',
+      [failed.querySelector('.l1 b').textContent, failed.querySelector('.why').textContent, !!failed.querySelector('[data-pa="retry"]'), seen().sk], ["Can't load the queue.", 'boom', true, 0]);
+    failed.querySelector('[data-pa="retry"]').click();
+    await sleep(50);
+    check('G-02: Try again asks the board\'s poll once more, the page back to its wait', [REFRESHES - polls, !!page().querySelector('.pa-err')], [1, false]);
+    window.BOARD = { tickets: [], devEnv: { deployed: null, lock: null, queue: [], notices: [] } };
+    CB.emit('dashboard');
+    await until(() => !q('.q-free').classList.contains('hidden'));
+    check('G-02: an empty answer is the free line, no skeleton', [words(q('.q-free')), seen().sk, seen().still], ["Nobody holds or waits for the dev lock. A ticket's agent joins the line when it needs dev.", 0, []]);
+    window.BOARD = ANSWERED;
+    CB.emit('dashboard');
   } catch (err) { OUT.error = String(err && err.stack || err); }
   check('the page threw no error', ERRORS, []);
   OUT.passed = `${OUT.cases.filter(x => x.ok).length} of ${OUT.cases.length}`;

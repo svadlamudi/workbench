@@ -423,6 +423,9 @@ func TestReviewsSections(t *testing.T) {
 	if r := rows[cases[5].spec.url()]; !r.PushedSinceMyReview || r.MyReviewAt != "2026-11-08T10:00:00Z" {
 		t.Errorf("pushed since my review: %+v", r)
 	}
+	if r, on := rows[cases[5].spec.url()], rows[cases[7].spec.url()]; r.MyReviewHead == "" || r.MyReviewHead == reviewsHead || on.MyReviewHead != reviewsHead {
+		t.Errorf("the commit my review was of: pushed since %q, not pushed since %q", r.MyReviewHead, on.MyReviewHead)
+	}
 	if r := rows[cases[8].spec.url()]; !r.Participating || rows[cases[11].spec.url()].Participating || !rows[cases[3].spec.url()].Participating {
 		t.Errorf("participating: commented %v, untouched %v, reviewed %v", r.Participating, rows[cases[11].spec.url()].Participating, rows[cases[3].spec.url()].Participating)
 	}

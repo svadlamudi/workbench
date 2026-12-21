@@ -48,6 +48,7 @@ func todoLine(key string) string {
 // terminals, cleans up with --reset and archives it, after which Open lists its issue again, the
 // review of its space is forgotten and the journal tells it went back to To Do.
 func TestTicketsTodoJira(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	reopened := e.Reopened(t)
 	e.Entry(t, "DEMO-11", keyspkg.StatusImplementing, `{"web": {"branch": "me/DEMO-11", "worktree": "/x"}}`)
@@ -129,6 +130,7 @@ func TestTicketsTodoJira(t *testing.T) {
 // With Jira off, a Jira ticket goes back to To Do all the same, its issue left as it is: no Jira step
 // in the dry run or the run, and no twg run.
 func TestTicketsTodoJiraOff(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Srv.Cfg.TwgCLI, e.Srv.Cfg.Tools = "", &config.ToolsFound{GH: true}
 	if e.Srv.Cfg.JiraOn() {
@@ -162,6 +164,7 @@ func TestTicketsTodoJiraOff(t *testing.T) {
 // A no-ticket item has no Jira issue: it goes back to To Do as status todo, staying in the ledger
 // with its brief, and Jira is left alone.
 func TestTicketsTodoNoTicket(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	brief := filepath.Join(e.Srv.Cfg.DocsDir, "nt-fix-login-brief.md")
 	testkit.WriteFile(t, brief, "# Fix login\n")
@@ -210,6 +213,7 @@ func stepCmds(steps []writes.CLIStep) []string {
 // draft PRs of a partial approval are, and so may those of a partial approval not recorded yet; a
 // status that says PRs are open counts until the ledger records their states, all ended.
 func TestTicketsTodoRefusals(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "DEMO-11", keyspkg.StatusTodo, `{}`)
 	e.Entry(t, "DEMO-12", keyspkg.StatusMerged, `{}`)
@@ -297,6 +301,7 @@ func TestTicketsTodoRefusals(t *testing.T) {
 // A cleanup the dry run finds blocked is refused without force, changing nothing; with force the
 // cleanup runs with --force.
 func TestTicketsTodoBlocked(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "DEMO-13", keyspkg.StatusVerifying, `{}`)
 	space := e.Space(t, "DEMO-13")
@@ -334,6 +339,7 @@ func TestTicketsTodoBlocked(t *testing.T) {
 // A terminal at work is killed only with stopBusy: without, the run is refused, saying what runs, and
 // changes nothing. The dry run names it among the busy ones.
 func TestTicketsTodoBusy(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "nt-busy", keyspkg.StatusImplementing, `{}`)
 	e.Shell(t, "nt-busy-sh-1", "nt-busy", filepath.Base(testkit.TestShell(t)[0]))
@@ -363,6 +369,7 @@ func TestTicketsTodoBusy(t *testing.T) {
 // A step that fails stops the run there, the ticket staying on the board; running again takes up
 // where it failed: Jira finds the issue Open already and the cleanup runs.
 func TestTicketsTodoAgain(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "DEMO-13", keyspkg.StatusImplementing, `{}`)
 	space := e.Space(t, "DEMO-13")
@@ -405,6 +412,7 @@ func TestTicketsTodoAgain(t *testing.T) {
 // When Jira will not move the issue back to the workflow's reopen status (twg's stand-in's own), the
 // run stops there: its terminals, space and ledger entry stay. The dry run tells why ahead.
 func TestTicketsTodoJiraRefuses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, key, file string
 		why             string
@@ -451,6 +459,7 @@ func TestTicketsTodoJiraRefuses(t *testing.T) {
 // A run holds the ticket's submit slot: it is refused while a submit, review round or close-out holds
 // it, and a submit meanwhile is turned away. A dry run takes no slot.
 func TestTicketsTodoHoldsTheSubmitSlot(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "nt-slot", keyspkg.StatusImplementing, `{}`)
 	if held, free := e.O.ClaimSubmit("nt-slot", "a submit of nt-slot is running"); !free {
@@ -465,7 +474,7 @@ func TestTicketsTodoHoldsTheSubmitSlot(t *testing.T) {
 	}
 	e.O.ReleaseSubmit("nt-slot")
 
-	testkit.WriteFile(t, filepath.Join(e.Tickets, ".slow"), "1")
+	let := testkit.HoldCLI(t, e.Tickets, "clean nt-slot --reset --dry-run")
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		data, _ := json.Marshal(map[string]any{"key": "nt-slot"})
@@ -482,6 +491,7 @@ func TestTicketsTodoHoldsTheSubmitSlot(t *testing.T) {
 	if got := testkit.Decode[tickettool.SubmitConflict](t, rec); rec.Code != http.StatusConflict || got.Reason != "submitting" || got.Detail != "nt-slot is going back to To Do" {
 		t.Errorf("a submit during the run: %d %s", rec.Code, rec.Body)
 	}
+	let("clean nt-slot --reset --dry-run")
 	select {
 	case rec := <-done:
 		if got := testkit.Decode[TodoResult](t, rec); !got.OK {
@@ -497,6 +507,7 @@ func TestTicketsTodoHoldsTheSubmitSlot(t *testing.T) {
 
 // What fails once the ticket is back in To Do fails nothing: the answer notes it.
 func TestTicketsTodoNotes(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "nt-notes", keyspkg.StatusResearch, `{}`)
 	space := filepath.Join(e.Spaces, "nt-notes")
@@ -516,6 +527,7 @@ func TestTicketsTodoNotes(t *testing.T) {
 // moved into it, ends with the space too, and like the ticket's own only with stopBusy while at work:
 // the dry run names it among the terminals, as working in the space, and among the busy ones.
 func TestTicketsTodoInSpace(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	e.Entry(t, "nt-moved", keyspkg.StatusImplementing, `{}`)
 	space := e.Space(t, "nt-moved")
@@ -548,6 +560,7 @@ func TestTicketsTodoInSpace(t *testing.T) {
 // one that does not parse, before it drops it; an empty one just goes, and one it cannot set aside
 // stays as it is.
 func TestReviewsForget(t *testing.T) {
+	t.Parallel()
 	e := reviewpkg.NewTodoEnv(t)
 	drafted, empty, broken, stuck := filepath.Join(e.Spaces, "nt-a"), filepath.Join(e.Spaces, "nt-b"), filepath.Join(e.Spaces, "nt-c"), filepath.Join(e.Spaces, "nt-d")
 	put := func(ws string, comments []reviewpkg.ReviewComment) {

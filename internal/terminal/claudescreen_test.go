@@ -98,6 +98,7 @@ func TestStaleStatus(t *testing.T) {
 		{"busy, its Stop hooks running", ClaudeBusy, 10 * time.Minute, &board.TranscriptInfo{Turn: transcript.TurnEnded, TurnAt: timex.RFC3339(now.Add(-time.Minute))}, false, 1},
 		{"busy, workflows left running", ClaudeBusy, 10 * time.Minute, ended(time.Minute, 2, 0), false, 1},
 		{"busy, an agent left running", ClaudeBusy, 10 * time.Minute, ended(time.Minute, 0, 1), false, 1},
+		{"busy, teammates working", ClaudeBusy, 10 * time.Minute, func() *board.TranscriptInfo { ti := ended(time.Minute, 0, 0); ti.PendingTeammates = 2; return ti }(), false, 1},
 		{"busy since that turn closed", ClaudeBusy, 10 * time.Minute, ended(11*time.Minute, 0, 0), false, 1},
 		{"busy, no transcript", ClaudeBusy, 10 * time.Minute, nil, false, 1},
 		{"fresh busy", ClaudeBusy, time.Minute, ended(time.Second, 0, 0), false, 0},

@@ -38,7 +38,7 @@ const themes = (() => {
     // gray and the bright colours it leaves to Darcula: black, Material's dark grey and the normal
     // colours, as Material Theme's terminals have them.
     'material-darker': {
-      background: '#212121', foreground: '#EEFFFF', cursor: '#FFCC00', cursorAccent: '#212121',
+      background: '#1A1A1A', foreground: '#EEFFFF', cursor: '#FFCC00', cursorAccent: '#1A1A1A',
       selectionBackground: '#FFFFFF17', selectionForeground: '#FFFBF7', selectionInactiveBackground: '#FFFFFF0D',
       black: '#000000', red: '#FF5370', green: '#C3E88D', yellow: '#FFCB6B', blue: '#82AAFF', magenta: '#C792EA', cyan: '#89DDFF', white: '#616161',
       brightBlack: '#545454', brightRed: '#FF5370', brightGreen: '#C3E88D', brightYellow: '#FFCB6B',
@@ -54,8 +54,67 @@ const themes = (() => {
     },
   };
 
+  // look is the density, text size and selected style kept in storage (CB.prefs' ui.density,
+  // ui.textSize and ui.selectedStyle), each its default when unset or not one of its choices.
+  const DENSITIES = ['comfortable', 'compact'];
+
+  // The type scale. One setting (ui.textSize, TEXT_MIN to TEXT_MAX, TEXT_BASE when unset) sizes
+  // every token: FS are the font sizes and RHYTHM the heights of the things that hold a line of
+  // text, both as they are at TEXT_BASE. type() scales them by size / TEXT_BASE, fonts to the half
+  // pixel and heights to the whole one, so hairlines stay sharp. app.css holds the same values at
+  // TEXT_BASE for a page painted without this script.
+  const TEXT_BASE = 13, TEXT_MIN = 12, TEXT_MAX = 18, CODE_MIN = 10, CODE_MAX = 24, SAME = 'same';
+  const FS = { '2xs': 11, xs: 11.5, sm: 12, md: 12.5, base: 13, lg: 14, xl: 15, '2xl': 16, '3xl': 18, '4xl': 20, '5xl': 22, display: 36 };
+  const RHYTHM = { chip: 18, pill: 20, row: 22, ctl: 24, 'row-lg': 26, btn: 28, tab: 30, head: 32, bar: 34 };
+  const whole = v => { const n = Number(v); return v !== null && v !== '' && typeof v !== 'boolean' && Number.isFinite(n) ? Math.round(n) : NaN; };
+  const textSize = v => { const n = whole(v); return n >= TEXT_MIN && n <= TEXT_MAX ? n : TEXT_BASE; };
+  const stepText = (size, step) => Math.min(TEXT_MAX, Math.max(TEXT_MIN, textSize(size) + step));
+  // codePref is the Editor's or the Terminal's own setting: 'same' (follow the interface) or
+  // CODE_MIN to CODE_MAX; codeSize is the size that gives beside the interface's.
+  const codePref = v => { const n = whole(v); return n >= CODE_MIN && n <= CODE_MAX ? n : SAME; };
+  const codeSize = (pref, ui) => (codePref(pref) === SAME ? textSize(ui) : codePref(pref));
+  function type(size) {
+    const s = textSize(size), k = s / TEXT_BASE, out = { '--ui-size': s + 'px', '--k': String(Math.round(k * 10000) / 10000) };
+    for (const [name, px] of Object.entries(FS)) out['--fs-' + name] = Math.round(px * k * 2) / 2 + 'px';
+    for (const [name, px] of Object.entries(RHYTHM)) out['--h-' + name] = Math.round(px * k) + 'px';
+    return out;
+  }
+  // sizeKey is what a key does to the interface text size: 1 (⌘+ or ⌘=), -1 (⌘−), 0 (⌘0), or
+  // null when the key is not one of them or the focus is in an editor or a terminal, which keep
+  // their own zoom.
+  function sizeKey(e, { editor = false, terminal = false } = {}) {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || editor || terminal) return null;
+    if (e.key === '=' || e.key === '+') return 1;
+    if (e.key === '-' || e.key === '_') return -1;
+    return e.key === '0' && !e.shiftKey ? 0 : null;
+  }
+  // SELECTED_STYLES are the ways "the one you're on" is drawn (look.css's --sel-* tokens under
+  // <html data-sel-style>); the first is the default.
+  const SELECTED_STYLES = ['hairline', 'soft', 'raised'];
+  const selectedStyle = id => (SELECTED_STYLES.includes(id) ? id : SELECTED_STYLES[0]);
+  function look(storage) {
+    const read = key => { try { return JSON.parse(storage().getItem('cb.' + key)); } catch { return null; } };
+    const density = read('ui.density'), size = read('ui.textSize');
+    return { density: DENSITIES.includes(density) ? density : DENSITIES[0], textSize: textSize(size), selectedStyle: selectedStyle(read('ui.selectedStyle')) };
+  }
+
+  // paint sets the theme, the density and the text size on the root element before the first frame.
+  function paint(root, storage) {
+    const l = look(storage);
+    root.dataset.theme = stored(storage);
+    root.dataset.density = l.density;
+    root.dataset.selStyle = l.selectedStyle;
+    paintType(root, l.textSize);
+  }
+
+  // paintType sets the type scale's tokens on the root element.
+  function paintType(root, size) {
+    for (const [name, value] of Object.entries(type(size))) root.style.setProperty(name, value);
+  }
+
   return {
-    LIST, DEFAULT, pick, stored, store, current,
+    LIST, DEFAULT, SELECTED_STYLES, selectedStyle, pick, stored, store, current, look, paint, paintType,
+    TEXT_BASE, TEXT_MIN, TEXT_MAX, CODE_MIN, CODE_MAX, SAME, FS, RHYTHM, textSize, stepText, codePref, codeSize, type, sizeKey,
     name: id => byId(id).name,
     monaco: id => byId(id).monaco,
     terminal: id => ({ ...TERMINAL[pick(id)] }),
@@ -63,4 +122,4 @@ const themes = (() => {
 })();
 
 if (typeof module !== 'undefined') module.exports = themes;
-else document.documentElement.dataset.theme = themes.stored(() => localStorage);
+else themes.paint(document.documentElement, () => localStorage);

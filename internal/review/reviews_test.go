@@ -329,7 +329,7 @@ func TestReviewFeedbackMarkdown(t *testing.T) {
 // ever and change nothing in the ledger: no tool runs, and none fails.
 func TestReviewRoundsWithoutATicketTool(t *testing.T) {
 	e := NewReviewEnv(t)
-	e.Srv.Cfg.TicketCLI = ""
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.TicketCLI = "" })
 	clock := e.Clock()
 	tc, _ := e.Terminals(t)
 	_, typed := e.Reader(t, tc, "DEMO-7-claude", "DEMO-7", e.WS, terminal.ClaudeIdle)
@@ -420,7 +420,7 @@ func TestReviewSubmitResumes(t *testing.T) {
 	}) {
 		t.Fatal("claude did not start")
 	}
-	if !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "DEMO-7-claude", "--settings", terminal.InProcessTeammates, res.Prompt}) {
+	if !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "DEMO-7-claude", "--permission-mode", "auto", "--settings", terminal.InProcessTeammates, res.Prompt}) {
 		t.Errorf("claude ran with %q", args)
 	}
 }
@@ -441,7 +441,7 @@ func TestReviewSubmitStartsWithoutAConversation(t *testing.T) {
 	if !testkit.Eventually(5*time.Second, func() bool { data, _ = os.ReadFile(record); return len(data) > 0 }) {
 		t.Fatal("claude did not start")
 	}
-	if args := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"); len(args) != 7 || args[0] != "--session-id" || args[6] != res.Prompt {
+	if args := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"); len(args) != 9 || args[0] != "--session-id" || !slices.Equal(args[4:6], []string{"--permission-mode", "auto"}) || args[8] != res.Prompt {
 		t.Errorf("claude ran with %q", args)
 	}
 }
@@ -487,7 +487,7 @@ func TestReviewSubmitApprove(t *testing.T) {
 		!slices.Equal(v.Rounds[0].Comments, []string{draft.ID}) || v.Rounds[0].Delivered != tickettool.SubmitTyped {
 		t.Errorf("after the approval: %+v", v)
 	}
-	if s := e.Rv.Summary(e.WS); s == nil || !reflect.DeepEqual(*s, boardpkg.ReviewSummary{Round: 2, Verdict: journal.VerdictApproved, Submitted: timex.RFC3339(v.Rounds[0].Submitted)}) {
+	if s := e.Rv.Summary(e.WS); s == nil || !reflect.DeepEqual(*s, boardpkg.ReviewSummary{Round: 2, Sent: 1, Verdict: journal.VerdictApproved, Submitted: timex.RFC3339(v.Rounds[0].Submitted)}) {
 		t.Errorf("summary = %+v", s)
 	}
 }

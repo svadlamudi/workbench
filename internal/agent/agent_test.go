@@ -2297,9 +2297,10 @@ func TestAgentImages(t *testing.T) {
 	pngData := testkit.TestImage(t, "png", 3, 2)
 	png, webp := review.KeepImage(t, e.cfg, pngData), review.KeepImage(t, e.cfg, testkit.TestWebP)
 	c := e.create()
-	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "Why does the card look like this?", "images": []string{png.Path, webp.Path, png.Path}}),
+	v := e.view(e.post("ask", map[string]any{"id": c.ID, "text": "Why does the card look like this?", "images": []string{png.Path, webp.Path, png.Path},
+		"imageNames": map[string]string{png.Path: "shots/export dialog.png", "/elsewhere/x.png": "x.png"}}),
 		http.StatusAccepted)
-	want := []agentrun.AgentImage{{Path: png.Path, URL: png.URL, Type: "image/png"}, {Path: webp.Path, URL: webp.URL, Type: "image/webp"}}
+	want := []agentrun.AgentImage{{Path: png.Path, URL: png.URL, Type: "image/png", Name: "export dialog.png"}, {Path: webp.Path, URL: webp.URL, Type: "image/webp"}}
 	if q := v.Messages[0]; !reflect.DeepEqual(q.Images, want) || q.Text != "Why does the card look like this?" || v.Title != q.Text {
 		t.Fatalf("the question %+v", v)
 	}

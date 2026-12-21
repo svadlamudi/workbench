@@ -747,6 +747,7 @@ func TestPullMainChoices(t *testing.T) {
 // The offers of a repo by its state, and the one its row starts on: skip for one whose PR is merged,
 // offered what it would be otherwise.
 func TestMainOffers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		r      mainRepo
@@ -782,6 +783,7 @@ func TestMainOffers(t *testing.T) {
 // A choice does something when it squashes, rebases, merges or updates a repo behind origin/main, or
 // pushes; skip never does.
 func TestMainActs(t *testing.T) {
+	t.Parallel()
 	behind, upToDate := mainRepo{Ahead: 2, Behind: 3, Pushed: true}, mainRepo{Ahead: 2, Pushed: true}
 	for _, tc := range []struct {
 		name string
@@ -961,7 +963,7 @@ func TestPullMainQueueRetriesAndDrops(t *testing.T) {
 	}
 	clock.Add(review.ReviewEvery)
 	m.pm.dispatchOnce(ctx)
-	if args := waitArgs(t, record); !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "PM-1-claude", "--settings", terminal.InProcessTeammates, "/pull-main PM-1 web=rebase"}) {
+	if args := waitArgs(t, record); !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "PM-1-claude", "--permission-mode", "auto", "--settings", terminal.InProcessTeammates, "/pull-main PM-1 web=rebase"}) {
 		t.Errorf("claude ran with %q", args)
 	}
 	if q := m.pm.Queued(m.space); q != nil {
@@ -1023,7 +1025,7 @@ func TestPullMainResumes(t *testing.T) {
 	if got := testkit.Decode[mainPullSent](t, rec); rec.Code != http.StatusOK || got != want {
 		t.Fatalf("pull with a conversation to resume: %d %+v\nwant %+v", rec.Code, got, want)
 	}
-	if args := waitArgs(t, record); !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "PM-1-claude", "--settings", terminal.InProcessTeammates, want.Prompt}) {
+	if args := waitArgs(t, record); !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "PM-1-claude", "--permission-mode", "auto", "--settings", terminal.InProcessTeammates, want.Prompt}) {
 		t.Errorf("claude ran with %q", args)
 	}
 }
@@ -1050,7 +1052,7 @@ func TestPullMainResumesOnADashLedPrompt(t *testing.T) {
 	if got := testkit.Decode[mainPullSent](t, rec); rec.Code != http.StatusOK || got.Delivered != tickettool.SubmitResumed || got.Prompt != "- Pull web=rebase into PM-1." {
 		t.Fatalf("pull: %d %+v", rec.Code, got)
 	}
-	if args := waitArgs(t, record); !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "PM-1-claude", "--settings", terminal.InProcessTeammates, "--", "- Pull web=rebase into PM-1."}) {
+	if args := waitArgs(t, record); !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "PM-1-claude", "--permission-mode", "auto", "--settings", terminal.InProcessTeammates, "--", "- Pull web=rebase into PM-1."}) {
 		t.Errorf("claude ran with %q", args)
 	}
 }
@@ -1067,7 +1069,7 @@ func TestPullMainStarts(t *testing.T) {
 	if ticket := terminal.MustTmux(t, tc, "display-message", "-p", "-t", terminal.TargetPane(got.Session), "#{@cb_ticket}"); ticket != "PM-1" {
 		t.Errorf("the new session's ticket: %q", ticket)
 	}
-	if args := waitArgs(t, record); len(args) != 7 || args[0] != "--session-id" || !terminal.UUIDRe.MatchString(args[1]) || args[6] != got.Prompt {
+	if args := waitArgs(t, record); len(args) != 9 || args[0] != "--session-id" || !terminal.UUIDRe.MatchString(args[1]) || !slices.Equal(args[4:6], []string{"--permission-mode", "auto"}) || args[8] != got.Prompt {
 		t.Errorf("claude ran with %q", args)
 	}
 }
@@ -1156,6 +1158,7 @@ func TestPullMainPrompt(t *testing.T) {
 // it holds; a long list stops at mainMaxUncommitted and counts the rest. A repo's own folder named as
 // the docs folder counts unless space_local_files lists it.
 func TestUncommittedFiles(t *testing.T) {
+	t.Parallel()
 	local := []string{"web/node_modules", "go.work", "go.work.sum", "custom-lint", "ticket-docs/"}
 	status := " M main.go\x00?? notes.md\x00?? go.work\x00?? go.work.sum\x00?? custom-lint\x00?? ticket-docs/\x00?? web/node_modules\x00" +
 		"A  web/new.ts\x00D  old.go\x00 M sub/go.work\x00MM ticket-docs.md\x00 M ticket-docs/PROJ-1-plan.md\x00?? web/node_modules/x/y.js\x00"

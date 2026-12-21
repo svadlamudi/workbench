@@ -198,7 +198,7 @@ const todayRevokePair = 2 * journalpkg.JournalEvery
 var todayStatusWords = map[string]string{"awaiting-review": "awaiting review", "pr-open": "PR open", "in-review": "in review"}
 
 // todayDelivery says how a review round's prompt reached the agent, by its delivered mode.
-var todayDelivery = map[string]string{"typed": "typed into its session", "resumed": "its session resumed", "started": "a session started"}
+var todayDelivery = map[string]string{"typed": "typed into its session", "resumed": "its session resumed", "started": "a session started", "taken": "the agent took it itself"}
 
 func init() {
 	serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerToday)

@@ -14,7 +14,7 @@ const askspaceutil = (() => {
   const PR_PREFIX = 'pr-', REVIEW_PREFIX = 'review-';
   // What askspace.go takes: a repo's name in a folder name, a pull request's number, the repos of
   // the main space, the pull requests of a review space.
-  const LIMITS = { slug: 60, number: 999999999, repos: 20, prs: 40 };
+  const LIMITS = { slug: 60, number: 999999999, repos: 20, prs: 40, guidance: 2000 };
   // A review space's ticket, as reviewspace.go takes it: a Jira key, or a no-ticket key that reads as
   // no Jira key (nt-12 is NT-12's).
   const JIRA_KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/, NT_KEY = /^nt-[a-z0-9]+(?:-[a-z0-9]+)*$/, NT_JIRA = /^nt-[0-9]+$/;
@@ -213,14 +213,60 @@ const askspaceutil = (() => {
     return { body: { kind: MAIN, repos } };
   }
 
-  // cleanupText says what cleaning a space up removes, and what stays: a PR space's ref of the PR's
-  // head goes with its worktree (a review space's of each PR's), origin's refs fetched for it stay.
+  // cleanupText says what cleaning a space up does, in one plain sentence: the space goes, the clones
+  // stay. cleanupDetail is the same for whoever wants the mechanics, the sentence's tooltip: a PR
+  // space's ref of the PR's head goes with its worktree (a review space's of each PR's), origin's
+  // refs fetched for it stay.
+  const SPACE_WORD = { [PR]: 'PR space', [REVIEW]: 'review space', [MAIN]: 'ask space' };
   function cleanupText(a) {
+    const s = spaceOf(a);
+    return `Removes this ${SPACE_WORD[s.kind] || 'space'} from your machine. Your clones${clonesUnder()} and their branches stay.`;
+  }
+  function cleanupDetail(a) {
     const s = spaceOf(a), trees = s.repos, pr = s.kind === PR || s.kind === REVIEW;
     const then = s.kind === REVIEW ? ', the refs of the PRs\' heads Workbench fetched (but one another space holds still), then the folder'
       : pr ? ', the ref of the PR\'s head Workbench fetched, then the folder' : ', then the folder';
     const what = trees.length ? `the worktree${trees.length === 1 ? '' : 's'} of ${join(trees)} with git worktree remove${then}` : 'the folder';
     return `Removes ${what}. The clones${clonesUnder()}, their branches and ${pr ? 'origin\'s refs' : 'the refs fetched for the space'} stay.`;
+  }
+
+  // removalPlan words a clean up's preflight (the dry run of POST /api/askspaces/remove: {sessions,
+  // refused, atWork, waiting, blocked, belongings}) with the space's unpublished drafts by place
+  // (drafts): {lines: [{tone: 'fail'|'warn'|'', text}], refused, needsForce, force, remove}. Every
+  // terminal that ends is named once: one at work in red, which Force ends; one that only waits for
+  // you (waiting) on the plain line, with no Force to tick. Drafts that go are named and counted on
+  // the button; force is the Force tick's words, naming exactly what it gets past; refused means
+  // nothing removes it.
+  function removalPlan(plan, drafts = []) {
+    const p = plan || {}, names = list(p.sessions), n = drafts.length, lines = [];
+    const drafted = n || draftCount(p.belongings), working = !!p.atWork && !p.waiting;
+    if (p.refused) lines.push({ tone: 'fail', text: `✕ Cannot be cleaned up: ${p.refused}. Close that terminal first.` });
+    if (working) lines.push({ tone: 'fail', text: `✕ At work: ${p.atWork}. Cleaning up ends it.` });
+    if (names.length) lines.push({ tone: '', text: `Ends ${names.length === 1 ? 'its session' : 'its sessions'} ${join(names)}${p.atWork && p.waiting ? (names.length === 1 ? ', which waits for you' : ', waiting for you') : ''}.` });
+    if (drafted) {
+      const shown = drafts.slice(0, 4), more = n - shown.length;
+      const which = shown.length ? `: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}` : '';
+      lines.push({ tone: 'warn', text: `${drafted} unpublished draft${drafted === 1 ? '' : 's'} ${drafted === 1 ? 'goes' : 'go'} with it${which}. Not on the PR; a copy is set aside in the backups.` });
+    }
+    for (const b of list(p.belongings)) {
+      if (!b || !b.what || b.kind === 'terminals' || (b.kind === 'review' && drafted)) continue;
+      const which = list(b.names).filter(Boolean);
+      lines.push({ tone: '', text: `${b.goes ? 'Ends' : 'Keeps'} ${b.what}${which.length ? ': ' + which.join(', ') : ''}${b.goes ? '' : b.why ? ` (${b.why})` : ''}.` });
+    }
+    if (p.blocked) lines.push({ tone: 'warn', text: p.blocked });
+    const past = [...(working ? [`end ${names.length === 1 ? names[0] : 'the sessions'} at work`] : []),
+      ...(p.blocked || !working ? ['remove uncommitted changes, commits no branch holds and other files of the folder too'] : [])];
+    return { lines, refused: !!p.refused, needsForce: !!(working || p.blocked), force: `Force: ${past.join(', and ')}`,
+      remove: drafted ? `Clean up and discard ${drafted} draft${drafted === 1 ? '' : 's'}` : 'Clean up' };
+  }
+
+  // draftCount reads the drafts of a plan's review belonging ("a review of 3 comments (1 draft)").
+  function draftCount(belongings) {
+    for (const b of list(belongings)) {
+      const m = /\((\d+) drafts?\)/.exec((b && b.kind === 'review' && b.what) || '');
+      if (m) return Number(m[1]);
+    }
+    return 0;
   }
 
   // ---- a review space (reviewspace.go): a ticket's pull requests, a worktree each
@@ -258,9 +304,10 @@ const askspaceutil = (() => {
     return { urls, bad };
   }
 
-  // reviewRequest is the body of POST /api/askspaces for a review space ({key, urls}, urls a list or
-  // the text pasted): {body}, or {message} as reviewspace.go would refuse it.
-  function reviewRequest({ key, urls } = {}) {
+  // reviewRequest is the body of POST /api/askspaces for a review space ({key, urls, guidance}, urls a
+  // list or the text pasted, guidance what its reviewer is told, optional): {body}, or {message} as
+  // reviewspace.go would refuse it.
+  function reviewRequest({ key, urls, guidance = '' } = {}) {
     const k = typedKey(key);
     if (!k) return { message: 'Give the ticket\'s key: a Jira key such as ABC-12, or nt-<slug>' };
     const { urls: links, bad } = reviewLinks(urls);
@@ -273,7 +320,9 @@ const askspaceutil = (() => {
       if (dirs.has(d)) return { message: `${dirs.get(d)} and ${l} would share the folder ${d}` };
       dirs.set(d, l);
     }
-    return { body: { kind: REVIEW, key: k, urls: links } };
+    const g = String(guidance || '').trim();
+    if (new TextEncoder().encode(g).length > LIMITS.guidance) return { message: `The guidance for the reviewer is too long: at most ${LIMITS.guidance} bytes` };
+    return { body: { kind: REVIEW, key: k, urls: links, ...(g ? { guidance: g } : {}) } };
   }
 
   // reviewPlan says what Start does with a review space's request: the folder made or brought up to
@@ -381,7 +430,7 @@ const askspaceutil = (() => {
 
   return {
     PR, MAIN, REVIEW, TICKET, WHERES, wheres, RECENT, LIMITS, OUTCOMES, slug, target, normalize, treeDir, spaceOf, defaultNote, tip, prNote, outcomeText, lookupText, repoChoices,
-    prRequest, mainRequest, cleanupText, short, repoPicks, keptRepos, ticketSpaces, questionRequest, whereOf, recentQuestions, askPlan, clonesUnder, noClonesText,
+    prRequest, mainRequest, cleanupText, cleanupDetail, removalPlan, short, repoPicks, keptRepos, ticketSpaces, questionRequest, whereOf, recentQuestions, askPlan, clonesUnder, noClonesText,
     mainFolder, reviewKey, typedKey, reviewName, reviewDir, reviewLinks, reviewRequest, reviewPlan, reviewNote,
   };
 })();

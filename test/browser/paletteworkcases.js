@@ -11,13 +11,14 @@
 // once, its hit's actions the Board's; nothing found makes Ask the agent the active row, ⌘Enter asking
 // in a new chat of the Board; a chip typed for presses the Board's chip; "re", "boa" and "boar" never
 // make Refresh the row Enter runs, "refr" does; a To Do issue's Enter brings the Dashboard up with its
-// details. It writes {cases: [{label, ok, got, want}],
+// details; Refresh answers at once, the Board's button spinning, then ends with its result line, "Up
+// to date" when nothing changed, a toast saying it started off the Board. It writes {cases: [{label, ok, got, want}],
 // error} into #out.
 (() => {
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 8000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(20); } return true; }
+  async function until(fn, ms = 8000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(20); } return true; }
   const pal = CB.palette;
   const MOD = pal.mac ? { metaKey: true } : { ctrlKey: true };
   function key(k, opts = {}, target = document.activeElement) {
@@ -45,30 +46,35 @@
 
     // the empty state over the Board
     cmdK(card());
-    check('over the Board, Waiting for you lists PROJ-123 at its turn', { listed: state().rows.includes('wait:PROJ-123'), sub: rowEl('wait:PROJ-123') && rowEl('wait:PROJ-123').querySelector('.pal-s').textContent.startsWith('your turn') }, { listed: true, sub: true });
+    const ASKS = [
+      { id: 'q1', kind: 'turn', key: 'PROJ-125', workspace: '/home/you/code/spaces/PROJ-125', title: 'Which fixture?', state: 'open' },
+      { id: 'q2', kind: 'gate', key: 'PROJ-123', workspace: '/home/you/code/spaces/PROJ-123', title: 'Pick the pagination style', state: 'open' },
+      { id: 'q3', kind: 'turn', key: 'PROJ-127', workspace: '/home/you/code/spaces/PROJ-127', title: 'Old', state: 'answered' },
+    ];
+    CB.asks = { list: () => ASKS };
+    CB.direct = { toAsk: a => { CALLS.push(['direct.toAsk', a.id]); } };
+    key('Escape');
+    card().focus();
+    cmdK(card());
+    const heads = () => [...document.querySelectorAll('.pal-sec')].map(e => e.textContent);
+    check('the empty palette\'s section is called Needs you, as the tab, and lists the tab\'s asks in its order', { heads: heads().filter(h => /needs|waiting/i.test(h)), rows: state().rows.filter(id => /^(need|wait):/.test(id)) }, { heads: ['Needs you'], rows: ['need:q1', 'need:q2'] });
+    check('each ask says its workspace, what is asked and the action the tab gives it', ['need:q1', 'need:q2'].map(id => [rowEl(id).querySelector('.pal-t').textContent, rowEl(id).querySelector('.pal-s').textContent]),
+      [['PROJ-125  Which fixture?', 'Reply…'], ['PROJ-123  Pick the pagination style', 'Decide…']]);
     check('Refresh the Board is suggested there, never the active row', { listed: state().rows.includes('cmd:board.refresh'), active: state().active !== 'cmd:board.refresh' }, { listed: true, active: true });
-    check('Waiting for you, the longest waiting first: the one in a terminal app of its own says where it runs', { rows: state().rows.filter(id => id.startsWith('wait:')), active: state().active, sub: rowEl('wait:PROJ-125').querySelector('.pal-s').textContent.includes('in Terminal') },
-      { rows: ['wait:PROJ-125', 'wait:PROJ-127', 'wait:PROJ-123'], active: 'wait:PROJ-125', sub: true });
+    moveTo('need:q1');
+    check('the footer names the ask\'s own action for Enter', document.querySelector('.pal-keys').textContent.includes('Reply…'), true);
     reset();
     POSTS.length = 0;
     key('Enter');
     await sleep(300);
-    check('⌘K Enter on it shows its workspace and says why it cannot attach, resuming nothing', { posts: POSTS.map(p => p[0]), open: calls('ws.open'), told: TOASTS.some(t => t.startsWith('PROJ-125\'s session waits in Terminal')) },
-      { posts: [], open: [['ws.open', '/home/you/code/spaces/PROJ-125', { activate: true }]], told: true });
-    card().focus();
-    cmdK(card());
-    moveTo('wait:PROJ-127');
-    reset();
-    key('Enter');
-    await sleep(300);
-    check('Enter attaches the session at its turn, as its card\'s Attach does, not the ticket\'s own working one', calls('term.show').map(c => c[1]), ['claude-PROJ-127-2']);
+    check('Enter goes straight to where the ask is answered, starting and resuming nothing', { posts: POSTS.map(p => p[0]), to: calls('direct.toAsk') }, { posts: [], to: [['direct.toAsk', 'q1']] });
     card().focus();
     cmdK(card());
 
     // a key: the top hit, and Enter shows its workspace
     type('proj-123');
     check('a key typed makes its ticket the top hit and the active row', { top: document.querySelector('.pal-sec').textContent, active: state().active }, { top: 'Top hit', active: 't:PROJ-123' });
-    check('the footer says Enter opens its workspace and ⌘Enter its details', document.querySelector('.pal-keys').textContent.includes('Open Workspace') && document.querySelector('.pal-keys').textContent.includes('Details'), true);
+    check('the footer says Enter opens its workspace and ⌘Enter its details', document.querySelector('.pal-keys').textContent.includes('Open workspace') && document.querySelector('.pal-keys').textContent.includes('Details'), true);
     reset();
     key('Enter');
     check('Enter shows its workspace, the palette closed first', { open: calls('ws.open'), shown: state().shown }, { open: [['ws.open', '/home/you/code/spaces/PROJ-123', { activate: true }]], shown: false });
@@ -79,7 +85,7 @@
     type('proj-123');
     key('Tab');
     const acts = titles();
-    check('Tab lists its card\'s menu, then the palette\'s own', ['Details…', 'Open Workspace', 'Attach', 'Move to', 'Clean Up…', 'Open in Jira', 'Copy Ticket', 'PRs', 'Copy Key', 'Ask the Agent about PROJ-123…', 'Comment in Jira…', 'Transition in Jira'].filter(t => !acts.includes(t)), []);
+    check('Tab lists its card\'s menu, then the palette\'s own', ['Details…', 'Open workspace', 'Attach', 'Move to', 'Clean up…', 'Open in Jira', 'Copy ticket', 'PRs', 'Copy key', 'Ask the agent about PROJ-123…', 'Comment in Jira…', 'Transition in Jira'].filter(t => !acts.includes(t)), []);
     check('the first action that is no write is the active one', document.getElementById(q().getAttribute('aria-activedescendant')).querySelector('.pal-t').textContent, 'Details…');
     type('move');
     key('Enter');
@@ -119,7 +125,7 @@
     type('aud');
     type('audit');
     type('audit trail');
-    check('the # scope: Jira is being searched, a row says so', state().rows.includes('loading:work.jira'), true);
+    check('the # scope: Jira is being searched, for less than LOADING_AFTER no row says so (W65)', state().rows.includes('loading:work.jira'), false);
     await until(() => state().rows.includes('j:PROJ-300'));
     check('once the typing stopped Jira was searched once, for what was typed last', SEARCHES, ['audit trail']);
     SEARCHES.length = 0;
@@ -133,7 +139,7 @@
     moveTo('j:PROJ-300');
     key('Tab');
     const hit = titles();
-    check('a hit\'s actions are the Board\'s for a row of Jira\'s, then the palette\'s', hit, ['Assign to me', 'Start…', 'Open in Jira', 'Copy Ticket', 'Copy Key', 'Ask the Agent about PROJ-300…', 'Comment in Jira…', 'Transition in Jira']);
+    check('a hit\'s actions are the Board\'s for a row of Jira\'s, then the palette\'s', hit, ['Assign to me', 'Start…', 'Open in Jira', 'Copy ticket', 'Copy key', 'Ask the agent about PROJ-300…', 'Comment in Jira…', 'Transition in Jira']);
     check('Assign to me is marked as the write to Jira it is', titled('Assign to me').querySelector('.pal-mark').textContent, 'Jira');
     key('Escape');
     key('Escape');
@@ -209,6 +215,71 @@
     check('it goes to the workspace\'s agent, the Dashboard left hidden', [calls('agent.ask'), calls('ws.showDashboard').length, CB.dash.visible()],
       [[['agent.ask', 'Comment on PROJ-123 in Jira:\n\nRebased on main', false, { cards: true }]], 0, false]);
     window.WORKSPACE = null;
+
+    // Refresh answers at once: the Board's button spins; then its result line says what it did, "Up
+    // to date" for a run that found nothing new, the button back to Refresh. Off the Board a toast says it started.
+    const fetchWas = window.fetch;
+    const job = { running: true, startedAt: ago(0), trigger: 'manual' };
+    window.fetch = (url, opts = {}) => (opts.method === 'POST' && /dashboard\/refresh$/.test(new URL(url, location.href).pathname)
+      ? Promise.resolve(answer({ refresh: job })) : fetchWas(url, opts));
+    CB.dash.show();
+    await until(() => document.querySelector('#dash .bd-refresh'));
+    await sleep(300); // the refresh Enter asked for above has answered
+    TOASTS.length = 0;
+    DASHBOARD.refresh = job;
+    const started = CB.dash.refreshNow();
+    check('Refresh: the button spins at once', [!!document.querySelector('#dash .bd-refresh .ld-spin'), TOASTS.length], [true, 0]);
+    await started;
+    DASHBOARD.refresh = { running: false, startedAt: job.startedAt, finishedAt: ago(0), trigger: 'manual', changed: [], discovered: [], closed: [], warnings: [] };
+    CB.dash.refresh();
+    await until(() => TOASTS.length > 0);
+    const btn = document.querySelector('#dash .bd-refresh');
+    check('nothing new: the result line says "Up to date", the button reads Refresh again', [[...TOASTS], btn.querySelector('.bd-label').textContent, !!btn.querySelector('.ld-spin')],
+      [['Up to date'], 'Refresh', false]);
+    TOASTS.length = 0;
+    CB.dash.hide();
+    DASHBOARD.refresh = { ...job, startedAt: ago(0) };
+    await CB.dash.refreshNow();
+    check('off the Board, a toast says it started', [...TOASTS], ['Refreshing the Board…']);
+    DASHBOARD.refresh = { running: false, startedAt: job.startedAt, finishedAt: new Date(Date.now() + 1000).toISOString(), trigger: 'manual', changed: [], discovered: [], closed: [], warnings: [] };
+    CB.dash.refresh();
+    await until(() => TOASTS.length > 1);
+    check('and the outcome comes as its result line', TOASTS[1], 'Up to date');
+    // r23h: Refresh stays one click and ends with the line of what it did; sayRefresh is its one spot
+    CB.dash.show();
+    await until(() => document.querySelector('#dash .bd-refresh'));
+    TOASTS.length = 0;
+    DASHBOARD.refresh = { ...job, startedAt: ago(0) };
+    await CB.dash.refreshNow();
+    const toJira = key => ({ key, goal: 'Ready to Ship', statuses: ['In Review', 'Ready to Ship'] });
+    DASHBOARD.refresh = { running: false, startedAt: job.startedAt, finishedAt: new Date(Date.now() + 2000).toISOString(), trigger: 'manual', changed: [], discovered: [],
+      jira: [toJira('PROJ-1'), toJira('PROJ-2'), toJira('PROJ-3')], closed: ['PROJ-9'], warnings: [] };
+    CB.dash.refresh();
+    await until(() => TOASTS.length > 0);
+    check('a Refresh that moved issues in Jira and closed one out says so in one line, no dialog', [[...TOASTS], !!document.querySelector('.modal')],
+      [['Moved 3 in Jira to Ready to Ship · closed out PROJ-9'], false]);
+    // with the timed refresh's close-out off in Settings, Refresh's tooltip says the timed one leaves it to Refresh
+    const tipWith = async more => { Object.assign(DASHBOARD, more); CB.dash.refresh(); await sleep(250); return document.querySelector('#dash .bd-refresh').title; };
+    const tips = [await tipWith({ refreshEvery: 1800, autoCloseOut: true }), await tipWith({ refreshEvery: 1800, autoCloseOut: false })];
+    check('the tooltip says the timed refresh runs without closing out only while the switch is off',
+      tips.map(t => [/Also runs on its own every 30 minutes/.test(t), /without closing out/.test(t)]), [[true, false], [true, true]]);
+    delete DASHBOARD.refreshEvery; delete DASHBOARD.autoCloseOut;
+    CB.dash.hide();
+    window.fetch = fetchWas;
+    delete DASHBOARD.refresh;
+    // D-30: on Today, >ask lists Ask about your day…, which opens Today and asks the agent there
+    CB.dash.show();
+    CB.dash.setView('today');
+    await until(() => CB.dash.view() === 'today');
+    document.activeElement.blur();
+    cmdK(document.body);
+    type('>ask');
+    await until(() => titles().includes('Ask about your day…'), 3000);
+    const day = titled('Ask about your day…');
+    check('on Today, ">ask" lists Ask about your day…, saying it opens Today with the answer beside it', [!!day, day && day.querySelector('.pal-s').textContent, titles().some(t => /Overseer/.test(t))],
+      [true, 'Opens Home with the agent\'s answer beside it', false]);
+    key('Escape');
+    CB.dash.hide();
     check('the page threw no error', ERRORS, []);
   }
 

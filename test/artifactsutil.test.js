@@ -340,16 +340,16 @@ test('tells how long a video lasts, a recording that does not say by what it see
 });
 
 test('offers the strip\'s button once a ticket has a capture, a QA report or a hand-off, and titles it', () => {
-  assert.deepStrictEqual(u.toolOf(null), { on: false, n: 0, title: 'Artifacts (Alt+4)' }, 'no listing yet');
-  assert.deepStrictEqual(u.toolOf(L1024), { on: true, n: 9, title: 'Artifacts: 9 captures, from the hand-off (Alt+4)' });
-  assert.strictEqual(u.toolOf({ ...L1024, reports: [{ round: 1 }, { round: 2 }] }).title, 'Artifacts: 9 captures, QA 2 (Alt+4)');
-  assert.deepStrictEqual(u.toolOf({ artifacts: [], reports: [{ round: 3 }], handoff: null }), { on: true, n: 0, title: 'Artifacts: 0 captures, QA 3 (Alt+4)' }, 'a report alone');
+  assert.deepStrictEqual(u.toolOf(null), { on: false, n: 0, title: 'QA (Alt+4)' }, 'no listing yet');
+  assert.deepStrictEqual(u.toolOf(L1024), { on: true, n: 9, title: 'QA (Alt+4)\n9 captures, from the hand-off' });
+  assert.strictEqual(u.toolOf({ ...L1024, reports: [{ round: 1 }, { round: 2 }] }).title, 'QA (Alt+4)\n9 captures, QA 2');
+  assert.deepStrictEqual(u.toolOf({ artifacts: [], reports: [{ round: 3 }], handoff: null }), { on: true, n: 0, title: 'QA (Alt+4)\n0 captures, QA 3' }, 'a report alone');
   assert.deepStrictEqual(u.toolOf({ artifacts: [], reports: [], handoff: { name: 'X-1-review.md' } }).on, true, 'a hand-off alone');
-  assert.deepStrictEqual(u.toolOf({ artifacts: [A1024[0]], reports: [], handoff: null, more: true }).title, 'Artifacts: 1 capture+ (Alt+4)');
-  assert.deepStrictEqual(u.toolOf({ artifacts: [], reports: [], feedback: [], handoff: null }), { on: false, n: 0, title: 'Artifacts (Alt+4)' }, 'nothing');
-  assert.strictEqual(u.toolOf({ ...L1024, reports: [{ round: 2 }] }, 3).title, 'Artifacts: 9 captures, QA 2 · 3 comments (Alt+4)', 'the open comments on captures, the QA reports and the hand-off');
-  assert.strictEqual(u.toolOf({ ...L1024, reports: [{ round: 2 }] }, 1).title, 'Artifacts: 9 captures, QA 2 · 1 comment (Alt+4)');
-  assert.strictEqual(u.toolOf(null, 3).title, 'Artifacts (Alt+4)', 'no listing, no count');
+  assert.deepStrictEqual(u.toolOf({ artifacts: [A1024[0]], reports: [], handoff: null, more: true }).title, 'QA (Alt+4)\n1 capture+');
+  assert.deepStrictEqual(u.toolOf({ artifacts: [], reports: [], feedback: [], handoff: null }), { on: false, n: 0, title: 'QA (Alt+4)' }, 'nothing');
+  assert.strictEqual(u.toolOf({ ...L1024, reports: [{ round: 2 }] }, 3).title, 'QA (Alt+4)\n9 captures, QA 2 · 3 comments', 'the open comments on captures, the QA reports and the hand-off');
+  assert.strictEqual(u.toolOf({ ...L1024, reports: [{ round: 2 }] }, 1).title, 'QA (Alt+4)\n9 captures, QA 2 · 1 comment');
+  assert.strictEqual(u.toolOf(null, 3).title, 'QA (Alt+4)', 'no listing, no count');
   assert.deepStrictEqual([100, 240, 241, 480, 700, 960, 5000].map(u.thumbEdge), [240, 240, 480, 480, 960, 960, 960]);
 });
 
@@ -430,4 +430,286 @@ test('runs the lightbox\'s keys in each mode (spec §12)', () => {
   assert.deepStrictEqual([',', '.'].map(k => lb(k, { motion: true, paused: true })), ['stepBack', 'stepForward']);
   assert.deepStrictEqual([',', '.'].map(k => lb(k, { motion: true, paused: false })), ['', ''], 'playing');
   assert.deepStrictEqual(['=', 'ArrowLeft'].map(k => lb(k, {}, 'meta')), ['', ''], 'the browser\'s');
+});
+
+// ---- the QA stage: partial reports and the env per run
+
+const LIVE = `# PROJ-12 QA 4
+Run: 4
+Verdict: running
+
+## Criteria
+| ID | Criterion | Verdict | Evidence |
+|---|---|---|---|
+| R-01 | Requirements note | PASS | QA run 4 capture |
+| R-04 | Non-admin to the client list | PARTIAL (admin only) | run 9 |
+| R-03 | State validated | running | QA run 4 |
+| R-05 | Sign-in at the provider | waits for env | needs a real sign-in |
+| R-06 | Hint | | |
+`;
+
+test('acceptanceOf reads the states of a partial report', () => {
+  assert.deepStrictEqual(u.acceptanceOf(LIVE).map(r => [r.id, r.state, r.text]), [
+    ['R-01', 'pass', 'PASS'], ['R-04', 'partial', 'PARTIAL (admin only)'], ['R-03', 'running', 'running'], ['R-05', 'waits', 'waits for env'], ['R-06', 'open', 'not yet']]);
+  assert.deepStrictEqual(u.signInRows(u.acceptanceOf(LIVE)).map(r => r.id), ['R-05']);
+});
+
+test('runOf and qaStageOf: the env per run, live while the report is partial', () => {
+  const listing = { artifacts: [{ name: 'a.png', kind: 'image' }, { name: 'b.webm', kind: 'video' }],
+    reports: [{ round: 4, markdown: LIVE }, { round: 3, markdown: '' }],
+    runs: [{ run: 4, env: 'sandbox sv-acme1', live: { run: 4, checked: 2, total: 5 } }, { run: 3, env: 'dev' }] };
+  assert.deepStrictEqual(u.runOf(listing, 3), { run: 3, env: 'dev', live: null });
+  const live = u.qaStageOf(listing);
+  assert.strictEqual(live.title, 'QA run 4 · on sandbox sv-acme1');
+  assert.strictEqual(live.sub, 'QA agent running · 2 of 5 criteria checked');
+  assert.deepStrictEqual(live.chips, [{ round: 'qa-4', label: 'QA run 4' }, { round: 'qa-3', label: 'QA run 3 · dev' }, { round: '', label: 'All' }]);
+  const done = u.qaStageOf({ ...listing, runs: [{ run: 4, env: 'dev' }, { run: 3, env: 'dev' }] });
+  assert.strictEqual(done.live, null);
+  assert.strictEqual(done.title, 'QA evidence');
+  assert.strictEqual(done.sub, 'QA runs 3–4 · 2 captures · 1 video · 2 reports');
+  assert.strictEqual(done.chips[1].label, 'QA run 3');
+  assert.strictEqual(u.qaStageOf({ artifacts: [] }).sub, '0 captures · no QA report yet');
+});
+
+test('Before / after is a pair mode: only the states with a before and an after, side by side, each round', () => {
+  const rounds = u.roundsOf(L1024), of = filters => u.galleryOf(L1024, { rounds, filters });
+  const pairs = of({ phase: u.PAIRS });
+  assert.deepStrictEqual(pairs.sections.map(s => [s.round.id, s.groups.map(x => [x.kind, x.rows.length])]), [['r1', [['pairs', 1]]], ['r0', [['pairs', 2]]]]);
+  assert.deepStrictEqual(pairs.order.length, 6, 'a before and an after per row');
+  assert.strictEqual(of({}).pairs, 3, 'the count beside the chip');
+  assert.strictEqual(u.cleanFilters({ phase: u.PAIRS }).phase, 'pairs');
+  assert.strictEqual(of({ phase: u.PAIRS, text: 'loading' }).sections.length, 0);
+});
+
+test('the evidence side: the capture picked, a video\'s comments on its timeline, the report title', () => {
+  const kinds = new Map([['a.png', 'image'], ['flow.webm', 'video'], ['b.png', 'image']]);
+  assert.strictEqual(u.evidencePick(['a.png', 'flow.webm', 'b.png'], 'b.png', kinds), 'b.png');
+  assert.strictEqual(u.evidencePick(['a.png', 'flow.webm'], 'gone.png', kinds), 'flow.webm', 'a video first');
+  assert.strictEqual(u.evidencePick(['a.png'], '', kinds), 'a.png');
+  assert.strictEqual(u.evidencePick([], 'a.png', kinds), '');
+  assert.deepStrictEqual([u.clock(0), u.clock(42.7), u.clock(72), u.clock(3725)], ['0:00', '0:42', '1:12', '1:02:05']);
+  const pin = (n, time, body, st = 'open') => ({ n, st, c: { body, media: { name: 'flow.webm', time } } });
+  const marks = u.videoMarks([pin(1, 60, 'later'), pin(2, 42, ' names the account '), pin(3, null, 'no time', 'draft')], 72);
+  assert.deepStrictEqual(marks.map(k => [k.n, k.clock, k.text, k.st]), [[3, '0:00', 'no time', 'draft'], [2, '0:42', 'names the account', 'open'], [1, '1:00', 'later', 'open']]);
+  assert.deepStrictEqual(marks.map(k => +k.at.toFixed(3)), [0, 0.583, 0.833]);
+  assert.ok(u.videoMarks([pin(1, 5, 'x')], 0).every(k => k.at === null), 'no place until the length is known');
+  assert.deepStrictEqual([u.reportTitle(10), u.reportTitle(0)], ['Report · QA run 10', 'Report · hand-off']);
+});
+
+test('notesOf drops a note that is only a label', () => {
+  const md = '- Before: `qa/proj-12_before_overview.png`\n- After the fix, totals add up: `qa/proj-12_after_overview.png`';
+  const notes = require('../web/artifactsutil.js').notesOf(md, ['proj-12_before_overview.png', 'proj-12_after_overview.png'], 'PROJ-12');
+  assert.strictEqual(notes.has('proj-12_before_overview.png'), false);
+});
+
+// ---- the Report as fold lines, the head chip, the viewer's tool row
+
+test('independentOf: a report whose worker wrote none of the code; a live run; never the builder or a hand-off', () => {
+  const cases = [
+    ['a worker line', { ok: true, worker: 'qa-agent; independent: wrote none of the code' }, {}, true],
+    ['a worker named plainly', { ok: true, worker: 'qa-agent' }, {}, true],
+    ['the builder ran it', { ok: true, worker: 'the builder, same session' }, {}, false],
+    ['no worker line', { ok: true, worker: '' }, {}, false],
+    ['no report yet, the run live', null, { live: true }, true],
+    ['no report, not live', null, {}, false],
+    ['a malformed report, live', { ok: false, worker: 'qa-agent' }, { live: true }, true],
+  ];
+  for (const [name, q, opts, want] of cases) assert.equal(u.independentOf(q, opts), want, name);
+});
+
+test('tookMs: the time between a report\'s stamps, -1 for stamps that do not read', () => {
+  const cases = [
+    ['2026-10-20 22:34 UTC', '2026-10-20 22:41 UTC', 7 * 60000],
+    ['2026-10-20 22:34 UTC', '2026-10-20 23:38 UTC', 64 * 60000],
+    ['2026-10-20 22:34 UTC', '2026-10-20 22:34 UTC', 0],
+    ['2026-10-20 22:41 UTC', '2026-10-20 22:34 UTC', -1],
+    ['', '2026-10-20 22:34 UTC', -1],
+    ['soon', 'later', -1],
+  ];
+  for (const [a, b, want] of cases) assert.equal(u.tookMs(a, b), want, `${a} → ${b}`);
+});
+
+test('foldKey and foldMeta: a section\'s key and its dim line', () => {
+  assert.deepEqual(['Build and deploy', 'Testing notes', 'How to see it (dev)', '  '].map(u.foldKey), ['build-and-deploy', 'testing-notes', 'how-to-see-it-dev', 'section']);
+  const cases = [
+    ['criteria all passing', { criteria: ['pass', 'pass', 'pass', 'pass'], rows: 4 }, '4 · all pass'],
+    ['a failure leads', { criteria: ['pass', 'fail', 'partial', 'unverified'] }, '4 · 2 fail'],
+    ['unverified ones', { criteria: ['pass', 'unverified'] }, '2 · 1 pass'],
+    ['None.', { text: ' None. ' }, '0'],
+    ['a table', { rows: 2, text: 'api web' }, '2'],
+    ['a list', { items: 3, text: 'one two three' }, '3'],
+    ['one short item reads as its words', { items: 1, text: 'Nothing odd.' }, 'Nothing odd.'],
+    ['only captures', { captures: 9, text: '' }, '9'],
+    ['words, cut at a word', { text: 'dev, the demo account, Chrome, light theme and a good many more words than a line holds' }, 'dev, the demo account, Chrome, light theme and a good many more…'],
+    ['nothing', {}, ''],
+  ];
+  for (const [name, f, want] of cases) assert.equal(u.foldMeta(f), want, name);
+});
+
+test('foldsOpen: the first section that says something, and any with a failure or a finding', () => {
+  const s = (key, o = {}) => ({ key, empty: false, fails: 0, findings: 0, ...o });
+  const cases = [
+    ['the first', [s('build'), s('criteria'), s('findings')], ['build']],
+    ['an empty first is passed over', [s('build', { empty: true }), s('criteria'), s('findings')], ['criteria']],
+    ['a failed criterion and a finding open theirs too', [s('build'), s('criteria', { fails: 1 }), s('notes'), s('findings', { findings: 2 })], ['build', 'criteria', 'findings']],
+    ['none', [], []],
+  ];
+  for (const [name, secs, want] of cases) assert.deepEqual(u.foldsOpen(secs), want, name);
+});
+
+test('toolSplit: the tools that leave a row too narrow for its ⋯, in their order; none while all fit', () => {
+  const items = [['before', 55], ['after', 45], ['sbs', 85], ['swipe', 50], ['pan', 24], ['box', 24], ['point', 24], ['fit', 40]].map(([id, w]) => ({ id, w }));
+  const order = ['sbs', 'pan', 'fit', 'box', 'point', 'swipe', 'before', 'after'];
+  const cases = [
+    ['all fit', 400, []],
+    ['exactly', 347 + 7 * 4, []],
+    ['one px short: Side by side leaves', 374, ['sbs']],
+    ['narrower: Pan too', 280, ['sbs', 'pan']],
+    ['very narrow', 120, ['sbs', 'pan', 'fit', 'box', 'point', 'swipe']],
+    ['no room at all', 0, order],
+  ];
+  for (const [name, room, want] of cases) assert.deepEqual(u.toolSplit(items, room, { gap: 4, order }), want, name);
+  assert.deepEqual(u.toolSplit([{ id: 'fit', w: 40 }, { id: 'pan', w: 24 }], 30, { gap: 4, order }), ['pan', 'fit'], 'tools a row lacks are passed over');
+});
+
+test('summaryLine: the collapsed line is the run, its criteria passing and the verdict', () => {
+  assert.strictEqual(u.summaryLine({ run: 'QA 2', pass: 4, total: 4 }), 'QA 2 · 4/4 pass');
+  assert.strictEqual(u.summaryLine({ run: 'QA 2', pass: 3, fail: 1, total: 4 }), 'QA 2 · 3/4 fail');
+  assert.strictEqual(u.summaryLine({ run: 'QA 3', pass: 1, total: 4, live: true }), 'QA 3 · 1/4 running');
+  assert.strictEqual(u.summaryLine({ run: 'QA 1', pass: 2, total: 4 }), 'QA 1 · 2/4 open');
+  assert.strictEqual(u.summaryLine({ run: 'QA 1' }), 'QA 1');
+  assert.strictEqual(u.summaryLine({}), '');
+});
+
+test('staleOf: a QA run is older than the code once a round reached or was answered by the agent after it', () => {
+  const ran = '2026-12-18T10:00:00Z';
+  const round = (n, o) => ({ n, verdict: 'changes', ...o });
+  const cases = [
+    ['no rounds', [], null],
+    ['a round delivered before the run', [round(1, { deliveredAt: '2026-12-18T09:00:00Z' })], null],
+    ['a round delivered after the run', [round(2, { deliveredAt: '2026-12-18T10:05:00Z' })], 2],
+    ['a round answered after the run', [round(1, { deliveredAt: '2026-12-18T09:00:00Z', outcome: { at: '2026-12-18T10:30:00Z' } })], 1],
+    ['the newest of several', [round(2, { deliveredAt: '2026-12-18T10:05:00Z' }), round(3, { deliveredAt: '2026-12-18T11:00:00Z' })], 3],
+    ['an approval changes no code', [{ n: 2, verdict: 'approved', deliveredAt: '2026-12-18T10:05:00Z' }], null],
+    ['a round still queued', [round(2, { queuedAt: '2026-12-18T10:05:00Z' })], null],
+  ];
+  for (const [name, rounds, want] of cases) { const s = u.staleOf(ran, rounds); assert.strictEqual(s ? s.round : null, want, name); }
+  assert.strictEqual(u.staleOf('', [round(2, { deliveredAt: '2026-12-18T10:05:00Z' })]), null, 'a run with no time is never stale');
+  assert.match(u.rerunText('PROJ-12'), /^Run QA again on the current code of PROJ-12/);
+});
+
+// A2-36: a verdict in a word of the report's own is a verdict given, and the report's Verdict line
+// is the run's state
+test('acceptanceStateOf: an unknown verdict word shows as itself and is not awaited', () => {
+  assert.deepStrictEqual(u.acceptanceStateOf('BLOCKED'), { state: 'other', text: 'BLOCKED', word: 'blocked' });
+  assert.deepStrictEqual(u.acceptanceStateOf('**Skipped** (no account)').word, 'skipped');
+  assert.deepStrictEqual([u.acceptanceStateOf('').state, u.acceptanceStateOf('TBD').state, u.acceptanceStateOf('pending').state, u.acceptanceStateOf('PASS (live)').state, u.acceptanceStateOf('checking now').state], ['open', 'open', 'open', 'pass', 'running']);
+});
+
+test('runStateOf: the report\'s Verdict line decides; live only without one', () => {
+  const rows = [...Array.from({ length: 11 }, () => ({ state: 'pass' })), { state: 'other', word: 'blocked' }];
+  const pass = { ok: true, verdict: { verdict: 'pass', text: 'PASS' } };
+  assert.deepStrictEqual(u.runStateOf({ rows, live: { checked: 11, total: 12 }, q: pass }), { live: null, status: 'Pass', tone: 'done', tally: '11 of 12 pass · 1 blocked' });
+  assert.deepStrictEqual(u.runStateOf({ rows, live: { checked: 11, total: 12 }, q: { ok: false } }), { live: { checked: 11, total: 12 }, status: 'Running · 11 of 12', tone: 'prog', tally: '11 of 12 pass · 1 blocked' });
+  assert.deepStrictEqual(u.runStateOf({ rows: [{ state: 'pass' }, { state: 'fail' }, { state: 'open' }], q: { ok: true, verdict: { verdict: 'fail', text: 'FAIL' } } }), { live: null, status: 'Fail', tone: 'fail', tally: '1 of 3 pass · 1 fail · 1 not yet' });
+  assert.strictEqual(u.runStateOf({ rows: [{ state: 'pass' }], q: { ok: true, verdict: { verdict: 'other', text: 'BLOCKED on env' } } }).status, 'Blocked on env');
+  assert.deepStrictEqual([u.runStateOf({ rows: [{ state: 'pass' }] }).status, u.runStateOf({ rows: [{ state: 'pass' }, { state: 'unverified' }] }).status, u.runStateOf({}).status], ['Pass', 'Unverified', '']);
+  assert.strictEqual(u.runStateOf({ rows, live: { checked: 11, total: 12 }, q: { ok: true, verdict: { verdict: 'other', text: 'running' } } }).status, 'Running · 11 of 12');
+  assert.strictEqual(u.summaryLine({ run: 'QA 3', pass: 11, total: 12, verdict: 'Pass' }), 'QA 3 · 11/12 pass');
+});
+
+test('runStateOf: a report whose every row has a verdict is written, whatever a live counter left behind says (A2-L10)', () => {
+  const U = require('../web/artifactsutil.js');
+  const rows = Array.from({ length: 31 }, (_, i) => ({ id: `R-${i + 1}`, state: 'pass' }));
+  const s = U.runStateOf({ rows, live: { checked: 20, total: 21 }, q: null });
+  assert.deepStrictEqual([s.live, s.status, s.tone, s.tally], [null, 'Pass', 'done', '31 of 31 pass']);
+  const open = U.runStateOf({ rows: [...rows.slice(0, 20), { id: 'x', state: 'open' }], live: { checked: 20, total: 21 }, q: null });
+  assert.strictEqual(open.status, 'Running · 20 of 21');
+  assert.deepStrictEqual(U.acceptanceStateOf('Dropped: out of scope').word, 'dropped');
+  assert.strictEqual(U.runStateOf({ rows: [{ state: 'pass' }, { state: 'other', word: 'dropped' }] }).tally, '1 of 2 pass · 1 dropped');
+});
+
+test('idWidth: the id column fits the longest id, between its floor and its cap (N-S9)', () => {
+  assert.deepStrictEqual([u.idWidth(['R-01', 'R-02']), u.idWidth(['Context', 'Keep-green']), u.idWidth(['a']), u.idWidth([]), u.idWidth(['a-very-long-criterion-identifier'])], [4, 10, 4, 4, 16]);
+});
+
+test('uncitedOf: only the shown run\'s own captures count as not cited (A2-L23)', () => {
+  const U = require('../web/artifactsutil.js');
+  const of = new Map([['a.png', 'qa-37'], ['b.png', 'qa-37'], ['old.png', 'qa-12'], ['new.png', U.SINCE]]);
+  assert.deepStrictEqual(U.uncitedOf(['a.png', 'b.png', 'old.png', 'new.png', 'stray.png'], new Set(['a.png']), of, 'qa-37'), ['b.png', 'new.png', 'stray.png']);
+  assert.deepStrictEqual(U.uncitedOf(['a.png', 'old.png'], new Set(), of, ''), ['a.png', 'old.png']);
+});
+
+test('inlineCode: a title\'s code spans as code, the rest escaped (A2-L11)', () => {
+  const U = require('../web/artifactsutil.js');
+  const esc = s => s.replace(/</g, '&lt;');
+  assert.strictEqual(U.inlineCode('`bump_pins` marks <after> the `commit`', esc), '<code>bump_pins</code> marks &lt;after> the <code>commit</code>');
+});
+
+test('runCounts: a run counts the captures it shows, one two runs cite in both; Every run the distinct total (A2-43)', () => {
+  const art = (name, modified) => ({ name, modified, kind: 'image' });
+  const report = (round, modified, names) => ({ round, name: `K-1-qa-${round}.md`, modified, markdown: `# QA ${round}\n\n## Artifacts\n\n${names.map(n => `- \`${n}\``).join('\n')}\n` });
+  const L = { key: 'K-1', artifacts: [art('k-1_after_a.png', '2026-01-01T10:00:00Z'), art('k-1_after_b.png', '2026-01-01T10:00:00Z'), art('k-1_after_c.png', '2026-01-03T10:00:00Z')],
+    reports: [report(1, '2026-01-02T10:00:00Z', ['k-1_after_a.png', 'k-1_after_b.png']), report(2, '2026-01-04T10:00:00Z', ['k-1_after_a.png', 'k-1_after_c.png'])] };
+  const rounds = u.roundsOf(L), c = u.runCounts(rounds);
+  assert.deepStrictEqual([c.total, c.runs.get('qa-2'), c.runs.get('qa-1')], [3, 2, 2]);
+  assert.deepStrictEqual(rounds.rounds.map(r => r.id), ['qa-2', 'qa-1']);
+  const g = u.galleryOf(L, { rounds, filters: { ...u.DEFAULT_FILTERS, round: 'qa-1' } });
+  assert.deepStrictEqual([...g.order].sort(), ['k-1_after_a.png', 'k-1_after_b.png'], 'picking the older run shows the capture the newer cites again too');
+  assert.deepStrictEqual(u.runCounts(null), { total: 0, runs: new Map() });
+});
+
+test('A2-36: a report of another shape still gives its verdict, and a finished run never reads Running', () => {
+  const odd = '# QA pass 37 for the settings change\n\nSome words.\n\n- **Verdict:** PASS (all live)\n- Finished: Wed 23:04\n\n## Criteria\n\n| ID | Criterion | Verdict | Evidence |\n|---|---|---|---|\n| R-01 | Saves | PASS | seen |\n| R-02 | Loads | verified by hand | seen |\n';
+  const q = u.parseQAReport(odd, [], 'PROJ-12');
+  assert.deepStrictEqual([q.ok, q.said, q.ended, q.verdict.verdict, q.verdict.qualifier], [false, true, true, 'pass', 'all live']);
+  const rows = u.acceptanceOf(odd, [], 'PROJ-12'), run = u.runStateOf({ rows, live: { checked: 16, total: 22 }, q });
+  assert.deepStrictEqual([run.live, run.status, run.tone, run.tally], [null, 'Pass', 'done', '1 of 2 pass · 1 verified by']);
+  for (const line of ['> Verdict: **FAIL**', '## Verdict: FAIL', 'Verdict: FAIL', '*Verdict*: FAIL']) assert.strictEqual(u.parseQAReport(`notes\n\n${line}\n`).verdict.verdict, 'fail', line);
+  // no verdict anywhere: finished once it says when, or once nothing says it is live; live only while the listing says so
+  const ended = u.parseQAReport('# notes\n\nFinished: 23:04\n');
+  assert.deepStrictEqual([ended.said, u.runStateOf({ rows: [{ state: 'open' }], live: { checked: 1, total: 2 }, q: ended }).status], [false, 'Finished']);
+  const bare = u.parseQAReport('# notes\n\nwords\n');
+  assert.strictEqual(u.runStateOf({ rows: [], q: bare }).status, 'Finished');
+  assert.strictEqual(u.runStateOf({ rows: [{ state: 'open' }], live: { checked: 1, total: 2 }, q: bare }).status, 'Running · 1 of 2');
+  assert.strictEqual(u.runStateOf({ rows: [{ state: 'open' }], live: { checked: 1, total: 2 }, q: u.parseQAReport('# PROJ-12 QA 3\n\nVerdict: running\n') }).status, 'Running · 1 of 2');
+});
+
+test('a dropped row is out of the total', () => {
+  const rows = [{ state: 'pass' }, { state: 'pass' }, { state: 'pass' }, { state: 'other', text: 'DROPPED', word: 'dropped' }];
+  assert.strictEqual(u.runStateOf({ rows }).tally, '3 of 3 pass · 1 dropped');
+});
+
+test('the tally names criteria, what the run left out, and checks', () => {
+  const rows = (n, st = 'pass') => Array.from({ length: n }, () => ({ state: st }));
+  const criteria = [...rows(12), { state: 'other', text: 'Descoped', word: 'descoped' }];
+  const cases = [
+    { checks: rows(6), tally: '12 of 12 pass · 1 dropped · 3 not in this run · 6 of 6 checks pass', status: 'Pass' },
+    { checks: [...rows(5), { state: 'fail' }], tally: '12 of 12 pass · 1 dropped · 3 not in this run · 5 of 6 checks pass', status: 'Fail' },
+  ];
+  for (const c of cases) {
+    const got = u.runStateOf({ rows: [...criteria, ...c.checks], split: { known: true, criteria, checks: c.checks, missing: ['AC-4', 'AC-5', 'AC-6'] } });
+    assert.deepStrictEqual([got.tally, got.status, got.tallyTip], [c.tally, c.status, 'Not in this run: AC-4, AC-5, AC-6']);
+  }
+});
+
+test('one rule for dropped', () => {
+  assert.strictEqual(String(u.DROPPED), String(require('../web/ticketpaneutil.js').DROPPED));
+});
+
+test('critTitle: a criterion row never stands blank (Z6-04)', () => {
+  assert.deepStrictEqual([u.critTitle(['', 'The export names the file after the period', 'x']), u.critTitle(['  ', '', 'Clicked Export. The file downloaded.']), u.critTitle(['Own words', 'ticket']), u.critTitle(['', '', ''])],
+    ['The export names the file after the period', 'Clicked Export.', 'Own words', '']);
+});
+
+test('cropSource: a comment\'s crop is the capture as commented on, plain; the annotated copy only when nothing else is left (Z6-25)', () => {
+  const m = { annotatedUrl: '/anno.png' }, live = { kind: 'image', url: '/cap.png' };
+  const cases = [
+    ['a still capture, as it was', live, 'open', { url: '/cap.png', plain: true }],
+    ['captured again since: the copy of what it was left on', live, 'outdated', { url: '/anno.png', plain: false }],
+    ['gone from its folder', { ...live, gone: true }, 'open', { url: '/anno.png', plain: false }],
+    ['a GIF: the copy is the frame commented on', { kind: 'animation', url: '/a.gif' }, 'open', { url: '/anno.png', plain: false }],
+    ['no capture and no copy', null, 'open', { url: '', plain: false }],
+  ];
+  for (const [name, cap, status, want] of cases) assert.deepStrictEqual(u.cropSource(name.startsWith('no') ? {} : m, cap, status), want, name);
 });

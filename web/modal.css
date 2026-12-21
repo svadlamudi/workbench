@@ -1,0 +1,296 @@
+/* modal.css: the one modal system's look (modal.js dresses the dialogs, modalutil.js holds the rules).
+   Every dialog uses these tokens and nothing outside them: one sheet, one footer bar, one field, one
+   context fill, four buttons, and colours that each mean one thing (orange: your action; red:
+   destroys or failed; blue: working; green: done; yellow: blocked; white: selected, checked, focused). */
+:root {
+  --wm-s: 380px; --wm-m: 480px; --wm-l: 620px;
+  --wm-sheet: var(--g-26); --wm-edge: var(--g-35); --wm-foot: var(--g-23); --wm-foot-line: var(--g-30);
+  --wm-field: var(--g-1b); --wm-soft: color-mix(in srgb, var(--overlay) 4%, transparent);
+  --wm-hair: color-mix(in srgb, var(--overlay) 8%, transparent); --wm-hair2: color-mix(in srgb, var(--overlay) 17%, transparent);
+  --wm-ink: var(--g-cf); --wm-ink-hi: var(--g-ff); --wm-ink-row: var(--g-da); --wm-dim: var(--g-99); --wm-label: var(--g-99); --wm-faint: var(--g-90);
+  --wm-you: var(--you); --wm-you-ink: var(--g-11);
+  --wm-fail: var(--fail); --wm-fail-ink: var(--fail-text); --wm-work: var(--work); --wm-done: var(--done); --wm-block: var(--wait); --wm-on: var(--g-e6); --wm-on-ink: var(--g-16);
+  --wm-r-sheet: 12px; --wm-r-block: 8px; --wm-r-field: 7px; --wm-r-btn: 6px; --wm-r-box: 4px;
+  --wm-gut: 16px; --wm-gap: 12px; --wm-foot-h: 48px; --wm-btn-h: 28px;
+  --wm-shadow: 0 24px 64px color-mix(in srgb, var(--shadow) 60%, transparent); --wm-scrim: color-mix(in srgb, var(--shadow) 45%, transparent);
+  --wm-in: 140ms; --wm-out: 90ms;
+  --wm-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+/* More contrast asked for: the dialogs' greys read as their ink, their hairlines as the stronger one */
+@media (prefers-contrast: more) {
+  :root { --wm-dim: var(--wm-ink); --wm-label: var(--wm-ink); --wm-faint: var(--wm-ink); --wm-hair: var(--wm-hair2); }
+}
+
+/* ---- the sheet: centred, one of three widths, on the scrim */
+body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background: var(--wm-scrim); animation: wm-fade var(--wm-in) ease-out; }
+:root .modal.wm.wm {
+  left: 0; right: 0; top: 0; bottom: 8vh; margin: auto; transform: none; height: fit-content;
+  width: min(var(--wm-m), calc(100vw - 32px)); max-height: calc(92vh - 48px);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--wm-sheet); border: 1px solid var(--wm-edge); border-radius: var(--wm-r-sheet); box-shadow: var(--wm-shadow);
+  color: var(--wm-ink); font-size: var(--fs-base, 13px); line-height: 1.45; text-align: left; outline: none;
+  animation: wm-in var(--wm-in) cubic-bezier(.2, .8, .2, 1);
+}
+:root .modal.wm.wm.wm-s { width: min(var(--wm-s), calc(100vw - 32px)); }
+:root .modal.wm.wm.wm-l { width: min(var(--wm-l), calc(100vw - 32px)); }
+@keyframes wm-in { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes wm-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { :root .modal.wm.wm, body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { animation: none; } }
+
+:root .modal.wm.wm > .form {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); align-content: start;
+  padding: 0 var(--wm-gut) var(--wm-gut); min-height: 0; overflow: auto; overscroll-behavior: contain;
+}
+
+/* ---- header: icon tile, title, one context line, ✕ */
+.wm .wm-hd { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 11px; margin: 0 calc(-1 * var(--wm-gut)); padding: 16px 12px 0 16px; background: var(--wm-sheet); }
+.wm .wm-tile { flex: none; width: 30px; height: 30px; border-radius: var(--wm-r-block); display: grid; place-items: center; background: color-mix(in srgb, var(--overlay) 6%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair); color: var(--wm-ink); }
+.wm.wm-red .wm-tile { color: var(--wm-fail-ink); }
+.wm .wm-tile svg { width: 16px; height: 16px; }
+.wm .wm-tt { flex: 1; min-width: 0; display: grid; }
+:root .modal.wm .wm-tt h2 { margin: 0; font-size: var(--fs-lg, 14px); line-height: calc(18px * var(--k, 1)); font-weight: 600; color: var(--wm-ink-hi); letter-spacing: -.003em; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.wm .wm-sub { color: var(--wm-dim); font-size: var(--fs-sm, 12px); line-height: calc(16px * var(--k, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wm .wm-x { flex: none; align-self: flex-start; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--wm-r-btn); display: grid; place-items: center; background: none; color: var(--wm-dim); cursor: pointer; }
+.wm .wm-x:hover { background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--wm-ink-hi); }
+.wm .wm-x svg { width: 14px; height: 14px; }
+
+/* ---- footer: the quiet left line, ghost Cancel, at most one secondary, one action */
+:root .modal.wm.wm > .form > .row-btns.wm-ft.wm-ft {
+  position: sticky; bottom: calc(-1 * var(--wm-gut)); z-index: 3; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px;
+  min-height: var(--wm-foot-h); margin: 4px calc(-1 * var(--wm-gut)) calc(-1 * var(--wm-gut)); padding: 10px 12px 10px 16px;
+  border-top: 1px solid var(--wm-foot-line); background: var(--wm-foot); box-shadow: none;
+}
+.wm .wm-fl { flex: 1; min-width: 0; overflow: hidden; }
+.wm .wm-fnote { display: flex; align-items: center; gap: 6px; color: var(--wm-dim); font-size: var(--fs-sm, 12px); white-space: nowrap; }
+.wm .wm-fnote > span { overflow: hidden; text-overflow: ellipsis; }
+.wm .wm-fnote svg { flex: none; width: 12px; height: 12px; }
+
+/* ---- the four buttons, 28px, radius 6, their keys inside as one chip */
+:root .modal.wm .btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: var(--wm-btn-h); padding: 0 11px;
+  border: 0; border-radius: var(--wm-r-btn); font-size: var(--fs-md, 12.5px); font-weight: 500; white-space: nowrap; filter: none;
+  color: var(--g-e0); background: color-mix(in srgb, var(--overlay) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 10%, transparent);
+}
+:root .modal.wm .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--overlay) 10%, transparent); }
+:root .modal.wm .btn[data-wm="cancel"] { color: var(--g-b0); background: none; box-shadow: none; }
+:root .modal.wm .btn[data-wm="cancel"]:hover:not(:disabled) { background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--wm-ink-hi); }
+:root .modal.wm .btn[data-wm="action"] { background: var(--wm-you); color: var(--wm-you-ink); font-weight: 600; box-shadow: none; }
+:root .modal.wm .btn[data-wm="action"]:hover:not(:disabled) { background: var(--wm-you); filter: brightness(1.08); }
+:root .modal.wm .btn[data-wm="danger"] { background: none; color: var(--wm-fail-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 42%, transparent); }
+:root .modal.wm .btn[data-wm="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--overlay) 8%, transparent); }
+:root .modal.wm .btn:disabled { opacity: .4; cursor: default; }
+:root .modal.wm .btn:focus-visible, :root .modal.wm .btn:focus { outline: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+:root .modal.wm .btn[data-wm="danger"]:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 42%, transparent), 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+/* the key chip is the button's ::before, put last (order): its ::after is its 24px area (app.css, .hit) */
+.wm .btn[data-key]::before {
+  order: 1; content: attr(data-key); display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: var(--wm-r-box); font: 500 var(--fs-2xs, 11px) Inter, sans-serif; letter-spacing: .08em; color: var(--g-99);
+  background: var(--wm-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 12%, transparent);
+}
+.wm .btn[data-wm="action"][data-key]::before { color: color-mix(in srgb, var(--shadow) 62%, transparent); background: color-mix(in srgb, var(--shadow) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--shadow) 20%, transparent); }
+.wm .btn[data-wm="danger"][data-key]::before { color: var(--fail-text); background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 32%, transparent); }
+.wm .btn[data-key]:disabled::before { display: none; }
+
+/* ---- context block: a soft fill, no border, at most three lines */
+.wm .wm-cx { display: grid; gap: 5px; padding: 9px 11px; border-radius: var(--wm-r-block); background: var(--wm-soft); font-size: var(--fs-md, 12.5px); color: var(--g-b4); }
+.wm .wm-cx > div { display: flex; gap: 9px; align-items: flex-start; min-width: 0; }
+.wm .wm-cx > div > span { min-width: 0; overflow-wrap: anywhere; }
+.wm .wm-cx svg { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--g-7e); }
+.wm .wm-cx .wm-warn svg { color: var(--wm-block); }
+.wm .wm-cx b { color: var(--g-ed); font-weight: 500; }
+.wm .wm-ct { margin: 0; color: var(--g-c0); font-size: var(--fs-base, 13px); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* ---- body: one label style, filled fields, plain rows, white selection */
+:root .modal.wm .form label:not(:has(input, select, textarea)), .wm .wm-lbl { display: flex; align-items: baseline; gap: 8px; margin-bottom: -8px; font-size: var(--fs-2xs, 11px); line-height: calc(16px * var(--k, 1)); font-weight: 500; color: var(--wm-label); }
+.wm .wm-lbl .wm-r { margin-left: auto; font-weight: 400; color: var(--wm-faint); }
+:root .modal.wm .form label:has(input[type="checkbox"], input[type="radio"]) { color: var(--wm-ink-row); font-size: var(--fs-base, 13px); }
+:root .modal.wm .form :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select) {
+  min-height: var(--h-tab, 30px); padding: 0 10px; border: 0; border-radius: var(--wm-r-field); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair);
+  color: var(--wm-ink-row); font: var(--fs-base, 13px) Inter, -apple-system, "Segoe UI", system-ui, sans-serif; outline: none;
+}
+:root .modal.wm.wm .form textarea { padding: 7px 10px; line-height: 1.45; resize: none; }
+:root .modal.wm .form :is(input, textarea, select):focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 34%, transparent), 0 0 0 3px color-mix(in srgb, var(--overlay) 5%, transparent); }
+:root .modal.wm .form :is(input, textarea)::placeholder { color: var(--g-6b); }
+:root .modal.wm .form :is(textarea, input).wm-mono { font: var(--fs-sm, 12px)/1.65 var(--wm-mono); color: var(--g-c8); }
+:root .modal.wm .form input:is([type="checkbox"], [type="radio"]) {
+  appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; min-height: 0; margin: 2px 0 0; padding: 0; border: 0; border-radius: var(--wm-r-box);
+  background: none; box-shadow: inset 0 0 0 1px var(--g-5a); display: inline-grid; place-items: center; vertical-align: -2px; accent-color: var(--wm-on);
+}
+:root .modal.wm .form input[type="radio"] { border-radius: 50%; }
+:root .modal.wm .form input:is([type="checkbox"], [type="radio"]):checked { background: var(--wm-on); box-shadow: none; }
+:root .modal.wm .form input[type="checkbox"]:checked::after { content: ""; width: 8px; height: 4px; margin-top: -2px; border: solid var(--wm-on-ink); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+:root .modal.wm .form input[type="radio"]:checked::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--wm-on-ink); }
+:root .modal.wm .form input:is([type="checkbox"], [type="radio"]):focus-visible { box-shadow: inset 0 0 0 1px var(--g-5a), 0 0 0 2px color-mix(in srgb, var(--overlay) 45%, transparent); }
+:root .modal.wm .form input:is([type="checkbox"], [type="radio"]):checked:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--overlay) 45%, transparent); }
+:root .modal.wm .form input:is([type="checkbox"], [type="radio"]):disabled { opacity: .5; }
+.wm .wm-cks { display: grid; gap: 1px; }
+:root .modal.wm .form .wm-ck { display: flex; align-items: flex-start; gap: 10px; padding: 5px 8px; margin: 0 -8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); font-weight: 400; line-height: 1.45; cursor: default; }
+.wm .wm-ck:hover { background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+.wm .wm-ck > .wm-ckt { flex: 1; min-width: 0; }
+.wm .wm-ck > input:not(:checked) ~ .wm-ckt { color: var(--g-b8); }
+.wm .wm-ck:has(input:disabled) { opacity: .5; }
+.wm .wm-ck small { display: block; color: var(--g-77); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+.wm .wm-ck.wm-one { align-items: center; min-height: var(--h-btn, 28px); padding-top: 0; padding-bottom: 0; }
+:root .modal.wm .form .wm-ck.wm-one input { margin-top: 0; }
+.wm .wm-ck.wm-one > .wm-ckt { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+.wm .wm-ck.wm-one > .wm-ckt b { flex: none; font: 500 var(--fs-sm, 12px) var(--wm-mono); color: var(--g-e6); }
+.wm .wm-ck.wm-one > .wm-ckt .wm-t { color: var(--g-99); overflow: hidden; text-overflow: ellipsis; }
+.wm .wm-ck.wm-one > .wm-ckt svg { flex: none; width: 14px; height: 14px; color: var(--g-7e); }
+.wm .wm-pill { flex: none; display: inline-flex; align-items: center; justify-content: center; height: var(--h-chip, 18px); min-width: 54px; padding: 0 8px; border-radius: 9px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--g-a8); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+.wm.wm-l .wm-pill { min-width: 82px; }
+.wm .wm-hint { color: var(--wm-dim); font-size: var(--fs-sm, 12px); margin-top: -6px; }
+.wm .wm-hint[data-tone="bad"] { color: var(--wm-fail-ink); }
+
+/* the segmented control and the chip: white fill + hairline when picked, never orange */
+.wm .wm-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); justify-self: start; }
+.wm .wm-seg.wm-fill { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; justify-self: stretch; }
+:root .modal.wm .wm-seg > button { height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--g-99); font-weight: 500; font-size: var(--fs-md, 12.5px); white-space: nowrap; box-shadow: none; cursor: pointer; }
+:root .modal.wm .wm-seg > button:is([aria-pressed="true"], [aria-checked="true"], .on) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .wm-seg > button:focus-visible { outline: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+
+/* Details / Options: one fold whose line carries a summary of what is inside */
+.wm .wm-disc > summary { display: flex; align-items: center; gap: 6px; height: var(--h-pill, 20px); color: var(--g-b0); font-size: var(--fs-md, 12.5px); cursor: pointer; list-style: none; border-radius: var(--wm-r-box); }
+.wm .wm-disc > summary::-webkit-details-marker { display: none; }
+.wm .wm-disc > summary svg { flex: none; width: 12px; height: 12px; color: var(--g-7e); transition: transform var(--motion-fast) var(--motion-ease); }
+.wm .wm-disc[open] > summary svg { transform: rotate(90deg); }
+.wm .wm-disc > summary:focus-visible { outline: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+.wm .wm-disc-r { margin-left: auto; min-width: 0; color: var(--wm-faint); font-size: var(--fs-xs, 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wm .wm-disc-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); margin-top: 10px; }
+.wm .wm-code { margin: 0; font: var(--fs-xs, 11.5px)/1.7 var(--wm-mono); color: var(--g-b8); white-space: pre; overflow: auto; max-height: 180px; padding: 8px 11px; border-radius: var(--wm-r-block); background: var(--wm-soft); }
+.wm .wm-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--wm-gap); }
+.wm:not(.wm-l) .wm-two { grid-template-columns: minmax(0, 1fr); }
+
+/* in-dialog progress: blue works, green passed, red failed */
+.wm .wm-steps { display: grid; gap: 2px; }
+.wm .wm-st { display: flex; align-items: center; gap: 8px; min-height: var(--h-pill, 20px); color: var(--wm-ink); font-size: var(--fs-sm, 12px); }
+.wm .wm-st svg { flex: none; width: 14px; height: 14px; }
+.wm .wm-st[data-state="done"] svg { color: var(--wm-done); }
+.wm .wm-st[data-state="fail"] svg { color: var(--wm-fail); }
+.wm .wm-st[data-state="wait"] { color: var(--wm-dim); }
+.wm .wm-st .ld-spin { margin: 1px; }
+.wm .form .err:empty { display: none; }
+:root .modal.wm .form .err { min-height: 0; color: var(--wm-fail-ink); font-size: var(--fs-sm, 12px); }
+
+/* ================================================= the dialogs' own parts, in the one system */
+/* Clean up, Back to To Do: the blockers lead the context block, what goes follows, the tool's output is Details */
+.wm .dc-cx { gap: 5px; }
+.wm .dc-cx > .dc-goes { display: flex; gap: 9px; align-items: flex-start; }
+.wm .dc-cx .ld-spin { margin-top: 3px; }
+:root .modal.wm .dc-blockers { display: grid; gap: 5px; margin: 0; padding: 0; border: 0; background: none; }
+:root .modal.wm .dc-blocker { display: flex; gap: 9px; align-items: center; padding: 0; border: 0; background: none; color: var(--g-ed); font-size: var(--fs-md, 12.5px); }
+:root .modal.wm .dc-blocker > span:nth-child(2) { flex: 1; min-width: 0; }
+:root .modal.wm .dc-bx { flex: none; width: 14px; display: grid; place-items: center; color: var(--wm-block); }
+:root .modal.wm .dc-blocker .btn { height: var(--h-row, 22px); padding: 0 8px; font-size: var(--fs-xs, 11.5px); }
+:root .modal.wm .dc-blockers-note { display: none; }
+:root .modal.wm .dc-ends { display: grid; gap: 5px; max-height: 96px; overflow: auto; padding: 0; border: 0; border-radius: 0; background: none; font-size: var(--fs-md, 12.5px); }
+:root .modal.wm .dc-end { gap: 9px; padding: 0; color: var(--g-b4); }
+:root .modal.wm .dc-end-mark { width: 14px; color: var(--g-7e); }
+:root .modal.wm .dc-end .dc-note { display: inline; color: var(--g-8a); font-size: var(--fs-md, 12.5px); }
+:root .modal.wm .form .dc-check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 8px; margin: 0 -8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); cursor: default; }
+:root .modal.wm .form .dc-check.off { display: none; }
+:root .modal.wm .form .dc-check input { margin: 2px 0 0; }
+:root .modal.wm .dc-opts { gap: 1px; margin: 0; }
+:root .modal.wm .dc-opts:not(:has(.dc-check:not(.off, .hidden))) { display: none; }
+:root .modal.wm .wm-lbl:has(+ .dc-opts:not(:has(.dc-check:not(.off, .hidden)))) { display: none; }
+:root .modal.wm .dc-note { display: block; color: var(--g-77); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+:root .modal.wm .dc-note.warn { color: var(--wm-block); }
+:root .modal.wm .dc-out { min-height: 0; max-height: 180px; overflow: auto; padding: 8px 11px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-soft); color: var(--g-b8); font: var(--fs-xs, 11.5px)/1.7 var(--wm-mono); white-space: pre-wrap; }
+:root .modal.wm .dc-out.bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 32%, transparent); }
+/* Add PRs: what the box found, as a tick list under its label */
+.wm .rb-paste-read { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); }
+.wm .rb-paste-read:empty { display: none; }
+.wm .rb-paste-read .wm-hint { margin-top: -4px; }
+:root .modal.wm .form .rb-paste-text { width: 100%; min-height: 76px; }
+
+/* Submit review: the verdicts are one segmented control with one hint; what it covers is a tick list
+   with its counts in pills; what goes is Details */
+:root .modal.wm .rs-verdicts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); }
+:root .modal.wm .form .rs-v { position: relative; display: grid; place-items: center; height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--g-99); font-size: var(--fs-md, 12.5px); font-weight: 500; cursor: pointer; }
+:root .modal.wm .form .rs-v input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+:root .modal.wm .form .rs-v:has(input:checked) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .form .rs-v:has(input:focus-visible) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+:root .modal.wm .form .rs-v.off { opacity: .45; cursor: default; }
+:root .modal.wm .rs-v b { font-weight: 500; opacity: 1; }
+:root .modal.wm .rs-v .rs-note { display: none; }
+:root .modal.wm .rs-vhint:empty { display: none; }
+:root .modal.wm .form .rs-summary { width: 100%; min-height: 62px; }
+:root .modal.wm .rs-scope { gap: var(--wm-gap); }
+:root .modal.wm .rs-kinds { gap: 1px; }
+:root .modal.wm .form .rs-k { display: flex; align-items: center; gap: 10px; min-height: var(--h-btn, 28px); padding: 0 8px; margin: 0 -8px; border-radius: var(--wm-r-btn); color: var(--wm-ink-row); font-size: var(--fs-base, 13px); }
+:root .modal.wm .form .rs-k input { margin: 0; }
+:root .modal.wm .form .rs-k.off { display: none; }
+:root .modal.wm .rs-k .rs-kname { flex: 1; min-width: 0; }
+:root .modal.wm .rs-k .rs-n { flex: none; display: inline-flex; align-items: center; justify-content: center; height: var(--h-chip, 18px); min-width: 82px; padding: 0 8px; border-radius: 9px; background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--g-a8); font-size: var(--fs-2xs, 11px); white-space: nowrap; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+:root .modal.wm .rs-code.rs-under { margin: 2px 0 6px 24px; }
+:root .modal.wm .rs-scopes { display: flex; flex-wrap: wrap; gap: 6px; }
+:root .modal.wm .form .rs-s { position: relative; display: inline-flex; align-items: center; gap: 6px; height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); box-shadow: inset 0 0 0 1px var(--wm-hair); background: none; color: var(--g-b0); font-size: var(--fs-md, 12.5px); font-weight: 500; }
+:root .modal.wm .form .rs-s input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+:root .modal.wm .form .rs-s:has(input:checked) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .form .rs-s:has(input:focus-visible) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+/* the radios lie unseen over their segments; once the round is sent and they are off they stay unseen
+   (the form's dimmed look of an off radio would draw each as an oval over its label) */
+:root .modal.wm .form :is(.rs-v, .rs-s) input:disabled { opacity: 0; cursor: default; }
+:root .modal.wm .rs-files { max-height: 150px; padding: 0; border: 0; border-radius: 0; margin-top: 8px; }
+:root .modal.wm .rs-plan { color: var(--g-b4); font-size: var(--fs-md, 12.5px); }
+/* a note to read, not a block: the approval goes either way (Z7-08) */
+:root .modal.wm .rs-plan .warn { color: var(--warn); }
+/* some of the ticket's PRs merged: said under the title, before a round on shipped code is started */
+:root .modal.wm .rs-merged { color: var(--wm-block); }
+:root .modal.wm .rs-out:empty { display: none; }
+:root .modal.wm .rs-out { min-height: 0; padding: 9px 11px; border-radius: var(--wm-r-block); background: var(--wm-soft); }
+:root .modal.wm .rs-out.ok { color: var(--wm-done); }
+:root .modal.wm .rs-out.bad { color: var(--wm-fail-ink); }
+:root .modal.wm .rs-out.warn { color: var(--wm-block); }
+:root .modal.wm .rs-out.wait { color: var(--wm-block); } /* queued: waiting, not on you (Z7-04) */
+:root .modal.wm .rs-useg { border: 0; }
+:root .modal.wm .rs-urows { padding: 0; border: 0; }
+:root .modal.wm .form .rs-useg { padding: 2px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); }
+:root .modal.wm .form .rs-useg label { height: var(--h-row, 22px); border-radius: var(--wm-r-btn); color: var(--g-99); font-size: var(--fs-sm, 12px); font-weight: 500; }
+:root .modal.wm .form .rs-useg label:has(input:checked) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .form .rs-f { color: var(--wm-ink-row); }
+
+/* Workspace settings: plain rows, each a name, where its value comes from and one segmented control;
+   it applies at once, so Done is a secondary and nothing is orange */
+:root .modal.wm .set-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 8px; margin: 0 -8px; border: 0; border-radius: var(--wm-r-btn); }
+:root .modal.wm .set-name { color: var(--wm-ink-row); font-size: var(--fs-base, 13px); }
+:root .modal.wm .set-sub { color: var(--g-77); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+:root .modal.wm .set-seg { gap: 2px; padding: 2px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); }
+:root .modal.wm .set-seg > * { height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--g-99); font-size: var(--fs-md, 12.5px); font-weight: 500; }
+:root .modal.wm .set-seg > :is([aria-pressed="true"], [aria-checked="true"], .on, .active, .sel) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+
+/* New session, Start session (and the dialogs of their family): one segmented control for every
+   choice, chips for the repos, the settings usually left alone under Options */
+:root .modal.wm :is(.dn-mode, .dn-levels) { display: inline-flex; gap: 2px; margin: 0; padding: 2px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); justify-self: start; max-width: 100%; }
+:root .modal.wm .dn-mode { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; justify-self: stretch; }
+:root .modal.wm :is(.dn-mode, .dn-levels) button { height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--g-99); font-size: var(--fs-md, 12.5px); font-weight: 500; box-shadow: none; }
+:root .modal.wm .dn-levels:not(.dn-planner) button { padding: 0 8px; }
+:root .modal.wm :is(.dn-mode, .dn-levels) button[aria-checked="true"] { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .dn-levels:not(.dn-planner) button:not(:first-child):has(~ [aria-checked="true"]) { background: color-mix(in srgb, var(--overlay) 4%, transparent); }
+:root .modal.wm :is(.dn-mode, .dn-levels) button:focus-visible { outline: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
+:root .modal.wm .dn-row { grid-template-columns: 1fr 1fr; gap: var(--wm-gap); }
+:root .modal.wm .dn-field { gap: var(--wm-gap); }
+:root .modal.wm .dn-start { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); }
+:root .modal.wm :is(.dn-hint, .dn-modelwarn) { margin-top: -6px; color: var(--wm-dim); font-size: var(--fs-sm, 12px); }
+:root .modal.wm :is(.dn-hint, .dn-modelwarn):empty { display: none; }
+:root .modal.wm .dn-modelwarn, :root .modal.wm .dn-warn { color: var(--wm-block); }
+:root .modal.wm .dn-sub { margin: 0; font-weight: 400; color: var(--g-6b); }
+:root .modal.wm .ns-chip { height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; box-shadow: inset 0 0 0 1px var(--wm-hair); color: var(--g-b0); font-size: var(--fs-md, 12.5px); font-weight: 500; }
+:root .modal.wm .ns-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .ns-consequence { padding: 9px 11px; border-radius: var(--wm-r-block); background: var(--wm-soft); color: var(--g-b4); font-size: var(--fs-md, 12.5px); }
+:root .modal.wm .ns-consequence:empty { display: none; }
+:root .modal.wm .form :is(.ds-check, .tc-check) { display: flex; align-items: flex-start; gap: 10px; }
+:root .modal.wm :is(.ds-note, .tc-note) { display: block; margin: 0; color: var(--g-77); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+:root .modal.wm .dsub-note { color: var(--wm-dim); font-size: var(--fs-sm, 12px); }
+:root .modal.wm > .form > .dc-title { display: none; }
+/* the Board's and the Review board's Clean up of many: plain rows, no boxed list */
+:root .modal.wm .cu-rows { border: 0; border-radius: 0; background: none; padding: 0; max-height: 46vh; overflow: auto; }
+:root .modal.wm .form .cu-row { padding: 6px 8px; margin: 0; border: 0; border-radius: var(--wm-r-btn); gap: 10px; color: var(--wm-ink-row); }
+:root .modal.wm .form .cu-row + .cu-row { border-top: 0; }
+:root .modal.wm .form .cu-row input { margin: 2px 0 0; }
+
+/* the signed-out dialog (net.js): over every other dialog, the wizard and the palette; its scrim
+   takes clicks and does nothing with them */
+.sn-back { position: fixed; inset: 0; z-index: 4000; background: color-mix(in srgb, var(--shadow) 45%, transparent); }
+.modal.sn-dialog { z-index: 4001; }
+.sn-dialog .sn-hint { color: var(--wm-dim); font-size: var(--fs-sm, 12px); }
+.sn-dialog .sn-hint code { font: var(--fs-xs, 11.5px) var(--code-font); }

@@ -1,6 +1,6 @@
 {
   "name": "ticket",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Take a Jira ticket, or a no-ticket item, from research to a hand-off for review, then commit, open draft PRs, pull in main and show the board. Works alone or with Workbench; a team pack adds a team's repos, checks and tools.",
   "homepage": "https://github.com/svadlamudi/workbench/tree/main/plugin",
   "repository": "https://github.com/svadlamudi/workbench",

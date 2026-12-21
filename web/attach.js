@@ -41,10 +41,10 @@ const attachutil = (() => {
   // (Firefox's Copy Image).
   const OBJECT_ONLY = /^[\s￼]*$/;
   const ADDRESS = /^(?:https?:\/\/|data:image\/|blob:)\S+$/i;
-  // The elements a text box's text is sent from (a dialog, a Today popover, a review comment's
-  // composer), and the buttons that send it.
-  const HOLDS = '.modal, .td-pop, .cb-cm';
-  const SENDS = '.ok, [data-c="save"], [data-td="note-save"]';
+  // The elements a text box's text is sent from (a dialog, a review comment's composer), and the
+  // buttons that send it.
+  const HOLDS = '.modal, .cb-cm';
+  const SENDS = '.ok, [data-c="save"]';
 
   const str = v => (typeof v === 'string' ? v : '');
   const count = v => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
@@ -159,7 +159,15 @@ const attachutil = (() => {
   const imagePaths = (text, urlOf) => [...new Set(imageRefs(text).map(r => r.path).filter(p => urlOf(p)))];
 
   // asked is an image as a question takes it, {path, url, type}.
-  const asked = im => ({ path: im.path, url: im.url, type: str(im.type) });
+  // asked is an image as a question takes it; named, it keeps the name its file was attached with
+  // ("image" is a chip's stand-in for none, not a name).
+  const asked = im => { const name = str(im.name); return { path: im.path, url: im.url, type: str(im.type), ...(name && name !== 'image' ? { name } : {}) }; };
+  // imageNames is the names of a question's images by path, as the question's request carries them
+  // beside the paths; null with none to say.
+  function imageNames(images) {
+    const named = (Array.isArray(images) ? images : []).filter(im => im && str(im.name) && im.name !== 'image');
+    return named.length ? Object.fromEntries(named.map(im => [im.path, im.name])) : null;
+  }
 
   // keepImages is the images of a question as a chat keeps them, [{path, url, type}], the first
   // CHAT_IMAGES that are images of the folder.
@@ -178,6 +186,17 @@ const attachutil = (() => {
   }
 
   // sizeProblem says why a file is too large to send, max bytes at most; '' when it is not.
+  // chipTip is a chip's tooltip: the file's name and its size ("shot.png · 77 KB"), never where the
+  // server keeps it.
+  const bytesText = n => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} ${n === 1 ? 'byte' : 'bytes'}`);
+  function chipTip(it) {
+    const x = it || {}, name = str(x.name) || 'image';
+    if (x.state === 'busy') return `Uploading ${name}…`;
+    return count(x.size) > 0 ? `${name} · ${bytesText(count(x.size))}` : name;
+  }
+  // fileTip is the tooltip of an image shown from its file alone, a sent question's or a text's: the
+  // file's name, with its size once that is known, never its folder.
+  const fileTip = (path, size) => chipTip({ name: str(path).split(/[\\/]/).pop(), size });
   const sizeProblem = (file, max) => (file && file.size > max ? `it is ${sizeText(file.size)}, over the ${limitText(max)} an image may be` : '');
 
   // needsDownscale reports whether an image ({width, height, size}) is over what a question takes.
@@ -291,7 +310,9 @@ const attachutil = (() => {
         const small = await fit(file);
         const big = sizeProblem(small, CHAT_MAX);
         if (big) throw new Error(big);
-        Object.assign(it, await upload(small), { state: 'ok' });
+        // the chip keeps the name the file came with: the server's answer names it by its hash
+        const kept = await upload(small);
+        Object.assign(it, kept, { name: it.name, size: count(kept.size) || count(small.size), state: 'ok' });
       } catch (err) {
         if (owner.includes(it)) warn(`Cannot attach ${it.name}: ${err.message}`);
         remove(it, owner);
@@ -347,7 +368,7 @@ const attachutil = (() => {
         const small = await fit(file);
         const big = sizeProblem(small, CHAT_MAX);
         if (big) throw new Error(big);
-        out.push(small === file ? { path, url, type: str(file.type) } : asked(await upload(small)));
+        out.push(small === file ? { path, url, type: str(file.type) } : asked({ ...(await upload(small)), name: '' }));
       } catch (err) {
         warn(`Image ${i + 1} cannot go with the question: ${err.message}`);
       }
@@ -358,8 +379,8 @@ const attachutil = (() => {
   return {
     UPLOAD_MAX, CHAT_BASE64, CHAT_MAX, CHAT_EDGE, CHAT_IMAGES, QUALITY, HOLDS, SENDS, isImage, isFileRef, standsIn, pickImages, sendsText,
     placeholder, markdownImage, spaced, removal, caretAfter, folderOf, prefixOf, prefixOfPath, prefixOfAnswer, isTicketAttachment, answerOf, imageRefs,
-    imagePaths, keepImages,
-    refusal, sizeProblem, needsDownscale, fitSize, encodings, renamed, afterRemoval, boxUploads, chips, questionImages,
+    imagePaths, keepImages, imageNames,
+    refusal, chipTip, fileTip, sizeProblem, needsDownscale, fitSize, encodings, renamed, afterRemoval, boxUploads, chips, questionImages,
   };
 })();
 
@@ -536,6 +557,24 @@ if (typeof window !== 'undefined' && window.CB) (() => {
     return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('the browser cannot write it'))), type, u.QUALITY));
   }
 
+  // lightbox shows an image full size over the page, where it was asked for: a click anywhere or Esc
+  // closes it and gives the keyboard back to what opened it.
+  function lightbox(url, name, from) {
+    const box = document.createElement('div');
+    box.className = 'lightbox attach-lb';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', name);
+    box.tabIndex = -1;
+    box.innerHTML = `<img src="${esc(url)}" alt="${esc(name)}"><span class="attach-lb-name">${esc(name)}</span>`;
+    const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); if (from && from.isConnected) from.focus({ preventScroll: true }); };
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    box.addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(box);
+    box.focus({ preventScroll: true });
+  }
+
   // tray shows a chat composer's images as chips in el (attachutil.chips): a thumbnail each, which
   // opens the image once it uploaded, a spinner while it uploads and × to drop it, after which the
   // keyboard goes to the next chip's ×, else the composer's box (input). Its list belongs to the
@@ -548,20 +587,41 @@ if (typeof window !== 'undefined' && window.CB) (() => {
     el.classList.add('attach-tray', 'hidden');
     const list = u.chips({ fit: downscale, upload, warn, thumb: f => URL.createObjectURL(f), release: url => URL.revokeObjectURL(url),
       changed: () => { draw(); onChange(); } });
-    // draw shows the list's chips, drawing them again only when one came, went or uploaded.
+    // draw shows the list's chips, drawing them again only when one came, went or uploaded. A chip
+    // already shown stays; new ones come in, gone ones leave and the tray eases to its new size
+    // (MO-flows-2, CB.motion.list); the tray grows in with its first chip and closes after its last.
+    const keyOf = c => c.dataset.id || '';
+    function chipEl(it) {
+      const img = `<img src="${esc(it.thumb)}" alt="">`, t = document.createElement('template');
+      t.innerHTML = `<span class="attach-chip${it.state === 'busy' ? ' busy' : ''}" title="${esc(u.chipTip(it))}">` +
+        (it.state === 'busy' ? `${img}<span class="ld-spin"></span>` : `<button type="button" class="attach-open" data-attach-open="${it.id}" aria-label="Show ${esc(it.name)} full size">${img}</button>`) +
+        `<button type="button" class="attach-x" data-attach-x="${it.id}" title="Remove the image" aria-label="Remove the image">${X}</button></span>`;
+      const c = t.content.firstElementChild;
+      c.dataset.id = it.id;
+      c.dataset.st = it.state;
+      return c;
+    }
     function draw() {
       const items = list.items(), sig = items.map(it => it.id + it.state).join();
       if (sig === shown) return;
       shown = sig;
-      el.classList.toggle('hidden', !items.length);
-      el.innerHTML = items.map(it => {
-        const img = `<img src="${esc(it.thumb)}" alt="">`;
-        return `<span class="attach-chip${it.state === 'busy' ? ' busy' : ''}" title="${esc(it.state === 'busy' ? `Uploading ${it.name}…` : it.path)}">` +
-          (it.state === 'busy' ? `${img}<span class="spin"></span>` : `<a href="${esc(it.url)}" target="_blank" rel="noopener">${img}</a>`) +
-          `<button type="button" class="attach-x" data-attach-x="${it.id}" title="Remove the image" aria-label="Remove the image">${X}</button></span>`;
-      }).join('');
+      const M = CB.motion && !CB.motion.reduced() ? CB.motion : null, hidden = el.classList.contains('hidden');
+      if (!items.length) {
+        const shut = () => { el.replaceChildren(); el.classList.add('hidden'); el.classList.remove('attach-none'); };
+        if (!M || hidden) { shut(); return; }
+        const anims = M.list(el, () => { el.replaceChildren(); el.classList.add('attach-none'); }, keyOf, { box: el, also: ['paddingTop'] });
+        Promise.all(anims.map(a => a.finished.catch(() => {}))).then(() => { if (!list.items().length) shut(); });
+        return;
+      }
+      const had = new Map([...el.children].filter(c => !c.classList.contains('mo-ghost')).map(c => [c.dataset.id, c]));
+      const nodes = items.map(it => { const old = had.get(String(it.id)); return old && old.dataset.st === it.state ? old : chipEl(it); });
+      el.classList.remove('attach-none');
+      if (hidden) { el.replaceChildren(...nodes); el.classList.remove('hidden'); if (M) M.enter(el); return; }
+      if (M) M.list(el, () => el.replaceChildren(...nodes), keyOf, { box: el }); else el.replaceChildren(...nodes);
     }
     el.addEventListener('click', e => {
+      const open = e.target.closest('[data-attach-open]'), shownIt = open && list.items().find(it => String(it.id) === open.dataset.attachOpen);
+      if (shownIt) { e.preventDefault(); lightbox(shownIt.url || shownIt.thumb, u.chipTip(shownIt), open); return; }
       const x = e.target.closest('[data-attach-x]');
       if (!x) return;
       e.preventDefault();
@@ -584,12 +644,12 @@ if (typeof window !== 'undefined' && window.CB) (() => {
     };
   }
 
-  // thumbsHTML is a question's images as thumbnails, each opening the image in a new tab; '' for
-  // none.
+  // thumbsHTML is a question's images as thumbnails, each opening the image in the lightbox (shown,
+  // below); '' for none.
   function thumbsHTML(imgs) {
     const list = u.keepImages(imgs);
-    return list.length ? `<div class="attach-thumbs">${list.map(im => `<a class="attach-thumb" href="${esc(im.url)}" target="_blank" rel="noopener" title="${esc(im.path)}">` +
-      `<img src="${esc(im.url)}" alt="image" loading="lazy"></a>`).join('')}</div>` : '';
+    return list.length ? `<div class="attach-thumbs">${list.map(im => `<a class="attach-thumb" href="${esc(im.url)}" title="${esc(u.fileTip(im.name || im.path))}">` +
+      `<img src="${esc(im.url)}" alt="${esc(im.name || 'image')}" loading="lazy"></a>`).join('')}</div>` : '';
   }
 
   // ---- what a text names
@@ -602,7 +662,7 @@ if (typeof window !== 'undefined' && window.CB) (() => {
   const imagesIn = text => u.questionImages(text, { urlOf: mdAttachmentURL, load, fit: downscale, upload, warn });
 
   // textHTML is a plain text, a note's, as HTML: its Markdown images of the folder show as markdown.js
-  // shows them (.md-attach), each opening full size in a new tab, and the rest stays text, other
+  // shows them (.md-attach), each opening full size in the lightbox, and the rest stays text, other
   // images' Markdown included.
   function textHTML(text) {
     const s = String(text || '');
@@ -610,12 +670,33 @@ if (typeof window !== 'undefined' && window.CB) (() => {
     for (const r of u.imageRefs(s)) {
       const url = mdAttachmentURL(r.path);
       if (!url) continue;
-      html += esc(s.slice(at, r.start)) + `<a class="md-attach" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(r.path)}">` +
+      html += esc(s.slice(at, r.start)) + `<a class="md-attach" href="${esc(url)}" title="${esc(u.fileTip(r.path))}">` +
         `<img class="md-attach" src="${esc(url)}" alt="${esc(r.alt)}" loading="lazy"></a>`;
       at = r.end;
     }
     return html + esc(s.slice(at));
   }
+
+  // An image shown from its file, a sent question's thumbnail or one in rendered text, opens in the
+  // lightbox where it stands instead of leaving the page; a modified click keeps the browser's own.
+  // Its tooltip gains the file's size the first time the pointer or the keyboard reaches it.
+  const SHOWN = 'a.attach-thumb, a.md-attach';
+  const nameOf = a => a.title || (a.getAttribute('href') || '').split('?')[0].split('/').pop() || 'image';
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest(SHOWN);
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    lightbox(a.href, nameOf(a), a);
+  });
+  function sized(e) {
+    const a = e.target.closest && e.target.closest(SHOWN);
+    if (!a || a.dataset.sized) return;
+    a.dataset.sized = '1';
+    const name = nameOf(a);
+    fetch(a.href, { method: 'HEAD' }).then(r => { const n = r.ok ? +r.headers.get('content-length') : 0; if (n > 0 && a.title === name) a.title = u.fileTip(name, n); }).catch(() => {});
+  }
+  document.addEventListener('pointerover', sized);
+  document.addEventListener('focusin', sized);
 
   CB.attach = { upload, images, textarea, downscale, intercept, tray, thumbsHTML, imagesIn, textHTML, prefix, url: mdAttachmentURL };
 })();

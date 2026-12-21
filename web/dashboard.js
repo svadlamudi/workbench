@@ -1,6 +1,6 @@
 'use strict';
-// dashboard.js: the Dashboard (#dash), its three views under one header: Today, the host today.js
-// fills (#dashToday); the Board, a section per epic assigned to you and one for the other cards and
+// dashboard.js: the Dashboard (#dash), its views under one header: Today, which Home's tab shows in
+// its place (home.js); the Board, a section per epic assigned to you and one for the other cards and
 // the sessions of no ticket, over a column per ticket status, whose header chips filter it to the
 // cards with sessions waiting for you, at your turn or working, and whose search box to the cards that
 // match what is typed, searching Jira when none does; and with a dev env the Queue, the host queue.js
@@ -37,8 +37,6 @@
   // the marks in a card's footer: its PRs and their checks, its flags, its sessions, an assignee
   const markSVG = (body, size = 14) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   const ICON_PR = markSVG('<circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="12.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 10.9V6.5a2 2 0 00-2-2H7.3M8.8 3L7.3 4.5 8.8 6"/>');
-  const ICON_CHECK = markSVG('<path d="M3.5 8.5l3 3 6-7" stroke-width="1.8"/>', 12);
-  const ICON_CROSS = markSVG('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-width="1.8"/>', 12);
   const ICON_BLOCKED = markSVG('<path d="M5.5 1.8h5l3.7 3.7v5l-3.7 3.7h-5l-3.7-3.7v-5z"/><path d="M5.2 8h5.6" stroke-width="1.6"/>');
   const ICON_PAUSE = markSVG('<circle cx="8" cy="8" r="6"/><path d="M6.6 5.8v4.4M9.4 5.8v4.4"/>');
   const ICON_CIRED = markSVG('<circle cx="8" cy="8" r="6"/><path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/>');
@@ -47,6 +45,8 @@
   const ICON_DEVENV = markSVG('<rect x="2.5" y="2.5" width="11" height="4.6" rx="1"/><rect x="2.5" y="8.9" width="11" height="4.6" rx="1"/><path d="M5 4.8h.01M5 11.2h.01" stroke-width="2"/>');
   const ICON_BROOM = markSVG('<path d="M13.2 2.3L8.9 7.6"/><path d="M5.6 6.6l4.6 3.3-1.6 3.8c-2 .2-4.4-1.1-6.1-3.2z"/><path d="M5 12.2l1.4-1.6M7.2 13.4l.9-1.9"/>');
   const ICON_PROMPT = markSVG('<path d="M4.5 5.3L7.2 8l-2.7 2.7M8.8 10.7h3" stroke-width="1.6"/>', 12);
+  // a review round's: a speech bubble
+  const ICON_COMMENT = markSVG('<path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>', 13);
   const ICON_PERSON = markSVG('<circle cx="8" cy="5.8" r="2.4"/><path d="M3.6 13.2c.6-2.3 2.3-3.5 4.4-3.5s3.8 1.2 4.4 3.5"/>', 12);
   // the walkthrough's, as the right strip draws it: a route between two stops
   const ICON_WALK = markSVG('<circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5.2 12.5h4.3a2.5 2.5 0 000-5h-3a2.5 2.5 0 010-5h4.3"/>');
@@ -67,6 +67,8 @@
     [REVIEW_MODE]: 'Board, Review mode: the pull requests you review, by where they stand (B)',
   };
   const tool = () => P.get().tool;
+  const PARKED_STATUS = 'parked';
+  const CLEAN_REFUSES = 'Clean up refuses until what blocks it above is fixed, or Force';
   // envName is the dev env's name, which every word of its lock says; '' without one.
   const envName = () => (P.get().devEnv || {}).name || '';
   const andList = xs => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(''));
@@ -80,25 +82,35 @@
     if (!tool()) return jiraOn ? `Pull the Jira issues of ${P.laneName(TODO)}` : 'Read the board again';
     const reads = [...(gh ? ['PR state', 'CI'] : []), ...(jiraOn ? ['Jira status'] : [])];
     return (jiraOn ? `Pull the Jira issues of ${P.laneName(TODO)}, then ` : 'Pull ') + andList(reads.length ? reads : ['the ledger']) +
-      (tool() ? ` (${tool()} board --refresh)` : '') + (gh && tool() ? ', recording PRs found on GitHub for branches first' : '') +
+      (gh && tool() ? ', recording PRs found on GitHub for branches first' : '') +
       (merged ? `; then move the issues of the merged tickets on to ${merged} in Jira` : '') +
-      (jiraOn && tool() ? `${merged ? ', and' : '; then'} close out the merged tickets Done in Jira: kill their idle terminals, clean them up (${tool()} clean) and mark them done` : '');
+      (jiraOn && tool() ? `${merged ? ', and' : '; then'} close out the merged tickets Done in Jira: kill their idle terminals, clean them up and mark them done` : '');
   }
   const h = v => esc(String(v ?? ''));
   const isURL = u => /^https?:\/\//i.test(u || '');
   const list = v => (Array.isArray(v) ? v : []);
   const tilde = p => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
   const firstText = s => String(s || '').split('\n').map(l => l.trim()).find(Boolean) || '';
-  const when = t => { const d = new Date(t); return Number.isNaN(+d) ? String(t || '') : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+  const when = t => paneutil.stamp(t) || String(t || '');
   const sid = s => s.id || (s.tmux && s.tmux.session) || s.name || String(s.pid || '');
+  const PU = paneutil;
 
   const el = $('#dash');
   let data = null, error = '', timer = 0, seq = 0, shownSig = '', pointerDown = false, stale = false;
-  const collapsed = new Set(list(store.get('board.collapsed', ['parked'])));
+  let dataTag = '';          // the ETag of data: a poll names it, and the server answers 304 while nothing changed
+  // the board's columns as the user folded, unfolded and sized them, in every lane (dashutil.colPrefs)
+  const prefs = dashutil.colPrefs(store.get('board.colFolds', null), store.get('board.colWidths', {}), store.get('board.collapsed', ['parked']));
+  let colFolds = prefs.folds, colWidths = prefs.widths;
+  let shownCols = [];          // the columns drawn last, which a width dragged lays out again (applyCols)
+  let easeCols = false;        // the next draw eases the columns to their folds and widths (CB.motion.tracks)
   let showOlder = store.get('board.showOlder', false) === true;
   let showDismissed = store.get('board.showDismissed', false) === true; // Done lists the sessions dismissed off the board
   let dismissed = store.get('board.dismissed', '');
   let secFolds = dashutil.foldsOf(store.get('board.collapsedEpics', [])); // the sections collapsed (dashutil.foldKey)
+  let secOpened = dashutil.foldsOf(store.get('board.openedEpics', []));   // the backlog-only sections opened by hand
+  const cellsOpen = new Set(); // the cells (dashutil.cellKey) that show every card, past CELL_CAP
+  let dr = null;               // the details drawer while it shows (a details view, see openDrawer)
+  let drBox = null;            // its element, kept while hidden
   const moves = new Map();   // key → {status, until}: a move on its way, shown before the ledger has it; until is Infinity while its request is
   const parking = new Map(); // session id → state: a session's mark on its way to the server, shown before it answers
   const flashes = new Map(); // card id → until
@@ -122,34 +134,47 @@
   const following = new Set(); // the keys whose Move Jira to the merged status is on its way
   const archiving = new Set(); // the keys whose Archive is asked or on its way
   const askingMove = new Map(); // key → {status, until}: a move Jira refused, asked whether to make anyway
-  let badgeN = 0, badgeTip = ''; // Today's badge: how many things need you, and what, as today.js tells it
   let reviewN = 0, reviewTip = ''; // the Review mode's: the PRs asking your review, as reviewboard.js tells it
-  let announced = null;      // the Today host cb:dash-view told of last
   let switching = false;     // a switch of views is drawing, and tells cb:dash-view itself
-  let tabsEl, modeEl, searchEl, searchIn, liveEl, headEl, bannerEl, msgEl, secsEl, todayEl, queueEl, rbEl; // headEl: the header's patched part, beside the tabs and the search box
+  let tabsEl, modeEl, searchEl, searchIn, liveEl, headEl, bannerEl, msgEl, secsEl, queueEl, rbEl; // headEl: the header's patched part, beside the tabs and the search box
 
   // ---- polling
 
   // poll loads /api/dashboard now and then every 2.5 s while the page is visible, every 15 s while it
-  // is hidden, telling the other scripts with cb:dashboard. A newer poll supersedes a running one.
+  // is hidden, telling the other scripts with cb:dashboard. A newer poll supersedes a running one. A
+  // poll the server answers 304, nothing changed, parses, tells and draws nothing: it moves the ages
+  // along and tells cb:dashboard-same, for a script that shows times; a move or a flash waiting to
+  // settle still draws.
   async function poll() {
     clearTimeout(timer);
     const mine = ++seq;
     let next = document.hidden ? POLL_HIDDEN : POLL_VISIBLE;
     try {
-      const d = await api('dashboard', showOlder ? { days: OLDER_DAYS } : {});
+      const tagged = { tag: dataTag };
+      const d = await api('dashboard', showOlder ? { days: OLDER_DAYS } : {}, { tagged });
       if (mine !== seq) return;
-      data = d;
+      if (api.SAME && d === api.SAME) { // only a poll naming the tag of the data shown gets it
+        CB.emit('dashboard-same', { data });
+        CB.pane.answered('board');
+        if (moves.size || flashes.size || stale) { settleMoves(); render(); } else if (!el.classList.contains('hidden')) updateTimes();
+        timer = setTimeout(poll, next);
+        return;
+      }
+      data = dashutil.withTicketSessions(d);
+      dataTag = tagged.tag;
       error = '';
       settleMoves();
       watchRefresh(d.refresh || null);
       CB.emit('dashboard', { data });
     } catch (err) {
       if (mine !== seq) return;
+      dataTag = '';
       // The server has no dashboard where it has no terminals: beyond loopback without allow_remote_terminals
       error = err.message === '404 page not found' ? 'the dashboard is off, as Workbench listens beyond loopback and allow_remote_terminals is off' : err.message;
       next = POLL_HIDDEN;
+      CB.emit('dashboard-failed', { error });
     }
+    CB.pane.answered('board');
     render();
     timer = setTimeout(poll, next);
   }
@@ -194,14 +219,15 @@
     Object.assign(watch, { running: false, mine: false, finished: fin || watch.finished });
   }
 
-  // finished tells of a finished refresh with a toast, which a background refresh shows only when it
-  // changed something (dashutil.refreshToasts) and which counts its warnings only while their banner
-  // may show. It lights up the cards it moved, or whose issue it moved in Jira, forgets the details
+  // finished tells of a finished refresh in its one line (sayRefresh): a run this page started always,
+  // "Up to date" when it changed nothing; a background one only when it changed something
+  // (dashutil.refreshToasts). The line counts its warnings only while their banner may show. It lights up the cards it moved, or whose issue it moved in Jira, forgets the details
   // fetched of every issue it changed in Jira, part of the way too, as a move to the merged lane
   // does, and closes the workspace tabs of the tickets it closed out, as Clean Up does,
   // but for the one on screen.
   function finished(r, mine) {
-    if (dashutil.refreshToasts(r, mine)) toast(dashutil.refreshSummary(r, { warnings: !dashutil.bannerDismissed(r, dismissed) }), 6000);
+    const warnings = !dashutil.bannerDismissed(r, dismissed);
+    if (dashutil.refreshToasts(r, mine)) sayRefresh(dashutil.refreshSummary(r, { warnings }));
     const until = Date.now() + FLASH, inJira = dashutil.jiraMoves(r);
     for (const c of [...list(r.changed), ...inJira.moved]) if (c && c.key) flashes.set('t:' + c.key, until);
     for (const x of inJira.changed) forgetIssue(x.key);
@@ -213,7 +239,14 @@
     setTimeout(render, FLASH + 50);
   }
 
+  // sayRefresh shows a refresh's result line for a few seconds. All of the Board's refresh outcomes
+  // come through here, so that the notifications to come take its place in one spot.
+  const sayRefresh = line => toast(line, 6000);
+
   const refreshing = () => watch.posting || !!(data && data.refresh && data.refresh.running);
+  // refreshSeen says whether the header's Refresh button is on screen to answer a refresh itself: it
+  // spins at once while the run goes.
+  const refreshSeen = () => !el.classList.contains('hidden') && !reviewing() && !!el.querySelector('.bd-refresh') && el.querySelector('.bd-refresh').getClientRects().length > 0;
 
   // ---- rendering
 
@@ -225,9 +258,9 @@
   function signature() {
     const { generatedAt, ...rest } = data || {};
     if (rest.devEnv) rest.devEnv = { ...rest.devEnv, queue: list(rest.devEnv.queue).map(({ seen, ...w }) => w) };
-    const ui = [error, showOlder, showDismissed, dismissed, watch.posting, cleaning, [...secFolds].sort(), [...collapsed].sort(), [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
+    const ui = [error, showOlder, showDismissed, dismissed, watch.posting, cleaning, [...secFolds].sort(), [...secOpened].sort(), [...cellsOpen].sort(), colFolds, colWidths, dr && dr.key, [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
       [...parking], [...flashes.keys()].sort(), [...starting.keys()].sort(), [...tracking].sort(), [...startTitles], view, [...filters].sort(), stage, query, jira,
-      [...assigning].sort(), [...following].sort(), mode()];
+      [...assigning].sort(), [...following].sort(), mode(), asksSig()];
     return dashutil.hash(JSON.stringify(ui) + JSON.stringify(rest));
   }
 
@@ -246,11 +279,11 @@
   }
 
   // tabsHTML are the tabs of the views, in the header's left: built once with the frame and never
-  // patched, so a poll never replaces the tab that has the keyboard. Today's carries its badge, the
-  // things that need you, and the Queue's, with a dev env, its own, the tickets waiting for its lock.
+  // patched, so a poll never replaces the tab that has the keyboard. The Queue's, with a dev env,
+  // carries its badge, the tickets waiting for its lock.
   const tabsHTML = () => '<div class="bd-tabs" role="tablist" aria-label="Dashboard views">' +
-    `<button class="bd-tab" id="bdTabToday" role="tab" data-act="view" data-view="${TODAY}" aria-controls="dashToday" title="Today: what needs you, your list, your pull requests and your day (T)">` +
-    `${ICON_SUN}<span class="bd-tab-label">Today</span><span class="bd-tab-badge hidden"></span></button>` +
+    `<button class="bd-tab" id="bdTabToday" role="tab" data-act="view" data-view="${TODAY}" title="Today: what needs you, your list, your pull requests and your day (T)">` +
+    `${ICON_SUN}<span class="bd-tab-label">Today</span></button>` +
     `<button class="bd-tab" id="bdTabBoard" role="tab" data-act="view" data-view="${BOARD}" aria-controls="dashBoard" title="Board: your tickets and sessions by status (B)">` +
     `${ICON_COLUMNS}<span class="bd-tab-label">Board</span></button>` +
     (dashutil.dashViews().includes(QUEUE) ? `<button class="bd-tab" id="bdTabQueue" role="tab" data-act="view" data-view="${QUEUE}" aria-controls="dashQueue" ` +
@@ -265,10 +298,10 @@
   // the frame and never patched, as the tabs are, shown on the Board with GitHub on (syncView). Review
   // carries its badge, the PRs asking your review. A crowded header shows its icons alone, the columns
   // of the board and a pull request.
-  const modeHTML = () => '<span class="bd-mode hidden" role="group" aria-label="Board mode">' +
-    `<button class="bd-mode-opt" data-act="board-mode" data-mode="${IMPLEMENTATION}" aria-pressed="false" aria-label="Implementation" title="Implementation: your tickets and sessions by status">` +
+  const modeHTML = () => '<span class="bd-mode hidden" role="radiogroup" aria-label="Board mode">' +
+    `<button class="bd-mode-opt hit" data-act="board-mode" data-mode="${IMPLEMENTATION}" role="radio" aria-checked="false" aria-label="Implementation" title="Implementation: your tickets and sessions by status">` +
     `${ICON_COLUMNS}<span class="bd-mode-l">Implementation</span></button>` +
-    `<button class="bd-mode-opt" data-act="board-mode" data-mode="${REVIEW_MODE}" aria-pressed="false" aria-label="Review" title="Review: the pull requests you review, in lanes by where your review stands (R)">` +
+    `<button class="bd-mode-opt hit" data-act="board-mode" data-mode="${REVIEW_MODE}" role="radio" aria-checked="false" aria-label="Review" title="Review: the pull requests you review, in lanes by where your review stands (R)">` +
     `${ICON_PR}<span class="bd-mode-l">Review</span><span class="bd-tab-badge bd-review-badge hidden"></span></button></span>`;
 
   // searchHTML is the Board's search box, between the tabs and the chips: built once with the frame
@@ -280,7 +313,7 @@
 
   // Ask a question, at the header's end beside Refresh: built once with the frame and never patched,
   // as the tabs are, so that a poll never replaces it. A opens it too (askKey).
-  const ASK_HTML = '<button class="tbtn bd-ask" data-act="ask" aria-keyshortcuts="A" title="Ask how code works, to learn it: an agent reads the code of the repos you pick ' +
+  const ASK_HTML = '<button class="tbtn bd-ask" data-act="ask" aria-label="Ask a question" aria-keyshortcuts="A" title="Ask how code works, to learn it: an agent reads the code of the repos you pick ' +
     `and answers with links to it, changing nothing (A)">${ICON_ASK}<span class="bd-label">Ask a question</span></button>`;
 
   // skeleton builds the Dashboard's frame once: the header (the tabs, the search box, the live region
@@ -290,19 +323,22 @@
   // position and unchanged cards their elements. It answers whether it built the frame.
   function skeleton() {
     if (secsEl && el.contains(secsEl)) return false;
-    el.innerHTML = `<div class="board"><div class="bd-head">${tabsHTML()}${modeHTML()}${searchHTML()}<span class="bd-live" role="status"></span><div class="bd-headx"></div>${ASK_HTML}</div>` +
+    el.innerHTML = `<div class="board"><div class="bd-head">${tabsHTML()}${modeHTML()}${searchHTML()}<div class="bd-rbbar hidden"></div><span class="bd-live" role="status"></span><div class="bd-headx"></div>${ASK_HTML}</div>` +
       '<div class="bd-banner hidden"></div><div class="bd-msg hidden"></div><div class="bd-secs" id="dashBoard" role="tabpanel" aria-labelledby="bdTabBoard"></div>' +
-      '<div class="bd-rb hidden" id="dashReviewBoard" role="tabpanel" aria-labelledby="bdTabBoard" tabindex="-1"><div class="bd-today-wait">The review board loads here</div></div>' +
-      '<div class="bd-today" id="dashToday" role="tabpanel" aria-labelledby="bdTabToday" tabindex="-1"><div class="bd-today-wait">Today loads here</div></div>' +
-      '<div class="bd-queue" id="dashQueue" role="tabpanel" aria-labelledby="bdTabQueue" tabindex="-1"><div class="bd-today-wait">The queue loads here</div></div></div>';
-    [tabsEl, modeEl, searchEl, liveEl, headEl, bannerEl, msgEl, secsEl, todayEl, queueEl, rbEl] =
-      ['.bd-tabs', '.bd-mode', '.bd-search', '.bd-live', '.bd-headx', '.bd-banner', '.bd-msg', '.bd-secs', '.bd-today', '.bd-queue', '.bd-rb'].map(s => $(s, el));
+      '<div class="bd-rb hidden" id="dashReviewBoard" role="tabpanel" aria-labelledby="bdTabBoard" tabindex="-1"><div class="bd-host-wait">' + paneutil.skeleton(4, { late: true }) + '</div></div>' +
+      '<div class="bd-queue" id="dashQueue" role="tabpanel" aria-labelledby="bdTabQueue" tabindex="-1"><div class="bd-host-wait">' + paneutil.skeleton(4, { late: true }) + '</div></div></div>';
+    [tabsEl, modeEl, searchEl, liveEl, headEl, bannerEl, msgEl, secsEl, queueEl, rbEl] =
+      ['.bd-tabs', '.bd-mode', '.bd-search', '.bd-live', '.bd-headx', '.bd-banner', '.bd-msg', '.bd-secs', '.bd-queue', '.bd-rb'].map(s => $(s, el));
     searchIn = $('.bd-search-in', searchEl);
     searchIn.addEventListener('input', () => setQuery(searchIn.value));
     searchIn.addEventListener('keydown', searchBoxKey);
     setQuery(query);
     // the width of what shows of the sections, which their heads take to stay at the board's left
-    new ResizeObserver(([e]) => e.target.style.setProperty('--secs-w', e.contentRect.width + 'px')).observe(secsEl);
+    // a column's edge in the header sizes it in every lane: dragged, by ← and →, or back to its share by a double-click
+    secsEl.addEventListener('pointerdown', e => { const g = e.button === 0 && e.target.closest && e.target.closest('.bd-col-grip'); if (g) { e.preventDefault(); dragEdge(g, e); } });
+    secsEl.addEventListener('dblclick', e => { const g = e.target.closest && e.target.closest('.bd-col-grip'); if (g) sizeColumn(g.dataset.lane, 0); });
+    secsEl.addEventListener('keydown', edgeKey);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => syncEdges()).observe(secsEl); // the board's view narrowed or widened: its edges' fades
     syncView();
     return true;
   }
@@ -340,19 +376,21 @@
       sections = data ? sectionsOf(lanes) : [];
     }
     syncQueueBadge();
-    patch(headEl, head());
+    patchHead(head());
     const b = banner();
     bannerEl.classList.toggle('hidden', !b);
     patch(bannerEl, b);
-    const msg = !data ? (error ? `<span class="err">Cannot load the board: ${h(error)}</span>` : '<span class="spin"></span>Loading…')
-      : error ? `<span class="err">Cannot update the board: ${h(error)}</span>` : '';
+    // a failed poll's words sit above the cards it leaves as they were; with none yet, in their place
+    const msg = data && error ? failHTML() : '';
     msgEl.classList.toggle('hidden', !msg);
     patch(msgEl, msg);
-    if (view === BOARD && !reviewing()) patchSections(sections);
+    if (view === BOARD && !reviewing()) {
+      if (data) patchSections(sections);
+      else patchParts(secsEl, [{ id: '~wait', make: () => elOf('div', 'bd-wait', { id: '~wait' }), fill: n => patch(n, error ? failHTML() : waitHTML()) }]);
+    }
     const live = liveNote();
     if (liveEl.textContent !== live) liveEl.textContent = live;
     refocus(spot);
-    if (!switching) announce();
   }
 
   // focusSpot records the board's focused control, so that a redraw replacing it (a card whose
@@ -394,9 +432,10 @@
   const fromHTML = html => { tpl.innerHTML = html; return tpl.content.firstElementChild; };
 
   // patchList makes a container's children the items ({id, html}, each root carrying data-id) in
-  // order, keeping the elements whose markup is unchanged.
+  // order, keeping the elements whose markup is unchanged. A card leaving as a ghost (CB.motion) is
+  // none of them.
   function patchList(box, items) {
-    const old = new Map([...box.children].map(c => [c.dataset.id, c]));
+    const old = new Map([...box.children].filter(c => !c.classList.contains('mo-ghost')).map(c => [c.dataset.id, c]));
     const seen = new Set();
     let prev = null;
     for (const { id, html } of items) {
@@ -408,7 +447,8 @@
       if (!node || node._shape !== shape) {
         const fresh = fromHTML(html);
         fresh._shape = shape;
-        if (node) node.replaceWith(fresh);
+        updateTimes(fresh); // its ages written now, so it has its height when CB.motion.list measures it
+        if (node) swapCard(node, fresh);
         node = fresh;
       } else setTimes(node, times);
       const at = prev ? prev.nextElementSibling : box.firstElementChild;
@@ -418,40 +458,114 @@
     for (const n of old.values()) n.remove();
   }
 
-  const LANE_HTML = '<button class="lane-strip" data-act="fold"></button><div class="lane-head"></div><div class="lane-body"></div>';
+  // swapCard puts a card's new markup in its old one's place: its edge colour eases from the old one
+  // (dashboard.css, over --motion-fast; a card with a dock has none), and its step chip's words and its
+  // dock's state cross-fade (CB.motion.text); its age just changes. A card under drag only changes.
+  function swapCard(node, fresh) {
+    const edge = n => [...n.classList].filter(c => c.startsWith('st-'));
+    const was = edge(node), now = edge(fresh), chip = $('.bc-step', node), next = $('.bc-step', fresh);
+    const said = $('.dk-st .dk-w', node), says = $('.dk-st .dk-w', fresh);
+    const still = dragging() || !node.classList.contains('bcard');
+    const turn = !still && was.join() !== now.join(), words = !still && chip && next && chip.textContent !== next.textContent ? next.textContent : null;
+    const state = !still && said && says && said.textContent !== says.textContent ? says.textContent : null;
+    if (turn) { fresh.classList.remove(...now); fresh.classList.add(...was); }
+    node.replaceWith(fresh);
+    if (words != null) { CB.motion.text(next, chip.textContent); CB.motion.text(next, words); }
+    if (state != null) { CB.motion.text(says, said.textContent); CB.motion.text(says, state); }
+    if (!turn) return;
+    getComputedStyle(fresh).boxShadow; // the old edge drawn, so the new one transitions from it
+    fresh.classList.remove(...was);
+    fresh.classList.add(...now);
+  }
 
-  // fillLane fills a section's column of a lane, folded to a strip (fold) or not; older says whether it
-  // holds Show older and Show dismissed, as the Done column of the section of no epic does. While a
-  // filter or a search is on (l.filtering) a strip is a column with no card to show, which a click
-  // cannot unfold. A strip is one button, its label (its mark, name and count) a part of it that stays
-  // in view as the board scrolls, as the head does.
-  function fillLane(sec, l, fold, older) {
-    const mine = !l.filtering && collapsed.has(l.id);
-    sec.classList.toggle('folded', fold);
-    const strip = $('.lane-strip', sec);
-    strip.dataset.lane = l.id;
-    strip.disabled = !mine;
-    strip.title = mine ? `Show ${l.name}` : `No cards in ${l.name}`;
-    patch(strip, `<span class="ls-pin"><span class="lane-mark"></span><span class="ls-name">${h(l.name)}</span><span class="ls-count">${l.items.length}</span></span>`);
-    patch($('.lane-head', sec), laneHead(l));
-    patchList($('.lane-body', sec), fold ? [] : laneItems(l, older));
-    markOpen(sec);
+  // dragging tells a card is being dragged on the Board: nothing on it moves of itself meanwhile
+  const dragging = () => !!secsEl.closest('.dragging');
+
+  // patchCounted is patch for a box holding numbers (sel): a number drawn anew cross-fades from the
+  // one it replaced (recount); times moving on are patched in place, as patch does.
+  function patchCounted(node, html, sel) {
+    const was = node._shape != null && dashutil.splitTimes(html).shape !== node._shape ? [...node.querySelectorAll(sel)].map(n => n.textContent) : null;
+    patch(node, html);
+    if (!was) return;
+    const now = [...node.querySelectorAll(sel)];
+    if (now.length === was.length) now.forEach((n, i) => recount(n, was[i]));
+  }
+
+  // recount cross-fades a number drawn anew from was, the one it replaced (CB.motion.count): it shows
+  // the old one, then the new
+  function recount(el, was) {
+    if (!el || was == null || el.textContent === was) return;
+    const now = el.textContent;
+    CB.motion.count(el, was);
+    CB.motion.count(el, now);
+  }
+
+  const CELL_HTML = '<div class="lane-head" aria-hidden="true"></div><span class="ep-strip" aria-hidden="true"></span><div class="lane-body"></div>';
+
+  // fillCell fills a lane's cell of a column (l: the column, with the lane's cards as items): a strip
+  // while the column is folded, as it is in every lane, else its cards stacked one under another
+  // (cellItems). older says whether it holds Show older and Show dismissed, as the Done cell of the
+  // lane of no epic does. A folded cell is a strip with its column's name down it (.ep-strip, staying
+  // under the pinned header while its lane shows), which unfolds the column in every epic. The epic's header names the columns: a cell's head is only where a drag
+  // labels what a drop there does.
+  function fillCell(cell, l, older) {
+    cell.classList.toggle('folded', l.folded);
+    if (l.folded && !narrowed()) cell.dataset.act = 'col-fold';
+    else delete cell.dataset.act;
+    const strip = $(':scope > .ep-strip', cell);
+    if (strip && strip.textContent !== (l.folded ? l.name : '')) strip.textContent = l.folded ? l.name : '';
+    if (l.folded) cell.title = `${l.name}\n${narrowed() ? 'A filter or a search shows the columns with cards' : 'Unfold it in every epic'}`;
+    else cell.removeAttribute('title');
+    fillBody($('.lane-body', cell), l.folded ? [] : cellItems(l, older), older);
+    markOpen(cell);
+  }
+
+  // fillBody puts a column's cards in it (patchList); how they move is the board's (CB.motion.move in
+  // patchSections). Show older, and its undoing, ease the column's height as the older cards come and go.
+  function fillBody(body, items, older) {
+    const keyOf = c => c.dataset.id || '';
+    if (dragging()) { patchList(body, items); return; }
+    const flip = older && body._older != null && body._older !== showOlder;
+    if (older) body._older = showOlder;
+    if (!flip) { patchList(body, items); return; }
+    const before = [...body.children].filter(c => !c.classList.contains('mo-ghost')), had = new Set(before.map(keyOf));
+    patchList(body, items);
+    if (showOlder) { for (const c of [...body.children]) if (!had.has(keyOf(c))) CB.motion.enter(c); return; }
+    const at = $(':scope > [data-id="~older"]', body);
+    for (const c of before) if (!c.isConnected) { body.insertBefore(c, at); CB.motion.leave(c); }
   }
 
   const addTodo = () => `Add a no-ticket item to ${P.laneName(TODO)}`;
 
-  // laneHead is a column's head: its name and count, the done tickets and dismissed sessions it hides, in
-  // the to-do lane whether its fetch failed and in the section of no epic's a + adding a no-ticket item
-  // to it, and Collapse; a filter or a search on leaves out the + and Collapse, as it folds the columns
-  // itself.
-  function laneHead(l, count = l.items.length) {
-    const older = l.id === 'done' && !showOlder && l.older
-      ? `<span class="lane-note" title="Done tickets completed more than ${DONE_DAYS} days ago">+${l.older} older</span>` : '';
-    const gone = l.id === 'done' && !showDismissed && l.dismissed
-      ? `<span class="lane-note" title="Sessions of no ticket dismissed off the board">+${l.dismissed} dismissed</span>` : '';
-    const add = l.id === TODO && l.none && !l.filtering && P.feature('ticketTool') ? `<button class="lane-add" data-act="add-todo" title="${h(addTodo())}" aria-label="${h(addTodo())}">${ICON_PLUS}</button>` : '';
-    return `<span class="lane-mark"></span><span class="lane-name">${h(l.name)}</span><span class="lane-count">${count}</span>${older}${gone}${l.id === TODO ? todoMark() : ''}${add}` +
-      `<span class="spacer"></span>${l.filtering ? '' : `<button class="lane-fold" data-act="fold" data-lane="${h(l.id)}" title="Collapse ${h(l.name)}">${ICON_FOLD}</button>`}`;
+  // colHead is a column's head in an epic's header: a button with its mark, name and the epic's count
+  // of cards in it (n), which folds or unfolds the column in every epic; folded, only its mark and
+  // count, its name in the tooltip. home is the header of the lane of no epic (else the first): in
+  // Done the tickets and sessions it hides, in the to-do column whether its fetch failed and a +
+  // adding a no-ticket item there. Every header has the edge that sizes the column in every epic; the
+  // keyboard reaches it in the first lane's header alone (first), one stop for the board. A filter or a
+  // search on folds the columns with no card itself, and leaves out the toggle, the + and the edge.
+  function colHead(c, n, filtering, home, first) {
+    const what = filtering ? 'A filter or a search shows the columns with cards' : `${c.folded ? 'Unfold' : 'Fold'} ${c.name} in every epic`;
+    const done = lanes.find(l => l.id === 'done') || {}, gone = (sections.find(s => !s.key) || {}).dismissed || 0;
+    const older = home && c.id === 'done' && !filtering && !showOlder && done.older
+      ? `<span class="lane-note" title="Done tickets completed more than ${DONE_DAYS} days ago">+${done.older} older</span>` : '';
+    const hidden = home && c.id === 'done' && !filtering && !showDismissed && gone
+      ? `<span class="lane-note" title="Sessions of no ticket dismissed off the board">+${gone} dismissed</span>` : '';
+    const add = home && c.id === TODO && !filtering && P.feature('ticketTool') ? `<button class="lane-add" data-act="add-todo" title="${h(addTodo())}" aria-label="${h(addTodo())}">${ICON_PLUS}</button>` : '';
+    const w = dashutil.colWidth(colWidths[c.id]);
+    const grip = c.folded || filtering ? '' : `<span class="bd-col-grip" role="separator" aria-orientation="vertical" tabindex="${first && c.id === gripStop ? 0 : -1}" data-own-keys data-lane="${h(c.id)}" aria-label="${h(`Width of ${c.name}`)}" ` +
+      `aria-valuemin="${dashutil.COL_MIN_SET}" aria-valuemax="${dashutil.COL_MAX_SET}"${w ? ` aria-valuenow="${w}"` : ''} title="${h(`Drag to size ${c.name} in every epic (← → too; ↑ ↓ go to the next column's edge); double-click gives it its share of the board`)}"></span>`;
+    const tip = dashutil.laneTip(c.id, c.name, n);
+    return `<h3 class="sr-only">${h(c.name)}</h3><button class="bd-col-name" ${filtering ? 'disabled' : `data-act="col-fold" data-lane="${h(c.id)}"`} aria-expanded="${!c.folded}"${c.folded ? ` aria-label="${h(`${c.name}, ${n} card${n === 1 ? '' : 's'}`)}"` : ''} title="${h(c.folded ? `${tip}\n${what}` : what)}">` +
+      `<span class="lane-mark"></span><span class="lane-name"${c.folded ? '' : ` title="${h(tip)}"`}>${h(c.name)}</span><span class="lane-count">${n}</span></button>` +
+      `${c.folded ? '' : older + hidden}${home && c.id === TODO ? todoMark() : ''}${c.folded ? '' : add}${grip}`;
+  }
+
+  // fillNames is an epic's row of column names (colHead) with its counts (mine: dashutil.sectionColumns),
+  // in the columns every epic shares.
+  function fillNames(box, mine, filtering, home, first) {
+    patchParts(box, mine.map(c => ({ id: c.id, make: () => elOf('div', 'bd-col', { id: c.id, lane: c.id }),
+      fill: n => { n.classList.toggle('folded', c.folded); patchCounted(n, colHead(c, c.items.length, filtering, home, first), '.lane-count'); } })));
   }
 
   // cardOf is the card of an item of lane id, for patchList, and cardId its id: a session of no ticket
@@ -459,25 +573,35 @@
   // ticket on the board) or a ticket.
   const jiraItem = (id, it) => id === TODO && !ticket(it.key);
   const cardId = (id, it) => (it.session ? 's:' + sid(it.session) : jiraItem(id, it) ? 'j:' + it.key : 't:' + it.key);
-  const cardOf = (id, it) => ({ id: cardId(id, it), html: it.session ? sessionCard(it.session, it.place) : jiraItem(id, it) ? todoCard(it) : ticketCard(it, id) });
+  // A card is one Tab stop: what it holds takes the mouse, and the keyboard through the card's own keys
+  // (Enter, its menu by ContextMenu or Shift+F10, the arrows between cards).
+  const oneStop = html => html.replace(/<(button|a)\b(?![^>]*\btabindex=)/g, '<$1 tabindex="-1"');
+  const cardOf = (id, it) => ({ id: cardId(id, it), html: oneStop(it.session ? sessionCard(it.session, it.place) : jiraItem(id, it) ? todoCard(it) : ticketCard(it, id)) });
 
-  // laneItems are a column's cards, or what it says without any; older adds Show older, and where the
-  // server keeps the marks of sessions Show dismissed, while there are sessions dismissed or they show.
-  function laneItems(l, older = l.id === 'done') {
-    const items = l.items.map(it => cardOf(l.id, it));
-    if (!items.length) items.push({ id: '~empty', html: `<div class="lane-empty" data-id="~empty">${emptyText(l)}</div>` });
-    if (older) items.push({ id: '~older', html: olderButton('lane-older') });
+  // cellItems are a cell's cards, one under another: the first CELL_CAP while it holds more and is not
+  // shown whole (dashutil.capLane), then a quiet "+N more" that shows them all in place, or Show fewer.
+  // older adds Show older, and where the server keeps the marks of sessions Show dismissed, while
+  // there are sessions dismissed or they show. A cell with no card shows nothing.
+  function cellItems(l, older = false) {
+    const key = dashutil.cellKey(l.sec, l.id), open = cellsOpen.has(key), cut = dashutil.capLane(l.items, CELL_CAP, open);
+    const items = cut.items.map(it => cardOf(l.id, it));
+    const more = (text, tip) => ({ id: '~more', html: `<button class="lane-more hit" data-id="~more" data-act="lane-more" data-cell="${h(key)}" title="${h(tip)}">${text}</button>` });
+    if (cut.more) items.push(more(`+${cut.more} more`, `Show every card of ${l.name} here`));
+    else if (open && l.items.length > CELL_CAP + 1) items.push(more('Show fewer', `Show the first ${CELL_CAP} cards only`));
+    if (older) items.push({ id: '~older', html: olderButton('lane-older hit') });
     if (older && boardOn() && (l.dismissed || showDismissed)) items.push({ id: '~dismissed', html: dismissedButton(l.dismissed) });
     return items;
   }
+
+  const CELL_CAP = 5; // the cards a cell shows before "+N more", so a backlog never sets the height of a lane
 
   const olderButton = cls => (showOlder ? `<button class="${cls}" data-id="~older" data-act="older" title="Hide the tickets completed more than ${DONE_DAYS} days ago">Only the last ${DONE_DAYS} days</button>`
     : `<button class="${cls}" data-id="~older" data-act="older" title="Show the tickets completed more than ${DONE_DAYS} days ago">Show older</button>`);
 
   // dismissedButton shows the n sessions dismissed off the board in Done, to restore them, or hides them.
   const dismissedButton = n => (showDismissed
-    ? '<button class="lane-older" data-id="~dismissed" data-act="show-dismissed" title="Hide the sessions dismissed off the board">Hide dismissed</button>'
-    : `<button class="lane-older" data-id="~dismissed" data-act="show-dismissed" title="List the sessions dismissed off the board here, to restore them">Show ${n} dismissed</button>`);
+    ? '<button class="lane-older hit" data-id="~dismissed" data-act="show-dismissed" title="Hide the sessions dismissed off the board">Hide dismissed</button>'
+    : `<button class="lane-older hit" data-id="~dismissed" data-act="show-dismissed" title="List the sessions dismissed off the board here, to restore them">Show ${n} dismissed</button>`);
 
   // ---- the sections: one per epic assigned to you, the section of no epic last (dashutil.epicSections),
   // which holds the sessions of no ticket in its Implementing, or its Parked or Done by their marks
@@ -488,12 +612,22 @@
   // staying at its left.
 
   const foldKey = dashutil.foldKey;
-  const secFolded = s => secFolds.has(foldKey(s.key));
+  const secFolded = s => dashutil.sectionFolded(s, secFolds, secOpened);
+  // cardLane is the lane of the card of key, a ticket's or a to-do issue's; '' for none.
+  const cardLane = key => { const t = ticket(key); return t ? dashutil.ticketLane(t, (moves.get(key) || {}).status || t.status) : jiraIssue(key) ? TODO : ''; };
+  const keepFolds = () => { store.set('board.collapsedEpics', [...secFolds]); store.set('board.openedEpics', [...secOpened]); };
+  // openSection unfolds a section, however it was folded.
+  function openSection(s) {
+    if (!secFolded(s)) return false;
+    secFolds.delete(foldKey(s.key));
+    if (!s.live) secOpened.add(foldKey(s.key));
+    return true;
+  }
 
   // patchParts makes the children of box the parts ({id, make, fill}), in order, keeping the elements
   // make made (each carrying data-id) and filling them again.
   function patchParts(box, parts) {
-    const old = new Map([...box.children].map(c => [c.dataset.id, c]));
+    const old = new Map([...box.children].filter(c => !c.classList.contains('mo-ghost')).map(c => [c.dataset.id, c]));
     let prev = null;
     for (const p of parts) {
       let node = old.get(p.id);
@@ -515,21 +649,215 @@
 
   // unstaged is the sections as the chips and the search show them (dashutil.filterSections and
   // searchSections), whatever the stage: what the stage chips count.
-  const unstaged = ss => dashutil.searchSections(dashutil.filterSections(ss, filters), query);
+  const unstaged = ss => dashutil.searchSections(dashutil.filterSections(ss, filters, boardStates), query);
+
+  // boardStates is a card's states as the chips count and filter them, as every other surface does:
+  // needing you from its workspace's step (item.step of CB.inventory) or its open asks (CB.asks),
+  // working from the inventory's state of its workspace, else from its own sessions; its sessions
+  // alone before CB.asks loads.
+  const stepOfItem = inv => (typeof steputil !== 'undefined' ? steputil.fallback(inv) : inv.step) || null;
+
+  // stepOfTicket is the step of a ticket's workspace as the inventory computed it; null without one.
+  function stepOfTicket(t) {
+    const path = (t && t.space && t.space.path) || '', inv = path && CB.inventory ? CB.inventory.get(path) : null;
+    return inv ? stepOfItem(inv) : null;
+  }
+
+  // stageOfTicket is the stage its workspace is at (steputil.stageWord), '' without one.
+  function stageOfTicket(t) {
+    const path = (t && t.space && t.space.path) || '', inv = path && CB.inventory ? CB.inventory.get(path) : null;
+    return inv && typeof steputil !== 'undefined' ? steputil.stageWord(inv) : '';
+  }
+
+  // wsOf is what the inventory and the asks say of a card's workspace: {inv, asks}, inv null where the
+  // inventory has none of it; null before CB.asks loads, when the card's own sessions say it all. A
+  // session card's workspace is its session's, and an ask of no workspace that its session raised is
+  // its own (as Home counts it, among the Needs you places of no workspace).
+  function wsOf(it) {
+    if (!CB.asks || !it) return null;
+    const s = it.session, path = (it.space && it.space.path) || (s && s.workspace) || '';
+    const inv = path && CB.inventory ? CB.inventory.get(path) : null;
+    const raised = a => !!s && !!a.session && (a.session === s.id || (!!s.name && a.session === s.name));
+    return { inv, asks: CB.asks.list().filter(a => (path && a.workspace === path) || (!a.workspace && ((it.key && a.key === it.key) || raised(a)))) };
+  }
+
+  // homeOf is the state Home gives a card's workspace (homeutil.stateOf): 'you', 'stopped', 'agent',
+  // 'others', …; '' without an inventory item of it, or before CB.asks loads.
+  function homeOf(it, ws = wsOf(it)) {
+    if (!ws || !ws.inv || typeof homeutil === 'undefined') return '';
+    return homeutil.stateOf({ ...ws.inv, step: stepOfItem(ws.inv), asks: [...list(ws.inv.asks), ...ws.asks] });
+  }
+
+  function boardStates(it) {
+    const ws = wsOf(it), home = homeOf(it, ws);
+    if (!ws) return dashutil.cardStates(it);
+    if (home) return dashutil.homeStates(home);
+    // a session of no ticket has no step: what it shows (asks you, working) and the asks it raised
+    if (it.session) return [...new Set([...dashutil.cardStates(it), ...(ws.asks.length ? ['waiting'] : [])])];
+    const working = (ws.inv && (ws.inv.agentWorking || ws.inv.state === 'work')) || dashutil.cardStates(it).includes('working');
+    return dashutil.inventoryStates({ state: working ? 'work' : '', step: ws.inv ? stepOfItem(ws.inv) : null }, ws.asks);
+  }
+
+  // edgeOf is the state a ticket's card's left edge shows (dashutil.edgeState): its workspace's as
+  // Home has it, else what its sessions lead with, as before CB.asks loads, so a card keeps its colour.
+  function edgeOf(t) {
+    const ws = wsOf(t), lead = dashutil.leadState(dashutil.cardStates(t), dashutil.yourStep(stepOfTicket(t)));
+    return dashutil.edgeState(homeOf(t, ws), lead, !!ws && ws.asks.length > 0);
+  }
+
+  // asksSig is what of the asks and the inventory the chips read (boardStates), for signature.
+  const asksSig = () => (!CB.asks ? '' : JSON.stringify([CB.asks.list().map(a => [a.id, a.kind, a.workspace]),
+    CB.inventory ? CB.inventory.all().map(i => [i.path, i.agentWorking || i.state === 'work' ? 1 : 0, i.step ? [i.step.actor, i.step.tone, i.step.word, i.step.count, i.step.next] : 0]) : []]));
 
   // narrow is the sections as the chips, the stage chip pressed and the search show them: the cards
   // that pass them all.
   const narrow = ss => dashutil.stageSections(unstaged(ss), stage);
 
-  // patchSections draws the sections, those the chips and the search show (narrow) over the columns
-  // they have cards in, and says so when they show none.
+  // patchSections draws the board: a lane for each section the chips and the search show (narrow),
+  // each with its own header over the columns every lane shares (dashutil.boardColumns: one place and
+  // width for a column in every lane, folded in all of them at once), and says so when they show none.
   function patchSections(ss) {
+    hoverCards();
     const filtering = narrowed(), shown = narrow(ss);
-    const cols = dashutil.boardColumns(shown, lanes, { collapsed, filtering });
-    const parts = shown.map(s => ({ id: 'e:' + foldKey(s.key), make: () => sectionEl(s), fill: sec => fillSection(sec, s, cols) }));
+    // Done stays open while it holds Show older or Show dismissed
+    const done = lanes.find(l => l.id === 'done') || {}, none = shown.find(s => !s.key);
+    const holds = none && !filtering && (showOlder || showDismissed || done.older > 0 || none.dismissed > 0) ? ['done'] : [];
+    const cols = dashutil.boardColumns(shown, lanes, { folds: colFolds, filtering, open: holds });
+    shownCols = cols;
+    const home = none || shown[0];
+    const parts = shown.map(s => ({ id: 'e:' + foldKey(s.key), make: () => sectionEl(s), fill: sec => fillSection(sec, s, cols, s === home, s === shown[0]) }));
+    if (!filtering && dashutil.boardEmpty(data, ss)) { easeCols = false; return patchParts(secsEl, [{ id: '~blank', make: () => elOf('div', 'bd-blank', { id: '~blank' }), fill: n => patch(n, blankBoard()) }]); }
     if (filtering && !shown.length) parts.push({ id: '~nomatch', make: () => elOf('div', 'bd-nomatch', { id: '~nomatch' }), fill: n => patch(n, noMatch()) });
-    patchParts(secsEl, parts);
+    const draw = () => { patchParts(secsEl, parts); applyCols(cols); };
+    // a column folded or sized by hand: every row eases to its new columns together (CB.motion.tracks)
+    const ease = easeCols && !dragging() && !!$(':scope > .ep-sec', secsEl);
+    easeCols = false;
+    // a section a change above it moved slides to its place (CB.motion.list), and every card slides from
+    // where it was on the board to its new place, from another lane too (CB.motion.move): the section's
+    // slide is under the card's, as the cards are measured once it began. A new card comes in, a gone
+    // one leaves as a ghost in its old lane; Show older and a fold bring their own cards in. The first
+    // sections in are the board's first paint; a drag owns the cards.
+    const own = cardsOwn();
+    if (ease) CB.motion.tracks(grids(), draw);
+    else if (dragging() || !$(':scope > .ep-sec', secsEl)) draw();
+    else CB.motion.move(el, () => CB.motion.list(secsEl, draw, n => n.dataset.id || ''), c => c.dataset.id || '', { selector: '#dashBoard .bcard', enter: !own });
     markOpen(secsEl);
+  }
+
+  // grids are the rows of the board that show its columns: each lane's names and each open lane's cells.
+  const grids = () => secsEl.querySelectorAll(':scope > .ep-sec > .ep-top > .ep-names, :scope > .ep-sec:not(.folded) > .ep-cols');
+
+  // applyCols lays out the columns (cols, the board's) in every row: their template
+  // (dashutil.colTemplate), the width under which the board scrolls sideways (dashutil.colsWidth),
+  // and the height of an epic's header, under which a cell's drop label stays as the board scrolls down.
+  function applyCols(cols = shownCols) {
+    secsEl.style.setProperty('--bd-cols', dashutil.colTemplate(cols, colWidths) || 'none');
+    secsEl.style.setProperty('--bd-min', dashutil.colsMin(cols, colWidths));
+    const top = $(':scope > .ep-sec > .ep-top', secsEl);
+    secsEl.style.setProperty('--bd-head-h', (top ? top.offsetHeight : 0) + 'px');
+    syncEdges();
+    syncGripStop();
+  }
+
+  // syncEdges fades the board's edge on the side it scrolls sideways to more lanes (Z5-14): its
+  // right edge while lanes lie past it, its left once it has scrolled from the start.
+  function syncEdges() {
+    if (!secsEl) return;
+    const more = secsEl.scrollWidth - secsEl.clientWidth;
+    secsEl.classList.toggle('edge-l', more > 1 && secsEl.scrollLeft > 1);
+    secsEl.classList.toggle('edge-r', more > 1 && secsEl.scrollLeft < more - 1);
+  }
+
+  // pinWatch marks an epic's header pinned (.pinned, its shadow) while it is stuck at the top of the
+  // board, its section's top scrolled above it: an IntersectionObserver on a line at the section's top
+  // (.ep-pin), across its whole width; one observer per board frame (its root).
+  let pinIO = null;
+  function pinWatch(sec) {
+    if (typeof IntersectionObserver !== 'function') return;
+    if (pinIO && pinIO.root !== secsEl) { pinIO.disconnect(); pinIO = null; }
+    pinIO = pinIO || new IntersectionObserver(entries => {
+      for (const e of entries) {
+        const top = e.target.parentElement && $(':scope > .ep-top', e.target.parentElement);
+        if (top) top.classList.toggle('pinned', !e.isIntersecting && !!e.rootBounds && e.boundingClientRect.top < e.rootBounds.top);
+      }
+    }, { root: secsEl });
+    pinIO.observe($(':scope > .ep-pin', sec));
+  }
+
+  // cardsOwn says whether this draw's cards come and go on their own (fillBody's Show older, a section's
+  // fold), which CB.motion.move then leaves be: what it was at the last draw differs.
+  let drawnAs = '';
+  function cardsOwn() {
+    const now = JSON.stringify([showOlder, [...secFolds].sort()]), was = drawnAs;
+    drawnAs = now;
+    return !!was && was !== now;
+  }
+
+  // waitHTML is the board before the first poll answered (the one answer state, paneutil.loading):
+  // nothing for 300ms, then two rows a lane, at 3s Still loading…, at 8s with Try again; never an
+  // empty board or lane. CB.pane.waiting draws it again at each of those times.
+  const LANE_ROWS = 2;
+  const waitHTML = () => PU.loading({ rows: Math.min(6, LANE_ROWS * dashutil.lanes().length), waited: CB.pane.waiting('board', () => render(true)).waited() });
+
+  // failHTML is a failed poll: Workbench out of reach in the one sentence every view says it in, over
+  // the board it last read in Home's one quiet line (downBand, Z5-17), else in the board's place; else
+  // Can't load the board. and the server's words; each with Try again (retry).
+  const failHTML = () => (PU.unreached(error) ? (data ? downBand() : PU.unreachable({ stale: false }))
+    : PU.err({ title: "Can't load the board.", why: error, actions: PU.btn('Try again', { act: 'retry', tip: 'Asks the server again now' }) }));
+
+  const downBand = () => `<div class="bd-down" role="status">${typeof CB.icon === 'function' ? CB.icon('alert', 13) : ''}<span>${h(connutil.line({ down: true }))}</span>` +
+    `<button class="bd-down-retry" data-pa="retry" title="${h(connutil.WORDS.retryTip)}">${h(connutil.WORDS.retry)}</button></div>`;
+
+  // retry asks the server again now, the board back to its wait until the answer when it has none yet.
+  function retry() {
+    error = '';
+    render(true);
+    poll();
+  }
+
+  // blankBoard is what a board with nothing on it says: what it is for, and the one way to fill it:
+  // Add a ticket… with a ticket tool, else Connect Jira… while Jira is not connected, else nothing.
+  function blankBoard() {
+    const act = P.feature('ticketTool') ? '<button class="tbtn primary" data-act="add-ticket" title="Start a ticket session, or add an item to start later">Add a ticket…</button>'
+      : !P.feature('jira') && CB.setup ? '<button class="tbtn primary" data-act="connect-jira" title="Connect Jira: your issues show here as cards">Connect Jira…</button>' : '';
+    return `<div class="bd-blank-line">The Board shows your tickets as cards, lane by lane, from ${h(P.laneName(TODO))} to Done.</div>${act}`;
+  }
+
+  // hoverCard is a ticket card's hover card (dashutil.cardSummary), the card in full, every fact its
+  // dock sums up in words: what is next, its sessions with the state of each, its pull requests with
+  // their checks, its review round, what is wrong (a blocked clean-up too), and what a click does.
+  function hoverCard(el) {
+    const t = ticket(el.dataset.id.slice(2));
+    if (!t) return null;
+    const clean = t.autoClean && t.autoClean.blocked ? [{ tip: dashutil.autoCleanText(t) }] : [], review = dashutil.reviewChip(t.review);
+    const prs = dashutil.prSummary(t), c = dashutil.cardSummary(t, { step: stepOfTicket(t), lane: P.statusLabel(cardLane(t.key) || t.status), flags: [...flagsOf(t, prs), ...clean] });
+    const row = (label, body) => `<div class="bh-row"><span class="bh-l">${label}</span><span class="bh-v">${body}</span></div>`;
+    const box = document.createElement('div');
+    box.className = 'bh';
+    box.innerHTML = `<div class="bh-head"><span class="bh-key">${h(c.key)}</span><span class="bh-lane">${h(c.lane)}</span></div><div class="bh-title">${h(c.title)}</div>` +
+      (c.next ? row('Next', `<span class="bh-step" data-tone="${h(c.next.tone)}">${h(c.next.word)}</span>${c.next.text ? ' ' + h(c.next.text) : ''}`) : '') +
+      c.sessions.map((s, i) => row(i ? '' : 'Sessions', `<span class="bh-dot" data-state="${h(s.state)}"></span>${h(s.name)} <span class="bh-dim">${h(s.label)}</span>`)).join('') +
+      (c.more ? row('', `<span class="bh-dim">+${c.more} more</span>`) : '') +
+      c.prs.map((p, i) => row(i ? '' : 'PRs', `${h(p.ref)} <span class="bh-dim">${h(p.state || 'state unknown')}</span>${p.ci ? `<span class="ci-dot" data-ci="${h(p.ci)}"></span><span class="bh-dim">checks ${h({ red: 'failing', running: 'running', green: 'passing' }[p.ci] || p.ci)}</span>` : ''}`)).join('') +
+      (review ? row('Review', h(review.text)) : '') +
+      c.flags.map((f, i) => row(i ? '' : 'Notes', h(f).replace(/\n/g, '<br>'))).join('') +
+      '<div class="bh-foot">Click the card for its details · drag it to move it</div>';
+    return box;
+  }
+  let hovering = false;
+  // closeHoverCards takes down a card's hover card and any still waiting to show: a drawer opening
+  // or the Board hiding leaves none over what comes next.
+  function closeHoverCards() {
+    if (CB.hoverCards) { CB.hoverCards.cancel(); CB.hoverCards.closeAll(); }
+  }
+
+  // hoverCards hangs the hover cards on the ticket cards, once the layer is loaded; none while dragging.
+  function hoverCards() {
+    if (hovering || !CB.hoverCards) return;
+    hovering = true;
+    // no hover card while a card's details show: they say it all, and a hover card would take the Esc
+    // meant to close them
+    CB.hoverCards.attach(secsEl, '.bcard[data-id^="t:"]', { key: el => el.dataset.id, build: hoverCard, side: 'right', cls: 'pop-bcard', enabled: () => !drag && !dr, wait: 550 });
   }
 
   // noMatch is what a search or a filter that shows no card says (dashutil.noMatchText), with the
@@ -541,24 +869,38 @@
       jiraPart();
   }
 
-  const sectionEl = s => { const sec = elOf('section', 'ep-sec', { id: 'e:' + foldKey(s.key), sec: s.key }); sec.innerHTML = '<div class="ep-head"></div><div class="ep-cols"></div>'; return sec; };
-  const columnEl = (lane, key) => { const n = elOf('div', 'lane ep-col', { id: lane, lane, sec: key }); n.innerHTML = LANE_HTML; return n; };
+  const sectionEl = s => {
+    const sec = elOf('section', 'ep-sec', { id: 'e:' + foldKey(s.key), sec: s.key });
+    sec.innerHTML = '<i class="ep-pin" aria-hidden="true"></i><div class="ep-top"><div class="ep-head"></div><div class="ep-names"></div></div><div class="ep-cols"></div>';
+    pinWatch(sec);
+    return sec;
+  };
+  const columnEl = (lane, key) => { const n = elOf('div', 'lane ep-col', { id: lane, lane, sec: key }); n.innerHTML = CELL_HTML; return n; };
 
-  // fillSection is a section: its head, and unless it is collapsed its columns (the board's, cols),
-  // filled as lanes are. The Done column of the section of no epic holds Show older and Show
-  // dismissed, and says how many tickets and sessions it hides. A filter or a search on shows every
-  // section it leaves whole, collapsed or not.
-  function fillSection(sec, s, cols) {
-    const filtering = narrowed();
-    const fold = !filtering && secFolded(s), none = !s.key, older = none && !filtering ? (lanes.find(l => l.id === 'done') || {}).older || 0 : 0;
-    const dismissed = none && !filtering ? s.dismissed || 0 : 0;
-    sec.classList.toggle('folded', fold);
-    sec.classList.toggle('ep-none', none);
-    patch($('.ep-head', sec), sectionHead(s, fold, filtering));
-    const mine = fold ? [] : dashutil.sectionColumns(s, cols), box = $('.ep-cols', sec);
-    box.style.gridTemplateColumns = mine.map(c => (c.folded ? 'var(--strip-w)' : 'minmax(var(--lane-min), 1fr)')).join(' ');
-    patchParts(box, mine.map(c => ({ id: c.id, make: () => columnEl(c.id, s.key),
-      fill: n => fillLane(n, { ...c, older, dismissed, none, filtering }, c.folded, none && c.id === 'done' && !filtering) })));
+  // fillSection is a lane: its header, the epic's line (a bar across the board, staying at the left as
+  // the board scrolls sideways) over its column names with its counts, sticky in the section so that
+  // it stays at the top while any of its rows show and the next lane's pushes it up; under it a cell
+  // in each of the board's columns (cols) holding its cards. Collapsed, it is its header alone, a row
+  // of the grid. home: its header holds the board's notes and +, first its edges the keyboard reaches
+  // (colHead). The Done cell of the lane of no epic holds Show older and Show dismissed. A filter or a
+  // search on shows every lane it leaves whole, collapsed or not. A lane drawn before collapses and expands by its height (CB.motion.resize).
+  function fillSection(sec, s, cols, home = false, first = false) {
+    const filtering = narrowed(), fold = !filtering && secFolded(s), none = !s.key;
+    const older = none && !filtering, dismissed = older ? s.dismissed || 0 : 0;
+    const turn = sec._drawn && sec.classList.contains('folded') !== fold && !dragging();
+    sec._drawn = true;
+    const fill = () => {
+      sec.classList.toggle('folded', fold);
+      sec.classList.toggle('ep-none', none);
+      patchCounted($('.ep-head', sec), sectionHead(s, fold, filtering), '.ep-count');
+      const mine = dashutil.sectionColumns(s, cols);
+      fillNames($('.ep-names', sec), mine, filtering, home, first);
+      patchParts($('.ep-cols', sec), fold ? [] : mine.map(c => ({ id: c.id, make: () => columnEl(c.id, s.key),
+        fill: n => fillCell(n, { ...c, dismissed, sec: s.key }, older && c.id === 'done') })));
+    };
+    if (!turn) { fill(); return; }
+    CB.motion.seen(sec); // drawn before: no first paint
+    CB.motion.resize(sec, fill, { clip: true });
   }
 
   // sectionHead is a section's head: its collapse toggle (off while a filter or a search is on), then
@@ -569,14 +911,15 @@
     const toggle = filtering ? `<button class="ep-fold" disabled aria-expanded="true" title="A filter or a search shows every section whole">${ICON_CHEVRON}</button>`
       : `<button class="ep-fold" data-act="sec-fold" data-sec="${h(foldKey(s.key))}" aria-expanded="${!fold}" title="${fold ? 'Expand' : 'Collapse'} ${s.key ? h(s.key) : 'the cards of no epic'}">${ICON_CHEVRON}</button>`;
     const count = `<span class="ep-count" title="${s.count === 1 ? '1 card' : s.count + ' cards'}">${s.count}</span>`;
-    if (!s.key) return `${toggle}<span class="ep-name">No epic</span>${count}${epicsNote()}`;
+    // a section and its columns are headings for a screen reader (Z8-16): the epic's h2, each column's h3
+    if (!s.key) return `<h2 class="sr-only">No epic</h2>${toggle}<span class="ep-name">No epic</span>${count}${epicsNote()}`;
     const p = dashutil.epicProgress(s);
     const prog = p ? `<span class="ep-prog" title="${h(p.tip)}"><span class="ep-bar"><span style="width:${p.pct}%"></span></span>${h(p.text)}</span>`
       : `<span class="ep-prog ep-unread" title="Its children were not fetched: the board fetches those of 12 epics, the ones at work first">–</span>`;
     const warn = s.error ? `<span class="lane-warn" title="${h(`Cannot update its children: ${firstText(s.error)}${s.fetched ? '\nShowing those fetched ' + when(s.fetched) : ''}`)}">${ICON_WARN}</span>` : '';
     const status = s.status ? `<span class="ep-status" data-cat="${h(s.category)}" title="${h('Jira status: ' + s.status)}">${h(s.status)}</span>` : '';
     const jira = isURL(s.url) ? `<a class="ep-jira" href="${h(s.url)}" target="_blank" rel="noopener noreferrer" title="${h(s.url)}">Open in Jira${ICON_OPEN}</a>` : '';
-    return `${toggle}${typeIcon('Epic', 'ep-type')}<button class="ep-title" data-act="details" data-key="${h(s.key)}" title="${h(`${s.key}${s.summary ? ': ' + s.summary : ''}\nIts details and children`)}">` +
+    return `<h2 class="sr-only">${h(s.key + (s.summary ? ': ' + s.summary : ''))}</h2>${toggle}${typeIcon('Epic', 'ep-type')}<button class="ep-title" data-act="details" data-key="${h(s.key)}" title="${h(`${s.key}${s.summary ? ': ' + s.summary : ''}\nIts details and children`)}">` +
       `<span class="ep-key">${h(s.key)}</span>${s.summary ? `<span class="ep-sum">${h(s.summary)}</span>` : ''}</button>${status}${prog}${count}${warn}${jira}`;
   }
 
@@ -586,61 +929,101 @@
 
   // foldSection collapses or expands a section, by its fold key.
   function foldSection(key) {
-    secFolds = new Set(dashutil.toggleFold(secFolds, key));
-    store.set('board.collapsedEpics', [...secFolds]);
+    const s = sections.find(x => foldKey(x.key) === key);
+    if (!s) return;
+    const next = dashutil.toggleSection(s, secFolds, secOpened);
+    secFolds = new Set(next.folds);
+    secOpened = new Set(next.opened);
+    keepFolds();
     render();
   }
 
   // ---- header and banner
 
+  // patchHead draws the header (head). Once drawn, a chip's number cross-fades as it changes and a
+  // chip whose width changes eases to it, Clean up's number too; the Stopped chip comes and goes by
+  // its width, so the chips beside it slide (CB.motion).
+  function patchHead(html) {
+    const redraw = headEl._shape != null && dashutil.splitTimes(html).shape !== headEl._shape;
+    const was = redraw ? chipsOf(headEl) : null, n = redraw ? $('.bd-cleanup .bd-n', headEl) : null, nWas = n && n.textContent;
+    patch(headEl, html);
+    const chipped = !!$(':scope > .bd-chips', headEl);
+    headEl.parentElement.classList.toggle('chipped', chipped);
+    headEl.parentElement.parentElement.classList.toggle('chipped', chipped);
+    if (!was || !was.size) return; // the first chips in are the header's first paint
+    recount($('.bd-cleanup .bd-n', headEl), nWas);
+    const now = chipsOf(headEl);
+    if (!now) return;
+    for (const [st, c] of now) {
+      const o = was.get(st);
+      if (!o) { CB.motion.enter(c.node, { axis: 'x' }); continue; }
+      recount($('.bd-cn', c.node), o.n);
+      CB.motion.resize(c.node, null, { from: o.box });
+    }
+    const box = $(':scope > .bd-chips', headEl);
+    for (const [st, o] of was) {
+      if (now.has(st)) continue;
+      box.insertBefore(o.node, (now.get(o.next) || {}).node || null);
+      CB.motion.leave(o.node, null, { axis: 'x' });
+    }
+  }
+
+  // chipsOf is the header's filter chips by state: each one's element, its number, its size and the
+  // state of the chip after it; null without chips (another view)
+  function chipsOf(head) {
+    const box = $(':scope > .bd-chips', head);
+    if (!box) return null;
+    const chips = [...box.children].filter(c => c.dataset.state && !c.classList.contains('mo-ghost'));
+    return new Map(chips.map((c, i) => {
+      const r = c.getBoundingClientRect();
+      return [c.dataset.state, { node: c, n: ($('.bd-cn', c) || {}).textContent, box: { w: r.width, h: r.height }, next: chips[i + 1] && chips[i + 1].dataset.state }];
+    }));
+  }
+
+  // Refresh running is aria-disabled, not disabled, so that the keyboard stays on it through the run
+  // (render's refocus finds it again as it is redrawn; startRefresh ignores a press meanwhile).
   // head is the header beside the tabs: on the Board its filter chips, what a filter on shows and the
   // Jira issues the board does not track; then on every view the dev env's line, on the Board Clean up
-  // (cleanupButton), then on every view when the board was refreshed, and Refresh.
+  // (cleanupButton), then on every view Refresh, which says how long ago the board was refreshed; a
+  // run's result line comes after it ends (sayRefresh).
   function head() {
     const running = refreshing(), board = view === BOARD && !reviewing();
     const last = dashutil.lastRefreshed(data);
-    const every = data && data.refreshEvery > 0 ? `\nAlso runs on its own ${dashutil.everyText(data.refreshEvery)}` : '';
+    const every = data && data.refreshEvery > 0 ? `\nAlso runs on its own ${dashutil.everyText(data.refreshEvery)}` +
+      (data.autoCloseOut === false && tool() && P.feature('jira') ? ', without closing out (Settings › Close out merged tickets automatically)' : '') : '';
     const tip = refreshTip() + every + (running ? '\nRunning…' : last ? `\nLast refreshed ${when(last)}` : '\nNever refreshed');
-    return (board ? boardChips() : '') + `${devEnvHead()}<span class="spacer"></span>` + (board ? cleanupButton() : '') +
-      (last ? `<span class="bd-when">refreshed ${time(last, 'ago')}</span>` : '') +
-      `<button class="tbtn bd-refresh" data-act="refresh"${running ? ' disabled' : ''} title="${h(tip)}" aria-label="${running ? 'Refreshing…' : 'Refresh'}">` +
-      `${running ? '<span class="spin"></span><span class="bd-label">Refreshing…</span>' : ICON_REFRESH + '<span class="bd-label">Refresh</span>'}</button>`;
+    // Review mode's one toolbar is the review board's bar, in the header (.bd-rbbar), with its own Refresh
+    if (reviewing()) return '';
+    return (board ? boardChips() : '') + `${devEnvHead()}<span class="spacer"></span>` + (board && data && !dashutil.boardEmpty(data, sections) ? cleanupButton() : '') +
+      `<button class="tbtn bd-refresh" data-act="refresh"${running ? ' aria-disabled="true"' : ''} title="${h(tip)}" aria-label="${running ? 'Refreshing…' : 'Refresh'}">` +
+      `${running ? '<span class="ld-spin"></span><span class="bd-label">Refreshing…</span>' : ICON_REFRESH + '<span class="bd-label">Refresh</span>' + (last ? `<span class="bd-when">${time(last, 'rel')}</span>` : '')}</button>`;
   }
 
   // boardChips are the Board's chips: a filter toggle per state, counting the cards pressing it shows
-  // (dashutil.filterCounts), of those the search keeps while one is typed, then while a filter or a
-  // search is on how many cards they show of all (shownText), with ✕, and the Jira issues in progress
+  // (dashutil.filterCounts), of those the search keeps while one is typed, then while a filter, a stage
+  // picked in the palette or a search is on how many cards they show of all (shownText), with ✕, and the Jira issues in progress
   // the board does not track (untrackedChip). The sessions in each state, which a chip's tooltip adds
   // when they outnumber its cards, are the whole board's, so a search leaves them out.
   function boardChips() {
-    const searching = !!query.trim(), n = dashutil.filterCounts(searching ? dashutil.searchSections(sections, query) : sections);
-    const sessions = searching ? {} : dashutil.summaryCounts(data);
-    return '<span class="bd-chips">' + dashutil.FILTER_STATES.map(st => filterChip(st, n[st], sessions[st])).join('') + '</span>' + stageChips() +
+    // nothing to count yet: no 0s before the board loads, only the chips' row kept for them, empty, so
+    // that the header keeps its height as they come
+    if (!data) return '<span class="bd-chips bd-chips-wait" aria-hidden="true"></span>';
+    if (!narrowed() && dashutil.boardEmpty(data, sections)) return untrackedChip();
+    const searching = !!query.trim(), n = dashutil.filterCounts(searching ? dashutil.searchSections(sections, query) : sections, boardStates);
+    const live = searching ? {} : dashutil.summaryCounts(data), sessions = { waiting: (live.waiting || 0) + (live.turn || 0), working: live.working || 0 };
+    // Stopped shows only while a card is stopped or it is pressed; the others keep their zero look
+    const chips = dashutil.FILTER_STATES.filter(st => st !== 'stopped' || n[st] || filters.has(st));
+    const off = searching ? 0 : offBoard();
+    return '<span class="bd-chips">' + chips.map(st => filterChip(st, n[st], sessions[st], st === 'waiting' ? off : 0)).join('') + '</span>' +
       (narrowed() ? `<span class="bd-filter" title="${h(dashutil.shownTip(query, filters, stage))}">${shownText()}` +
         `<button class="bd-filter-x" data-act="show-all" title="Show every card (Esc)" aria-label="Show every card">${ICON_X}</button></span>` : '') + untrackedChip();
-  }
-
-  // stageChips are the chips of the Jira board's stages (dashutil.stages), each counting the cards in
-  // its lanes of those the other chips and the search show, pressed while it filters the Board to
-  // them; at 0 one is off unless pressed. A narrow board shows their short names. None while the
-  // workflow names fewer than two stages, or Jira is off.
-  function stageChips() {
-    const stages = dashutil.stages();
-    if (!stages.length) return '';
-    const n = dashutil.stageCounts(unstaged(sections));
-    return '<span class="bd-chips bd-stages" role="group" aria-label="Stages">' + stages.map(st => {
-      const on = stage === st.id, off = !n[st.id] && !on;
-      return `<button class="bd-chip bd-stage${off ? ' zero' : ''}" data-act="stage" data-stage="${st.id}" aria-pressed="${on}"${off ? ' disabled' : ''} ` +
-        `title="${h(dashutil.stageTip(st.id, n[st.id], on))}" aria-label="${n[st.id]} ${h(st.name)}">` +
-        `<span class="bd-stage-n">${n[st.id]}</span><span class="bd-label">${h(st.name)}</span><span class="bd-short">${h(st.short)}</span></button>`;
-    }).join('') + '</span>';
   }
 
   // shownText says how many cards the chips and the search show, of every card, the to-do lane's left out
   // while a chip is pressed, as the chips never show those.
   function shownText() {
     const count = ss => ss.reduce((sum, s) => sum + s.count, 0);
-    return `${count(narrow(sections))} of ${filters.size ? dashutil.filterCounts(sections).total : count(sections)} cards`;
+    return `${count(narrow(sections))} of ${filters.size ? dashutil.filterCounts(sections, boardStates).total : count(sections)} cards`;
   }
 
   // liveNote is what the Board's live region tells as the search or the filter changes: how many cards
@@ -671,11 +1054,21 @@
   // filterChip is a state's chip: its dot and the cards a filter on it shows (cards; sessions counts
   // the sessions in that state), pressed while it filters the Board; at 0 it is off unless pressed.
   // A narrow board shows its dot and number only (dashboard.css).
-  function filterChip(state, cards, sessions) {
-    const on = filters.has(state), off = !cards && !on;
+  function filterChip(state, cards, sessions, away = 0) {
+    const on = filters.has(state), off = !cards && !on, more = away ? dashutil.offBoardText(away) : null;
     return `<button class="bd-chip${off ? ' zero' : ''}" data-act="filter" data-state="${state}" aria-pressed="${on}"${off ? ' disabled' : ''} ` +
-      `title="${h(dashutil.filterTip(state, { cards, sessions, pressed: on }))}" aria-label="${cards} ${dashutil.stateLabel(state)}">` +
-      `<span class="cb-dot" data-state="${state}"></span><span>${cards}<span class="bd-label"> ${dashutil.stateLabel(state)}</span></span></button>`;
+      `title="${h(dashutil.filterTip(state, { cards, sessions, pressed: on }) + (more ? '\n' + more.tip : ''))}" aria-label="${cards} ${dashutil.chipLabel(state, cards)}${more ? ', ' + h(more.label) : ''}">` +
+      `<span class="cb-dot" data-state="${state}"></span><span><span class="bd-cn">${cards}</span><span class="bd-label"> ${dashutil.chipLabel(state, cards)}</span>${more ? `<span class="bd-off">${h(more.text)}</span>` : ''}</span></button>`;
+  }
+
+  // offBoard counts the places Home's Needs you holds that have no card on the Board: an open ask no
+  // card here claims (an ask of no workspace, of a review space or a project, of a workspace with no
+  // ticket card), each workspace once and each ask of no workspace apart; 0 before CB.asks loads.
+  function offBoard() {
+    if (!CB.asks || !data) return 0;
+    const claimed = new Set();
+    for (const s of sections) for (const [, items] of s.lanes) for (const it of items) for (const a of (wsOf(it) || { asks: [] }).asks) claimed.add(a);
+    return new Set(CB.asks.list().filter(a => !claimed.has(a)).map(a => a.workspace || 'ask:' + a.id)).size;
   }
 
   // The dev env's line tells which ticket runs on the dev env, who holds its lock (handed over while
@@ -722,9 +1115,9 @@
   // of it waits for the server (onItsWay). Its title shows its details; a status other than the lane's
   // follows its key (none for a ticket no ledger will hold, dashutil.untracked), and in the review
   // lane a draft badge in place of the pr-open status when no PR mark says so. A ticket not in the ledger yet takes the summary of the to-do issue started here
-  // as its title. Its left edge has the colour of its most urgent live session.
+  // as its title. Its left edge has the colour of its workspace's state (edgeOf).
   function ticketCard(t, lane) {
-    const state = dashutil.bestDisplayState(dashutil.cardStates(t));
+    const state = edgeOf(t);
     const move = moves.get(t.key);
     const cls = ['bcard'];
     if (state) cls.push('st-' + state);
@@ -733,18 +1126,62 @@
     const title = t.title || (t.jira && t.jira.summary) || startTitles.get(t.key) || t.key;
     const status = dashutil.ticketStatus(t), prs = dashutil.prSummary(t), draft = lane === 'in-review' && t.status === 'pr-open';
     const note = draft ? (prs ? '' : DRAFT_CHIP) : !move && t.status !== lane && !dashutil.untracked(t) ? `<span class="bc-status" title="${h(statusTip(status))}">${h(status || 'no status')}</span>` : '';
-    return `<article class="${cls.join(' ')}" data-id="t:${h(t.key)}" tabindex="0" draggable="${t.status && t.status !== 'starting' && !onItsWay(t.key) ? 'true' : 'false'}">${moreButton('t:' + t.key)}` +
+    const step = note || move ? null : dashutil.stepChip(lane, stageOfTicket(t), P.statusLabel(lane));
+    const stepNote = step ? `<span class="bc-status bc-step" title="${h(step.tip)}">${h(step.word)}</span>` : '';
+    return `<article class="${cls.join(' ')} dock" data-id="t:${h(t.key)}" tabindex="0" draggable="${t.status && t.status !== 'starting' && !onItsWay(t.key) ? 'true' : 'false'}">${moreButton('t:' + t.key)}` +
       `<div class="bc-title" data-act="details" data-key="${h(t.key)}" title="${h(title)}">${h(title)}</div>${parentRow(t)}` +
-      `<div class="bc-foot"><span class="bc-id">${kindIcon(t)}<span class="bc-key" title="${h(keyTip(t))}">${h(t.key)}</span>${move ? '<span class="spin"></span>' : ''}${note}` +
-      `${time(t.lastActivity, 'rel', 'Last activity')}</span><span class="bc-marks">${prMark(prs, 't:' + t.key, t.refreshed)}${reviewMark(t)}${walkMark(t)}${devEnvChip(t)}${flagMarks(t, prs)}${sessionMark(t)}</span></div></article>`;
+      `<div class="bc-foot"><span class="bc-id">${kindIcon(t)}<span class="bc-key${dashutil.isNoTicket(t) ? ' bc-nt' : ''}" title="${h(keyTip(t))}">${h(t.key)}</span>${move ? '<span class="ld-spin"></span>' : ''}${note}${stepNote}` +
+      `${time(t.lastActivity, 'rel', 'Last activity')}</span></div>${dockOf(t, prs, state)}</article>`;
   }
 
-  // parentRow is a card's parent pill, which shows that one's details: its epic, by the epic's tint,
-  // or in the section of its epic, one assigned to you, a sub-task's story or task.
+  // dockOf is a ticket card's dock, a strip at its foot of one height whatever it holds, so that a
+  // card's height is its title's: on the left what is attached, always in this order: its pull
+  // requests (count and checks' dot), its review round (dashutil.dockRound), then the marks of its
+  // walkthrough, its hold on the dev env and what else is wrong with it, by icon; on the right the one
+  // state worth a look (dashutil.dockState): a chip for Stopped, Asks you or Your turn, which opens its
+  // sessions' menu, or for a clean-up or the ticket check blocked; else quiet words, working or ended.
+  // A failing check shows as the PR's red dot; the hover card says every fact in words.
+  function dockOf(t, prs, edge) {
+    const yours = dashutil.yourStep(stepOfTicket(t)), b = dashutil.sessionBadge(t, { yours });
+    const mark = b ? dashutil.markState(b.state, edge) : '';
+    const checkBlocked = list(t.flags).includes('hook-blocked'), cleanBlocked = !!(t.autoClean && t.autoClean.blocked);
+    const st = dashutil.dockState({ edge, mark, review: dashutil.canReview(t), cleanBlocked, checkBlocked, finished: dashutil.isFinished(t.status) });
+    const review = dashutil.reviewChip(t.review), round = dashutil.dockRound(prs, review), short = dashutil.dockRoundShort(prs, t.review) || round;
+    const num = dashutil.dockRoundNum(prs, t.review);
+    const roundTip = round === 'Merged' ? 'Its pull requests merged' : review ? (review.text === review.tip ? review.text : `${review.text}: ${review.tip}`) : '';
+    const att = [prMark(prs, 't:' + t.key, t.refreshed, true),
+      round ? `<span class="dk-round" title="${h(roundTip)}" aria-label="${h(round)}">${ICON_COMMENT}<span class="dk-rl">${h(round)}</span><span class="dk-rs" aria-hidden="true">${h(short)}</span>${num ? `<span class="dk-rn" aria-hidden="true">${h(num)}</span>` : ''}</span>` : '',
+      walkMark(t), devEnvChip(t), flagMarks(t, prs, { dock: true })].join('');
+    return `<div class="bc-dock"><span class="dk-att">${att}</span>${st ? stateMark(t, st, b, mark, { cleanBlocked, checkBlocked }) : ''}</div>`;
+  }
+
+  // stateMark is the right end of a card's dock (st: dashutil.dockState): from its sessions (b, their
+  // mark's state), the button of their menu, as the session mark was; for a block, a chip saying why.
+  function stateMark(t, st, b, mark, { cleanBlocked, checkBlocked }) {
+    const cls = `dk-st${st.kind === 'chip' ? ' dk-chip' : ' dk-quiet'}`;
+    const word = `<span class="dk-w">${h(st.word)}</span>${st.short ? `<span class="dk-ws" aria-hidden="true">${h(st.short)}</span>` : ''}`;
+    const fromBlock = st.tone === 'block';
+    if (st.act === 'review') {
+      const c = dashutil.reviewChip(t.review);
+      return `<button class="${cls} hit" data-tone="${st.tone}" data-state="review" data-act="review" data-path="${h(t.space.path)}" title="${h([c && c.tip, REVIEW_TIP].filter(Boolean).join('\n'))}" aria-label="${h(REVIEW_LABEL)}">${ICON_COMMENT}${word}</button>`;
+    }
+    if (b && !fromBlock) {
+      const { items, more } = dashutil.sessionMenu(t, 4, { yours: dashutil.yourStep(stepOfTicket(t)) });
+      const tip = [...items.map(i => `${i.name || sid(i.s).slice(0, 8)} · ${dashutil.stateLabel(i.state)}`), more && `+${more} more`, 'Click for each one\'s Attach, Resume and Details'].filter(Boolean).join('\n');
+      const label = `${st.word}: ${b.count === 1 ? '1 session' : b.count + ' sessions'}`;
+      return `<button class="${cls} hit" data-tone="${st.tone}" data-state="${h(mark)}" data-act="sessions" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(label)}">${ICON_PROMPT}${word}</button>`;
+    }
+    const tip = st.key === 'clean' && cleanBlocked ? dashutil.autoCleanText(t)
+      : st.key === 'check' && checkBlocked ? 'Ticket check blocked: ' + (firstLine((t.hook || {}).blockedSummary) || 'it found problems') : st.word;
+    return `<span class="${cls}" data-tone="${st.tone}" title="${h(tip)}">${ICON_PROMPT}${word}</span>`;
+  }
+
+  // parentRow is a card's parent pill, which shows that one's details: a sub-task's story or task. An
+  // epic's pill shows on no card of its lane, which says the epic.
   function parentRow(item) {
     const e = dashutil.epicOf(item, epicKeySet());
     const p = dashutil.parentPill(item && item.parent, epicKeySet(), !!e && yourEpicSet().has(e.key));
-    if (!p) return '';
+    if (!p || (p.epic && e)) return '';
     return `<button class="bc-pill${p.epic ? ' epic' : ''}" data-act="details" data-key="${h(p.key)}" title="${h(p.tip + '\nShow its details')}"${p.color ? ` style="--tint:${p.color}"` : ''}>` +
       `${p.color ? '<span class="bc-sq"></span>' : ''}<span class="dc-text">${h(p.text)}</span>${ICON_CHEVRON}</button>`;
   }
@@ -775,15 +1212,15 @@
     return t.key + (j.status ? `\nJira: ${j.status}${j.checked ? ', checked ' + when(j.checked) : ''}` : '');
   }
 
-  const CI_MARKS = { green: ICON_CHECK, red: ICON_CROSS, running: '<span class="bf-dot"></span>' };
-
-  // prMark is a card's PR mark (p, dashutil.prSummary): coloured by its state, a check, a cross or a
-  // dot for its checks, and how many PRs there are when more than one, which open a menu of them; a
-  // single PR opens on GitHub. synced is when the ledger last synced their state and CI.
-  function prMark(p, id, synced = '') {
+  // prMark is a card's PR mark (p, dashutil.prSummary): coloured by its state, "PR" or "3 PRs" and the
+  // dot of their checks, as the PR rows have it; several open a menu of them, a
+  // single PR opens on GitHub. synced is when the ledger last synced their state and CI; short counts
+  // them by number alone, as a card's dock does, with a hollow dot while their checks have no result.
+  function prMark(p, id, synced = '', short = false) {
     if (!p) return '';
     const tip = p.tip + (synced && (p.state || p.ci) ? '\nSynced ' + when(synced) : '');
-    const inner = ICON_PR + (p.ci ? `<span class="bf-ci" data-ci="${h(p.ci)}">${CI_MARKS[p.ci]}</span>` : '') + (p.count > 1 ? `<span class="bf-n">${p.count}</span>` : '');
+    const ci = p.ci || (short ? 'none' : '');
+    const inner = ICON_PR + `<span class="bf-n">${short ? p.count : p.count > 1 ? p.count + ' PRs' : 'PR'}</span>` + (ci ? `<span class="ci-dot" data-ci="${h(ci)}"></span>` : '');
     if (p.count === 1) return `<a class="bf-pr" data-state="${h(p.state)}" href="${h(p.prs[0].url)}" target="_blank" rel="noopener" title="${h(tip + '\n' + p.prs[0].url)}">${inner}</a>`;
     return `<button class="bf-pr" data-state="${h(p.state)}" data-act="prs" data-id="${h(id)}" data-menu title="${h(tip)}">${inner}</button>`;
   }
@@ -793,12 +1230,12 @@
   function reviewMark(t) {
     const c = dashutil.reviewChip(t.review), can = dashutil.canReview(t);
     if (!c && !can) return '';
-    const text = h(c ? c.short : 'Review'), tone = h(c ? c.tone : 'info');
+    const text = h(c ? c.short : REVIEW_LABEL), tone = h(c ? c.tone : 'info');
     if (!can) return `<span class="bf-rev" data-tone="${tone}" title="${h(c.tip)}">${text}</span>`;
-    return `<button class="bf-rev go" data-tone="${tone}" data-act="review" data-path="${h(t.space.path)}" title="${h([c && c.tip, REVIEW_TIP].filter(Boolean).join('\n'))}">${text}</button>`;
+    return `<button class="bf-rev go hit" data-tone="${tone}" data-act="review" data-path="${h(t.space.path)}" title="${h([c && c.tip, REVIEW_TIP].filter(Boolean).join('\n'))}">${text}</button>`;
   }
 
-  const REVIEW_TIP = 'Review the changes in its workspace: comment on them, then send them back or approve';
+  const REVIEW_TIP = steputil.REVIEW_HANDOFF.consequence + ': comment on it, then send it back or approve', REVIEW_LABEL = steputil.REVIEW_HANDOFF.label;
 
   // walkMark is the note of an awaiting-review ticket's walkthrough of its changes (dashutil.walkNote):
   // the walkthrough's mark, green once it is ready, pulsing while it is written, its words (Walkthrough
@@ -808,7 +1245,7 @@
   function walkMark(t) {
     const n = dashutil.walkNote(t);
     if (!n) return '';
-    return `<button class="bf-walk" data-state="${h(n.state)}" data-act="walkthrough" data-path="${h(t.space.path)}" title="${h(n.tip)}" ` +
+    return `<button class="bf-walk hit" data-state="${h(n.state)}" data-act="walkthrough" data-path="${h(t.space.path)}" title="${h(n.tip)}" ` +
       `aria-label="${h(n.text)}">${ICON_WALK}</button>`;
   }
 
@@ -819,29 +1256,39 @@
   function devEnvChip(t) {
     const m = dashutil.devEnvMark(t, data && data.devEnv);
     if (!m) return '';
-    return `<button class="bf-devenv" data-state="${h(m.state)}" data-act="queue-show" data-key="${h(t.key)}" title="${h(m.tip + '\nShow the queue')}" ` +
+    return `<button class="bf-devenv hit" data-state="${h(m.state)}" data-act="queue-show" data-key="${h(t.key)}" title="${h(m.tip + '\nShow the queue')}" ` +
       `aria-label="${h(m.label + '; show the queue')}">${m.state === 'queued' || m.state === 'parked' ? '' : ICON_LOCK}<span>${h(m.text)}</span></button>`;
   }
 
-  // flagMarks are a ticket's flags, an icon each that its tooltip explains: the ticket check blocked
-  // or paused, failing checks no PR mark shows, a stale review, Jira out of step with the ledger
-  // (jiraMark), the dev env running it, and why the last refresh could not close it out, whose
-  // tooltip updateTimes keeps current. Its hold on the dev env's lock is its lock chip's (devEnvChip).
-  function flagMarks(t, prs) {
+  // flagMarks are a ticket's flags: one mark for what is wrong with it (dashutil.footFlags: the ticket
+  // check blocked, failing checks no PR mark shows, a stale review, a sandbox gone or going), its
+  // tooltip listing every flag, those that are fine too (a sandbox up, the dev env running it, the
+  // check paused), which the footer leaves out; then Jira out of step with the ledger (jiraMark), which
+  // has a menu, and why the last refresh could not close it out, whose tooltip updateTimes keeps
+  // current. Its hold on the dev env's lock is its lock chip's (devEnvChip).
+  // flagsOf are a ticket's flags, each {icon, tone, tip}: what its check, its checks, its review, its
+  // sandbox and the dev env say of it.
+  function flagsOf(t, prs) {
     const out = [], flags = list(t.flags), hook = t.hook || {};
-    const flag = (icon, tone, tip) => out.push(`<span class="bf-flag" data-tone="${tone}" title="${h(tip)}">${icon}</span>`);
-    if (flags.includes('hook-blocked')) flag(ICON_BLOCKED, 'bad', 'Ticket check blocked: ' + (firstLine(hook.blockedSummary) || 'it found problems'));
+    const flag = (icon, tone, tip, word = '') => out.push({ icon, tone, tip, word });
+    if (flags.includes('hook-blocked')) flag(ICON_BLOCKED, 'bad', 'Ticket check blocked: ' + (firstLine(hook.blockedSummary) || 'it found problems'), 'check blocked');
     if (hook.paused) flag(ICON_PAUSE, '', `The ticket check is paused for ${t.key}`);
-    if (flags.includes('ci-red') && !(prs && prs.prs.some(p => p.ci === 'red'))) flag(ICON_CIRED, 'bad', 'Checks are failing' + (t.refreshed ? ', synced ' + when(t.refreshed) : ''));
-    if (flags.includes('review-stale')) flag(ICON_CLOCK, 'warn', `In ${P.laneName('in-review')} with no activity for 3 days`);
-    if (t.mismatch) out.push(jiraMark(t));
+    if (flags.includes('ci-red') && !(prs && prs.prs.some(p => p.ci === 'red'))) flag(ICON_CIRED, 'bad', 'Checks are failing' + (t.refreshed ? ', synced ' + when(t.refreshed) : ''), 'checks failing');
+    if (flags.includes('review-stale')) flag(ICON_CLOCK, 'warn', `In ${P.laneName('in-review')} with no activity for 3 days`, 'quiet 3 days');
     const sb = dashutil.sandboxMark(t);
-    if (sb) flag(ICON_SANDBOX, sb.tone, sb.tip);
+    if (sb) flag(ICON_SANDBOX, sb.tone, sb.tip, sb.tone === 'bad' ? 'sandbox down' : sb.tone === 'warn' ? 'sandbox' : '');
     if (t.deploy && t.deploy.onDevEnv && envName()) flag(ICON_DEVENV, 'ok', `${envName()} runs ${t.key}${list(t.deploy.apps).length ? ': ' + t.deploy.apps.join(', ') : ''}${t.deploy.at ? ', deployed ' + when(t.deploy.at) : ''}`);
-    if (t.autoClean && t.autoClean.blocked) {
-      out.push(`<span class="bf-flag" data-tone="warn" data-note="${h(t.autoClean.blocked)}" data-note-at="${h(t.autoClean.at)}" aria-label="${h(dashutil.autoCleanText(t))}">${ICON_BROOM}</span>`);
+    return out;
+  }
+
+  function flagMarks(t, prs, { dock = false } = {}) {
+    const shown = dashutil.footFlags(dock ? flagsOf(t, prs).filter(f => f.icon !== ICON_BLOCKED).map(f => ({ ...f, word: '' })) : flagsOf(t, prs));
+    const marks = shown ? [`<span class="bf-flag" data-tone="${shown.tone}" title="${h(shown.tip)}" aria-label="${h(shown.tip)}">${shown.icon}${shown.word ? `<span class="bf-w">${h(shown.word)}</span>` : ''}${shown.more ? `<span class="bf-n">+${shown.more}</span>` : ''}</span>`] : [];
+    if (t.mismatch) marks.push(jiraMark(t));
+    if (!dock && t.autoClean && t.autoClean.blocked) {
+      marks.push(`<span class="bf-flag" data-tone="warn" data-note="${h(t.autoClean.blocked)}" data-note-at="${h(t.autoClean.at)}" aria-label="${h(dashutil.autoCleanText(t))}">${ICON_BROOM}<span class="bf-w">${h(dashutil.AUTO_CLEAN_WORD)}</span></span>`);
     }
-    return out.join('');
+    return marks.join('');
   }
 
   // jiraMark is a ticket's Jira mismatch flag, its tooltip saying where Jira and the board disagree. A
@@ -855,9 +1302,9 @@
       behind && dashutil.mergeNoteText(t.jiraMerge), behind && moveJiraHint()].filter(Boolean).join('\n');
     if (!behind) return `<span class="bf-flag" data-tone="warn" title="${h(tip)}">${ICON_WARN}</span>`;
     if (following.has(t.key)) {
-      return `<button class="bf-flag" data-tone="warn" data-act="jira-mark" data-id="t:${h(t.key)}" data-menu aria-disabled="true" title="${h(movingJira(t.key))}"><span class="spin"></span></button>`;
+      return `<button class="bf-flag hit" data-tone="warn" data-act="jira-mark" data-id="t:${h(t.key)}" data-menu aria-disabled="true" title="${h(movingJira(t.key))}"><span class="ld-spin"></span></button>`;
     }
-    return `<button class="bf-flag" data-tone="warn" data-act="jira-mark" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(t.mismatch)}">${ICON_WARN}</button>`;
+    return `<button class="bf-flag hit" data-tone="warn" data-act="jira-mark" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(t.mismatch)}">${ICON_WARN}</button>`;
   }
 
   // The merge follow's words, by the workflow's merged status and the merged lane's name.
@@ -890,15 +1337,17 @@
   }
 
   // sessionMark is a ticket card's session mark (dashutil.sessionBadge), in an avatar's place: a round
-  // badge in the colour of its most urgent session's state, their number on it when there are
+  // badge in the colour of the state its card leads with (dashutil.leadState), their number on it when there are
   // several, which opens the menu of them with what each offers (sessionsMenu).
   function sessionMark(t) {
-    const b = dashutil.sessionBadge(t);
+    const yours = dashutil.yourStep(stepOfTicket(t)), b = dashutil.sessionBadge(t, { yours });
     if (!b) return '';
-    const { items, more } = dashutil.sessionMenu(t, 4);
-    const tip = [...items.map(i => `${i.name || sid(i.s).slice(0, 8)} · ${dashutil.stateLabel(i.state)}`), more && `+${more} more`, 'Attach, Resume or Details'].filter(Boolean).join('\n');
-    const label = b.count === 1 ? `1 session: ${dashutil.stateLabel(b.state)}` : `${b.count} sessions, the most urgent: ${dashutil.stateLabel(b.state)}`;
-    return `<button class="bf-sess" data-state="${h(b.state)}" data-act="sessions" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(label)}">${b.count > 1 ? b.count : ICON_PROMPT}</button>`;
+    // stopped, in red, is the card's edge's word: a session that ended on a workspace Home does not call stopped just ended
+    b.state = dashutil.markState(b.state, edgeOf(t));
+    const { items, more } = dashutil.sessionMenu(t, 4, { yours });
+    const tip = [...items.map(i => `${i.name || sid(i.s).slice(0, 8)} · ${dashutil.stateLabel(i.state)}`), more && `+${more} more`, 'Click for each one\'s Attach, Resume and Details'].filter(Boolean).join('\n');
+    const label = b.count === 1 ? `1 session: ${dashutil.stateLabel(b.state)}` : `${b.count} sessions, the first: ${dashutil.stateLabel(b.state)}`;
+    return `<button class="bf-sess" data-state="${h(b.state)}" data-act="sessions" data-id="t:${h(t.key)}" data-menu title="${h(tip)}" aria-label="${h(label)}"><span class="bf-disc">${b.count > 1 ? b.count : ICON_PROMPT}</span><span class="bf-w">${h(dashutil.sessionWord(b.state))}</span></button>`;
   }
 
   // detailOf says why a session is in its state, leaving out what its label already says: a claude
@@ -962,13 +1411,6 @@
     return s.agent !== 'shell' && /\s/.test(t) ? t : '';
   }
 
-  function prChip(p, synced) {
-    const num = p.number ? '#' + p.number : 'PR';
-    const tip = [`${p.repo} ${num}`, p.state, p.ci && 'CI ' + p.ci].filter(Boolean).join(' · ') + '\n' + p.url + (synced && (p.state || p.ci) ? '\nSynced ' + when(synced) : '');
-    return `<a class="pr-chip" data-state="${h(p.state)}" href="${h(p.url)}" target="_blank" rel="noopener" title="${h(tip)}">` +
-      `${p.repo ? `<span class="pr-repo">${h(p.repo)}</span>` : ''}<span class="pr-num">${h(num)}</span>${p.ci ? `<span class="ci-dot" data-ci="${h(p.ci)}"></span>` : ''}</a>`;
-  }
-
   // mentionedPRs sums up the pull requests a session's transcript mentions as prMark takes them, with
   // no state or checks to tell; null for none.
   function mentionedPRs(s) {
@@ -995,11 +1437,11 @@
     const placed = dashutil.placeTip(place, mark && mark.at ? when(mark.at) : '');
     const gone = place === dashutil.SESSION_HIDDEN ? `<span class="bc-status" title="${h(placed)}">dismissed</span>` : '';
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${boardOn() && !moving}" title="${h([sessionTip(s), placed].filter(Boolean).join('\n'))}">${moreButton(id)}` +
-      `<div class="bc-title">${h(title)}</div><div class="bc-meta">${h(meta)}</div>` +
+      `<div class="bc-title" title="${h(title)}">${h(title)}</div><div class="bc-meta">${h(meta)}</div>` +
       `<div class="bc-state"><span class="cb-dot" data-state="${h(st)}"></span>${name ? `<span class="bs-name">${h(name)}</span>` : ''}` +
       `<span class="bs-state" data-state="${h(st)}">${h(dashutil.stateLabel(st))}</span><span class="bs-detail">${h(detailOf(s, st))}</span></div>` +
       `<div class="bc-foot"><span class="bc-id"><span class="bc-type">${ICON_PROMPT}</span><span class="bc-key bc-none">No ticket</span>` +
-      `${s.ticket ? `<span class="bc-status" title="Its ticket is not on the board">${h(s.ticket)}</span>` : ''}${gone}${moving ? '<span class="spin"></span>' : ''}` +
+      `${s.ticket ? `<span class="bc-status" title="Its ticket is not on the board">${h(s.ticket)}</span>` : ''}${gone}${moving ? '<span class="ld-spin"></span>' : ''}` +
       `${time(s.since || s.lastActive, 'rel', 'Since')}</span><span class="bc-marks">${prMark(mentionedPRs(s), id)}</span></div></article>`;
   }
 
@@ -1076,9 +1518,9 @@
     if (!t) return [];
     const items = [], finished = dashutil.isFinished(t.status), path = t.space && t.space.path;
     const open = dashutil.openAction(t);
-    if (open === 'open') items.push({ html: mi('', 'Open Workspace', tilde(path)), action: () => { openTicket(t); } });
-    else if (open === 'wait') items.push({ html: mi('', 'Open Workspace', 'once the session creates it'), title: 'A tab that waits for the ticket session to create ' + tilde(path), action: () => { openTicket(t); } });
-    items.push({ html: mi('', 'Start Session…'), title: 'New ticket session for ' + key, action: () => { newTicketSession(key); } });
+    if (open === 'open') items.push({ html: mi('', 'Open workspace', tilde(path)), action: () => { openTicket(t); } });
+    else if (open === 'wait') items.push({ html: mi('', 'Open workspace', 'once the session creates it'), title: 'A tab that waits for the ticket session to create ' + tilde(path), action: () => { openTicket(t); } });
+    items.push({ html: mi('', 'Start session…'), title: 'New ticket session for ' + key, action: () => { newTicketSession(key); } });
     const seen = new Set();
     for (const s of list(t.sessions)) {
       const act = s && dashutil.paneAction(s);
@@ -1090,19 +1532,19 @@
     if (ended && dashutil.resumableOutside(ended) && cwdOf(ended, t)) items.push(resumeOutsideItem(ended, t));
     for (const s of dashutil.cardSessions(t, CARD_SESSIONS).rows.filter(x => dashutil.moveOffer(x, t))) items.push(moveItem(s, t));
     const toolOn = P.feature('ticketTool'), writes = [];
-    if (toolOn) writes.push({ html: mi('', 'Move to', '▸'), items: () => moveMenu(key), action: () => { showAt(moveItems(key)); return true; } });
+    if (toolOn) writes.push({ html: mi('', 'Move to'), title: `Pick the lane ${key} moves to`, items: () => moveMenu(key), action: () => { moveDialog(key); } });
     if (dashutil.jiraBehind(t)) writes.push(moveJiraItem(t));
     if (toolOn) writes.push(...queueItems(t));
-    if (toolOn) writes.push({ html: mi('', 'Clean Up…'), title: `Remove the workspace, worktrees and merged branches (${tool()} clean)`, action: () => { cleanDialog(key); } });
+    if (toolOn) writes.push({ html: mi('', 'Clean up…'), title: 'Remove the workspace, worktrees and merged branches', action: () => { cleanDialog(key); } });
     const back = backRule(key);
     if (back) writes.push(backItem(key, back, `${dashutil.backLabel()}…`));
-    if (toolOn && finished) writes.push({ html: mi('', 'Archive…'), title: `Move the ticket out of the board (${tool()} archive)`, action: () => { archive(key); } });
+    if (toolOn && finished) writes.push({ html: mi('', 'Archive…'), title: 'Move the ticket out of the board', action: () => { archive(key); } });
     if (writes.length) items.push('sep', ...writes);
     const resumeCmd = ended ? dashutil.resumeLine(ended, cwdOf(ended, t)) : '';
     items.push('sep');
     if (isURL(t.jiraUrl)) items.push({ html: mi('', 'Open in Jira'), title: t.jiraUrl, action: () => { window.open(t.jiraUrl, '_blank', 'noopener'); } });
     items.push(...copyItems(key));
-    if (resumeCmd) items.push({ html: mi('', 'Copy Resume Command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
+    if (resumeCmd) items.push({ html: mi('', 'Copy resume command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
     return items;
   }
 
@@ -1179,17 +1621,74 @@
     return [...head, ...TICKET_STATUSES.filter(st => st !== TODO || back).map(st => (st === TODO ? backItem(key, back, `${P.statusLabel(TODO)}…`) : item(st)))];
   }
 
+  // moveDialog is Move to… of a card's menu: one dialog of the lanes, a radio each, the ticket's own
+  // marked Current and off, as a lane that refuses it is, with why. Only the lanes with a consequence
+  // one could not guess explain themselves: the to-do lane, which resets the ticket (its own dialog
+  // opens next, todoDialog), and the merged lane of a ticket that keeps something here (Clean Up opens
+  // first, moveClean). Move to <lane> (⌘↵, or Enter on a lane) does what the lane's menu item does
+  // (moveItems). A card waiting in the to-do lane, or one whose move waits for the server, keeps the
+  // menu's lanes instead.
+  function moveDialog(key) {
+    const t = ticket(key);
+    if (!t) { toast(`${key} is not on the board`); return; }
+    const now = (moves.get(key) || {}).status || t.status, waiting = onItsWay(key);
+    if (now === TODO || waiting) { showAt(moveItems(key)); return; }
+    closeHelp();
+    document.querySelector('.modal.dash-move')?.remove();
+    const back = backRule(key), opener = document.activeElement, scrim = $('#modalBack');
+    const asks = st => st === MERGED && !dashutil.keepsNothing(t, data);
+    const note = st => (st === TODO ? (back && back.refuse) || 'Resets it: removes the workspace, ends sessions' : asks(st) ? 'Clean up opens first, to clean its workspace or keep it' : '');
+    const lanes = TICKET_STATUSES.filter(st => st !== TODO || back);
+    const m = document.createElement('div');
+    m.className = 'modal dash-move';
+    m.setAttribute('data-own-keys', '');
+    m.innerHTML = `<div class="form"><h2>Move ticket</h2>
+      <div class="wm-cks" role="radiogroup" aria-label="Lane">${lanes.map(st => {
+        const off = st === now || (st === TODO && back && back.refuse), words = note(st);
+        return `<label class="wm-ck${words ? '' : ' wm-one'}"><input type="radio" name="mv-lane" value="${h(st)}"${off ? ' disabled' : ''}><span class="wm-ckt">${h(P.statusLabel(st))}${words ? `<small>${h(words)}</small>` : ''}</span>${st === now ? '<span class="wm-pill">Current</span>' : ''}</label>`;
+      }).join('')}</div>
+      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok" disabled>Move</button></div></div>`;
+    document.body.appendChild(m);
+    scrim.classList.remove('hidden');
+    const ok = $('.btn.ok', m), picked = () => ($('input[name="mv-lane"]:checked', m) || {}).value || '';
+    const close = () => { m.remove(); if (!document.querySelector('.modal')) scrim.classList.add('hidden'); scrim.onclick = null; };
+    const cancel = () => { close(); keepFocus(opener); };
+    const dressed = CB.modal?.adopt(m, { size: 's', icon: 'route', sub: modalutil.contextLine(key, `now in ${P.statusLabel(now)}`), reason: () => 'Pick a lane' });
+    const paint = () => {
+      const st = picked();
+      ok.disabled = !st;
+      ok.textContent = st ? `Move to ${P.statusLabel(st)}${st === TODO || asks(st) ? '…' : ''}` : 'Move';
+      dressed?.refresh();
+    };
+    const go = () => {
+      const st = picked();
+      if (!st) return;
+      close();
+      if (st === TODO) todoDialog(key); else moveOn(key, st);
+    };
+    m.addEventListener('change', paint);
+    ok.onclick = go;
+    $('.btn.cancel', m).onclick = cancel;
+    scrim.onclick = cancel;
+    m.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+      else if (e.key === 'Enter' && e.target.matches('input[type="radio"]')) { e.preventDefault(); if (!e.target.checked) { e.target.checked = true; paint(); } else go(); }
+    });
+    paint();
+    ($('input[name="mv-lane"]:not(:disabled)', m) || ok).focus();
+  }
+
   // moveMenu is the Move to submenu without its head, the lanes alone, for the palette.
   const moveMenu = key => moveItems(key).slice(2);
 
   // waitingMoves are the Move to items of a card waiting in the to-do lane: that lane, ticked, then the
-  // lanes a drop takes it to (dashutil.dropRule), each doing what that drop does, a launch, the start
-  // dialog or a move; the lanes that refuse it are left out.
+  // lanes a drop takes it to (dashutil.dropRule), each doing what that drop does, a move and no more;
+  // the lanes that refuse it are left out.
   function waitingMoves(key) {
     const card = cardInfo('t:' + key), items = [{ html: mi('✓', P.statusLabel(TODO)), title: `${key} waits in ${P.laneName(TODO)}`, action: () => {} }];
     for (const l of dashutil.lanes().filter(x => x.id !== TODO && TICKET_STATUSES.includes(x.id))) {
       const rule = card && dashutil.dropRule(card, l.id);
-      if (rule && !rule.refuse) items.push({ html: mi('', l.name), title: dashutil.dropLabel(rule, l.name), write: ['start', 'submit', TODO].includes(rule.act) ? undefined : ['ledger'], action: () => { perform(rule, card); } });
+      if (rule && !rule.refuse) items.push({ html: mi('', l.name), title: dashutil.dropLabel(rule, l.name), write: ['submit', TODO].includes(rule.act) ? undefined : ['ledger'], action: () => { perform(rule, card); } });
     }
     return items;
   }
@@ -1198,11 +1697,11 @@
   // Jira ticket leaves the board for its issue there, moved back in Jira while the workflow names a
   // status to move it back to.
   function backTip(key) {
-    const todo = P.laneName(TODO), reset = `(${tool()} clean --reset)`;
-    if (dashutil.isNoTicket(ticket(key) || { key })) return `End its terminals, remove its space and branches ${reset}; it waits in ${todo} with its brief`;
+    const todo = P.laneName(TODO);
+    if (dashutil.isNoTicket(ticket(key) || { key })) return `End its terminals, remove its space and branches; it waits in ${todo} with its brief`;
     const reopen = P.feature('jira') ? dashutil.jiraWorkflow().reopenStatus : '';
-    return reopen ? `Move it back to ${reopen} in Jira, end its terminals, remove its space and branches ${reset} and archive it: it shows in ${todo} as a Jira issue again`
-      : `End its terminals, remove its space and branches ${reset} and archive it, leaving Jira as it is`;
+    return reopen ? `Move it back to ${reopen} in Jira, end its terminals, remove its space and branches and archive it: it shows in ${todo} as a Jira issue again`
+      : `End its terminals, remove its space and branches and archive it, leaving Jira as it is`;
   }
 
   // backItem is a menu item sending a ticket back to the to-do lane (rule: backRule's), off with the
@@ -1219,15 +1718,15 @@
     const s = session(id);
     if (!s) return [];
     const tm = s.tmux || {}, items = [], act = dashutil.paneAction(s), t = ticket(s.ticket);
-    const details = { html: mi('', 'Details…', 'Space'), title: DETAILS_TIP, action: () => { openSession(id); } };
+    const details = { html: mi('', 'Details…') + '<span class="mkey">Space</span>', title: DETAILS_TIP, action: () => { openSession(id); } };
     if (act) items.push(paneItem(s, act, t));
     if (dashutil.resumableOutside(s) && cwdOf(s, t)) items.push(resumeOutsideItem(s, t));
     if (t && dashutil.moveOffer(s, t)) items.push(moveItem(s, t));
-    if (dashutil.createOffer(s)) items.push({ html: mi('', 'Create Workspace…'), title: CREATE_TIP, action: () => { createDialog(id); } });
-    if (s.workspace) items.push({ html: mi('', 'Open Workspace', tilde(s.workspace)), action: () => { openPath(s.workspace); } });
+    if (dashutil.createOffer(s)) items.push({ html: mi('', 'Create workspace…'), title: CREATE_TIP, action: () => { createDialog(id); } });
+    if (s.workspace) items.push({ html: mi('', 'Open workspace', tilde(s.workspace)), action: () => { openPath(s.workspace); } });
     const resumeCmd = dashutil.resumeLine(s, cwdOf(s, t));
-    if (resumeCmd) items.push({ html: mi('', 'Copy Resume Command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
-    if (s.attach) items.push({ html: mi('', 'Copy Attach Command'), title: s.attach, action: () => { copy(s.attach); } });
+    if (resumeCmd) items.push({ html: mi('', 'Copy resume command'), title: resumeCmd, action: () => { copy(resumeCmd); } });
+    if (s.attach) items.push({ html: mi('', 'Copy attach command'), title: s.attach, action: () => { copy(s.attach); } });
     const place = placeItems(s);
     if (place.length) items.push('sep', ...place);
     if (tm.session) items.push('sep', { html: mi('', 'End Session…', tm.session), title: END_TIP, action: () => { kill(tm.session); } });
@@ -1284,7 +1783,7 @@
   function sessionsMenu(id, anchor) {
     const t = ticket(id.slice(2));
     if (!t) return;
-    const { items, more } = dashutil.sessionMenu(t, CARD_SESSIONS);
+    const { items, more } = dashutil.sessionMenu(t, CARD_SESSIONS, { yours: dashutil.yourStep(stepOfTicket(t)) });
     const rows = items.map(it => sessionItem(it, t));
     if (more) rows.push('sep', { html: mi('', `${more} more`, 'Details…'), title: 'Its details list every session', action: () => { openDrawer(t.key); } });
     markMenu('~sessions ' + id, anchor, rows);
@@ -1349,6 +1848,7 @@
     if (refreshing()) return { ok: true, text: 'A refresh is running already' };
     watch.posting = true;
     render();
+    if (!refreshSeen()) toast('Refreshing the Board…', 4000);
     const r = await post('dashboard/refresh', {}).catch(failed);
     watch.posting = false;
     const job = r.json && r.json.refresh;
@@ -1415,7 +1915,11 @@
       return { ok: false, text: out.text };
     }
     move.until = Date.now() + MOVE_WAIT;
-    toast(out.text, r.json && r.json.jira ? 5000 : undefined);
+    // Park is taken back from its toast: Undo moves the ticket to the lane it left (an agent Park
+    // stopped stays stopped)
+    if (status === PARKED_STATUS && typeof toastAction === 'function') {
+      toastAction(dashutil.parkedText(key, t.status), 'Undo', () => { moveTo(key, t.status); }, 8000);
+    } else toast(out.text, r.json && r.json.jira ? 5000 : undefined);
     poll();
     return { ok: true, text: out.text };
   }
@@ -1441,7 +1945,7 @@
     if (archiving.has(key)) return;
     archiving.add(key);
     try {
-      if (!(await CB.confirm({ title: `Archive ${key}?`, text: `Its ledger entry moves to the archive and the card leaves the board. Clean up first: ${tool()} clean needs the entry.`,
+      if (!(await CB.confirm({ title: `Archive ${key}?`, text: `Its ledger entry moves to the archive and the card leaves the board. Clean up first: it needs the entry.`,
         ok: 'Archive', danger: true }))) return;
       const r = await post('tickets/archive', { key }).catch(failed);
       if (!r.ok || (r.json && r.json.ok === false)) toast(`Cannot archive ${key}: ${said(r)}`, 6000);
@@ -1466,11 +1970,12 @@
     }
   }
 
-  // startReview opens a workspace in review mode (CB.reviewMode), or just the workspace where there
-  // is none.
+  // startReview is Review hand-off (CB.direct.reviewHandoff): the workspace in review mode with its
+  // hand-off beside the change; without it review mode alone (CB.reviewMode), or just the workspace.
   function startReview(path) {
     if (!path) return;
-    if (CB.reviewMode && typeof CB.reviewMode.start === 'function') CB.reviewMode.start(path);
+    if (CB.direct) CB.direct.reviewHandoff(path);
+    else if (CB.reviewMode && typeof CB.reviewMode.start === 'function') CB.reviewMode.start(path);
     else openPath(path);
   }
 
@@ -1659,17 +2164,103 @@
     navigator.clipboard.writeText(text).then(() => toast('Copied: ' + text + (note ? '. ' + note : ''), note ? 8000 : 2600), () => toast(text, 8000));
   }
 
-  // fold folds or unfolds column id in every section, from its Collapse or its strip (b). The board
-  // keeps its scroll position as the column folds: a Collapse pressed on a pinned head deep in a
-  // section, whose fold shrinks that section or one above it, can leave the section ending above its
-  // pinned heads, out of view. Its head then comes back to the top, with the strip the fold made.
-  function fold(id, b) {
-    const sec = b && b.classList.contains('lane-fold') ? b.closest('.ep-sec') : null;
-    const pinned = sec ? $('.ep-head', sec).offsetHeight + b.closest('.lane-head').offsetHeight : 0;
-    if (!collapsed.delete(id)) collapsed.add(id);
-    store.set('board.collapsed', [...collapsed]);
+  // foldColumn folds or unfolds column id in every lane by hand, which stands over the board's own
+  // fold of a column with no card (c.auto) until a click puts it back as the board has it; kept with
+  // the board's prefs. Every row eases to it together.
+  function foldColumn(id) {
+    const c = shownCols.find(x => x.id === id);
+    if (!c || narrowed()) return;
+    colFolds = { ...colFolds, [id]: !c.folded };
+    if (!c.folded === c.auto) delete colFolds[id];
+    store.set('board.colFolds', colFolds);
+    easeCols = true;
     render();
-    if (sec && sec.isConnected && sec.getBoundingClientRect().bottom < secsEl.getBoundingClientRect().top + pinned) scrollToSection(sec);
+  }
+
+  // sizeColumn gives column id the width w in every lane (dashutil.colWidth; 0 gives it back its share
+  // of the board), kept with the board's prefs; every row eases to it together. A drag of its edge
+  // sizes it as it goes (dragEdge).
+  function sizeColumn(id, w) {
+    const next = { ...colWidths }, v = dashutil.colWidth(w);
+    if (v) next[id] = v; else delete next[id];
+    if (JSON.stringify(next) === JSON.stringify(colWidths)) return;
+    colWidths = next;
+    store.set('board.colWidths', colWidths);
+    easeCols = true;
+    render();
+  }
+
+  // dragEdge sizes a column as its edge in the header (grip) is dragged from e, every lane following
+  // at once with no ease; the store keeps the width once it is let go. Nothing redraws the board
+  // while it lasts.
+  function dragEdge(grip, e) {
+    const id = grip.dataset.lane, x0 = e.clientX, w0 = grip.parentElement.getBoundingClientRect().width;
+    pointerDown = true;
+    try { grip.setPointerCapture(e.pointerId); } catch { /* a pointer no longer down: the moves come to the grip all the same */ }
+    grip.classList.add('sizing');
+    const move = ev => { colWidths = { ...colWidths, [id]: dashutil.colWidth(Math.max(1, w0 + ev.clientX - x0)) }; applyCols(); };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('lostpointercapture', end);
+      grip.classList.remove('sizing');
+      pointerDown = false;
+      store.set('board.colWidths', colWidths);
+      render();
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('lostpointercapture', end);
+  }
+
+  // edgeKey sizes a column from its edge by the keyboard: ← and → by 20px.
+  function edgeKey(e) {
+    const grip = e.target.closest && e.target.closest('.bd-col-grip'), step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (grip && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); roveGrip(grip, e.key === 'ArrowDown' ? 1 : -1); return; }
+    if (!grip || !step) return;
+    e.preventDefault();
+    e.stopPropagation(); // the board's own keys (a card's, a view's) leave it be
+    sizeColumn(grip.dataset.lane, (colWidths[grip.dataset.lane] || grip.parentElement.getBoundingClientRect().width) + step);
+    const again = secsEl.querySelector(`.bd-col-grip[data-lane="${CSS.escape(grip.dataset.lane)}"]`);
+    if (again) again.focus();
+  }
+
+  // The column edges are one Tab stop (the first lane's header, gripStop the column whose edge has it):
+  // ↑ and ↓ move it along the edges, ← and → size the column it is on.
+  let gripStop = '';
+  function roveGrip(grip, step) {
+    const row = grip.closest('.ep-names'), all = row ? [...row.querySelectorAll('.bd-col-grip')] : [], to = all[all.indexOf(grip) + step];
+    if (!to) return;
+    for (const g of all) g.tabIndex = g === to ? 0 : -1;
+    gripStop = to.dataset.lane;
+    to.focus();
+  }
+  // syncGripStop keeps the one stop on a shown edge: the one moved to, else the first.
+  function syncGripStop() {
+    const row = secsEl && secsEl.querySelector('.ep-sec .ep-names'), all = row ? [...row.querySelectorAll('.bd-col-grip')] : [];
+    if (!all.length) return;
+    const on = all.find(g => g.dataset.lane === gripStop) || all[0];
+    gripStop = on.dataset.lane;
+    for (const g of secsEl.querySelectorAll('.bd-col-grip')) g.tabIndex = g === on ? 0 : -1;
+  }
+
+  // unfoldLane unfolds a column folded by hand, for a card of it to show.
+  function unfoldLane(lane) {
+    if (colFolds[lane] !== true) return;
+    colFolds = { ...colFolds };
+    delete colFolds[lane];
+    store.set('board.colFolds', colFolds);
+  }
+
+  // moreCell shows every card of a cell (dashutil.cellKey) in place, or its first CELL_CAP again: the
+  // cell opens from its old box to its new (CB.motion.reveal), the lanes under it sliding along.
+  function moreCell(key) {
+    const find = () => [...secsEl.querySelectorAll('.ep-col')].find(c => dashutil.cellKey(c.dataset.sec, c.dataset.lane) === key);
+    const was = find(), from = was && was.getBoundingClientRect();
+    if (!cellsOpen.delete(key)) cellsOpen.add(key);
+    render();
+    const now = find();
+    if (now && from) CB.motion.reveal(now, from);
   }
 
   function toggleOlder() {
@@ -1697,6 +2288,7 @@
   // toggleFilter presses a state's chip, or lets it go: the Board shows the cards with a live session
   // in any state pressed (dashutil.filterSections); letting go of the last one shows every card.
   function toggleFilter(state) {
+    state = dashutil.chipState(state);
     if (!dashutil.FILTER_STATES.includes(state)) return;
     if (!filters.delete(state)) filters.add(state);
     render();
@@ -1842,9 +2434,9 @@
   // Again when asking again may do better.
   function jiraPart() {
     if (!jira) return '';
-    if (jira.busy) return '<div class="bd-jira"><div class="bj-head"><span class="spin"></span>Searching Jira…</div></div>';
+    if (jira.busy) return '<div class="bd-jira"><div class="bj-head"><span class="ld-spin"></span>Searching Jira…</div></div>';
     if (jira.error) {
-      const again = jira.retry ? '<button class="tbtn" data-act="jira-search">Try Again</button>' : '';
+      const again = jira.retry ? '<button class="tbtn" data-act="jira-search">Try again</button>' : '';
       return `<div class="bd-jira"><div class="bj-err">Cannot search Jira: ${h(firstText(jira.error))}${again}</div></div>`;
     }
     const rows = jira.issues.map(hitRow).join('');
@@ -1854,7 +2446,7 @@
   // hitRow is an issue the search of Jira found: its type, its key and summary, which show its details,
   // its Jira status and assignee (dashutil.assigneeLabel), then what it offers (dashutil.hitActs):
   // Assign to me, Show for one the board has a card of, or for an epic of yours its section, Track on
-  // board, Start…, Open in Jira and Copy Ticket.
+  // board, Start…, Open in Jira and Copy ticket.
   function hitRow(i) {
     const who = dashutil.assigneeLabel(i), section = yourEpicSet().has(i.key) && !ticket(i.key), shown = !section && !!(ticket(i.key) || jiraIssue(i.key));
     const acts = {
@@ -1958,10 +2550,12 @@
   // unfoldSections expands the sections holding the cards of ids.
   function unfoldSections(ids) {
     const holds = s => [...s.lanes].some(([lane, items]) => items.some(it => ids.includes(cardId(lane, it))));
-    const open = sections.filter(s => secFolded(s) && holds(s)).map(s => foldKey(s.key));
+    const open = sections.filter(s => secFolded(s) && holds(s));
+    // a card past its cell's first CELL_CAP shows its cell whole
+    for (const s of sections) for (const [lane, items] of s.lanes) { const i = items.findIndex(it => ids.includes(cardId(lane, it))); if (i >= CELL_CAP && items.length > CELL_CAP + 1) cellsOpen.add(dashutil.cellKey(s.key, lane)); }
     if (!open.length) return;
-    for (const k of open) secFolds.delete(k);
-    store.set('board.collapsedEpics', [...secFolds]);
+    open.forEach(openSection);
+    keepFolds();
   }
 
   // showCard lights up the card of a ticket, or of a Jira issue in the to-do lane, and brings it into
@@ -1974,7 +2568,7 @@
     const id = (t ? 't:' : 'j:') + key, lane = t ? dashutil.ticketLane(t, (moves.get(key) || {}).status || t.status) : 'todo';
     if (view !== BOARD) setView(BOARD);
     reveal(id);
-    if (collapsed.delete(lane)) store.set('board.collapsed', [...collapsed]);
+    unfoldLane(lane);
     unfoldSections([id]);
     flashes.set(id, Date.now() + FLASH);
     render();
@@ -1991,7 +2585,8 @@
     const a = document.activeElement, keys = el.contains(a) && !inDrawer(a);
     if (view !== BOARD) setView(BOARD);
     if (narrowed() && !narrow(boardNow()).some(s => s.key === key)) showEvery(dashutil.clearedNote(key, query, filters));
-    if (secFolds.delete(foldKey(key))) store.set('board.collapsedEpics', [...secFolds]);
+    const mine = sections.find(s => s.key === key);
+    if (mine && openSection(mine)) keepFolds();
     render();
     const sec = secsEl && secsEl.querySelector(`.ep-sec[data-sec="${CSS.escape(key)}"]`);
     if (!sec) return;
@@ -1999,7 +2594,7 @@
     if (keys) focusBoard($('.ep-title', sec));
   }
 
-  // scrollToSection scrolls the board down or up to a section, its head at the top.
+  // scrollToSection scrolls the board down or up to a section, its header at the top.
   function scrollToSection(sec) {
     secsEl.scrollTop += sec.getBoundingClientRect().top - secsEl.getBoundingClientRect().top;
   }
@@ -2018,18 +2613,18 @@
     secsEl.classList.toggle('hidden', view !== BOARD || review);
     searchEl.classList.toggle('hidden', view !== BOARD || review);
     rbEl.classList.toggle('hidden', !review);
+    $('.bd-rbbar', el).classList.toggle('hidden', !review);
+    $('.bd-head', el).classList.toggle('reviewing', review);
     modeEl.classList.toggle('hidden', view !== BOARD || !P.feature('github'));
-    for (const b of modeEl.querySelectorAll('.bd-mode-opt')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode()));
+    for (const b of modeEl.querySelectorAll('.bd-mode-opt')) { const on = b.dataset.mode === mode(); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
     const boardTab = $('#bdTabBoard', tabsEl);
     if (boardTab) boardTab.title = BOARD_TIPS[mode()];
-    todayEl.classList.toggle('hidden', view !== TODAY);
     queueEl.classList.toggle('hidden', view !== QUEUE);
     for (const b of tabsEl.querySelectorAll('.bd-tab')) {
       const on = b.dataset.view === view;
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    syncBadge();
     syncQueueBadge();
     syncReviewBadge();
   }
@@ -2046,24 +2641,13 @@
     n.classList.toggle('hidden', !count);
   }
 
-  // syncBadge shows Today's badge, the things that need you as today.js counts them, hidden at 0;
-  // what stays as it was is left alone, as polls set it every 2.5 s.
-  function syncBadge() {
-    const n = tabsEl && $('#bdTabToday .bd-tab-badge', tabsEl), text = badgeN ? String(badgeN) : '';
-    if (!n) return;
-    if (n.textContent !== text) n.textContent = text;
-    if (n.title !== badgeTip) n.title = badgeTip;
-    n.classList.toggle('hidden', !badgeN);
-  }
-
-  // badge sets a count and its tooltip: Today's tab's, which today.js sets on every poll, and the
-  // Review mode's ('review'), which reviewboard.js sets as its list loads.
+  // badge sets a count and its tooltip: the Review mode's ('review'), which reviewboard.js sets as
+  // its list loads; any other is ignored.
   function badge(which, n, tip = '') {
+    if (which !== REVIEW_MODE) return;
     const count = Math.max(0, Math.floor(+n) || 0), words = count ? String(tip || '') : '';
-    if (which === REVIEW_MODE) { [reviewN, reviewTip] = [count, words]; syncReviewBadge(); return; }
-    if (which !== TODAY) return;
-    [badgeN, badgeTip] = [count, words];
-    syncBadge();
+    [reviewN, reviewTip] = [count, words];
+    syncReviewBadge();
   }
 
   // syncReviewBadge shows the Review mode's badge, the PRs asking your review, hidden at 0.
@@ -2075,19 +2659,20 @@
     n.classList.toggle('hidden', !reviewN);
   }
 
-  // tellView tells the other scripts the view shown, the Board's mode and the host of Today (cb:dash-view).
+  // tellView tells the other scripts the view shown and the Board's mode (cb:dash-view).
   function tellView() {
-    announced = todayEl && el.contains(todayEl) ? todayEl : null;
-    CB.emit('dash-view', { view, mode: mode(), host: announced });
+    CB.emit('dash-view', { view, mode: mode() });
   }
 
   // setBoardMode switches the Board between Implementation and Review (with GitHub on), keeping the
   // mode in the store (board.mode), and shows the Board; the other scripts hear of it as of a switch
-  // of views (cb:dash-view), so that reviewboard.js draws or stops.
+  // of views (cb:dash-view), so that reviewboard.js draws or stops. A ticket's drawer is the
+  // Implementation board's: Review closes it.
   function setBoardMode(next) {
     if (![IMPLEMENTATION, REVIEW_MODE].includes(next) || (next === REVIEW_MODE && !P.feature('github'))) return;
     const was = view === BOARD ? mode() : '';
     if (was) keepScroll();
+    if (next === REVIEW_MODE) closeDrawer();
     boardMode = next;
     store.set('board.mode', next);
     if (!was) { setView(BOARD); return; }
@@ -2096,13 +2681,18 @@
     switching = true;
     try { syncView(); render(true); } finally { switching = false; }
     restoreScroll();
+    fadeIn(reviewing() ? rbEl : secsEl);
     tellView();
   }
 
-  // announce tells of a frame built anew while the Dashboard shows, whose host of Today is new, as a
-  // switch does, so that today.js mounts into it.
-  function announce() {
-    if (todayEl && todayEl !== announced && !el.classList.contains('hidden')) tellView();
+  // fadeIn brings in the body a switch of modes shows, over the page token, as a switch of tabs
+  // eases in, rather than in one frame (Z5-12; dashboard.css .bd-fade-in, at once with reduced motion).
+  function fadeIn(box) {
+    if (!box) return;
+    box.classList.remove('bd-fade-in');
+    void box.offsetWidth; // a switch back within the fade starts it again
+    box.classList.add('bd-fade-in');
+    box.addEventListener('animationend', e => { if (e.target === box) box.classList.remove('bd-fade-in'); }, { once: true });
   }
 
   // setView shows a view of the Dashboard, Today, the Board or the Queue, each keeping its scroll, and
@@ -2116,7 +2706,7 @@
     if (refilter) {
       filters.clear();
       stage = '';
-      for (const st of filter) if (dashutil.FILTER_STATES.includes(st)) filters.add(st);
+      for (const st of filter.map(dashutil.chipState)) if (dashutil.FILTER_STATES.includes(st)) filters.add(st);
       setQuery('');
     }
     if (next !== view) {
@@ -2134,7 +2724,7 @@
   }
 
   // morning picks the view a show of the hidden Dashboard opens on (dashutil.initialView): Today on
-  // its first show of a new day unless Open Today first each morning is off (board.todayFirst), else
+  // its first show of a new day unless Start each day on Home is off (board.todayFirst), else
   // the view shown last. It answers whether that is another view than the one shown.
   function morning() {
     const next = dashutil.initialView({ stored: store.get('board.view', null), todayFirst: store.get('board.todayFirst', true), today: dayNow() });
@@ -2144,7 +2734,13 @@
     return true;
   }
 
-  const focusTab = () => { const b = tabsEl && $(`.bd-tab[data-view="${view}"]`, tabsEl); if (b) b.focus({ preventScroll: true }); };
+  // focusTab puts the keyboard on the tab of the view shown: the Board's own, else the shell's top tab
+  // the view is under (walkthrough #10: B on Home left it on the page)
+  const focusTab = () => {
+    const seen = el => !!el && el.getClientRects().length > 0;
+    const b = [tabsEl && $(`.bd-tab[data-view="${view}"]`, tabsEl), $('#homeTabs [data-tab][aria-selected="true"]')].find(seen);
+    if (b) b.focus({ preventScroll: true });
+  };
 
   // tabKey moves between the tabs with ←, →, Home and End, as a tablist does, showing the view of the
   // tab it lands on.
@@ -2188,20 +2784,29 @@
     if ((!next && !review) || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
     if (typing(e.target) || inDrawer(e.target) || inPanel(e.target) || menuShown() || document.querySelector('.modal')) return false;
     e.preventDefault();
-    if (review) setBoardMode(REVIEW_MODE); else setView(next);
-    focusTab();
+    if (review) { showTabOf(BOARD); setBoardMode(REVIEW_MODE); } else if (!showTabOf(next)) setView(next);
+    if (!tabviewShown()) focusTab();
     return true;
   }
 
-  // bringIntoView scrolls the board sideways and down to a card, below its section's head and its
-  // lane's, which stay at the top as the board scrolls.
+  // showTabOf shows the top tab of a view (Home for Today, Environments for the Queue), so that a
+  // view key moves the tabs too; it answers false when the shell has no tab for it.
+  function showTabOf(v) {
+    const tabs = CB.shell && CB.shell.tabs, id = tabs && tabs.forView(v);
+    return !!id && tabs.show(id, 'key');
+  }
+
+  const tabviewShown = () => { const t = $('#tabview'); return !!t && !t.classList.contains('hidden'); };
+
+  // bringIntoView scrolls the board sideways and down to a card, below its lane's header, which stays
+  // at the top as the board scrolls.
   function bringIntoView(card) {
     if (!secsEl || !secsEl.contains(card)) return;
-    const head = $('.ep-head', card.closest('.ep-sec')), laneHead = $('.lane-head', card.closest('.lane'));
+    const head = $('.ep-top', card.closest('.ep-sec'));
     const box = secsEl.getBoundingClientRect(), cr = card.getBoundingClientRect();
     if (cr.left < box.left) secsEl.scrollLeft -= box.left - cr.left + 12;
     else if (cr.right > box.right) secsEl.scrollLeft += cr.right - box.right + 12;
-    const top = box.top + head.offsetHeight + laneHead.offsetHeight;
+    const top = box.top + head.offsetHeight;
     if (cr.top < top) secsEl.scrollTop -= top - cr.top + 8;
     else if (cr.bottom > box.bottom) secsEl.scrollTop += cr.bottom - box.bottom + 8;
   }
@@ -2221,7 +2826,7 @@
     restart: d => restart(d.key),
     'resume-outside': d => { const s = session(d.sid); if (s) resumeClaude(s, s.ticket); },
     clean: d => cleanDialog(d.key),
-    fold: (d, b) => { if (!narrowed()) fold(d.lane, b); },
+    'col-fold': d => foldColumn(d.lane),
     older: () => toggleOlder(),
     'show-dismissed': () => toggleDismissed(),
     dismiss: () => dismiss(),
@@ -2237,7 +2842,10 @@
     track: d => trackIssue(d.key),
     untracked: (d, b) => untrackedMenu(b),
     'sec-fold': d => { if (!narrowed()) foldSection(d.sec); },
+    'lane-more': d => moreCell(d.cell),
     'add-todo': () => newTicketSession('', { mode: 'local', start: false }),
+    'add-ticket': () => newTicketSession(),
+    'connect-jira': () => CB.setup.jiraForm(),
     show: d => withDashboard(() => showCard(d.key)),
     'queue-show': d => withDashboard(() => { if (dr) closeDrawer(); setView(QUEUE, { key: d.key }); }),
     sessions: (d, b) => sessionsMenu(d.id, b),
@@ -2275,8 +2883,10 @@
     const space = (t.space && t.space.path) || '';
     let names = dashutil.killable(data, key, space), busy = dashutil.busyKillable(data, names);
     const finished = dashutil.isFinished(t.status);
-    const status = P.statusLabel(t.status);
-    const named = merge ? `Move to ${h(P.laneName(MERGED))} &amp; Clean Up` : markDone ? 'Mark Done &amp; Clean Up' : 'Clean Up';
+    // needsDone: Clean up only works on merged or done tickets, so cleaning any other marks it done
+    // first; the button says so (dashutil.cleanLabel) and the line under what goes says what stays
+    const needsDone = !finished && !merge;
+    const named = merge ? `Move to ${h(P.laneName(MERGED))} &amp; clean up` : h(dashutil.cleanTitle(key));
     // killLabel words End sessions: the terminals it kills (names) and the running jobs it stops (jobs,
     // the dry run's belonging of them), and what of them is at work, which ending stops and which only
     // the user's tick ends: the terminals the board shows at work (busy), else what the dry run says
@@ -2288,39 +2898,84 @@
       const atWork = [busy.length ? busy.map(b => `${b.name} is ${b.state}`).join(', ') : work, jobs ? jobs.note || 'at work' : ''].filter(Boolean).join('; ');
       return `End sessions: ${h(what)} for ${h(key)}` + (atWork ? ` <span class="dc-note warn">${h(atWork)}: ending stops what it does</span>` : '');
     };
-    m.innerHTML = `<div class="form"><h2>${named} ${h(key)}</h2>${t.title ? `<div class="dc-title">${h(t.title)}</div>` : ''}
-      ${merge ? `<div class="dsub-note dc-first">${h(dashutil.mergeFirst(t))}</div>` : ''}
-      <label>What <code>${h(tool())} clean ${h(key)}</code> removes</label>
-      <div class="dc-out" tabindex="0"><span class="spin"></span>Running ${h(tool())} clean ${h(key)} --dry-run…</div>
-      <label class="dc-ends-head hidden">What else of ${h(key)} goes with it</label>
-      <div class="dc-ends hidden" tabindex="0"></div>
-      <div class="dc-opts">
+    m.innerHTML = `<div class="form"><h2>${named}</h2>
+      <div class="wm-cx dc-cx">
+        <div class="dc-blockers hidden" aria-label="What blocks the clean up"></div>
+        <div class="dc-goes"><span class="ld-spin" aria-hidden="true"></span><span>Checking what goes…</span></div>
+        ${needsDone ? `<div class="dc-done-note">${h(dashutil.cleanDoneNote(t))}</div>` : ''}
+        <div class="dc-ends hidden" tabindex="0" aria-label="What else of ${h(key)} goes with it"></div>
+      </div>
+      <div class="wm-lbl">Also</div>
+      <div class="dc-opts wm-cks">
         <label class="dc-check dc-kill${names.length ? '' : ' off'}"${names.length ? ` title="${h(names.join('\n'))}"` : ''}><input type="checkbox" class="kill"${names.length ? (busy.length ? '' : ' checked') : ' disabled'}>
           <span class="dc-kill-label">${killLabel()}</span></label>
-        ${finished || merge ? '' : `<label class="dc-check"><input type="checkbox" class="done"${markDone ? ' checked' : ''}><span>Mark done first <span class="dc-note">${h(key)} is ${h(status)}; ${h(tool())} clean only cleans merged or done tickets</span></span></label>`}
-        ${merge ? '' : '<label class="dc-check"><input type="checkbox" class="arch"><span>Archive after cleaning <span class="dc-note">moves the ledger entry out of the board</span></span></label>'}
-        <label class="dc-check dc-force hidden"><input type="checkbox" class="force"><span>Force <span class="dc-note">discards what blocks it, after backing the uncommitted changes and unpushed commits up to ${h(P.get().dirs.tickets)}/.backups</span></span></label>
+        ${merge ? '' : '<label class="dc-check"><input type="checkbox" class="arch"><span>Archive the ticket <span class="dc-note">Takes its card off the board</span></span></label>'}
+        <label class="dc-check dc-force hidden"><input type="checkbox" class="force"><span>Force: back up, then discard what blocks it <span class="dc-note">Backs up to ${h(P.get().dirs.tickets)}/.backups first</span></span></label>
       </div>
+      ${merge ? `<div class="wm-hint dc-first">${h(dashutil.mergeFirst(t))}</div>` : ''}
+      <details class="wm-disc dc-details"><summary>${CB.icon ? CB.icon('chevron-right', 12) : ''}<span>Details</span><span class="wm-disc-r">what Clean up removes</span></summary>
+        <div class="wm-disc-in"><div class="dc-out" tabindex="0"><span class="ld-spin"></span>Checking what goes…</div></div></details>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button>${merge ? '<button class="btn move">Just Move</button>' : ''}<button class="btn danger ok" disabled>${merge ? 'Move &amp; Clean Up' : markDone ? 'Mark Done &amp; Clean Up' : 'Clean Up'}</button></div></div>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button>${merge ? '<button class="btn move">Just move</button>' : ''}<button class="btn danger ok" disabled>${h(dashutil.cleanLabel({ merge, done: markDone || needsDone }))}</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
-    const [out, kill, done, arch, force, err, ok, cancel, justMove, endsHead, endsBox] =
-      ['.dc-out', '.kill', '.done', '.arch', '.force', '.err', '.btn.ok', '.btn.cancel', '.btn.move', '.dc-ends-head', '.dc-ends'].map(s => $(s, m));
-    let dry = false, blocked = false, retry = false, running = false, closed = false, moved = false, plan = '', ends = [];
+    const [out, kill, arch, force, err, ok, cancel, justMove, endsBox, goes, details] =
+      ['.dc-out', '.kill', '.arch', '.force', '.err', '.btn.ok', '.btn.cancel', '.btn.move', '.dc-ends', '.dc-goes', '.dc-details'].map(s => $(s, m));
+    // Force is a box of the list once something blocks the clean up, unticked; Details opens itself
+    // then, as it does while the clean up runs and for its outcome.
+    const offerForce = () => { $('.dc-force', m).classList.remove('hidden'); details.open = true; };
+    // paintGoes is the context block's line of what the clean up removes: the ticket's worktrees by
+    // name, else its workspace; a failed dry run says so there.
+    const paintGoes = failedWhy => {
+      const l = dashutil.localOf(t), w = l.worktrees.map(x => String(x).split('/').pop()), ic = name => (CB.icon ? CB.icon(name, 14) : '');
+      goes.classList.toggle('wm-warn', !!failedWhy);
+      goes.innerHTML = failedWhy ? `${ic('alert')}<span><b>The dry run failed</b>, so there is nothing to clean up</span>`
+        : `${ic('folder')}<span>${w.length ? `<b>${w.length} worktree${w.length === 1 ? '' : 's'}</b> ${w.length === 1 ? 'goes' : 'go'}: ${h(w.join(', '))}` : `<b>Its workspace</b> goes${space ? ': ' + h(space) : ''}`}</span>`;
+    };
+    // whyOff is the footer's line while the action is off.
+    const whyOff = () => (running ? 'Cleaning up…' : !dry ? ''
+      : (blocked || blockers.some(b => b.kind === 'queued')) && !force.checked ? 'Fix what blocks it, or tick Force' : '');
+    let dry = false, blocked = false, retry = false, running = false, closed = false, moved = false, plan = '', ends = [], blockers = [];
+    CB.modal?.adopt(m, { size: 'm', icon: 'trash', danger: true, sub: merge ? modalutil.contextLine(key, t.title) : t.title || '', reason: whyOff, secondary: '.btn.move' });
+    const queuedDrafts = () => {
+      const r = t.review || {}, q = list(r.queued).filter(n => +n > 0);
+      return q.length ? { round: q[0], n: +r.drafts || +r.open || 1 } : null;
+    };
+    // paintBlockers lists what blocks the clean up, each with its fix (FX06): unpushed work, the
+    // terminals at work, the drafts queued for a round.
+    const paintBlockers = output => {
+      blockers = dashutil.cleanBlockers(output, { busy: dashutil.busyKillable(data, names), queued: queuedDrafts() });
+      const box = $('.dc-blockers', m);
+      box.innerHTML = blockers.map((b, i) => `<div class="dc-blocker" data-kind="${h(b.kind)}"><span class="dc-bx">${CB.icon ? CB.icon('x', 12) : '✕'}</span><span>${h(b.detail)}</span><button class="btn dc-fix" data-i="${i}">${h(b.fix)}</button></div>`).join('')
+        + (blockers.length ? `<div class="dc-blockers-note">${h(dashutil.cleanBlockersText(blockers))}</div>` : '');
+      box.classList.toggle('hidden', !blockers.length);
+    };
+    $('.dc-blockers', m).addEventListener('click', e => {
+      const b = e.target.closest('.dc-fix');
+      if (!b) return;
+      const x = blockers[+b.dataset.i];
+      if (!x) return;
+      if (x.kind === 'terminal') { kill.disabled = false; kill.checked = true; paintEnds(); toast(`End sessions stops ${x.name} as it cleans up`); return; }
+      close();
+      if (x.kind === 'queued') { if (CB.panes) CB.panes.show('comments', 'clean'); return; }
+      if (CB.shipenv && typeof CB.shipenv.push === 'function' && dashutil.isFinished(t.status)) CB.shipenv.push(key);
+      else if (x.fix === 'Push to GitHub…') submitTicket(key);
+      else openDrawer(key);
+    });
     // paintEnds lists what else of the ticket goes, as End sessions stands: its live work stays without it
     const paintEnds = () => {
       endsBox.innerHTML = endsHTML(ends, { live: kill.checked && !kill.disabled });
-      for (const el of [endsHead, endsBox]) el.classList.toggle('hidden', !ends.length);
+      endsBox.classList.toggle('hidden', !ends.length);
     };
     kill.addEventListener('change', paintEnds);
     const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; giveBack(opener); };
     // stays says why the ticket is not moved: it went on to the merged lane or Done after the dialog
     // opened (a refresh closed it out, say), where it stays; '' otherwise
     const stays = () => { const now = ticket(key); return !finished && now && dashutil.isFinished(now.status) ? `${key} is in ${P.statusLabel(now.status)} already` : ''; };
-    const label = () => (merge ? 'Move & ' : markDone ? 'Mark Done & ' : '') + (blocked && force.checked ? 'Force Clean Up' : 'Clean Up');
+    const label = () => dashutil.cleanLabel({ merge, done: markDone || needsDone, force: blocked && force.checked });
     const ready = () => {
-      ok.disabled = running || !dry || (!merge && !finished && !done.checked) || (blocked && !force.checked);
+      const queued = blockers.some(b => b.kind === 'queued');
+      ok.disabled = running || !dry || ((blocked || queued) && !force.checked);
       if (justMove) justMove.disabled = running;
       if (!retry) ok.textContent = label();
     };
@@ -2328,9 +2983,8 @@
     cancel.onclick = close;
     ok.onclick = run;
     if (justMove) justMove.onclick = () => { const why = stays(); close(); if (why) toast(why); else moveTo(key, MERGED); };
-    if (done) done.addEventListener('change', ready);
     force.addEventListener('change', () => {
-      err.textContent = force.checked ? 'Force backs up, then discards, what blocks it above' : `${tool()} clean refuses until what blocks it above is fixed, or Force`;
+      err.textContent = force.checked ? 'Force backs up, then discards, what blocks it above' : CLEAN_REFUSES;
       ready();
     });
     m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -2343,17 +2997,22 @@
       plan = (step.output || '').trimEnd() || '(no output)';
       out.textContent = plan;
       dry = true;
+      paintGoes();
       ends = list(r.json.belongings);
       offerKill(list(r.json.sessions), ends);
       paintEnds();
+      paintBlockers(step.output || '');
+      if (blockers.some(b => b.kind === 'queued')) offerForce();
       if (/blocked by:/.test(step.output || '')) {
         blocked = true;
-        $('.dc-force', m).classList.remove('hidden');
-        err.textContent = `${tool()} clean refuses until what blocks it above is fixed, or Force`;
+        offerForce();
+        err.textContent = CLEAN_REFUSES;
       }
     } else {
       out.textContent = (step && step.output) || said(r);
       out.classList.add('bad');
+      paintGoes(true);
+      details.open = true;
       err.textContent = 'The dry run failed, so there is nothing to clean up';
     }
     ready();
@@ -2377,14 +3036,15 @@
     }
 
     async function run() {
-      const body = { key, dryRun: false, killSessions: kill.checked && !kill.disabled, markDone: !!(done && done.checked), archive: !!(arch && arch.checked), force: blocked && force.checked };
-      const inputs = [kill, done, arch, force].filter(c => c && !c.disabled);
+      const body = { key, dryRun: false, killSessions: kill.checked && !kill.disabled, markDone: needsDone, archive: !!(arch && arch.checked), force: blocked && force.checked };
+      const inputs = [kill, arch, force].filter(c => c && !c.disabled);
       running = true;
       ready();
       err.textContent = '';
+      details.open = true;
       for (const c of inputs) c.disabled = true;
       out.classList.remove('bad');
-      const spin = what => { if (!closed) out.innerHTML = `<span class="spin"></span>${h(what)}`; };
+      const spin = what => { if (!closed) out.innerHTML = `<span class="ld-spin"></span>${h(what)}`; };
       const { moved: move, cleaned: res } = await dashutil.cleanRun({
         move: merge && !moved ? () => {
           const why = stays();
@@ -2404,7 +3064,7 @@
         ready();
         return;
       }
-      if (!res) { toast(`${move.text}; nothing was cleaned, as Clean Up was closed`, 6000); return; }
+      if (!res) { toast(`${move.text}; nothing was cleaned, as Clean up was closed`, 6000); return; }
       if (move) {
         moved = true;
         justMove.classList.add('hidden');
@@ -2416,7 +3076,6 @@
         closeWorkspaceTab(space);
         if (markDone && t.status === 'merged' && !body.archive) moveTo(key, 'done');
         // the outcome lists what went in its place
-        endsHead.classList.add('hidden');
         endsBox.classList.add('hidden');
       }
       poll();
@@ -2434,7 +3093,7 @@
       err.textContent = bad ? `Stopped at ${bad.cmd} (exit ${bad.exitCode})` : 'Clean up failed';
       out.classList.add('bad');
       retry = true;
-      ok.textContent = 'Try Again';
+      ok.textContent = 'Try again';
       for (const c of inputs) c.disabled = false;
       ready();
     }
@@ -2475,7 +3134,17 @@
   // giveBack gives the keyboard back to what had it as a dialog opened (opener) while that is still a
   // control shown, as the workspace's top bar button; else the board takes it while it shows
   // (keepFocus).
+  // redrawn is the element that took opener's place when a redraw replaced it (a rail or header
+  // button drawn again while a dialog was open): the one with its id, else its tag and data attributes.
+  function redrawn(opener) {
+    if (!opener || opener.isConnected || !opener.tagName) return opener;
+    if (opener.id) return document.getElementById(opener.id);
+    const data = [...opener.attributes].filter(x => x.name.startsWith('data-') && x.name !== 'data-tip').map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
+    return data ? document.querySelector(opener.tagName.toLowerCase() + data) : null;
+  }
+
   function giveBack(opener) {
+    opener = redrawn(opener);
     if (opener && opener !== document.body && opener.isConnected && opener.getClientRects().length && !document.querySelector('.modal')) opener.focus({ preventScroll: true });
     if (document.activeElement !== opener) keepFocus(opener);
   }
@@ -2501,8 +3170,103 @@
   // that goes through closes its tab and shows the Board.
   function cleanWorkspace(path) {
     const key = cleanable(path);
-    if (!key) { toast('Clean Up is for a ticket\'s own workspace on the Board'); return; }
-    cleanDialog(key, { fromWorkspace: true });
+    if (key) { cleanDialog(key, { fromWorkspace: true }); return; }
+    if (localCleanable(path)) { workspaceCleanDialog(path); return; }
+    toast('This workspace has nothing to clean up: it is no folder of the spaces dir');
+  }
+
+  // localCleanable says whether a workspace (path) that is no ticket's on the Board offers Clean Up…
+  // all the same: any other folder of worktrees right in the spaces dir, an ask space aside (Clean Up
+  // Space… is its own) and a group of a stack aside. Never a project of the config.
+  function localCleanable(path) {
+    if (!path || cleanable(path)) return false;
+    const w = CB.ws || {};
+    if ((typeof w.askSpace === 'function' && w.askSpace(path)) || (typeof w.stackOf === 'function' && w.stackOf(path))) return false;
+    let spaces = '';
+    try { spaces = (P.get().dirs || {}).spaces || ''; } catch { /* no profile yet */ }
+    if (!dashutil.localWorkspace(path, [spaces, dashutil.spacesDirOf(data)])) return false;
+    // a ticket on the Board keeps its own Clean Up: the one this folder belongs to, or is named after
+    const key = data ? dashutil.workspaceTicket(data, path, null) : '', name = String(path).replace(/\/+$/, '').split('/').pop();
+    return !(data && ((key && ticket(key)) || ticket(name)));
+  }
+
+  // cleanOffered says whether a workspace offers Clean Up… at all: a ticket's own, or a local one.
+  const cleanOffered = path => !!cleanable(path) || localCleanable(path);
+
+  // workspaceCleanDialog is Clean Up for a workspace that is no ticket's on the Board: it opens on the
+  // server's preview (POST /api/workspaces/cleanup, dryRun), listing each worktree with what of it is
+  // unsaved, the terminals that end and what else the folder holds. Unsaved work holds it back until
+  // Force is ticked, which shows only then. Removed, its tab closes and the rail lists it no more.
+  async function workspaceCleanDialog(path) {
+    closeHelp();
+    document.querySelector('.modal.dash-clean')?.remove();
+    const back = $('#modalBack'), opener = document.activeElement, name = String(path).replace(/\/+$/, '').split('/').pop();
+    const m = document.createElement('div');
+    m.className = 'modal dash-clean ws-clean';
+    m.dataset.path = path;
+    m.setAttribute('data-own-keys', '');
+    m.innerHTML = `<div class="form"><h2>Clean up workspace</h2><div class="dc-title">${h(name)} · ${h(String(path).replace(/^\/(Users|home)\/[^/]+/, '~'))}</div>
+      <div class="wm-cx dc-cx"><div class="dc-goes"><span class="ld-spin" aria-hidden="true"></span><span>Checking its worktrees and terminals…</span></div></div>
+      <div class="dc-ends wc-rows hidden" tabindex="0" aria-label="The worktrees of ${h(name)} and their state"></div>
+      <label class="dc-check dc-force hidden"><input type="checkbox" class="force"><span class="wc-force-text"></span></label>
+      <div class="err"></div>
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok" disabled>Remove</button></div></div>`;
+    document.body.appendChild(m);
+    back.classList.remove('hidden');
+    const [goes, rows, forceRow, force, forceText, err, ok, cancel] = ['.dc-goes', '.wc-rows', '.dc-force', '.force', '.wc-force-text', '.err', '.btn.ok', '.btn.cancel'].map(s => $(s, m));
+    let busy = false, plan = null, closed = false;
+    const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; giveBack(opener); };
+    const enable = () => { ok.disabled = busy || !plan || !!plan.stuck || (plan.blocked && !force.checked); };
+    const said = r => (r.json && (r.json.error || r.json.reason)) || r.text;
+    async function check() {
+      let r;
+      try { r = await post('workspaces/cleanup', { path, dryRun: true }); } catch (e) { r = { ok: false, text: String((e && e.message) || e) }; }
+      if (closed) return;
+      if (r.ok && r.json) paint(r.json); else paint(null, `Could not check it: ${said(r)}`);
+    }
+    // paint shows the server's line: the context line (what goes, or why it cannot), the worktrees
+    // with their state, Force while something unsaved blocks it, and the action's words
+    function paint(line, failed = '') {
+      plan = line ? dashutil.wsCleanPlan(line) : null;
+      const why = failed || (plan && (plan.stuck || (plan.blocked ? line.reason : '')));
+      goes.className = 'dc-goes' + (why ? ' wm-warn' : '');
+      goes.innerHTML = `${CB.icon ? CB.icon(why ? 'alert' : 'trash', 14) : ''}<span>${h(why || plan.goes)}</span>`;
+      rows.innerHTML = plan ? plan.rows.map(r => `<div class="dc-end goes${r.warn ? ' busy' : ''}"><span class="dc-end-mark" aria-hidden="true">•</span><span class="dc-end-text">${h(r.name)}` +
+        `${r.branch ? ` <code>${h(r.branch)}</code>` : ''} <span class="dc-note${r.warn ? ' warn' : ''}">${h(r.note)}</span></span></div>`).join('') : '';
+      rows.classList.toggle('hidden', !plan || !plan.rows.length);
+      forceRow.classList.toggle('hidden', !plan || !plan.blocked);
+      if (plan) { forceText.textContent = plan.force; ok.textContent = plan.action; if (!plan.blocked) force.checked = false; }
+      enable();
+    }
+    async function run() {
+      if (busy || ok.disabled) return;
+      busy = true;
+      enable();
+      err.textContent = '';
+      let r;
+      try { r = await post('workspaces/cleanup', { path, force: force.checked }); } catch (e) { r = { ok: false, text: String((e && e.message) || e) }; }
+      busy = false;
+      if (closed) return;
+      if (!(r.ok && r.json && r.json.ok)) {
+        if (r.ok && r.json) paint(r.json); else { err.textContent = `Clean up failed: ${said(r)}`; enable(); }
+        if (plan && plan.blocked && !force.checked) force.focus();
+        return;
+      }
+      close();
+      if (CB.ws && typeof CB.ws.closeRemoved === 'function') CB.ws.closeRemoved(path);
+      try { if (typeof loadProjects === 'function') await loadProjects(); } catch { /* the next reload of the list drops it */ }
+      // the Board's data lists the folder too: read it again now, so the rail drops it at once
+      await poll();
+      if (CB.inventory && typeof CB.inventory.refresh === 'function') CB.inventory.refresh();
+      toast(dashutil.wsCleanDone(name, r.json), 5000);
+    }
+    force.addEventListener('change', enable);
+    ok.addEventListener('click', run);
+    cancel.addEventListener('click', close);
+    back.onclick = () => { if (!busy) close(); };
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); if (!busy) close(); } });
+    cancel.focus();
+    check();
   }
 
   // renderWsClean shows the top bar's Clean Up… while the workspace shown is a ticket's own (cleanable).
@@ -2516,10 +3280,14 @@
     const ws = CB.ws && CB.ws.active(), key = ws ? cleanable(ws.stack ? ws.stack.parent : ws.path) : '';
     b.classList.toggle('hidden', !key);
     if (!key) return;
-    b.title = `Clean Up ${key}: end its sessions and jobs, then ${tool()} clean removes its workspace; shows what goes and asks first`;
-    b.setAttribute('aria-label', `Clean Up ${key}…`);
+    b.title = `Clean up ${key}: end its sessions and jobs, then Clean up removes its workspace; shows what goes and asks first`;
+    b.setAttribute('aria-label', `Clean up ${key}…`);
   }
   CB.on('workspace', renderWsClean);
+  // the Board's items change: drawn once a frame while the Board shows, and when it shows again
+  // (CB.draws, perf r33)
+  const boardView = CB.draws ? CB.draws.surface('board', () => render(), { shown: () => view === BOARD && !el.classList.contains('hidden'), el }) : { mark: () => { if (view === BOARD) render(); } };
+  for (const ev of ['asks', 'inventory']) CB.on(ev, boardView.mark);
   CB.on('dashboard', renderWsClean);
 
   // ---- the Board's Clean up
@@ -2535,11 +3303,18 @@
     if (cleaning || away.length) {
       const tip = cleaning ? `Cleaning up ${cleaning.done} of ${cleaning.total}…` : `Cleaning up ${away.join(', ')}…`;
       return `<button class="tbtn bd-cleanup" disabled title="${h(tip)}" aria-label="Cleaning up">` +
-        `<span class="spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${cleaning ? `${cleaning.done}/${cleaning.total}` : away.length}</span></button>`;
+        `<span class="ld-spin"></span><span class="bd-label">Cleaning up</span><span class="bd-n">${cleaning ? `${cleaning.done}/${cleaning.total}` : away.length}</span></button>`;
     }
     const n = dashutil.cleanupCandidates(data, movesNow()).length, l = dashutil.cleanupLabel(n);
     return `<button class="tbtn bd-cleanup" data-act="cleanup"${n ? '' : ' disabled'} title="${h(l.tip)}" aria-label="${h(l.text)}">` +
       `${ICON_BROOM}<span class="bd-label">Clean up</span><span class="bd-n">${n}</span></button>`;
+  }
+
+  // cleanupGoesHTML is the Clean up dialog's What goes fold (CB.modal.details): what a cleanup removes,
+  // an icon a line, then what it leaves
+  function cleanupGoesHTML(goes, keeps) {
+    const html = `<ul class="cu-goes">${goes.map(([ic, words]) => `<li>${CB.icon ? CB.icon(ic, 14) : ''}<span>${h(words)}</span></li>`).join('')}</ul><div class="cu-keeps">${h(keeps)}</div>`;
+    return CB.modal && CB.modal.details ? CB.modal.details('What goes', 'terminals, space, worktrees, merged branches and more', html) : '';
   }
 
   // postLines posts a board action whose answer is a line of JSON per ticket, written as each lands
@@ -2581,9 +3356,11 @@
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const rowHTML = t => `<label class="cu-row" data-key="${h(t.key)}" data-state="checking"><input type="checkbox" class="cu-pick" checked>` +
       `<span class="cu-main"><span class="cu-head"><span class="cu-key">${h(t.key)}</span><span class="cu-title" title="${h(t.title || '')}">${h(t.title || '')}</span>` +
-      `<span class="cu-lane">${h(dashutil.cleanupLane(t))}</span></span><span class="cu-plan"><span class="spin"></span>Checking…</span></span></label>`;
+      `<span class="cu-lane">${h(dashutil.cleanupLane(t))}</span></span><span class="cu-plan"><span class="ld-spin"></span>Checking…</span></span></label>`;
     m.innerHTML = `<div class="form"><h2>Clean up finished tickets</h2><div class="dsub-note cu-what">${h(dashutil.cleanupWhat())}</div>
       <div class="cu-rows" tabindex="-1">${cands.map(rowHTML).join('')}</div>
+      ${cleanupGoesHTML(dashutil.cleanupGoes(), dashutil.CLEANUP_KEEPS)}
+      <div class="cu-job hidden"></div>
       <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok" disabled>Clean up</button></div></div>`;
     document.body.appendChild(m);
@@ -2607,7 +3384,7 @@
     // or why not
     const paint = (r, state, text, then = '') => {
       r.el.dataset.state = state;
-      $('.cu-plan', r.el).innerHTML = (state === 'checking' || state === 'running' ? '<span class="spin"></span>' : '') + h(text) +
+      $('.cu-plan', r.el).innerHTML = (state === 'checking' || state === 'running' ? '<span class="ld-spin"></span>' : '') + h(text) +
         (then ? ` <span class="cu-then">${h(then)}</span>` : '');
     };
     back.onclick = close;
@@ -2650,7 +3427,15 @@
       cancel.focus();
       err.textContent = '';
       render();
-      const turn = () => { const next = go.find(r => !r.done); if (next && !closed) paint(next, 'running', 'Cleaning up…'); };
+      // the run's own line: the spinner, which one of how many, the meter (load.js job)
+      const jobEl = $('.cu-job', m);
+      jobEl.classList.remove('hidden');
+      const job = CB.load.job(jobEl, { of: go.length });
+      const turn = () => {
+        const next = go.find(r => !r.done), done = go.length - go.filter(r => !r.done).length;
+        job.set({ what: `Cleaning up ${Math.min(done + 1, go.length)} of ${go.length}`, step: next ? next.t.key : '', n: done });
+        if (next && !closed) paint(next, 'running', 'Cleaning up…');
+      };
       turn();
       const got = [];
       const res = await postLines('tickets/cleanup', { keys: go.map(r => r.t.key) }, line => {
@@ -2667,6 +3452,8 @@
       }).catch(failed);
       running = false;
       cleaning = null;
+      job.end();
+      jobEl.classList.add('hidden');
       // no status: the answer broke off, or never came, and the server may go on; else it refused the
       // whole request, or answered every ticket it ran
       const lost = !res.ok && !res.status, left = go.filter(r => !r.done);
@@ -2729,28 +3516,32 @@
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const nt = dashutil.isNoTicket(t), space = (t.space && t.space.path) || '', aside = dashutil.reviewAside(t.review);
     const stranded = dashutil.strandedSessions(data, space).map(s => `<div class="dc-note warn">${h(strandedName(s))} keeps running in a deleted folder; quit it yourself</div>`).join('');
-    m.innerHTML = `<div class="form"><h2>${h(backLabel)} ${h(key)}</h2>${t.title ? `<div class="dc-title">${h(t.title)}</div>` : ''}
-      <div class="dsub-note dt-plan"></div>
-      <label>What <code>${h(tool())} clean ${h(key)} --reset</code> removes</label>
-      <div class="dc-out" tabindex="0"><span class="spin"></span>Running ${h(tool())} clean ${h(key)} --reset --dry-run…</div>
-      <label class="dc-ends-head hidden">What else of ${h(key)} goes with it</label>
-      <div class="dc-ends hidden" tabindex="0"></div>
+    m.innerHTML = `<div class="form"><h2>${h(backLabel)}</h2>
+      <div class="wm-cx dc-cx">
+        <div class="dc-goes">${CB.icon ? CB.icon('refresh', 14) : ''}<span><b>Resets it</b>: removes the workspace and its ticket branches, ends its sessions</span></div>
+        <div class="dc-ends hidden" tabindex="0" aria-label="What else of ${h(key)} goes with it"></div>
+      </div>
       <div class="dc-opts">
         <div class="dc-line dt-terms"></div>
         <label class="dc-check dt-stop hidden"><input type="checkbox" class="stop"><span class="dt-stop-label"></span></label>
         ${stranded}
         <div class="dc-note dt-origin hidden"></div>
         ${aside ? `<div class="dc-note">${h(aside)}</div>` : ''}
-        <label class="dc-check dc-force hidden"><input type="checkbox" class="force"><span>Force <span class="dc-note">discards what blocks it, after backing the uncommitted changes, untracked files and unpushed commits up to ${h(P.get().dirs.tickets)}/.backups</span></span></label>
+        <label class="dc-check dc-force hidden"><input type="checkbox" class="force"><span>Force: back up, then discard what blocks it <span class="dc-note">Backs up to ${h(P.get().dirs.tickets)}/.backups first</span></span></label>
       </div>
+      <details class="wm-disc dc-details"><summary>${CB.icon ? CB.icon('chevron-right', 12) : ''}<span>Details</span><span class="wm-disc-r">what going back removes</span></summary>
+        <div class="wm-disc-in"><div class="wm-hint dt-plan"></div><div class="dc-out" tabindex="0"><span class="ld-spin"></span>Checking what goes…</div></div></details>
       <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok" disabled>${h(backLabel)}</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
-    const [plan, out, terms, stopRow, stopLabel, stop, origin, forceRow, force, err, ok, cancel] =
-      ['.dt-plan', '.dc-out', '.dt-terms', '.dt-stop', '.dt-stop-label', '.stop', '.dt-origin', '.dc-force', '.force', '.err', '.btn.ok', '.btn.cancel'].map(s => $(s, m));
+    const [plan, out, terms, stopRow, stopLabel, stop, origin, forceRow, force, err, ok, cancel, details] =
+      ['.dt-plan', '.dc-out', '.dt-terms', '.dt-stop', '.dt-stop-label', '.stop', '.dt-origin', '.dc-force', '.force', '.err', '.btn.ok', '.btn.cancel', '.dc-details'].map(s => $(s, m));
+    // Force is a box of the list once something blocks the move, unticked, and Details opens itself then.
     let names = dashutil.killable(data, key, space), busy = dashutil.busyKillable(data, names), inSpace = [];
     let dry = false, blocked = false, toldBusy = false, retry = false, running = false, closed = false, halt = '', dryText = '';
+    CB.modal?.adopt(m, { size: 'm', icon: 'route', danger: true, sub: modalutil.contextLine(key, `now in ${P.statusLabel(t.status)}`, t.title),
+      reason: () => (!ok.disabled ? '' : !dry ? 'Checking what goes…' : blocked && !force.checked ? 'Fix what blocks it, or tick Force' : err.textContent.slice(0, 60)) });
     const mustStop = () => busy.length > 0 || toldBusy;
     const close = () => { closed = true; m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; keepFocus(opener); };
     const ready = () => {
@@ -2785,9 +3576,10 @@
       paintPlan(j.jira || null);
       blocked = /blocked by:/.test(step.output || '');
       forceRow.classList.toggle('hidden', !blocked);
+      if (blocked) details.open = true;
       const ends = list(j.belongings), endsBox = $('.dc-ends', m);
       endsBox.innerHTML = endsHTML(ends);
-      for (const el of [$('.dc-ends-head', m), endsBox]) el.classList.toggle('hidden', !ends.length);
+      endsBox.classList.toggle('hidden', !ends.length);
       origin.textContent = dashutil.originKept(step.output);
       origin.classList.toggle('hidden', !origin.textContent);
       err.textContent = halt || (blocked ? dashutil.todoProblem(key, { error: TODO_BLOCKED }) : '');
@@ -2826,7 +3618,7 @@
       err.textContent = '';
       for (const c of [stop, force]) c.disabled = true;
       out.classList.remove('bad');
-      out.innerHTML = `<span class="spin"></span>Sending ${h(key)} back to ${h(todo)}…`;
+      out.innerHTML = `<span class="ld-spin"></span>Sending ${h(key)} back to ${h(todo)}…`;
       const res = await post('tickets/todo', body).catch(failed);
       const k = res.json || {}, good = res.ok && k.ok === true, refusal = res.status === 409 ? k : null;
       running = false;
@@ -2846,7 +3638,7 @@
         return;
       }
       retry = true;
-      ok.textContent = 'Try Again';
+      ok.textContent = 'Try again';
       const again = dashutil.todoRetry(key, res);
       if (again.ran) {
         out.innerHTML = stepsHTML(k, res, key);
@@ -2914,6 +3706,55 @@
   const levelRow = kind => `<div class="dn-field"><label>${LEVELS[kind].label}</label><div class="dn-levels dn-${kind}" role="radiogroup" aria-label="${LEVELS[kind].name}">${
     stopButtons(kind, LEVELS[kind].stops, x => P.text(`ui.${kind}_${x}`))}</div></div>`;
 
+  // effortRow is the Effort row: the session's own effort, Default (the model's own) set apart, then the
+  // levels, the same switch as Plan and Review. effortField runs it and gives the group a value that
+  // reads and sets like a field's, a change event on each pick.
+  const effortRow = () => `<div class="dn-field"><label>Effort</label><div class="dn-levels dn-effort effort" role="radiogroup" aria-label="Effort">${
+    ['', ...dashutil.EFFORTS].map(x => `<button type="button" role="radio" data-effort="${x}" title="${x ? `The session thinks at ${x} effort` : "The model's own effort"}">${x === 'xhigh' ? 'X-high' : x ? capital(x) : 'Default'}</button>`).join('')}</div></div>`;
+  function effortField(group) {
+    const picker = stopPicker(group, 'effort', () => group.dispatchEvent(new Event('change', { bubbles: true })));
+    Object.defineProperty(group, 'value', { get: picker.value, set: picker.set, configurable: true });
+    return group;
+  }
+
+  // modelRow is the Model row: Default (claude's own model) set apart, then the aliases (dashutil.MODELS),
+  // then Other…, which shows a field for a full model name under the row. modelField runs it and gives
+  // the group a value that reads and sets like the old field's: an alias, '' for Default, the field's
+  // text for Other…; set to anything but an alias (a full name, an alias with [1m]) picks Other… with it.
+  // focus() goes to the stop picked, or into the field. An input event tells of each change.
+  const OTHER_MODEL = '~other';
+  const modelRow = () => `<div class="dn-field"><label>Model</label><div class="dn-levels dn-model" role="radiogroup" aria-label="Model">${
+    ['', ...dashutil.MODELS, OTHER_MODEL].map(x => `<button type="button" role="radio" data-model="${x}" title="${x === OTHER_MODEL ? 'A full model name, typed' : x ? `The session runs on ${x}` : "claude's own model"}">${
+      x === OTHER_MODEL ? 'Other…' : x ? capital(x) : 'Default'}</button>`).join('')}</div></div>` +
+    '<div class="dn-other hidden"><input class="dn-other-in" spellcheck="false" autocomplete="off" placeholder="full model name" aria-label="Full model name"></div>';
+  function modelField(group, other) {
+    const row = other.closest('.dn-other'), told = () => group.dispatchEvent(new Event('input', { bubbles: true }));
+    // the field comes in under the row, its neighbours easing down (CB.motion.enter), and leaves the same way
+    const show = on => {
+      if (on === !row.classList.contains('hidden')) return;
+      if (on) { row.classList.remove('hidden'); CB.motion.enter(row); return; }
+      other.value = '';
+      const ghost = row.cloneNode(true);
+      row.classList.add('hidden');
+      row.after(ghost);
+      ghost.classList.remove('hidden');
+      CB.motion.leave(ghost, () => ghost.remove());
+    };
+    const picker = stopPicker(group, 'model', to => { show(to === OTHER_MODEL); if (to === OTHER_MODEL) other.focus(); told(); });
+    other.addEventListener('input', told);
+    Object.defineProperty(group, 'value', {
+      get: () => (picker.value() === OTHER_MODEL ? other.value : picker.value()),
+      set: v => {
+        const to = String(v == null ? '' : v).trim(), known = !to || dashutil.MODELS.includes(to);
+        picker.set(known ? to : OTHER_MODEL);
+        if (known) { other.value = ''; row.classList.add('hidden'); } else { row.classList.remove('hidden'); other.value = to; }
+      },
+      configurable: true,
+    });
+    group.focus = () => (picker.value() === OTHER_MODEL ? other : group.querySelector('[tabindex="0"]')).focus();
+    return group;
+  }
+
   // PLANNER_TIPS say who drafts the plan, for the Planner row's stops; PLANNER_DEFAULTS what the effort
   // slider's default stop leaves each planner at.
   const PLANNER_TIPS = { session: 'The session drafts its plan itself', fable: 'A Fable subagent drafts the plan', codex: 'Codex drafts the plan, on the model its config names' };
@@ -2923,11 +3764,94 @@
   // beside it the planner's effort, a slider whose first stop, default, leaves the planner's own; its
   // current stop is named beside it.
   const plannerRow = () => `<div class="dn-field"><label>Planner</label><div class="dn-planner-row"><div class="dn-levels dn-planner" role="radiogroup" aria-label="Planner">${
-    stopButtons('planner', dashutil.PLANNERS, x => PLANNER_TIPS[x])}</div><span class="dn-pe"><input type="range" class="dn-pe-range" min="0" max="0" step="1" value="0" aria-label="Planner effort">` +
+    stopButtons('planner', dashutil.PLANNERS, x => PLANNER_TIPS[x])}</div><span class="dn-pe"><span class="dn-pe-label">effort</span><input type="range" class="dn-pe-range" min="0" max="0" step="1" value="0" aria-label="Planner effort">` +
     '<span class="dn-pe-name" aria-hidden="true">default</span></span></div></div>';
 
   // planRows are the plan options' rows, Planner then Plan, which go just above Review.
   const planRows = () => plannerRow() + levelRow('plan');
+
+  // startRows are the start's choices past the efforts (FB01): the repos as chips, the QA env (only
+  // those that exist), claude's permissions, and what Start creates.
+  const startRows = () => `<div class="dn-start">
+      <label>Repos <span class="dn-sub">none picked: research picks them</span></label><div class="ns-chips ns-repos" role="group" aria-label="Repos"><span class="dn-hint">Listing the clones…</span></div>
+      <label class="ns-qa-label">Test on</label><div class="ns-chips ns-qa" role="radiogroup" aria-label="Test on"></div>
+      <label>Permissions</label><div class="ns-chips ns-perm" role="radiogroup" aria-label="Permissions"><button type="button" class="ns-chip" data-v="default" aria-pressed="false" title="claude asks before edits and commands">Ask</button><button type="button" class="ns-chip" data-v="auto" aria-pressed="true" title="claude decides what needs asking">Auto</button></div>
+      <div class="ns-consequence"></div></div>`;
+
+  // startPicker runs startRows in m: value() is {repos, qaEnv, permissionMode}; consequence(key)
+  // words what Start creates for key.
+  function startPicker(m, onPick = () => {}) {
+    const reposBox = $('.ns-repos', m), qaBox = $('.ns-qa', m), permBox = $('.ns-perm', m), cons = $('.ns-consequence', m);
+    const picked = new Set();
+    const cu = typeof crewutil !== 'undefined' ? crewutil : null;
+    const p = P.get(), choices = cu ? cu.qaEnvChoices({ sandbox: P.feature('ticketTool'), devEnv: P.feature('devEnv') && p.devEnv ? p.devEnv.name || '' : '' }) : [];
+    let qaEnv = '', mode = dashutil.permissionPick(''), modePicked = false;
+    qaBox.innerHTML = choices.map(c => `<button type="button" class="ns-chip" data-v="${h(c.id)}" aria-pressed="false">${h(c.label)}</button>`).join('');
+    for (const el of [qaBox, $('.ns-qa-label', m)]) el.classList.toggle('hidden', !choices.length);
+    const press = (box, v) => { for (const b of box.querySelectorAll('.ns-chip')) b.setAttribute('aria-pressed', String(b.dataset.v === v)); };
+    qaBox.addEventListener('click', e => { const b = e.target.closest('.ns-chip'); if (!b) return; qaEnv = qaEnv === b.dataset.v ? '' : b.dataset.v; press(qaBox, qaEnv); onPick(); });
+    permBox.addEventListener('click', e => { const b = e.target.closest('.ns-chip'); if (!b) return; mode = b.dataset.v; modePicked = true; press(permBox, mode); onPick(); });
+    // Permissions preselect Settings' ticket_defaults.permission_mode once read, Auto while unset,
+    // unless a chip was picked meanwhile
+    press(permBox, mode);
+    fetch('/api/settings').then(r => (r.ok ? r.json() : null)).catch(() => null).then(j => {
+      const row = j && list(j.settings).find(r => r && r.key === 'ticket_defaults');
+      if (!m.isConnected || modePicked || !row) return;
+      mode = dashutil.permissionPick(row.value && row.value.permission_mode);
+      press(permBox, mode);
+      onPick();
+    });
+    // The Repos row is one stop for Tab (the chip last focused): ←/→, Home and End move along it. It
+    // shows the repos picked last and "More…" for the rest (dashutil.repoRow).
+    const LAST_PICKED = 'newSession.reposPicked';
+    let names = [], allRepos = false;
+    const chips = () => [...reposBox.querySelectorAll('.ns-chip')];
+    const drawRepos = focus => {
+      const row = dashutil.repoRow(names, { picked: [...picked], lastPicked: store.get(LAST_PICKED, {}), open: allRepos });
+      reposBox.innerHTML = row.shown.map(n => `<button type="button" class="ns-chip" data-v="${h(n)}" aria-pressed="${picked.has(n)}" tabindex="-1">${h(n)}${picked.has(n) ? ' ✓' : ''}</button>`).join('')
+        + (row.more ? `<button type="button" class="ns-chip ns-more" data-more aria-expanded="false" tabindex="-1" title="Show the other ${row.more} repo${row.more === 1 ? '' : 's'}">More… <span class="dn-sub">${row.more}</span></button>` : '');
+      const at = (focus != null && chips().find(b => b.dataset.v === focus)) || chips()[0];
+      if (at) { at.tabIndex = 0; if (focus != null) at.focus(); }
+    };
+    reposBox.addEventListener('keydown', e => {
+      const all = chips(), i = all.indexOf(document.activeElement), to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+      if (i < 0 || to == null || !all[to]) return;
+      e.preventDefault();
+      all[i].tabIndex = -1; all[to].tabIndex = 0; all[to].focus();
+    });
+    reposBox.addEventListener('click', e => {
+      const b = e.target.closest('.ns-chip');
+      if (!b) return;
+      if ('more' in b.dataset) { const had = new Set(chips().map(x => x.dataset.v)); allRepos = true; drawRepos(names.find(n => !had.has(n)) || ''); return; }
+      for (const x of chips()) x.tabIndex = x === b ? 0 : -1;
+      if (!picked.has(b.dataset.v)) store.set(LAST_PICKED, { ...store.get(LAST_PICKED, {}), [b.dataset.v]: Date.now() });
+      if (picked.has(b.dataset.v)) picked.delete(b.dataset.v); else picked.add(b.dataset.v);
+      b.setAttribute('aria-pressed', String(picked.has(b.dataset.v)));
+      b.textContent = b.dataset.v + (picked.has(b.dataset.v) ? ' ✓' : '');
+      const sub = reposBox.previousElementSibling && reposBox.previousElementSibling.querySelector('.dn-sub');
+      if (sub) sub.textContent = picked.size ? `${picked.size} picked` : 'none picked: research picks them';
+      onPick();
+    });
+    fetch('/api/taskspaces/repos').then(r => (r.ok ? r.json() : { repos: [] })).catch(() => ({ repos: [] })).then(j => {
+      if (!m.isConnected) return;
+      names = list(j && j.repos).filter(x => typeof x === 'string');
+      if (kept) return;
+      if (names.length) drawRepos(); else reposBox.innerHTML = '<span class="dn-hint">No clones listed: research picks the repos</span>';
+    });
+    // the mode goes only once a chip is picked: a start on Settings' mode leaves it to the server, so
+    // that the session resumes on Settings' mode as it is then, and a picked one for its whole life
+    const value = () => ({ repos: [...picked], qaEnv, permissionMode: modePicked ? mode : '' });
+    let kept = null; // the repos of a workspace that stands already: the start keeps them, and creates nothing
+    const consequence = (key, stopAfter = '') => (key && cu ? cu.startConsequence({ key, spaces: p.dirs.spaces, repos: kept || [...picked], branch: dashutil.branchOf ? dashutil.branchOf(key) : '', qaEnv, stopAfter, exists: !!kept }) : '');
+    const paint = key => { cons.textContent = consequence(key); };
+    const keep = repos => {
+      kept = list(repos);
+      const label = reposBox.previousElementSibling;
+      if (label) label.innerHTML = `Repos <span class="dn-sub">the workspace keeps ${kept.length ? 'its own' : 'what it has'}</span>`;
+      reposBox.innerHTML = kept.length ? kept.map(n => `<span class="ns-chip ns-kept" aria-pressed="true">${h(n)}</span>`).join('') : '<span class="dn-hint">As they stand in the workspace</span>';
+    };
+    return { value, consequence, paint, keep };
+  }
 
   // stopPicker runs a group of stops (a level row's, the Planner's), each data-<kind> its value: a click
   // picks a stop, the arrow keys move along the stops and Home and End to the ends, the stop picked the
@@ -3017,6 +3941,25 @@
   // written: its title, criteria and guidance shown read-only, its options filled in when fill names
   // none, and Start starting its session as the Jira ticket side does. Without a ticket tool the
   // dialog has the Jira ticket side alone.
+  // optionsFold keeps a session dialog's Options fold (.dn-options): its line shows the values inside
+  // (read: name → value), so nothing is hidden blind, and it opens itself once one of them is off its
+  // default. It returns the repaint, which the dialog runs as its options change.
+  const OPTION_DEFAULTS = ['', 'auto', 'default', 'session'];
+  function optionsFold(m, read) {
+    const d = $('.dn-options', m), line = $('.wm-disc-r', d);
+    const words = k => k.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, c => c.toUpperCase());
+    const shown = v => (v == null || v === '' ? 'default' : String(v));
+    const paint = () => {
+      const now = Object.entries(read()).filter(([, v]) => typeof v !== 'object' || v == null);
+      line.textContent = now.map(([k, v]) => `${words(k)} ${shown(v)}`).join(' · ');
+      if (now.some(([, v]) => !OPTION_DEFAULTS.includes(String(v == null ? '' : v)))) d.open = true;
+    };
+    d.addEventListener('input', paint);
+    d.addEventListener('change', paint);
+    paint();
+    return paint;
+  }
+
   function newTicketSession(prefill = '', fill = null) {
     closeHelp();
     document.querySelector('.modal.dash-new')?.remove();
@@ -3025,7 +3968,7 @@
     m.className = 'modal dash-new';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const sides = newModes();
-    m.innerHTML = `<div class="form"><h2>New Ticket Session</h2>
+    m.innerHTML = `<div class="form"><h2>New ticket workspace</h2>
       <div class="dn-mode${sides.length > 1 ? '' : ' hidden'}" role="radiogroup" aria-label="What the session works on">${sides.map(([id, label, tip]) => `<button type="button" role="radio" data-mode="${id}" title="${h(tip)}">${label}</button>`).join('')}</div>
       <div class="dn-part" data-part="jira">
         <label>Ticket</label><input class="tk" spellcheck="false" autocomplete="off" placeholder="${h(P.get().examples.issueKey)} or a Jira link" aria-label="Ticket">
@@ -3040,36 +3983,44 @@
         <label>Guidance <span class="dn-sub">optional</span></label>
         <textarea class="nt-guide" rows="3" spellcheck="false" placeholder="Context, constraints, where to look: the ticket session weighs it as it would a ticket's text" aria-label="Guidance"></textarea>
       </div>
-      <div class="dn-row">
-        <div class="dn-field"><label>Model</label><input class="model" spellcheck="false" autocomplete="off" placeholder="default" list="dnModels" aria-label="Model"></div>
-        <div class="dn-field"><label>Effort</label><select class="effort" aria-label="Effort"><option value="">default</option>${dashutil.EFFORTS.map(x => `<option>${x}</option>`).join('')}</select></div>
-      </div>
+      <div class="dn-part" data-part="jira"><label>Instructions <span class="dn-sub">optional</span></label><textarea class="extra" rows="3" spellcheck="false" placeholder="Added to the prompt after the ticket" aria-label="Extra instructions"></textarea></div>
+      ${startRows()}
+      <details class="wm-disc dn-options"><summary>${CB.icon ? CB.icon('chevron-right', 12) : ''}<span>Options</span><span class="wm-disc-r"></span></summary><div class="wm-disc-in">
+      ${modelRow()}
+      ${effortRow()}
       <div class="dn-modelwarn hidden"></div>
       ${planRows()}
       ${levelRow('review')}
-      <div class="dn-part" data-part="jira"><label>Extra instructions</label><textarea class="extra" rows="4" spellcheck="false" placeholder="Optional; added to the prompt after the ticket key" aria-label="Extra instructions"></textarea></div>
+      </div></details>
       <div class="dn-part" data-part="local"><label class="ds-check"><input type="checkbox" class="nt-start" checked><span>Start a session now <span class="ds-note"></span></span></label></div>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Start Session</button></div></div>
-      <datalist id="dnModels">${dashutil.MODELS.map(x => `<option value="${x}">`).join('')}</datalist>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn research" title="Researches and writes the plan, then stops">Research only</button><button class="btn primary ok">Start</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
-    const [tk, model, effort, extra, hint, modelWarn, err, ok] = ['.tk', '.model', '.effort', '.extra', '.tk-hint', '.dn-modelwarn', '.err', '.ok'].map(s => $(s, m));
+    const [tk, model, effort, extra, hint, modelWarn, err, ok] = ['.tk', '.dn-model', '.effort', '.extra', '.tk-hint', '.dn-modelwarn', '.err', '.ok'].map(s => $(s, m));
+    modelField(model, $('.dn-other-in', m));
+    effortField(effort);
     const [ntTitle, ntHint, ntAcs, ntBox, ntPreview, ntGuide, ntStart, ntNote] = ['.nt-title', '.nt-hint', '.nt-acs', '.nt-acs-box', '.nt-preview', '.nt-guide', '.nt-start', '.ds-note'].map(s => $(s, m));
     for (const [box, kind] of [[ntGuide, 'guidance'], [extra, 'instructions']]) CB.attach?.textarea(box, { kind });
     const modes = $('.dn-mode', m);
     const review = reviewPicker(m, () => update()), plan = planPicker(m, () => update());
-    const options = () => ({ review: review.value(), ...plan.value() });
+    const crew = startPicker(m, () => update());
+    let stopAfter = '';
+    const options = () => ({ review: review.value(), ...plan.value(), ...crew.value(), stopAfter });
+    const fold = optionsFold(m, () => ({ model: model.value.trim(), effort: effort.value, review: review.value(), ...plan.value() }));
+    $('.btn.research', m).onclick = () => { stopAfter = 'research'; submit(); stopAfter = ''; };
     // item is the no-ticket item of the board to start, whose brief the No ticket side shows
     const item = dashutil.isNoTicketKey(prefill) && ticket(prefill) && sides.some(([id]) => id === 'local') ? prefill : '';
     let mode = item ? 'local' : fill && fill.mode ? (fill.mode === 'local' ? 'local' : 'jira') : !prefill && store.get('board.newMode', 'jira') === 'local' ? 'local' : 'jira';
     if (!sides.some(([id]) => id === mode)) mode = 'jira';
+    // cont is the ticket's workspace that stands (continuing): the dialog continues it, the Continue dress
+    let cont = null;
     let conflict = null; // {key, name, detail} of a dead session a Start ran into (409)
     let dead = null;     // the dead session Start replaces, for the key typed
     let preset = { model: '', effort: '', ...options() }; // the options a no-ticket item's brief filled in
     const dirty = () => tk.value.trim() !== String(prefill || '').trim() || model.value.trim() !== preset.model || effort.value !== preset.effort ||
-      Object.entries(options()).some(([k, v]) => v !== preset[k]) || !!extra.value.trim() || (!item && (!!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim()));
-    const close = () => { m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; };
+      Object.entries(options()).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(preset[k])) || !!extra.value.trim() || (!item && (!!ntTitle.value.trim() || !!ntAcs.value.trim() || !!ntGuide.value.trim()));
+    const close = () => { m.remove(); if (!document.querySelector('.modal')) back.classList.add('hidden'); back.onclick = null; giveBack(opener); };
     const cancel = () => { close(); keepFocus(opener); };
     // dismiss is a click outside or Esc, which could be a slip: it asks before dropping what was typed.
     let asking = false;
@@ -3086,15 +4037,17 @@
     // startKey is the ticket Start starts: the item on its No ticket side, else the key typed.
     const startKey = () => (item && mode === 'local' ? item : dashutil.parseTicketKey(tk.value));
     const update = () => {
+      fold();
       const key = startKey();
       dead = key ? dashutil.deadPane(data, key) || (conflict && conflict.key === key ? conflict : null) : null;
       hint.innerHTML = ticketHint(key, extra.value, dead, options());
+      crew.paint(key);
       const criteria = dashutil.criteriaLines(ntAcs.value);
       ntHint.innerHTML = item ? ticketHint(item, '', dead, options()) : localHint(ntTitle.value, ntStart.checked, options());
       ntPreview.innerHTML = criteriaPreview(criteria);
       ntBox.classList.toggle('hidden', !criteria.length);
       ntNote.textContent = ntStart.checked ? '' : `it waits in ${P.laneName(TODO)} until you start it`;
-      ok.textContent = mode === 'local' && !item ? (ntStart.checked ? 'Start Session' : `Add to ${P.laneName(TODO)}`) : dead ? 'Replace Session' : 'Start Session';
+      ok.textContent = mode === 'local' && !item ? (ntStart.checked ? 'Start' : `Add to ${P.laneName(TODO)}`) : dead ? 'Replace session' : cont ? 'Start session' : 'Start';
     };
     const warnModel = () => {
       const note = dashutil.modelNote(model.value);
@@ -3148,7 +4101,7 @@
       }
       ok.disabled = true;
       try {
-        const res = await startLocal(dashutil.localRequest(fields));
+        const res = await startLocal({ ...dashutil.localRequest(fields), ...dashutil.startFields(fields) });
         close();
         localCreated(res, fields.start);
         if (!res.started) keepFocus(opener);
@@ -3172,7 +4125,7 @@
       if (!key) { err.textContent = `Enter a ticket key such as ${P.get().examples.issueKey}, or a Jira link`; tk.focus(); return; }
       if (mdl && !dashutil.validModel(mdl)) { err.textContent = 'A model is an alias such as opus, or a full model name'; model.focus(); return; }
       const t = ticket(key), replace = !!dead;
-      const lane = fill && fill.lane && key === prefill && t ? fill.lane : dashutil.launchLane(t);
+      const lane = dashutil.launchLane(t);
       ok.disabled = true;
       keepTitles(key, summaryOf(key));
       try {
@@ -3186,8 +4139,7 @@
         }
         close();
         showStarted(key, res, replace);
-        // a no-ticket item waiting in the to-do lane or Parked leaves it once its session runs, for the
-        // lane it was dropped on
+        // a no-ticket item waiting in the to-do lane or Parked leaves it once its session runs (launchLane)
         if (lane && !res.existing && t.status !== lane) moveTo(key, lane);
       } catch (e) {
         err.textContent = e.message;
@@ -3214,8 +4166,19 @@
       ntStart.closest('.ds-check').classList.add('hidden');
     }
     setMode(mode);
+    // a ticket of the board whose workspace stands continues it: titled for its step, its repos kept, no
+    // side to switch to, the key as it is, Start session one Enter away (D-flowsB-7)
+    cont = !item && !fill && prefill ? continuing(dashutil.parseTicketKey(prefill)) : null;
+    if (cont) {
+      $('h2', m).textContent = cont.title;
+      m.dataset.cont = '1';
+      crew.keep(cont.repos);
+      modes.classList.add('hidden');
+      tk.readOnly = true;
+      update();
+    }
     warnModel();
-    (item ? ok : mode === 'local' ? ntTitle : tk).focus();
+    (item || cont ? ok : mode === 'local' ? ntTitle : tk).focus();
     const optsGiven = !!(fill && (fill.model || fill.effort || fill.review || fill.plan || fill.planner || fill.plannerEffort));
     if (dashutil.isNoTicketKey(prefill) && (item || !optsGiven)) fillFromBrief();
 
@@ -3250,7 +4213,7 @@
   // ended outside Workbench. A no-ticket item the board lacks has no brief to work from, maybe. Its
   // tip is the first message, with the options picked ({review, plan, planner, plannerEffort}).
   function ticketHint(key, extra, dead, opts = {}) {
-    if (!key) return `Paste a key such as ${h(P.get().examples.issueKey)}, or a Jira link`;
+    if (!key) return '';
     const t = data && tickets().find(x => x.key === key);
     const g = data && dashutil.groupByTicket(data).find(x => x.key === key && x.state);
     const ours = g && g.sessions.some(s => dashutil.ownsTicket(s, key) && !s.tmux.dead);
@@ -3266,7 +4229,7 @@
     else if (ended && dashutil.resumableOutside(ended)) note = `The last session of ${h(key)} ended; Start begins a new conversation, Resume on its card continues that one.`;
     else if (nt && data && !t) note = `${h(key)} is not on the board. The session works from its brief, <code>${h(briefPath(key))}</code>; No ticket makes a new item with one.`;
     const title = t && t.title ? `<div class="dn-title">${h(t.title)}${nt ? ' ' + ntChip(key) : ''}</div>` : nt ? `<div class="dn-title">${ntChip(key)}</div>` : '';
-    return `Runs <code title="${h(dashutil.ticketPrompt(key, extra, opts))}">${h(P.opLabel('ticket', key))}</code>${extra.trim() ? ' and your instructions' : ''} in a new tmux session, <code>${h(key)}-<i>n</i></code>` +
+    return `<span title="${h(dashutil.ticketPrompt(key, extra, opts))}">Starts ${h(key)}'s agent in a terminal of its own${extra.trim() ? ', with your instructions' : ''}</span>` +
       title + (note ? `<div class="dn-warn">${note}</div>` : '');
   }
 
@@ -3275,7 +4238,7 @@
   function localHint(title, start, opts = {}) {
     if (!title.trim()) return 'Work with no Jira issue: its brief, made of what you type here, stands in for one, and its card goes through the board like a ticket\'s';
     const key = dashutil.noTicketKey(title, dashutil.boardKeys(data), translit);
-    const then = start ? `then runs <code title="${h(dashutil.ticketPrompt(key, '', opts))}">${h(P.opLabel('ticket', key))}</code> in a new tmux session, <code>${h(key)}-<i>n</i></code>` : `and puts it in ${h(P.laneName(TODO))}`;
+    const then = start ? `<span title="${h(dashutil.ticketPrompt(key, '', opts))}">then starts its agent in a terminal of its own</span>` : `and puts it in ${h(P.laneName(TODO))}`;
     return `Creates <code title="The key is made of the title; -2, -3… are added while one is taken">${h(key)}</code> with its brief, <code>${h(briefPath(key))}</code>, ${then}`;
   }
 
@@ -3302,7 +4265,7 @@
     if (model) body.model = model;
     if (effort) body.effort = effort;
     if (opts.review && opts.review !== 'auto') body.review = opts.review;
-    Object.assign(body, dashutil.planFields(opts));
+    Object.assign(body, dashutil.planFields(opts), dashutil.startFields(opts));
     if (extra) body.extra = extra;
     if (replace) body.replace = true;
     const res = await fetch('/api/sessions/ticket?' + new URLSearchParams(body), {
@@ -3372,7 +4335,7 @@
       reveals.delete(key);
       if (!t) continue;
       reveal('t:' + key);
-      if (collapsed.delete(dashutil.ticketLane(t))) store.set('board.collapsed', [...collapsed]);
+      unfoldLane(dashutil.ticketLane(t));
       flashes.set('t:' + key, now + FLASH);
       setTimeout(render, FLASH + 50);
       setTimeout(() => { const c = secsEl && secsEl.querySelector(`.bcard[data-id="${CSS.escape('t:' + key)}"]`); if (c) bringIntoView(c); }, 0);
@@ -3408,17 +4371,18 @@
     if (isShown() && lost() && !document.querySelector('.modal')) focusBoard(prefer);
   }
 
-  // cover makes what the board covers (the top bar and the main area) inert while it shows, so that
-  // neither Tab nor a script can put the keyboard in an editor or terminal nobody sees.
+  // cover makes what the board covers (the workspace header and the main area, never the top bar
+  // whose tabs, search and gear stay in use) inert while it shows, so that neither Tab nor a script
+  // can put the keyboard in an editor or terminal nobody sees.
   function cover(on) {
-    for (const n of [$('#topbar'), $('#main')]) if (n) n.inert = on;
+    for (const n of [$('#wshead'), $('#main')]) if (n) n.inert = on;
   }
 
   // ---- show, hide, wiring
 
   // viewBox is the scrolling box of the view shown: the Board's sections, or the host of Today or the
   // Queue.
-  const viewBox = () => ({ [BOARD]: reviewing() ? rbEl : secsEl, [TODAY]: todayEl, [QUEUE]: queueEl })[view];
+  const viewBox = () => ({ [BOARD]: reviewing() ? rbEl : secsEl, [QUEUE]: queueEl })[view] || null;
 
   // scrollKey names the scroll kept of the view shown, the Board's in each of its modes.
   const scrollKey = () => (reviewing() ? BOARD + '.' + REVIEW_MODE : view);
@@ -3458,7 +4422,21 @@
   }
 
   let showOnProfile = false; // a show asked before the profile was in
-  CB.on('profile', () => { if (showOnProfile) { showOnProfile = false; show(); } });
+  CB.on('profile', () => { if (showOnProfile) { showOnProfile = false; show(); } else modeFollows(); });
+  // modeFollows keeps the Board on its mode as GitHub turns on or off after boot: the Review mode
+  // picked before (board.mode) comes back once GitHub is on, and goes as it goes off, drawn and told
+  // as a switch of modes is (setBoardMode); the mode switch shows with GitHub.
+  function modeFollows() {
+    if (!tabsEl) return;
+    const shown = !rbEl.classList.contains('hidden');
+    if (shown === reviewing()) { syncView(); return; }
+    if (ours()) hideMenu();
+    switching = true;
+    try { syncView(); render(true); } finally { switching = false; }
+    if (!el.classList.contains('hidden')) tellView();
+  }
+  // a top tab can cover the Board without hiding it: its hover card goes with it
+  CB.on('tab', closeHoverCards);
 
   // hide lets go of the keyboard too: the board owns its keys, so focus left in it would keep every
   // app shortcut away. Hidden views lose their scroll positions, so they are kept for show.
@@ -3467,6 +4445,7 @@
     if (el.classList.contains('hidden')) return;
     keepScroll();
     if (ours()) hideMenu();
+    closeHoverCards();
     el.classList.add('hidden');
     cover(false);
     if (el.contains(document.activeElement)) document.activeElement.blur();
@@ -3475,6 +4454,7 @@
   el.tabIndex = -1;
   el.setAttribute('data-own-keys', ''); // app shortcuts would act on the hidden editor
   el.addEventListener('click', e => {
+    if (e.target.closest('[data-pa="retry"]')) { retry(); return; }
     const b = e.target.closest('[data-act]');
     if (b && el.contains(b)) { if (ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b.dataset, b); return; }
     if (e.target.closest('a')) return;
@@ -3493,8 +4473,45 @@
     const c = e.target.classList && e.target.classList.contains('bcard') ? e.target : null;
     if (c && e.key === 'Enter') { e.preventDefault(); openCard(c.dataset.id); }
     else if (c && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); openMenu(c.dataset.id, $('.bc-more', c).getBoundingClientRect()); }
+    else if (c && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && cardArrow(c, e.key)) e.preventDefault();
   });
-  el.addEventListener('scroll', () => { if (ours()) hideMenu(); }, true); // the menu would float away from its card
+
+  // cardArrow moves the keyboard between the Board's cards (Z5-11): ↑ and ↓ to the card above and
+  // below in its column, through every epic's cell of it; ← and → to the nearest card, by height, of
+  // the next column that shows one. It answers whether the key was one of them.
+  function cardArrow(c, key) {
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) return false;
+    const cell = c.closest('.ep-col');
+    if (!cell || !secsEl || !secsEl.contains(cell)) return false;
+    const shown = lane => [...secsEl.querySelectorAll(`.ep-col[data-lane="${CSS.escape(lane)}"]:not(.folded) .bcard`)].filter(k => k.getClientRects().length);
+    let to = null;
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const all = shown(cell.dataset.lane), i = all.indexOf(c);
+      to = all[i + (key === 'ArrowDown' ? 1 : -1)] || null;
+    } else {
+      const order = [...new Set([...secsEl.querySelectorAll('.ep-col')].map(k => k.dataset.lane))], step = key === 'ArrowRight' ? 1 : -1;
+      const mid = r => r.top + r.height / 2, here = mid(c.getBoundingClientRect());
+      for (let i = order.indexOf(cell.dataset.lane) + step; i >= 0 && i < order.length && !to; i += step) {
+        const all = shown(order[i]);
+        if (all.length) to = all.reduce((best, k) => (Math.abs(mid(k.getBoundingClientRect()) - here) < Math.abs(mid(best.getBoundingClientRect()) - here) ? k : best));
+      }
+    }
+    if (!to) return true;
+    to.focus({ preventScroll: true });
+    bringIntoView(to);
+    return true;
+  }
+  el.addEventListener('scroll', e => { if (ours()) hideMenu(); if (e.target === secsEl) syncEdges(); }, true); // the menu would float away from its card
+  // A card the keyboard lands on comes whole into view, clear of the board's edges (walkthrough #8: Tab
+  // from the lane heads left To Do's first card half under the rail); the frame around the board
+  // never keeps a sideways scroll the focus gave it.
+  el.addEventListener('focusin', e => {
+    const c = e.target.classList && e.target.classList.contains('bcard') ? e.target : null;
+    if (!c || !secsEl || !secsEl.contains(c)) return;
+    for (const n of [el, $('.board', el)]) if (n && n.scrollLeft) n.scrollLeft = 0;
+    bringIntoView(c);
+  });
+  window.addEventListener('resize', () => syncEdges());
   // Focus leaving to nothing (a click on a tab of the workspace strip, whose mousedown shows the
   // board and then blurs it) comes back once the click is done with it.
   el.addEventListener('focusout', e => { if (!e.relatedTarget) { const from = e.target; setTimeout(() => keepFocus(from), 0); } });
@@ -3503,11 +4520,31 @@
   // boot: its shortcuts would act on the hidden editor. Chords still run, open dialogs keep their
   // keys, the right panel beside the board keeps its own (app.js's inRightPanel), Esc still closes
   // an open menu, and a key typed on the page brings the keyboard back.
+  // escapeOffBoard takes Esc typed while the focus is off the board (the page, the top bar): it closes
+  // what the board has open (details, a session, a filter), and with nothing to close goes back to the
+  // workspace the board was opened over, as Esc does on every other top view.
+  function escapeOffBoard(e) {
+    if (e.key !== 'Escape' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || typing(e.target)) return false;
+    const back = CB.shell && CB.shell.tabs && CB.shell.tabs.back;
+    if (dr) closeDrawer();
+    else if (sp) closeSession();
+    else if (view === BOARD && !reviewing() && narrowed()) showEvery();
+    else if (!back || !back()) return false;
+    e.preventDefault();
+    return true;
+  }
+  // shellGroupKey: an arrow, Home or End on a tab or radio outside the board (the top tabs above it)
+  // is that group's to move along (shell.js, seg.js), not the board's
+  const shellGroupKey = e => /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key) && !el.contains(e.target) && !!(e.target.closest && e.target.closest('[role="tab"], [role="radio"]'));
   addEventListener('keydown', e => {
-    if (!isShown() || ownsKeys(e.target) || inRightPanel(e.target) || document.querySelector('.modal')) return;
+    if (!isShown() || inRightPanel(e.target) || document.querySelector('.modal')) return;
+    if (tabviewShown()) { if (viewKey(e) || askKey(e)) e.stopImmediatePropagation(); return; }
+    if (ownsKeys(e.target) || shellGroupKey(e)) return;
     if (e.key === 'Escape' && menuShown()) return;
     if (CB.chords.some(c => { try { return c.match(e); } catch { return false; } })) return;
     e.stopImmediatePropagation();
+    if (escapeOffBoard(e)) return;
+    if (viewKey(e) || askKey(e)) return;
     if (lost()) focusBoard();
   }, true);
   el.addEventListener('mousedown', () => { pointerDown = true; });
@@ -3525,23 +4562,23 @@
   const TODO_WAIT = 20000; // a started to-do card waits this long for its session to reach the board
   const TITLE_KEEP = 864e5; // a started to-do issue's summary stands in for the ledger's title this long at most
   const ICON_OPEN = '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v4h-9v-9h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const COPY_WAIT = 3000; // ms Copy Ticket waits for what it has yet to read: well within a click's user activation
+  const COPY_WAIT = 3000; // ms Copy ticket waits for what it has yet to read: well within a click's user activation
   const ICON_COPY = '<svg class="dd-copy-ic" viewBox="0 0 16 16" width="13" height="13"><rect x="5.5" y="5.5" width="8" height="8" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M10.5 3.5v-.7c0-.7-.6-1.3-1.3-1.3H3.8c-.7 0-1.3.6-1.3 1.3v5.4c0 .7.6 1.3 1.3 1.3h.7" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
   const typeSVG = body => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   // Jira's issue type icons, and a brief's for a no-ticket item
   const ICON_TYPE = {
-    story: typeSVG('<path d="M4.25 2.25h7.5v11.5L8 11.1l-3.75 2.65z" stroke="#7FB13B"/>'),
-    bug: typeSVG('<g stroke="#F15B50" stroke-width="1.4"><ellipse cx="8" cy="9.4" rx="3.3" ry="3.9"/><path d="M5.9 6.1a2.2 2.2 0 014.2 0M8 6.6v6.6M4.7 9.2H2.4M13.6 9.2h-2.3M5 12.3l-1.8 1.2M11 12.3l1.8 1.2M5.3 6.9L3.6 5.6M10.7 6.9l1.7-1.3"/></g>'),
-    task: typeSVG('<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" stroke="#4C8DF6"/><path d="M5.2 8.1l1.9 1.9 3.7-4" stroke="#4C8DF6"/>'),
-    subtask: typeSVG('<rect x="1.75" y="1.75" width="7" height="7" rx="1.75" stroke="#4C8DF6"/><rect x="7.25" y="7.25" width="7" height="7" rx="1.75" stroke="#4C8DF6"/>'),
-    epic: typeSVG('<path d="M9.1 1.9L4 9.1h4.1l-1.2 5L12 6.9H7.9z" stroke="#A57FE8" stroke-width="1.4"/>'),
-    nt: typeSVG('<path d="M4 1.9h5.3l2.9 2.9v9.3H4z" stroke="#2AACB8" stroke-width="1.4"/><path d="M9.1 2.1v2.9h2.9M6.2 8.2h3.8M6.2 10.9h3.8" stroke="#2AACB8" stroke-width="1.4"/>'),
-    '': typeSVG('<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" stroke="#868A91"/><circle cx="8" cy="8" r="1.6" fill="#868A91" stroke="none"/>'),
+    story: typeSVG('<path d="M4.25 2.25h7.5v11.5L8 11.1l-3.75 2.65z" stroke="currentColor"/>'),
+    bug: typeSVG('<g stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="9.4" rx="3.3" ry="3.9"/><path d="M5.9 6.1a2.2 2.2 0 014.2 0M8 6.6v6.6M4.7 9.2H2.4M13.6 9.2h-2.3M5 12.3l-1.8 1.2M11 12.3l1.8 1.2M5.3 6.9L3.6 5.6M10.7 6.9l1.7-1.3"/></g>'),
+    task: typeSVG('<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" stroke="currentColor"/><path d="M5.2 8.1l1.9 1.9 3.7-4" stroke="currentColor"/>'),
+    subtask: typeSVG('<rect x="1.75" y="1.75" width="7" height="7" rx="1.75" stroke="currentColor"/><rect x="7.25" y="7.25" width="7" height="7" rx="1.75" stroke="currentColor"/>'),
+    epic: typeSVG('<path d="M9.1 1.9L4 9.1h4.1l-1.2 5L12 6.9H7.9z" stroke="currentColor" stroke-width="1.4"/>'),
+    nt: typeSVG('<path d="M4 1.9h5.3l2.9 2.9v9.3H4z" stroke="currentColor" stroke-width="1.4"/><path d="M9.1 2.1v2.9h2.9M6.2 8.2h3.8M6.2 10.9h3.8" stroke="currentColor" stroke-width="1.4"/>'),
+    '': typeSVG('<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" stroke="currentColor"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/>'),
   };
   const prioSVG = (d, color) => `<svg viewBox="0 0 16 16" width="14" height="14"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const ICON_PRIO = {
-    highest: prioSVG('M4 8.5l4-4 4 4M4 12.5l4-4 4 4', '#F75464'), high: prioSVG('M4 10.5l4-4 4 4', '#F0846A'),
-    medium: prioSVG('M4 6.5h8M4 9.5h8', '#E5C07B'), low: prioSVG('M4 5.5l4 4 4-4', '#548AF7'), lowest: prioSVG('M4 3.5l4 4 4-4M4 7.5l4 4 4-4', '#6CA0DC'),
+    highest: prioSVG('M4 8.5l4-4 4 4M4 12.5l4-4 4 4', 'currentColor'), high: prioSVG('M4 10.5l4-4 4 4', 'currentColor'),
+    medium: prioSVG('M4 6.5h8M4 9.5h8', 'currentColor'), low: prioSVG('M4 5.5l4 4 4-4', 'currentColor'), lowest: prioSVG('M4 3.5l4 4 4-4M4 7.5l4 4 4-4', 'currentColor'),
   };
   const DRAFT_CHIP = '<span class="dash-chip draft" title="Its PRs are drafts (ledger status pr-open)">draft</span>';
   const starting = new Map(); // key → until: to-do issues whose ticket session is starting
@@ -3559,40 +4596,23 @@
   const prioIcon = name => { const p = dashutil.priorityLevel(name); return p ? `<span class="bj-prio" title="${h(name)} priority">${ICON_PRIO[p]}</span>` : ''; };
   const jiraChip = (status, category) => (status ? `<span class="dash-chip jira-st" data-cat="${h(category || '')}" title="${h('Jira status: ' + status)}"><span class="dc-text">${h(status)}</span></span>` : '');
 
-  // todoNote says why the to-do lane has no issues to show: loading, or a failed fetch; '' when it
-  // has them or Jira had none.
-  function todoNote() {
-    const td = data && data.todo;
-    if (!P.feature('jira')) return '';
-    if (td === null) return '<span class="spin"></span>Loading your Jira issues…';
-    if (td && td.ok === false && !list(td.issues).length) return `<span class="err">Cannot load your Jira issues: ${h(firstText(td.error) || 'twg failed')}</span>`;
-    return '';
-  }
-
-  // todoMark warns in the to-do lane's header when the last fetch failed; its issues are the last
-  // good ones.
+  // todoMark is in the to-do column's head while its issues load, and warns there when the last fetch
+  // failed; its issues are then the last good ones.
   function todoMark() {
     const td = data && data.todo;
+    if (td === null && P.feature('jira')) return '<span class="ld-spin" title="Loading your Jira issues…"></span>';
     if (!td || td.ok !== false || !P.feature('jira')) return '';
     const tip = `Cannot update your Jira issues: ${firstText(td.error) || 'twg failed'}` + (list(td.issues).length ? '\nShowing the last ones fetched' : '') +
       (td.checked ? `\nLast asked ${when(td.checked)}` : '');
     return `<span class="lane-warn" title="${h(tip)}">${ICON_WARN}</span>`;
   }
 
-  // emptyText is what a column with no card says: why it has none; while a filter or a search shows
-  // some cards only (l.filtering), only that none matches, as the cards they hide may be there.
-  function emptyText(l) {
-    if (l.filtering) return 'No matching cards';
-    if (l.id === 'done') return l.none ? `No ticket of no epic completed in the last ${DONE_DAYS} days` : `Nothing completed in the last ${DONE_DAYS} days`;
-    if (l.id === 'todo') return todoNote() || (P.feature('jira') ? 'No open issues' : 'Nothing waits to start');
-    return 'No tickets';
-  }
-
   // todoCard is a Jira issue assigned to the user that the board does not track yet, or grouped by
   // epic an open child of an epic, with the initials of its assignee when it is not yours. Its status
-  // shows once work on it started. Dragging it to a working lane starts its ticket session, one of
-  // yours Jira has in progress to Awaiting review or the review lane tracks it; clicking it shows its
-  // details. It waits, dimmed, while its session starts or its tracking is on its way.
+  // shows once work on it started. Dropped on a working lane it opens Start session on it (perform),
+  // staying here until it starts; dragging one of yours Jira has in progress to Awaiting review or the
+  // review lane tracks it; clicking it shows its details. It waits, dimmed and turning, while its
+  // session starts or its tracking is on its way.
   function todoCard(i) {
     const id = 'j:' + i.key, wait = starting.has(i.key) || tracking.has(i.key), who = dashutil.assigneeBadge(i, !!todoIssue(i.key) || i.mine === true);
     const cls = ['bcard', 'bjira'];
@@ -3601,7 +4621,7 @@
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${wait ? 'false' : 'true'}">${moreButton(id)}` +
       `<div class="bc-title" data-act="details" data-key="${h(i.key)}" title="${h(i.summary || i.key)}">${h(i.summary || i.key)}</div>${parentRow(i)}` +
       `<div class="bc-foot"><span class="bc-id">${kindIcon(i)}<span class="bc-key" title="${h(i.key + (i.status ? '\nJira: ' + i.status : ''))}">${h(i.key)}</span>` +
-      `${wait ? '<span class="spin"></span>' : ''}${i.category === 'new' ? '' : jiraChip(i.status, i.category)}</span><span class="bc-marks">${prioIcon(i.priority)}${avatar(who)}</span></div></article>`;
+      `${wait ? '<span class="ld-spin"></span>' : ''}${i.category === 'new' ? '' : jiraChip(i.status, i.category)}</span><span class="bc-marks">${prioIcon(i.priority)}${avatar(who)}</span></div></article>`;
   }
 
   // avatar is the initials of an issue's assignee in their tint (dashutil.assigneeBadge), or a mark
@@ -3612,11 +4632,28 @@
   // markOpen lights the cards whose details the drawer or the session panel shows, the epic's section
   // head, and the issue's row among those the search of Jira found.
   function markOpen(root = secsEl) {
+    syncDock();
     if (!root) return;
     const ids = dr ? ['j:' + dr.key, 't:' + dr.key] : sp ? ['s:' + sp.id] : [];
     for (const c of root.querySelectorAll('.bcard')) c.classList.toggle('dd-open', ids.includes(c.dataset.id));
     for (const s of root.querySelectorAll('.ep-sec')) s.classList.toggle('dd-open', !!dr && !!s.dataset.sec && s.dataset.sec === dr.key);
     for (const r of root.querySelectorAll('.bj-row')) r.classList.toggle('dd-open', !!dr && r.dataset.key === dr.key);
+  }
+
+  const DOCK_MIN = 900; // px of board a slide-out docks beside the lanes from; a narrower board has it over them
+
+  // syncDock makes room on the board for the slide-out that shows, the drawer or the session panel
+  // (--dd-w, its width), so that it covers no lane; the columns then share what is left.
+  // jiraStageOf is the Jira status the lane a ticket is in stands for (the workflow's stage over the
+  // lane): what Jira says of a ticket that is where its lane has it, which a header need not repeat.
+  const jiraStageOf = t => (P.stages().find(sg => sg.lanes.includes(t.column || t.status)) || {}).name || '';
+
+  function syncDock() {
+    const board = $('.board', el), box = dr ? drBox : sp ? spBox : null;
+    if (!board) return;
+    const docked = !!box && board.clientWidth >= DOCK_MIN;
+    board.classList.toggle('dd-docked', docked);
+    board.style.setProperty('--dd-w', docked ? box.offsetWidth + 'px' : '0px');
   }
 
   // cardItems is a card's menu: a to-do issue's, a ticket's (its details, the hand-off when it awaits
@@ -3632,25 +4669,42 @@
     const items = ticketItems(key), t = ticket(key);
     if (!items.length) return items;
     const what = dashutil.isNoTicket(t) ? 'The brief, local state, hand-off and plans' : 'Jira details, local state, hand-off and plans';
-    const top = [{ html: mi('', 'Details…', 'Space'), title: what, action: () => { withDashboard(() => openDrawer(key)); } }];
-    if (dashutil.canReview(t)) top.push({ html: mi('', 'Review'), title: REVIEW_TIP, action: () => { startReview(t.space.path); } });
-    if (P.feature('ticketTool') && t && t.status === 'awaiting-review' && !dashutil.bareTicket(t)) top.push({ html: mi('', 'Commit & Open Draft PRs…'), title: 'Approve the work: its own Claude session commits it and opens draft PRs', action: () => { submitDialog(key); } });
+    const top = [{ html: mi('', 'Details…') + '<span class="mkey">Space</span>', title: what, action: () => { if (!detailsHere(key)) withDashboard(() => openDrawer(key)); } }];
+    if (dashutil.canReview(t)) top.push({ html: mi('', REVIEW_LABEL), title: REVIEW_TIP, action: () => { startReview(t.space.path); } });
+    if (P.feature('ticketTool') && t && t.status === 'awaiting-review' && !dashutil.bareTicket(t)) top.push({ html: mi('', 'Commit & open draft PRs…'), title: 'Approve the work: its own Claude session commits it and opens draft PRs', action: () => { submitTicket(key); } });
     if (dashutil.retrackable(t)) top.push({ html: mi('', dashutil.TRACK_LABEL), title: RETRACK_TIP, write: ['ledger'], action: () => { trackIssue(key); } });
     return [...top, 'sep', ...items];
   }
 
   // todoItems is a to-do card's menu: Details…, Assign to me for an epic's child the server says is
   // not yours (mine false), Track on board for a to-do issue Jira has in progress, Start Session…,
-  // then Open in Jira, Copy Ticket, Copy Link and Copy Key.
+  // Move to (todoMoves), the keyboard's drop, then Open in Jira, Copy ticket, Copy link and Copy key.
   function todoItems(key) {
     const i = jiraIssue(key);
     if (!i) return [];
-    const items = [{ html: mi('', 'Details…', 'Space'), action: () => { withDashboard(() => openDrawer(key)); } }];
+    const items = [{ html: mi('', 'Details…') + '<span class="mkey">Space</span>', action: () => { withDashboard(() => openDrawer(key)); } }];
     if (!todoIssue(key) && i.mine === false) items.push(assignItem(key, i.assignee || ''));
     if (dashutil.trackable(todoIssue(key))) items.push({ html: mi('', dashutil.TRACK_LABEL), title: TRACK_TIP, write: ['ledger'], action: () => { trackIssue(key); } });
-    items.push({ html: mi('', 'Start Session…'), title: startTip(key), action: () => { startDialog(key); } }, 'sep');
+    items.push({ html: mi('', 'Start session…'), title: startTip(key), action: () => { startDialog(key); } });
+    if (todoMoves(key).length > 1) items.push({ html: mi('', 'Move to'), title: `Pick the lane ${key} starts in`, items: () => todoMoves(key) });
+    items.push('sep');
     if (isURL(i.url)) items.push({ html: mi('', 'Open in Jira'), title: i.url, action: () => { window.open(i.url, '_blank', 'noopener'); } });
-    items.push(...copyItems(key), { html: mi('', 'Copy Key'), action: () => { copy(key); } });
+    items.push(...copyItems(key), { html: mi('', 'Copy key'), action: () => { copy(key); } });
+    return items;
+  }
+
+  // todoMoves are the Move to items of a to-do issue, as waitingMoves are a waiting card's: the to-do
+  // lane, ticked, then the lanes a drop takes it to (dashutil.dropRule), each doing what that drop does,
+  // Start session on a working lane with the lane's button (Research only on Research) or Track on
+  // board; the lanes that refuse it are left out.
+  function todoMoves(key) {
+    const card = cardInfo('j:' + key);
+    if (!card) return [];
+    const items = [{ html: mi('✓', P.statusLabel(TODO)), title: `${key} waits in ${P.laneName(TODO)}`, action: () => {} }];
+    for (const l of dashutil.lanes().filter(x => x.id !== TODO && TICKET_STATUSES.includes(x.id))) {
+      const rule = dashutil.dropRule(card, l.id);
+      if (rule && !rule.refuse) items.push({ html: mi('', l.name + (rule.act === 'start' ? '…' : '')), title: dashutil.dropLabel(rule, l.name), write: rule.act === 'start' ? undefined : ['ledger'], action: () => { perform(rule, card); } });
+    }
     return items;
   }
 
@@ -3700,9 +4754,9 @@
   // ---- drag and drop: Move to ▸ and the to-do lane's menu are its keyboard twins
 
   let drag = null; // the card being dragged: {id, kind, key, status, lane, section}, section the key of its section
-  // The parts of a lane that stay in view as the board scrolls, its head and its strip's label, which
-  // carry what a drop on the lane does (data-drop) for the label under them.
-  const PINNED = '.lane-head, .ls-pin';
+  // A cell's head, which carries what a drop on the cell does (data-drop); syncNames shows it in the
+  // column's name in its section's row of names.
+  const PINNED = '.ep-col > .lane-head';
 
   // cardInfo is what a drag needs of a card: its kind, key, ledger status (a move's, while one is on
   // its way) and lane, for a to-do issue whether it is one of yours and its Jira category, which Track
@@ -3728,17 +4782,14 @@
 
   const laneName = id => (lanes.find(l => l.id === id) || dashutil.lanes().find(l => l.id === id) || { name: id }).name;
   const ruleFor = sec => (drag && sec ? dashutil.dropRule(drag, sec.dataset.lane) : null);
-  // ownColumn is a lane's column in the dragged card's own section, where a drop
-  // in that lane's column of any section lands: the board never changes a card's epic
-  // (dashutil.dropTarget).
-  const ownColumn = lane => secsEl.querySelector(`.ep-col[data-sec="${CSS.escape(drag.section || '')}"][data-lane="${CSS.escape(lane)}"]`);
-  // laneAt is the lane a drag is over: the column of that lane in the dragged card's section.
+  // laneAt is the cell a drag is over, of the dragged card's own lane: a card moves between the columns
+  // of its lane, never to another lane, as the board never changes a card's epic.
   function laneAt(target) {
-    const at = secsEl && target && target.closest && target.closest('.lane');
+    const at = secsEl && target && target.closest && target.closest('.ep-col');
     if (!at || !secsEl.contains(at)) return null;
-    return drag ? ownColumn(dashutil.dropTarget(drag, at.dataset).lane) || at : at;
+    return !drag || at.dataset.sec === (drag.section || '') ? at : null;
   }
-  // dropZones are what a drag marks: the columns of the dragged card's section.
+  // dropZones are what a drag marks: the cells of the dragged card's lane.
   const dropZones = () => (drag ? [...secsEl.querySelectorAll(`.ep-col[data-sec="${CSS.escape(drag.section || '')}"]`)] : []);
 
   // markTargets shows where the dragged card can go: the lanes it can drop on, labelled with what a
@@ -3752,14 +4803,66 @@
       sec.classList.toggle('drop-refused', !!rule && !!rule.refuse);
       sec.classList.toggle('drop-no', !rule && lane !== drag.lane);
       for (const part of sec.querySelectorAll(PINNED)) part.dataset.drop = label;
+      const head = sec.querySelector('.lane-head');
+      if (head && rule && rule.refuse) dragTitle(head, rule.refuse);
     }
+    syncNames();
+  }
+
+  const DROP_MARKS = ['drop-ok', 'drop-refused', 'drop-no', 'drop-over', 'drop-away'];
+  // syncNames carries what a drag says of each cell into its column's name in its section's row of
+  // names, which stays in view above the cards (Z5-10): an open column's label takes the name's place
+  // there, over no card; a folded one says it in its tooltip alone, its strip's outline marking it.
+  function syncNames() {
+    if (!secsEl) return;
+    for (const cell of secsEl.querySelectorAll('.ep-col')) {
+      const sec = cell.closest('.ep-sec'), col = sec && sec.querySelector(`.ep-names > .bd-col[data-lane="${CSS.escape(cell.dataset.lane || '')}"]`);
+      const name = col && $(':scope > .bd-col-name', col), head = $(':scope > .lane-head', cell);
+      if (!name) continue;
+      for (const k of DROP_MARKS) col.classList.toggle(k, cell.classList.contains(k));
+      const label = (head && head.dataset.drop) || '';
+      if (label) name.dataset.drop = label; else delete name.dataset.drop;
+      col.classList.toggle('labelled', !!label);
+      if (label && col.classList.contains('folded')) dragTitle(name, head && 'dropTitle' in head.dataset ? head.title : label);
+    }
+  }
+
+  // dragTitle gives a lane's head the whole sentence of a refusal while the drag lasts, its own
+  // title kept to put back when the drag ends (endDrag).
+  function dragTitle(head, text) {
+    if (!('dropTitle' in head.dataset)) head.dataset.dropTitle = head.getAttribute('title') || '';
+    head.title = text;
   }
 
   function setOver(sec) {
     const box = secsEl;
     if (!box) return;
-    for (const s of box.querySelectorAll('.drop-over')) if (s !== sec) s.classList.remove('drop-over');
+    for (const s of box.querySelectorAll('.ep-col.drop-over')) if (s !== sec) s.classList.remove('drop-over');
     if (sec) sec.classList.add('drop-over');
+    syncNames();
+  }
+
+  // setAway marks the cell of another lane under the drag (cell, or null for none): a drop there does
+  // nothing, and it says so faintly, the cursor saying not here (dropEffect none).
+  function setAway(cell) {
+    if (!secsEl) return;
+    for (const c of secsEl.querySelectorAll('.ep-col.drop-away')) {
+      if (c === cell) continue;
+      c.classList.remove('drop-away');
+      const head = $(':scope > .lane-head', c);
+      if (head) delete head.dataset.drop;
+    }
+    if (!cell || !drag) { syncNames(); return; }
+    cell.classList.add('drop-away');
+    const head = $(':scope > .lane-head', cell);
+    if (head) head.dataset.drop = drag.section ? `Drops stay in ${drag.section}'s row` : 'Drops stay in the No epic row';
+    syncNames();
+  }
+
+  // awayCell is the cell of another lane than the dragged card's under target, if any.
+  function awayCell(target) {
+    const at = secsEl && drag && target && target.closest && target.closest('.ep-col');
+    return at && secsEl.contains(at) && at.dataset.sec !== (drag.section || '') ? at : null;
   }
 
   // endDrag puts the board back as it was before a drag, and lets the redraws it held back happen: a
@@ -3770,24 +4873,28 @@
       drag = null;
       $('.board', el)?.classList.remove('dragging');
       if (secsEl) {
-        for (const sec of secsEl.querySelectorAll('.ep-col')) sec.classList.remove('drop-ok', 'drop-refused', 'drop-no', 'drop-over');
-        for (const part of secsEl.querySelectorAll(PINNED)) delete part.dataset.drop;
+        for (const sec of secsEl.querySelectorAll('.ep-col, .ep-names > .bd-col')) sec.classList.remove(...DROP_MARKS, 'labelled');
+        for (const part of secsEl.querySelectorAll('[data-drop]')) delete part.dataset.drop;
+        for (const head of secsEl.querySelectorAll('[data-drop-title]')) {
+          if (head.dataset.dropTitle) head.title = head.dataset.dropTitle; else head.removeAttribute('title');
+          delete head.dataset.dropTitle;
+        }
         for (const c of el.querySelectorAll('.bcard.dragged')) c.classList.remove('dragged');
       }
     }
     if (stale) setTimeout(render, 0);
   }
 
-  // perform does what a drop means; a drop the lane refuses only says why.
+  // perform does what a drop means; a drop the lane refuses only says why. A to-do issue's start opens
+  // Start session on it, the card waiting in the to-do lane until it starts, and back on it if it closes.
   function perform(rule, card) {
     if (rule.refuse) toast(`${card.key}: ${rule.refuse}`, 5000);
-    else if (rule.act === 'start') startDialog(card.key);
+    else if (rule.act === 'start') startDialog(card.key, { action: rule.action, opener: secsEl && secsEl.querySelector(`.bcard[data-id="${CSS.escape('j:' + card.key)}"]`) || document.activeElement });
     else if (rule.act === dashutil.TRACK) trackIssue(card.key, rule.status);
-    else if (rule.act === 'launch') newTicketSession(card.key, { lane: rule.status });
     else if (rule.act === 'status') moveTo(card.key, rule.status);
     else if (rule.act === 'done') markDone(card.key);
     else if (rule.act === 'merge') moveClean(card.key);
-    else if (rule.act === 'submit') submitDialog(card.key);
+    else if (rule.act === 'submit') submitTicket(card.key);
     else if (rule.act === TODO) todoDialog(card.key);
     else if (dashutil.placeState(rule.act) !== undefined) placeSession(card.key, rule.act);
   }
@@ -3834,24 +4941,38 @@
     if (!drag) return;
     const sec = laneAt(e.target), rule = ruleFor(sec);
     setOver(rule ? sec : null);
+    setAway(awayCell(e.target));
     if (!rule) { e.dataTransfer.dropEffect = 'none'; return; }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
   });
-  el.addEventListener('dragleave', e => { if (drag && !(e.relatedTarget && secsEl && secsEl.contains(e.relatedTarget))) setOver(null); });
+  el.addEventListener('dragleave', e => { if (drag && !(e.relatedTarget && secsEl && secsEl.contains(e.relatedTarget))) { setOver(null); setAway(null); } });
   el.addEventListener('drop', e => {
     if (!drag) { endDrag(); return; } // a drop of the Queue's rows
     const card = drag, rule = ruleFor(laneAt(e.target));
     e.preventDefault();
     endDrag();
-    if (rule) perform(rule, card);
+    if (!rule) return;
+    perform(rule, card);
+    if (!rule.refuse && rule.act !== 'start') landCard(card.kind === 'session' ? 's:' + card.key : card.kind === 'todo' ? 'j:' + card.key : 't:' + card.key);
   });
+
+  // landCard keeps a card a drop took to another cell in sight (Z5-09): landing past the first
+  // CELL_CAP of a cell that holds more, the cell shows whole, and the board scrolls to the card.
+  function landCard(id) {
+    if (!secsEl || !sections.some(s => [...s.lanes].some(([lane, items]) => items.some(it => cardId(lane, it) === id)))) return;
+    unfoldSections([id]);
+    render();
+    const c = secsEl.querySelector(`.bcard[data-id="${CSS.escape(id)}"]`);
+    if (c) bringIntoView(c);
+  }
   el.addEventListener('dragend', endDrag);
 
   // giveBack returns the keyboard to what had it before a dialog, or to the card that replaced it
   // in a redraw, else to the board while it shows.
   function giveBack(opener) {
     if (document.querySelector('.modal')) return;
+    opener = redrawn(opener);
     if (opener && opener.isConnected) { opener.focus({ preventScroll: true }); return; }
     const id = opener && opener.dataset && opener.dataset.id;
     const card = id && secsEl && secsEl.querySelector(`.bcard[data-id="${CSS.escape(id)}"]`);
@@ -3867,36 +4988,49 @@
   // the dialog stays open with the error, and the card in the to-do lane, to start again or without
   // Jira. The board stays, with the session beside it. A click beside it asks before it drops the
   // extra instructions typed, or plan options or a review effort picked. A no-ticket item has no issue to move: New
-  // Ticket Session starts it.
-  function startDialog(prefill = '') {
+  // Ticket Session starts it. action is the button the keyboard has, and Enter runs: 'start' (Start
+  // session) or 'research' (Research only), as a drop on Research asks (dashutil.startAction); opener is
+  // what has the keyboard back once it closes (a dropped card), else what had it.
+  function startDialog(prefill = '', { action = 'start', opener = document.activeElement } = {}) {
     const pre = dashutil.parseTicketKey(prefill);
     if (dashutil.isNoTicketKey(pre)) { newTicketSession(pre); return; }
     closeHelp();
     document.querySelector('.modal.dash-new')?.remove();
-    const back = $('#modalBack'), opener = document.activeElement;
+    const back = $('#modalBack'), research = action === 'research';
+    // the default action is the footer's last, its action (⌘↵, CB.modal), the other its secondary
+    const researchBtn = `<button class="btn research${research ? ' primary' : ''}" title="Researches and writes the plan, then stops">Research only</button>`;
+    const startBtn = `<button class="btn ok${research ? '' : ' primary'}">Start session</button>`;
     const m = document.createElement('div');
     m.className = 'modal dash-new dash-start';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
-    m.innerHTML = `<div class="form"><h2>Start Ticket Session</h2>
+    m.innerHTML = `<div class="form"><h2>Start session</h2>
       <label>Ticket</label><input class="tk" spellcheck="false" autocomplete="off" placeholder="${h(P.get().examples.issueKey)} or a Jira link" aria-label="Ticket">
       <div class="dn-hint"></div>
-      <div class="dn-row">
-        <div class="dn-field"><label>Model</label><input class="model" spellcheck="false" autocomplete="off" placeholder="default" list="dsModels" aria-label="Model"></div>
-        <div class="dn-field"><label>Effort</label><select class="effort" aria-label="Effort"><option value="">default</option>${dashutil.EFFORTS.map(x => `<option>${x}</option>`).join('')}</select></div>
-      </div>
+      <label>Instructions <span class="dn-sub">optional</span></label><textarea class="extra" rows="3" spellcheck="false" placeholder="Added to the prompt after the ticket" aria-label="Extra instructions"></textarea>
+      ${startRows()}
+      <details class="wm-disc dn-options"><summary>${CB.icon ? CB.icon('chevron-right', 12) : ''}<span>Options</span><span class="wm-disc-r"></span></summary><div class="wm-disc-in">
+      ${modelRow()}
+      ${effortRow()}
       ${planRows()}
       ${levelRow('review')}
-      <label>Extra instructions</label><textarea class="extra" rows="3" spellcheck="false" placeholder="Optional; added to the prompt after the ticket key" aria-label="Extra instructions"></textarea>
+      </div></details>
       <label class="ds-check${P.feature('jira') ? '' : ' hidden'}"><input type="checkbox" class="jira"><span>Move to ${h(dashutil.jiraWorkflow().startStatus)} in Jira <span class="ds-note"></span></span></label>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Start Session</button></div></div>
-      <datalist id="dsModels">${(dashutil.MODELS || ['opus', 'sonnet']).map(x => `<option value="${h(x)}">`).join('')}</datalist>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button>${research ? startBtn + researchBtn : researchBtn + startBtn}</div></div>`;
     document.body.appendChild(m);
+    if (research && CB.modal) CB.modal.adopt(m, { ...CB.modal.kindOf(m), action: '.btn.research' });
     back.classList.remove('hidden');
-    const [tk, model, effort, extra, hint, jira, note, err, ok] = ['.tk', '.model', '.effort', '.extra', '.dn-hint', '.jira', '.ds-note', '.err', '.ok'].map(s => $(s, m));
+    const [tk, model, effort, extra, hint, jira, note, err, ok] = ['.tk', '.dn-model', '.effort', '.extra', '.dn-hint', '.jira', '.ds-note', '.err', '.ok'].map(s => $(s, m));
+    modelField(model, $('.dn-other-in', m));
+    effortField(effort);
     CB.attach?.textarea(extra, { kind: 'instructions' });
     const review = reviewPicker(m, () => update()), plan = planPicker(m, () => update());
-    const options = () => ({ review: review.value(), ...plan.value() });
+    const crew = startPicker(m, () => update());
+    let stopAfter = '';
+    const options = () => ({ review: review.value(), ...plan.value(), ...crew.value(), stopAfter });
+    const fold = optionsFold(m, () => ({ model: model.value.trim(), effort: effort.value, review: review.value(), ...plan.value() }));
+    const researchOnly = () => { stopAfter = 'research'; submit(); stopAfter = ''; };
+    $('.btn.research', m).onclick = researchOnly;
     let key = null, touched = false, dead = null, lookTimer = 0, theirs = false;
     let seen = null; // {key, st}: what a start that found the issue someone else's read of it in Jira
     const looked = new Set();
@@ -3908,13 +5042,15 @@
       giveBack(opener);
     };
     const update = () => {
+      fold();
       key = dashutil.parseTicketKey(tk.value);
       if (dead && dead.key !== key) dead = null;
       const pane = !dead && key && dashutil.deadPane ? dashutil.deadPane(data, key) : null;
       if (pane) dead = { key, name: pane.name };
+      crew.paint(key);
       hint.innerHTML = ticketHint(key, extra.value, null, options()) + issueLine(key) +
-        (dead ? `<div class="dn-warn">${h(dead.name)} exited; Replace kills it and starts again with these options.</div>` : '');
-      ok.textContent = dead ? 'Replace Session' : 'Start Session';
+        (dead ? '<div class="dn-warn">Its agent exited; Replace ends that terminal and starts again with these options.</div>' : '');
+      ok.textContent = dead ? 'Replace session' : 'Start session';
       syncJira();
     };
     let asking = false;
@@ -3933,7 +5069,7 @@
     jira.addEventListener('change', () => { touched = true; });
     m.addEventListener('keydown', e => {
       if (e.key === 'Escape') { e.stopPropagation(); close(); }
-      else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && (e.target !== extra || e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && (e.target !== extra || e.metaKey || e.ctrlKey)) { e.preventDefault(); if (research) researchOnly(); else submit(); }
     });
     $('.cancel', m).onclick = close;
     ok.onclick = submit;
@@ -4008,7 +5144,20 @@
 
     tk.value = prefill || '';
     update();
-    (prefill ? model : tk).focus();
+    // a ticket whose work stands already continues: its repos are the workspace's, and Start is one key away
+    const cont = pre ? continuing(pre) : null;
+    if (cont) { $('h2', m).textContent = cont.title; crew.keep(cont.repos); update(); }
+    (prefill ? (research ? $('.btn.research', m) : ok) : tk).focus();
+  }
+
+  // continuing is a ticket whose workspace stands: {title, repos}, the dialog's words and the repos it
+  // keeps; null for one never started.
+  function continuing(key) {
+    const t = ticket(key), repos = t ? list(t.repos).map(r => r && (r.name || r.repo)).filter(Boolean) : [];
+    if (!t || !((t.space && t.space.exists) || repos.length)) return null;
+    const it = CB.inventory && CB.inventory.all ? CB.inventory.all().find(i => i.key === key) : null;
+    const cur = it && it.stage && list(it.stage.steps).find(x => x.cur);
+    return { title: `Continue ${key}${cur && cur.label ? ` from ${cur.label}` : ''}`, repos };
   }
 
   // jiraState is what the board knows of an issue's Jira status, {status, category}, else null:
@@ -4031,18 +5180,18 @@
   // which replace starts again. When a step in Jira failed nothing started: the error thrown carries
   // the server's jira, which names the step, and whose the issue is when that stopped it. A server
   // without the route starts the session alone.
-  async function startFromJira(key, { model, effort, review, plan, planner, plannerEffort, extra, transition, reassign, replace }) {
+  async function startFromJira(key, { model, effort, review, plan, planner, plannerEffort, extra, transition, reassign, replace, ...start }) {
     const { cols, rows } = CB.term ? CB.term.size() : { cols: 120, rows: 32 };
     const body = { key, transition: !!transition, cols, rows };
     if (model) body.model = model;
     if (effort) body.effort = effort;
     if (review && review !== 'auto') body.review = review;
-    Object.assign(body, dashutil.planFields({ plan, planner, plannerEffort }));
+    Object.assign(body, dashutil.planFields({ plan, planner, plannerEffort }), dashutil.startFields(start));
     if (extra) body.extra = extra;
     if (reassign) body.reassign = true;
     if (replace) body.replace = true;
     const r = await post('jira/start', body);
-    if (r.status === 404 && /page not found/i.test(r.text)) return { ...(await startTicket(key, model, effort, extra, replace, { review, plan, planner, plannerEffort })), jira: null };
+    if (r.status === 404 && /page not found/i.test(r.text)) return { ...(await startTicket(key, model, effort, extra, replace, { review, plan, planner, plannerEffort, ...start })), jira: null };
     if (r.status === 409 && r.json && r.json.name) return r.json.dead === true ? { ...r.json, dead: true } : { ...r.json, existing: true };
     if (!r.ok) throw Object.assign(new Error(said(r) || `Cannot start ${key}`), { jira: (r.json && r.json.jira) || null });
     return r.json || {};
@@ -4106,6 +5255,35 @@
     started: n => `Started ${n} with the commit and draft PR request`,
   };
 
+  // openHere says the workspace at path is the one on screen, nothing over it: no Board, Home or other
+  // top view. An action on its ticket from there acts in it.
+  const openHere = path => !!path && !isShown() && !!CB.ws && typeof CB.ws.current === 'function' && CB.ws.current() === path
+    && !(CB.shell && CB.shell.tabs && CB.shell.tabs.current());
+
+  // detailsHere shows ticket key's details in the Ticket pane of its workspace, when that is the one on
+  // screen: from the workspace (its ⋯, its header) they open beside its code, never over the Board,
+  // which is hidden there (r28). It says whether it did.
+  function detailsHere(key) {
+    const t = ticket(key);
+    if (!t || !t.space || !openHere(t.space.path) || !CB.panes) return false;
+    CB.panes.show('ticket', 'details');
+    return true;
+  }
+
+  // submitTicket is the one way the Board's entry points approve a ticket's work (its drawer and its
+  // menus, a card's menu, a lane's drop, a fix): with the ticket's workspace open (on screen, from its
+  // ⋯ or its details docked beside it, or behind the Board), Send round there with Approve picked
+  // (changes.js), which commits and opens draft PRs through the ticket's own session as this does and
+  // records the round; else Commit & open draft PRs on the Board (submitDialog). Approving never moves
+  // you to the Board (r28).
+  async function submitTicket(key) {
+    const t = ticket(key), path = t && t.space && t.space.path;
+    const open = !!path && !!CB.ws && typeof CB.ws.current === 'function' && CB.ws.current() === path;
+    if (!open || !CB.changes || typeof CB.changes.submitDialog !== 'function') return submitDialog(key);
+    if (!openHere(path)) await CB.ws.open(path, { activate: true });
+    return CB.changes.submitDialog(path, { verdict: reviewutil.VERDICT_APPROVE });
+  }
+
   // submitDialog asks before handing an approved ticket back to its session: POST
   // /api/tickets/submit types the approval (the approve operation, as GET /api/profile previews it)
   // into the ticket's own Claude session, resuming it in a terminal when it exited, and sets the
@@ -4120,12 +5298,12 @@
     m.className = 'modal dash-submit';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const prompt = dashutil.submitPrompt(key);
-    m.innerHTML = `<div class="form"><h2>Commit &amp; Open Draft PRs</h2><div class="dc-title">${h(key)}${t.title ? ' · ' + h(t.title) : ''}</div>
+    m.innerHTML = `<div class="form"><h2>Commit &amp; open draft PRs</h2><div class="dc-title">${h(key)}${t.title ? ' · ' + h(t.title) : ''}</div>
       <label>Sent to ${h(key)}’s own Claude session</label>
       <div class="dsub-prompt">${h(prompt)}</div>
       <div class="dsub-note">${submitNote(t)}</div>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok">Commit &amp; Open Draft PRs</button></div></div>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok">Commit &amp; open draft PRs</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [err, ok, alt, cancel] = ['.err', '.ok', '.alt', '.cancel'].map(s => $(s, m));
@@ -4162,7 +5340,7 @@
         close();
         if (j.ok !== false) moves.set(key, { status: 'pr-open', until: Date.now() + MOVE_WAIT });
         const sent = (SUBMIT_DONE[j.mode] || SUBMIT_DONE.typed)(j.name);
-        toast(j.ok !== false ? `${sent}; ${key} is PR open` : `${sent}, but ${key} could not be set to PR open: ${firstText(j.output) || `${tool()} set failed`}`, j.ok !== false ? 6000 : 9000);
+        toast(j.ok !== false ? `${sent}; ${key} is PR open` : `${sent}, but ${key} could not be set to PR open: ${firstText(j.output) || 'the status change failed'}`, j.ok !== false ? 6000 : 9000);
         showSession(j.name, (t.space && t.space.path) || '');
         render();
         poll();
@@ -4171,9 +5349,9 @@
       alt.classList.add('hidden');
       err.textContent = dashutil.submitProblem(key, r.status === 409 ? j : null, said(r));
       if (r.status === 409 && j.error === 'no-session') offer('Start a New Session', () => send(true));
-      else if (r.status === 409 && j.error === 'external') offer('Copy Prompt', () => copy(prompt));
+      else if (r.status === 409 && j.error === 'external') offer('Copy prompt', () => copy(prompt));
       else if (r.status === 409 && j.name) offer('Show Session', () => { close(); showSession(j.name, (t.space && t.space.path) || ''); });
-      ok.textContent = 'Try Again';
+      ok.textContent = 'Try again';
     }
   }
 
@@ -4217,8 +5395,8 @@
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const name = dashutil.sessionName(s) || sid(s).slice(0, 8), title = (s.transcript && s.transcript.title) || '';
     m.innerHTML = `<div class="form"><h2>Create Workspace</h2><div class="dc-title">${h(name)}${title ? ' · ' + h(title) : ''}</div>
-      <div class="cw-body"><div class="dd-loading"><span class="spin"></span>Looking at where it runs…</div></div>
-      <div class="cw-status hidden"><span class="spin"></span>Making the workspace: ${h(tool())} space adds a worktree per repo, which can take a minute</div>
+      <div class="cw-body"><div class="dd-loading"><span class="ld-spin"></span>Looking at where it runs…</div></div>
+      <div class="cw-status hidden"></div>
       <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok" disabled>Create Workspace</button></div></div>`;
     document.body.appendChild(m);
@@ -4266,7 +5444,7 @@
       tkHint.innerHTML = !key ? `Paste a key such as ${h(P.get().examples.issueKey)}, or a Jira link` : t ? `${h(key)} is on the board${known ? ': ' + h(known) : ''}`
         : `${h(key)} goes on the board${known ? ' as “' + h(known) + '”' : ''}${dashutil.isNoTicketKey(key) ? '; an nt- key needs its item on the board already' : ''}`;
       const ttl = ntTitle.value.trim();
-      ntHint.innerHTML = ttl ? `Makes <code>${h(dashutil.noTicketKey(ttl, dashutil.boardKeys(data), translit))}</code> with its brief, as New Ticket Session does` : 'The no-ticket item\'s title, which its key and brief are made of';
+      ntHint.innerHTML = ttl ? `Makes <code>${h(dashutil.noTicketKey(ttl, dashutil.boardKeys(data), translit))}</code> with its brief, as New ticket workspace does` : 'The no-ticket item\'s title, which its key and brief are made of';
       ok.textContent = 'Create Workspace';
     };
     const setMode = (to, pick) => {
@@ -4301,7 +5479,10 @@
       ok.disabled = true;
       ok.textContent = 'Creating…';
       status.classList.remove('hidden');
+      // a long job's line (load.js): the time so far and what is usual once it passes JOB.clockAfter
+      const job = CB.load.job(status, { what: 'Making the workspace', step: 'a worktree per repo', usually: 'a minute or so' });
       const r = await post('sessions/workspace', { ...req.body, cols, rows }).catch(failed);
+      job.end();
       busy = false;
       ok.disabled = false;
       ok.textContent = 'Create Workspace';
@@ -4309,7 +5490,7 @@
       const j = r.json || {};
       poll();
       if (!r.ok) { err.textContent = said(r); return; }
-      if (!j.ok) { err.innerHTML = `${h(j.error || 'The workspace was not made')}<div class="dc-out bad">${stepsHTML(j, r)}</div>`; ok.textContent = 'Try Again'; return; }
+      if (!j.ok) { err.innerHTML = `${h(j.error || 'The workspace was not made')}<div class="dc-out bad">${stepsHTML(j, r)}</div>`; ok.textContent = 'Try again'; return; }
       close();
       created(s, j);
     };
@@ -4352,8 +5533,10 @@
   // Details, and it has no Jira comments; an epic's Children come first. A dock has no Plans, which
   // the Plan tab beside the workspace shows, as it lists no PRs (viewPRs); viewTabs are a view's.
   const noTicketItem = key => dashutil.isNoTicket(ticket(key) || { key });
-  const tabsOf = (key, docked = false) => dashutil.drawerTabs(noTicketItem(key), epicKey(key), docked);
-  const viewTabs = v => tabsOf(v.key, v.docked);
+  const tabsOf = (key, docked = false, prs = 0) => dashutil.drawerTabs(noTicketItem(key), epicKey(key), docked, prs);
+  const viewTabs = v => tabsOf(v.key, v.docked, viewPRs(v).length);
+  // drawerTabsOf are the tabs the drawer shows of key: a ticket with pull requests has its PRs tab.
+  const drawerTabsOf = key => { const t = ticket(key); return tabsOf(key, false, t ? dashutil.prURLsOf(t).length : 0); };
   // epicKey reports an epic: one the board lists, or an issue whose type says so.
   const epicKey = key => epicKeySet().has(key) || [todoIssue(key), (issueCache.get(key) || {}).value].some(i => i && dashutil.issueKind(i.type) === 'epic');
   const epicOfKey = key => list(data && data.epics).find(e => e && e.key === key) || null;
@@ -4366,8 +5549,6 @@
   // elsewhere on the page (mountDetails). {box, key, tab, tabKey, opener, docked, live}: its element,
   // its key, the tab it shows and the store key of the tab picked there; the drawer's opener, which
   // gets the keyboard back as it closes; docked for a dock, live while it is mounted.
-  let dr = null;                // the drawer while it shows
-  let drBox = null;             // its element, kept while hidden
   const docks = new Map();      // host → its dock, kept while unmounted
 
   const inDrawer = node => !!(dr && drBox && node && drBox.contains(node));
@@ -4381,7 +5562,7 @@
   // openingTab is the tab a view, a dock or not, opens key on: an epic's Children, else the one
   // picked last there.
   function openingTab(key, tabKey, docked = false) {
-    const tabs = tabsOf(key, docked);
+    const tabs = docked ? tabsOf(key, true) : drawerTabsOf(key);
     return dashutil.drawerTab(tabs, tabs[0][0] === 'children' ? 'children' : store.get(tabKey, 'details'));
   }
 
@@ -4391,21 +5572,23 @@
     const c = cache.get(key);
     if (c && c.pending) return c.pending;
     if (c && c.value && !c.error && !force && Date.now() - c.at < FRESH) return Promise.resolve(c);
-    const pending = api(path, { key })
-      .then(value => ({ at: Date.now(), value, stamp: dashutil.hash(JSON.stringify(value)) }),
-        e => ({ at: Date.now(), value: c && c.value, stamp: c && c.stamp, error: e.message }))
+    const tagged = { tag: c && c.value && !c.error ? c.tag || '' : '' }; // a 304 keeps the value read and its stamp
+    const pending = api(path, { key }, { tagged })
+      .then(value => (api.SAME && value === api.SAME ? { at: Date.now(), value: c.value, stamp: c.stamp, tag: c.tag }
+        : { at: Date.now(), value, stamp: dashutil.hash(JSON.stringify(value)), tag: tagged.tag }),
+      e => ({ at: Date.now(), value: c && c.value, stamp: c && c.stamp, error: e.message }))
       .then(r => { cache.set(key, r); return r; });
     cache.set(key, { ...(c || {}), pending });
     return pending;
   }
 
-  // detailsEl builds a details view's element (tag, of class cls): its header, PRs, tabs and body,
+  // detailsEl builds a details view's element (tag, of class cls): its header, tabs and body,
   // whose keys, clicks and plans opened go to the view of() answers, null while none shows there.
   function detailsEl(tag, cls, of) {
     const box = document.createElement(tag);
     box.className = cls;
     box.tabIndex = -1;
-    box.innerHTML = '<div class="dd-head"></div><div class="dd-prs hidden"></div><div class="dd-tabs" role="tablist"></div><div class="dd-body"></div>';
+    box.innerHTML = '<div class="dd-head"></div><div class="dd-tabs" role="tablist"></div><div class="dd-body"></div>';
     box.addEventListener('keydown', e => { const v = of(); if (v) drawerKey(v, e); });
     box.addEventListener('click', e => { const v = of(); if (v) (v.docked ? dockClick : drawerClick)(v, e); });
     box.addEventListener('toggle', e => { const v = of(); if (v && e.target.matches && e.target.matches('details[open]')) fillMarkdowns(v, e.target); }, true);
@@ -4431,16 +5614,20 @@
   function openDrawer(key, opener) {
     if (!key) return;
     if (ours()) hideMenu();
+    closeHoverCards();
     const from = opener || document.activeElement;
     if (sp) closeSession();
     const box = drawerEl();
     const same = dr && dr.key === key;
-    dr = { box, key, tab: same ? dashutil.drawerTab(tabsOf(key), dr.tab) : openingTab(key, DRAWER_TAB), tabKey: DRAWER_TAB, opener: dr && inDrawer(from) ? dr.opener : from };
+    dr = { box, key, tab: same ? dashutil.drawerTab(drawerTabsOf(key), dr.tab) : openingTab(key, DRAWER_TAB), tabKey: DRAWER_TAB, opener: dr && inDrawer(from) ? dr.opener : from };
     box.classList.remove('hidden');
     box.setAttribute('aria-label', `${key} details`);
     loadDrawer(dr, false);
     markOpen();
+    render();
     box.focus({ preventScroll: true });
+    // once the columns fitted what the drawer leaves of the board
+    setTimeout(() => { const card = secsEl && secsEl.querySelector('.bcard.dd-open'); if (card && dr && dr.key === key) bringIntoView(card); }, 80);
   }
 
   // returnTo is what takes the keyboard back from the drawer or the session panel for what opened it:
@@ -4460,6 +5647,7 @@
     dr = null;
     drBox.classList.add('hidden');
     markOpen();
+    render();
     if (!had) return;
     const card = secsEl && secsEl.querySelector(`.bcard[data-id="t:${CSS.escape(key)}"], .bcard[data-id="j:${CSS.escape(key)}"], .ep-title[data-key="${CSS.escape(key)}"]`);
     const back = returnTo(opener);
@@ -4518,14 +5706,18 @@
   // drawDrawer draws a details view from the board's data and what was fetched. Its body is rebuilt
   // only when what it shows changed; the local state, which polls change, is patched.
   function drawDrawer(v) {
+    if (v.docked && CB.ticketPane) { CB.ticketPane.draw(v.box, paneCtx(v)); updateTimes(v.box); return; }
     const { box, key, tab } = v, nt = noTicketItem(key);
     const e = epicOfKey(key), t = ticket(key), i = nt ? null : jiraIssue(key) || (e && { ...e, type: 'Epic' }), ic = nt ? {} : issueCache.get(key) || {}, dc = docCache.get(key) || {};
     patch($('.dd-head', box), nt ? briefHead(v, t, dc) : drawerHead(v, t, i, ic));
-    const prs = $('.dd-prs', box), urls = viewPRs(v);
-    prs.classList.toggle('hidden', !urls.length);
-    patch(prs, prSection(urls, 'Pull requests', 'drawer'));
     patch($('.dd-tabs', box), drawerTabs(v, ic.value, dc.value));
     const body = $('.dd-body', box);
+    if (tab === 'prs') {
+      if (body._layout !== 'prs|' + key) { body._layout = 'prs|' + key; body.replaceChildren(elOf('section', 'dd-sec dd-prs', {})); body.scrollTop = 0; }
+      patch(body.firstChild, prSection(viewPRs(v), t));
+      updateTimes(el);
+      return;
+    }
     const loading = c => (c.value ? '' : c.error || (c.pending ? 'pending' : ''));
     const kids = tab === 'children' ? dashutil.hash(childrenBody(key)) : ''; // which polls change
     const layout = [key, tab, !!t, ic.stamp || '', loading(ic), dc.stamp || '', loading(dc), kids].join('|');
@@ -4542,6 +5734,66 @@
     updateTimes(v.docked ? box : el);
   }
 
+  // ---- the Ticket pane (D27)
+
+  // paneCtx is what a dock hands the Ticket pane (web/ticketpane.js), which draws its tabs: the
+  // ticket, its Jira issue or brief, its docs, the board's own Markdown renderer, and retry, which
+  // fetches them again.
+  function paneCtx(v) {
+    const key = v.key, nt = noTicketItem(key), e = epicOfKey(key), t = ticket(key);
+    const ic = nt ? {} : issueCache.get(key) || {}, dc = docCache.get(key) || {};
+    const issue = nt ? null : ic.value || jiraIssue(key) || (e && { ...e, type: 'Epic' }) || null, brief = nt ? dashutil.briefOf(dc.value, key) : null;
+    return {
+      key, noTicket: nt, ticket: t, issue, docs: dc.value || null, brief, url: jiraURL(key),
+      title: (issue && issue.summary) || (t && t.title) || (brief && dashutil.briefTitle(brief.markdown)) || key,
+      status: { jira: (issue && issue.status) || (t && t.jira && t.jira.status) || '', category: (issue && issue.category) || (t && t.jira && t.jira.category) || '', ledger: t ? P.statusLabel(t.status) : '', stage: t ? steputil.stageWord((CB.inventory && CB.inventory.all().find(x => x.key === key && x.ticket && x.stage)) || { stage: shellutil.stageOf(t) }) : '' },
+      loading: !!(ic.pending || dc.pending), issueError: !nt && !ic.value && ic.error ? firstText(ic.error) : '', docsError: !dc.value && dc.error ? firstText(dc.error) : '',
+      stamp: [ic.stamp || '', dc.stamp || ''].join('|'), synced: Math.max(ic.at || 0, dc.at || 0),
+      path: t && t.space && t.space.path ? t.space.path : '', mdInto, time, jiraOff: !nt && !P.feature('jira'),
+      localHTML: t ? localHTML(key, t) : '', jiraHTML: !nt && ic.value ? fieldsHTML(ic.value) + linksHTML(ic.value) : '', childrenHTML: epicKey(key) ? childrenBody(key) : '',
+      // retry reads the ticket's issue and docs again: what the pane's Try again does when Workbench could not be reached
+      retry: () => loadDrawer(v, true),
+    };
+  }
+
+  // paneMenu is the Ticket pane's one ⋯ menu: what the ticket offers here (its sessions, Move to,
+  // Clean Up…), then Copy ticket, Copy key, the link and Jira page of an issue, and Refresh. Each
+  // item carries a stable id (data-mid, in the list menu.ticket) for the order the user keeps.
+  // With layout (the slot head's ⋯ of a docked pane, dock.js), the menu shows at `at` and ends with
+  // the pane's layout items: the docked Ticket pane has one ⋯, in its slot's head.
+  function paneMenu(key, anchor, at = anchor, layout = []) {
+    const v = viewOf(anchor), t = ticket(key), url = jiraURL(key), M = ticketpaneutil.MENU_IDS, issue = (issueCache.get(key) || {}).value;
+    const moved = /<span>(Open in Jira|Copy ticket|Copy link)<\/span>/, beside = !!v && !!t && besideSpace(v, t);
+    const top = [], review = v ? reviewSpaceBeside(v) : '';
+    if (review) top.push({ id: 'run-reviewer', html: mi('', 'Run reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${P.opLabel('reviewPrs')})`, action: () => { ACTIONS['run-reviewer']({ path: review }); } });
+    if (!t) top.push({ id: 'start', html: mi('', 'Start session…'), title: startTip(key), action: () => { startDialog(key); } });
+    if (t && dashutil.canReview(t)) top.push({ id: 'review', html: mi('', REVIEW_LABEL), title: REVIEW_TIP, action: () => { startReview(t.space.path); } });
+    if (t && P.feature('ticketTool') && t.status === 'awaiting-review') top.push({ id: 'submit', html: mi('', 'Commit & open draft PRs…'), title: 'Approve the work: its own Claude session commits it and opens draft PRs', action: () => { submitTicket(key); } });
+    if (issue && issue.mine === false) top.push({ id: 'assign', html: mi('', dashutil.HIT_ACTS.assign), title: assignTip(issue.assignee || ''), action: () => { assignToMe(key); } });
+    const own = ticketItems(key).filter(it => it === 'sep' || !(moved.test(it.html) || (beside && /<span>Open workspace<\/span>/.test(it.html))));
+    const copies = [{ id: M.copyTicket, html: mi(ICON_COPY, 'Copy ticket', 'Markdown'), title: noTicketItem(key) ? 'Its key, title and brief' : 'Its fields, description and comments, with rich text that keeps the link', action: () => { copyTicket(key); } },
+      { id: M.copyKey, html: mi(ICON_COPY, 'Copy key', key), action: () => { copyTicket(key, 'key'); } }];
+    if (url) copies.push({ id: M.copyLink, html: mi('', 'Copy link'), title: url, action: () => { copyTicket(key, 'link'); } },
+      { id: M.openJira, html: mi(ICON_OPEN, 'Open in Jira'), title: url, action: () => { window.open(url, '_blank', 'noopener'); } });
+    const refresh = { id: M.refresh, html: mi(ICON_REFRESH, 'Refresh'), title: noTicketItem(key) ? 'Read the brief and docs again' : 'Fetch the Jira issue and docs again', action: () => { if (v) loadDrawer(v, true); } };
+    const items = [...top, ...own, 'sep', ...copies, 'sep', refresh, ...(layout.length ? ['sep', ...layout] : [])].filter((it, n, all) => it !== 'sep' || (n > 0 && all[n - 1] !== 'sep'));
+    const order = CB.reorder && typeof CB.reorder.arranged === 'function' ? CB.reorder.arranged('menu.ticket', items, it => (it === 'sep' ? '' : paneItemId(it)), it => it === 'sep') : items;
+    markMenu('~pane ' + key, at, order);
+    if (!ours()) return;
+    const rows = [...$('#menu').querySelectorAll('.mi')], named = order.filter(it => it !== 'sep');
+    rows.forEach((row, n) => { if (named[n]) row.dataset.mid = paneItemId(named[n]); });
+    $('#menu').dataset.order = 'menu.ticket';
+  }
+  // The docked Ticket pane's actions live in its slot head's ⋯ (CB.dock.headMenu): its own ⋯ hides
+  // there (ticketpane.css), so the two no longer stack.
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('ticket', (at, layout) => {
+    const own = [...document.querySelectorAll(':is(#sidebar, #rpanel, #bpanel) .tp-head [data-act="tp-menu"]')].find(b => b.getClientRects().length || b.closest('.tp').getClientRects().length);
+    if (!own || !own.dataset.key) return false;
+    paneMenu(own.dataset.key, own, at, layout);
+    return true;
+  });
+  const paneItemId = it => it.id || String(it.html).replace(/<[^>]*>/g, ' ').trim().split(/\s{2,}/)[0].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
   // closeButton closes the drawer; a dock has none, as its host closes it.
   const closeButton = v => (v.docked ? '' : `<button class="icon-btn dd-close" data-act="dd-close" title="Close (Esc)">${ICON_X}</button>`);
 
@@ -4550,18 +5802,20 @@
     const url = jiraURL(key);
     const status = x.status || (t && t.jira && t.jira.status) || '';
     const category = x.category || (t && t.jira && t.jira.category) || '';
-    const ledger = ledgerChip(t);
+    const st = dashutil.headStatus(t ? P.statusLabel(t.status) || 'no status' : '', status, t ? jiraStageOf(t) : '');
     const parts = [x.type && h(x.type), x.priority && `${prioIcon(x.priority)}${h(x.priority)}`, ic.value && ic.value.assignee && `Assignee ${h(ic.value.assignee)}`,
       x.updated && `Updated ${time(x.updated, 'ago', 'Updated in Jira')}`].filter(Boolean);
-    return `<div class="dd-row">${typeIcon(x.type)}<span class="dd-key">${h(key)}</span>${jiraChip(status, category)}${ledger}` +
-      `${ic.pending || docCache.get(key)?.pending ? '<span class="spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
+    return `<div class="dd-row">${typeIcon(x.type)}<span class="dd-key">${h(key)}</span>${ledgerChip(t)}${jiraChip(st.jira, category)}` +
+      `${ic.pending || docCache.get(key)?.pending ? '<span class="ld-spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
       `<button class="icon-btn" data-act="dd-reload" title="Fetch the Jira issue and docs again">${ICON_REFRESH}</button>` + copyButtons(key) +
       (url ? `<a class="tbtn dd-jira" href="${h(url)}" target="_blank" rel="noopener noreferrer" title="${h(url)}" aria-label="Open in Jira"><span class="dd-label">Open in Jira</span>${ICON_OPEN}</a>` : '') +
       `${closeButton(v)}</div><h2 class="dd-title">${h(x.summary || (t && t.title) || key)}</h2>` +
       (parts.length ? `<div class="dd-meta">${parts.map(p => `<span>${p}</span>`).join('')}</div>` : '') + drawerActs(v, t, ic.value);
   }
 
-  const ledgerChip = t => (t ? `<span class="dash-chip dd-lane" data-lane="${h(dashutil.ticketLane(t))}" title="Ledger status">${h(P.statusLabel(t.status) || 'no status')}</span>` : '');
+  // ledgerChip is the one status a details view's header shows of a ticket: the lane the ledger has it
+  // in, and Draft while its PRs are drafts.
+  const ledgerChip = t => (t ? `<span class="dash-chip dd-lane" data-lane="${h(dashutil.ticketLane(t))}" title="Status on this machine (the ledger's)">${h(P.statusLabel(t.status) || 'no status')}</span>${t.status === 'pr-open' ? DRAFT_CHIP : ''}` : '');
 
   // briefHead is a no-ticket item's drawer header: no Jira issue to show or open, the title its
   // ledger entry or else its brief gives.
@@ -4569,12 +5823,12 @@
     const key = v.key, brief = dashutil.briefOf(dc.value, key);
     const title = (t && t.title) || (brief && dashutil.briefTitle(brief.markdown)) || key;
     return `<div class="dd-row"><span class="dd-key">${h(key)}</span>${ntChip(key)}${ledgerChip(t)}` +
-      `${dc.pending ? '<span class="spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
+      `${dc.pending ? '<span class="ld-spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
       `<button class="icon-btn" data-act="dd-reload" title="Read the brief and docs again">${ICON_REFRESH}</button>` + copyButtons(key) +
       `${closeButton(v)}</div><h2 class="dd-title">${h(title)}</h2>` + drawerActs(v, t);
   }
 
-  // ---- Copy Ticket
+  // ---- Copy ticket
 
   // jiraURL is the page of key's Jira issue as the board knows it: from its details, the to-do lane, an
   // epic or its child, the ticket or a search of Jira; '' for none, a no-ticket item's.
@@ -4583,28 +5837,28 @@
     return [x && x.url, i && i.url, t && t.jiraUrl, (epicOfKey(key) || {}).url].find(isURL) || '';
   }
 
-  // copyButtons are a details view's Copy Ticket, beside Open in Jira, and its ▾, the menu of what
+  // copyButtons are a details view's Copy ticket, beside Open in Jira, and its ▾, the menu of what
   // else it copies (copyMenu).
   function copyButtons(key) {
     const tip = noTicketItem(key) ? `Copy ${key} as Markdown: its key, title and brief`
       : `Copy ${key} as Markdown, ready to paste into a chat, a doc or an agent: its fields, description and comments, with rich text that keeps the link`;
-    return `<span class="dd-copy"><button class="tbtn" data-act="dd-copy" data-key="${h(key)}" title="${h(tip)}" aria-label="Copy Ticket">${ICON_COPY}<span class="dd-label">Copy Ticket</span></button><button class="tbtn dd-copy-more" data-act="dd-copy-menu" data-key="${h(key)}" data-menu ` +
+    return `<span class="dd-copy"><button class="tbtn" data-act="dd-copy" data-key="${h(key)}" title="${h(tip)}" aria-label="Copy ticket">${ICON_COPY}<span class="dd-label">Copy ticket</span></button><button class="tbtn dd-copy-more" data-act="dd-copy-menu" data-key="${h(key)}" data-menu ` +
       `aria-haspopup="menu" aria-label="${h(`More ways to copy ${key}`)}" title="${h(`Copy ${key}'s ticket, key${noTicketItem(key) ? '' : ' or link'}`)}">▾</button></span>`;
   }
 
-  // copyMenu is Copy Ticket's ▾: the ticket, its key, and for a Jira ticket the link to its issue.
+  // copyMenu is Copy ticket's ▾: the ticket, its key, and for a Jira ticket the link to its issue.
   function copyMenu(key, anchor) {
     const url = jiraURL(key);
-    const items = [{ html: mi('', 'Copy Ticket', 'Markdown'), title: 'Its fields, description and comments, with rich text that keeps the link', action: () => { copyTicket(key); } },
-      { html: mi('', 'Copy Key', key), action: () => { copyTicket(key, 'key'); } }];
-    if (url) items.push({ html: mi('', 'Copy Link'), title: url, action: () => { copyTicket(key, 'link'); } });
+    const items = [{ html: mi('', 'Copy ticket', 'Markdown'), title: 'Its fields, description and comments, with rich text that keeps the link', action: () => { copyTicket(key); } },
+      { html: mi('', 'Copy key', key), action: () => { copyTicket(key, 'key'); } }];
+    if (url) items.push({ html: mi('', 'Copy link'), title: url, action: () => { copyTicket(key, 'link'); } });
     markMenu('~copy ' + key, anchor, items);
   }
 
-  // copyItems are a card's Copy Ticket, and Copy Link for a Jira ticket, beside Open in Jira.
+  // copyItems are a card's Copy ticket, and Copy link for a Jira ticket, beside Open in Jira.
   function copyItems(key) {
-    const url = jiraURL(key), items = [{ html: mi('', 'Copy Ticket', 'Markdown'), title: noTicketItem(key) ? 'Its key, title and brief' : 'Its fields, description and comments, with rich text that keeps the link', action: () => { copyTicket(key); } }];
-    if (url) items.push({ html: mi('', 'Copy Link'), title: url, action: () => { copyTicket(key, 'link'); } });
+    const url = jiraURL(key), items = [{ html: mi('', 'Copy ticket', 'Markdown'), title: noTicketItem(key) ? 'Its key, title and brief' : 'Its fields, description and comments, with rich text that keeps the link', action: () => { copyTicket(key); } }];
+    if (url) items.push({ html: mi('', 'Copy link'), title: url, action: () => { copyTicket(key, 'link'); } });
     return items;
   }
 
@@ -4666,17 +5920,19 @@
   // Start Session… for an issue the board does not track, else what its ticket offers (the ticket
   // tool's writes only while there is one), Open Workspace but in a dock beside that workspace, and
   // Assign to me once its Jira issue (issue) says it is not yours.
+  // headerHasPrimary: the drawer docked in a workspace whose header already holds the one orange button.
+  const headerHasPrimary = t => !isShown() && !!(t.space && t.space.path && CB.shell && CB.shell.primary && CB.shell.primary.current(t.space.path));
   function drawerActs(v, t, issue = null) {
     const key = v.key, b = [], assign = issue && issue.mine === false ? assignButton(key, issue.assignee || '') : '';
     const review = reviewSpaceBeside(v);
-    if (review) b.push(button('run-reviewer', 'Run Reviewer', { path: review }, `Claude reviews the PRs in a terminal at the space's root (${P.opLabel('reviewPrs')})`));
-    if (!t) b.push(button('start', 'Start Session…', { key }, startTip(key), 'tbtn primary'), assign);
+    if (review) b.push(button('run-reviewer', 'Run reviewer', { path: review }, `Claude reviews the PRs in a terminal at the space's root (${P.opLabel('reviewPrs')})`));
+    if (!t) b.push(button('start', 'Start session…', { key }, startTip(key), 'tbtn primary'), assign);
     else {
-      if (dashutil.canReview(t)) b.push(button('review', 'Review', { path: t.space.path }, REVIEW_TIP));
+      if (dashutil.canReview(t)) b.push(button('review', REVIEW_LABEL, { path: t.space.path }, REVIEW_TIP));
       const toolOn = P.feature('ticketTool');
-      if (toolOn && t.status === 'awaiting-review') b.push(button('submit', 'Commit & Open Draft PRs…', { key }, 'Approve the work: its own Claude session commits it and opens draft PRs', 'tbtn primary'));
-      if (hasSpace(t) && !besideSpace(v, t)) b.push(button('dd-open', 'Open Workspace', { key }, tilde(t.space && t.space.path)));
-      if (toolOn && dashutil.isFinished(t.status)) b.push(button('clean', 'Clean Up…', { key }, `Remove the workspace, worktrees and merged branches (${tool()} clean)`));
+      if (toolOn && t.status === 'awaiting-review') b.push(button('submit', 'Commit & open draft PRs…', { key }, 'Approve the work: its own Claude session commits it and opens draft PRs', headerHasPrimary(t) ? 'tbtn' : 'tbtn primary'));
+      if (hasSpace(t) && !besideSpace(v, t)) b.push(button('dd-open', 'Open workspace', { key }, tilde(t.space && t.space.path)));
+      if (toolOn && dashutil.isFinished(t.status)) b.push(button('clean', 'Clean up…', { key }, 'Remove the workspace, worktrees and merged branches'));
       b.push(assign, `<button class="tbtn" data-act="more" data-id="t:${h(key)}" data-menu title="${toolOn ? 'Move to, sessions and more' : 'Sessions and more'}">More ▾</button>`);
     }
     return `<div class="dd-acts">${b.join('')}</div>`;
@@ -4694,7 +5950,7 @@
   const besideSpace = (v, t) => { const ws = v.docked && CB.ws && CB.ws.active(); return !!ws && !!t.space && (ws.stack ? ws.stack.parent : ws.path) === t.space.path; };
 
   function drawerTabs(v, issue, docs) {
-    const key = v.key, n = { plans: dashutil.plansOf(docs, key).length, comments: issue ? list(issue.comments).length : 0, children: dashutil.epicChildren(data, key).length };
+    const key = v.key, n = { prs: viewPRs(v).length, plans: dashutil.plansOf(docs, key).length, comments: issue ? list(issue.comments).length : 0, children: dashutil.epicChildren(data, key).length };
     return viewTabs(v).map(([id, name]) => `<button class="dd-tab" role="tab" data-act="dd-tab" data-tab="${id}" aria-selected="${id === v.tab}" tabindex="${id === v.tab ? 0 : -1}">${name}` +
       (id === 'handoff' && docs && docs.handoff ? '<span class="dd-dot" title="There is a hand-off"></span>' : n[id] ? `<span class="dd-n">${n[id]}</span>` : '') + '</button>').join('');
   }
@@ -4733,8 +5989,9 @@
   // fetchState is what the drawer shows for something still loading or that failed to; '' once it is there.
   function fetchState(c, what) {
     if (c.value) return '';
-    if (c.error) return `<div class="dd-err">Cannot load ${what}: ${h(firstText(c.error))} <button class="tbtn" data-act="dd-reload">Try Again</button></div>`;
-    return `<div class="dd-loading"><span class="spin"></span>Loading ${what}…</div>`;
+    if (c.error && what === 'the Jira issue' && !P.feature('jira')) return '<div class="dd-loading">Jira is off here: the board shows what the ledger keeps</div>';
+    if (c.error) return `<div class="dd-err">Cannot load ${what}: ${h(firstText(c.error))} <button class="tbtn" data-act="dd-reload">Try again</button></div>`;
+    return `<div class="dd-loading"><span class="ld-spin"></span>Loading ${what}…</div>`;
   }
 
   function drawerBody(key, tab, t, ic, dc) {
@@ -4814,13 +6071,11 @@
     return '<section class="dd-sec"><h3>Jira</h3><dl class="dd-grid">' +
       row('Type', x.type ? `${typeIcon(x.type, 'dd-ic')}${h(x.type)}` : '') +
       row('Priority', x.priority ? `${prioIcon(x.priority)}${h(x.priority)}` : '') +
-      row('Status', jiraChip(x.status, x.category)) +
       row('Assignee', h(x.assignee || 'Unassigned')) +
       row('Reporter', h(x.reporter || '')) +
       row('Labels', list(x.labels).map(l => `<span class="dash-chip">${h(l)}</span>`).join(' ')) +
       row('Parent', p ? `<button class="dd-link" data-act="details" data-key="${h(p.key)}">${h(p.key)}</button> <span class="dd-sum">${h(p.summary || '')}</span> ${jiraChip(p.status, '')}` : '') +
-      row('Created', x.created ? h(when(x.created)) : '') +
-      row('Updated', x.updated ? h(when(x.updated)) : '') + '</dl></section>';
+      row('Created', x.created ? h(when(x.created)) : '') + '</dl></section>';
   }
 
   function linksHTML(x) {
@@ -4830,21 +6085,18 @@
       `<button class="dd-link" data-act="details" data-key="${h(l.key)}">${h(l.key)}</button><span class="dd-sum">${h(l.summary || '')}</span>${jiraChip(l.status, '')}</li>`).join('')}</ul></section>`;
   }
 
-  // localHTML is what the board knows of a ticket here: its ledger status and next step, repos and
-  // PRs, sessions, the dev env, the ticket check, what Clean Up would remove and why a refresh could not.
+  // localHTML is what the board knows of a ticket here: its next step, repos and branches (its status
+  // is the header's, its PRs the PRs tab's), sessions, the dev env, the ticket check, what Clean Up would remove and why a refresh could not.
   function localHTML(key, t) {
     const row = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
-    const repos = list(t.repos).filter(r => r && r.name).map(r => {
-      const pr = dashutil.prChips({ repos: [r] })[0];
-      return `<div class="dd-repo"><span class="dd-rname">${h(r.name)}</span><span class="dd-branch" title="${h(r.worktree ? tilde(r.worktree) : '')}">${h(r.branch || '–')}</span>${pr ? prChip(pr) : ''}</div>`;
-    }).join('');
+    const repos = list(t.repos).filter(r => r && r.name).map(r =>
+      `<div class="dd-repo"><span class="dd-rname">${h(r.name)}</span><span class="dd-branch" title="${h(r.worktree ? tilde(r.worktree) : '')}">${h(r.branch || '–')}</span></div>`).join('');
     const { rows, more } = dashutil.cardSessions(t, 8);
     const sessions = rows.length ? `<div class="bc-sessions dd-sessions">${rows.map(s => sessionRow(s, t)).join('')}${more ? `<div class="bs-more">+${more} more</div>` : ''}</div>` : '';
     const { text, tip } = dashutil.localSummary(dashutil.localOf(t));
     return '<h3>On this machine</h3><dl class="dd-grid">' +
-      row('Status', dashutil.untracked(t) ? 'none: no ticket tool keeps a ledger here, only its sessions know of it'
-        : `<span class="dash-chip dd-lane" data-lane="${h(dashutil.ticketLane(t))}">${h(P.statusLabel(t.status) || 'no status')}</span>${t.status === 'pr-open' ? ' ' + DRAFT_CHIP : ''}`) +
-      row('Next', t.next ? `<span class="dd-pre">${h(t.next)}</span>` : '') +
+      row('Status', dashutil.untracked(t) ? 'none: no ticket tool keeps a ledger here, only its sessions know of it' : '') +
+      dashutil.drawerNext(stepOfTicket(t), t.next).map(r => row(h(r.label), `<span class="dd-pre">${h(r.text)}</span>`)).join('') +
       row('Notes', t.notes ? `<span class="dd-pre">${h(t.notes)}</span>` : '') +
       row('Jira', t.mismatch ? `<span class="dd-warn">${h(t.mismatch)}</span>` : '') +
       row('Repos', repos && `<div class="dd-repos">${repos}</div>`) +
@@ -4885,16 +6137,17 @@
   function sandboxLine(t) {
     const m = dashutil.sandboxMark(t), s = t.sandbox;
     if (!m) return '';
-    const [head, ...rest] = m.tip.split('\n').filter(l => l !== s.url);
-    const link = s.url ? ` · <a class="dd-link" href="${h(s.url)}" target="_blank" rel="noopener noreferrer">console</a>` : '';
-    return `<span class="dd-sandbox" data-tone="${h(m.tone)}">${h(head.replace(/^Sandbox /, ''))}</span>${rest.length ? ' · ' + h(rest.join(' · ')) : ''}${link}`;
+    const link = isURL(s.url) ? `<a class="dd-link" href="${h(s.url)}" target="_blank" rel="noopener noreferrer">console</a>` : '';
+    // one box, since its row lays its children out side by side and wraps them: the builds on a line of
+    // their own, so that a long list wraps and no separator is left hanging at a line's end
+    return `<span class="dd-sbx">${[`<span class="dd-sandbox" data-tone="${h(m.tone)}">${h(m.head)}</span>`, link].filter(Boolean).join(' · ')}<span class="dd-runs">${h(m.runs)}</span></span>`;
   }
 
   function hookLine(t) {
     const hk = t.hook || {};
     if (list(t.flags).includes('hook-blocked')) return `<span class="dd-bad" title="${h(hk.blockedSummary || '')}">blocked: ${h(firstLine(hk.blockedSummary) || 'the ticket check found problems')}</span>`;
     if (hk.paused) return 'paused';
-    if (hk.checking) return '<span class="spin"></span>checking';
+    if (hk.checking) return '<span class="ld-spin"></span>checking';
     return hk.passedAt ? `passed ${time(hk.passedAt, 'ago', 'Passed')}` : '';
   }
 
@@ -4944,7 +6197,7 @@
     if (!a || !v.box.contains(a)) return;
     e.preventDefault();
     const id = decodeURIComponent(a.getAttribute('href').slice(1)).toLowerCase();
-    const body = $('.dd-body', v.box);
+    const body = $('.dd-body', v.box) || $('.tp-body', v.box);
     const to = [...body.querySelectorAll('[data-anchor]')].find(x => x.dataset.anchor === id);
     if (to) body.scrollTop += to.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
   }
@@ -5022,13 +6275,13 @@
     handle.addEventListener('mousedown', e => {
       e.preventDefault();
       const x0 = e.clientX, w0 = box.offsetWidth, max = $('.board', el).clientWidth - 40;
-      const mv = ev => { box.style.width = Math.max(360, Math.min(max, w0 + x0 - ev.clientX)) + 'px'; };
+      const mv = ev => { box.style.width = Math.max(360, Math.min(max, w0 + x0 - ev.clientX)) + 'px'; syncDock(); };
       const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); document.body.style.cursor = ''; store.set('board.drawerW', box.offsetWidth); };
       addEventListener('mousemove', mv);
       addEventListener('mouseup', up);
       document.body.style.cursor = 'col-resize';
     });
-    handle.addEventListener('dblclick', () => { box.style.width = ''; store.set('board.drawerW', 0); });
+    handle.addEventListener('dblclick', () => { box.style.width = ''; store.set('board.drawerW', 0); syncDock(); });
   }
 
   // ---- pull requests: their state on GitHub, in the details drawer and the session panel
@@ -5077,31 +6330,43 @@
     Promise.resolve().then(() => spaces.openPR(url)).catch(e => toast(`Cannot open a workspace on ${url}: ${(e && e.message) || e}`, 6000));
   }
 
-  // prSection lists pull requests under a title, with a button fetching them all again; '' for none.
-  // scope says whose they are, the drawer's or the session panel's.
-  function prSection(urls, title, scope) {
+  // prSection lists pull requests, a row each; '' for none. The view's own Refresh fetches their state
+  // again. While GitHub is off the rows are the ledger's (ticketOf's repos[].pr).
+  function prSection(urls, ticketOf = null) {
     if (!urls.length) return '';
-    const busy = urls.some(u => (prCache.get(u) || {}).pending);
-    return `<div class="pr-head"><h3>${h(title)}</h3><span class="dd-n">${urls.length}</span><span class="spacer"></span>` +
-      `<button class="icon-btn" data-act="pr-refresh-all" data-scope="${h(scope)}" title="Fetch the state of these pull requests from GitHub again"${busy ? ' disabled' : ''}>${ICON_REFRESH}</button></div>` +
-      `<div class="pr-rows">${urls.map(prRowHTML).join('')}</div>`;
+    const gh = P.feature('github');
+    return `<div class="pr-rows">${urls.map(url => (gh ? prRowHTML(url, ticketOf) : ledgerRowHTML(ticketOf, url))).join('')}</div>`;
+  }
+
+  // branchOf is the branch a ticket's ledger has for the repo of a pull request; '' for none.
+  const branchOf = (t, url) => ((list(t && t.repos).find(r => r && r.pr && r.pr.url === url) || {}).branch || '');
+
+  // ledgerRowHTML is a pull request's row while GitHub is off: its state and CI as the ledger keeps them.
+  function ledgerRowHTML(t, url) {
+    const ref = dashutil.prRef(url), row = typeof prsutil !== 'undefined' ? prsutil.ledgerRow(t, url) : null;
+    const link = `<a class="pr-link" href="${h(url)}" target="_blank" rel="noopener" title="${h(url)}">${h(ref.repo)} #${h(ref.number)}</a>`;
+    const st = row && row.state ? `<span class="pr-st" data-st="${h(row.state.toLowerCase())}">${h(row.state.charAt(0) + row.state.slice(1).toLowerCase())}</span>` : '';
+    const ci = row && row.checks ? `<span class="pr-ci"><span class="ci-dot" data-ci="${h(row.checks)}"></span>${h(dashutil.checksText(row.checks))}</span>` : '';
+    return `<div class="pr-row"><div class="pr-top">${link}${st}<span class="pr-title pr-note">from the ledger, GitHub is off</span></div>${ci ? `<div class="pr-meta">${ci}</div>` : ''}</div>`;
   }
 
   // prRowHTML is a pull request's row: its repo and number linking to GitHub, its state and title,
-  // Open PR workspace where the page has PR workspaces and GitHub is on, then its review, comments,
-  // unresolved threads, checks, size and last update. It says when the state is loading or could not be fetched.
-  function prRowHTML(url) {
-    const c = prCache.get(url) || {}, pr = c.value, ref = dashutil.prRef(url);
+  // on a hover or the keyboard Open workspace (named by its PR) where the page has PR workspaces and
+  // GitHub is on, then its branch (t's), review, comments, unresolved threads, checks, size and last
+  // update. Its spinner says the state is on its way; its words, that it could not be fetched.
+  function prRowHTML(url, t = null) {
+    const c = prCache.get(url) || {}, pr = c.value, ref = dashutil.prRef(url), branch = branchOf(t, url);
     const link = `<a class="pr-link" href="${h(url)}" target="_blank" rel="noopener" title="${h(url)}">${h(ref.repo)} #${h(ref.number)}</a>`;
-    const buttons = (askSpace() && P.feature('github') ? `<button class="tbtn pr-space" data-act="pr-space" data-url="${h(url)}" title="Open a workspace on this pull request">Open PR workspace</button>` : '') +
-      `<button class="icon-btn pr-again" data-act="pr-refresh" data-url="${h(url)}" title="Fetch its state from GitHub again"${c.pending ? ' disabled' : ''}>` +
-      `${c.pending ? '<span class="spin"></span>' : ICON_REFRESH}</button>`;
+    const name = `${ref.repo} #${ref.number}`;
+    const buttons = (askSpace() && P.feature('github') ? `<button class="tbtn pr-space" data-act="pr-space" data-url="${h(url)}" title="Open a workspace on ${h(name)}, to read and review it" aria-label="Open a workspace on ${h(name)}">${ICON_OPEN}Workspace</button>` : '') +
+      (c.pending ? '<span class="ld-spin pr-wait" title="Loading its state"></span>' : '');
     if (!pr) {
-      const note = c.error ? `<span class="pr-err" title="${h(c.error)}">Cannot load its state: ${h(firstText(c.error))}</span>` : c.pending ? 'Loading…' : '';
+      const note = c.error ? `<span class="pr-err" title="${h(c.error)}">Cannot load its state: ${h(firstText(c.error))}</span>` : '';
       return `<div class="pr-row"><div class="pr-top">${link}<span class="pr-title pr-note">${note}</span>${buttons}</div></div>`;
     }
     const st = dashutil.prState(pr), rv = dashutil.reviewSummary(pr), comments = dashutil.commentSummary(pr), threads = dashutil.threadSummary(pr);
     const meta = [
+      branch && `<span class="dd-branch" title="Branch">${h(branch)}</span>`,
       rv.text && `<span data-tone="${rv.tone}">${h(rv.text)}</span>`,
       comments && `<span>${h(comments)}</span>`,
       threads && `<span data-tone="warn">${h(threads)}</span>`,
@@ -5237,7 +6502,7 @@
     patch($('.dd-head', spBox), panelHead(s));
     const body = $('.dd-body', spBox), urls = spPRs(), prs = $('.dd-prs', spBox);
     prs.classList.toggle('hidden', !urls.length);
-    patch(prs, prSection(urls, 'Pull requests mentioned', 'session'));
+    patch(prs, urls.length ? `<div class="pr-head"><h3>Pull requests mentioned</h3><span class="dd-n">${urls.length}</span></div>${prSection(urls)}` : '');
     const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
     paintConversation(body, s);
     if (atEnd) body.scrollTop = body.scrollHeight;
@@ -5255,7 +6520,7 @@
       (s.since || s.lastActive) && `${exited ? 'Ended' : 'Since'} ${time(s.since || s.lastActive, 'ago', exited ? 'Ended' : 'In this state since')}`,
       s.version && `claude ${h(s.version)}`].filter(Boolean);
     return `<div class="dd-row"><span class="cb-dot" data-state="${h(st)}"></span><span class="bs-state" data-state="${h(st)}">${h(dashutil.stateLabel(st))}</span>` +
-      `<span class="sd-detail">${h(detailOf(s, st))}</span>${sp.loading ? '<span class="spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
+      `<span class="sd-detail">${h(detailOf(s, st))}</span>${sp.loading ? '<span class="ld-spin" title="Loading"></span>' : ''}<span class="spacer"></span>` +
       `<button class="icon-btn" data-act="sp-reload" title="Read the conversation and fetch its pull requests again">${ICON_REFRESH}</button>` +
       `<button class="icon-btn dd-close" data-act="sp-close" title="Close (Esc)">${ICON_X}</button></div>` +
       `<h2 class="dd-title">${h(title)}</h2>` + (meta.length ? `<div class="dd-meta">${meta.map(p => `<span>${p}</span>`).join('')}</div>` : '') +
@@ -5308,7 +6573,7 @@
   // panelActs are the panel's buttons: Show Terminal or Resume for a terminal of Workbench's, which
   // open its workspace and show it there; Show in <app> for a session running in another app (Copy
   // Attach Command in another tmux server); Resume Here for one that ended outside them; moving it
-  // into its ticket's workspace and Create Workspace for one of no ticket; then Copy Resume Command
+  // into its ticket's workspace and Create Workspace for one of no ticket; then Copy resume command
   // and Open Workspace.
   function panelActs(s) {
     const tm = s.tmux || {}, b = [], live = s.state !== 'exited', cwd = cwdOf(s), host = s.host || {}, t = ticket(s.ticket);
@@ -5316,13 +6581,13 @@
     else if (tm.session && dashutil.paneAction(s) === 'resume') b.push(button('resume', 'Resume', { name: tm.session }, dashutil.resumeTip(s, t), 'tbtn primary'));
     const show = !tm.session && live && !cdHere(s) ? dashutil.focusLabel(host) : '';
     if (show) b.push(button('sp-focus', show, {}, host.focus === 'exact' ? `Bring ${host.app} to the front, on this session's tab` : `Bring ${host.app} to the front`, 'tbtn primary'));
-    if (!tm.session && live && host.attach) b.push(button('sp-attach-cmd', 'Copy Attach Command', {}, host.attach));
+    if (!tm.session && live && host.attach) b.push(button('sp-attach-cmd', 'Copy attach command', {}, host.attach));
     if (dashutil.resumableOutside(s) && cwd) b.push(button('sp-resume', 'Resume Here', {}, dashutil.resumeTip(s, t), 'tbtn primary'));
     if (dashutil.moveOffer(s, t) && dashutil.moveKind(s) !== 'outside') b.push(button('sp-move', `Move into ${t.key}'s workspace`, {}, moveTip(s, t)));
-    if (dashutil.createOffer(s)) b.push(button('sp-create', 'Create Workspace…', {}, CREATE_TIP));
+    if (dashutil.createOffer(s)) b.push(button('sp-create', 'Create workspace…', {}, CREATE_TIP));
     const cmd = dashutil.resumeCommandOf(s, cwd);
-    if (cmd) b.push(button('sp-copy', 'Copy Resume Command', {}, live ? `${cmd}\nExit the session first: two claudes on one conversation write over each other` : cmd));
-    if (s.workspace) b.push(button('sp-workspace', 'Open Workspace', {}, tilde(s.workspace)));
+    if (cmd) b.push(button('sp-copy', 'Copy resume command', {}, live ? `${cmd}\nExit the session first: two claudes on one conversation write over each other` : cmd));
+    if (s.workspace) b.push(button('sp-workspace', 'Open workspace', {}, tilde(s.workspace)));
     return b;
   }
 
@@ -5353,8 +6618,8 @@
   // conversationState says why there are no messages to show, or that the latest read failed.
   function conversationState(s, c) {
     if (!dashutil.hasConversation(s)) return '<div class="dd-empty">No conversation: this session runs no claude.</div>';
-    if (!c && sp.error) return `<div class="dd-err">Cannot read the conversation: ${h(firstText(sp.error))} <button class="tbtn" data-act="sp-reload">Try Again</button></div>`;
-    if (!c) return '<div class="dd-loading"><span class="spin"></span>Reading the conversation…</div>';
+    if (!c && sp.error) return `<div class="dd-err">Cannot read the conversation: ${h(firstText(sp.error))} <button class="tbtn" data-act="sp-reload">Try again</button></div>`;
+    if (!c) return `<div class="dd-loading">${paneutil.skeleton(4, { late: true })}</div>`;
     if (!list(c.messages).length) return '<div class="dd-empty">No messages yet.</div>';
     return sp.error ? `<div class="sd-note dd-warn">Cannot read what came since: ${h(firstText(sp.error))}</div>` : '';
   }
@@ -5409,15 +6674,13 @@
     'sp-create': () => { if (sp) createDialog(sp.id); },
     'sp-workspace': () => { const s = sp && sp.snap; if (s && s.workspace) openPath(s.workspace); },
     'sp-ticket': d => openDrawer(d.key, sp && sp.opener),
-    'pr-refresh': d => fetchPRs([d.url], true),
-    'pr-refresh-all': (d, b) => fetchPRs(d.scope === 'session' ? spPRs() : viewPRs(viewOf(b)), true),
     'pr-space': d => openPRSpace(d.url),
   });
 
   Object.assign(ACTIONS, {
     details: (d, b) => withDashboard(() => openDrawer(d.key, b.closest('.bcard') || b)),
     start: d => startDialog(d.key),
-    submit: d => submitDialog(d.key),
+    submit: d => submitTicket(d.key),
     review: d => startReview(d.path),
     'run-reviewer': d => CB.askSpace.runReviewer(d.path),
     walkthrough: d => openWalkthrough(d.path),
@@ -5427,6 +6690,7 @@
     'dd-open': d => { const t = ticket(d.key); if (t) openTicket(t); },
     'dd-copy': d => copyTicket(d.key),
     'dd-copy-menu': (d, b) => copyMenu(d.key, b),
+    'tp-menu': (d, b) => paneMenu(d.key, b),
     'dd-comment': d => { if (d.view === 'plan' && CB.plan) CB.plan.show(d.doc); else if (d.view === 'report' && CB.artifacts && CB.artifacts.report) CB.artifacts.report(d.doc); },
   });
 
@@ -5502,7 +6766,7 @@
     const name = res.name || '';
     if (res.dead) {
       newTicketSession(k, { mode: 'jira', model, effort, review, plan, planner, plannerEffort, extra });
-      return { ok: false, text: `${name || k + "'s session"} exited; Replace Session in the dialog starts it again` };
+      return { ok: false, text: `${name || k + "'s session"} exited; Replace session in the dialog starts it again` };
     }
     if (issue) started(k, res);
     else {
@@ -5582,19 +6846,24 @@
 
   window.CB.dash = {
     show, hide, newTicketSession, refresh: poll, data: () => data,
-    details: key => openDrawer(dashutil.parseTicketKey(key)), start: key => startDialog(key || ''), visible: () => !el.classList.contains('hidden'),
-    // the views: the one shown, 'today', 'board' or 'queue'; a switch, {filter, key}; the hosts of
-    // Today for today.js and of the Queue for queue.js (null before the frame exists); a badge,
-    // Today's tab's or the Review mode's
-    view: () => view, setView, todayHost: () => (todayEl && el.contains(todayEl) ? todayEl : null), queueHost: () => (queueEl && el.contains(queueEl) ? queueEl : null), badge,
+    // whether the first poll has answered, with data or an error, which every view waiting on the
+    // board's data reads (the one answer state); the last poll's error, '' for none
+    answered: () => data !== null || !!error, failed: () => error, retry,
+    // from outside the ticket's workspace while the Board shows Review: straight to Implementation, its drawer open there
+    details: key => { const k = dashutil.parseTicketKey(key); if (detailsHere(k)) return; if (reviewing()) setBoardMode(IMPLEMENTATION); openDrawer(k); }, start: key => startDialog(key || ''), visible: () => !el.classList.contains('hidden'),
+    // the views: the one shown, 'today', 'board' or 'queue'; a switch, {filter, key}; the host of
+    // the Queue for queue.js (null before the frame exists); the Review mode's badge
+    view: () => view, setView, queueHost: () => (queueEl && el.contains(queueEl) ? queueEl : null), badge,
     // the Board's mode, 'implementation' or 'review', and a switch to one, which shows the Board; the
     // host of the review board for reviewboard.js (null before the frame exists)
     boardMode: mode, setBoardMode, reviewBoardHost: () => (rbEl && el.contains(rbEl) ? rbEl : null),
+    // the place in the header for the review board's bar, so that Review mode has one toolbar
+    reviewBarHost: () => (rbEl && el.contains(rbEl) ? $('.bd-rbbar', el) : null),
     // for the Agent tab's proposals: each answers {ok, text}; clean opens the Clean Up dialog
     startSession, createItem, move: moveTo, refreshNow: startRefresh, attach: attachTicket, clean: key => cleanDialog(key),
     // Clean Up from a ticket's workspace: the ticket a workspace's Clean Up is for ('' for none), and
     // the dialog opened as from there, which shows the Board once the clean went through
-    cleanable, cleanWorkspace,
+    cleanable, cleanWorkspace, localCleanable, cleanOffered,
     // a ticket's details docked elsewhere, the right panel's Ticket tab: mountDetails(host, key)
     // shows them and follows the polls, unmountDetails(host) stops that as host hides
     mountDetails, unmountDetails,
@@ -5603,7 +6872,7 @@
     // found, Clean up's dialog, what Refresh does, a session's terminal shown as its card's Attach
     // shows it, and the header's chips: a state's or a stage's pressed or let go, every card shown
     // again, and those pressed now with the search
-    cardMenu: id => cardItems(id), moveMenu, issueMenu, cleanup: () => cleanupDialog(), refreshTip, attachSession: name => attach(name),
+    cardMenu: id => cardItems(id), moveMenu, moveDialog: key => moveDialog(key), issueMenu, cleanup: () => cleanupDialog(), refreshTip, attachSession: name => attach(name),
     filter: toggleFilter, stage: toggleStage, showAll: () => showEvery(), filters: () => ({ states: [...filters], stage, query }),
   };
 })();

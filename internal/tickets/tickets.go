@@ -30,11 +30,13 @@ import (
 	jirapkg "github.com/svadlamudi/workbench/internal/jira"
 	keyspkg "github.com/svadlamudi/workbench/internal/keys"
 	ledgerpkg "github.com/svadlamudi/workbench/internal/ledger"
+	"github.com/svadlamudi/workbench/internal/memo"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/textx"
 	"github.com/svadlamudi/workbench/internal/tickettool"
 	"github.com/svadlamudi/workbench/internal/timex"
+	"github.com/svadlamudi/workbench/internal/transcript"
 	"github.com/svadlamudi/workbench/internal/writes"
 )
 
@@ -140,6 +142,7 @@ func registerTickets(s *serverpkg.Server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tickets/archive", o.Handle(o.NeedsTool(o.handleArchive)))
 	mux.HandleFunc("POST /api/tickets/submit", o.Handle(o.NeedsTool(o.handleSubmit)))
 	mux.HandleFunc("POST /api/tickets/message", o.Handle(o.handleMessage))
+	mux.HandleFunc("POST /api/tickets/resume", o.Handle(o.handleResume))
 	mux.HandleFunc("POST /api/sessions/local", o.Handle(o.NeedsTool(o.handleLocal)))
 	mux.HandleFunc("POST /api/sessions/move", o.Handle(o.handleMove))
 	mux.HandleFunc("GET /api/sessions/workspace", o.Handle(o.handleWorkspaceFacts))
@@ -164,8 +167,9 @@ type TicketOps struct {
 	devEnv  *devEnvOps         // the dev env's lock and its queue, and the notices about it
 
 	refresh  *TicketRefresh
-	done     chan struct{}  // closed when the running refresh ends
-	cleanups map[string]int // by ticket key: how many runs of the Board's Clean up have yet to finish it
+	done     chan struct{}           // closed when the running refresh ends
+	cleanups map[string]int          // by ticket key: how many runs of the Board's Clean up have yet to finish it
+	aheads   memo.Stale[aheadAnswer] // GET /api/workspace/ahead's last answers, by aheadKey
 }
 
 // TicketOpsOf is the server's ticket routes, nil without them.
@@ -220,7 +224,7 @@ func (o *TicketOps) startRefresh(trigger string) (*TicketRefresh, bool) {
 	o.refresh = &TicketRefresh{Running: true, Trigger: trigger, StartedAt: timex.RFC3339(o.Now()), Discovered: []discoveredPR{},
 		Changed: []StatusChange{}, Jira: []mergedIssue{}, Closed: []string{}, Blocked: []AutoCleanBlock{}, Warnings: []string{}}
 	o.done = make(chan struct{})
-	go o.runRefresh(o.done, timex.ParseRFC3339(o.refresh.StartedAt))
+	go o.runRefresh(o.done, trigger, timex.ParseRFC3339(o.refresh.StartedAt))
 	return o.refresh.clone(), true
 }
 
@@ -274,10 +278,10 @@ func (o *TicketOps) warn(lines ...string) {
 
 // runRefresh refreshes the ledger within o.timeout, then, when that went well, takes the issues of
 // the tickets Jira lags behind to their lane's status and closes out the merged tickets Done in Jira
-// as read since started. Those come after the deadline may have passed: the moves in Jira get
+// as read since started: always for a refresh by hand, for a background one while auto_close_out is on. Those come after the deadline may have passed: the moves in Jira get
 // o.timeout of their own, and each command of the close-outs has its own timeout. Last it forgets
 // the notes of the tickets no longer to be closed out, whether or not the close-outs ran.
-func (o *TicketOps) runRefresh(done chan struct{}, started time.Time) {
+func (o *TicketOps) runRefresh(done chan struct{}, trigger string, started time.Time) {
 	defer close(done)
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
@@ -288,7 +292,9 @@ func (o *TicketOps) runRefresh(done chan struct{}, started time.Time) {
 	if err == nil {
 		after := context.WithoutCancel(ctx)
 		o.jiraMerge(after, changed)
-		o.closeOut(after, started)
+		if trigger != refreshAuto || o.S.Cfg.EffectiveAutoCloseOut() {
+			o.closeOut(after, started)
+		}
 	}
 	o.forgetNotes()
 	o.update(func(r *TicketRefresh) {
@@ -508,6 +514,7 @@ func (o *TicketOps) cleanUp(ctx context.Context, t ledgerpkg.LedgerTicket, markD
 	if st := o.cleanStep(ctx, t.Key, false, res); !st.OK() {
 		return textx.BlockedText(o.Failure(st, t.Key))
 	}
+	o.forgetPicks(t)
 	o.endRest(ctx, ends, true, res)
 	if !markDone {
 		return ""
@@ -518,6 +525,12 @@ func (o *TicketOps) cleanUp(ctx context.Context, t ledgerpkg.LedgerTicket, markD
 		return textx.BlockedText("cleaned up, but " + st.Cmd + " failed: " + o.Failure(st, t.Key))
 	}
 	return ""
+}
+
+// forgetPicks forgets the permission modes the ticket's conversations were explicitly started with,
+// once its workspace is cleaned up: none of them is resumed in it again.
+func (o *TicketOps) forgetPicks(t ledgerpkg.LedgerTicket) {
+	o.Term.ForgetPicks(slices.Sorted(maps.Keys(t.Sessions))...)
 }
 
 // cleanStep runs `ticket clean KEY`, with --force when asked, adding its step to res. Once it went
@@ -592,7 +605,8 @@ func (o *TicketOps) killableTerminals(ctx context.Context, t ledgerpkg.LedgerTic
 
 // paneWork says, for each pane of a ticket's terminals (own), what runs in it that killing it would
 // stop (paneBusy), "" for a pane where nothing would stop; procs are the live Claude processes reg
-// read. One ps call finds the jobs of the panes' shells.
+// read. One ps call finds the jobs of the panes' shells. The transcript of an idle claude is read,
+// for the teammates and agents its turn left working, which its process runs and a kill stops.
 func (o *TicketOps) paneWork(ctx context.Context, own []boardpkg.TmuxPane, procs []ledgerpkg.ClaudeProc, reg *terminal.ClaudeRegistry, now time.Time) ([]string, error) {
 	var shells []int
 	for i := range own {
@@ -603,6 +617,17 @@ func (o *TicketOps) paneWork(ctx context.Context, own []boardpkg.TmuxPane, procs
 	children, err := childProcesses(ctx, shells)
 	if err != nil {
 		return nil, err
+	}
+	var transcripts *transcript.Transcripts
+	leftRunning := func(p *ledgerpkg.ClaudeProc) *boardpkg.TranscriptInfo {
+		if p == nil || p.Status != terminal.ClaudeIdle || p.SessionID == "" {
+			return nil
+		}
+		if transcripts == nil {
+			transcripts = &transcript.Transcripts{Now: func() time.Time { return now }}
+			transcripts.Begin(o.S.Cfg.EffectiveClaudeProjectsDir())
+		}
+		return transcripts.Info(transcripts.Path(p.SessionID))
 	}
 	work := make([]string, len(own))
 	for i := range own {
@@ -618,7 +643,7 @@ func (o *TicketOps) paneWork(ctx context.Context, own []boardpkg.TmuxPane, procs
 			}
 		}
 		jobs := slices.ContainsFunc(children[pane.PanePID], func(pid int) bool { return p == nil || p.PID != pane.PanePID && pid != p.PID })
-		work[i] = paneBusy(pane, p, jobs, now, launched)
+		work[i] = paneBusy(pane, p, leftRunning(p), jobs, now, launched)
 	}
 	return work, nil
 }
@@ -647,12 +672,31 @@ func childProcesses(ctx context.Context, pids []int) (map[int][]int, error) {
 	return children, nil
 }
 
+// waitingForYou words, after its terminal's name, a pane whose agent only waits for the user (paneBusy).
+const waitingForYou = " is waiting for you: "
+
+// onlyWaiting reports whether every reason of why (paneBusy's, joined with "; ") is an agent waiting
+// for the user: nothing runs that ending the terminals would stop mid-way.
+func onlyWaiting(why string) bool {
+	if why == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(why, "; ") {
+		if !strings.Contains(part, waitingForYou) {
+			return false
+		}
+	}
+	return true
+}
+
 // paneBusy says what runs in a pane of a ticket's terminals that killing it would stop, by the
-// dashboard's states: claudeState with the pane's live claude p, else paneState. It is "" for a pane
-// that exited, a shell at its prompt, an idle claude and a codex quiet for a while. A claude idle
-// with a background shell running is busy here, and so is an idle shell, or an idle claude started
-// from one, whose shell runs jobs (a child process other than its claude): killing it stops them.
-func paneBusy(pane *boardpkg.TmuxPane, p *ledgerpkg.ClaudeProc, jobs bool, now, launched time.Time) string {
+// dashboard's states: claudeState with the pane's live claude p (and ti, the transcript of an idle
+// one), else paneState. It is "" for a pane that exited, a shell at its prompt, an idle claude and a
+// codex quiet for a while. A claude idle with a background shell running is busy here, and so is a
+// claude idle with its teammates or agents still working (they run in its process), and an idle
+// shell, or an idle claude started from one, whose shell runs jobs (a child process other than its
+// claude): killing it stops them.
+func paneBusy(pane *boardpkg.TmuxPane, p *ledgerpkg.ClaudeProc, ti *boardpkg.TranscriptInfo, jobs bool, now, launched time.Time) string {
 	var state, detail string
 	agent := terminal.PaneAgent(pane)
 	switch {
@@ -661,7 +705,7 @@ func paneBusy(pane *boardpkg.TmuxPane, p *ledgerpkg.ClaudeProc, jobs bool, now, 
 	case p != nil && p.Status == terminal.ClaudeShell:
 		return "claude in " + pane.Session + " is running a background shell"
 	case p != nil:
-		state, detail = claudeState(p, nil, false)
+		state, detail = claudeState(p, ti, false)
 		agent = keyspkg.SessionClaude
 	default:
 		state, detail = paneState(pane, nil, now, launched)
@@ -672,9 +716,11 @@ func paneBusy(pane *boardpkg.TmuxPane, p *ledgerpkg.ClaudeProc, jobs bool, now, 
 	case state == keyspkg.DashIdle:
 		return ""
 	case state == keyspkg.DashWaiting:
-		return pane.Session + " is waiting for you: " + detail
+		return pane.Session + waitingForYou + detail
 	case state == keyspkg.DashStarting:
 		return "claude in " + pane.Session + " is starting"
+	case p != nil && p.Status == terminal.ClaudeIdle: // working: its turn left these running
+		return "claude in " + pane.Session + " is busy: " + strings.TrimPrefix(detail, "background: ") + " still running"
 	case agent == keyspkg.SessionClaude:
 		return "claude in " + pane.Session + " is busy"
 	case agent == keyspkg.SessionCodex:
@@ -1043,6 +1089,7 @@ func (o *TicketOps) clean(ctx context.Context, t ledgerpkg.LedgerTicket, killSes
 	if !o.cleanStep(ctx, t.Key, force, &res).OK() {
 		return res
 	}
+	o.forgetPicks(t)
 	o.endRest(ctx, ends, live, &res)
 	if archive && !run("archive", t.Key) {
 		return res
@@ -1077,8 +1124,7 @@ func (o *TicketOps) TicketSessions(key string) ([]string, error) {
 func (o *TicketOps) KillNamed(names []string, res *tickettool.CleanResult) bool {
 	for _, name := range names {
 		st := writes.CLIStep{Cmd: "tmux -L " + textx.DashQuote(o.Term.Tmux.Socket) + " kill-session -t " + textx.DashQuote(terminal.TargetSession(name))}
-		_, err := o.Term.Tmux.Run([]string{"kill-session", "-t", terminal.TargetSession(name)})
-		switch {
+		switch err := o.Term.KillSession(name); {
 		case err == nil:
 			res.Killed = append(res.Killed, name)
 		case errors.Is(err, terminal.ErrNoSession):
@@ -1364,6 +1410,43 @@ func (o *TicketOps) handleMessage(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSONCode(w, http.StatusConflict, conflict)
 	default:
 		httpx.WriteJSON(w, map[string]any{"ok": true, "name": name, "mode": mode, "working": working})
+	}
+}
+
+// handleResume is POST /api/tickets/resume {key, cols?, rows?}: the header's Resume for a ticket whose
+// agent stopped. It resumes the conversation the ticket had (tickettool.ResumeTicket), in its dead
+// pane or, its terminal gone, in a new ticket session, and answers {ok, name, mode}: mode resumed, or
+// live when its claude runs already. 409 {error, detail} says why not: no-session when no
+// conversation was kept, which the page answers with a fresh start.
+func (o *TicketOps) handleResume(w http.ResponseWriter, r *http.Request) {
+	v, err := httpx.RequestValues(r)
+	if err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
+	}
+	t, code, err := o.LedgerEntry(v.Get("key"))
+	if err != nil {
+		httpx.HTTPErr(w, code, err)
+		return
+	}
+	if held, free := o.ClaimSubmit(t.Key, t.Key+"'s agent is being resumed"); !free {
+		httpx.WriteJSONCode(w, http.StatusConflict, tickettool.SubmitConflict{Reason: "submitting", Detail: held})
+		return
+	}
+	defer o.ReleaseSubmit(t.Key)
+	if err := o.Term.Ready(); err != nil {
+		httpx.HTTPErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	cols, rows := terminal.TermSize(v.Get("cols"), v.Get("rows"))
+	name, mode, conflict, err := o.ResumeTicket(context.WithoutCancel(r.Context()), t, cols, rows)
+	switch {
+	case err != nil:
+		httpx.HTTPErr(w, http.StatusInternalServerError, err)
+	case conflict != nil:
+		httpx.WriteJSONCode(w, http.StatusConflict, conflict)
+	default:
+		httpx.WriteJSON(w, map[string]any{"ok": true, "name": name, "mode": mode})
 	}
 }
 

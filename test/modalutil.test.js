@@ -1,0 +1,95 @@
+// Tests for web/modalutil.js, the rules of the one modal system: the three widths, what a key means
+// in a dialog, the footer rule, the keys shown in the buttons, the icon a question gets from its
+// action's verb, the context line and where Tab goes. test/browser/confirmcases.js and the dialogs'
+// own pages test the dialogs themselves. Run with: node --test test/
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const u = require('../web/modalutil.js');
+
+const web = f => fs.readFileSync(path.join(__dirname, '..', 'web', f), 'utf8');
+const key = (k, o = {}) => ({ key: k, ...o });
+
+test('there are three widths, M the one a dialog gets unasked', () => {
+  assert.deepStrictEqual(u.SIZES, { s: 380, m: 480, l: 620 });
+  assert.deepStrictEqual(['s', 'm', 'l', 'xl', undefined].map(u.sizeOf), ['s', 'm', 'l', 'm', 'm']);
+  assert.strictEqual(u.widthOf('l'), 620);
+});
+
+test('the stylesheet holds the same widths as tokens', () => {
+  const css = web('modal.css');
+  for (const [name, px] of Object.entries(u.SIZES)) assert.match(css, new RegExp(`--wm-${name}: ${px}px;`));
+});
+
+test('⌘↵ is the action, ⇧⌘↵ the secondary, Esc cancels, Tab goes round', () => {
+  const table = [
+    [key('Enter', { metaKey: true }), 'action'], [key('Enter', { ctrlKey: true }), 'action'], [key('Enter', { metaKey: true, shiftKey: true }), 'secondary'],
+    [key('Enter'), ''], [key('Enter', { shiftKey: true }), ''], [key('Enter', { metaKey: true, altKey: true }), ''],
+    [key('Enter', { metaKey: true, repeat: true }), ''], [key('Enter', { metaKey: true, isComposing: true }), ''],
+    [key('Escape'), 'cancel'], [key('Escape', { metaKey: true }), ''], [key('Tab'), 'next'], [key('Tab', { shiftKey: true }), 'prev'], [key('Tab', { ctrlKey: true }), ''],
+    [key('x'), ''], [null, ''],
+  ];
+  for (const [e, want] of table) assert.strictEqual(u.keyOf(e), want, JSON.stringify(e));
+});
+
+test('plain Enter takes the action only in a one-line dialog that destroys nothing', () => {
+  assert.strictEqual(u.plainEnter({ fields: 1 }), true);
+  assert.strictEqual(u.plainEnter({}), true);
+  assert.strictEqual(u.plainEnter({ danger: true }), false);
+  assert.strictEqual(u.plainEnter({ fields: 2 }), false);
+  assert.strictEqual(u.plainEnter({ fields: 1, multiline: true }), false);
+});
+
+test('the keys shown inside the buttons', () => {
+  assert.deepStrictEqual(['cancel', 'action', 'secondary', 'done', ''].map(u.keyLabel), ['Esc', '⌘↵', '⇧⌘↵', '', '']);
+});
+
+test('the footer rule: Cancel, at most one secondary, one action at the far right, one coloured', () => {
+  const plan = u.footerPlan([{ role: 'action' }, { role: 'cancel' }, { role: 'secondary' }]);
+  assert.deepStrictEqual([plan.order.map(b => b.role), plan.looks, plan.errors], [['cancel', 'secondary', 'action'], ['ghost', 'secondary', 'primary'], []]);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'cancel' }, { role: 'action', danger: true }]).looks, ['ghost', 'danger']);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'done' }]).errors, []);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'done' }]).looks, ['secondary']);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'action' }, { role: 'action' }]).errors, ['more than one action']);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'action' }, { role: 'secondary' }, { role: 'secondary' }]).errors, ['more than one secondary']);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'done' }, { role: 'action' }]).errors, ['Done beside an action']);
+  assert.deepStrictEqual(u.footerPlan([{ role: 'cancel' }]).errors, ['no action and no Done']);
+});
+
+test('a question gets the icon of its action\'s verb', () => {
+  const table = [['Delete', true, 'trash'], ['Discard summary', true, 'trash'], ['Remove', true, 'trash'], ['Force clean up', true, 'trash'], ['Stop now', true, 'stop'], ['Kill session', true, 'stop'],
+    ['Cancel round', true, 'stop'], ['Restart', false, 'refresh'], ['Reopen comment', false, 'refresh'], ['Archive', false, 'inbox'], ['Move Anyway', false, 'route'], ['Take Over', false, 'route'],
+    ['Approve anyway', false, 'check'], ['Ready for review', false, 'check'], ['Start and Send', false, 'play'], ['Add & Index', false, 'plus'], ['Create Workspace', false, 'plus'], ['Commit & open draft PRs', false, 'pr'], ['OK', false, 'help'], ['OK', true, 'alert'], ['', false, 'help']];
+  for (const [ok, danger, want] of table) assert.strictEqual(u.iconFor(ok, danger), want, ok);
+});
+
+test('every icon the system names is one of the icon set', () => {
+  const icons = require('../web/icons.js');
+  const named = [...web('modalutil.js').matchAll(/\], '([a-z-]+)'\]/g)].map(m => m[1]).concat(['alert', 'help', 'x', 'check', 'clock', 'chevron-right']);
+  for (const n of named) assert.ok(icons.has(n), n);
+  for (const [, n] of web('modal.js').matchAll(/icon: '([a-z-]+)'/g)) assert.ok(icons.has(n), n);
+});
+
+test('the context line joins what the dialog acts on, the empty parts left out', () => {
+  assert.strictEqual(u.contextLine('PROJ-12', 'Export invoices as CSV'), 'PROJ-12 · Export invoices as CSV');
+  assert.strictEqual(u.contextLine('PROJ-12', '', null, undefined, ' round 2 '), 'PROJ-12 · round 2');
+  assert.strictEqual(u.contextLine(['a', 'b'], 'c'), 'a · b · c');
+  assert.strictEqual(u.contextLine(), '');
+});
+
+test('Tab goes round the stops and never out', () => {
+  const table = [[0, 3, false, 1], [2, 3, false, 0], [0, 3, true, 2], [1, 3, true, 0], [-1, 3, false, 0], [-1, 3, true, 2], [0, 1, false, 0], [0, 0, false, -1]];
+  for (const [at, n, back, want] of table) assert.strictEqual(u.trapNext(at, n, back), want, `${at} of ${n}${back ? ' back' : ''}`);
+});
+
+test('a progress row is working, done, failed or waiting', () => {
+  assert.deepStrictEqual(['run', 'done', 'fail', 'wait', 'other'].map(u.stepState), ['run', 'done', 'fail', 'wait', 'wait']);
+  assert.deepStrictEqual(u.STEP_ICONS, { run: '', done: 'check', fail: 'x', wait: 'clock' });
+});
+
+test('index.html loads the system before the confirmation dialog, its stylesheet last', () => {
+  const index = web('index.html'), at = s => index.indexOf(`src="${s}"`);
+  assert.ok(at('icons.js') > 0 && at('icons.js') < at('modalutil.js') && at('modalutil.js') < at('modal.js') && at('modal.js') < at('confirm.js'));
+  assert.ok(index.indexOf('href="modal.css"') > index.indexOf('href="look.css"'));
+});

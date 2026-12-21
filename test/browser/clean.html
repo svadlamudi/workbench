@@ -9,7 +9,9 @@
      confirmation dialog (web/confirm.js), and one that fails. cleancases.js writes its findings as
      JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
   #host > #dash { flex: 1; }
@@ -42,6 +44,8 @@ const S = { projects: [] };
 window.TOASTS = [];
 window.MENUS = [];
 function toast(m) { TOASTS.push(m); }
+const TOAST_ACTS = [];
+function toastAction(m, label, run) { TOASTS.push(m); TOAST_ACTS.push({ text: m, label, run }); }
 function showMenu(anchor, items) { MENUS.push(items); }
 function hideMenu() {}
 function closeHelp() {}
@@ -70,7 +74,8 @@ const ticket = (key, extra = {}) => ({ key, title: 'Work on ' + key, status: 'in
 window.DASHBOARD = {
   generatedAt: ago(0), refreshEvery: 0, epics: [], sessions: [], todo: { ok: true, checked: ago(2), issues: [] }, untracked: { checked: ago(2), issues: [] },
   tickets: ['SBX-41', 'SBX-43', 'SBX-44', 'SBX-45', 'SBX-46', 'SBX-47', 'SBX-48', 'SBX-49', 'SBX-50', 'SBX-51', 'SBX-52'].map(k => ticket(k, kept(k))).concat([ticket('SBX-42'),
-    ticket('SBX-53', { ...kept('SBX-53'), status: 'done', column: 'done', completed: '2026-10-29', flags: ['cleanup'] })]),
+    ticket('SBX-53', { ...kept('SBX-53'), status: 'done', column: 'done', completed: '2026-10-29', flags: ['cleanup'] }),
+    ticket('SBX-54', { ...kept('SBX-54'), status: 'implementing', column: 'implementing', repos: [{ ...kept('SBX-54').repos[0], pr: null }], jira: { status: 'In Progress', category: 'indeterminate', checked: ago(12) } })]),
 };
 window.ENDS = [
   { kind: 'terminals', what: '1 terminal', names: ['SBX-53-claude'], goes: true, live: true },
@@ -102,15 +107,25 @@ const json = (v, status = 200) => new Response(JSON.stringify(v), { status, head
 window.DRY = { held: [], go() { for (const f of this.held.splice(0)) f(); } };
 window.HELD = { held: [], go() { for (const f of this.held.splice(0)) f(); } };
 window.MOVES = { 'SBX-43': 'refused', 'SBX-45': 'failed' };
+window.BLOCKED = {}; // by key: the "blocked by:" lines its dry run ends with
 const PLAN = key => `${key} clean would:\n  web: remove /ws/${key}/web (wtg delete)\n  web: keep branch me/${key} (PR OPEN)\n  space: remove /ws/${key}/ticket-docs: 2 docs`;
 const setStatus = (key, status) => { const t = DASHBOARD.tickets.find(x => x.key === key); t.status = t.column = status; };
+// POST /api/workspaces/cleanup answers by WSCLEAN, the workspaces of the spaces dir that are no
+// ticket's: nt-tidy with nothing unsaved and a terminal, nt-dirty with a worktree that would lose work.
+window.WSCLEAN = {
+  '/Users/me/code/spaces/nt-tidy': { trees: [{ name: 'web', branch: 'nt-tidy', dirty: 0, unpushed: 0 }], sessions: ['nt-tidy-claude'] },
+  '/Users/me/code/spaces/nt-dirty': { trees: [{ name: 'web', branch: 'nt-dirty', dirty: 2, unpushed: 1 }, { name: 'api', branch: 'nt-dirty', dirty: 0, unpushed: 0 }], sessions: [] },
+};
 window.fetch = async (url, opts = {}) => {
   const path = String(url).replace(/^\/api\//, ''), body = opts.body ? JSON.parse(opts.body) : null;
   POSTS.push({ path, body });
   if (path === 'tickets/clean' && body.dryRun) {
     await new Promise(go => DRY.held.push(go));
-    return json({ ok: true, steps: [{ cmd: `tix clean ${body.key} --dry-run`, exitCode: 0, output: PLAN(body.key) }], sessions: [body.key + '-claude'],
+    return json({ ok: true, steps: [{ cmd: `tix clean ${body.key} --dry-run`, exitCode: 0, output: PLAN(body.key) + (BLOCKED[body.key] ? '\nbut is blocked by:\n' + BLOCKED[body.key] : '') }], sessions: [body.key + '-claude'],
       ...(body.key === 'SBX-53' ? { belongings: ENDS } : {}) });
+  }
+  if (path === 'tickets/todo' && body.dryRun) {
+    return json({ ok: true, steps: [{ cmd: `tix clean ${body.key} --reset --dry-run`, exitCode: 0, output: PLAN(body.key) + (BLOCKED[body.key] ? '\nbut is blocked by:\n' + BLOCKED[body.key] : '') }], sessions: [] });
   }
   if (path === 'tickets/clean') {
     return json({ ok: true, killed: body.killSessions ? [body.key + '-claude'] : [],
@@ -118,6 +133,15 @@ window.fetch = async (url, opts = {}) => {
       steps: [...(body.killSessions ? [{ cmd: `tmux -L dtk kill-session -t ${body.key}-claude`, exitCode: 0, output: '' }] : []),
         { cmd: `tix clean ${body.key}`, exitCode: 0, output: PLAN(body.key).replace('clean would:', 'cleaned:') },
         ...(body.key === 'SBX-53' ? [{ cmd: 'tix lock revoke SBX-53 --to none', exitCode: 1, output: 'tix: the queue is busy' }] : [])] });
+  }
+  if (path === 'workspaces/cleanup') {
+    const w = WSCLEAN[body.path];
+    if (!w) return json({ error: body.path + ' is no workspace of the spaces folder' }, 400);
+    const lost = w.trees.some(t => t.dirty || t.unpushed);
+    const line = { path: body.path, ok: !lost || !!body.force, sessions: w.sessions, killed: [], trees: w.trees, others: [], belongings: [] };
+    if (!line.ok) Object.assign(line, { forceable: true, reason: 'web has 2 uncommitted files and 1 commit no remote branch holds' });
+    if (line.ok && !body.dryRun) { line.killed = w.sessions; delete WSCLEAN[body.path]; }
+    return json(line);
   }
   if (path === 'tickets/status') {
     const how = MOVES[body.key] || 'ok', step = (exitCode, output, statuses) => ({ cmd: `twg jira workitem get ${body.key} --fields status -o json`, exitCode, output, statuses });
@@ -146,6 +170,9 @@ function read(rel) {
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="modalanatomy.js"></script>
 <script src="../../web/confirm.js"></script>
 <script>
 // ASKED keeps every question asked of the confirmation dialog, as CB.confirm took it
@@ -153,7 +180,16 @@ window.ASKED = [];
 (() => { const ask = CB.confirm; CB.confirm = Object.assign(q => { ASKED.push(q); return ask(q); }, { showing: ask.showing }); })();
 </script>
 <script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<script src="../../web/crewutil.js"></script>
 <script src="../../web/dashboard.js"></script>
 <script src="cleancases.js"></script>
 </body></html>

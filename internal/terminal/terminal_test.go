@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	configpkg "github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/testkit"
+	"github.com/svadlamudi/workbench/internal/textx"
 )
 
 var terminalRoutes = []string{
@@ -51,6 +55,45 @@ func TestRegisterTerminals_OnlyLoopbackUnlessAllowed(t *testing.T) {
 				t.Errorf("listen %q, allow_remote_terminals %v: %s registered = %v, want %v", tc.listen, tc.allow, route, pattern == route, tc.want)
 			}
 		}
+	}
+}
+
+// A stop waits for what registering the terminals starts, the first Ready writing the tmux config
+// under XDG_CACHE_HOME: once the server stopped nothing writes there, so a test's temp dir holding
+// the cache is removed whole.
+func TestRegisterTerminals_StopWaitsForTheFirstReady(t *testing.T) {
+	if FindTmux() == "" {
+		t.Skip("no tmux")
+	}
+	cache := testkit.RealTempDir(t)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	s := server.ServerWith(&configpkg.Config{Listen: "127.0.0.1:7878", TicketsDir: filepath.Join(cache, "tickets"), TmuxSocket: "cbt-stop-" + textx.RandomHex(6)})
+	registerTerminals(s, http.NewServeMux())
+	s.StopFeatures(time.Now().Add(10 * time.Second))
+	if _, err := os.Stat(tmuxConfPath(os.Getenv)); err != nil {
+		t.Errorf("the stop returned before the first Ready wrote the tmux config: %v", err)
+	}
+}
+
+// The startup sweep reads the config as it was when it ran, away from the Settings page's writes: a
+// save while it reads (each records its key's source, which the tickets dir's lookup reads) is no
+// race (go test -race tells).
+func TestRegisterTerminals_SweepReadsAwayFromASettingsSave(t *testing.T) {
+	if FindTmux() == "" {
+		t.Skip("no tmux")
+	}
+	root := testkit.RealTempDir(t)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	path := filepath.Join(root, "cfg", "config.json")
+	testkit.WriteFile(t, path, "{}")
+	s := server.ServerWith(&configpkg.Config{Path: path, Listen: "127.0.0.1:7878", TicketsDir: filepath.Join(root, "tickets"), TmuxSocket: "cbt-sweep-" + textx.RandomHex(6)})
+	registerTerminals(s, http.NewServeMux())
+	if err := s.ApplySettings(map[string]json.RawMessage{"refresh_every": json.RawMessage(strconv.Quote("30m"))}); err != nil {
+		t.Fatal(err)
+	}
+	s.StopFeatures(time.Now().Add(10 * time.Second))
+	if got := [2]string{s.Cfg.RefreshEvery, s.Cfg.Sources["refresh_every"]}; got != [2]string{"30m", configpkg.SourceConfig} {
+		t.Errorf("refresh_every after the save, and its source = %q", got)
 	}
 }
 

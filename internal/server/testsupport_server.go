@@ -7,7 +7,7 @@ import (
 	configpkg "github.com/svadlamudi/workbench/internal/config"
 )
 
-func NewTestServer(t *testing.T) (*Server, *http.ServeMux, string) {
+func NewTestServer(t testing.TB) (*Server, *http.ServeMux, string) {
 	t.Helper()
 	root := t.TempDir()
 	s := &Server{Cfg: &configpkg.Config{}, Projects: map[string]*Project{}}

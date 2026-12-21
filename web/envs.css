@@ -1,0 +1,132 @@
+/* envs.css: the Environments top tab (envs.js): the one table of every workspace's envs, the drawer with
+   the Env pane's card, the dev env queue below; and the "Waiting for <env>" page in the Sandbox pane. */
+
+/* the page is one column, and with a row picked a second for its side sheet, which spans every row and
+   the filler row under them: a sheet taller than the table stretches the filler, so nothing moves down */
+.envs-page { --envs-dw: clamp(400px, 34%, 620px); container: envs / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 12px; padding: 14px 18px; font-size: var(--fs-sm, 12px); color: var(--g-bd); min-height: 100%; box-sizing: border-box; }
+.envs-page > * { grid-column: 1; }
+.envs-page.with-drawer { grid-template-columns: minmax(0, 1fr) var(--envs-dw); grid-template-rows: repeat(4, max-content) 1fr; }
+.envs-page.with-drawer > .envs-head { grid-column: 1 / -1; }
+.envs-head { display: flex; align-items: center; gap: 10px; }
+.envs-head h2 { margin: 0; font-size: var(--fs-lg, 14px); font-weight: 700; color: var(--g-ff); }
+.envs-head .spacer, .envs-wacts .spacer { flex: 1; }
+.envs-sum, .envs-dim { color: var(--g-8c); }
+/* a failed read's block (paneutil.err or unreachable), the page's width */
+.envs-err > .pa-err { margin: 0; }
+.envs-page .btn, .envs-waitpane .btn { height: var(--h-row, 22px); padding: 0 8px; font-size: var(--fs-2xs, 11px); border: 1px solid var(--g-35); border-radius: 5px; background: var(--g-2a); color: var(--text); white-space: nowrap; cursor: pointer; }
+.envs-page .btn:hover, .envs-waitpane .btn:hover { background: var(--g-30); color: var(--g-ed); }
+
+.envs-main { min-width: 0; }
+.envs-tablewrap { border: 1px solid var(--g-2e); border-radius: 8px; overflow: auto; }
+.envs-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-xs, 11.5px); }
+.envs-table th { position: sticky; top: 0; background: var(--toolwin-bg); text-align: left; font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; padding: 7px 12px; border-bottom: 1px solid var(--g-26); white-space: nowrap; }
+.envs-table td { padding: 7px 12px; border-bottom: 1px solid var(--g-26); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.envs-table tr:last-child td { border-bottom: 0; }
+.envs-row { cursor: pointer; outline: none; }
+.envs-row:hover td { background: var(--g-23); }
+/* the keyboard on a row: the app's focus ring inside it */
+.envs-row:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
+.envs-row:focus-visible td { background: var(--g-26); }
+/* every row of one kind: Kind says nothing a row's name does not, so it goes */
+.envs-page.envs-onekind :is(.envs-c-kind, .envs-table th.envs-h-kind) { display: none; }
+.envs-row[aria-selected="true"] td { background: var(--sel-bg); color: var(--g-ff); }
+.envs-row[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 0 var(--sel); }
+.envs-empty td { padding: 0; white-space: normal; }
+/* the heads alone set the columns (a fixed table), no row's words: each the width envs.js measured its
+   widest cell at (--envs-w-*, kept from the last rows; before any, what a row's words usually take),
+   the workspace what is left. The wait's rows and the rows that land stand in the same columns. */
+.envs-table th { box-sizing: border-box; overflow: hidden; }
+.envs-table th.envs-h-name { width: var(--envs-w-name, 90px); } .envs-table th.envs-h-kind { width: var(--envs-w-kind, 70px); } .envs-table th.envs-h-status { width: var(--envs-w-status, 90px); }
+.envs-table th.envs-h-exp { width: var(--envs-w-exp, 147px); } .envs-table th.envs-h-url { width: var(--envs-w-url, 177px); } .envs-table th.envs-h-builds { width: var(--envs-w-builds, 175px); }
+/* the hidden copy envs.js measures them in: laid out by its words, out of the page */
+.envs-table.envs-measure { position: fixed; left: 0; top: 0; width: max-content; table-layout: auto; visibility: hidden; pointer-events: none; }
+.envs-table.envs-measure th[class] { width: auto; }
+/* the wait's rows are the table's: a bar in each column's cell, a row the height of a real one */
+.envs-table tr.envs-sk { display: table-row; height: auto; padding: 0; }
+.envs-table tr.envs-sk td { height: 31px; }
+.envs-table tr.envs-sk i, .envs-table tr.envs-sk i:first-child { display: block; width: 70%; height: 8px; border-radius: 3px; }
+.envs-ws { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--g-ff); cursor: pointer; }
+.envs-ws:hover:not([disabled]) { text-decoration: underline; }
+.envs-ws[disabled] { color: var(--g-8c); cursor: default; }
+.envs-wstitle { margin-left: 8px; color: var(--g-8c); }
+.envs-c-name { color: var(--g-ed); }
+.envs-c-kind, .envs-c-builds { color: var(--g-9e); }
+.envs-c-builds { font-family: 'JetBrains Mono', monospace; font-size: var(--fs-2xs, 11px); }
+.envs-status { display: inline-flex; align-items: center; gap: 6px; }
+.envs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); flex: none; }
+.envs-status[data-tone="ok"] .envs-dot { background: var(--done); }
+.envs-status[data-tone="info"] .envs-dot { background: var(--text-dim); }
+.envs-status[data-tone="warn"] .envs-dot { background: none; border: 2px dashed var(--wait); width: 4px; height: 4px; }
+.envs-status[data-tone="bad"] .envs-dot { background: var(--fail); border-radius: 2px; }
+.envs-status[data-tone="bad"] { color: var(--fail); }
+.envs-c-exp[data-tone="warn"] { color: var(--wait); }
+.envs-c-exp[data-tone="bad"] { color: var(--fail); }
+.envs-url { color: var(--link); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+.envs-url:hover { text-decoration: underline; }
+
+.envs-page > .envs-drawer { grid-column: 2; grid-row: 2 / -1; align-self: start; border: 1px solid var(--g-2e); border-radius: 8px; background: var(--g-1e); overflow: hidden; position: sticky; top: 14px; max-height: calc(100vh - 140px); display: flex; flex-direction: column; }
+/* it slides in from 8px to the right and fades, and leaves the same way (envs.js, CB.motion) */
+/* the time an env has left, of a week, before its words */
+.envs-left { display: inline-block; width: 36px; height: 4px; margin-right: 8px; border-radius: 2px; background: var(--g-2e); vertical-align: middle; overflow: hidden; }
+.envs-left i { display: block; height: 100%; border-radius: 2px; background: var(--text-dim); transition: width var(--motion-size) var(--motion-ease); }
+.envs-left[data-tone="warn"] i { background: var(--wait); }
+.envs-left[data-tone="bad"] { background: color-mix(in srgb, var(--fail) 35%, var(--g-2e)); }
+/* a build: its app, + for uncommitted changes, and how long ago it was deployed; the rest of a row's
+   builds in a dim "+N" */
+.envs-build { display: inline-flex; align-items: baseline; gap: 4px; margin-right: 8px; color: inherit; text-decoration: none; }
+.envs-age { color: var(--g-cf); }
+.envs-build.stale, .envs-build.stale .envs-age { color: var(--text-dim); }
+a.envs-build:hover .envs-age { color: var(--link); text-decoration: underline; }
+.envs-more { margin-right: 0; color: var(--text-dim); cursor: default; }
+.envs-dirty { margin-left: -3px; color: var(--text-dim); font-weight: 700; }
+.envs-dhead { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--g-26); }
+.envs-dtitle { flex: 1; min-width: 0; font-weight: 600; color: var(--g-ff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.envs-dbody { overflow: auto; padding: 8px; }
+.envs-dbody .ev-card { margin: 0; }
+
+.envs-queue { border-top: 1px solid var(--g-26); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.envs-qhead { display: flex; align-items: baseline; gap: 10px; }
+.envs-sec { font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+.envs-qhost .q-page { max-width: none; }
+
+/* the Waiting for <env> page (FX03), the Sandbox pane's body for a ticket waiting in the queue */
+.envs-waitpane { overflow: auto; }
+.envs-wait { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; font-size: var(--fs-xs, 11.5px); color: var(--g-bd); }
+.envs-whead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.envs-whead b { font-size: var(--fs-lg, 14px); color: var(--g-ff); }
+.envs-banner { display: flex; align-items: center; gap: 8px; color: var(--wait); }
+.envs-qtable { border: 1px solid var(--g-2e); border-radius: 8px; overflow: hidden; }
+.envs-qrow { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--g-26); }
+.envs-qrow:last-child { border-bottom: 0; }
+.envs-qpos { width: 18px; color: var(--g-da); }
+.envs-qrow.holder .envs-qpos { color: var(--text-strong); }
+.envs-qwho { width: 170px; color: var(--g-ff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.envs-qwhat { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.envs-wacts { display: flex; gap: 6px; }
+.envs-card { background: var(--g-20); border: 1px solid var(--g-2c); border-radius: 8px; padding: 12px 14px; line-height: 1.5; }
+.envs-card .envs-sec { margin-bottom: 4px; }
+.envs-you { color: var(--text-strong); }
+.envs-mline { display: flex; align-items: center; gap: 6px; }
+.envs-live { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--work); animation: st-pulse var(--motion-pulse) ease-in-out infinite; flex: none; } /* pulse */
+
+/* beside the sheet the table drops the columns the sheet says anyway, the narrower the more, so it never
+   scrolls sideways in its box; the workspace's title takes what is left and is cut first */
+@container envs (max-width: 1800px) { .envs-page.with-drawer :is(.envs-c-url, .envs-c-kind), .envs-page.with-drawer .envs-table th:is(:nth-child(3), :nth-child(6)) { display: none; } }
+@container envs (max-width: 1500px) { .envs-page.with-drawer .envs-c-builds, .envs-page.with-drawer .envs-table th:nth-child(7) { display: none; } }
+@container envs (max-width: 900px) { .envs-page:not(.with-drawer) .envs-c-kind, .envs-page:not(.with-drawer) .envs-table th:nth-child(3) { display: none; } }
+/* the builds are never cut: two chips and "+N" take what they need (their measured width), the
+   workspace's title gives way. A wide page: the spare width goes to the builds too, so a row reads
+   across without a gap */
+@container envs (min-width: 1900px) { .envs-page:not(.with-drawer) .envs-table th.envs-h-builds { width: 40%; } }
+/* in the sheet nothing is cut: a long user, host or role wraps, a login's password goes under its user */
+.envs-drawer .ev-val { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.envs-drawer .ev-label { padding-top: 3px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.envs-drawer .ev-row { align-items: flex-start; }
+.envs-drawer .ev-row.ev-login { grid-template-columns: calc(var(--ev-label) - 6px) auto auto minmax(0, 1fr); grid-template-areas: "l u u u" ". p e s"; padding-bottom: 4px; }
+.envs-drawer .ev-login > .ev-signin { justify-self: end; }
+.envs-drawer .envs-dtitle { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.envs-drawer .ev-by { white-space: normal; }
+/* nothing yet: what the page is for */
+.envs-blank { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 72px 16px; text-align: center; font-size: var(--fs-base, 13px); color: var(--g-bd); }
+.envs-blank.hidden, .envs-main.hidden { display: none; }
+

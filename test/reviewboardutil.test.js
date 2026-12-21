@@ -108,13 +108,17 @@ test('the merged lane: your reviewed PRs merged in the last 14 days, newest firs
   assert.deepStrictEqual([abc.lane, abc.prs.map(p => p.state).pop(), abc.merged], ['rereview', 'merged', '2026-10-18T09:00:00Z']);
   const p = card(a, 'PROJ-200');
   assert.deepStrictEqual([p.prs.map(x => x.number), p.merged, p.summary], [[30, 31], '2026-10-19T09:00:00Z', 'PROJ-200 summary']);
-  assert.strictEqual(u.mergedText(p.merged, NOW), 'merged 1d ago');
+  // a merge is a moment (paneutil.when): past a day its day and time, local, so a pattern
+  assert.match(u.mergedText(p.merged, NOW), /^merged (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
+  assert.deepStrictEqual([u.mergedText(new Date(NOW - 3 * 36e5).toISOString(), NOW), u.mergedText('', NOW), u.mergedText(new Date(NOW + 6e5).toISOString(), NOW)], ['merged 3h ago', 'merged', 'merged now']);
   assert.deepStrictEqual(lanes(answer()).merged, [], 'an answer without merged has none');
 });
 
 test('folds fold the lanes they name, whatever they hold', () => {
   const b = u.boardOf(answer(), { now: NOW, folds: { rereview: true, merged: true } });
-  assert.deepStrictEqual(b.filter(l => l.folded).map(l => l.id), ['rereview', 'merged']);
+  assert.deepStrictEqual(b.filter(l => l.folded).map(l => [l.id, l.count > 0]), [['reviewing', false], ['rereview', true], ['approved', false], ['merged', false]], 'those named, and an empty lane beside those holding cards, as the Board\'s do');
+  assert.deepStrictEqual(u.boardOf(answer(), { now: NOW, folds: { reviewing: false } }).filter(l => l.folded).map(l => l.id), ['approved', 'merged'], 'one opened by hand stays open, empty or not');
+  assert.deepStrictEqual([u.laneFolded({}, 'x', 0, 0), u.laneFolded({}, 'x', 0, 3), u.laneFolded({}, 'x', 2, 3), u.laneFolded({ x: true }, 'x', 2, 3)], [false, true, false, true], 'an empty board folds nothing');
   assert.strictEqual(b.find(l => l.id === 'rereview').count, 1, 'a folded lane still counts its cards');
   assert.strictEqual(u.cardCount(b), 4, 'the review work in hand, Merged aside');
 });
@@ -487,4 +491,49 @@ test('Clean up words its button, its plans, its outcomes and its toast', () => {
     'Cleaned up 3 review workspaces; d not: busy');
   assert.strictEqual(u.cleanupSummary([], nameOf, 2), 'No answer for 2 spaces: the connection broke, and the server may still be cleaning them up');
   assert.strictEqual(u.cleanupSummary([]), 'Nothing was cleaned up');
+});
+
+test('startError says why a review could not start in plain words, with what to do next', () => {
+  const u = require('../web/reviewboardutil.js');
+  assert.match(u.startError('GitHub is off: put gh on the login PATH'), /^The review could not start: the GitHub CLI \(gh\) was not found\. Install it, or put it on your PATH, then start again\.$/);
+  assert.strictEqual(u.startError('the origin of ~/code/api is no GitHub repo, so it has no api#308'),
+    'The review could not start: your clone ~/code/api does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again.');
+  assert.match(u.startError('gh: not signed in'), /needs a sign-in\. Run gh auth login/);
+  assert.strictEqual(u.startError('disk full'), 'The review could not start: disk full');
+  assert.strictEqual(u.startError(''), 'The review could not start: the server gave no reason');
+});
+
+test('the Filters button says in words which filters and layout are on', () => {
+  const u = require('../web/reviewboardutil.js');
+  assert.strictEqual(u.filtersText(null), 'Filters');
+  assert.strictEqual(u.filtersText({ ticket: 'abc', teams: ['x'] }), 'Filters', 'the search and the team chips show beside it');
+  assert.strictEqual(u.filtersText({ ci: 'fail', drafts: true }), 'Filters: CI failing, drafts');
+  assert.strictEqual(u.filtersText({ ci: 'pass', unreviewed: true, card: 'parent', rows: 'team' }), 'Filters: CI passing, unreviewed, card per parent, rows by team');
+});
+
+test('slackFailure words a failed read', () => {
+  for (const [r, want] of [
+    [{ ok: false, status: 424, json: { error: 'x', mcp: { server: 'plugin:acme-ctx:ctx', status: 'needs-auth' } } },
+      'Sign in to plugin:acme-ctx:ctx to read Slack. Run /mcp in a Claude Code terminal, sign in, then try again.'],
+    [{ ok: false, status: 424, json: { error: 'x', mcp: { server: 'plugin:acme-ctx:ctx', status: 'failed' } } },
+      'plugin:acme-ctx:ctx is not connected. Run /mcp in a Claude Code terminal, reconnect it, then try again.'],
+    [{ ok: false, json: { error: 'the message could not be read: not_in_channel' } }, 'Cannot read the message: the message could not be read: not_in_channel'],
+    [{ ok: false, status: 0, json: null, text: 'Failed to fetch' }, 'Cannot read the message: Failed to fetch'],
+    [{ ok: true, json: { text: 'Lunch at noon?' } }, 'The message links no pull request on GitHub.'],
+  ]) assert.strictEqual(u.slackFailure(r), want);
+});
+
+test('prFacts says a pull request as Add PRs lists it, from its row of GitHub', () => {
+  const row = extra => ({ url: 'https://github.com/acme/api/pull/7', title: 'Retry the export', author: 'carol', additions: 120, deletions: 4, ci: 'pass', ...extra });
+  const cases = [
+    ['open, CI passing', row(), { title: 'Retry the export', author: 'carol', state: 'open', add: 120, del: 4, ci: 'CI passing', ciTone: 'ok' }],
+    ['a draft, CI failing', row({ draft: true, ci: 'fail' }), { title: 'Retry the export', author: 'carol', state: 'draft', add: 120, del: 4, ci: 'CI failing', ciTone: 'bad' }],
+    ['merged, CI running', row({ merged: '2026-12-01T10:00:00Z', ci: 'pending' }), { title: 'Retry the export', author: 'carol', state: 'merged', add: 120, del: 4, ci: 'CI running', ciTone: 'run' }],
+    ['closed, no checks', row({ closed: '2026-12-01T10:00:00Z', ci: '' }), { title: 'Retry the export', author: 'carol', state: 'closed', add: 120, del: 4, ci: 'No CI', ciTone: '' }],
+    ['merged wins over a draft', row({ merged: 'x', draft: true }), { title: 'Retry the export', author: 'carol', state: 'merged', add: 120, del: 4, ci: 'CI passing', ciTone: 'ok' }],
+    ['no sizes read', row({ additions: undefined, deletions: null }), { title: 'Retry the export', author: 'carol', state: 'open', add: 0, del: 0, ci: 'CI passing', ciTone: 'ok' }],
+    ['no row', null, null],
+    ['a row with no link', { title: 'x' }, null],
+  ];
+  for (const [name, r, want] of cases) assert.deepStrictEqual(u.prFacts(r), want, name);
 });

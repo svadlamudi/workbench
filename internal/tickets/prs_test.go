@@ -33,6 +33,7 @@ esac
 
 // The queries run gh through the login shell, the values as arguments.
 func TestPRsThroughTheLoginShell(t *testing.T) {
+	t.Parallel()
 	root := testkit.RealTempDir(t)
 	bin, logs := filepath.Join(root, "bin"), filepath.Join(root, "logs")
 	if err := os.MkdirAll(logs, 0o755); err != nil {

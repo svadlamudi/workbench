@@ -4,8 +4,8 @@
 // clones, the spaces and a space's docs folder. Verbs:
 //   start KEY [--title T] [--jira REF] [--session ID]   the ticket's ledger entry, status research
 //   space KEY REPO...                                   a worktree of each clone on me/KEY, and the docs folder
-//   set KEY status|next|review VALUE                    one field of the entry
-//   repo KEY REPO [--pr URL] [--commit SHA] [--branch B]
+//   set KEY status|next|review|notes VALUE              one field of the entry
+//   repo KEY REPO [--pr URL] [--commit SHA] [--branch B] [--worktree DIR]   (Split off records the last two)
 //   board [--json] [--refresh], ls                      what the ledger holds
 // Each writes the entry whole through a renamed temporary file and prints one line, "tix: ...". The
 // verbs of a dev env (lock, unlock, queue) and the clean-ups (clean, archive) are not the demo's: they
@@ -102,20 +102,24 @@ function set(key, field, value) {
     case 'review':
       t.review = value;
       break;
+    case 'notes':
+      t.notes = value;
+      break;
     default:
-      fail(`bad field ${JSON.stringify(field)}: status, next or review`);
+      fail(`bad field ${JSON.stringify(field)}: status, next, review or notes`);
   }
   write(t);
   console.log(`tix: ${key} ${field} ${value}`);
 }
 
-function repo(key, name, { pr = '', commit = '', branch = '' }) {
+function repo(key, name, { pr = '', commit = '', branch = '', worktree = '' }) {
   const t = read(key);
   if (!name) fail('name the repo: tix repo KEY REPO --pr URL');
   const r = t.repos[name] || {};
   if (pr) Object.assign(r, { pr, state: 'OPEN' });
   if (commit) r.commit = commit;
   if (branch) r.branch = branch;
+  if (worktree) r.worktree = worktree;
   t.repos[name] = r;
   write(t);
   console.log(`tix: ${key} ${name} recorded`);

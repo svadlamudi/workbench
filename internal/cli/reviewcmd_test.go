@@ -272,6 +272,10 @@ func TestReviewCmdReviewSpace(t *testing.T) {
 		}
 	}
 
+	if rr := reviewCmdIn(e, t, "", space, "--rereview"); rr.code != reviewExitOK || !strings.Contains(string(rr.out.Rereview), `"threads"`) {
+		t.Errorf("--rereview: %+v\n%s", rr, rr.raw)
+	}
+
 	r = reviewCmdIn(e, t, "", filepath.Join(space, "widget-7"), "--resolve", r.out.Created[1], "--open")
 	if r.code != reviewExitOK || r.out.Workspace != space || len(r.out.Resolved) != 1 || len(*r.out.Open) != 2 {
 		t.Errorf("a run from a PR's worktree: %+v\n%s", r, r.raw)
@@ -304,11 +308,34 @@ func TestReviewCmdRoundOutcome(t *testing.T) {
 		t.Errorf("the review keeps %+v", got)
 	}
 
+	results := `[{"name":"go test","state":"fail","summary":"41 passed · 1 failed","took":"14s","output":"--- FAIL: TestExportEmpty\n"},{"name":"QA","kind":"qa","state":"pass"}]`
+	if r := reviewCmdIn(e, t, results, "DEMO-7", "--round", "1", "--results", "-"); r.code != reviewExitOK || r.out.Results != 2 {
+		t.Fatalf("--results: %+v", r)
+	}
+	kept := review.RoundOf(t, e.Get(t, e.WS), 1).Outcome
+	if kept == nil || kept.Text != strings.TrimSpace(outcome) || len(kept.Results) != 2 {
+		t.Fatalf("results alone keep the note and the results: %+v", kept)
+	}
+	if got, want := kept.Results[0], (review.RoundResult{Name: "go test", State: "fail", Summary: "41 passed · 1 failed", Took: "14s", Output: "--- FAIL: TestExportEmpty"}); got != want {
+		t.Errorf("the first result %+v, want %+v", got, want)
+	}
+	if r := reviewCmdIn(e, t, "Second note.", "DEMO-7", "--round", "1", "--outcome", "-"); r.code != reviewExitOK {
+		t.Fatalf("--outcome again: %+v", r)
+	}
+	if got := review.RoundOf(t, e.Get(t, e.WS), 1).Outcome; got.Text != "Second note." || len(got.Results) != 2 {
+		t.Errorf("a note alone keeps the results: %+v", got)
+	}
+	outcome = "Second note."
+
 	for _, tc := range []struct {
 		stdin string
 		args  []string
 		says  string
 	}{
+		{`[{"name":"go test","state":"green"}]`, []string{"--round", "1", "--results", "-"}, "is not one of pass, fail, run"},
+		{`[{"state":"pass"}]`, []string{"--round", "1", "--results", "-"}, "has no name"},
+		{`[{"name":"x","state":"pass","kind":"lint"}]`, []string{"--round", "1", "--results", "-"}, "is not one of test, qa, ci"},
+		{"x", []string{"--rereview-note", "-"}, "no review was posted"},
 		{outcome, []string{"--round", "2", "--outcome", "-"}, "no round 2"},
 		{"  \n", []string{"--round", "1", "--outcome", "-"}, "the outcome is empty"},
 		{"", []string{"--round", "1"}, "--round and --outcome go together"},
@@ -319,5 +346,38 @@ func TestReviewCmdRoundOutcome(t *testing.T) {
 		if r := reviewCmdIn(e, t, tc.stdin, append([]string{"DEMO-7"}, tc.args...)...); r.code != reviewExitRefused || !strings.Contains(r.out.Error, tc.says) {
 			t.Errorf("%q: %+v", tc.args, r)
 		}
+	}
+}
+
+func TestRoundHeadSaysTheOutcomeHeadOnOneLine(t *testing.T) {
+	cases := []struct {
+		name string
+		out  *review.RoundOutcome
+		want string
+	}{
+		{name: "no outcome", out: nil, want: ""},
+		{name: "an outcome written before the head existed", out: &review.RoundOutcome{Text: "## Round 1\n\nLogged once."}, want: ""},
+		{
+			name: "the summary, the checks, the QA verdict and the commits",
+			out: &review.RoundOutcome{Text: "x", Summary: "Logged once; the web test fails", Commits: "1a2b3c4..5d6e7f8", Results: []review.RoundResult{
+				{Name: "go test", Kind: "test", State: "pass", Summary: "12 passed"},
+				{Name: "vitest", Kind: "test", State: "fail", Summary: "logs once (main.test.ts)"},
+				{Name: "build", Kind: "ci", State: "run"},
+				{Name: "QA", Kind: "qa", State: "fail", Summary: "the log shows twice"},
+			}},
+			want: "Logged once; the web test fails · checks: go test pass (12 passed), vitest fail (logs once (main.test.ts)), build run · QA: fail (the log shows twice) · commits: 1a2b3c4..5d6e7f8",
+		},
+		{name: "checks alone", out: &review.RoundOutcome{Results: []review.RoundResult{{Name: "go test", State: "pass"}}}, want: "checks: go test pass"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := roundHead(c.out); got != c.want {
+				t.Errorf("roundHead = %q, want %q", got, c.want)
+			}
+		})
+	}
+	rounds := roundList(review.ReviewView{Rounds: []review.ReviewRound{{N: 1, Outcome: &review.RoundOutcome{Summary: "Done", Commits: "a..b"}}, {N: 2}}})
+	if len(rounds) != 2 || rounds[0].Head != "Done · commits: a..b" || rounds[1].Head != "" {
+		t.Errorf("--rounds lists %+v", rounds)
 	}
 }

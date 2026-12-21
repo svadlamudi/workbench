@@ -5,11 +5,17 @@
      app.js, review.js and the other scripts give plan.js, artifacts.js, doccomments.js and prs.js,
      and the routes answered from the testdata. cases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/review.css">
 <link rel="stylesheet" href="../../web/plan.css">
 <link rel="stylesheet" href="../../web/doccomments.css">
 <link rel="stylesheet" href="../../web/artifacts.css">
+<link rel="stylesheet" href="../../web/ticketpane.css">
+<link rel="stylesheet" href="../../web/pane.css">
+<link rel="stylesheet" href="../../web/qapane.css">
+<link rel="stylesheet" href="../../web/planpane.css">
 <link rel="stylesheet" href="../../web/prs.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #host { width: 640px; height: 700px; display: flex; flex-direction: column; }
   #host > .rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -154,7 +160,7 @@ window.NAMES = ['proj-1024_before_reports_overview.png', 'proj-1024_after_report
   'proj-1024_after_reports_settings_contact.png'];
 window.PLAN = { name: 'PROJ-1024-export-plan.md', md: DATA.plan, modified: '2026-10-21T10:00:00Z' };
 window.OTHER_PLANS = []; // more plans listed beside PLAN, never read
-window.REPORTS = [{ name: 'PROJ-1024-qa-2.md', markdown: DATA.qa, modified: '2026-10-20T22:41:00Z', round: 2 }];
+window.REPORTS = [{ name: 'PROJ-1024-qa-2.md', path: '/Users/x/docs/PROJ-1024-qa-2.md', markdown: DATA.qa, modified: '2026-10-20T22:41:00Z', round: 2 }];
 window.LISTING = () => ({
   key: KEY, folders: ['/Users/x/captures'], spaceFolder: '', unreadable: [], more: false, skipped: [], feedback: [],
   artifacts: NAMES.map((n, i) => ({ name: n, path: '/Users/x/captures/' + n, url: PNG + '#' + i, thumbs: false, type: 'image/png', kind: 'image', size: 100,
@@ -182,14 +188,15 @@ window.fetch = async (url, opts = {}) => {
   const u = new URL(url, 'http://wb.test');
   if (u.pathname === '/api/artifacts') { ASKED.push({ route: 'artifacts' }); return answer(JSON.stringify(LISTING())); }
   if (u.pathname === '/api/prs/workspace') {
-    ASKED.push({ route: 'workspace', find: u.searchParams.get('find') || '' });
+    if (window.PRS_WS_HOLD) await PRS_WS_HOLD;
+    ASKED.push({ route: 'workspace', find: u.searchParams.get('find') || '', fresh: u.searchParams.get('fresh') || '' });
     return answer(JSON.stringify(!FOUND ? PRS : { ...PRS, prs: [...PRS.prs, ...FOUND.prs], heads: FOUND.heads, findError: u.searchParams.get('find') ? FOUND.error || '' : '' }));
   }
   if (u.pathname === '/api/prs/feedback') {
     const urls = u.searchParams.getAll('url'), at = '2026-10-20T15:00:00Z';
     ASKED.push({ route: 'feedback', urls, fresh: u.searchParams.get('fresh') || '' });
     const prs = (urls.length ? urls : PRS.prs).map((url, i) => ({ url, repo: 'acme/' + url.split('/')[4], number: +url.split('/').pop(), title: PRS.title, state: 'OPEN', draft: false, fetchedAt: at,
-      items: [{ id: 'IC_' + url.split('/').pop(), kind: 'comment', url: url + '#issuecomment-1', author: 'dave', at, body: 'Please rename it.', resolved: false, outdated: false }] }));
+      items: (window.FB_ITEMS && FB_ITEMS(url)) || [{ id: 'IC_' + url.split('/').pop(), kind: 'comment', url: url + '#issuecomment-1', author: 'dave', at, body: 'Please rename it.', resolved: false, outdated: false }] }));
     return answer(JSON.stringify({ workspace: SPACE, kind: 'ticket', key: KEY, fetchedAt: at, rate: { cost: 1, remaining: 4900, resetAt: '2026-10-20T16:00:00Z', low: false }, prs }));
   }
   if (u.pathname === '/api/prs') {
@@ -213,12 +220,20 @@ window.fetch = async (url, opts = {}) => {
 };
 </script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/profile.js"></script>
 <script>wbprofile.set(JSON.parse(read('../fixtures/profile.json'))); document.documentElement.dataset.profile = 'fixture';</script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
 <script src="../../web/confirm.js"></script>
 <script src="../../web/dashutil.js"></script>
 <script src="../../web/markdown.js"></script>
 <script src="../../web/reviewutil.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
 <script src="../../web/artifactsutil.js"></script>
 <script src="../../web/doccommentsutil.js"></script>
 <script src="../../web/doccomments.js"></script>

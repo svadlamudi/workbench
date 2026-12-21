@@ -445,7 +445,7 @@ func TestReviewDispatcherResumesButNeverStarts(t *testing.T) {
 	}) {
 		t.Fatal("claude did not resume")
 	}
-	if !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "DEMO-7-claude", "--settings", terminal.InProcessTeammates, r.Prompt}) {
+	if !slices.Equal(args, []string{"--resume", testkit.ReviewConv, "-n", "DEMO-7-claude", "--permission-mode", "auto", "--settings", terminal.InProcessTeammates, r.Prompt}) {
 		t.Errorf("claude ran with %q", args)
 	}
 }
@@ -709,5 +709,55 @@ func TestInputLog(t *testing.T) {
 	s := server.ServerWith(&configpkg.Config{})
 	if terminal.InputLogOf(s) != terminal.InputLogOf(s) {
 		t.Error("a server has two input logs")
+	}
+}
+
+// A queued round whose last try failed and whose next finds the agent only busy is no longer stuck:
+// it keeps its place in the queue and drops the error, so nothing says it could not reach the agent.
+func TestReviewRoundBehindABusyAgentIsNotStuck(t *testing.T) {
+	e := NewReviewEnv(t)
+	tc, _ := e.partialTerminals(t)
+	e.Listener(t, tc, "DEMO-7-claude", "DEMO-7", e.WS, terminal.ClaudeBusy)
+	e.Comment(t, map[string]any{"workspace": e.WS, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "Hmm."})
+	if res := e.Submit(t, map[string]any{"workspace": e.WS, "verdict": "changes"}); !res.Queued {
+		t.Fatalf("queued: %+v", res)
+	}
+	e.Rv.settle(e.WS, 1, "", &tickettool.SubmitConflict{Reason: "no-session", Detail: "no conversation of DEMO-7 to resume"}, nil)
+	if r := RoundOf(t, e.Get(t, e.WS), 1); r.Attempts != 1 || r.LastError == "" || e.Rv.Summary(e.WS).QueueError == "" {
+		t.Fatalf("after a failed try: %+v", r)
+	}
+	e.Rv.settle(e.WS, 1, "", &tickettool.SubmitConflict{Reason: "busy", Detail: "claude is working"}, nil)
+	r := RoundOf(t, e.Get(t, e.WS), 1)
+	if !r.Queued() || r.Delivered != "" || r.LastError != "" || r.Attempts != 0 {
+		t.Errorf("behind a busy agent: %+v", r)
+	}
+	if s := e.Rv.Summary(e.WS); s == nil || s.QueueError != "" || len(s.Queued) != 1 || s.LastOpen != 1 {
+		t.Errorf("summary = %+v", s)
+	}
+}
+
+// A review read back from its file names the round a send will make: a round file left on disk by
+// another review pushes the number on, and the last round sent keeps its own.
+func TestStoredReviewNamesTheRoundASendMakes(t *testing.T) {
+	e := NewReviewEnv(t)
+	tc, _ := e.partialTerminals(t)
+	e.Listener(t, tc, "DEMO-7-claude", "DEMO-7", e.WS, terminal.ClaudeIdle)
+	e.Comment(t, map[string]any{"workspace": e.WS, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "Hmm."})
+	if res := e.Submit(t, map[string]any{"workspace": e.WS, "verdict": "changes"}); res.Round != 1 {
+		t.Fatalf("round 1: %+v", res)
+	}
+	testkit.WriteFile(t, filepath.Join(e.docsDir, "DEMO-7-feedback-2.md"), "# DEMO-7 feedback, round 2\n")
+	e.Rv.Mu.Lock()
+	delete(e.Rv.byWS, e.WS)
+	e.Rv.Mu.Unlock()
+	if v := e.Get(t, e.WS); v.Round != 3 {
+		t.Errorf("the review names round %d, want 3", v.Round)
+	}
+	if s := e.Rv.Summary(e.WS); s == nil || s.Round != 3 || s.Sent != 1 {
+		t.Errorf("summary = %+v", s)
+	}
+	e.Comment(t, map[string]any{"workspace": e.WS, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "Again."})
+	if res := e.Submit(t, map[string]any{"workspace": e.WS, "verdict": "changes"}); res.Round != 3 {
+		t.Errorf("the send made round %d, want the 3 the review named", res.Round)
 	}
 }

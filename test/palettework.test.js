@@ -1,7 +1,7 @@
 // Tests for the ⌘K palette's work (web/palette-work.js): the Board's tickets, its To Do lane's issues
 // and its epics' children as rows, what Enter, ⌘Enter and Tab do on each (the Board's card menus as
 // rows, their writes as the Board tags them, Move to's lanes, the PRs, Pull In Latest Main…, Submit
-// Review…, Copy Key), the search of Jira (a key or words after a pause, a link at once, the All scope's rules,
+// Review…, Copy key), the search of Jira (a key or words after a pause, a link at once, the All scope's rules,
 // its failures), the asks (here, in a new chat, about the code), the hand-offs to the agent where the
 // palette opened (the Board's, Today's, a workspace's) and their messages, the Board's commands and chips, the empty state's This ticket and Waiting for
 // you, and the recents made rows again. Loaded with palette.js and palettecmds.js on stubs of CB, of
@@ -25,6 +25,7 @@ const named = name => calls.filter(c => c[0] === name);
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null, getElementById: () => null };
 globalThis.paletteutil = require('../web/paletteutil.js');
+globalThis.wbutil = require('../web/wbutil.js');
 globalThis.wbprofile = P;
 globalThis.dashutil = require('../web/dashutil.js');
 globalThis.themes = require('../web/theme.js');
@@ -63,18 +64,18 @@ const mi = (icon, label, sub = '') => `<span class="mcheck">${icon}</span><span>
 const MENUS = {
   't:PROJ-123': [
     { html: mi('', 'Details…', 'Space'), action: call('menu.details') }, 'sep',
-    { html: mi('', 'Open Workspace', '~/code/spaces/PROJ-123'), action: call('menu.open') },
+    { html: mi('', 'Open workspace', '~/code/spaces/PROJ-123'), action: call('menu.open') },
     { html: mi('', 'Move to', '▸'), items: () => [
       { html: mi('✓', 'Implementing'), write: ['ledger', 'Jira'], action: call('menu.move implementing') },
       { html: mi('', 'In Review'), write: ['ledger', 'Jira'], action: call('menu.move in-review') },
       { html: mi('', 'Ready to Ship…'), action: call('menu.move merged') }],
     action: () => { throw new Error('the submenu\'s action draws at the Board\'s menu'); } },
-    { html: mi('', 'Clean Up…'), action: call('menu.clean') }, 'sep',
+    { html: mi('', 'Clean up…'), action: call('menu.clean') }, 'sep',
     { html: mi('', 'Open in Jira'), action: call('menu.jira') },
-    { html: mi('', 'Copy Ticket', 'Markdown'), action: call('menu.copy') },
+    { html: mi('', 'Copy ticket', 'Markdown'), action: call('menu.copy') },
   ],
   'j:PROJ-200': [{ html: mi('', 'Details…', 'Space'), action: call('menu.details 200') }, { html: mi('', 'Track on board'), write: ['ledger'], action: call('menu.track') },
-    { html: mi('', 'Start Session…'), action: call('menu.start') }, 'sep', { html: mi('', 'Copy Key'), action: call('menu.key') }],
+    { html: mi('', 'Start session…'), action: call('menu.start') }, 'sep', { html: mi('', 'Copy key'), action: call('menu.key') }],
 };
 const PRS = [{ url: PR, ref: 'api#12', draft: true }];
 const handlers = {};
@@ -134,11 +135,15 @@ const flush = () => new Promise(r => setTimeout(r, 0));
 test.beforeEach(() => { calls.length = 0; asked.length = 0; data = DATA; filters = { states: [], stage: '', query: '' }; P.set(ON); });
 test.afterEach(() => P.reset());
 
+test('Brief Me is gone: no Today page to brief beside, and Home is live, not a digest', () => {
+  assert.strictEqual(command('agent.brief'), undefined);
+});
+
 test('the providers and commands register as the palette documents them, and no row of a search writes on Enter or ⌘Enter', () => {
   assert.deepStrictEqual(['work.tickets', 'work.jira', 'work.ask', 'work.chips'].map(id => { const p = provider(id); return [p.section, p.scope]; }),
     [['Tickets', '#'], ['Jira', '#'], ['Ask', '?'], ['Commands', '>']]);
   const app = fs.readdirSync(path.join(root, 'web')).filter(f => /\.(js|html)$/.test(f) && !/^palette/.test(f)).map(f => read('web', f)).join('\n');
-  for (const id of ['board.refresh', 'board.cleanup', 'board.new', 'board.ask', 'board.jiraIssue', 'devenv.release', 'agent.ask', 'agent.newChat', 'agent.brief', 'agent.overseer', 'prs.send', 'prs.ready']) {
+  for (const id of ['board.refresh', 'board.cleanup', 'board.new', 'board.ask', 'board.jiraIssue', 'devenv.release', 'agent.ask', 'agent.newChat', 'agent.overseer', 'prs.send', 'prs.ready']) {
     const c = command(id), r = pal.row(id, EDITOR);
     assert.ok(c && r.title, id);
     if (c.effect === 'dialog') assert.match(r.title, /…$/, id);
@@ -155,7 +160,7 @@ test('the Board\'s tickets, its To Do issues and its epics\' children are rows, 
   const rows = rowsOf('work.tickets', '#', '');
   assert.deepStrictEqual(rows.map(r => r.id), ['t:PROJ-123', 't:PROJ-124', 't:PROJ-129', 'j:PROJ-200', 'j:PROJ-201']);
   const t = byId(rows, 't:PROJ-123');
-  assert.deepStrictEqual([t.title, t.subtitle, t.key, t.crumb, t.verb], ['PROJ-123  Retry the upload worker', 'Implementing · your turn · workspace', 'PROJ-123', 'PROJ-123', 'Open Workspace']);
+  assert.deepStrictEqual([t.title, t.subtitle, t.key, t.crumb, t.verb], ['PROJ-123  Retry the upload worker', 'Implementing · your turn · workspace', 'PROJ-123', 'PROJ-123', 'Open workspace']);
   assert.ok(t.keywords.includes('claude-PROJ-123') && t.keywords.includes('api#12'), t.keywords.join());
   assert.strictEqual(byId(rows, 'j:PROJ-200').subtitle, 'To Do · Story', 'a status that is its lane\'s name is said once');
   assert.strictEqual(byId(rows, 'j:PROJ-201').subtitle, 'child of PROJ-7 · To Do · Alex Doe');
@@ -184,10 +189,10 @@ test('Enter on a ticket shows its workspace, or a tab waiting for it, else its d
     ['window.open', 'https://example.atlassian.net/browse/PROJ-200', '_blank', 'noopener']]);
 });
 
-test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s lanes, its PRs, Pull In Latest Main…, Submit Review…, Copy Key and the agent\'s asks', () => {
+test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s lanes, its PRs, Pull In Latest Main…, Submit Review…, Copy key and the agent\'s asks', () => {
   const acts = byId(rowsOf('work.tickets', '#', ''), 't:PROJ-123').actions(EDITOR);
-  assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Details…', 'dialog'], ['Open Workspace', 'read'], ['Move to', 'read'], ['Clean Up…', 'dialog'], ['Open in Jira', 'read'], ['Copy Ticket', 'read'],
-    ['PRs', 'read'], ['Pull In Latest Main…', 'dialog'], ['Submit Review…', 'dialog'], ['Copy Key', 'read'], ['Ask the Agent about PROJ-123…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
+  assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Details…', 'dialog'], ['Open workspace', 'read'], ['Move to', 'read'], ['Clean up…', 'dialog'], ['Open in Jira', 'read'], ['Copy ticket', 'read'],
+    ['PRs', 'read'], ['Pull In Latest Main…', 'dialog'], ['Send round…', 'dialog'], ['Copy key', 'read'], ['Ask the agent about PROJ-123…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
   const move = byTitle(acts, 'Move to');
   assert.strictEqual(move.subtitle, '', 'its ▸ is the row\'s ›');
   const lanes = move.choices(EDITOR);
@@ -195,8 +200,8 @@ test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s
   assert.deepStrictEqual(lanes[1].writes, ['ledger', 'Jira']);
   lanes[1].run();
   byTitle(acts, 'Pull In Latest Main…').run();
-  byTitle(acts, 'Submit Review…').run();
-  byTitle(acts, 'Copy Key').run();
+  byTitle(acts, 'Send round…').run();
+  byTitle(acts, 'Copy key').run();
   assert.deepStrictEqual(calls, [['menu.move in-review'], ['pullMain.open', SPACE], ['reviewMode.submit', SPACE], ['copy', 'PROJ-123', 'the key PROJ-123']]);
   const prs = byTitle(acts, 'PRs').choices(EDITOR);
   assert.deepStrictEqual(prs.map(r => [r.id, r.title, r.subtitle, r.verb, r.alt.title]), [['pr:' + PR, 'acme/api#12', 'open · CI green', 'Open on GitHub', 'Open PR Workspace…']]);
@@ -205,9 +210,9 @@ test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s
   prs[0].alt.run();
   assert.deepStrictEqual(calls, [['window.open', PR, '_blank', 'noopener'], ['askSpace.openPR', PR]]);
   const prActs = prs[0].actions(EDITOR);
-  assert.deepStrictEqual(prActs.map(r => r.title), ['Open PR Workspace…', 'Open on GitHub', 'Copy Link', 'Get PR Feedback', 'Ready for Review…', 'Send PR Feedback to the Agent…', 'Ask the Agent about acme/api#12…', 'Comment on the PR…'],
+  assert.deepStrictEqual(prActs.map(r => r.title), ['Open PR Workspace…', 'Open on GitHub', 'Copy link', 'Get PR Feedback', 'Ready for Review…', 'Send PR Feedback to the Agent…', 'Ask the agent about acme/api#12…', 'Comment on the PR…'],
     'in its workspace, the PRs tab\'s own');
-  assert.deepStrictEqual(prs[0].actions(BOARD).map(r => r.title), ['Open PR Workspace…', 'Open on GitHub', 'Copy Link', 'Ask the Agent about acme/api#12…', 'Comment on the PR…'], 'over the Board, not');
+  assert.deepStrictEqual(prs[0].actions(BOARD).map(r => r.title), ['Open PR Workspace…', 'Open on GitHub', 'Copy link', 'Ask the agent about acme/api#12…', 'Comment on the PR…'], 'over the Board, not');
   calls.length = 0;
   byTitle(prActs, 'Ready for Review…').run();
   byTitle(prActs, 'Send PR Feedback to the Agent…').run();
@@ -218,7 +223,7 @@ test('the hand-offs go to the agent where the palette opened, which proposes car
   const CARDS = { cards: true };
   const acts = byId(rowsOf('work.tickets', '#', ''), 't:PROJ-123').actions(EDITOR);
   const comment = byTitle(acts, 'Comment in Jira…');
-  assert.deepStrictEqual([comment.arg.verb, comment.arg.says, byTitle(acts, 'Ask the Agent about PROJ-123…').subtitle],
+  assert.deepStrictEqual([comment.arg.verb, comment.arg.says, byTitle(acts, 'Ask the agent about PROJ-123…').subtitle],
     ['Hand to the Agent', 'Enter hands it to the agent beside PROJ-123\'s workspace: it drafts it as a card, which writes to Jira only when you press its Apply.',
       'The agent beside PROJ-123\'s workspace, which reads Jira, the ledger and GitHub']);
   await comment.run(EDITOR, 'The retry backs off now');
@@ -241,14 +246,14 @@ test('the hand-offs go to the agent where the palette opened, which proposes car
     ['ws.showDashboard'], ['dash.setView', 'board'], ['agent.ask', msg, CARDS]],
     'the Board\'s and Today\'s, the Dashboard shown on that view; a task space\'s, whose agent proposes no card, and a workspace that is no project yet, the Board\'s');
   assert.deepStrictEqual([pal.work.handoffScope(BOARD).words, pal.work.handoffScope(TODAY).words, pal.work.handoffScope(EDITOR).words, pal.work.handoffScope(TASK).words],
-    ['the Board', 'Today', 'PROJ-123\'s workspace', 'the Board']);
+    ['the Board', 'Home', 'PROJ-123\'s workspace', 'the Board']);
   calls.length = 0;
   const statuses = byTitle(acts, 'Transition in Jira').choices(EDITOR);
   assert.deepStrictEqual(statuses.map(r => r.title), ['To Do', 'In Progress', 'In Review', 'Ready to Ship', 'Released', 'Another Status…'], 'the workflow\'s statuses, then any');
   assert.deepStrictEqual([statuses[1].checked, statuses[1].off, typeof statuses[1].run], [true, 'It is there now', 'undefined'], 'its status now refused');
   await statuses[2].run(EDITOR);
   await byTitle(statuses, 'Another Status…').run(EDITOR, 'Blocked');
-  await byTitle(acts, 'Ask the Agent about PROJ-123…').run(EDITOR, 'why did CI fail?');
+  await byTitle(acts, 'Ask the agent about PROJ-123…').run(EDITOR, 'why did CI fail?');
   const prActs = byTitle(acts, 'PRs').choices(EDITOR)[0].actions(EDITOR);
   await byTitle(prActs, 'Comment on the PR…').run(EDITOR, 'Rebased on main');
   await command('board.jiraIssue').run(EDITOR, 'Export the audit log as CSV');
@@ -271,7 +276,7 @@ test('from a workspace, a hand-off about another ticket\'s PR goes to the Board\
   const pr = byTitle(acts, 'PRs').choices(EDITOR)[0];
   assert.strictEqual(pr.title, 'acme/worker#7');
   const prActs = pr.actions(EDITOR);
-  const comment = byTitle(prActs, 'Comment on the PR…'), ask = byTitle(prActs, 'Ask the Agent about acme/worker#7…');
+  const comment = byTitle(prActs, 'Comment on the PR…'), ask = byTitle(prActs, 'Ask the agent about acme/worker#7…');
   assert.deepStrictEqual([comment.arg.says, ask.subtitle, ask.arg.says],
     ['Enter hands it to the agent beside the Board: it drafts it as a card, which writes to GitHub only when you press its Apply.', 'The agent beside the Board',
       'Enter asks the agent beside the Board: it answers, and proposes what to change as cards you apply.'], 'the rows name the agent they go to');
@@ -292,10 +297,10 @@ test('from a workspace, a hand-off about another ticket\'s PR goes to the Board\
   assert.deepStrictEqual(calls.filter(c => c[0] !== 'toast'), [['agent.ask', 'Comment on acme/api#12:\n\nRebased', CARDS]], 'the workspace\'s own PR: its own agent');
 });
 
-test('a To Do issue\'s actions are its card\'s menu, its Copy Key once, and the agent\'s asks; a hit\'s are the Board\'s issueMenu', () => {
+test('a To Do issue\'s actions are its card\'s menu, its Copy key once, and the agent\'s asks; a hit\'s are the Board\'s issueMenu', () => {
   const acts = byId(rowsOf('work.tickets', '#', ''), 'j:PROJ-200').actions(BOARD);
-  assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Details…', 'dialog'], ['Track on board', 'write'], ['Start Session…', 'dialog'], ['Copy Key', 'read'],
-    ['Ask the Agent about PROJ-200…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
+  assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Details…', 'dialog'], ['Track on board', 'write'], ['Start session…', 'dialog'], ['Copy key', 'read'],
+    ['Ask the agent about PROJ-200…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
 });
 
 test('Jira: a key the Board has no card of is searched once the typing stopped and listed; one it has is not searched', async () => {
@@ -306,7 +311,7 @@ test('Jira: a key the Board has no card of is searched once the typing stopped a
   const hit = rows[0];
   assert.deepStrictEqual([hit.id, hit.title, hit.subtitle, hit.verb, hit.alt.title], ['j:PROJ-300', 'PROJ-300  Two-factor reset', 'In Progress · Alex Doe · Bug', 'Details', 'Open in Jira']);
   const acts = hit.actions(BOARD);
-  assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Assign to me', 'write'], ['Start…', 'dialog'], ['Copy Key', 'read'], ['Ask the Agent about PROJ-300…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
+  assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Assign to me', 'write'], ['Start…', 'dialog'], ['Copy key', 'read'], ['Ask the agent about PROJ-300…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
   acts[0].run();
   assert.deepStrictEqual(named('hit.assign PROJ-300').length, 1);
 });
@@ -359,7 +364,7 @@ test('Jira: a key waits for the typing to stop as words do, one search per pause
   assert.deepStrictEqual(asked, ['PROJ-4568', 'PROJ-4569']);
 });
 
-test('Jira: a failure asking again may mend rejects with Try Again; Jira off on the server or a refused query says so in a row', async () => {
+test('Jira: a failure asking again may mend rejects with Try again; Jira off on the server or a refused query says so in a row', async () => {
   JIRA.flaky = { status: 502, body: 'twg timed out' };
   await assert.rejects(rowsOf('work.jira', '#', 'flaky'), err => err.retry === true && err.title === 'Cannot search Jira: twg timed out');
   JIRA.off = { status: 503, body: 'jira is off' };
@@ -368,75 +373,75 @@ test('Jira: a failure asking again may mend rejects with Try Again; Jira off on 
   assert.deepStrictEqual((await rowsOf('work.jira', '#', 'bad q')).map(r => [r.kind, r.title]), [['error', 'Cannot search Jira: a query of words or a key']]);
 });
 
-test('Ask the agent asks in the chat shown where the palette opened, ⌘Enter in a new chat of that scope; its actions pick another; and a question about the code fills Ask a Question', async () => {
+// withStage runs fn with what the section's head and the asks' labels read in the page: the step
+// rules (steputil, shellutil) and the inventory, here knowing no workspace.
+function withStage(fn) {
+  const had = CB.inventory;
+  globalThis.steputil = require('../web/steputil.js');
+  globalThis.shellutil = require('../web/shellutil.js');
+  CB.inventory = { get: () => null };
+  try { return fn(); } finally { delete globalThis.steputil; delete globalThis.shellutil; if (had) CB.inventory = had; else delete CB.inventory; }
+}
+
+test('one ask row: the agent where the palette opened, about its ticket in a ticket\'s workspace; ⌘Enter asks in a new chat; the question about the code is one of its actions', async () => {
   const rows = rowsOf('work.ask', '?', ' why is the export slow ');
-  assert.deepStrictEqual(rows.map(r => [r.id, r.title, r.subtitle, r.effect || 'read']), [['ask:agent', 'Ask the agent: “why is the export slow”', 'here: the Board', 'read'],
-    ['ask:code', 'Ask a question about the code: “why is the export slow”…', 'Ask a Question: an agent reads the code and answers, changing nothing', 'dialog']]);
+  assert.deepStrictEqual(rows.map(r => [r.id, r.title, r.subtitle, r.effect || 'read']), [['ask:agent', 'Ask the agent: “why is the export slow”', 'here: the Board', 'read']]);
   await rows[0].run(BOARD);
   rows[0].alt.run(BOARD);
   rows[0].alt.run(EDITOR);
   rows[0].alt.run(TODAY);
-  rows[1].run(BOARD);
+  const code = rows[0].actions(BOARD).find(r => r.id === 'askin:code');
+  assert.deepStrictEqual([code.title, code.effect], ['Ask about the code…', 'dialog']);
+  code.run(BOARD);
   assert.deepStrictEqual(calls, [['agent.ask', 'why is the export slow'], ['agent.newChat', { scope: 'board', ask: 'why is the export slow' }], ['agent.newChat', { scope: SPACE, ask: 'why is the export slow' }],
     ['agent.newChat', { scope: 'today', ask: 'why is the export slow' }], ['askSpace.ask', { question: 'why is the export slow' }]]);
-  assert.strictEqual(rowsOf('work.ask', '?', 'why', EDITOR)[0].subtitle, 'here: PROJ-123\'s workspace');
-  calls.length = 0;
-  const acts = rows[0].actions(TODAY);
-  assert.deepStrictEqual(acts.map(r => r.title), ['Ask in the Chat Shown: Today', 'Ask in a New Chat', 'Ask in the Board', 'Ask a Question about the Code…']);
-  await byTitle(acts, 'Ask in the Board').run(TODAY);
-  assert.deepStrictEqual(calls, [['ws.showDashboard'], ['dash.setView', 'board'], ['agent.ask', 'why is the export slow']]);
-  assert.deepStrictEqual(rowsOf('work.ask', '?', '   '), []);
-});
-
-test('the Board\'s commands: Refresh writes, says what it does and is the Board\'s; Clean Up, New Ticket Session and Ask a Question ask first', () => {
-  const refresh = pal.row('board.refresh', BOARD);
-  assert.deepStrictEqual([refresh.effect, refresh.writes, refresh.subtitle, refresh.context, refresh.recent], ['write', ['ledger', 'Jira'], 'Pull the Jira issues of To Do, then PR state', 150, null]);
-  for (const id of ['board.refresh', 'board.cleanup', 'board.new', 'board.ask', 'agent.newChat', 'devenv.release']) command(id).run(BOARD);
-  assert.deepStrictEqual(calls, [['dash.refreshNow'], ['dash.cleanup'], ['dash.newTicketSession', ''], ['askSpace.ask'], ['agent.newChat', undefined], ['queue.release', 'PROJ-123']]);
-  assert.strictEqual(pal.row('devenv.release', BOARD).title, 'Release the dev Lock…');
-  P.set(OFF);
-  assert.ok(!command('board.cleanup').when(BOARD) && !command('devenv.release').when(BOARD) && !command('board.jiraIssue').when(BOARD), 'no ticket tool, dev env or Jira');
-});
-
-test('the chips: a state\'s and a stage\'s of the profile, checked while pressed, each pressing its chip on the Board; Show Every Card while one narrows it', () => {
-  let rows = rowsOf('work.chips', '>', '');
-  assert.deepStrictEqual(rows.map(r => r.title), ['Filter the Board: Waiting for You', 'Filter the Board: At Your Turn', 'Filter the Board: Working', ...ON.stages.map(s => 'Filter the Board: ' + s.name)]);
-  rows[1].run();
-  byId(rows, 'chip:stage:' + ON.stages[0].id).run();
-  assert.deepStrictEqual(calls, [['ws.showDashboard'], ['dash.setView', 'board'], ['dash.filter', 'turn'], ['ws.showDashboard'], ['dash.setView', 'board'], ['dash.stage', ON.stages[0].id]]);
-  filters = { states: ['turn'], stage: '', query: '' };
-  rows = rowsOf('work.chips', '>', '', EDITOR);
-  assert.deepStrictEqual([rows[1].checked, rows[1].subtitle, rows[0].checked, rows[1].context, rows[rows.length - 1].title], [true, 'On now: again lets the chip go', false, 0, 'Show Every Card']);
+  assert.deepStrictEqual(rowsOf('work.ask', '?', 'why', EDITOR).map(r => [r.title, r.subtitle]), [['Ask the agent about PROJ-123: “why”', 'here: PROJ-123\'s workspace']]);
+  assert.ok(![...rowsOf('work.ask', '?', 'why', EDITOR), ...rows[0].actions(BOARD)].some(r => /the Agent\b/.test(r.title)), 'one casing: the agent');
   assert.strictEqual(rowsOf('work.chips', '>', '', BOARD)[0].context, 150, 'lifted over the Board');
 });
 
-test('the empty state: This ticket in its workspace, and Waiting for you, Enter attaching as its card does, never the place it opened in', () => {
-  const secs = provider('work.tickets').empty(EDITOR);
-  assert.deepStrictEqual(secs.map(s => s.title), ['This ticket · PROJ-123 · Implementing', 'Waiting for you']);
-  assert.deepStrictEqual(secs[0].rows.map(r => r.title), ['Ticket', 'Plan', 'Move PROJ-123 to', 'PROJ-123\'s PRs', 'Ask the Agent about PROJ-123…']);
-  assert.deepStrictEqual(secs[1].rows, [], 'PROJ-123 is where it opened');
-  const over = provider('work.tickets').empty(BOARD);
-  assert.deepStrictEqual(over.map(s => [s.name, s.rows.map(r => [r.id, r.subtitle])]), [['Waiting for you', [['wait:PROJ-123', 'your turn · claude-PROJ-123 · 4m']]]]);
-  over[0].rows[0].run();
-  assert.deepStrictEqual(calls, [['dash.attachSession', 'claude-PROJ-123']]);
-  assert.deepStrictEqual(over[0].rows[0].recent, { kind: 'ticket', ref: 'PROJ-123', id: 't:PROJ-123' });
+test('a state chip row for every state the Board filters by, named in the Board\'s chip words', () => {
+  const states = rowsOf('work.chips', '>', '', BOARD).filter(r => /^chip:[a-z]+$/.test(r.id));
+  assert.deepStrictEqual(states.map(r => r.id), dashutil.FILTER_STATES.map(st => 'chip:' + st), 'every FILTER_STATES entry has its row');
+  assert.deepStrictEqual(states.map(r => r.title), ['Filter the Board: Need you', 'Filter the Board: Stopped', 'Filter the Board: Working']);
 });
 
-test('Waiting for you: Enter attaches the very session that waits, as its card\'s Attach does; one outside Workbench\'s tmux shows its workspace and says where it runs, resuming nothing', () => {
-  const t = (key, sessions) => ticket(key, 'A ticket', 'implementing', { space: { exists: true, path: '/home/you/code/spaces/' + key }, local: { space: true, worktrees: [], branches: [] }, sessions });
-  data = { ...DATA, tickets: [
-    t('PROJ-125', [{ id: 'a', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(10), host: { app: 'Terminal' } },
-      { id: 'b', agent: 'claude', state: 'exited', resume: true, since: ago(60), tmux: { session: 'claude-PROJ-125', dead: true, kind: 'claude', role: 'ticket', ticket: 'PROJ-125' } }]),
-    t('PROJ-127', [{ id: 'c', agent: 'claude', state: 'working', since: ago(1), tmux: { session: 'claude-PROJ-127', kind: 'claude', role: 'ticket', ticket: 'PROJ-127' } },
-      { id: 'd', agent: 'claude', state: 'idle', detail: 'your turn', since: ago(6), tmux: { session: 'claude-PROJ-127-2', kind: 'claude', ticket: 'PROJ-127' } }]),
-  ] };
-  const [w] = provider('work.tickets').empty(BOARD).filter(s => s.name === 'Waiting for you');
-  const by = id => w.rows.find(r => r.id === id);
-  assert.deepStrictEqual(w.rows.map(r => [r.id, r.verb, r.subtitle]), [['wait:PROJ-125', 'Open Workspace', 'your turn · in Terminal · 10m'], ['wait:PROJ-127', 'Attach', 'your turn · claude-PROJ-127-2 · 6m']]);
-  by('wait:PROJ-127').run();
-  by('wait:PROJ-125').run();
-  assert.deepStrictEqual(calls.filter(c => c[0] !== 'toast'), [['dash.attachSession', 'claude-PROJ-127-2'], ['ws.open', '/home/you/code/spaces/PROJ-125', { activate: true }]], 'the session at its turn, not the ticket\'s own working one; the dead pane never resumed');
-  assert.match(named('toast')[0][1], /^PROJ-125's session waits in Terminal, which Workbench cannot attach to/);
+test('the empty state: This ticket in its workspace, its Move to… row with the lane icon and the key as its quiet detail', () => {
+  const secs = withStage(() => provider('work.tickets').empty(EDITOR));
+  assert.deepStrictEqual(secs.map(s => s.name), ['This ticket']);
+  assert.match(secs[0].title, /^This ticket · PROJ-123 · \S/);
+  assert.deepStrictEqual(secs[0].rows.map(r => r.title), ['Ticket', 'Plan', 'Move to…', 'PROJ-123\'s PRs', 'Ask the agent about PROJ-123…']);
+  const move = secs[0].rows.find(r => r.title === 'Move to…');
+  assert.deepStrictEqual([move.icon, move.subtitle, typeof move.choices], ['board', 'PROJ-123', 'function']);
+  assert.deepStrictEqual(provider('work.tickets').empty(BOARD), [], 'no asks known: no Needs you section');
+});
+
+test('Needs you: the asks of the Needs you tab, the current workspace\'s too, each with the tab\'s action label; Enter goes straight to the ask', () => {
+  const asks = [
+    { id: 'a1', kind: 'gate', key: 'PROJ-123', workspace: SPACE, title: 'Pick the pagination style', state: 'open' },
+    { id: 'a2', kind: 'turn', key: 'PROJ-127', workspace: '/home/you/code/spaces/PROJ-127', title: 'Which fixture?', state: 'open' },
+    { id: 'a3', kind: 'handoff', key: 'PROJ-125', workspace: '/home/you/code/spaces/PROJ-125', title: 'Review the hand-off' },
+    { id: 'a4', kind: 'turn', key: 'PROJ-126', workspace: '/home/you/code/spaces/PROJ-126', title: 'Answered', state: 'answered' },
+  ];
+  CB.asks = { list: () => asks };
+  CB.direct = { toAsk: a => calls.push(['direct.toAsk', a.id]) };
+  try {
+    const [, needs] = withStage(() => provider('work.tickets').empty(EDITOR));
+    assert.deepStrictEqual([needs.name, needs.title], ['Needs you', 'Needs you']);
+    assert.deepStrictEqual(needs.rows.map(r => [r.id, r.title, r.verb, r.subtitle]), [
+      ['need:a1', 'PROJ-123  Pick the pagination style', 'Decide…', 'Decide…'], ['need:a2', 'PROJ-127  Which fixture?', 'Reply…', 'Reply…'], ['need:a3', 'PROJ-125  Review the hand-off', 'Review hand-off', 'Review hand-off']],
+    'the workspace it opened in is listed too, and an answered ask is not');
+    needs.rows[1].run();
+    assert.deepStrictEqual(calls, [['direct.toAsk', 'a2']]);
+    CB.asks = { list: () => Array.from({ length: 9 }, (_, i) => ({ ...asks[1], id: 'm' + i })) };
+    const shell = CB.shell;
+    CB.shell = { ...shell, tabs: { show: (...args) => calls.push(['tabs.show', ...args]) } };
+    const many = withStage(() => provider('work.tickets').empty(BOARD))[0].rows;
+    assert.deepStrictEqual([many.length, many[5].title], [6, 'All 9 in Needs you'], 'six rows at most, the last leading to the tab');
+    many[5].run();
+    assert.deepStrictEqual(calls[calls.length - 1], ['tabs.show', 'needs', 'palette']);
+    if (shell) CB.shell = shell; else delete CB.shell;
+  } finally { delete CB.asks; delete CB.direct; }
 });
 
 test('the recents come back as rows: a ticket while the Board has it, an issue as picked, nothing known before the first poll', () => {

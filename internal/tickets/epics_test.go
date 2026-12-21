@@ -77,6 +77,7 @@ var unassignedChildren = map[string]bool{"DEMO-32": false, "DEMO-50": false, "DE
 // assignee's account. The board itself never runs twg, and the epics survive a restart in the
 // cache, their children marked again once your account is read again.
 func TestEpics(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewEpicEnv(t)
 	clock := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	jira.JiraOpsOf(e.Srv).Now = func() time.Time { return clock }
@@ -168,6 +169,7 @@ func TestEpics(t *testing.T) {
 // Without jira_fields.epic_link an issue's epic is its parent alone: no read asks for an Epic Link
 // field, and an issue whose epic only its Epic Link names has none.
 func TestEpicsWithoutEpicLink(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewEpicEnv(t)
 	e.Srv.Cfg.JiraFields = &config.JiraFieldsConfig{Team: testkit.ExampleTeamField}
 	ticketEnvRefreshNow(e, t)
@@ -198,6 +200,7 @@ func TestEpicsWithoutEpicLink(t *testing.T) {
 
 // What twg cannot read becomes a warning of the refresh, and the board keeps what it read before.
 func TestEpicsFailuresAreWarnings(t *testing.T) {
+	t.Parallel()
 	e, _ := jira.NewEpicEnv(t)
 	ticketEnvRefreshNow(e, t)
 	before := epicsView(e, t)
@@ -231,6 +234,7 @@ func TestEpicsFailuresAreWarnings(t *testing.T) {
 // A ticket the board shows before its place was read takes the epic it is a child of, and its type
 // as that child, and is read in the background, once: the build runs no twg itself.
 func TestEpicsShownKey(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewEpicEnv(t)
 	ticketEnvRefreshNow(e, t)
 	select {

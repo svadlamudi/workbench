@@ -3,7 +3,7 @@
 // run's toast and the lines of JSON its answers stream. Run with: node --test test/
 const test = require('node:test');
 const assert = require('node:assert');
-const { CLEANUP_LOST, END_KEPT, END_KEPT_BY, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupLane, endLines, endSummary, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines } =
+const { CLEANUP_LOST, END_KEPT, END_KEPT_BY, cleanupCandidates, cleanupLabel, cleanupWhat, cleanupGoes, cleanupLane, endLines, endSummary, cleanupPlan, cleanupOutcome, cleanupSummary, jsonLines } =
   require('../web/dashutil.js');
 const wbprofile = require('../web/profile.js');
 const PROFILE = require('./fixtures/profile.json');
@@ -41,14 +41,15 @@ test('the candidates are the tickets flagged cleanup, lane by lane in the Board\
 test('the button says how many tickets it looks at, and why it is off at none', () => {
   assert.deepStrictEqual(cleanupLabel(0), { text: 'Clean up 0', tip: 'No finished ticket has a workspace left' });
   assert.deepStrictEqual(cleanupLabel(3), { text: 'Clean up 3', tip: 'Clean up the 3 finished tickets that keep a workspace, as the refresh closes one out: ' +
-    'idle terminals killed, tix clean, and a merged one marked done; it shows what goes and asks first' });
+    'idle terminals killed, its workspace removed, and a merged one marked done; it shows what goes and asks first' });
   assert.match(cleanupLabel(1).tip, /^Clean up the finished ticket that keeps a workspace/);
 });
 
-test('the dialog says what a cleanup removes, in the profile\'s words for the docs folder', () => {
-  assert.strictEqual(cleanupWhat(), 'Each cleanup kills the ticket\'s idle terminals, then tix clean removes its space, the docs and captures in its ticket-docs with it, ' +
-    'its worktrees, and its branches once merged; what else the ticket left goes with it, as each row lists: its Agent tab conversations, its review (set aside first), ' +
-    'its editor drafts, a queued pull, its hold on the dev env. Nothing is forced: a ticket it would refuse, or with work running, is left as it is.');
+test('the dialog says what a cleanup removes in one line, and all of it, an icon a line, in the profile\'s words for the docs folder (Z5-15)', () => {
+  assert.strictEqual(cleanupWhat(), 'Removes each workspace and its merged branches; nothing is forced.');
+  assert.deepStrictEqual(cleanupGoes().map(([, words]) => words), ['Its idle terminals', 'Its space, with the docs and captures in its ticket-docs',
+    'Its worktrees, and its branches once merged', 'Its Agent tab conversations', 'Its review, set aside first', 'Its editor drafts', 'A queued pull', 'Its hold on the dev env']);
+  assert.ok(cleanupGoes().every(([icon]) => /^[a-z-]+$/.test(icon)));
 });
 
 // BELONGINGS are what a preview of PROJ-1 lists beyond its tool's clean, as the server words them:
@@ -176,4 +177,19 @@ test('the lines of JSON a stream gave come out whole, the one not ended yet kept
   assert.deepStrictEqual(jsonLines('{"key":"PROJ-3"}', true), { lines: [{ key: 'PROJ-3' }], rest: '' });
   assert.deepStrictEqual(jsonLines('not json\n\n{"key":"PROJ-4"}\n', true), { lines: [{ key: 'PROJ-4' }], rest: '' });
   assert.deepStrictEqual(jsonLines('', true), { lines: [], rest: '' });
+});
+
+test('the Clean up dialog names all its one action does, and says what stays for a ticket it marks done', () => {
+  const { cleanLabel, cleanTitle, cleanDoneNote } = require('../web/dashutil.js');
+  assert.deepStrictEqual([cleanTitle('PROJ-13'), cleanTitle('')], ['Clean up PROJ-13', 'Clean up workspace']);
+  assert.deepStrictEqual([cleanLabel(), cleanLabel({ done: true }), cleanLabel({ merge: true }), cleanLabel({ force: true }), cleanLabel({ done: true, force: true })],
+    ['Clean up', 'Mark done & clean up', 'Move & clean up', 'Force clean up', 'Mark done & force clean up']);
+  const pr = state => ({ pr: { state } });
+  assert.strictEqual(cleanDoneNote({ repos: [pr('OPEN')] }), 'Its PR is still open; cleaning up marks the ticket done and removes its workspace. The branch and the PR stay.');
+  assert.strictEqual(cleanDoneNote({ repos: [pr('OPEN'), pr('OPEN'), pr('MERGED')] }), 'Its 2 PRs are still open; cleaning up marks the ticket done and removes its workspace. The branches and the PRs stay.');
+  assert.strictEqual(cleanDoneNote({ repos: [] }), 'It is not merged yet; cleaning up marks the ticket done and removes its workspace. Its unmerged branches stay.');
+});
+
+test('Park\'s toast says what its Undo restores', () => {
+  assert.strictEqual(require('../web/dashutil.js').parkedText('PROJ-9', 'implementing'), `Parked PROJ-9 · Undo moves it back to ${wbprofile.statusLabel('implementing')}`);
 });

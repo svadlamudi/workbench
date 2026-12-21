@@ -723,6 +723,11 @@ type liveEnds struct {
 
 func (l liveEnds) WhyAtWork() string { return spaceAtWork(l.ticketEnds) }
 
+// Waiting reports whether all that is at work in the space is agents waiting for the user.
+func (l liveEnds) Waiting() bool {
+	return len(l.busy) > 0 && l.atWork() == "" && onlyWaiting(l.busyWhy)
+}
+
 func (l liveEnds) End(ctx context.Context, res *tickettool.CleanResult) {
 	l.o.endRest(ctx, l.ticketEnds, true, res)
 }

@@ -29,15 +29,18 @@ const paletteutil = (() => {
   // a scope lists whole, its cap counting none of their rows: the file's outline, every symbol, as
   // File Structure listed it, and the lines of the % scope, which its provider bounds (the first 50,
   // then Find in Files on every one).
-  const SECTION_ORDER = ['Editor', 'Commands', 'Places', 'Tickets', 'Recent Files', 'Files', 'Text', 'Structure', 'Symbols', 'Jira', 'Ask'];
+  const SECTION_ORDER = ['Commands', 'Places', 'Editor', 'Tickets', 'Recent Files', 'Files', 'Text', 'Structure', 'Symbols', 'Jira', 'Ask'];
   const CAPS = { Commands: 6, Places: 6, Tickets: 6, Files: 6, Jira: 6, Ask: 3 };
   const CAP = 6, SCOPE_CAP = 50;
   const SCOPE_CAPS = { '>': 500 };
   const WHOLE = ['Structure', 'Text'];
   // The sections of the empty state, in this order, each with its cap; 16 rows at most in all.
-  const EMPTY_ORDER = ['Recent', 'This ticket', 'Waiting for you', 'Suggested'];
-  const EMPTY_CAPS = { Recent: 5, 'This ticket': 6, 'Waiting for you': 3, Suggested: 4 };
+  const EMPTY_ORDER = ['Recent', 'This ticket', 'Needs you', 'Suggested'];
+  const EMPTY_CAPS = { Recent: 5, 'This ticket': 6, 'Needs you': 6, Suggested: 4 };
   const EMPTY_MAX = 16;
+  // ROOMY is what a large screen lists (palette.js's ctx.roomy): each section of the All scope but Ask
+  // up to 10 rows, and the empty state up to 24 in all, 8 of them recent.
+  const ROOMY = { cap: 10, emptyMax: 24, recent: 8 };
 
   const RECENT_MAX = 50;
   const HALF_LIFE = 3 * 24 * 3600 * 1000; // a pick counts half after three days
@@ -141,7 +144,7 @@ const paletteutil = (() => {
   // match scores how a text matches a query (0–1000) and the ranges of the text it matched, or null:
   // the whole text 1000; its start 900; the start of a word 800, more for longer queries; every word
   // of the query the start of a word, in order, 760; the initials of its words 700; anywhere 500;
-  // its characters in order 100–400 by how spread they are. Case and accents are ignored. Not loose,
+  // its characters in order 100–400 by how spread they are (scattered). Case and accents are ignored. Not loose,
   // a match is of words or of the text itself (500 and up, the initials left out).
   function match(query, text, { loose = true } = {}) {
     const q = fold(query).trim(), t0 = str(text), t = fold(t0);
@@ -175,16 +178,24 @@ const paletteutil = (() => {
     const pos = subsequence(t, flat);
     if (!pos) return null;
     const span = pos[pos.length - 1] - pos[0] + 1;
-    return { score: Math.max(100, Math.round(100 + 300 * flat.length / span)), hits: ranges(pos) };
+    return { score: Math.max(100, Math.round(100 + 300 * flat.length / span)), hits: ranges(pos), scattered: true };
   }
 
   const list = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
+
+  // wholeWords says whether the hits of a match on text start and end at word edges: "board" in
+  // "Board's" does, in "clipboard" not; "proj-12" in "PROJ-12-qa-1.md" does, "proj-1" not.
+  function wholeWords(text, hits) {
+    const t0 = str(text), ws = starts(t0);
+    return list(hits).length > 0 && hits.every(([a, b]) => (a === 0 || ws.includes(a)) && (b >= t0.length || !WORD.test(t0[b]) || ws.includes(b)));
+  }
 
   // matchRow is the best match of a query on a row: its key exactly (1000, bolded where the title
   // shows it), its title, else its keywords or its subtitle at 0.8, which bold nothing; null when
   // nothing matches. exact tells a match of the whole title or key; other one of the keywords or the
   // subtitle, which match only by words or the text itself, as a long subtitle holds the letters of
-  // almost any query in order.
+  // almost any query in order; partial such a match that starts or ends inside a word, which tidy
+  // drops beside better hits.
   function matchRow(query, row) {
     const q = fold(query).trim();
     if (!q) return { score: 0, hits: [], exact: false };
@@ -198,12 +209,17 @@ const paletteutil = (() => {
     for (const other of [...list(row.keywords), row.subtitle]) {
       if (!other) continue;
       const o = match(q, other, { loose: false });
-      if (o && (!best || o.score * 0.8 > best.score)) best = { score: Math.round(o.score * 0.8), hits: [], exact: false, other: true };
+      if (o && (!best || o.score * 0.8 > best.score)) best = { score: Math.round(o.score * 0.8), hits: [], exact: false, other: true, ...(wholeWords(other, o.hits) ? {} : { partial: true }) };
     }
     return best;
   }
 
   // ---- ranking
+
+  // recallable is whether a row may be kept among the recents and lifted by them: not a write, nor a
+  // row that says it is never kept (recent: null, as a layout reset's), so that neither becomes the
+  // row Enter runs on an empty palette.
+  const recallable = row => !!row && row.effect !== 'write' && row.recent !== null;
 
   // decayed is a recent's picks, each counting half less every three days, at now.
   const decayed = (rec, now) => (rec && rec.s > 0 ? rec.s * 0.5 ** (Math.max(0, now - (rec.at || 0)) / HALF_LIFE) : 0);
@@ -227,13 +243,46 @@ const paletteutil = (() => {
       if (q && !m && !c.ranked && !c.fallback) return;
       const w = typeof c.weight === 'number' ? c.weight : 1;
       const write = row.effect === 'write';
-      const fr = write ? 0 : frecency(recents[row.id], now);
+      const fr = recallable(row) ? frecency(recents[row.id], now) : 0;
       const ctx = write ? 0 : Math.max(0, Math.min(150, +row.context || 0));
       const matched = m && !c.fallback ? Math.round(m.score * w) : 0;
-      out.push({ ...c, i, hits: m ? m.hits : [], exact: !!(m && m.exact), other: !!(m && m.other), match: m && !c.fallback ? m.score : 0, score: matched + fr + ctx });
+      out.push({ ...c, i, hits: m ? m.hits : [], exact: !!(m && m.exact), other: !!(m && m.other), partial: !!(m && m.partial) && !c.fallback, scattered: !!(m && m.scattered) && !c.fallback, match: m && !c.fallback ? m.score : 0, score: matched + fr + ctx });
     });
     return out.sort((a, b) => b.score - a.score || (q ? str(a.row.title).length - str(b.row.title).length : 0)
       || str(a.row.title).localeCompare(str(b.row.title)) || (a.order || 0) - (b.order || 0) || a.i - b.i);
+  }
+
+  // tidy is what of the ranked rows is listed. A row matched only by the query's letters scattered
+  // through its title ("clean" in "Call them customers in the API, not clients") goes whenever a row
+  // matched a word or the text itself, so it shows only when nothing better does; so does one matched
+  // only inside a word of its keywords or subtitle ("board" in "to the clipboard", "proj-1" in
+  // "PROJ-12-qa-1.md") whenever a row matched its title or whole words; rows a provider ranked itself
+  // and fallbacks stay. And an item two providers offer (a ticket and its workspace:
+  // the same row.same) shows once, as the better ranked of the two.
+  function tidy(ranked) {
+    const solid = ranked.some(r => r.match >= 500 || (r.match > 0 && !r.scattered));
+    const whole = ranked.some(r => r.match > 0 && !r.scattered && !r.partial && !r.fallback);
+    const seen = new Set();
+    return ranked.filter(r => {
+      if (solid && r.scattered && !r.ranked && !r.fallback) return false;
+      if (whole && r.partial && !r.ranked && !r.fallback) return false;
+      const same = r.row && r.row.same;
+      if (!same) return true;
+      if (seen.has(same)) return false;
+      seen.add(same);
+      return true;
+    });
+  }
+
+  // placesOrder is the ~ scope's list with nothing typed: the workspaces first, those that need you
+  // (row.you: true, or where Home lists it, 0 first) before the rest but the one the palette opened
+  // in (row.here: you are there already), by that place, then in the order their provider gave (the
+  // tab strip's, then the projects without a tab), then every other place as ranked.
+  function placesOrder(ranked) {
+    const ws = r => r.row && r.row.kind === 'workspace';
+    const lead = r => (r.row.here || (r.row.you !== true && typeof r.row.you !== 'number') ? Infinity : r.row.you === true ? 0 : r.row.you);
+    const first = list(ranked).filter(ws).sort((a, b) => (lead(a) === lead(b) ? 0 : lead(a) < lead(b) ? -1 : 1) || a.i - b.i);
+    return [...first, ...list(ranked).filter(r => !ws(r))];
   }
 
   const sectionAt = s => { const i = SECTION_ORDER.indexOf(s); return i < 0 ? SECTION_ORDER.length - 1.5 : i; };
@@ -243,7 +292,7 @@ const paletteutil = (() => {
   // of every other section, and its title or key matched or its keywords or subtitle matched at 500
   // or more; '' for none.
   function topHit(ranked) {
-    const ok = r => !r.fallback && !r.row.off && !['loading', 'error', 'more', 'message'].includes(r.row.kind);
+    const ok = r => !r.fallback && !r.row.off && !r.row.stale && !['loading', 'error', 'more', 'message'].includes(r.row.kind);
     const best = ranked.find(r => ok(r) && r.match > 0);
     if (!best || (best.other && best.match < 500)) return '';
     if (best.exact) return best.row.id;
@@ -253,11 +302,12 @@ const paletteutil = (() => {
 
   // sections groups ranked rows into sections in the fixed order, the top hit (top, an id) first and
   // not again in its own section. A section's rows keep the rank's order, or the order given for a
-  // provider that ranked its own (ranked). In the All scope each section is capped, its last row
-  // then a More… row that switches to the section's scope (prefixes: section → prefix); in a
+  // provider that ranked its own (ranked). In the All scope each section is capped (ROOMY's cap on a
+  // large screen, roomy), its last row then a More… row that switches to the section's scope
+  // (prefixes: section → prefix); in a
   // prefixed scope there is no top hit and 50 rows at most (the > scope's 500) but those of a section
   // it lists whole (WHOLE). Sections with no row are left out.
-  function sections(ranked, { top = '', scope = '', prefixes = {} } = {}) {
+  function sections(ranked, { top = '', scope = '', prefixes = {}, roomy = false } = {}) {
     const by = new Map();
     let topRow = null;
     for (const r of ranked) {
@@ -273,7 +323,7 @@ const paletteutil = (() => {
     for (const name of names) {
       let rows = by.get(name);
       if (!scope) {
-        const cap = CAPS[name] || CAP, prefix = prefixes[name];
+        const cap = roomy && name !== 'Ask' ? ROOMY.cap : CAPS[name] || CAP, prefix = prefixes[name];
         if (rows.length > cap) {
           rows = rows.slice(0, prefix ? cap - 1 : cap);
           if (prefix) rows.push({ row: { id: 'more:' + name, kind: 'more', section: name, title: `More ${name.toLowerCase()}…`, scope: prefix, keys: prefix }, hits: [], score: 0 });
@@ -288,13 +338,15 @@ const paletteutil = (() => {
   }
 
   // emptySections orders the empty state's sections ({name, title, rows}) and caps them: Recent,
-  // This ticket, Waiting for you, Suggested, any other before Suggested, 16 rows at most.
-  function emptySections(secs) {
+  // This ticket, Needs you, Suggested, any other before Suggested, 16 rows at most (ROOMY's on a
+  // large screen).
+  function emptySections(secs, { roomy = false } = {}) {
     const at = s => { const i = EMPTY_ORDER.indexOf(s.name); return i < 0 ? EMPTY_ORDER.length - 1.5 : i; };
-    let left = EMPTY_MAX;
+    let left = roomy ? ROOMY.emptyMax : EMPTY_MAX;
     const out = [];
     for (const s of [...secs].sort((a, b) => at(a) - at(b))) {
-      const rows = s.rows.slice(0, Math.min(left, EMPTY_CAPS[s.name] || CAP));
+      const cap = roomy && s.name === 'Recent' ? ROOMY.recent : EMPTY_CAPS[s.name] || CAP;
+      const rows = s.rows.slice(0, Math.min(left, cap));
       left -= rows.length;
       if (rows.length) out.push({ ...s, rows });
     }
@@ -314,7 +366,7 @@ const paletteutil = (() => {
     return t.startsWith(q) || t.split(WORD_SPLIT).some(w => w && w.startsWith(q));
   }
 
-  const selectable = r => !!r && !['message', 'loading'].includes(r.kind);
+  const selectable = r => !!r && !r.stale && !['message', 'loading'].includes(r.kind);
 
   // pick is the index of the row to make active in rows (in the order shown): the one with the id
   // kept, while it is still there; else, of the rows that can run and are no write or a write the
@@ -478,10 +530,19 @@ const paletteutil = (() => {
     return null;
   }
 
+  // goplsMissing words a symbol search that failed because gopls is not installed (the server's
+  // fork/exec or "executable file not found" error): one plain line with the fix; '' for any other error.
+  function goplsMissing(message) {
+    const m = String(message || '');
+    if (!/gopls/i.test(m) || !/(no such file or directory|executable file not found|not found in \$?PATH|not installed)/i.test(m)) return '';
+    return 'Workspace symbols need gopls, which is not installed: run go install golang.org/x/tools/gopls@latest';
+  }
+
   return {
-    SCOPES, scopeOf, SECTION_ORDER, CAPS, SCOPE_CAPS, EMPTY_ORDER, EMPTY_CAPS, EMPTY_MAX, RECENT_MAX, HALF_LIFE, TERM_CHORD_MS, TOP_RATIO,
-    parse, fold, starts, match, matchRow, frecency, rank, topHit, sections, emptySections, deliberate, pick, step,
-    remember, recentsById, recentOrder, markText, writesText, menuRows, MONACO_CMDK, chordKey, secondKey, termChord, scopeKey,
+    goplsMissing,
+    SCOPES, scopeOf, SECTION_ORDER, CAPS, SCOPE_CAPS, EMPTY_ORDER, EMPTY_CAPS, EMPTY_MAX, ROOMY, RECENT_MAX, HALF_LIFE, TERM_CHORD_MS, TOP_RATIO,
+    EMPTY_CAPS, parse, fold, starts, match, matchRow, frecency, rank, tidy, topHit, sections, emptySections, deliberate, pick, step,
+    remember, recentsById, recentOrder, placesOrder, recallable, wholeWords, markText, writesText, menuRows, MONACO_CMDK, chordKey, secondKey, termChord, scopeKey,
   };
 })();
 

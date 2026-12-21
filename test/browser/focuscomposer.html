@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the header composer keeps the keyboard, in a browser</title>
+<!-- The browser test of the header's composer keeping the keyboard when what it sends is not
+     delivered: web/index.html as the app ships it, on crewstub.js's stand-in server.
+     focuscomposercases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/crewstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/focuscomposercases.js"></script>
+</body></html>

@@ -131,7 +131,7 @@ const agentutil = (() => {
 
   // sessionItems are the chat menu's ways to start ticket work beside the board, the dialog side each
   // opens: New Ticket Session…, and New No-Ticket Item… while a ticket tool keeps the ledger it goes in.
-  const sessionItems = () => [{ dialog: 'jira', label: 'New Ticket Session…' }, ...(P.feature('ticketTool') ? [{ dialog: 'local', label: 'New No-Ticket Item…' }] : [])];
+  const sessionItems = () => [{ dialog: 'jira', label: 'New ticket workspace…' }, ...(P.feature('ticketTool') ? [{ dialog: 'local', label: 'New no-ticket item…' }] : [])];
 
   // todayChips are the empty chat's chips beside Today: the day's briefing (CB.agent.brief), and
   // questions about the day, its pull requests while GitHub is on.
@@ -170,7 +170,7 @@ const agentutil = (() => {
         'Nothing changes until you apply one.';
     }
     if (inToday({ scope })) {
-      return `${label} reads ${andList(['the Today page as you see it', 'the board', ...reach])}, tells you how your day stands and proposes what to do as cards. ` +
+      return `${label} reads ${andList(['your day', 'the board', ...reach])}, tells you how your day stands and proposes what to do as cards. ` +
         'Nothing changes until you apply one.';
     }
     // the ledger and its plans stay one item of the list where both Jira and GitHub follow them
@@ -179,11 +179,11 @@ const agentutil = (() => {
   }
 
   // fullText is what a new chat with full access says its agent does: it sees what its place shows
-  // and does what it is asked, as Claude Code does in a terminal, and Read-only keeps it to answers.
+  // and does what it is asked, and Read-only keeps it to answers.
   function fullText(scope, label, reach) {
     const sees = inWorkspace({ scope }) ? ["the workspace's changes", 'its ticket', 'the file you have open']
-      : inToday({ scope }) ? ['the Today page as you see it', 'the board'] : ['the board', 'the ledger', 'the plans behind it'];
-    return `${label} sees ${andList([...sees, ...reach])}, and does what you ask, as Claude Code does in a terminal: it edits files and runs commands, ` +
+      : inToday({ scope }) ? ['your day', 'the board'] : ['the board', 'the ledger', 'the plans behind it'];
+    return `${label} sees ${andList([...sees, ...reach])}, and does what you ask: it edits files and runs commands here, ` +
       'and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.';
   }
 
@@ -436,11 +436,13 @@ const agentutil = (() => {
     nudge_session: SPECS.nudge_session,
     ...WRITE_SPECS,
   };
+  // The Board's chips, and 'turn', which a session started before they became one names still.
+  const BOARD_FILTERS = [...du.FILTER_STATES, 'turn'];
   const TODAY_SPECS = {
     ...Object.fromEntries(Object.entries(SPECS).filter(([name]) => name !== 'archive')),
     add_task: [['text', taskText, true], ['ticket', key], ['pr', prURL]],
     open_pr: [['url', githubPR, true]],
-    show_on_board: [['filter', oneOf(du.FILTER_STATES)], ['key', key]],
+    show_on_board: [['filter', oneOf(BOARD_FILTERS)], ['key', key]],
   };
   const TASK_SPACE_SPECS = {
     open_file: WORKSPACE_SPECS.open_file,
@@ -557,7 +559,7 @@ const agentutil = (() => {
   const ACTION_WORDS = {
     start_ticket: 'Start a ticket session', start_no_ticket: 'Create a no-ticket item', set_status: 'Move a ticket', refresh: 'Refresh the board',
     clean_up: 'Clean up a ticket', archive: 'Archive a ticket', open_ticket: "Show a ticket's details", attach: "Attach to a ticket's session",
-    prefill_new_session: 'Open the New Ticket Session dialog', add_task: "Add to today's list", open_pr: 'Open a pull request', nudge_session: "Send a message to a ticket's session",
+    prefill_new_session: 'Open the New ticket workspace dialog', add_task: "Add to today's list", open_pr: 'Open a pull request', nudge_session: "Send a message to a ticket's session",
     show_on_board: 'Show the board', open_file: 'Open a file', open_review: "Open a file's review", task_done: "Check a task off today's list",
     jira_create: 'Create a Jira issue', jira_update: 'Update a Jira issue', jira_transition: 'Move a Jira issue', jira_comment: 'Comment on a Jira issue',
     jira_link: 'Link two Jira issues', gh_pr_comment: 'Comment on a pull request', gh_pr_ready: 'Mark a pull request ready for review',
@@ -584,12 +586,12 @@ const agentutil = (() => {
       return { ok: true, text: j.working ? `Sent to ${j.name}, which runs it once its turn ends` : `Sent to ${j.name}` };
     }
     const why = {
-      waiting: `${j.name || key + "'s claude"} waits for an answer (${j.detail || 'input'}): answer it, then Retry`,
+      waiting: `${j.name || key + "'s claude"} waits for an answer (${j.detail || 'input'}): answer it, then try again`,
       busy: j.detail || `${key}'s claude takes no message right now`,
       external: `${j.detail || `claude runs ${key} outside Workbench's terminals`}: paste the message there yourself`,
       'no-session': `${key} has no Claude session or conversation to send it to`,
       'no-directory': j.detail || `the directory of ${key}'s conversation is gone`,
-      submitting: `${j.detail || 'another prompt is being sent to it'}: Retry in a moment`,
+      submitting: `${j.detail || 'another prompt is being sent to it'}: try again in a moment`,
     }[r && r.status === 409 ? j.error : ''];
     if (why) return { ok: false, text: why.charAt(0).toUpperCase() + why.slice(1) };
     if (r && r.status === 404) return { ok: false, text: `${key} is not in the ledger: nothing was sent` };
@@ -918,7 +920,7 @@ const agentutil = (() => {
         break;
       case 'set_status': {
         const tool = P.get().tool, goal = P.jiraGoal(a.status);
-        if (a.status === TODO) add('Opens', `Back to ${P.laneName(TODO)}` + (tool ? `, which previews ${tool} clean ${a.key} --reset before anything goes` : ''));
+        if (a.status === TODO) add('Opens', `Back to ${P.laneName(TODO)}` + (tool ? ', which shows what goes before anything does' : ''));
         else if (tool) add('Runs', `${tool} set ${a.key} status ${a.status}`);
         if (!goal || !KEY.test(a.key)) break;
         if (!inToday(ctx)) add('Jira', `first moves ${a.key} to ${goal}; if Jira cannot, you are asked before the card moves`);
@@ -930,14 +932,14 @@ const agentutil = (() => {
         break;
       case 'clean_up': {
         const tool = P.get().tool;
-        add('Opens', 'The Clean Up dialog' + (tool ? `, which previews ${tool} clean ${a.key} before anything goes` : ''));
+        add('Opens', 'The Clean up dialog' + (tool ? ', which shows what goes before anything does' : ''));
         break;
       }
       case 'archive':
         if (P.get().tool) add('Runs', `${P.get().tool} archive ${a.key}`);
         break;
       case 'prefill_new_session':
-        add('Opens', 'The New Ticket Session dialog, filled in, for you to finish');
+        add('Opens', 'The New ticket workspace dialog, filled in, for you to finish');
         break;
       case 'open_file':
         add('Opens', a.line ? `The file in the editor, at line ${a.line}` : 'The file in the editor');
@@ -1006,8 +1008,8 @@ const agentutil = (() => {
   // applyLabel is the label of a card's Apply button.
   function applyLabel(a) {
     return {
-      start_ticket: 'Start Session', start_no_ticket: a.start === false ? `Add to ${P.laneName(TODO)}` : 'Create & Start', set_status: a.status === TODO ? `Back to ${P.laneName(TODO)}…` : 'Move', refresh: 'Refresh',
-      clean_up: 'Clean Up…', archive: 'Archive', open_ticket: 'Show Details', attach: 'Attach', prefill_new_session: 'Open Dialog…',
+      start_ticket: 'Start session', start_no_ticket: a.start === false ? `Add to ${P.laneName(TODO)}` : 'Create & Start', set_status: a.status === TODO ? `Back to ${P.laneName(TODO)}…` : 'Move', refresh: 'Refresh',
+      clean_up: 'Clean up…', archive: 'Archive', open_ticket: 'Show details', attach: 'Attach', prefill_new_session: 'Open Dialog…',
       open_file: 'Open', open_review: 'Review', add_task: 'Add', task_done: 'Check Off', open_pr: 'Open', nudge_session: 'Send', show_on_board: 'Show',
       jira_create: 'Create Issue', jira_update: 'Update Issue', jira_transition: 'Move in Jira', jira_comment: 'Add Comment', jira_link: 'Link Issues',
       gh_pr_comment: 'Add Comment', gh_pr_ready: 'Mark Ready', gh_pr_reviewers: a.remove ? 'Update Reviewers' : 'Request Review', gh_pr_edit: 'Edit PR',
@@ -1119,12 +1121,13 @@ const agentutil = (() => {
   const actionKeys = a => [a.key, a.target, a.parent].filter(k => typeof k === 'string' && (KEY.test(k) || du.isNoTicketKey(k)));
 
   // costLine words what an answer cost and how long it took, as agent.go keeps them on it (costUSD,
-  // durationMs): "$0.14 · 31 s", "2 m 5 s" without a cost (Codex reports none); '' for neither.
+  // durationMs): "$0.14 · took 31s", "took 2m" without a cost (Codex reports none); '' for neither.
   function costLine(m) {
     const usd = Number(m && m.costUSD), ms = Number(m && m.durationMs);
     const cost = !(usd > 0) ? '' : usd < 0.005 ? '<$0.01' : '$' + usd.toFixed(2);
-    const s = ms > 0 ? Math.round(ms / 1000) : 0, min = Math.floor(s / 60);
-    const took = !(ms > 0) ? '' : !s ? '<1 s' : s < 60 ? `${s} s` : `${min} m` + (s % 60 ? ` ${s % 60} s` : '');
+    // the panes' one length of time (paneutil.took): one unit, "took 31s", "took 2m"
+    const s = ms > 0 ? Math.round(ms / 1000) : 0;
+    const took = !(ms > 0) ? '' : 'took ' + (!s ? '<1s' : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`);
     return [cost, took].filter(Boolean).join(' · ');
   }
 
@@ -1287,6 +1290,16 @@ const agentutil = (() => {
     return out;
   }
 
+  // composerWith is what the composer reads once Ask the agent fills it with fill, given what it
+  // holds (typed): fill when it is empty; else what was typed, kept, with fill after it on a new
+  // paragraph when fill is a question of its own (own), or as it was when fill is only the default
+  // ask, which the attached change says already.
+  function composerWith(typed, fill, own) {
+    const kept = String(typed || '').replace(/\s+$/, '');
+    if (!kept.trim()) return fill;
+    return own ? `${kept}\n\n${fill}` : kept;
+  }
+
   // changeContext is a change of a review tab as a question to the workspace at root takes it
   // (CB.agent.askAbout's {file, from, to, side, diff}, file absolute or from the root): the file from
   // the root, the lines on their side ('old' for the base version's), and the diff, at most DIFF_MAX
@@ -1379,18 +1392,94 @@ const agentutil = (() => {
 
   // questionProblem says why the server would refuse a question, before it goes (and its chat is
   // made), so the text stays in the composer to shorten; '' when it takes it.
+  // ---- a message typed while the agent answers (D-01): it waits and goes when the answer ends
+
+  // queueAdd puts text (and images) on a chat's queue: a second message joins the first under a
+  // blank line. queueNext says what the queue does as the chat stands: 'wait' while the answer runs
+  // or a question is being sent, 'send' once it ended whole, 'hold' when it failed, was stopped or was
+  // lost (the person decides: Send now or Cancel), '' with nothing queued.
+  function queueAdd(queued, text, images) {
+    const t = String(text || '').trim(), imgs = list(images);
+    if (!t && !imgs.length) return queued || null;
+    return queued ? { text: [queued.text, t].filter(Boolean).join('\n\n'), images: [...list(queued.images), ...imgs] } : { text: t, images: imgs };
+  }
+  function queueNext(conv) {
+    if (!conv || !conv.queued) return '';
+    if (conv.running || conv.asking) return 'wait';
+    return lastTurn(conv) ? 'hold' : 'send';
+  }
+
+  // ---- how a turn that ended short reads (D-04, D-05)
+
+  // turnError words an answer's error for the chat: {quiet, text, details}. Stopped is no failure: a
+  // quiet line. A failure is one plain sentence for the cases known, with what the server said kept
+  // for the Details fold; an error that is plain words already stays as it is.
+  const TURN_ERRORS = [
+    [/overloaded|\b529\b/i, 'The model is overloaded. Try again in a moment.'],
+    [/rate.?limit|\b429\b|too many requests/i, 'The rate limit was reached. Try again in a moment.'],
+    [/\b401\b|unauthori[sz]ed|authentication|invalid api key|not logged in|login/i, 'The agent is not signed in. Sign in from a terminal, then try again.'],
+    [/context|prompt is too long|too many tokens/i, 'The chat is too long for the model. Start a new chat.'],
+    [/timed? ?out|deadline/i, 'The agent took too long to answer. Try again.'],
+    [/ECONNREFUSED|ENOTFOUND|network|failed to fetch|socket hang up/i, 'The agent could not reach its service. Check the connection, then try again.'],
+    [/\b5\d\d\b|internal server error|api_error/i, 'The agent\'s service failed. Try again in a moment.'],
+  ];
+  function turnError(error) {
+    const raw = String(error || '').trim();
+    if (!raw) return { quiet: false, text: '', details: '' };
+    if (raw === 'stopped' || raw === 'Stopped.') return { quiet: true, text: 'Stopped by you', details: '' };
+    const known = TURN_ERRORS.find(([re]) => re.test(raw));
+    const machine = /[{}\[\]]|"\w+":/.test(raw) || raw.length > 160;
+    if (known) return { quiet: false, text: known[1], details: machine || raw !== known[1] ? raw : '' };
+    return machine ? { quiet: false, text: 'The answer failed.', details: raw } : { quiet: false, text: raw, details: '' };
+  }
+
+  // chatState is what a chat is doing, for the pane's head ("Chat · answering"): answering while a
+  // turn runs, asking you while it waits on an answer of yours, '' at rest.
+  const chatState = c => (!c ? '' : c.asking ? 'asking you' : c.running ? 'answering' : '');
+
+  // captureItems are the QA captures a chat can attach (D-11), from the ticket's listing (GET
+  // /api/artifacts): its pictures, newest first, the first max of them, [{name, url}].
+  function captureItems(listing, max = 24) {
+    const all = Array.isArray(listing && listing.artifacts) ? listing.artifacts : [];
+    return all.filter(a => a && a.kind === 'image' && a.name && a.url)
+      .sort((a, b) => String(b.modified || '').localeCompare(String(a.modified || ''))).slice(0, max).map(a => ({ name: String(a.name), url: String(a.url) }));
+  }
+
+  // refPath is a reference's path without its lines: "api/export.go:12-14" → "api/export.go".
+  const refPath = target => String(target || '').replace(/:\d+(-\d+)?$/, '');
+
+  // fileTarget is a relative link of an answer as a file to open (D-06): "web/src/api.ts",
+  // "./main.go#L12"; '' for a web address, an anchor, an absolute path or one that climbs out.
+  function fileTarget(href) {
+    let h = String(href || '').trim();
+    try { h = decodeURIComponent(h); } catch { /* as written */ }
+    if (!h || /^[a-z][a-z0-9+.-]*:/i.test(h) || h.startsWith('#') || h.startsWith('/') || h.startsWith('~')) return '';
+    const m = /^(.*?)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(h.replace(/[?].*$/, '')), path = m[1].replace(/^\.\//, '');
+    if (!path || path.split('/').includes('..') || /[\s<>"|]/.test(path) || path.endsWith('/')) return '';
+    return m[2] ? `${path}:${m[2]}${m[3] ? '-' + m[3] : ''}` : `${path}:1`;
+  }
+
+  // imageTarget is an answer's image as a file of the workspace to show inline (D-06): a relative
+  // path to a picture; '' for any other source.
+  function imageTarget(src) {
+    const t = fileTarget(String(src || '').split(/[?#]/)[0]).replace(/:1$/, '');
+    return /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(t) ? t : '';
+  }
+  // SHORT_PANE is the pane height under which the composer keeps only its field and Send (D-12).
+  const SHORT_PANE = 340;
+
   function questionProblem(text) {
     const n = new TextEncoder().encode(String(text || '').trim()).length;
     return n > QUESTION_MAX ? `The question is ${(n / 1024).toFixed(1)} KB, and the agent takes at most ${QUESTION_MAX >> 10} KB: shorten it` : '';
   }
 
-  return {
+  return { queueAdd, queueNext, turnError, fileTarget, refPath, captureItems, chatState, imageTarget, SHORT_PANE,
     FIXED, QUESTION, START_LANES, AGENTS, SELECTION_MAX, TODAY_MAX, questionProblem, agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel,
     modelChoices, inWorkspace, chips, sessionItems, emptyText, checkAction, workspacePath, parseAnswer, sentOutcome, actionAt, actionTitle, actionDetails, applyLabel, isView, costLine, prName,
     WRITES, isWrite, writeTarget, canApply, actionPreview, writeRequest, NO_ANSWER, compactAction, linkSpans, outcomeParts, createdKey, actionKeys, prOfAction,
     cardRefusal, namesQuery, refusedTitle, refusedOutcome,
     refOf, outcomes, cardState, lastTurn, asked, walkable, titleFromText, titleOf, answerTopic, knownKeys, keySpans, workspaceKey, toolLog, cutBytes, editorContext,
-    changeContext,
+    changeContext, composerWith,
     contextLabel, newKey, cleanViews, keepView, forgetViews, openOf,
   };
 })();

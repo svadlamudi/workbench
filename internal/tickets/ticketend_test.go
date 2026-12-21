@@ -3,6 +3,7 @@
 package tickets
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 // ConfigWalks finds only the walkthrough files of the workspace asked about: the records whose
 // directory is its space, never the auto walkthrough's state, and its project's entries of the list.
 func TestConfigWalks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := &configpkg.Config{Path: filepath.Join(dir, "config.json")}
 	space := "/spaces/PROJ-1"
@@ -51,6 +53,7 @@ func TestConfigWalks(t *testing.T) {
 
 // RegisteredTo reads the ledger's registrations by their first line, the key exactly.
 func TestRegisteredTo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	testkit.WriteFile(t, filepath.Join(dir, "sessions", "a"), "PROJ-1\n")
 	testkit.WriteFile(t, filepath.Join(dir, "sessions", "b"), "PROJ-12\n")
@@ -69,6 +72,7 @@ func TestRegisteredTo(t *testing.T) {
 // A claude on the ticket outside Workbench's terminals is listed, and never ended: Clean Up says so
 // and leaves it running, and the Board's Clean up leaves the ticket alone, as it did before.
 func TestCleanNeverEndsAClaudeOutside(t *testing.T) {
+	t.Parallel()
 	x := NewEndEnv(t)
 	pid, start := testkit.StartSleeper(t)
 	ledger.WriteProc(t, x.Srv.Cfg.ClaudeSessionsDir, pid, ledger.ClaudeProc{PID: pid, SessionID: "0e0b1d0a-0000-4000-8000-000000000042", ProcStart: start,
@@ -95,6 +99,7 @@ func TestCleanNeverEndsAClaudeOutside(t *testing.T) {
 // A review's count words what it holds as one thing, its comments then its rounds, with no comma that
 // would break a list of what went.
 func TestReviewCountWhat(t *testing.T) {
+	t.Parallel()
 	for c, want := range map[review.ReviewCount]string{
 		{Comments: 3, Drafts: 1, Rounds: 2, Queued: 1}: "a review of 3 comments (1 draft) and 2 rounds (1 queued)",
 		{Comments: 1}: "a review of 1 comment",
@@ -116,6 +121,7 @@ func lockCalls(t *testing.T, log string) []string {
 // still use: Clean Up gives the lock up under it neither without End sessions nor with it, which
 // leaves that terminal alone.
 func TestCleanKeepsTheLockOfAClaudeInAnotherTerminal(t *testing.T) {
+	t.Parallel()
 	x := NewEndEnv(t)
 	x.DevLock(t, "PROJ-1", "PROJ-2")
 	if err := x.Tc.NewSession(terminal.NewSessionCmd{Name: "notes-sh", Dir: x.Root, Cols: 80, Rows: 24, Argv: testkit.Sleeper}); err != nil {
@@ -154,6 +160,7 @@ func TestCleanKeepsTheLockOfAClaudeInAnotherTerminal(t *testing.T) {
 // A claude on the ticket outside Workbench keeps the dev env lock it may still use, End sessions or
 // not, though nothing of the ticket in Workbench is live.
 func TestCleanKeepsTheLockOfAClaudeOutside(t *testing.T) {
+	t.Parallel()
 	x := NewEndEnv(t)
 	x.DevLock(t, "PROJ-1", "PROJ-2")
 	pid, start := testkit.StartSleeper(t)
@@ -174,6 +181,7 @@ func TestCleanKeepsTheLockOfAClaudeOutside(t *testing.T) {
 // lists and ends with End sessions, as Back to To Do's are, named as working in its space; without End
 // sessions it runs on, and so does the dev env lock it may still use.
 func TestCleanEndsATerminalWorkingInTheSpace(t *testing.T) {
+	t.Parallel()
 	for _, end := range []bool{false, true} {
 		x := NewEndEnv(t)
 		x.DevLock(t, "PROJ-1", "PROJ-2")
@@ -204,6 +212,7 @@ func TestCleanEndsATerminalWorkingInTheSpace(t *testing.T) {
 // another ticket's terminal the board listed working in its space, nor those of its own terminals left
 // running without End sessions.
 func TestCleanDropsOnlyTheMarksOfTheTerminalsItEnds(t *testing.T) {
+	t.Parallel()
 	x := NewEndEnv(t)
 	x.Terminal(t, x.Tc, "PROJ-1-sh-1", "PROJ-1", keys.SessionShell, testkit.TestShell(t)...)
 	x.Terminal(t, x.Tc, "PROJ-2-sh-1", "PROJ-2", keys.SessionShell, testkit.TestShell(t)...)
@@ -238,6 +247,7 @@ func TestCleanDropsOnlyTheMarksOfTheTerminalsItEnds(t *testing.T) {
 // reset left of it, as when the lock stayed busy: the outcome says the lock went once its command did,
 // and that it stayed, and why, when that failed too.
 func TestTodoGivesUpTheLockTheResetLeft(t *testing.T) {
+	t.Parallel()
 	for _, refused := range []bool{false, true} {
 		e := review.NewTodoEnv(t)
 		e.Srv.Cfg.DevEnv = &configpkg.DevEnvConfig{Name: "dev"}
@@ -277,6 +287,7 @@ func TestTodoGivesUpTheLockTheResetLeft(t *testing.T) {
 // waiter's place as the line counts it, without the parked that the ticket tool leaves where they were
 // in its queue.
 func TestTicketEndParkedPlace(t *testing.T) {
+	t.Parallel()
 	x := NewEndEnv(t)
 	now := timex.RFC3339(time.Now().UTC())
 	testkit.WriteFile(t, filepath.Join(x.Tickets, "dev.lock"), fmt.Sprintf(`{"ticket": "PROJ-1", "reason": "deploy + test", "since": %q, "expires": %q}`,
@@ -304,6 +315,7 @@ func TestTicketEndParkedPlace(t *testing.T) {
 // one of a finished ticket too, takes it out: the preview says so, and once the tool took it out nothing
 // else runs; a tool from before parking leaves it, and it goes as a waiter's place does.
 func TestCleanGivesUpAParkedPlace(t *testing.T) {
+	t.Parallel()
 	for _, toolTakesIt := range []bool{true, false} {
 		x := NewEndEnv(t)
 		script := strings.Replace(testkit.ReadText(t, x.Srv.Cfg.TicketCLI), `	printf '%s cleaned:\n  nothing to remove\n' "$2" ;;`,
@@ -335,5 +347,44 @@ func TestCleanGivesUpAParkedPlace(t *testing.T) {
 		if got := testkit.Joined(testkit.Invocations(t, x.CLILog)); !slices.Equal(got, calls) {
 			t.Errorf("tool takes it %v: ticket calls %q, want %q", toolTakesIt, got, calls)
 		}
+	}
+}
+
+// Cleaning a ticket up forgets the permission modes its conversations were picked with: the one its
+// killed terminal was on and the others its ledger keeps. Another ticket's stay.
+func TestCleanForgetsTheTicketsModePicks(t *testing.T) {
+	t.Parallel()
+	x := NewEndEnv(t)
+	const (
+		terminalConv = "61616161-6161-4161-8161-616161616161" // PROJ-1's terminal is on it
+		ledgerConv   = "62626262-6262-4262-8262-626262626262" // PROJ-1's ledger keeps it
+		otherConv    = "63636363-6363-4363-8363-636363636363" // PROJ-2's ledger keeps it
+	)
+	for key, conv := range map[string]string{"PROJ-1": ledgerConv, "PROJ-2": otherConv} {
+		path := filepath.Join(x.Tickets, key+".json")
+		var ticket map[string]any
+		if err := json.Unmarshal([]byte(testkit.ReadString(t, path)), &ticket); err != nil {
+			t.Fatal(err)
+		}
+		ticket["sessions"] = map[string]any{conv: map[string]any{"last_active": ""}}
+		testkit.WriteJSONFile(t, path, ticket)
+	}
+	if err := x.Tc.NewSession(terminal.NewSessionCmd{Name: "PROJ-1-1", Dir: x.Space("PROJ-1"), Cols: 80, Rows: 24, Argv: testkit.Sleeper,
+		Tags: terminal.SessionTags(x.Space("PROJ-1"), "PROJ-1", keys.SessionClaude, terminal.TicketRole, terminalConv, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, conv := range []string{terminalConv, ledgerConv, otherConv} {
+		terminal.KeepPick(t, x.O.Term, conv, "plan")
+	}
+	res := testkit.Decode[tickettool.CleanResult](t, testkit.Call(t, x.Mux, "POST", "/api/tickets/clean", map[string]any{"key": "PROJ-1", "killSessions": true}))
+	if !res.OK {
+		t.Fatalf("clean: %+v", res)
+	}
+	var got []bool
+	for _, conv := range []string{terminalConv, ledgerConv, otherConv} {
+		got = append(got, x.O.Term.SessionMode(conv) == "plan")
+	}
+	if want := []bool{false, false, true}; !slices.Equal(got, want) {
+		t.Errorf("picks kept (its terminal's, its ledger's, PROJ-2's): %v, want %v", got, want)
 	}
 }

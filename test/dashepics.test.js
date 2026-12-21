@@ -5,8 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-  boardLanes, drawerTabs, NO_EPIC, tint, epicKeys, epicOf, sectionOf, parentPill, yourEpics, epicSections, columnFolded, boardColumns, sectionColumns, epicProgress,
-  dropTarget, foldKey, foldsOf, toggleFold, assigneeChip, initials, assigneeBadge, startNote, jiraPlan, jiraDone, startFailure, epicChildren,
+  boardLanes, drawerTabs, NO_EPIC, tint, epicKeys, epicOf, sectionOf, parentPill, yourEpics, epicSections, sectionFolded, toggleSection, capLane, columnFolded, boardColumns, sectionColumns, colTemplate, colsWidth, colsMin, COL_MIN, STRIP_W, LANE_GAP, colWidth, colPrefs, cellKey, epicProgress,
+  dropRule, foldKey, foldsOf, assigneeChip, initials, assigneeBadge, startNote, jiraPlan, jiraDone, startFailure, epicChildren,
 } = require('../web/dashutil.js');
 const wbprofile = require('../web/profile.js');
 const PROFILE = require('./fixtures/profile.json');
@@ -56,8 +56,8 @@ test('gives each epic assigned to you a section, then the section of no epic, wh
   assert.deepStrictEqual([...yourEpics(data)], [['DEMO-1', 'Widgets'], ['DEMO-2', 'Exports']], 'yours: the To Do issues that are epics');
   assert.deepStrictEqual([...yourEpics({ tickets: [card('X-1', 'implementing', { type: 'Epic', title: 'Ex' })] })], [['X-1', 'Ex']], 'and the tickets that are');
   const secs = sectionsOf(data);
-  assert.deepStrictEqual(secs.map(s => s.key), ['DEMO-1', 'DEMO-2', NO_EPIC]);
-  const [w, e, none] = secs;
+  assert.deepStrictEqual(secs.map(s => s.key), ['DEMO-1', NO_EPIC, 'DEMO-2'], 'what is in flight first: an epic with a backlog only goes last');
+  const [w, none, e] = secs;
   assert.deepStrictEqual(keysOf(w), { todo: ['DEMO-11', 'DEMO-13', 'DEMO-32', 'DEMO-33'], research: ['DEMO-31'], implementing: ['DEMO-30'] },
     'a sub-task goes with its story\'s epic; the open children not on the board follow the To Do issues; the epic heads its section, no card in it');
   assert.deepStrictEqual(keysOf(e), { todo: ['DEMO-50'] }, 'a To Do epic\'s section lists its children');
@@ -65,7 +65,7 @@ test('gives each epic assigned to you a section, then the section of no epic, wh
     'the cards of the epics not yours go with those of no epic, the sessions of no ticket first in its Implementing');
   assert.ok(secs.every(s => !s.lanes.has('sessions')), 'no section has a Sessions lane');
   assert.deepStrictEqual([w.summary, w.status, w.category, w.url, w.count, w.active], ['Widgets', 'In Progress', 'indeterminate', 'https://example.atlassian.net/browse/DEMO-1', 6, true]);
-  assert.deepStrictEqual(secs.map(s => s.count), [6, 1, 5], 'each section counts its own cards');
+  assert.deepStrictEqual(secs.map(s => s.count), [6, 5, 1], 'each section counts its own cards');
   // the open children of an epic not yours are listed nowhere
   data.epics.find(x => x.key === 'DEMO-9').children = [{ ...child('DEMO-41', 'Grace Example'), parent: reports }];
   assert.ok(!sectionsOf(data).some(s => [...s.lanes.values()].flat().some(i => i.key === 'DEMO-41')));
@@ -95,10 +95,10 @@ test('puts the sessions of no ticket in Implementing, Parked or nowhere by their
   assert.deepStrictEqual([pending.implementing, pending.parked], [['s:back', 's:parked', 's:gone'], ['s:free', 'T-1']]);
   assert.deepStrictEqual(keysOf(none(epicSections(data, lanes, { marks: null }))).implementing, ['s:back', 's:free', 's:parked', 's:gone'], 'a server keeping no marks');
   assert.ok(epicSections(data, lanes).filter(s => s.key !== NO_EPIC).every(s => s.dismissed === 0));
-  // a session card moves within the section of no epic, wherever it is dropped
+  // a session card moves between the columns of the lane of no epic: Parked parks it, Research takes none
   const card = { kind: 'session', key: 'free', status: '', lane: 'implementing', section: NO_EPIC };
-  assert.deepStrictEqual(dropTarget(card, { section: 'DEMO-1', lane: 'parked' }), { section: NO_EPIC, lane: 'parked', rule: { act: 'park' } });
-  assert.deepStrictEqual(dropTarget(card, { section: NO_EPIC, lane: 'research' }).rule, null);
+  assert.deepStrictEqual(dropRule(card, 'parked'), { act: 'park' });
+  assert.strictEqual(dropRule(card, 'research'), null);
 });
 
 test('lists the todo items in their section\'s To Do after its To Do issues, a no-ticket item\'s in the section of no epic', () => {
@@ -106,33 +106,34 @@ test('lists the todo items in their section\'s To Do after its To Do issues, a n
   const data = board();
   data.tickets.push(card('nt-later', 'todo', { noTicket: true, started: '2026-10-10' }), card('nt-soon', 'todo', { noTicket: true, started: '2026-10-12' }),
     card('DEMO-34', 'todo', { parent: widgets, started: '2026-10-11' }), card('DEMO-51', 'todo', { parent: { key: 'DEMO-2', summary: 'Exports', type: 'Epic' } }));
-  const secs = sectionsOf(data), [w, e, none] = secs;
+  const secs = sectionsOf(data), [w, none, e] = secs;
   assert.deepStrictEqual(keysOf(none).todo, ['DEMO-12', 'nt-soon', 'nt-later'], 'after the Jira issues, newest first');
   assert.deepStrictEqual(keysOf(w).todo, ['DEMO-11', 'DEMO-13', 'DEMO-34', 'DEMO-32', 'DEMO-33'], 'a Jira ticket set to todo goes with its epic, before the children not on the board');
   assert.deepStrictEqual([e.key, keysOf(e).todo, e.active], ['DEMO-2', ['DEMO-51', 'DEMO-50'], false], 'To Do is no work in progress');
-  assert.deepStrictEqual(secs.map(s => s.count), [7, 2, 7]);
+  assert.deepStrictEqual(secs.map(s => s.count), [7, 7, 2]);
   assert.deepStrictEqual(keysOf(filterSections(secs, ['working']).find(s => s.key === NO_EPIC) || { lanes: new Map() }), {}, 'a filter shows no To Do card');
   assert.strictEqual(filterCounts(secs).total, filterCounts(sectionsOf(board())).total, 'nor counts one');
   // a lone item keeps Open unfolded where Jira has no issues for it
   const lone = { tickets: [card('nt-later', 'todo', { noTicket: true })], todo: { ok: true, issues: [] }, epics: [] }, loneLanes = boardLanes(lone, { now: NOW });
   assert.ok(!boardColumns(epicSections(lone, loneLanes), loneLanes).find(c => c.id === 'todo').folded);
-  // a todo item drops within its own section, a ticket of any section onto its own Open
+  // a todo item moves to Research and no further; a ticket returns to To Do
   const nt = { kind: 'ticket', key: 'nt-soon', status: 'todo', lane: 'todo', noTicket: true, live: false, openPRs: 0, section: NO_EPIC };
-  assert.deepStrictEqual(dropTarget(nt, { section: 'DEMO-1', lane: 'research' }), { section: NO_EPIC, lane: 'research', rule: { act: 'launch', status: 'research' } });
-  assert.deepStrictEqual(dropTarget(nt, { section: NO_EPIC, lane: 'verifying' }).rule, null);
+  assert.deepStrictEqual(dropRule(nt, 'research'), { act: 'status', status: 'research' });
+  assert.strictEqual(dropRule(nt, 'verifying'), null);
   const ticket = { kind: 'ticket', key: 'DEMO-30', status: 'implementing', lane: 'implementing', noTicket: false, live: false, openPRs: 0, section: 'DEMO-1' };
-  assert.deepStrictEqual(dropTarget(ticket, { section: NO_EPIC, lane: 'todo' }), { section: 'DEMO-1', lane: 'todo', rule: { act: 'todo' } });
+  assert.deepStrictEqual(dropRule(ticket, 'todo'), { act: 'todo' });
 });
 
-test('puts your epics with work in progress first, then the others by key, the section of no epic last', () => {
+test('puts the sections with work in progress first, then those with cards past the backlog, then the backlogs, the section of no epic last of its kind', () => {
   const data = board();
   data.todo.issues.push(issue('DEMO-10', { type: 'Epic', summary: 'Ten', parent: null }), issue('DEMO-3', { type: 'Epic', summary: 'Three', parent: null }));
   data.tickets.push(card('DEMO-70', 'verifying', { parent: { key: 'DEMO-10', summary: 'Ten', type: 'Epic' } }), card('DEMO-71', 'parked', { parent: { key: 'DEMO-3', type: 'Epic' } }));
-  assert.deepStrictEqual(sectionsOf(data).map(s => s.key), ['DEMO-1', 'DEMO-10', 'DEMO-2', 'DEMO-3', NO_EPIC]);
+  assert.deepStrictEqual(sectionsOf(data).map(s => s.key), ['DEMO-1', 'DEMO-10', NO_EPIC, 'DEMO-3', 'DEMO-2']);
+  assert.deepStrictEqual(sectionsOf(data).map(s => [s.active, s.live]), [[true, true], [true, true], [true, true], [false, true], [false, false]]);
   assert.strictEqual(sectionsOf(data).find(s => s.key === 'DEMO-3').summary, 'Three', 'an epic the server does not list takes its To Do issue\'s summary');
   // a move takes the card, and its section's place, along at once
   const moved = epicSections(data, boardLanes(data, { now: NOW, moves: new Map([['DEMO-71', 'implementing']]) }));
-  assert.deepStrictEqual(moved.map(s => s.key), ['DEMO-1', 'DEMO-3', 'DEMO-10', 'DEMO-2', NO_EPIC]);
+  assert.deepStrictEqual(moved.map(s => s.key), ['DEMO-1', 'DEMO-3', 'DEMO-10', NO_EPIC, 'DEMO-2']);
 });
 
 test('keeps the section of no epic, and nothing else, for a board without epics', () => {
@@ -146,27 +147,58 @@ test('keeps the section of no epic, and nothing else, for a board without epics'
   assert.deepStrictEqual(sectionsOf(lone).map(s => [s.key, s.summary, s.count]), [['DEMO-2', 'Exports', 0], [NO_EPIC, '', 0]]);
 });
 
-test('gives every section the same columns, folded alike, so that they line up', () => {
+test('gives every lane the same columns, folded alike, so that they line up', () => {
   const data = board(), lanes = boardLanes(data, { now: NOW }), secs = epicSections(data, lanes);
-  const [w, e, none] = secs, cols = boardColumns(secs, lanes);
+  const [w, none, e] = secs, cols = boardColumns(secs, lanes);
   const of = sec => sectionColumns(sec, cols).map(c => `${c.id}${c.folded ? '-' : ''}:${c.items.length}`).join(' ');
   assert.strictEqual(of(w), 'todo:4 research:1 implementing:1 verifying-:0 awaiting-review-:0 in-review:0 merged-:0 staging-:0 done:0 parked:0',
-    'no Sessions; a column folds where no section has a card in it, Done excepted, which holds Show older');
+    'no Sessions; a column folds where no lane has a card in it');
   assert.strictEqual(of(e), 'todo:1 research:0 implementing:0 verifying-:0 awaiting-review-:0 in-review:0 merged-:0 staging-:0 done:0 parked:0');
   assert.strictEqual(of(none), 'todo:1 research:0 implementing:1 verifying-:0 awaiting-review-:0 in-review:1 merged-:0 staging-:0 done:1 parked:1');
   const shape = sec => sectionColumns(sec, cols).map(c => c.id + (c.folded ? '-' : '')).join(' ');
-  assert.strictEqual(new Set(secs.map(shape)).size, 1, 'the same columns in every section');
-  assert.strictEqual(boardColumns(secs, lanes, { collapsed: new Set(['research', 'verifying']) }).filter(c => c.folded).map(c => c.id).join(' '),
-    'research verifying awaiting-review merged staging', 'a column collapsed by hand folds in every section, cards or not');
-  // Open stays unfolded with no card, as Done does: it says why it has no issues, and holds the + adding a no-ticket item
+  assert.strictEqual(new Set(secs.map(shape)).size, 1, 'the same columns in every lane');
+  assert.deepStrictEqual(cols.map(c => c.n), [6, 1, 2, 0, 0, 1, 0, 0, 1, 1], 'each column counts its cards across the lanes');
+  assert.strictEqual(boardColumns(secs, lanes, { folds: { research: true, verifying: true } }).filter(c => c.folded).map(c => c.id).join(' '),
+    'research verifying awaiting-review merged staging', 'a column folded by hand folds in every lane, cards or not');
+  assert.strictEqual(boardColumns(secs, lanes, { folds: { verifying: false } }).find(c => c.id === 'verifying').folded, false, 'one unfolded by hand opens though empty in every lane');
+  assert.deepStrictEqual(boardColumns(secs, lanes, { folds: { research: true } }).filter(c => c.id === 'research' || c.id === 'verifying').map(c => [c.id, c.folded, c.auto]),
+    [['research', true, false], ['verifying', true, true]], 'auto is the board\'s own fold, by hand or not');
+  // Open and Done fold empty as any column does; Done stays open while it holds Show older (open)
   for (const todo of [null, { ok: true, issues: [] }]) {
-    const empty = { tickets: [card('A-1', 'research')], todo, epics: [] }, emptyLanes = boardLanes(empty, { now: NOW });
-    assert.deepStrictEqual(boardColumns(epicSections(empty, emptyLanes), emptyLanes).filter(c => !c.folded).map(c => c.id), ['todo', 'research', 'done'],
-      todo ? 'Jira has no issues for it' : 'its issues are loading');
+    const empty = { tickets: [card('A-1', 'research')], todo, epics: [] }, emptyLanes = boardLanes(empty, { now: NOW }), emptySecs = epicSections(empty, emptyLanes);
+    assert.deepStrictEqual(boardColumns(emptySecs, emptyLanes).filter(c => !c.folded).map(c => c.id), ['research'], todo ? 'Jira has no issues for it' : 'its issues are loading');
+    assert.deepStrictEqual(boardColumns(emptySecs, emptyLanes, { open: ['done'] }).filter(c => !c.folded).map(c => c.id), ['research', 'done']);
   }
-  // the lanes of Group: None fold alike, and a column collapsed by hand folds, Open and Done too
-  assert.deepStrictEqual(['todo', 'done', 'parked'].map(id => columnFolded(id, 0, new Set())), [false, false, true]);
-  assert.deepStrictEqual([columnFolded('todo', 0, new Set(['todo'])), columnFolded('done', 0, new Set(['done']))], [true, true]);
+  assert.deepStrictEqual(['todo', 'done', 'parked'].map(id => columnFolded(id, 0)), [true, true, true]);
+  assert.deepStrictEqual([columnFolded('todo', 3, { todo: true }), columnFolded('done', 0, { done: false }), columnFolded('done', 0, {}, { open: ['done'] }), columnFolded('done', 0, { done: true }, { open: ['done'] })],
+    [true, false, false, false], 'a fold by hand stands over the board\'s own, and what a column holds besides cards keeps it open');
+  assert.deepStrictEqual([columnFolded('todo', 0, { todo: false }, { filtering: true }), columnFolded('todo', 2, { todo: true }, { filtering: true })], [true, false], 'a filter folds exactly the empty ones');
+});
+
+test('lays the columns out alike in every row: a strip for a folded one, the width set by hand, an equal share of the rest', () => {
+  const cols = [{ id: 'todo', folded: false }, { id: 'research', folded: false }, { id: 'done', folded: true }, { id: 'parked', folded: true }];
+  const K162 = 'calc(162px * var(--k, 1))', K36 = 'calc(36px * var(--k, 1))';
+  assert.strictEqual(colTemplate(cols), `minmax(${K162}, 400px) minmax(${K162}, 400px) ${K36} ${K36}`, 'a share of 162px (at text 13, growing with --k) to 400px, so that a column alone never stretches across the board');
+  assert.strictEqual(colTemplate(cols, { research: 300, done: 320 }), `minmax(${K162}, 400px) 300px ${K36} ${K36}`, 'a width by hand, a folded column a strip whatever its width');
+  assert.strictEqual(colsWidth(cols), 162 * 2 + 36 * 2 + 3 * 8, 'the least the columns take: the board scrolls sideways under it');
+  assert.strictEqual(colsWidth(cols, { todo: 190 }), 190 + 162 + 36 * 2 + 3 * 8);
+  // Z8-13: at text 16 (--k 16/13) the open columns and strips grow, a width by hand stays
+  assert.strictEqual(colsWidth(cols, { todo: 190 }, 16 / 13), 190 + (162 + 36 * 2) * 16 / 13 + 3 * 8);
+  assert.strictEqual(colsMin(cols), `calc(24px + calc(${162 * 2 + 36 * 2}px * var(--k, 1)))`, 'as CSS, the scaled part by --k');
+  assert.strictEqual(colsMin(cols, { todo: 190 }), `calc(${190 + 24}px + calc(${162 + 36 * 2}px * var(--k, 1)))`);
+  assert.strictEqual(colsMin([]), '0px');
+  assert.ok(6 * COL_MIN + 4 * STRIP_W + 9 * LANE_GAP <= 1198, 'six open columns and four strips fit a 1280px screen\'s board with no sideways scroll');
+  assert.deepStrictEqual([colWidth(150), colWidth(250.4), colWidth(999), colWidth(0), colWidth('x'), colWidth(-5), colWidth(null)], [190, 250, 400, 0, 0, 0, 0], 'from 190px to 400px, none for what is no width');
+  assert.strictEqual(colTemplate([]), '');
+  assert.strictEqual(colsWidth([]), 0);
+});
+
+test('reads the columns\' folds and widths as the store keeps them, the folds of old by section dropped', () => {
+  assert.deepStrictEqual(colPrefs(null, {}, ['parked', 'research', '~none/todo', 'DEMO-1/done']), { folds: { parked: true, research: true }, widths: {} }, 'before: a bare lane folded everywhere, a section\'s own fold dropped');
+  assert.deepStrictEqual(colPrefs(null, undefined), { folds: { parked: true }, widths: {} }, 'Parked starts folded');
+  assert.deepStrictEqual(colPrefs({ parked: false, todo: true, x: 'yes' }, { todo: 260, research: 1000, done: 'wide' }, ['research']), { folds: { parked: false, todo: true }, widths: { todo: 260, research: 400 } }, 'once kept, the old folds count for nothing; what is no fold or width is dropped');
+  assert.deepStrictEqual(colPrefs([], {}), { folds: { parked: true }, widths: {} }, 'a list is no fold map: as if none were kept');
+  assert.deepStrictEqual([cellKey('', 'todo'), cellKey('DEMO-1', 'todo')], ['~none|todo', 'DEMO-1|todo']);
 });
 
 test('lists an epic\'s open children in its To Do, theirs and unassigned ones too, with their assignee', () => {
@@ -204,25 +236,22 @@ test('counts an epic\'s progress once its children were fetched', () => {
   assert.strictEqual(epicProgress({ total: 6, done: 2, fetched: '' }), null);
   assert.strictEqual(epicProgress(null), null);
   const secs = sectionsOf(board());
-  assert.deepStrictEqual(secs.map(s => (epicProgress(s) || {}).text || ''), ['2/6', '0/1', '']);
+  assert.deepStrictEqual(secs.map(s => (epicProgress(s) || {}).text || ''), ['2/6', '', '0/1']);
 });
 
-test('drops a card in another epic\'s section on its own section, in the lane dropped on', () => {
+test('says what a drop on each column of its lane does to a card', () => {
   const ticket = { kind: 'ticket', key: 'DEMO-30', status: 'implementing', lane: 'implementing', section: 'DEMO-1' };
-  const here = dropTarget(ticket, { section: 'DEMO-1', lane: 'verifying' });
-  assert.deepStrictEqual(here, { section: 'DEMO-1', lane: 'verifying', rule: { act: 'status', status: 'verifying' } });
-  assert.deepStrictEqual(dropTarget(ticket, { section: 'DEMO-9', lane: 'verifying' }), here, 'the epic never changes');
-  assert.deepStrictEqual(dropTarget(ticket, { section: NO_EPIC, lane: 'done' }), { section: 'DEMO-1', lane: 'done', rule: { act: 'done' } });
-  assert.deepStrictEqual(dropTarget(ticket, { section: 'DEMO-9', lane: 'implementing' }).rule, null, 'its own lane, in any section');
+  assert.deepStrictEqual(dropRule(ticket, 'verifying'), { act: 'status', status: 'verifying' });
+  assert.deepStrictEqual(dropRule(ticket, 'done'), { act: 'done' });
+  assert.strictEqual(dropRule(ticket, 'implementing'), null, 'its own column');
   const todo = { kind: 'todo', key: 'DEMO-33', status: '', lane: 'todo', section: 'DEMO-1' };
-  assert.deepStrictEqual(dropTarget(todo, { section: NO_EPIC, lane: 'research' }), { section: 'DEMO-1', lane: 'research', rule: { act: 'start' } });
-  assert.deepStrictEqual(dropTarget(todo, { section: 'DEMO-1', lane: 'merged' }).rule, null);
-  assert.deepStrictEqual(dropTarget({ ...todo, key: 'DEMO-11', mine: true, category: 'indeterminate' }, { section: NO_EPIC, lane: 'in-review' }),
-    { section: 'DEMO-1', lane: 'in-review', rule: { act: 'track', status: 'in-review' } }, 'a To Do issue of yours in progress is tracked in its own section');
-  assert.strictEqual(dropTarget({ ...todo, category: '' }, { section: 'DEMO-1', lane: 'awaiting-review' }).rule, null,
+  assert.deepStrictEqual(dropRule(todo, 'research'), { act: 'start', action: 'research' });
+  assert.deepStrictEqual(dropRule(todo, 'implementing'), { act: 'start', action: 'start' });
+  assert.strictEqual(dropRule(todo, 'merged'), null);
+  assert.deepStrictEqual(dropRule({ ...todo, key: 'DEMO-11', mine: true, category: 'indeterminate' }, 'in-review'), { act: 'track', status: 'in-review' }, 'a To Do issue of yours in progress is tracked');
+  assert.strictEqual(dropRule({ ...todo, category: '' }, 'awaiting-review'), null,
     'an epic\'s child that is no To Do issue of yours is no work of yours to track, whatever Jira has it in');
-  assert.deepStrictEqual(dropTarget({ kind: 'ticket', key: 'T-1', status: 'parked', lane: 'parked', section: NO_EPIC }, { section: 'DEMO-1', lane: 'research' }),
-    { section: NO_EPIC, lane: 'research', rule: { act: 'status', status: 'research' } });
+  assert.deepStrictEqual(dropRule({ kind: 'ticket', key: 'T-1', status: 'parked', lane: 'parked', section: NO_EPIC }, 'research'), { act: 'status', status: 'research' });
 });
 
 test('words a card\'s parent pill: its epic, in its epic\'s section a sub-task\'s story, in the tint of the epic', () => {
@@ -240,9 +269,9 @@ test('words a card\'s parent pill: its epic, in its epic\'s section a sub-task\'
   assert.strictEqual(parentPill(widgets, keys, true), null);
   assert.deepStrictEqual(parentPill(widgetUI, keys, true), { key: 'DEMO-32', text: 'Widget UI', tip: 'Story DEMO-32: Widget UI\nEpic DEMO-1: Widgets', color: tint('DEMO-1'), epic: false },
     'a story takes its epic\'s tint');
-  // a key keeps its tint, one of eight
+  // a key keeps its tint, one of eight greys of the neutral ramp (the colour rule: an identity is no meaning)
   const tints = new Set(Array.from({ length: 40 }, (_, n) => tint(`DEMO-${n}`)));
-  assert.ok(tints.size > 4 && tints.size <= 8 && [...tints].every(c => /^#[0-9A-F]{6}$/.test(c)), [...tints].join(' '));
+  assert.ok(tints.size > 4 && tints.size <= 8 && [...tints].every(c => /^var\(--g-[0-9a-f]{2}\)$/.test(c)), [...tints].join(' '));
   assert.strictEqual(tint('PROJ-1029'), tint('PROJ-1029'));
 });
 
@@ -261,11 +290,10 @@ test('keeps the collapsed sections in the store, the section of no epic among th
   const store = { get: (k, d) => (m.has(k) ? JSON.parse(m.get(k)) : d), set: (k, v) => m.set(k, JSON.stringify(v)) };
   const reload = () => foldsOf(store.get('board.collapsedEpics', []));
   assert.deepStrictEqual([...reload()], []);
-  store.set('board.collapsedEpics', toggleFold(reload(), foldKey('DEMO-9')));
-  store.set('board.collapsedEpics', toggleFold(reload(), foldKey(NO_EPIC)));
-  store.set('board.collapsedEpics', toggleFold(reload(), foldKey('DEMO-1')));
+  const toggle = key => store.set('board.collapsedEpics', toggleSection({ key, live: true }, reload(), []).folds);
+  toggle('DEMO-9'); toggle(NO_EPIC); toggle('DEMO-1');
   assert.deepStrictEqual(m.get('board.collapsedEpics'), '["DEMO-1","DEMO-9","~none"]');
-  store.set('board.collapsedEpics', toggleFold(reload(), foldKey('DEMO-9')));
+  toggle('DEMO-9');
   assert.deepStrictEqual([...reload()], ['DEMO-1', '~none']);
   m.set('board.collapsedEpics', '["DEMO-1", 7, null, "", {"x": 1}]');
   assert.deepStrictEqual([...reload()], ['DEMO-1'], 'what the store holds is checked');
@@ -315,7 +343,7 @@ test('words what the start did in Jira for its toast', () => {
 test('says in the start dialog how to go on when a step in Jira failed', () => {
   const msg = 'assigned DEMO-11 to you, but could not move it onto its board: project DEMO has no board; the session was not started';
   assert.strictEqual(startFailure(msg, { assigned: true, failed: 'board', reason: 'project DEMO has no board', error: msg }),
-    `${msg}. Start Session tries again, skipping what is done; unchecked, Move to In Progress leaves Jira alone`);
+    `${msg}. Start session tries again, skipping what is done; unchecked, Move to In Progress leaves Jira alone`);
   const theirs = 'could not assign DEMO-11 to you: it is assigned to Grace Example in Jira; the session was not started';
   assert.strictEqual(startFailure(theirs, { status: 'Open', assignee: 'Grace Example', failed: 'assign', reason: 'it is assigned to Grace Example in Jira' }),
     `${theirs}. Checked again, Move to In Progress takes it over from Grace Example; unchecked, it leaves Jira alone`, 'someone else\'s in Jira by the start');
@@ -332,4 +360,24 @@ test('words the start\'s move in Jira by the workflow\'s start status', () => {
     assert.strictEqual(jiraDone({ assigned: true, transitioned: true }), 'assigned to you, Doing');
     assert.match(startFailure('could not assign DEMO-11', { failed: true, assignee: 'Grace Example' }), /Checked again, Move to Doing takes it over from Grace Example/);
   });
+});
+
+test('folds a section that holds a backlog only to its head, until it is opened by hand', () => {
+  const secs = sectionsOf(board()), w = secs.find(s => s.key === 'DEMO-1'), e = secs.find(s => s.key === 'DEMO-2');
+  const none = new Set();
+  assert.deepStrictEqual([sectionFolded(w, none, none), sectionFolded(e, none, none)], [false, true], 'in flight shows, a backlog folds');
+  assert.deepStrictEqual(toggleSection(e, [], []), { folds: [], opened: ['DEMO-2'] }, 'opening a backlog remembers it opened');
+  assert.strictEqual(sectionFolded(e, none, new Set(['DEMO-2'])), false);
+  assert.deepStrictEqual(toggleSection(e, [], ['DEMO-2']), { folds: [], opened: [] }, 'and folding it again forgets');
+  assert.deepStrictEqual(toggleSection(w, [], []), { folds: ['DEMO-1'], opened: [] }, 'a section in flight folds by hand');
+  assert.deepStrictEqual(toggleSection(w, ['DEMO-1'], []), { folds: [], opened: [] });
+  assert.deepStrictEqual(toggleSection(e, ['DEMO-2'], []), { folds: [], opened: ['DEMO-2'] }, 'a fold kept from before it went quiet opens too');
+});
+
+test('caps a long lane at its first cards, unless one more would show them all', () => {
+  const six = [1, 2, 3, 4, 5, 6], eleven = [...six, 7, 8, 9, 10, 11];
+  assert.deepStrictEqual(capLane(eleven, 5), { items: [1, 2, 3, 4, 5], more: 6 });
+  assert.deepStrictEqual(capLane(six, 5), { items: six, more: 0 }, 'no "Show 1 more" in place of the card itself');
+  assert.deepStrictEqual(capLane(eleven, 5, true), { items: eleven, more: 0 }, 'open');
+  assert.deepStrictEqual(capLane(null, 5), { items: [], more: 0 });
 });

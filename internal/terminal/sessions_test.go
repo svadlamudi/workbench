@@ -5,6 +5,7 @@ package terminal
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -83,73 +84,104 @@ func TestNewTicketLaunch(t *testing.T) {
 		return append([]string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--session-id", testkit.TestSessionID}, args...)
 	}
 	// Each launch's session is the first of its key's, <KEY>-1, which claude is named after too.
+	// Settings' ticket_defaults.permission_mode (mode) is the start's, auto while unset, and a pick in the
+	// dialog wins over it.
 	for _, tc := range []struct {
 		name     string
+		mode     string
 		in       TicketInput
 		override []string
 		prompt   string
 		argv     []string
 	}{
 		{
-			name:   "key only",
+			name:   "permission mode set to default in Settings",
+			mode:   "default",
 			in:     TicketInput{Ticket: "PROJ-123"},
 			prompt: "/ticket:ticket PROJ-123",
-			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-123"),
+			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "default", "/ticket:ticket PROJ-123"),
+		},
+		{
+			name:   "permission mode set to auto in Settings",
+			mode:   "auto",
+			in:     TicketInput{Ticket: "PROJ-123"},
+			prompt: "/ticket:ticket PROJ-123",
+			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-123"),
+		},
+		{
+			name:   "permission mode set to plan in Settings",
+			mode:   "plan",
+			in:     TicketInput{Ticket: "PROJ-123"},
+			prompt: "/ticket:ticket PROJ-123",
+			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "plan", "/ticket:ticket PROJ-123"),
+		},
+		{
+			name:   "a permission mode picked in the dialog wins over Settings'",
+			mode:   "plan",
+			in:     TicketInput{Ticket: "PROJ-123", PermissionMode: " acceptEdits "},
+			prompt: "/ticket:ticket PROJ-123",
+			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "acceptEdits", "/ticket:ticket PROJ-123"),
+		},
+		{
+			name:   "key only, the permission mode unset in Settings",
+			in:     TicketInput{Ticket: "PROJ-123"},
+			prompt: "/ticket:ticket PROJ-123",
+			argv:   sh("-n", "PROJ-123-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-123"),
 		},
 		{
 			name:   "key, model, effort and extra instructions",
 			in:     TicketInput{Ticket: "proj-123", Model: " claude-opus-5-5[1m] ", Effort: "High", Extra: "\n  Only the backend.\nNo deploy;  \n"},
 			prompt: "/ticket:ticket PROJ-123\n\nOnly the backend.\nNo deploy;",
 			argv: sh("-n", "PROJ-123-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"high"},"teammateMode":"in-process"}`, "--model", "claude-opus-5-5[1m]",
-				"--effort", "high", "/ticket:ticket PROJ-123\n\nOnly the backend.\nNo deploy;"),
+				"--effort", "high", "--permission-mode", "auto", "/ticket:ticket PROJ-123\n\nOnly the backend.\nNo deploy;"),
 		},
 		{
 			name:   "effort only",
 			in:     TicketInput{Ticket: "PROJ-1", Effort: "max"},
 			prompt: "/ticket:ticket PROJ-1",
-			argv:   sh("-n", "PROJ-1-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"},"teammateMode":"in-process"}`, "--effort", "max", "/ticket:ticket PROJ-1"),
+			argv:   sh("-n", "PROJ-1-1", "--settings", `{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"},"teammateMode":"in-process"}`, "--effort", "max", "--permission-mode", "auto", "/ticket:ticket PROJ-1"),
 		},
 		{
 			name:   "review effort, after the message and before the extra instructions",
 			in:     TicketInput{Ticket: "PROJ-9", Review: " Light ", Extra: "Only the copy."},
 			prompt: "/ticket:ticket PROJ-9\n\nReview effort: light\n\nOnly the copy.",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9\n\nReview effort: light\n\nOnly the copy."),
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-9\n\nReview effort: light\n\nOnly the copy."),
 		},
 		{
 			name:   "review effort auto, which adds nothing",
 			in:     TicketInput{Ticket: "PROJ-9", Review: "auto"},
 			prompt: "/ticket:ticket PROJ-9",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9"),
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-9"),
 		},
 		{
 			name:   "plan options, after the review effort's line, one block",
 			in:     TicketInput{Ticket: "PROJ-9", Review: "high", Plan: " Max ", Planner: "Codex", PlannerEffort: "XHigh", Extra: "Only the copy."},
 			prompt: "/ticket:ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy.",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy."),
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-9\n\nReview effort: high\nPlan effort: max\nPlanner: codex at xhigh\n\nOnly the copy."),
 		},
 		{
 			name:   "a planner alone, at its own effort",
 			in:     TicketInput{Ticket: "PROJ-9", Planner: "fable"},
 			prompt: "/ticket:ticket PROJ-9\n\nPlanner: fable",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9\n\nPlanner: fable"),
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-9\n\nPlanner: fable"),
 		},
 		{
 			name:   "plan effort auto and the session, which add nothing",
 			in:     TicketInput{Ticket: "PROJ-9", Plan: "auto", Planner: "session"},
 			prompt: "/ticket:ticket PROJ-9",
-			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-9"),
+			argv:   sh("-n", "PROJ-9-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-9"),
 		},
 		{
 			name:   "browse link",
 			in:     TicketInput{Ticket: "https://example.atlassian.net/browse/PROJ-77", Model: "opus"},
 			prompt: "/ticket:ticket PROJ-77",
-			argv:   sh("-n", "PROJ-77-1", "--settings", `{"teammateMode":"in-process"}`, "--model", "opus", "/ticket:ticket PROJ-77"),
+			argv:   sh("-n", "PROJ-77-1", "--settings", `{"teammateMode":"in-process"}`, "--model", "opus", "--permission-mode", "auto", "/ticket:ticket PROJ-77"),
 		},
 		{
 			name:   "board link",
 			in:     TicketInput{Ticket: "https://example.atlassian.net/jira/software/projects/PROJ/boards/1?selectedIssue=PROJ-78"},
 			prompt: "/ticket:ticket PROJ-78",
-			argv:   sh("-n", "PROJ-78-1", "--settings", `{"teammateMode":"in-process"}`, "/ticket:ticket PROJ-78"),
+			argv:   sh("-n", "PROJ-78-1", "--settings", `{"teammateMode":"in-process"}`, "--permission-mode", "auto", "/ticket:ticket PROJ-78"),
 		},
 		{
 			name:     "ticket_command placeholders",
@@ -160,6 +192,7 @@ func TestNewTicketLaunch(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			cfg.TicketDefaults.PermissionMode = tc.mode
 			l, err := newTicketLaunch(cfg, tc.in, testkit.TestSessionID)
 			if err != nil {
 				t.Fatal(err)
@@ -282,15 +315,16 @@ func TestAdhocArgv(t *testing.T) {
 	cfg := &configpkg.Config{LoginShell: "/bin/sh"}
 	shell := []string{"/bin/sh", "-l", "-i"}
 	for _, tc := range []struct {
-		kind string
-		want []string
+		kind, mode string
+		want       []string
 	}{
-		{keys.SessionShell, shell},
-		{keys.SessionClaude, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--session-id", testkit.TestSessionID, "-n", "codebrowse-1", "--settings", `{"teammateMode":"in-process"}`}},
-		{keys.SessionCodex, []string{"/bin/sh", "-lic", "exec codex"}},
+		{keys.SessionShell, "plan", shell},
+		{keys.SessionClaude, "plan", []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--session-id", testkit.TestSessionID, "-n", "codebrowse-1", "--permission-mode", "plan", "--settings", `{"teammateMode":"in-process"}`}},
+		{keys.SessionClaude, "", []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--session-id", testkit.TestSessionID, "-n", "codebrowse-1", "--settings", `{"teammateMode":"in-process"}`}},
+		{keys.SessionCodex, "plan", []string{"/bin/sh", "-lic", "exec codex"}},
 	} {
-		if got := adhocArgv(tc.kind, "codebrowse-1", testkit.TestSessionID, shell, cfg.ClaudeCommand(), cfg.CodexCommand()); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: %q, want %q", tc.kind, got, tc.want)
+		if got := adhocArgv(tc.kind, "codebrowse-1", testkit.TestSessionID, tc.mode, shell, cfg.ClaudeCommand(), cfg.CodexCommand()); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s %q: %q, want %q", tc.kind, tc.mode, got, tc.want)
 		}
 	}
 }
@@ -307,12 +341,12 @@ func TestResumeArgv(t *testing.T) {
 		override bool
 		want     []string
 	}{
-		{"ticket", ticket, false, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--resume", testkit.TestSessionID, "-n", "PROJ-1-2", "--settings", `{"teammateMode":"in-process"}`}},
-		{"ticket named as before", old, false, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--resume", testkit.TestSessionID, "-n", "PROJ-1-claude", "--settings", `{"teammateMode":"in-process"}`}},
-		{"adhoc", adhoc, false, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--resume", testkit.TestSessionID, "-n", "codebrowse-claude-2", "--settings", `{"teammateMode":"in-process"}`}},
+		{"ticket", ticket, false, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--resume", testkit.TestSessionID, "-n", "PROJ-1-2", "--permission-mode", "plan", "--settings", `{"teammateMode":"in-process"}`}},
+		{"ticket named as before", old, false, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--resume", testkit.TestSessionID, "-n", "PROJ-1-claude", "--permission-mode", "plan", "--settings", `{"teammateMode":"in-process"}`}},
+		{"adhoc", adhoc, false, []string{"/bin/sh", "-lic", configpkg.ClaudeScript, "claude", "--resume", testkit.TestSessionID, "-n", "codebrowse-claude-2", "--permission-mode", "plan", "--settings", `{"teammateMode":"in-process"}`}},
 		{"ticket from ticket_command", ticket, true, []string{"/bin/sh", "/qa/fake.sh", "PROJ-1"}},
 	} {
-		if got, err := resumeArgv(tc.s, rerunsLaunch(tc.s, tc.override), claudeCmd); err != nil || !reflect.DeepEqual(got, tc.want) {
+		if got, err := resumeArgv(tc.s, rerunsLaunch(tc.s, tc.override), "plan", claudeCmd); err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %q, %v; want %q", tc.name, got, err, tc.want)
 		}
 	}
@@ -324,7 +358,7 @@ func TestResumeArgv(t *testing.T) {
 	badLaunch := ticket
 	badLaunch.launch = `["one"]`
 	for _, s := range []termSession{noID, badLaunch} {
-		if got, err := resumeArgv(s, rerunsLaunch(s, true), claudeCmd); err == nil {
+		if got, err := resumeArgv(s, rerunsLaunch(s, true), "plan", claudeCmd); err == nil {
 			t.Errorf("%+v: resumed with %q", s, got)
 		}
 	}
@@ -700,23 +734,40 @@ func TestSessionsAPI_TicketReplace(t *testing.T) {
 }
 
 // Without a ticket_command a ticket session runs claude, with truecolor, and keeps no launch: a
-// resume uses --resume, so the prompt goes to tmux only once.
+// resume uses --resume, so the prompt goes to tmux only once. Its permission mode is Settings'
+// ticket_defaults.permission_mode, auto while unset, unless the dialog picks one.
 func TestSessionsAPI_TicketRunsClaude(t *testing.T) {
 	tm, mux := NewTestTerminals(t, configpkg.TicketsConfig(t, nil))
 	claude, record := testkit.ClaudeStandIn(t, "")
 	tm.Claude = claude
-	rec := testkit.Call(t, mux, "POST", "/api/sessions/ticket", map[string]any{"ticket": "PROJ-3", "model": "opus", "effort": "high", "extra": "<b>&</b>"})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("code %d, %s", rec.Code, rec.Body)
-	}
-	sid := testkit.Decode[map[string]string](t, rec)["sessionId"]
-	want := "--session-id\n" + sid + "\n-n\nPROJ-3-1\n--settings\n" + SessionSettings("high") + "\n--model\nopus\n--effort\nhigh\n" +
-		"/ticket:ticket PROJ-3\n\n<b>&</b>\nenv truecolor 1\n"
-	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 1 && r[0] == want }) {
-		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
-	}
-	if got := MustTmux(t, tm.Tmux, "display-message", "-p", "-t", TargetPane("PROJ-3-1"), "[#{@cb_launch}] #{@cb_kind} #{@cb_role}"); got != "[] claude ticket" {
-		t.Errorf("tags %q", got)
+	for i, tc := range []struct {
+		name, settings, pick, want string
+	}{
+		{"unset in Settings", "", "", "auto"},
+		{"default in Settings", "default", "", "default"},
+		{"auto in Settings", "auto", "", "auto"},
+		{"plan in Settings", "plan", "", "plan"},
+		{"picked in the dialog over Settings' plan", "plan", "bypassPermissions", "bypassPermissions"},
+	} {
+		tm.S.Cfg.TicketDefaults.PermissionMode = tc.settings
+		key := fmt.Sprintf("PROJ-%d", 3+i)
+		in := map[string]any{"ticket": key, "model": "opus", "effort": "high", "extra": "<b>&</b>"}
+		if tc.pick != "" {
+			in["permissionMode"] = tc.pick
+		}
+		rec := testkit.Call(t, mux, "POST", "/api/sessions/ticket", in)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: code %d, %s", tc.name, rec.Code, rec.Body)
+		}
+		sid := testkit.Decode[map[string]string](t, rec)["sessionId"]
+		want := "--session-id\n" + sid + "\n-n\n" + key + "-1\n--settings\n" + SessionSettings("high") + "\n--model\nopus\n--effort\nhigh\n--permission-mode\n" + tc.want + "\n" +
+			"/ticket:ticket " + key + "\n\n<b>&</b>\nenv truecolor 1\n"
+		if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == i+1 && r[i] == want }) {
+			t.Fatalf("%s: claude ran with %q, want %q", tc.name, testkit.Runs(record), want)
+		}
+		if got := MustTmux(t, tm.Tmux, "display-message", "-p", "-t", TargetPane(key+"-1"), "[#{@cb_launch}] #{@cb_kind} #{@cb_role}"); got != "[] claude ticket" {
+			t.Errorf("%s: tags %q", tc.name, got)
+		}
 	}
 }
 
@@ -764,7 +815,7 @@ func TestSessionsAPI_ResumeConversation(t *testing.T) {
 		t.Fatalf("session %q did not exit with status 3", name)
 	}
 	s, _ := tm.Session(name)
-	if want := "--session-id\n" + s.ClaudeSession + "\n-n\ncb-1\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"; !slices.Equal(testkit.Runs(record), []string{want}) {
+	if want := "--session-id\n" + s.ClaudeSession + "\n-n\ncb-1\n--permission-mode\nauto\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"; !slices.Equal(testkit.Runs(record), []string{want}) {
 		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
 	}
 
@@ -776,7 +827,7 @@ func TestSessionsAPI_ResumeConversation(t *testing.T) {
 	if rec := testkit.Call(t, mux, "POST", "/api/sessions/resume", map[string]any{"name": name}); rec.Code != http.StatusOK {
 		t.Fatalf("resume: %d %s", rec.Code, rec.Body)
 	}
-	want := "--resume\n" + s.ClaudeSession + "\n-n\ncb-1\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
+	want := "--resume\n" + s.ClaudeSession + "\n-n\ncb-1\n--permission-mode\nauto\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
 	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 2 && r[1] == want }) {
 		t.Fatalf("resumed with %q, want %q", testkit.Runs(record), want)
 	}
@@ -835,7 +886,7 @@ func TestSessionsAPI_ResumeClaude(t *testing.T) {
 	if got := testkit.Decode[map[string]string](t, rec); rec.Code != http.StatusOK || got["name"] != "PROJ-1019-1" || got["workspace"] != ticketWS {
 		t.Fatalf("resume-claude: %d %s", rec.Code, rec.Body)
 	}
-	want := "--resume\n" + testkit.TestSessionID + "\n-n\nPROJ-1019-1\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
+	want := "--resume\n" + testkit.TestSessionID + "\n-n\nPROJ-1019-1\n--permission-mode\nauto\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
 	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 1 && r[0] == want }) {
 		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
 	}
@@ -850,11 +901,12 @@ func TestSessionsAPI_ResumeClaude(t *testing.T) {
 	}
 
 	tm.S.Projects["src"] = &server.Project{Cfg: &configpkg.ProjectConfig{ID: "src", Path: tm.SrcDir}}
+	tm.S.Cfg.TicketDefaults.PermissionMode = "plan" // Settings changed: the next resume takes it
 	rec = testkit.Call(t, mux, "POST", "/api/sessions/resume-claude", map[string]any{"id": other, "cwd": tm.SrcDir})
 	if got := testkit.Decode[map[string]string](t, rec); rec.Code != http.StatusOK || got["name"] != "src-1" || got["workspace"] != tm.SrcDir {
 		t.Fatalf("resume-claude without a ticket: %d %s", rec.Code, rec.Body)
 	}
-	want = "--resume\n" + other + "\n-n\nsrc-1\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
+	want = "--resume\n" + other + "\n-n\nsrc-1\n--permission-mode\nplan\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
 	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 2 && r[1] == want }) {
 		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
 	}
@@ -1025,7 +1077,7 @@ func TestSessionsAPI_ResumeWhereTheConversationLives(t *testing.T) {
 	if rec := testkit.Call(t, mux, "POST", "/api/sessions/resume", map[string]any{"name": "ws-1"}); rec.Code != http.StatusOK {
 		t.Fatalf("resume: %d %s", rec.Code, rec.Body)
 	}
-	want := "--resume\n" + testkit.TestSessionID + "\n-n\nws-1\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
+	want := "--resume\n" + testkit.TestSessionID + "\n-n\nws-1\n--permission-mode\nauto\n--settings\n" + InProcessTeammates + "\nenv truecolor 1\n"
 	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 1 && r[0] == want }) {
 		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
 	}
@@ -1069,7 +1121,7 @@ func TestTerminalStandIns(t *testing.T) {
 	if !reflect.DeepEqual(tm.Claude, []string{filepath.Join(home, "bin/fake-claude"), "-x"}) || !reflect.DeepEqual(tm.Codex, solo) {
 		t.Errorf("stand-ins: %q, %q", tm.Claude, tm.Codex)
 	}
-	argv := adhocArgv(keys.SessionCodex, "w-codex-1", "", nil, tm.Claude, tm.Codex)
+	argv := adhocArgv(keys.SessionCodex, "w-codex-1", "", "", nil, tm.Claude, tm.Codex)
 	if !reflect.DeepEqual(argv, solo) {
 		t.Errorf("a codex session runs %q", argv)
 	}

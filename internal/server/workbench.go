@@ -43,6 +43,27 @@ func (s *Server) OnStop(stop func(deadline time.Time)) {
 	stopHooks[s] = append(stopHooks[s], stop)
 }
 
+// settingsHooks are what each server's features do once a Settings write is live (ApplySettings),
+// told the keys it wrote: Remote Control starts again in a new permission mode.
+var settingsHooks = map[*Server][]func(keys []string){}
+
+// OnSettings has every Settings write that went through call f with the keys it wrote, outside the
+// server's lock.
+func (s *Server) OnSettings(f func(keys []string)) {
+	stopMu.Lock()
+	defer stopMu.Unlock()
+	settingsHooks[s] = append(settingsHooks[s], f)
+}
+
+func (s *Server) settingsWritten(keys []string) {
+	stopMu.Lock()
+	hooks := slices.Clone(settingsHooks[s])
+	stopMu.Unlock()
+	for _, f := range hooks {
+		f(keys)
+	}
+}
+
 // StopFeatures runs the server's stop hooks side by side and returns once they all returned.
 func (s *Server) StopFeatures(deadline time.Time) {
 	stopMu.Lock()
@@ -191,4 +212,61 @@ func ProbeTools(c *configpkg.Config, env []string, wait time.Duration) {
 	if !c.Tools.GH {
 		slog.Info("gh is not on the login PATH: GitHub is off", "shell", shell, "fix", "put gh on that shell's login PATH, or set login_shell")
 	}
+}
+
+// ToolProbe is what first launch found of one tool: whether it is on the login PATH, and a word on
+// it (git's version, gh's signed-in login, the ticket tool's path).
+type ToolProbe struct {
+	Found  bool   `json:"found"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// SetupProbe is what GET /api/setup found on the login PATH, as ProbeTools looks: git, gh, Claude
+// Code, Codex, twg and the ticket tool. Failed says why the probe could not look.
+type SetupProbe struct {
+	Git    ToolProbe `json:"git"`
+	GH     ToolProbe `json:"gh"`
+	Claude ToolProbe `json:"claude"`
+	Codex  ToolProbe `json:"codex"`
+	Twg    ToolProbe `json:"twg"`
+	Ticket ToolProbe `json:"ticket"`
+	Failed string    `json:"failed,omitempty"`
+}
+
+const setupProbeScript = `t() { command -v "$1" >/dev/null 2>&1; }
+t git && printf 'git\t%s\n' "$(git --version 2>/dev/null | sed 's/^git version //')"
+t gh && printf 'gh\t%s\n' "$(gh config get -h github.com user 2>/dev/null)"
+t claude && { if [ -f "$HOME/.claude.json" ]; then printf 'claude\tsigned in\n'; else printf 'claude\t\n'; fi; }
+t codex && printf 'codex\t\n'
+t twg && printf 'twg\t\n'
+[ -n "$1" ] && t "$1" && printf 'ticket\t%s\n' "$1"
+exit 0`
+
+// ProbeSetup looks for the tools first launch lists through the login shell with env, from the home
+// folder, as ProbeTools does, waiting at most wait.
+func ProbeSetup(c *configpkg.Config, env []string, wait time.Duration) SetupProbe {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.EffectiveLoginShell(), "-lc", setupProbeScript, c.ShellName(), c.EffectiveTicketCLI())
+	cmd.Env, cmd.Dir = env, textx.EnvValue(env, "HOME")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	var p SetupProbe
+	if err != nil {
+		p.Failed = err.Error()
+		return p
+	}
+	byName := map[string]*ToolProbe{"git": &p.Git, "gh": &p.GH, "claude": &p.Claude, "codex": &p.Codex, "twg": &p.Twg, "ticket": &p.Ticket}
+	for line := range strings.Lines(string(out)) {
+		name, detail, _ := strings.Cut(strings.TrimRight(line, "\n"), "\t")
+		if tp, ok := byName[name]; ok {
+			*tp = ToolProbe{Found: true, Detail: strings.TrimSpace(detail)}
+		}
+	}
+	return p
 }

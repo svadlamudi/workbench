@@ -75,3 +75,68 @@ test('layout puts a chip before each group\'s tabs and hides a collapsed group\'
   assert.deepStrictEqual(items.map(it => (it.chip ? `chip:${it.chip.id}:${it.paths.join(',')}` : `${it.path}${it.hidden ? ' hidden' : ''}${it.last ? ' last' : ''}`)),
     ['/x', 'chip:w1:/a,/b', '/a hidden', '/b last', '/y']);
 });
+
+test('clean keeps a short label and a pin; setShort and setPinned change them', () => {
+  const gs = g.clean([{ id: 'w1', name: 'Investigations', short: ' in vest. ', pinned: true, paths: ['/a'] }, { id: 'w2', name: 'Tickets', pinned: 'yes', paths: [] }]);
+  assert.deepStrictEqual(gs.map(x => [x.short, x.pinned]), [['in vest.', true], [undefined, undefined]]);
+  const pinned = g.setPinned(gs, 'w2', true);
+  assert.deepStrictEqual(pinned.map(x => !!x.pinned), [true, true]);
+  assert.deepStrictEqual(g.setPinned(pinned, 'w1', false).map(x => 'pinned' in x), [false, true]);
+  assert.deepStrictEqual(g.setShort(gs, 'w2', 'tix').map(x => x.short), ['in vest.', 'tix']);
+  assert.strictEqual('short' in g.setShort(gs, 'w1', '')[0], false);
+  assert.strictEqual(gs[1].short, undefined);
+});
+
+// ---- the avatars' labels
+
+const labelsOf = (...keys) => [...g.avatarLabels(keys.map(k => (typeof k === 'string' ? { path: '/ws/' + k, key: k } : k))).values()];
+
+test('avatarLabels show a ticket\'s, a stack\'s and a review\'s number, at most its last 4 digits', () => {
+  assert.deepStrictEqual(labelsOf('PROJ-77', 'PROJ-1104', 'PROJ-12-stack', 'review-proj-1023', 'PROJ-123456'), ['77', '1104', '12', '1023', '3456']);
+});
+
+test('avatarLabels give worded items two letters that mean something, never a made-up suffix', () => {
+  assert.deepStrictEqual(labelsOf('nt-qa-on-staging', 'nt-codebrowse-for-web-workspace-2'), ['QS', 'CW']);
+  const clash = labelsOf('nt-audit-reports', 'nt-audit-rollout', 'nt-audit-rules', 'nt-qa-setup', 'nt-qa-staging');
+  assert.strictEqual(new Set(clash).size, clash.length);
+  assert.ok(clash.every(l => /^[A-Z][A-Z0-9]$/.test(l)), clash.join(' '));
+  assert.deepStrictEqual(clash.slice(0, 2), ['AR', 'AU']);
+});
+
+test('avatarLabels let the short name you gave win', () => {
+  assert.deepStrictEqual(labelsOf({ path: '/ws/a', key: 'PROJ-7', short: 'pay' }, 'nt-pay-flow'), ['pay', 'PF']);
+});
+
+test('moved puts a path before another or last, and leaves unknown paths alone', () => {
+  assert.deepStrictEqual(g.moved(['/a', '/b', '/c'], '/c', '/a'), ['/c', '/a', '/b']);
+  assert.deepStrictEqual(g.moved(['/a', '/b', '/c'], '/a'), ['/b', '/c', '/a']);
+  assert.deepStrictEqual(g.moved(['/a', '/b', '/c'], '/a', '/gone'), ['/b', '/c', '/a']);
+  assert.deepStrictEqual(g.moved(['/a', '/b'], '/x', '/a'), ['/a', '/b']);
+});
+
+test('beforeOf names where a path goes to move one place up or down', () => {
+  const ps = ['/a', '/b', '/c'];
+  const cases = { up: [['/b', '/a'], ['/c', '/b'], ['/a', undefined]], down: [['/a', '/c'], ['/b', null], ['/c', undefined], ['/x', undefined]] };
+  for (const [path, want] of cases.up) assert.strictEqual(g.beforeOf(ps, path, -1), want, 'up ' + path);
+  for (const [path, want] of cases.down) assert.strictEqual(g.beforeOf(ps, path, 1), want, 'down ' + path);
+  assert.deepStrictEqual(g.moved(ps, '/a', g.beforeOf(ps, '/a', 1)), ['/b', '/a', '/c']);
+  assert.deepStrictEqual(g.moved(ps, '/c', g.beforeOf(ps, '/c', -1)), ['/a', '/c', '/b']);
+});
+
+test('steady orders a section by key or name, numbers by value, whatever the cards\' state or activity', () => {
+  const cards = [{ path: '/s/PROJ-12', key: 'PROJ-12', status: 'working', activity: 9 }, { path: '/s/PROJ-9', key: 'PROJ-9', status: 'idle', activity: 1 }, { path: '/s/notes', name: 'notes', status: 'waiting', activity: 5 }];
+  assert.deepStrictEqual(g.steady(cards), ['/s/notes', '/s/PROJ-9', '/s/PROJ-12']);
+  const later = cards.map(c => ({ ...c, status: c.status === 'idle' ? 'waiting' : 'idle', activity: 10 - c.activity })).reverse();
+  assert.deepStrictEqual(g.steady(later), g.steady(cards), 'a change of state or activity, or the order they came in, moves nothing');
+  assert.deepStrictEqual(g.ranked(g.steady(cards), ['/s/PROJ-12']), ['/s/PROJ-12', '/s/notes', '/s/PROJ-9'], 'a place given by hand stays first');
+  assert.deepStrictEqual(g.steady('junk'), []);
+});
+
+test('ranked follows the kept order and keeps the rest as they came; placed keeps one section order', () => {
+  assert.deepStrictEqual(g.ranked(['/a', '/b', '/c', '/d'], ['/c', '/a']), ['/c', '/a', '/b', '/d']);
+  assert.deepStrictEqual(g.ranked(['/a', '/b'], []), ['/a', '/b']);
+  assert.deepStrictEqual(g.ranked(['/a', '/b'], 'junk'), ['/a', '/b']);
+  const kept = g.placed(['/x', '/b', '/a'], ['/a', '/b', 'rel']);
+  assert.deepStrictEqual(kept, ['/x', '/a', '/b']);
+  assert.deepStrictEqual(g.placed(kept, ['/b', '/a']), ['/x', '/b', '/a']);
+});

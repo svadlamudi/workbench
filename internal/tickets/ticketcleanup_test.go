@@ -70,6 +70,7 @@ var cleanupKeys = []any{"PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-
 // of `ticket clean` lists and which terminals the cleanup kills, changing nothing; a ticket that is
 // no candidate, unfinished, keeping nothing or gone, is left alone with why.
 func TestCleanupPreview(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	lines := TicketEnvCleanup(e, t, map[string]any{"keys": cleanupKeys, "dryRun": true})
 	want := []string{
@@ -114,6 +115,7 @@ func TestCleanupPreview(t *testing.T) {
 // not a done ticket completed before its days, which the Board does not list, but a merged one a
 // refresh could not close out, which it lists whatever its age.
 func TestCleanupCandidates(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	recent := time.Now().AddDate(0, 0, -1).Format(time.DateOnly)
 	for key, s := range map[string][3]string{"PROJ-1": {"done", "Done", "done"}, "PROJ-2": {"merged", "Released", "indeterminate"},
@@ -147,6 +149,7 @@ func TestCleanupCandidates(t *testing.T) {
 // is at work, is left alone with why, its terminals untouched; a key that is no candidate is skipped
 // with why. The notes of the tickets cleaned up go.
 func TestCleanupRun(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	for _, key := range []string{"PROJ-1", "PROJ-2", "PROJ-3"} {
 		e.O.SetNote(key, "an earlier refresh could not")
@@ -206,6 +209,7 @@ func TestCleanupRun(t *testing.T) {
 // A cleanup leaves a ticket alone while a submit of it holds its submit slot, and holds the slot
 // while it cleans one up.
 func TestCleanupHoldsTheSubmitSlot(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	if _, free := e.O.ClaimSubmit("PROJ-1", "a submit of PROJ-1 is running"); !free {
 		t.Fatal("PROJ-1's submit slot is held")
@@ -215,7 +219,7 @@ func TestCleanupHoldsTheSubmitSlot(t *testing.T) {
 		t.Errorf("cleanup = %+v", lines)
 	}
 	e.O.ReleaseSubmit("PROJ-1")
-	testkit.WriteFile(t, filepath.Join(e.Tickets, ".slow"), "1")
+	let := testkit.HoldCLI(t, e.Tickets, "clean PROJ-1 --dry-run")
 	done := make(chan []cleanupLine, 1)
 	go func() { done <- TicketEnvCleanup(e, t, map[string]any{"keys": []any{"PROJ-1"}}) }()
 	if !testkit.Eventually(30*time.Second, func() bool {
@@ -227,6 +231,7 @@ func TestCleanupHoldsTheSubmitSlot(t *testing.T) {
 	if got := testkit.Decode[tickettool.SubmitConflict](t, rec); rec.Code != http.StatusConflict || got.Detail != "PROJ-1 is being cleaned up" {
 		t.Errorf("submit during the cleanup: %d %s", rec.Code, rec.Body)
 	}
+	let("clean PROJ-1 --dry-run")
 	if lines := <-done; len(lines) != 1 || !lines[0].OK {
 		t.Errorf("cleanup = %+v", lines)
 	}
@@ -236,6 +241,7 @@ func TestCleanupHoldsTheSubmitSlot(t *testing.T) {
 // names no keys before it runs anything, takes a key named twice once, and answers 503 while there is
 // no ticket tool.
 func TestCleanupValidation(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	var many []any
 	for i := range maxCleanupKeys + 1 {
@@ -271,7 +277,7 @@ func TestCleanupValidation(t *testing.T) {
 	if lines := TicketEnvCleanup(e, t, map[string]any{"keys": slices.Repeat([]any{"PROJ-1"}, maxCleanupKeys+1), "dryRun": true}); len(lines) != 1 || !lines[0].OK {
 		t.Errorf("a key named again and again: %+v", lines)
 	}
-	e.Srv.Cfg.TicketCLI = ""
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.TicketCLI = "" })
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/tickets/cleanup", map[string]any{"keys": []any{"PROJ-1"}}); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("without a ticket tool: %d %s", rec.Code, rec.Body)
 	}
@@ -284,6 +290,7 @@ func TestCleanupValidation(t *testing.T) {
 // staged lane or Done in Jira, or when no Jira status was read; one at the merged status or short of
 // it waits for its release, merged.
 func TestCleanupMarksDone(t *testing.T) {
+	t.Parallel()
 	w := config.ExampleWorkflow(t)
 	for _, tc := range []struct {
 		status string
@@ -317,6 +324,7 @@ func readStatus(name, category string) *jirapkg.TwgStatus {
 // did: a ticket the Board shows at the merged status stays merged, and one it shows in the staged lane
 // is marked done. It forgets no read, so the Board goes on showing them.
 func TestCleanupFollowsJiraReads(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	jirapkg.JiraOpsOf(e.Srv).NoteRead("PROJ-2", readStatus("Ready to Ship", "indeterminate")) // its release rolled back
 	jirapkg.JiraOpsOf(e.Srv).NoteRead("PROJ-5", readStatus("Released", "indeterminate"))      // released since the ledger read it
@@ -347,6 +355,7 @@ func TestCleanupFollowsJiraReads(t *testing.T) {
 // While a run goes on, GET /api/dashboard lists the tickets it has yet to finish, so that a page whose
 // answer broke off still knows it runs; a dry run is no run.
 func TestCleanupInFlight(t *testing.T) {
+	t.Parallel()
 	e, _ := cleanupEnv(t)
 	cleaningUp := func() []string {
 		rec := testkit.Call(t, e.Mux, "GET", "/api/dashboard", nil)

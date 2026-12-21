@@ -12,15 +12,17 @@
   const MIN_PX = 120;     // a sash never makes a group narrower or lower than this
   const CLOSED_MAX = 30;  // closed tabs Reopen Closed Tab can bring back
   const PERSIST_MS = 400; // caret and scroll changes are saved once they pause this long
+  const TAB_PEEK = 28;    // px of the tab before or after the active one left showing where the strip is cut
   const DRAG_PX = 5;      // a pressed tab moves this far before it is dragged rather than clicked
 
   // EMPTY_HTML is what an empty editor area lists: the palette's keys, each opening it on its scope,
   // then the editor's own
   const EMPTY_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
-  const EMPTY_HTML = '<div class="eg-empty-inner">' + [['Search and Do Anything', EMPTY_MAC ? '⌘K' : 'Ctrl+K', 'Double Shift'], ['Go to File', 'Ctrl+P'], ['Go to Symbol', EMPTY_MAC ? '⇧⌘N' : 'Ctrl+Shift+N'],
-    ['Recent Files', 'Ctrl+E'], ['Run a Command', EMPTY_MAC ? '⇧⌘P' : 'Ctrl+Shift+P'], ['Go to Declaration', 'Ctrl+Click'], ['Show Usages', 'Ctrl+G']]
-    .map(([a, ...keys]) => `<div><span>${a}</span><span>${keys.map(k => `<kbd>${k}</kbd>`).join(' / ')}</span></div>`).join('') + '</div>';
-  const DIFF_ICON = '<svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="#AFB1B3" stroke-width="1"/><rect x="9" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="#AFB1B3" stroke-width="1"/><path d="M3 6h2.5M10.5 6h2.5M10.5 8.5h2.5M3 11h2.5" stroke="#6CA0DC" stroke-width="1.1"/></svg>';
+  const EMPTY_KEYS = [['Search and Do Anything', 'Mod+K', 'Double Shift'], ['Go to File', 'Ctrl+P'], ['Go to Symbol', 'Mod+Shift+N'], ['Recent Files', 'Ctrl+E'], ['Run a Command', 'Mod+Shift+P'],
+    ['Go to Declaration', 'Mod+Click'], ['Show Usages', 'Ctrl+G']];
+  const EMPTY_HTML = '<div class="eg-empty-inner">' + EMPTY_KEYS
+    .map(([a, ...keys]) => `<div><span>${a}</span><span>${keys.map(k => `<kbd>${wbutil.keyLabel(k, EMPTY_MAC)}</kbd>`).join(' / ')}</span></div>`).join('') + '</div>';
+  const DIFF_ICON = '<svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><rect x="9" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><path d="M3 6h2.5M10.5 6h2.5M10.5 8.5h2.5M3 11h2.5" stroke="currentColor" stroke-width="1.1"/></svg>';
   const LOCK_ICON = '<span class="eg-tab-lock"><svg viewBox="0 0 16 16" width="11" height="11"><rect x="3.5" y="7" width="9" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></span>';
 
   // ---------------------------------------------------------------- small helpers
@@ -147,14 +149,26 @@
     return (P.rootEl = el);
   }
 
+  const SPARE_MAX = 4;
+  const spare = []; // groups a switch took down, kept for newGroup (park)
+
   function newGroup(id) {
     if (!id || P.groups.has(id)) id = nextId();
+    const kept = spare.pop();
+    if (kept) {
+      kept.id = id;
+      kept.el.dataset.g = id;
+      P.groups.set(id, kept);
+      if (kept.sized) kept.sized.observe(kept.strip);
+      call(() => CB.editor.renew(kept.editor));
+      return kept;
+    }
     const el = document.createElement('div');
     el.className = 'eg';
     el.dataset.g = id;
-    el.innerHTML = `<div class="eg-tabs"></div><div class="eg-body"><div class="eg-banner"></div><div class="eg-stack"><div class="eg-host"></div><div class="eg-aside-div"></div><div class="eg-empty">${EMPTY_HTML}</div></div></div>`;
+    el.innerHTML = `<div class="eg-bar"><div class="eg-tabs"></div><div class="eg-tools"></div></div><div class="eg-body"><div class="eg-banner"></div><div class="eg-stack"><div class="eg-host"></div><div class="eg-aside-div"></div><div class="eg-bin hidden" tabindex="0"></div><div class="eg-empty">${EMPTY_HTML}</div></div></div>`;
     const q = s => el.querySelector(s);
-    const g = { id, el, strip: q('.eg-tabs'), banner: q('.eg-banner'), stack: q('.eg-stack'), host: q('.eg-host'), divider: q('.eg-aside-div'), empty: q('.eg-empty'), editor: null, tabs: [], active: null, mru: [], seq: 0,
+    const g = { id, el, strip: q('.eg-tabs'), tools: q('.eg-tools'), banner: q('.eg-banner'), stack: q('.eg-stack'), host: q('.eg-host'), divider: q('.eg-aside-div'), empty: q('.eg-empty'), bin: q('.eg-bin'), editor: null, tabs: [], active: null, mru: [], seq: 0,
       asideOver: null, asideWatch: null };
     P.groups.set(id, g);
     g.editor = CB.editor.create(g.host);
@@ -177,6 +191,12 @@
     g.strip.addEventListener('dblclick', e => { const t = tabAt(g, e.target); if (t && !e.target.closest('.eg-tab-x')) keep(t); });
     g.strip.addEventListener('contextmenu', e => { const t = tabAt(g, e.target); if (!t) return; e.preventDefault(); tabMenu(g, t, e.clientX, e.clientY); });
     g.strip.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
+    g.strip.addEventListener('mousedown', e => { if (e.target.closest('.eg-more')) { e.preventDefault(); e.stopPropagation(); } }, true);
+    g.strip.addEventListener('click', e => { const b = e.target.closest('.eg-more'); if (b) { e.stopPropagation(); moreMenu(g, b); } }, true);
+    g.strip.addEventListener('scroll', () => markCut(g), { passive: true });
+    if (typeof ResizeObserver === 'function') { g.sized = new ResizeObserver(() => { if (P.groups.get(g.id) === g) fitTabs(g); }); g.sized.observe(g.strip); }
+    g.bin.addEventListener('click', e => onBinClick(g, e));
+    g.bin.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === g.bin && g.bin.querySelector('.eg-img')) { e.preventDefault(); zoomImage(g); } });
     g.strip.addEventListener('wheel', e => { if (e.deltaY && !e.deltaX) { g.strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
     g.divider.addEventListener('mousedown', e => dragAside(g, e));
   }
@@ -196,11 +216,35 @@
       for (const t of g.tabs) disposeTab(t);
       g.tabs = [];
       watchAside(g, null);
-      call(() => g.editor.dispose());
+      if (g.sized) g.sized.disconnect();
       g.el.remove();
+      if (!park(g)) call(() => g.editor.dispose());
     }
     P.groups.clear();
     P.root = null; P.active = null; P.emitted = null; P.notice = null;
+  }
+
+  // A switch keeps its groups' editors (perf r34): teardown parks each group it takes down, out of the
+  // page and emptied, and newGroup takes a parked one before it makes one. Monaco rebuilds all its
+  // keybindings as an editor's actions come and go, so disposing the editors and making new ones was
+  // most of a switch's script. Past SPARE_MAX parked (spare), a group's editor is disposed as before.
+  function park(g) {
+    if (spare.length >= SPARE_MAX || typeof CB.editor.renew !== 'function' || !call(() => CB.editor.renew(g.editor))) return false;
+    g.active = null;
+    g.mru = [];
+    g.el.classList.remove('active', 'eg-drop');
+    loadBar(g, false, { now: true });
+    g.el.style.flex = '';
+    g.strip.textContent = '';
+    g.strip.scrollLeft = 0;
+    g.banner.replaceChildren();
+    renderBinary(g, null);
+    Object.assign(g.host.style, { display: '', right: '0', visibility: '', zIndex: '' });
+    g.host.inert = false;
+    g.divider.style.display = 'none';
+    updateEmpty(g);
+    spare.push(g);
+    return true;
   }
 
   // renderLayout builds the split boxes from P.root and puts each group's element into its box.
@@ -304,6 +348,7 @@
     for (const t of g.tabs) disposeTab(t);
     g.tabs = [];
     watchAside(g, null);
+    if (g.sized) g.sized.disconnect();
     call(() => g.editor.dispose());
     g.el.remove();
     P.groups.delete(g.id);
@@ -365,16 +410,47 @@
     return c ? 'chg-' + c.status : '';
   }
 
+  // renderTabs draws a group's tab strip. The tabs shrink to a minimum before the strip scrolls
+  // (groups.css); only when they overflow at that minimum does it scroll, the active tab kept whole
+  // in view, with "N ▾" pinned at its right end listing every tab and a fade at each cut edge.
   function renderTabs(g) {
     if (P.groups.get(g.id) !== g) return;
     const names = gu.labels(g.tabs.map(t => t.path));
     g.strip.innerHTML = g.tabs.map(t => tabHTML(g, t, names.get(t.path))).join('');
+    fitTabs(g);
+  }
+
+  function fitTabs(g) {
+    const over = g.strip.scrollWidth > g.strip.clientWidth + 1;
+    let more = g.strip.querySelector('.eg-more');
+    if (over && !more) {
+      g.strip.insertAdjacentHTML('beforeend', `<button type="button" class="eg-more" tabindex="-1" title="All ${g.tabs.length} tabs of this group" aria-label="All ${g.tabs.length} tabs of this group">${g.tabs.length}<span class="eg-more-caret">▾</span></button>`);
+      more = g.strip.lastElementChild;
+    } else if (!over && more) { more.remove(); more = null; }
     const act = g.strip.querySelector('.eg-tab.active');
-    if (act) {
+    if (act && over) {
+      // a neighbour peeks out beside it, under the fade, so the cut says there are more
       const a = act.getBoundingClientRect(), s = g.strip.getBoundingClientRect();
-      if (a.left < s.left) g.strip.scrollLeft -= s.left - a.left;
-      else if (a.right > s.right) g.strip.scrollLeft += a.right - s.right;
+      const left = s.left + (act.previousElementSibling ? TAB_PEEK : 0), right = s.right - (more ? more.getBoundingClientRect().width : 0) - (act.nextElementSibling !== more ? TAB_PEEK : 0);
+      if (a.left < left || a.width > right - left) g.strip.scrollLeft -= left - a.left;
+      else if (a.right > right) g.strip.scrollLeft += a.right - right;
     }
+    markCut(g);
+  }
+  // markCut says which edges of the strip cut a tab, for the fades.
+  function markCut(g) {
+    const max = g.strip.scrollWidth - g.strip.clientWidth;
+    g.strip.classList.toggle('cut-l', g.strip.scrollLeft > 1);
+    g.strip.classList.toggle('cut-r', max > 1 && g.strip.scrollLeft < max - 1);
+  }
+  // moreMenu lists every tab of the group under its "N ▾": a pick shows that tab.
+  function moreMenu(g, at) {
+    const names = gu.labels(g.tabs.map(t => t.path)), r = at.getBoundingClientRect();
+    menu(r.left, r.bottom + 2, g.tabs.map(t => {
+      const l = names.get(t.path), f = CB.files.peek(t.path);
+      return { label: `${t.kind === 'review' ? 'Changes: ' : ''}${(l && l.name) || fileName(t.path)}${l && l.hint ? '  ' + l.hint : ''}${f && f.dirty() ? '  ●' : ''}`, checked: t === g.active,
+        action: guard(() => { history(true); return show(g, t, { focus: true }).then(() => history(false)); }) };
+    }));
   }
 
   function tabHTML(g, t, label) {
@@ -383,13 +459,15 @@
     const ro = t.kind === 'file' && f && !f.writable;
     const cls = ['eg-tab', t === g.active && 'active', t.preview && 'preview', t.pinned && 'pinned', dirty && 'dirty', t.kind === 'review' && 'review',
       errorCounts.get(t.path) > 0 && 'err', gone && 'gone', ro && 'ro'].filter(Boolean).join(' ');
-    const chg = changeCls(t.path);
+    const chg = changeCls(t.path), mark = chg && typeof apputil !== 'undefined' ? apputil.changeMark(chg) : '';
     const s = appState(), base = s && s.changes && s.changes.base;
     const title = [t.path, t.kind === 'review' && `Changes against ${base || 'the base'}`, dirty && 'Unsaved changes', gone && 'Deleted on disk',
-      ro && (f.readOnlyReason ? 'Read-only: ' + f.readOnlyReason : 'Read-only'), t.preview && 'Preview tab: double-click to keep it open'].filter(Boolean).join('\n');
+      ro && (f.readOnlyReason ? 'Read-only: ' + f.readOnlyReason : 'Read-only'), mark && typeof apputil !== 'undefined' && apputil.changeTitle(chg), t.preview && 'Preview tab: the next file you click replaces it. Double-click it, or the row that opened it, to keep it open'].filter(Boolean).join('\n');
     const icon = t.kind === 'review' ? DIFF_ICON : typeof fileIcon === 'function' ? call(fileIcon, name) || '' : '';
+    const agent = t.kind === 'file' && CB.crew && CB.crew.agentMark ? CB.crew.agentMark(t.path) : '';
     return `<div class="${cls}" data-k="${esc(t.key)}" title="${esc(title)}">${icon}<span class="eg-tab-name${chg ? ' ' + esc(chg) : ''}">`
-      + `${t.kind === 'review' ? '<span class="eg-tab-kind">Commit:</span> ' : ''}${esc(name)}</span>${ro ? LOCK_ICON : ''}${hint ? `<span class="eg-tab-hint">${esc(hint)}</span>` : ''}`
+      + `${t.kind === 'review' ? '<span class="eg-tab-kind">Changes:</span> ' : ''}${esc(name)}</span>${mark ? `<span class="eg-tab-mk" aria-hidden="true">${esc(mark)}</span>` : ''}${ro ? LOCK_ICON : ''}${hint ? `<span class="eg-tab-hint">${esc(hint)}</span>` : ''}`
+      + `${agent ? `<span class="eg-tab-agent" data-agent="${agent}">agent ${agent}</span>` : ''}`
       + `<span class="eg-tab-x" title="${t.pinned ? 'Unpin' : 'Close (Alt+W)'}"></span></div>`;
   }
 
@@ -453,7 +531,7 @@
         if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < DRAG_PX) return;
         ghost = document.createElement('div');
         ghost.className = 'eg-ghost';
-        ghost.textContent = (t.kind === 'review' ? 'Commit: ' : '') + fileName(t.path);
+        ghost.textContent = (t.kind === 'review' ? 'Changes: ' : '') + fileName(t.path);
         document.body.appendChild(ghost);
         document.body.classList.add('eg-dragging');
       }
@@ -615,7 +693,7 @@
     if (t.kind === 'review') return showReview(g, t, opts);
     const have = fileOf(t);
     if (have) return Promise.resolve(attach(g, t, have, opts));
-    g.el.classList.add('eg-loading');
+    loadBar(g, true);
     // the focus goes to the file once it loaded only if the user left it where it was meanwhile (a
     // dialog or a terminal opened during a slow load keeps it)
     const from = document.activeElement;
@@ -624,15 +702,19 @@
       const still = document.activeElement === from || document.activeElement === document.body || g.el.contains(document.activeElement);
       return attach(g, t, f, still ? opts : { ...opts, focus: false });
     }, err => {
-      if (g.seq === seq) g.el.classList.remove('eg-loading');
+      if (g.seq === seq) loadBar(g, false);
       const next = failTab(g, t, err, opts);
       if (opts.chain) return next;
       throw err;
     });
   }
 
+  // loadBar is the editor's loading bar (load.js) on its stack: a file that lands within BAR.after
+  // shows nothing
+  function loadBar(g, on, opts) { CB.load.bar(g.stack, on, opts); }
+
   function attach(g, t, f, opts) {
-    g.el.classList.remove('eg-loading');
+    loadBar(g, false);
     if (!t.release) t.release = f.retain();
     t.file = f;
     for (const x of g.tabs) if (x.rvHost) x.rvHost.style.display = 'none';
@@ -645,9 +727,51 @@
     place(g.editor, opts);
     renderBanner(g);
     updateEmpty(g);
-    if (opts.focus) focusGroup(g);
+    renderBinary(g, f.binary ? f : null);
+    if (opts.focus) { if (f.binary) g.bin.focus({ preventScroll: true }); else focusGroup(g); }
     shown(g);
     return f;
+  }
+
+  // ---- a file that is no text: a picture shows as a picture (GET /api/raw, through <img>, so an
+  // SVG runs nothing), fit to the pane, a click or Enter switching to its real size and back, its
+  // pixels and size in the head; any other binary says what it is, with Reveal and Copy path.
+  function renderBinary(g, f) {
+    const key = f ? `${f.path}#${f.stamp || f.mtime || ''}` : '';
+    g.bin.classList.toggle('hidden', !f);
+    if (g.bin.dataset.k === key) return;
+    g.bin.dataset.k = key;
+    g.bin.textContent = '';
+    if (!f) return;
+    const v = editorutil.binaryView(f.path, f.size), name = fileName(f.path);
+    if (v.kind === 'image') {
+      g.bin.innerHTML = `<div class="eg-bin-head"><b>${esc(name)}</b><span class="eg-bin-dim"></span><span>${esc(v.size)}</span><span class="eg-bin-sp"></span><button type="button" class="eg-bin-zoom" data-bin="zoom" title="Click the picture, or Enter: its real size and back">Fit</button></div>`
+        + '<div class="eg-bin-body fit"><img class="eg-img" alt="" draggable="false"></div>';
+      const img = g.bin.querySelector('img');
+      img.alt = name;
+      img.addEventListener('load', () => { const d = g.bin.querySelector('.eg-bin-dim'); if (d) d.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`; });
+      img.addEventListener('error', () => { if (g.bin.dataset.k === key) binaryState(g, f, { ...v, what: `${v.what} that cannot be shown` }); });
+      img.src = editorutil.rawURL(f.pid || P.pid, f.path, f.stamp || f.mtime);
+    } else binaryState(g, f, v);
+  }
+  function binaryState(g, f, v) {
+    const A = CB.actions || {};
+    g.bin.innerHTML = `<div class="eg-bin-state"><b>${esc(fileName(f.path))}</b><p>${esc(v.what)} · ${esc(v.size)}</p><p class="eg-bin-why">It is not text, so the editor does not show it.</p><div class="eg-bin-btns">`
+      + `${A.canReveal && A.revealFile ? `<button type="button" class="btn" data-bin="reveal">Reveal in ${esc(A.fileManager === 'Finder' ? 'Finder' : 'file manager')}</button>` : ''}<button type="button" class="btn" data-bin="copy">Copy path</button></div></div>`;
+  }
+  function zoomImage(g) {
+    const body = g.bin.querySelector('.eg-bin-body'), b = g.bin.querySelector('.eg-bin-zoom');
+    if (!body) return;
+    const fit = body.classList.toggle('fit');
+    if (b) b.textContent = fit ? 'Fit' : '100%';
+  }
+  function onBinClick(g, e) {
+    const b = e.target.closest('[data-bin]'), t = g.active, A = CB.actions || {};
+    if (!t) return;
+    setActive(g);
+    if (e.target.closest('.eg-img') || (b && b.dataset.bin === 'zoom')) zoomImage(g);
+    else if (b && b.dataset.bin === 'reveal') A.revealFile(t.path);
+    else if (b && b.dataset.bin === 'copy' && A.copyText) A.copyText(t.path, 'path');
   }
 
   function shown(g) {
@@ -662,7 +786,7 @@
   function failTab(g, t, err, opts) {
     if (!alive(g, t)) return null;
     if (opts.failed) opts.failed.push(t.path);
-    else notify(`Cannot open ${fileName(t.path)}: ${(err && err.message) || err}`);
+    else notify(gu.openFailText(t.path, projectRoot(), err));
     if (typeof projectGone === 'function') call(projectGone, err);
     const wasActive = g.active === t, keys = g.tabs.map(x => x.key);
     // the editor may still show the tab before this one: back to it then
@@ -686,8 +810,9 @@
     g.editor.setModel(null);
     for (const x of g.tabs) if (x.rvHost) x.rvHost.style.display = 'none';
     g.host.style.display = '';
+    renderBinary(g, null);
     renderBanner(g);
-    g.el.classList.remove('eg-loading');
+    loadBar(g, false);
     applyAside(g);
     updateEmpty(g);
     renderTabs(g);
@@ -734,8 +859,9 @@
       const next = failTab(g, t, new Error('the review view is not loaded'), opts);
       return opts.chain ? Promise.resolve(next) : Promise.reject(new Error('the review view is not loaded'));
     }
-    g.el.classList.remove('eg-loading');
+    loadBar(g, false);
     g.host.style.display = 'none';
+    renderBinary(g, null);
     renderBanner(g);
     for (const x of g.tabs) if (x.rvHost) x.rvHost.style.display = x === t ? '' : 'none';
     applyAside(g);
@@ -1100,11 +1226,8 @@
 
   // ---------------------------------------------------------------- the tab context menu
 
-  // menu shows items with CB.menu (ctxmenu.js) when it is loaded, else with the small menu below.
-  function menu(x, y, items) {
-    if (CB.menu && typeof CB.menu.open === 'function') return CB.menu.open(x, y, items);
-    return fallbackMenu(x, y, items);
-  }
+  // menu shows items at the pointer with CB.menu, the one menu component (ctxmenu.js).
+  const menu = (x, y, items) => CB.menu.open(x, y, items);
 
   const guard = fn => () => Promise.resolve().then(fn).catch(err => notify(err.message || String(err)));
 
@@ -1115,26 +1238,26 @@
     const many = P.groups.size > 1, single = g.tabs.length < 2;
     return menu(x, y, [
       { label: 'Close', kbd: 'Alt+W', action: guard(() => closeTabs(g.id, [t.key], { focus: true })) },
-      { label: 'Close Other Tabs', disabled: !set('others').length, action: close('others') },
-      { label: 'Close All Tabs', action: close('all') },
-      { label: 'Close Unmodified Tabs', disabled: !set('unmodified').length, action: close('unmodified') },
-      { label: 'Close Tabs to the Left', disabled: !set('left').length, action: close('left') },
-      { label: 'Close Tabs to the Right', disabled: !set('right').length, action: close('right') },
-      { label: 'Close All but Pinned', hidden: !pinned.size, action: close('allButPinned') },
+      { label: 'Close other tabs', disabled: !set('others').length, action: close('others') },
+      { label: 'Close all tabs', action: close('all') },
+      { label: 'Close unmodified tabs', disabled: !set('unmodified').length, action: close('unmodified') },
+      { label: 'Close tabs to the left', disabled: !set('left').length, action: close('left') },
+      { label: 'Close tabs to the right', disabled: !set('right').length, action: close('right') },
+      { label: 'Close all but pinned', hidden: !pinned.size, action: close('allButPinned') },
       '-',
-      { label: 'Copy Path/Reference…', items: copyItems(g, t) },
+      { label: 'Copy path/reference', items: copyItems(g, t) },
       '-',
-      { label: 'Split Right', action: guard(() => split(g.id, 'right', { key: t.key })) },
-      { label: 'Split and Move Right', disabled: single, action: guard(() => split(g.id, 'right', { key: t.key, move: true })) },
-      { label: 'Split Down', action: guard(() => split(g.id, 'down', { key: t.key })) },
-      { label: 'Split and Move Down', disabled: single, action: guard(() => split(g.id, 'down', { key: t.key, move: true })) },
-      { label: 'Move to Opposite Group', hidden: !many, action: guard(() => moveTabTo(g, t, opposite(g))) },
+      { label: 'Split right', action: guard(() => split(g.id, 'right', { key: t.key })) },
+      { label: 'Split and move right', disabled: single, action: guard(() => split(g.id, 'right', { key: t.key, move: true })) },
+      { label: 'Split down', action: guard(() => split(g.id, 'down', { key: t.key })) },
+      { label: 'Split and move down', disabled: single, action: guard(() => split(g.id, 'down', { key: t.key, move: true })) },
+      { label: 'Move to opposite group', hidden: !many, action: guard(() => moveTabTo(g, t, opposite(g))) },
       { label: 'Unsplit', hidden: !many, action: guard(() => unsplit(g)) },
       '-',
-      { label: t.pinned ? 'Unpin Tab' : 'Pin Tab', action: guard(() => pin(t)) },
-      { label: 'Keep Tab Open', hidden: !t.preview, action: guard(() => keep(t)) },
-      { label: 'Reopen Closed Tab', kbd: 'Alt+Shift+T', disabled: !closed.length, action: guard(reopenClosed) },
-      { label: 'Select in Project View', kbd: 'Alt+F1', hidden: typeof locateInTree !== 'function', action: guard(() => Promise.resolve(alive(g, t) ? show(g, t, { focus: false }) : null).then(() => locateInTree())) },
+      { label: t.pinned ? 'Unpin tab' : 'Pin tab', action: guard(() => pin(t)) },
+      { label: 'Keep tab open', hidden: !t.preview, action: guard(() => keep(t)) },
+      { label: 'Reopen closed tab', kbd: 'Alt+Shift+T', disabled: !closed.length, action: guard(reopenClosed) },
+      { label: 'Select in Project view', kbd: 'Alt+F1', hidden: typeof locateInTree !== 'function', action: guard(() => Promise.resolve(alive(g, t) ? show(g, t, { focus: false }) : null).then(() => locateInTree())) },
     ]);
   }
 
@@ -1149,8 +1272,10 @@
     return [a, b, !cur.empty];
   }
 
+  function projectOf() { const s = appState(); return s && Array.isArray(s.projects) ? s.projects.find(x => x.id === (P.pid || s.pid)) : null; }
+  const projectRoot = () => (projectOf() || {}).path || '';
   function relPath(path) {
-    const s = appState(), p = s && Array.isArray(s.projects) ? s.projects.find(x => x.id === (P.pid || s.pid)) : null;
+    const p = projectOf();
     if (p) return gu.relTo(path, p.path);
     const f = CB.files.peek(path);
     return f && f.rel ? f.rel : path;
@@ -1165,14 +1290,14 @@
   function copyItems(g, t) {
     const path = t.path, rel = relPath(path);
     return [
-      { label: 'Absolute Path', action: guard(() => copyText(path, path)) },
-      { label: 'Path from Workspace Root', action: guard(() => copyText(rel, rel)) },
-      { label: 'Path from Repository Root', action: guard(async () => { const r = await remote(path); return copyText(r.rel, r.rel); }) },
-      { label: 'File Name', action: guard(() => copyText(fileName(path), fileName(path))) },
-      { label: 'Path:Line', action: guard(() => { const [a, b] = tabSpan(g, t), s = `${rel}:${gu.spanText(a, b)}`; return copyText(s, s); }) },
+      { label: 'Absolute path', action: guard(() => copyText(path, path)) },
+      { label: 'Path from workspace root', action: guard(() => copyText(rel, rel)) },
+      { label: 'Path from repository root', action: guard(async () => { const r = await remote(path); return copyText(r.rel, r.rel); }) },
+      { label: 'File name', action: guard(() => copyText(fileName(path), fileName(path))) },
+      { label: 'Path:line', action: guard(() => { const [a, b] = tabSpan(g, t), s = `${rel}:${gu.spanText(a, b)}`; return copyText(s, s); }) },
       '-',
-      { label: 'Workbench Link', action: guard(() => { const [a, b, sel] = tabSpan(g, t); return copyText(gu.deepLink(location.origin + location.pathname, pidOf(), path, a, b, sel), `the link to ${fileName(path)}:${gu.spanText(a, b)}`); }) },
-      { label: 'GitHub Link', action: guard(async () => {
+      { label: 'Workbench link', action: guard(() => { const [a, b, sel] = tabSpan(g, t); return copyText(gu.deepLink(location.origin + location.pathname, pidOf(), path, a, b, sel), `the link to ${fileName(path)}:${gu.spanText(a, b)}`); }) },
+      { label: 'GitHub link', action: guard(async () => {
         const r = await remote(path);
         if (!r.blob) throw new Error(`${fileName(path)}'s repository is not on GitHub`);
         const [a, b] = tabSpan(g, t);
@@ -1180,91 +1305,6 @@
         return copyText(gu.githubLink(r.blob, path, a, b), 'the GitHub link' + (notes.length ? ` (${notes.join('; ')})` : ''));
       }) },
     ];
-  }
-
-  // ---- fallback menu, for when ctxmenu.js (CB.menu) is not loaded: items {label, kbd, disabled,
-  // hidden, action, items} or '-', submenus, keyboard navigation, no focus taken.
-
-  const FM = { levels: [], onKey: null, onDown: null };
-  const shownItems = items => {
-    const out = items.filter(it => it === '-' || (it && !it.hidden));
-    return out.filter((it, i) => it !== '-' || (i > 0 && i < out.length - 1 && out[i - 1] !== '-'));
-  };
-
-  function fallbackMenu(x, y, items) {
-    closeFallbackMenu();
-    FM.onKey = e => fmKey(e);
-    FM.onDown = e => { if (!(e.target.closest && e.target.closest('.cb-gm'))) closeFallbackMenu(); };
-    addEventListener('keydown', FM.onKey, true);
-    addEventListener('mousedown', FM.onDown, true);
-    fmLevel(shownItems(items), x, y, null);
-  }
-
-  function closeFallbackMenu() {
-    for (const l of FM.levels) l.el.remove();
-    FM.levels = [];
-    if (FM.onKey) { removeEventListener('keydown', FM.onKey, true); removeEventListener('mousedown', FM.onDown, true); FM.onKey = FM.onDown = null; }
-  }
-
-  function fmLevel(items, x, y, parent) {
-    const el = document.createElement('div');
-    el.className = 'cb-gm';
-    el.setAttribute('role', 'menu');
-    el.innerHTML = items.map((it, i) => (it === '-' ? '<div class="cb-gm-sep"></div>'
-      : `<div class="cb-gm-i${it.disabled ? ' disabled' : ''}" data-i="${i}" role="menuitem"><span class="cb-gm-l">${esc(it.label)}</span>${it.kbd ? `<span class="cb-gm-k">${esc(it.kbd)}</span>` : ''}${it.items ? '<span class="cb-gm-a"></span>' : ''}</div>`)).join('');
-    document.body.appendChild(el);
-    const w = el.offsetWidth, h = el.offsetHeight;
-    if (parent) { x = parent.right + w > innerWidth - 4 ? parent.left - w + 2 : parent.right - 2; y = parent.top - 6; }
-    el.style.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + 'px';
-    el.style.top = Math.max(4, Math.min(y, innerHeight - h - 4)) + 'px';
-    const level = { el, items, on: -1 };
-    FM.levels.push(level);
-    el.addEventListener('mousedown', e => e.preventDefault()); // keep the editor's focus and selection
-    el.addEventListener('mousemove', e => { const mi = e.target.closest('.cb-gm-i'); if (mi) fmHover(level, +mi.dataset.i); });
-    el.addEventListener('click', e => { const mi = e.target.closest('.cb-gm-i'); if (mi) fmChoose(level, +mi.dataset.i); });
-    return level;
-  }
-
-  function fmMark(level, i) {
-    level.on = i;
-    level.el.querySelectorAll('.cb-gm-i').forEach(m => m.classList.toggle('on', +m.dataset.i === i));
-  }
-
-  function fmHover(level, i) {
-    const depth = FM.levels.indexOf(level), it = level.items[i];
-    if (depth < 0 || (level.on === i && FM.levels.length === depth + 1 + (it.items && !it.disabled ? 1 : 0))) return;
-    while (FM.levels.length > depth + 1) FM.levels.pop().el.remove();
-    fmMark(level, i);
-    if (it.items && !it.disabled) fmLevel(shownItems(it.items), 0, 0, level.el.querySelector(`.cb-gm-i[data-i="${i}"]`).getBoundingClientRect());
-  }
-
-  function fmChoose(level, i) {
-    const it = level.items[i];
-    if (!it || it === '-' || it.disabled) return;
-    if (it.items) { fmHover(level, i); fmStep(FM.levels[FM.levels.length - 1], 1); return; }
-    closeFallbackMenu();
-    if (typeof it.action === 'function') Promise.resolve().then(() => it.action()).catch(err => notify(err.message || String(err)));
-  }
-
-  function fmStep(level, dir) {
-    const n = level.items.length;
-    for (let k = 1, i = level.on; k <= n; k++) {
-      i = (i + dir + n) % n;
-      const it = level.items[i];
-      if (it !== '-' && !it.disabled) { fmMark(level, i); return; }
-    }
-  }
-
-  function fmKey(e) {
-    const level = FM.levels[FM.levels.length - 1];
-    if (!level) return;
-    const k = e.key;
-    if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Enter', 'Escape', 'Tab', 'Home', 'End'].includes(k)) { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(k)) closeFallbackMenu(); return; }
-    e.preventDefault();
-    e.stopPropagation();
-    if (k === 'ArrowDown' || k === 'Tab') fmStep(level, 1);
-    else if (k === 'ArrowUp') fmStep(level, -1);
-    else if (k === 'Home') { level.on = -1; fmStep(level, 1); } else if (k === 'End') { level.on = 0; fmStep(level, -1); } else if (k === 'ArrowRight') { const it = level.items[level.on]; if (it && it.items) fmChoose(level, level.on); } else if (k === 'ArrowLeft' || k === 'Escape') { if (FM.levels.length > 1) FM.levels.pop().el.remove(); else closeFallbackMenu(); } else if (k === 'Enter') fmChoose(level, level.on);
   }
 
   // ---------------------------------------------------------------- persistence (per project)
@@ -1415,7 +1455,7 @@
     left = left.filter(d => !CB.files.peek(d.path));
     if (!left.length) { setNotice(null); return; }
     const what = left.length === 1 ? fileName(left[0].path) : `${left.length} files`;
-    if (!(await CB.confirm({ title: `Discard the unsaved changes of ${what}?`, text: 'They cannot be brought back.', ok: 'Discard', danger: true }))) return;
+    if (!(await CB.confirm({ title: `Discard the unsaved changes of ${what}?`, text: 'They cannot be brought back.', ok: 'Discard changes', danger: true, icon: 'diff' }))) return;
     if (P.pid !== pid) return;
     left = left.filter(d => !CB.files.peek(d.path));
     setNotice(null);
@@ -1461,6 +1501,7 @@
     if (had !== d.errors > 0) renderPath(d.path);
   });
   CB.on('changes', renderAllSoon);
+  CB.on('crew-activity', renderAllSoon);
   // A model went away under a tab (another module disposed it): the tab loads it again when shown.
   CB.on('file-disposed', d => {
     for (const g of P.groups.values()) for (const t of g.tabs) {
@@ -1473,10 +1514,13 @@
   addEventListener('pagehide', () => persist());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persist(); });
 
-  // Alt+W closes the active tab, in editors too (Cmd+W belongs to the browser). Not in terminals,
-  // dialogs, the dashboard, or fields that type text, Monaco's find and rename boxes included.
-  function closeKey(e) {
-    if (e.code !== 'KeyW' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !P.ready) return false;
+  // Alt+W closes the active tab, in editors too (Cmd+W belongs to the browser), and Alt+Shift+T opens
+  // the tab closed last again, as the tab menu says, wherever the focus is (Z7-23). Neither in
+  // terminals, dialogs, the dashboard, or fields that type text, Monaco's find and rename boxes included.
+  const closeKey = e => tabChord(e, 'KeyW', false);
+  const reopenKey = e => tabChord(e, 'KeyT', true);
+  function tabChord(e, code, shift) {
+    if (e.code !== code || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey !== shift || !P.ready) return false;
     const el = e.target;
     if (document.querySelector('.modal') || (typeof dashShown === 'function' && call(dashShown))) return false;
     if (!el || !el.closest) return true;
@@ -1484,7 +1528,7 @@
     if (el.closest('input, textarea, select, [contenteditable="true"]') && !(CB.editor && CB.editor.keyScope(el))) return false;
     return true;
   }
-  if (Array.isArray(CB.chords)) CB.chords.push({ match: closeKey, run: () => { closeActive(); } });
+  if (Array.isArray(CB.chords)) CB.chords.push({ match: closeKey, run: () => { closeActive(); } }, { match: reopenKey, run: () => { reopenClosed(); } });
 
   // Editor actions: in every group's F1 palette, with their keys while an editor's text has focus,
   // not its find or rename box, the Go to Line box or the palette, which keep their keys.
@@ -1492,12 +1536,12 @@
     const K = monaco.KeyMod, C = monaco.KeyCode;
     const act = (id, label, run, keybindings) => CB.editor.addAction({ id, label, keybindings, keybindingContext: 'editorTextFocus',
       run: ed => { const g = groupOfEditor(ed) || activeGroup(); return g ? run(g) : undefined; } });
-    act('cb.closeTab', 'Close Tab', g => (g.active ? closeTabs(g.id, [g.active.key], { focus: true }) : undefined), [K.Alt | C.KeyW]);
-    act('cb.reopenClosedTab', 'Reopen Closed Tab', () => reopenClosed(), [K.Alt | K.Shift | C.KeyT]);
-    act('cb.splitRight', 'Split Right', g => split(g.id, 'right'), [K.WinCtrl | C.Backslash]);
-    act('cb.splitDown', 'Split Down', g => split(g.id, 'down'), [K.WinCtrl | K.Shift | C.Backslash]);
-    act('cb.splitMoveRight', 'Split and Move Right', g => split(g.id, 'right', { move: true }));
-    act('cb.splitMoveDown', 'Split and Move Down', g => split(g.id, 'down', { move: true }));
+    act('cb.closeTab', 'Close tab', g => (g.active ? closeTabs(g.id, [g.active.key], { focus: true }) : undefined), [K.Alt | C.KeyW]);
+    act('cb.reopenClosedTab', 'Reopen closed tab', () => reopenClosed(), [K.Alt | K.Shift | C.KeyT]);
+    act('cb.splitRight', 'Split right', g => split(g.id, 'right'), [K.WinCtrl | C.Backslash]);
+    act('cb.splitDown', 'Split down', g => split(g.id, 'down'), [K.WinCtrl | K.Shift | C.Backslash]);
+    act('cb.splitMoveRight', 'Split and move right', g => split(g.id, 'right', { move: true }));
+    act('cb.splitMoveDown', 'Split and move down', g => split(g.id, 'down', { move: true }));
     act('cb.moveToOppositeGroup', 'Move Tab to Opposite Group', g => (g.active ? moveTabTo(g, g.active, opposite(g)) : undefined));
     act('cb.unsplit', 'Unsplit', g => unsplit(g));
     act('cb.nextGroup', 'Next Editor Group', () => focus('next'), [K.WinCtrl | K.Alt | C.Period]);
@@ -1524,7 +1568,7 @@
 
   function publicGroup(g) {
     if (!g) return null;
-    return { id: g.id, el: g.el, editor: g.editor, active: g.active ? g.active.path : null, activeKind: g.active ? g.active.kind : null,
+    return { id: g.id, el: g.el, editor: g.editor, tools: g.tools, active: g.active ? g.active.path : null, activeKind: g.active ? g.active.kind : null,
       tabs: g.tabs.map(t => ({ path: t.path, kind: t.kind, key: t.key, pinned: t.pinned, preview: t.preview, dirty: isDirty(t) })) };
   }
 
@@ -1542,6 +1586,8 @@
     activeEditor: () => activeEditorOf(activeGroup()),
     list: () => ordered().map(publicGroup),
     open,
+    // keepActive keeps the active tab open when it is a preview: a double click on the row that opened it
+    keepActive: () => { const g = activeGroup(); if (g && g.active) keep(g.active); },
     closeTabs,
     closeActive,
     split,
@@ -1558,6 +1604,7 @@
     keep: (path, kind = 'review') => { for (const t of allTabs()) if (t.path === path && t.kind === kind) keep(t); },
     pin: (groupId, path, on, kind = 'file') => { const g = P.groups.get(groupId), t = g && tabOf(g, gu.tabKey(path, kind)); if (t) pin(t, on == null ? !t.pinned : !!on); },
     reopenClosed,
+    closedCount: () => closed.length,
     layout: layoutAll,
     aside,
     tabMenu: (groupId, path, x, y, kind = 'file') => { const g = P.groups.get(groupId), t = g && tabOf(g, gu.tabKey(path, kind)); return t ? tabMenu(g, t, x, y) : undefined; },

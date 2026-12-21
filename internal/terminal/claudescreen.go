@@ -173,7 +173,7 @@ func startsWithAny(line, chars string) bool {
 
 // StaleStatus reports a registry entry saying busy or waiting that Claude last rewrote over
 // registryStale ago, of a claude whose transcript (read only then) shows a later turn ended for good
-// with no workflow or agent left running: Claude rewrites the status as a turn ends, so the entry
+// with no workflow, agent or teammate left running: Claude rewrites the status as a turn ends, so the entry
 // outlived what it said. A turn's end that leaves work running, or its Stop hooks, keeps a claude
 // busy. An entry without a time, or of a claude without a transcript, is never stale.
 func StaleStatus(p *ledger.ClaudeProc, now time.Time, transcript func() *board.TranscriptInfo) bool {
@@ -182,7 +182,7 @@ func StaleStatus(p *ledger.ClaudeProc, now time.Time, transcript func() *board.T
 		return false
 	}
 	ti := transcript()
-	return ti != nil && ti.Closed && ti.PendingWorkflows == 0 && ti.PendingAgents == 0 && timex.ParseRFC3339(ti.TurnAt).After(at)
+	return ti != nil && ti.Closed && ti.PendingWorkflows == 0 && ti.PendingAgents == 0 && ti.PendingTeammates == 0 && timex.ParseRFC3339(ti.TurnAt).After(at)
 }
 
 // OwnPane reports whether a live claude runs in a pane by the strongest evidence: the tmux field of

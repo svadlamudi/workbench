@@ -80,6 +80,7 @@ type turnEntry struct {
 	msgID     string
 	stop      string
 	text      string // the first text, cut to a snippet
+	body      string // an assistant entry's texts, whole (textx.TextBody)
 	tools     []toolCall
 	results   []string // the tool_use ids a user entry answers
 	workflows int
@@ -101,14 +102,18 @@ type transcriptState struct {
 	prs            []string
 	entries        []turnEntry // the last transcriptKeep conversational entries, oldest first
 	info           *board.TranscriptInfo
+	side           bool // a team member's transcript, whose lines are all sidechain lines
 }
 
 // Transcripts follows transcript files by path and finds them by session id. A file is read from the
 // end once; later reads parse only what was appended, so a busy session costs a small read per poll.
 type Transcripts struct {
-	files map[string]*transcriptState
-	used  map[string]bool
-	index TranscriptIndex
+	files    map[string]*transcriptState
+	used     map[string]bool
+	metas    map[string]metaEntry // team members' meta files (team.go)
+	usedMeta map[string]bool
+	index    TranscriptIndex
+	Now      func() time.Time // the clock a team's staleness is read by; nil is time.Now
 }
 
 // Begin starts a build: it brings the id index up to date.
@@ -116,7 +121,7 @@ func (c *Transcripts) Begin(projectsDir string) {
 	if c.files == nil {
 		c.files = map[string]*transcriptState{}
 	}
-	c.used = map[string]bool{}
+	c.used, c.usedMeta = map[string]bool{}, map[string]bool{}
 	c.index.Refresh(projectsDir)
 }
 
@@ -127,15 +132,45 @@ func (c *Transcripts) End() {
 			delete(c.files, path)
 		}
 	}
+	for path := range c.metas {
+		if !c.usedMeta[path] {
+			delete(c.metas, path)
+		}
+	}
 }
 
 // Path returns the transcript of a session id, or "".
 func (c *Transcripts) Path(id string) string { return c.index.ByID[id] }
 
-// Info returns the transcript's summary, or nil when the file cannot be read.
+// Info returns the transcript's summary, or nil when the file cannot be read. A turn ended while the
+// session's teammates still work (team.go) says so: PendingTeammates, Teammates and the background
+// agents among PendingAgents; a teammate asking the user a question of its own leaves the turn the
+// user's.
 func (c *Transcripts) Info(path string) *board.TranscriptInfo {
+	ti := c.read(path, false)
+	if ti == nil || ti.Turn != TurnEnded {
+		return ti
+	}
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	team := c.team(path, now())
+	if team.Asking || len(team.Teammates) == 0 && team.Agents <= ti.PendingAgents {
+		return ti
+	}
+	cp := *ti
+	cp.PendingTeammates, cp.Teammates, cp.PendingAgents = len(team.Teammates), team.Teammates, max(ti.PendingAgents, team.Agents)
+	return &cp
+}
+
+// read follows a transcript: a session's, or with side a team member's.
+func (c *Transcripts) read(path string, side bool) *board.TranscriptInfo {
 	if path == "" {
 		return nil
+	}
+	if c.used == nil {
+		c.used = map[string]bool{}
 	}
 	c.used[path] = true
 	fi, err := os.Stat(path)
@@ -158,7 +193,10 @@ func (c *Transcripts) Info(path string) *board.TranscriptInfo {
 	if st != nil && os.SameFile(st.fi, fi) && fi.Size() > st.fi.Size() && fi.Size()-st.size <= TranscriptMaxTail {
 		st.follow(f, fi.Size())
 	} else {
-		st = ReadTail(f, fi.Size())
+		st = readTail(f, fi.Size(), side)
+		if c.files == nil {
+			c.files = map[string]*transcriptState{}
+		}
 		c.files[path] = st
 	}
 	st.fi = fi
@@ -169,13 +207,15 @@ func (c *Transcripts) Info(path string) *board.TranscriptInfo {
 // ReadTail reads a transcript from the end, widening the window until it holds transcriptWant
 // conversational entries and a title, within the limits. One line can be megabytes (a tool result
 // with a screenshot), so a fixed window can hold no entry at all.
-func ReadTail(f *os.File, size int64) *transcriptState {
+func ReadTail(f *os.File, size int64) *transcriptState { return readTail(f, size, false) }
+
+func readTail(f *os.File, size int64, side bool) *transcriptState {
 	for win := int64(transcriptWindow); ; win = min(win*4, TranscriptMaxTail) {
 		off := max(size-win, 0)
 		buf := make([]byte, size-off)
 		n, _ := f.ReadAt(buf, off)
 		buf = buf[:n]
-		st := &transcriptState{size: off}
+		st := &transcriptState{size: off, side: side}
 		if off > 0 { // the window starts inside a line
 			i := bytes.IndexByte(buf, '\n')
 			if i < 0 {
@@ -186,7 +226,7 @@ func ReadTail(f *os.File, size int64) *transcriptState {
 			}
 		}
 		st.consume(buf)
-		if off == 0 || win >= TranscriptMaxTail || st.seen >= transcriptWant && (st.title != "" || win >= transcriptTitle) {
+		if off == 0 || win >= TranscriptMaxTail || st.seen >= transcriptWant && (st.title != "" || side || win >= transcriptTitle) {
 			return st
 		}
 	}
@@ -213,13 +253,13 @@ func (st *transcriptState) consume(buf []byte) {
 }
 
 // add folds in one line. Lines that do not parse (a future format, a torn write) are skipped, and so
-// are subagent (sidechain) entries.
+// are subagent (sidechain) entries in a session's transcript; a team member's has only those.
 func (st *transcriptState) add(line []byte) {
 	if len(bytes.TrimSpace(line)) == 0 {
 		return
 	}
 	l, err := httpx.DecodeLoose[transcriptLine](line)
-	if err != nil || l.IsSidechain {
+	if err != nil || l.IsSidechain != st.side {
 		return
 	}
 	if l.RuntimeID != "" {
@@ -272,6 +312,9 @@ func entryOf(l transcriptLine) turnEntry {
 	var text string
 	if json.Unmarshal(l.Message.Content, &text) == nil {
 		e.text = textx.TextSnippet(text)
+		if l.Type == "assistant" {
+			e.body = textx.TextBody(text)
+		}
 		return e
 	}
 	var blocks []contentBlock
@@ -281,6 +324,9 @@ func entryOf(l transcriptLine) turnEntry {
 		case "text":
 			if e.text == "" {
 				e.text = textx.TextSnippet(b.Text)
+			}
+			if l.Type == "assistant" && strings.TrimSpace(b.Text) != "" {
+				e.body = textx.TextBody(strings.TrimSpace(e.body + "\n\n" + b.Text))
 			}
 		case "tool_use":
 			e.tools = append(e.tools, toolCall{b.ID, b.Name})
@@ -297,7 +343,7 @@ func (st *transcriptState) summarize(path string, mtime time.Time) *board.Transc
 		Path: path, MTime: timex.RFC3339(mtime), TranscriptID: strings.TrimSuffix(filepath.Base(path), ".jsonl"),
 		RuntimeID: st.runtimeID, CWD: st.Cwd, Title: cmp.Or(st.title, st.summary), LastPrompt: st.lastPrompt,
 		PermissionMode: st.permissionMode, PRs: slices.Clone(st.prs), Turn: t.turn, TurnAt: cmp.Or(timex.RFC3339(timex.ParseRFC3339(t.at)), t.at),
-		PendingTool: t.tool, PendingWorkflows: t.workflows, PendingAgents: t.agents, LastText: t.text,
+		PendingTool: t.tool, PendingWorkflows: t.workflows, PendingAgents: t.agents, LastText: t.text, LastMessage: t.body,
 		Mtime: mtime, Closed: t.closed,
 	}
 }
@@ -305,6 +351,7 @@ func (st *transcriptState) summarize(path string, mtime time.Time) *board.Transc
 // turnState is where the last turn stands.
 type turnState struct {
 	turn, at, tool, text string
+	body                 string
 	workflows, agents    int
 	closed               bool
 }
@@ -326,7 +373,7 @@ func analyzeTurn(es []turnEntry) turnState {
 		case "":
 			t.turn = TurnResponding
 		default:
-			t.turn, t.text = TurnEnded, lastText(es)
+			t.turn, t.text, t.body = TurnEnded, lastText(es), lastMessage(es)
 		}
 	case "user":
 		if strings.HasPrefix(last.text, "[Request interrupted by user") {
@@ -347,7 +394,7 @@ func analyzeTurn(es []turnEntry) turnState {
 			}
 		}
 	default: // a turn-ending system entry
-		t.turn, t.text = TurnEnded, lastText(es)
+		t.turn, t.text, t.body = TurnEnded, lastText(es), lastMessage(es)
 		for i := len(es) - 1; i >= 0 && es[i].kind != "user" && es[i].kind != "assistant"; i-- {
 			if es[i].kind == "turn_duration" {
 				t.workflows, t.agents, t.closed = es[i].workflows, es[i].agents, true
@@ -396,6 +443,24 @@ func lastText(es []turnEntry) string {
 		if es[i].kind == "assistant" && es[i].text != "" {
 			return es[i].text
 		}
+	}
+	return ""
+}
+
+// lastMessage is the latest assistant message whole: the texts of its entries (Claude writes one
+// entry per content block, sharing the message id), in order, cut only past textx.BodyLen.
+func lastMessage(es []turnEntry) string {
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].kind != "assistant" || es[i].body == "" {
+			continue
+		}
+		parts := []string{es[i].body}
+		for j := i - 1; j >= 0 && es[j].kind == "assistant" && es[j].msgID != "" && es[j].msgID == es[i].msgID; j-- {
+			if es[j].body != "" {
+				parts = append([]string{es[j].body}, parts...)
+			}
+		}
+		return textx.TextBody(strings.Join(parts, "\n\n"))
 	}
 	return ""
 }

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the straight way to an ask, in a browser</title>
+<!-- The browser test of the straight way to an ask (direct.js; run.mjs runs it in headless Chrome):
+     web/index.html as the app ships it, on a stand-in server (directstub.js: ACME-12 handed off
+     for review, ACME-14's agent idle). directcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/directstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/directcases.js"></script>
+</body></html>

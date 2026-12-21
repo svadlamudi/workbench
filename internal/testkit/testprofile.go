@@ -25,13 +25,15 @@ const (
 	FakeHome = "/home/me"
 )
 
-// FixedHome makes HOME FakeHome, with no XDG folders and sh as SHELL, until the test ends, and
-// answers a temporary folder for the files of a config.
+// FixedHome makes HOME FakeHome, with no XDG folders (not the cache MainSharedCache gives a test
+// binary either) and sh as SHELL, until the test ends, and answers a temporary folder for the files
+// of a config.
 func FixedHome(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", FakeHome)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("SHELL", "/bin/sh")
 	return t.TempDir()
 }

@@ -28,12 +28,12 @@
   const style = document.createElement('style');
   style.id = 'cb-ask-style';
   style.textContent = `
-.cb-ask { position: fixed; z-index: 2500; width: min(520px, calc(100vw - 16px)); background: var(--popup-bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow) 55%, transparent); padding: 8px; display: flex; flex-direction: column; gap: 6px; font: 13px var(--ui-font); color: var(--text); }
-.cb-ask-head { color: var(--text-dim); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cb-ask { position: fixed; z-index: 2500; width: min(520px, calc(100vw - 16px)); background: var(--popup-bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow) 55%, transparent); padding: 8px; display: flex; flex-direction: column; gap: 6px; font: var(--fs-base, 13px) var(--ui-font); color: var(--text); }
+.cb-ask-head { color: var(--text-dim); font-size: var(--fs-md, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cb-ask-head code { font-family: var(--code-font); color: var(--text); }
-.cb-ask-input { resize: vertical; min-height: 46px; max-height: 220px; background: var(--input-bg); color: var(--text); border: 1px solid var(--focus); border-radius: 4px; padding: 6px 8px; font: 13px var(--ui-font); outline: none; }
+.cb-ask-input { resize: vertical; min-height: 46px; max-height: 220px; background: var(--input-bg); color: var(--text); border: 1px solid var(--focus); border-radius: 4px; padding: 6px 8px; font: var(--fs-base, 13px) var(--ui-font); outline: none; }
 .cb-ask-foot { display: flex; align-items: center; gap: 6px; }
-.cb-ask-hint { flex: 1; color: var(--text-dimmer); font-size: 12px; }
+.cb-ask-hint { flex: 1; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }
 `;
   document.head.appendChild(style);
 
@@ -160,7 +160,7 @@
     if (!s) {
       if (offering.has(ws)) return null;
       offering.add(ws);
-      const start = await CB.confirm({ title: `No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}`, text: `Start one and send ${what} to it?`, ok: 'Start and Send' });
+      const start = await CB.confirm({ title: `No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}`, text: `Start one and send ${what} to it?`, ok: 'Start and Send', icon: 'bot' });
       offering.delete(ws);
       if (!start) return null;
       const name = await startClaude(ws);
@@ -193,7 +193,7 @@
       box.setAttribute('aria-label', 'Ask the walkthrough chat about the selection');
       box.innerHTML = `<div class="cb-ask-head">Ask about <code>${escHtml(`${info.rel}:${U.spanText(info.a, info.b)}`)}</code></div>` +
         '<div class="cb-ask-imgs" aria-label="Images that go with the question"></div>' +
-        '<textarea class="cb-ask-input" rows="2" spellcheck="false" placeholder="Your question (Enter asks, Shift+Enter starts a new line, Esc cancels; paste or drop images)"></textarea>' +
+        '<textarea class="cb-ask-input" aria-label="Your question" rows="2" spellcheck="false" placeholder="Your question (Enter asks, Shift+Enter starts a new line, Esc cancels; paste or drop images)"></textarea>' +
         '<div class="cb-ask-foot"><span class="cb-ask-hint">The walkthrough chat answers in its tab</span><button class="tbtn" data-act="cancel">Cancel</button><button class="tbtn primary" data-act="ask">Ask</button></div>';
       document.body.appendChild(box);
       const ta = box.querySelector('textarea'), askBtn = box.querySelector('[data-act="ask"]');
@@ -308,5 +308,11 @@
     return false;
   }
 
-  CB.claude = { send, sendChange, ask, target, label, sessions: () => sessions(true), available: () => !L.off };
+  // sendSelection sends the active editor's selection, as Mod+Alt+K does there.
+  const sendSelection = () => {
+    const ed = CB.groups && typeof CB.groups.activeEditor === 'function' ? CB.groups.activeEditor() : null;
+    if (!ed) { say('Open a file and select code first'); return null; }
+    return send(ed);
+  };
+  CB.claude = { send, sendSelection, sendChange, ask, target, label, sessions: () => sessions(true), available: () => !L.off };
 })();

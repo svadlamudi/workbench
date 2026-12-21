@@ -483,6 +483,20 @@ func ReviewLine(review string) string { return "Review effort: " + review }
 // research its plan takes.
 func PlanLine(plan string) string { return "Plan effort: " + plan }
 
+// ReposLine is the line of a ticket's first message that names the repos its workspace takes.
+func ReposLine(repos []string) string { return "Repos: " + strings.Join(repos, ", ") }
+
+// QAEnvLine is the line of a ticket's first message that says where it verifies: sandbox, its own
+// sandbox, or dev, the shared dev env through its queue.
+func QAEnvLine(env string) string { return "QA env: " + env }
+
+// StopAfterLine is the line of a ticket's first message that has its session stop after a step,
+// research for a start that only researches.
+func StopAfterLine(step string) string { return "Stop after: " + step }
+
+// MaxPassesLine is the line of a ticket's first message that caps its automatic review passes.
+func MaxPassesLine(n int) string { return "Max passes: " + strconv.Itoa(n) }
+
 // PlannerLine is the line of a ticket's first message that names who drafts its plan, a planner other
 // than the session, with the planner's effort when one is given.
 func PlannerLine(planner, effort string) string { return "Planner: " + PlannerValue(planner, effort) }
@@ -619,7 +633,9 @@ func FreshRoundNote(wb, key string, n int) string {
 	cmd := wb + " " + ReviewCmdName + " " + key
 	return note + "; `" + cmd + " --rounds` lists the rounds before this one and what came of each. Once this round is done, keep " +
 		"what came of it with the round, `" + cmd + " --round " + strconv.Itoa(n) + " --outcome <file>`, Markdown naming each comment " +
-		"and what you did about it. Then take this round:"
+		"and what you did about it, under a head of `---` lines at its top: `summary: <one line>`, a `check: <name> | pass or fail | <counts, " +
+		"or the failing test>` per test run, `qa: pass or fail | <verdict>` if QA ran, `commits: <first>..<last>`, then `---`. " +
+		"Then take this round:"
 }
 
 // DeferredReviewRound is the built-in round that hands its protocol to the Review rounds of the ticket
@@ -744,13 +760,19 @@ func (e opEnv) DraftsNote(space string, prs []reviewPRLine) string {
 		"repeat none of mine (no author) or of your own earlier ones (author " + ReviewCmdAuthor + "), and resolve each of yours the code now fixes, `" +
 		cmd + " --author " + ReviewCmdAuthor + " --resolve <id>,<id>`. Then write each verified finding and question not there yet to a JSON array in a " +
 		"new file under $TMPDIR, never in this space, as {\"file\": \"<PR folder>/<path in its repo>\", \"side\": \"new\", \"start\": <line>, " +
-		"\"end\": <last line>, \"body\": \"<comment>\"}, side \"old\" with the base's line for a removed line; the PR folders: " + textx.AndList(folders) + ". " +
+		"\"end\": <last line>, \"body\": \"<comment>\", \"severity\": \"<blocking, point, question or nit>\", \"triage\": \"<you, agent or fyi>\", " +
+		"\"reason\": \"<only for triage you: product call, reviewers disagree, plan conflict, customer copy, security, unproven, blocking or question>\"}, " +
+		"side \"old\" with the base's line for a removed line; the PR folders: " + textx.AndList(folders) + ". " +
+		"Triage you is a decision only I can make, agent a straightforward fix, fyi a note that need not go out; post the drafts of one PR together. " +
 		"A body is the comment exactly as it would go on GitHub, since I may post it as it is: short, simple words, never a long paragraph. " +
 		"A finding with a fix is markdown: a line \"sAI:\" (\"sAI: Blocking\" only where it blocks), then four sections, a blank line before " +
 		"each, every one a \"#### \" heading over a line or two of text: \"#### Perceived Problem\", what is wrong, said as likely rather than " +
 		"certain (\"Believe this…\", \"Think this…\"); \"#### Why\", what it breaks, for whom; \"#### How\", the scenario that causes it; " +
 		"\"#### Suggestion\", the fix asked as a question (\"Should we…?\", \"Should this…?\"), with a suggestion block when it is short. A small change of opinion is one line, \"sAI nit: …\", and a question one line, \"sAI Q: …\". Post them with `" + cmd + " --author " + ReviewCmdAuthor + " --comments <file>`; one refused posts none, so fix " +
-		"it and run that again. End with a short summary here: the verdict per pull request, how many drafts you left, and a " +
+		"it and run that again. Then suggest a verdict and a summary per pull request for me to start from: a JSON array in another new " +
+		"file under $TMPDIR of {\"url\": \"<PR URL>\", \"event\": \"<comment, approve or request_changes>\", \"body\": \"<the review's summary, " +
+		"short>\"}, kept with `" + cmd + " --author " + ReviewCmdAuthor + " --verdicts <file>`; it posts nothing. " +
+		"End with a short summary here: the verdict per pull request, how many drafts you left, and a " +
 		"coverage line: how the review ran (inline or which persona agents) and what you did not read or check, and why. Write nothing to GitHub or Jira."
 }
 
@@ -807,8 +829,10 @@ func (e opEnv) builtinTicket(brief, sessionID string) string {
 			"(one repo, a few files, no open question), ask me to approve the plan with AskUserQuestion before you change any code" +
 			When(cli != "", ", after `"+cli+" set "+key+" next \"gate: <the questions, comma-separated>\"`, and clear the gate with `"+cli+" set "+key+
 				" next \"\"` once I approve it") +
-			". An answer \"Read review round N first: <file>\" hands you that round's comments: handle them as step 7 says, then come back to your question.",
-		"3. " + space,
+			". An answer \"Read review round N first: <file>\" hands you that round's comments: handle them as step 7 says, then come back to your question. " +
+			"A line `" + StopAfterLine("research") + "` after these steps ends the session once the plan is written: say \"Stopped after research, as asked\" " +
+			"and stop before you ask me to approve it.",
+		"3. " + space + " A line `" + ReposLine([]string{"<repo>", "<repo>"}) + "` after these steps names the repos to start with.",
 		"4. " + When(cli != "", "Run `"+cli+" set "+key+" status implementing`, then implement") + When(cli == "", "Implement") +
 			": a failing test first where the change allows it, then the change, then each repo's own build, linters and tests. Read your diff before you go on. " +
 			"A line `" + ReviewLine("<light, medium, high or max>") + "` after these steps says how thoroughly to review the change before you hand it off; " +

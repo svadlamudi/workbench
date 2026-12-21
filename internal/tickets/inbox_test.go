@@ -17,6 +17,7 @@ import (
 // gh runs in one of the ticket routes' PR slots, so that the drawer and the inbox never run more
 // than prWorkers gh calls together.
 func TestInboxRunsGHInTheTicketRoutesSlots(t *testing.T) {
+	t.Parallel()
 	s := server.ServerWith(&configpkg.Config{Listen: "127.0.0.1:7878", TmuxSocket: "cbt-inbox-" + textx.RandomHex(4), TicketsDir: t.TempDir()})
 	mux := http.NewServeMux()
 	s.Routes(mux, http.NotFoundHandler())

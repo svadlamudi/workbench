@@ -13,10 +13,10 @@
 // a click beside it ask, its level going to POST /api/jira/start; the starts the Agent tab's cards
 // apply (CB.dash.startSession and createItem) send the level to each route, Auto none; and a start
 // whose session died opens New Ticket Session filled in with its options, which Replace sends; a drop
-// of a no-ticket item waiting in To Do on a working lane opens New Ticket Session for it on the No
-// ticket side, its brief's title, criteria and guidance read-only and its options filled in, starting
-// nothing, whose Start opens its workspace and terminal, leaving the
-// board, and moves it to the lane it was dropped on. The plan options: the Planner and Plan rows after
+// of a no-ticket item waiting in To Do on a working lane only moves it there, opening no dialog and
+// starting nothing; its own Start Session opens New Ticket Session for it on the No ticket side, its
+// brief's title, criteria and guidance read-only and its options filled in, whose Start opens its
+// workspace and terminal, leaving the board, and moves it to Research. The plan options: the Planner and Plan rows after
 // Model and Effort, Plan's stops and tips as Review's, Planner's effort a slider disabled at default
 // while the session plans, running default then the planner's efforts, named beside it and in its
 // aria-valuetext, a switch of planner clamping it (ultra to Fable's max), the session resetting it;
@@ -27,8 +27,10 @@
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 8000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(20); } return true; }
+  async function until(fn, ms = 8000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(20); } return true; }
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
+  // views draw once a frame (CB.draws, perf r33); a look right after an action comes after its frame
+  const settleDraws = () => { if (window.CB && CB.draws) CB.draws.flush(); };
 
   const dialog = () => $('.modal.dash-new');
   const group = () => $('.dn-review', dialog());
@@ -83,6 +85,9 @@
   // ---- keys: the arrows move along the stops, stopping at the ends; Home and End; a click picks
   async function keys() {
     await open('PROJ-5');
+    check('the options are folded under Options while all are on their defaults, its line showing their values', [$('.dn-options', dialog()).open, $('.dn-options .wm-disc-r', dialog()).textContent],
+      [false, 'Model default · Effort default · Review auto · Plan auto · Planner session · Planner effort default']);
+    $('.dn-options', dialog()).open = true;
     stops()[0].focus();
     const seen = [];
     for (const k of ['ArrowRight', 'ArrowRight', 'End', 'ArrowRight', 'ArrowLeft', 'Home', 'ArrowLeft', 'ArrowDown', 'ArrowUp']) {
@@ -93,7 +98,11 @@
       ['light', 'medium', 'max', 'max', 'high', 'auto', 'auto', 'light', 'auto']);
     check('a key moves the stop Tab reaches with it', picked().tabbable, ['auto']);
     key('End');
-    check('the focus ring shows on the stop the keys reached', getComputedStyle(document.activeElement).outlineStyle, 'solid');
+    check('the focus ring shows on the stop the keys reached, white', /rgba\(255, 255, 255, 0\.45\)/.test(getComputedStyle(document.activeElement).boxShadow.replace(/color\(srgb 1 1 1 \/ ([\d.]+)\)/g, 'rgba(255, 255, 255, $1)')), true);
+    check('New session has the one anatomy, L wide and centred: icon tile, ✕, Cancel with esc, Research only and the one orange action with ⌘↵', wmAnatomy(dialog()),
+      { tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Research only', 'secondary', ''], ['Start', 'action', '⌘↵']], coloured: 1, width: 620, inside: true, centred: true });
+    check('the menu item, the title and the button are one name: New ticket workspace… opens New ticket workspace, whose action is Start',
+      [wbutil.newMenuItems()[0].label, dialog().querySelector('h2').textContent, dialog().querySelector('.btn.ok').textContent.replace(/\s*⌘.*$/, '')], ['New ticket workspace…', 'New ticket workspace', 'Start']);
     stops()[2].click();
     check('a click picks a stop', picked(), { checked: ['medium'], tabbable: ['medium'], focused: 'medium' });
     close();
@@ -130,12 +139,24 @@
   // Cancel gives it back there, and Esc, typed where the keyboard is, reaches the dialog again
   async function pressBeside() {
     const esc = () => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    // Esc gives the keyboard back to what opened the dialog, also when that was redrawn meanwhile
+    const opener = document.createElement('button');
+    opener.dataset.qaOpener = 'new';
+    document.body.appendChild(opener);
+    opener.focus();
+    await open('', { mode: 'jira' });
+    const redrawn = opener.cloneNode(true);
+    opener.replaceWith(redrawn);
+    esc();
+    await until(() => !dialog());
+    check('Esc on New ticket workspace gives the keyboard back to its opener, the one drawn again in its place', [!!dialog(), document.activeElement === redrawn], [false, true]);
+    redrawn.remove();
     await open('', { mode: 'jira' });
     const tk = $('.tk', dialog());
     tk.focus();
     document.execCommand('insertText', false, 'PROJ-12');
     press($('#modalBack'));
-    check('typed in New Ticket Session, a press beside it asks first; Cancel gives the keyboard back to the field',
+    check('typed in New ticket workspace, a press beside it asks first; Cancel gives the keyboard back to the field',
       [await answer(false), !!dialog(), document.activeElement === tk], [DISCARD, true, true]);
     esc();
     const again = await until(() => CB.confirm.showing(), 2000);
@@ -159,11 +180,11 @@
   async function requests() {
     await open('PROJ-7');
     stops()[1].click();
-    check('the hint\'s tip is the first message, the review effort\'s line in it', $('.tk-hint code', dialog()).title, '/ticket:ticket PROJ-7\n\nReview effort: light');
+    check('the hint\'s tip is the first message, the review effort\'s line in it', $('.tk-hint [title]', dialog()).title, '/ticket:ticket PROJ-7\n\nReview effort: light');
     POSTS.length = 0;
     $('.ok', dialog()).click();
     await until(() => posted('sessions/ticket').length);
-    check('Start Session sends the level picked to POST /api/sessions/ticket', posted('sessions/ticket').map(b => [b.ticket, b.review]), [['PROJ-7', 'light']]);
+    check('Start session sends the level picked to POST /api/sessions/ticket', posted('sessions/ticket').map(b => [b.ticket, b.review]), [['PROJ-7', 'light']]);
     await until(() => !dialog());
     await open('PROJ-8');
     check('the dialog opens on Auto again, whatever was picked last', picked().checked, ['auto']);
@@ -176,7 +197,7 @@
     await open('', { mode: 'local', title: 'Fix the copy', start: false });
     stops()[2].click();
     $('.nt-start', dialog()).click();
-    check('the No ticket side\'s tip says the level too', [...dialog().querySelectorAll('.nt-hint code[title]')].at(-1).title, '/ticket:ticket nt-fix-the-copy\n\nReview effort: medium');
+    check('the No ticket side\'s tip says the level too', [...dialog().querySelectorAll('.nt-hint [title]')].at(-1).title, '/ticket:ticket nt-fix-the-copy\n\nReview effort: medium');
     $('.nt-start', dialog()).click();
     POSTS.length = 0;
     $('.ok', dialog()).click();
@@ -204,6 +225,7 @@
     check('Start Ticket Session opens on Auto too', [!!$('.dn-review', m), $('.dn-review [aria-checked="true"]', m).dataset.review], [true, 'auto']);
     ASKED.length = 0;
     $('#modalBack').click();
+    settleDraws();
     check('on Auto with nothing typed, a click beside it closes it at once', [ASKED.length, !!$('.modal.dash-start')], [0, false]);
     CB.dash.start('PROJ-9');
     await until(() => $('.modal.dash-start'));
@@ -214,7 +236,7 @@
     POSTS.length = 0;
     $('.ok', m).click();
     await until(() => posted('jira/start').length);
-    check('its Start Session sends the level to POST /api/jira/start', posted('jira/start').map(b => [b.key, b.review]), [['PROJ-9', 'high']]);
+    check('its Start session sends the level to POST /api/jira/start', posted('jira/start').map(b => [b.key, b.review]), [['PROJ-9', 'high']]);
     await until(() => !$('.modal.dash-start'));
   }
 
@@ -246,11 +268,11 @@
     POSTS.length = 0;
     const r = await CB.dash.startSession('PROJ-6', { model: 'opus', effort: 'high', review: 'light', extra: 'Only the copy.' });
     await until(() => dialog());
-    check('a start whose session died opens New Ticket Session for its key', [r.ok, $('.tk', dialog()).value], [false, 'PROJ-6']);
+    check('a start whose session died opens New ticket workspace for its key', [r.ok, $('.tk', dialog()).value], [false, 'PROJ-6']);
     check('filled in with the start\'s model, effort, review effort and extra instructions',
-      [$('.model', dialog()).value, $('.effort', dialog()).value, picked().checked, $('.extra', dialog()).value], ['opus', 'high', ['light'], 'Only the copy.']);
+      [$('.dn-model', dialog()).value, $('.effort', dialog()).value, picked().checked, $('.extra', dialog()).value], ['opus', 'high', ['light'], 'Only the copy.']);
     $('.ok', dialog()).click();
-    await until(() => $('.ok', dialog()).textContent === 'Replace Session' && !$('.ok', dialog()).disabled);
+    await until(() => $('.ok', dialog()).textContent === 'Replace session' && !$('.ok', dialog()).disabled);
     $('.ok', dialog()).click();
     await until(() => posted('sessions/ticket').length === 3);
     const sent = ['PROJ-6', 'opus', 'high', 'light', 'Only the copy.'];
@@ -259,7 +281,7 @@
     await until(() => !dialog());
   }
 
-  // ---- a no-ticket item dropped on a working lane opens New Ticket Session, its brief's options filled in
+  // ---- a no-ticket item dropped on a working lane only moves; its own Start Session opens New Ticket Session, its brief's options filled in
   async function ntDrop() {
     await board();
     const card = $('.bcard[data-id="t:nt-tidy-docs"]');
@@ -272,29 +294,33 @@
     card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
     await sleep(30);
     to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    await until(() => dialog() && $('.model', dialog()).value);
-    check('the drop opens New Ticket Session for the item and starts nothing', [!!dialog(), $('.tk', dialog()).value, POSTS.length], [true, 'nt-tidy-docs', 0]);
+    await until(() => posted('tickets/status').length);
+    await sleep(60);
+    check('the drop only moves the item: no dialog, no session', [!!dialog(), posted('tickets/status').map(b => [b.key, b.status]), posted('sessions/ticket').length, posted('sessions/local').length],
+      [false, [['nt-tidy-docs', 'implementing']], 0, 0]);
+    POSTS.length = 0;
+    CB.dash.start('nt-tidy-docs');
+    await until(() => dialog() && $('.dn-model', dialog()).value);
+    check('its own start opens New ticket workspace for the item and starts nothing', [!!dialog(), $('.tk', dialog()).value, POSTS.length], [true, 'nt-tidy-docs', 0]);
     check('on the No ticket side', $('[data-mode="local"]', dialog()).getAttribute('aria-checked'), 'true');
     check('showing its brief\'s title, criteria and guidance, read-only, and no Start a session now',
       [...['.nt-title', '.nt-acs', '.nt-guide'].map(s => [$(s, dialog()).value, $(s, dialog()).readOnly]), !!$('.nt-start', dialog()).getClientRects().length],
       [['Tidy the docs', true], ['no dead links\none style', true], ['Start with the README.', true], false]);
-    check('its Start button reads Start Session', $('.ok', dialog()).textContent, 'Start Session');
-    check('filled in with its brief\'s model, effort and review effort', [$('.model', dialog()).value, $('.effort', dialog()).value, picked().checked], ['sonnet', 'high', ['light']]);
+    check('its Start button reads Start', $('.ok', dialog()).textContent, 'Start');
+    check('filled in with its brief\'s model, effort and review effort', [$('.dn-model', dialog()).value, $('.effort', dialog()).value, picked().checked], ['sonnet', 'high', ['light']]);
     check('and its plan options', [planState().plan, planState().planner, planState().effort.text], ['high', 'codex', 'ultra']);
     const asked = ASKED.length;
     $('#modalBack').click();
     check('the brief\'s options are no typing: a click beside it closes it at once', [ASKED.length - asked, !!dialog()], [0, false]);
     to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); // no drag: nothing
-    card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    await sleep(30);
-    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    await until(() => dialog() && $('.model', dialog()).value);
+    CB.dash.start('nt-tidy-docs');
+    await until(() => dialog() && $('.dn-model', dialog()).value);
     $('.ok', dialog()).click();
     await until(() => posted('tickets/status').length);
     check('its Start starts the session with them', posted('sessions/ticket').map(b => [b.ticket, b.model, b.effort, b.review, b.plan, b.planner, b.plannerEffort]),
       [['nt-tidy-docs', 'sonnet', 'high', 'light', 'high', 'codex', 'ultra']]);
     check('and opens its workspace and terminal, leaving the board', [opened, shown], [[['nt-tidy-docs', '/ws/nt-tidy-docs']], [['nt-tidy-docs-1', false]]]);
-    check('then moves it to the lane it was dropped on', posted('tickets/status').map(b => [b.key, b.status]), [['nt-tidy-docs', 'implementing']]);
+    check('then moves it to Research', posted('tickets/status').map(b => [b.key, b.status]), [['nt-tidy-docs', 'research']]);
     delete CB.term;
     delete CB.ws;
   }
@@ -314,9 +340,15 @@
 
   async function planRows() {
     await open('PROJ-5');
-    const fields = [...dialog().querySelectorAll('.form > .dn-field')].map(f => f.querySelector(':scope > label').textContent);
-    check('Planner, then Plan, then Review, after Model and Effort', [fields, !!$('.dn-planner', dialog()).closest('.dn-field').previousElementSibling.matches('.dn-modelwarn')],
-      [['Planner', 'Plan', 'Review'], true]);
+    const fields = [...dialog().querySelectorAll('.dn-options .dn-field')].map(f => f.querySelector(':scope > label').textContent);
+    check('Model, Effort, then Planner, Plan and Review, one row each', [fields, !!$('.dn-planner', dialog()).closest('.dn-field').previousElementSibling.matches('.dn-modelwarn')],
+      [['Model', 'Effort', 'Planner', 'Plan', 'Review'], true]);
+    const eff = $('.dn-effort', dialog());
+    check('Effort is the same switch as Plan and Review: Default, then the levels, no native select', [eff.getAttribute('role'), [...eff.querySelectorAll('[role="radio"]')].map(b => b.textContent), dialog().querySelectorAll('.dn-options select').length],
+      ['radiogroup', ['Default', 'Low', 'Medium', 'High', 'X-high', 'Max'], 0]);
+    eff.querySelector('[data-effort="high"]').click();
+    check('a click picks its level, read as the field\'s value', [eff.value, eff.querySelector('[aria-checked="true"]').textContent], ['high', 'High']);
+    eff.value = '';
     check('the Plan row is a radio group named Plan effort, its stops Auto then Light to Max, each tip the profile\'s text',
       [plan().getAttribute('role'), plan().getAttribute('aria-label'), [...plan().children].map(b => [b.textContent, b.getAttribute('role'), b.title])],
       ['radiogroup', 'Plan effort', [['Auto', 'radio', "The session picks the planning depth from the change's risk"], ['Light', 'radio', 'A quick plan from one pass over the code'],
@@ -351,12 +383,12 @@
     $('[data-planner="codex"]', dialog()).click();
     slide(4);
     stops()[3].click();
-    check('the hint\'s tip has the options\' lines, one block after the review effort\'s', $('.tk-hint code', dialog()).title,
+    check('the hint\'s tip has the options\' lines, one block after the review effort\'s', $('.tk-hint [title]', dialog()).title,
       '/ticket:ticket PROJ-7\n\nReview effort: high\nPlan effort: high\nPlanner: codex at xhigh');
     POSTS.length = 0;
     $('.ok', dialog()).click();
     await until(() => posted('sessions/ticket').length);
-    check('Start Session sends the plan options to POST /api/sessions/ticket', posted('sessions/ticket').map(b => [b.ticket, b.review, b.plan, b.planner, b.plannerEffort]),
+    check('Start session sends the plan options to POST /api/sessions/ticket', posted('sessions/ticket').map(b => [b.ticket, b.review, b.plan, b.planner, b.plannerEffort]),
       [['PROJ-7', 'high', 'high', 'codex', 'xhigh']]);
     await until(() => !dialog());
     await open('PROJ-8');
@@ -409,7 +441,7 @@
     POSTS.length = 0;
     $('.ok', m).click();
     await until(() => posted('jira/start').length);
-    check('its Start Session sends them to POST /api/jira/start', posted('jira/start').map(b => [b.key, b.plan, b.planner, 'plannerEffort' in b]), [['PROJ-9', 'max', 'fable', false]]);
+    check('its Start session sends them to POST /api/jira/start', posted('jira/start').map(b => [b.key, b.plan, b.planner, 'plannerEffort' in b]), [['PROJ-9', 'max', 'fable', false]]);
     await until(() => !$('.modal.dash-start'));
   }
 
@@ -432,14 +464,155 @@
     POSTS.length = 0;
     await CB.dash.startSession('PROJ-6', { review: 'light', ...opts });
     await until(() => dialog());
-    check('a start whose session died opens New Ticket Session with its plan options', planState(), { plan: 'max', planner: 'codex', effort: { disabled: false, value: '4', max: '6', text: 'xhigh', name: 'xhigh' } });
+    check('a start whose session died opens New ticket workspace with its plan options', planState(), { plan: 'max', planner: 'codex', effort: { disabled: false, value: '4', max: '6', text: 'xhigh', name: 'xhigh' } });
+    close();
+    await until(() => !dialog());
+  }
+
+  // ---- the start's choices past the efforts (FB01): repos, QA env, permissions, Start research only
+  async function startOptions() {
+    POSTS.length = 0;
+    await open('PROJ-5');
+    await until(() => dialog().querySelectorAll('.ns-repos .ns-chip').length === 2);
+    const m = dialog();
+    check('the repos show as chips', [...m.querySelectorAll('.ns-repos .ns-chip')].map(b => b.textContent), ['api', 'web']);
+    check('Permissions offer Ask and Auto, Auto picked while Settings has no permission mode', [...m.querySelectorAll('.ns-perm .ns-chip')].map(b => [b.textContent, b.getAttribute('aria-pressed')]), [['Ask', 'false'], ['Auto', 'true']]);
+    check('the QA env row says Test on, in plain words', [m.querySelector('.ns-qa-label').textContent, [...m.querySelectorAll('.ns-qa .ns-chip')].map(b => b.textContent).every(t => /^(Its own sandbox|The shared .+ \(queued\))$/.test(t))], ['Test on', true]);
+    $('.ns-repos .ns-chip[data-v="api"]', m).click();
+    const qa = $('.ns-qa .ns-chip', m);
+    if (qa) qa.click();
+    check('the consequence says what Start creates and that nothing is pushed', /^Start creates .*PROJ-5: 1 worktree.* Nothing is pushed\.$/.test($('.ns-consequence', m).textContent), true);
+    check('Start and Research only', [...m.querySelectorAll('.row-btns .btn')].map(b => b.textContent), ['Cancel', 'Research only', 'Start']);
+    $('.btn.research', m).click();
+    await until(() => posted('sessions/ticket').length === 1);
+    const body = posted('sessions/ticket')[0] || {};
+    check('the start sends the repos and stop after research, and no permission mode: Auto shows as Settings\' (unset), which the server applies, so the session follows Settings', [body.repos, 'permissionMode' in body, body.stopAfter, qa ? !!body.qaEnv : true], ['api', false, 'research', true]);
+    await until(() => !dialog());
+
+    // Settings' ticket_defaults.permission_mode, once read, is what the row preselects, and the start
+    // sends no mode (the server applies Settings'); a chip picked first stays picked and is sent, the
+    // session's own for its life
+    for (const [setting, pressed, sent, pick] of [['default', [['Ask', 'true'], ['Auto', 'false']], undefined, ''], ['auto', [['Ask', 'false'], ['Auto', 'true']], undefined, ''],
+      ['plan', [['Ask', 'false'], ['Auto', 'false']], undefined, ''], ['default', [['Ask', 'false'], ['Auto', 'true']], 'auto', 'auto'], ['plan', [['Ask', 'true'], ['Auto', 'false']], 'default', 'default']]) {
+      window.SETTINGS = { settings: [{ key: 'ticket_defaults', value: { permission_mode: setting }, source: 'file' }] };
+      POSTS.length = 0;
+      let held = null;
+      const fetchWas = window.fetch;
+      if (pick) window.fetch = async (url, o) => { if (String(url).includes('/api/settings')) await new Promise(r => { held = r; }); return fetchWas(url, o); };
+      await open('PROJ-5');
+      const d = dialog();
+      if (pick) { await until(() => !!held); $(`.ns-perm .ns-chip[data-v="${pick}"]`, d).click(); held(); await sleep(50); }
+      await until(() => JSON.stringify([...d.querySelectorAll('.ns-perm .ns-chip')].map(b => [b.textContent, b.getAttribute('aria-pressed')])) === JSON.stringify(pressed), 3000);
+      const got = [...d.querySelectorAll('.ns-perm .ns-chip')].map(b => [b.textContent, b.getAttribute('aria-pressed')]);
+      window.fetch = fetchWas;
+      $('.btn.research', d).click();
+      await until(() => posted('sessions/ticket').length === 1);
+      check(`Settings has ${setting}${pick ? `, ${pick} picked before it was read` : ''}: the row shows it and the start sends ${sent || 'no mode'}`, [got, (posted('sessions/ticket')[0] || {}).permissionMode], [pressed, sent]);
+      await until(() => !dialog());
+    }
+    window.SETTINGS = null;
+  }
+
+  // ---- many clones: the Repos row stays one line and one stop for Tab
+  async function manyRepos() {
+    const all = ['api', 'web', 'docs', 'infra', 'mobile', 'billing', 'search', 'mailer', 'gateway', 'worker'];
+    window.REPOS = all;
+    store.set('newSession.reposPicked', { worker: 2, mailer: 1 });
+    await open('PROJ-5');
+    await until(() => dialog().querySelectorAll('.ns-repos .ns-chip').length > 2);
+    const m = dialog(), chips = () => [...m.querySelectorAll('.ns-repos .ns-chip')], names = () => chips().map(b => ('more' in b.dataset ? 'More' : b.dataset.v));
+    check('ten clones: the six picked last or listed first, in the listed order, then More with the count of the rest', [names(), $('.ns-repos .ns-more', m).textContent], [['api', 'web', 'docs', 'infra', 'mailer', 'worker', 'More'], 'More… 4']);
+    check('the row is one stop for Tab: its first chip', chips().map(b => b.tabIndex), [0, -1, -1, -1, -1, -1, -1]);
+    chips()[0].focus();
+    const arrow = k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    arrow('ArrowRight'); arrow('ArrowRight');
+    check('→ moves along the row and takes the stop with it', [document.activeElement.dataset.v, chips().filter(b => b.tabIndex === 0).map(b => b.dataset.v)], ['docs', ['docs']]);
+    arrow('End');
+    check('End reaches More', 'more' in document.activeElement.dataset, true);
+    arrow('Home');
+    document.activeElement.click();
+    check('a pick marks the chip and the label counts it', [chips()[0].getAttribute('aria-pressed'), chips()[0].textContent, m.querySelector('.ns-repos').previousElementSibling.querySelector('.dn-sub').textContent], ['true', 'api ✓', '1 picked']);
+    $('.ns-repos .ns-more', m).click();
+    check('More shows every clone, the pick kept, the focus on the first one it added', [names(), chips()[0].getAttribute('aria-pressed'), document.activeElement.dataset.v, chips().filter(b => b.tabIndex === 0).length], [all, 'true', 'mobile', 1]);
+    check('an empty ticket field has no helper line repeating its placeholder', [$('.tk', m).value ? 'filled' : $('.tk-hint', m).textContent, /Jira link/.test($('.tk', m).placeholder)], [$('.tk', m).value ? 'filled' : '', true]);
+    window.REPOS = null;
+    close();
+    await until(() => !dialog());
+  }
+
+  // ---- FB5: Start session… on a ticket whose workspace stands opens one dialog that continues it
+  async function continueIt() {
+    const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    await open('PROJ-8');
+    check('Start session… on a workspace that stands continues it: its title, its repos kept, no side switch, the keyboard on Start session',
+      [text($('h2', dialog())), text(document.activeElement), $('.dn-mode', dialog()).classList.contains('hidden'), [...dialog().querySelectorAll('.ns-kept')].map(text),
+        /^Start begins a new conversation in .*PROJ-8: its 2 worktrees and the plan stay\. Nothing is pushed\.$/.test(text($('.ns-consequence', dialog())))],
+      ['Continue PROJ-8 from Review', 'Start session', true, ['api', 'web'], true]);
+    await until(() => text($('.wm-sub', dialog())));
+    check('its ticket stays as it is, its sub line says what stays, its repos the workspace\'s',
+      [$('.tk', dialog()).readOnly, $('.tk', dialog()).value, text($('.wm-sub', dialog())), text($('.ns-repos', dialog()).previousElementSibling)],
+      [true, 'PROJ-8', 'The workspace and the plan stay', 'Repos the workspace keeps its own']);
+    const n = posted('sessions/ticket').length;
+    document.activeElement.click(); // the button the keyboard is on: what Enter presses
+    await until(() => posted('sessions/ticket').length > n);
+    check('Start session starts PROJ-8', posted('sessions/ticket').slice(n).map(b => b.ticket), ['PROJ-8']);
+    await until(() => !dialog());
+    await open('PROJ-5');
+    check('a ticket with no workspace opens New ticket workspace, its action Start', [text($('h2', dialog())), text($('.ok', dialog())), $('.tk', dialog()).readOnly], ['New ticket workspace', 'Start', false]);
+    close();
+    await until(() => !dialog());
+  }
+
+  // ---- FB6: Model is a switch like Effort: Default, the aliases, Other… with a field for a full name
+  async function modelSwitch() {
+    const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+    const g = () => $('.dn-model', dialog()), mstops = () => [...g().querySelectorAll('[role="radio"]')], other = () => $('.dn-other-in', dialog());
+    const mpicked = () => text(mstops().find(b => b.getAttribute('aria-checked') === 'true'));
+    const shows = el => !!el && !el.closest('.hidden') && el.getClientRects().length > 0;
+    await open('PROJ-5');
+    $('.dn-options', dialog()).open = true;
+    check('Model is a switch like Effort: Default picked, the aliases, Other… last, no text field until Other',
+      [g().getAttribute('role'), g().getAttribute('aria-label'), text(mstops()[0]), text(mstops().at(-1)), mstops().length === dashutil.MODELS.length + 2, mpicked(), shows(other())],
+      ['radiogroup', 'Model', 'Default', 'Other…', true, 'Default', false]);
+    check('no list of models to type from is left', dialog().querySelectorAll('datalist').length, 0);
+    let n = posted('sessions/ticket').length;
+    mstops()[1].click();
+    check('an alias picked is the value, the Options line says it', [g().value, /Model fable/.test(text($('.dn-options .wm-disc-r', dialog())))], [dashutil.MODELS[0], true]);
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/ticket').length > n);
+    check('a model picked is sent', posted('sessions/ticket').at(-1).model, dashutil.MODELS[0]);
+    await until(() => !dialog());
+    await open('PROJ-5');
+    $('.dn-options', dialog()).open = true;
+    mstops().at(-1).click();
+    check('Other… takes a full name: its field shows, the keyboard in it', [shows(other()), document.activeElement === other(), mpicked()], [true, true, 'Other…']);
+    other().value = 'my-model-1';
+    other().dispatchEvent(new Event('input', { bubbles: true }));
+    n = posted('sessions/ticket').length;
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/ticket').length > n);
+    check('the name typed is sent', posted('sessions/ticket').at(-1).model, 'my-model-1');
+    await until(() => !dialog());
+    await open('PROJ-5', { model: 'my-model-1' });
+    check('fill.model of a full name opens on Other… with it', [mpicked(), other().value, shows(other())], ['Other…', 'my-model-1', true]);
+    mstops()[2].click();
+    check('another stop hides the field and drops its text', [shows(other()), other().value, g().value], [false, '', dashutil.MODELS[1]]);
+    mstops()[0].click();
+    n = posted('sessions/ticket').length;
+    $('.ok', dialog()).click();
+    await until(() => posted('sessions/ticket').length > n);
+    check('Default sends no model', 'model' in posted('sessions/ticket').at(-1), false);
+    await until(() => !dialog());
+    CB.dash.start('PROJ-11');
+    await until(() => dialog());
+    check('Start session has the same switch', [!!$('.dash-start .dn-model', document), $('.dash-start .dn-model').getAttribute('role'), $('.dash-start', document).querySelectorAll('datalist').length], [true, 'radiogroup', 0]);
     close();
     await until(() => !dialog());
   }
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart, planRows, planRequests, planFill, planFlows, ntDrop]) {
+    for (const phase of [board, row, keys, dirty, pressBeside, requests, fill, startDialog, flows, deadStart, planRows, planRequests, planFill, planFlows, ntDrop, startOptions, manyRepos, continueIt, modelSwitch]) {
       OUT.phase = phase.name;
       await phase();
       write();

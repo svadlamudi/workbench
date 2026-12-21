@@ -1,0 +1,181 @@
+/* look.css (SETUP): density (<html data-density>) and the selected style, set before the first paint
+   by theme.js and live by settings.js. The type scale the text size drives is app.css's (--fs-*,
+   --h-*). */
+:root { --row-h: var(--h-row); --pad-y: 4px; }
+:root[data-density="compact"] { --row-h: calc(19px * var(--k)); --pad-y: 2px; }
+body { font-size: var(--ui-size); }
+:root[data-density="compact"] .tree .row,
+:root[data-density="compact"] .wt-row,
+:root[data-density="compact"] .menu .mi { min-height: var(--row-h); padding-top: var(--pad-y); padding-bottom: var(--pad-y); }
+:root[data-density="compact"] .set-row { min-height: var(--h-bar, 34px); padding: 3px 0; }
+:root[data-density="compact"] .vstrip { gap: 2px; }
+
+/* ------------------------------------------------------------------ the one selected state
+   Everything that is "the one you're on" reads these tokens, so Settings › Look › Selected style
+   (<html data-sel-style>: hairline, the default; soft; raised) restyles the whole app with one
+   switch. Selection is never orange and never an edge bar, underline or outline box: rings and dots
+   stay free for the state colours. Three shapes share the tokens: rows, tabs, chips and segments
+   (fill + ring), avatars (their border is the state ring) and cards (their own 1px border). */
+:root {
+  --sel-bg: color-mix(in srgb, var(--overlay) 6%, transparent); --sel-bg-focus: color-mix(in srgb, var(--overlay) 9%, transparent);
+  --sel-sh: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 17%, transparent);
+  --sel-ink: var(--g-ff);
+  --sel-av: var(--g-35); --sel-av-sh: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 28%, transparent);
+  --card-sel-border: color-mix(in srgb, var(--overlay) 30%, transparent); --card-sel-tint: 4%; --card-sel-sh: none;
+  --hover-bg: color-mix(in srgb, var(--overlay) 4.5%, transparent);
+  --focus-ring: color-mix(in srgb, var(--overlay) 45%, transparent);
+}
+:root[data-sel-style="soft"] {
+  --sel-bg: color-mix(in srgb, var(--overlay) 8.5%, transparent); --sel-bg-focus: color-mix(in srgb, var(--overlay) 12%, transparent); --sel-sh: none;
+  --sel-av: var(--g-44); --sel-av-sh: none; --card-sel-border: color-mix(in srgb, var(--overlay) 24%, transparent);
+}
+:root[data-sel-style="raised"] {
+  --sel-bg: var(--g-35); --sel-bg-focus: var(--g-3c); --sel-sh: 0 1px 2px color-mix(in srgb, var(--shadow) 60%, transparent), inset 0 1px 0 color-mix(in srgb, var(--overlay) 8%, transparent);
+  --sel-av: var(--g-4a); --sel-av-sh: 0 2px 6px color-mix(in srgb, var(--shadow) 70%, transparent), inset 0 1px 0 color-mix(in srgb, var(--overlay) 12%, transparent);
+  --card-sel-border: color-mix(in srgb, var(--overlay) 20%, transparent); --card-sel-tint: 7%; --card-sel-sh: 0 2px 8px color-mix(in srgb, var(--shadow) 50%, transparent), inset 0 1px 0 color-mix(in srgb, var(--overlay) 8%, transparent);
+}
+:root[data-theme="new-ui-dark"][data-sel-style="raised"] { --sel-bg: var(--g-3c); --sel-bg-focus: var(--g-44); --sel-av: var(--g-55); }
+/* the themes' own selection fills and bars give way to the one above */
+:root, :root[data-theme="material-darker"], :root[data-theme="new-ui-dark"] {
+  --sel: var(--sel-bg-focus); --sel-inactive: var(--sel-bg); --sel-text: var(--sel-ink); --sel-bar: transparent;
+  --active-bg: var(--sel-bg); --strip-active-bg: var(--sel-bg); --ws-active-bg: var(--sel-bg);
+  --focus: var(--focus-ring);
+  --hit-text: var(--text-strong); /* a search match is bold and bright, not orange */
+}
+
+/* rows, tabs, strip buttons, chips and segments */
+:root :is(
+  .wn-row.active, .wn-dash.active, .wsj-row[aria-selected="true"], .cm-row.sel,
+  .set-navbtn[aria-current="true"], .hp-nav button[aria-current="true"], .sw-stepbtn[data-st="cur"], .pal-row.on, .mi.sel,
+  .form .sugg div.sel, .titem.sel, .urow.sel, .tstep.active, .bk-file.sel, .sk-hit.sel, .sk-parent.active,
+  .pl-oh.cur, .trow.sel, .sw-item.on,
+  .tab[aria-selected="true"], .bd-tab[aria-selected="true"], .dd-tab[aria-selected="true"], .btab.active, .ws-tab.active,
+  .pane-head .pane-tabs button[aria-selected="true"], .af-tab[aria-selected="true"], .one-tab[aria-selected="true"],
+  .term-tab.active, .vs-btn[aria-pressed="true"], .vs-btn.active, .rail-home[data-cur],
+  .kd[aria-selected="true"], .kd.sel, .ov-chip.on, .bd-chip[aria-pressed="true"], .ns-chip[aria-pressed="true"], .wn-chip.on,
+  .ov-view[aria-selected="true"], .bd-mode-opt[aria-checked="true"], .rb-opt[aria-pressed="true"],
+  .ps-seg button[aria-selected="true"], .af-seg button[aria-pressed="true"], .dn-mode button[aria-checked="true"],
+  .dn-levels button[aria-checked="true"], .cb-rv-btn.on, .cb-rv-seg button.on, .cb-rv-mode.on, .md-modes button.on, .cv-rd-btn.on,
+  .ag-agent-opt.on, .wn-stack.on, .ws-stack.on, .cb-find-opt[aria-pressed="true"], .pl-head .icon-btn[aria-pressed="true"],
+  .af-lb-top .tbtn[aria-pressed="true"], .ws-scope[aria-selected="true"], .sx-seg button.on, .cv-seg button.on,
+  .cv-chip.on, .fx-chip[aria-pressed="true"], .qs-chip[aria-pressed="true"], .ws-grid.active, .st-by.on, .pal-chip:not(.pal-crumb),
+  .is-sel
+) {
+  background: var(--sel-bg) !important; box-shadow: var(--sel-sh) !important; color: var(--sel-ink) !important; outline: none;
+}
+/* the things above that drew their selection as a border lose it; the ring is the token's */
+:root :is(
+  .ov-chip.on, .bd-chip[aria-pressed="true"], .ns-chip[aria-pressed="true"], .wn-chip.on, .wn-stack.on, .ws-stack.on, .cv-chip.on,
+  .fx-chip[aria-pressed="true"], .qs-chip[aria-pressed="true"], .ps-seg button[aria-selected="true"], .ws-grid.active, .st-by.on,
+  .one-tab[aria-selected="true"]
+) { border-color: transparent !important; }
+/* a chip pressed or let go eases its colours rather than switching in a frame (W65) */
+:root :is(.wn-chip, .ov-chip, .bd-chip, .ns-chip, .cv-chip, .fx-chip, .qs-chip, .pa .pa-fc, .st-by) {
+  transition: background-color var(--motion-fade) var(--motion-ease), color var(--motion-fade) var(--motion-ease),
+    border-color var(--motion-fade) var(--motion-ease), box-shadow var(--motion-fade) var(--motion-ease);
+}
+/* a list holding the keyboard focus lifts its selected row a step */
+:root :is(#tree:focus .trow.sel, .cv-list:focus .trow.sel, .tlist:focus .titem.sel, .blist:focus .urow.sel, .tsteps:focus .tstep.active) { background: var(--sel-bg-focus) !important; }
+:root :is(.vs-btn[aria-pressed="true"], .vs-btn.active, .rail-home[data-cur], .pal-row.on, .pl-head .icon-btn[aria-pressed="true"]) svg.ic,
+:root .pal-row.on .pal-ic { color: var(--sel-ink); }
+/* no underlines or edge bars */
+:root :is(.bd-tab[aria-selected="true"], .dd-tab[aria-selected="true"], .btab.active, .ws-tab.active, .eg-tab.active)::after,
+:root .pal-row.on::before { display: none !important; }
+:root :is(.bd-tab, .dd-tab, .btab, .term-tab, .one-tab, .set-navbtn, .hp-nav button, .sw-stepbtn, .wsj-row, .cm-row) { border-radius: 6px; }
+:root .one-tab { border-bottom: 0; }
+/* table rows: the fill across the row, the ring as its top and bottom hairline */
+:root :is(.envs-row[aria-selected="true"], .qse-report tr[aria-selected="true"]) td { background: var(--sel-bg) !important; color: var(--sel-ink); box-shadow: none !important; }
+/* a menu's pointed-at row is a hover, not a selection */
+:root .mi:hover:not(.sel) { background: var(--sel-bg-focus); color: var(--sel-ink); }
+/* editor tabs: the active one joins the editor below it; in a group without the focus it dims */
+:root .eg-tab.active { background: var(--bg) !important; color: var(--g-bd); box-shadow: inset 0 1px 0 transparent; }
+:root .eg.active .eg-tab.active { color: var(--sel-ink); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--overlay) 17%, transparent); }
+:root[data-sel-style="soft"] .eg.active .eg-tab.active { box-shadow: none; }
+
+/* avatars: the border is the state ring, so selection is the fill (shell.css .av) */
+:root .av[data-cur] { background: var(--sel-av); color: var(--sel-ink); box-shadow: var(--sel-av-sh); }
+:root .sw-item.on .sw-icon { background: var(--sel-av); color: var(--sel-ink); }
+
+/* cards and tiles keep their own 1px border */
+:root :is(
+  .ov-card.current, .mv-tile.current, .bcard.dd-open, .bj-row.dd-open, .ep-sec.dd-open .ep-title, .sk-card.active, .set-card.on,
+  .st-nav.on, .st-theme.on, .hm-tile[aria-pressed="true"], .af-tile.sel .af-frame, .af-thumb.cur,
+  .px-card[aria-selected="true"]
+) {
+  border: 1px solid var(--card-sel-border) !important; box-shadow: var(--card-sel-sh) !important; outline: none;
+  background-color: color-mix(in srgb, var(--card-bg), var(--g-ff) var(--card-sel-tint)) !important;
+}
+:root .ep-sec.dd-open .ep-title { border: 0 !important; background-color: var(--sel-bg) !important; box-shadow: var(--sel-sh) !important; }
+:root :is(.st-nav.on, .set-card.on) svg { color: var(--sel-ink); }
+:root :is(.st-theme.on, .st-by.on) .st-radio { box-shadow: inset 0 0 0 3.5px var(--sel-ring); }
+/* the level slider's lower steps: a quiet fill up to the picked one, never the accent */
+:root .dn-levels:not(.dn-planner) button:not(:first-child):has(~ [aria-checked="true"]) { background: color-mix(in srgb, var(--overlay) 3%, transparent); }
+
+/* hover of the same things: one quiet fill; selection wins over it */
+:root :is(.wsj-row, .cm-row, .set-navbtn, .hp-nav button, .term-tab, .one-tab, .bd-tab, .dd-tab, .btab):hover { background: var(--hover-bg); }
+
+/* keyboard focus only, one ring; a mouse click never leaves a box */
+:root :is(.wn-row, .wn-shead, .wn-dash, .av, .vs-btn, .tab, .kd, .wsj-row, .ov-card, .mv-tile, .rail-home, .rail-foot button, .set-navbtn, .set-opt, .set-card, .set-toggle, .pane-act, .bd-chip, .ov-chip, .wn-chip):focus-visible {
+  outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px;
+}
+:root :is(.wn-row, .wn-shead, .wn-dash, .av, .vs-btn, .tab, .rail-home):focus:not(:focus-visible) { outline: none; }
+:root :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select):focus { outline: none; border-color: var(--focus-ring); }
+:root :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, button, [tabindex]):focus-visible { outline-color: var(--focus-ring); }
+/* a control that is already the selected one shows the same ring (its selected look draws no outline
+   of its own, so focus used to vanish as it passed over the current tab, toggle or pane button) */
+:root :is(button, [role="tab"], [role="radio"], [role="button"], [tabindex="0"]):is([aria-selected="true"], [aria-pressed="true"], [aria-current], [aria-checked="true"], .on, .active):focus-visible {
+  outline: 1.5px solid var(--focus-ring) !important; outline-offset: -1.5px;
+}
+
+/* ------------------------------------------------------------------ orange means only that you act
+   Match highlights, the switcher's Open, a terminal's New Shell and any body button are not asks. */
+:root .wsj-row mark { background: color-mix(in srgb, var(--overlay) 16%, transparent); color: var(--g-ff); }
+:root .wsj-k { color: var(--text-dim); }
+/* a dialog's primary is the bright neutral in every theme: orange is only for what needs you (the .bp of an ask), and
+   the agent's access mode and its empty-state tile are neutral */
+:root .btn.primary:not(.danger) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+:root .btn.primary:not(.danger):hover { background: var(--accent-hover); }
+:root .ag-access.full { color: var(--text); }
+:root .ag-empty-ic { background: var(--sel-av); color: var(--text-dim); box-shadow: none; }
+
+/* ------------------------------------------------------------------ menus
+   A menu never runs past the window (ctxmenu.js caps its height; it scrolls inside), and rules part
+   groups, not rows. The rows are ctxmenu.js's, one look in every menu (docs/frontend.md › Menus). */
+.menu { overscroll-behavior: contain; scrollbar-width: thin; }
+.menu .msep + .msep, .menu .msep:first-child, .menu .msep:last-child { display: none; }
+
+/* a whole page or pane that takes the focus (so its keys work) shows no ring: rings are for controls */
+/* the keyboard given back by a menu the pointer opened: no ring until a key is pressed on it (ctxmenu.js) */
+:root [data-quiet-focus]:focus-visible { outline: none !important; }
+:root :is(.set-page, #tabview > section, #dash, .sx-page, .hm, [role="region"][tabindex="-1"], [role="dialog"][tabindex="-1"]):is(:focus, :focus-visible) { outline: none; }
+
+/* ------------------------------------------------------------------ overlays and dialogs
+   One top edge for ⌘K, ⌘J and Help (12vh), three widths (680 / 880 / 1040). No dialog is taller than
+   the window: its form scrolls and its buttons stay in reach at the foot. */
+:root .modal.wsj { top: 12vh; max-height: calc(88vh - 16px); }
+:root .modal:not(.pal, .wsj, .hp-modal, .cf-dialog) { max-height: calc(88vh - 16px); display: flex; flex-direction: column; }
+:root .modal:not(.pal, .wsj, .hp-modal, .cf-dialog) > .form { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:root .modal:not(.pal, .wsj, .hp-modal, .cf-dialog) > .form > .row-btns:last-child {
+  position: sticky; bottom: -1px; z-index: 2; margin-bottom: 0; padding: 10px 0 12px; background: var(--popup-bg); box-shadow: 0 -1px 0 var(--border-soft); }
+/* the workspace a top view was opened over: the selected fill at half strength, no hairline; on the
+   rail, where three greys sit side by side, a hairline ring a step off the avatar and the bright ink */
+:root .wn-row.here:not(.active) { background: color-mix(in srgb, var(--sel-bg) 60%, transparent) !important; box-shadow: none !important; }
+:root .nd-opt[aria-pressed="true"] { border-top-color: var(--sel-ring); }
+
+/* ------------------------------------------------------------------ one of each (Z8-19)
+   One count badge, one segment and one search box, whoever draws them: the 16px pill of the rail
+   and the Board's tabs (tabular digits, 600), the pane tabs' 24px segment at the small text size,
+   and the 26px bordered field. Each keeps its own colours (a count on you is orange) and place. */
+:root { --count-h: 16px; --seg-h: var(--h-ctl, 24px); --search-h: var(--h-row-lg, 26px); --r-ctl: 6px; }
+:root :is(.tab .tab-badge, .vs-count, .ep-count, .bd-tab-badge, .anv-badge) {
+  box-sizing: border-box; min-width: var(--count-h); height: var(--count-h); padding: 0 4px; border-radius: 999px;
+  font: 600 10px/var(--count-h) var(--ui-font); font-variant-numeric: tabular-nums; text-align: center;
+}
+/* on a strip icon's corner the same pill a size down, so it leaves the icon readable */
+:root .vs-btn { --count-h: 14px; }
+:root :is(.tab, .tp .tp-tab, .bd-mode-opt, .kd.set-opt:not(.set-step)) {
+  height: var(--seg-h); border-radius: var(--r-ctl); font-size: var(--fs-sm, 12px);
+}
+:root :is(.set-search, .hp-search, .bd-search) {
+  height: var(--search-h); border: 1px solid var(--border-strong); border-radius: var(--r-ctl); background: var(--input-bg);
+}

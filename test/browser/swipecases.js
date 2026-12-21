@@ -9,7 +9,7 @@
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 20000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(50); } return true; }
+  async function until(fn, ms = 20000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(50); } return true; }
   const monacoIn = () => new Promise((resolve, reject) => {
     window.require.config({ paths: { vs: 'vendor/monaco-0.57.0/vs' } });
     window.require(['vs/editor/editor.main'], () => resolve(window.monaco), reject);

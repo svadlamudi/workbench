@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	gitpkg "github.com/svadlamudi/workbench/internal/git"
 	"github.com/svadlamudi/workbench/internal/testkit"
@@ -187,6 +188,34 @@ func TestHistory(t *testing.T) {
 	testkit.WriteFile(t, filepath.Join(root, "new.txt"), "x\n")
 	if res := decodeGitJSON[gitpkg.HistoryResult](t, gitInfoReq(t, mux, "GET", "/api/git/history", lineRangeQuery(filepath.Join(root, "new.txt"), "0", "0"), "", "")); !res.Uncommitted || len(res.Commits) != 0 {
 		t.Errorf("untracked file: %+v", res)
+	}
+}
+
+// The history maps a range onto HEAD's lines with a diff against the work tree, which refreshes the
+// index it reads for a touched file: it reads a copy, so the user's index is neither locked nor
+// rewritten.
+func TestHistoryLeavesTheIndexAlone(t *testing.T) {
+	testkit.GitEnv(t)
+	_, mux, root := NewTestServer(t)
+	testkit.Git(t, root, "init", "-q", "-b", "main")
+	path := filepath.Join(root, "f.txt")
+	testkit.WriteFile(t, path, "1\n2\n3\n")
+	testkit.Git(t, root, "add", "-A")
+	testkit.Git(t, root, "commit", "-q", "-m", "create")
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(root, ".git", "index")
+	before, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := decodeGitJSON[gitpkg.HistoryResult](t, gitInfoReq(t, mux, "GET", "/api/git/history", lineRangeQuery(path, "1", "1"), "", "")); res.Start != 1 || res.Mapped || len(res.Commits) != 1 {
+		t.Errorf("a touched file's history: %+v", res)
+	}
+	if after, err := os.Stat(index); err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the index was rewritten: %v", err)
 	}
 }
 

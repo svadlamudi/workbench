@@ -10,7 +10,8 @@
   // 3.7b does, which unicode11 does not, so tmux's partial redraws land in the cells it means.
   const XTERM_JS = ['vendor/xterm-6.0.0.js', 'vendor/xterm-addon-fit-0.11.0.js', 'vendor/xterm-addon-web-links-0.12.0.js',
     'vendor/xterm-addon-unicode-graphemes-0.4.0.js', 'vendor/xterm-addon-webgl-0.19.0.js'];
-  const FONT_SIZE = 13;
+  // fontSize is the terminals' font size as Settings has it: their own (ui.termSize) or the interface's.
+  const fontSize = () => (CB.prefs ? themes.codeSize(CB.prefs.get('ui.termSize', themes.SAME), CB.prefs.get('ui.textSize', themes.TEXT_BASE)) : themes.TEXT_BASE);
   const FONT = '"JetBrains Mono", Menlo, monospace';
   const ACK_STEP = 64 << 10;     // output bytes acknowledged at once; the server pauses the PTY at 1 MiB unacknowledged
   const INPUT_CHUNK = 256 << 10; // UTF-16 units per input message, at most 768 KiB as UTF-8: under the server's cap
@@ -25,7 +26,7 @@
   // The colours are the theme's (theme.js): a terminal takes them as it starts, and again on cb:theme
   const OPTIONS = {
     allowProposedApi: true, // the graphemes width provider needs term.unicode
-    fontFamily: FONT, fontSize: FONT_SIZE, lineHeight: 1, fontWeight: '400', fontWeightBold: '600',
+    fontFamily: FONT, lineHeight: 1, fontWeight: '400', fontWeightBold: '600',
     cursorStyle: 'block', cursorBlink: false, cursorInactiveStyle: 'outline',
     scrollback: 0, // tmux keeps the history, and its client puts xterm.js on the alternate screen anyway
     macOptionIsMeta: true, macOptionClickForcesSelection: true, altClickMovesCursor: false, rightClickSelectsWord: false,
@@ -34,7 +35,7 @@
   // Keys xterm.js would send otherwise, by modifiers (Shift, Alt, Ctrl, Meta) and key: Shift+Enter is
   // claude's newline, Esc+CR (xterm.js sends a plain CR); the rest are iTerm's natural text editing.
   const KEYMAP = { 'S Enter': '\x1b\r', 'A ArrowLeft': '\x1bb', 'A ArrowRight': '\x1bf', 'M ArrowLeft': '\x01', 'M ArrowRight': '\x05', 'M Backspace': '\x15' };
-  const KINDS = [['shell', 'Shell'], ['claude', 'Claude'], ['codex', 'Codex']];
+  const KINDS = [['shell', 'shell'], ['claude', 'Claude'], ['codex', 'Codex']];
   const SHELLS = /^-?(zsh|bash|sh|fish)$/;
   // CLEAR_AFTER is how long after a program got its Ctrl+L the session's history is emptied: tmux
   // keeps a screen its program clears in the history (scroll-on-clear), so it goes once the program
@@ -42,6 +43,7 @@
   const CLEAR_AFTER = 300;
   const CTRL_L = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌃L' : 'Ctrl+L';
   const MODIFIER_KEYS = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|FnLock|Hyper|Super|OS|NumLock|ScrollLock)$/;
+  const BOT_ICON = '<svg class="term-tab-ic" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ((typeof paneutil !== 'undefined' && paneutil.ICONS.bot) || '') + '</svg>';
   const X_ICON = '<svg viewBox="0 0 16 16" width="11" height="11"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   const enc = new TextEncoder();
 
@@ -57,6 +59,14 @@
   let current = null;      // the workspace whose host shows in #bTerm
   let states = new Map();  // tmux session name → dashboard state
   let conversations = new Map(); // tmux session name → whether its exited claude left a conversation to resume
+  let names = sessutil.keptNames(store.get('term.names', {})); // tmux session name → the name the user gave its tab
+  const opening = new Map(); // workspace path → [{id, kind}]: a new session asked for there, its tab shown at once in its starting state (Z7-16)
+  const fresh = new Map(); // session name → until when its dot reads starting, while the board knows it no better (Z7-16)
+  const FRESH_MS = 10000;
+  const CONNECTING_MS = 150; // a first connection's wait before its pane says Connecting…
+  let openingSeq = 0;
+  const startingNote = new Map(); // workspace path → {text, undo, timer}: an agent on its way to a terminal there (a round sent, a resume)
+  const STARTING_MAX = 20000; // ms that note stands at most: by then the session shows, or its failure was said
   let hostTitle = null;    // tmux's title for a pane whose program set none, the host name, once learned
   let xtermLoad = null, webglBroken = false, wantFocus = false, lastRefresh = 0;
 
@@ -78,6 +88,18 @@
   const sessions = params => api('sessions', params).then(list => (Array.isArray(list) ? list : [])); // none may come as null
   const panelOpen = () => CB.rp.visible() && CB.rp.active() === 'terminal';
   const besideBoard = () => panelOpen() && CB.rp.place() === 'board';
+  // covered tells that another slot is maximized over the Terminals: the pane keeps its box under it,
+  // but nobody sees it.
+  const SLOTS = ['left', 'right', 'bottom'];
+  function covered() {
+    const s = CB.rp.slots;
+    if (!s) return false;
+    const mine = s.slotOf('terminal');
+    return SLOTS.some(slot => slot !== mine && s.maximized(slot));
+  }
+
+  // A tmux client that attaches resizes the session for everyone on it, so a session attaches only
+  // once its pane really shows (showActive): never hidden, under a maximized pane or at 0x0.
   const termFocused = () => $('#bTerm').contains(document.activeElement);
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
@@ -96,7 +118,7 @@
   }
 
   function fontsReady() {
-    const loads = ['', '600 '].map(w => document.fonts.load(`${w}${FONT_SIZE}px "JetBrains Mono"`));
+    const loads = ['', '600 '].map(w => document.fonts.load(`${w}${fontSize()}px "JetBrains Mono"`));
     return Promise.race([Promise.all(loads), new Promise(r => setTimeout(r, 1500))]).catch(() => {});
   }
 
@@ -182,6 +204,7 @@
   // their workspace tab closes (dropHost).
   function setWorkspace(path, focus = termFocused()) {
     if (!path || path === current) return;
+    switched();
     const old = visibleView();
     if (old) dropWebgl(old);
     current = path;
@@ -221,13 +244,20 @@
     if (gone.length) keepClosedOf(h);
     learnHostTitle(h, list, asked);
     if (path === current) lastRefresh = Date.now();
+    // a session that ended by itself or from outside (its shell exited, it was killed elsewhere): say so
+    const ended = h.loaded ? h.infos.filter(s => !h.pinned.has(s.name) && !h.closed.has(s.name) && !list.some(x => x.name === s.name)) : [];
+    const hadFocus = path === current && termFocused();
+    for (const s of ended) { const v = h.views.get(s.name); if (v) dropView(v); }
     h.infos = list.concat(h.infos.filter(s => h.pinned.has(s.name) && !list.some(x => x.name === s.name)));
     h.loaded = true;
     const tabs = tabsOf(h);
+    if (tabs.length) starting(path, '');
     if (!tabs.some(s => s.name === h.active)) h.active = (tabs[0] || {}).name || null;
+    if (pruneNames(list)) store.set('term.names', names);
     if (path !== current) return;
+    if (ended.length) toast(ended.length === 1 ? `${labelOf(h, ended[0])} ended` : `${ended.length} terminals ended`, 4000);
     renderTabs();
-    if (panelOpen()) showActive(focus);
+    if (panelOpen()) showActive(focus || (hadFocus && ended.length > 0));
   }
 
   // retry lists a workspace's sessions again after the list failed.
@@ -260,17 +290,69 @@
     layout(h);
     const name = h.active;
     if (!panelOpen()) return;
-    if (!h.loaded || !name) { if (focus) h.el.querySelector('.term-empty:not(.hidden) button:not(:disabled)')?.focus(); return; }
+    if (!h.loaded || !name) {
+      if (h.loaded || h.error) perf('none', { host: h, name: '' });
+      if (focus) h.el.querySelector('.term-empty:not(.hidden) button:not(:disabled)')?.focus();
+      return;
+    }
     const v = view(h, name);
+    if (covered()) return; // 'pane-max' comes back once the pane shows again
     try { await loadXterm(); } catch (err) { toast('Cannot load the terminal: ' + err.message); return; }
-    if (h.active !== name || current !== h.path || !panelOpen() || v.closing) return;
+    // A session is attached at the size of the box the terminal really has: never before the pane
+    // shows, nor while it is still opening (a smaller client would shrink a live session for all)
+    if (!v.term || v.waiting) await boxSettled(v.el);
+    if (h.active !== name || current !== h.path || !panelOpen() || covered() || v.closing) return;
+    if (!v.el.clientWidth || !v.el.clientHeight) return; // not laid out yet: the pane's observer comes back
+    const kept = !!v.term && v.connected;
+    // Fitted before it reconnects: a socket opened at the size from before the box changed would
+    // attach tmux at that size and resize it again at once, two SIGWINCHes and two redraws of
+    // Claude Code's whole transcript. One still connected is fitted in the next frame, out of the
+    // click that showed it.
+    if (kept) requestAnimationFrame(() => fitView(v));
+    else if (v.term) fitView(v);
     if (!v.term) start(v);
     else if (v.waiting) connect(v);
     if (v.bell) { v.bell = false; renderTabs(); }
-    fitView(v);
     if (!v.webgl) attachWebgl(v);
+    v.hidden = false;
+    if (v.rowsDue) { v.rowsDue = false; v.term.refresh(0, v.term.rows - 1); }
     if (focus) v.term.focus();
+    shownNow(v, kept);
   }
+
+  // ---- what the switch-timing recorder reads (switchperf.js, cb:term-perf)
+
+  const SP = typeof switchperfutil !== 'undefined' ? switchperfutil : null;
+  // perf tells a moment of a workspace's terminal: 'shown' (kept: it was still connected from
+  // before), 'open' (its socket), 'drawn' (its first frame after it showed), or 'none' (the workspace
+  // shows no terminal after all: it has no session, or its sessions could not be listed).
+  const perf = (type, v, more) => { if (v.host.path && CB.emit) CB.emit('term-perf', { type, path: v.host.path, name: v.name, at: performance.now(), ...more }); };
+  // shownNow tells that v shows; its first frame is its next render, or, with nothing new to draw,
+  // the frame it shows in.
+  function shownNow(v, kept) {
+    perf('shown', v, { kept, show: { hiddenBytes: v.hiddenRx, backlog: backlogOf(v) } });
+    v.hiddenRx = 0;
+    v.drawWanted = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (v.drawWanted) { v.drawWanted = false; perf('drawn', v); } }));
+  }
+  // backlogOf is the bytes xterm.js holds written but not parsed yet (its write buffer), null where it
+  // does not say
+  const backlogOf = v => { const b = v.term && v.term._core && v.term._core._writeBuffer; return b && typeof b._pendingData === 'number' ? b._pendingData : null; };
+  const perfApi = {
+    // traffic is every terminal's bytes per second over the BEFORE_MS before t, shown: in one of paths
+    traffic: (t, paths = []) => [...hosts.values()].flatMap(h => [...h.views.values()].map(v => ({ path: h.path, name: v.name, shown: paths.includes(h.path), live: !!v.connected, rate: SP ? SP.rate(v.rx, t) : 0 }))),
+    // expects says whether the workspace shown shows a terminal, or will once its sessions are known
+    expects: () => { const h = current && hosts.get(current); return !!h && panelOpen() && !covered() && (!h.loaded || !!h.active); },
+    lastRx: (path, name) => { const h = hosts.get(path), v = h && h.views.get(name); return v ? v.lastRx : 0; },
+    // counts is what a long-lived tab could pile up: terminals, renderers (retired ones too), and the
+    // glyph atlas's size and renewals
+    counts: () => {
+      const views = [...hosts.values()].flatMap(h => [...h.views.values()]);
+      return { terms: views.filter(v => v.term).length, renderers: views.filter(v => v.webgl).length + retired.length, atlasPx: atlasArea(), atlasPages: atlas.pages.size, atlasRenewed: atlas.renewed };
+    },
+    // idle is the last IDLE_KEEP of xterm.js's idle tasks that ran IDLE_LONG_MS or more (watchIdle)
+    idle: () => idleLong.slice(),
+  };
 
   // layout shows the host's active view only and, when it has no tab, the ways to start one, or why
   // its sessions could not be listed.
@@ -282,7 +364,7 @@
     }
     if (h.loaded ? tabsOf(h).length : !h.error) { h.emptyEl?.classList.add('hidden'); return; }
     if (!h.emptyEl) h.emptyEl = Object.assign(document.createElement('div'), { className: 'term-empty' });
-    setHTML(h.emptyEl, h.error ? failedHTML(h) : emptyHTML(h));
+    setHTML(h.emptyEl, h.error ? failedHTML(h) : emptyOrStarting(h));
     h.el.appendChild(h.emptyEl);
     h.emptyEl.classList.remove('hidden');
   }
@@ -295,22 +377,61 @@
     const running = h.infos.filter(s => h.closed.has(s.name));
     let head = `No terminal in ${name}`;
     let btns = KINDS.map(([k, l], i) => `<button class="tbtn${i ? '' : ' primary'}" data-kind="${k}">New ${l}</button>`).join('');
-    if (t.cleaned) {
+    const stopped = stoppedAgent(h.path);
+    if (stopped && t.state === 'open') {
+      // the agent's terminal is gone mid-work: the same conversation first, a fresh start second
+      head = `<span class="term-stopped">${CB.icon ? CB.icon('x', 13) : ''}The agent of ${name} stopped</span><span class="term-empty-sub">Its terminal ended. Resume goes on with the same conversation; the worktrees and the plan stay.</span>`;
+      btns = `<button class="tbtn primary" data-agent="resume" title="${esc(crewutil.RESUME.consequence)}">${esc(crewutil.RESUME.label)}</button>`
+        + `<button class="tbtn" data-agent="fresh" title="${esc(crewutil.FRESH.consequence)}">${esc(crewutil.FRESH.label)}</button><button class="tbtn" data-kind="shell">New Shell</button>`;
+    } else if (t.cleaned) {
       head = esc(t.note);
       btns = '';
     } else if (t.state === 'pending') {
       head = `${name} doesn't exist yet: the ticket session creates it`;
-      btns = t.key && !h.infos.some(s => s.role === 'ticket') ? `<button class="tbtn primary" data-ticket="${esc(t.key)}">New Ticket Session…</button>` : '';
+      btns = t.key && !h.infos.some(s => s.role === 'ticket') ? `<button class="tbtn primary" data-ticket="${esc(t.key)}">New ticket workspace…</button>` : '';
     } else if (t.state === 'gone') {
       head = `${name} is no longer a project, so no terminal starts in it`;
       btns = '';
     }
     return `<div>${head}</div>` + (btns ? `<div class="term-empty-btns">${btns}</div>` : '') +
-      (running.length ? `<div class="term-empty-btns"><span>Still running:</span>${running.map(s => `<button class="tbtn" data-reopen="${esc(s.name)}" title="${esc(s.name)}">${esc(dashutil.sessionLabel(s))}</button>`).join('')}</div>` : '');
+      (running.length ? `<div class="term-empty-btns"><span>Still running:</span>${running.map(s => `<button class="tbtn" data-reopen="${esc(s.name)}" title="${esc(s.name)}">${esc(labelOf(h, s))}</button>`).join('')}</div>` : '');
+  }
+
+  // stoppedAgent is the ticket whose agent stopped with no terminal left in the workspace at path
+  // (the header's chip reads Agent stopped, its one action Resume): its key, else ''.
+  function stoppedAgent(path) {
+    const it = CB.inventory && CB.inventory.get ? CB.inventory.get(path) : null;
+    return it && it.key && it.step && it.step.tone === 'fail' && it.step.primary === 'resume' ? it.key : '';
+  }
+
+  // startingHTML stands in for the empty state while an agent is on its way to a terminal here.
+  const startingHTML = h => { const n = startingNote.get(h.path); return `<div class="term-starting" role="status"><span class="ld-spin"></span>${esc(n.text)}${n.undo ? ' <button class="tbtn" data-start-undo>Undo</button>' : ''}</div>`; };
+  const emptyOrStarting = h => (startingNote.has(h.path) ? startingHTML(h) : emptyHTML(h));
+
+  // starting says an agent is about to show in the workspace's terminals (text), so the pane never
+  // reads "No terminal" in between; '' takes the note back. It goes by itself once a tab shows.
+  // opts.undo puts an Undo beside it (a round held for its Undo window), which runs it. It tells
+  // whether the note is in sight now: the pane open on that workspace, uncovered, with no tab.
+  function starting(path, text, opts = {}) {
+    const old = startingNote.get(path);
+    if (old) clearTimeout(old.timer);
+    if (text) startingNote.set(path, { text, undo: opts.undo || null, timer: setTimeout(() => starting(path, ''), STARTING_MAX) });
+    else startingNote.delete(path);
+    const h = hosts.get(path);
+    if (h && path === current && panelOpen()) layout(h);
+    if (text && path === current) refreshSoon(path);
+    return !!text && !!h && path === current && panelOpen() && !covered() && !!h.loaded && !h.error && !tabsOf(h).length;
+  }
+  // refreshSoon lists a workspace's sessions again shortly, and again, while a start is awaited there.
+  function refreshSoon(path, tries = 8) {
+    setTimeout(() => {
+      if (!startingNote.has(path) || !hosts.has(path)) return;
+      refresh(path).then(() => { const h = hosts.get(path); if (h && tabsOf(h).length) starting(path, ''); else if (tries > 1) refreshSoon(path, tries - 1); });
+    }, 700);
   }
 
   const failedHTML = h => `<div>Cannot list terminal sessions: ${esc(h.error)}</div><div class="term-empty-btns">` +
-    `<button class="tbtn primary" data-retry${h.retrying ? ' disabled>Retrying…' : '>Retry'}</button></div>`;
+    `<button class="tbtn primary" data-retry${h.retrying ? ' disabled>Trying again…' : '>Try again'}</button></div>`;
 
   function renderNoWorkspace() {
     const el = $('#bTerm');
@@ -328,14 +449,15 @@
     el.innerHTML = '<div class="term-msg hidden"></div>';
     h.el.appendChild(el);
     v = { name, host: h, el, msg: el.firstChild, term: null, fit: null, ws: null, webgl: null, connected: false, everConnected: false,
-      openedAt: 0, attempts: 0, timer: 0, waiting: false, resizeTimer: 0, acked: 0, bell: false, title: '', titledAt: 0, attachTitle: false, scrolled: false, closing: false };
+      openedAt: 0, attempts: 0, timer: 0, waiting: false, resizeTimer: 0, acked: 0, bell: false, title: '', titledAt: 0, attachTitle: false, scrolled: false, closing: false,
+      rx: SP ? SP.ring() : null, lastRx: 0, drawWanted: false, hiddenRx: 0 };
     h.views.set(name, v);
     return v;
   }
 
   // start opens the session's terminal in its (shown) element and connects it.
   function start(v) {
-    const term = new Terminal({ ...OPTIONS, theme: themes.terminal(themes.current()) });
+    const term = new Terminal({ ...OPTIONS, fontSize: fontSize(), theme: themes.terminal(themes.current()) });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new UnicodeGraphemesAddon.UnicodeGraphemesAddon());
@@ -349,6 +471,7 @@
     // tmux sends the pane's title as a client attaches, then each title its program sets
     term.onTitleChange(t => { v.title = t; v.titledAt = v.attachTitle ? 0 : Date.now(); v.attachTitle = false; renderTabs(); });
     term.onBell(() => { if (v !== visibleView() || !document.hasFocus()) { v.bell = true; renderTabs(); } });
+    term.onRender(() => { if (v.drawWanted) { v.drawWanted = false; perf('drawn', v); } });
     // In a shell a wheel-up puts the pane in tmux's copy mode, which would swallow what is typed or
     // pasted next (typed); the key handler covers keys.
     v.el.addEventListener('wheel', e => { if (e.deltaY < 0) v.scrolled = true; }, { capture: true, passive: true });
@@ -357,6 +480,8 @@
     term.open(v.el);
     v.term = term;
     v.fit = fit;
+    watchIdle(v);
+    hiddenRows(v);
     fitView(v);
     connect(v);
   }
@@ -375,8 +500,14 @@
     v.ws = ws;
     v.acked = 0;
     v.attachTitle = true;
-    status(v, v.everConnected ? 'Reconnecting…' : 'Connecting…');
+    // a first connection says Connecting… only once it takes longer than a blink (Z7-16): most open
+    // within it, and a flash of the word is noise
+    clearTimeout(v.msgTimer);
+    if (v.everConnected) status(v, 'Reconnecting…');
+    else { status(v, ''); v.msgTimer = setTimeout(() => { if (v.ws === ws && !v.connected) status(v, 'Connecting…'); }, CONNECTING_MS); }
     ws.onopen = () => {
+      clearTimeout(v.msgTimer);
+      perf('open', v);
       v.connected = v.everConnected = true;
       v.openedAt = Date.now();
       status(v, '');
@@ -384,7 +515,13 @@
       renderTabs();
       retryWaiting(); // the server is back for the others too
     };
-    ws.onmessage = e => { if (!v.closing && typeof e.data !== 'string') output(v, ws, new Uint8Array(e.data)); };
+    ws.onmessage = e => {
+      if (v.closing || typeof e.data === 'string') return;
+      v.lastRx = performance.now();
+      if (v.rx) SP.count(v.rx, v.lastRx, e.data.byteLength);
+      if (v !== visibleView()) v.hiddenRx += e.data.byteLength;
+      output(v, ws, new Uint8Array(e.data));
+    };
     ws.onclose = () => { if (v.ws === ws) closed(v); };
   }
 
@@ -472,28 +609,181 @@
   // as do all after WebGL failed once; a lost context falls back to it too.
   function attachWebgl(v) {
     if (webglBroken) return;
+    const back = retired.findIndex(r => r.v === v);
+    if (back >= 0) v.webgl = retired.splice(back, 1)[0].gl; // shown again before its renderer went
     try {
-      const gl = new WebglAddon.WebglAddon();
-      gl.onContextLoss(() => { if (v.webgl === gl) v.webgl = null; gl.dispose(); });
-      v.term.loadAddon(gl);
-      v.webgl = gl;
+      if (!v.webgl) {
+        const gl = new WebglAddon.WebglAddon();
+        gl.onContextLoss(() => { if (v.webgl === gl) v.webgl = null; unretire(gl); gl.dispose(); });
+        v.term.loadAddon(gl);
+        v.webgl = gl;
+        watchAtlas(gl);
+      }
     } catch (err) {
       webglBroken = true;
       console.warn('terminal: no WebGL, using the DOM renderer:', err.message);
     }
+    disposeAfterPaint();
   }
 
+  // The renderers share one glyph atlas for as long as one of them lives, and the next one draws
+  // every glyph anew once the last went (tens of ms on a full screen). So the renderer of a terminal
+  // just hidden is retired, not disposed: shown again soon, the terminal takes it back (attachWebgl).
+  // Retired renderers go one an idle slice, and none within QUIET_MS of a switch (a workspace's, or a
+  // terminal hidden: its tab's, the pane's) (perf r35): a
+  // renderer's dispose hands its terminal to xterm.js's DOM renderer, which then lays out its rows,
+  // and a switch's frames must not pay for that. Past RETIRED_MAX kept, the oldest go at the next idle
+  // slice whatever the switches: each holds one of the WebGL contexts a page may have.
+  const QUIET_MS = 2000, SLICE_MS = 10, IDLE_WAIT_MS = 1000, RETIRED_MAX = 3;
+  let retired = [], retireTimer = 0, lastSwitch = -Infinity;
+  const idle = fn => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: IDLE_WAIT_MS }) : setTimeout(fn, 0));
+  function switched() { lastSwitch = performance.now(); }
+  CB.on('workspace', switched);
   function dropWebgl(v) {
+    v.hidden = true;
     if (!v.webgl) return;
-    v.webgl.dispose();
+    switched();
+    retired.push({ v, gl: v.webgl });
     v.webgl = null;
+    disposeSoon();
+  }
+  function unretire(gl) { retired = retired.filter(r => r.gl !== gl); }
+  function disposeAfterPaint() { disposeSoon(); }
+  function disposeSoon() {
+    if (retireTimer || !retired.length) return;
+    const wait = retired.length > RETIRED_MAX ? 0 : Math.max(0, lastSwitch + QUIET_MS - performance.now());
+    retireTimer = setTimeout(() => idle(slice), wait);
+  }
+  // slice disposes one retired renderer in an idle moment with SLICE_MS left, or in the next one
+  // whatever is left (a page that is never idle long still lets them go).
+  function slice(deadline, again = false) {
+    retireTimer = 0;
+    if (retired.length <= RETIRED_MAX && performance.now() - lastSwitch < QUIET_MS) { disposeSoon(); return; }
+    if (!again && deadline && !deadline.didTimeout && deadline.timeRemaining() < SLICE_MS) { retireTimer = -1; idle(d => slice(d, true)); return; }
+    const r = retired.shift();
+    if (r) { try { r.gl.dispose(); } catch { /* went with its terminal */ } }
+    disposeSoon();
+  }
+  function disposeRetired() {
+    const gone = retired;
+    retired = [];
+    for (const r of gone) { try { r.gl.dispose(); } catch { /* went with its terminal */ } }
+  }
+
+  // hiddenRows keeps a hidden terminal from drawing its rows (perf r35). xterm.js's DOM renderer, which
+  // a terminal has once its WebGL renderer went, draws every row again on each selection change (a
+  // busy terminal's every scroll), on a resize and on a blur, measuring each cell's width as it goes.
+  // Hidden, each width reads 0, which its cache never keeps, so every cell forces a layout: seconds a
+  // frame on a large page. While v is hidden its DOM renderer only notes the rows are due, and showing
+  // it (reveal) draws them all once. It reaches into xterm.js's insides and does nothing where they
+  // are not as expected.
+  function hiddenRows(v) {
+    const rs = v.term && v.term._core && v.term._core._renderService;
+    if (!rs || typeof rs.setRenderer !== 'function' || rs.cbRows) return;
+    rs.cbRows = true;
+    const guard = r => {
+      if (!r || !r._widthCache || r.cbRows || typeof r.renderRows !== 'function') return;
+      r.cbRows = true;
+      const draw = r.renderRows;
+      r.renderRows = function (start, end) {
+        if (v.hidden) { v.rowsDue = true; return undefined; }
+        return draw.call(this, start, end);
+      };
+    };
+    guard(rs._renderer && rs._renderer.value);
+    const set = rs.setRenderer;
+    rs.setRenderer = function (r) { guard(r); return set.call(this, r); };
+  }
+
+  // The renderers' shared glyph atlas only grows: each glyph in each colour a terminal draws adds to
+  // it, its pages merge into larger ones up to the GPU's limit, and a renderer made for a terminal that
+  // shows uploads all of it. A busy agent's colours over hours took that to seconds a show, and then
+  // the tab's memory (canvases and textures, not the JS heap). So once it passes ATLAS_MAX pixels
+  // every renderer is made anew on the next frame, on an atlas of what the screen shows (tens of ms):
+  // a show never costs more than an atlas that size, however long the tab has lived.
+  // watchIdle names xterm.js's idle tasks that run long. xterm runs each queued task whole in one
+  // idle callback, which a recorded switch only names as its _process: a resize queued while the
+  // terminal was out of view (its renderer's resize), a buffer's memory clean-up after a resize, or
+  // the decorations' sorting. Each such queue of v's terminal is labelled, and the queues' shared
+  // enqueue times every task: one of IDLE_LONG_MS or more goes to perf.idle() with its terminal, size
+  // and whether it showed, and to the recorder as a term-perf 'idle'. Reaching into xterm's insides,
+  // it does nothing where they are not as expected.
+  const IDLE_LONG_MS = 50, IDLE_KEEP = 20, idleLong = [];
+  let idleTimed = null;
+  function watchIdle(v) {
+    const core = v.term && v.term._core;
+    if (!core) return;
+    const rs = core._renderService, bufs = core._bufferService && core._bufferService.buffers, deco = core._decorationService && core._decorationService._decorations;
+    const queues = [[rs && rs._pausedResizeTask && rs._pausedResizeTask._queue, 'resize while out of view'],
+      [bufs && bufs.normal && bufs.normal._memoryCleanupQueue, 'buffer clean-up'], [bufs && bufs.alt && bufs.alt._memoryCleanupQueue, 'buffer clean-up'],
+      [deco && deco._flushInsertedTask, 'decorations'], [deco && deco._flushDeletedTask, 'decorations']].filter(([q]) => q && typeof q.enqueue === 'function');
+    for (const [q, task] of queues) { q.cbView = v; q.cbTask = task; }
+    if (!queues.length || idleTimed) return;
+    idleTimed = Object.getPrototypeOf(queues[0][0]);
+    const enqueue = idleTimed.enqueue;
+    idleTimed.enqueue = function (task) {
+      const q = this;
+      return enqueue.call(q, () => {
+        const t0 = performance.now(), more = task(), ms = performance.now() - t0;
+        if (ms >= IDLE_LONG_MS) idleSaid(q, ms);
+        return more;
+      });
+    };
+  }
+  function idleSaid(q, ms) {
+    const v = q.cbView, term = v && v.term, shown = !!v && v === visibleView();
+    const d = { task: q.cbTask || 'xterm idle task', ms: Math.round(ms), name: v ? v.name : '', path: v ? v.host.path : '', shown, size: term ? `${term.cols}x${term.rows}` : '', atlasPx: atlasArea(), at: Math.round(performance.now()) };
+    idleLong.push(d);
+    if (idleLong.length > IDLE_KEEP) idleLong.splice(0, idleLong.length - IDLE_KEEP);
+    if (v) perf('idle', v, { idle: d });
+  }
+
+  const ATLAS_MAX = 2 * 2048 * 2048;
+  const atlas = { pages: new Set(), renewed: 0, due: 0 };
+  const atlasArea = () => [...atlas.pages].reduce((n, c) => n + c.width * c.height, 0);
+  function watchAtlas(gl) {
+    if (gl.textureAtlas) atlas.pages.add(gl.textureAtlas);
+    if (typeof gl.onAddTextureAtlasCanvas !== 'function') return;
+    gl.onAddTextureAtlasCanvas(c => { atlas.pages.add(c); if (!atlas.due && atlasArea() > ATLAS_MAX) atlas.due = requestAnimationFrame(renewAtlas); });
+    gl.onRemoveTextureAtlasCanvas(c => atlas.pages.delete(c));
+  }
+  function renewAtlas() {
+    atlas.due = 0;
+    const shown = [...hosts.values()].flatMap(h => [...h.views.values()]).filter(v => v.webgl);
+    for (const v of shown) { const gl = v.webgl; v.webgl = null; try { gl.dispose(); } catch { /* went with its terminal */ } }
+    disposeRetired();
+    atlas.pages.clear();
+    atlas.renewed++;
+    for (const v of shown) if (v.term && !v.closing) attachWebgl(v);
+  }
+
+  // boxSettled waits until an element has a size that held for two frames (a pane opening grows
+  // into its slot), or gives up after SETTLE_FRAMES: its caller checks the box again.
+  const SETTLE_FRAMES = 40;
+  function boxSettled(el) {
+    return new Promise(resolve => {
+      let w = -1, h = -1, n = 0;
+      const tick = () => {
+        const cw = el.clientWidth, ch = el.clientHeight;
+        if ((cw && ch && cw === w && ch === h) || ++n > SETTLE_FRAMES) { resolve(); return; }
+        w = cw; h = ch;
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
   }
 
   // fitView sizes the terminal to its element, unless that is hidden or collapsed (0×0), which
-  // must never reach the PTY.
+  // must never reach the PTY, or is not the one shown (a workspace's terminal is fitted as it shows,
+  // showActive): a terminal xterm.js sees out of view puts its renderer's resize off to an idle
+  // callback that runs it whole. Where xterm still sees the shown one out of view (its observer has
+  // not said otherwise yet), the resize it put off runs now, in this frame.
   function fitView(v) {
     if (!v.term || !v.el.clientWidth || !v.el.clientHeight) return;
+    if (v.host.path && (v !== visibleView() || covered())) return;
     try { v.fit.fit(); } catch (err) { console.warn('terminal fit:', err.message); }
+    const rs = v.term._core && v.term._core._renderService, put = rs && rs._pausedResizeTask;
+    if (put && typeof put.flush === 'function') put.flush();
   }
 
   // keyHandler sends the KEYMAP keys. It stops every event of such a key (keydown, keypress, keyup),
@@ -558,17 +848,57 @@
 
   // The session tabs scroll sideways in their own strip, so the + after them stays in reach.
   const tabsBar = $('#bTermTabs');
-  tabsBar.innerHTML = '<span class="term-tabs"></span><button class="term-add" data-menu title="New terminal session">+</button>';
+  tabsBar.innerHTML = '<span class="term-tabs"></span><button class="term-add" data-new title="New shell" aria-label="New shell">+</button>'
+    + `<button class="term-add term-more" data-menu title="New Claude or Codex, and the terminals whose tab was closed" aria-label="More terminals" aria-haspopup="menu">${CB.icon ? CB.icon('chevron-down', 11) : '▾'}</button>`;
   const tabStrip = tabsBar.firstElementChild;
+  tabStrip.setAttribute('data-mo', ''); // its first draw for a workspace only changes (renderTabs); later ones move
   let revealedTab = ''; // the workspace, its active session and its tabs, when that tab was last scrolled into view
 
   function renderTabs() {
     const h = current && hosts.get(current);
     tabsBar.classList.toggle('no-workspace', !h);
     const left = tabStrip.scrollLeft;
-    setHTML(tabStrip, h ? tabsOf(h).map(s => tabHtml(h, s)).join('') : '');
-    tabStrip.scrollLeft = left;
-    revealTab(h);
+    const tabs = h ? [...tabsOf(h).map(s => [s.name, tabHtml(h, s)]), ...(opening.get(h.path) || []).map(o => [o.id, openingHtml(o)])] : [], html = tabs.map(t => t[1]).join('');
+    const M = CB.motion && h && tabStrip.dataset.ws === h.path && !CB.motion.reduced() ? CB.motion : null;
+    tabStrip.dataset.ws = h ? h.path : '';
+    const settle = () => { tabStrip.scrollLeft = left; revealTab(h); };
+    if (M && shownHTML.get(tabStrip) !== html) { moveTabs(tabs, html, M, settle); return; }
+    if (!M) { setHTML(tabStrip, html); [...tabStrip.children].forEach((el, i) => tabShown.set(el, tabs[i] && tabs[i][1])); }
+    settle();
+  }
+
+  // moveTabs draws the workspace's tabs again in place (MO-flows-3): a tab that stays is the same
+  // button (its state, title and dot set on it, a new label cross-fading as the tab eases to its
+  // width), a new one comes in, an ended one leaves as a ghost while its neighbours slide over and
+  // the strip eases to its new width, so the + after it slides too (CB.motion.list). The terminal
+  // under them is never moved.
+  const tabShown = new WeakMap(); // a tab's button → the markup it shows
+  const tabNode = html => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+  function patchTab(el, html, M) {
+    const n = tabNode(html), l0 = el.querySelector(':scope > .term-tab-label'), l1 = n.querySelector(':scope > .term-tab-label');
+    el.className = n.className;
+    el.title = n.title;
+    const d0 = el.querySelector(':scope > .cb-dot'), d1 = n.querySelector(':scope > .cb-dot');
+    const same = !!l0 && !!l1 && !!d0 && !!d1 && !!el.querySelector(':scope > .term-tab-ic') === !!n.querySelector(':scope > .term-tab-ic');
+    if (!same) M.resize(el, () => el.replaceChildren(...n.childNodes));
+    else { d0.dataset.state = d1.dataset.state; if (l0.textContent !== l1.textContent) M.text(l0, l1.textContent, { box: el }); }
+    tabShown.set(el, html);
+  }
+  // settle scrolls the active tab into view on the drawn tabs at their new widths, inside the
+  // change, so that scroll is part of the move rather than a jump after it.
+  function moveTabs(tabs, html, M, settle) {
+    const had = new Map([...tabStrip.children].filter(c => !c.classList.contains('mo-ghost')).map(c => [c.dataset.name, c]));
+    M.list(tabStrip, () => {
+      const nodes = tabs.map(([name, h]) => {
+        const el = had.get(name);
+        if (!el) { const n = tabNode(h); tabShown.set(n, h); return n; }
+        if (tabShown.get(el) !== h) patchTab(el, h, M);
+        return el;
+      });
+      tabStrip.replaceChildren(...nodes, ...tabStrip.querySelectorAll(':scope > .mo-ghost')); // a draw soon after keeps the ghosts still going
+      settle();
+    }, c => c.dataset.name || '', { box: tabStrip });
+    shownHTML.set(tabStrip, html);
   }
 
   // revealTab scrolls the active tab into view when it or the tabs changed (a session shown before
@@ -588,15 +918,72 @@
   // since the terminal attached, unless that is the host name too.
   const paneTitle = (v, s) => (v && v.titledAt ? (v.title === hostTitle ? '' : v.title) : s.title);
 
+  // closeTip says what the tab's × does (askClose): an idle shell or an exited pane ends at once,
+  // anything else asks first
+  const closeTip = s => (sessutil.endsAtOnce(s, wbprofile.get().shell)
+    ? (s.dead ? 'Close the tab' : 'End the shell and close the tab (nothing runs in it)')
+    : 'Close the tab (asks whether to end what runs in it)');
+
+  // openingHtml is the tab of a session on its way (newSession): its kind's label and a starting dot,
+  // busy, taking no click until the server answers and its own tab takes its place.
+  const openingHtml = o => `<button class="term-tab opening" data-name="${esc(o.id)}" data-mo="" disabled aria-busy="true" title="Starting ${esc(o.label)}…">` +
+    `<span class="cb-dot" data-state="starting"></span>${o.kind !== 'shell' ? BOT_ICON : ''}<span class="term-tab-label" data-mo="">${esc(o.label)}</span></button>`;
+  // tabState is the state a tab's dot shows: the board's, but starting for a session just made
+  // while the board says no more than idle of it (fresh), so it never reads idle before it starts.
+  function tabState(s) {
+    const st = states.get(s.name), until = fresh.get(s.name);
+    if (until && (Date.now() > until || (st && st !== 'idle'))) fresh.delete(s.name);
+    if (fresh.has(s.name) && !s.dead && (!st || st === 'idle')) return 'starting';
+    return st || (s.dead ? 'exited' : 'idle');
+  }
+
   function tabHtml(h, s) {
     const v = h.views.get(s.name);
     const offline = v && v.everConnected && !v.connected;
-    const state = states.get(s.name) || (s.dead ? 'exited' : 'idle');
+    const state = tabState(s);
     const cls = ['term-tab', s.name === h.active && 'active', v && v.bell && 'bell', offline && 'offline'].filter(Boolean).join(' ');
     const exit = s.dead && 'exited' + (s.deadStatus != null && s.deadStatus !== '' ? ' with status ' + s.deadStatus : '');
-    const tip = [s.name, paneTitle(v, s), exit, offline && 'reconnecting…'].filter(Boolean).join('\n');
-    return `<button class="${cls}" data-name="${esc(s.name)}" title="${esc(tip)}"><span class="cb-dot" data-state="${state}"></span>` +
-      `<span class="term-tab-label">${esc(dashutil.sessionLabel(s))}</span><span class="term-tab-x" title="Close the tab (asks whether to end the session)">${X_ICON}</span></button>`;
+    const tip = [s.name, paneTitle(v, s), exit, offline && 'reconnecting…', 'Double-click renames'].filter(Boolean).join('\n');
+    return `<button class="${cls}" data-name="${esc(s.name)}" data-mo="" title="${esc(tip)}"><span class="cb-dot" data-state="${state}"></span>${agentOf(s) ? BOT_ICON : ''}` +
+      `<span class="term-tab-label" data-mo="">${esc(labelOf(h, s))}</span><span class="term-tab-x" title="${closeTip(s)}">${X_ICON}</span></button>`;
+  }
+
+  // agentOf is the tool of an agent's session ('' for a shell): its tab carries the agent's icon.
+  const agentOf = s => (s.kind && s.kind !== 'shell' ? String(s.kind) : '');
+  // labelOf names a session on its tab and in what is said of it: the name the user gave it, else
+  // what it is (sessutil.tabLabel): Agent, Reviewer, claude, the shell's name, numbered from the second.
+  const labelOf = (h, s) => sessutil.tabLabel(s, { names, shell: wbprofile.get().shell || 'shell' });
+
+  function pruneNames(list) {
+    const live = new Set([...hosts.values()].flatMap(h => h.infos.map(s => s.name)).concat(list.map(s => s.name)));
+    const gone = Object.keys(names).filter(n => !live.has(n));
+    for (const n of gone) delete names[n];
+    return gone.length > 0;
+  }
+
+  // rename turns a tab's label into a box: Enter keeps the name (empty takes the given one back), Esc leaves it.
+  function rename(name) {
+    const h = current && hosts.get(current), tab = h && [...tabStrip.children].find(t => t.dataset.name === name), label = tab && tab.querySelector('.term-tab-label');
+    const info = h && h.infos.find(s => s.name === name);
+    if (!label || !info) return;
+    const box = Object.assign(document.createElement('input'), { className: 'term-tab-rename', value: labelOf(h, info), spellcheck: false });
+    box.setAttribute('aria-label', 'Name of this terminal');
+    box.maxLength = sessutil.NAME_MAX;
+    label.replaceWith(box);
+    shownHTML.delete(tabStrip);
+    let done = false;
+    const end = keep => {
+      if (done) return;
+      done = true;
+      if (keep) { names = sessutil.rename(names, name, box.value); store.set('term.names', names); }
+      tabShown.delete(tab); // its label is a box now: drawn again, whatever its markup
+      renderTabs();
+    };
+    box.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); showActive(true); } else if (e.key === 'Escape') { e.preventDefault(); end(false); showActive(true); } });
+    box.addEventListener('click', e => e.stopPropagation());
+    box.addEventListener('blur', () => end(true));
+    box.focus();
+    box.select();
   }
 
   function activate(name, focus) {
@@ -626,36 +1013,33 @@
     const h = current && hosts.get(current), name = tab.dataset.name;
     const info = h && h.infos.find(s => s.name === name);
     if (!info) return;
-    const items = [{ html: '<span class="mcheck"></span><span>Close Tab…</span>', title: 'Asks whether to end the session too', action: () => { askClose(name); } }];
+    const items = [{ html: '<span class="mcheck"></span><span>Rename…</span>', title: 'Double-click the tab does the same', action: () => { rename(name); } }];
     // The dashboard knows whether an exited claude left a conversation; Resume finds out otherwise.
     if (info.dead && info.kind === 'claude') {
       items.push(conversations.get(name) === false
         ? { html: '<span class="mcheck">⟳</span><span>Restart Claude</span>', title: 'Claude exited before a conversation began: start it again', action: () => { restart(name); } }
         : { html: '<span class="mcheck">⟳</span><span>Resume Claude</span>', action: () => { resume(name); } });
     }
-    items.push({ html: `<span class="mcheck"></span><span>Clear History</span><span class="msub">${CTRL_L}</span>`, action: () => clear(name) });
-    items.push('sep', { html: '<span class="mcheck"></span><span>Kill Session…</span>', action: () => { kill(name); } });
+    items.push({ html: `<span class="mcheck"></span><span>Clear history</span><span class="mkey">${CTRL_L}</span>`, action: () => clear(name) });
+    items.push('sep', { html: '<span class="mcheck"></span><span>End…</span>', title: 'Ends this terminal; asks first while something runs in it', action: () => { askClose(name); } });
+    if (h.infos.length > 1) items.push({ html: '<span class="mcheck"></span><span>End several…</span>', title: 'Pick which of this workspace\'s terminals to end, open or not', action: () => { askEnd(); } });
     showMenu(tab, items);
   }
 
-  // addMenu: new sessions (in a workspace that does not exist only its ticket session), the running
-  // sessions whose tab was closed, and killing the shown one.
+  // addMenu is the + button's arrow: the other kinds of session (the + itself makes a shell; in a
+  // workspace that does not exist only its ticket session), and the running sessions whose tab was
+  // closed. Ending is on a tab's own menu.
   function addMenu(anchor) {
     const h = current && hosts.get(current);
     const t = wsTab(current);
     const groups = [];
     if (t.state === 'open') groups.push(KINDS.map(([kind, label]) => ({ html: `<span class="mcheck">+</span><span>New ${label}</span>`, action: () => { newSession(kind); } })));
-    else if (t.state === 'pending' && !t.cleaned && t.key && !(h && h.infos.some(s => s.role === 'ticket'))) groups.push([{ html: '<span class="mcheck">+</span><span>New Ticket Session…</span>', action: () => { newTicket(t.key); } }]);
+    else if (t.state === 'pending' && !t.cleaned && t.key && !(h && h.infos.some(s => s.role === 'ticket'))) groups.push([{ html: '<span class="mcheck">+</span><span>New ticket workspace…</span>', action: () => { newTicket(t.key); } }]);
     const running = h ? h.infos.filter(s => h.closed.has(s.name)) : [];
     if (running.length) groups.push(running.map(s => ({
-      html: `<span class="mcheck"></span><span>Reopen ${esc(dashutil.sessionLabel(s))}</span>${dashutil.sessionLabel(s) === s.name ? '' : `<span class="msub">${esc(s.name)}</span>`}`,
+      html: `<span class="mcheck"></span><span>Reopen ${esc(labelOf(h, s))}</span>`, title: 'Still running: its tab was closed',
       action: () => { show(s.name); },
     })));
-    const shown = h && h.infos.find(s => s.name === h.active && !h.closed.has(s.name));
-    const end = [];
-    if (shown) end.push({ html: `<span class="mcheck"></span><span>Kill ${esc(dashutil.sessionLabel(shown))}…</span>`, action: () => { kill(shown.name); } });
-    if (h && h.infos.length) end.push({ html: '<span class="mcheck"></span><span>End Sessions…</span>', title: 'End any of this workspace\'s sessions, open or not', action: () => { askEnd(); } });
-    if (end.length) groups.push(end);
     if (!groups.length) groups.push([{ html: `<span class="mcheck"></span><span class="msub">${esc(unavailable(t))}</span>`, action: () => true }]);
     showMenu(anchor, groups.flatMap((g, i) => (i ? ['sep', ...g] : g)));
   }
@@ -674,10 +1058,30 @@
     setWorkspace(path);
     if (!panelOpen()) { wantFocus = true; CB.rp.show('terminal'); }
     const { cols, rows } = size();
+    const o = { id: `opening-${++openingSeq}`, kind, label: (KINDS.find(k => k[0] === kind) || [kind, kind])[1] };
+    opening.set(path, [...(opening.get(path) || []), o]);
+    renderTabs();
+    const done = () => { opening.set(path, (opening.get(path) || []).filter(x => x !== o)); if (!opening.get(path).length) opening.delete(path); };
     let res;
-    try { res = await post('sessions', { kind, workspace: path, cols, rows }); } catch (err) { toast(`Cannot start ${kind}: ${err.message}`); return null; }
+    try { res = await post('sessions', { kind, workspace: path, cols, rows }); } catch (err) { done(); renderTabs(); toast(`Cannot start ${kind}: ${err.message}`); return null; }
+    if (kind !== 'shell') fresh.set(res.name, Date.now() + FRESH_MS);
+    done();
     await show(res.name);
     return res.name;
+  }
+
+  // newShell is the + button: a shell at once where the workspace takes one, else the menu saying why not.
+  function newShell() {
+    const t = wsTab(workspacePath() || current || '');
+    if (t.state === 'open') newSession('shell'); else addMenu(tabsBar.querySelector('.term-more'));
+  }
+
+  // agentAct runs the stopped agent's Resume (the header's own, CB.crew) or its fresh start.
+  function agentAct(act) {
+    const key = stoppedAgent(current);
+    if (!key) return;
+    if (act === 'resume' && CB.crew && CB.crew.actInPlace) CB.crew.actInPlace(current, 'resume');
+    else if (CB.dash) CB.dash.start(key);
   }
 
   // newTicket asks for a ticket session in the dashboard's dialog.
@@ -738,7 +1142,7 @@
     if (killing.has(name)) return false;
     killing.add(name);
     try {
-      if (!(await CB.confirm({ title: `Kill the terminal session “${name}”?`, text: 'The programs running in it stop.', ok: 'Kill', danger: true }))) return false;
+      if (!(await CB.confirm({ title: 'End this terminal?', context: name, text: 'The programs running in it stop.', ok: 'End', danger: true, icon: 'terminal' }))) return false;
       try { await api('sessions', { name }, { method: 'DELETE' }); } catch (err) { toast(`Cannot kill ${name}: ${err.message}`); return false; }
       forget(name);
       return true;
@@ -790,19 +1194,27 @@
   // askClose closes a session's tab, by default ending the session too, a destructive action: Close in
   // the danger style, the keyboard starting on Cancel. Unchecked, the session keeps running, the + menu
   // can reopen it, and Close Tab Only is the dialog's primary action.
-  function askClose(name) {
+  async function askClose(name) {
     const info = infoOf(name);
     if (!info) { closeTab(name); return; }
+    // nothing runs in an idle shell or an exited pane: it ends at once, and says so
+    if (sessutil.endsAtOnce(info, wbprofile.get().shell)) {
+      const h = current && hosts.get(current), label = h ? labelOf(h, info) : info.name;
+      const failed = await endSessions([name]);
+      toast(failed.length ? failed[0] : `Ended ${label}`, failed.length ? 6000 : 3000);
+      return;
+    }
     const state = stateOf(info);
     const note = (info.kind === 'claude' ? 'Its conversation can be resumed later.' : 'Programs running in it stop.') +
       (busyStates.includes(state) ? ` It is ${state} now: ending it stops that.` : '');
-    const { m, close } = modal('term-close', `<h2>Close ${esc(dashutil.sessionLabel(info))}?</h2>
-      <label class="tc-check"><input type="checkbox" class="end" checked><span>Also end the session <span class="tc-note">${esc(note)}</span></span></label>
+    const hh = current && hosts.get(current);
+    const { m, close } = modal('term-close', `<h2>End ${esc(hh ? labelOf(hh, info) : info.name)}?</h2>
+      <label class="tc-check"><input type="checkbox" class="end" checked><span>End what runs in it <span class="tc-note">${esc(note)}</span></span></label>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">Close</button></div>`);
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End</button></div>`);
     const ok = $('.ok', m), end = $('.end', m);
     end.addEventListener('change', () => {
-      ok.textContent = end.checked ? 'Close' : 'Close Tab Only';
+      ok.textContent = end.checked ? 'End' : 'Close tab only';
       ok.classList.toggle('danger', end.checked);
       ok.classList.toggle('primary', !end.checked);
     });
@@ -824,19 +1236,19 @@
     const list = h ? h.infos.slice() : [];
     if (!list.length) { toast('No sessions in this workspace'); return; }
     const rows = list.map(s => {
-      const state = stateOf(s), busy = busyStates.includes(state), label = dashutil.sessionLabel(s);
+      const state = stateOf(s), busy = busyStates.includes(state), label = labelOf(h, s);
       const note = [label !== s.name && s.name, busy && 'ending it stops what it is doing'].filter(Boolean).join(' — ');
       return `<label class="tc-check"><input type="checkbox" data-name="${esc(s.name)}"${busy ? '' : ' checked'}><span>${esc(label)}` +
         `<span class="tc-state${busy ? ' tc-warn' : ''}">${esc(s.kind || 'shell')} · ${esc(state)}${h.closed.has(s.name) ? ' · tab closed' : ''}</span>` +
         (note ? `<span class="tc-note">${esc(note)}</span>` : '') + '</span></label>';
     }).join('');
-    const { m, close } = modal('term-end', `<h2>End sessions in ${esc(basename(current))}</h2>
+    const { m, close } = modal('term-end', `<h2>End terminals in ${esc(basename(current))}</h2>
       <div class="tc-list">${rows}</div>
       <div class="tc-sel"><button class="all">Select all</button> · <button class="none">Select none</button></div>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End Selected</button></div>`);
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End selected</button></div>`);
     const boxes = [...m.querySelectorAll('input[data-name]')], ok = $('.ok', m), err = $('.err', m);
-    const ready = () => { const n = boxes.filter(b => b.checked).length; ok.disabled = !n; ok.textContent = n ? `End ${n} Session${n === 1 ? '' : 's'}` : 'End Selected'; };
+    const ready = () => { const n = boxes.filter(b => b.checked).length; ok.disabled = !n; ok.textContent = n ? `End ${n} terminal${n === 1 ? '' : 's'}` : 'End selected'; };
     for (const b of boxes) b.addEventListener('change', ready);
     $('.all', m).onclick = () => { for (const b of boxes) b.checked = true; ready(); };
     $('.none', m).onclick = () => { for (const b of boxes) b.checked = false; ready(); };
@@ -938,10 +1350,10 @@
     const w = (el.clientWidth || CB.rp.width()) - 12;
     const h = (el.clientHeight || innerHeight - 90) - 4; // the window less the workspace strip, the panel's head and the status bar
     const ctx = document.createElement('canvas').getContext('2d');
-    ctx.font = `${FONT_SIZE}px ${FONT}`;
+    ctx.font = `${fontSize()}px ${FONT}`;
     const m = ctx.measureText('W');
-    const cellH = Math.ceil(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) || Math.ceil(FONT_SIZE * 1.3);
-    return { cols: clamp(Math.floor(w / (m.width || FONT_SIZE * 0.6)), 20, 400), rows: clamp(Math.floor(h / cellH), 5, 150) };
+    const cellH = Math.ceil(m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) || Math.ceil(fontSize() * 1.3);
+    return { cols: clamp(Math.floor(w / (m.width || fontSize() * 0.6)), 20, 400), rows: clamp(Math.floor(h / cellH), 5, 150) };
   }
 
   // ---- wiring
@@ -979,7 +1391,7 @@
   // does (a pending workspace found cleaned up), leaving it in place for the focus it holds.
   function reword() {
     const h = current && hosts.get(current);
-    if (h && h.emptyEl && !h.error && !h.emptyEl.classList.contains('hidden')) setHTML(h.emptyEl, emptyHTML(h));
+    if (h && h.emptyEl && !h.error && !h.emptyEl.classList.contains('hidden')) setHTML(h.emptyEl, emptyOrStarting(h));
   }
 
   // conversationsOf maps the tmux sessions whose claude exited to whether it left a conversation:
@@ -1005,11 +1417,23 @@
   CB.on('projects', relayout);
   CB.on('project', () => { if (!CB.ws) setWorkspace(workspacePath()); });
   CB.on('ready', () => { if (!current) setWorkspace(workspacePath()); });
+  CB.on('signedin', () => retryWaiting()); // a socket that closed while signed out comes back at once
   CB.on('dash', d => { if (d && !d.visible) setWorkspace(workspacePath()); }); // after the board's Attach showed another workspace's
   CB.on('theme', () => {
     const theme = themes.terminal(themes.current());
     for (const h of hosts.values()) for (const v of h.views.values()) if (v.term) v.term.options.theme = theme;
   });
+  // A size picked in Settings sizes every terminal now: each takes the font and is fitted again, so
+  // its PTY learns the new columns and rows; one that is hidden is fitted when it next shows.
+  function applyFontSize() {
+    const size = fontSize();
+    for (const h of hosts.values()) for (const v of h.views.values()) {
+      if (!v.term || v.term.options.fontSize === size) continue;
+      v.term.options.fontSize = size;
+      fitView(v);
+    }
+  }
+  if (CB.prefs) for (const key of ['ui.textSize', 'ui.termSize']) CB.prefs.on(key, applyFontSize);
   CB.on('dashboard', ({ data }) => {
     states = dashutil.tmuxStates(data || {});
     conversations = conversationsOf(data || {});
@@ -1032,9 +1456,9 @@
   });
   tabsBar.addEventListener('click', e => {
     const add = e.target.closest('.term-add');
-    if (add) { addMenu(add); return; }
+    if (add) { if (add.hasAttribute('data-menu')) addMenu(add); else newShell(); return; }
     const tab = e.target.closest('.term-tab');
-    if (!tab) return;
+    if (!tab || e.target.closest('.term-tab-rename')) return;
     if (e.target.closest('.term-tab-x')) askClose(tab.dataset.name); else activate(tab.dataset.name, true);
   });
   tabsBar.addEventListener('contextmenu', e => {
@@ -1043,13 +1467,21 @@
     e.preventDefault();
     tabMenu(tab);
   });
+  tabStrip.addEventListener('dblclick', e => {
+    const tab = e.target.closest('.term-tab');
+    if (tab && !e.target.closest('.term-tab-x, .term-tab-rename')) { e.preventDefault(); rename(tab.dataset.name); }
+  });
+  // a round on its way to the agent starts or resumes its terminal: the pane says so until it shows
+  CB.on('round-sent', d => { if (d && d.workspace) starting(d.workspace, 'Starting the agent…'); });
   tabStrip.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tabStrip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
 
   $('#bTerm').addEventListener('click', e => {
-    const b = e.target.closest('[data-kind], [data-reopen], [data-ticket], [data-retry]');
+    const b = e.target.closest('[data-kind], [data-reopen], [data-ticket], [data-retry], [data-agent], [data-start-undo]');
     if (!b) return;
-    const h = current && hosts.get(current);
-    if (b.dataset.kind) newSession(b.dataset.kind);
+    const h = current && hosts.get(current), note = current && startingNote.get(current);
+    if (b.hasAttribute('data-start-undo')) { if (note && note.undo) note.undo(); }
+    else if (b.dataset.agent) agentAct(b.dataset.agent);
+    else if (b.dataset.kind) newSession(b.dataset.kind);
     else if (b.dataset.reopen) show(b.dataset.reopen);
     else if (b.dataset.ticket) newTicket(b.dataset.ticket);
     else if (h && !h.retrying) retry(h);
@@ -1059,8 +1491,16 @@
   let frame = 0;
   new ResizeObserver(() => {
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => { const v = visibleView(); if (v) fitView(v); });
+    // two frames: a pane still opening or a splitter still moving is fitted once it rests
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
+      const v = visibleView();
+      const h = current && hosts.get(current), unattached = !!h && h.loaded && !!h.active && !(v && v.term);
+      if (v && v.term) fitView(v); else if (unattached && panelOpen()) showActive(false);
+    }); });
   }).observe($('#bTerm'));
+
+  // A pane maximized over the Terminals went: the shown session attaches now.
+  CB.on('pane-max', () => { if (panelOpen() && !covered()) showActive(false); });
 
   // Back from elsewhere: catch up on sessions, clear the shown terminal's bell, and retry dropped
   // connections now instead of after their back-off.
@@ -1074,12 +1514,48 @@
   // shown is the session of the terminal the right panel shows, or null.
   const shown = () => { const v = visibleView(); return v ? v.name : null; };
 
+  // guest shows session name's terminal in el, outside the Terminal pane (Open beside): the same
+  // view a tab has (keys, paste, reconnecting), attached once el has a size that rests. The session
+  // keeps running and its own tab is untouched; close() detaches. A second client on a session
+  // resizes it for all, so a guest is only for a session whose own terminal does not show.
+  function guest(el, name) {
+    const h = { path: '', el, views: new Map(), infos: [], closed: new Set(), pinned: new Set(), active: name, loaded: true, error: '' };
+    const v = view(h, name);
+    const sized = new ResizeObserver(() => fitView(v));
+    (async () => {
+      try { await loadXterm(); } catch (err) { status(v, 'Cannot load the terminal: ' + err.message); return; }
+      await boxSettled(v.el);
+      if (v.closing || !v.el.clientWidth || !v.el.clientHeight) return;
+      start(v);
+      sized.observe(el);
+    })();
+    return { name, focus: () => { if (v.term) v.term.focus(); }, attached: () => !!v.term && v.connected, close: () => { sized.disconnect(); if (!v.closing) dropView(v); } };
+  }
+
   // input types a sequence into a session's terminal of the workspace shown, as its keys would.
   function input(name, seq) {
     const h = current && hosts.get(current), v = h && h.views.get(name);
-    if (v && v.term) v.term.input(seq);
+    if (!v || !v.term) return false;
+    v.term.input(seq);
+    return true;
+  }
+
+  // toPrompt puts the keyboard in the shown session's terminal with its last lines, where its prompt
+  // or picker is, in view. false while that terminal has not opened yet (showActive focuses it then).
+  function toPrompt() {
+    const h = current && hosts.get(current), v = h && h.active && h.views.get(h.active);
+    if (!v || !v.term) return false;
+    v.term.scrollToBottom();
+    v.term.focus();
+    return true;
   }
 
   // resume and restart bring back a claude that exited, as the tab menu's Resume and Restart Claude do
-  window.CB.term = { show, newSession, kill, toggle: () => toggle(false), open, size, shown, clear, input, resume, restart };
+  // The pane's collapsed line (its strip icon's tooltip): the workspace's sessions and how many work.
+  if (CB.pane && CB.pane.summary) CB.pane.summary('terminal', () => {
+    const h = current && hosts.get(current), tabs = h ? tabsOf(h) : [], busy = tabs.filter(s => stateOf(s) === 'working').length;
+    return tabs.length ? `${tabs.length} session${tabs.length === 1 ? '' : 's'}${busy ? ` · ${busy} working` : ''}` : '';
+  });
+
+  window.CB.term = { perf: perfApi, fontSize, show, newSession, kill, toggle: () => toggle(false), open, size, shown, clear, input, toPrompt, resume, restart, guest, starting, labelOf: name => { const s = infoOf(name), h = s && [...hosts.values()].find(x => x.infos.includes(s)); return s ? labelOf(h, s) : name; } };
 })();

@@ -1,0 +1,153 @@
+/* qapane.css: the QA pane (artifacts.js) on the shared pane anatomy (pane.css, ticketpane.css): its
+   head and tally, Criteria | Captures | Report, a criterion's evidence in place, the wide pane's
+   columns, and the viewer, a capture in the pane: over the list when narrow, beside it when wide.
+   The Report's own look and the stage's are artifacts.css's. */
+/* ---------- the pane ---------- */
+.qa-top, .qa-banner { flex: none; min-width: 0; }
+.qa-tabs { display: contents; }
+.qa-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.qa.af-stale .tp-main { opacity: .7; }
+.qa .af-body { flex: 1; min-height: 0; padding: 2px 0 12px; outline: none; }
+.qa .af-tile, .qa .af-fig { cursor: pointer; }
+.qa-shots { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.qa .qa-shot { position: relative; flex: none; height: 64px; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--g-38); }
+.qa .qa-shot:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--overlay) 50%, transparent); }
+.qa-shot .pa-th { display: block; height: 64px; max-width: none; max-height: none; }
+.qa-shot .lbl { position: absolute; left: 3px; top: 3px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--g-14) 78%, transparent); color: var(--g-e0); font-size: var(--fs-2xs, 11px); line-height: calc(14px * var(--k, 1)); }
+/* A2-L11: the ids take one column whatever their length (the whole id is the row's tooltip), so the
+   titles start on one edge; a title's `code` reads as code. A2-L12: maximized with no capture to
+   show beside it, the list keeps a reading measure instead of one row across the screen. A2-L24: a
+   run's head never wraps: its note gives way with an ellipsis. */
+/* the id column is as wide as the list's longest id (--qa-idw, artifactsutil.idWidth), so a word id is whole (N-S9) */
+.qa .af-critrow .tp-id { width: calc(var(--qa-idw, 4ch) + 4px); min-width: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qa .af-critrow .tp-tx code { padding: 0 3px; border-radius: 3px; background: var(--g-2c); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.qa:not(.qa-split, .qa-evs) .af-body > .af-critrow, .qa:not(.qa-split, .qa-evs) .af-body > .pa-h { max-width: 960px; }
+/* the section cannot grow past the pane, so its head's note is cut with "…" at the pane's edge (TB7) */
+.qa .af-body, .qa .af-sec { min-width: 0; max-width: 100%; }
+.qa .af-sec > .pa-h { white-space: nowrap; min-width: 0; }
+.qa .af-sec > .pa-h .n { flex: none; }
+.qa .af-sec > .pa-h .tp-link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qa .af-critrow.pa-picked > .tp-cr, .qa .af-critrow.qa-pick > .tp-cr { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); }
+.qa-sum { flex: none; padding: 4px 0 2px; border-top: 1px solid var(--pa-line); }
+.qa-sum:empty { display: none; }
+/* docked bottom: the head alone over the stacked tabs and the list; the tally is the head's word */
+#bpanel .qa .pa-tally, #bpanel .qa .pa-meta { display: none; }
+/* the tally is one line, cut with "…", whole in its tooltip (TB1) */
+.qa .qa-tally { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#bpanel .qa .qa-top { border-bottom: 1px solid var(--pa-line); }
+#bpanel .qa .tp-main { border-top: 0; }
+
+/* wide (maximized, docked bottom): the list, the capture, its comments */
+/* N-P10: the list takes up to 40% of the pane, so a maximized pane shows more of a title than the
+   side pane does; a capture is never drawn past its own size to fill what is left (FIT_MAX). */
+.qa.qa-split, .qa.qa-evs { display: grid; grid-template-columns: clamp(190px, 40%, 760px) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+/* A2-L12: no capture to show: the picked criterion's evidence is the second column */
+/* N-Q2: the two columns split by what they hold: the list as wide as its longest row, up to 60% of
+   the pane; the evidence, read at a measure, takes the rest */
+.qa.qa-evs { grid-template-columns: fit-content(60%) minmax(min(320px, 40%), 1fr); }
+.qa.qa-evs > .qa-top { grid-area: 1 / 1 / 2 / 3; border-bottom: 1px solid var(--pa-line); }
+.qa.qa-evs > .qa-banner { grid-area: 2 / 1 / 3 / 3; }
+.qa.qa-evs > .tp-main { grid-area: 3 / 1; min-width: 0; }
+.qa-ev { display: none; }
+.qa.qa-evs > .qa-ev { display: block; grid-area: 3 / 2; min-width: 0; overflow: auto; padding: 10px 16px 24px; border-left: 1px solid var(--pa-line); }
+.qa-ev-h { display: flex; align-items: center; gap: 8px; min-height: var(--h-row, 26px); }
+.qa-ev-h .m { color: var(--g-99); }
+.qa-ev-t { margin: 4px 0 10px; color: var(--text-strong); font-size: var(--fs-lg, 14px); line-height: 1.45; max-width: 90ch; }
+.qa-ev-p { margin: 6px 0 12px; line-height: 1.5; max-width: 90ch; overflow-wrap: anywhere; }
+.qa-ev code { padding: 0 3px; border-radius: 3px; background: var(--g-2c); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+/* one head across the pane (the run, its chip, the state word, the age, the tally), the columns under it */
+.qa.qa-split > .qa-top { grid-area: 1 / 1 / 2 / 3; border-bottom: 1px solid var(--pa-line); }
+.qa.qa-split > .qa-top .pa-tally, .qa.qa-split > .qa-top .pa-meta { max-width: 420px; }
+.qa.qa-split > .qa-banner { grid-area: 2 / 1 / 3 / 3; }
+.qa.qa-split > .tp-main { grid-area: 3 / 1; min-width: 0; }
+.qa.qa-split > .af-lb { grid-area: 3 / 2; border-left: 1px solid var(--pa-line); }
+.qa.qa-split .af-lb [data-lbn="back"] { display: none; }
+.qa.qa-split .af-lb .pa-crumb { padding-left: 12px; }
+#bpanel .qa.qa-split { grid-template-columns: clamp(190px, 40%, 462px) minmax(0, 1fr); }
+
+/* ---------- the viewer: a capture in the pane, its back line, its toolbar, then the stage ---------- */
+.qa .af-lb { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; background: var(--bg); container: qaview / inline-size; }
+.af-lb-top { flex: none; min-width: 0; }
+.af-lb-top .pa-bar { border-bottom: 1px solid var(--pa-line); }
+.af-lb-top .pa-ib svg { width: 14px; height: 14px; }
+.af-fitb .pct { color: var(--g-bd); font-variant-numeric: tabular-nums; }
+.af-lb-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* narrow: the capture takes the height (A2-42); under it only what there is: the comments once there
+   are any, and the capture's facts behind their fold line */
+.af-lb-main > .af-col { flex: 1; min-width: 0; min-height: 150px; }
+.af-lb .af-lb-rail { flex: none; max-height: 46%; }
+.af-lb .af-rail-cm[data-none] { display: none; }
+.af-lb .af-rail-facts:not([data-open]) > .af-facts { display: none; }
+.af-lb .af-rail-facts > .af-rail-h { cursor: pointer; }
+.af-lb .af-rail-facts[data-open] > .af-rail-h .tp-ic { transform: rotate(90deg); }
+.af-lb.af-cmp-on .af-lb-main > .af-col { flex: 1; height: auto; }
+.af-lb .af-lb-rail { border-left: 0; border-top: 1px solid var(--pa-line); background: none; }
+.af-lb .af-rail-sec { grid-template-columns: minmax(0, 1fr); padding: 8px 12px; }
+.af-lb .af-rail-h { flex-wrap: wrap; row-gap: 2px; }
+.af-lb .af-cards { grid-template-columns: minmax(0, 1fr); }
+.af-lb .af-rail-foot { padding: 8px 12px; }
+.af-lb .af-rail-foot:empty { display: none; }
+.af-lb .af-lb-film { display: none; }
+/* a capture's name is never cut beside the capture: it wraps in the facts */
+.af-lb .af-facts .af-fname { white-space: normal; overflow-wrap: anywhere; }
+/* the tool row never clips: the back line's name gives way first, then the tools that do not fit
+   leave for the row's ⋯ (artifacts.js fitTools, artifactsutil.toolSplit) */
+.af-lb-top .pa-bar > [data-of] { display: none; }
+.af-lb-top .pa-crumb { min-width: 0; }
+@container qaview (min-width: 620px) {
+  .af-lb-main { flex-direction: row; }
+  .af-lb .af-lb-rail { width: clamp(280px, 22cqw, 420px); max-height: none; border-top: 0; border-left: 1px solid var(--pa-line); }
+  .af-lb .af-rail-cm[data-none] { display: grid; }
+  .af-lb .af-rail-facts:not([data-open]) > .af-facts { display: grid; }
+  .af-lb .af-rail-facts > .af-rail-h { cursor: default; pointer-events: none; }
+  .af-lb .af-rail-facts > .af-rail-h .tp-ic { display: none; }
+}
+/* wide, the back line and the toolbar are one line */
+@container qaview (min-width: 620px) {
+  .af-lb-top { display: flex; border-bottom: 1px solid var(--pa-line); }
+  .af-lb-top .pa-crumb { flex: 0 1000 auto; min-width: 150px; height: var(--h-head, 32px); border-bottom: 0; }
+  .af-lb-top .pa-crumb .nm { flex: 0 1 auto; }
+  .af-lb-top .pa-bar { flex: 1 1 auto; border-bottom: 0; }
+}
+/* docked bottom, height is scarce: one line of chrome, the comments always beside the capture */
+#bpanel .af-lb-top { display: flex; border-bottom: 1px solid var(--pa-line); }
+#bpanel .af-lb-top .pa-crumb { flex: 0 1000 auto; min-width: 150px; height: var(--h-head, 32px); border-bottom: 0; }
+#bpanel .af-lb-top .pa-crumb .nm { flex: 0 1 auto; }
+#bpanel .af-lb-top .pa-bar { flex: 1 1 auto; border-bottom: 0; }
+#bpanel .af-lb-main { flex-direction: row; }
+#bpanel .af-lb-main > .af-col { min-height: 0; }
+#bpanel .af-lb .af-lb-rail { min-width: 0; width: clamp(170px, 34cqw, 280px); max-height: none; border-top: 0; border-left: 1px solid var(--pa-line); }
+#bpanel .af-lb .af-rail-cm[data-none] { display: grid; }
+#bpanel .af-lb .af-rail-foot { display: none; }
+#bpanel .af-lb .af-side-lbl { height: var(--h-ctl, 24px); }
+
+/* a comment's card in a narrow rail (docked bottom, 170px): its Edit and Resolve take a line of their own */
+.af-lb .af-lb-rail { container: qarail / inline-size; }
+@container qarail (max-width: 239px) {
+  .af-card .cb-cm-head { flex-wrap: wrap; }
+  .af-card .cb-cm-head > .spacer { flex: 1 0 100%; height: 0; }
+  .af-card .cb-cm-head .cb-cm-act:first-of-type { margin-left: -4px; }
+}
+
+/* ---------- the Report as fold lines (D39): lead rows, a fold per section, the comments, the file ---------- */
+.qa .af-report { --qa-rp: 20px; padding-top: 6px; }
+@container af (max-width: 559px) { .qa .af-report { --qa-rp: 12px; } }
+/* the title and the head line are the pane's head and the lead rows; they stay in the document */
+.qa .af-report > h1:has(+ .af-meta-line), .qa .af-report > h1:has(+ .dc-strip + .af-meta-line), .qa .af-report > .af-meta-line { display: none; }
+.qa .af-report .qa-rf { margin: 0 calc(-1 * var(--qa-rp)); }
+.qa .af-report .qa-rf:first-of-type { border-top: 0; }
+.qa .af-report .qa-rf > summary { padding: 0 12px 0 8px; user-select: none; }
+.qa .af-report .qa-rf > summary .m { flex: 1; }
+.qa .af-report .qa-rf > summary .qa-rfc { flex: none; }
+.qa-rfb { padding: 6px var(--qa-rp) 10px; min-width: 0; }
+.qa-rfb > h2 { display: none; }
+.qa-rfb > :last-child { margin-bottom: 0; }
+.qa-rfoot { margin: 0 calc(-1 * var(--qa-rp)); }
+.qa-rfoot .tp-folded { padding: 0 0 6px; }
+.qa-rfoot .tp-folded .tnote { margin: 4px 12px 6px; }
+.qa-rfoot .tp-cr { width: 100%; }
+.qa-rbtns { display: flex; gap: 6px; margin: 10px 12px 0; }
+.qa-rbtns:empty { display: none; }
+/* a3-31: the newest run is older than the code */
+.pa-note.qa-stale { border-color: var(--warn-border); background: var(--warn-bg); color: var(--fg); }
+.pa-note.qa-stale b { color: var(--warn); }

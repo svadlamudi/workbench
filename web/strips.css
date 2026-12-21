@@ -1,0 +1,44 @@
+/* strips.css (SETUP): the side strips' style (#app[data-strip-style]: icons, label = icon over its
+   label, rotated = the label alone, turned) and hover (#app[data-strip-hover]: tooltip, or expand =
+   after a short rest the strip opens over the pane as a list of icon + label rows, without reflowing
+   anything). Whatever the style, a button is one rounded tile, its selected state is look.css's fill
+   over the whole tile, and the fold button at the foot keeps its icon. */
+.vs-label { display: none; }
+.vstrip { overflow: hidden auto; scrollbar-width: none; }
+
+/* icon + label: the strip is as wide as its longest label, so nothing is cut */
+#app[data-strip-style="label"] .vstrip { width: 72px; }
+#app[data-strip-style="label"] .vstrip .vs-btn:has(.vs-label) { width: 64px; height: auto; min-height: 40px; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 5px 0 4px; }
+#app[data-strip-style="label"] .vs-label { display: block; font-size: var(--fs-2xs, 11px); line-height: calc(12px * var(--k, 1)); white-space: nowrap; }
+#app[data-strip-style="label"] .vstrip .vs-btn > :is(.vs-label ~ .vs-count, .vs-count:has(~ .vs-label)) { right: 12px; top: 1px; }
+#app[data-strip-style="label"] .vstrip .vs-btn > :is(.vs-label ~ .vs-dot, .vs-dot:has(~ .vs-label)) { right: 18px; bottom: 16px; }
+
+/* rotated labels: both strips read top to bottom; only the buttons that have a label drop their icon */
+#app[data-strip-style="rotated"] .vstrip .vs-btn:has(.vs-label) { height: auto; display: flex; padding: 9px 0; }
+#app[data-strip-style="rotated"] .vstrip .vs-btn > :is(.vs-label ~ svg.ic, svg.ic:has(~ .vs-label)) { display: none; }
+#app[data-strip-style="rotated"] .vs-label { display: block; writing-mode: vertical-rl; font-size: var(--fs-xs, 11.5px); line-height: 1; white-space: nowrap; }
+#app[data-strip-style="rotated"] .vstrip .vs-btn > :is(.vs-label ~ .vs-count, .vs-count:has(~ .vs-label)) { right: -2px; top: -2px; }
+#app[data-strip-style="rotated"] .vstrip .vs-btn > :is(.vs-label ~ .vs-dot, .vs-dot:has(~ .vs-label)) { right: 1px; bottom: 1px; }
+
+/* expand on hover (icons style): the strip keeps its column; its rows open over the pane */
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip {
+  --strip-open: 168px; position: relative; z-index: 30; align-items: stretch; width: var(--strip-w);
+  transition: width var(--motion-size) var(--motion-ease), margin var(--motion-size) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip .vs-btn:has(.vs-label) {
+  width: auto; margin: 0 4px; display: flex; justify-content: flex-start; gap: 10px; padding: 0 7px; overflow: hidden; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip .vs-btn:not(:has(.vs-label)) { margin: 0 4px; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vs-label { display: block; font-size: var(--fs-sm, 12px); white-space: nowrap; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip .vs-btn > :is(.vs-label ~ .vs-count, .vs-count:has(~ .vs-label)) { left: 17px; right: auto; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip .vs-btn > :is(.vs-label ~ .vs-dot, .vs-dot:has(~ .vs-label)) { left: 19px; right: auto; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip:is(:hover, :has(:focus-visible)) {
+  width: var(--strip-open); margin-right: calc(var(--strip-w) - var(--strip-open)); background: var(--menu-bg);
+  box-shadow: 8px 0 24px color-mix(in srgb, var(--shadow) 45%, transparent), inset -1px 0 0 var(--border); transition-delay: 350ms; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) #rstrip.vstrip:is(:hover, :has(:focus-visible)) {
+  margin-right: 0; margin-left: calc(var(--strip-w) - var(--strip-open)); box-shadow: -8px 0 24px color-mix(in srgb, var(--shadow) 45%, transparent), inset 1px 0 0 var(--border); }
+/* the right strip's icons stay where they are; its labels open to their left */
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) #rstrip .vs-btn:has(.vs-label) { flex-direction: row-reverse; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) #rstrip .vs-btn > :is(.vs-label ~ .vs-count, .vs-count:has(~ .vs-label)) { left: auto; right: 0; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) #rstrip .vs-btn > :is(.vs-label ~ .vs-dot, .vs-dot:has(~ .vs-label)) { left: auto; right: 4px; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) .vstrip .vs-btn:not(:has(.vs-label)) { align-self: flex-start; }
+#app[data-strip-hover="expand"]:not([data-strip-style="label"], [data-strip-style="rotated"]) #rstrip .vs-btn:not(:has(.vs-label)) { align-self: flex-end; }
+@media (prefers-reduced-motion: reduce) { #app[data-strip-hover="expand"] .vstrip { transition: none; } }

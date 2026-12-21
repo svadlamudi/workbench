@@ -19,6 +19,7 @@ import (
 	jirapkg "github.com/svadlamudi/workbench/internal/jira"
 	"github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/ledger"
+	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/timex"
 )
@@ -28,6 +29,7 @@ import (
 // there, or past it, is left as it is, saying so; one Jira refuses or offers no way forward from fails
 // the step.
 func TestJiraToReviewStatus(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jirapkg.NewFlowEnv(t, config.ExampleFlow)
 	const key = "PROJ-1003"
 	for _, c := range []struct {
@@ -72,6 +74,7 @@ func TestJiraToReviewStatus(t *testing.T) {
 // PickToward never goes past its goal: toward the review status, the merged status is not taken even
 // where it is the furthest a status offers.
 func TestPickTowardTheReviewStatus(t *testing.T) {
+	t.Parallel()
 	w := config.ExampleFlow.Workflow()
 	list := []jirapkg.TwgTransition{{ID: "90", Name: "Won't Do"}, {ID: "70", Name: "In Progress"}, {ID: "30", Name: "Ready to Ship"}}
 	if got, ok := jirapkg.PickToward(w, list, "To Do", w.Review); !ok || got.ID != "70" {
@@ -91,6 +94,7 @@ func TestPickTowardTheReviewStatus(t *testing.T) {
 // which the review notes keep. A no-ticket item and a move to pr-open, the draft PRs of a commit, move
 // nothing in Jira.
 func TestTicketsStatusInReview(t *testing.T) {
+	t.Parallel()
 	f := config.ExampleFlow
 	e, twgLog := newMergeEnv(t)
 	checked := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
@@ -157,6 +161,7 @@ func TestTicketsStatusInReview(t *testing.T) {
 // is left as it is; Jira refusing leaves the ticket in review, the words saying why, and the refresh
 // tries again; a no-ticket item moves on the board alone, and a PR no ticket records moves nothing.
 func TestReadyTicket(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jirapkg.NewFlowEnv(t, config.ExampleFlow)
 	pr := func(repo string, n int) string { return fmt.Sprintf("https://github.com/example/%s/pull/%d", repo, n) }
 	row := func(url string, draft bool) github.PRStatus {
@@ -228,6 +233,7 @@ func TestReadyTicket(t *testing.T) {
 // Ready for review of a ticket in review that the user moved there leaving Jira as it is leaves Jira
 // so: no twg call at all.
 func TestReadyTicketLeavesJiraAsChosen(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jirapkg.NewFlowEnv(t, config.ExampleFlow)
 	url := "https://github.com/example/worker/pull/5"
 	e.ReviewEntry(t, "PROJ-1003", keys.StatusInReview, "In Progress", url)
@@ -244,6 +250,7 @@ func TestReadyTicketLeavesJiraAsChosen(t *testing.T) {
 // the board alone, no twg call made and no review note kept, and no ticket is a candidate of the
 // refresh's review leg. Without a ticket tool, Ready for review moves no ticket at all.
 func TestReadyTicketWithoutAReviewStatus(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jirapkg.NewFlowEnv(t, config.ExampleFlow)
 	e.Srv.Cfg.JiraWorkflow.ReviewStatus = ""
 	url := "https://github.com/example/worker/pull/5"
@@ -262,7 +269,7 @@ func TestReadyTicketWithoutAReviewStatus(t *testing.T) {
 		t.Error("no review candidate with one")
 	}
 
-	e.Srv.Cfg.TicketCLI, e.Srv.Cfg.Builtin = "", &config.SettingDefaults{}
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.TicketCLI, c.Builtin = "", &config.SettingDefaults{} })
 	if m := github.PROpsOf(e.Srv).ReadyTicket(context.Background(), url); m != nil {
 		t.Errorf("without a ticket tool: %+v", m)
 	}
@@ -277,6 +284,7 @@ func TestReadyTicketWithoutAReviewStatus(t *testing.T) {
 // is, one in review since before, an issue there or past it, and a no-ticket item, and never walks one
 // again once Jira had it there.
 func TestRefreshMovesNewlyInReviewIssuesToTheReviewStatus(t *testing.T) {
+	t.Parallel()
 	f := config.ExampleFlow
 	e, twgLog := NewJiraMergeEnv(t)
 	e.Srv.Cfg.JiraWorkflow = f.Config()

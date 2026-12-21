@@ -1,0 +1,96 @@
+/* stages.css: the explainer's flows (explainer.js: SVG swimlanes, view chips, legend), the hand-off page
+   (handoff.js) and the QA stage head of the artifacts pane (artifacts.js). Colours mean one thing each:
+   orange the path in question, dashed red today's failure, green pass, blue the agent working. */
+
+.flow-block.done > .flow-src { display: none; }
+.fx-flow { margin: 8px 0 12px; }
+.fx-chips { display: flex; gap: 8px; margin-bottom: 10px; }
+.fx-chip { height: var(--h-ctl, 24px); padding: 0 12px; border: 1px solid var(--g-4a); border-radius: 12px; color: var(--g-cf); font-size: var(--fs-sm, 12px); font-weight: 600; white-space: nowrap; }
+.fx-chip:hover { background: var(--row-hover); }
+.fx-chip[aria-pressed="true"] { border-color: var(--text-strong); background: var(--text-strong); color: var(--on-bright); }
+.fx-canvas { overflow: auto; padding: 8px; border-radius: 8px; background: var(--g-1b); text-align: center; }
+.fx-svg { max-width: 100%; height: auto; font-family: var(--ui-font, Inter, sans-serif); }
+.fx-lane rect { fill: var(--g-23); stroke: none; }
+.fx-lane text { fill: var(--g-bd); font-size: 10.5px; font-weight: 600; }
+.fx-node rect { fill: var(--g-14); stroke: var(--g-cf); stroke-width: 1.4; }
+.fx-node .fx-label { fill: var(--g-ed); font-size: 11px; font-weight: 600; }
+.fx-node .fx-sub { fill: var(--g-a8); font-size: 9.5px; }
+.fx-node[data-kind="current"] rect { stroke: var(--fail); stroke-dasharray: 4 3; }
+.fx-node[data-kind="proposal"] rect { stroke: var(--you); }
+.fx-node[data-kind="proposal"] .fx-sub { fill: var(--you-text); }
+.fx-node[data-kind="unresolved"] rect { stroke: var(--g-8a); stroke-dasharray: 2 2; }
+.fx-q { fill: var(--wait); font-size: 13px; font-weight: 700; }
+.fx-edge path { fill: none; stroke: var(--g-cf); stroke-width: 1.4; }
+.fx-edge circle { fill: var(--g-cf); }
+.fx-edge text { fill: var(--g-a8); font-size: 9.5px; text-anchor: middle; }
+.fx-edge[data-kind="current"] path { stroke: var(--fail); stroke-dasharray: 4 3; stroke-width: 1; }
+.fx-edge[data-kind="proposal"] path { stroke: var(--you); stroke-dasharray: 4 3; stroke-width: 1.6; }
+.fx-edge[data-kind="proposal"] circle { fill: var(--you); }
+.fx-edge[data-kind="unresolved"] path { stroke: var(--g-8a); stroke-dasharray: 2 3; }
+.fx-svg [data-dim] { opacity: .25; }
+.fx-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
+.fx-legend i { display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--g-cf); }
+.fx-legend [data-kind="current"] i { border-top: 2px dashed var(--fail); }
+.fx-legend [data-kind="proposal"] i { border-top-color: var(--you); }
+.fx-legend [data-kind="unresolved"] i { border-top: 2px dotted var(--g-8a); }
+.fx-bad .fx-err { color: var(--fail); font-size: var(--fs-sm, 12px); }
+
+/* the hand-off's open question (handoff.js), under the head of the Ticket pane */
+#rpTicket { container: ticket / inline-size; }
+.ho-page { flex: none; padding: 0 12px; font-size: var(--fs-sm, 12px); }
+.ho-ask { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--you) 30%, transparent); border-radius: 6px; }
+/* a file the hand-off names by its path: its name, a link that opens it; the path is its tooltip */
+.ho-file { cursor: pointer; text-decoration: none; }
+.ho-file:hover > code { text-decoration: underline; color: var(--text-strong); }
+.ho-qt { flex: 1; min-width: 0; color: var(--g-e6); line-height: 1.4; }
+.ho-composer:empty { display: none; }
+.ho-composer { max-width: 640px; margin: 6px 0; }
+
+/* the stage page above the plan (planStage): meta, title, the flow, the decisions */
+.px-stage { max-width: 1180px; padding: 18px 20px 6px; }
+.px-meta { color: var(--text-dim); font-size: var(--fs-xs, 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.px-title { margin: 6px 0 10px; color: var(--text-strong); font-size: var(--fs-4xl, 20px); font-weight: 700; line-height: 1.25; }
+.px-lede { max-width: 680px; margin: -2px 0 10px; color: var(--g-cf); font-size: var(--fs-md, 12.5px); line-height: 1.45; }
+.px-lede code, .px-od code { color: var(--code-inline); font: var(--fs-xs, 11.5px) var(--code-font); }
+.pl-body .px-dup { display: none; }
+.px-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 10px 0 12px; }
+.px-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 10px; border: 1px solid var(--g-3a); border-radius: 4px; background: var(--g-18); text-align: left; }
+.px-card:hover { background: var(--row-hover); }
+.px-card[aria-selected="true"] { border-color: var(--text-strong); background: var(--sel-inactive); }
+.px-ct { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-strong); font-size: var(--fs-xs, 11.5px); font-weight: 600; }
+.px-cn, .px-cs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-cs { padding-left: 14px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
+.px-ok { color: var(--done); font-weight: 700; }
+.px-open { color: var(--you-text); }
+.px-dhead { margin: 4px 0 8px; color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.px-dhint { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.px-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.px-opt { min-width: 0; padding-top: 10px; border-top: 3px solid var(--g-3a); }
+.px-opt[data-picked="true"] { border-top-color: var(--accent); }
+.px-pick { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; color: var(--text-strong); text-align: left; }
+.px-pick:hover .px-ol { text-decoration: underline; }
+.px-num { flex: none; font-size: var(--fs-4xl, 20px); line-height: 1; color: var(--text-strong); }
+.px-ol { min-width: 0; overflow: hidden; font-size: var(--fs-md, 12.5px); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.px-tag { flex: none; padding: 1px 7px; border-radius: 3px; background: var(--g-2e); color: var(--g-99); font-size: var(--fs-2xs, 11px); }
+.px-tag.px-mine { background: var(--done-bg); color: var(--done); }
+.px-od { margin-top: 6px; color: var(--g-bd); font-size: var(--fs-sm, 12px); line-height: 1.45; }
+.px-replyrow { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+.px-words { min-width: 0; overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
+.px-composer:empty { display: none; }
+.px-composer { max-width: 640px; margin: 6px 0 10px; }
+.px-ask { position: absolute; right: 24px; z-index: 2; height: var(--h-pill, 20px); padding: 0 7px; font-size: var(--fs-xs, 11.5px); }
+
+.px-stage[data-research] .fx-svg { width: min(100%, 860px); }
+
+
+/* The Ticket pane is one scroller in every slot, the hand-off and then the ticket, where two
+   stacked ones left the ticket a sliver; a narrow pane wraps its tables' cells where they clipped. */
+:is(#rpanel, #bpanel, #sidebar) > #rpTicket { display: block; overflow: auto; }
+:is(#rpanel, #bpanel, #sidebar) > #rpTicket .dd-body { overflow: visible; }
+@container ticket (max-width: 420px) {
+  #rpTicket table { width: 100%; min-width: 0; }
+  #rpTicket :is(td, th) { overflow-wrap: break-word; }
+  #rpTicket th { white-space: nowrap; }
+  #rpTicket td:not(:first-child) { white-space: normal; }
+  #rpTicket td:last-child { overflow-wrap: anywhere; }
+}

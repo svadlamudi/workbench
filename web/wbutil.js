@@ -146,9 +146,109 @@ const wbutil = (() => {
   // path, else null.
   const storedShown = (v, dash) => (v === dash || (typeof v === 'string' && v.startsWith('/')) ? v : null);
 
+  // keyLabel is the one way a shortcut is written, whatever prints it (menus, tooltips, the palette,
+  // the empty editor's list). spec is 'Mod+Alt+K' (Mod: Cmd on macOS, Ctrl elsewhere; Ctrl is the
+  // Control key; ' / ' separates alternatives, a space the keys of a chord). On macOS it is key
+  // glyphs in one order, ⌃ ⌥ ⇧ ⌘ then the key ("⌃⌥N", "⇧⌘P", "⌃Click"); elsewhere Ctrl+Alt+Shift+key.
+  const KEY_GLYPH = { Left: '←', Right: '→', Up: '↑', Down: '↓', Backslash: '\\', Escape: 'Esc' };
+  const KEY_MAC = { ...KEY_GLYPH, Enter: '↵', Tab: '⇥', Escape: 'Esc', Backspace: '⌫' };
+  const MOD_NAMES = ['Ctrl', 'Control', 'Alt', 'Option', 'Shift', 'Mod', 'Cmd', 'Meta'];
+  function keyLabel(spec, mac) {
+    const one = chord => {
+      const parts = chord.split('+'), key = parts.length > 1 && parts[parts.length - 1] === '' ? '+' : parts.pop();
+      const mods = parts.filter(Boolean), has = (...names) => names.some(n => mods.includes(n));
+      if (mods.some(m => !MOD_NAMES.includes(m))) return chord;
+      if (mac) return (has('Ctrl', 'Control') ? '⌃' : '') + (has('Alt', 'Option') ? '⌥' : '') + (has('Shift') ? '⇧' : '') + (has('Mod', 'Cmd', 'Meta') ? '⌘' : '') + (KEY_MAC[key] || key);
+      return [...(has('Ctrl', 'Control', 'Mod') ? ['Ctrl'] : []), ...(has('Alt', 'Option') ? ['Alt'] : []), ...(has('Shift') ? ['Shift'] : []), ...(has('Cmd', 'Meta') ? ['Meta'] : []), KEY_GLYPH[key] || key].join('+');
+    };
+    return str(spec).split(' / ').map(alt => alt.split(' ').map(k => (k ? one(k) : k)).join(' ')).join(' / ');
+  }
+
+  // ariaKeys is a shortcut as aria-keyshortcuts takes it, for a screen reader to say what keyLabel
+  // shows: each alternative of spec as modifiers then the key, by KeyboardEvent names (Mod: Meta on
+  // macOS, Control elsewhere), the alternatives space-separated; '' for one of several keys in turn.
+  const ARIA_MODS = { Ctrl: 'Control', Control: 'Control', Alt: 'Alt', Option: 'Alt', Shift: 'Shift', Cmd: 'Meta', Meta: 'Meta' };
+  const ARIA_KEYS = { Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Esc: 'Escape' };
+  function ariaKeys(spec, mac) {
+    const one = chord => {
+      if (!chord || chord.includes(' ')) return '';
+      const parts = chord.split('+'), key = parts.length > 1 && parts[parts.length - 1] === '' ? 'Plus' : parts.pop();
+      const mods = parts.filter(Boolean).map(m => (m === 'Mod' ? (mac ? 'Meta' : 'Control') : ARIA_MODS[m]));
+      return mods.includes(undefined) ? '' : [...new Set(mods), ARIA_KEYS[key] || key].join('+');
+    };
+    return str(spec).split(' / ').map(one).filter(Boolean).join(' ');
+  }
+
+  // keyTip rewrites the shortcuts a tooltip names in brackets, "Find (Ctrl+Shift+F)", the one way
+  // keyLabel writes them. Brackets that hold anything but shortcuts stay as they are.
+  const ON_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const CHORD = /^(?:(?:Ctrl|Alt|Shift|Mod|Cmd)\+)+\S+$/;
+  function keyTip(text, mac = ON_MAC) {
+    return str(text).replace(/\(([^()]+)\)/g, (all, inner) => {
+      const parts = inner.replace(/⌘(?=\S)/g, 'Mod+').split(', ');
+      const chords = parts.flatMap(part => part.split(' / '));
+      return chords.every(c => CHORD.test(c) || /^F\d+$/.test(c)) && chords.some(c => CHORD.test(c)) ? `(${parts.map(part => keyLabel(part, mac)).join(', ')})` : all;
+    });
+  }
+
+  // keyText rewrites every shortcut a sentence or a Help key cell names, wherever it stands
+  // ("Alt+W / middle-click a tab", "also Ctrl+Alt+← outside editors"), the one way keyLabel writes them.
+  const CHORD_IN_TEXT = /(?:(?:Ctrl|Alt|Shift|Mod|Cmd|Option)\+)+(?:F\d{1,2}|[A-Za-z]+|[0-9]|[←→↑↓[\]\\+\-=,.])/g;
+  const keyText = (text, mac = ON_MAC) => str(text).replace(CHORD_IN_TEXT, chord => keyLabel(chord, mac));
+
+  // signInPath is where the page goes when the server no longer knows its session: the sign-in page,
+  // told that the session ended (it says so) and carrying the deep link, so signing in returns there.
+  const signInPath = hash => '/login.html?signedout=1' + str(hash);
+
+  // toastDrops are the toasts that leave as a new one arrives: the one of the same tag (its words, or
+  // what it is about: the new one renews it), then the oldest ones past TOAST_MAX, plain ones before
+  // failures (a failure stays until dismissed; only three failures make the oldest go). live: the
+  // toasts showing, oldest first, as their tags or as {tag, sticky}.
+  const TOAST_MAX = 3;
+  function toastDrops(live, msg) {
+    const rest = list(live).map((m, i) => (m && typeof m === 'object' ? { tag: m.tag, sticky: !!m.sticky, i } : { tag: m, sticky: false, i }));
+    const same = rest.filter(x => x.tag === msg), kept = rest.filter(x => x.tag !== msg);
+    const byAge = [...kept.filter(x => !x.sticky), ...kept.filter(x => x.sticky)];
+    return [...same, ...byAge.slice(0, Math.max(0, kept.length + 1 - TOAST_MAX))].map(x => x.i);
+  }
+
+  // toastTone is a toast's tone: 'error' when its caller says so, or when its words say something
+  // failed (callers pass err.message in a plain toast) and it offers no action (Undo, Open): a failure
+  // with an action is one its caller names.
+  const FAILED = /^(Cannot |Could not |Couldn't |Failed |Invalid |Error)| failed/;
+  const toastTone = (msg, tone = '', hasAction = false) => (tone === 'error' || (!hasAction && FAILED.test(String(msg == null ? '' : msg))) ? 'error' : '');
+
   // addMenuItems name the items of the strip's + menu, in order, 'sep' between groups, Settings… last: a PR's
   // workspace and a review workspace only while GitHub is on, which fetches the pull requests.
   const addMenuItems = () => ['workspace', 'main', ...(P.feature('github') ? ['pr', 'review'] : []), 'sep', 'ticket', 'terminal', 'sep', 'settings'];
+
+  // NEW_ITEMS are the shell's New menu's rows (FS03), in order, 'sep' before the plain ones:
+  // {id, label, sub (its description, on the row's second line), key, icon (CB.icon's name)}. An
+  // ellipsis ends a label only where a dialog follows; a submenu's row has its chevron instead.
+  const NEW_ITEMS = [
+    { id: 'ticket', label: 'New ticket workspace…', sub: 'from a Jira ticket', key: 'Ctrl+Alt+N', icon: 'ticket' },
+    { id: 'noticket', label: 'Without a ticket…', sub: 'describe a change; full flow to PRs', icon: 'branch' },
+    { id: 'scratch', label: 'Scratch space…', sub: 'a workspace with no flow or PR', icon: 'sandbox' },
+    { id: 'ask', label: 'Ask about the code', sub: 'read-only, on main or a PR', icon: 'comment' },
+    { id: 'review', label: 'Review PRs…', sub: 'paste links', icon: 'pr' },
+    { id: 'bring', label: 'Bring in a running session', sub: 'an agent session started outside Workbench', icon: 'bot' },
+    'sep',
+    { id: 'workspace', label: 'Open workspace', sub: '', icon: 'layers' },
+    { id: 'terminal', label: 'New terminal', sub: '', icon: 'terminal' },
+    { id: 'folder', label: 'Add project folder…', sub: '', icon: 'folder' },
+  ];
+
+  // newMenuItems are the New menu's rows with why each is off ({off}: '' when on), worded to stand
+  // where the row's sub text does: Without a ticket needs the ticket tool, Bring in a running
+  // session a claude running outside a workspace, Review PRs GitHub.
+  function newMenuItems({ outside = 0 } = {}) {
+    const off = {
+      noticket: P.feature('ticketTool') ? '' : 'off: needs the ticket plugin',
+      bring: outside > 0 ? '' : 'off: no claude runs outside a workspace',
+      review: P.feature('github') ? '' : 'off: turn GitHub on in Settings',
+    };
+    return NEW_ITEMS.map(it => (it === 'sep' ? 'sep' : { ...it, off: off[it.id] || '' }));
+  }
 
   // newTicketTitle is the + menu's New Ticket Session… tooltip: for a Jira ticket, and for work with no
   // ticket while a ticket tool keeps the no-ticket items.
@@ -242,6 +342,17 @@ const wbutil = (() => {
     return { over, left: over && scrollLeft > 1, right: over && scrollLeft + clientWidth < scrollWidth - 1 };
   }
 
+  // overflowTab is the Tab groups row's last tab, standing for the tabs the strip hides (tabs: [{left,
+  // right, asks}], within the strip's [left, right]): "+N", badged with the asks waiting behind it,
+  // null when every tab shows whole.
+  function overflowTab(tabs, left, right) {
+    const hid = (tabs || []).filter(t => t.left < left - 1 || t.right > right + 1);
+    if (!hid.length) return null;
+    const asks = hid.reduce((n, t) => n + (+t.asks || 0), 0), s = hid.length === 1 ? '' : 's';
+    return { n: hid.length, asks, label: `+${hid.length}`, badge: asks > 99 ? '99+' : asks ? String(asks) : '',
+      title: `${hid.length} more workspace${s}${asks ? `, ${asks} ask${asks === 1 ? '' : 's'} waiting` : ''}. Click to jump to one` };
+  }
+
   // ---- sessions (cb:dashboard data)
 
   // STATES ranks session states for a workspace's status dot, the one most worth a look first.
@@ -267,7 +378,11 @@ const wbutil = (() => {
     return !!s.cwd && (s.cwd === ws.path || s.cwd.startsWith(ws.path + '/'));
   }
   const sessionsOf = (data, ws) => list(data && data.sessions).filter(s => s && inWorkspace(s, ws));
-  const workspaceStatus = (data, ws) => aggregate(sessionsOf(data, ws).map(dotState));
+  // isAgent keeps the sessions that count for a workspace's state (D40, as sessutil.isAgent): a
+  // claude's or a codex's, never a plain shell's, however busy.
+  const isAgent = s => !!s && ['claude', 'codex'].includes(String(s.agent || (s.tmux && s.tmux.kind) || ''));
+  // A workspace with only shells is idle: they are sessions, at rest as far as its state goes.
+  const workspaceStatus = (data, ws) => { const all = sessionsOf(data, ws); return aggregate(all.filter(isAgent).map(dotState)) || (all.length ? 'idle' : ''); };
 
   // ticketTitle is a ticket's ledger title from the dashboard data, or ''.
   function ticketTitle(data, key) {
@@ -558,16 +673,30 @@ const wbutil = (() => {
   // rebase, merge or update of a repo behind origin/main; or a push.
   const acts = (r, c) => !!(c && c.strategy !== 'skip' && offerOf(r, c.strategy) && (pushes(r, c) || c.strategy === 'squash' || r.behind > 0));
 
+  // upToDate reports a repo the dialog folds into its up-to-date line: none of its choices would pull
+  // anything in, it being level with origin/main and with no commits to squash, so it has no card and
+  // stays on its default, Skip (pullmain.go's mainOffers).
+  const upToDate = r => !r.note && r.behind === 0 && !offerOf(r, 'squash');
+
+  // freshLine is the dialog's one line for the repos up to date: {text, tip}, "web and worker are up to
+  // date", its tooltip each one's uncommitted files; '' text for none.
+  function freshLine(repos) {
+    const rs = list(repos).filter(upToDate);
+    if (!rs.length) return { text: '', tip: '' };
+    return { text: `${andList(rs.map(r => r.repo))} ${rs.length === 1 ? 'is' : 'are'} up to date`,
+      tip: rs.map(r => `${r.repo}: ${uncommittedOf(r) ? plural(uncommittedOf(r), 'uncommitted file') : 'nothing uncommitted'}`).join('\n') };
+  }
+
   // pullChoices are the rows' choices as the dialog opens, {[repo]: {strategy, push}}: the queued
   // pull's (queued, by repo) while it is offered, else the one remembered (rememberChoices') while
-  // what is offered has not changed, else the repo's default. push is Push when done's box, checked
-  // where the branch was pushed before unless a choice kept it unchecked; it counts only where its
-  // strategy offers it.
+  // what is offered has not changed, else the repo's default, which a repo up to date keeps. push is
+  // Push when done's box, checked where the branch was pushed before unless a choice kept it
+  // unchecked; it counts only where its strategy offers it.
   function pullChoices(repos, { remembered = null, queued = null } = {}) {
     const out = {};
     for (const r of list(repos)) {
       const q = queued && queued[r.repo], m = remembered && remembered[r.repo];
-      const kept = fits(r, q) ? q : m && m.offers === offersKey(r) && fits(r, m) ? m : null, strategy = kept ? kept.strategy : r.def;
+      const kept = upToDate(r) ? null : fits(r, q) ? q : m && m.offers === offersKey(r) && fits(r, m) ? m : null, strategy = kept ? kept.strategy : r.def;
       out[r.repo] = { strategy, push: kept && offerOf(r, strategy).push ? !!kept.push : r.offers.some(o => o.push) };
     }
     return out;
@@ -595,33 +724,37 @@ const wbutil = (() => {
     return out;
   }
 
-  // choiceLine says plainly what Pull In does with a repo on its row's choice (c, pullChoices'; its
-  // default without), for example "rebase 3 commits onto origin/main (7 behind), fold conflict fixes
-  // into them, then force-push (lease) to me/PROJ-123, updating PR #42". Of a repo up to date
+  // choiceLine says in a sentence what Pull In does with a repo on its row's choice (c, pullChoices';
+  // its default without), for example "Rebases 3 commits onto origin/main (7 behind), folds conflict
+  // fixes into them and force-pushes (lease) to me/PROJ-123, updating PR #42." Of a repo up to date
   // only a squash moves the branch, and a push goes when origin's branch differs; a repo left alone
   // says why, and Skip of one whose PR is merged, where its row starts, says so.
   function choiceLine(r, c) {
-    if (r.note) return `left alone: ${r.note}`;
+    if (r.note) return `Left alone: ${r.note}.`;
     const ch = c && offerOf(r, c.strategy) ? c : { strategy: r.def, push: true }, s = ch.strategy, offer = offerOf(r, s), merged = mergedPR(r);
-    if (s === 'skip') return !r.behind ? 'already up to date' : merged ? `leave it as it is: ${merged} is merged, ${r.behind} behind origin/main` : `leave it as it is, ${r.behind} behind origin/main`;
+    if (s === 'skip') return !r.behind ? 'Already up to date.' : merged ? `Leaves it as it is: ${merged} is merged, ${r.behind} behind origin/main.` : `Leaves it as it is, ${r.behind} behind origin/main.`;
     const moves = r.behind > 0 || s === 'squash', n = moves ? uncommittedOf(r) : 0;
-    if (!moves && !pushes(r, ch)) return `already up to date: nothing to ${s}`;
-    const one = r.ahead === 1, commits = one ? 'its commit' : plural(r.ahead, 'commit');
-    const what = !moves ? 'already up to date' : {
-      rebase: `rebase ${commits} onto origin/main (${r.behind} behind), fold conflict fixes into ${one ? 'it' : 'them'}`,
-      squash: r.behind ? `rebase ${commits} onto origin/main (${r.behind} behind) and squash them into one, keeping the first one's message` : `squash ${commits} into one, keeping the first one's message`,
-      merge: `merge origin/main (${r.behind} behind) into the branch, conflict fixes in the merge commit`,
-      update: `move the branch to origin/main (${r.behind} behind)`,
+    const push = pushes(r, ch) ? `${offer.push === 'force' ? FORCE : 'pushes'} to ${r.branch || 'its branch'}` : '';
+    if (!moves) return push ? `Already up to date: ${push} if origin's differs.` : `Already up to date: nothing to ${s}.`;
+    const one = r.ahead === 1, commits = one ? 'its commit' : plural(r.ahead, 'commit'), them = one ? 'it' : 'them';
+    const what = {
+      rebase: [`Rebases ${commits} onto origin/main (${r.behind} behind)`, `folds conflict fixes into ${them}`],
+      squash: r.behind ? [`Rebases ${commits} onto origin/main (${r.behind} behind)`, "squashes them into one with the first one's message"] : [`Squashes ${commits} into one with the first one's message`],
+      merge: [`Merges origin/main (${r.behind} behind) into the branch`, 'puts conflict fixes in the merge commit'],
+      update: [`Moves the branch to origin/main (${r.behind} behind)`],
     }[s];
-    if (s === 'update') return n ? `${what}, keep ${plural(n, 'uncommitted file')}, resolving any conflicts, and commit nothing` : what;
-    const keep = n ? `, keep ${plural(n, 'uncommitted file')} uncommitted` : '', pr = prLabel(r.pr);
-    if (!offer.push) return `${what}${keep}; no push (never pushed)`;
-    if (!pushes(r, ch)) return `${what}${keep}; no push`;
-    return `${what}${keep}, then ${offer.push === 'force' ? FORCE : 'push'} to ${r.branch || 'its branch'}${moves ? '' : " if origin's differs"}${pr ? `, updating ${pr}` : ''}`;
+    const keep = n ? [`keeps ${plural(n, 'uncommitted file')}`] : [];
+    if (s === 'update') return sentence([...what, ...keep, ...(n ? ['resolves any conflicts', 'commits nothing'] : [])]);
+    const pr = prLabel(r.pr);
+    if (!push) return sentence([...what, ...keep, offer.push ? 'pushes nothing' : 'pushes nothing (never pushed)']);
+    return sentence([...what, ...keep, `${push}${pr ? `, updating ${pr}` : ''}`]);
   }
 
+  // sentence joins clauses into one: a, b and c.
+  const sentence = clauses => `${andList(clauses)}.`;
+
   // FORCE is how a row's line names a force-push, which the dialog marks.
-  const FORCE = 'force-push (lease)';
+  const FORCE = 'force-pushes (lease)';
 
   // pushLabel is a row's Push when done on its choice: Force-push when done after either rebase, which
   // rewrites origin's branch, Push when done after a merge or where it is off.
@@ -680,11 +813,17 @@ const wbutil = (() => {
       r.pushed ? 'pushed' : 'never pushed', merged ? `${merged} merged` : prLabel(r.pr)].filter(Boolean).join(' · ');
   }
 
-  // pullNote says what Pull In does: it types cmd, which sends the rows' choices (picked, pullRepos'),
-  // into the ticket's Claude session (session, its name, while one runs in the terminals).
-  function pullNote(key, session, cmd, picked = null) {
+  // pullNote says in plain words what Pull In does with the rows' choices (choices, pullChoices'):
+  // key's agent pulls main in for the repos they do something to. pullNoteTip is its tooltip, what it
+  // types (cmd, which sends picked, pullRepos') and into which session (session, its name, while one
+  // runs in the terminals).
+  function pullNote(key, repos, choices) {
+    const names = list(repos).filter(r => acts(r, choices && choices[r.repo])).map(r => r.repo);
+    return `${key}'s agent pulls in main for ${andList(names)}, resolves any conflicts by the plan and hand-off, and runs the quick checks before any push.`;
+  }
+  function pullNoteTip(key, session, cmd, picked = null) {
     const to = session ? `${session}, ${key}'s Claude session` : `${key}'s Claude session, resumed or started when none runs`;
-    return `Pull In types ${pullText(key, cmd, picked)} into ${to}. It resolves conflicts by the ticket's plan and hand-off, and runs the repos' quick checks before any push.`;
+    return `Types ${pullText(key, cmd, picked)} into ${to}`;
   }
 
   // pullView is what the dialog says of the repos: {behind, can, note}, the repos a pull can move,
@@ -737,23 +876,33 @@ const wbutil = (() => {
   // more (now): the last to leave (last, mainLast's) when it left after was was queued, else null.
   const queueLeft = (was, now, last) => (was && !now && last && last.at >= was.at ? last : null);
 
-  // leftText says how a queued pull of key left the queue: typed into its Claude session, its
-  // conversation resumed or a new one started on it; or dropped, and why.
-  function leftText(l, key) {
-    const who = l.session || `${key}'s Claude session`, cmd = pullText(key, l.prompt);
-    if (l.dropped) return `The queued Pull in latest main of ${key} was dropped: ${l.dropped}`;
-    if (l.delivered === 'resumed') return `Pull in latest main went to ${who}, ${key}'s conversation resumed: ${cmd}`;
-    if (l.delivered === 'started') return `Pull in latest main started ${who}: ${cmd}`;
-    return `Pull in latest main went to ${who}: ${cmd}`;
+  // pullFor names in plain words the repos a pull's choices (picked, pullRepos') do something to: " for
+  // api and web"; '' where it names none. What the pull types goes in a tooltip (pullText).
+  function pullFor(picked) {
+    const c = picked && typeof picked === 'object' ? picked : {};
+    const names = Object.keys(c).filter(n => c[n] && (c[n].strategy !== 'skip' || c[n].push)).sort();
+    return names.length ? ` for ${andList(names)}` : '';
   }
 
-  // queuedText says a pull (mainQueued's) waits for key's Claude session: it goes once the session is
-  // idle; Send Now types it now into one at work, never into one waiting for an answer. With cmd, the
-  // rows' command (sending picked, pullRepos') when it is not the one queued, Pull In sends that in
-  // its place; '' says rows that do nothing, which offer neither.
+  // leftText says in plain words how a queued pull of key left the queue: typed into its Claude
+  // session, its conversation resumed or a new one started on it; or dropped, and why. What it typed
+  // goes in the toast's tooltip (pullText).
+  function leftText(l, key) {
+    const who = l.session || `${key}'s Claude session`;
+    if (l.dropped) return `${key}'s queued pull of main was dropped: ${l.dropped}`;
+    if (l.delivered === 'resumed') return `${key}'s queued pull of main went to ${who}, its conversation resumed`;
+    if (l.delivered === 'started') return `${key}'s queued pull of main started ${who}`;
+    return `${key}'s queued pull of main went to ${who}`;
+  }
+
+  // queuedText says in plain words a pull (mainQueued's) waits for key's Claude session: it goes once
+  // the session is idle; Send Now types it now into one at work, never into one waiting for an answer.
+  // With cmd, the rows' command (sending picked, pullRepos') when it is not the one queued, Pull In
+  // sends that in its place; '' says rows that do nothing, which offer neither. The repos it names
+  // are the choices' (pullFor), the command only in a tooltip (pullText).
   function queuedText(q, key, cmd = null, picked = null) {
-    const queued = pullText(key, q.prompt, q.repos), who = q.session || `${key}'s Claude session`, why = q.detail ? ` (${q.detail})` : '';
-    const then = cmd != null && cmd !== (q.prompt || queued) ? (cmd ? ` Pull In sends ${pullText(key, cmd, picked)} in its place.` : '')
+    const queued = `the pull of main${pullFor(q.repos)}`, who = q.session || `${key}'s Claude session`, why = q.detail ? ` (${q.detail})` : '';
+    const then = cmd != null && cmd !== (q.prompt || pullText(key, q.prompt, q.repos)) ? (cmd ? ` Pull In sends the pull of main${pullFor(picked)} in its place.` : '')
       : q.error === 'waiting' ? '' : ' Send Now types it now, and Claude Code runs it after this turn.';
     const text = q.error === 'waiting' ? `Queued: ${queued} goes to ${who} once it is idle. It is waiting for you${why}: answer it first.${then}`
       : `Queued: ${queued} goes to ${who} once it is idle${why}.${then}`;
@@ -768,10 +917,10 @@ const wbutil = (() => {
   // nowhere (a 409's reason: a choice refused, the repos having changed since the dialog read them,
   // with why by repo in refused; nothing behind; the session outside Workbench; something of the
   // ticket being sent), retry, copy (prompt, the command to paste) and look (Look Again, reading the
-  // repos anew) being what to offer. The pull sent picked (pullRepos'), which its words name where
-  // the pull's prompt is no skill's (pullText).
+  // repos anew) being what to offer. The words are plain, naming the repos the pull sent picked
+  // (pullRepos') does something to (pullFor); what it typed is the caller's tooltip (pullText).
   function pullOutcome(j, status = 200, { key = '', error = '', picked = null } = {}) {
-    const r = j || {}, prompt = str(r.prompt), cmd = pullText(key, prompt, picked);
+    const r = j || {}, prompt = str(r.prompt), cmd = pullText(key, prompt, picked), what = `main${pullFor(picked)}`;
     const out = (ok, text, more = {}) => ({ ok, text, session: '', prompt: prompt || cmd, retry: false, copy: false, warn: false, queued: false, sendNow: false, look: false, refused: {}, ...more });
     if (!status && error) return out(false, `Cannot reach Workbench: ${error}`, { retry: true });
     if (r.queued) {
@@ -790,7 +939,7 @@ const wbutil = (() => {
         case 'up-to-date': return out(false, `Nothing to pull in: ${c.detail || 'no repo is behind origin/main'}`, { look: true });
         case 'all-skipped': return out(false, `Nothing to pull in: ${c.detail || 'every repo is skipped'}`);
         case 'waiting': return out(false, `${who} is waiting for you${why}: answer it, then Pull In again`, { session, retry: true, copy: true });
-        case 'external': return out(false, `${who} runs outside Workbench${why}: paste ${cmd} there yourself`, { session, copy: true });
+        case 'external': return out(false, `${who} runs outside Workbench${why}: copy the pull's prompt and paste it there yourself`, { session, copy: true });
         case 'busy': return out(false, `${who} is busy${why}: Pull In again in a moment`, { session, retry: true });
         case 'submitting': return out(false, `${c.detail || `Something of ${key || 'the ticket'} is being sent`}: Pull In again once it went`, { retry: true });
       }
@@ -798,11 +947,11 @@ const wbutil = (() => {
     }
     if (status >= 400) return out(false, str(r.error) || error || 'Pull In failed', { retry: status >= 500 });
     const s = str(r.session), said = {
-      typed: () => (r.working ? `Typed ${cmd} into ${s} while it works: Claude Code runs it after this turn` : `Typed ${cmd} into ${s}`),
-      resumed: () => `Resumed ${key ? `${key}'s` : 'the'} conversation in ${s} on ${cmd}`,
-      started: () => `Started ${s} on ${cmd}`,
+      typed: () => (r.working ? `Sent to ${s} while it works: it pulls in ${what} after this turn` : `Sent to ${s}: it pulls in ${what}`),
+      resumed: () => `Resumed ${key ? `${key}'s` : 'the'} conversation in ${s}: it pulls in ${what}`,
+      started: () => `Started ${s}: it pulls in ${what}`,
     }[r.delivered];
-    if (!said || !s) return out(false, `${cmd} reached no Claude session: paste it into the ticket's session yourself`, { copy: true });
+    if (!said || !s) return out(false, "The pull reached no Claude session: copy its prompt and paste it into the ticket's session yourself", { copy: true });
     if (r.ok === false) return out(true, `${said()}, but ${str(r.output) || 'something failed after'}: press Enter in its terminal`, { session: s, warn: true });
     return out(true, said(), { session: s });
   }
@@ -814,12 +963,12 @@ const wbutil = (() => {
   const clearKey = e => !!e && e.keyCode === 76 && !!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing;
 
   return {
-    clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, addMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
-    aggregate, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
+    keyTip, keyText, signInPath, TOAST_MAX, toastDrops, toastTone, overflowTab, clearKey, isNoTicketKey, ticketKey, spaceKey, spacePath, cleanTabs, stackGroups, stackHome, foldStacks, reconcileTabs, storedTabs, storedShown, keyLabel, ariaKeys, addMenuItems, NEW_ITEMS, newMenuItems, newTicketTitle, shownTerms, rememberShown, boardTerm, closedTerms, keepClosed, insertTab, neighbour, placeTab, cycle, overflow,
+    aggregate, isAgent, inWorkspace, sessionsOf, workspaceStatus, ticketTitle, pendingState, cleanedText, exitText, spacesSig, finishedWork,
     repoOf, groupChanges, sharedBranch, changesSummary, inRepo, reviewCounts, changeRows, filesUnder, stepRow, sideStep, noChangesText,
     onlyFiles, commentsChip,
-    STRATEGIES, FORCE, mainRepos, prLabel, pullChoices, rememberChoices, pullRepos, choiceLine, pushLabel, pushTip, pullButton, pullCommand, repoFacts, pullNote, pullView, behindBadge,
-    mainQueued, mainLast, queueLeft, leftText, queuedText, pullOutcome,
+    STRATEGIES, FORCE, mainRepos, prLabel, pullChoices, rememberChoices, pullRepos, choiceLine, pushLabel, pushTip, pullButton, pullCommand, repoFacts, pullNote, pullNoteTip, upToDate, freshLine, pullView, behindBadge,
+    mainQueued, mainLast, queueLeft, leftText, queuedText, pullOutcome, pullText,
   };
 })();
 

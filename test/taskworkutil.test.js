@@ -155,10 +155,10 @@ test('checks the fields as taskspace.go does and makes the request', () => {
   for (const [patch, field, message] of bad) assert.deepStrictEqual(u.request({ ...ok, ...patch }), { message, field }, message);
 });
 
-test('taskwork.css names no colour but the theme tokens, and only tokens app.css defines', () => {
+test('taskwork.css names no colour but the theme tokens, and only tokens app.css and shell.css define', () => {
   const css = read('web', 'taskwork.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.deepStrictEqual(css.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi), null);
-  const defined = new Set([...read('web', 'app.css').matchAll(/(--[\w-]+)\s*:/g), ...css.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
+  const defined = new Set([...read('web', 'app.css').matchAll(/(--[\w-]+)\s*:/g), ...read('web', 'shell.css').matchAll(/(--[\w-]+)\s*:/g), ...css.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
   for (const [, name] of css.matchAll(/var\((--[\w-]+)/g)) assert.ok(defined.has(name), `taskwork.css uses ${name}, which nothing defines`);
 });
 

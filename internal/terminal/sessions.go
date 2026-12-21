@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -106,6 +107,9 @@ type termSession struct {
 	Attached      int    `json:"attached"`   // clients attached
 	Activity      int64  `json:"activity"`   // unix time of the last output
 	Created       int64  `json:"created"`    // unix time
+	// Model and PermissionMode are what the launch names (LaunchFlags): "" is claude's default.
+	Model          string `json:"model"`
+	PermissionMode string `json:"permissionMode"`
 
 	launch string // @cb_launch, the pane command as a JSON array
 }
@@ -157,6 +161,7 @@ func parseTermSessions(out, host string) []termSession {
 		if s.Title == host {
 			s.Title = ""
 		}
+		s.Model, s.PermissionMode = LaunchFlags(s.launch)
 		if n, err := strconv.Atoi(f["pane_dead_status"]); err == nil && s.Dead {
 			s.DeadStatus = &n
 		}
@@ -232,7 +237,7 @@ func (tm *Terminals) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if kind == keys.SessionClaude {
 		claudeSession = textx.NewUUID()
 	}
-	argv := adhocArgv(kind, name, claudeSession, tm.Shell, tm.Claude, tm.Codex)
+	argv := adhocArgv(kind, name, claudeSession, tm.startMode(""), tm.Shell, tm.Claude, tm.Codex)
 	n := NewSessionCmd{Name: name, Dir: cwd, Cols: cols, Rows: rows, Argv: argv,
 		Tags: SessionTags(workspace, ticket, kind, AdhocRole, claudeSession, argv), KeepDead: kind != keys.SessionShell}
 	if n.KeepDead {
@@ -350,15 +355,30 @@ func (tm *Terminals) freeName(base, suffix string) (string, error) {
 }
 
 // adhocArgv is the pane command of an ad-hoc session, claudeCmd and codexCmd being the commands that
-// run claude and codex. claude gets a known session id, so the session can be resumed once it exits.
-func adhocArgv(kind, name, claudeSession string, shell, claudeCmd, codexCmd []string) []string {
+// run claude and codex. claude gets a known session id, so the session can be resumed once it exits,
+// and the permission mode mode (none when "").
+func adhocArgv(kind, name, claudeSession, mode string, shell, claudeCmd, codexCmd []string) []string {
 	switch kind {
 	case keys.SessionClaude:
-		return WithArgs(claudeCmd, "--session-id", claudeSession, "-n", name, "--settings", InProcessTeammates)
+		return WithArgs(claudeCmd, slices.Concat([]string{"--session-id", claudeSession, "-n", name}, ModeArgs(mode), []string{"--settings", InProcessTeammates})...)
 	case keys.SessionCodex:
 		return slices.Clone(codexCmd)
 	}
 	return slices.Clone(shell)
+}
+
+// ModeArgs are claude's --permission-mode mode, none when mode is "".
+func ModeArgs(mode string) []string {
+	if mode == "" {
+		return nil
+	}
+	return []string{"--permission-mode", mode}
+}
+
+// startMode is the permission mode a claude session starts with: pick, else Settings'
+// (TicketDefaults.Mode), read at each start so that a change in Settings takes the next one.
+func (tm *Terminals) startMode(pick string) string {
+	return cmp.Or(pick, tm.S.Cfg.TicketDefaults.Mode())
 }
 
 // WithArgs is a pane command followed by more arguments.
@@ -400,11 +420,92 @@ type TicketInput struct {
 	// effort (PlannerEfforts), "" its own default.
 	Planner, PlannerEffort string
 	Extra                  string // optional instructions after the ticket operation's message
+	// Repos, optional, are the repos the workspace takes; QAEnv, optional, where it verifies
+	// (QAEnvs); PermissionMode, optional, claude's --permission-mode (PermissionModes); StopAfter,
+	// optional, a step the session stops after (StopAfters). An empty QAEnv or PermissionMode takes
+	// ticket_defaults'.
+	Repos                            []string
+	QAEnv, PermissionMode, StopAfter string
 }
 
-// ticketLaunch is a checked ticket session: its key, claude's model and effort, and the first prompt.
+// QAEnvs are the QA envs a ticket session verifies on: its own sandbox, or the shared dev env.
+var QAEnvs = []string{"sandbox", "dev"}
+
+// PermissionModes are claude's --permission-mode values a ticket session may start with.
+var PermissionModes = []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"}
+
+// StopAfters are the steps a ticket session may be asked to stop after.
+var StopAfters = []string{"research"}
+
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
+// StartOptions checks the start options past the efforts, each optional: the repos, the QA env,
+// the permission mode and the step to stop after, with the defaults filling the QA env and the
+// permission mode left empty.
+func StartOptions(in TicketInput, def configpkg.TicketDefaults) (repos []string, qaEnv, mode, stopAfter string, err error) {
+	for _, r := range in.Repos {
+		if r = strings.TrimSpace(r); r == "" {
+			continue
+		}
+		if !repoNameRe.MatchString(r) {
+			return nil, "", "", "", fmt.Errorf("invalid repo %q", r)
+		}
+		if !slices.Contains(repos, r) {
+			repos = append(repos, r)
+		}
+	}
+	qaEnv = cmp.Or(strings.ToLower(strings.TrimSpace(in.QAEnv)), def.QAEnv)
+	if qaEnv != "" && !slices.Contains(QAEnvs, qaEnv) {
+		return nil, "", "", "", fmt.Errorf("invalid QA env %q, want one of %s", qaEnv, strings.Join(QAEnvs, ", "))
+	}
+	mode = cmp.Or(strings.TrimSpace(in.PermissionMode), def.PermissionMode)
+	if mode != "" && !slices.Contains(PermissionModes, mode) {
+		return nil, "", "", "", fmt.Errorf("invalid permission mode %q, want one of %s", mode, strings.Join(PermissionModes, ", "))
+	}
+	stopAfter = strings.ToLower(strings.TrimSpace(in.StopAfter))
+	if stopAfter != "" && !slices.Contains(StopAfters, stopAfter) {
+		return nil, "", "", "", fmt.Errorf("invalid stop after %q, want one of %s", stopAfter, strings.Join(StopAfters, ", "))
+	}
+	return repos, qaEnv, mode, stopAfter, nil
+}
+
+// startLines are the lines of a ticket's first message that give the start options past the
+// efforts: Repos, QA env, Stop after and, when ticket_defaults sets one, Max passes.
+func startLines(repos []string, qaEnv, stopAfter string, maxPasses int) []string {
+	var out []string
+	if len(repos) > 0 {
+		out = append(out, configpkg.ReposLine(repos))
+	}
+	if qaEnv != "" {
+		out = append(out, configpkg.QAEnvLine(qaEnv))
+	}
+	if stopAfter != "" {
+		out = append(out, configpkg.StopAfterLine(stopAfter))
+	}
+	if maxPasses > 0 {
+		out = append(out, configpkg.MaxPassesLine(maxPasses))
+	}
+	return out
+}
+
+// RepoList reads repos given as repeated values, comma-separated, or both.
+func RepoList(values []string) []string {
+	var out []string
+	for _, v := range values {
+		for r := range strings.SplitSeq(v, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// ticketLaunch is a checked ticket session: its key, claude's model and effort, and the first prompt;
+// its permission mode, and pick, the mode the start named itself ("" when Settings' gave it).
 type ticketLaunch struct {
 	key, model, effort, prompt string
+	permissionMode, pick       string
 }
 
 // errTicketPrompt is a first prompt the ticket operation cannot word, whatever the input: its prompt
@@ -432,14 +533,21 @@ func newTicketLaunch(cfg *configpkg.Config, in TicketInput, sessionID string) (t
 	if opts.Plan, opts.Planner, opts.PlannerEffort, err = PlanOptions(in.Plan, in.Planner, in.PlannerEffort); err != nil {
 		return ticketLaunch{}, err
 	}
+	repos, qaEnv, mode, stopAfter, err := StartOptions(in, cfg.TicketDefaults)
+	if err != nil {
+		return ticketLaunch{}, err
+	}
 	extra := strings.TrimSpace(in.Extra)
 	if len(extra) > MaxExtra || strings.ContainsRune(extra, 0) || !utf8.ValidString(extra) {
 		return ticketLaunch{}, fmt.Errorf("extra instructions must be UTF-8 text of at most %d bytes", MaxExtra)
 	}
+	if lines := startLines(repos, qaEnv, stopAfter, cfg.TicketDefaults.MaxPasses); len(lines) > 0 {
+		extra = strings.TrimSpace(strings.Join(lines, "\n") + "\n\n" + extra)
+	}
 	prompt, err := cfg.TicketMessage(key, opts, extra, sessionID)
 	switch {
 	case err == nil:
-		return ticketLaunch{key: key, model: model, effort: effort, prompt: prompt}, nil
+		return ticketLaunch{key: key, model: model, effort: effort, prompt: prompt, permissionMode: cmp.Or(mode, cfg.TicketDefaults.Mode()), pick: strings.TrimSpace(in.PermissionMode)}, nil
 	case extra != "":
 		if _, alone := cfg.TicketMessage(key, opts, "", sessionID); alone == nil {
 			return ticketLaunch{}, err
@@ -461,6 +569,9 @@ func (l ticketLaunch) argv(sessionID, name string, ticketCommand, claudeCmd []st
 	}
 	if l.effort != "" {
 		args = append(args, "--effort", l.effort)
+	}
+	if l.permissionMode != "" {
+		args = append(args, "--permission-mode", l.permissionMode)
 	}
 	return WithArgs(claudeCmd, append(args, PromptArgs(l.prompt)...)...), false
 }
@@ -602,7 +713,8 @@ func (tm *Terminals) handleTicket(w http.ResponseWriter, r *http.Request) {
 	replace, _ := strconv.ParseBool(v.Get("replace"))
 	cols, rows := TermSize(v.Get("cols"), v.Get("rows"))
 	in := TicketInput{Ticket: v.Get("ticket"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Plan: v.Get("plan"),
-		Planner: v.Get("planner"), PlannerEffort: v.Get("plannerEffort"), Extra: v.Get("extra")}
+		Planner: v.Get("planner"), PlannerEffort: v.Get("plannerEffort"), Extra: v.Get("extra"),
+		Repos: RepoList(v["repos"]), QAEnv: v.Get("qaEnv"), PermissionMode: v.Get("permissionMode"), StopAfter: v.Get("stopAfter")}
 	started, code, err := tm.StartTicket(in, replace, cols, rows)
 	if err != nil {
 		WriteStartError(w, code, err)
@@ -706,12 +818,14 @@ func (tm *Terminals) StartTicket(in TicketInput, replace bool, cols, rows int) (
 		if !own.Dead || !replace {
 			return TicketStarted{}, http.StatusConflict, &ticketExists{name: own.Name, dead: own.Dead}
 		}
+		tm.keepStartPick(sid, l.pick)
 		return tm.relaunchTicket(own.Name, l, sid, cwd, workspace)
 	}
 	name, err := tm.ClaudeName(l.key, sessionNamesIn(list))
 	if err != nil {
 		return TicketStarted{}, http.StatusInternalServerError, err
 	}
+	tm.keepStartPick(sid, l.pick)
 	switch err := tm.Tmux.NewSession(tm.ticketSession(l, name, sid, cwd, workspace, cols, rows)); {
 	case errors.Is(err, errSessionExists):
 		return TicketStarted{}, http.StatusConflict, &ticketExists{name: name}
@@ -771,9 +885,26 @@ func ticketConflict(w http.ResponseWriter, name string, dead bool) {
 	writeJSONStatus(w, http.StatusConflict, map[string]any{"name": name, "error": msg, "dead": dead})
 }
 
-// handleKill is DELETE /api/sessions?name=.
+// handleKill is DELETE /api/sessions?name=: KillSession, which forgets the conversation's pick too.
 func (tm *Terminals) handleKill(w http.ResponseWriter, r *http.Request) {
-	tm.sessionCommand(w, r, func(name string) []string { return []string{"kill-session", "-t", TargetSession(name)} })
+	v, err := httpx.RequestValues(r)
+	if err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
+	}
+	name := v.Get("name")
+	if !SessionNameRe.MatchString(name) {
+		httpx.HTTPErr(w, http.StatusBadRequest, errors.New("bad session name"))
+		return
+	}
+	switch err := tm.KillSession(name); {
+	case errors.Is(err, ErrNoSession):
+		httpx.HTTPErr(w, http.StatusNotFound, err)
+	case err != nil:
+		httpx.HTTPErr(w, http.StatusInternalServerError, err)
+	default:
+		httpx.WriteJSON(w, map[string]bool{"ok": true})
+	}
 }
 
 // handleClear is POST /api/sessions/clear?name=: forget the pane's scrollback.
@@ -846,7 +977,7 @@ func (tm *Terminals) ResumePane(name string) (int, error) {
 		return http.StatusConflict, fmt.Errorf("claude is still running in %s", name)
 	}
 	rerun := rerunsLaunch(s, len(tm.S.Cfg.TicketCommand) > 0)
-	argv, err := resumeArgv(s, rerun, tm.Claude)
+	argv, err := resumeArgv(s, rerun, tm.SessionMode(s.ClaudeSession), tm.Claude)
 	if err != nil {
 		return http.StatusConflict, err
 	}
@@ -893,8 +1024,8 @@ func rerunsLaunch(s termSession, ticketCommand bool) bool {
 }
 
 // resumeArgv restarts claude, run by claudeCmd, on the session's conversation under the session's
-// name, or reruns the session's launch.
-func resumeArgv(s termSession, rerun bool, claudeCmd []string) ([]string, error) {
+// name in permission mode mode, or reruns the session's launch.
+func resumeArgv(s termSession, rerun bool, mode string, claudeCmd []string) ([]string, error) {
 	if rerun {
 		var argv []string
 		if err := json.Unmarshal([]byte(s.launch), &argv); err != nil || len(argv) < 2 {
@@ -905,7 +1036,7 @@ func resumeArgv(s termSession, rerun bool, claudeCmd []string) ([]string, error)
 	if !UUIDRe.MatchString(s.ClaudeSession) {
 		return nil, fmt.Errorf("%s has no claude session to resume", s.Name)
 	}
-	return WithArgs(claudeCmd, "--resume", s.ClaudeSession, "-n", s.Name, "--settings", InProcessTeammates), nil
+	return WithArgs(claudeCmd, slices.Concat([]string{"--resume", s.ClaudeSession, "-n", s.Name}, ModeArgs(mode), []string{"--settings", InProcessTeammates})...), nil
 }
 
 // ResumeRefusal is why claude --resume cannot continue a conversation: claude never wrote it
@@ -1069,7 +1200,7 @@ func (tm *Terminals) ResumeConversation(id, cwd, ticket string, cols, rows int) 
 	if err != nil {
 		return resumed{}, http.StatusInternalServerError, err
 	}
-	argv := WithArgs(tm.Claude, "--resume", id, "-n", name, "--settings", InProcessTeammates)
+	argv := WithArgs(tm.Claude, slices.Concat([]string{"--resume", id, "-n", name}, ModeArgs(tm.SessionMode(id)), []string{"--settings", InProcessTeammates})...)
 	if len(tm.S.Cfg.TicketCommand) > 0 {
 		argv = FillTicketCommand(tm.S.Cfg.TicketCommand, display, id, "")
 	}
@@ -1141,6 +1272,14 @@ func (tm *Terminals) resumeWorkspace(cwd, ticket string) string {
 	return cmp.Or(best, cwd)
 }
 
+// keepStartPick records conversation id's explicit permission mode (keepPick), logging a failure: the
+// session starts anyway, on its mode, and a later resume would then take Settings'.
+func (tm *Terminals) keepStartPick(id, pick string) {
+	if err := tm.keepPick(id, pick); err != nil {
+		slog.Warn("cannot keep the session's permission mode", "conversation", id, "mode", pick, "error", err)
+	}
+}
+
 // setClaudeSession points a Workbench claude session's @cb_claude_session at conversation id, so
 // that resuming the session continues the conversation claude is on: /clear and /resume inside
 // claude move it to another. The dashboard calls it with the id Claude's session registry shows.
@@ -1149,9 +1288,17 @@ func (tm *Terminals) setClaudeSession(name, id string) error {
 	if !SessionNameRe.MatchString(name) || !UUIDRe.MatchString(id) {
 		return fmt.Errorf("bad session name %q or claude session id %q", name, id)
 	}
+	before := ""
+	if s, err := tm.Session(name); err == nil && s.Kind == keys.SessionClaude {
+		before = s.ClaudeSession
+	}
 	_, err := tm.Tmux.Run([]string{"has-session", "-t", TargetSession(name)},
 		[]string{"if-shell", "-F", "-t", TargetPane(name), "#{==:#{@cb_kind}," + keys.SessionClaude + "}",
 			"set-option -t " + TargetPane(name) + " @cb_claude_session " + id})
+	// the session's explicit permission mode lasts for its life, whichever conversation it is on
+	if pick := tm.pickOf(before); err == nil && pick != "" && before != id {
+		tm.keepStartPick(id, pick)
+	}
 	return err
 }
 

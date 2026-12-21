@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/keys"
@@ -23,7 +24,7 @@ import (
 // Changes view, GET /api/file/base, the agent's snapshot and a walkthrough's diff). Its code is the
 // PRs' authors': walkthroughs run no git there and its agent only reads, as in a PR space
 // (AskspacePR).
-//   - POST /api/askspaces {kind: "review", key, urls} makes it, or brings the one there up to date:
+//   - POST /api/askspaces {kind: "review", key, urls, guidance} makes it, or brings the one there up to date:
 //     the PRs it holds already and those asked for, a PR not there yet added.
 //   - POST /api/askspaces/review/run {path, cols, rows} starts the reviewer: a terminal session
 //     running claude at the space's root, never in a worktree (whose .claude/ and .mcp.json are the
@@ -150,6 +151,7 @@ func reviewSpaceAuthors(s *serverpkg.Server, listed []AskspaceListed) {
 // askspaceRun is what POST /api/askspaces/review/run takes.
 type askspaceRun struct {
 	Path string `json:"path"`
+	Mode string `json:"mode"` // first (the default) or recheck: check the author's answers to the comments published
 	Cols int    `json:"cols"`
 	Rows int    `json:"rows"`
 }
@@ -157,3 +159,24 @@ type askspaceRun struct {
 const askspaceRevPrefix = "review-" // a review space's folder, review-<key in lower case>
 
 const maxAskspacePRs = 40 // pull requests of a review space
+
+const maxAskspaceGuidance = 2000 // bytes of a review space's guidance
+
+// askspaceGuidance is a review's guidance as kept: trimmed, UTF-8 text of at most maxAskspaceGuidance
+// bytes with no NUL; "" for none.
+func askspaceGuidance(g string) (string, error) {
+	g = strings.TrimSpace(g)
+	if len(g) > maxAskspaceGuidance || strings.ContainsRune(g, 0) || !utf8.ValidString(g) {
+		return "", fmt.Errorf("the guidance for the reviewer must be UTF-8 text of at most %d bytes", maxAskspaceGuidance)
+	}
+	return g, nil
+}
+
+// reviewerGuidance is the reviewer's message msg with the review's guidance after it, as the person
+// who asked for the review wrote it; msg as it is without guidance.
+func reviewerGuidance(msg, guidance string) string {
+	if guidance == "" {
+		return msg
+	}
+	return msg + "\n\nGuidance for this review from the person who asked for it (follow it where it does not conflict with the steps above):\n" + guidance
+}

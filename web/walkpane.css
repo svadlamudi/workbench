@@ -1,0 +1,105 @@
+/* walkpane.css: the Walkthrough pane's own rules on the shared anatomy (pane.css, D39): its head's
+   ‹ ›, the steps as a list (a table with columns when short or wide, D44), the step's note in the
+   editor under its line (.cb-wn), and the status between the head and the steps (#wtStatus).
+   walkthrough.js draws them. */
+/* ---------- the pane (D39): .tp.pa.wk, on pane.css's anatomy ---------- */
+.wk-head:empty { display: none; }
+.wk-head .tp-head { padding-right: 4px; }
+.wk .wk-nav { display: inline-flex; align-items: center; gap: 2px; padding-right: 0; }
+.wk-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.wk .wk-list { flex: 1; padding: 2px 0 8px; overflow: auto; }
+.wk .wk-list:empty { border-top: 0; }
+.wk .wk-list .tp-ev { max-width: 62%; overflow: hidden; text-overflow: ellipsis; display: block; }
+.wk .wk-list .tp-folded { padding: 0 0 4px; }
+.wk .wk-list .pa-fold { margin-top: 6px; }
+.wk-more { padding: 10px 12px; }
+.wk-side { flex: none; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* a step's note as written (markdown): in the editor, under the step's line */
+.wk-md { min-width: 0; overflow-wrap: anywhere; }
+.wk-md > :first-child { margin-top: 2px; }
+.wk-md p { margin: 2px 0 7px; }
+.wk-md ul, .wk-md ol { margin: 4px 0 7px; padding-left: 20px; }
+.wk-md b, .wk-md strong { color: var(--g-e6); font-weight: 600; }
+.wk-md code { padding: 1px 4px; border-radius: 4px; background: var(--g-2c); color: var(--g-d6); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.wk-md pre { margin: 6px 0; padding: 6px 9px; border-radius: 5px; background: var(--g-1b); color: var(--code); font: var(--fs-xs, 11.5px)/1.5 var(--code-font); overflow: auto; overflow-wrap: normal; }
+.wk-md pre code { padding: 0; background: none; }
+.wk-md a { color: var(--g-e6); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.wk-md a:hover { color: var(--g-ff); }
+.wk-md img { max-width: 100%; }
+/* pa-scale (D43) and the editor panes' rule (D44): the pane is a LIST at every tier, the editor is
+   where a step is read. Narrow and medium: rows, the picked step's one short line under it. Short and
+   wide (760 and wider, data-table): the width goes to more columns: pin | Step | Where | Repo | Note,
+   under a header line; wide has a band on top (the steps as segments). No note
+   column, no context column: the other walkthroughs stay the fold under the steps. */
+.wk .wk-main.pa-body { flex-direction: column; }
+.wk .pa-scale { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.wk .pa-scale > .wk-band { grid-column: 1; grid-row: 1; min-height: 0; max-height: none; align-self: auto; }
+.wk .pa-scale > .wk-list { grid-column: 1; grid-row: 2; margin-top: 0; }
+.wk .wk-band:empty { display: none; }
+.wk .wk-band { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 14px; border-bottom: 1px solid var(--pa-line); white-space: nowrap; }
+.wk .wk-band .tp-seg { flex: 0 1 280px; min-width: 60px; height: 8px; margin: 0; gap: 3px; }
+.wk .wk-band .tp-segi { cursor: pointer; }
+.wk .wk-sub { margin: 0 12px 4px 36px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); line-height: calc(18px * var(--k, 1)); }
+.wk .wk-hint { margin: 8px 12px 0; color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); line-height: 1.45; }
+.wk[data-table] .wk-main { border-top: 1px solid var(--pa-line); }
+.wk[data-table] .wk-list { border-top: 0; }
+/* the table is one grid the header and every row share (subgrid): Step, Where and Repo are as wide
+   as their longest text while there is room (a long Step stops at 45%, so the Note is never squeezed
+   to nothing), the Note takes the rest; nothing is cut beside space */
+.wk[data-table] .wk-list { display: grid; grid-template-columns: 28px fit-content(45%) auto auto minmax(0, 1fr); column-gap: 12px; align-content: start; }
+.wk[data-table] .wk-list > * { grid-column: 1 / -1; }
+.wk .wk-tr > .tp-cr { padding: 0 12px; }
+.wk .wk-th, .wk .wk-tr, .wk .wk-tr > .tp-cr { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; column-gap: 12px; align-items: center; }
+.wk .wk-th { height: var(--h-ctl, 24px); padding: 0 12px; color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+.wk .wk-tr > .tp-cr > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.wk .wk-tr > .tp-cr > .pa-num { text-align: center; text-overflow: clip; }
+.wk .wk-tr .wk-cw, .wk .wk-tr .wk-cr { color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.wk .wk-tr .wk-cn { color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+.wk .wk-tr.sel .wk-cn { color: var(--g-bd); }
+/* the step's note in the editor (D44): a box under the step's last line, over an empty view zone */
+.cb-wn { position: absolute; z-index: 5; padding-top: 4px; font: var(--fs-md, 12.5px)/1.5 var(--ui-font); color: var(--g-cf); cursor: default; user-select: text; -webkit-user-select: text; }
+.cb-wn-in { padding: 8px 12px 9px; border: 1px solid var(--g-3a); border-left: 2px solid var(--g-ed); border-radius: 6px; background: var(--g-23); }
+/* the note with the keyboard (stepped to with Back, Next, J or K): its left rule in the accent */
+.cb-wn:focus { outline: none; }
+.cb-wn:focus .cb-wn-in, .cb-wn:focus-within .cb-wn-in { border-left-color: var(--accent); }
+.cb-wn-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; color: var(--g-e6); font-size: var(--fs-sm, 12px); }
+.cb-wn-btns { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.cb-wn-b { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--g-44); border-radius: 6px; background: var(--g-2a); color: var(--g-e0); font: 500 var(--fs-xs, 11.5px) var(--ui-font); cursor: pointer; }
+.cb-wn-b:hover { background: var(--g-35); border-color: var(--g-5a); color: var(--g-ff); }
+.cb-wn-b.quiet { border-color: transparent; background: none; color: var(--g-9e); padding: 0 4px; }
+.cb-wn-b.quiet:hover { color: var(--g-e0); }
+.cb-wn-b:disabled { opacity: .4; cursor: default; }
+.cb-wn-b:disabled:hover { background: var(--g-2a); border-color: var(--g-44); color: var(--g-e0); }
+/* a step change is seen: the note comes in from the side it was stepped from, the list's picked row lights */
+@keyframes cb-wn-fwd { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+@keyframes cb-wn-back { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+@keyframes wk-step { from { background: var(--g-3a); } }
+.cb-wn-in.fwd { animation: cb-wn-fwd var(--motion-fast) var(--motion-ease); }
+.cb-wn-in.back { animation: cb-wn-back var(--motion-fast) var(--motion-ease); }
+.wk .wk-list .pa-row.sel > .tp-cr { animation: wk-step var(--motion-size) var(--motion-ease); }
+@media (prefers-reduced-motion: reduce) { .cb-wn-in.fwd, .cb-wn-in.back, .wk .wk-list .pa-row.sel > .tp-cr { animation: none; } }
+.cb-wn-b kbd { padding: 0 4px; border: 1px solid var(--g-4a); border-radius: 3px; background: none; color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+/* Generate…: the custom model's id under the model picked */
+.wk-gen #wkModelId { margin-top: 6px; }
+
+/* ---------- status: a run's progress, a failed run over the steps it left, the notices ---------- */
+.wk #wtStatus { flex: none; min-width: 0; padding: 0; border: 0; font-size: var(--fs-sm, 12px); }
+#wtStatus:empty { display: none; }
+#wtStatus code { font: var(--fs-2xs, 11px) var(--code-font); color: var(--g-d6); }
+.wk #wtStatus .pa-note .ld-spin { margin-right: 6px; vertical-align: -1px; }
+.wk #wtStatus .pa-err .why { max-height: 120px; overflow: auto; white-space: pre-wrap; }
+.wt-run { display: flex; flex-direction: column; min-width: 0; }
+.wt-run-title b { font-weight: 600; }
+.wt-elapsed { font-variant-numeric: tabular-nums; }
+.wt-log { max-height: 180px; margin: 0 8px 6px; overflow: auto; padding: 4px 8px; font: var(--fs-2xs, 11px)/1.6 var(--code-font); color: var(--text-dim); background: var(--g-1b); border: 1px solid var(--g-2c); border-radius: 6px; }
+.wt-log:empty { display: none; }
+.wt-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-tool::before { content: '›'; margin-right: 6px; color: var(--text-dimmer); }
+.wt-st { color: var(--g-bd); }
+.wt-st::before { content: '•'; margin-right: 6px; color: var(--text-dim); }
+.wt-say { margin: 0 12px 6px; color: var(--text-dim); font-style: italic; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.wt-dim { color: var(--text-dim); }
+/* in the table a title or a note that does not fit its column wraps: nothing is cut while the pane
+   has room below, and a row with a short title keeps its Step column (the columns align) */
+.wk[data-table] .wk-tr > .tp-cr { height: auto; min-height: 26px; padding-top: 3px; padding-bottom: 3px; align-items: start; }
+.wk[data-table] .wk-tr > .tp-cr > .tp-tx, .wk[data-table] .wk-tr > .tp-cr > .wk-cn { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }

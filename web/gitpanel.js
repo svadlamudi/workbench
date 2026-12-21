@@ -18,7 +18,7 @@
   const say = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.log(msg));
   const appFn = name => (typeof window[name] === 'function' ? window[name] : null);
   const api = (...a) => CB.actions.api(...a);
-  const date = t => (t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+  const date = t => (t ? paneutil.stamp(t * 1000) : '');
   const tabs = bottom.querySelector('.btabs');
 
   // addPane adds a bottom tab (hidden until first used) and its pane: a head row and a body.
@@ -68,8 +68,8 @@
     if (!CB.menu || !sha || U.isUncommitted(sha)) return;
     e.preventDefault();
     CB.menu.open(e.clientX, e.clientY, [
-      { label: 'Copy Revision Number', action: () => copySha(sha) },
-      { label: 'Show Commit on GitHub', action: () => openCommit(info, sha) },
+      { label: 'Copy revision number', action: () => copySha(sha) },
+      { label: 'Show commit on GitHub', action: () => openCommit(info, sha) },
     ]);
   }
 
@@ -77,7 +77,7 @@
 
   const AP = addPane('annotate', 'Annotate', 'cb-annotate', '<div class="blist cb-ann-list" tabindex="0"></div>');
   const annList = AP.pane.querySelector('.cb-ann-list');
-  AP.acts.innerHTML = '<button class="tbtn" data-act="close" title="Remove the annotations from the editor">Close Annotations</button>';
+  AP.acts.innerHTML = '<button class="tbtn" data-act="close" title="Remove the annotations from the editor">Close annotations</button>';
   // A: the annotation shown in the tab (info, rows, the editor it came from); inline: editor →
   // {collection, subs}, the annotations written after the lines of that editor.
   const A = { info: null, rows: [], ed: null, seq: 0, sel: -1 };
@@ -90,7 +90,7 @@
     A.info = info; A.ed = ed; A.rows = []; A.sel = -1;
     AP.title.textContent = `Annotate ${U.basename(info.path)}:${U.spanText(info.a, info.b)}`;
     AP.note.textContent = '';
-    annList.innerHTML = '<div class="bmsg"><span class="spin"></span>Running git blame…</div>';
+    annList.innerHTML = '<div class="bmsg"><span class="ld-spin"></span>Running git blame…</div>';
     showTab(AP, 'annotate');
     const params = { project: info.pid, path: info.path, start: info.a - 1, end: info.b - 1 };
     const dirty = !!(f && f.dirty());
@@ -217,7 +217,7 @@
     H.info = info; H.res = null; H.sel = -1;
     HP.title.textContent = `History of ${U.basename(info.path)}:${U.spanText(info.a, info.b)}`;
     HP.note.textContent = '';
-    histList.innerHTML = '<div class="bmsg"><span class="spin"></span>Running git log -L…</div>';
+    histList.innerHTML = '<div class="bmsg"><span class="ld-spin"></span>Running git log -L…</div>';
     patchEl.innerHTML = '';
     showTab(HP, 'history');
     let res;

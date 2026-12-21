@@ -15,6 +15,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/config"
 	"github.com/svadlamudi/workbench/internal/jira"
+	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
 )
 
@@ -42,6 +43,7 @@ func worktreeAt(t *testing.T, clone, dir string) bool {
 // which named G4's, is repointed at the parent's own space, never the new item's; G4's folder goes while the stack, holding G3 and logs, stays, and discovery makes the
 // new space a workspace.
 func TestStackSplitNewItem(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	e.pr(t, "api", "me/ACME-12-widget-sync", "https://github.com/example/api/pull/252", "OPEN")
 	apiHead, webHead := headOf(t, filepath.Join(e.G4, "api")), headOf(t, filepath.Join(e.G4, "web"))
@@ -93,6 +95,7 @@ func TestStackSplitNewItem(t *testing.T) {
 // stack's last group went, and nothing else is left in it, the stack's folder goes too. The PR the
 // parent's ledger records for the branch stands in when gh lists none.
 func TestStackSplitExistingTicket(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	if err := os.RemoveAll(filepath.Join(e.stack, "logs")); err != nil {
 		t.Fatal(err)
@@ -149,6 +152,7 @@ func TestStackSplitExistingTicket(t *testing.T) {
 // A target that holds a repo of the group already, or whose ticket records one for another branch and
 // worktree, is refused naming the repos, and nothing moves.
 func TestStackSplitCollisions(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	target := filepath.Join(e.Spaces, "ACME-9")
 	testkit.WriteFile(t, filepath.Join(target, "api", "README"), "x\n")
@@ -164,6 +168,7 @@ func TestStackSplitCollisions(t *testing.T) {
 
 // Requests the route refuses before anything runs.
 func TestStackSplitBadRequests(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	for _, c := range []struct {
 		body map[string]any
@@ -198,6 +203,7 @@ func TestStackSplitBadRequests(t *testing.T) {
 // A parent whose own space holds no worktree of a repo its ledger pointed into the group keeps its
 // entry as it is, which a note says; it is never pointed at the new ticket's worktree.
 func TestStackSplitParentWithoutItsWorktree(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	testkit.Git(t, filepath.Join(e.Src, "api"), "worktree", "remove", filepath.Join(e.Space, "api"))
 	code, got, _ := e.Split(t, map[string]any{"ws": e.Space, "group": "G4", "key": "nt-acme12-widget-sync"})
@@ -211,8 +217,9 @@ func TestStackSplitParentWithoutItsWorktree(t *testing.T) {
 
 // Without a ticket tool the worktrees move and the ledger stays as it is, which a note says.
 func TestStackSplitNoTicketTool(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
-	e.Srv.Cfg.TicketCLI = ""
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.TicketCLI = "" })
 	code, got, _ := e.Split(t, map[string]any{"ws": e.g3, "group": "G3", "key": "nt-acme12-token-cache"})
 	if code != http.StatusOK || got.Ledger || !reflect.DeepEqual(got.Moved, []string{"api"}) || len(got.Notes) != 1 || !strings.Contains(got.Notes[0], "ticket_cli") {
 		t.Fatalf("split: %d %+v", code, got)
@@ -225,6 +232,7 @@ func TestStackSplitNoTicketTool(t *testing.T) {
 // A move that fails stops the split there (502): what moved is recorded and reported, the rest stays
 // in the group, which keeps its folder.
 func TestStackSplitPartialFailure(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	testkit.Git(t, filepath.Join(e.Src, "web"), "worktree", "lock", filepath.Join(e.G4, "web"))
 	code, got, _ := e.Split(t, map[string]any{"ws": e.Space, "group": "G4", "key": "nt-acme12-widget-sync"})
@@ -265,6 +273,7 @@ func TestStackSplitPartialFailure(t *testing.T) {
 // A new Jira ticket gets its page from jira_rest's site; with create the split makes the issue first,
 // taking its key, summary and page.
 func TestStackSplitJira(t *testing.T) {
+	t.Parallel()
 	e := NewSplitEnv(t)
 	e.Srv.Cfg.JiraREST = &config.JiraRESTConfig{Site: "example.atlassian.net", Email: "me@example.com", Keychain: "workbench-jira"}
 	code, got, _ := e.Split(t, map[string]any{"ws": e.Space, "group": "G3", "key": "ACME-30", "title": "Cache tokens"})
@@ -305,6 +314,7 @@ func jiraEnvOn(t *testing.T, e *jira.TicketEnv) {
 }
 
 func TestGoWorkMap(t *testing.T) {
+	t.Parallel()
 	text := "go 1.25\n\nuse ./a // first\nuse (\n\t\"/g/b c\"\n\t`/g/d`\n\t/x/e\n)\nuse (/g/f)\nreplace x => /g/y\n"
 	got, uses := goWorkMap(text, func(p string) string { return strings.Replace(p, "/g/", "/t/", 1) })
 	want := "go 1.25\n\nuse ./a // first\nuse (\n\t\"/t/b c\"\n\t/t/d\n\t/x/e\n)\nuse (/t/f)\nreplace x => /g/y\n"

@@ -1,6 +1,6 @@
 # Task spaces
 
-**Work on this ▸** on a task of the Today page's list starts real work on it. A Code task becomes a no-ticket item with its ticket session, as New Ticket Session makes one. A Research or Other task becomes a **task space**: a folder of its own in `spaces_dir`, `task-<slug>/`, which Workbench opens as a workspace with an agent beside it. The agent reads the task from `TASK.md` and keeps what it finds in `notes/`. Either way the task's `work` then names what was made, and the journal records it.
+**Work on this ▸** on a task of today's list (Home's card) starts real work on it. A Code task becomes a no-ticket item with its ticket session, as New Ticket Session makes one. A Research or Other task becomes a **task space**: a folder of its own in `spaces_dir`, `task-<slug>/`, which Workbench opens as a workspace with an agent beside it. The agent reads the task from `TASK.md` and keeps what it finds in `notes/`. Either way the task's `work` then names what was made, and the journal records it.
 
 | File | What |
 | --- | --- |
@@ -131,7 +131,7 @@ A server without a config file keeps no journal. A line that cannot be written i
 ## What the other parts give
 
 - **Today's list** (`internal/today/tasks.go`) keeps the task's `work` (`{kind, key?, path?, started}`), sets it through `update`, and keeps the files.
-- **The Today page** (`today.js`) has Work on this ▸ call `CB.taskWork.open(task, day, {kind})`, and shows the work's row. `CB.taskWork.openWork(work)` opens it.
+- **Today's list** (`today.js`, Home's card) has Work on this ▸ call `CB.taskWork.open(task, day)`. `CB.taskWork.openWork(work)` opens it.
 - **The Agent tab** (`agent.js`) gives `CB.agent.newChat({scope, ask, images, maximize})`.
 - **The agent** (`internal/agent/agent.go`) gives a task space's turns web research (web pages only while they read none of Jira, GitHub and a plugin's MCP servers) and Write and Edit within its folder.
 - `index.html` loads `taskwork.css` after the other stylesheets, and `taskworkutil.js` then `taskwork.js` after `agent.js`.

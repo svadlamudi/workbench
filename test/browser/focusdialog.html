@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a dialog keeps the keyboard, in a browser</title>
+<!-- The browser test of the modal system keeping the keyboard (modal.js): web/index.html as the app
+     ships it, on roundsstub.js's server with commentspanestub.js's drafts over it, its review submit
+     answered late and refused (below). focusdialogcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/commentspanestub.js"></script>
+<script>
+// POST /api/reviews/submit answers 80ms late with a refusal while REFUSE is set: the dialog's own
+// Submit stays off for that long and the dialog stays open after it
+window.REFUSE = false;
+(() => {
+  const under = window.fetch;
+  window.fetch = async (url, opts = {}) => {
+    if (window.REFUSE && /\/api\/reviews\/submit$/.test(new URL(String(url), 'http://workbench.test').pathname)) {
+      await new Promise(r => setTimeout(r, 80));
+      return new Response(JSON.stringify({ error: 'GitHub refused the review' }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+    }
+    return under(url, opts);
+  };
+})();
+</script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/focusdialogcases.js"></script>
+</body></html>

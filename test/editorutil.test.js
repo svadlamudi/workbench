@@ -228,15 +228,16 @@ test('findSummary counts matches and files', () => {
   assert.strictEqual(u.findSummary({ hits: 3, files: 2, ms: 10000, timedOut: true }), '3 matches in 2 files · 10000 ms · timed out');
 });
 
-test('ago is IntelliJ-short', () => {
+test('ago speaks the one clock, paneutil.when, from unix seconds', () => {
   const now = 1_700_000_000;
-  assert.strictEqual(u.ago(now - 5, now), 'just now');
-  assert.strictEqual(u.ago(now - 300, now), '5 min ago');
-  assert.strictEqual(u.ago(now - 7200, now), '2 h ago');
-  assert.strictEqual(u.ago(now - 3 * 86400, now), '3 d ago');
-  assert.strictEqual(u.ago(now - 95 * 86400, now), '3 mo ago');
-  assert.strictEqual(u.ago(now - 800 * 86400, now), '2 y ago');
-  assert.strictEqual(u.ago(now + 100, now), 'just now', 'a clock ahead is now');
+  assert.strictEqual(u.ago(now - 5, now), 'now');
+  assert.strictEqual(u.ago(now - 300, now), '5m ago');
+  assert.strictEqual(u.ago(now - 7200, now), '2h ago');
+  // past a day the day and the time, past a week the date, the year once it is another: local
+  assert.match(u.ago(now - 3 * 86400, now), /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
+  assert.match(u.ago(now - 95 * 86400, now), /^[A-Z][a-z]{2} \d+$/);
+  assert.match(u.ago(now - 800 * 86400, now), /^[A-Z][a-z]{2} \d+ \d{4}$/);
+  assert.strictEqual(u.ago(now + 100, now), 'now', 'a clock ahead is now');
 });
 
 test('blameRows reads git blame by line and marks runs of one commit', () => {
@@ -248,7 +249,7 @@ test('blameRows reads git blame by line and marks runs of one commit', () => {
   const rows = u.blameRows(res);
   assert.deepStrictEqual(rows.map(r => [r.line, r.short, r.first, r.uncommitted]), [[10, 'aaaaaaaa', true, false], [11, 'aaaaaaaa', false, false], [12, 'aaaaaaaa', false, false], [13, '', true, true], [14, 'bbbbbbbb', true, false]]);
   assert.strictEqual(rows[4].file, 'old.go');
-  assert.strictEqual(u.blameText(rows[0], 100 + 86400 * 2), 'Ann, 2 d ago · Add x');
+  assert.match(u.blameText(rows[0], 100 + 86400 * 2), /^Ann, (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d · Add x$/);
   assert.strictEqual(u.blameText(rows[3]), 'Not committed yet');
   assert.deepStrictEqual(u.blameRows({}), []);
 });
@@ -301,7 +302,7 @@ test('visible drops hidden items and stray separators', () => {
 });
 
 test('keyboard steps skip separators and disabled items, wrapping', () => {
-  const items = [{ label: 'Cut', disabled: true }, { label: 'Copy' }, '-', { label: 'Paste' }, { label: 'Copy Special' }];
+  const items = [{ label: 'Cut', disabled: true }, { label: 'Copy' }, '-', { label: 'Paste' }, { label: 'Copy special' }];
   assert.strictEqual(m.step(items, -1, 1), 1, 'first enabled');
   assert.strictEqual(m.step(items, 1, 1), 3, 'over the separator');
   assert.strictEqual(m.step(items, 4, 1), 1, 'wraps, skipping the disabled one');
@@ -314,11 +315,24 @@ test('keyboard steps skip separators and disabled items, wrapping', () => {
 });
 
 test('type-ahead finds the next item by its first letter', () => {
-  const items = [{ label: 'Copy' }, { label: 'Copy Special' }, '-', { label: 'Go To' }, { label: 'git', disabled: true }, { label: 'Cut' }];
+  const items = [{ label: 'Copy' }, { label: 'Copy special' }, '-', { label: 'Go to' }, { label: 'git', disabled: true }, { label: 'Cut' }];
   assert.strictEqual(m.typeahead(items, -1, 'c'), 0);
   assert.strictEqual(m.typeahead(items, 0, 'C'), 1);
   assert.strictEqual(m.typeahead(items, 1, 'c'), 5);
   assert.strictEqual(m.typeahead(items, 5, 'c'), 0, 'wraps around');
   assert.strictEqual(m.typeahead(items, 3, 'g'), 3, 'the disabled one is skipped, back to Go To');
   assert.strictEqual(m.typeahead(items, 0, 'z'), -1);
+});
+
+test('a file that is no text: a picture for the image types GET /api/raw serves, else what it is, with its size in plain units', () => {
+  const u = require('../web/editorutil.js');
+  assert.deepStrictEqual(u.binaryView('/ws/docs/qa/after_overview.PNG', 79316), { kind: 'image', what: 'PNG image', size: '77 KB' });
+  assert.deepStrictEqual(u.binaryView('/ws/a.jpg', 1), { kind: 'image', what: 'JPEG image', size: '1 byte' });
+  assert.strictEqual(u.binaryView('/ws/logo.svg', 0).kind, 'image');
+  assert.deepStrictEqual(u.binaryView('/ws/out/report.pdf', 3 * 1048576), { kind: 'binary', what: 'PDF document', size: '3 MB' });
+  assert.deepStrictEqual(u.binaryView('/ws/blob.xyz', 1536), { kind: 'binary', what: 'Binary file (.xyz)', size: '2 KB' });
+  assert.deepStrictEqual(u.binaryView('/ws/bin/tool', 2.5 * 1073741824), { kind: 'binary', what: 'Binary file', size: '2.5 GB' });
+  assert.deepStrictEqual(['a.png', 'a.tiff', 'png', '.png'].map(u.isImage), [true, false, false, false]);
+  assert.deepStrictEqual([0, 1023, 1024].map(u.sizeText), ['0 bytes', '1023 bytes', '1 KB']);
+  assert.strictEqual(u.rawURL('p1', '/ws/a b.png', 's1'), '/api/raw?project=p1&path=%2Fws%2Fa+b.png&v=s1');
 });

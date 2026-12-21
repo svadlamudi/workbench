@@ -26,7 +26,7 @@ const prsutil = (() => {
   // beside the review's own; MARK their kinds: a thread unresolved, outdated or resolved.
   const LAYER = 'gh';
   const MARK = { open: 'gh', outdated: 'gh-od', resolved: 'gh-done' };
-  const EXCERPT_MAX = 140;  // characters of a comment its row in the list shows
+  const EXCERPT_MAX = 360;  // characters of a comment its row in the list holds: the row cuts it to its width, and a 2560 pane has room for these
   const ANCHOR_LINES = 3;   // lines of the diff a thread was left on that its marker looks for in the file
   const ANCHOR_REACH = 200; // lines around GitHub's line its marker looks for them in: the branch may have moved on since
   const MS = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3 };
@@ -93,6 +93,9 @@ const prsutil = (() => {
   // that requires no review, whose reviewers then speak for it), and its people: each reviewer's
   // latest review, asked again where a review was requested of them since, then those asked for one
   // who gave none yet, [{login, text, tone, at}].
+  // decisionWord is a review decision as the pane says it: GitHub's "Review required" is "Not
+  // approved yet", the same word on a row, the tab and a PR's facts (W58-8)
+  const decisionWord = text => (text === DECISION.REVIEW_REQUIRED.text ? 'Not approved yet' : text);
   function reviewOf(pr) {
     const asked = list(pr.reviewRequested), people = [];
     for (const r of list(pr.reviewers)) {
@@ -168,18 +171,56 @@ const prsutil = (() => {
     return items.length ? `${unresolved.toLocaleString()} unresolved of ${items.length.toLocaleString()}` : '';
   }
 
+  // EMOJI are the :codes: bots write most, as the characters GitHub shows for them. emojiText puts
+  // the characters in a comment's text (a code it does not know stays as written), so neither a row's
+  // first words nor its body print ":white_check_mark:".
+  const EMOJI = { white_check_mark: '✅', heavy_check_mark: '✔️', x: '❌', warning: '⚠️', rotating_light: '🚨', rocket: '🚀', tada: '🎉', '+1': '👍', thumbsup: '👍', '-1': '👎', thumbsdown: '👎', eyes: '👀', bug: '🐛',
+    information_source: 'ℹ️', memo: '📝', robot: '🤖', fire: '🔥', bulb: '💡', zap: '⚡', lock: '🔒', hourglass: '⌛', red_circle: '🔴', green_circle: '🟢', yellow_circle: '🟡', large_blue_circle: '🔵', white_circle: '⚪',
+    chart_with_upwards_trend: '📈', chart_with_downwards_trend: '📉', mag: '🔍', sparkles: '✨', construction: '🚧', question: '❓', exclamation: '❗', test_tube: '🧪', package: '📦', no_entry: '⛔', stopwatch: '⏱️', arrow_up: '⬆️', arrow_down: '⬇️', arrow_right: '➡️', arrow_left: '⬅️',
+    heavy_minus_sign: '➖', heavy_plus_sign: '➕', orange_circle: '🟠', black_circle: '⚫', blue_circle: '🔵', purple_circle: '🟣', checkered_flag: '🏁', pushpin: '📌', key: '🔑', wrench: '🔧', hammer: '🔨', recycle: '♻️', book: '📖', link: '🔗', clock: '🕐', star: '⭐', boom: '💥', no_entry_sign: '🚫', white_large_square: '⬜', black_large_square: '⬛', point_right: '👉', pray: '🙏', clap: '👏', thinking: '🤔', smile: '😄', slightly_smiling_face: '🙂', wave: '👋', heart: '❤️' };
+  // emojiText puts the character where a GitHub emoji code stands (":white_check_mark:") and takes out
+  // a code it has no character for, so none shows as text; code spans and fences keep theirs, and a
+  // time (12:30:45) or an address is no code (a letter leads it, no colon, word or slash beside it).
+  const EMOJI_CODE = /(?<![:\w/])(:)([a-z0-9_+-]{1,40}):(?![:\w/])/g;
+  const CODE_PARTS = /(^[ \t]*(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*(?:`{3,}|~{3,})[ \t]*$|`[^`\n]+`)/gm;
+  const emojiText = md => str(md).split(CODE_PARTS).map((part, i) => (i % 2 ? part
+    : str(part).replace(EMOJI_CODE, (m, c, k) => (Object.prototype.hasOwnProperty.call(EMOJI, k) ? EMOJI[k] : /[a-z]/.test(k) ? '' : m)))).join('');
+
   // excerpt is a comment's Markdown as a line of plain text of at most max characters: its words,
   // without the HTML, the comments, the fences of its code, the targets of its links and images
-  // (their text stays) and the marks of its headings, quotes, lists, emphasis and code.
+  // (their text stays), the emoji codes it has no character for and the marks of its headings, quotes, lists, emphasis and code.
+  // prose is a comment's Markdown without what is no sentence of it: its tables, rules and HTML
+  // comments. tableHead is its first table's header cells, for a comment that is only a table.
+  const TABLE_ROW = /^[ \t]*\|.*\|[ \t]*$/, TABLE_RULE = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/;
+  const ruleAt = (lines, i) => /\|/.test(lines[i] || '') && TABLE_RULE.test(lines[i] || '');
+  function prose(md) {
+    const lines = str(md).replace(/<!--[\s\S]*?-->/g, ' ').split('\n');
+    return lines.filter((l, i) => !(TABLE_ROW.test(l) || ruleAt(lines, i) || (/\|/.test(l) && ruleAt(lines, i + 1))) && !/^[ \t]*([-*_][ \t]*){3,}$/.test(l))
+      .join('\n');
+  }
+  function tableHead(md) {
+    const lines = str(md).split('\n'), at = lines.findIndex((l, i) => /\|/.test(l) && ruleAt(lines, i + 1));
+    return at < 0 ? '' : lines[at].split('|').map(c => c.trim()).filter(Boolean).join(' · ');
+  }
+  // excerpt is a comment's first words as a line: its prose (plainText), a table never standing in
+  // for a sentence; a comment that is only a table says "table: " and its header cells.
   function excerpt(md, max = EXCERPT_MAX) {
-    const text = str(md)
+    const said = plainText(prose(md), max);
+    if (said) return said;
+    const head = tableHead(md), t = head ? `table: ${plainText(head, max)}` : plainText(md, max);
+    return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
+  }
+  function plainText(md, max = EXCERPT_MAX) {
+    const text = emojiText(md).replace(/(?<![:\w]):[a-z0-9_+-]{2,40}:(?![:\w])/g, ' ')
       .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$/gm, ' ')
+      .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(' · '))
       .replace(/^[ \t]*(`{3,}|~{3,}).*$/gm, ' ')
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/<\/?[A-Za-z][^>]*>/g, ' ')
       .replace(/^[ \t]{0,3}(#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+/gm, '')
       .replace(/\*\*|__|~~|`/g, '')
-      .replace(/(^|\s)[*_](?=\S)/g, '$1').replace(/(\S)[*_](?=\s|$)/g, '$1')
+      .replace(/(^|\s)[*_](?=\S)/g, '$1').replace(/(\S)[*_](?=\s|$|[.,;:!?)])/g, '$1')
       .replace(/\s+/g, ' ').trim();
     return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
   }
@@ -208,7 +249,7 @@ const prsutil = (() => {
     if (it.missing) chip('Not in this workspace', 'warn', `This workspace has no ${str(it.rel || it.path)}`);
     if (it.kind === REVIEW && it.state === CHANGES_REQUESTED) chip('Changes requested', 'bad');
     if (it.mine) chip('Yours', 'dim', 'You wrote it: Send to agent leaves it out unless you tick it');
-    else if (it.bot) chip('Bot', 'dim');
+    else if (machine(it)) chip('Bot', 'dim', it.bot ? '' : 'A report a tool generated, posted from a person\'s account');
     const s = sent.get(it.id);
     if (s) chip(`${s.queued ? 'Queued' : 'Sent'} in round ${s.n}`, 'dim', s.queued ? 'The agent gets it once its session can take that round' : 'The agent got it in that review round');
     return out;
@@ -325,9 +366,12 @@ const prsutil = (() => {
   // items', which POST /api/reviews/pr-feedback sends: what the confirm counted, never what GitHub
   // has since), ticked, n, prs: [{url, ref, n, more (GitHub has more of its feedback than was read)}], again
   // (how many of them went to the agent in a round before: sent, sentRounds's)}.
-  function sendPlan(prs, picked = new Set(), sent = new Map()) {
+  // With none ticked it takes what the list shows to act on: the bot reports that ask nothing, folded
+  // as "9 bot reports, no action" (botReports, with the triage overrides), are not sent, so the
+  // button's count is what goes and what shows.
+  function sendPlan(prs, picked = new Set(), sent = new Map(), overrides = {}) {
     const ticked = list(prs).some(pr => list(pr && pr.items).some(it => it && !it.resolved && picked.has(it.id)));
-    const take = it => !!it && !it.resolved && (ticked ? picked.has(it.id) : !it.mine);
+    const take = it => !!it && !it.resolved && (ticked ? picked.has(it.id) : !it.mine && !noAction(it, overrides));
     const out = { ids: [], ticked, n: 0, prs: [], again: 0 };
     for (const pr of list(prs)) {
       const items = list(pr && pr.items).filter(take);
@@ -508,28 +552,502 @@ const prsutil = (() => {
 
   // ---- words
 
-  // ago words a time for a list: "just now", "5 min ago", "3 h ago", "2 d ago", else its date.
-  function ago(at, now = Date.now()) {
-    const t = Date.parse(str(at)), d = now - t;
-    if (!(d >= 0)) return '';
-    if (d < MS.minute) return 'just now';
-    if (d < MS.hour) return `${Math.floor(d / MS.minute)} min ago`;
-    if (d < MS.day) return `${Math.floor(d / MS.hour)} h ago`;
-    return d < MS.week ? `${Math.floor(d / MS.day)} d ago` : new Date(t).toLocaleDateString();
-  }
-
   // budgetText says GitHub's budget is low, as GET /api/prs/feedback reports it, and when reads go
   // on (hhmm words a time); '' while it is not.
-  function budgetText(rate, hhmm = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) {
+  function budgetText(rate, hhmm = at => (typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js')).clock(at)) {
     if (!rate || !rate.low) return '';
     return `GitHub's budget for gh's account is nearly spent (${(+rate.remaining || 0).toLocaleString()} points left): feedback is read again after ${rate.resetAt ? hhmm(rate.resetAt) : 'it resets'}`;
   }
 
+  // ---- ship stages: PRs open, PR feedback, merge (the PRs pane maximized for a ticket's space)
+
+  // CI_MARK is a CI state as one mark: green ✓, running ◌, red ✕, none –.
+  const CI_MARK = { green: '✓', running: '◌', red: '✕', none: '–' };
+
+  // repoOf is a PR's repo name, in lower case, as the merge order ranks it.
+  const repoOf = url => str(du.prRef(url).repo).toLowerCase();
+
+  // mergeOrder is the PRs in merge order (mergeRank, then by repo and number).
+  function mergeOrder(urls) {
+    return list(urls).slice().sort((a, b) => mergeRank(repoOf(a)) - mergeRank(repoOf(b)) || byText(repoOf(a), repoOf(b)) || du.prRef(a).number - du.prRef(b).number);
+  }
+
+  // chainOf is the merge-order chain: [{url, ref, label}] with label "1. api", and its text.
+  function chainOf(urls) {
+    const steps = mergeOrder(urls).map((url, i) => ({ url, ref: refOf(url), label: `${i + 1}. ${du.prRef(url).repo || refOf(url)}` }));
+    return { steps, text: steps.map(s => s.label).join(' → ') };
+  }
+
+  // shipRow is a PR's row of the ship pages: {url, ref, title, ci: {key, mark, text}, state: {key,
+  // label}, approved, merged, draft}, from its details (GET /api/prs's row; null before GitHub was read).
+  function shipRow(url, row, { inbox = null, words = null } = {}) {
+    const r = row || {}, f = prFacts(r);
+    return { url, ref: refOf(url), title: str(r.title), ci: { key: f.ci.key, mark: CI_MARK[f.ci.key], text: f.ci.text }, state: f.state,
+      approved: r.reviewDecision === 'APPROVED' || (!str(r.reviewDecision) && list(r.reviewers).some(x => x && x.state === 'APPROVED')),
+      changes: r.reviewDecision === CHANGES_REQUESTED,
+      base: f.merge ? (f.merge.tone === 'bad' ? 'conflict' : 'behind') : '', merged: f.state.key === 'merged', draft: f.state.key === 'draft', read: !!row,
+      held: serverHeld(inbox, words) };
+  }
+
+  // serverHeld is what the server says keeps a PR from merging: its row of GET /api/inbox (the
+  // user's open PRs, which Home's ladder reads) carries reasons, ready-to-merge alone when it can
+  // merge. '' ready, the first reason in words when held (words is todayutil.reasonChips, which words
+  // a row's codes; without it the code itself), null when the inbox does not list the PR: then
+  // waitsOn's own rule answers.
+  const READY_CODE = 'ready-to-merge';
+  function serverHeld(row, words) {
+    const reasons = list(row && row.reasons).filter(x => x && x.code);
+    if (!row || !reasons.length) return null;
+    if (reasons.some(x => x.code === READY_CODE)) return '';
+    const x = (row.draft && reasons.find(y => y.code === 'draft')) || reasons[0], chip = typeof words === 'function' ? list(words(row)).find(c => c && c.code === x.code) : null;
+    return str(chip && chip.text) || str(x.code).replace(/-/g, ' ');
+  }
+
+  // ledgerRow is a PR's row as its ticket's ledger records it (GET /api/dashboard's
+  // tickets[].repos[].pr), for the pane and the ship pages while GitHub is off: its state and CI, no
+  // title or review; null when the ledger has none.
+  function ledgerRow(ticket, url) {
+    const r = list(ticket && ticket.repos).find(x => x && x.pr && x.pr.url === url);
+    return r ? { url, state: str(r.pr.state).toUpperCase(), checks: str(r.pr.ci), title: '', ledger: true } : null;
+  }
+
+  // readyBatch is what "Ready for review" marks: the drafts, in merge order.
+  const readyBatch = rows => list(rows).filter(r => r.draft).map(r => r.url);
+
+  // readyBatchText is its confirm, whose consequence says it notifies reviewers.
+  function readyBatchText(urls) {
+    const n = list(urls).length;
+    return { title: `Mark ${plural(n, 'draft')} ready for review?`, ok: 'Ready for review',
+      text: `GitHub notifies the reviewers of ${list(urls).map(refOf).join(', ')}. Jira moves to code review once all are ready.` };
+  }
+
+  // waitsOn is what keeps one PR from merging, in a few words; '' once it can (or is merged). The
+  // server's own answer where there is one (r.held, serverHeld: the reasons of GET /api/inbox, which
+  // Home's ladder reads, so the two cannot disagree). Below it is the fallback for a PR the inbox does
+  // not list (not the user's, GitHub's inbox off or not read yet): the same rule as the server's
+  // ready-to-merge (internal/github/inbox.go), kept here by hand: approved, its checks green or none
+  // at all, nothing red or still running, no conflict with its base and not behind it, open, no draft.
+  function waitsOn(r) {
+    if (!r || r.merged) return '';
+    if (typeof r.held === 'string') return r.held;
+    if (!r.read) return 'not read from GitHub yet';
+    if (r.draft) return 'a draft';
+    if (r.state.key !== 'open') return str(r.state.label || r.state.key).toLowerCase() || 'not open';
+    if (r.base === 'conflict') return 'conflicts with its base';
+    if (r.ci.key === 'red') return 'checks failing';
+    if (r.ci.key === 'running') return 'checks still running';
+    if (r.changes) return 'changes requested';
+    if (!r.approved) return 'not approved yet';
+    return r.base === 'behind' ? 'behind its base' : '';
+  }
+  // mergeChip is a PR's one word in the Merge tab: Merged, Approved once it can merge (Ready where the
+  // server says it can though no approval is on the pane's own row), else what
+  // holds it ("Changes requested"), never a bare "Open". {label, tone}.
+  const HELD_BAD = /changes requested|failing|conflict/i;
+  function mergeChip(r, { merged = false } = {}) {
+    if (merged || (r && r.merged)) return { label: 'Merged', tone: 'merged' };
+    const held = waitsOn(r);
+    if (!held) return { label: r && r.approved === false ? 'Ready' : 'Approved', tone: 'approved' };
+    return { label: held[0].toUpperCase() + held.slice(1), tone: HELD_BAD.test(held) ? 'bad' : /draft/i.test(held) ? 'draft' : 'held' };
+  }
+  // mergeable says every PR can merge or is merged already: "Merge N in order".
+  const mergeable = rows => list(rows).length > 0 && list(rows).every(r => !waitsOn(r));
+  // waitLine names what the merge waits on: the first PR held back and why, then how many more.
+  function waitLine(rows) {
+    const held = list(rows).filter(r => waitsOn(r));
+    return held.length ? `waits on ${held[0].ref}: ${waitsOn(held[0])}${held.length > 1 ? `, and ${held.length - 1} more` : ''}` : '';
+  }
+
+  // TRIAGE are the PR feedback marks, in the order the page sorts them (who has to act first).
+  const TRIAGE = {
+    decision: { label: 'Decision needed', side: 'needs your call', order: 0 },
+    agent: { label: 'For the agent', side: 'agent can fix', order: 1 },
+    fyi: { label: 'FYI', side: 'no action', order: 2 },
+  };
+
+  // triageOf marks a feedback item: a question to you or "should we" is a decision; a change asked for,
+  // a request or a CI failure is the agent's; an approval, praise or nit-free remark is FYI. overrides
+  // (url → mark, prs.triage.<url> in the browser) win.
+  // machine is a report a tool generated, whoever's account posted it (r15fable-3): a bot author, or
+  // a report (not a thread on a line) whose body has two of a generated report's marks: it leads with
+  // a status icon or emoji code, holds a Markdown table, a hidden HTML marker, a <details> block or a
+  // heading. One of them alone is a person writing.
+  const GEN_MARKS = [/^\s*(?::[a-z0-9_+-]+:|[\u2705\u274C\u26A0\u2714\u2716]|[\u{1F534}-\u{1F535}\u{1F7E0}-\u{1F7EB}\u{1F6A8}])/u, /^\s*\|.*\|\s*$\n^\s*\|?\s*:?-{3,}/m, /<!--[\s\S]*?-->/, /<details\b/i, /^#{1,4}\s+\S/m];
+  const generated = body => GEN_MARKS.filter(re => re.test(str(body))).length >= 2;
+  const machine = it => !!it && (!!it.bot || (it.kind !== THREAD && generated(it.body)));
+  // headline is a report's first line as words: its emoji codes, icons and Markdown marks gone
+  const headline = body => {
+    const line = str(body).split('\n').map(l => l.trim()).find(l => l && !/^[|<]/.test(l)) || '';
+    const words = line.replace(/:[a-z0-9_+-]+:/g, ' ').replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, ' ').replace(/[#*_`>]/g, ' ').replace(/\s+/g, ' ').trim();
+    return words.length > 60 ? `${words.slice(0, 59)}…` : words;
+  };
+  function triageOf(item, overrides = {}) {
+    const it = item || {}, o = overrides && overrides[str(it.url)];
+    if (TRIAGE[o]) return o;
+    const body = str(it.body).trim();
+    if (it.resolved || it.state === 'APPROVED') return 'fyi';
+    // a bot's report (not a thread on a line) asks nothing unless it asks for changes or says that
+    // something failed: "0 failed" and the like are not a failure
+    if (machine(it) && it.kind !== THREAD) return str(it.state).toUpperCase() === CHANGES_REQUESTED || BOT_FAIL.test(body.replace(BOT_NO_FAIL, '')) ? 'agent' : 'fyi';
+    if (/\bshould (we|it|this)\b|\bwhat do you think\b|\bwhy (not|do|does|did)\b|\bfeels like\b|\bdo we (want|need)\b|\?\s*$/i.test(body)) return 'decision';
+    if (str(it.state).toUpperCase() === CHANGES_REQUESTED || /^nit\b|\bplease\b|\bextract\b|\brename\b|\bmove\b|\bremove\b|\bfix\b|\buse\b|\badd\b|\blint\b|\bfail(ed|ing)?\b/i.test(body)) return 'agent';
+    // an open thread on a line is a change someone asked for unless its words are only praise or thanks
+    if (it.kind === THREAD && !PRAISE.test(body)) return 'agent';
+    return 'fyi';
+  }
+  const BOT_FAIL = /\b(?:fail(?:ed|ing|ure|ures)?|errors?|broken|blocked)\b|❌|🔴|🚨|:x:|:red_circle:|:rotating_light:/i;
+  const BOT_NO_FAIL = /\b(?:0|no|zero)\s+(?:fail\w*|errors?)\b/gi;
+  const PRAISE = /^\s*(?:lgtm|looks good|nice|neat|great|good (?:catch|call|one)|thanks|thank you|love (?:it|this)|\+1|👍|🎉)[^?]*$/i;
+
+  // triaged are the open feedback items of others, each with its mark and its PR, sorted by who has to
+  // act: decisions, then the agent's, then FYI, oldest first within each.
+  function triaged(prs, overrides = {}) {
+    const out = [];
+    for (const pr of list(prs)) for (const it of list(pr && pr.items)) {
+      if (!it || it.mine || it.resolved) continue;
+      out.push({ ...it, pr: str(pr.url), ref: refOf(pr.url), triage: triageOf(it, overrides) });
+    }
+    return out.sort((a, b) => TRIAGE[a.triage].order - TRIAGE[b.triage].order || byText(str(a.at), str(b.at)));
+  }
+
+  // ---- the merge run (D16): the server merges one PR at a time (POST /api/tickets/merge); these read
+  // the run it answers with (GET /api/tickets/merge?key=)
+
+  // runStatus is a run's state: '' with no run, else done, failed, paused or running.
+  const runStatus = run => (!run ? '' : run.done ? 'done' : run.failed ? 'failed' : run.paused ? 'paused' : 'running');
+
+  // runRow is a PR's step of the run, {state, text}, or null when the run has no step for it.
+  function runRow(run, url) {
+    const s = list(run && run.steps).find(x => x && x.url === url);
+    if (!s) return null;
+    const text = { merged: 'merged', merging: 'merging…', 'waiting-ci': str(s.detail) || 'waiting for CI', failed: str(s.detail) || 'failed' }[s.state];
+    return { state: s.state, text: text || (s.detail === 'paused' ? 'paused' : 'queued') };
+  }
+
+  // runSummary is the run's one line: Merging 2 of 3, Paused at 2 of 3 (… when Workbench restarted, for
+  // a run a restart cut off: A-02), Stopped at 2 of 3, Merged all 3.
+  function runSummary(run) {
+    const steps = list(run && run.steps), merged = steps.filter(s => s.state === 'merged').length, status = runStatus(run);
+    if (!steps.length) return '';
+    if (status === 'done') return `Merged all ${steps.length}`;
+    const at = `${Math.min(merged + 1, steps.length)} of ${steps.length}`;
+    if (status === 'paused') return `Paused at ${at}${run.pausedBy === 'restart' ? ' when Workbench restarted' : ''}`;
+    return status === 'failed' ? `Stopped at ${at}` : `Merging ${at}`;
+  }
+
+  // cycleOf is a ticket's cycle for the chips and Stats: days from started to completed (or now),
+  // review rounds (sent, the number the Rounds pane lists, where the caller has it; else the
+  // dashboard's count), PRs merged of opened.
+  // roundsSent counts a ticket's review rounds sent (the dashboard's review {round, drafts}): the round
+  // being drafted is not sent yet.
+  const roundsSent = r => Math.max(0, +((r && r.round) || 0) - (r && +r.drafts > 0 ? 1 : 0));
+
+  function cycleOf(t, now = Date.now(), sent = null) {
+    const start = Date.parse(str(t && t.started)), end = Date.parse(str(t && t.completed)) || now;
+    const days = Number.isNaN(start) ? null : Math.max(1, Math.round((end - start) / MS.day));
+    const rounds = sent != null ? Math.max(0, +sent || 0) : roundsSent(t && t.review);
+    const repos = list(t && t.repos).filter(r => r && r.pr), merged = repos.filter(r => str(r.pr.state).toUpperCase() === 'MERGED' || r.pr.mergedAt).length;
+    const chips = [days != null ? `Cycle: ${plural(days, 'day')}` : '', rounds ? plural(rounds, 'round') : '', repos.length ? `${merged} of ${plural(repos.length, 'PR')} merged` : ''].filter(Boolean);
+    return { days, rounds, prs: repos.length, merged, allMerged: repos.length > 0 && merged === repos.length, chips };
+  }
+
+  // ---- the pane's rows and words (D39, D42: the one pane anatomy, drawn by prs.js with paneutil.js)
+
+  const CI_GLYPH = { green: 'ok', red: 'fail', running: 'run', none: 'open' };
+  // ciGlyph is the state glyph of a PR's checks: ok, fail, run, or open with none.
+  const ciGlyph = key => CI_GLYPH[key] || 'open';
+  const live = f => !!f && (f.state.key === 'open' || f.state.key === 'draft');
+
+  // rowWord is the one word at the right of a PR's row, from its facts (prFacts): what most needs
+  // saying, {text, tone}: red while a check fails or it conflicts (fail), blue while CI runs (run),
+  // else where its review stands, in plain words.
+  function rowWord(f) {
+    if (!f) return { text: '', tone: '' };
+    if (!live(f)) return { text: f.state.label, tone: '' };
+    if (f.ci.key === 'red') return { text: f.ci.failing.length ? f.ci.text : 'CI failing', tone: 'fail' };
+    if (f.merge && f.merge.tone === 'bad') return { text: 'Conflicts', tone: 'fail' };
+    if (f.ci.key === 'running') return { text: 'CI running', tone: 'run' };
+    if (f.review.text) return { text: decisionWord(f.review.text), tone: '' };
+    if (f.merge) return { text: 'Behind', tone: '' };
+    return { text: f.ci.key === 'green' ? 'CI passing' : '', tone: '' };
+  }
+
+  // rowState is a PR's row as one value (D-panesB-8): its glyph (st), its one word and that word's
+  // tone, from its facts (prFacts) and its ship row (shipRow). The word is the Merge tab's
+  // (mergeChip: the server's reason where the inbox lists the PR) once nothing red, conflicting,
+  // running or draft says more, so a green tick never stands beside a word that waits.
+  const YOURS_HELD = /unanswered|new comment|changes requested/i;
+  function rowState(f, ship) {
+    if (!f) return { st: 'open', text: '', tone: '' };
+    if (f.state.key === 'merged') return { st: 'ok', text: 'Merged', tone: '' };
+    if (f.state.key === 'closed') return { st: 'none', text: 'Closed', tone: '' };
+    if (f.ci.key === 'red') return { st: 'fail', text: f.ci.failing.length ? f.ci.text : 'CI failing', tone: 'fail' };
+    if (f.merge && f.merge.tone === 'bad') return { st: 'fail', text: 'Conflicts', tone: 'fail' };
+    if (f.ci.key === 'running') return { st: 'run', text: 'CI running', tone: 'run' };
+    if (f.state.key === 'draft') return { st: 'draft', text: 'Draft', tone: '' };
+    const chip = ship ? mergeChip(ship) : null;
+    if (chip && chip.tone === 'approved') return { st: 'ok', text: chip.label, tone: '' };
+    if ((ship && ship.changes) || f.review.text === DECISION.CHANGES_REQUESTED.text) return { st: 'you', text: 'Changes requested', tone: 'you' };
+    // a reviewer's words waiting on an answer are the owner's to do (Z6-18)
+    if (chip && ship && typeof ship.held === 'string' && YOURS_HELD.test(ship.held)) return { st: 'you', text: chip.label, tone: 'you' };
+    return { st: 'wait', text: chip ? chip.label : decisionWord(f.review.text), tone: '' };
+  }
+
+  // openThreads is the unresolved review threads of the PRs read (their GET /api/prs rows, null for
+  // one not read), summed; null when none is read.
+  function openThreads(rows) {
+    const read = list(rows).filter(Boolean);
+    return read.length ? read.reduce((n, r) => n + (+(r.threads && r.threads.unresolved) || 0), 0) : null;
+  }
+
+  // stages are the PRs pane's three stage tabs (D-panesB-10): [{id, st, count}] for prs, feedback and
+  // merge, from the ship rows in merge order and the open threads (null unknown). A stage done is ok;
+  // the first not done carries you (yours to do) or wait (a reviewer's or CI's), the ones after it ''.
+  const STAGE_TIPS = { ok: 'Done', you: 'Yours to do', wait: 'Waits on a reviewer or CI', open: 'Not yet', fail: 'Failing' };
+  function stages({ rows = [], open = null } = {}) {
+    const rs = list(rows), n = rs.length, merged = rs.filter(r => r.merged).length, left = rs.filter(r => !r.merged), threads = +open > 0 ? +open : 0;
+    // a stage is never done while a PR in it fails CI: the PRs stage says fail until CI is green again
+    const red = left.some(r => r.ci && r.ci.key === 'red');
+    const prsDone = n > 0 && !red && rs.every(r => r.read && !r.draft);
+    const allMerged = n > 0 && merged === n;
+    const fbDone = prsDone && (allMerged || (left.every(r => r.approved && !r.changes) && open === 0));
+    const out = [
+      { id: 'prs', done: prsDone, st: red ? 'fail' : rs.some(r => r.draft) ? 'you' : '', count: n },
+      { id: 'feedback', done: fbDone, st: threads || rs.some(r => !r.merged && r.changes) ? 'you' : 'wait', count: threads || '' },
+      { id: 'merge', done: allMerged, st: mergeable(rs) ? 'you' : 'wait', count: n && !allMerged ? `${merged} of ${n}` : '' },
+    ];
+    const first = out.findIndex(x => !x.done);
+    // every stage tab has a glyph (W58-8): the stages after the first not done are not yet (open)
+    return out.map((x, i) => ({ id: x.id, st: x.done ? 'ok' : (i === first && x.st) || 'open', count: x.count }));
+  }
+  const stageTip = st => STAGE_TIPS[st] || '';
+
+  // headWord is the pane head's one state word over the PRs read (their facts, null for one not
+  // read): {text, tone}, tone the head's (fail, prog, wait, done or '').
+  function headWord(facts) {
+    const fs = list(facts).filter(Boolean), open = fs.filter(live);
+    if (!fs.length) return { text: '', tone: '' };
+    if (!open.length) return { text: fs.every(f => f.state.key === 'merged') ? 'All merged' : 'None open', tone: 'done' };
+    const n = pred => open.filter(pred).length, on = (word, k) => `${word} on ${k}`;
+    const red = n(f => f.ci.key === 'red'), run = n(f => f.ci.key === 'running');
+    const changes = n(f => f.review.text === DECISION.CHANGES_REQUESTED.text), required = n(f => f.review.text === DECISION.REVIEW_REQUIRED.text);
+    if (red) return { text: on('CI failing', red), tone: 'fail' };
+    if (run) return { text: on('CI running', run), tone: 'prog' };
+    if (changes) return { text: on('Changes requested', changes), tone: 'wait' };
+    if (required) return { text: required === open.length ? 'Not approved yet' : on('Not approved yet', required), tone: '' };
+    return open.every(f => f.ci.key === 'green') ? { text: 'All passing', tone: 'done' } : { text: '', tone: '' };
+  }
+
+  // threadWords counts a PR's review threads as its open row says them: "2 open of 2".
+  function threadWords(pr) {
+    const t = (pr && pr.threads) || {}, open = +t.unresolved || 0, all = +t.total || 0;
+    return !all ? 'No review threads' : open ? `${open.toLocaleString()} open of ${all.toLocaleString()}` : `${all.toLocaleString()} resolved`;
+  }
+
+  // The Feedback tab's filter chips: a thread is open or resolved, a review's summary or a
+  // conversation comment is among the reviews.
+  const FB_OPEN = 'open', FB_RESOLVED = 'resolved', FB_REVIEWS = 'reviews';
+  const fbKind = it => (!it || it.kind !== THREAD ? FB_REVIEWS : it.resolved ? FB_RESOLVED : FB_OPEN);
+  const ofPR = (prs, url) => list(prs).filter(p => p && (!url || p.url === url));
+
+  // fbCounts counts the feedback read (of one PR with url) per chip, and forYou: the unresolved
+  // comments of others, which the tab's count and the walk cover.
+  function fbCounts(prs, url = '') {
+    const out = { open: 0, resolved: 0, reviews: 0, forYou: 0 };
+    for (const pr of ofPR(prs, url)) for (const it of list(pr.items)) { out[fbKind(it)]++; if (open(it)) out.forYou++; }
+    return out;
+  }
+
+  // readOf says how much of the PRs' feedback was read: {of, all, partial, text ("1 of 5 PRs read"),
+  // action ("Read all 5"), unread}. Feedback read of some PRs is never shown as the whole.
+  function readOf(read, all) {
+    const every = list(all), got = every.filter(u => list(read).includes(u)), unread = every.filter(u => !got.includes(u));
+    const partial = got.length > 0 && unread.length > 0;
+    return { of: got.length, all: every.length, partial, unread, text: partial ? `${got.length} of ${every.length} PRs read` : '', action: partial ? `Read all ${every.length}` : '' };
+  }
+  // WAITS_ON_YOU are the inbox's reasons that say a reviewer's words wait for an answer. unreadWaiting
+  // are the PRs not read yet whose inbox row carries one: their feedback is read without asking, so
+  // the tab lists every comment an ask counts.
+  const WAITS_ON_YOU = ['unanswered', 'new-comment', 'changes-requested'];
+  const unreadWaiting = (unread, rowOf) => list(unread).filter(u => { const r = typeof rowOf === 'function' ? rowOf(u) : null; return !!r && list(r.reasons).some(x => x && WAITS_ON_YOU.includes(x.code)); });
+
+  // fbFilter is the chip the tab opens on: the one picked, else Open, else Reviews where no thread
+  // is open and some review says something.
+  function fbFilter(picked, counts) {
+    if ([FB_OPEN, FB_RESOLVED, FB_REVIEWS].includes(picked)) return picked;
+    return !counts.open && counts.reviews ? FB_REVIEWS : FB_OPEN;
+  }
+
+  // fbList is the Feedback tab's rows under a chip: per PR read (one with url) with something to
+  // show, [{url, ref, error, more, items}], its own items alone, in the server's order.
+  function fbList(prs, filter, url = '') {
+    return ofPR(prs, url).map(pr => ({ url: pr.url, ref: refOf(pr.url), error: str(pr.error), more: !!pr.more, items: list(pr.items).filter(it => fbKind(it) === filter) }))
+      .filter(g => g.items.length || g.error);
+  }
+
+  // fbGlyph is a comment's state glyph, the one Comments draws the same state with: resolved ok,
+  // outdated old, your own none, else open.
+  const fbGlyph = it => (it.resolved ? 'ok' : it.outdated ? 'old' : it.mine ? 'none' : 'open');
+
+  // draftBody words a reviewer's comment as a draft for the agent: where it came from, then the
+  // comment quoted.
+  function draftBody(it, ref) {
+    const quoted = str(it && it.body).trim().split('\n').map(l => (l ? `> ${l}` : '>')).join('\n');
+    return `PR feedback on ${ref}${it && it.author ? ` from ${it.author}` : ''}:\n\n${quoted}`;
+  }
+
+  // mergeActs are the Merge tab's own actions, beside its sentence: Merge N in order while nothing runs
+  // and every PR is approved and green, Pause after this PR while a run merges, Resume while it is
+  // paused, Retry and Send to the agent once it stopped. [{id, label, tip}], none once all merged.
+  // mergeLabel is Merge N in order, N the PRs not merged yet: the one label of the Merge tab's button
+  // and the header's primary.
+  const mergeLeft = rows => list(rows).filter(r => r && !r.merged).length;
+  // mergeConfirm is the question before a merge on GitHub (hotfix r18h): the PRs not merged yet, in
+  // merge order, each by repo, number and title, and that it cannot be undone. {title, text, ok}
+  function mergeConfirm(rows) {
+    const left = list(rows).filter(r => r && !r.merged), n = left.length;
+    const line = (r, i) => `${i + 1}. ${String(r.ref || r.url || '').replace('#', ' #')}${r.title ? `, ${r.title}` : ''}`;
+    return { title: `Merge ${n} PR${n === 1 ? '' : 's'} on GitHub?`, text: `${left.map(line).join('\n')}\n\nThis can't be undone.`, ok: `Merge ${n}` };
+  }
+  // pushConfirm is the question before a push of a ticket's commits to its PR branches: each repo
+  // with the commits it sends as GET /api/workspace/ahead lists them (its newest five), short sha and
+  // subject, then "+N more". {title, text, ok}
+  function pushConfirm(rows) {
+    const all = list(rows);
+    const block = r => {
+      const cs = list(r.commits), n = Math.max(+r.ahead || 0, cs.length);
+      return [`${str(r.name)} · ${n} commit${n === 1 ? '' : 's'}`, ...cs.map(c => `${str(c.sha)} ${str(c.subject)}`), ...(cs.length && n > cs.length ? [`+${n - cs.length} more`] : [])].join('\n');
+    };
+    return { title: `Push ${all.map(r => str(r.name)).join(', ')} to GitHub?`, text: `${all.map(block).join('\n\n')}\n\nCI runs again; the reviewers see the new commits.`, ok: 'Push' };
+  }
+  const mergeLabel = rows => `Merge ${mergeLeft(rows)} in order`;
+  // mergeConsequence is that button's tooltip: it names the PRs the press merges, the ones not
+  // merged yet, in their order, so it names as many as the label counts.
+  const mergeConsequence = rows => `Merges ${list(rows).filter(r => r && !r.merged).map(r => r.ref).filter(Boolean).join(', ') || 'them'} one at a time on GitHub, waiting for each next PR's CI; stops on a failure`;
+  function mergeActs(status, rows, { github = true } = {}) {
+    const n = mergeLeft(rows);
+    if (status === 'running') return [{ id: 'merge-pause', label: 'Pause after this PR', tip: 'The PR merging now finishes; the next one waits until you resume' }];
+    if (status === 'paused') return [{ id: 'merge-resume', label: 'Resume', tip: "Merges the remaining PRs one at a time, waiting for each next PR's CI" }];
+    if (status === 'failed') return [{ id: 'merge-retry', label: 'Try again', tip: 'Merges again from the PR it stopped at; those already merged stay merged' },
+      { id: 'merge-send', label: 'Send to the agent', tip: 'Messages the workspace agent with the failure to fix and push' }];
+    if (status === 'done' || !github || !n || !mergeable(rows)) return [];
+    return [{ id: 'merge-start', label: mergeLabel(rows), tip: "Merges them one at a time on GitHub, waiting for each next PR's CI; stops on a failure" }];
+  }
+  // tailSteps are the run's last steps, after its PRs in the same list: the Jira move, then Clean up,
+  // each waiting (greyed) until every PR is merged. {id, label, text, state: 'wait' | 'next' | 'done',
+  // act (the button's words, '' with none)}. Clean up is offered only once the last PR merged.
+  function tailSteps({ done = false, key = '', status = '', moved = false, worktrees = 0, sandbox = '' } = {}) {
+    const what = [worktrees ? `${worktrees} worktree${worktrees === 1 ? '' : 's'}` : 'the worktrees', sandbox ? `sandbox ${sandbox}` : '', 'the session'].filter(Boolean);
+    return [{ id: 'jira', label: 'Jira', text: `${key} → ${status || 'merged'}${done ? '' : ' when the last PR merges'}`, state: !done ? 'wait' : moved ? 'done' : 'next', act: '' },
+      { id: 'clean', label: 'Clean up', text: `removes ${what.slice(0, -1).join(', ')} and ${what.slice(-1)[0]}; keeps branches, PRs, Jira and the transcript`, state: done ? 'next' : 'wait', act: done ? 'Clean up…' : '' }];
+  }
+  // sendAllLabel is the one Send above the Feedback list: how many open comments of others go.
+  const sendAllLabel = n => (n > 0 ? `Send ${n} to agent…` : '');
+
+  // agentNote is what Send to agent… types to the ticket's session for one thread with the user's own
+  // note (their answer to the reviewer, or what to do about it): where the comment is, who wrote
+  // it, its first words, then the note. it carries ref (repo#n) beside the item's own fields.
+  function agentNote(it, note) {
+    const i = it || {}, file = str(i.rel || i.path), where = [str(i.ref), file ? `${file}${+i.line > 0 ? ':' + i.line : ''}` : ''].filter(Boolean).join(' ');
+    return `PR feedback${where ? ' on ' + where : ''} from ${str(i.author) || 'a reviewer'}: "${excerpt(i.body, 300)}"\nMy note: ${str(note).trim()}\n`
+      + 'Address it in code and verify locally. Do not reply on GitHub or push: I review and push.';
+  }
+  // noteSend says which way a thread's Send to agent… goes: 'message' with a note (typed to the
+  // session with the thread, agentNote), 'round' without one (a review round of its own, as before).
+  const noteSend = note => (str(note).trim() ? 'message' : 'round');
+  // noted keeps when each thread was sent with a note ({id: at}, the newest NOTED_MAX of them);
+  // notedAt reads one; notedLine is what the thread then says.
+  const NOTED_MAX = 200;
+  const noted = (map, id, at) => Object.fromEntries(Object.entries({ ...(map && typeof map === 'object' ? map : {}), [id]: +at }).sort((a, b) => b[1] - a[1]).slice(0, NOTED_MAX));
+  const notedAt = (map, id) => (map && typeof map === 'object' && +map[id] > 0 ? +map[id] : 0);
+  const notedLine = when => `sent with a note${when ? ` · ${when}` : ''}`;
+
+  // draftOf is the draft comment Send to agent leaves in Comments for a thread (POST
+  // /api/reviews/comments's fields: lines counted from 1): on its lines of its file in the
+  // workspace. null for what has no line there: a review's summary, a conversation comment, a thread
+  // on a file the workspace lacks or on a whole file.
+  function draftOf(it, ref) {
+    if (!it || it.kind !== THREAD || it.missing || !it.rel || !(+it.line > 0)) return null;
+    const end = +it.line, start = +it.startLine > 0 && +it.startLine <= end ? +it.startLine : end;
+    return { file: str(it.rel), side: it.side === SIDE_OLD ? 'old' : 'new', start, end, body: draftBody(it, ref) };
+  }
+
+  // checkRows are the Checks tab's rows: the failing checks of the PRs read, [{id, url, ref, name,
+  // run}], run the web page of its run ('' with none). The server names the failing checks alone.
+  function checkRows(rows) {
+    return list(rows).flatMap(r => (r && r.f && live(r.f) ? r.f.ci.failing.map(c => ({ id: `${r.url} ${c.name}`, url: r.url, ref: refOf(r.url), name: c.name, run: c.url })) : []));
+  }
+
+  // mergedLine is the Merged fold's summary: how many, then their repos ("7 · api, web, lib …"), never
+  // one PR's title (they often share it).
+  function mergedLine(rows, max = 4) {
+    const rs = list(rows), repos = [...new Set(rs.map(r => refOf(r.url).replace(/#\d+$/, '')).filter(Boolean))];
+    return rs.length ? `${rs.length} · ${repos.slice(0, max).join(', ')}${repos.length > max ? ' …' : ''}` : '';
+  }
+
+  // sharedTitle is the title every PR of a list carries (two or more, compared without case and outer
+  // space), '' when they differ: it is then said once, in the list's head, and each row leads with
+  // its repo#n.
+  function sharedTitle(titles) {
+    const ts = list(titles).map(t => str(t).trim());
+    return ts.length > 1 && ts[0] && ts.every(t => t.toLowerCase() === ts[0].toLowerCase()) ? ts[0] : '';
+  }
+
+  // mergeState is where the merge stands, from the PRs' own states (rows: shipRow): done once every
+  // one is merged, part with some merged, ready when all that remain can merge (waitsOn), else
+  // wait; lead says it: "All 2 merged", "7 of 8 merged · web#88 is left", "all 2 approved · CI green
+  // · Merge 2 in order is yours to press". Nothing here speaks of a merge to come once it is done.
+  function mergeState(rows) {
+    const rs = list(rows), n = rs.length, merged = rs.filter(r => r.merged), left = rs.filter(r => !r.merged);
+    if (!n) return { key: 'wait', merged: 0, total: 0, lead: 'No pull requests to merge yet' };
+    if (!left.length) return { key: 'done', merged: n, total: n, lead: n === 1 ? 'Merged' : `All ${n} merged` };
+    const ready = mergeable(rs), rest = left.length === 1 ? `${left[0].ref} is left` : `${left.length} left`;
+    const ci = left.every(r => r.ci.key === 'none') ? 'no checks' : left.some(r => r.ci.key === 'none') ? 'CI green where there is any' : 'CI green';
+    const why = left.length === 1 && !ready ? waitsOn(left[0]) : waitLine(left);
+    if (merged.length) return { key: ready ? 'ready' : 'part', merged: merged.length, total: n, lead: `${merged.length} of ${n} merged · ${rest}${ready ? ` · approved, ${ci}: Merge in order is yours to press` : `: ${why}`}` };
+    return ready ? { key: 'ready', merged: 0, total: n, lead: `all ${n} approved · ${ci} · Merge ${n} in order is yours to press` }
+      : { key: 'wait', merged: 0, total: n, lead: `Merge in order ${waitLine(left)}` };
+  }
+
+  // botReports splits a PR's feedback rows for the list: the open machine reports that ask nothing
+  // (triage fyi) fold into one line, "7 bot reports, no action", or one into its own headline,
+  // "Database no change · bot report, no action"; the rest stay rows.
+  // peopleFirst puts a review that asks for changes first, the rest in their order.
+  const asksChanges = it => !!it && it.kind === REVIEW && str(it.state).toUpperCase() === CHANGES_REQUESTED;
+  const peopleFirst = items => [...list(items)].sort((a, b) => (asksChanges(b) ? 1 : 0) - (asksChanges(a) ? 1 : 0));
+  const noAction = (it, overrides = {}) => machine(it) && !it.mine && !it.resolved && triageOf(it, overrides) === 'fyi';
+  function botReports(items, overrides = {}) {
+    const bots = [], rest = [];
+    for (const it of list(items)) (noAction(it, overrides) ? bots : rest).push(it);
+    const one = bots.length === 1 ? headline(bots[0].body) : '';
+    // head and tail are the line's two parts: a one-report line's headline gives way, its tail stays
+    const head = !bots.length ? '' : one || `${bots.length} bot report${bots.length === 1 ? '' : 's'}, no action`, tail = one ? '· bot report, no action' : '';
+    return { bots, rest: peopleFirst(rest), line: tail ? `${head} ${tail}` : head, head, tail };
+  }
+
+  // summaryLine is the pane's collapsed line (pa-scale): "2 PRs · CI 3/4", the PRs whose checks pass
+  // over those that have checks; "2 PRs" alone before their details are read or with no checks.
+  function summaryLine(n, facts) {
+    const count = +n || 0, withCI = list(facts).filter(f => f && f.ci && f.ci.key !== 'none'), green = withCI.filter(f => f.ci.key === 'green').length;
+    if (!count) return '';
+    return `${count} PR${count === 1 ? '' : 's'}${withCI.length ? ` · CI ${green}/${withCI.length}` : ''}`;
+  }
+
+  // stripTip is the strip button's tooltip: "PRs: 2", then what the summary line adds to the count
+  // ("PRs: 2 · CI 1/2"), never the count said twice (Z6-31).
+  function stripTip(title, line) {
+    const rest = str(line).replace(/^\d+ PRs?(?: · )?/, '');
+    return rest ? `${title} · ${rest}` : str(title);
+  }
+
   return {
-    THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
-    excerpt, placeOf, chipsOf, walkList, fileThreads, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, ago, budgetText, webURL,
+    summaryLine, stripTip, ciGlyph, rowWord, rowState, openThreads, stages, stageTip, headWord, threadWords, FB_OPEN, FB_RESOLVED, FB_REVIEWS, fbKind, fbCounts, fbFilter, fbList, fbGlyph, draftBody, draftOf, checkRows, mergedLine, sharedTitle, mergeState, botReports, peopleFirst, BOT_FAIL, emojiText, isOpen: open,
+    THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, decisionWord, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
+    waitsOn, waitLine, mergeChip, serverHeld, readOf, unreadWaiting, prose, tableHead, agentNote, noteSend, mergeLabel, mergeConsequence, noted, notedAt, notedLine, mergeActs, tailSteps, sendAllLabel, excerpt, placeOf, chipsOf, walkList, fileThreads, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, budgetText, webURL,
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,
     THREAD_REPLY, THREAD_RESOLVE, THREAD_UNRESOLVE, threadActs, threadBody, threadRoute, threadOutcome, sendKey,
+    CI_MARK, roundsSent, mergeRank, mergeOrder, mergeConfirm, pushConfirm, chainOf, shipRow, ledgerRow, readyBatch, readyBatchText, mergeable, TRIAGE, triageOf, triaged,
+    runStatus, runRow, runSummary, cycleOf,
   };
 })();
 

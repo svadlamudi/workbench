@@ -498,10 +498,10 @@ func TestWalkthrough_StopsWithWorkbench(t *testing.T) {
 
 func TestWalkthrough_Timeout(t *testing.T) {
 	e := NewWalkEnv(t)
-	e.MakeGate()
-	e.Wt.generateTimeout = 300 * time.Millisecond
+	e.CutAtGate()
+	e.Wt.generateTimeout = time.Minute
 	done := agentrun.EventsOf(e.Events(e.start(false), ""), "done")[0]
-	if done.OK == nil || *done.OK || done.Error != "claude did not finish within 300ms" {
+	if done.OK == nil || *done.OK || done.Error != "claude did not finish within 1m0s" {
 		t.Errorf("done = %+v", done)
 	}
 }
@@ -652,14 +652,14 @@ func TestWalkthrough_Codex(t *testing.T) {
 // and effort and asked for the walkthrough now, which is checked and saved as a generation's.
 func TestWalkthrough_FinishNow(t *testing.T) {
 	e := NewWalkEnv(t)
-	e.MakeGate()
-	e.Wt.generateTimeout = 300 * time.Millisecond
+	e.CutAtGate()
+	e.Wt.generateTimeout = time.Minute
 	rec := e.Post("generate", map[string]any{"project": "proj", "model": "claude-fable-5-1", "effort": "max"})
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("generate: code %d, %s", rec.Code, rec.Body)
 	}
 	done := agentrun.EventsOf(e.Events(testkit.Decode[map[string]string](t, rec)["job"], ""), "done")[0]
-	if done.OK == nil || *done.OK || done.Error != "claude did not finish within 300ms" || !done.Finishable {
+	if done.OK == nil || *done.OK || done.Error != "claude did not finish within 1m0s" || !done.Finishable {
 		t.Fatalf("done = %+v", done)
 	}
 	if err := os.Remove(e.gate); err != nil {
@@ -707,8 +707,8 @@ func TestWalkthrough_FinishFailures(t *testing.T) {
 	cutOff := func(body map[string]any) {
 		t.Helper()
 		e.Wt.Env = env
-		e.MakeGate()
-		e.Wt.generateTimeout = 300 * time.Millisecond
+		e.CutAtGate()
+		e.Wt.generateTimeout = time.Minute
 		rec := e.Post("generate", body)
 		if done := agentrun.EventsOf(e.Events(testkit.Decode[map[string]string](t, rec)["job"], ""), "done")[0]; !done.Finishable {
 			t.Fatalf("a run cut off: %+v", done)
@@ -730,9 +730,9 @@ func TestWalkthrough_FinishFailures(t *testing.T) {
 	if d := finish("WT_FINISH=error"); d.OK == nil || *d.OK || d.Error != "claude failed: API Error: 529 Overloaded" || !d.Finishable {
 		t.Errorf("a failed finish: %+v", d)
 	}
-	e.MakeGate()
-	e.Wt.finishTimeout = 300 * time.Millisecond
-	if d := finish("WT_FINISH=generate"); d.Error != "claude did not finish within 300ms" || !d.Finishable {
+	e.CutAtGate()
+	e.Wt.finishTimeout = time.Minute
+	if d := finish("WT_FINISH=generate"); d.Error != "claude did not finish within 1m0s" || !d.Finishable {
 		t.Errorf("a finish cut off: %+v", d)
 	}
 	if err := os.Remove(e.gate); err != nil {

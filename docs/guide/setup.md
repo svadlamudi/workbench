@@ -100,6 +100,24 @@ To check it, with a key nothing else uses and a repo of `clones_dir`:
 
 [In depth › The skills](in-depth/setup.md#the-skills) says what each must do, step by step.
 
+## First launch
+
+On a machine whose `config.json` has no `setup_done`, Workbench opens a five-step setup over the app:
+
+1. **Connect** lists what it found: git, the GitHub CLI and its login, Claude Code, Codex, the ticket plugin, and Jira. **Connect Jira…** asks for your site, email and an API token, checks them against Jira, keeps the token in the login Keychain (item `workbench-jira`) and writes `jira_rest` for you, the same as [Jira writes](#jira-writes) below. Your clones and workspaces folders are shown read-only; they come from the profile or the ticket plugin.
+2. **How it works**: a ticket's eight stages, start to merge, the four where you act, and what reaches your team and when.
+3. **Agents**: the agent, planning depth, where QA tests, permissions and how many review passes a new ticket session starts with. They are written to `ticket_defaults`.
+4. **Look & keys**: theme, density, text size and keymap, applied as you pick them. Settings has the rest: the interface text size from 12 to 18 (also ⌘+ / ⌘− / ⌘0), and the editor's and the terminal's own sizes when they should not follow it.
+5. **Ready** sums up the picks; **Open Home** saves them and opens Home.
+
+**Skip the rest: use the defaults** finishes at once with the defaults it names. Everything here is in Settings later (the gear), and **Run Setup Again** (⌘K) opens it again.
+
+With no workspaces yet, Home offers four ways to start, what happens when you start, and **Open the sample workspace**: a finished ticket, `PROJ-12`, in two small repos, `api` and `web`, under your spaces folder. Nothing in it is real: Workbench refuses every write to GitHub, Jira or Slack that names it. Remove it as a project when you are done with it.
+
+## Settings
+
+The gear opens Settings, a page over the app: Connections, Agents, Look & keys, Workspaces, Layout, Today, Projects and Advanced, with a search box over all of them. Each row says where its value comes from: `default`, `config` (the file shown in its tooltip), `profile` or `plugin`. A `profile` or `plugin` value is read-only here; change it where it lives. A change applies as you make it, except for the rows marked **applies on restart**. Layout's rows can be set per workspace from the workspace's menu (**Workspace settings…**); Settings › Layout counts those overrides and resets them.
+
 ## Configuration
 
 `config.json` is created on the first start; restart Workbench after editing it or the profile. The keys you most often set:

@@ -16,7 +16,7 @@
   const OUT = { cases: [] };
   const $ = (s, el = document) => el.querySelector(s);
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 4000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(10); } return true; }
+  async function until(fn, ms = 4000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(10); } return true; }
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
 
   const dialogs = () => [...document.querySelectorAll('.cf-dialog')];
@@ -41,7 +41,13 @@
     check('the text keeps its line breaks', [getComputedStyle(text).whiteSpace, text.offsetHeight > 1.5 * parseFloat(getComputedStyle(text).lineHeight)], ['pre-line', true]);
     check('Cancel first and the action last, named for it, in the danger style', [...m.querySelectorAll('.row-btns button')].map(b => [b.textContent, b.className]),
       [['Cancel', 'btn cancel cf-cancel'], ['Delete', 'btn ok cf-ok danger']]);
-    check('a destructive action starts the keyboard on Cancel, its ring showing', [focused(), getComputedStyle(document.activeElement).outlineStyle], ['Cancel', 'solid']);
+    // paint reads a computed colour as rgb()/rgba(): a mixed token computes to color(srgb …)
+    const paint = s => s.replace(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/g, (m, r, g, b, a) => { const c = [r, g, b].map(v => Math.round(v * 255)).join(', '); return a === undefined ? `rgb(${c})` : `rgba(${c}, ${+a})`; });
+    check('a destructive action starts the keyboard on Cancel, its white ring showing', [focused(), /rgba\(255, 255, 255, 0\.45\)/.test(paint(getComputedStyle(document.activeElement).boxShadow))], ['Cancel', true]);
+    check('it has the one anatomy, S wide and centred: a red-tinted icon tile, ✕, ghost Cancel with esc and the one red-tinted action with ⌘↵', wmAnatomy(m),
+      { tile: true, title: true, x: true, red: true, buttons: [['Cancel', 'cancel', 'Esc'], ['Delete', 'danger', '⌘↵']], coloured: 1, width: 380, inside: true, centred: true });
+    check('the destructive action is a red outline with no fill (docs/frontend.md › Colour), and the tile shows the icon of its verb', [paint(getComputedStyle($('.cf-ok', m)).backgroundColor), /rgba\(239, 83, 80, 0\.42\)/.test(paint(getComputedStyle($('.cf-ok', m)).boxShadow)), $('.wm-tile svg', m).dataset.ic],
+      ['rgba(0, 0, 0, 0)', true, 'trash']);
     check('showing() is the question shown', CB.confirm.showing(),
       { title: 'Delete the chat “<b>Plans</b>”?', text: 'Its messages go for good.\nIts answer stops.', ok: 'Delete', cancel: 'Cancel', danger: true });
     const seen = [];
@@ -98,7 +104,7 @@
     below.className = 'modal';
     below.id = 'below';
     below.setAttribute('data-own-keys', '');
-    below.innerHTML = '<div class="form"><h2>New Ticket Session</h2><input class="tk" aria-label="Ticket"><div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Start Session</button></div></div>';
+    below.innerHTML = '<div class="form"><h2>New ticket workspace</h2><input class="tk" aria-label="Ticket"><div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Start session</button></div></div>';
     document.body.appendChild(below);
     const back = $('#modalBack'), onBack = () => {};
     back.classList.remove('hidden');
@@ -146,9 +152,32 @@
     check('then it answers, and the keyboard goes back where it was', [got, focused(), dialogs().length], [[['api', true], ['api again', true], ['web', false]], 'opener', 0]);
   }
 
+  // ---- the one modal system: the context line, the icon by the verb, ⌘↵, ✕, the orange action, the trap
+  async function system() {
+    $('#opener').focus();
+    let asked = CB.confirm({ title: 'Stop the agent?', context: 'PROJ-12 · Implement, working for 4 min', text: 'It stops mid-step. What it wrote stays in the worktree.', ok: 'Stop now', danger: true });
+    let m = dialog();
+    check('its header says what it acts on in one context line, the tile showing the icon of the action\'s verb', [$('.wm-sub', m).textContent, $('.wm-tile svg', m).dataset.ic, $('.wm-hd h2', m).textContent],
+      ['PROJ-12 · Implement, working for 4 min', 'stop', 'Stop the agent?']);
+    key('Enter', { metaKey: true });
+    check('⌘↵ takes the action from anywhere in it, Cancel focused too', await asked, true);
+    asked = CB.confirm({ title: 'Reopen this comment?', text: 'It opens again and goes with the next round.', ok: 'Reopen' });
+    m = dialog();
+    check('a question that destroys nothing has a neutral tile and the one orange action, its key inside', [wmAnatomy(m), getComputedStyle($('.cf-ok', m)).backgroundColor],
+      [{ tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Reopen', 'action', '⌘↵']], coloured: 1, width: 380, inside: true, centred: true }, 'rgb(255, 152, 0)']);
+    const seen = [];
+    for (let i = 0; i < 5; i++) { key('Tab'); seen.push(m.contains(document.activeElement)); }
+    check('Tab never leaves it', seen, [true, true, true, true, true]);
+    $('.wm-x', m).click();
+    check('✕ cancels, as Esc does', [await asked, dialogs().length, focused()], [false, 0, 'opener']);
+    asked = CB.confirm({ title: 'Reopen this comment?', ok: 'Reopen' });
+    key('Escape');
+    check('Esc cancels', await asked, false);
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(x => x.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [shows, answers, stacked, queue]) {
+    for (const phase of [shows, answers, stacked, queue, system]) {
       OUT.phase = phase.name;
       await phase();
       write();

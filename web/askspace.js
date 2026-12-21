@@ -67,7 +67,7 @@
     m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-labelledby', label);
     m.innerHTML = `<div class="form">${html}</div>`;
-    $('.row-btns', m).insertAdjacentHTML('beforebegin', '<div class="as-status hidden" aria-live="polite"><span class="spin"></span><span class="as-status-text"></span></div><div class="err" role="alert"></div>');
+    $('.row-btns', m).insertAdjacentHTML('beforebegin', '<div class="as-status hidden" aria-live="polite"><span class="ld-spin"></span><span class="as-status-text"></span></div><div class="err" role="alert"></div>');
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const close = giveBack => {
@@ -170,7 +170,7 @@
     const d = dialog('as-main', 'asMainHead', `<h2 id="asMainHead">Open Main Workspace</h2>
       <div class="dn-hint">A worktree of each repo at its freshly fetched origin/main in <code>${esc(u.mainFolder())}</code>, beside an agent that answers how the code works. Those there already are brought up to date while clean.</div>
       <label id="asReposHead">Repos <span class="dn-sub"><button type="button" class="as-pick" data-pick="all">All</button> · <button type="button" class="as-pick" data-pick="none">None</button></span></label>
-      <div class="cw-repos as-repos" role="group" aria-labelledby="asReposHead"><div class="dn-hint"><span class="spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div>
+      <div class="cw-repos as-repos" role="group" aria-labelledby="asReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div>
       <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok" disabled>Start</button></div>`, () => busy);
     const [box, ok] = ['.as-repos', '.ok'].map(s => $(s, d.m));
     const picked = () => [...box.querySelectorAll('input:checked')].map(b => b.value);
@@ -264,15 +264,17 @@
   }
 
   // startReview makes or refreshes the review space of ticket key with the pull requests urls, without
-  // a dialog, then shows it as a start does. It answers
+  // a dialog, then shows it as a start does; guidance, optional, the space keeps for its reviewer. It answers
   // the space as POST /api/askspaces does, or null once a toast said why it could not.
-  async function startReview({ key = '', urls = [] } = {}) {
-    const r = u.reviewRequest({ key, urls });
-    if (r.message) { toast(r.message, 6000); return null; }
-    toast(`Fetching ${r.body.urls.length === 1 ? 'the pull request' : r.body.urls.length + ' pull requests'} of ${r.body.key} into its review space…`);
+  // onError, when given, takes why instead of the toast: the dialog that asked says it in place.
+  async function startReview({ key = '', urls = [], guidance = '', chat = true, onError = null } = {}) {
+    const r = u.reviewRequest({ key, urls, guidance });
+    const fail = (why, text) => { if (onError) onError(why); else toast(text, 8000); return null; };
+    if (r.message) return fail(r.message, r.message);
+    if (!onError) toast(`Fetching ${r.body.urls.length === 1 ? 'the pull request' : r.body.urls.length + ' pull requests'} of ${r.body.key} into its review space…`);
     const res = await request('POST', 'askspaces', r.body);
-    if (!res.ok || !res.json) { toast(`Cannot open ${r.body.key}'s review space: ${said(res)}`, 8000); return null; }
-    await follow(res.json);
+    if (!res.ok || !res.json) return fail(said(res), `Cannot open ${r.body.key}'s review space: ${said(res)}`);
+    await follow(res.json, { chat });
     return res.json;
   }
 
@@ -285,17 +287,20 @@
     const r = await request('POST', 'askspaces/review/run', { path, cols: size.cols || 0, rows: size.rows || 0 });
     if (!r.ok || !r.json || !r.json.name) { toast(`Cannot run the reviewer: ${said(r)}`, 8000); return null; }
     if (CB.term && typeof CB.term.show === 'function') await CB.term.show(r.json.name, { workspace: path });
+    // the reviewer works at the bottom, under the diff it drafts on (FR02): never a full-screen terminal
+    if (CB.panes && CB.panes.maximized('bottom')) CB.panes.maximize('bottom', false);
     return r.json.name;
   }
 
   // ---- after a start
 
-  // follow shows the space a start made or brought up to date (show); a new space gets a new chat, a
-  // PR space's asking about the PR, a review space's about its PRs. A toast says what became of its
-  // worktrees.
-  async function follow(a) {
+  // follow shows the space a start made or brought up to date (show); a new PR space gets a new chat
+  // asking about the PR; a review space lands on its first changed file instead (landReview). A toast says what
+  // became of its worktrees.
+  async function follow(a, { chat = true } = {}) {
     await show(a);
-    if (a.new) startChat(a);
+    if (a.kind === u.REVIEW) landReview(a.path);
+    else if (a.new && chat) startChat(a);
     toast(u.outcomeText(a), 7000);
   }
 
@@ -309,6 +314,17 @@
     const p = S.projects.find(x => x.path === a.path);
     if (p && (a.kind === u.PR || a.kind === u.REVIEW)) defaultBase(p.id);
     if (w) await w.open(a.path);
+  }
+
+  // landReview lands a new review space on its code (a3-56): Changes with the first changed file in
+  // the review diff and the PRs beside it (reviewflow.showRequest). No agent chat starts and no pane
+  // is maximized. Start review, in the header, runs the reviewer; Review myself, no agent runs none.
+  function landReview(path) {
+    const P = CB.panes;
+    if (!P) return;
+    if (CB.reviewFlow && CB.reviewFlow.showRequest) { CB.reviewFlow.showRequest(path); return; }
+    if (P.maximized('bottom')) P.maximize('bottom', false);
+    P.show('prs');
   }
 
   // startChat starts a new space's chat beside it, the panel maximized: a PR space's first question
@@ -365,7 +381,7 @@
         <button type="button" role="radio" data-where="${u.TICKET}" title="A ticket's workspace as it is: its branches, with what they hold now">A ticket's workspace</button>
         ${wheres.includes(u.PR) ? `<button type="button" role="radio" data-where="${u.PR}" title="A pull request's space, at the PR's head">A pull request</button>` : ''}</div>
       <div class="dn-part" data-part="${u.MAIN}"><label id="aqReposHead">Repos <span class="dn-sub">the main clones${esc(u.clonesUnder())}</span></label>
-        <div class="cw-repos aq-repos" role="group" aria-labelledby="aqReposHead"><div class="dn-hint"><span class="spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div></div>
+        <div class="cw-repos aq-repos" role="group" aria-labelledby="aqReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div></div>
       <div class="dn-part" data-part="${u.TICKET}"><label for="aqTicket">Ticket <span class="dn-sub">its workspace's branches, read as they are</span></label><select id="aqTicket" class="aq-ticket"></select></div>
       <div class="dn-part" data-part="${u.PR}"><label for="aqPR">Pull request <span class="dn-sub">read at its head, in its PR space</span></label>
         <input id="aqPR" class="aq-pr" spellcheck="false" autocomplete="off" placeholder="https://github.com/OWNER/REPO/pull/N"></div>
@@ -566,45 +582,75 @@
 
   // ---- cleaning up
 
-  // cleanUp shows the dialog that removes an ask space: its worktrees with git worktree remove, then
-  // its folder. Refused while that would lose something (uncommitted changes, commits no branch holds,
-  // other files in the folder), it says what, and Force removes it too.
+  // draftPlaces are the unpublished drafts of the space at path by place ("api/auth.go:12"), read anew
+  // so a clean up never counts from a stale list; [] when its review cannot be read.
+  async function draftPlaces(path) {
+    const rv = window.CB.reviews, cu = typeof commentsutil !== 'undefined' ? commentsutil : null;
+    if (!rv || !cu || !rv.available()) return [];
+    try { await rv.load(path); } catch { /* the plan's own count stands in */ }
+    const st = rv.state(path);
+    return ((st && st.comments) || []).filter(cu.pending).map(c => cu.placeOf(c) || 'a draft');
+  }
+
+  // cleanUp shows the dialog that removes an ask space: its terminals end, then its worktrees go with
+  // git worktree remove, then its folder. It opens on the preflight every clean up shares (the dry
+  // run of POST /api/askspaces/remove), so it names the terminals that end, the one at work, and the
+  // unpublished drafts that go. Refused while that would lose something (a terminal at work,
+  // uncommitted changes, commits no branch holds, other files in the folder), it says what, and
+  // Force, worded by what it gets past, removes it too.
   function cleanUp(path) {
     const s = space(path);
     if (!s) { toast(`${tilde(path)} is no ask space`); return; }
-    let busy = false;
+    let busy = false, plan = null;
     const name = u.spaceOf({ ...s, path }).name;
-    const d = dialog('as-clean', 'asCleanHead', `<h2 id="asCleanHead">Clean Up ${esc(name)}</h2>
-      <div class="dn-hint">${esc(u.cleanupText({ ...s, path }))}</div>
-      <div class="dn-hint"><code>${esc(tilde(path))}</code></div>
-      <label class="ds-check as-force-row"><input type="checkbox" class="as-force"><span>Force: remove uncommitted changes, commits no branch holds and other files of the folder too</span></label>
-      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn danger ok">Remove</button></div>`, () => busy);
-    const [force, ok] = ['.as-force', '.ok'].map(x => $(x, d.m));
+    const d = dialog('as-clean', 'asCleanHead', `<h2 id="asCleanHead">Clean up ${esc(name)}</h2>
+      <div class="dn-hint" title="${esc(`${tilde(path)}\n${u.cleanupDetail({ ...s, path })}`)}">${esc(u.cleanupText({ ...s, path }))}</div>
+      <div class="as-plan" aria-live="polite"><div class="as-plan-line"><span class="ld-spin"></span> Checking its sessions and drafts…</div></div>
+      <label class="ds-check as-force-row hidden"><input type="checkbox" class="as-force"><span class="as-force-text"></span></label>
+      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn danger ok" disabled>Clean up</button></div>`, () => busy);
+    const [force, ok, planEl, forceText] = ['.as-force', '.ok', '.as-plan', '.as-force-text'].map(x => $(x, d.m));
+    const enable = () => { ok.disabled = busy || !plan || plan.refused || (plan.needsForce && !force.checked); };
+
+    async function check() {
+      const [r, drafts] = await Promise.all([request('POST', 'askspaces/remove', { path, dryRun: true }), draftPlaces(path)]);
+      if (!d.m.isConnected) return;
+      plan = u.removalPlan(r.ok ? r.json : null, drafts);
+      if (!r.ok) plan.lines.unshift({ tone: 'warn', text: `Could not check its terminals: ${said(r)}` });
+      planEl.innerHTML = plan.lines.map(l => `<div class="as-plan-line ${l.tone}">${esc(l.text)}</div>`).join('');
+      forceText.textContent = plan.force;
+      ok.textContent = plan.remove;
+      // Force shows only when it would change the outcome: something at work, or changes to lose
+      d.m.querySelector('.as-force-row').classList.toggle('hidden', plan.refused || !plan.needsForce);
+      enable();
+    }
 
     async function remove() {
       if (busy) return;
       busy = true;
-      ok.disabled = true;
+      enable();
       d.error('');
-      d.status(`Removing ${name}…`);
+      d.status(`Cleaning up ${name}…`);
       const r = await request('POST', 'askspaces/remove', { path, force: force.checked });
       busy = false;
-      ok.disabled = false;
       d.status('');
       if (!r.ok) {
         d.error(said(r));
-        if (r.status === 409 && r.json && !force.checked) { d.m.querySelector('.as-force-row').classList.add('warn'); force.focus(); }
+        if (r.status === 409) { await check(); if (plan.needsForce && !force.checked) { d.m.querySelector('.as-force-row').classList.add('warn'); force.focus(); } }
+        enable();
         return;
       }
       d.close(false);
       const w = ws();
-      if (w && typeof w.close === 'function') w.close(path);
+      if (w && typeof w.closeRemoved === 'function') w.closeRemoved(path); else if (w && typeof w.close === 'function') w.close(path);
       try { await loadProjects(); } catch { /* the tab went already */ }
-      toast(`Removed ${name}`);
+      const killed = (r.json && r.json.killed) || [];
+      toast(`Cleaned up ${name}${killed.length ? `; ended ${killed.join(', ')}` : ''}`);
     }
 
+    force.onchange = enable;
     ok.onclick = remove;
     $('.cancel', d.m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
+    check();
   }
 
   window.CB.askSpace = {

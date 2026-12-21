@@ -3,11 +3,11 @@
 // tickets, its To Do lane's issues and its epics' children, and the Jira issues found by key or by
 // words (GET /api/jira/search, as the Board's search box asks it), each with its actions: the Board's
 // own card menus (CB.dash.cardMenu, moveMenu, issueMenu, their writes tagged where the Board builds
-// them) and the palette's (its PRs, Pull In Latest Main…, Submit Review…, Copy Key, and the agent's
+// them) and the palette's (its PRs, Pull In Latest Main…, Submit Review…, Copy key, and the agent's
 // asks); the Board's commands (Refresh, Clean Up, New Ticket Session, its chips, Ask a Question, the
 // dev env's lock); a workspace's PR commands (Send to agent, Ready for review); and asking the agent:
 // "Ask the agent: …" in the scope the palette opened in, "Ask a question about the code: …", a new
-// chat, Brief Me. What the app writes to Jira or GitHub only through the agent's cards (a transition,
+// chat. What the app writes to Jira or GitHub only through the agent's cards (a transition,
 // a comment, an issue) goes as a message (handoff) to the Agent tab where the palette opened: the
 // Board's or Today's over the Dashboard, the workspace's beside a workspace whose agent proposes cards
 // (a project, not a task space) but for a pull request of another ticket, whose repo that agent's
@@ -25,7 +25,6 @@
   // of the Board matches.
   const WAITS = { link: 0, scope: 400, all: 600 };
   const ALL_MIN = 3;
-  const WAITING = ['waiting', 'turn']; // the display states Waiting for you lists, the most urgent first
 
   const has = (o, k) => !!(o && typeof o[k] === 'function');
   const list = v => (Array.isArray(v) ? v : []);
@@ -83,7 +82,7 @@
   // scopeOf is where an ask from the palette's context goes: the Dashboard's view over the Dashboard
   // ('today', else 'board'), else the workspace's directory; its words for the rows.
   function scopeOf(ctx) {
-    if (ctx.dashboard) return ctx.view === 'today' ? { scope: 'today', words: 'Today' } : { scope: 'board', words: 'the Board' };
+    if (ctx.dashboard) return ctx.view === 'today' ? { scope: 'today', words: 'Home' } : { scope: 'board', words: 'the Board' };
     const ws = ctx.workspace;
     if (!ws) return { scope: '', words: 'the agent beside you' };
     return { scope: ws.path, words: ctx.ticket ? `${ctx.ticket}'s workspace` : base(ws.path) };
@@ -172,7 +171,7 @@
   function asksAbout(key, ctx) {
     const words = handoffScope(ctx).words;
     const rows = [{
-      id: `ask:${key}`, kind: 'action', icon: 'ask', title: `Ask the Agent about ${key}…`, subtitle: `The agent beside ${words}, which reads Jira, the ledger and GitHub`, verb: 'Continue',
+      id: `ask:${key}`, kind: 'action', icon: 'ask', title: `Ask the agent about ${key}…`, same: 'ask', subtitle: `The agent beside ${words}, which reads Jira, the ledger and GitHub`, verb: 'Continue',
       arg: { prompt: `What to ask about ${key}`, verb: 'Ask', says: `Enter asks the agent beside ${words}: it answers, and proposes what to change as cards you apply.` },
       run: (c, text) => askAgent(c, HANDOFF.about(key, text)),
     }];
@@ -197,7 +196,7 @@
   function fix(r) {
     const row = r.checked && !r.off && r.run ? { ...r, off: 'It is there now' } : { ...r };
     if (row.off) { delete row.run; delete row.writes; row.effect = 'read'; }
-    if (row.choices && row.subtitle === '▸') row.subtitle = '';
+    if (row.choices && ['▸', '…'].includes(row.subtitle)) row.subtitle = '';
     if (typeof row.choices === 'function') { const inner = row.choices; row.choices = c => list(inner(c)).map(fix); }
     return row;
   }
@@ -232,7 +231,7 @@
   // PRs tab lists the PR.
   const inSpace = (ctx, t, space) => !!ctx && !ctx.dashboard && !!ctx.workspace && (ctx.workspace.path === ((t && t.space && t.space.path) || '') || ctx.workspace.path === space);
 
-  // prActions are a PR's actions: Open PR Workspace…, Open on GitHub, Copy Link, the asks of the agent
+  // prActions are a PR's actions: Open PR Workspace…, Open on GitHub, Copy link, the asks of the agent
   // of the hand-off scope of ctx, and in its workspace the PRs tab's Get PR Feedback, Ready for
   // Review… and Send to Agent…. Its asks go to the agent of a workspace only in its own (here), whose
   // cards write to its repos; from another workspace, to the Board's.
@@ -240,7 +239,7 @@
     const rows = [];
     if (github() && has(CB.askSpace, 'openPR')) rows.push({ id: `pra:space:${url}`, kind: 'action', icon: 'pr', title: 'Open PR Workspace…', effect: 'dialog', subtitle: 'Its head in a worktree, beside an agent to ask about it', run: () => CB.askSpace.openPR(url) });
     rows.push({ id: `pra:gh:${url}`, kind: 'action', icon: 'pr', title: 'Open on GitHub', subtitle: url, run: () => openURL(url) });
-    rows.push({ id: `pra:copy:${url}`, kind: 'action', icon: 'pr', title: 'Copy Link', subtitle: url, run: () => copyText(url, `the link to ${ref}`) });
+    rows.push({ id: `pra:copy:${url}`, kind: 'action', icon: 'pr', title: 'Copy link', subtitle: url, run: () => copyText(url, `the link to ${ref}`) });
     if (here && has(CB.prs, 'feedback')) {
       rows.push({ id: `pra:fb:${url}`, kind: 'action', icon: 'pr', title: 'Get PR Feedback', subtitle: 'What its reviewers said, this PR alone, in the PRs tab and the editors', run: () => { showPRs(); CB.prs.feedback(url); } });
       const known = has(CB.prs, 'list') ? CB.prs.list().find(x => x.url === url) : null;
@@ -249,7 +248,7 @@
     }
     const words = handoffScope(ctx, here).words;
     rows.push({
-      id: `pra:ask:${url}`, kind: 'action', icon: 'ask', title: `Ask the Agent about ${ref}…`, subtitle: `The agent beside ${words}`, verb: 'Continue',
+      id: `pra:ask:${url}`, kind: 'action', icon: 'ask', title: `Ask the agent about ${ref}…`, subtitle: `The agent beside ${words}`, verb: 'Continue',
       arg: { prompt: `What to ask about ${ref}`, verb: 'Ask', says: `Enter asks the agent beside ${words}: it answers, and proposes what to change as cards you apply.` },
       run: (c, text) => askAgent(c, HANDOFF.about(ref, text), here),
     });
@@ -269,7 +268,7 @@
   // ---- tickets: the Board's, its To Do lane's, its epics' children
 
   // ticketActions are a ticket's actions: its card's menu, then its PRs ›, Pull In Latest Main…,
-  // Submit Review…, Copy Key and the agent's asks.
+  // Submit Review…, Copy key and the agent's asks.
   function ticketActions(key, ctx) {
     const t = ticketOf(key);
     if (!t) return [];
@@ -277,8 +276,8 @@
     const path = (t.space && t.space.path) || '', spaced = D.openAction(t) === 'open', prs = D.prChips(t);
     if (prs.length) rows.push({ id: `ta:${key}:prs`, kind: 'action', icon: 'pr', title: 'PRs', crumb: `${key}'s PRs`, subtitle: prs.map(p => prName(p.url)).join(', '), choices: c => prs.map(p => prRow(p, t, c)) });
     if (spaced && has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: `ta:${key}:pull`, kind: 'action', icon: 'changes', title: 'Pull In Latest Main…', effect: 'dialog', subtitle: 'Merge or rebase origin/main into its branches, by its session (asks first)', run: () => CB.pullMain.open(path) });
-    if (spaced && has(CB.reviewMode, 'submit') && has(CB.reviews, 'available') && CB.reviews.available()) rows.push({ id: `ta:${key}:submit`, kind: 'action', icon: 'changes', title: 'Submit Review…', effect: 'dialog', subtitle: 'Send the review\'s comments to its session as a round (asks first)', run: () => CB.reviewMode.submit(path) });
-    if (!rows.some(r => r.title === 'Copy Key')) rows.push({ id: `ta:${key}:key`, kind: 'action', icon: 'ticket', title: 'Copy Key', subtitle: key, run: () => copyText(key, `the key ${key}`) });
+    if (spaced && has(CB.reviewMode, 'submit') && has(CB.reviews, 'available') && CB.reviews.available()) rows.push({ id: `ta:${key}:submit`, kind: 'action', icon: 'changes', title: 'Send round…', effect: 'dialog', subtitle: 'Send the review\'s comments to its session as a round (asks first)', run: () => CB.reviewMode.submit(path) });
+    if (!rows.some(r => r.title === 'Copy key')) rows.push({ id: `ta:${key}:key`, kind: 'action', icon: 'ticket', title: 'Copy key', subtitle: key, run: () => copyText(key, `the key ${key}`) });
     return [...rows, ...asksAbout(key, ctx)];
   }
 
@@ -289,7 +288,7 @@
     const card = todoOf(key) || childOf(key);
     const rows = card && has(CB.dash, 'cardMenu') ? menu(CB.dash.cardMenu('j:' + key), 'j:' + key)
       : has(CB.dash, 'issueMenu') ? menu(CB.dash.issueMenu(hit || { key }), 'hit:' + key) : [];
-    if (!rows.some(r => r.title === 'Copy Key')) rows.push({ id: `ia:${key}:key`, kind: 'action', icon: 'ticket', title: 'Copy Key', subtitle: key, run: () => copyText(key, `the key ${key}`) });
+    if (!rows.some(r => r.title === 'Copy key')) rows.push({ id: `ia:${key}:key`, kind: 'action', icon: 'ticket', title: 'Copy key', subtitle: key, run: () => copyText(key, `the key ${key}`) });
     return [...rows, ...asksAbout(key, ctx)];
   }
 
@@ -305,11 +304,11 @@
     const names = list(t.sessions).map(s => s && s.tmux && s.tmux.session).filter(Boolean);
     const lane = laneName(D.ticketLane(t)), spaced = act === 'open' || act === 'wait';
     const row = {
-      id: 't:' + key, kind: 'ticket', icon: 'ticket', key, crumb: key, title: `${key}  ${t.title || ''}`.trim(),
+      id: 't:' + key, kind: 'ticket', icon: 'ticket', key, crumb: key, title: `${key}  ${t.title || ''}`.trim(), same: spaced ? 'ticket:' + key : '',
       subtitle: [lane, state && D.stateLabel(state), act === 'open' ? 'workspace' : act === 'wait' ? 'workspace on its way' : ''].filter(Boolean).join(' · '),
       keywords: [...names, ...prs.map(p => `${p.repo}#${p.number}`), (t.jira && t.jira.status) || ''].filter(Boolean),
       context: ctx && ctx.ticket === key ? 150 : LIVE[state] || 0, here: !!ctx && !ctx.dashboard && ctx.ticket === key,
-      verb: spaced ? 'Open Workspace' : 'Details',
+      verb: spaced ? 'Open workspace' : 'Details',
       run: () => { const now = ticketOf(key) || t; openWork(now); },
       actions: c => ticketActions(key, c),
       recent: { kind: 'ticket', ref: key },
@@ -438,26 +437,29 @@
       if (e.kind === 'ticket') return null;
       return { ...issueRow({ key: e.ref, summary: String(e.title || '').replace(e.ref, '').trim() }), subtitle: e.subtitle || 'Jira' };
     },
-    empty: ctx => [thisTicket(ctx), waiting(ctx)].filter(Boolean),
+    empty: ctx => [thisTicket(ctx), needsYou()].filter(Boolean),
   });
 
   provide({ id: 'work.jira', section: 'Jira', scope: '#', min: 2, ranked: true, loading: 'Searching Jira…', weight: parsed => (parsed && parsed.shape === 'key' ? 1.2 : 1), waits: WAITS, rows: jiraRows });
 
-  // the asks: in the scope the palette opened in, and about the code
+  // the ask: one row, of the agent where the palette opened (about its ticket in a ticket's
+  // workspace); every other place to ask, the code's read-only question among them, is its actions.
+  // With no agent to ask, the question about the code is the row.
   provide({
     id: 'work.ask', section: 'Ask', scope: '?', fallback: true, ranked: true,
     rows: (text, ctx) => {
       const q = String(text || '').trim();
       if (!q) return [];
-      const here = scopeOf(ctx), rows = [];
+      const here = scopeOf(ctx), about = ctx && !ctx.dashboard && ctx.ticket ? ` about ${ctx.ticket}` : '';
       if (has(CB.agent, 'ask')) {
-        rows.push({
-          id: 'ask:agent', kind: 'ask', icon: 'ask', title: `Ask the agent: “${q}”`, subtitle: `here: ${here.words}`, verb: 'Ask',
+        return [{
+          id: 'ask:agent', kind: 'ask', icon: 'ask', title: `Ask the agent${about}: “${q}”`, subtitle: `here: ${here.words}`, verb: 'Ask',
           run: () => askHere(q), alt: { title: 'In a New Chat', run: c => inNew(c, q) }, actions: c => askActions(c, q),
-        });
+        }];
       }
+      const rows = [];
       if (has(CB.askSpace, 'ask')) {
-        rows.push({ id: 'ask:code', kind: 'ask', icon: 'ask', title: `Ask a question about the code: “${q}”…`, effect: 'dialog', subtitle: 'Ask a Question: an agent reads the code and answers, changing nothing', verb: 'Ask…', run: () => CB.askSpace.ask({ question: q }) });
+        rows.push({ id: 'ask:code', kind: 'ask', icon: 'ask', title: `Ask about the code: “${q}”…`, effect: 'dialog', subtitle: 'An agent reads the code and answers, changing nothing', verb: 'Ask…', run: () => CB.askSpace.ask({ question: q }) });
       }
       return rows;
     },
@@ -471,9 +473,9 @@
       { id: 'askin:new', kind: 'action', icon: 'agent', title: 'Ask in a New Chat', subtitle: scopeOf(ctx).words, run: c => inNew(c, q) },
     ];
     if (!(ctx.dashboard && ctx.view !== 'today')) rows.push({ id: 'askin:board', kind: 'action', icon: 'board', title: 'Ask in the Board', subtitle: 'The agent beside the Board, which proposes cards to apply', run: () => askIn('board', q) });
-    if (!(ctx.dashboard && ctx.view === 'today')) rows.push({ id: 'askin:today', kind: 'action', icon: 'today', title: 'Ask in Today', subtitle: 'The overseer of your day', run: () => askIn('today', q) });
+    if (!(ctx.dashboard && ctx.view === 'today')) rows.push({ id: 'askin:today', kind: 'action', icon: 'today', title: 'Ask in Home', subtitle: 'The agent of your day, beside Home', run: () => askIn('today', q) });
     if (ctx.dashboard && ctx.workspace && has(CB.agent, 'newChat')) rows.push({ id: 'askin:ws', kind: 'action', icon: 'agent', title: 'Ask in This Workspace', subtitle: tilde(ctx.workspace.path), run: () => CB.agent.newChat({ scope: ctx.workspace.path, ask: q }) });
-    if (has(CB.askSpace, 'ask')) rows.push({ id: 'askin:code', kind: 'action', icon: 'ask', title: 'Ask a Question about the Code…', effect: 'dialog', run: () => CB.askSpace.ask({ question: q }) });
+    if (has(CB.askSpace, 'ask')) rows.push({ id: 'askin:code', kind: 'action', icon: 'ask', title: 'Ask about the code…', subtitle: 'An agent reads the code and answers, changing nothing', effect: 'dialog', run: () => CB.askSpace.ask({ question: q }) });
     return rows;
   }
 
@@ -485,56 +487,50 @@
     return cmd && (!cmd.when || cmd.when(ctx)) ? CB.palette.row(id, ctx) : null;
   }
 
-  // thisTicket is the empty state's section of the workspace's ticket: its details and plan, Move to
+  // thisTicket is the empty state's section of the workspace's ticket: its details and plan, Move to…
   // ›, its PRs › and Ask the agent about it.
+  // stageWordOf is the ticket's stage as the header says it (steputil.stageWord), '' before the
+  // files it reads have loaded.
+  function stageWordOf(t, ctx) {
+    if (typeof steputil === 'undefined' || typeof shellutil === 'undefined') return '';
+    const item = ctx.workspace && has(CB.inventory, 'get') ? CB.inventory.get(ctx.workspace.path) : null;
+    return steputil.stageWord(item || { stage: shellutil.stageOf(t) });
+  }
+
   function thisTicket(ctx) {
     const t = !ctx.dashboard && ctx.ticket ? ticketOf(ctx.ticket) : null;
     if (!t) return null;
     const key = t.key, acts = ticketActions(key, ctx), pick = title => acts.find(r => r.title === title);
     const rows = [cmdRow('tool.ticket', ctx), cmdRow('tool.plan', ctx)].filter(Boolean);
     const move = pick('Move to'), prs = pick('PRs'), ask = acts.find(r => r.id === `ask:${key}`);
-    if (move) rows.push({ ...move, id: `this:${key}:move`, title: `Move ${key} to`, crumb: key });
+    if (move) rows.push({ ...move, id: `this:${key}:move`, icon: 'board', title: 'Move to…', subtitle: key, crumb: key });
     if (prs) rows.push({ ...prs, id: `this:${key}:prs`, title: `${key}'s PRs` });
     if (ask) rows.push({ ...ask, id: `this:${key}:ask` });
-    return { name: 'This ticket', title: `This ticket · ${key} · ${laneName(D.ticketLane(t))}`, rows };
+    return { name: 'This ticket', title: `This ticket · ${key} · ${stageWordOf(t, ctx) || laneName(D.ticketLane(t))}`, rows };
   }
 
-  // attachPane shows a session of Workbench's tmux in its workspace's terminal, as its card's Attach
-  // does.
-  function attachPane(name) {
-    if (has(CB.dash, 'attachSession')) return CB.dash.attachSession(name);
-    if (has(CB.term, 'show')) return CB.term.show(name);
-    say('The terminal is not available here');
-    return null;
-  }
-
-  // waiting is the empty state's Waiting for you: the tickets whose session waits for you or is at
-  // its turn, the most urgent and the longest waiting first. Enter attaches that very session as its
-  // card's Attach does, when it runs in Workbench's tmux; one that runs elsewhere (a terminal app of
-  // its own), which nothing here can attach to, shows its ticket's workspace and says where it runs.
-  // Neither resumes or starts anything.
-  function waiting(ctx) {
-    const rows = [];
-    for (const t of list(board() && board().tickets)) {
-      const live = list(t && t.sessions).filter(s => s && s.state !== 'exited' && WAITING.includes(D.displayState(s)));
-      if (!live.length) continue;
-      const s = live.sort((a, b) => WAITING.indexOf(D.displayState(a)) - WAITING.indexOf(D.displayState(b)))[0], st = D.displayState(s);
-      const pane = D.paneAction(s) === 'attach' ? s.tmux.session : '';
-      const where = pane || `in ${(s.host && s.host.app) || 'a terminal of its own'}`;
-      const spaced = ['open', 'wait'].includes(D.openAction(t));
-      rows.push({
-        at: WAITING.indexOf(st), since: Date.parse(s.since || s.lastActive || '') || 0, row: {
-          id: 'wait:' + t.key, kind: 'ticket', icon: 'ticket', key: t.key, crumb: t.key, title: `${t.key}  ${t.title || ''}`.trim(),
-          subtitle: [D.stateLabel(st), s.detail && s.detail !== 'your turn' ? s.detail : '', where, D.relTime(s.since || s.lastActive)].filter(Boolean).join(' · '),
-          verb: pane ? 'Attach' : spaced ? 'Open Workspace' : 'Details',
-          run: pane ? () => attachPane(pane) : () => { openWork(ticketOf(t.key) || t); say(`${t.key}'s session waits ${where}, which Workbench cannot attach to: answer it there`, 6000); },
-          alt: { title: 'Details', run: () => details(t.key) },
-          actions: c => ticketActions(t.key, c), recent: { kind: 'ticket', ref: t.key, id: 't:' + t.key }, here: !ctx.dashboard && ctx.ticket === t.key,
-        },
-      });
-    }
-    rows.sort((a, b) => a.at - b.at || a.since - b.since);
-    return { name: 'Waiting for you', title: 'Waiting for you', rows: rows.map(r => r.row).filter(r => !r.here) };
+  // needsYou is the empty state's Needs you: the asks of the Needs you tab (CB.asks.list(), in its
+  // order), the current workspace's among them, each named for its workspace and saying what is
+  // asked, with the action the tab gives it (Reply…, Decide…). Enter goes straight to where the ask
+  // is answered (CB.direct), as the tab does.
+  function needsYou() {
+    if (!has(CB.asks, 'list')) return null;
+    const H = typeof homeutil !== 'undefined' ? homeutil : null, S = typeof steputil !== 'undefined' ? steputil : null;
+    const asks = H && H.rank ? H.rank(CB.asks.list()) : CB.asks.list();
+    const itemOf = path => (path && has(CB.inventory, 'get') && CB.inventory.get(path)) || null;
+    const rows = list(asks).filter(a => a && (a.state == null || a.state === 'open')).map(a => {
+      const it = itemOf(a.workspace), name = a.key || (it && it.name) || (a.workspace ? a.workspace.split('/').pop() : '');
+      const what = (H && H.askTitle ? H.askTitle(a, it) : '') || a.title || '', label = S ? S.askLabel(a) : 'Open workspace';
+      return {
+        id: 'need:' + a.id, kind: 'ask', icon: 'you', key: a.key || '', crumb: name, title: [name, what].filter(Boolean).join('  '),
+        subtitle: [label, H && H.ageWords && a.since ? H.ageWords(a.since) : ''].filter(Boolean).join(' · '), verb: label,
+        run: () => (a.workspace && has(CB.direct, 'toAsk') ? CB.direct.toAsk(a) : a.act && typeof a.act.run === 'function' ? a.act.run() : a.key ? details(a.key) : null),
+        ...(a.key ? { alt: { title: 'Details', run: () => details(a.key) } } : {}),
+      };
+    });
+    const cap = (U.EMPTY_CAPS && U.EMPTY_CAPS['Needs you']) || 6;
+    if (rows.length > cap && has(CB.shell && CB.shell.tabs, 'show')) rows.splice(cap - 1, rows.length, { id: 'need:all', kind: 'action', icon: 'you', title: `All ${rows.length} in Needs you`, verb: 'Show', run: () => CB.shell.tabs.show('needs', 'palette') });
+    return { name: 'Needs you', title: 'Needs you', rows };
   }
 
   // ---- the Board's commands
@@ -547,13 +543,13 @@
     run: () => CB.dash.refreshNow(),
   });
   register({
-    id: 'board.cleanup', title: 'Clean Up Finished Tickets…', subtitle: () => `Every finished ticket that keeps a workspace: what ${P.get().tool || 'the ticket tool'} clean removes, shown first`,
+    id: 'board.cleanup', title: 'Clean up finished tickets…', subtitle: 'Every finished ticket that keeps a workspace: what Clean up removes, shown first',
     icon: 'board', keywords: ['clean', 'remove', 'worktrees', 'done', 'merged', 'broom'], effect: 'dialog',
     when: () => has(CB.dash, 'cleanup') && !!P.get().tool, origins: ['board'], suggest: { board: 74 },
     run: () => CB.dash.cleanup(),
   });
   register({
-    id: 'board.new', title: 'New Ticket Session…', subtitle: () => (P.feature('ticketTool') ? 'A ticket\'s session, or an item of no ticket' : 'A ticket\'s session'),
+    id: 'board.new', title: 'New ticket workspace…', subtitle: () => (P.feature('ticketTool') ? 'A ticket\'s session, or an item of no ticket' : 'A ticket\'s session'),
     icon: 'ticket', keywords: ['start', 'session', 'ticket', 'local', 'no ticket', 'item', 'create'], effect: 'dialog',
     when: () => has(CB.dash, 'newTicketSession'), origins: ['board'], suggest: { board: 70, today: 72 },
     run: () => CB.dash.newTicketSession(''),
@@ -568,13 +564,17 @@
   // the chips: a state's, or a stage's of the profile's (read as the palette asks, as the profile
   // loads after the scripts), each pressed or let go as a click on it does, the Board shown; checked
   // while pressed; and Show Every Card while a chip or the search narrows the Board
-  const CHIPS = { waiting: ['Waiting for You', 'waiting for you'], turn: ['At Your Turn', 'at your turn'], working: ['Working', 'working'] };
+  // CHIPS name each state chip as the Board's chip does (dashutil.chipLabel: the one word table's,
+  // steputil.BUCKETS), with the words its subtitle says of a card's session
+  const CHIPS = { waiting: ['Need you', 'waiting for you'], stopped: ['Stopped', 'stopped'], turn: ['At your turn', 'at your turn'], working: ['Working', 'working'] };
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  const chipName = st => (D.chipLabel && D.chipLabel(st, 2) !== st ? cap(D.chipLabel(st, 2)) : (CHIPS[st] || [st])[0]);
   const pressed = () => (has(CB.dash, 'filters') ? CB.dash.filters() : { states: [], stage: '', query: '' });
   function chipRows(ctx) {
     const on = pressed(), lift = ctx && ctx.origin === 'board' ? 150 : 0, rows = [];
     const chip = (id, title, subtitle, checked, run, keywords) => ({ id, kind: 'command', icon: 'board', title, subtitle, checked, context: lift, keywords: ['chip', 'filter', 'board', ...keywords], run: () => { showBoard(); run(); } });
     for (const st of D.FILTER_STATES) {
-      const [name, words] = CHIPS[st] || [st, st], now = on.states.includes(st);
+      const name = chipName(st), words = (CHIPS[st] || [st, st])[1], now = on.states.includes(st);
       rows.push(chip('chip:' + st, `Filter the Board: ${name}`, now ? 'On now: again lets the chip go' : `Only the cards with a session ${words}, as its chip shows them`, now, () => CB.dash.filter(st), ['sessions', st]));
     }
     if (has(CB.dash, 'stage')) {
@@ -608,7 +608,7 @@
   // ---- the agent's commands
 
   register({
-    id: 'agent.ask', title: 'Ask the Agent…', subtitle: ctx => `In the chat the Agent tab shows beside ${scopeOf(ctx).words === 'the agent beside you' ? 'you' : scopeOf(ctx).words}`,
+    id: 'agent.ask', title: 'Ask the agent…', same: 'ask', subtitle: ctx => `In the chat the Agent tab shows beside ${scopeOf(ctx).words === 'the agent beside you' ? 'you' : scopeOf(ctx).words}`,
     icon: 'ask', keywords: ['agent', 'claude', 'codex', 'question', 'chat'],
     arg: { prompt: 'A question for the agent', verb: 'Ask', says: 'Enter asks the agent beside where you are, in the chat it shows: it reads and proposes, and writes nothing until you apply a card.' },
     when: () => has(CB.agent, 'ask'), suggest: { terminal: 75, panel: 75, workspace: 85 },
@@ -621,13 +621,8 @@
     run: () => CB.agent.newChat(),
   });
   register({
-    id: 'agent.brief', title: 'Brief Me', subtitle: 'The day\'s briefing beside Today, started if there is none', icon: 'today', keywords: ['briefing', 'today', 'morning', 'day', 'overseer'],
-    when: () => has(CB.agent, 'brief') && dashOn(), origins: ['today'], suggest: { today: 60 },
-    run: () => { if (has(CB.ws, 'showDashboard')) CB.ws.showDashboard(); if (has(CB.dash, 'setView')) CB.dash.setView('today'); return CB.agent.brief(); },
-  });
-  register({
-    id: 'agent.overseer', title: 'Ask the Overseer…', subtitle: 'The agent beside Today, which knows your day', icon: 'today', keywords: ['today', 'agent', 'day', 'question'],
-    arg: { prompt: 'A question about your day', verb: 'Ask', says: 'Enter asks the agent beside Today, in the chat it shows.' },
+    id: 'agent.overseer', title: 'Ask about your day…', subtitle: 'Opens Home with the agent\'s answer beside it', icon: 'today', keywords: ['agent', 'day', 'question', 'overseer'],
+    arg: { prompt: 'A question about your day', verb: 'Ask', says: 'Enter opens Today and asks the agent there.' },
     when: () => has(CB.agent, 'ask') && dashOn(), origins: ['today'], suggest: { today: 65 },
     run: (ctx, text) => askIn('today', text),
   });

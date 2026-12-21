@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +28,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/httpx"
 	"github.com/svadlamudi/workbench/internal/keys"
 	"github.com/svadlamudi/workbench/internal/ledger"
+	"github.com/svadlamudi/workbench/internal/memo"
 	"github.com/svadlamudi/workbench/internal/review"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/terminal"
@@ -100,7 +103,7 @@ func registerPullMain(s *serverpkg.Server, mux *http.ServeMux) {
 	if !s.TerminalsAllowed() {
 		return
 	}
-	pm := &pullMain{s: s, stop: make(chan struct{}), fetchedAt: map[string]time.Time{}, queue: map[string]*mainQueued{}, last: map[string]mainLast{}}
+	pm := &pullMain{s: s, stop: make(chan struct{}), fetchedAt: map[string]time.Time{}, reads: memo.Memo[mainStatus]{TTL: -1}, queue: map[string]*mainQueued{}, last: map[string]mainLast{}}
 	pullMainsBySrv.Store(s, pm)
 	mux.HandleFunc("GET /api/workspace/main-status", pm.handle(pm.handleStatus))
 	mux.HandleFunc("POST /api/workspace/pull-main", pm.handle(pm.handlePull))
@@ -118,6 +121,8 @@ type pullMain struct {
 
 	mu        sync.Mutex
 	fetchedAt map[string]time.Time   // by workspace: when its last fetch that reached origin ended
+	reads     memo.Memo[mainStatus]  // by workspace: the reads of fetch=0 out, which the tabs asking meanwhile share
+	repos     memo.Memo[mainRepo]    // each repo's read without a fetch, by what it depends on (keptMainRepo)
 	queue     map[string]*mainQueued // by workspace: the pull waiting for its ticket's claude
 	last      map[string]mainLast    // by workspace: how the last pull to leave its queue left it
 }
@@ -314,7 +319,8 @@ func (pm *pullMain) request(w http.ResponseWriter, r *http.Request) (mainRequest
 
 // handleStatus is GET /api/workspace/main-status?workspace=[&fetch=0]: the workspace's mainStatus,
 // after a fetch unless fetch=0, with its queued pull, which goes once its choices no longer fit or do
-// nothing.
+// nothing. The tabs asking with fetch=0 while a read is out share it; none is kept after, as a queued
+// pull goes the moment its repos moved.
 func (pm *pullMain) handleStatus(w http.ResponseWriter, r *http.Request) {
 	q, ok := pm.request(w, r)
 	if !ok {
@@ -325,7 +331,12 @@ func (pm *pullMain) handleStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
 	}
-	st := pm.status(r.Context(), q, fetch)
+	var st mainStatus
+	if fetch {
+		st = pm.status(r.Context(), q, true)
+	} else {
+		st, _ = pm.reads.Do(q.ws, func() (mainStatus, error) { return pm.status(context.WithoutCancel(r.Context()), q, false), nil })
+	}
 	pm.dropStale(q.ws, st, q.rv.Now())
 	st.Queued, st.Last = pm.Queued(q.ws), pm.LastOf(q.ws)
 	httpx.WriteJSON(w, st)
@@ -728,7 +739,13 @@ func (pm *pullMain) status(ctx context.Context, q mainRequest, fetch bool) mainS
 		Fetched: fetch, GranularRepos: rules.merge, Repos: make([]mainRepo, len(names))}
 	var wg sync.WaitGroup
 	for i, name := range names {
-		wg.Go(func() { st.Repos[i] = mainRepoOf(ctx, q.o, name, q.t.Repos[name], rules, fetch) })
+		wg.Go(func() {
+			if fetch {
+				st.Repos[i] = mainRepoOf(ctx, q.o, name, q.t.Repos[name], rules, true)
+				return
+			}
+			st.Repos[i] = pm.keptMainRepo(ctx, q.o, name, q.t.Repos[name], rules)
+		})
 	}
 	wg.Wait()
 	pm.mu.Lock()
@@ -757,6 +774,55 @@ type mainRules struct {
 func (pm *pullMain) rules() mainRules {
 	cfg := pm.s.Cfg
 	return mainRules{merge: cfg.EffectiveGranularRepos(), local: cfg.EffectiveSpaceLocalFiles(), unnamed: "its name cannot go in " + cfg.EffectiveOperations().PullChoices()}
+}
+
+// keptMainRepo is mainRepoOf without a fetch, kept by what it depends on: the repo's name, the
+// ledger's record of it, the rules, and its worktree's state (mainRepoState). A later read at the same
+// state gets the kept repo, or joins the read out for it, for three git processes where a read takes
+// ten; a state that moved forgets the repo read at the old one. A worktree git cannot read is read
+// each time, and answers why.
+func (pm *pullMain) keptMainRepo(ctx context.Context, o *TicketOps, name string, lr ledger.LedgerRepo, rules mainRules) mainRepo {
+	state, ok := mainRepoState(ctx, lr.Worktree)
+	if !ok {
+		return mainRepoOf(ctx, o, name, lr, rules, false)
+	}
+	of := strings.Join([]string{lr.Worktree, name, lr.Branch, lr.PR, lr.State, strings.Join(rules.merge, ","), strings.Join(rules.local, ","), rules.unnamed}, "\x00") + "\x00"
+	pm.repos.Forget(func(k string) bool { return strings.HasPrefix(k, lr.Worktree+"\x00") && k != of+state })
+	r, _ := pm.repos.Do(of+state, func() (mainRepo, error) {
+		return mainRepoOf(context.WithoutCancel(ctx), o, name, lr, rules, false), nil
+	})
+	r.Uncommitted, r.Offers = slices.Clone(r.Uncommitted), slices.Clone(r.Offers)
+	return r
+}
+
+// mainRepoState names the state of the worktree at dir that readMainRepo reads: its top level, the
+// files of an operation in progress and its config (origin's address) as they stand, and the repo's
+// stamp (git.RepoStamp). ok false when git cannot tell.
+func mainRepoState(ctx context.Context, dir string) (string, bool) {
+	if dir == "" || !fsx.IsDir(dir) {
+		return "", false
+	}
+	args := []string{"rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "config"}
+	for _, m := range mainOps {
+		args = append(args, "--git-path", m.file)
+	}
+	out, err := mainGit(ctx, dir, args...)
+	if err != nil {
+		return "", false
+	}
+	stamp, err := git.RepoStamp(ctx, dir)
+	if err != nil {
+		return "", false
+	}
+	h := sha256.New()
+	h.Write([]byte(out))
+	for _, p := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
+		if fi, err := os.Lstat(p); err == nil {
+			fmt.Fprintf(h, "\x00%s\x00%d\x00%d", p, fi.Size(), fi.ModTime().UnixNano())
+		}
+	}
+	h.Write([]byte(stamp))
+	return hex.EncodeToString(h.Sum(nil)), true
 }
 
 // mainRepoOf is a repo of the ticket as its worktree has it, and what Pull in offers it. Its PR is

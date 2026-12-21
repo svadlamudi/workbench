@@ -56,7 +56,7 @@ const apputil = (() => {
     return '';
   }
 
-  // linkRanges is the lines Copy Link names, 0-based: a selection's (one ending at the start of a
+  // linkRanges is the lines Copy link names, 0-based: a selection's (one ending at the start of a
   // line leaves that line out), else the marked lines, else the caret line. sel is a Monaco
   // selection, marks the file's marked ranges.
   function linkRanges(sel, marks, caretLine) {
@@ -106,7 +106,11 @@ const apputil = (() => {
   // its editor or diff, '' before it shows the file), else the one picked last in that kind of tab
   // (stored), else the kind's first. A pick is thus the default for the files tabs show later, and
   // leaves alone the other files they show now.
-  const mdModeOf = (kind, picked, stored, shown = '') => [picked, shown, stored].find(m => MD_MODE_IDS.includes(m)) || MD_FIRST[mdKind(kind)];
+  // narrow (the editor under MD_SPLIT_MIN px) makes a file tab's first mode Preview: side by side
+  // there, the preview is too thin for a table.
+  const MD_SPLIT_MIN = 1100;
+  const mdModeOf = (kind, picked, stored, shown = '', width = 0) => [picked, shown, stored].find(m => MD_MODE_IDS.includes(m))
+    || (mdKind(kind) === 'file' && width > 0 && width < MD_SPLIT_MIN ? 'preview' : MD_FIRST[mdKind(kind)]);
 
   // mdStep is what brings a Markdown file's tab to a mode: 'close' its preview (Editor or Diff mode),
   // 'set' the mode of the preview it has, 'open' one, or '' as it is. view is the mode its preview
@@ -246,44 +250,45 @@ const apputil = (() => {
     return { link: link.path ? { ...link, tour: null } : null, tour: { raw: link.tour, step: link.step } };
   }
 
-  // RP_PLACES are the tabs the right panel may show in each place: beside the editor the workspace's
-  // tools, the Ticket tab while the workspace has a ticket, the Rounds tool where its review has rounds
-  // or comments (rounds.js offers it), the PRs tool where the workspace has pull requests (prs.js
-  // offers it), the Plan tab where its ticket has a plan (plan.js offers it), the
-  // Artifacts tool where its ticket has QA captures or reports (artifacts.js offers it), the Stacks tool
-  // where its ticket's work is split into a stack (stacks.js offers it), the Env tool beside any
-  // workspace (env.js), beside the board the Agent,
-  // and the Terminal once a session showed there (placeTabs).
+  // The panes sit in three slots: left (the sidebar's Project and Changes, and the Find group),
+  // right (RP_PLACES's tools, each offered by its script) and bottom (the Agent and the Terminals,
+  // one at a time). RP_PLACES are the right slot's tools in each place: beside the editor the
+  // workspace's, the Ticket tab while the workspace has a ticket (placeTabs); a top-tab view (the
+  // board place) has no right slot. Panes registered later (CB.panes) join RP_PLACES.editor.
   const TICKET_TAB = 'ticket';
   const RP_PLACES = {
-    editor: [
-      'terminal', 'walkthrough', 'agent', TICKET_TAB, 'rounds', 'prs',
-      'plan',
-      'artifacts',
-      'stacks',
-      'env',
-    ],
-    board: ['agent', 'terminal'],
+    editor: ['walkthrough', 'comments', TICKET_TAB, 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env'],
+    board: [],
   };
+  const LEFT_TABS = ['project', 'changes', 'find'];
+  const BOTTOM_TABS = ['agent', 'terminal'];
+  const PANE_ID = /^[a-z][a-z0-9-]{0,31}$/;
+  const PLACES_V = 3;
 
-  // placeTabs are the tabs the right panel offers in a place ('editor' or 'board'): beside the board
-  // the Agent, and the Terminal once a session showed there (beside); beside the editor the
-  // workspace's tools, the Ticket tab only while the workspace has a ticket (ticket).
-  function placeTabs(place, { beside = false, ticket = false } = {}) {
-    if (place === 'board') return beside ? RP_PLACES.board : ['agent'];
+  function placeTabs(place, { ticket = false } = {}) {
+    if (place === 'board') return RP_PLACES.board;
     return ticket ? RP_PLACES.editor : RP_PLACES.editor.filter(t => t !== TICKET_TAB);
   }
 
-  // FRAME is how a workspace not seen yet lays out the panes around the editor: the sidebar on the
-  // Project view, 340 px wide, the bottom panel closed, 280 px high. SIDE_VIEWS are the sidebar's
-  // views ('' hides it); BOTTOM_KEPT the bottom panel's tabs that come back with their place: Find,
-  // whose query is searched again; the others show the results of a search or a file that went.
+  // slotOf is the slot a pane id lives in.
+  const slotOf = id => (LEFT_TABS.includes(id) ? 'left' : BOTTOM_TABS.includes(id) ? 'bottom' : 'right');
+
+  // FRAME is the v1/v2 frame (the sidebar's view and width, the old bottom panel), read when an
+  // older place is migrated. SIDE_VIEWS are the sidebar's views ('' hides it); BOTTOM_KEPT the Find
+  // group's tabs that come back with their place: Find, whose query is searched again.
   const FRAME = { side: 'project', sideW: 340, bot: false, botTab: null, botH: 280 };
   const SIDE_VIEWS = ['', 'project', 'changes'];
   const BOTTOM_KEPT = ['find'];
 
-  // cleanFrame cleans the panes a place left around the editor ({side, sideW, bot, botTab, botH}),
-  // what is missing or makes no sense taken from fallback.
+  // SLOTS is how a workspace not seen yet lays out its slots: Project on the left at 340 px, the
+  // right slot hidden, the Terminals at the bottom, 280 px high (the agent runs in a terminal; the
+  // Agent pane is a tab beside it).
+  const SLOTS = {
+    left: { tab: 'project', shown: true, w: 340, max: false },
+    right: { tab: 'comments', shown: false, w: 0, max: false },
+    bottom: { tab: 'terminal', shown: true, h: 280, max: false },
+  };
+
   function cleanFrame(v, fallback = FRAME) {
     const size = (n, min, def) => (Number.isFinite(n) && n >= min ? Math.round(n) : def);
     const tab = typeof v.botTab === 'string' && /^[a-z]{1,20}$/.test(v.botTab) ? v.botTab : null;
@@ -296,44 +301,119 @@ const apputil = (() => {
     };
   }
 
-  // cleanPlaces cleans the stored states the places left the right panel and the panes around the
-  // editor in (rp.places): {tab, shown, w, max, at} and the frame (cleanFrame) by place ('board',
-  // 'ws:<directory>' or 'editor'), each with a tab its place may show. legacy, given once for places
-  // stored before each kept its own frame, is the frame and width every place had then: those places
-  // keep the look they had.
-  function cleanPlaces(stored, legacy = null) {
+  const size = (n, min, def) => (Number.isFinite(n) && n >= min ? Math.round(n) : def);
+  const bool = (b, def) => (typeof b === 'boolean' ? b : def);
+
+  // cleanSlot keeps what makes sense of a stored slot, the rest from fallback. With docked, a slot
+  // may hold any pane (the dock layout says which, as the place comes: app.js's dockedEntry).
+  function cleanSlot(slot, v, fb, docked = false) {
+    const o = v && typeof v === 'object' ? v : {};
+    const ok = typeof o.tab === 'string' && PANE_ID.test(o.tab) && (docked || slotOf(o.tab) === slot);
+    const out = { tab: ok ? o.tab : fb.tab, shown: bool(o.shown, fb.shown) };
+    if (slot === 'bottom') out.h = size(o.h, 80, fb.h); else out.w = slot === 'left' ? size(o.w, 160, fb.w) : size(o.w, 1, fb.w);
+    out.max = o.max === true;
+    return out;
+  }
+
+  // defaultPlace is the slots of a place not left yet: the board with its Agent hidden at the
+  // bottom, a workspace SLOTS, the editor of no workspace SLOTS with its Terminals hidden.
+  function defaultPlace(key) {
+    const p = { left: { ...SLOTS.left }, right: { ...SLOTS.right }, bottom: { ...SLOTS.bottom } };
+    if (key === 'board') p.bottom = { ...p.bottom, tab: 'agent', shown: false };
+    if (key === 'editor') p.bottom = { ...p.bottom, tab: 'terminal', shown: false };
+    return p;
+  }
+
+  const V2_TABS = { editor: ['terminal', 'walkthrough', 'agent', TICKET_TAB, 'rounds', 'prs', 'plan', 'artifacts', 'stacks', 'env'], board: ['agent', 'terminal'] };
+
+  // migratePlace turns a v1/v2 place ({tab, shown, w, max} of the one right panel and its frame)
+  // into slots: a Terminal or Agent tab goes to the bottom, the sidebar's view and width to the
+  // left, a bottom panel left on Find to the left's Find.
+  function migratePlace(v, legacy, oldW) {
+    const f = cleanFrame(v, legacy), w = Number.isFinite(v.w) && v.w > 0 ? v.w : oldW, max = v.max === true;
+    const find = f.bot && f.botTab === 'find';
+    const below = BOTTOM_TABS.includes(v.tab);
+    return {
+      left: { tab: find ? 'find' : f.side || 'project', shown: find || !!f.side, w: f.sideW, max: false },
+      right: below ? { ...SLOTS.right, w } : { tab: v.tab, shown: v.shown, w, max },
+      bottom: below ? { tab: v.tab, shown: v.shown, h: f.botH, max } : { tab: 'terminal', shown: false, h: f.botH, max: false },
+    };
+  }
+
+  // cleanPlaces cleans the stored slots of each place (rp.places) by place ('board', 'ws:<dir>' or
+  // 'editor'), at PLACES_V: {left, right, bottom, at}. Places stored at v1 or v2 migrate
+  // (migratePlace); legacy, given for v1 places, is the frame and width every place had then.
+  function cleanPlaces(stored, legacy = null, { docked = false } = {}) {
     const out = {};
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return out;
     const old = legacy ? cleanFrame(legacy) : FRAME, oldW = legacy && Number.isFinite(legacy.w) ? legacy.w : 0;
     for (const [k, v] of Object.entries(stored)) {
-      if (v && RP_PLACES[k === 'board' ? 'board' : 'editor'].includes(v.tab) && typeof v.shown === 'boolean') {
-        out[k] = { tab: v.tab, shown: v.shown, w: Number.isFinite(v.w) && v.w > 0 ? v.w : oldW, max: v.max === true, at: Number.isFinite(v.at) ? v.at : 0, ...cleanFrame(v, old) };
+      if (!v || typeof v !== 'object') continue;
+      const at = Number.isFinite(v.at) ? v.at : 0, fb = defaultPlace(k);
+      if (v.left || v.right || v.bottom) {
+        out[k] = { left: cleanSlot('left', v.left, fb.left, docked), right: cleanSlot('right', v.right, fb.right, docked), bottom: cleanSlot('bottom', v.bottom, fb.bottom, docked), at };
+      } else if (V2_TABS[k === 'board' ? 'board' : 'editor'].includes(v.tab) && typeof v.shown === 'boolean') {
+        out[k] = { ...migratePlace(v, old, oldW), at };
       }
     }
     return out;
   }
 
-  // placeState is the state the place named key left the right panel and the panes around the editor
-  // in, of places (cleanPlaces). Until it has left them, the board shows its Agent tab hidden, and a
-  // workspace, or the editor of no workspace, the defaults: the Terminal beside it at the default
-  // width, not maximized, and FRAME.
+  // placeState is the slots the place named key left, else its defaults (defaultPlace).
   function placeState(places, key) {
-    if (places[key]) return places[key];
-    if (key === 'board') return { tab: 'agent', shown: false, w: 0, max: false, ...FRAME };
-    return { tab: 'terminal', shown: key !== 'editor', w: 0, max: false, ...FRAME };
+    return places[key] || { ...defaultPlace(key), at: 0 };
   }
 
-  // placeEntry is what the right panel shows as it enters a place ('editor' or 'board'), given how
-  // the place left it (st, {tab, shown}), whether a session showed beside the board already (beside)
-  // and whether the workspace beside the editor has a ticket (ticket): {tab, shown, beside}. The
-  // board offers the Terminal once a session showed there, or when the page left it showing one, as
-  // a reload or a crash does; a tab the place does not offer leaves the panel hidden on the place's
-  // first.
-  function placeEntry(place, st, beside, ticket = false) {
-    const termBeside = place === 'board' && (!!beside || (st.tab === 'terminal' && !!st.shown));
-    const tabs = placeTabs(place, { beside: termBeside, ticket });
-    return tabs.includes(st.tab) ? { tab: st.tab, shown: st.shown, beside: termBeside } : { tab: tabs[0], shown: false, beside: termBeside };
+  // placeEntry is what the slots show as a place ('editor' or 'board') comes, given how it left them
+  // (st) and whether the workspace has a ticket: a right tool the place does not offer leaves the
+  // right slot hidden; the board shows no right slot.
+  function placeEntry(place, st, ticket = false) {
+    const tabs = placeTabs(place, { ticket });
+    const right = tabs.includes(st.right.tab) ? { ...st.right } : { ...st.right, tab: tabs.includes(SLOTS.right.tab) ? SLOTS.right.tab : tabs[0] || st.right.tab, shown: false, max: false };
+    return { left: { ...st.left }, right, bottom: { ...st.bottom } };
   }
+
+  // The slots' sizes. A side slot is never narrower than its minimum, and both together leave the
+  // editor EDITOR_MIN px, the width its toolbars, a diff and the bottom slot's tabs read at:
+  // fitWidths shrinks what is over, first the slot not named by keep (the one being dragged or
+  // opened keeps its width while the other can give). Only a window too narrow for both minimums
+  // takes the editor under it. room is the width the two slots and the editor share; a hidden slot
+  // is 0 wide. The widths asked are kept by the caller, so a wider window gives them back.
+  const SIDE_MIN = 160, RIGHT_MIN = 280, EDITOR_MIN = 480, EDITOR_ROWS = 160, BOTTOM_MIN = 80;
+  // Each slot gives down to the width its panes still read well at (SIDE_EASY) before either goes
+  // to its minimum.
+  const SIDE_FLOOR = { left: SIDE_MIN, right: RIGHT_MIN }, SIDE_EASY = { left: 240, right: 380 };
+  function fitWidths({ room, left = 0, right = 0, keep = '' }) {
+    const cap = Math.max(RIGHT_MIN, Math.round(room * 0.7));
+    const w = { left: left > 0 ? Math.min(cap, Math.max(SIDE_MIN, Math.round(left))) : 0, right: right > 0 ? Math.min(cap, Math.max(RIGHT_MIN, Math.round(right))) : 0 };
+    let over = w.left + w.right - Math.max(0, room - EDITOR_MIN);
+    const order = keep === 'right' ? ['left', 'right'] : ['right', 'left'];
+    for (const floor of [SIDE_EASY, SIDE_FLOOR]) {
+      for (const slot of order) {
+        if (over <= 0 || w[slot] <= floor[slot]) continue;
+        const cut = Math.min(over, w[slot] - floor[slot]);
+        w[slot] -= cut;
+        over -= cut;
+      }
+    }
+    return w;
+  }
+
+  // squeezed says whether fitting takes more than a fifth of the width asked of the side slots: the
+  // point where the workspace Tree folds to its rail before the panes give more (app.js fitTree).
+  const SQUEEZE = 0.8;
+  function squeezed({ room, left = 0, right = 0 }) {
+    const asked = fitWidths({ room: Infinity, left, right }), got = fitWidths({ room, left, right });
+    return got.left + got.right < (asked.left + asked.right) * SQUEEZE;
+  }
+
+  // rightDefault is the right slot's width until the user drags it: wide enough for the Ticket, QA
+  // and Rounds panes on a desktop window, narrower on a laptop's.
+  const rightDefault = winW => Math.round(Math.max(380, Math.min(600, winW * 0.38)));
+
+  // fitBottom keeps the bottom slot between BOTTOM_MIN and what leaves the editor EDITOR_ROWS px of
+  // the rows they share.
+  const fitBottom = (h, rows) => Math.round(Math.max(BOTTOM_MIN, Math.min(rows - EDITOR_ROWS, h)));
 
   // walkTitle is the right strip's Walkthrough button's title: with a walkthrough loaded (app.js's
   // S.tour), its title and the step shown, "Walkthrough: How a request is handled · 3/7", else the
@@ -359,8 +439,39 @@ const apputil = (() => {
     return best;
   }
 
-  return { appKey, linkRanges, eolLabel, indentLabel, enclosing, crumbLabel, MD_MODE_IDS, mdModeList, mdModeKey, mdModeOf, mdStep, mdAsideMode, mdScrolls, mdAlign, mdTrim, mdBlocksOf,
-    scrollLine, scrollMap, mermaidCopy, codeHTML, markHTML, ownLink, reloadLink, RP_PLACES, TICKET_TAB, placeTabs, FRAME, SIDE_VIEWS, BOTTOM_KEPT, cleanFrame, cleanPlaces, placeState, placeEntry, walkTitle, structureBest };
+  // sharedBranch is the branch the Files tree names once, on its root row, from the root's entries:
+  // with two or more repos (folders that carry a branch) on one branch, and no branch of the root's
+  // own (rootBranch), {branch} is theirs and except (the repos that keep their own badge) is empty;
+  // a repo on another branch keeps its badge, the most repos' branch is hoisted when it is held by
+  // more than half of them; else nothing is hoisted and every repo keeps its badge.
+  function sharedBranch(entries, rootBranch = '') {
+    const repos = (Array.isArray(entries) ? entries : []).filter(e => e && e.dir && e.branch);
+    const all = repos.map(e => e.name);
+    if (rootBranch || repos.length < 2) return { branch: '', except: all };
+    const counts = new Map();
+    for (const e of repos) counts.set(e.branch, (counts.get(e.branch) || 0) + 1);
+    const [branch, n] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    if (n * 2 <= repos.length) return { branch: '', except: all };
+    return { branch, except: repos.filter(e => e.branch !== branch).map(e => e.name) };
+  }
+
+  // changeTitle is what a tree row's change colour means (changeClass's class), its tooltip: '' for
+  // none.
+  const CHANGE_TITLES = { 'chg-M': 'Modified, not reviewed yet', 'chg-A': 'Added, not reviewed yet', 'chg-done': 'Changed, reviewed' };
+  const changeTitle = cls => CHANGE_TITLES[cls] || '';
+  // changeMark is the one-letter mark a tree row of a changed file carries (a Changes row's letter):
+  // its status, or a tick once reviewed whole.
+  const changeMark = cls => (cls === 'chg-done' ? '✓' : (/^chg-([A-Z])$/.exec(cls || '') || [])[1] || '');
+
+  // indexedOnly reports whether a status poll's new tree version (st, after prev, the version kept
+  // being was) is only the project's first index finishing, which bumps it once: the changes read
+  // by the switch stand then, unless they came back while it indexed (perf-r21 item 9).
+  function indexedOnly(prev, st, was, changes) {
+    return !!prev && !!st && !!prev.index && prev.index !== 'ready' && st.index === 'ready' && st.version === was + 1 && !!changes && !changes.indexing;
+  }
+
+  return { sharedBranch, changeTitle, changeMark, appKey, linkRanges, eolLabel, indentLabel, enclosing, crumbLabel, MD_MODE_IDS, MD_SPLIT_MIN, mdModeList, mdModeKey, mdModeOf, mdStep, mdAsideMode, mdScrolls, mdAlign, mdTrim, mdBlocksOf,
+    scrollLine, scrollMap, mermaidCopy, codeHTML, markHTML, ownLink, reloadLink, RP_PLACES, TICKET_TAB, LEFT_TABS, BOTTOM_TABS, PLACES_V, SLOTS, slotOf, placeTabs, FRAME, SIDE_VIEWS, BOTTOM_KEPT, cleanFrame, cleanPlaces, defaultPlace, placeState, placeEntry, fitWidths, squeezed, fitBottom, rightDefault, SIDE_MIN, RIGHT_MIN, EDITOR_MIN, walkTitle, structureBest, indexedOnly };
 })();
 
 if (typeof module !== 'undefined') module.exports = apputil;

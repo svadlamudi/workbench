@@ -5,6 +5,8 @@
      stack over (#below), and the keys that reach the page after it, as app.js's window key handler
      sees them, kept in REACHED. confirmcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>.hidden { display: none !important; }</style>
 </head><body>
 <button id="opener">Delete…</button><input id="field" aria-label="A field outside">
@@ -23,6 +25,8 @@ window.CB = {
 };
 </script>
 <!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/profile.js"></script>
 <script>
 function read(rel) {
@@ -34,6 +38,10 @@ function read(rel) {
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
+<script src="../../web/icons.js"></script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="modalanatomy.js"></script>
 <script src="../../web/confirm.js"></script>
 <script>
 // REACHED keeps the keys that reach the page after confirm.js, as app.js's window key handler and a

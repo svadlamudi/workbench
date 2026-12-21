@@ -18,6 +18,8 @@
   const FRESH = 5000;        // ms a read stays fresh for a workspace shown again
 
   const svg = (d, w = 13) => `<svg viewBox="0 0 16 16" width="${w}" height="${w}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  // The one name of the act that copies a login's password and opens its page: the card, the pane and the menu.
+  const LOGIN_OPEN = 'Open login';
   const ICON = {
     refresh: svg('<path d="M13 8a5 5 0 11-1.6-3.7M13 2.8v2.6h-2.6"/>', 14),
     open: svg('<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v4H2.5V4h4"/>', 12),
@@ -38,7 +40,9 @@
 
   const has = (o, f) => !!o && typeof o[f] === 'function';
   const h = v => esc(String(v == null ? '' : v));
-  const shown = () => open && !!CB.rp && CB.rp.place() === 'editor' && CB.rp.visible() && CB.rp.active() === TAB;
+  // inSlot says whether the pane is the one its own slot shows, wherever it is docked (right, bottom or left).
+  const inSlot = id => { const slot = (CB.dock && typeof CB.dock.slotOf === 'function' && CB.dock.slotOf(id)) || 'right'; return CB.panes && typeof CB.panes.visible === 'function' ? CB.panes.visible(slot) && CB.panes.active(slot) === id : CB.rp.visible() && CB.rp.active() === id; };
+  const shown = () => open && !!CB.rp && CB.rp.place() === 'editor' && inSlot(TAB);
   const here = () => U.workspaceOf(CB.ws && CB.ws.active());
   const readOf = ws => {
     if (!reads.has(ws)) reads.set(ws, { data: null, err: '', at: 0, ask: null });
@@ -69,6 +73,7 @@
     const r = readOf(ws);
     if (r.ask) return r.ask;
     if (r.at && Date.now() - r.at < maxAge) return Promise.resolve(r.data);
+    if (!r.at) r.asked = r.asked || Date.now();
     r.ask = request('GET', 'envs?' + new URLSearchParams({ workspace: ws })).then(res => {
       r.ask = null;
       r.at = Date.now();
@@ -104,8 +109,12 @@
     c.ask = request('GET', 'envs/creds?' + new URLSearchParams({ workspace: ws, name })).then(res => {
       c.ask = null;
       c.at = Date.now();
-      if (res.ok && res.json) { c.data = res.json; c.err = ''; } else { c.data = null; c.err = (res.json && res.json.error) || res.text || 'no answer'; }
+      if (res.ok && res.json) { c.data = res.json; c.err = ''; } else {
+        c.err = (res.json && res.json.error) || res.text || 'no answer';
+        if (!P.unreached({ message: c.err })) c.data = null; // out of reach, what was read stays
+      }
       if (shown() && here() === ws) render();
+      CB.emit('env-creds', { workspace: ws, name });
     });
   }
   const credsOf = (ws, name) => creds.get(ws + '#' + name) || { data: null, err: '', at: 0, ask: null };
@@ -143,8 +152,8 @@
   const openIcon = (url, what) => `<a class="ev-icon" href="${h(url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(what)}">${ICON.open}</a>`;
   const affixed = r => (r.pre ? `<span class="ev-aff">${h(r.pre)}</span>` : '') + `<span class="ev-mid">${h(r.mid)}</span>` + (r.suf ? `<span class="ev-aff">${h(r.suf)}</span>` : '');
 
-  function cardHTML(c, i) {
-    const by = c.source === U.SOURCE_LEDGER ? 'From the ticket tool' : `Set${c.by ? ' by ' + c.by : ''}${c.updated ? ', ' + c.updated : ''}${c.alsoLedger ? ', over the ticket tool\'s' : ''}`;
+  function cardHTML(c, i, ws = here()) {
+    const by = c.source === U.SOURCE_LEDGER ? 'From the ticket tool' : `Set${c.by ? ' by ' + c.by : ''}${c.updated ? ', ' + c.updated : ''}${c.alsoLedger ? ', in place of the ticket tool\'s values' : ''}`;
     const kind = c.kind && !c.title.toLowerCase().startsWith(c.kind) ? `<span class="ev-kind">${h(c.kind)}</span>` : '';
     const head = `<div class="ev-card-head">` +
       `<span class="ev-dot" data-tone="${h(c.tone)}"></span>` +
@@ -158,12 +167,15 @@
     const links = linkRows.length ? section('Links', linkRows.join('')) : '';
 
     const parts = U.cardSections(c.fields, c.commands);
-    const rowCmd = m => `<button class="ev-act" data-act="type-cmd" data-i="${i}" data-j="${m.j}" title="Type ${h(m.cmd)} into a new terminal of this workspace (not run: press Enter there)">${ICON.term}${h(m.label)}</button>`;
+    // a row's own commands (SSH to a host): one quiet icon at the row's end, named by its row
+    const rowCmd = (m, r) => `<button class="ev-icon ev-rowcmd" data-act="type-cmd" data-i="${i}" data-j="${m.j}" aria-label="${h(m.label)} ${h(r.label)}" ` +
+      `title="${h(m.label)} ${h(r.label)}: types ${h(m.cmd)} into a new terminal of this workspace (not run: press Enter there)">${ICON.term}</button>`;
     const fields = parts.fields.map(sec => section(sec.title,
-      sec.rows.map(r => row(r.label, val('copy-field', i, r.j, affixed(r), `Copy ${r.value}`) + (r.cmds || []).map(rowCmd).join(''))).join(''), { count: sec.rows.length })).join('');
+      sec.rows.map(r => row(r.label, val('copy-field', i, r.j, affixed(r), `Copy ${r.value}`) + (r.cmds || []).map(m => rowCmd(m, r)).join(''))).join(''),
+      { count: sec.rows.length, extra: sec.rows.some(r => (r.cmds || []).length) ? `<span class="ev-hint">${h([...new Set(sec.rows.flatMap(r => (r.cmds || []).map(m => m.label)))].join(', '))} from each row</span>` : '' })).join('');
 
     const deps = c.deployed.length ? section('Deployed', c.deployed.map(d => row(d.app,
-      `<span class="ev-dep${d.here ? '' : ' gone'}">${d.commit ? `<code class="ev-commit">${h(d.commit)}</code>` : ''}${d.ref ? `<span class="ev-ref">${h(d.ref)}</span>` : ''}</span>` +
+      `<span class="ev-dep${d.here ? '' : ' gone'}">${d.commit ? `<code class="ev-commit" title="${h(d.commit)}">${h(d.build.text)}</code>` : ''}${d.ref ? `<span class="ev-ref">${h(d.ref)}</span>` : ''}</span>` +
       (d.when ? `<span class="ev-when" title="${h(d.at)}">${h(d.when)}</span>` : ''))).join(''), { count: c.deployed.length }) : '';
 
     const termIcon = j => `<button class="ev-icon" data-act="type-cmd" data-i="${i}" data-j="${j}" title="Type it into a new terminal of this workspace (not run: press Enter there)">${ICON.term}</button>`;
@@ -172,15 +184,15 @@
 
     const note = c.note ? `<section class="ev-sec ev-note">${markdown(c.note)}</section>` : '';
     const foot = `<div class="ev-foot"><span class="ev-by">${h(by)}</span>` +
-      (c.source === U.SOURCE_SET ? `<button class="ev-remove" data-act="remove" data-i="${i}" title="Remove this env from the workspace; the skill may set it again">Remove</button>` : '') + `</div>`;
-    return `<div class="ev-card" data-tone="${h(c.tone)}">${head}<div class="ev-body">${links}${loginsHTML(c, i)}${fields}${deps}${cmds}${note}${foot}</div></div>`;
+      (c.source === U.SOURCE_SET ? `<button type="button" class="ev-remove" data-act="remove" data-i="${i}" title="Remove this env from the workspace; the skill may set it again">Remove</button>` : '') + `</div>`;
+    return `<div class="ev-card" data-tone="${h(c.tone)}">${head}<div class="ev-body">${links}${loginsHTML(c, i, ws)}${fields}${deps}${cmds}${note}${foot}</div></div>`;
   }
 
   // loginsHTML is a card's Logins section: each login's label, its user to copy, its password masked
-  // (revealed while asked) to copy, and Sign in, which copies the password and opens its page.
-  function loginsHTML(c, i) {
+  // (revealed while asked) to copy, and Open login, which copies the password and opens its page.
+  function loginsHTML(c, i, ws = here()) {
     if (!c.credsFile) return '';
-    const ws = here(), cr = credsOf(ws, c.name);
+    const cr = credsOf(ws, c.name);
     loadCreds(ws, c.name);
     const v = U.loginsView(cr.data, c.url);
     let body;
@@ -195,34 +207,223 @@
           val('copy-user', i, j, h(l.user), 'Copy the user', 'ev-user') +
           val('copy-pass', i, j, h(pw), 'Copy the password', 'ev-pw' + (on ? ' on' : '')) +
           `<button class="ev-icon" data-act="reveal" data-i="${i}" data-j="${j}" title="${on ? 'Hide' : 'Show'} the password" aria-pressed="${on}">${on ? ICON.eyeOff : ICON.eye}</button>` +
-          (l.url ? `<button class="ev-signin" data-act="sign-in" data-i="${i}" data-j="${j}" title="Copy the password and open ${h(l.url)}">${ICON.open}Sign in</button>` : '') +
+          (l.url ? `<button class="ev-signin" data-act="sign-in" data-i="${i}" data-j="${j}" title="Copies the password first, then opens ${h(l.url)}">${ICON.open}${LOGIN_OPEN}</button>` : '') +
           `</div>`;
       }).join('');
     }
-    return section('Logins', body, { count: v.logins.length, extra: cr.ask ? '<span class="spin"></span>' : '', cls: 'ev-logins' });
+    return section('Logins', body, { count: v.logins.length, extra: cr.ask ? '<span class="ld-spin"></span>' : '', cls: 'ev-logins' });
   }
 
+  // ---- the pane (D39): one environment per tab, in the shared pane anatomy (paneutil.js, pane.js)
+
+  const P = paneutil;
+  const OPEN_KEY = 'cb.env.pane.open'; // the fold lines left open (Details, Commands), kept between visits
+  const unfolded = (() => { try { const v = JSON.parse(localStorage.getItem(OPEN_KEY)); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
+  const picked = new Map(); // workspace → the name of the env its tab shows
+  const root = () => pane.querySelector(':scope > .pa');
+
+  // kvRow is a key and value row that takes the focus (J / K), copies on a click or Enter and has a
+  // menu: kind names what it is (link, login, dep, field, cmd), j its place among the card's.
+  const kvRow = (kind, j, k, v, opts = {}) => P.kv(k, v, opts).replace('<div class="pa-kv"', `<div class="pa-kv en-row" tabindex="-1" data-row="${kind}" data-j="${j}"`);
+  // paneVal is a login's value to copy by clicking it: its text, then the copy mark, always shown,
+  // which a copy turns into a check for a moment.
+  const paneVal = (act, inner, title, cls) => `<button class="ev-val en-val ${cls}" data-pa="${act}" title="${h(title)}"><span class="ev-v">${inner}</span><span class="ev-cp">${ICON.copy}${ICON.check}</span></button>`;
+  // addrVal is a login's address: one line, cut in its middle where the row is short (fitAddrs), all
+  // of it in the tooltip and to a screen reader; the button copies all of it.
+  const addrVal = user => `<button class="ev-val en-val ev-user" data-pa="copy-user" title="${h(user)} · Copy the user" aria-label="Copy the user ${h(user)}"><span class="ev-v en-addr" data-addr="${h(user)}">${h(user)}</span><span class="ev-cp">${ICON.copy}${ICON.check}</span></button>`;
+  const monoV = (text, title) => `<span class="en-v" title="${h(title || text)}">${text}</span>`;
+  const sec = (id, label, n, rows) => `<section class="en-sec" data-sec="${id}">${P.sectionHead(label, n)}${rows}</section>`;
+
+  function linksHTML(c) {
+    const rows = U.linkRows(c);
+    if (!rows.length) return '';
+    return sec('links', 'Links', rows.length, rows.map(l => kvRow('link', l.j, l.label, monoV(h(l.text), l.url), { mono: true,
+      action: `<a class="pa-ib" href="${h(l.url)}" target="_blank" rel="noopener noreferrer" title="Open ${h(l.url)}" aria-label="Open ${h(l.label)}">${P.ic('ext', 12)}</a>` })).join(''));
+  }
+
+  // paneLogins is the Logins section: each login's role and user, a copy icon whose menu copies the
+  // user or the password (never drawn), and a grey Open login, which copies the password and opens its page.
+  function paneLogins(c, ws) {
+    if (!c.credsFile) return '';
+    const cr = credsOf(ws, c.name);
+    loadCreds(ws, c.name);
+    const v = U.loginsView(cr.data, c.url);
+    // with Workbench out of reach the pane says so once, in its own block: the logins keep what was
+    // read, or say nothing
+    const down = !!cr.err && P.unreached({ message: cr.err }) && P.unreached({ message: readOf(ws).err });
+    let body;
+    if (down && !cr.data) return '';
+    if (cr.err && !down) body = P.unreached({ message: cr.err }) ? P.unreachable().replace('data-pa="retry"', 'data-pa="creds"') : P.err({ title: 'Cannot read the logins', why: cr.err, actions: P.btn('Try again', { act: 'creds' }) });
+    else if (v.missing) body = `<p class="tnote en-pad">Not fetched yet: its tool writes them to ${h(v.file)}${c.commands.some(m => /login|cred/i.test(m.label)) ? ' (see Commands)' : ''}.</p>`;
+    else if (!cr.at) body = P.skeleton(2);
+    else if (!v.logins.length) body = `<p class="tnote en-pad">${h(v.file)} holds no logins.</p>`;
+    else body = v.logins.map((l, j) => {
+      const on = revealed.has(`${ws}#${c.name}#${j}`), pw = on ? ((cr.data.logins[j] || {}).password || '') : U.MASK;
+      return `<div class="pa-kv en-row en-login" tabindex="-1" data-row="login" data-j="${j}"><span class="k" title="${h(l.label)}">${h(l.label)}</span>`
+        + addrVal(l.user) + paneVal('copy-pass', h(pw), 'Copy the password', 'ev-pw' + (on ? ' on' : ''))
+        + `<span class="a"><button class="pa-ib" data-pa="reveal" title="${on ? 'Hide' : 'Show'} the password" aria-label="${on ? 'Hide' : 'Show'} the password" aria-pressed="${on}">${on ? ICON.eyeOff : ICON.eye}</button>`
+        + `${l.url ? P.btn(LOGIN_OPEN, { act: 'sign-in', tip: `Copies the password first, then opens ${l.url}` }) : ''}</span></div>`;
+    }).join('');
+    return sec('logins', 'Logins', v.logins.length || '', body);
+  }
+
+  function deployedHTML(c) {
+    if (!c.deployed.length) return '';
+    return sec('deployed', 'Deployed', c.deployed.length, c.deployed.map((d, j) => kvRow('dep', j, d.app,
+      `<span class="en-v${d.here ? '' : ' gone'}" title="${h([d.commit, d.ref].filter(Boolean).join(' · '))}">${h([d.commit, d.ref].filter(Boolean).join(' · '))}</span>`,
+      { mono: true, action: d.at ? P.age(P.when(d.at), { tip: P.whenTip(d.at) }) : '' })).join(''));
+  }
+
+  const termBtn = (j, label, cmd) => `<button class="pa-ib${label ? ' en-cmd' : ''}" data-pa="type-cmd" data-j="${j}" title="Type ${h(cmd)} into a new terminal of this workspace (not run: press Enter there)" aria-label="Type ${h(label || 'it')} into a new terminal">${ICON.term}${label ? h(label) : ''}</button>`;
+
+  // foldsHTML are the fold lines under the sections: Details (the card's facts, gathered as
+  // envutil.cardSections has them) and Commands, each with how many it holds and the first of them.
+  function foldsHTML(c, cols = false) {
+    const parts = U.cardSections(c.fields, c.commands);
+    const sub = (s, top) => (s.title === top ? '' : P.sectionHead(s.title, s.rows.length));
+    const fields = parts.fields.map(s => sub(s, 'Details') + s.rows.map(r => kvRow('field', r.j, r.label, `<span class="en-v" title="${h(r.value)}">${affixed(r)}</span>`,
+      { mono: true, action: (r.cmds || []).map(m => termBtn(m.j, m.label, m.cmd)).join('') })).join('')).join('');
+    const cmds = parts.commands.map(s => sub(s, 'Commands') + s.rows.map(r => kvRow('cmd', r.j, r.label, `<span class="en-v" title="${h(r.cmd)}">${affixed(r)}</span>`, { mono: true, action: termBtn(r.j, '', r.cmd) })).join('')).join('');
+    return (fields ? P.fold('Details', h(U.foldSummary(parts.fields)), { open: cols || unfolded.has('Details'), body: fields, id: 'Details' }) : '')
+      + (cmds ? P.fold('Commands', h(U.foldSummary(parts.commands)), { open: cols || unfolded.has('Commands'), body: cmds, id: 'Commands' }) : '');
+  }
+
+  // makingHTML is an env being made: what it has so far as rows, the one at work picked, and the
+  // sections still to come as loading lines.
+  function makingHTML(c, steps) {
+    const rows = steps.map(s => P.row({ id: s.id, st: s.state, text: s.label, ev: s.note ? h(s.note) : '', evTone: s.state === 'run' ? 'run' : '', cls: s.state === 'run' ? 'sel' : '', data: { step: s.id } })).join('');
+    const coming = steps.filter(s => s.state !== 'ok' && s.id !== 'env').map(s => `<section class="en-sec">${P.sectionHead(s.label)}${P.skeleton(2)}</section>`).join('');
+    return `<div class="en-steps">${rows}</div>${coming}`;
+  }
+
+  // tier is the pane's pa-scale tier (D43): short and wide lay the sections out as three columns (links
+  // and logins | deployed | commands and details, shown open), narrow and medium as one with the folds.
+  let scaler = null;
+  const tier = () => (scaler ? scaler.tier() : 'narrow');
+
+  function envHTML(c, ws) {
+    const steps = U.steps(c), fail = U.failure(c);
+    const failed = fail ? P.err({ title: fail.title, why: fail.why, actions: P.btn('Read again', { act: 'refresh' }) + (c.source === U.SOURCE_SET ? P.btn('Remove', { act: 'remove', quiet: true }) : '') }) : '';
+    const note = c.note ? `<section class="en-sec en-note">${P.sectionHead('Note')}${markdown(c.note)}</section>` : '';
+    return failed + (steps.length ? makingHTML(c, steps) : '') + `<div class="en-cols"><div class="en-col" data-col="access">${linksHTML(c)}${paneLogins(c, ws)}${note}</div><div class="en-col" data-col="deployed">${deployedHTML(c)}</div><div class="en-col" data-col="more">${foldsHTML(c, P.colsAt(tier()))}</div></div>`
+      + `<p class="tnote en-foot"${c.updatedAt ? ` title="${h(P.whenTip(c.updatedAt))}"` : ''}>${h(U.setBy(c, c.updatedAt ? P.when(c.updatedAt) : ''))}</p>`;
+  }
+
+  const tabsHTML = tabs => '<div class="tp-tabs en-tabs" role="tablist" aria-label="Environments">' + tabs.map(t =>
+    `<button class="tp-tab" role="tab" data-en-tab="${h(t.id)}" aria-selected="${!!t.on}" tabindex="${t.on ? 0 : -1}" data-word="${h(t.count)}" title="${h(t.tip)}">${P.glyph(t.st, '')}<span class="en-tn">${h(t.label)}</span></button>`).join('') + '</div>';
+
+  // downOr is what a call that failed shows: one sentence and Try again when Workbench could not be
+  // reached (the same in every pane, paneutil.unreachable), else what the server said.
+  const downOr = (why, stale, said) => (P.unreached({ message: why }) ? P.unreachable({ stale }).replace('data-pa="retry"', 'data-pa="refresh"') : said());
+  // emptyHTML is the server's own answer of none: one plain sentence (the pane starts no sandbox
+  // itself, so it offers no action).
+  const emptyHTML = () => P.empty({ title: 'No environment yet', rows: [{ icon: 'qa', text: 'It appears when QA starts.' }],
+    foot: 'Its links, logins and deploys land here, one environment per tab.' });
+
   // drawn is the pane's HTML as last drawn: a render that would draw the same leaves the page alone, so
-  // the board's poll every few seconds keeps a hover, a selection and a copy's tick where they are.
-  let cards = [], drawn = '';
+  // the board's poll every few seconds keeps a hover, the focus and a fold where they are.
+  let cards = [], cur = null, drawn = '';
+  // fitAddrs cuts each login address its row cannot hold (envutil.cutAddress), measured in the
+  // address's own font so the "…" sits on the head's last letter; again as the pane is resized.
+  let inkOf = null;
+  const measureIn = font => { inkOf = inkOf || document.createElement('canvas').getContext('2d'); inkOf.font = font; return text => inkOf.measureText(text).width; };
+  const FIT_TRIES = 4;
+  function fitAddrs() {
+    for (const el of pane.querySelectorAll('.en-addr[data-addr]')) {
+      const addr = el.dataset.addr, btn = el.closest('.ev-val');
+      if (el.classList.contains('cut')) { el.classList.remove('cut'); el.textContent = addr; }
+      if (!btn || !btn.clientWidth) continue;
+      const cs = getComputedStyle(btn), room = btn.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (el.getBoundingClientRect().width <= room + 0.5) continue;
+      const fs = getComputedStyle(el), ink = measureIn(`${fs.fontStyle} ${fs.fontWeight} ${fs.fontSize} ${fs.fontFamily}`);
+      for (let i = 0, want = room; i < FIT_TRIES; i++) {
+        const [head, mid, tail] = U.cutAddress(addr, want, ink);
+        if (!mid) break;
+        el.classList.add('cut');
+        el.innerHTML = `<span class="h">${h(head)}</span><span class="m">${h(mid)}</span><span class="t">${h(tail)}</span>`;
+        const over = el.getBoundingClientRect().width - room;
+        if (over <= 0.5) break;
+        want -= over + 1;
+      }
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitAddrs()).observe(pane);
+  window.addEventListener('resize', () => fitAddrs());
+
+  // keepFolds takes how the fold lines are left from the page before a draw replaces them: a fold's
+  // toggle event comes a task after its click, so a draw in between (a refresh, a poll) would lose it
+  function keepFolds() {
+    const ds = [...pane.querySelectorAll('details[data-fold]')];
+    if (!ds.length || P.colsAt(tier())) return;
+    const was = JSON.stringify([...unfolded]);
+    for (const d of ds) { if (d.open) unfolded.add(d.dataset.fold); else unfolded.delete(d.dataset.fold); }
+    if (JSON.stringify([...unfolded]) !== was) try { localStorage.setItem(OPEN_KEY, JSON.stringify([...unfolded])); } catch { /* private mode */ }
+  }
+
+  const foldless = html => html.replace(/(<details class="tp-fold pa-fold") open(?= )/g, '$1');
+
   function render() {
     if (!pane || !shown()) return;
+    keepFolds();
+    if (!scaler && CB.pane && CB.pane.scale) { scaler = CB.pane.scale(pane, () => render()); if (CB.pane.counts) CB.pane.counts(pane); }
     const ws = here(), r = readOf(ws), m = modelOf(ws);
     cards = m.cards;
-    const sum = !cards.length ? '' : [`${cards.length} env${cards.length === 1 ? '' : 's'}`, m.bad ? `${m.bad} in trouble` : '', m.warn ? `${m.warn} to watch` : ''].filter(Boolean).join(' · ');
-    const head = `<div class="ev-head"><span class="ev-htitle">Env</span><span class="ev-sum">${h(sum)}</span>` +
-      (r.ask ? '<span class="spin"></span>' : '') +
-      `<button class="ev-icon" data-act="refresh" title="Read the envs again">${ICON.refresh}</button></div>`;
-    const err = r.err ? `<div class="ev-err">Cannot read the envs: ${h(r.err)}</div>` : '';
-    const body = cards.length ? cards.map(cardHTML).join('')
-      : r.at || r.err ? `<div class="ev-empty"><p>No environment is set for this workspace.</p>` +
-        `<p class="ev-dim">A skill or tool working here sets one with</p><code class="ev-example">${h(U.EXAMPLE)}</code>` +
-        `<p class="ev-dim">and the ticket tool's sandbox and dev env lock show here by themselves.</p></div>`
-      : '<div class="ev-empty"><span class="spin"></span></div>';
-    const html = head + err + `<div class="ev-list">${body}</div>`;
-    if (html === drawn && pane.firstChild) return;
-    drawn = html;
-    pane.innerHTML = html;
+    const t = U.paneTabs(cards, picked.get(ws) || '');
+    cur = cards.find(c => c.name === t.pick) || null;
+    let html;
+    if (!cur) {
+      // empty only once the server answered with none; before any answer the one loading contract
+      const state = P.answerOf({ answered: !!r.at && !r.err, error: r.err ? { message: r.err, name: P.unreached({ message: r.err }) ? 'TypeError' : '' } : null });
+      const w = state === 'loading' && ws ? CB.pane.waiting(`env ${ws}`, render) : null;
+      if (!w) CB.pane.answered(`env ${ws}`);
+      html = (r.err ? downOr(r.err, false, () => P.err({ title: 'Cannot read the environments', why: r.err, actions: P.btn('Try again', { act: 'refresh' }) })) : '')
+        + `<div class="tp-body" tabindex="-1">${state === 'empty' ? emptyHTML() : w ? P.loading({ rows: 4, waited: w.waited() }) : ''}</div>`;
+    } else {
+      CB.pane.answered(`env ${ws}`);
+      const hs = U.headState(cur), steps = U.steps(cur);
+      // one env: the head names it; more: the tabs are the head, each with its state and when it goes
+      // a tab is the env's name and its state's dot; the state in words and when it goes is one line under them
+      html = (t.tabs.length > 1 ? tabsHTML(t.tabs) + `<div class="pa-meta en-st" data-tone="${h(hs.tone)}"><span>${h((t.tabs.find(x => x.on) || {}).count || hs.status)}</span></div>`
+        : P.head({ key: hs.key, ui: true, chip: hs.chip, status: hs.status, tone: hs.tone, tip: cur.name, right: P.age(cur.expires || !cur.updatedAt ? hs.right : P.when(cur.updatedAt), { stale: false, tip: cur.expires || !cur.updatedAt ? hs.rightTip : P.whenTip(cur.updatedAt) }).replace('class="pa-age"', `class="pa-age${hs.stale ? ' stale' : ''}"`) }))
+        + (steps.length ? `<div class="pa-meta">${P.seg(steps.map(s => ({ id: s.id, state: s.state, tip: s.label })))}</div>` : '')
+        + (r.err ? downOr(r.err, true, () => P.err({ title: 'Cannot read the environments again', why: r.err, actions: P.btn('Try again', { act: 'refresh' }) })) : '')
+        + `<div class="tp-body" tabindex="-1">${envHTML(cur, ws)}</div>`;
+    }
+    html = `<div class="tp pa en" data-tier="${tier()}"${cur ? ` data-tone="${h(cur.tone)}" data-env="${h(cur.name)}"` : ''}>${html}</div>`;
+    // a draw that differs from the last only in which folds are open (keepFolds read them off the
+    // page) leaves the nodes alone
+    if (html !== drawn && pane.firstChild && foldless(html) === foldless(drawn)) drawn = html;
+    if (html !== drawn || !pane.firstChild) {
+      const at = document.activeElement, row = at && pane.contains(at) ? at.closest('.en-row, .pa-row') : null;
+      const key = row ? (row.matches('.en-row') ? `.en-row[data-row="${row.dataset.row}"][data-j="${row.dataset.j}"]` : `.pa-row[data-step="${row.dataset.step}"] .tp-cr`) : '';
+      const top = (pane.querySelector('.tp-body') || {}).scrollTop || 0, had = at && pane.contains(at);
+      drawn = html;
+      pane.innerHTML = html;
+      // the label column fits its longest label (to 200px), so no label is cut while there is room:
+      // measured in the label's font from its text, so a label in a closed fold counts too
+      const ks = [...pane.querySelectorAll('.en-row .k')], root = pane.firstElementChild;
+      if (root && ks.length) {
+        const cs = getComputedStyle(ks.find(k => k.offsetParent) || ks[0]);
+        root.style.setProperty('--en-k', `${U.labelWidth(ks.map(k => k.textContent), measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`))}px`);
+      }
+      const body = pane.querySelector('.tp-body');
+      if (body) body.scrollTop = top;
+      fitAddrs();
+      const to = key && pane.querySelector(key);
+      if (to) to.focus({ preventScroll: true }); else if (had) pane.focus({ preventScroll: true });
+    }
+    if (CB.pane) CB.pane.busy(root(), !!r.ask);
+  }
+
+  // showTab shows another env's tab of the workspace shown.
+  function showTab(name) {
+    const ws = here();
+    if (!ws || !cards.some(c => c.name === name)) return false;
+    picked.set(ws, name);
+    render();
+    const tab = pane.querySelector('.tp-tab[aria-selected="true"]');
+    if (tab && pane.contains(document.activeElement)) tab.focus({ preventScroll: true });
+    return true;
   }
 
   // ---- acting
@@ -235,49 +436,68 @@
     : navigator.clipboard ? navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`), () => toast(`Could not copy ${what}`)) : toast(`Could not copy ${what}`));
 
   // loginOf is login j of card c as the logins read hold it, password included.
-  const loginOf = (c, j) => { const cr = c && credsOf(here(), c.name); return (cr && cr.data && (cr.data.logins || [])[j]) || null; };
+  const loginOf = (c, j, ws = here()) => { const cr = c && credsOf(ws, c.name); return (cr && cr.data && (cr.data.logins || [])[j]) || null; };
 
   // typeCmd types cmd into a new shell of the workspace, without Enter: the person reads it and runs it.
-  async function typeCmd(cmd) {
+  async function typeCmd(cmd, ws = here()) {
+    if (ws && ws !== here() && CB.inventory && has(CB.inventory, 'activate')) CB.inventory.activate(ws);
     if (!CB.term || !has(CB.term, 'newSession')) { copy(cmd, 'the command'); return; }
     const name = await CB.term.newSession('shell');
     if (!name) return;
     setTimeout(() => CB.term.input(name, cmd.replace(/[\r\n]+/g, ' ')), 400);
   }
 
-  async function remove(c) {
-    const ws = here();
-    const ok = CB.confirm ? await CB.confirm({ title: `Remove ${c.title}?`, text: 'It goes from this workspace\'s Env tab. The environment itself is not touched, and the skill that set it may set it again.', ok: 'Remove', danger: true }) : true;
-    if (!ok) return;
+  // RESTORED are the fields of an env that POST /api/envs/set takes to put a removed card back.
+  const RESTORED = ['kind', 'title', 'status', 'tone', 'url', 'expires', 'note', 'links', 'fields', 'commands', 'deployed', 'credsFile', 'author'];
+
+  // remove takes a card off the workspace's Env tab at once, with no question first: it can be undone,
+  // as the environment itself is not touched and the card is only what its skill set. Its toast offers
+  // Undo, which sets the env again as it was read (POST /api/envs/set, replace), its logins file's
+  // path with it.
+  async function remove(c, ws = here(), after = track) {
+    const was = ((readOf(ws).data || {}).envs || []).find(e => e && e.name === c.name) || null;
     const res = await request('POST', 'envs/remove', { workspace: ws, name: c.name });
     if (!res.ok) { toast(`Cannot remove ${c.title}: ${(res.json && res.json.error) || res.text}`); return; }
-    const r = readOf(ws);
-    r.data = { ...(r.data || {}), envs: (res.json && res.json.envs) || [] };
-    r.at = Date.now();
-    track();
+    const took = envs => {
+      const r = readOf(ws);
+      r.data = { ...(r.data || {}), envs: envs || [] };
+      r.at = Date.now();
+      after();
+    };
+    took(res.json && res.json.envs);
+    CB.emit('env-removed', { workspace: ws, name: c.name });
+    const undo = async () => {
+      const env = { name: c.name, replace: true };
+      for (const k of RESTORED) if (was[k] != null && was[k] !== '' && !(Array.isArray(was[k]) && !was[k].length)) env[k] = was[k];
+      const back = await request('POST', 'envs/set', { workspace: ws, env });
+      if (!back.ok) { toast(`Cannot put ${c.title} back: ${(back.json && back.json.error) || back.text}`); return; }
+      took(back.json && back.json.envs);
+    };
+    const said = `Removed ${c.title} from the Env tab`;
+    if (was && typeof toastAction === 'function') toastAction(said, 'Undo', undo, 8000); else toast(said);
   }
 
   // flash marks b copied for a moment: its copy mark turns into a tick.
   function flash(b) {
     b.classList.add('copied');
-    setTimeout(() => b.classList.remove('copied'), 1200);
+    setTimeout(() => b.classList.remove('copied'), 1500);
   }
 
-  pane.addEventListener('click', e => {
-    const b = e.target.closest('[data-act]');
-    if (!b) return;
+  // act runs a card's control b among the cards of workspace ws, rerender drawing them again: the pane's
+  // own cards, or the Environments tab's drawer.
+  function act(b, cards, ws, rerender) {
     const c = cards[+b.dataset.i];
     if (b.classList.contains('ev-val')) flash(b);
     switch (b.dataset.act) {
-      case 'fold': { const t = b.dataset.sec; if (folded.has(t)) folded.delete(t); else folded.add(t); saveFolds(); render(); break; }
-      case 'refresh': { const ws = here(); load(ws); for (const x of cards) if (x.credsFile) loadCreds(ws, x.name, true); break; }
+      case 'fold': { const t = b.dataset.sec; if (folded.has(t)) folded.delete(t); else folded.add(t); saveFolds(); rerender(); break; }
+      case 'refresh': { load(ws); for (const x of cards) if (x.credsFile) loadCreds(ws, x.name, true); break; }
       case 'copy-url': if (c) copy(c.url, 'the URL'); break;
       case 'copy-link': { const l = c && c.links[+b.dataset.j]; if (l) copy(l.url, 'the URL'); break; }
-      case 'copy-user': { const l = loginOf(c, +b.dataset.j); if (l) copy(l.user, `the ${l.label || 'login'} user`); break; }
-      case 'copy-pass': { const l = loginOf(c, +b.dataset.j); if (l) copySecret(l.password, `the ${l.label || 'login'} password`); break; }
-      case 'reveal': { const k = `${here()}#${c.name}#${b.dataset.j}`; if (revealed.has(k)) revealed.delete(k); else revealed.add(k); render(); break; }
+      case 'copy-user': { const l = loginOf(c, +b.dataset.j, ws); if (l) copy(l.user, `the ${l.label || 'login'} user`); break; }
+      case 'copy-pass': { const l = loginOf(c, +b.dataset.j, ws); if (l) copySecret(l.password, `the ${l.label || 'login'} password`); break; }
+      case 'reveal': { const k = `${ws}#${c.name}#${b.dataset.j}`; if (revealed.has(k)) revealed.delete(k); else revealed.add(k); rerender(); break; }
       case 'sign-in': {
-        const l = loginOf(c, +b.dataset.j), url = l && (U.safeURL(l.url) || c.url);
+        const l = loginOf(c, +b.dataset.j, ws), url = l && (U.safeURL(l.url) || c.url);
         if (!l || !url) break;
         copySecret(l.password, `the ${l.label || 'login'} password`);
         window.open(url, '_blank', 'noopener,noreferrer');
@@ -285,9 +505,107 @@
       }
       case 'copy-field': { const f = c && c.fields[+b.dataset.j]; if (f) copy(f.value, f.label); break; }
       case 'copy-cmd': { const m = c && c.commands[+b.dataset.j]; if (m) copy(m.cmd, 'the command'); break; }
-      case 'type-cmd': { const m = c && c.commands[+b.dataset.j]; if (m) typeCmd(m.cmd); break; }
-      case 'remove': if (c) remove(c); break;
+      case 'type-cmd': { const m = c && c.commands[+b.dataset.j]; if (m) typeCmd(m.cmd, ws); break; }
+      case 'remove': if (c) remove(c, ws, () => { track(); rerender(); }); break;
     }
+  }
+
+  // ---- the pane's rows: one behaviour per gesture (Rule 0.7)
+
+  const refresh = () => { const ws = here(); if (!ws) return; load(ws); for (const x of cards) if (x.credsFile) loadCreds(ws, x.name, true); };
+  const signIn = (c, j, ws = here()) => {
+    const l = loginOf(c, j, ws), url = l && (U.safeURL(l.url) || c.url);
+    if (!l || !url) return;
+    copySecret(l.password, `the ${l.label || 'login'} password`);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+  // toggleReveal shows or masks login j's password in the pane, the eye keeping the focus.
+  function toggleReveal(c, j, ws = here()) {
+    const k = `${ws}#${c.name}#${j}`;
+    if (revealed.has(k)) revealed.delete(k); else revealed.add(k);
+    drawn = '';
+    render();
+    const eye = pane.querySelector(`.en-login[data-j="${j}"] [data-pa="reveal"]`);
+    if (eye) eye.focus({ preventScroll: true });
+  }
+  const item = (label, action, title = '') => ({ html: `<span class="mcheck"></span><span>${h(label)}</span>`, title, action });
+
+  // rowItems are a row's actions, its first the one a click or Enter runs: the same list its ⋯ (the
+  // copy icon of a login) and a right click show.
+  function rowItems(el) {
+    const c = cur, ws = here(), j = +el.dataset.j;
+    if (!c) return [];
+    switch (el.dataset.row) {
+      case 'link': { const l = U.linkRows(c).find(x => x.j === j); return l ? [item('Copy URL', () => copy(l.url, 'the URL'), l.url), item('Open', () => window.open(l.url, '_blank', 'noopener,noreferrer'), `Open ${l.url}`)] : []; }
+      case 'login': {
+        const l = loginOf(c, j, ws), v = U.loginsView(credsOf(ws, c.name).data, c.url).logins[j];
+        if (!l) return [];
+        return [item('Copy email', () => copy(l.user, `the ${l.label || 'login'} user`)), item('Copy password', () => copySecret(l.password, `the ${l.label || 'login'} password`)),
+          item(revealed.has(`${ws}#${c.name}#${j}`) ? 'Hide password' : 'Show password', () => toggleReveal(c, j, ws)),
+          ...(v && v.url ? [item(LOGIN_OPEN, () => signIn(c, j, ws), `Copies the password first, then opens ${v.url}`)] : [])];
+      }
+      case 'dep': { const d = c.deployed[j]; return d && d.commit ? [item('Copy commit', () => copy(d.commit, 'the commit'))] : []; }
+      case 'field': {
+        const f = c.fields[j];
+        if (!f) return [];
+        const row = U.cardSections(c.fields, c.commands).fields.flatMap(x => x.rows).find(r => r.j === j);
+        return [item(`Copy ${f.label}`, () => copy(f.value, f.label)), ...((row && row.cmds) || []).map(m => item(`Type ${m.label} into a terminal`, () => typeCmd(m.cmd, ws), m.cmd))];
+      }
+      case 'cmd': { const m = c.commands[j]; return m ? [item('Copy command', () => copy(m.cmd, 'the command'), m.cmd), item('Type into a new terminal', () => typeCmd(m.cmd, ws), 'Not run: press Enter there')] : []; }
+    }
+    return [];
+  }
+
+  function flashRow(el) {
+    el.classList.add('copied');
+    setTimeout(() => el.classList.remove('copied'), 1200);
+  }
+
+  if (CB.pane) CB.pane.rows(pane, {
+    row: '.en-row:not(details:not([open]) .en-row), .en-steps .pa-row', // a closed fold's rows are laid out (content-visibility) but not shown
+    open: el => { if (!el.matches('.en-row')) return; const first = rowItems(el)[0]; if (first) { first.action(); flashRow(el); } },
+    close: () => { const at = document.activeElement; if (at && pane.contains(at) && at !== pane && at.closest('.en-row, .pa-row')) { pane.focus({ preventScroll: true }); return true; } return false; },
+    menu: el => (el.matches('.en-row') ? rowItems(el) : []),
+    action: el => { if (el.dataset.row !== 'login' || !cur) return false; signIn(cur, +el.dataset.j); return true; },
+    tab: dir => { const t = U.paneTabs(cards, cur ? cur.name : ''); return t.tabs.length > 1 && showTab(P.tabStep(t.tabs.map(x => x.id), t.pick, dir)); },
+  });
+
+  pane.addEventListener('click', e => {
+    const tab = e.target.closest('[data-en-tab]');
+    if (tab) { showTab(tab.dataset.enTab); return; }
+    const seg = e.target.closest('[data-pa-seg]');
+    if (seg) { const row = pane.querySelector(`.pa-row[data-step="${CSS.escape(seg.dataset.paSeg)}"] .tp-cr`); if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'nearest' }); } return; }
+    const b = e.target.closest('button[data-pa]'), row = b && b.closest('.en-row');
+    if (b && b.dataset.pa === 'retry') { refresh(); return; }
+    if (!b || !cur) return;
+    switch (b.dataset.pa) {
+      case 'refresh': refresh(); break;
+      case 'creds': loadCreds(here(), cur.name, true); render(); break;
+      case 'remove': remove(cur); break;
+      case 'sign-in': if (row) signIn(cur, +row.dataset.j); break;
+      case 'copy-user': { const l = row && loginOf(cur, +row.dataset.j); if (l) { copy(l.user, `the ${l.label || 'login'} user`); flash(b); } break; }
+      case 'copy-pass': { const l = row && loginOf(cur, +row.dataset.j); if (l) { copySecret(l.password, `the ${l.label || 'login'} password`); flash(b); } break; }
+      case 'reveal': if (row) toggleReveal(cur, +row.dataset.j); break;
+      case 'type-cmd': { const m = cur.commands[+b.dataset.j]; if (m) typeCmd(m.cmd); break; }
+    }
+  });
+  // a fold line keeps how it was left
+  pane.addEventListener('toggle', e => {
+    const d = e.target.closest && e.target.closest('details[data-fold]');
+    if (!d || P.colsAt(tier())) return; // in columns they are drawn open, which is not how they were left
+    if (d.open) unfolded.add(d.dataset.fold); else unfolded.delete(d.dataset.fold);
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify([...unfolded])); } catch { /* private mode */ }
+    drawn = '';
+  }, true);
+
+  // Refresh and Remove are in the slot head's ⋯, above the layout's items: no pane refreshes on a key.
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu(TAB, (at, layout) => {
+    if (!here()) return false;
+    const c = cur;
+    showMenu(at, [{ html: '<span class="mcheck"></span><span>Refresh</span>', title: 'Read the environments and their logins again', action: refresh },
+      ...(c && c.source === U.SOURCE_SET ? [{ html: `<span class="mcheck"></span><span>Remove ${h(c.title)}</span>`, title: 'Remove this env from the workspace; the skill may set it again', action: () => remove(c) }] : []),
+      'sep', ...layout]);
+    return true;
   });
 
   // ---- wiring
@@ -297,7 +615,7 @@
   function follow() {
     if (!strip) return;
     const ws = here(), m = ws ? modelOf(ws) : { cards: [] };
-    strip.title = U.stripTitle(m.cards);
+    strip.dataset.tip = wbutil.keyTip(U.stripTitle(m.cards));
     const tone = U.stripTone(m.cards);
     if (tone) strip.dataset.envTone = tone; else delete strip.dataset.envTone;
   }
@@ -336,7 +654,16 @@
   };
 
   // CB.env is the tool's API: showing it, and reading the workspace's envs again after a change.
-  CB.env = { offered, show: () => CB.rp && CB.rp.show(TAB), reload: () => { const ws = here(); return ws ? load(ws) : Promise.resolve(null); } };
+  // cardHTML(card, i, ws) and act(button, cards, ws, rerender) draw and run another view's cards of an
+  // env of workspace ws (the Environments tab's drawer) as the tab's own; forget(ws) hides its revealed
+  // passwords.
+  // the collapsed line (pa-scale): the env its tab shows, else the workspace's first: "e1 ready"
+  if (CB.pane && CB.pane.summary) CB.pane.summary(TAB, () => { const ws = here(), cs = ws ? modelOf(ws).cards : []; return U.summaryLine(cs.find(c => c.name === picked.get(ws)) || cs[0]); });
+
+  CB.env = {
+    offered, show: () => CB.rp && CB.rp.show(TAB), refresh, tab: showTab, remove: () => (cur ? remove(cur) : Promise.resolve()), reload: () => { const ws = here(); return ws ? load(ws) : Promise.resolve(null); },
+    cardHTML, act, forget: ws => { for (const k of [...revealed]) if (k.startsWith(ws + '#')) revealed.delete(k); },
+  };
 
   CB.on('workspace', () => queueMicrotask(() => { const ws = here(); track(); if (ws) load(ws, { maxAge: FRESH }).catch(() => {}); }));
   CB.on('projects', track);

@@ -35,6 +35,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/textx"
 	"github.com/svadlamudi/workbench/internal/tickettool"
 	"github.com/svadlamudi/workbench/internal/timex"
+	"github.com/svadlamudi/workbench/internal/writes"
 )
 
 // The ask space routes make workspaces to ask questions in, beside the ticket and task spaces of
@@ -137,13 +138,22 @@ func registerAskspaces(s *serverpkg.Server, mux *http.ServeMux) {
 		return
 	}
 	a := NewAskspaces(s)
+	askspacesBySrv.Store(s, a)
 	mux.HandleFunc("GET /api/askspaces/pr", a.Handle(a.handleLookup))
 	mux.HandleFunc("POST /api/askspaces", a.Handle(a.handleOpen))
 	mux.HandleFunc("GET /api/askspaces", a.Handle(a.handleList))
 	mux.HandleFunc("GET /api/askspaces/repos", a.Handle(a.handleRepos))
 	mux.HandleFunc("POST /api/askspaces/remove", a.Handle(a.handleRemove))
 	mux.HandleFunc("POST /api/askspaces/cleanup", a.Handle(a.handleCleanup))
+	mux.HandleFunc("POST /api/workspaces/cleanup", a.Handle(a.handleWorkspaceCleanup))
 	mux.HandleFunc("POST /api/askspaces/review/run", a.Handle(a.handleRunReviewer))
+	mux.HandleFunc("POST /api/askspaces/watch", a.Handle(a.handleWatch))
+	mux.HandleFunc("GET /api/askspaces/watch", a.Handle(a.handleWatchList))
+	if every := s.Cfg.EffectiveWatchPRFeedback(); every > 0 {
+		stop := make(chan struct{})
+		go a.watchLoop(every, stop)
+		s.OnStop(func(time.Time) { close(stop) })
+	}
 }
 
 // Askspaces makes, refreshes and removes a server's ask spaces.
@@ -151,8 +161,9 @@ type Askspaces struct {
 	S   *serverpkg.Server `json:"-"`
 	now func() time.Time
 
-	mu   sync.Mutex
-	busy map[string]bool // the folder names of the spaces being made, refreshed or removed
+	mu    sync.Mutex
+	busy  map[string]bool // the folder names of the spaces being made, refreshed or removed
+	watch *spaceWatcher   // the review space watcher (watch.go), made on first use
 }
 
 func NewAskspaces(s *serverpkg.Server) *Askspaces {
@@ -561,11 +572,12 @@ func (a *Askspaces) dropTree(ctx context.Context, clone, dir string) {
 
 // askspaceRequest is what POST /api/askspaces takes.
 type askspaceRequest struct {
-	Kind  string   `json:"kind"`
-	URL   string   `json:"url"`
-	Repos []string `json:"repos"`
-	Key   string   `json:"key"`  // a review space's ticket
-	URLs  []string `json:"urls"` // a review space's pull requests
+	Kind     string   `json:"kind"`
+	URL      string   `json:"url"`
+	Repos    []string `json:"repos"`
+	Key      string   `json:"key"`      // a review space's ticket
+	URLs     []string `json:"urls"`     // a review space's pull requests
+	Guidance string   `json:"guidance"` // a review space's, optional: what its reviewer is told to mind
 }
 
 // handleOpen is POST /api/askspaces {kind: "pr", url}, {kind: "main", repos} or {kind: "review", key,
@@ -593,7 +605,7 @@ func (a *Askspaces) handleOpen(w http.ResponseWriter, r *http.Request) {
 		a.openPR(ctx, w, spaces, in.URL)
 		return
 	case spacespkg.AskspaceKindReview:
-		a.openReview(ctx, w, spaces, in.Key, in.URLs)
+		a.openReview(ctx, w, spaces, in.Key, in.URLs, in.Guidance)
 		return
 	}
 	repos, err := askspaceRepos(in.Repos, a.clones(), tickettool.ClonesFolder(a.S))
@@ -958,8 +970,24 @@ func (a *Askspaces) handleRepos(w http.ResponseWriter, r *http.Request) {
 
 // askspaceRemoval is what POST /api/askspaces/remove takes.
 type askspaceRemoval struct {
-	Path  string `json:"path"`
-	Force bool   `json:"force"`
+	Path   string `json:"path"`
+	Force  bool   `json:"force"`
+	DryRun bool   `json:"dryRun"`
+}
+
+// askspaceRemovalPlan is a dry run's answer, and what a refusal names: the terminals that end with
+// the space, why it is left alone whatever is asked (refused), what of it is at work and what its
+// worktrees would lose (both only Force gets past), its worktrees, and what else ends with it (its
+// review with the drafts never published among them).
+type askspaceRemovalPlan struct {
+	Path       string                 `json:"path"`
+	Sessions   []string               `json:"sessions"`
+	Refused    string                 `json:"refused,omitempty"`
+	AtWork     string                 `json:"atWork,omitempty"`
+	Waiting    bool                   `json:"waiting,omitempty"` // what is at work only waits for the user: no Force needed to end it
+	Blocked    string                 `json:"blocked,omitempty"`
+	Trees      []string               `json:"trees"`
+	Belongings []tickettool.Belonging `json:"belongings"`
 }
 
 // askspaceHeld is a worktree of a space being removed: its folder, its clone ("" when git cannot
@@ -979,7 +1007,13 @@ type askspaceHeld struct {
 // ref holds, or git cannot read it (its clone gone), or the folder holds anything but its
 // worktrees, marker and leftovers (askspaceLeftovers); forced, those go too. 400 for a path that is no ask space, 409 while the
 // space is being made, refreshed or removed, 502 when git failed (what was removed until then stays
-// removed). It answers {path}.
+// removed). It answers {path}, with killed naming the terminals it ended.
+//
+// Every clean-up shares one preflight (preflight): the space's terminals end with it, by name, and one
+// at work holds it back (409 {error, atWork, sessions}) until Force, which ends that too, but for
+// agents that only wait for the user (waiting), which the dialog names and ends as asked; a terminal
+// also working outside the space refuses it whatever is asked. dryRun answers the plan
+// (askspaceRemovalPlan) and removes nothing.
 func (a *Askspaces) handleRemove(w http.ResponseWriter, r *http.Request) {
 	var in askspaceRemoval
 	if err := httpx.AskspaceDecode(r, &in); err != nil {
@@ -1000,18 +1034,52 @@ func (a *Askspaces) handleRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	defer a.Release(name)
 	ctx := context.WithoutCancel(r.Context())
+	pre := a.preflight(ctx, name, root)
 	held, others := a.holdings(ctx, root)
 	b := askspaceBlocksOf(held, others)
-	if !in.Force && b.any() {
+	if in.DryRun {
+		plan := askspaceRemovalPlan{Path: root, Sessions: askspaceList(pre.names), Refused: pre.refused, AtWork: pre.atWork, Waiting: pre.waiting, Trees: []string{}, Belongings: []tickettool.Belonging{}}
+		for _, h := range held {
+			plan.Trees = append(plan.Trees, filepath.Base(h.dir))
+		}
+		if b.any() {
+			plan.Blocked = b.text()
+		}
+		if pre.end != nil {
+			plan.Belongings = append(plan.Belongings, pre.end.Preview(true)...)
+		}
+		httpx.WriteJSON(w, plan)
+		return
+	}
+	switch {
+	case pre.refused != "":
+		httpx.WriteJSONCode(w, http.StatusConflict, map[string]any{"error": pre.refused, "refused": true})
+		return
+	case pre.atWork != "" && !pre.waiting && !in.Force:
+		httpx.WriteJSONCode(w, http.StatusConflict, map[string]any{"error": pre.atWork + ": Force ends it too", "atWork": true, "sessions": askspaceList(pre.names)})
+		return
+	case !in.Force && b.any():
 		httpx.WriteJSONCode(w, http.StatusConflict, map[string]any{"error": b.text(),
 			"dirty": askspaceList(b.dirty), "commits": askspaceList(b.unheld), "unreadable": askspaceList(b.unreadable), "others": askspaceList(b.others)})
+		return
+	}
+	res := tickettool.CleanResult{Steps: []writes.CLIStep{}, Killed: []string{}}
+	if pre.ender != nil && !pre.ender.KillNamed(pre.names, &res) {
+		askspaceFail(w, http.StatusBadGateway, fmt.Errorf("cannot end its terminals, so nothing was removed: %s", textx.BlockedText(res.Steps[len(res.Steps)-1].Output)))
 		return
 	}
 	if err := a.removeSpace(ctx, root, mark, held, in.Force); err != nil {
 		askspaceFail(w, http.StatusBadGateway, err)
 		return
 	}
-	httpx.WriteJSON(w, map[string]string{"path": root})
+	if pre.end != nil {
+		pre.end.End(ctx, &res)
+	}
+	out := map[string]any{"path": root}
+	if len(res.Killed) > 0 {
+		out["killed"] = res.Killed
+	}
+	httpx.WriteJSON(w, out)
 }
 
 // askspaceBlocks is what holds a space's removal back but for force: the names of its worktrees with
@@ -1213,7 +1281,7 @@ func askspaceFail(w http.ResponseWriter, code int, err error) {
 
 // handleRunReviewer is POST /api/askspaces/review/run {path, cols, rows}: starts the reviewer of the
 // review space at path, a terminal session of the space running claude at its root on the review_prs
-// operation's message, named as a Claude session of the workspace is (<project>-<n>), and answers
+// operation's message (or the re-check's), with the space's guidance after it, named as a Claude session of the workspace is (<project>-<n>), and answers
 // {name}. 400 for a path that is no review space, 409 for one with no pull request yet, 500 when the
 // operation cannot word its message (its prompt file gone or wrong) or tmux fails, 503 without the
 // terminals.
@@ -1234,10 +1302,20 @@ func (a *Askspaces) handleRunReviewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := a.S.Cfg.ReviewPRsMessage(mark.Key, root, mark.Title, mark.PRs)
+	switch in.Mode {
+	case "", "first":
+	case "recheck":
+		msg, err = recheckMessage(root, mark)
+	default:
+		err = fmt.Errorf("mode %q is not first or recheck", in.Mode)
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
 	if err != nil {
 		askspaceFail(w, http.StatusInternalServerError, err)
 		return
 	}
+	msg = reviewerGuidance(msg, mark.Guidance)
 	o := a.Ops()
 	if o == nil || o.Term == nil {
 		askspaceFail(w, http.StatusServiceUnavailable, errors.New("the reviewer runs in a terminal, and this server has none"))
@@ -1248,6 +1326,7 @@ func (a *Askspaces) handleRunReviewer(w http.ResponseWriter, r *http.Request) {
 		askspaceFail(w, http.StatusInternalServerError, err)
 		return
 	}
+	a.noteReviewer(root, name)
 	httpx.WriteJSON(w, map[string]string{"name": name})
 }
 
@@ -1256,9 +1335,15 @@ func (a *Askspaces) handleRunReviewer(w http.ResponseWriter, r *http.Request) {
 // worktree put at its head, its marker entry recording its base and fork. Every repo must have its
 // clone before anything is fetched (404, or 409 for a clone of another repo). A PR that fails stays
 // out of the marker, its result saying why; a space made in the request none of whose worktrees was
-// placed is removed again (502). 503 while GitHub is off.
-func (a *Askspaces) openReview(ctx context.Context, w http.ResponseWriter, spaces, rawKey string, urls []string) {
+// placed is removed again (502). 503 while GitHub is off. Guidance, when given, is kept on the space
+// for every run of its reviewer (reviewerGuidance); none keeps what it had.
+func (a *Askspaces) openReview(ctx context.Context, w http.ResponseWriter, spaces, rawKey string, urls []string, guidance string) {
 	key, err := askspaceRevKey(rawKey)
+	if err != nil {
+		askspaceFail(w, http.StatusBadRequest, err)
+		return
+	}
+	guidance, err = askspaceGuidance(guidance)
 	if err != nil {
 		askspaceFail(w, http.StatusBadRequest, err)
 		return
@@ -1327,6 +1412,9 @@ func (a *Askspaces) openReview(ctx context.Context, w http.ResponseWriter, space
 		askspaceFail(w, http.StatusBadGateway, fmt.Errorf("the review space was not made: %s", askspaceProblems(results)))
 		return
 	}
+	if exists {
+		a.forgetPushesReached(root, mark)
+	}
 	first := ""
 	if len(mark.PRs) > 0 {
 		first = mark.PRs[0].Title
@@ -1335,6 +1423,7 @@ func (a *Askspaces) openReview(ctx context.Context, w http.ResponseWriter, space
 		mark.Title = cmp.Or(j.KnownSummary(key), mark.Title)
 	}
 	mark.Title = github.AskspaceLine(cmp.Or(mark.Title, first), github.MaxAskspaceTitle)
+	mark.Guidance = cmp.Or(guidance, mark.Guidance)
 	a.finish(w, root, mark, !exists, results)
 }
 

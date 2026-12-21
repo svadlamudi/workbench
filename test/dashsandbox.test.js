@@ -17,9 +17,9 @@ test('sandboxMark: none without a sandbox or its id', () => {
 
 test('sandboxMark: up, with its builds, label and console', () => {
   const m = sandboxMark(ticket({ id: 'e1', state: 'created', expires: hours(72), label: 'full', url: 'https://e1-web.example.test',
-    deployed: [{ app: 'api', commit: 'aaa + uncommitted' }, { app: 'web', commit: '' }] }), NOW);
-  assert.deepStrictEqual(m, { tone: 'ok', text: 'e1',
-    tip: 'Sandbox e1 (full): up, expires in 3d (Oct 23 17:00)\nRuns api aaa + uncommitted, web\nhttps://e1-web.example.test' });
+    deployed: [{ app: 'api', commit: 'aaa1234567890 + uncommitted' }, { app: 'web', commit: '' }] }), NOW);
+  assert.deepStrictEqual(m, { tone: 'ok', text: 'e1', head: 'e1 (full): up, expires in 3d (Oct 23 17:00)', runs: 'Runs api aaa1234 + uncommitted, web',
+    tip: 'Sandbox e1 (full): up, expires in 3d (Oct 23 17:00)\nRuns api aaa1234 + uncommitted, web\nhttps://e1-web.example.test' }, 'the commit at the length every view shows it');
 });
 
 test('sandboxMark: being made, no builds yet', () => {

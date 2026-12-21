@@ -2306,6 +2306,7 @@ case $cmd in
   board) cmd_board "$@" ;;
   ls) cmd_ls ;;
   archive) [[ $# -eq 1 ]] || die "archive KEY"; cmd_archive "$1" ;;
+  hold) [[ $# -eq 1 && $1 != */* ]] || die "hold KEY"; if [[ -e $ROOT/$1.hold ]]; then echo "Paused by you"; else exit 1; fi ;;
   config) cmd_config "$@" ;;
   help|-h|--help) usage ;;
   # The dev env's own name runs devenv too: ticket <name> shows that env.

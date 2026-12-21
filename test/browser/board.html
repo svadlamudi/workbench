@@ -3,10 +3,16 @@
 <!-- The browser tests of the Board's header (run.mjs runs it in headless Chrome): dashboard.js and its
      helpers as they are, with stubs of what app.js gives it, on a board as wide as a laptop's or a
      wide screen's (#dash in #host), GET /api/dashboard answered with a ticket in every stage, the
-     sessions that light the state chips, the dev lock and the Jira chip. boardcases.js writes its
+     sessions that light the state chips, the dev lock and the Jira chip; then its sections, lanes and
+     drawer on a laptop's board. boardcases.js writes its
      findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<!-- the shell's semantic state colours (--you, --fail, --work, ...), as index.html loads them -->
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<link rel="stylesheet" href="../../web/pane.css">
 <style>
   #host { width: 1240px; height: 640px; display: flex; flex-direction: column; }
   #host > #dash { flex: 1; }
@@ -14,7 +20,7 @@
 </style>
 </head><body>
 <div id="host"><div id="dash" class="hidden"></div></div>
-<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
 <pre id="out">pending</pre>
 <script>
 'use strict';
@@ -26,7 +32,29 @@ addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.rea
 // here, as in harness.html, and a ResizeObserver hears of nothing.
 window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
 window.cancelAnimationFrame = id => clearTimeout(id);
-window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+// RESIZES are the elements observed; resized() tells their observers of the widths they have now.
+window.RESIZES = [];
+window.ResizeObserver = class { constructor(cb) { this.cb = cb; } observe(el) { RESIZES.push([this.cb, el]); } unobserve() {} disconnect() {} };
+window.resized = () => { for (const [cb, el] of RESIZES) { const cs = getComputedStyle(el); cb([{ target: el, contentRect: { width: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), height: el.clientHeight } }]); }; };
+// Nor does an IntersectionObserver hear of a scroll: intersected() tells each of what its targets cross
+// of its root now, as the browser's frame would.
+window.INTERSECTIONS = [];
+window.IntersectionObserver = class {
+  constructor(cb, o = {}) { this.cb = cb; this.root = o.root || null; this.els = new Set(); INTERSECTIONS.push(this); }
+  observe(el) { this.els.add(el); }
+  unobserve(el) { this.els.delete(el); }
+  disconnect() { this.els.clear(); }
+};
+window.intersected = () => {
+  for (const o of INTERSECTIONS) {
+    const rb = o.root ? o.root.getBoundingClientRect() : new DOMRect(0, 0, innerWidth, innerHeight);
+    const entries = [...o.els].filter(t => t.isConnected).map(target => {
+      const r = target.getBoundingClientRect();
+      return { target, rootBounds: rb, boundingClientRect: r, isIntersecting: r.bottom >= rb.top && r.top <= rb.bottom && r.right >= rb.left && r.left <= rb.right && !(r.bottom === rb.top || r.top === rb.bottom) };
+    });
+    if (entries.length) o.cb(entries, o);
+  }
+};
 
 // Stubs of what app.js gives dashboard.js.
 const $ = (s, el = document) => el.querySelector(s);
@@ -37,6 +65,10 @@ const S = { projects: [] };
 window.TOASTS = [];
 function toast(m) { TOASTS.push(m); }
 function showMenu() {}
+function closeHelp() {}
+// app.js's: what keeps its own keys, and the right panel beside the board (none here)
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
 function hideMenu() {}
 window.CB = {
   emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
@@ -79,8 +111,16 @@ window.DASHBOARD = {
     { key: 'SBX-31', summary: 'Faster invoice search', type: 'Story', status: 'In Progress', category: 'indeterminate' }] },
 };
 const answer = (text, status = 200) => new Response(text, { status, headers: { 'Content-Type': 'application/json' } });
+// HELD, while an array, holds each GET /api/dashboard in it until a case answers it: ok() with
+// DASHBOARD, fail(text) as the server's error says it; ASKS counts the asks.
+window.HELD = null;
+window.ASKS = 0;
 async function api(path) {
-  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  if (path === 'dashboard') {
+    ASKS++;
+    if (HELD) await new Promise((ok, no) => HELD.push({ ok, fail: text => no(new Error(text)) }));
+    return JSON.parse(JSON.stringify(DASHBOARD));
+  }
   throw new Error('no route ' + path);
 }
 window.fetch = async () => answer('{}');
@@ -99,7 +139,20 @@ wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/envutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
+<script src="../../web/homeutil.js"></script>
 <script src="../../web/dashboard.js"></script>
+<script src="upon.js"></script>
 <script src="boardcases.js"></script>
 </body></html>

@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...]] [--delete <id>[,<id>...] | --delete all] [--round <N> --outcome <file or ->] [--rounds]"
+	reviewCmdUsage   = "usage: workbench review <KEY or workspace path> [--author <name>] [--comments <file or ->] [--submit] [--summary <text> | --summary-file <path>] [--open] [--resolve <id>[,<id>...] [--did <text> [--evidence <text>]... [--verified] [--declined]]] [--delete <id>[,<id>...] | --delete all] [--round <N> [--outcome <file or ->] [--results <file or ->]] [--checks <file or ->] [--verdicts <file or ->] [--rereview-note <file or ->] [--rounds] [--rereview]"
 	reviewCmdTimeout = 5 * time.Minute // of a whole run: a submit waits for the workspace's first index
 	reviewCmdInput   = 4 << 20         // of --comments and --summary-file
 )
@@ -62,9 +62,17 @@ type reviewCmdArgs struct {
 	summary, summaryFile     string
 	submit, open, hasSummary bool // hasSummary: --summary given, empty or not
 	rounds                   bool
+	rereview                 bool     // print GET /api/reviews/rereview: each published comment's thread, replies and pushes since
 	round                    int      // the round --outcome is of
 	outcome                  string   // a file, or - for stdin
+	results                  string   // a file, or - for stdin: a JSON array of {name, kind, state, summary, took, output}, the round's tests, QA and CI
+	rereviewNote             string   // a file, or - for stdin: the reviewer's re-review note of the last review posted, Markdown
+	checks                   string   // a file, or - for stdin: a JSON array of {id, verdict, note} on published drafts
+	verdicts                 string   // a file, or - for stdin: a JSON array of {url, event, body}, a review space's suggested verdict per PR
 	resolve, remove          []string // remove: --delete's ids, or all
+	did                      string   // what the agent did with each --resolve comment, which may be the user's
+	evidence                 []string
+	verified, declined       bool
 }
 
 // reviewCmdOut is what the command prints: the workspace and its ticket's key, the comments it
@@ -88,8 +96,13 @@ type reviewCmdOut struct {
 	Status    string                     `json:"status,omitempty"` // the ticket's, once the round went out
 	Prompt    string                     `json:"prompt,omitempty"`
 	Open      *[]reviewCmdComment        `json:"open,omitempty"`
-	Outcome   int                        `json:"outcome,omitempty"` // the round whose outcome it kept
+	Outcome   int                        `json:"outcome,omitempty"`  // the round whose outcome it kept
+	Checked   int                        `json:"checked,omitempty"`  // the published drafts --checks checked
+	Verdicts  int                        `json:"verdicts,omitempty"` // the PRs --verdicts suggested a verdict for
+	Results   int                        `json:"results,omitempty"`  // the results --results kept with the round
+	Noted     bool                       `json:"noted,omitempty"`    // --rereview-note kept the note
 	Rounds    *[]reviewCmdRound          `json:"rounds,omitempty"`
+	Rereview  json.RawMessage            `json:"rereview,omitempty"` // GET /api/reviews/rereview's answer
 	Error     string                     `json:"error,omitempty"`
 	Index     *int                       `json:"index,omitempty"` // the --comments element refused
 }
@@ -122,6 +135,9 @@ type reviewCmdRound struct {
 	Feedback  string               `json:"feedback,omitempty"`
 	Delivered string               `json:"delivered,omitempty"`
 	Outcome   *review.RoundOutcome `json:"outcome,omitempty"`
+	// Head is the outcome's head as one line, for a conversation that reads the rounds before its
+	// own: the summary, each check with pass or fail, the QA verdict and the commits (roundHead).
+	Head string `json:"head,omitempty"`
 }
 
 // parseReviewCmd reads the command's arguments, its options before or after the target, as `--name
@@ -137,11 +153,11 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 			continue
 		}
 		switch name {
-		case "h", "help", "submit", "open", "rounds":
+		case "h", "help", "submit", "open", "rounds", "rereview", "verified", "declined":
 			if joined {
 				return a, fmt.Errorf("--%s takes no value", name)
 			}
-		case "author", "comments", "summary", "summary-file", "resolve", "delete", "round", "outcome":
+		case "author", "comments", "summary", "summary-file", "resolve", "delete", "round", "outcome", "results", "rereview-note", "did", "evidence", "checks", "verdicts":
 			if !joined {
 				if i+1 == len(args) {
 					return a, fmt.Errorf("--%s needs a value", name)
@@ -161,6 +177,16 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 			a.open = true
 		case "rounds":
 			a.rounds = true
+		case "rereview":
+			a.rereview = true
+		case "verified":
+			a.verified = true
+		case "declined":
+			a.declined = true
+		case "did":
+			a.did = value
+		case "evidence":
+			a.evidence = append(a.evidence, value)
 		case "round":
 			n, err := strconv.Atoi(value)
 			if err != nil || n <= 0 {
@@ -169,6 +195,14 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 			a.round = n
 		case "outcome":
 			a.outcome = value
+		case "results":
+			a.results = value
+		case "rereview-note":
+			a.rereviewNote = value
+		case "checks":
+			a.checks = value
+		case "verdicts":
+			a.verdicts = value
 		case "author":
 			a.author = value
 		case "comments":
@@ -194,13 +228,28 @@ func parseReviewCmd(args []string) (reviewCmdArgs, error) {
 		return a, errors.New("--summary or --summary-file, not both")
 	case (a.hasSummary || a.summaryFile != "") && !a.submit:
 		return a, errors.New("a summary goes with --submit")
-	case (a.round > 0) != (a.outcome != ""):
-		return a, errors.New("--round and --outcome go together")
+	case (a.round > 0) != (a.outcome != "" || a.results != ""):
+		return a, errors.New("--round and --outcome go together (--results may stand in for --outcome)")
+	case (a.did != "" || len(a.evidence) > 0 || a.verified || a.declined) && (a.did == "" || len(a.resolve) == 0):
+		return a, errors.New("--did goes with --resolve, and --evidence, --verified and --declined with --did")
 	case a.outcome == "-" && a.comments == "-":
 		return a, errors.New("--comments and --outcome cannot both read stdin")
+	case stdinReaders(a) > 1:
+		return a, errors.New("one option at a time reads stdin")
 	}
 	a.target = targets[0]
 	return a, nil
+}
+
+// stdinReaders counts the options reading stdin.
+func stdinReaders(a reviewCmdArgs) int {
+	n := 0
+	for _, v := range []string{a.comments, a.outcome, a.results, a.rereviewNote, a.checks, a.verdicts} {
+		if v == "-" {
+			n++
+		}
+	}
+	return n
 }
 
 // appendIDs adds value's comma-separated ids to ids, each once.
@@ -240,6 +289,24 @@ func (c reviewCmd) run(args []string) int {
 			return c.stop(out, reviewExitRefused, fmt.Errorf("--outcome: %w", err))
 		}
 	}
+	results, err := c.readArray(a.results, "--results")
+	if err != nil {
+		return c.stop(out, reviewExitRefused, err)
+	}
+	note := ""
+	if a.rereviewNote != "" {
+		if note, err = readCmdInput(a.rereviewNote, c.in); err != nil {
+			return c.stop(out, reviewExitRefused, fmt.Errorf("--rereview-note: %w", err))
+		}
+	}
+	checks, err := c.readArray(a.checks, "--checks")
+	if err != nil {
+		return c.stop(out, reviewExitRefused, err)
+	}
+	verdicts, err := c.readArray(a.verdicts, "--verdicts")
+	if err != nil {
+		return c.stop(out, reviewExitRefused, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), reviewCmdTimeout)
 	defer cancel()
 	wc, ws, err := c.connect(ctx, a.target)
@@ -260,8 +327,10 @@ func (c reviewCmd) run(args []string) int {
 			}
 		}
 	}
-	if err := resolvable(view, a.resolve, a.author, "--resolve"); err != nil {
-		return c.stop(out, reviewExitRefused, err)
+	if a.did == "" {
+		if err := resolvable(view, a.resolve, a.author, "--resolve"); err != nil {
+			return c.stop(out, reviewExitRefused, err)
+		}
 	}
 	if err := resolvable(view, a.remove, a.author, "--delete"); err != nil {
 		return c.stop(out, reviewExitRefused, err)
@@ -274,6 +343,10 @@ func (c reviewCmd) run(args []string) int {
 	}
 	for _, id := range a.resolve {
 		body := map[string]any{"workspace": ws, "id": id, "author": a.author, "status": review.ReviewResolved}
+		if a.did != "" {
+			delete(body, "author")
+			body["resolution"] = review.DraftResolution{Did: a.did, Evidence: a.evidence, Verified: a.verified, Declined: a.declined}
+		}
 		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/comments/update", body); err != nil || code != http.StatusOK {
 			return c.stop(out, reviewExitRefused, answerErr("resolve "+id, code, data, err))
 		}
@@ -288,10 +361,35 @@ func (c reviewCmd) run(args []string) int {
 	}
 	if a.round > 0 {
 		body := map[string]any{"workspace": ws, "round": a.round, "outcome": outcome, "author": a.author}
+		if len(results) > 0 {
+			body["results"] = results
+			out.Results = len(results)
+		}
 		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/rounds/outcome", body); err != nil || code != http.StatusOK {
 			return c.stop(out, reviewExitRefused, answerErr(fmt.Sprintf("the outcome of round %d", a.round), code, data, err))
 		}
 		out.Outcome = a.round
+	}
+	if len(checks) > 0 {
+		body := map[string]any{"workspace": ws, "author": a.author, "checks": checks}
+		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/checks", body); err != nil || code != http.StatusOK {
+			return c.stop(out, reviewExitRefused, answerErr("the checks", code, data, err))
+		}
+		out.Checked = len(checks)
+	}
+	if note != "" {
+		body := map[string]any{"workspace": ws, "author": a.author, "text": note}
+		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/rereview/note", body); err != nil || code != http.StatusOK {
+			return c.stop(out, reviewExitRefused, answerErr("the re-review note", code, data, err))
+		}
+		out.Noted = true
+	}
+	if len(verdicts) > 0 {
+		body := map[string]any{"workspace": ws, "author": a.author, "verdicts": verdicts}
+		if code, data, err := wc.call(ctx, http.MethodPost, "/api/reviews/verdicts", body); err != nil || code != http.StatusOK {
+			return c.stop(out, reviewExitRefused, answerErr("the verdicts", code, data, err))
+		}
+		out.Verdicts = len(verdicts)
 	}
 	if a.submit {
 		if exit, err := c.submit(ctx, wc, ws, a, out); err != nil {
@@ -312,8 +410,31 @@ func (c reviewCmd) run(args []string) int {
 			out.Rounds = &rounds
 		}
 	}
+	if a.rereview {
+		code, data, err := wc.call(ctx, http.MethodGet, "/api/reviews/rereview?"+url.Values{"workspace": {ws}}.Encode(), nil)
+		if err != nil || code != http.StatusOK {
+			return c.stop(out, reviewExitRefused, answerErr("the re-review", code, data, err))
+		}
+		out.Rereview = json.RawMessage(data)
+	}
 	c.print(out)
 	return reviewExitOK
+}
+
+// readArray reads an option's JSON array from its file or stdin; none for an option not given.
+func (c reviewCmd) readArray(path, flag string) ([]map[string]any, error) {
+	if path == "" {
+		return nil, nil
+	}
+	var v []map[string]any
+	text, err := readCmdInput(path, c.in)
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &v)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", flag, err)
+	}
+	return v, nil
 }
 
 // readComments reads --comments, a JSON array of what POST /api/reviews/comments takes but the
@@ -530,9 +651,44 @@ func roundList(v review.ReviewView) []reviewCmdRound {
 	rounds := make([]reviewCmdRound, len(v.Rounds))
 	for i, r := range v.Rounds {
 		rounds[i] = reviewCmdRound{N: r.N, Verdict: r.Verdict, Author: r.Author, Submitted: r.Submitted, Summary: r.Summary,
-			Feedback: r.Feedback, Delivered: r.Delivered, Outcome: r.Outcome}
+			Feedback: r.Feedback, Delivered: r.Delivered, Outcome: r.Outcome, Head: roundHead(r.Outcome)}
 	}
 	return rounds
+}
+
+// roundHead says a round's outcome head on one line: its summary, its checks each with its state
+// and what it said (a failing one's names the test), the QA verdict, and the commits. "" for an
+// outcome that recorded none of them, as every one written before the head existed.
+func roundHead(o *review.RoundOutcome) string {
+	if o == nil {
+		return ""
+	}
+	var parts, checks []string
+	if o.Summary != "" {
+		parts = append(parts, o.Summary)
+	}
+	qa := ""
+	for _, r := range o.Results {
+		said := r.State
+		if r.Summary != "" {
+			said += " (" + r.Summary + ")"
+		}
+		if r.Kind == "qa" {
+			qa = "QA: " + said
+			continue
+		}
+		checks = append(checks, r.Name+" "+said)
+	}
+	if len(checks) > 0 {
+		parts = append(parts, "checks: "+strings.Join(checks, ", "))
+	}
+	if qa != "" {
+		parts = append(parts, qa)
+	}
+	if o.Commits != "" {
+		parts = append(parts, "commits: "+o.Commits)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // openComments lists a review's comments not resolved, every author's, in the review's order.

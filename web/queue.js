@@ -42,6 +42,7 @@
   const list = v => (Array.isArray(v) ? v : []);
   const u = dashutil;
   const P = wbprofile;
+  const PU = paneutil;
   // envName is the dev env's name, which every word of its lock says.
   const envName = () => (P.get().devEnv || {}).name || '';
 
@@ -56,9 +57,12 @@
   };
 
   const dashData = () => (CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null);
-  const hostEl = () => (CB.dash && typeof CB.dash.queueHost === 'function' ? CB.dash.queueHost() : null);
+  // ext is a host another view lends the page (the Environments tab), which it takes over from the board's.
+  let ext = null;
+  const hostEl = () => (ext && ext.isConnected ? ext : CB.dash && typeof CB.dash.queueHost === 'function' ? CB.dash.queueHost() : null);
   const viewIsQueue = () => !!(CB.dash && typeof CB.dash.view === 'function' && CB.dash.view() === VIEW);
-  const shown = () => !!st.host && st.host.isConnected && st.host.contains(st.page) && viewIsQueue() && !!(CB.dash && CB.dash.visible && CB.dash.visible());
+  const shown = () => !!st.host && st.host.isConnected && st.host.contains(st.page) &&
+    (st.host === ext ? !ext.closest('.hidden') : viewIsQueue() && !!(CB.dash && CB.dash.visible && CB.dash.visible()));
 
   // time is an age that keeps itself current, as the board's: the board's updateTimes fills it in.
   const time = (t, fmt = 'rel', tip = '') => (t && !Number.isNaN(Date.parse(t)) ? `<span class="dash-time" data-t="${h(t)}" data-fmt="${fmt}"${tip ? ` data-tip="${h(tip)}"` : ''}></span>` : '');
@@ -78,18 +82,19 @@
 
   const div = (cls, html = '') => { const n = document.createElement('div'); n.className = cls; if (html) n.innerHTML = html; return n; };
 
-  // build makes the page once: the message line, the holder's card, the waiters' card, the parked
-  // ones' card and the notices' card, whose insides render patches.
+  // build makes the page once: the message line, the line of a free lock nobody waits for, the
+  // holder's card, the waiters' card, the parked ones' card and the notices' card, whose insides
+  // render patches.
   function build() {
     const page = div('q-page');
-    page.innerHTML = '<div class="q-msg hidden" role="status"></div>' +
+    page.innerHTML = '<div class="q-wait hidden"></div><div class="q-msg hidden" role="status"></div><div class="q-free hidden" role="status"></div>' +
       `<section class="q-card" aria-labelledby="qHolderHead"><div class="q-head"><h2 id="qHolderHead">Holds the ${h(envName())} lock</h2></div><div class="q-holder"></div></section>` +
       '<section class="q-card" aria-labelledby="qWaitHead"><div class="q-head"><h2 id="qWaitHead">Waiting, in turn</h2><span class="q-count"></span><span class="spacer"></span>' +
       '<span class="q-hint">↑ ↓, Alt+↑/↓ or drag to reorder</span></div><ol class="q-list" aria-labelledby="qWaitHead"></ol><div class="q-stale"></div></section>' +
       '<section class="q-card q-parkcard hidden" aria-labelledby="qParkHead"><div class="q-head"><h2 id="qParkHead">Parked</h2><span class="q-count q-parkcount"></span><span class="spacer"></span>' +
       '<span class="q-hint">Apart from the line: no turn until resumed</span></div><ul class="q-parked" aria-labelledby="qParkHead"></ul></section>' +
       '<section class="q-card q-told hidden" aria-labelledby="qToldHead"><div class="q-head"><h2 id="qToldHead">Told the sessions</h2></div><ul class="q-notices"></ul></section>';
-    st.parts = Object.fromEntries(['msg', 'holder', 'count', 'hint', 'list', 'stale', 'parkcard', 'parkcount', 'parked', 'told', 'notices'].map(n => [n, page.querySelector('.q-' + n)]));
+    st.parts = Object.fromEntries(['wait', 'msg', 'free', 'holder', 'count', 'hint', 'list', 'stale', 'parkcard', 'parkcount', 'parked', 'told', 'notices'].map(n => [n, page.querySelector('.q-' + n)]));
     page.addEventListener('click', onClick);
     page.addEventListener('keydown', onKey);
     page.addEventListener('dragstart', onDragStart);
@@ -122,9 +127,10 @@
   // control that had it, in the same row wherever that row went (a row redrawn, or moved, which
   // takes the keyboard from it), and a row gone gives it to the row now in its place.
   function patchList(box, items) {
-    const old = new Map([...box.children].map(c => [c.dataset.id, c]));
-    const had = [...box.children].findIndex(c => c.contains(document.activeElement));
-    const held = had >= 0 ? { id: box.children[had].dataset.id, sel: focusSel(document.activeElement) } : null;
+    const rows = () => [...box.children].filter(c => !c.classList.contains('mo-ghost'));
+    const old = new Map(rows().map(c => [c.dataset.id, c]));
+    const had = rows().findIndex(c => c.contains(document.activeElement));
+    const held = had >= 0 ? { id: rows()[had].dataset.id, sel: focusSel(document.activeElement) } : null;
     let prev = null;
     for (const { id, html } of items) {
       let node = old.get(id);
@@ -144,10 +150,10 @@
     }
     for (const n of old.values()) n.remove();
     if (!held) return;
-    const row = [...box.children].find(c => c.dataset.id === held.id);
+    const row = rows().find(c => c.dataset.id === held.id);
     let to = row && (held.sel === ':scope' ? row : row.querySelector(held.sel));
     if (!to) {
-      const next = row || box.children[Math.min(had, box.children.length - 1)];
+      const next = row || rows()[Math.min(had, rows().length - 1)];
       to = next && (next.tabIndex >= 0 ? next : next.querySelector('button:not([aria-disabled="true"])') || next);
     }
     if (to && to !== document.activeElement) to.focus({ preventScroll: true });
@@ -159,6 +165,15 @@
 
   const patchHTML = (node, html) => { if (node._html !== html) { node.innerHTML = html; node._html = html; } };
 
+  // moveList is patchList with motion (CB.motion.list): a row that moved slides to its place, a new one
+  // comes in and a gone one leaves
+  const moveList = (box, items) => CB.motion.list(box, () => patchList(box, items), c => c.dataset.id || '');
+
+  // partOf names a part of the page shown (a card by its heading, a line by its class) for the page's
+  // own motion: a card shown comes in, the others slide to their places (the free line in the two
+  // cards' place, and back)
+  const partOf = c => (c.classList.contains('hidden') ? '' : c.getAttribute('aria-labelledby') || c.classList[0]);
+
   // render draws the view from the board's last poll: the holder, the waiters, the stale, the parked
   // and the notices. It waits while a button is pressed or a row is dragged, so a poll never swallows a
   // click.
@@ -166,28 +181,64 @@
     if (!st.page) return;
     if (st.pointerDown || st.drag) { st.stale = true; return; }
     st.stale = false;
-    const data = dashData();
-    const v = u.queueView(data), p = st.parts;
+    const data = dashData(), p = st.parts;
+    if (!data) { waitIn(p); return; }
+    CB.pane.answered('queue');
+    patchHTML(p.wait, '');
+    p.wait.classList.add('hidden');
+    const v = u.queueView(data);
     if (st.lit && st.lit.until < Date.now()) st.lit = null;
-    patchHTML(p.msg, msgHTML());
-    p.msg.classList.toggle('hidden', !st.msg);
-    patchList(p.holder, [holderItem(v, data)]);
-    p.count.textContent = v.waiters.length ? String(v.waiters.length) : '';
-    p.hint.classList.toggle('hidden', v.waiters.length < 2);
-    patchList(p.list, v.waiters.length ? v.waiters.map(w => waiterItem(w, v.waiters.length)) : [{ id: '~none', html: `<li class="q-empty" data-id="~none">${emptyText(v)}</li>` }]);
-    patchList(p.stale, v.stale.map(staleItem));
-    p.parkcard.classList.toggle('hidden', !v.parked.length);
-    p.parkcount.textContent = v.parked.length ? String(v.parked.length) : '';
-    patchList(p.parked, v.parked.map(parkedItem));
-    p.told.classList.toggle('hidden', !v.notices.length);
-    patchList(p.notices, v.notices.map(n => { const l = u.noticeLine(n); return { id: `n:${n.session}:${n.at}`, html: `<li class="q-notice" data-id="${h(`n:${n.session}:${n.at}`)}" data-tone="${h(l.tone)}">${h(l.text)}</li>` }; }));
+    const free = !v.holder && !v.waiters.length && !v.stale.length && !v.parked.length && !v.notices.length;
+    CB.motion.list(st.page, () => {
+      patchHTML(p.msg, msgHTML());
+      p.msg.classList.toggle('hidden', !st.msg);
+      patchHTML(p.free, free ? freeText(envName()) : '');
+      p.free.classList.toggle('hidden', !free);
+      for (const card of [p.holder, p.list].map(n => n.closest('.q-card'))) card.classList.toggle('hidden', free);
+      moveList(p.holder, [holderItem(v, data)]);
+      countIn(p.count, v.waiters.length);
+      p.hint.classList.toggle('hidden', v.waiters.length < 2);
+      moveList(p.list, v.waiters.length ? v.waiters.map(w => waiterItem(w, v.waiters.length)) : [{ id: '~none', html: `<li class="q-empty" data-id="~none">${emptyText(v)}</li>` }]);
+      moveList(p.stale, v.stale.map(staleItem));
+      p.parkcard.classList.toggle('hidden', !v.parked.length);
+      countIn(p.parkcount, v.parked.length);
+      moveList(p.parked, v.parked.map(parkedItem));
+      p.told.classList.toggle('hidden', !v.notices.length);
+      moveList(p.notices, v.notices.map(n => { const l = u.noticeLine(n); return { id: `n:${n.session}:${n.at}`, html: `<li class="q-notice" data-id="${h(`n:${n.session}:${n.at}`)}" data-tone="${h(l.tone)}">${h(l.text)}</li>` }; }));
+    }, partOf);
   }
 
-  // emptyText says that nobody waits, those parked getting no turn, and how a session waits: the dev
-  // env's wait command.
+  // waitIn is the page before the board's first poll answered (the one answer state, paneutil): its wait
+  // (paneutil.loading, two rows), or why the poll failed with Try again, in place of every card, never
+  // that nobody holds the lock before anyone knows.
+  function waitIn(p) {
+    const failed = CB.dash.failed();
+    const html = !failed ? PU.loading({ rows: 2, waited: CB.pane.waiting('queue', render).waited() })
+      : PU.unreached(failed) ? PU.unreachable() : PU.err({ title: "Can't load the queue.", why: failed, actions: PU.btn('Try again', { act: 'retry', tip: 'Asks the server again now' }) });
+    if (failed) CB.pane.answered('queue');
+    patchHTML(p.wait, html);
+    p.wait.classList.toggle('hidden', !html);
+    for (const n of [p.msg, p.free, ...st.page.querySelectorAll(':scope > .q-card')]) n.classList.add('hidden');
+  }
+
+  // retry asks the board's poll again, the page back to its wait until it answers.
+  function retry() {
+    CB.dash.retry();
+    render();
+  }
+
+  // countIn sets a card head's count, cross-fading a number that changed (CB.motion.count); none at 0
+  const countIn = (el, n) => (n ? CB.motion.count(el, n) : (el.textContent = ''));
+
+  // freeText is the one line of a free lock nobody waits for, is parked from, went stale in or was told
+  // of (env, the dev env's name), in place of the holder's and the waiters' cards: in words, no command.
+  const freeText = env => `<span class="q-free-s">Nobody holds or waits for the ${h(env)} lock.</span> <span class="q-free-s q-dim">A ticket's agent joins the line when it needs ${h(env)}.</span>`;
+
+  // emptyText says that nobody waits, those parked getting no turn, and how the line fills: in words,
+  // never the command an agent runs. That nobody holds the lock is the card above's to say, once.
   const emptyText = v => (v.parked.length ? 'Nobody waits in line for the lock: the parked get no turn until you resume them.'
-    : v.holder ? 'Nobody waits for the lock.' : `Nobody holds the ${h(envName())} lock, and nobody waits for it.`) +
-    ` <span class="q-dim">A session waits for it with <code>${h(P.fill((P.get().devEnv || {}).waitCmd, { cli: P.get().tool, key: '<KEY>', reason: '…' }))}</code>, and gets it in turn.</span>`;
+    : v.holder ? 'Nobody waits for the lock.' : 'Nobody is waiting.') +
+    ` <span class="q-dim">A ticket's agent joins the line when it needs ${h(envName())}, and gets it in turn.</span>`;
 
   // keyButton is a ticket's key, which opens its details, then its title.
   const keyButton = (key, title) => `<button class="q-key" data-act="details" data-key="${h(key)}" title="${h(`${key}${title ? ': ' + title : ''}\nIts details`)}">${h(key)}</button>` +
@@ -212,7 +263,7 @@
       `<span class="q-lock" data-hold="${h(x.hold)}" title="${h(u.devEnvMark({ key: x.key, devEnvLock: x.hold }, data && data.devEnv).tip)}">${ICON.lock}</span>` +
       `<div class="q-main"><div class="q-line">${keyButton(x.key, x.title)}<span class="q-state" data-hold="${h(x.hold)}">${h(x.idle ? HOLDS_IDLE : HOLDS[x.hold] || x.hold)}</span></div>` +
       `<div class="q-meta">${meta}</div>${sessionLine(x)}${nudgeLines(x)}</div>` +
-      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}` +
+      `<span class="q-acts">${busy ? '<span class="ld-spin"></span>' : ''}` +
       (gone ? '' : `<button class="tbtn" data-q="park-holder" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
         `title="${h(`Take the lock from ${x.key} and park it: the lock goes to the first waiter, and ${x.key} waits apart from the line, with no turn until you resume it`)}">Park…</button>`) +
       `<button class="tbtn q-release${gone ? ' q-obvious' : ''}" data-q="release" data-key="${h(x.key)}"${busy ? ' aria-disabled="true"' : ''} ` +
@@ -267,9 +318,9 @@
       `tabindex="0" aria-label="${h(label)}"${busy ? ' aria-busy="true"' : ''}><span class="q-grip" aria-hidden="true">${ICON.grip}</span><span class="q-pos">#${w.pos}</span>` +
       `<div class="q-main"><div class="q-line">${keyButton(w.key, w.title)}</div>` +
       `<div class="q-meta">${[w.reason && `<span class="q-reason">${h(w.reason)}</span>`, w.since && `joined ${time(w.since, 'ago', 'Joined')}`, kept].filter(Boolean).join('<span class="q-sep">·</span>')}</div></div>` +
-      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}` +
-      `<button class="icon-btn" data-q="up" data-key="${h(w.key)}"${off(w.pos === 1)} title="Move up (Alt+↑)" aria-label="${h(`Move ${w.key} up`)}">${ICON.up}</button>` +
-      `<button class="icon-btn" data-q="down" data-key="${h(w.key)}"${off(w.pos === n)} title="Move down (Alt+↓)" aria-label="${h(`Move ${w.key} down`)}">${ICON.down}</button>` +
+      `<span class="q-acts">${busy ? '<span class="ld-spin"></span>' : ''}` +
+      `<button class="icon-btn" data-q="up" data-key="${h(w.key)}"${off(w.pos === 1)} title="${wbutil.keyTip('Move up (Alt+↑)')}" aria-label="${h(`Move ${w.key} up`)}">${ICON.up}</button>` +
+      `<button class="icon-btn" data-q="down" data-key="${h(w.key)}"${off(w.pos === n)} title="${wbutil.keyTip('Move down (Alt+↓)')}" aria-label="${h(`Move ${w.key} down`)}">${ICON.down}</button>` +
       `<button class="tbtn" data-q="park" data-key="${h(w.key)}"${off(false)} title="Hold it apart from the line: it gets no turn until you resume it, and its session keeps its wait running (P)">Park</button>` +
       `<button class="tbtn" data-q="remove" data-key="${h(w.key)}"${off(false)} title="Take it out of the queue: its wait ends (Del)">Remove</button></span></li>` };
   }
@@ -287,7 +338,7 @@
       `<div class="q-main"><div class="q-line">${keyButton(w.key, w.title)}</div>` +
       `<div class="q-meta">${[w.reason && `<span class="q-reason">${h(w.reason)}</span>`, `parked ${time(w.parked, 'ago', 'Parked')}`, w.since && `joined ${time(w.since, 'ago', 'Joined')}`,
         w.note && `<span class="q-note" data-stuck>${h(w.note)}</span>`].filter(Boolean).join('<span class="q-sep">·</span>')}</div></div>` +
-      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}` +
+      `<span class="q-acts">${busy ? '<span class="ld-spin"></span>' : ''}` +
       `<button class="tbtn" data-q="resume" data-key="${h(w.key)}"${stuck} title="${h(resumeTip('Put it back in line at the back, after those who waited meanwhile; its session is told (R)'))}">Resume…</button>` +
       `<button class="tbtn" data-q="resume-front" data-key="${h(w.key)}"${stuck} title="${h(resumeTip('Put it back in line next; its session is told (Shift+R)'))}">Resume at the front</button>` +
       `<button class="tbtn" data-q="remove" data-key="${h(w.key)}"${off} title="Take it out of the queue: its wait ends (Del)">Remove</button></span></li>` };
@@ -300,8 +351,8 @@
     const busy = st.busy.has(w.key);
     return { id: 's:' + w.key, html: `<div class="q-row q-gone" data-id="${h('s:' + w.key)}" data-key="${h(w.key)}"${busy ? ' aria-busy="true"' : ''}>` +
       `<span class="q-pos" title="No place: its wait stopped">–</span><div class="q-main"><div class="q-line">${keyButton(w.key, w.title)}</div>` +
-      `<div class="q-meta">stale: its wait stopped polling, last seen ${time(w.seen, 'ago', 'Last seen')}, and its ticket has no live Claude session; it gets no turn, and the next ${h(P.get().tool)} command drops it</div></div>` +
-      `<span class="q-acts">${busy ? '<span class="spin"></span>' : ''}<button class="tbtn" data-q="remove" data-key="${h(w.key)}" data-stale${busy ? ' aria-disabled="true"' : ''}>Remove</button></span></div>` };
+      `<div class="q-meta">stale: its wait stopped polling, last seen ${time(w.seen, 'ago', 'Last seen')}, and its ticket has no live Claude session; it gets no turn, and the next queue command drops it</div></div>` +
+      `<span class="q-acts">${busy ? '<span class="ld-spin"></span>' : ''}<button class="tbtn" data-q="remove" data-key="${h(w.key)}" data-stale${busy ? ' aria-disabled="true"' : ''}>Remove</button></span></div>` };
   }
 
   // msgHTML is what the last change did, or why it did nothing, a line each, with the notice to copy
@@ -504,6 +555,7 @@
   // ---- the keyboard, the mouse and drags
 
   function onClick(e) {
+    if (e.target.closest('[data-pa="retry"]')) { retry(); return; }
     const b = e.target.closest('[data-q]');
     if (!b || !st.page.contains(b) || b.getAttribute('aria-disabled') === 'true') return;
     const key = b.dataset.key;
@@ -607,6 +659,7 @@
   CB.on('dash-view', () => sync());
   CB.on('dash', () => sync());
   CB.on('dashboard', () => sync());
+  CB.on('dashboard-failed', () => sync());
   addEventListener('mouseup', () => {
     if (!st.pointerDown) return;
     st.pointerDown = false;
@@ -618,5 +671,9 @@
   // to opener after; park(key) parks a waiter, or the holder once asked, as Park and Park… do here;
   // resume(key, front) puts a parked ticket back in line, at the front at once, else at the back once
   // asked, as Resume at the front and Resume… do here (a Board card's menu runs them)
-  window.CB.queue = { reveal, release: releaseDialog, park, resume };
+  // mountIn(el) moves the page into el until unmount(), when it goes back to the board's host; remove(key)
+  // takes key out of the queue once asked, as Remove does here.
+  const mountIn = el => { ext = el; sync(); };
+  const unmount = () => { ext = null; st.host = null; sync(); };
+  window.CB.queue = { reveal, release: releaseDialog, park, resume, remove: key => remove(key, false), mountIn, unmount };
 })();

@@ -20,6 +20,26 @@
   const PHONE = new URLSearchParams(location.search).has('phone');
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
+  // framesOf counts, for each read, the 60fps frames over which it changes while the animations and
+  // transitions of el and what is in it run, stepping them by hand (the runner's virtual time draws no frame by frame), then
+  // finishes them: 0 for a change made in one go
+  const FRAME = 1000 / 60;
+  const framesOf = (el, ...reads) => {
+    const as = el.getAnimations({ subtree: true }).filter(a => a.effect.getComputedTiming().endTime > 0);
+    if (!as.length) return reads.map(() => 0);
+    const end = Math.max(...as.map(a => a.effect.getComputedTiming().endTime));
+    for (const a of as) { a.pause(); a.currentTime = 0; }
+    const n = reads.map(() => 0);
+    let last = reads.map(r => r());
+    for (let t = FRAME; t < end + FRAME; t += FRAME) {
+      for (const a of as) a.currentTime = Math.min(t, a.effect.getComputedTiming().endTime);
+      const now = reads.map(r => r());
+      now.forEach((v, i) => { if (v !== last[i]) n[i]++; });
+      last = now;
+    }
+    for (const a of as) a.finish();
+    return n;
+  };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const pal = CB.palette;
   const MOD = pal.mac ? { metaKey: true } : { ctrlKey: true };
@@ -61,12 +81,12 @@
     id: 't:' + k, kind: 'ticket', icon: 'ticket', key: k, title: `${k}  ${title}`, subtitle: sub, crumb: k, recent: { kind: 'ticket', ref: k },
     run: ran('open ' + k), alt: { title: 'Details', run: ran('details ' + k) },
     actions: () => [
-      { id: 'a:open:' + k, title: 'Open Workspace', subtitle: '~/code/spaces/' + k, run: ran('workspace ' + k) },
+      { id: 'a:open:' + k, title: 'Open workspace', subtitle: '~/code/spaces/' + k, run: ran('workspace ' + k) },
       { id: 'a:move:' + k, title: 'Move to', choices: () => [
         { id: 'l:prog', title: 'In Progress', checked: true, effect: 'write', writes: ['ledger', 'Jira'], off: 'It is there' },
         { id: 'l:review', title: 'In Review', effect: 'write', writes: ['ledger', 'Jira'], run: ran('move review') },
         { id: 'l:ship', title: 'Ready to Ship', effect: 'write', writes: ['ledger', 'Jira'], run: ran('move ship') }] },
-      { id: 'a:dialog:' + k, title: 'Clean Up…', effect: 'dialog', run: dialog },
+      { id: 'a:dialog:' + k, title: 'Clean up…', effect: 'dialog', run: dialog },
       { id: 'a:comment:' + k, title: 'Comment in Jira…', subtitle: 'via the agent', arg: { prompt: 'The comment', says: 'Enter hands it to the agent beside the Board: it drafts the comment as a card, which writes to Jira only when you press its Apply.' }, run: ran('comment ' + k) },
     ],
   });
@@ -78,11 +98,52 @@
   pal.provide({ id: 'test.jira', section: 'Jira', scope: '#', min: 2, loading: 'Searching Jira…',
     rows: (text, ctx, signal) => new Promise((resolve, reject) => { JIRA.asks.push({ text, resolve, reject, signal }); }) });
   pal.provide({ id: 'test.ask', section: 'Ask', scope: '?', fallback: true, rows: text => [{ id: 'ask:agent', icon: 'ask', title: `Ask the agent: “${text}”`, subtitle: 'here: the workspace', run: ran('ask') }] });
+  // one ticket two providers offer (its workspace under Places, its card under Tickets), whose title
+  // holds the letters of "clean" only scattered, beside a row that "clean" really matches
+  const SCATTERED = 'PROJ-131  Call them customers in the API, not clients';
+  const gated = rows => text => (/^(clean|proj-131)/i.test(text) ? rows : []);
+  pal.provide({ id: 'test.same.places', section: 'Places', scope: '~', rows: gated([{ id: 'ws:/s/PROJ-131', kind: 'workspace', icon: 'folder', title: SCATTERED, same: 'ticket:PROJ-131', run: ran('ws 131') },
+    { id: 'p:clean', icon: 'folder', title: 'Clean up finished tickets…', run: ran('clean') }]) });
+  pal.provide({ id: 'test.same.tickets', section: 'Tickets', scope: '#', rows: gated([{ id: 't:PROJ-131', kind: 'ticket', icon: 'ticket', key: 'PROJ-131', title: SCATTERED, same: 'ticket:PROJ-131', run: ran('t 131') }]) });
   // rows of their own for every query of the @ scope that starts "zfresh", as a search's are
   pal.provide({ id: 'test.fresh', section: 'Symbols', scope: '@', all: false, rows: text => (/^zfresh/.test(text) ? Array.from({ length: 40 }, (_, i) => ({ id: `fresh:${text}:${i}`, title: `${text} symbol ${i}`, run: ran('fresh') })) : []) });
   let many = false;
   const FILES = Array.from({ length: 5000 }, (_, i) => ({ id: 'file:/w/f' + i, icon: 'file', title: `module${i}/handler${i % 97}.go`, subtitle: 'acme/api', run: ran('file') }));
   pal.provide({ id: 'test.files', section: 'Files', scope: '/', rows: () => (many ? FILES : []) });
+
+  // closing: the overlay is gone at once and a still copy of it fades out over --motion-fast where
+  // it was (motion.js dismiss), then goes; reduced motion is off for this one look
+  async function closeFades(label, open, close, liveSel, copySel) {
+    CB.motion.reduced(false);
+    try {
+      await open();
+      close();
+      const copies = [...document.querySelectorAll('.mo-copy')];
+      const c = document.querySelector('.mo-copy' + copySel);
+      check(label, [!!document.querySelector(liveSel), !!c, !!c && c.inert, !!document.querySelector('.modal, .modal-back:not(.hidden), .pal-back'), !!c && c.getAnimations().map(a => a.effect.getTiming().duration), copies.every(x => x.inert)],
+        [false, true, true, false, [120], true]);
+      for (const a of document.getAnimations()) a.finish();
+      await sleep(30);
+      check(label + ': then the copy goes', document.querySelectorAll('.mo-copy').length, 0);
+    } finally { CB.motion.reduced(null); }
+  }
+
+  // closing: the overlay is gone at once and a still copy of it fades out over --motion-fast where
+  // it was (motion.js dismiss), then goes; reduced motion is off for this one look
+  async function closeFades(label, open, close, liveSel, copySel) {
+    CB.motion.reduced(false);
+    try {
+      await open();
+      close();
+      const copies = [...document.querySelectorAll('.mo-copy')];
+      const c = document.querySelector('.mo-copy' + copySel);
+      check(label, [!!document.querySelector(liveSel), !!c, !!c && c.inert, !!document.querySelector('.modal, .modal-back:not(.hidden), .pal-back'), !!c && c.getAnimations().map(a => a.effect.getTiming().duration), copies.every(x => x.inert)],
+        [false, true, true, false, [120], true]);
+      for (const a of document.getAnimations()) a.finish();
+      await sleep(30);
+      check(label + ': then the copy goes', document.querySelectorAll('.mo-copy').length, 0);
+    } finally { CB.motion.reduced(null); }
+  }
 
   async function main() {
     // ⌘K from the page
@@ -104,6 +165,21 @@
     check('the empty state never makes a write its active row, though the origin suggests one first', { active: empty.active !== 'cmd:test.refresh', listed: empty.rows.includes('cmd:test.refresh') }, { active: true, listed: true });
     check('the sections have heads, each group labelled by its own', [...document.querySelectorAll('#palList [role="group"]')].map(g => !!document.getElementById(g.getAttribute('aria-labelledby'))).every(Boolean), true);
     check('the footer names the prefixes', [...document.querySelectorAll('.pal-scopes > span')].map(s => s.textContent).join('  '), '> commands  # tickets  / files  % text  @ symbols  : line  ~ places  ? ask');
+
+    // the head and the footer: a magnifier and the field, no key badge; the hints on one line, as glyphs
+    const headKids = [...document.querySelector('.pal-head').children].filter(e => !e.classList.contains('hidden')).map(e => e.tagName.toLowerCase() + (e.className && e.className.baseVal === undefined ? '.' + e.className : ''));
+    check('the field is a magnifier and the input, with no ⌘K badge at its end', { head: headKids.slice(0, 2).map(k => k.split('.')[0]), badge: !!document.querySelector('.pal-head .pal-kbd, .pal-head kbd') }, { head: ['svg', 'input'], badge: false });
+    if (!PHONE) check('the hints sit in one footer line', Math.abs(document.querySelector('.pal-keys').getBoundingClientRect().top - document.querySelector('.pal-scopes').getBoundingClientRect().top) <= 2, true);
+    const typedKeys = [...document.querySelectorAll('.pal-k, .pal-keys kbd')].map(k => k.textContent);
+    check('every key hint is written the one way: glyphs on the Mac, never Ctrl+ / Alt+ / ^X spelled out there', typedKeys.filter(k => (pal.mac ? /Ctrl\+|Alt\+|Cmd\+|Shift\+|\^[A-Z]/.test(k) : /[⌃⌥⌘]/.test(k))), []);
+    check('the footer\'s keys are the formatter\'s', [...document.querySelectorAll('.pal-keys kbd')].map(k => k.textContent).slice(-1), [wbutil.keyLabel('Escape', pal.mac)]);
+
+    // matching: letters merely scattered through a title are no hit beside real ones; one item shows once
+    type('clean');
+    check('"clean" lists what it matches and no ticket whose letters merely contain it', { hit: state().rows.includes('p:clean'), scattered: state().rows.filter(id => /PROJ-131/.test(id)) }, { hit: true, scattered: [] });
+    type('proj-131');
+    check('a ticket two providers offer (Places and Tickets) shows once', state().rows.filter(id => /PROJ-131/.test(id)), ['t:PROJ-131']);
+    type('');
 
     // typing filters and bolds; a write is active only when typed for
     t0 = performance.now();
@@ -230,7 +306,10 @@
     type('proj');
     type('proj-1');
     const before = state().active;
+    const quick = state().rows.includes('loading:test.jira');
+    await sleep(320); // the loading row shows once a search has run LOADING_AFTER (300ms): a fast answer never flashes it
     const loading = state().rows.includes('loading:test.jira');
+    check('a search out for less than LOADING_AFTER shows no loading row; one out longer does', [quick, loading], [false, true]);
     JIRA.asks[0].resolve([{ id: 'j:PROJ-1', title: 'PROJ-1  Stale', key: 'PROJ-1' }]);
     await sleep(20);
     check('a superseded search is aborted and its answer dropped', { aborted: JIRA.asks[0].signal.aborted, stale: state().rows.includes('j:PROJ-1') }, { aborted: true, stale: false });
@@ -242,9 +321,10 @@
     JIRA.asks[2].reject(Object.assign(new Error('twg timed out'), { title: 'Cannot search Jira: twg timed out', retry: true }));
     await sleep(20);
     const err = rowEl('error:test.jira');
-    check('a failed search says why in its section, with Try Again', { text: err && err.querySelector('.pal-t').textContent, error: !!err && err.classList.contains('pal-error') }, { text: 'Cannot search Jira: twg timed out', error: true });
+    check('a failed search says why in its section, with Try again', { text: err && err.querySelector('.pal-t').textContent, error: !!err && err.classList.contains('pal-error') }, { text: 'Cannot search Jira: twg timed out', error: true });
     moveTo('error:test.jira');
     key('Enter');
+    await sleep(320);
     check('Enter on it asks again', { asks: JIRA.asks.length, loading: state().rows.includes('loading:test.jira') }, { asks: 4, loading: true });
     type('zzqx');
     JIRA.asks[JIRA.asks.length - 1].resolve([]);
@@ -254,11 +334,71 @@
     check('the live region says what was found once typing stops', document.querySelector('.pal [role="status"]').textContent, 'No results. Ask the agent: “zzqx”');
     key('Escape');
 
+    // W65 (b8deep r23): a key while a search runs moves nothing until it answers. The rows the search had
+    // stay where they are, stale (no key picks or runs one), with no loading row; an answer of as many
+    // rows takes their place with the box's height the same and no resize running
+    reset();
+    JIRA.asks.length = 0;
+    cmdK(document.body);
+    type('proj-5');
+    JIRA.asks[JIRA.asks.length - 1].resolve([{ id: 'j:PROJ-5', title: 'PROJ-5  Retry the export', key: 'PROJ-5', run: ran('issue PROJ-5') }]);
+    await sleep(20);
+    {
+      const box = document.querySelector('.modal.pal'), listEl = document.querySelector('.pal-list'), h0 = box.getBoundingClientRect().height, jiraRow = rowEl('j:PROJ-5');
+      const own = el => el.getAnimations().filter(a => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)).length;
+      CB.motion.reduced(false);
+      try {
+        type('proj-5x');
+        const stale = rowEl('j:PROJ-5');
+        check('a key while its search runs: the row the search had stays the same element, stale (aria-disabled, never the active row), no loading row, the box\'s height the same, nothing resizing',
+          [stale === jiraRow, stale && stale.getAttribute('aria-disabled'), state().active !== 'j:PROJ-5', state().rows.includes('loading:test.jira'), box.getBoundingClientRect().height === h0, own(listEl)], [true, 'true', true, false, true, 0]);
+        moveTo('j:PROJ-5');
+        check('a pointer over a stale row does not make it the active one', state().active !== 'j:PROJ-5', true);
+      } finally { CB.motion.reduced(null); }
+      key('Escape');
+    }
+
+    // W65 (b8deep r23): nothing found, a key while the next search runs keeps the line that says so, as
+    // the same element, with the box's height the same and nothing resizing, until that search answers
+    reset();
+    JIRA.asks.length = 0;
+    cmdK(document.body);
+    type('zzq');
+    await sleep(320);
+    for (const a of JIRA.asks) a.resolve([]);
+    await sleep(20);
+    {
+      const box = document.querySelector('.modal.pal'), listEl = document.querySelector('.pal-list'), h0 = box.getBoundingClientRect().height, line = document.querySelector('.pal-message');
+      const own = el => el.getAnimations().filter(a => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)).length, asked = JIRA.asks.length;
+      CB.motion.reduced(false);
+      try {
+        type('zzqx');
+        const now = document.querySelector('.pal-message'), seen = [!!line, now === line, now && now.textContent, box.getBoundingClientRect().height === h0, own(listEl), own(box)];
+        await sleep(320);
+        check('nothing found, a key while the next search runs (Jira asked again): the line saying so stays (the same element, its words the new ones), the box\'s height the same, nothing resizing',
+          [JIRA.asks.length > asked, ...seen], [true, true, true, 'No commands, places, tickets or files match “zzqx”', true, 0, 0]);
+        // W65-6 r26 frames: the key and its Backspace keep the height, so no frame changes it; a key that
+        // changes it (the query cleared) changes it at once (r17, perf #9: typing does not animate)
+        const height = () => Math.round(box.getBoundingClientRect().height * 10), answer = () => { for (const a of JIRA.asks.splice(0)) a.resolve([]); };
+        answer();
+        await sleep(20);
+        const h1 = height(), keep = [];
+        for (const q of ['zzq', 'zzqx']) { type(q); keep.push(height() === h1, ...framesOf(box, height)); await sleep(100); answer(); await sleep(20); keep.push(height() === h1, ...framesOf(box, height)); }
+        const before = height();
+        type('');
+        const [n] = framesOf(box, height);
+        check('W65-6 r26 frames: Backspace and \'x\' move the box\'s height in no frame, at the key or when the search answers (232 → 270 → 232 in one go before r23)', keep, [true, 0, true, 0, true, 0, true, 0]);
+        check('W65-6 r26 frames, r17: a key that changes its height changes it at once, in no frame after the key', [height() !== before, n], [true, 0]);
+      } finally { CB.motion.reduced(null); }
+      key('Escape');
+    }
+
     // a key no card has: Ask the agent is active while nothing matches, and the issue found takes over
     reset();
     JIRA.asks.length = 0;
     cmdK(document.body);
     type('proj-77');
+    await sleep(320);
     check('a key that nothing local matches: Ask the agent is the active row while Jira is searched', { active: state().active, loading: state().rows.includes('loading:test.jira') }, { active: 'ask:agent', loading: true });
     JIRA.asks[JIRA.asks.length - 1].resolve([{ id: 'j:PROJ-77', title: 'PROJ-77  Retry the upload worker', key: 'PROJ-77', run: ran('issue PROJ-77') }]);
     await sleep(20);
@@ -385,12 +525,12 @@
     check('a second ⌘K after 600 ms only closes', { shown: state().shown, clear: calls('term.clear').concat(calls('term.input')), focus: document.activeElement === term, keys: calls('term.key') }, { shown: false, clear: [], focus: true, keys: [] });
     pal.clock = null;
 
-    // the ⌘K button, the built-in commands
+    // what opens the search with the pointer ([data-search]: the status bar's ⌘K), the built-in commands
     reset();
-    const btnK = document.querySelector('#wsbar .ws-pal');
+    const btnK = document.querySelector('#sbSearch[data-search]');
     btnK.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     btnK.click();
-    check('the ⌘K button opens the palette, and names its key', { shown: state().shown, shortcut: btnK.getAttribute('aria-keyshortcuts'), name: btnK.getAttribute('aria-label') }, { shown: true, shortcut: pal.mac ? 'Meta+K' : 'Control+K', name: 'Search and run commands' });
+    check('the status bar\'s ⌘K opens the palette, and names its key', { shown: state().shown, shortcut: btnK.getAttribute('aria-keyshortcuts'), name: btnK.getAttribute('aria-label') }, { shown: true, shortcut: pal.mac ? 'Meta+K' : 'Control+K', name: 'Search and run commands' });
     await sleep(450);
     btnK.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     btnK.click();
@@ -404,12 +544,13 @@
     key('Enter');
     check('and sets the one picked', calls('theme.set'), [['theme.set', 'new-ui-dark']]);
     cmdK(document.body);
-    type('board');
+    type('home');
+    check('Home is the first row for "home", and is listed once', [state().rows[0], state().rows.filter(r => r === 'cmd:dash.show').length], ['cmd:dash.show', 1]);
     key('Enter');
-    check('the Board view shows the Dashboard on its Board', CALLS.filter(c => c[0] === 'ws.showDashboard' || c[0] === 'dash.setView'), [['ws.showDashboard'], ['dash.setView', 'board']]);
+    check('Home shows the Dashboard', CALLS.filter(c => c[0] === 'ws.showDashboard'), [['ws.showDashboard']]);
     reset();
     cmdK(document.body);
-    check('the recents lead the empty state, newest first', state().rows.slice(0, 2), ['cmd:view.board', 'cmd:theme']);
+    check('the recents lead the empty state, newest first', state().rows.slice(0, 2), ['cmd:dash.show', 'cmd:theme']);
     key('Escape');
 
     // many candidates: a keystroke stays fast
@@ -435,6 +576,76 @@
     });
     check('at phone width: a sheet 8 px in, rows a finger tall, no sideways scroll, no keys shown, a close button', phone,
       { left: 8, right: 8, rowsTall: true, sideways: false, keysShown: false, close: true });
+    { // MO-chrome-8 (b8deep's palette): ⌘K comes in as ⌘J does; r17 (perf #9): its rows swap as you type and move on a level change. Reduced
+      // motion is off for this look; animations are finished, never waited on.
+      const own = () => document.getAnimations().filter(x => !(x instanceof CSSAnimation) && !(x instanceof CSSTransition) && x.playState !== 'finished');
+      const durs = el => (el ? el.getAnimations().filter(x => !(x instanceof CSSAnimation) && !(x instanceof CSSTransition)).map(x => x.effect.getTiming().duration).sort((x, y) => x - y) : null);
+      const endAll = () => { for (const x of document.getAnimations()) x.finish(); };
+      if (pal.isOpen()) key('Escape');
+      endAll();
+      await sleep(30);
+      CB.motion.reduced(false);
+      try {
+        document.activeElement.blur();
+        cmdK(document.body);
+        const box = document.querySelector('.modal.pal'), scrim = document.querySelector('.pal-back');
+        check('MO-chrome-8: ⌘K is open and typed into at once; its box and its scrim fade in (--motion-fast), the box settling 4px, its rows and its height not moving on its first draw',
+          [pal.isOpen(), document.activeElement === q(), durs(box), durs(scrim), [...document.querySelectorAll('.pal-row')].every(r => !durs(r).length), durs(document.querySelector('.pal-list'))], [true, true, [120], [120], true, []]);
+        endAll();
+        const ids = () => [...document.querySelectorAll('.pal-row')].filter(r => !r.closest('.mo-ghost')).map(r => r.dataset.id), before = ids().length;
+        const sec = k => document.querySelector(`.pal-list > [data-sec="${k}"]:not(.mo-ghost)`);
+        // r17 (perf #9): typing and the answers it brings swap the rows: no list animation, nothing
+        // measured for one, so a key paints in one frame; a deliberate move (Tab into a row's actions,
+        // back out) still moves them
+        const M = CB.motion, listCalls = [], realList = M.list, moCalls = [], realMo = {};
+        M.list = (...a) => { listCalls.push(a[0] && (a[0].dataset.sec || a[0].className)); return realList(...a); };
+        for (const f of ['carry', 'enter', 'leave', 'tint', 'count', 'move', 'glide', 'resize']) if (typeof M[f] === 'function') { realMo[f] = M[f]; M[f] = (...a) => { moCalls.push(f); return realMo[f](...a); }; }
+        const realRect = Element.prototype.getBoundingClientRect;
+        let measured = 0;
+        Element.prototype.getBoundingClientRect = function () { if (this.closest && this.closest('.pal-list')) measured++; return realRect.call(this); };
+        let typed;
+        try {
+          type('re');
+          endAll();
+          await sleep(30);
+          type('ref');
+          typed = [listCalls.length, moCalls.length, measured <= 2 * 3];
+        } finally { Element.prototype.getBoundingClientRect = realRect; Object.assign(M, realMo); }
+        const ghosts = [...document.querySelectorAll('.pal-list > .mo-ghost')];
+        const list = document.querySelector('.pal-list');
+        check('r17 perf #9: typing on, the sections are the new ones at once; none animates, none leaves as a ghost, the list does not ease its height; no motion.js call on a key, and nothing measured but the picked row\'s reveal (3 reads a key at most)',
+          [[...document.querySelectorAll('.pal-list > [role=group]:not(.mo-ghost)')].map(g => g.dataset.sec), ids().every(id => state().rows.includes(id)), ghosts.length, durs(sec('t:Ask')), durs(sec('t:Top hit')), durs(list), typed, !sec('t:Jira')],
+          [['t:Top hit', 't:Ask'], true, 0, [], [], [], [0, 0, true], true]);
+        await sleep(30);
+        const ask = JIRA.asks[JIRA.asks.length - 1], below = sec('t:Ask');
+        ask.resolve([1, 2, 3].map(n => ({ id: 'j:PROJ-' + (900 + n), title: `PROJ-${900 + n}  Reference ${n}`, key: 'PROJ-' + (900 + n) })));
+        await sleep(30);
+        const jira = sec('t:Jira');
+        check('r17 perf #9: a late answer to what was typed swaps in too: its section is there with its rows, the one under it moves at once, nothing animating',
+          [['j:PROJ-901', 'j:PROJ-902', 'j:PROJ-903'].every(id => state().rows.includes(id)), !!jira && durs(jira).length, sec('t:Ask') === below, durs(below), durs(list), listCalls.length],
+          [true, 0, true, [], [], 0]);
+        type('proj-12');
+        endAll();
+        moveTo('t:PROJ-124');
+        const before2 = listCalls.length;
+        key('Tab');
+        const drilled = [state().levels, listCalls.length > before2, own().length > 0];
+        endAll();
+        key('ArrowLeft');
+        const back = [state().levels, listCalls.length > before2 + 1];
+        endAll();
+        M.list = realList;
+        check('r17 perf #9: a deliberate move still animates: Tab into a row\'s actions and back out move the list', [drilled, back], [[['top', 'actions'], true, true], [['top'], true]]);
+        endAll();
+        CB.motion.reduced(true);
+        type('');
+        check('MO-chrome-8: under reduced motion the same typing only changes', [own().length, ids().length], [0, before]);
+      } finally { CB.motion.reduced(null); }
+      key('Escape');
+      endAll();
+      await sleep(30);
+    }
+    await closeFades('closing ⌘K fades a still copy of it and its scrim out; ⌘K is gone at once', async () => { document.activeElement.blur(); cmdK(document.body); await sleep(30); }, () => key('Escape'), '.modal.pal', '.pal');
     check('the page threw no error', ERRORS, []);
   }
 

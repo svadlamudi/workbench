@@ -164,6 +164,9 @@ func TestRemoteSupervisor_ReplacesAServerStartedWithAnotherConfig(t *testing.T) 
 	cmd, record := testkit.ClaudeStandIn(t, "")
 	first, _, dir := newTestSupervisor(t, cmd, "--permission-mode", "default")
 	first.check()
+	if !testkit.Eventually(5*time.Second, func() bool { return len(testkit.Runs(record)) == 1 }) {
+		t.Fatal("the first server never ran")
+	}
 	changed := &remoteSupervisor{tm: first.tm, cfg: &configpkg.RemoteControlConfig{Dir: dir, Name: "wb", Args: []string{"--permission-mode", "auto"}}, now: time.Now}
 	changed.check()
 	if st := changed.state(); !st.Running || st.Starts != 1 {
@@ -311,16 +314,21 @@ func TestRemoteControlRoute_Restart(t *testing.T) {
 	}
 }
 
+// The first server is seen to run before it is tagged and replaced: a server killed before its
+// program got to record itself would leave one run in all, however right the replacement (r28).
 func TestRemoteSupervisor_ReplacesAServerTaggedWithAWorkspace(t *testing.T) {
 	cmd, record := testkit.ClaudeStandIn(t, "")
 	sv, _, dir := newTestSupervisor(t, cmd)
 	sv.check()
+	if !testkit.Eventually(10*time.Second, func() bool { return len(testkit.Runs(record)) == 1 }) {
+		t.Fatalf("the first server never ran: %q", testkit.Runs(record))
+	}
 	if _, err := sv.tm.Tmux.Run([]string{"set-option", "-t", TargetPane(remoteSession), "@cb_workspace", dir}); err != nil {
 		t.Fatal(err)
 	}
 	again := &remoteSupervisor{tm: sv.tm, cfg: sv.cfg, now: time.Now}
 	again.check()
-	if st := again.state(); st.Starts != 1 || !testkit.Eventually(5*time.Second, func() bool { return len(testkit.Runs(record)) == 2 }) {
+	if st := again.state(); st.Starts != 1 || !testkit.Eventually(10*time.Second, func() bool { return len(testkit.Runs(record)) == 2 }) {
 		t.Errorf("the session of an earlier Workbench, in a workspace, was kept: %+v", st)
 	}
 }
@@ -354,5 +362,145 @@ func TestRemoteSupervisor_RestartWaitsForTheServerToExit(t *testing.T) {
 	}
 	if syscall.Kill(old, 0) == nil {
 		t.Errorf("the new server started while the old one, %d, still ran", old)
+	}
+}
+
+// Remote Control runs in Settings' permission mode, as session starts and resumes do, unless
+// remote_control.args names one, which wins.
+func TestRemoteArgvFollowsSettings(t *testing.T) {
+	for _, c := range []struct {
+		settings   string
+		args       []string
+		wantTail   []string
+		wantMode   string
+		wantSource string
+	}{
+		{"", nil, []string{"--permission-mode", "auto"}, "auto", modeFromDefault},
+		{"plan", nil, []string{"--permission-mode", "plan"}, "plan", modeFromSettings},
+		{"bypassPermissions", []string{"--verbose"}, []string{"--verbose", "--permission-mode", "bypassPermissions"}, "bypassPermissions", modeFromSettings},
+		{"", []string{"--permission-mode", "default"}, []string{"--permission-mode", "default"}, "default", modeFromArgs},
+		{"plan", []string{"--permission-mode", "acceptEdits"}, []string{"--permission-mode", "acceptEdits"}, "acceptEdits", modeFromArgs},
+		{"plan", []string{"--permission-mode=acceptEdits", "--verbose"}, []string{"--permission-mode=acceptEdits", "--verbose"}, "acceptEdits", modeFromArgs},
+	} {
+		r := &configpkg.RemoteControlConfig{Name: "wb", Args: c.args}
+		td := configpkg.TicketDefaults{PermissionMode: c.settings}
+		got := remoteArgv([]string{"claude"}, r, td, "host")
+		want := append([]string{"claude", "remote-control", "--name", "wb"}, c.wantTail...)
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("settings %q, args %q: argv %q, want %q", c.settings, c.args, got, want)
+		}
+		if mode, source := remoteMode(r, td); mode != c.wantMode || source != c.wantSource {
+			t.Errorf("settings %q, args %q: mode %q from %q, want %q from %q", c.settings, c.args, mode, source, c.wantMode, c.wantSource)
+		}
+	}
+}
+
+// A Settings write that changes the permission mode starts Remote Control again in it, at once; one
+// whose args name a mode keeps running. The state says the mode and where it comes from.
+func TestRemoteControlRestartsWhenSettingsChangeItsMode(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		args               []string
+		wantStarts         int
+		wantMode, wantFrom string
+	}{
+		{"from Settings", nil, 2, "plan", modeFromSettings},
+		{"args win", []string{"--permission-mode", "default"}, 1, "default", modeFromArgs},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cmd, record := testkit.ClaudeStandIn(t, "")
+			dir := testkit.RealTempDir(t)
+			tm, _ := NewTestTerminals(t, &configpkg.Config{RemoteControl: &configpkg.RemoteControlConfig{Dir: dir, Args: c.args}})
+			tm.Claude = cmd
+			tm.S.Cfg.Path = filepath.Join(t.TempDir(), "config.json")
+			mux := http.NewServeMux()
+			tm.superviseRemoteControl(mux)
+			t.Cleanup(func() { tm.S.StopFeatures(time.Now()) })
+			var st remoteState
+			read := func() remoteState {
+				rec := testkit.Call(t, mux, "GET", "/api/remote-control", nil)
+				var s remoteState
+				_ = json.Unmarshal(rec.Body.Bytes(), &s)
+				return s
+			}
+			if !testkit.Eventually(5*time.Second, func() bool { st = read(); return st.Running && len(testkit.Runs(record)) == 1 }) {
+				t.Fatalf("never running: %+v", st)
+			}
+			if c.args == nil && (st.PermissionMode != "auto" || st.ModeSource != modeFromDefault) {
+				t.Errorf("before the write: %q from %q", st.PermissionMode, st.ModeSource)
+			}
+			if err := tm.S.ApplySettings(map[string]json.RawMessage{"ticket_defaults": json.RawMessage(`{"permission_mode":"plan"}`)}); err != nil {
+				t.Fatal(err)
+			}
+			if !testkit.Eventually(5*time.Second, func() bool {
+				st = read()
+				return st.Running && st.Starts == c.wantStarts && len(testkit.Runs(record)) == c.wantStarts
+			}) {
+				t.Fatalf("after the write: %+v, runs %q", st, testkit.Runs(record))
+			}
+			if st.PermissionMode != c.wantMode || st.ModeSource != c.wantFrom {
+				t.Errorf("mode %q from %q, want %q from %q", st.PermissionMode, st.ModeSource, c.wantMode, c.wantFrom)
+			}
+			if runs := testkit.Runs(record); !strings.Contains(runs[len(runs)-1], "--permission-mode\n"+c.wantMode+"\n") {
+				t.Errorf("the server runs %q", runs[len(runs)-1])
+			}
+		})
+	}
+}
+
+// A Settings change of the mode replaces the server at once with no remote session in use, and waits
+// for the last one to end while one runs, the state saying the mode it runs in and the one it restarts
+// with. The stand-in shows the capacity line the server's screen has, its count read from a file.
+func TestRemoteControlModeChangeWaitsForTheRemoteSession(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		inUse              string
+		wantRuns           int
+		wantMode, wantNext string
+	}{
+		{"no session in use: at once", "0", 2, "plan", ""},
+		{"a session in use: waits", "1", 1, "auto", "plan"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			count := filepath.Join(t.TempDir(), "in-use")
+			if err := os.WriteFile(count, []byte(c.inUse), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(t.TempDir(), "claude-runs")
+			script := `printf '%s\n' "$@" ---- >> "$0"; while :; do printf '\rCapacity: %s/32 ' "$(cat "$1")"; sleep 0.1; done`
+			sv, _, _ := newTestSupervisor(t, []string{"/bin/sh", "-c", script, record, count})
+			sv.check()
+			screenSays := func(n string) bool {
+				return testkit.Eventually(5*time.Second, func() bool {
+					out, err := sv.tm.Tmux.Run([]string{"capture-pane", "-p", "-J", "-t", TargetPane(remoteSession)})
+					return err == nil && strings.Contains(out, "Capacity: "+n+"/32")
+				})
+			}
+			if !screenSays(c.inUse) {
+				t.Fatal("the stand-in never showed its capacity")
+			}
+			sv.tm.S.Cfg.TicketDefaults.PermissionMode = "plan"
+			sv.check()
+			st := sv.state()
+			if runs := len(testkit.Runs(record)); runs != c.wantRuns && !testkit.Eventually(5*time.Second, func() bool { return len(testkit.Runs(record)) == c.wantRuns }) {
+				t.Errorf("runs %d, want %d", runs, c.wantRuns)
+			}
+			if st.PermissionMode != c.wantMode || st.PendingMode != c.wantNext || !st.Running {
+				t.Errorf("state %q pending %q running %v, want %q pending %q", st.PermissionMode, st.PendingMode, st.Running, c.wantMode, c.wantNext)
+			}
+			if c.inUse == "0" {
+				return
+			}
+			if err := os.WriteFile(count, []byte("0"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if !screenSays("0") {
+				t.Fatal("the stand-in never showed the session ended")
+			}
+			sv.check()
+			if st := sv.state(); st.PendingMode != "" || st.PermissionMode != "plan" || !testkit.Eventually(5*time.Second, func() bool { return len(testkit.Runs(record)) == 2 }) {
+				t.Errorf("once the session ended: %+v, runs %d", st, len(testkit.Runs(record)))
+			}
+		})
 	}
 }

@@ -26,7 +26,8 @@
 (() => {
   const R = reviewutil, EU = editorutil, CB = window.CB;
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-  const CODE_SIZE = 13, CODE_SIZE_MIN = 8, CODE_SIZE_MAX = 32;
+  const LINE_BASE = 13, CODE_SIZE_MIN = 8, CODE_SIZE_MAX = 32;
+  const baseSize = () => (CB.editor && CB.editor.baseSize ? CB.editor.baseSize() : LINE_BASE);
   const MAX_UNDO = 10;          // reverts ⌘Z can undo, per file
   const EDGE_MS = 4000;         // how long "press F7 again for the next file" waits
   const MAPPED = new Set(['diff', 'new', 'nobase']); // kinds whose right side is the file: review marks apply
@@ -39,8 +40,11 @@
   const PLUS_X = 18;            // px into that strip where the '+' begins
   const FRESH = 5000;           // ms a workspace's comments are shown without asking again (a tab showing, focus)
   const THREAD_GAP = 6;         // px of the view zone below a thread's box
+  const CARD_ROOM = 420, CARD_INSET = 8; // px: a thread's card with less room than this beside the code starts at the editor's left inset
+  const TIGHT_DIFF = 400;       // px of a review tab under which the toolbar has no room for Collapse
+  const NARROW_DIFF = 760;      // px of a review tab under which Side-by-side shows unified: two sides and their cards do not fit
   const SIDES_EVEN = 0.5;       // the base side's share of a side-by-side diff
-  const EMPTY_SIDE = 0.1;       // the share a new or deleted file's empty side takes beside a pane: the least Monaco's diff allows
+  const EMPTY_SIDE = 0.1;       // the share a new or deleted file's empty side takes: the least Monaco's diff allows
 
   const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fileName = p => String(p || '').slice(String(p || '').lastIndexOf('/') + 1);
@@ -53,8 +57,8 @@
     set(k, v) { try { localStorage.setItem('cb.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
   const codeFont = () => (getComputedStyle(document.documentElement).getPropertyValue('--code-font') || '').trim() || '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
-  const fontSize = () => (CB.editor && CB.editor.fontSize ? CB.editor.fontSize() : Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, +pref.get('codeSize', CODE_SIZE) || CODE_SIZE)));
-  const lineHeightFor = size => Math.round(size * 20 / CODE_SIZE);
+  const fontSize = () => (CB.editor && CB.editor.fontSize ? CB.editor.fontSize() : Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, +pref.get('codeSize', baseSize()) || baseSize())));
+  const lineHeightFor = size => Math.round(size * 20 / LINE_BASE);
 
   const svg = d => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const ICON = {
@@ -66,8 +70,10 @@
     jump: svg('M7.5 3.5h-3a1 1 0 00-1 1v7a1 1 0 001 1h7a1 1 0 001-1v-3M9.5 2.5h4v4M13.5 2.5L8 8'),
     undo: svg('M6.5 3.5l-3 3 3 3M3.5 6.5h6a3 3 0 010 6h-2'),
     collapse: svg('M2.5 8h11M5.5 2.5L8 5l2.5-2.5M5.5 13.5L8 11l2.5 2.5'),
+    more: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>',
+    viewSide: svg('M2.5 3.5h11v9h-11zM8 3.5v9'),
+    viewUnified: svg('M2.5 3.5h11v9h-11zM5 6.5h6M5 9.5h6'),
     ask: svg('M7 1.8l1.25 3.45L11.7 6.5 8.25 7.75 7 11.2 5.75 7.75 2.3 6.5l3.45-1.25zM12.2 10.2l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55z'),
-    send: svg('M1.5 2.5h13v11h-13zM4.5 6l2 2-2 2M8.5 10.5h3'),
     lock: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>',
   };
 
@@ -85,7 +91,10 @@
   // review tabs, the Changes view's review bar (changes.js), the editors' markers and menus all read
   // them here, and every change tells cb:reviews {workspace}. A server without the routes (no editing
   // there) turns the review comments off.
-  const RV = { off: false, states: new Map(), loads: new Map(), at: new Map(), gen: new Map() };
+  // tags holds the ETag of the GET a workspace's comments were read from, which the next GET names: a
+  // 304 keeps them as they are, telling and drawing nothing.
+  const RV = { off: false, states: new Map(), loads: new Map(), at: new Map(), gen: new Map(), sending: new Map(), tags: new Map() };
+  const SAME = Object.freeze({}); // reviewCall's answer to a GET whose If-None-Match the server matched (304)
 
   const rootOf = pid => { const s = appState(), p = s && Array.isArray(s.projects) ? s.projects.find(x => x.id === pid) : null; return p ? p.path : ''; };
   const currentRoot = () => rootOf(curPid());
@@ -95,10 +104,14 @@
   const normalize = (st, ws) => ({ ...emptyState(ws), ...(st || {}), workspace: (st && st.workspace) || ws, comments: listOf(st && st.comments), rounds: listOf(st && st.rounds), edited: listOf(st && st.edited) });
 
   // reviewCall calls a review route with a JSON body, signal (an AbortSignal) cancelling it. Errors
-  // carry the HTTP status and the JSON body.
-  async function reviewCall(method, path, body, signal) {
-    const res = await fetch('/api/' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal });
+  // carry the HTTP status and the JSON body. With tagged, {tag}, it names that answer (If-None-Match)
+  // and answers SAME on a 304, else leaves the answer's ETag in tagged.tag.
+  async function reviewCall(method, path, body, signal, tagged) {
+    const headers = { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(tagged && tagged.tag ? { 'If-None-Match': tagged.tag } : {}) };
+    const res = await fetch('/api/' + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal });
     if (res.status === 401) { location.href = '/login.html' + location.hash; throw Object.assign(new Error('unauthorized'), { status: 401 }); }
+    if (tagged && res.status === 304) return SAME;
+    if (tagged) tagged.tag = (res.headers && res.headers.get('ETag')) || '';
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* a plain text error */ }
@@ -109,6 +122,7 @@
   // setReviewState keeps a workspace's comments, telling cb:reviews when they changed.
   function setReviewState(ws, st) {
     RV.at.set(ws, Date.now());
+    RV.tags.delete(ws);
     const had = RV.states.get(ws);
     if (had && JSON.stringify(had) === JSON.stringify(st)) return;
     RV.states.set(ws, st);
@@ -122,11 +136,13 @@
     if (!ws || RV.off) return Promise.resolve(null);
     if (maxAge && RV.states.has(ws) && Date.now() - (RV.at.get(ws) || 0) < maxAge) return Promise.resolve(RV.states.get(ws));
     if (RV.loads.has(ws)) return RV.loads.get(ws);
-    const gen = RV.gen.get(ws) || 0;
-    const p = reviewCall('GET', 'reviews?' + new URLSearchParams({ workspace: ws })).then(st => {
+    const gen = RV.gen.get(ws) || 0, tagged = { tag: RV.states.has(ws) ? RV.tags.get(ws) || '' : '' };
+    const p = reviewCall('GET', 'reviews?' + new URLSearchParams({ workspace: ws }), undefined, undefined, tagged).then(st => {
       RV.loads.delete(ws);
       if ((RV.gen.get(ws) || 0) !== gen) return loadReviews(ws);
+      if (st === SAME) { RV.at.set(ws, Date.now()); return RV.states.get(ws); }
       setReviewState(ws, normalize(st, ws));
+      RV.tags.set(ws, tagged.tag);
       return RV.states.get(ws);
     }, err => {
       RV.loads.delete(ws);
@@ -199,14 +215,25 @@
     }
   }
 
+  // A round on its way to the agent is "sending" from the click until the review as the server then
+  // has it is read: RV.sending (workspace → {round}) is the one place that says so, which the chip
+  // (inventory.js), Rounds and Comments read through CB.reviews.sending, so none of them shows the
+  // drafts just sent, or a stale action, while the request is out.
+  function markSending(ws, round) {
+    if (round) RV.sending.set(ws, { round }); else RV.sending.delete(ws);
+    CB.emit('round-sending', { workspace: ws, round });
+    CB.emit('reviews', { workspace: ws });
+  }
   async function roundCall(ws, path, body) {
-    const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {};
+    const size = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : {}, st = RV.states.get(ws);
+    const round = path === 'submit' && body.verdict !== R.VERDICT_CHANGES ? 0 : path === 'deliver' ? body.round || (R.queuedRounds(st)[0] || {}).n || 0 : R.nextRound(st).n;
+    if (round) markSending(ws, round);
     try {
       return { status: 200, json: await mutate(ws, path, { ...body, cols: size.cols || 120, rows: size.rows || 32 }) };
     } catch (err) {
       return { status: err.status || 0, json: err.data || null, error: err.message || String(err) };
     } finally {
-      loadReviews(ws).catch(() => {});
+      loadReviews(ws).catch(() => {}).then(() => { if (round) markSending(ws, 0); });
     }
   }
 
@@ -215,7 +242,8 @@
   function askAgent(ctx) {
     const A = CB.agent;
     if (!A || typeof A.askAbout !== 'function') { notify('The Agent tab cannot take questions about changes here'); return false; }
-    Promise.resolve().then(() => A.askAbout(ctx)).catch(err => notify(err.message || String(err)));
+    // the question waits in the chat's composer: show Chats (not the session's Feed) so it is seen
+    Promise.resolve().then(() => A.askAbout(ctx)).then(() => { if (CB.agentFeed && CB.agentFeed.setMode) CB.agentFeed.setMode('chats'); }).catch(err => notify(err.message || String(err)));
     return true;
   }
 
@@ -254,11 +282,25 @@
       } catch (err) {
         if (stagedOf(ws, c.id) !== s) return null;
         setStaged(ws, c.id, err.name === 'AbortError' ? null : { state: 'failed', label: s.label, from: s.from, error: err.message || String(err) });
+        if (err.name !== 'AbortError') failedToast(ws, c, ask, onReady, err.message || String(err));
         return null;
       }
     })();
     setStaged(ws, c.id, s);
     return s.done;
+  }
+
+  // failedToast says a rewording failed (Z7-06): an error toast in sentence case with Try again (and
+  // the Copy every error toast has); the card itself shows nothing of it.
+  function failedToast(ws, c, ask, onReady, error) {
+    const text = R.rewordFailText(error);
+    if (!CB.toast) { notify(text, 8000); return; }
+    const t = CB.toast(text, { tone: 'error', tag: 'reword-failed-' + c.id, title: `Reword · ${ask.label}`, actions: [
+      { label: 'Try again', run: () => { setStaged(ws, c.id, null); rewordDraft(ws, c, ask, onReady); } },
+    ] });
+    // the failure lasts as long as its toast: dismissed, the draft is as it was
+    const failed = stagedOf(ws, c.id);
+    if (t && t.closed) t.closed.then(() => { if (stagedOf(ws, c.id) === failed) setStaged(ws, c.id, null); });
   }
 
   // dropReword forgets a draft's rewording, cancelling it while it runs.
@@ -280,7 +322,7 @@
     return true;
   }
 
-  // rewordPop is Reword… on a draft's card: a popover under its button (from) with the presets, which
+  // rewordPop is Reword… on a draft's card: a popover under the card (placePop: from its button) with the presets, which
   // reword at a click, and a box to say how (Enter or Reword; Shift+Enter a new line). Once the
   // rewording starts it closes, the card showing it running, with Cancel, which the keyboard goes to;
   // the words proposed then open in the card's edit box (edit(c, {text, label})), the original a click
@@ -328,6 +370,8 @@
     addEventListener('mousedown', onDown, true);
     RW.pop = { el: pop, onDown };
     placePop(pop, from);
+    // it comes and goes as a menu does (ctxmenu.js): the popover token, a short fade and rise (Z7-26)
+    if (CB.motion) CB.motion.enter(pop, { grow: false, dy: -4 });
     requestAnimationFrame(() => { const first = pop.querySelector('.cb-rw-preset'); if (first) first.focus({ preventScroll: true }); });
   }
 
@@ -336,16 +380,18 @@
     if (!p) return;
     RW.pop = null;
     removeEventListener('mousedown', p.onDown, true);
+    if (CB.motion) CB.motion.dismiss(p.el, { dy: -4, drop: ['cb-rw-pop'] });
     p.el.remove();
   }
 
-  // placePop puts a popover under the button it opened from, or above it where it does not fit,
-  // within the window.
+  // placePop puts a popover by its button (from), clear of the card the button is on (Z7-05): below the
+  // card, else above it, so the words it works on stay readable; right-aligned to the button.
   function placePop(el, from) {
     const r = from && from.isConnected ? from.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
+    const card = from && from.isConnected && from.closest('.cb-cm'), around = card ? card.getBoundingClientRect() : r;
     const w = el.offsetWidth, h = el.offsetHeight;
-    let top = r.bottom + 4;
-    if (top + h > innerHeight - 8 && r.top - 4 - h >= 8) top = r.top - 4 - h;
+    let top = around.bottom + 4;
+    if (top + h > innerHeight - 8 && around.top - 4 - h >= 8) top = around.top - 4 - h;
     el.style.left = Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8))) + 'px';
     el.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px';
   }
@@ -400,7 +446,7 @@
         const s = stagedOf(ws, c.id), st = stateText(s);
         return `<label class="rs-f rw-row" title="${escHtml(s && s.state === 'failed' ? s.error : String(c.body || ''))}"><input type="checkbox" value="${escHtml(c.id)}"${picked.has(c.id) ? ' checked' : ''}>`
           + `<span class="rs-fname">${escHtml(c.file)}:${escHtml(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
-          + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' ? '<span class="spin"></span>' : ''}${escHtml(st)}</span>` : '')
+          + (st ? `<span class="rg-where rw-st" data-st="${escHtml(s.state)}">${s.state === 'running' ? '<span class="ld-spin"></span>' : ''}${escHtml(st)}</span>` : '')
           + `<span class="rs-n rg-words">${escHtml(String((s && s.state === 'ready' ? s.text : c.body) || '').split('\n')[0].slice(0, 90))}</span></label>`;
       }).join('') || '<div class="rs-n">Nothing to reword: the agents left no drafts here.</div>';
       if (focus != null) { const again = [...listEl.querySelectorAll('input')].find(x => x.value === focus); if (again) again.focus(); }
@@ -485,7 +531,7 @@
     el.className = 'cb-rw cb-rw-' + s.state;
     const what = `<span class="cb-rw-what" title="${escHtml(s.label)}">`;
     if (s.state === 'running') {
-      el.innerHTML = `<div class="cb-rw-head"><span class="spin"></span>${what}Rewording · ${escHtml(s.label)}…</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-cancel">Cancel</button></div>`;
+      el.innerHTML = `<div class="cb-rw-head"><span class="ld-spin"></span>${what}Rewording · ${escHtml(s.label)}…</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-cancel">Cancel</button></div>`;
     } else if (s.state === 'failed') {
       el.innerHTML = `<div class="cb-rw-head">${what}${escHtml(s.error || 'Claude did not answer')}</span><span class="spacer"></span><button class="cb-cm-act" data-c="reword-discard">Dismiss</button></div>`;
     } else {
@@ -501,15 +547,9 @@
 
   // ---- review comments: their Markdown and their boxes
 
-  const timeAgo = at => {
-    const t = Date.parse(at || ''), s = (Date.now() - t) / 1000;
-    if (!(s >= 0)) return '';
-    if (s < 60) return 'just now';
-    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-    return new Date(t).toLocaleDateString();
-  };
-  const fullTime = at => { const t = Date.parse(at || ''); return Number.isNaN(t) ? '' : new Date(t).toLocaleString(); };
+  const fullTime = at => { const t = Date.parse(at || ''); return Number.isNaN(t) ? '' : paneutil.stamp(at); };
+  // timeAgo is the panes' one time format; a page without the panes says the whole of it.
+  const timeAgo = at => (typeof paneutil !== 'undefined' ? paneutil.when(at) : fullTime(at));
 
   // mdFragment renders a comment's Markdown with the preview's renderer and sanitizer, as the agent's
   // answers are (markdown.js's mdCommentFragment: web links open in a new tab, the images of the
@@ -520,6 +560,16 @@
     if (typeof highlightFence === 'function') for (const pre of frag.querySelectorAll('pre[data-lang]')) pre.innerHTML = highlightFence(pre.textContent, pre.dataset.lang);
     if (typeof colorFences === 'function') colorFences(frag);
     return frag;
+  }
+
+  // mdInline is one line of a comment's Markdown as inline nodes (its bold, code and links rendered,
+  // no block around them): a row's summary.
+  function mdInline(line) {
+    const out = document.createElement('span'), frag = mdFragment(String(line || '').replace(/^#{1,6}\s+/, '').replace(/^[-*>]\s+/, ''));
+    const first = frag.nodeType === 11 ? frag.firstElementChild : frag;
+    out.className = 'cb-md-inline';
+    if (first && /^(P|H[1-6]|LI)$/.test(first.tagName)) out.append(...first.childNodes); else out.textContent = line;
+    return out;
   }
 
   const grow = ta => { ta.style.height = 'auto'; ta.style.height = Math.min(320, ta.scrollHeight + 2) + 'px'; };
@@ -539,20 +589,23 @@
     const orig = state.reworded ? '<button class="cb-cm-act" data-c="orig" aria-expanded="false" title="The comment\'s words before Claude reworded them">Show original</button>' : '';
     el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where" title="${escHtml(title)}">${escHtml(title)}</span><span class="spacer"></span>${orig}<span class="cb-cm-hint">Markdown · ${MAC ? '⌘↩' : 'Ctrl+Enter'} saves · Esc cancels</span></div>` +
       (state.reworded ? '<div class="cb-rw-orig cb-cm-body hidden"></div>' : '') +
-      `<textarea class="cb-cm-input" rows="3" spellcheck="true" placeholder="${escHtml(placeholder)}"></textarea>` +
-      `<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="save">${state.id && !state.draft ? 'Save' : 'Save Draft'}</button></div>`;
-    const ta = el.querySelector('textarea');
+      `<textarea class="cb-cm-input" aria-label="${escHtml(title)}" rows="3" spellcheck="true" placeholder="${escHtml(placeholder)}"></textarea>` +
+      `<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="save">${escHtml(state.saveLabel || (state.id && !state.draft ? 'Save' : 'Save draft'))}</button></div>`;
+    const ta = el.querySelector('textarea'), saveBtn = el.querySelector('button[data-c="save"]');
     ta.value = state.text || '';
     CB.attach?.textarea(ta, { kind: 'comment' });
-    ta.addEventListener('input', () => { state.text = ta.value; grow(ta); });
+    // Z7-21: nothing to save until there are words, and the button says so
+    const canSave = () => { const ok = !!ta.value.trim(); saveBtn.disabled = !ok; saveBtn.title = ok ? '' : 'Write the comment first'; return ok; };
+    canSave();
+    ta.addEventListener('input', () => { state.text = ta.value; grow(ta); canSave(); });
     ta.addEventListener('keydown', e => {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (canSave()) save(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
     });
     if (state.reworded) el.querySelector('.cb-rw-orig').appendChild(mdFragment(state.original || ''));
     el.addEventListener('click', e => {
       const b = e.target.closest('button[data-c]');
-      if (b && b.dataset.c === 'save') save(); else if (b && b.dataset.c === 'cancel') cancel();
+      if (b && b.dataset.c === 'save') { if (canSave()) save(); } else if (b && b.dataset.c === 'cancel') cancel();
       else if (b && b.dataset.c === 'orig') {
         const shown = el.querySelector('.cb-rw-orig').classList.toggle('hidden') === false;
         b.textContent = shown ? 'Hide original' : 'Show original';
@@ -604,8 +657,8 @@
   // (artifacts.js): composerEl's, titled title, holding text, a draft's button reading Save Draft.
   // Saving hands the body typed to onSave, whose refusal (a rejected promise) shows in the box, the
   // buttons usable again; Cancel and Esc call onCancel once the box may close (discardable).
-  function composer({ title = '', placeholder = 'Feedback for the agent', text = '', draft = true, onSave, onCancel } = {}) {
-    const state = { seq: ++composeSeq, id: draft ? '' : 'edit', draft, title, placeholder, text, orig: text };
+  function composer({ title = '', placeholder = 'Feedback for the agent', text = '', draft = true, saveLabel = '', onSave, onCancel } = {}) {
+    const state = { seq: ++composeSeq, id: draft ? '' : 'edit', draft, title, placeholder, text, orig: text, saveLabel };
     const save = async () => {
       const ta = state.el.querySelector('textarea'), err = state.el.querySelector('.cb-cm-err'), body = ta.value.trim();
       if (!body) { ta.focus({ preventScroll: true }); return; }
@@ -643,11 +696,36 @@
       cls: `cb-cm-${c.status}`, id: c.id, chip: posted ? 'On GitHub' : R.statusLabel(c.status), author: R.authorLabel(c), where,
       notes: [...(c.round ? [{ text: `round ${c.round}` }] : []), { text: timeAgo(c.updated || c.created), title: fullTime(c.updated || c.created) }],
       acts: [...acts.map(([c, label]) => ({ c, label })), ...(posted ? [{ href: c.github, label: 'Open review', title: 'Open the review it was posted with on GitHub' }] : [])],
-      quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: c.body,
+      quote: R.isDoc(c) && c.doc ? c.doc.quote || '' : '', body: typeof paneutil !== 'undefined' ? paneutil.unprefixed(c.body) : c.body,
     });
+    if (ws && typeof commentsutil !== 'undefined' && commentsutil.pending(c)) el.appendChild(draftRow(c, ws));
     const s = reword ? stagedOf(ws, c.id) : null;
-    if (s) el.appendChild(stagedEl(s, c));
+    if (s && s.state !== 'failed') el.appendChild(stagedEl(s, c));
     return el;
+  }
+
+  // draftRow is a draft's own row in a review tab (FB08): in or left out, "draft k of N" of the
+  // Comments pane's order, its triage, and Leave out, Use agent's words (once you edited an agent's
+  // words) and Ask the agent.
+  // The row reads for who reviews: a builder's draft goes with the round, a reviewer's publishes. Its
+  // tick is the Comments pane's (in or left out); the buttons wrap under it in a narrow diff.
+  function draftRow(c, ws) {
+    const U = commentsutil, st = RV.states.get(ws), at = st ? U.positionOf(st.comments, c.id) : null, on = U.included(c), triage = U.triageOf(c);
+    const reviewer = !!(CB.changes && CB.changes.reviewSpace && CB.changes.reviewSpace(ws)), sev = U.severityOf(c);
+    const kept = !on && !!st && U.keptOf(st.comments).some(x => x.id === c.id);
+    const row = document.createElement('div');
+    row.className = 'cb-cm-draftrow';
+    const btn = (cmd, label, title) => `<button class="cb-cm-btn" data-c="${cmd}" title="${escHtml(title)}">${escHtml(label)}</button>`;
+    const state = on ? (reviewer ? 'Publishes' : 'In the round') : kept ? 'Not published' : 'Left out';
+    row.innerHTML = `<span class="cb-cm-drafthead"><button class="cb-cm-tick" data-c="out" role="checkbox" aria-checked="${on}" title="${escHtml(U.tickTip(on, { reviewer, kept }))}">${on ? CB.icon('check', 12) : ''}</button>`
+      + `<span class="cb-cm-in${on ? ' on' : ''}">${state}</span>`
+      + `<span class="cb-cm-sev cb-cm-sev-${sev}">${escHtml(sev)}</span>`
+      + `<span class="cb-cm-triage cb-cm-t-${triage}">${escHtml(U.triageChip(c, { reviewer }))}</span>`
+      + (at ? `<span class="cb-cm-dim" title="J / K in the Comments pane step the drafts">draft ${at.k} of ${at.n}</span>` : '') + '</span>'
+      + '<span class="cb-cm-draftacts">'
+      + (c.original ? btn('restore', 'Use agent\'s words', 'Puts back the words the agent wrote') : '')
+      + btn('ask', 'Ask the agent', 'Puts this comment in the Agent pane\'s composer as a question; nothing sends until you do') + '</span>';
+    return row;
   }
 
   // commentCard is a comment's card, the review's own (cardEl) or a GitHub reviewer's (prs.js): its
@@ -662,14 +740,40 @@
     if (id) el.dataset.id = id;
     const web = href => typeof MD_WEB_LINK !== 'undefined' && MD_WEB_LINK.test(href);
     const act = a => (a.href ? (web(a.href) ? `<a class="cb-cm-act" href="${escHtml(a.href)}" target="_blank" rel="noopener noreferrer"${a.title ? ` title="${escHtml(a.title)}"` : ''}>${escHtml(a.label)}</a>` : '')
-      : `<button class="cb-cm-act" data-c="${escHtml(a.c)}">${escHtml(a.label)}</button>`);
+      : actButton(a));
     el.innerHTML = `<div class="cb-cm-head">${chip ? `<span class="cb-cm-chip">${escHtml(chip)}</span>` : ''}`
       + `${author ? `<span class="cb-cm-author" title="Left by an agent reviewing the changes">${escHtml(author)}</span>` : ''}${where ? `<span class="cb-cm-where">${escHtml(where)}</span>` : ''}` +
       notes.map(n => `<span class="cb-cm-dim"${n.title ? ` title="${escHtml(n.title)}"` : ''}>${escHtml(n.text)}</span>`).join('') +
       '<span class="spacer"></span>' + acts.map(act).join('') + '</div>' + (quote ? `<div class="cb-cm-quote">“${escHtml(quote)}”</div>` : '') + '<div class="cb-cm-body"></div>';
     el.querySelector('.cb-cm-body').appendChild(mdFragment(body));
+    headFits.observe(el.querySelector('.cb-cm-head'));
     return el;
   }
+  // ACT_ICONS are the icons a card's actions take when its head is too narrow for their words
+  // (fitHead); an action with none keeps its words.
+  const ACT_ICONS = { edit: 'pencil', reword: 'sparkle', delete: 'trash', reopen: 'refresh', resolve: 'check' };
+  function actButton(a) {
+    const name = ACT_ICONS[a.c];
+    if (name === 'pencil' && CB.icons && !CB.icons.has('pencil')) CB.icons.add('pencil', '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>');
+    const icon = name && CB.icon ? CB.icon(name, 12, 'cb-cm-ai') : '';
+    return `<button class="cb-cm-act" data-c="${escHtml(a.c)}" title="${escHtml(a.title || a.label)}" aria-label="${escHtml(a.label)}"${icon ? ' data-ic' : ''}>${icon}<span class="cb-cm-aw">${escHtml(a.label)}</span></button>`;
+  }
+  // fitHead fits a card's head in its one row, never leaving anything as a sliver: its dim notes go
+  // whole, the last (its date) first (r20fable-2), then its actions become their icons (their words
+  // in their tooltips and names), so the agent that wrote it and where it is stay whole.
+  function fitHead(head) {
+    const dims = [...head.querySelectorAll(':scope > .cb-cm-dim')];
+    for (const d of dims) d.classList.remove('cb-cm-gone');
+    head.classList.remove('cb-cm-iconic');
+    const cut = el => !!el && el.scrollWidth > el.clientWidth + 1;
+    const tight = () => head.scrollWidth > head.clientWidth + 1 || [...head.querySelectorAll(':scope > :is(.cb-cm-where, .cb-cm-author, .cb-cm-dim:not(.cb-cm-gone))')].some(cut);
+    for (let i = dims.length - 1; i >= 0 && tight(); i--) dims[i].classList.add('cb-cm-gone');
+    if (head.querySelector(':scope > .cb-cm-act[data-ic]') && tight()) head.classList.add('cb-cm-iconic');
+  }
+  // the heads fit as a thread's box is placed or filled (placeZone, fillZone) and as any card's width
+  // changes; fitCards(el) fits the heads in el
+  const headFits = new ResizeObserver(es => { for (const e of es) if (e.target.isConnected) fitHead(e.target); else headFits.unobserve(e.target); });
+  const fitCards = el => { for (const h of el.querySelectorAll('.cb-cm-head')) if (h.querySelector(':scope > :is(.cb-cm-dim, .cb-cm-act)')) fitHead(h); };
 
   // commentAction runs a card's Edit, Delete (once confirmed: CB.confirm; a second Delete of the
   // comment meanwhile does nothing), Resolve or Reopen; edit(c) starts editing in place. A review
@@ -691,12 +795,15 @@
         if (deleting.has(c.id)) return;
         deleting.add(c.id);
         try {
-          if (await CB.confirm({ title: 'Delete this draft comment?', ok: 'Delete', danger: true })) await deleteComment(ws, c.id);
+          if (await CB.confirm({ title: 'Delete this draft comment?', text: 'It was never sent, and cannot be brought back.', ok: 'Delete draft', danger: true, icon: 'comment' })) await deleteComment(ws, c.id);
         } finally {
           deleting.delete(c.id);
         }
       }
       else if (action === 'resolve' || action === 'reopen') await updateComment(ws, c.id, { status: action === 'resolve' ? 'resolved' : 'open' });
+      else if (action === 'out') await updateComment(ws, c.id, { out: !c.out });
+      else if (action === 'restore') await updateComment(ws, c.id, { restore: true });
+      else if (action === 'ask') askAgent({ workspace: ws, file: c.file || '', from: c.start || 0, to: c.end || 0, side: c.side || 'new', question: c.body });
     } catch (err) { notify(`${action === 'reword-accept' ? 'Cannot save the reworded comment' : `Cannot ${action} the comment`}: ${err.message || err}`, 5000); }
   }
 
@@ -801,6 +908,7 @@
       this.editing = null;       // the comment being edited in place (composerEl's state)
       this.plus = null;          // the changed line under the mouse, whose gutter shows a '+': {side, line}
       this.showOutdated = new Set(); // the outdated comments shown whole, by id
+      this.outdatedOpen = false;     // the strip unfolded to its rows
       this.outdatedKey = '';
       this.reveal = null;        // a comment to bring into view once the diff and the comments are in
       this.paneBeside = false;   // a pane of the group lies beside the diff (beside)
@@ -818,6 +926,8 @@
       root.className = 'cb-review';
       root.tabIndex = -1;
       root.dataset.layout = this.layoutMode;
+      this.fitWatch = new ResizeObserver(() => this.fitLayout());
+      this.fitWatch.observe(root);
       root.innerHTML = `<div class="cb-rv-bar" role="toolbar" aria-label="Review">
           <button class="cb-rv-mode" data-a="mode" aria-pressed="false">${ICON.edit}<span class="cb-rv-mode-text">Reviewing</span></button>
           <button class="cb-rv-btn hidden" data-a="undoRevert" title="Undo Revert: put the last reverted change back and save">${ICON.undo}</button>
@@ -826,18 +936,18 @@
           <button class="cb-rv-btn" data-a="next" title="Next Difference (${kbd('next')})">${ICON.down}</button>
           <span class="cb-rv-sep"></span>
           <button class="cb-rv-btn" data-a="jump" title="Jump to Source (${kbd('jump')})">${ICON.jump}</button>
-          <button class="cb-rv-btn" data-a="ask" title="Ask the Agent about this change">${ICON.ask}</button>
-          <button class="cb-rv-btn" data-a="send" title="Send to Claude Code: this change's diff, into its prompt">${ICON.send}</button>
+          <button class="cb-rv-btn" data-a="ask" title="Ask the agent about this change">${ICON.ask}</button>
           <span class="cb-rv-sep"></span>
           <button class="cb-rv-btn" data-a="prevFile" title="Previous File">${ICON.left}</button>
           <span class="cb-rv-files"></span>
           <button class="cb-rv-btn" data-a="nextFile" title="Next File">${ICON.right}</button>
           <span class="cb-rv-sep"></span>
-          <span class="cb-rv-seg" role="group" aria-label="Viewer"><button data-a="side" title="Side-by-side viewer">Side-by-side</button><button data-a="unified" title="Unified viewer">Unified</button></span>
-          <button class="cb-rv-btn" data-a="collapse" title="Collapse Unchanged Fragments">${ICON.collapse}</button>
+          <span class="cb-rv-seg" role="radiogroup" aria-label="Viewer"><button data-a="side" role="radio" aria-checked="false" title="Side-by-side viewer" aria-label="Side-by-side viewer">${ICON.viewSide}<span class="cb-rv-seg-t">Side-by-side</span></button><button data-a="unified" role="radio" aria-checked="false" title="Unified viewer" aria-label="Unified viewer">${ICON.viewUnified}<span class="cb-rv-seg-t">Unified</span></button></span>
+          <button class="cb-rv-btn" data-a="collapse" title="Collapse unchanged fragments">${ICON.collapse}</button>
           <span class="spacer"></span>
           <button class="cb-rv-chip hidden" data-a="filter" title="F7 steps through unreviewed changes only (U)">Unreviewed only</button>
           <span class="cb-rv-count"></span>
+          <button class="cb-rv-btn cb-rv-more" data-a="more" title="More: the files, the viewer, the count" aria-label="More" aria-haspopup="menu">${ICON.more}</button>
         </div>
         <div class="cb-rv-banners"></div>
         <div class="cb-rv-outdated hidden"></div>
@@ -860,7 +970,7 @@
         const run = {
           prev: () => this.step(-1), next: () => this.step(1), jump: () => this.jumpToSource(), prevFile: () => this.stepFile(-1), nextFile: () => this.stepFile(1),
           side: () => this.setLayout('side'), unified: () => this.setLayout('unified'), collapse: () => this.setCollapse(!this.collapse), filter: toggleFilter,
-          ask: () => this.askAgent(), send: () => this.sendClaude(), mode: () => this.toggleMode(), undoRevert: () => this.undoRevert(),
+          ask: () => this.askAgent(), mode: () => this.toggleMode(), undoRevert: () => this.undoRevert(), more: () => this.barMore(b),
         }[b.dataset.a];
         if (run) run();
       });
@@ -907,7 +1017,7 @@
         hover: { delay: 500, sticky: true }, mouseWheelZoom: false, renderWhitespace: 'none', unusualLineTerminators: 'off',
         scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false }, overviewRulerBorder: false, bracketPairColorization: { enabled: false },
         readOnly: true, readOnlyMessage: { value: this.readOnlyText() },
-        originalEditable: false, renderSideBySide: this.layoutMode === 'side', useInlineViewWhenSpaceIsLimited: false, enableSplitViewResizing: true,
+        originalEditable: false, renderSideBySide: this.renderSide(), useInlineViewWhenSpaceIsLimited: false, enableSplitViewResizing: true,
         ignoreTrimWhitespace: false, renderIndicators: false, renderMarginRevertIcon: false, renderGutterMenu: false, renderOverviewRuler: true,
         diffCodeLens: false, diffWordWrap: 'off', diffAlgorithm: 'advanced', maxComputationTime: 5000,
         hideUnchangedRegions: this.hideOptions(), experimental: { showMoves: false },
@@ -934,7 +1044,7 @@
         // the diff
         ed.onDidChangeModel(() => this.dropZones(ed));
         ed.onDidLayoutChange(() => { for (const z of this.zones.values()) if (z.ed === ed) this.placeZone(z); });
-        // The tab's actions and the editor's (Back and Forward, Copy Link, Send to Claude Code…),
+        // The tab's actions and the editor's (Back and Forward, Copy link, Send to Claude Code…),
         // whose keys the review chord takes first where they share them; Monaco keeps them
         // registered until they are disposed, with the tab.
         const added = [...this.actions().map(a => ed.addAction(a)), ...(CB.actions && CB.actions.attach ? [CB.actions.attach(ed)] : [])];
@@ -943,6 +1053,7 @@
       this.orig.onDidLayoutChange(() => this.layoutHeads());
       this.subs.push(
         CB.on('changes', () => this.onChanges()),
+        CB.on('switch-wait', () => { if (this.el && this.el.files) this.renderBar(); }),
         CB.on('file-conflict', d => { if (d && d.path === this.path) this.present(); }),
         CB.on('file-dirty', d => { if (d && d.path === this.path) { this.remap(); this.renderMarks(); this.renderHeads(); this.renderBanners(); } }),
         CB.on('file-disposed', d => { if (d && d.path === this.path && this.file) this.onDisposed(); }),
@@ -1000,6 +1111,7 @@
         this.unsaved.delete(path);
         this.editing = null;
         this.outdatedKey = '';
+        this.outdatedOpen = false;
       }
       this.plus = null;
       // The same file again (another diff of rounds picked): the diff keeps its models, and the file
@@ -1273,7 +1385,7 @@
       this.focusEdit(at);
       if (!editHinted) {
         editHinted = true;
-        notify(`Editing the current version: ${MAC ? '⌘S' : 'Ctrl+S'} saves, Esc goes back to reviewing, the review keys take ${MAC ? '⌥' : 'Alt'} (${kbd('toggle', 'edit')}, ${kbd('comment', 'edit')}…)`, 5000);
+        notify(`Editing: keys type into the file. Esc goes back to reviewing`, 3500);
       }
       return true;
     }
@@ -1348,7 +1460,46 @@
 
     // ---- caret and navigation
 
-    sideBySide() { return this.layoutMode === 'side'; }
+    // sideBySide is the layout shown: Side-by-side as picked, unless the tab is too narrow for two
+    // readable sides and their comment cards (NARROW_DIFF), where it shows unified and says so.
+    sideBySide() { return this.layoutMode === 'side' && !this.narrow; }
+    // renderSide is how Monaco draws it: a new or deleted file always as two sides, its empty side
+    // as narrow as it goes and with no line numbers, since unified would show the empty side's one
+    // line as a phantom row "1" above the file (Z7-12); the tab still reads and acts as the layout
+    // picked (sideBySide).
+    renderSide() { return this.sideBySide() || !!(this.view && this.emptySide()); }
+    fitLayout() {
+      const w = this.root ? this.root.clientWidth : 0, narrow = w > 0 && w < NARROW_DIFF;
+      // under TIGHT_DIFF the toolbar drops Collapse too (it stays in the right-click menu)
+      if (this.root) this.root.classList.toggle('cb-rv-tight', w > 0 && w < TIGHT_DIFF);
+      if (narrow === !!this.narrow) return;
+      this.narrow = narrow;
+      this.root.dataset.layout = this.sideBySide() ? 'side' : 'unified';
+      this.root.classList.toggle('cb-rv-narrow', narrow);
+      if (!this.diff) return;
+      // the split goes with the layout in one update: Monaco lays a side-by-side that comes back out
+      // evenly otherwise, and a new file's empty side would take half the tab again
+      this.diff.updateOptions({ renderSideBySide: this.renderSide(), splitViewDefaultRatio: this.splitRatio() });
+      if (!this.sideBySide()) this.side = 'modified';
+      this.renderAll();
+      this.renderZones();
+    }
+    // barMore is the tight toolbar's ⋯ (Z7-27): what it has no room for, the file counter and its
+    // arrows, the viewer, Collapse, the filter and the count, each as the bar's own button does it.
+    barMore(anchor) {
+      if (!CB.menu) return;
+      const b = a => this.el.btn(a), shown = el => !!el && !el.classList.contains('hidden');
+      const row = (label, run, { on = null, off = false, title = '' } = {}) => ({ html: `<span class="mcheck">${on ? '✓' : ''}</span><span>${escHtml(label)}</span>`, action: run || (() => {}), disabled: off || !run, title });
+      const files = this.el.files.textContent.trim(), count = this.el.count.textContent.trim(), seg = a => this.el.bar.querySelector(`.cb-rv-seg [data-a="${a}"]`);
+      const items = [...(files ? [row(files, null, { title: this.el.files.title })] : []),
+        row('Previous file', () => b('prevFile').click(), { off: b('prevFile').disabled }), row('Next file', () => b('nextFile').click(), { off: b('nextFile').disabled }), 'sep',
+        row('Side-by-side', () => seg('side').click(), { on: seg('side').classList.contains('on'), off: seg('side').disabled }), row('Unified', () => seg('unified').click(), { on: seg('unified').classList.contains('on'), off: seg('unified').disabled }),
+        row('Collapse unchanged fragments', () => b('collapse').click(), { on: !!this.collapse }),
+        ...(shown(this.el.filter) ? [row('Unreviewed only', () => this.el.filter.click(), { on: true })] : []),
+        ...(count ? ['sep', row(count, null)] : [])];
+      CB.menu.openAt(anchor, items);
+    }
+
     editor() { return !this.diff ? null : this.sideBySide() && this.side === 'original' ? this.orig : this.mod; }
 
     // caret is the focused side and its 0-based caret line.
@@ -1382,11 +1533,16 @@
       this.cur = i;
       this.edge = null;
       const ml = R.anchorLine(s, 'modified'), ol = R.anchorLine(s, 'original');
+      const ed = this.editor(), was = ed && ed.getPosition();
       this.orig.setPosition({ lineNumber: ol + 1, column: 1 });
       this.mod.setPosition({ lineNumber: ml + 1, column: 1 });
       if (CB.editor && CB.editor.revealThird) CB.editor.revealThird(this.mod, ml);
       else this.mod.revealLineNearTop(ml + 1, this.monaco.editor.ScrollType.Immediate);
       this.renderMarks();
+      // a file just loaded has its caret at 1:1 already, so landing on a change there moves nothing
+      // and Monaco says nothing: the host's steppers and tick would still read the file before it
+      const now = ed && ed.getPosition();
+      if (was && now && was.lineNumber === now.lineNumber && was.column === now.column) CB.emit('caret', { path: this.path, kind: 'review', group: this.opts.group, line: now.lineNumber - 1, col: now.column - 1 });
     }
 
     // step goes to the next (dir 1) or previous difference. At the last one it says so, and the
@@ -1733,13 +1889,18 @@
         if (z.box.children[i] !== el) z.box.insertBefore(el, z.box.children[i] || null);
       });
       z.els = els;
+      fitCards(z.box);
     }
 
     // placeZone lines a thread's box up with the code of its editor.
     placeZone(z) {
-      const L = z.ed.getLayoutInfo();
-      z.box.style.left = L.contentLeft + 'px';
-      z.box.style.width = Math.max(160, L.width - L.contentLeft - L.verticalScrollbarWidth - 16) + 'px';
+      // beside the code where there is room; in a narrow editor the card takes the gutter's width too
+      // (its view zone is empty there), so its words and buttons are not squeezed into a strip
+      const L = z.ed.getLayoutInfo(), room = L.width - L.contentLeft - L.verticalScrollbarWidth - 16;
+      const left = room < CARD_ROOM ? CARD_INSET : L.contentLeft;
+      z.box.style.left = left + 'px';
+      z.box.style.width = Math.max(160, L.width - left - L.verticalScrollbarWidth - 16) + 'px';
+      fitCards(z.box);
     }
 
     // layoutZone gives a thread's view zone the height of its box.
@@ -1821,8 +1982,22 @@
     // showComposer brings a composer into view and gives it the keyboard.
     showComposer(state) {
       const z = [...this.zones.values()].find(x => state.el && x.box.contains(state.el));
-      if (z) { z.ed.revealLineInCenterIfOutsideViewport(Math.max(1, z.after), this.monaco.editor.ScrollType.Smooth); }
+      if (z) z.ed.revealLineInCenterIfOutsideViewport(Math.max(1, z.after), this.monaco.editor.ScrollType.Immediate);
       focusSoon(state.el && state.el.querySelector('textarea'));
+      // the line may show while its zone, under it, does not: scroll by what of the box is still outside
+      // the editor, so the whole composer is in view. Measured in the editor's own coordinates (the
+      // zone starts under its line; the box sits inside the zone), as Monaco places a new zone's node
+      // only on its next render; once more after the zone took the box's height.
+      const settle = () => {
+        if (!z || !state.el || !state.el.isConnected || !state.el.offsetHeight) return;
+        const ed = z.ed, lh = ed.getOption(this.monaco.editor.EditorOption.lineHeight);
+        const zoneTop = z.after >= 1 ? ed.getTopForLineNumber(z.after) + lh : 0, top = zoneTop + (state.el.getBoundingClientRect().top - z.box.getBoundingClientRect().top);
+        const by = EU.revealDelta({ top, bottom: top + state.el.offsetHeight }, { top: ed.getScrollTop(), bottom: ed.getScrollTop() + ed.getLayoutInfo().height });
+        if (by) ed.setScrollTop(ed.getScrollTop() + by);
+        ed.render(); // the zone's box is placed on a render: not left where it was while off the viewport
+      };
+      requestAnimationFrame(settle);
+      setTimeout(settle, 160);
     }
 
     // editComment edits a comment of the tab in place, once the edit of another one may close; with
@@ -1859,13 +2034,16 @@
       this.openComposer(R.commentSide(side), a, b);
     }
 
-    // commentHere (C, the menu) comments on the lines selected, else on the change at the caret.
+    // commentHere (C, the menu) comments on the lines selected, else on the caret's line of the change it
+    // is in (the whole change for a caret on the side that lacks it).
     commentHere(ed = this.editor()) {
       if (!this.commentable()) { notify(this.whyNoComment()); return; }
       if (this.round()) { notify('New comments go on the working changes: pick Working changes in the Changes view to comment', 4000); return; }
       const side = ed === this.orig ? 'original' : 'modified', sel = ed.getSelection(), lacking = side === this.emptySide();
       if (sel && !sel.isEmpty() && !lacking) { const [a, b] = R.selectionLines(sel); this.openComposer(R.commentSide(side), a, b); return; }
-      const i = this.current(), t = i >= 0 ? R.changeTarget(this.spans[i], lacking ? (side === 'original' ? 'modified' : 'original') : side) : null;
+      const i = this.current(), pos = ed.getPosition();
+      const whole = i >= 0 ? R.changeTarget(this.spans[i], lacking ? (side === 'original' ? 'modified' : 'original') : side) : null;
+      const t = EU.caretTarget(whole, R.commentSide(side), lacking || !pos ? 0 : pos.lineNumber);
       if (!t) { notify('Put the caret in a change, or select lines, to comment on them'); return; }
       this.openComposer(t.side, t.start, t.end);
     }
@@ -1936,6 +2114,7 @@
         return;
       }
       if (c.status === 'outdated') {
+        this.outdatedOpen = true;
         this.showOutdated.add(id);
         this.renderOutdated();
         this.flash(this.el.outdated.querySelector(`[data-id="${CSS.escape(id)}"]`));
@@ -1955,52 +2134,106 @@
       el.classList.remove('cb-cm-flash');
       void el.offsetWidth;
       el.classList.add('cb-cm-flash');
-      setTimeout(() => el.classList.remove('cb-cm-flash'), 1600);
+      setTimeout(() => el.classList.remove('cb-cm-flash'), CB.motion ? CB.motion.speed('page') * 7 : 1540); // review.css: the flash's seven page beats
     }
 
-    // renderOutdated lists the file's outdated comments in a slim strip above the diff, a line each:
-    // their lines changed since they were written and the server found them nowhere near. A click on
-    // one shows the lines it was about and its whole text.
+    // renderOutdated sums the file's outdated comments up in one line above the diff ("3 outdated
+    // comments", folded: their lines changed since they were written and the server found them
+    // nowhere near); a click on the line unfolds them, a row each: where it was, its first line as
+    // Markdown, what the agent answered, and Resolve. A click on a row shows the lines it was about,
+    // its whole text and the answer whole, with a jump to where those lines were.
     renderOutdated() {
       const st = this.reviewState(), list = !RV.off && this.path && !this.round() ? R.fileComments(st ? st.comments : [], this.rel()).outdated : [];
-      const key = [...this.showOutdated].join() + '|' + list.map(c => `${c.id}:${c.updated || ''}:${c.status}`).join(',');
+      const key = `${this.outdatedOpen ? 1 : 0}|${[...this.showOutdated].join()}|` + list.map(c => `${c.id}:${c.updated || ''}:${c.status}`).join(',');
       if (key === this.outdatedKey) return;
       this.outdatedKey = key;
-      const el = this.el.outdated;
-      el.classList.toggle('hidden', !list.length);
-      if (!list.length) { el.textContent = ''; return; }
-      const n = list.length;
-      el.innerHTML = `<div class="cb-rv-od-head"><span class="cb-rv-od-mark">!</span><span class="cb-rv-od-text">${n} outdated comment${n === 1 ? '' : 's'}: ${n === 1 ? 'its' : 'their'} lines changed since</span></div>`;
-      for (const c of list) {
-        const row = document.createElement('div'), open = this.showOutdated.has(c.id);
-        row.className = 'cb-cm cb-cm-outdated cb-rv-od-row' + (open ? ' open' : '');
-        row.dataset.id = c.id;
-        row.title = open ? '' : 'Show the lines it was about and its whole text';
-        const by = R.authorLabel(c);
-        row.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">was ${escHtml(R.lineLabel(c.start, c.end))}${R.commentSide(c.side) === 'old' ? ' · base' : ''}</span>` +
-          (by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : '') +
-          `<span class="cb-rv-od-line">${escHtml(String(c.body || '').trim().split('\n')[0])}</span>` +
-          (!c.round ? '<button class="cb-cm-act" data-c="delete">Delete</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
-        if (open) {
-          const anchor = String(c.anchor || '').split('\n').slice(0, 6).join('\n');
-          if (anchor.trim()) { const pre = document.createElement('pre'); pre.className = 'cb-rv-od-anchor'; pre.textContent = anchor; row.appendChild(pre); }
-          const body = document.createElement('div');
-          body.className = 'cb-cm-body';
-          body.appendChild(mdFragment(c.body));
-          row.appendChild(body);
-        }
-        el.appendChild(row);
+      // MO-flows-4: in the file shown, the line comes in and goes by its height, and folding or
+      // unfolding eases the box to its new height; opening a file draws it at once
+      const el = this.el.outdated, M = window.CB && CB.motion, same = this.outdatedPath === this.path, was = !el.classList.contains('hidden');
+      this.outdatedPath = this.path;
+      if (!list.length) {
+        if (was && same && M && el.offsetHeight) { const ghost = el.cloneNode(true); el.after(ghost); M.leave(ghost); }
+        el.classList.add('hidden');
+        el.textContent = '';
+        this.outdatedOpen = false;
+        return;
       }
+      const n = list.length, unfolded = this.outdatedOpen, answered = list.filter(c => c.resolution && c.resolution.did).length;
+      const draw = () => {
+        el.classList.toggle('open', unfolded);
+        el.innerHTML = `<button class="cb-rv-od-head" data-od="fold" aria-expanded="${unfolded}" title="${unfolded ? 'Fold' : `Show ${n === 1 ? 'it' : 'them'}`}: ${n === 1 ? 'its' : 'their'} lines changed since ${n === 1 ? 'it was' : 'they were'} written">`
+          + `<span class="cb-rv-od-chev" aria-hidden="true"></span><span class="cb-rv-od-mark">!</span><span class="cb-rv-od-text"><b>${n} outdated comment${n === 1 ? '' : 's'}</b>`
+          + `<span class="cb-rv-od-why">${answered ? ` · ${answered === n ? (n === 1 ? 'answered' : 'all answered') : `${answered} answered`}` : ` · ${n === 1 ? 'its' : 'their'} lines changed`}</span></span>`
+          + `<span class="cb-rv-od-more">${unfolded ? 'Hide' : 'Show'}</span></button>`;
+        if (!unfolded) return;
+        for (const c of list) {
+          const row = document.createElement('div'), open = this.showOutdated.has(c.id), did = String((c.resolution && c.resolution.did) || '').trim();
+          row.className = 'cb-cm cb-cm-outdated cb-rv-od-row' + (open ? ' open' : '');
+          row.dataset.id = c.id;
+          row.title = open ? '' : 'Show the lines it was about, its whole text and the answer';
+          const by = R.authorLabel(c);
+          row.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">was ${escHtml(R.lineLabel(c.start, c.end))}${R.commentSide(c.side) === 'old' ? ' · base' : ''}</span>` +
+            (by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : '') +
+            `<span class="cb-rv-od-line"></span>` +
+            (!c.round ? '<button class="cb-cm-act" data-c="delete">Delete</button>' : '') + '<button class="cb-cm-act" data-c="resolve">Resolve</button></div>';
+          // titled as its row in Comments is (commentsutil.tagOf, summaryOf): its tag a small chip, then what it says
+          const title = typeof commentsutil !== 'undefined' ? { label: commentsutil.tagOf(c), text: commentsutil.summaryOf(c) } : { label: '', text: String(c.body || '').trim().split('\n')[0] };
+          const line = row.querySelector('.cb-rv-od-line');
+          if (title.label && title.text) line.append(Object.assign(document.createElement('span'), { className: 'cb-rv-od-label', textContent: title.label }));
+          line.append(mdInline(title.text || title.label));
+          if (did && !open) {
+            const ans = document.createElement('div');
+            ans.className = 'cb-rv-od-ans';
+            ans.append(Object.assign(document.createElement('b'), { textContent: c.resolution.declined ? 'Agent skipped: ' : 'Agent: ' }), mdInline(did.split('\n')[0]));
+            row.appendChild(ans);
+          }
+          if (open) {
+            const anchor = String(c.anchor || '').split('\n').slice(0, 6).join('\n');
+            if (anchor.trim()) { const pre = document.createElement('pre'); pre.className = 'cb-rv-od-anchor'; pre.textContent = anchor; row.appendChild(pre); }
+            const body = document.createElement('div');
+            body.className = 'cb-cm-body';
+            body.appendChild(mdFragment(c.body));
+            row.appendChild(body);
+            if (did) {
+              const ans = document.createElement('div');
+              ans.className = 'cb-cm-body cb-rv-od-ans';
+              ans.append(Object.assign(document.createElement('b'), { textContent: c.resolution.declined ? 'Agent skipped' : 'Agent' }), mdFragment(did));
+              row.appendChild(ans);
+            }
+            const go = document.createElement('div');
+            go.className = 'cb-rv-od-acts';
+            go.innerHTML = `<button class="cb-cm-act" data-od="goto" title="Puts the caret where those lines were: the code there is what replaced them">Go to ${escHtml(R.lineLabel(c.start, c.end))} now</button>`;
+            row.appendChild(go);
+          }
+          el.appendChild(row);
+        }
+      };
+      el.classList.remove('hidden');
+      if (!M || !same) draw();
+      else if (!was) { draw(); M.enter(el); }
+      else M.resize(el, draw);
     }
 
     onOutdatedClick(e) {
+      if (e.target.closest('[data-od="fold"]')) { this.outdatedOpen = !this.outdatedOpen; this.renderOutdated(); return; }
       const row = e.target.closest('.cb-rv-od-row'), st = this.reviewState(), c = row && st ? st.comments.find(x => x.id === row.dataset.id) : null;
       if (!c) return;
+      if (e.target.closest('[data-od="goto"]')) { this.gotoWas(c); return; }
       const b = e.target.closest('button[data-c]');
       if (b) { commentAction(this.ws(), c, b.dataset.c, () => {}); return; }
       if (e.target.closest('.cb-cm-body, .cb-rv-od-anchor') && window.getSelection().toString()) return; // text being selected
       if (this.showOutdated.has(c.id)) this.showOutdated.delete(c.id); else this.showOutdated.add(c.id);
       this.renderOutdated();
+    }
+
+    // gotoWas puts the caret where an outdated comment's lines were, on its side, clamped to the file.
+    gotoWas(c) {
+      const old = R.commentSide(c.side) === 'old' && this.sideBySide(), ed = old ? this.orig : this.mod, max = ed.getModel() ? ed.getModel().getLineCount() : 1;
+      const line = Math.min(Math.max(1, c.start || 1), max);
+      this.side = old ? 'original' : 'modified';
+      ed.setPosition({ lineNumber: line, column: 1 });
+      ed.revealLineInCenter(line, this.monaco.editor.ScrollType.Smooth);
+      ed.focus();
     }
 
     // ---- view options
@@ -2009,11 +2242,12 @@
       if (mode !== 'side' && mode !== 'unified') return;
       this.layoutMode = mode;
       pref.set('reviewLayout', mode);
-      this.root.dataset.layout = mode;
+      this.root.dataset.layout = this.sideBySide() ? 'side' : 'unified';
+      if (mode === 'side' && this.narrow) notify('Side-by-side shows again once the diff is wider; unified meanwhile', 3500);
       if (this.diff) {
         const hadFocus = this.root.contains(document.activeElement);
-        this.diff.updateOptions({ renderSideBySide: mode === 'side' });
-        if (mode === 'unified') this.side = 'modified';
+        this.diff.updateOptions({ renderSideBySide: this.renderSide(), splitViewDefaultRatio: this.splitRatio() });
+        if (!this.sideBySide()) this.side = 'modified';
         if (hadFocus) this.focus();
       }
       this.renderAll();
@@ -2083,27 +2317,27 @@
       const agent = !!(CB.agent && typeof CB.agent.askAbout === 'function'), claude = !!(CB.claude && typeof CB.claude.sendChange === 'function');
       const edit = this.mode === 'edit', noEdit = edit ? '' : this.whyNoEdit(), k = action => kbd(action, this.mode);
       const own = [
-        { label: edit ? 'Back to Reviewing' : 'Edit Here', kbd: k(edit ? 'review' : 'edit'), disabled: !!noEdit, title: noEdit, action: () => this.toggleMode() },
+        { label: edit ? 'Back to reviewing' : 'Edit here', kbd: k(edit ? 'review' : 'edit'), disabled: !!noEdit, title: noEdit, action: () => this.toggleMode() },
         '-',
         { label: st === 'all' ? 'Mark as Not Reviewed' : 'Mark as Reviewed', kbd: k('toggle'), disabled: !st, action: () => this.toggleSpans([i]) },
-        { label: fileState === 'all' ? 'Mark File as Not Reviewed' : 'Mark File as Reviewed', kbd: k('toggleFile'), disabled: !fileState, action: () => this.toggleFile({ advance: false }) },
-        { label: 'Revert Change', kbd: k('revert'), disabled: i < 0 || !!this.whyNoRevert(), action: () => this.revert(i) },
-        { label: 'Undo Revert', kbd: k('undo'), hidden: !(stack && stack.length), action: () => this.undoRevert() },
+        { label: fileState === 'all' ? 'Mark File as Not Reviewed' : 'Mark file as reviewed', kbd: k('toggleFile'), disabled: !fileState, action: () => this.toggleFile({ advance: false }) },
+        { label: 'Revert change', kbd: k('revert'), disabled: i < 0 || !!this.whyNoRevert(), action: () => this.revert(i) },
+        { label: 'Undo revert', kbd: k('undo'), hidden: !(stack && stack.length), action: () => this.undoRevert() },
         '-',
         { label: 'Comment…', kbd: k('comment'), hidden: RV.off, disabled: !this.commentable() || (i < 0 && (!sel || sel.isEmpty())), title: this.commentable() ? '' : this.whyNoComment(), action: () => this.commentHere(ed) },
-        { label: 'Ask the Agent', disabled: i < 0 || !agent, title: agent ? 'Ask about this change in the Agent tab' : 'The Agent tab is not loaded', action: () => this.askAgent(i) },
+        { label: 'Ask the agent', disabled: i < 0 || !agent, title: agent ? 'Ask about this change in the Agent tab' : 'The Agent tab is not loaded', action: () => this.askAgent(i) },
         { label: 'Send to Claude Code', disabled: i < 0 || !claude, title: "Paste this change's diff into the workspace's Claude Code prompt", action: () => this.sendClaude(i) },
-        { label: 'Submit Review…', hidden: RV.off || !CB.reviewMode, action: () => CB.reviewMode.submit(this.ws()) },
-        { label: 'Reword Reviewer Drafts…', hidden: RV.off || !rewordCount(this.ws()), action: () => rewordDialog(this.ws()) },
+        { label: 'Send round…', hidden: RV.off || !CB.reviewMode, action: () => CB.reviewMode.submit(this.ws()) },
+        { label: 'Reword reviewer drafts…', hidden: RV.off || !rewordCount(this.ws()), action: () => rewordDialog(this.ws()) },
         '-',
-        { label: 'Next Difference', kbd: kbd('next'), action: () => this.step(1) },
-        { label: 'Previous Difference', kbd: kbd('prev'), action: () => this.step(-1) },
-        { label: 'Jump to Source', kbd: kbd('jump'), disabled: this.view.right !== 'file', action: () => this.jumpToSource() },
+        { label: 'Next difference', kbd: kbd('next'), action: () => this.step(1) },
+        { label: 'Previous difference', kbd: kbd('prev'), action: () => this.step(-1) },
+        { label: 'Jump to source', kbd: kbd('jump'), disabled: this.view.right !== 'file', action: () => this.jumpToSource() },
         '-',
         { label: 'Copy', kbd: MAC ? '⌘C' : 'Ctrl+C', hidden: !!editorItems, disabled: !sel || sel.isEmpty(), action: () => { ed.focus(); ed.trigger('menu', 'editor.action.clipboardCopyAction', null); } },
         '-',
         { label: this.layoutMode === 'side' ? 'Unified Viewer' : 'Side-by-side Viewer', action: () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side') },
-        { label: this.collapse ? 'Expand Unchanged Fragments' : 'Collapse Unchanged Fragments', action: () => this.setCollapse(!this.collapse) },
+        { label: this.collapse ? 'Expand unchanged fragments' : 'Collapse unchanged fragments', action: () => this.setCollapse(!this.collapse) },
       ];
       return editorItems ? [...own, '-', ...editorItems] : own;
     }
@@ -2114,7 +2348,7 @@
       const run = {
         toggle: () => this.toggle(), toggleFile: () => this.toggleFile(), filter: toggleFilter, oldCode: () => this.oldCode(), comment: () => this.commentHere(),
         next: () => this.step(1), prev: () => this.step(-1), revert: () => this.revert(), jump: () => this.jumpToSource(),
-        undo: () => this.undoRevert(), zoomReset: () => this.setFont(CODE_SIZE), menu: () => this.keyMenu(),
+        undo: () => this.undoRevert(), zoomReset: () => this.setFont(baseSize()), menu: () => this.keyMenu(),
       }[action];
       if (run) Promise.resolve().then(run).catch(err => console.error(err));
     }
@@ -2141,11 +2375,14 @@
 
     renderHeads() {
       const h = R.baseHeader(this.base, this.rel()), f = this.file, rd = this.round();
-      const baseText = rd && this.base && this.base.commit ? `${this.base.label} · ${this.rel()}` : h.text;
-      this.el.base.innerHTML = `${ICON.lock}<span class="cb-rv-h">${escHtml(baseText)}</span>`;
+      // one line says what a side is: a diff of rounds names its two sides (the tab names the file), and
+      // a new or deleted file says so once, on the side that holds it (no banner repeats it)
+      const b = this.base || {}, where = `${b.label || 'the base'}${b.short ? ` (${b.short})` : ''}`, kind = this.view.kind;
+      const baseText = kind === 'new' ? '' : kind === 'deleted' ? `Deleted file · as in ${where}` : rd && b.commit ? b.label : h.text;
+      this.el.base.innerHTML = baseText ? `${ICON.lock}<span class="cb-rv-h">${escHtml(baseText)}</span>` : '';
       this.el.base.title = h.title;
-      const cur = this.snap ? `${this.snap.label || `Round ${rd ? rd.to : ''}`} (read-only)` : 'Current version';
-      const what = this.view.kind === 'deleted' ? `${cur} (deleted)` : this.view.kind === 'new' ? `${cur} (new file)` : cur;
+      const cur = this.snap ? `${this.snap.label || `Round ${rd ? rd.to : ''}`} (read-only)` : rd ? 'Now' : 'Current version';
+      const what = kind === 'deleted' ? 'Not in the working tree' : kind === 'new' ? `${rd ? cur + ' · n' : 'N'}ew file · not in ${where}` : cur;
       this.el.cur.innerHTML = `<span class="cb-rv-h">${escHtml(what)}${f && f.dirty() && this.view.right === 'file' ? ' <em>(unsaved)</em>' : ''}</span>`;
       const msg = this.view.kind === 'loading' ? '' : this.view.kind === 'binary' ? 'No text to compare' : this.view.kind === 'gone' ? 'Nothing to compare' : this.view.kind === 'error' ? 'Nothing to show' : '';
       this.el.msg.textContent = msg;
@@ -2158,7 +2395,9 @@
 
     renderBar() {
       const s = appState(), set = this.changeList(), at = set.findIndex(e => e.path === this.path), rd = this.round();
-      this.el.files.textContent = R.fileText(at, set.length);
+      // while a switch (or the boot) waits for the changes: no "No files" before they come (perf-r19)
+      const w = !rd && s && !s.changes && CB.switchWait ? CB.switchWait() : null;
+      this.el.files.textContent = R.fileText(at, set.length, { loading: w ? w.waited : null });
       this.el.files.title = at >= 0 ? set[at].rel : this.path ? `${this.rel()} is not among the changed files` : '';
       this.el.btn('prevFile').disabled = !R.stepFile(set, this.path, -1);
       this.el.btn('nextFile').disabled = !R.stepFile(set, this.path, 1);
@@ -2167,24 +2406,30 @@
       const c = R.counts(this.states);
       // without a diff (a binary file) the counter says whether the file is reviewed
       const whole = this.view.kind === 'binary' && s && s.chgStops ? fileReview(s.chgStops, this.path, this.reviewedSet()) : null;
-      this.el.count.textContent = !shown ? (whole ? (whole === 'all' ? 'Reviewed' : 'Not reviewed') : '') : this.diffAt ? R.countText(c, fileState) : '…';
+      // narrow, the counter is reviewed/differences and the sentence is its title
+      const said = shown && this.diffAt ? R.countText(c, fileState) : '';
+      // MO-flows-4: the count cross-fades in tabular figures as a difference is marked reviewed
+      const setCount = t => { if (CB.motion) CB.motion.count(this.el.count, t); else this.el.count.textContent = t; };
+      setCount(!shown ? (whole ? (whole === 'all' ? 'Reviewed' : 'Not reviewed') : '') : this.diffAt ? (this.narrow ? R.countShort(c, fileState) : said) : '…');
       this.el.count.classList.toggle('all', !rd && ((c.reviewable > 0 && c.reviewed === c.reviewable) || (shown ? fileState : whole) === 'all'));
-      this.el.count.title = '';
+      this.el.count.title = said;
+      if (said) this.el.count.setAttribute('aria-label', said); else this.el.count.removeAttribute('aria-label');
       if (rd) {
-        this.el.count.textContent = roundsutil.selText(rd);
+        // the diff's heads name its two sides (Round 2 | Now): the toolbar does not say it again
+        setCount('');
+        this.el.count.removeAttribute('aria-label');
         this.el.count.title = this.unplaced ? `${this.unplaced} comment${this.unplaced === 1 ? '' : 's'} of these rounds could not be placed: their lines are not in this version` : '';
       }
       this.el.filter.classList.toggle('hidden', !(s && s.chgFilter === 'pending'));
-      this.el.btn('side').classList.toggle('on', this.layoutMode === 'side');
-      this.el.btn('unified').classList.toggle('on', this.layoutMode === 'unified');
+      for (const [a, on] of [['side', this.sideBySide()], ['unified', !this.sideBySide()]]) { const b = this.el.btn(a); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
       this.el.btn('collapse').classList.toggle('on', this.collapse);
-      this.el.btn('collapse').title = this.collapse ? 'Expand Unchanged Fragments' : 'Collapse Unchanged Fragments';
+      this.el.btn('collapse').title = this.collapse ? 'Expand unchanged fragments' : 'Collapse unchanged fragments';
       this.el.btn('jump').disabled = this.view.right !== 'file';
-      this.el.btn('ask').disabled = this.el.btn('send').disabled = !(shown && this.spans.length);
+      this.el.btn('ask').disabled = !(shown && this.spans.length);
       const edit = this.mode === 'edit', mode = this.el.btn('mode'), why = edit ? '' : this.whyNoEdit();
       mode.classList.toggle('on', edit);
       mode.setAttribute('aria-pressed', String(edit));
-      this.el.modeText.textContent = edit ? 'Editing' : 'Reviewing';
+      this.el.modeText.innerHTML = edit ? 'Editing<span class="cb-rv-mode-more"> · Esc to leave</span>' : 'Reviewing';
       mode.title = edit ? `Editing the current version: ${MAC ? '⌘S' : 'Ctrl+S'} saves; back to reviewing (${kbd('review')})`
         : why ? `Reviewing (${why})` : `Reviewing: edit the current version here (${kbd('edit')}, Enter or a double-click on it)`;
       this.el.btn('undoRevert').classList.toggle('hidden', !(edit && this.lastRevert()));
@@ -2242,6 +2487,8 @@
         quitEarly: !!(res && res.quitEarly), dirty: this.mode !== 'edit' && !!f && !f.model.isDisposed() && f.dirty(), hidden: this.hidden.get(this.path),
         canClose: !!this.opts.onClose, fileState, size: (this.base && this.base.size) || (f && f.size) || 0,
       });
+      // a new or deleted file with its diff shown says so in the diff's head, once
+      if (v.left && v.right) for (let i = list.length - 1; i >= 0; i--) if (list[i].kind === 'new' || list[i].kind === 'deleted') list.splice(i, 1);
       const conflict = f && f.conflict && !f.conflict.kept ? f.conflict.kind + ':' + f.conflict.hash : '';
       const key = conflict + '|' + list.map(b => b.kind + b.text + b.actions.join()).join('|');
       if (key === this.bannerKey) return;
@@ -2252,7 +2499,7 @@
         const el = CB.files.conflictBanner(f, this.opts.onClose ? { onClose: () => this.opts.onClose() } : {});
         if (el) box.appendChild(el);
       }
-      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Retry', review: 'Mark as Reviewed', unreview: 'Mark as Not Reviewed', save: 'Save', discard: 'Discard…' };
+      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Try again', review: 'Mark as Reviewed', unreview: 'Mark as Not Reviewed', save: 'Save', discard: 'Discard…' };
       for (const b of list) {
         const el = document.createElement('div');
         el.className = `cb-banner cb-rv-ban cb-banner-${b.tone}`;
@@ -2307,15 +2554,23 @@
     }
 
     // applySplit shares the diff's width between its sides: evenly, but for the empty side of a new
-    // or deleted file beside a pane, where room is short, as little as it can.
+    // or deleted file, which holds nothing to read, as little as it can.
+    splitRatio() {
+      const v = this.view || {}, empty = v.left === 'empty' ? 'left' : v.right === 'empty' ? 'right' : '';
+      return empty === 'left' ? EMPTY_SIDE : empty === 'right' ? 1 - EMPTY_SIDE : SIDES_EVEN;
+    }
     applySplit() {
-      const v = this.view, empty = !this.paneBeside ? '' : v.left === 'empty' ? 'left' : v.right === 'empty' ? 'right' : '';
-      if (this.diff) this.diff.updateOptions({ splitViewDefaultRatio: empty === 'left' ? EMPTY_SIDE : empty === 'right' ? 1 - EMPTY_SIDE : SIDES_EVEN });
+      if (!this.diff) return;
+      const empty = this.emptySide();
+      this.diff.updateOptions({ splitViewDefaultRatio: this.splitRatio(), renderSideBySide: this.renderSide() });
+      this.diff.getOriginalEditor().updateOptions({ lineNumbers: empty === 'original' ? 'off' : 'on' });
+      this.diff.getModifiedEditor().updateOptions({ lineNumbers: empty === 'modified' ? 'off' : 'on' });
     }
 
     // layout follows the host's size; groups.js calls it as the tab shows, when its comments are
     // asked for again unless they are fresh.
     layout() {
+      this.fitLayout();
       if (this.diff) this.diff.layout();
       this.layoutHeads();
       loadReviews(this.ws(), { maxAge: FRESH }).catch(() => {});
@@ -2340,6 +2595,7 @@
       for (const off of this.subs) off();
       for (const t of Object.values(this.timers)) clearTimeout(t);
       for (const z of [...this.zones.values()]) this.removeZone(z);
+      if (this.fitWatch) this.fitWatch.disconnect();
       if (this.diff) { this.diff.setModel(null); this.diff.dispose(); this.diff = null; }
       this.dropFile();
       this.root.remove();
@@ -2408,7 +2664,7 @@
     ['C in a review tab', 'Comment on the lines selected, or on the change at the caret (the gutter\'s + on a changed line: that line)'],
     [`${kbd('revert')} in a review tab`, 'Revert the change at the caret: write the base version into the file and save'],
     [`${kbd('undo')} in a review tab`, 'Undo the last revert and save'],
-    [`${kbd('jump')} or F4 in a review tab`, 'Jump to Source'],
+    [`${kbd('jump')} or F4 in a review tab`, 'Jump to source'],
     ['E, Enter or a double-click in a review tab', `Edit the current version there (Esc: back to reviewing): ${MAC ? '⌘S' : 'Ctrl+S'} saves, and the review keys take Alt: ` +
       ['toggle', 'toggleFile', 'filter', 'oldCode', 'comment'].map(a => kbd(a, 'edit')).join(' / ')],
   );
@@ -2549,12 +2805,14 @@
   // placeFloating puts the box under the lines, or above them when it does not fit.
   function placeFloating(box, ed, t) {
     const r = ed.getDomNode().getBoundingClientRect(), left = r.left + ed.getLayoutInfo().contentLeft;
+    // a box keeps to its editor: never over the panes beside it, whose own controls it would cover (Z6-03)
+    box.style.maxWidth = Math.max(280, Math.round(r.right - left - 8)) + 'px';
     const [a, b] = floatLines(ed, t);
     const below = ed.getScrolledVisiblePosition({ lineNumber: b, column: 1 }), above = ed.getScrolledVisiblePosition({ lineNumber: a, column: 1 });
     const w = box.offsetWidth, h = box.offsetHeight;
     let top = below ? r.top + below.top + below.height + 4 : r.top + 40;
     if (top + h > innerHeight - 8 && above && r.top + above.top - 4 - h >= 8) top = r.top + above.top - 4 - h;
-    box.style.left = Math.round(Math.max(8, Math.min(left, innerWidth - w - 8))) + 'px';
+    box.style.left = Math.round(Math.max(8, Math.min(left, Math.max(r.left, r.right - w - 8), innerWidth - w - 8))) + 'px';
     box.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px';
   }
 
@@ -2614,8 +2872,44 @@
     revealComment,
   };
 
+  // roundChanges reads a diff of rounds of ws (GET /api/reviews/rounds/changes, from 'base' or a round
+  // to a round or 'now') once for every caller asking it while it is out, as the Changes view's diff
+  // of rounds and the Rounds pane's last round do at once on a switch: {ok, status, json, text}.
+  const roundReads = new Map(); // url -> the read out
+  function roundChanges(ws, from, to, { background = false } = {}) {
+    return readRounds('/api/reviews/rounds/changes?' + new URLSearchParams({ workspace: ws, from: String(from), to: String(to) }), background);
+  }
+
+  // roundBatch reads the changes after each round of ns in one GET (/api/reviews/rounds/changes?rounds=),
+  // each up to the next round with a snapshot, the last up to now: json {changes: [{from, to, repos,
+  // none?, error?}]} in the order asked; background as roundChanges.
+  function roundBatch(ws, ns, { background = false } = {}) {
+    return readRounds('/api/reviews/rounds/changes?' + new URLSearchParams({ workspace: ws, rounds: ns.join(',') }), background);
+  }
+
+  // readRounds is roundChanges' and roundBatch's GET, read once for the callers asking while it is out.
+  function readRounds(url, background) {
+    if (roundReads.has(url)) return roundReads.get(url);
+    const ask = fetch(url, background ? { sched: 'background' } : undefined).then(async res => {
+      if (res.status === 401) location.href = '/login.html' + location.hash;
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* a plain message */ }
+      return { ok: res.ok, status: res.status, json, text: text.trim() || res.statusText };
+    }, err => ({ ok: false, status: 0, json: null, text: err.message || String(err) })).finally(() => roundReads.delete(url));
+    roundReads.set(url, ask);
+    return ask;
+  }
+
   // CB.reviews: the review comments of the workspaces, by directory (the current one by default).
   CB.reviews = {
+    // roundChanges(ws, from, to, {background}) is a diff of rounds, read once for the callers asking
+    // while it is out; background (the Rounds pane's reads as its rounds scroll into view) asks the
+    // request scheduler (netsched.js) to send it after what was clicked: fetch's sched option, which a
+    // fetch without the scheduler ignores
+    roundChanges,
+    // roundBatch(ws, ns, {background}) is the changes after each round of ns, in one read
+    roundBatch,
     available: () => !RV.off,
     workspace: currentRoot,
     state: (ws = currentRoot()) => RV.states.get(ws) || null,
@@ -2625,6 +2919,10 @@
     remove: deleteComment,
     submit: submitReview,
     sendNow: sendQueued,
+    // sending is the round of ws on its way to the agent right now ({round}), null with none
+    sending: (ws = currentRoot()) => RV.sending.get(ws) || null,
+    // hold marks a round sending from the click, while its Undo window holds it back (round 0 clears)
+    hold: (ws, round) => markSending(ws, round),
     sendPRFeedback,
     githubPlan,
     postToGitHub,
@@ -2635,10 +2933,11 @@
     open: openComment,
     askAgent,
     // the cards and the floating box the editors show comments in, for GitHub reviewers' (prs.js):
-    // card(fields) builds one as commentCard does; float(ed, lines, box, opts) floats a box at lines
+    // card(fields) builds one as commentCard does; fitCards(el) drops the notes of its heads that do not fit; float(ed, lines, box, opts) floats a box at lines
     // {side, start, end} as floatAt does (null while a comment being written holds the place);
     // floated() is the box floating, closeFloat(box) closes it (with no box, whatever floats)
     card: commentCard,
+    fitCards,
     float: floatAt,
     floated: () => (floating ? floating.box : null),
     closeFloat: box => { if (floating && (!box || floating.box === box)) closeFloating(); },

@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the motion helper, in a browser</title>
+<!-- The browser tests of the one motion helper (run.mjs runs it in headless Chrome, which forces
+     reduced motion): web/motion.js and web/motionutil.js as they are, on app.css, over a few plain
+     boxes. motioncases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<style>
+  .hidden { display: none !important; }
+  #stage { position: absolute; left: 20px; top: 20px; width: 600px; }
+  .chip { display: inline-block; padding: 2px 8px; white-space: nowrap; font: 13px sans-serif; }
+  .rows > div { height: 20px; }
+  .card { height: 20px; }
+</style>
+</head><body>
+<div id="stage">
+  <span class="chip" id="chip">short</span>
+  <span class="chip" id="box"><b id="words">one</b></span>
+  <span class="chip" id="num">7</span>
+  <div id="lanes" style="display: flex; gap: 20px"><div class="lane" style="width: 100px"></div><div class="lane" style="width: 100px"></div></div>
+  <div class="rows" id="rows"></div>
+  <div class="rows" id="many"></div>
+  <div id="host"></div>
+</div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.CB = {};
+</script>
+<!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="motioncases.js"></script>
+</body></html>

@@ -1,6 +1,6 @@
 'use strict';
 // wstree.js: the Tree (#wsnav), the side pane at the window's left that takes the strip's place while
-// Settings has the workspaces navigated by the Tree (CB.ws.nav() 'tree'). Its head holds New Group,
+// Settings has the workspaces navigated by the Tree (CB.ws.nav() 'tree'). Its head holds New group,
 // the + menu, Settings and the fold button; then the Dashboard, the tabs Work, Reviews and All
 // (CB.ws.scope, which the Grid shares), a filter with its Group by switch, and the open workspaces
 // (the tabs the strip would show) in sections that fold open and shut. The work: by the user's
@@ -15,7 +15,9 @@
 // epic's head puts it before or after another (Alt+Up and Alt+Down, and its menu's Move Up and Move
 // Down, step it), Ungrouped, No epic and Other staying last; the epics' order is CB.ws.epicOrder. The pane folds to a
 // rail (ws.navShut; its button, Ctrl+Alt+W) and its right edge resizes it (ws.navW; a double-click
-// resets it). overviewutil computes the sections from CB.overview.cards().
+// resets it). overviewutil computes the sections from the inventory's items (overviewutil.navCards),
+// the set the rail lists too. One tree (ws.nav 'one') keeps one head row, Workspaces · Work · Reviews ·
+// All, the filter and the chips behind its filter button, and the open workspace's row whatever they hide.
 (() => {
   const CB = window.CB;
   const U = overviewutil;
@@ -26,91 +28,205 @@
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const tilde = p => String(p).replace(/^\/(Users|home)\/[^/]+/, '~');
-  const svg = (body, w = 16) => `<svg viewBox="0 0 16 16" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-  const ICON_HOME = svg('<path d="M2.5 7.2L8 2.8l5.5 4.4M4 6.2v7.3h3V10h2v3.5h3V6.2"/>', 14);
-  const ICON_PLUS = svg('<path d="M8 3v10M3 8h10"/>', 14);
-  const ICON_GROUP = svg('<rect x="1.5" y="4" width="13" height="8.5" rx="2"/><path d="M4.5 4V2.8h7V4M8 6.5v3.5M6.25 8.25h3.5"/>', 14);
-  const ICON_GEAR = svg('<path d="M6.9 1.5h2.2l.4 1.9 1.3.7 1.8-.7 1.1 1.9-1.5 1.3v1.5l1.5 1.3-1.1 1.9-1.8-.7-1.3.7-.4 1.9H6.9l-.4-1.9-1.3-.7-1.8.7-1.1-1.9 1.5-1.3V6.6L2.3 5.3l1.1-1.9 1.8.7 1.3-.7z"/><circle cx="8" cy="8" r="2"/>', 14);
-  const ICON_FOLD = svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M5.5 2.5v11M10.5 6L8.5 8l2 2"/>', 14);
-  const ICON_UNFOLD = svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M5.5 2.5v11M8.5 6l2 2-2 2"/>', 14);
-  const ICON_MORE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg>';
-  const ICON_CLOSE = '<svg viewBox="0 0 16 16" width="10" height="10"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-  const ICON_CARET = '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const J = wsjumputil;
+  // icon is one of the shared set (icons.js), by its new name where the set has it, else its old one
+  const icon = (name, old, size = 16) => CB.icon(CB.icons.names().includes(name) ? name : old || name, size);
+  const ICON_PLUS = icon('plus'), ICON_GROUP = icon('layers'), ICON_GEAR = icon('settings');
+  const ICON_FOLD = icon('panel-left-close', 'closel'), ICON_UNFOLD = icon('panel-left-open', 'expand'), ICON_FILTER = icon('filter');
+  const ICON_MORE = icon('more', 'more', 12), ICON_CLOSE = icon('x', 'x', 12), ICON_CARET = icon('chevron-right', 'chevron-right', 12);
 
   let text = '';
   let shut = new Set(store.get(STORE_SHUT, []).filter(x => typeof x === 'string')); // the folded sections, '' for Ungrouped
-  let folded = store.get(STORE_FOLD, false) === true; // the pane folded to its rail
+  let folded = store.get(STORE_FOLD, true) === true; // the pane folded to its rail
   let by = CB.ws ? CB.ws.groupBy() : 'groups'; // what the sections are
-  let lastBody = '', lastBadge = '', lastScopes = '', dragging = null, tickTimer = 0;
+  let lastBody = '', lastBadge = '', lastScopes = '', lastChips = '', dragging = null, tickTimer = 0;
+  let stale = true; // the rows were not drawn on screen since they last changed (the pane hidden or folded): the next draw is a first paint
+  let filtersOn = false; // One tree keeps the filter and the chips behind the head's filter button
 
-  const on = () => !!CB.ws && CB.ws.nav() === 'tree';
+  const on = () => !!CB.ws && (CB.ws.nav() === 'tree' || CB.ws.nav() === 'one');
+  const one = () => !!CB.ws && CB.ws.nav() === 'one';
+  const isFolded = () => folded && !one();
+  const PARKED = '~parked', QUIET = '~quiet', HIDDEN = '~hidden';
+  let chip = 'all'; // the Tree's status chip (overviewutil.MAP_CHIPS), 'all' none
   const widthOf = w => Math.round(Math.max(MIN_W, Math.min(MAX_W, innerWidth * 0.5, +w || WIDTH)));
 
   el.setAttribute('data-own-keys', ''); // app shortcuts would act on the editor
   el.setAttribute('aria-label', 'Workspaces');
-  // The Tree, the leftmost pane, wears the app's logo, which the top bar then leaves out (overview.css)
-  const logoEl = $('#topbar .logo');
-  const LOGO = logoEl ? logoEl.outerHTML : '';
+  // The anvil, the app's mark, heads the Tree as its Home entry (CB.shell.home; resting on it lists
+  // the top views, anvilcard.js); the search (⌘K) and the gear sit in the head, the gear in One
+  // tree's foot.
+  const ANVIL = anvilutil.markHTML();
   el.innerHTML = `<div class="wn-pane">
       <div class="wn-head">
-        ${LOGO}<span class="wn-title">Workspaces</span><span class="spacer"></span>
-        <button class="icon-btn" data-act="new-group" title="New Group: drag workspaces into it">${ICON_GROUP}</button>
-        <button class="icon-btn" data-act="add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>
-        <button class="icon-btn" data-act="settings" title="Settings: how to navigate the workspaces, the theme">${ICON_GEAR}</button>
-        <button class="icon-btn" data-act="fold" title="Fold the pane (Ctrl+Alt+W)">${ICON_FOLD}</button>
+        <div class="wn-dash" data-act="dash" data-anvil-home tabindex="0" role="button" aria-expanded="false" aria-label="Home">${ANVIL}<span class="wn-dash-name">Home</span><span class="ws-badge hidden"></span></div>
+        <div class="wn-scopes wn-scopes-head ws-scopes" role="tablist" aria-label="Which workspaces"></div><span class="spacer"></span>
+        <button class="ib" data-act="search" data-search title="${wbutil.keyTip('Search and run anything (⌘K)')}" aria-label="Search and run commands">${icon('search')}</button>
+        <button class="ib wn-chiptoggle" data-act="chips" aria-pressed="false" title="Filter by who acts">${ICON_FILTER}</button>
+        <button class="ib" data-act="new-group" title="New group: drag workspaces into it">${ICON_GROUP}</button>
+        <button class="ib" data-act="add" data-menu title="New: ticket, scratch space, review…">${ICON_PLUS}</button>
+        <button class="ib" data-act="settings" title="Settings: how to navigate the workspaces">${ICON_GEAR}</button>
+        <button class="ib" data-act="fold" title="${wbutil.keyTip('Collapse to rail (Ctrl+Alt+W)')}">${ICON_FOLD}</button>
       </div>
-      <div class="wn-dash" data-act="dash" tabindex="0" role="button">${ICON_HOME}<span>Dashboard</span><span class="ws-badge hidden"></span></div>
-      <div class="wn-scopes ws-scopes" role="tablist" aria-label="Which workspaces"></div>
-      <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter workspaces  /"><button class="wn-by" data-act="by" data-menu></button></div>
+      <div class="wn-ctl">
+        <div class="wn-chips" role="toolbar" aria-label="Show only"></div>
+        <div class="wn-search"><input class="wn-filter" type="search" spellcheck="false" autocomplete="off" placeholder="Filter  /" aria-label="Filter workspaces by name"><button class="wn-by" data-act="by" data-menu></button></div>
+      </div>
       <div class="wn-body" role="tree" aria-label="Workspaces"></div>
+      <div class="wn-foot" role="toolbar" aria-label="Panes">
+        <button class="ib" data-act="strip" data-strip="[data-lpane=&quot;find&quot;]" title="${wbutil.keyTip('Find: usages, history, blame (Ctrl+Shift+F)')}">${icon('search')}</button>
+        <span class="spacer"></span>
+        <button class="ib" data-act="strip" data-strip="[data-bpane=&quot;agent&quot;]" title="Agent">${icon('bot')}</button>
+        <button class="ib" data-act="strip" data-strip="[data-bpane=&quot;terminal&quot;]" title="${wbutil.keyTip('Terminals (Alt+F12)')}">${icon('terminal')}</button>
+        <button class="ib" data-act="settings" title="Settings">${ICON_GEAR}</button>
+      </div>
     </div>
     <div class="wn-rail">
-      ${LOGO}
-      <button class="icon-btn" data-act="fold" title="Unfold the pane (Ctrl+Alt+W)">${ICON_UNFOLD}</button>
-      <button class="icon-btn wn-rdash" data-act="dash" title="Dashboard">${ICON_HOME}<span class="ws-badge hidden"></span></button>
+      <button class="ib wn-rdash" data-act="dash" title="Home">${ANVIL}<span class="ws-badge hidden"></span></button>
+      <button class="ib" data-act="fold" title="${wbutil.keyTip('Expand to Tree (Ctrl+Alt+W)')}">${ICON_UNFOLD}</button>
       <span class="wn-rneeds hidden" data-act="fold"></span>
       <span class="spacer"></span>
-      <button class="icon-btn" data-act="add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>
-      <button class="icon-btn" data-act="settings" title="Settings">${ICON_GEAR}</button>
+      <button class="ib" data-act="add" data-menu title="New: ticket, scratch space, review…">${ICON_PLUS}</button>
+      <button class="ib" data-act="settings" title="Settings">${ICON_GEAR}</button>
     </div>
     <div class="wn-resize" title="Drag to resize, double-click to reset"></div>`;
-  const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el), scopesEl = $('.wn-scopes', el);
+  const chipsEl = $('.wn-chips', el);
+  const body = $('.wn-body', el), input = $('.wn-filter', el), dashRow = $('.wn-dash', el), needs = $('.wn-rneeds', el), scopeEls = [...el.querySelectorAll('.wn-scopes')];
+  const chipToggle = $('.wn-chiptoggle', el);
   const byBtn = $('.wn-by', el), newGroupBtn = $('.wn-head [data-act="new-group"]', el);
   const BY = { groups: { label: 'Groups', name: 'My groups', sub: 'Drag workspaces into them' }, epic: { label: 'Epics', name: 'Epic', sub: 'From Jira, sub-tasks under their story' } };
 
   // ---- rendering
 
   function render() {
-    if (!on()) return;
+    if (!on()) { stale = true; return; }
     renderBadges();
-    if (folded) return;
+    if (isFolded()) { stale = true; renderRail(); return; }
     if (dragging) return; // a redraw would drop what is dragged; dragend draws
-    dashRow.classList.toggle('active', CB.ws.shown() === '#dashboard');
+    dashRow.classList.toggle('active', CB.shell.home.active());
     byBtn.textContent = `${BY[by].label} ▾`;
     byBtn.title = `Grouped by ${BY[by].name.toLowerCase()}: pick how to group the workspaces`;
     newGroupBtn.classList.toggle('hidden', by !== 'groups' || scope() === 'reviews');
-    const cards = CB.overview.cards();
-    const tabs = scopesHTML(U.scopeCounts(cards), scope());
-    if (tabs !== lastScopes) scopesEl.innerHTML = lastScopes = tabs;
-    const html = bodyHTML(cards);
-    if (html === lastBody) return;
+    const listed = rowCards(), every = U.listedCards(CB.inventory ? CB.inventory.all() : []);
+    // the tabs count every workspace the Tree lists, its Parked and Quiet folds too, as the Map's do
+    const tabs = scopesHTML(U.scopeCounts(every), scope());
+    const MM = CB.mapMotion, still = stale || !MM;
+    if (tabs !== lastScopes) { lastScopes = tabs; for (const s of scopeEls) if (MM) MM.swapRow(s, tabs, n => n.dataset.scope, '.ws-scount', null, still); else s.innerHTML = tabs; }
+    // the chips are the Map's, over every workspace listed, the folds' too, so they add up to All
+    const chipsHTML = chipsOf(every);
+    if (chipsHTML !== lastChips) { lastChips = chipsHTML; if (MM) MM.swapRow(chipsEl, chipsHTML, n => n.dataset.chip, ':scope > span', null, still); else chipsEl.innerHTML = chipsHTML; }
+    chipToggle.setAttribute('aria-pressed', String(filtersOn));
+    chipToggle.classList.toggle('narrowed', chip !== 'all' || !!text);
+    el.classList.toggle('filters-on', filtersOn);
+    const html = bodyHTML(listed.filter(c => keeps(chip, c)));
+    if (html === lastBody) { placeOne(); return; }
     const f = document.activeElement && body.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     const top = body.scrollTop;
-    body.innerHTML = lastBody = html;
+    if (CB.oneTree) CB.oneTree.park();
+    lastBody = html;
+    // rows move to their new places, come and go, a section folding or unfolding by its height, a
+    // step pill's words cross-fading as it eases its width (CB.motion, through CB.mapMotion.morph)
+    if (still) { body.innerHTML = html; if (MM) MM.seen(body); } else MM.morph(body, html, partKey, adoptPart);
+    stale = false;
     body.scrollTop = top;
+    placeOne();
     if (f) { const n = body.querySelector(f); if (n) n.focus({ preventScroll: true }); }
   }
 
-  // renderBadges counts the sessions waiting on you on the Dashboard's row and, on the rail, the
+  // partKey keys the Tree's body: a section (a fold, the pinned row) by its id, the Reviews line, the
+  // empty note; rowKey a row by its path
+  const partKey = n => (n.dataset.sec != null ? 'sec:' + n.dataset.sec : n.classList.contains('wn-divider') ? 'divider' : n.classList.contains('wn-empty') ? 'empty' : '');
+  const rowKey = n => n.dataset.path || '';
+  // adoptPart keeps a section drawn before: its head takes the new one's words and state (its caret
+  // turning), its rows move, come and go while the rows' box eases its height
+  function adoptPart(o, n) {
+    const MM = CB.mapMotion, oh = o.querySelector(':scope > .wn-shead'), nh = n.querySelector(':scope > .wn-shead');
+    const or = o.querySelector(':scope > .wn-rows'), nr = n.querySelector(':scope > .wn-rows');
+    if (!or || !nr || !!oh !== !!nh) return false;
+    MM.attrsFrom(o, n);
+    if (oh && oh.outerHTML !== nh.outerHTML) {
+      const caret = oh.querySelector(':scope > .wn-caret'), counts = MM.wordsOf(oh, '.wn-scount'), names = MM.wordsOf(oh, '.wn-sname');
+      MM.attrsFrom(oh, nh);
+      oh.replaceChildren(...[...nh.childNodes].map(c => (caret && c.classList && c.classList.contains('wn-caret') ? caret : c)));
+      // its count (a fold's "Parked 2" too) cross-fades to its new words
+      MM.retell(counts, oh, '.wn-scount');
+      MM.retell(names, oh, '.wn-sname');
+    }
+    MM.morph(or, nr.innerHTML, rowKey, adoptRow, { box: or });
+    return true;
+  }
+  // adoptRow keeps a row whose step changed: the rest drawn anew, the pill eased to its width from
+  // its right edge and its words faded in
+  function adoptRow(o, n) {
+    const os = o.querySelector(':scope > .wn-step'), ns = n.querySelector(':scope > .wn-step');
+    if (!os || !ns) return false;
+    CB.mapMotion.attrsFrom(o, n);
+    o.replaceChildren(...[...n.childNodes].map(c => (c === ns ? os : c)));
+    if (os.innerHTML !== ns.innerHTML) {
+      CB.motion.resize(os, () => { os.innerHTML = ns.innerHTML; });
+      if (os.firstElementChild) CB.motion.enter(os.firstElementChild, { grow: false, dy: 0 });
+    }
+    return true;
+  }
+
+  const placeOne = () => { if (CB.oneTree) CB.oneTree.place(one() ? body : null); };
+
+  const invItem = path => (CB.inventory ? CB.inventory.get(path) : null);
+  // treeCards are the cards of every workspace of the inventory, the set the rail shows too
+  const treeCards = () => (CB.inventory ? U.navCards(CB.inventory.all()) : []);
+  // rests says a workspace sits in the Parked or the Quiet fold rather than among the rows
+  const rests = path => { const it = invItem(path); return !!it && !it.hidden && (steputil.isParked(it) || steputil.isQuiet(it)); };
+  const isHidden = path => { const it = invItem(path); return !!it && it.hidden; };
+
+  // placeOf is the place card c's chip counts it by, as the Map's (steputil.placeOf); keeps says
+  // chip id keeps it.
+  const placeOf = c => { const it = invItem(c.path); return it ? steputil.placeOf(it) : 'idle'; };
+  const keeps = (id, c) => U.keepsMap(id, placeOf(c));
+
+  // chipsOf is the one filter row (overviewutil.treeChips): a chip a bucket, as the Map's, each
+  // counting the workspaces shown it keeps, so they add up to them, and Reviews; One tree has its
+  // tabs in the head instead.
+  // looseAsks counts the open asks of no workspace (homeutil.outsideOf), so You says Home's number
+  const looseAsks = () => (typeof homeutil !== 'undefined' && CB.asks && CB.asks.list
+    ? homeutil.outsideOf(CB.asks.list(), CB.inventory ? CB.inventory.all() : []).filter(p => p.startsWith('loose:')).length : 0);
+  function chipsOf(all) {
+    const at = scope(), { work, reviews } = U.byScope(all, at), cs = [...work, ...reviews];
+    const counts = U.chipCounts(cs.map(placeOf));
+    return U.treeChips(counts, chip, { reviews: U.scopeCounts(all).reviews, scope: at, withReviews: !one(), loose: at === 'all' ? looseAsks() : 0 }).map(f =>
+      `<button class="wn-chip${f.on ? ' on' : ''}" data-act="chip" data-chip="${f.id}" aria-pressed="${f.on}" title="${esc(f.tip)}">${esc(f.name)}<span>${f.n}</span></button>`).join('');
+  }
+
+  // foldHTML is a folded section of its own after the rest: Parked (parked by you), Quiet (resting
+  // on their own, idle over the days shellutil.PARK_DAYS: steputil.restOf) or Hidden (closed from
+  // the rail, D7; under All only): its count and keys; unfolded, a row each, a hidden one's ⋯ menu
+  // having Show in the rail.
+  const FOLDS = {
+    [PARKED]: { label: 'Parked', keeps: i => !i.hidden && steputil.isParked(i), tip: 'Parked by you: nothing runs until you take it up again' },
+    [QUIET]: { label: 'Quiet', keeps: i => !i.hidden && steputil.isQuiet(i), tip: `Nothing of them moved for over ${shellutil.PARK_DAYS} days, and they wait on no one` },
+    [HIDDEN]: { label: 'Hidden', keeps: i => i.hidden, tip: 'Closed from the rail; their sessions keep running. Right-click one: Show in the rail' },
+  };
+  const FOLD_CHIP = { [PARKED]: 'parked', [QUIET]: 'quiet', [HIDDEN]: 'all' };
+  function foldHTML(id, here, shownPath, opened = false) {
+    const hidden = id === HIDDEN, fold = FOLDS[id];
+    const items = CB.inventory ? CB.inventory.all().filter(i => fold.keeps(i) && !i.archived && (!text || U.match(i.card || { key: i.key, name: i.name }, text))) : [];
+    if (!items.length) return '';
+    const open = opened || shut.has(id + ':open'), label = fold.label, tip = fold.tip;
+    const head = `<div class="wn-shead${open ? '' : ' shut'}" data-sec="${id}" tabindex="-1" role="treeitem" aria-expanded="${open}" title="${esc(tip)}">`
+      + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-swatch parked"></span><span class="wn-sname">${label} ${items.length}</span>`
+      + `<span class="wn-stitle">${esc(items.map(i => i.key || i.name).join(' · '))}</span></div>`;
+    const rows = open ? items.map(i => rowHTML(U.cardOfItem(i), here, shownPath)).join('') : '';
+    return `<div class="wn-sec loose parked${hidden ? ' hidden-sec' : ''}" data-sec="${id}">${head}<div class="wn-rows" role="group" data-mo>${rows}</div></div>`;
+  }
+
+  // renderBadges puts the Needs you count on the Home row (CB.shell.home) and, on the rail, the
   // workspaces that need you.
   function renderBadges() {
-    const d = CB.ws.dashData();
-    const waiting = d && Array.isArray(d.sessions) ? d.sessions.filter(s => s && s.state === 'waiting').length : 0;
-    const you = folded ? CB.overview.cards().filter(c => c.status === 'waiting' || c.status === 'turn').length : 0;
-    const sig = `${waiting}|${you}`;
+    const asks = CB.shell.home.badge(), n = asks ? asks.n : 0, title = CB.shell.home.title();
+    const you = 0;
+    const sig = `${n}|${title}|${you}`;
     if (sig === lastBadge) return;
     lastBadge = sig;
-    for (const b of el.querySelectorAll('.ws-badge')) { b.textContent = waiting || ''; b.classList.toggle('hidden', !waiting); }
+    for (const h of el.querySelectorAll('[data-act="dash"]')) h.title = title;
+    for (const b of el.querySelectorAll('.ws-badge')) { b.textContent = n || ''; b.dataset.you = ''; b.title = title; b.classList.toggle('hidden', !n); }
     needs.textContent = you || '';
     needs.title = you ? `${you} workspace${you === 1 ? ' needs' : 's need'} you: unfold the pane` : '';
     needs.classList.toggle('hidden', !you);
@@ -123,7 +239,9 @@
     return x.dataset.path != null ? `${cls}[data-path="${CSS.escape(x.dataset.path)}"]` : `${cls}[data-sec="${CSS.escape(x.dataset.sec)}"]`;
   };
 
-  const scope = () => (CB.ws ? CB.ws.scope() : U.SCOPE_DEFAULT);
+  // The Tree shows the review spaces alone or everything: Work is the map's tab (and One tree's), and
+  // the Tree reads it as All, so it hides nothing without a word.
+  const scope = () => { const at = CB.ws ? CB.ws.scope() : U.SCOPE_DEFAULT; return at === 'work' && !one() ? 'all' : at; };
 
   // scopesHTML is the row of tabs, Work, Reviews and All, each counting its open workspaces.
   const scopesHTML = (n, at) => U.SCOPES.map(x => `<button class="ws-scope" role="tab" data-act="scope" data-scope="${x.id}" aria-selected="${x.id === at}" title="${esc(x.tip)}">`
@@ -134,79 +252,99 @@
   function bodyHTML(cards) {
     const at = scope(), { work, reviews } = U.byScope(cards, at);
     const html = (at === 'reviews' ? '' : by === 'epic' ? epicTreeHTML(work) : treeHTML(work)) + authorTreeHTML(reviews, at === 'all');
-    if (html) return html;
+    // a fold shows while no chip is on, or its own chip is (Parked, Quiet: then it is open); Hidden
+    // has no chip and shows under All with none on
+    const fold = id => (chip === 'all' || chip === FOLD_CHIP[id] ? foldHTML(id, CB.ws.current(), CB.ws.shown(), chip !== 'all') : '');
+    const parked = (at === 'reviews' ? '' : fold(PARKED) + fold(QUIET)) + (at === 'all' ? fold(HIDDEN) : '');
+    const pinned = pinnedHTML(html + parked);
+    if (html || parked || pinned) return pinned + html + parked;
     if (text) return emptyHTML('No workspace matches');
     return emptyHTML(at === 'reviews' ? NO_REVIEWS : NO_OPEN);
   }
 
+  // pinnedHTML is the open workspace's row on top while One tree shows and the tab, the chips or the
+  // filter leave it out of rows, so its Project | Changes tabs stay in the tree.
+  function pinnedHTML(rows) {
+    const cur = one() && CB.ws.current(), it = cur && invItem(cur);
+    if (!it || rows.includes(`data-path="${esc(cur)}"`)) return '';
+    return `<div class="wn-sec loose pinned" data-sec="~open"><div class="wn-rows" role="group" data-mo>${rowHTML(U.cardOfItem(it), cur, CB.ws.shown())}</div></div>`;
+  }
+
   const dot = st => (st ? `<span class="ws-dot ${st}"></span>` : '<span class="ws-dot none"></span>');
+
+  // rowHTML is a workspace's row (the Step pill): its state's dot, its name, its stack's chip, then
+  // in two columns every row shares its step (an orange pill with the count where you act, else a
+  // grey word, nothing while idle) and its age, which the ✕ replaces under the pointer.
+  // activeLine is a row's last activity for its tooltip, in the shared time format (paneutil.when).
+  const activeLine = t => { const w = t ? paneutil.when(t) : ''; return !w ? '' : w === 'now' ? 'Active now' : `Last active ${w}`; };
 
   function rowHTML(c, here, shownPath, depth = 0) {
     const words = c.state === 'gone' ? 'No longer a project' : c.state === 'pending' && !c.sessions ? 'Being created' : c.words;
-    const you = c.status === 'waiting' || c.status === 'turn';
-    const stack = c.state === 'open' ? CB.ws.stackState(c.path) : null;
-    const tip = [tilde(c.path), c.ask, words + (c.detail ? `: ${c.detail}` : ''), c.laneName, c.next && `Next: ${c.next}`].filter(Boolean).join('\n');
+    const stack = c.state === 'open' && c.tab ? CB.ws.stackState(c.path) : null;
+    const it = invItem(c.path), st = J.stepOf(it || { state: 'idle' });
+    const tip = [tilde(c.path), c.ask, J.stepTip(st), words && words + (c.detail ? `: ${c.detail}` : ''), c.laneName, activeLine(c.activity)].filter(Boolean).join('\n');
     const cls = ['wn-row'];
     if (c.state !== 'open') cls.push('pending');
     if (c.path === shownPath) cls.push('active'); else if (c.path === here) cls.push('here');
     if (depth) cls.push('sub');
-    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}" draggable="${by === 'groups' && c.kind !== 'review'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
-      + dot(c.status)
+    if (it && it.state === 'fail') cls.push('fail');
+    return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}"${c.path === fromPath() ? ' data-from="true"' : ''} data-state="${esc(it ? it.state : '')}" data-step="${esc(st.word)}" draggable="${by === 'groups' && c.kind !== 'review'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
+      + (it ? shellutil.dotHTML(it.state === 'wait' && st.tone === 'idle' ? 'idle' : it.state) : dot(c.status))
       + `<span class="wn-name">${esc(c.name)}</span>`
       + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="Switch to the ticket's space or a group of its stack">${esc(stack.name || 'Stack')} ▾</span>` : '')
-      + (you ? `<span class="wn-you" data-st="${c.status}">${esc(c.status === 'waiting' ? 'Needs you' : 'Your turn')}</span>` : `<span class="wn-ago">${esc(c.ago)}</span>`)
+      + `<span class="wn-step" data-mo>${J.stepHTML(J.restStep(st, it))}</span>`
       + `<button class="wn-close" data-act="close" title="Close (middle-click): its sessions keep running" aria-label="Close ${esc(c.name)}">${ICON_CLOSE}</button>`
-      + `<span class="wn-ask${c.ask ? '' : ' none'}">${esc(c.ask || (c.state !== 'open' ? words : 'Nothing asked yet'))}</span>`
       + '</div>';
   }
 
+  // countHTML is a head's count of rows, of how many while a filter hides some.
+  const countHTML = s => `<span class="wn-scount" title="${s.all} workspace${s.all === 1 ? '' : 's'}">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`;
+
   function treeHTML(cards) {
     const groups = CB.ws.groups.list();
-    const secs = U.sections(cards, groups, shut, text);
+    const secs = U.sections(cards, groups, shut, text, { placeOf });
     if (!secs.length) return '';
     const here = CB.ws.current(), shownPath = CB.ws.shown();
-    const hint = !groups.length && !text ? '<div class="wn-hint">Group workspaces with <b>New Group</b> above, then drag them in. Drag a group\'s head to reorder the groups.</div>' : '';
-    return hint + secs.map(s => {
+    return secs.map(s => {
       const g = !!s.group;
-      const need = s.summary.find(x => x.tone === 'waiting');
-      const needN = need ? parseInt(need.text, 10) : 0;
-      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${g ? ` draggable="true" data-gc="${s.color}" title="${esc(MOVE_TIP)}"` : ''}>`
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${g ? ` draggable="true" data-gc="${s.color}" title="${esc(MOVE_TIP)}"` : ' title="In no group of yours: New group above makes one, then drag workspaces in"'}>`
         + `<span class="wn-caret">${ICON_CARET}</span>${g ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
-        + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
-        + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
         + '<span class="spacer"></span>'
         + (g ? `<button class="wn-smore" data-act="group-menu" title="Rename, recolour, delete">${ICON_MORE}</button>` : '')
+        + countHTML(s)
         + '</div>';
       const closed = g && !text ? s.group.paths.filter(p => (CB.ws.askSpace(p) || {}).kind !== 'review').length - s.all : 0; // its review spaces show by author
       const empty = !g ? 'Every open workspace is in a group' : closed ? `${closed} closed: ⋯ › Open All` : 'Drag workspaces here';
       const rows = s.shut ? '' : s.cards.length ? s.cards.map(c => rowHTML(c, here, shownPath)).join('') : `<div class="wn-erow">${empty}</div>`;
-      return `<div class="wn-sec${g ? '' : ' loose'}" data-sec="${esc(s.id)}"${g ? ` data-gc="${s.color}"` : ''}>${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
+      return `<div class="wn-sec${g ? '' : ' loose'}" data-sec="${esc(s.id)}"${g ? ` data-gc="${s.color}"` : ''}>${headHTML}<div class="wn-rows" role="group" data-mo>${rows}</div></div>`;
     }).join('');
   }
 
   // epicTreeHTML is the Tree by Jira epic: a section per epic, its head the epic's key and summary,
   // its tint, how many of its children are done; then No epic and Other. A sub-task's row is indented
   // under its story's, or under a head naming the story when the story has no open workspace.
+  // headSum sums a head's section up, as the rail's labels do (railfoldutil.summary): its name, its
+  // workspaces and how many need you.
+  const headSum = (s, name) => railfoldutil.summary(s.items.filter(i => i.card).map(i => invItem(i.card.path)).filter(Boolean).map(i => ({ tone: wsjumputil.stepOf(i).tone })), name);
+
   function epicTreeHTML(cards) {
     const secs = epicSecs(cards, shut, text);
     if (!secs.length) return '';
     const here = CB.ws.current(), shownPath = CB.ws.shown();
     return secs.map(s => {
       const e = s.epic;
-      const need = s.summary.find(x => x.tone === 'waiting');
-      const needN = need ? parseInt(need.text, 10) : 0;
-      const tip = e ? [`Epic ${e.key}${e.summary ? `: ${e.summary}` : ''}`, e.status, e.progress && e.progress.tip, MOVE_TIP].filter(Boolean).join('\n')
-        : s.id === U.NO_EPIC ? 'Tickets in no epic' : 'Workspaces of no Jira ticket: no-ticket items, tasks, ask spaces, folders';
-      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${e ? ' draggable="true"' : ''} title="${esc(tip)}">`
-        + `<span class="wn-caret">${ICON_CARET}</span>${e ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
-        + (s.title ? `<span class="wn-stitle">${esc(s.title)}</span>` : '<span class="spacer"></span>')
-        + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
-        + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
-        + (e && e.progress ? `<span class="wn-sprog" title="${esc(e.progress.tip)}">${esc(e.progress.text)}</span>` : '')
+      const tip = [headSum(s, e ? `Epic ${e.key}${e.summary ? `: ${e.summary}` : ''}` : s.name), ...(e ? [e.status, e.progress && e.progress.tip, MOVE_TIP]
+        : [s.id === U.NO_EPIC ? 'Tickets in no epic' : 'Workspaces of no Jira ticket: no-ticket items, tasks, ask spaces, folders'])].filter(Boolean).join('\n');
+      const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${e ? ' draggable="true"' : ''} aria-label="${esc(tip)}" title="${esc(tip)}">`
+        + `<span class="wn-caret">${ICON_CARET}</span>${e ? '<span class="wn-swatch"></span>' : ''}`
+        + (e && s.title ? `<span class="wn-sname">${esc(s.title)}</span><span class="wn-skey">${esc(U.numberOf(e.key) || e.key)}</span>` : `<span class="wn-sname">${esc(s.name)}</span>`)
+        + '<span class="spacer"></span>'
+        + (e && e.progress ? `<span class="wn-sprog" title="${esc(e.progress.tip)}"><i><b style="width:${e.progress.pct}%"></b></i>${esc(e.progress.text)}</span>` : '')
+        + countHTML(s)
         + (e ? `<button class="wn-smore" data-act="epic-menu" title="Details, Open in Jira">${ICON_MORE}</button>` : '')
         + '</div>';
       const rows = s.shut ? '' : s.items.map(i => (i.card ? rowHTML(i.card, here, shownPath, i.depth) : parentHTML(i.parent))).join('');
-      return `<div class="wn-sec${e ? ' epic' : ' loose'}" data-sec="${esc(s.id)}"${e ? ` style="--gc: ${esc(e.color)}"` : ''}>${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
+      return `<div class="wn-sec${e ? ' epic' : ' loose'}" data-sec="${esc(s.id)}"${e ? ` style="--gc: ${esc(U.spineColor({ kind: 'epic', key: e.key }))}"` : ''}>${headHTML}<div class="wn-rows" role="group" data-mo>${rows}</div></div>`;
     }).join('');
   }
 
@@ -214,22 +352,20 @@
   // when they follow the work (lead): an author's head names them, their login beside a name, and
   // counts their spaces and who needs you.
   function authorTreeHTML(cards, lead) {
-    const secs = U.authorSections(cards, shut, text);
+    const secs = U.authorSections(cards, shut, text, { placeOf });
     if (!secs.length) return '';
     const here = CB.ws.current(), shownPath = CB.ws.shown();
     return (lead ? '<div class="wn-divider" role="presentation">Reviews</div>' : '') + secs.map(s => {
-      const need = s.summary.find(x => x.tone === 'waiting');
-      const needN = need ? parseInt(need.text, 10) : 0;
       const tip = s.author ? `Review spaces of ${s.author.name}${s.title ? ` (${s.title})` : ''}: the author of most of each one's PRs` : 'Review spaces whose PRs name no author';
       const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}" title="${esc(tip)}">`
         + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-sname">${esc(s.name)}</span>`
-        + (s.title ? `<span class="wn-stitle">${esc(s.title)}</span>` : '<span class="spacer"></span>')
-        + `<span class="wn-scount">${s.cards.length === s.all ? s.all : `${s.cards.length}/${s.all}`}</span>`
-        + (needN ? `<span class="wn-sneed" title="${esc(need.text)}">${needN}</span>` : '')
-        + `<button class="wn-smore" data-act="author-menu" title="Close All">${ICON_MORE}</button>`
+        + (s.title ? `<span class="wn-skey">${esc(s.title)}</span>` : '')
+        + '<span class="spacer"></span>'
+        + `<button class="wn-smore" data-act="author-menu" title="Close all">${ICON_MORE}</button>`
+        + countHTML(s)
         + '</div>';
       const rows = s.shut ? '' : s.cards.map(c => rowHTML(c, here, shownPath)).join('');
-      return `<div class="wn-sec author" data-sec="${esc(s.id)}">${headHTML}<div class="wn-rows" role="group">${rows}</div></div>`;
+      return `<div class="wn-sec author" data-sec="${esc(s.id)}">${headHTML}<div class="wn-rows" role="group" data-mo>${rows}</div></div>`;
     }).join('');
   }
 
@@ -237,23 +373,42 @@
   const parentHTML = p => `<div class="wn-prow" data-key="${esc(p.key)}" title="${esc(`${p.type || 'Parent'} ${p.key}${p.summary ? `: ${p.summary}` : ''}\nClick for its details`)}">`
     + `<span class="wn-pkey">${esc(p.key)}</span><span class="wn-psum">${esc(p.summary)}</span></div>`;
 
-  const MOVE_TIP = 'Drag to reorder (Alt+Up, Alt+Down)';
+  const MAC_KEYS = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const MOVE_TIP = wbutil.keyTip('Drag to reorder (Alt+Up, Alt+Down)');
   const NO_OPEN = 'No open workspaces: the + above opens one, or starts a ticket session';
   const NO_REVIEWS = 'No open review spaces: Start Review on a card of the Review board opens one';
   const emptyHTML = t => `<div class="wn-empty">${esc(t)}</div>`;
 
+  // rowCards are the cards of the rows outside the folds, in the order the keys walk
+  const rowCards = () => treeCards().filter(c => !rests(c.path) && !isHidden(c.path));
+
   // epicSecs are the Tree's sections by epic, in the order the user put the epics in.
-  const epicSecs = (cards, shutNow, textNow) => U.epicSections(cards, CB.ws.dashData(), shutNow, textNow, { rank: CB.ws.epicOrder() });
+  const epicSecs = (cards, shutNow, textNow) => U.epicSections(cards, CB.ws.dashData(), shutNow, textNow, { rank: CB.ws.epicOrder(), placeOf });
 
   // ---- acting
 
   const saveShut = () => store.set(STORE_SHUT, [...shut]);
   function fold(id, close) {
+    if (id === PARKED || id === QUIET || id === HIDDEN) { if (close) shut.delete(id + ':open'); else shut.add(id + ':open'); saveShut(); render(); return; }
     if (close) shut.add(id); else shut.delete(id);
     saveShut(); render();
   }
 
-  const openPath = path => { if (CB.ws && path) CB.ws.open(path); };
+  // fromPath is the workspace a top view was opened over (the way back, CB.shell.tabs.backTarget):
+  // its row keeps a quiet neutral ring (data-from), as its rail avatar does, and opening it goes back
+  // as Esc and ⌘[ do.
+  const fromPath = () => { const t = CB.shell && CB.shell.tabs; return t && t.current() && !t.backView() ? t.backTarget() || '' : ''; };
+  const openPath = path => {
+    if (!path) return;
+    if (path === fromPath()) { CB.shell.tabs.back(); return; }
+    if (CB.inventory) CB.inventory.activate(path); else if (CB.ws) CB.ws.open(path);
+  };
+
+  // showGroup lists a group's hidden workspaces again, before Open All opens them.
+  function showGroup(id) {
+    const g = CB.ws.groups.list().find(x => x.id === id);
+    if (g && CB.inventory) for (const p of g.paths) if (isHidden(p)) CB.inventory.hide(p, false);
+  }
 
   // closePath closes a workspace, as closing its tab does: its sessions keep running. The keyboard
   // goes to the row that takes its place.
@@ -262,32 +417,37 @@
     const items = [...body.querySelectorAll('.wn-row')].map(r => r.dataset.path), i = items.indexOf(path);
     const next = items[i + 1] || items[i - 1] || null;
     const had = document.activeElement && body.contains(document.activeElement);
+    const it = invItem(path);
+    if (it && it.kind !== 'project' && CB.inventory.hide) CB.inventory.hide(path, true);
     CB.ws.close(path);
     render();
     if (had) { const n = next && body.querySelector(`.wn-row[data-path="${CSS.escape(next)}"]`); (n || input).focus({ preventScroll: true }); }
   }
 
-  // rowMenu is a workspace's right-click menu.
-  function rowMenu(node) {
-    const path = node.dataset.path;
-    showMenu(node, [{ html: '<span class="mcheck"></span><span>Open</span>', action: () => openPath(path) }, 'sep', ...CB.ws.groups.menuItems([path], node),
-      'sep', { html: '<span class="mcheck"></span><span>Close</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => closePath(path) }]);
+  // rowMenu is a workspace's right-click menu: the one its rail avatar and its header's ⋯ have (Z4-09).
+  const rowMenu = node => CB.shell.menus.open('item', node, node.dataset.path);
+
+
+  // deleteGroup deletes group g, its workspaces left ungrouped; the toast's Undo puts it back as it was (Z4-12).
+  function deleteGroup(g) {
+    const was = CB.ws.groups.list();
+    CB.ws.groups.remove(g.id);
+    if (typeof toastAction === 'function') toastAction(`Deleted group ${g.name}`, 'Undo', () => CB.ws.groups.restore(was), 8000);
   }
 
-
-  // groupMenu is a group's menu, from its ⋯ or a right-click on its head.
+  // groupMenu is a group's menu, from its ⋯, a right-click on its head or on its rail label.
   function groupMenu(id, anchor) {
     const g = CB.ws.groups.list().find(x => x.id === id);
     if (!g) return;
     showMenu(anchor, [
       { html: '<span class="mcheck"></span><span>Rename…</span>', action: () => { CB.ws.groups.edit(id); } },
-      { html: '<span class="mcheck"></span><span>Colour</span><span class="msub">▸</span>', action: () => { CB.ws.groups.colourMenu(id, anchor); return true; } },
+      { html: '<span class="mcheck"></span><span>Colour</span><span class="mkey mmore">▸</span>', action: () => { CB.ws.groups.colourMenu(id, anchor); return true; } },
       ...moveItems(id),
       'sep',
-      { html: '<span class="mcheck"></span><span>Open All</span>', title: 'Open every workspace of the group, those closed too', action: () => { CB.ws.groups.openAll(id); } },
-      { html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the group\'s workspaces; their sessions keep running, the group stays', action: () => { CB.ws.groups.closeTabs(id); } },
+      { html: '<span class="mcheck"></span><span>Open all</span>', title: 'Open every workspace of the group, those closed too', action: () => { showGroup(id); CB.ws.groups.openAll(id); } },
+      { html: '<span class="mcheck"></span><span>Close all</span>', title: 'Close the group\'s workspaces; their sessions keep running, the group stays', action: () => { CB.ws.groups.closeTabs(id); } },
       'sep',
-      { html: '<span class="mcheck"></span><span>Delete Group</span>', title: 'Its workspaces stay, ungrouped', action: () => CB.ws.groups.remove(id) },
+      { html: '<span class="mcheck"></span><span>Delete group</span>', title: 'Its workspaces stay, ungrouped', action: () => deleteGroup(g) },
     ]);
   }
 
@@ -298,14 +458,14 @@
 
   // epicMenu is an epic section's menu, from its ⋯ or a right-click on its head.
   function epicMenu(id, anchor) {
-    const key = epicKey(id), e = key && (epicSecs(CB.overview.cards()).find(s => s.id === id) || {}).epic;
+    const key = epicKey(id), e = key && (epicSecs(rowCards()).find(s => s.id === id) || {}).epic;
     if (!e) return;
     const paths = [...body.querySelectorAll(`.wn-sec[data-sec="${CSS.escape(id)}"] .wn-row`)].map(r => r.dataset.path);
     showMenu(anchor, [
       { html: '<span class="mcheck"></span><span>Details…</span>', title: `The epic's details and children, over the board`, action: () => showDetails(key) },
       ...(e.url ? [{ html: '<span class="mcheck"></span><span>Open in Jira</span>', action: () => { window.open(e.url, '_blank', 'noopener'); } }] : []),
       ...moveItems(id),
-      ...(paths.length ? ['sep', { html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the epic\'s workspaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }] : []),
+      ...(paths.length ? ['sep', { html: '<span class="mcheck"></span><span>Close all</span>', title: 'Close the epic\'s workspaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }] : []),
     ]);
   }
 
@@ -315,14 +475,14 @@
   function authorMenu(id, anchor) {
     const paths = [...body.querySelectorAll(`.wn-sec[data-sec="${CSS.escape(id)}"] .wn-row`)].map(r => r.dataset.path);
     if (!paths.length) return;
-    showMenu(anchor, [{ html: '<span class="mcheck"></span><span>Close All</span>', title: 'Close the author\'s review spaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }]);
+    showMenu(anchor, [{ html: '<span class="mcheck"></span><span>Close all</span>', title: 'Close the author\'s review spaces; their sessions keep running', action: () => { for (const p of paths) CB.ws.close(p); render(); } }]);
   }
 
   // ---- reordering the sections: the groups by groups, the epics by epic
 
   // movable are the ids of the sections that can be put in order, as they show: the groups, or the
   // epics with an open workspace; Ungrouped, No epic and Other stay last.
-  const movable = () => (by === 'epic' ? epicSecs(CB.overview.cards()).filter(s => s.epic).map(s => s.id) : CB.ws.groups.list().map(g => g.id));
+  const movable = () => (by === 'epic' ? epicSecs(rowCards()).filter(s => s.epic).map(s => s.id) : CB.ws.groups.list().map(g => g.id));
 
   // moveSection puts section id at index among the other movable ones.
   function moveSection(id, index) {
@@ -340,8 +500,8 @@
   // moveItems are a section's Move Up and Move Down, those that can move it.
   function moveItems(id) {
     const ids = movable(), i = ids.indexOf(id), out = [];
-    if (i > 0) out.push({ html: '<span class="mcheck"></span><span>Move Up</span><span class="msub">Alt+↑</span>', action: () => stepSection(id, -1) });
-    if (i >= 0 && i < ids.length - 1) out.push({ html: '<span class="mcheck"></span><span>Move Down</span><span class="msub">Alt+↓</span>', action: () => stepSection(id, 1) });
+    if (i > 0) out.push({ html: '<span class="mcheck"></span><span>Move up</span><span class="mkey">' + wbutil.keyLabel('Alt+Up', MAC_KEYS) + '</span>', action: () => stepSection(id, -1) });
+    if (i >= 0 && i < ids.length - 1) out.push({ html: '<span class="mcheck"></span><span>Move down</span><span class="mkey">' + wbutil.keyLabel('Alt+Down', MAC_KEYS) + '</span>', action: () => stepSection(id, 1) });
     return out.length ? ['sep', ...out] : [];
   }
 
@@ -362,10 +522,21 @@
     CB.ws.groups.edit(null, []).then(id => { if (id) { shut.delete(id); saveShut(); render(); } });
   }
 
-  // setFolded folds the pane to its rail, or unfolds it, kept for the next page.
-  function setFolded(v) {
+  // renderRail draws the folded pane's rail with CB.rail (rail.js) once it loaded; until then the
+  // rail keeps its own buttons.
+  function renderRail() {
+    const host = $('.wn-rail', el);
+    if (!host || !CB.rail || typeof CB.rail.render !== 'function') return;
+    // drawn there already: once more with the other views this frame (CB.draws), not now as well
+    if (CB.rail.drawn && CB.rail.drawn(host)) CB.rail.mark();
+    else CB.rail.render(host);
+  }
+
+  // setFolded folds the pane to its rail, or unfolds it, kept for the next page unless transient
+  // (the panes folding it for room, which is not the user's choice).
+  function setFolded(v, transient = false) {
     folded = !!v;
-    store.set(STORE_FOLD, folded);
+    if (!transient) store.set(STORE_FOLD, folded);
     layout();
     if (!folded) { lastBody = ''; render(); }
   }
@@ -374,10 +545,12 @@
   function layout() {
     const show = on();
     el.classList.toggle('hidden', !show);
-    el.classList.toggle('folded', show && folded);
-    el.style.width = show && !folded ? widthOf(store.get(STORE_W, WIDTH)) + 'px' : '';
-    lastBadge = '';
-    if (show) render();
+    el.classList.toggle('folded', show && isFolded());
+    el.classList.toggle('one', show && one());
+    el.style.width = show && !isFolded() ? widthOf(store.get(STORE_W, WIDTH)) + 'px' : '';
+    lastBadge = ''; lastBody = '';
+    if (!show || isFolded()) stale = true;
+    if (show) render(); else if (CB.oneTree) CB.oneTree.park();
   }
 
   el.addEventListener('click', e => {
@@ -388,23 +561,35 @@
       case 'add': CB.ws.addMenu(a); break;
       case 'settings': if (CB.settings) CB.settings.open(); break;
       case 'fold': setFolded(!folded); break;
-      case 'dash': CB.ws.showDashboard(); break;
+      case 'dash': CB.shell.home.show('tree'); break;
       case 'group-menu': groupMenu(a.closest('[data-sec]').dataset.sec, a); break;
       case 'epic-menu': epicMenu(a.closest('[data-sec]').dataset.sec, a); break;
       case 'author-menu': authorMenu(a.closest('[data-sec]').dataset.sec, a); break;
       case 'scope': CB.ws.setScope(a.dataset.scope); break;
+      case 'chip':
+        if (a.dataset.chip === U.REVIEWS_CHIP) { CB.ws.setScope(scope() === 'reviews' ? 'all' : 'reviews'); break; }
+        chip = chip === a.dataset.chip ? 'all' : U.chipId(a.dataset.chip);
+        lastBody = '';
+        render();
+        break;
+      case 'chips': filtersOn = !filtersOn; render(); if (filtersOn) input.focus({ preventScroll: true }); break;
+      case 'strip': { const b = document.querySelector('#toolstrip ' + a.dataset.strip); if (b) b.click(); break; }
       case 'by': byMenu(a); break;
       case 'close': { const row = a.closest('.wn-row'); if (row) closePath(row.dataset.path); break; }
       case 'stack': {
+        // the menu of the row's workspace, below its chip where it stood: the workspace switches
+        // only when a row of the menu is picked (Z4-05), and the Tree drawing again meanwhile takes
+        // no anchor away
         const row = a.closest('.wn-row');
         if (!row) break;
-        openPath(row.dataset.path);
-        CB.ws.stackMenu(row.dataset.path, a);
+        const at = a.getBoundingClientRect();
+        if (!CB.ws.isOpen(row.dataset.path)) openPath(row.dataset.path);
+        CB.ws.stackMenu(row.dataset.path, at);
         break;
       }
     }
   });
-  dashRow.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); CB.ws.showDashboard(); } });
+  dashRow.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); CB.shell.home.show('tree'); } });
 
   body.addEventListener('click', e => {
     if (e.target.closest('[data-act]')) return;
@@ -446,7 +631,7 @@
   // to the head), Right unfolds, Enter opens or folds.
   el.addEventListener('keydown', e => {
     if (document.querySelector('.modal')) return;
-    if (e.key === '/' && e.target !== input) { e.preventDefault(); input.focus(); input.select(); return; }
+    if (e.key === '/' && e.target !== input) { e.preventDefault(); if (one() && !filtersOn) { filtersOn = true; render(); } input.focus(); input.select(); return; }
     const at = e.target.closest && e.target.closest('.wn-row, .wn-shead');
     if (!at || !body.contains(at)) return;
     const items = [...body.querySelectorAll('.wn-row, .wn-shead')];
@@ -503,7 +688,7 @@
   body.addEventListener('dragover', e => {
     if (!dragging) return;
     const sec = e.target.closest('.wn-sec');
-    if (!sec || (dragging.path && sec.classList.contains('author'))) return;
+    if (!sec || sec.classList.contains('parked') || (dragging.path && sec.classList.contains('author'))) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     clearDrop();
@@ -519,7 +704,7 @@
   body.addEventListener('dragleave', e => { if (!body.contains(e.relatedTarget)) clearDrop(); });
   body.addEventListener('drop', e => {
     const d = dragging, sec = e.target.closest('.wn-sec');
-    if (!d || !sec || (d.path && sec.classList.contains('author'))) { clearDrop(); return; }
+    if (!d || !sec || sec.classList.contains('parked') || (d.path && sec.classList.contains('author'))) { clearDrop(); return; }
     e.preventDefault();
     const id = sec.dataset.sec;
     if (d.sec) {
@@ -546,7 +731,7 @@
     store.set(STORE_W, w);
   }, () => el.offsetWidth, 'x');
   $('.wn-resize', el).addEventListener('dblclick', () => { store.set(STORE_W, WIDTH); layout(); });
-  addEventListener('resize', () => { if (on() && !folded) el.style.width = widthOf(store.get(STORE_W, WIDTH)) + 'px'; });
+  addEventListener('resize', () => { if (on() && !isFolded()) el.style.width = widthOf(store.get(STORE_W, WIDTH)) + 'px'; });
 
   // ---- following the app
 
@@ -556,30 +741,35 @@
     tickTimer = setTimeout(() => { render(); tick(); }, TICK);
   }
 
-  for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes', 'workspace', 'dash']) CB.on(ev, () => render());
+  // events mark the Tree, drawn once a frame (CB.draws, perf r33)
+  const view = CB.draws ? CB.draws.surface('wstree', () => render()) : { mark: () => render() };
+  for (const ev of ['dashboard', 'projects', 'ws-groups', 'askspaces', 'changes', 'workspace', 'dash', 'inventory', 'asks', 'tab']) CB.on(ev, view.mark);
   CB.on('ws-nav', () => { layout(); tick(); });
   CB.on('ws-groupby', d => { by = d && d.by === 'epic' ? 'epic' : 'groups'; lastBody = ''; render(); });
   CB.on('ws-epics', () => render());
   CB.on('ws-scope', () => { lastBody = ''; render(); });
   document.addEventListener('visibilitychange', () => { if (on() && !document.hidden) { render(); tick(); } });
-  addEventListener('storage', e => { if (e.key === 'cb.' + STORE_FOLD && on()) { folded = store.get(STORE_FOLD, false) === true; layout(); } });
+  addEventListener('storage', e => { if (e.key === 'cb.' + STORE_FOLD && on()) { folded = store.get(STORE_FOLD, true) === true; layout(); } });
 
   layout(); tick();
 
   CB.wsTree = {
+    // groupMenu shows group id's menu below anchor: Rename, Colour, Move, Open All, Close All, Delete
+    groupMenu: (id, anchor) => groupMenu(id, anchor),
     // order is the paths of the Tree's rows in the tab picked, every section unfolded, unfiltered
     order() {
-      const { work, reviews } = U.byScope(CB.overview.cards(), scope());
-      const secs = by === 'epic' ? epicSecs(work) : U.sections(work, CB.ws.groups.list());
-      return [...secs, ...U.authorSections(reviews)].flatMap(s => s.cards.map(c => c.path));
+      return U.treeOrder(rowCards(), { by, groups: CB.ws.groups.list(), dash: CB.ws.dashData(), rank: CB.ws.epicOrder(), scope: scope(), placeOf });
     },
+    // chip is the who-acts chip picked; setChip picks another (overviewutil.MAP_CHIPS)
+    chip: () => chip,
+    setChip(id) { chip = U.chipId(id); lastBody = ''; render(); },
     // folded reports whether the pane is folded to its rail; toggle folds or unfolds it, focusing the
     // filter once unfolded
-    folded: () => folded,
-    toggle() {
-      if (!on()) return;
-      setFolded(!folded);
-      if (!folded) input.focus({ preventScroll: true });
+    folded: () => isFolded(),
+    toggle({ transient = false } = {}) {
+      if (!on() || one()) return;
+      setFolded(!folded, transient);
+      if (!folded && !transient) input.focus({ preventScroll: true });
     },
   };
 })();

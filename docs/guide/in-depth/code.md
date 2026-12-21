@@ -38,7 +38,10 @@ Navigation comes from gopls, so go to definition and find usages are type-accura
 ## Projects
 
 - **Project tree:**
-  - Shows the git branch of every repo or worktree folder, with a ★ if it has uncommitted changes to tracked files.
+  - Shows the git branch of every repo or worktree folder, and an orange dot when it has uncommitted changes to tracked files.
+  - When all the repos are on one branch, the root row names it once, and its tooltip counts the repos. A repo on another branch keeps its own label.
+  - A teal name is a change not reviewed yet. Hover the row to see whether it's modified or added; a folder in teal holds such changes.
+  - Docked to the bottom or right, the tree drops its title row. Select Opened File, Collapse All and Switch Project… move to the pane head's ⋯ menu, and Project and Changes sit side by side after that slot's own tabs.
   - Hides `.git`, `node_modules`, gitignored paths and generated files (`// Code generated ... DO NOT EDIT.`). The project menu can show them again.
 - **Projects:**
   - Added from the project dropdown, or discovered automatically from globs such as `~/code/*`.
@@ -78,7 +81,7 @@ On the Dashboard, **T**, **B** and **Q** switch between Today, the Board and the
 - **Deep links**:
   - The address bar always shows a link to where you are.
   - Click a line number to highlight that line. Shift+click extends the range and Ctrl+click adds another one, as on GitHub.
-  - **Copy Link** in the status bar, or Alt+Shift+C, copies a link to the highlighted lines, the selection or the caret line.
+  - **Copy link** in the status bar, or Alt+Shift+C, copies a link to the highlighted lines, the selection or the caret line.
 
 ```
 http://host:7878/#p=<project>&f=<file>&l=<lines>

@@ -4,12 +4,14 @@ package terminal
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +32,11 @@ import (
 // (WithoutRemoteControl): it is Workbench's own process, which the status bar shows.
 //
 //   - GET /api/remote-control answers its state: {enabled, session, dir, running, starts, startedAt,
-//     lastExit, lastError, nextStart, url, sessions, capacity}, url and the sessions read off the
-//     server's screen when it shows them.
+//     lastExit, lastError, nextStart, url, sessions, capacity, permissionMode, modeSource}, url and the
+//     sessions read off the server's screen when it shows them.
+//
+// It runs in Settings' permission mode, as a session start or resume does (startMode), unless
+// remote_control.args names one (remoteMode); a Settings write that changes it starts it again.
 //   - POST /api/remote-control/restart ends the server and starts a new one at once.
 
 const (
@@ -47,16 +52,51 @@ const (
 	remoteMaxBackoff = 5 * time.Minute
 )
 
-// remoteArgv is the pane command of the server: claude remote-control with its name and the args.
-func remoteArgv(claude []string, r *config.RemoteControlConfig, host string) []string {
-	return WithArgs(claude, append([]string{"remote-control", "--name", r.RemoteName(host)}, r.Args...)...)
+// Where the server's permission mode comes from (remoteState.ModeSource).
+const (
+	modeFromArgs     = "args"     // a --permission-mode in remote_control.args, which wins
+	modeFromSettings = "settings" // Settings' ticket_defaults.permission_mode
+	modeFromDefault  = "default"  // neither: Workbench's default, config.DefaultPermissionMode
+)
+
+// remoteMode is the permission mode the server runs in and where it comes from: a --permission-mode
+// in remote_control.args, else Settings' (td), else Workbench's default, as a session's start takes it.
+func remoteMode(r *config.RemoteControlConfig, td config.TicketDefaults) (mode, source string) {
+	for i, a := range r.Args {
+		if v, ok := strings.CutPrefix(a, "--permission-mode="); ok {
+			return v, modeFromArgs
+		}
+		if a == "--permission-mode" && i+1 < len(r.Args) {
+			return r.Args[i+1], modeFromArgs
+		}
+	}
+	if td.PermissionMode != "" {
+		return td.PermissionMode, modeFromSettings
+	}
+	return td.Mode(), modeFromDefault
+}
+
+// remoteArgv is the pane command of the server: claude remote-control with its name, the args, and
+// the permission mode of Settings (td) where the args name none.
+func remoteArgv(claude []string, r *config.RemoteControlConfig, td config.TicketDefaults, host string) []string {
+	args := append([]string{"remote-control", "--name", r.RemoteName(host)}, r.Args...)
+	if mode, source := remoteMode(r, td); source != modeFromArgs {
+		args = append(args, ModeArgs(mode)...)
+	}
+	return WithArgs(claude, args...)
+}
+
+// argv is the server's pane command as the config has it now.
+func (sv *remoteSupervisor) argv() []string {
+	return remoteArgv(sv.tm.Claude, sv.cfg, sv.tm.S.Cfg.TicketDefaults, sv.tm.Host)
 }
 
 // remoteSupervisor keeps the server's session running.
 type remoteSupervisor struct {
-	tm  *Terminals
-	cfg *config.RemoteControlConfig
-	now func() time.Time
+	tm   *Terminals
+	cfg  *config.RemoteControlConfig
+	now  func() time.Time
+	poke chan struct{} // has the loop check at once: Settings changed
 
 	mu        sync.Mutex
 	running   bool
@@ -66,6 +106,9 @@ type remoteSupervisor struct {
 	nextStart time.Time // no start before then, after failed starts
 	lastExit  string    // how the last server ended
 	lastError string    // why the last check or start failed
+	// A replacement put off while a remote session runs through the server (deferReplace): the mode
+	// the running server has, as its launch says, and the one it restarts with.
+	ranMode, pendingMode string
 }
 
 // remoteState is GET /api/remote-control's answer.
@@ -82,6 +125,11 @@ type remoteState struct {
 	URL       string `json:"url,omitempty"`       // the claude.ai/code link the server shows
 	Sessions  int    `json:"sessions"`            // the sessions it runs, as its screen counts them
 	Capacity  int    `json:"capacity,omitempty"`  // how many it may run
+	// The permission mode it runs in, and where that comes from: args, settings or default (remoteMode).
+	PermissionMode string `json:"permissionMode,omitempty"`
+	ModeSource     string `json:"modeSource,omitempty"`
+	// PendingMode is the mode a replacement put off while a remote session runs restarts it with.
+	PendingMode string `json:"pendingMode,omitempty"`
 }
 
 // superviseRemoteControl starts the supervisor where remote_control is set, and adds its route either
@@ -90,9 +138,17 @@ func (tm *Terminals) superviseRemoteControl(mux *http.ServeMux) {
 	r := tm.S.Cfg.EffectiveRemoteControl()
 	var sv *remoteSupervisor
 	if r != nil {
-		sv = &remoteSupervisor{tm: tm, cfg: r, now: time.Now}
+		sv = &remoteSupervisor{tm: tm, cfg: r, now: time.Now, poke: make(chan struct{}, 1)}
 		stop := make(chan struct{})
 		tm.S.OnStop(func(time.Time) { close(stop) })
+		tm.S.OnSettings(func(keys []string) {
+			if slices.Contains(keys, "ticket_defaults") {
+				select {
+				case sv.poke <- struct{}{}:
+				default:
+				}
+			}
+		})
 		go sv.loop(stop)
 	}
 	mux.HandleFunc("GET /api/remote-control", tm.handle(func(w http.ResponseWriter, _ *http.Request) {
@@ -129,7 +185,7 @@ func (sv *remoteSupervisor) restart() error {
 	}
 	sv.running, sv.failures, sv.nextStart, sv.startedAt = false, 0, time.Time{}, time.Time{}
 	slog.Info("remote control restarted by hand", "session", remoteSession)
-	sv.start(sv.now(), remoteArgv(sv.tm.Claude, sv.cfg, sv.tm.Host))
+	sv.start(sv.now(), sv.argv())
 	if sv.lastError != "" {
 		return errors.New(sv.lastError)
 	}
@@ -162,13 +218,16 @@ func (sv *remoteSupervisor) loop(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-tick.C:
+		case <-sv.poke:
 		}
 	}
 }
 
 // check looks at the session once: a running server is left alone, an exited one is removed, and a
-// missing one started, unless failed starts have it wait. A running server an earlier Workbench
-// started with another dir or other arguments than remote_control now gives is replaced.
+// missing one started, unless failed starts have it wait. A running server started with another dir
+// or other arguments than the config now gives, by an earlier Workbench or before Settings changed
+// its permission mode, is replaced at once while no remote session runs through it, else once the
+// last one ends (deferReplace), so that a change in Settings never cuts off a session in use.
 func (sv *remoteSupervisor) check() {
 	if err := sv.tm.Ready(); err != nil {
 		sv.fail(err)
@@ -182,14 +241,21 @@ func (sv *remoteSupervisor) check() {
 	now := sv.now()
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	argv := remoteArgv(sv.tm.Claude, sv.cfg, sv.tm.Host)
-	if pane != nil && !pane.dead && sv.startedAt.IsZero() && (pane.launch != LaunchJSON(argv) || pane.dir != sv.cfg.RemoteDir() || pane.workspace != "") {
-		slog.Info("remote control replaced: remote_control changed", "session", remoteSession, "dir", sv.cfg.RemoteDir())
+	argv := sv.argv()
+	stale := pane != nil && !pane.dead && (pane.launch != LaunchJSON(argv) || pane.dir != sv.cfg.RemoteDir() || pane.workspace != "")
+	if stale && sv.deferReplace(pane.launch) {
+		sv.running, sv.lastError = true, ""
+		return
+	}
+	sv.ranMode, sv.pendingMode = "", ""
+	if stale {
+		slog.Info("remote control replaced: its config or permission mode changed", "session", remoteSession, "dir", sv.cfg.RemoteDir())
 		if err := sv.kill(); err != nil {
 			sv.running, sv.lastError = false, err.Error()
 			return
 		}
 		pane = nil
+		sv.running, sv.startedAt, sv.failures, sv.nextStart = false, time.Time{}, 0, time.Time{}
 	}
 	if pane != nil && !pane.dead {
 		sv.running, sv.lastError = true, ""
@@ -216,6 +282,42 @@ func (sv *remoteSupervisor) check() {
 		return
 	}
 	sv.start(now, argv)
+}
+
+// deferReplace reports whether a replacement waits: while the server's screen counts a session in
+// use. It keeps the mode the server runs in (its launch's) and the one it restarts with, for the
+// menu to say so. Called with sv.mu held.
+func (sv *remoteSupervisor) deferReplace(launch string) bool {
+	screen, err := sv.tm.Tmux.Run([]string{"capture-pane", "-p", "-J", "-t", TargetPane(remoteSession)})
+	if err != nil {
+		return false
+	}
+	if _, inUse, _ := remoteScreenFacts(screen); inUse == 0 {
+		return false
+	}
+	next, _ := remoteMode(sv.cfg, sv.tm.S.Cfg.TicketDefaults)
+	if sv.pendingMode != next {
+		slog.Info("remote control restarts once its remote session ends", "session", remoteSession, "mode", next)
+	}
+	sv.ranMode, sv.pendingMode = launchMode(launch), next
+	return true
+}
+
+// launchMode is the --permission-mode a pane's launch (LaunchJSON) gives, "" when it names none.
+func launchMode(launch string) string {
+	var argv []string
+	if json.Unmarshal([]byte(launch), &argv) != nil {
+		return ""
+	}
+	for i, a := range argv {
+		if v, ok := strings.CutPrefix(a, "--permission-mode="); ok {
+			return v
+		}
+		if a == "--permission-mode" && i+1 < len(argv) {
+			return argv[i+1]
+		}
+	}
+	return ""
 }
 
 // kill removes the session, then waits up to remoteExitWait for its server to exit: a server started
@@ -335,6 +437,13 @@ func (sv *remoteSupervisor) state() remoteState {
 	defer sv.mu.Unlock()
 	st := remoteState{Enabled: true, Session: remoteSession, Dir: sv.cfg.RemoteDir(), Running: sv.running, Starts: sv.starts,
 		LastExit: sv.lastExit, LastError: sv.lastError}
+	st.PermissionMode, st.ModeSource = remoteMode(sv.cfg, sv.tm.S.Cfg.TicketDefaults)
+	if sv.pendingMode != "" {
+		st.PendingMode = sv.pendingMode
+		if sv.ranMode != "" {
+			st.PermissionMode = sv.ranMode
+		}
+	}
 	if !sv.startedAt.IsZero() {
 		st.StartedAt = sv.startedAt.Unix()
 	}

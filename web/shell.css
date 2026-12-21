@@ -1,0 +1,229 @@
+/* shell.css: the shell's tokens and shared components (shellutil's HTML builders, icons.js). Component
+   rules only: the #app grid stays in app.css. */
+:root {
+  /* THE COLOURS. The app is neutral: spacing, sections and type give it its structure, and colour
+     only draws the eye, always to one of these six meanings, each one token (docs/frontend.md ›
+     Colour; test/colourguard.test.js fails on a raw colour outside the token blocks).
+     --you: needs you. --work: working. --done: passed, approved, merged, done. --fail: failing,
+     stopped. --wait: blocked, but not on you. --idle: idle, ended, parked. */
+  --you: #FF9800; --work: #4FC3F7; --done: #81C784; --fail: #EF5350; --wait: #FFD54F; --idle: #6B6B6B;
+  /* each meaning as text on the dark surfaces, as a tile's fill, and the ink on a filled --you */
+  --you-text: color-mix(in srgb, var(--you) 70%, #FFFFFF); --work-text: color-mix(in srgb, var(--work) 50%, #FFFFFF);
+  --done-text: color-mix(in srgb, var(--done) 70%, #FFFFFF); --fail-text: color-mix(in srgb, var(--fail) 60%, #FFFFFF);
+  --wait-text: color-mix(in srgb, var(--wait) 85%, #FFFFFF);
+  --you-bg: color-mix(in srgb, var(--you) 14%, #1E1E1E); --work-bg: color-mix(in srgb, var(--work) 12%, #1E1E1E);
+  --done-bg: color-mix(in srgb, var(--done) 12%, #1E1E1E); --fail-bg: color-mix(in srgb, var(--fail) 14%, #1E1E1E);
+  --wait-bg: color-mix(in srgb, var(--wait) 12%, #1E1E1E); --you-ink: #111;
+  /* everything else is neutral: the bright mark of what you're on, a primary button, a focus ring */
+  --sel-ring: #EDEDED;
+  /* the neutral ramp, --g-<grey level in hex>: the greys a theme token doesn't name */
+  --g-00: #000000; --g-11: #111111; --g-14: #141414; --g-16: #161616; --g-18: #181818; --g-1b: #1B1B1B; --g-1e: #1E1E1E; --g-20: #202020; --g-23: #232323; --g-26: #262626;
+  --g-2a: #2A2A2A; --g-2c: #2C2C2C; --g-2e: #2E2E2E; --g-30: #303030; --g-33: #333333; --g-35: #353535; --g-38: #383838; --g-3a: #3A3A3A; --g-3c: #3C3C3C; --g-44: #444444;
+  --g-4a: #4A4A4A; --g-55: #555555; --g-5a: #5A5A5A; --g-66: #666666; --g-6b: #6B6B6B; --g-72: #727272; --g-77: #777777; --g-7a: #7A7A7A; --g-7e: #7E7E7E; --g-8a: #8A8A8A;
+  --g-8c: #8C8C8C; --g-8e: #8E8E8E; --g-90: #909090; --g-99: #999999; --g-9e: #9E9E9E; --g-a8: #A8A8A8; --g-b0: #B0B0B0; --g-b4: #B4B4B4; --g-b8: #B8B8B8; --g-bd: #BDBDBD;
+  --g-c0: #C0C0C0; --g-c8: #C8C8C8; --g-cf: #CFCFCF; --g-d6: #D6D6D6; --g-da: #DADADA; --g-e0: #E0E0E0; --g-e6: #E6E6E6; --g-ed: #EDEDED; --g-f0: #F0F0F0; --g-ff: #FFFFFF;
+  /* the colours a user picks for a group of workspaces: labels, not meanings */
+  --grp-grey: #78909C; --grp-blue: #7986CB; --grp-red: #A1887F; --grp-yellow: #BCAAA4; --grp-green: #80A99A;
+  --grp-pink: #F48FB1; --grp-purple: #9575CD; --grp-cyan: #80A6B0;
+  --ic: 16px; --ic-s: 12px; --rail-w: 50px; --strip-w: 38px; --ui-size: 13px;
+  /* chrome surfaces follow the theme (app.css's tokens), so New UI Dark reaches the rail and strips */
+  --rail-bg: color-mix(in srgb, var(--bg), var(--g-00) 52%); --strip-bg: var(--toolwin-bg);
+  --chrome-ink: var(--text-dim); --chrome-line: var(--divider);
+}
+
+svg.ic[data-ic] { width: var(--ic); height: var(--ic); flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+svg.ic.ic12[data-ic] { width: var(--ic-s); height: var(--ic-s); vertical-align: -2px; }
+#icSprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+@keyframes pr { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--work) 55%, transparent); } 100% { box-shadow: 0 0 0 6px transparent; } }
+@keyframes st-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+/* state dot */
+.st[data-st] { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; box-sizing: border-box; border: 1.5px solid var(--idle); position: relative; }
+.st[data-st="you"] { background: var(--you); border: 0; }
+.st[data-st="work"] { background: var(--work); border: 0; animation: st-pulse var(--motion-pulse) ease-in-out infinite; } /* pulse */
+.st[data-st="wait"] { border: 2px dashed var(--wait); }
+.st[data-st="waitYou"] { border: 2px dashed var(--wait); box-shadow: 0 0 0 2px var(--you); }
+.st[data-st="done"] { border: 0; width: 10px; }
+.st[data-st="done"]::before { content: "✓"; color: var(--done); font: 700 10px/8px var(--ui-font, Inter, sans-serif); }
+.st[data-st="fail"] { border: 0; background: var(--fail); border-radius: 2px; }
+.st[data-st="fail"]::before { content: "✕"; position: absolute; inset: 0; color: var(--g-ff); font: 700 7px/8px var(--ui-font, Inter, sans-serif); text-align: center; }
+
+/* avatar */
+.av { --av: 30px; position: relative; width: var(--av); height: var(--av); border-radius: 8px; background: var(--g-23); border: 2px solid transparent; display: inline-flex; align-items: center; justify-content: center; font: 700 10px var(--ui-font, Inter, sans-serif); color: var(--g-ed); flex: none; cursor: pointer; user-select: none; }
+.av .av-ini { max-width: 100%; overflow: hidden; white-space: nowrap; letter-spacing: -.02em; }
+/* under 24px a long label or a done tick leaves the avatar its ring alone, the tick the tile's own mark */
+.av.av-s .av-ini { display: none; }
+.av.av-s .av-done { position: static; background: none; padding: 0; }
+.av[data-st="work"] { border-color: var(--work); }
+.av[data-st="work"]::after { content: ""; position: absolute; inset: -2px; border-radius: 9px; animation: pr 1.6s infinite; pointer-events: none; } /* pulse */
+.av[data-st="wait"], .av[data-st="waitYou"] { border: 2px dashed var(--wait); }
+.av[data-st="fail"] { border-color: var(--fail); }
+.av[data-st="you"] { border-color: var(--you); }
+.av[data-st="idle"], .av[data-st="done"] { color: var(--g-8a); }
+.av:hover { background: var(--g-2e); }
+.av[data-cur] { background: var(--sel-av); color: var(--sel-ink); box-shadow: var(--sel-av-sh); }
+.av-badge { position: absolute; right: -5px; top: -5px; background: var(--you); color: var(--you-ink); font: 700 8px/12px var(--ui-font, Inter, sans-serif); border-radius: 6px; padding: 0 3px; min-width: 12px; text-align: center; }
+.av-done { position: absolute; right: -4px; bottom: -4px; color: var(--done); font: 700 9px var(--ui-font, Inter, sans-serif); background: var(--g-11); border-radius: 6px; padding: 0 1px; }
+
+/* buttons and chips */
+.bp, .btn-ghost, #wshead .btn, .tv-placeholder .btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+#wshead .btn, .tv-placeholder .btn { height: var(--h-row-lg, 26px); padding: 0 10px; font-size: var(--fs-sm, 12px); }
+.bp, .btn-ghost { height: var(--h-row-lg, 26px); padding: 0 10px; border-radius: 5px; font-size: var(--fs-sm, 12px); font-weight: 500; cursor: pointer; }
+.btn-ghost { background: none; color: var(--g-bd); border: 1px solid transparent; }
+.btn-ghost:hover { background: var(--hover-bg); color: var(--g-ed); }
+.bp { background: var(--you); color: var(--you-ink); border: 0; font-weight: 600; }
+.bp:hover { filter: brightness(1.08); }
+.btn[disabled], .bp[disabled], .btn-ghost[disabled] { opacity: .45; cursor: default; filter: none; }
+.kd { display: inline-flex; align-items: center; gap: 4px; height: var(--h-chip, 18px); padding: 0 6px; border-radius: 4px; background: var(--g-2a); color: var(--g-bd); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+
+/* stepper and next line */
+.stepper { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2xs, 11px); white-space: nowrap; color: var(--g-55); }
+.stepper .step { color: var(--g-55); }
+.stepper .step[data-done] { color: var(--g-8a); }
+.stepper .step[data-done]::after { content: " ✓"; color: var(--done); }
+.stepper .step[data-cur] { color: var(--g-ff); font-weight: 600; }
+.stepper .step-sep { color: var(--icon); } /* 3:1 on every surface, as an icon (G-22) */
+.next { font-size: var(--fs-2xs, 11px); white-space: nowrap; color: var(--g-9e); overflow: hidden; text-overflow: ellipsis; }
+.next[data-actor="you"] { color: var(--you-text); }
+.next[data-actor="others"] { color: var(--wait); }
+.next[data-actor="stopped"] { color: var(--fail); }
+
+/* pane head */
+.pane-head { display: flex; align-items: center; gap: 6px; height: var(--h-tab, 30px); padding: 0 6px 0 10px; border-bottom: 1px solid var(--divider); font-size: var(--fs-sm, 12px); color: var(--g-bd); user-select: none; flex: none; }
+.pane-head .pane-title { font-weight: 600; color: var(--g-e0); white-space: nowrap; }
+.pane-head .pane-tabs { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
+.pane-head .pane-tabs button { height: var(--h-ctl, 24px); padding: 0 8px; border-radius: 4px; color: var(--g-9e); white-space: nowrap; }
+.pane-head .pane-act { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: var(--chrome-ink); }
+.pane-head .pane-act:hover { background: var(--hover-bg); color: var(--g-ed); }
+
+/* vertical strips */
+.vstrip { width: var(--strip-w); flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 5px; background: var(--strip-bg); }
+.vs-btn { position: relative; width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--chrome-ink); }
+.vs-btn:hover { color: var(--text-strong); background: var(--hover-bg); }
+.vs-count { position: absolute; right: -3px; top: -3px; font-size: 8px; line-height: 11px; padding: 0 3px; border-radius: 6px; background: var(--g-3a); color: var(--g-cf); }
+.vs-count[data-you] { background: var(--you); color: var(--you-ink); }
+.vs-dot { position: absolute; right: 2px; bottom: 2px; width: 6px; height: 6px; border-radius: 3px; background: var(--idle); }
+.vs-dot[data-st="work"] { background: var(--work); animation: st-pulse var(--motion-pulse) ease-in-out infinite; } /* pulse */
+.vs-dot[data-st="you"] { background: var(--you); }
+.vs-dot[data-st="done"] { background: var(--done); }
+.vs-dot[data-st="fail"] { background: var(--fail); }
+.vs-label { display: none; }
+
+/* tab bar */
+.tabbar { display: flex; align-items: center; gap: 2px; height: 100%; }
+.tab { display: inline-flex; align-items: center; gap: 6px; height: var(--h-row-lg, 26px); padding: 0 10px; border-radius: 6px; color: var(--text-dim); font-size: var(--fs-md, 12.5px); white-space: nowrap; }
+.tab:hover { color: var(--text-strong); background: var(--hover-bg); }
+.tab .tab-badge { font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 7px; background: var(--g-3a); color: var(--g-cf); }
+.tab .tab-badge[data-you] { background: var(--you); color: var(--you-ink); font-weight: 700; }
+
+/* the popover layer */
+#pop { position: fixed; z-index: 5000; max-width: 360px; padding: 6px 9px; border-radius: 6px; background: var(--g-26); border: 1px solid var(--g-3a); color: var(--g-e0); font-size: var(--fs-sm, 12px); box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 45%, transparent); pointer-events: none; }
+#pop.pop-interactive { pointer-events: auto; }
+
+/* top-tab views and the workspace header (their grid places are app.css's) */
+#tabview > section.tabview { min-height: 100%; }
+.tv-placeholder { padding: 20px 24px; color: var(--g-bd); }
+.tv-placeholder h2 { font-size: var(--fs-xl, 15px); margin: 0 0 12px; color: var(--g-ed); }
+.tv-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--g-26); }
+.tv-row .tv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#wshead { display: flex; flex-direction: column; gap: 5px; padding: 6px 12px; border-bottom: 1px solid var(--divider); background: var(--toolwin-bg); flex: none; min-width: 0; }
+#wshead.hidden { display: none; }
+.wh-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wh-key { font-weight: 700; color: var(--g-ff); font-size: var(--fs-base, 13px); white-space: nowrap; }
+.wh-kind { font-size: var(--fs-2xs, 11px); color: var(--g-8a); white-space: nowrap; }
+.wh-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-e0); }
+.wh-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
+.wh-status { font-size: var(--fs-xs, 11.5px); color: var(--g-bd); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the rail */
+.rail { width: var(--rail-w); flex: none; height: 100%; background: var(--rail-bg); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; overflow: hidden auto; scrollbar-width: none; }
+.rail-home, .rail-foot button { width: 28px; height: 28px; border-radius: 6px; background: none; border: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--chrome-ink); flex: none; }
+.rail-home:hover, .rail-foot button:hover { background: var(--hover-bg); color: var(--text-strong); }
+.rail-home { position: relative; }
+.rail-home .av-badge { right: -6px; top: -6px; }
+/* the Home entry's Needs you count, orange on every nav mode's bar */
+.ws-badge[data-you] { background: var(--you); color: var(--you-ink); }
+/* One tree on a top tab: no workspace is current, so no row unfolds its Project | Changes */
+#app.tabview-on .one-slot { display: none; }
+.rail-div { width: 22px; height: 1px; background: var(--chrome-line); flex: none; }
+.rail-grp { font: 600 7px var(--ui-font, Inter, sans-serif); color: var(--g-77); letter-spacing: .06em; margin-bottom: -3px; white-space: nowrap; max-width: 46px; overflow: hidden; text-overflow: clip; }
+.rail-parked { width: 30px; height: 18px; border-radius: 6px; border: 1px solid var(--g-33); display: inline-flex; align-items: center; justify-content: center; font: 600 9px var(--ui-font, Inter, sans-serif); color: var(--g-8a); flex: none; }
+.rail-fill { flex: 1; }
+.rail-foot { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+
+#wsnav.folded { width: var(--rail-w); }
+#wsnav.folded > .wn-rail:has(> .rail) { padding: 0; gap: 0; }
+
+/* the top tabs replace the dashboard's own view tabs */
+#app .bd-tabs { display: none; }
+
+/* pane heads in the slots */
+#app .pane-head { background: var(--toolwin-bg); }
+.pane-head .pane-act svg.ic { width: 12px; height: 12px; }
+.pane-head .pane-tabs .pane-title { font-weight: 600; color: var(--g-e0); padding: 0 2px; white-space: nowrap; }
+#lpHead { height: var(--h-btn, 28px); }
+#sidebar > #lpHead + .sview > .panel-head { height: var(--h-head, 32px); }
+
+/* strips: icons with a popover tooltip ("Name · count · key"); labels are SETUP's strip styles */
+.vstrip .vs-btn { position: relative; display: grid; place-items: center; flex: none; }
+.vstrip .vs-btn.hidden { display: none; }
+#wsnav .rail-home svg.ic, .vstrip svg.ic { pointer-events: none; }
+.pane-head .pane-act.pane-restore { width: auto; padding: 0 6px; gap: 4px; display: inline-flex; font-size: var(--fs-xs, 11.5px); color: var(--g-bd); }
+
+/* the shell grid's pieces that use the shell's tokens (app.css keeps to the theme's) */
+body { font-size: var(--ui-size); }
+#lsWorkspaces { height: auto; padding: 4px 0; flex-direction: column; gap: 2px; display: flex; align-items: center; }
+#lsWorkspaces.hidden { display: none; }
+#lsWorkspaces .vs-ws-n { font-size: var(--fs-2xs, 11px); color: var(--g-bd); }
+.sb-gopls.ok::before { content: "✓"; width: auto; height: auto; background: none; color: var(--done); font-weight: 700; border-radius: 0; }
+
+/* One action, one place: in a workspace the header's primary is the only orange button, so the panes'
+   own primaries are secondary whether the header shows one or not (no primary means nothing is yours
+   to do, so nothing in the body may claim to be) */
+#app:not(.tabview-on) :is(#sidebar, #center, #rpanel, #bpanel) :is(.btn, .tbtn).primary:not(.bp) {
+  background: transparent; border-color: var(--border-strong); color: var(--text);
+}
+#app:not(.tabview-on) :is(#sidebar, #center, #rpanel, #bpanel) :is(.btn, .tbtn).primary:not(.bp):hover { background: var(--hover); }
+.rp-body.pane-overridden { display: none !important; }
+
+/* Selection and focus: look.css draws every selected thing from the --sel-* tokens (Settings › Look ›
+   Selected style); nothing here names a selected colour. Orange stays for what you act on. */
+:root, :root[data-theme="material-darker"], :root[data-theme="new-ui-dark"] { --focus: var(--focus-ring); --sel-bar: transparent; }
+.dc-plus.sel { border-color: var(--sel-ring); background: var(--sel-ring); color: var(--g-11); }
+.rb-opt:focus-visible, .rb-link:focus-visible, .rb-row-fold:focus-visible { outline-color: var(--focus-ring); }
+input:is([type="checkbox"], [type="radio"], [type="range"]):not(.cu-force input) { accent-color: var(--sel-ring) !important; }
+.sb-right > :not(.hidden):not(:empty) + :not(.hidden):not(:empty) { border-left-color: var(--g-3a); }
+#app.dash-on :is(#sbPos, #sbEol, #sbEnc, #sbIndent) { display: none; }
+
+/* FE03: the left slot has one head row, the view's own (Project's, Changes', Find's): its ⤢ and –
+   sit at that row's right end, and no Project | Changes tab row sits above it, as the left strip
+   switches the views. Double-clicking that row toggles maximize (app.js). */
+#sidebar { position: relative; }
+#sidebar > #lpHead { position: absolute; top: 0; right: 0; z-index: 2; height: var(--h-head, 32px); padding: 0 4px; gap: 2px; border: 0; background: transparent; }
+#sidebar > #lpHead > #lpTabs, #sidebar > #lpHead > .spacer { display: none; }
+#sidebar > .sview > .panel-head, #sidebar > #bottom > .bhead { height: var(--h-head, 32px); padding-right: 58px; }
+#sidebar > .sview > .cv-head .cv-title { flex: none; }
+
+/* Orange means only that you act: the Board's focus rings, flashes, pressed filter chips and drop
+   targets are the selection white (--sel-ring) instead of the theme accent. */
+#dash .bd-head, #dash .bd-secs { --accent: var(--sel-ring); --on-accent: var(--g-1b); --focus: var(--sel-ring); }
+
+/* the way back from a top view to the workspace left for it: first in the Home area's tab row, or in the workspace header's first line; neutral */
+.tab-back { display: inline-flex; align-items: center; gap: 4px; max-width: 150px; height: var(--h-row-lg, 26px); margin: 0 8px; padding: 0 10px 0 6px; border: 0; border-radius: 6px;
+  background: var(--sel-bg); box-shadow: var(--sel-sh, inset 0 0 0 1px color-mix(in srgb, var(--overlay) 17%, transparent)); color: var(--text-strong); font: inherit; font-size: var(--fs-md, 12.5px); white-space: nowrap; cursor: pointer; }
+.tab-back:hover { background: var(--sel-bg-focus); }
+.tab-back svg.ic { transform: rotate(180deg); flex: none; }
+.tab-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#wshead .tab-back { margin-left: 0; }
+
+/* The left slot's head shares its row with the view's own: Changes folds Refresh / Expand All /
+   Collapse All into its ⋮ menu, then drops the All | Uncommitted switch, before they could meet the
+   pane's own menu, maximize and minimize (92px at the row's right end). */
+@container changes (max-width: 419px) {
+  #sidebar > .sview > .cv-head :is([data-act="refresh"], [data-act="expand"], [data-act="collapse"]) { display: none; }
+  #sidebar > .sview > .cv-head .cv-more { display: grid; }
+}
+@container changes (max-width: 329px) {
+  #sidebar > .sview > .cv-head .cv-seg { display: none; }
+}

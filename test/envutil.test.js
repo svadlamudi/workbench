@@ -55,7 +55,7 @@ test('fromTicket: its sandbox, then its place with the dev env', () => {
   assert.deepStrictEqual(u.fromTicket(TICKET, '', null, NOW).map(e => e.name), ['sandbox'], 'no dev env without its name');
   assert.deepStrictEqual(u.fromTicket({ key: 'X-1' }, 'dev', null, NOW), [], 'nothing to tell');
   const queued = u.devEnvEnv({ key: 'X-1', devEnvQueue: 2 }, 'dev', LOCK);
-  assert.deepStrictEqual([queued.status, queued.tone, queued.expires, queued.fields], ['#2 in the queue', 'info', '', []], "another's lock tells nothing of it");
+  assert.deepStrictEqual([queued.status, queued.tone, queued.expires, queued.fields], ['#2 in the queue', 'wait', '', []], "another's lock tells nothing of it");
   assert.strictEqual(u.devEnvEnv({ key: 'X-1', devEnvParked: at(-1) }, 'dev').status, 'parked in the queue');
   assert.strictEqual(u.devEnvEnv({ key: 'X-1', deploy: { apps: ['api'], at: at(-5), onDevEnv: false } }, 'dev').status, 'ran its build before');
   assert.strictEqual(u.devEnvEnv({ key: 'X-1', devEnvLock: 'expired' }, 'dev').tone, 'bad');
@@ -93,7 +93,7 @@ test('card: links (main first, unsafe dropped), fields, commands, builds, who an
   assert.deepStrictEqual([c.url, c.urlText], ['https://e1.example.test/', 'e1.example.test']);
   assert.deepStrictEqual(c.fields, [{ label: 'Region', value: 'us' }]);
   assert.deepStrictEqual(c.commands, [{ label: 'SSH', cmd: 'ssh e1' }]);
-  assert.deepStrictEqual(c.deployed, [{ app: 'api', commit: 'abc', ref: 'main', when: '1h ago', at: at(-1), here: true }]);
+  assert.deepStrictEqual(c.deployed, [{ app: 'api', commit: 'abc', build: { hash: 'abc', full: 'abc', dirty: false, text: 'abc' }, ref: 'main', when: '1h ago', at: at(-1), here: true }]);
   assert.strictEqual(c.by, 'ticket');
   assert.strictEqual(c.updated, '30m ago');
   assert.strictEqual(u.card({ name: 'x', source: 'ledger' }, NOW).by, 'the ticket tool');
@@ -119,7 +119,7 @@ test('model, stripTitle and stripTone sum the cards up', () => {
   assert.strictEqual(u.stripTone(m.cards), 'bad');
   assert.strictEqual(u.stripTone([m.cards[2]]), 'ok');
   assert.strictEqual(u.stripTone([]), '');
-  assert.strictEqual(u.stripTitle([]), 'Env (Alt+7): none set for this workspace');
+  assert.strictEqual(u.stripTitle([]), 'Env (Alt+7)\nnone set for this workspace');
   assert.strictEqual(u.stripTitle([m.cards[0]]), 'Env (Alt+7)\na: failed');
 });
 
@@ -164,4 +164,107 @@ test('cardSections puts a command named for a gathered row beside it, the rest i
   assert.deepStrictEqual(p.fields.map(s => [s.title, s.rows.map(r => [r.label, (r.cmds || []).map(c => [c.label, c.cmd, c.j])])]),
     [['Details', [['Id', []]]], ['Hosts', [['api', [['SSH', 'ssh a', 1], ['Logs', 'l', 3]]], ['web', [['SSH', 'ssh w', 2]]], ['worker', []]]]]);
   assert.deepStrictEqual(p.commands.map(s => [s.title, s.rows.map(r => [r.label, r.j])]), [['Commands', [['Status', 0], ['SSH db', 4], ['Id e1', 5]]]]);
+});
+
+test('a place in the dev env queue is a wait on others (yellow), worse than ok and below a warning on the strip', () => {
+  assert.strictEqual(u.devEnvEnv({ key: 'X-1', devEnvQueue: 1 }, 'dev').tone, 'wait');
+  assert.strictEqual(u.toneOf({ tone: 'wait', status: '#1 in the queue' }, NOW), 'wait');
+  assert.strictEqual(u.stripTone([{ tone: 'ok' }, { tone: 'wait' }]), 'wait');
+  assert.strictEqual(u.stripTone([{ tone: 'wait' }, { tone: 'warn' }]), 'warn');
+});
+
+// ---- the pane (one environment per tab, in the shared pane anatomy)
+
+const paneCard = (o = {}) => u.card({ name: 'sandbox', kind: 'sandbox', title: 'Sandbox e1', status: 'ready', url: 'https://e1-web.example.test', author: 'ticket', updated: at(-1), ...o }, NOW);
+
+test('headState: the title, the kind as the chip, one state word with its tone, when it goes', () => {
+  const ready = u.headState(paneCard({ expires: at(30) }));
+  assert.deepStrictEqual([ready.key, ready.chip, ready.status, ready.tone, ready.stale], ['Sandbox e1', '', 'Ready', 'done', false], 'the title names its kind: no chip says it again');
+  assert.strictEqual(u.headState(paneCard({ title: 'e1' })).chip, 'sandbox', 'a title that does not name its kind keeps the chip');
+  assert.match(ready.right, /^expires in 1d$/);
+  assert.match(ready.rightTip, /^expires in 1d \(.+\)$/, 'the clock stays in the tip');
+  const cases = { 'deploy failed': ['Deploy failed', 'fail'], '#2 in the queue': ['#2 in the queue', ''], parked: ['Parked', ''], '': ['', ''] };
+  for (const [status, want] of Object.entries(cases)) { const h = u.headState(paneCard({ status })); assert.deepStrictEqual([h.status, h.tone], want, status); }
+  assert.strictEqual(u.headState(paneCard({ status: 'queued', tone: 'wait' })).tone, 'wait', 'yellow only for a wait on someone else');
+  const gone = u.headState(paneCard({ expires: at(-2) }));
+  assert.deepStrictEqual([gone.tone, gone.right, gone.stale], ['fail', 'ran out 2h ago', true]);
+  assert.strictEqual(u.headState(paneCard()).right, '1h ago', 'without an expiry, when it was set');
+});
+
+test('steps: an env being made shows what it has so far, the first it lacks at work; none otherwise', () => {
+  assert.deepStrictEqual(u.steps(paneCard()), []);
+  const making = paneCard({ status: 'creating' });
+  assert.deepStrictEqual(u.steps(making).map(s => [s.id, s.state, s.note]), [['env', 'ok', 'Sandbox e1'], ['links', 'ok', ''], ['logins', 'run', 'creating'], ['deployed', 'open', '']]);
+  assert.strictEqual(u.headState(making).status, 'Creating · 2 of 4');
+  assert.strictEqual(u.headState(making).tone, 'prog');
+  const all = paneCard({ status: 'deploying', credsFile: '/x.json', deployed: [{ app: 'api' }] });
+  assert.deepStrictEqual(u.steps(all).map(s => s.state), ['ok', 'ok', 'ok', 'ok']);
+});
+
+test('paneTabs: one per env, the one named shown, else the first; each with its state glyph, its state and when it goes', () => {
+  const cards = [paneCard({ expires: at(30) }), paneCard({ name: 'dev', title: 'dev', status: 'handed the lock, not taken up yet', tone: 'warn' }), paneCard({ name: 'old', title: 'old', expires: at(-2) })];
+  const t = u.paneTabs(cards, 'dev');
+  assert.strictEqual(t.pick, 'dev');
+  assert.deepStrictEqual(t.tabs.map(x => [x.id, x.label, x.st, x.count, x.on]), [['sandbox', 'Sandbox e1', 'ok', 'ready · 1d left', false], ['dev', 'dev', 'open', 'handed the lock, not taken up yet', true], ['old', 'old', 'fail', 'ready', false]]);
+  assert.match(t.tabs[0].tip, /^Sandbox e1: ready, expires in 1d \(.+\)$/, 'the clock stays in the tip');
+  assert.strictEqual(u.paneTabs(cards, 'gone').pick, 'sandbox');
+  assert.deepStrictEqual(u.paneTabs([], 'x'), { pick: '', tabs: [] });
+});
+
+test('linkRows: the main page first, then the others, each with its place', () => {
+  const c = paneCard({ links: [{ label: 'Mail', url: 'https://e1-mail.example.test' }, { label: 'Bad', url: 'javascript:alert(1)' }] });
+  assert.deepStrictEqual(u.linkRows(c).map(l => [l.label, l.text, l.j]), [['Main', 'e1-web.example.test', -1], ['Mail', 'e1-mail.example.test', 0]]);
+  assert.deepStrictEqual(u.linkRows(paneCard({ url: '' })), []);
+});
+
+test('foldSummary, setBy and failure word the fold lines, the foot and the error line', () => {
+  const parts = u.cardSections([{ label: 'Id', value: 'e1' }, ...['api', 'web', 'worker'].map(a => ({ label: `${a} host`, value: `e1-${a}.example.test` }))],
+    [{ label: 'Status', cmd: 'tool status' }, { label: 'SSH api', cmd: 'tool ssh api' }]);
+  assert.strictEqual(u.foldSummary(parts.fields), '4');
+  assert.strictEqual(u.foldSummary(parts.commands), '1');
+  assert.strictEqual(u.foldSummary([]), '');
+  assert.strictEqual(u.setBy(paneCard()), 'Set by ticket 1h ago');
+  assert.strictEqual(u.setBy({ ...paneCard(), alsoLedger: true }), 'Set by ticket 1h ago (replaces the ticket tool\'s values)');
+  assert.strictEqual(u.setBy({ source: u.SOURCE_LEDGER }), 'From the ticket tool');
+  assert.strictEqual(u.failure(paneCard()), null);
+  assert.deepStrictEqual(u.failure(paneCard({ status: 'deploy failed' })), { title: 'Sandbox e1: deploy failed', why: '' });
+  assert.deepStrictEqual(u.failure(paneCard({ expires: at(-2) })), { title: 'Sandbox e1: ready', why: 'ran out 2h ago' });
+});
+
+test('summaryLine: the collapsed line is the env\'s short name and its state', () => {
+  const U = require('../web/envutil.js');
+  assert.strictEqual(U.summaryLine({ name: 'sandbox', title: 'Sandbox e1', kind: 'sandbox', status: 'Ready' }), 'e1 ready');
+  assert.strictEqual(U.summaryLine({ name: 'sandbox', title: 'Sandbox e1', kind: 'sandbox', status: 'Ready', expires: 'expires in 1d (Dec 20 01:11)' }), 'e1 ready · 1d left', 'and in how long it goes, where it fits');
+  assert.strictEqual(U.summaryLine({ title: 'Sandbox e1', kind: 'sandbox', status: 'ran out', expired: true, expires: 'ran out 2h ago' }), 'e1 ran out');
+  assert.strictEqual(U.summaryLine({ name: 'dev', title: 'dev', kind: 'vm', status: 'queued' }), 'dev queued');
+  assert.strictEqual(U.summaryLine({ name: 'x', title: '', kind: '', status: '', expired: true }), 'x expired');
+  assert.ok(U.summaryLine({ title: 'A very long environment title indeed', status: 'creating' }).length <= 24);
+  assert.strictEqual(U.summaryLine(null), '');
+});
+
+test('cutAddress: one line, cut in the middle with its @domain kept; the domain\'s last labels where it alone is too wide; at its end with no @', () => {
+  const ink = t => t.length * 10; // ten pixels a letter
+  const addr = 'verylongmailboxname@accounts.sandbox.example.test';
+  assert.deepStrictEqual(u.cutAddress('admin@example.test', 500, ink), ['admin@example.test', '', '']);
+  assert.deepStrictEqual(u.cutAddress(addr, 400, ink), ['verylongm', '\u2026', '@accounts.sandbox.example.test']);
+  assert.deepStrictEqual(u.cutAddress(addr, 320, ink), ['v', '\u2026', '@accounts.sandbox.example.test']);
+  assert.deepStrictEqual(u.cutAddress(addr, 280, ink), ['ve', '\u2026@\u2026', 'sandbox.example.test']);
+  assert.deepStrictEqual(u.cutAddress(addr, 170, ink), ['ve', '\u2026@\u2026', 'example.test']);
+  assert.deepStrictEqual(u.cutAddress(addr, 40, ink), ['ve', '\u2026@\u2026', 'test']);
+  assert.deepStrictEqual(u.cutAddress('a@accounts.sandbox.example.test', 200, ink), ['a', '@\u2026', 'example.test']);
+  assert.deepStrictEqual(u.cutAddress('nobody-at-all-here', 100, ink), ['nobody-at', '\u2026', '']);
+  assert.deepStrictEqual([u.cutAddress('', 100, ink), u.cutAddress(null, 100, ink), u.cutAddress('x@y.test', 0, ink)], [['', '', ''], ['', '', ''], ['x@y.test', '', '']]);
+  for (const room of [400, 320, 280, 170]) { const [h, m, t] = u.cutAddress(addr, room, ink); assert.ok(ink(h + m + t) <= room, `fits ${room}`); }
+});
+
+test('labelWidth is the longest label, from 52 to 200', () => {
+  const ink = s => s.length * 6.5;
+  const cases = [[['Main', 'Extend a week from today'], 158], [[], 52], [['x'.repeat(40)], 200], [['Id'], 52]];
+  for (const [labels, want] of cases) assert.strictEqual(u.labelWidth(labels, ink), want, labels.join('|'));
+});
+
+test('foldSummary is the count; setBy takes its moment in words', () => {
+  assert.deepStrictEqual([u.foldSummary([{ title: 'Details', rows: [{ label: 'a' }, { label: 'b' }] }, { title: 'Hosts', rows: [{ label: 'c' }] }]), u.foldSummary([])], ['3', '']);
+  assert.strictEqual(u.setBy({ by: 'ticket', updated: '1d ago', alsoLedger: true }, 'Wed 14:02'), "Set by ticket Wed 14:02 (replaces the ticket tool's values)");
+  assert.strictEqual(u.setBy({ source: u.SOURCE_LEDGER }, 'Wed 14:02'), 'From the ticket tool');
 });

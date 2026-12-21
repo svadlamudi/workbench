@@ -7,7 +7,10 @@
      of its routes recorded in POSTS and answered as the server answers them, a park's and a resume's
      notice telling no session. queuecases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/queue.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<link rel="stylesheet" href="../../web/pane.css">
 <style>.hidden { display: none !important; } #dashQueue { width: 980px; }</style>
 </head><body>
 <div id="dashQueue"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
@@ -25,6 +28,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 window.TOASTS = [];
 window.REFRESHES = 0;
+window.FAILED = '';
 window.DETAILS = [];
 window.VIEW = 'queue';
 function toast(m) { TOASTS.push(m); }
@@ -52,7 +56,9 @@ window.CB = {
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
   chords: [], help: [],
   dash: { data: () => BOARD, queueHost: () => document.getElementById('dashQueue'), view: () => VIEW, visible: () => true,
-    refresh() { REFRESHES++; }, details(key) { DETAILS.push(key); } },
+    refresh() { REFRESHES++; }, details(key) { DETAILS.push(key); },
+    // the board's first poll: answered once BOARD or FAILED is set; FAILED is its error, which retry clears as it asks again
+    answered: () => !!BOARD || !!FAILED, failed: () => FAILED, retry() { REFRESHES++; FAILED = ''; } },
 };
 // POSTS are the routes' requests, {path, body}, each answered as the server answers it: the tool's line,
 // and for a park, a resume and a revoke the notice, which told no session; a resume of a key REFUSE
@@ -85,8 +91,18 @@ function read(rel) {
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
 <script src="../../web/confirm.js"></script>
 <script src="../../web/dashutil.js"></script>
 <script src="../../web/queue.js"></script>
+<script src="upon.js"></script>
 <script src="queuecases.js"></script>
 </body></html>

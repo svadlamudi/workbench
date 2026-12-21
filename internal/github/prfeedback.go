@@ -203,26 +203,49 @@ type prFeedbackAnswer struct {
 
 // ---- the routes
 
-// handleWorkspace is GET /api/prs/workspace?ws=&find=1: the workspace's PRs (workspacePRs), for its
-// PRs tool, read from the ledger, the inbox's last fetch, the last search for its ticket's PRs and a
-// PR space's marker, find searching GitHub again first (PROps.find) while GitHub is on; and
+// handleWorkspace is GET /api/prs/workspace?ws=&find=1&fresh=1: the workspace's PRs (workspacePRs),
+// for its PRs tool, read from the ledger, the inbox's last fetch, the last search for its ticket's PRs
+// and a PR space's marker, find searching GitHub again first (PROps.find) while GitHub is on; and
 // a ticket's space's Claude session (claudeSession), and its title (ticketTitle) and the PRs its
-// ledger entry records (recordedPRs), which the PR announcement copies.
+// ledger entry records (recordedPRs), which the PR announcement copies. One read serves every tab
+// asking for prWorkspaceTTL; fresh (the ledger moved) reads again.
 func (p *PROps) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	ws, err := prWorkspacePath(q.Get("ws"))
-	find := false
+	find, fresh := false, false
 	if err == nil {
 		find, err = textx.BoolValue(q, "find")
+	}
+	if err == nil {
+		fresh, err = textx.BoolValue(q, "fresh")
 	}
 	if err != nil {
 		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
 	}
+	key := ws + "\x00" + strconv.FormatBool(find)
+	if fresh {
+		p.workspaces.Forget(func(k string) bool { return k == key })
+	}
+	out, _ := p.workspaces.Do(key, func() (PRWorkspace, error) {
+		return p.workspaceAnswer(context.WithoutCancel(r.Context()), ws, find), nil
+	})
+	if find { // what a search found is the answer without find too
+		p.workspaces.Forget(func(k string) bool { return k == ws+"\x00false" })
+	}
+	httpx.WriteJSON(w, out)
+}
+
+// prWorkspaceTTL is how long an answer of GET /api/prs/workspace serves: the tabs and the switches
+// of a moment share one read.
+const prWorkspaceTTL = 5 * time.Second
+
+// workspaceAnswer is GET /api/prs/workspace's answer for ws, find searching GitHub first.
+func (p *PROps) workspaceAnswer(ctx context.Context, ws string, find bool) PRWorkspace {
 	findErr := ""
 	if find && p.o.S.Cfg.GithubOn() {
 		if t, _ := p.WorkspaceOf(ws); t.Kind == PRWorkspaceTicket {
-			findErr = p.find(r.Context(), t).Error
+			findErr = p.find(ctx, t).Error
 		}
 	}
 	out := p.workspacePRsOf(ws)
@@ -230,7 +253,7 @@ func (p *PROps) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	if out.Kind == PRWorkspaceTicket {
 		out.Session, out.Title, out.Recorded = p.o.ClaudeSession(out.Key), p.ticketTitle(out.entry), recordedPRs(out.Repos)
 	}
-	httpx.WriteJSON(w, out)
+	return out
 }
 
 // handleFeedback is GET /api/prs/feedback?ws=&url=…&fresh=1: the review feedback of the workspace's

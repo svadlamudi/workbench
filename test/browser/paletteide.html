@@ -9,8 +9,10 @@
      the test says, and the workspaces of a made-up acme. paletteidecases.js drives the flows and writes its findings as
      JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/workbench.css">
 <link rel="stylesheet" href="../../web/palette.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #edhost, #rpTerm { width: 400px; height: 60px; }
   #edhost textarea, #rpTerm textarea { width: 100%; height: 100%; }
@@ -90,7 +92,7 @@ window.CB = {
 // The editor standing in for Monaco's: keyScope as editor.js answers it, its actions as Monaco's
 // getSupportedActions lists them (its own Command Palette among them), recording those run on it
 const ED_ACTIONS = [['editor.action.addCommentLine', 'Add Line Comment'], ['editor.action.removeCommentLine', 'Remove Line Comment'], ['editor.action.formatDocument', 'Format Document'],
-  ['cb.findUsages', 'Find Usages'], ['cb.save', 'Save File'], ['cb.sendToClaude', 'Send to Claude Code'], ['editor.foldAll', 'Fold All'], ['editor.action.quickCommand', 'Command Palette']];
+  ['cb.findUsages', 'Find usages'], ['cb.save', 'Save file'], ['cb.sendToClaude', 'Send to Claude Code'], ['editor.foldAll', 'Fold All'], ['editor.action.quickCommand', 'Command Palette']];
 window.ED = {
   focus() { $('#ed').focus(); },
   trigger(source, id) { CALLS.push(['trigger', source, id]); },
@@ -102,7 +104,7 @@ const FILE = { path: HOME + '/api/worker/retry.go', pid: 'api', language: 'go', 
 CB.editor = { keyScope: el => (el && el.closest && el.closest('#edhost') ? 'edit' : ''), focused: () => ED, fileOf: ed => (ed === ED ? FILE : null) };
 CB.files = { peek: p => (p === FILE.path ? FILE : undefined), dirty: () => [], saveAll: rec('files.saveAll') };
 CB.groups = { activeEditor: () => ED, activePath: () => ACTIVE_PATH, closeActive: rec('groups.closeActive'), reopenClosed: rec('groups.reopenClosed'), split: (...a) => { CALLS.push(['groups.split', ...a]); return Promise.resolve({ id: 2 }); }, focus: rec('groups.focus'), list: () => [{ id: 1 }] };
-CB.actions = { list: () => [{ id: 'cb.findUsages', label: 'Find Usages', kbd: 'Ctrl+G' }], run: rec('actions.run'), copyText: rec('copyText'), copyPathItems: () => [], openInItems: () => [] };
+CB.actions = { list: () => [{ id: 'cb.findUsages', label: 'Find usages', kbd: 'Ctrl+G' }], run: rec('actions.run'), copyText: rec('copyText'), copyPathItems: () => [], openInItems: () => [] };
 CB.term = { shown: () => 'api-sh', clear: rec('term.clear'), input: rec('term.input'), open: rec('term.open'), show: rec('term.show'), newSession: rec('term.newSession'), kill: rec('term.kill'), resume: rec('term.resume'), restart: rec('term.restart') };
 const dashShown = () => !$('#dash').classList.contains('hidden');
 CB.dash = { visible: dashShown, view: () => 'board', setView: rec('dash.setView'), data: () => DASH };
@@ -143,7 +145,10 @@ document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/theme.js"></script>
 <script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/paneutil.js"></script>
 <script src="../../web/askspaceutil.js"></script>
 <script src="../../web/paletteutil.js"></script>
 <script src="../../web/palette.js"></script>

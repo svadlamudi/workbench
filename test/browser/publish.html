@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: publishing and re-review, in a browser</title>
+<!-- The browser test of Publish, outdated drafts and Re-review (run.mjs runs it in headless Chrome):
+     web/index.html as the app ships it, on publishstub.js's server holding a review space with drafts.
+     publishcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/publishstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/publishcases.js"></script>
+</body></html>

@@ -161,7 +161,7 @@ test('attributes sessions to workspaces by tag, then ticket, then directory', ()
     assert.strictEqual(w.inWorkspace(s, ws), inWs, JSON.stringify(s));
     assert.strictEqual(w.inWorkspace(s, plain), inPlain, JSON.stringify(s));
   }
-  const data = { sessions: [{ id: '1', ticket: 'PROJ-1003', state: 'idle' }, { id: '2', cwd: '/h/ws/PROJ-1003/worker', state: 'working' }, null, { id: '3', cwd: '/h/src/web', state: 'waiting' }] };
+  const data = { sessions: [{ id: '1', agent: 'shell', ticket: 'PROJ-1003', state: 'idle' }, { id: '2', agent: 'codex', cwd: '/h/ws/PROJ-1003/worker', state: 'working' }, null, { id: '3', agent: 'claude', cwd: '/h/src/web', state: 'waiting' }] };
   assert.deepStrictEqual(w.sessionsOf(data, ws).map(s => s.id), ['1', '2']);
   assert.strictEqual(w.workspaceStatus(data, ws), 'working');
   assert.strictEqual(w.workspaceStatus(data, plain), 'waiting');
@@ -174,6 +174,10 @@ test('a claude session whose turn ended shows apart from an idle shell', () => {
   assert.strictEqual(status({ state: 'idle', agent: 'shell', detail: 'shell' }), 'idle');
   assert.strictEqual(status({ state: 'idle', agent: 'shell' }, { state: 'idle', agent: 'claude', detail: 'your turn' }), 'turn');
   assert.strictEqual(status({ state: 'idle', tmux: { kind: 'claude' }, detail: 'your turn' }), 'turn');
+  assert.strictEqual(status({ state: 'working', agent: 'shell' }), 'idle', 'a busy shell alone is no work of the workspace (D40)');
+  assert.strictEqual(status({ state: 'working', agent: 'shell' }, { state: 'idle', agent: 'claude', detail: 'interrupted' }), 'idle', 'a busy shell beside an idle agent stays idle');
+  assert.strictEqual(status({ state: 'waiting', tmux: { kind: 'shell' } }, { state: 'working', agent: 'codex' }), 'working', 'a codex counts, the shell does not');
+  assert.strictEqual(status(), '', 'no session at all');
   assert.strictEqual(status({ state: 'idle', agent: 'claude', detail: 'interrupted' }), 'idle', 'the user stopped it');
   assert.strictEqual(status({ state: 'idle', agent: 'claude', detail: 'background shell' }), 'working', 'its background shell wakes it');
   assert.strictEqual(status({ state: 'idle', agent: 'claude' }, { state: 'working', agent: 'claude' }), 'turn', 'a reply it waits for goes first');
@@ -310,6 +314,16 @@ test('says what an empty Changes view compares with', () => {
   assert.strictEqual(w.noChangesText('origin/main'), 'No changes against origin/main');
   assert.strictEqual(w.noChangesText('HEAD'), 'No uncommitted changes');
   assert.strictEqual(w.noChangesText(''), 'No changes');
+});
+
+test('the Tab groups overflow tab counts the tabs out of sight and their asks', () => {
+  const tabs = [{ left: 0, right: 100, asks: 1 }, { left: 100, right: 200 }, { left: 200, right: 310, asks: 2 }, { left: 310, right: 420, asks: 3 }, { left: 420, right: 530 }];
+  assert.strictEqual(w.overflowTab(tabs, 0, 530), null, 'every tab shows whole');
+  assert.strictEqual(w.overflowTab(tabs, 0, 530.5), null, 'a sub-pixel is no overflow');
+  assert.deepStrictEqual(w.overflowTab(tabs, 0, 300), { n: 3, asks: 5, label: '+3', badge: '5', title: '3 more workspaces, 5 asks waiting. Click to jump to one' }, 'a clipped tab counts as hidden');
+  assert.deepStrictEqual(w.overflowTab(tabs, 50, 600), { n: 1, asks: 1, label: '+1', badge: '1', title: '1 more workspace, 1 ask waiting. Click to jump to one' }, 'hidden on the left counts too');
+  assert.deepStrictEqual(w.overflowTab(tabs.slice(0, 2), 0, 150), { n: 1, asks: 0, label: '+1', badge: '', title: '1 more workspace. Click to jump to one' }, 'no asks, no badge');
+  assert.strictEqual(w.overflowTab([], 0, 10), null);
 });
 
 test('tells which side of a scrolling strip hides content', () => {
@@ -542,4 +556,106 @@ test('the terminal\'s Clear History is Ctrl+L, by the key code xterm.js sends as
   // xterm.js, as vendored, sends Ctrl and a letter by the key code (keyCode − 64: 76 is \x0c)
   const xterm = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'web', 'vendor', 'xterm-6.0.0.js'), 'utf8');
   assert.match(xterm, /(\w)\.keyCode>=65&&\1\.keyCode<=90\?(\w)\.key=String\.fromCharCode\(\1\.keyCode-64\)/, 'the vendored xterm.js maps Ctrl+letter by keyCode');
+});
+
+test('the New menu: its rows in order, each off with why while its tool or a session is missing', () => {
+  const read = f => JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures', f), 'utf8'));
+  const P = require('../web/profile.js');
+  const rows = items => items.map(i => (i === 'sep' ? 'sep' : `${i.label}${i.off ? ' (off)' : ''}`));
+  try {
+    P.set(read('profile.json'));
+    assert.deepStrictEqual(rows(w.newMenuItems({ outside: 1 })), ['New ticket workspace…', 'Without a ticket…', 'Scratch space…', 'Ask about the code', 'Review PRs…', 'Bring in a running session', 'sep', 'Open workspace', 'New terminal', 'Add project folder…']);
+    assert.strictEqual(w.newMenuItems()[0].key, 'Ctrl+Alt+N');
+    assert.strictEqual(w.newMenuItems().find(i => i.id === 'bring').off, 'off: no claude runs outside a workspace');
+    P.set(read('profile-off.json'));
+    const off = w.newMenuItems({ outside: 1 }).filter(i => i !== 'sep' && i.off).map(i => i.id);
+    assert.deepStrictEqual(off, ['noticket', 'review']);
+    assert.deepStrictEqual(w.newMenuItems({ outside: 1 }).filter(i => i !== 'sep' && i.off).map(i => i.off), ['off: needs the ticket plugin', 'off: turn GitHub on in Settings'], 'the reason reads as the row\'s sub text');
+  } finally { P.reset(); }
+});
+
+test('keyLabel writes every shortcut one way: glyphs in the order ⌃ ⌥ ⇧ ⌘ then the key on macOS, Ctrl+Alt+Shift+key elsewhere', () => {
+  const cases = [
+    ['Ctrl+Alt+N', '⌃⌥N', 'Ctrl+Alt+N'], ['Ctrl+P', '⌃P', 'Ctrl+P'], ['Mod+Shift+P', '⇧⌘P', 'Ctrl+Shift+P'], ['Shift+Mod+P', '⇧⌘P', 'Ctrl+Shift+P'], ['Mod+K', '⌘K', 'Ctrl+K'],
+    ['Ctrl+Click', '⌃Click', 'Ctrl+Click'], ['Mod+Alt+K', '⌥⌘K', 'Ctrl+Alt+K'], ['Shift+Alt+Ctrl+Down', '⌃⌥⇧↓', 'Ctrl+Alt+Shift+↓'], ['Alt+2', '⌥2', 'Alt+2'], ['Alt+F12', '⌥F12', 'Alt+F12'],
+    ['Mod+Enter', '⌘↵', 'Ctrl+Enter'], ['Enter', '↵', 'Enter'], ['Tab', '⇥', 'Tab'], ['Escape', 'Esc', 'Esc'], ['Escape Escape', 'Esc Esc', 'Esc Esc'], ['Mod+K Mod+C', '⌘K ⌘C', 'Ctrl+K Ctrl+C'],
+    ['Alt+F7 / Ctrl+G', '⌥F7 / ⌃G', 'Alt+F7 / Ctrl+G'], ['Double Shift', 'Double Shift', 'Double Shift'], ['Ctrl++', '⌃+', 'Ctrl++'], ['Alt+↑', '⌥↑', 'Alt+↑'], ['⌘C', '⌘C', '⌘C'], ['F8', 'F8', 'F8'], ['?', '?', '?'], ['', '', ''],
+  ];
+  for (const [spec, mac, other] of cases) assert.deepStrictEqual([w.keyLabel(spec, true), w.keyLabel(spec, false)], [mac, other], spec);
+  assert.strictEqual(w.keyLabel(w.NEW_ITEMS.find(x => x.id === 'ticket').key, true), '⌃⌥N', 'the New menu\'s key');
+});
+
+test('ariaKeys says a shortcut as aria-keyshortcuts takes it: KeyboardEvent names, Mod by platform, alternatives space-separated', () => {
+  const cases = [
+    ['Mod+,', 'Meta+,', 'Control+,'], ['Mod+Shift+P', 'Meta+Shift+P', 'Control+Shift+P'], ['Ctrl+Alt+N', 'Control+Alt+N', 'Control+Alt+N'], ['Alt+Down', 'Alt+ArrowDown', 'Alt+ArrowDown'],
+    ['Ctrl++', 'Control+Plus', 'Control+Plus'], ['Alt+F7 / Ctrl+G', 'Alt+F7 Control+G', 'Alt+F7 Control+G'], ['Escape', 'Escape', 'Escape'], ['T', 'T', 'T'],
+    ['Mod+K Mod+C', '', ''], ['Double Shift', '', ''], ['Ctrl+Click', 'Control+Click', 'Control+Click'], ['', '', ''],
+  ];
+  for (const [spec, mac, other] of cases) assert.deepStrictEqual([w.ariaKeys(spec, true), w.ariaKeys(spec, false)], [mac, other], spec);
+});
+
+test('keyTip rewrites the shortcuts a tooltip names in brackets and leaves other brackets alone', () => {
+  const cases = [
+    ['Find: usages, history, blame (Ctrl+Shift+F)', 'Find: usages, history, blame (⌃⇧F)', 'Find: usages, history, blame (Ctrl+Shift+F)'],
+    ['Previous Change (Alt+Up, Shift+F7)', 'Previous Change (⌥↑, ⇧F7)', 'Previous Change (Alt+↑, Shift+F7)'],
+    ['Next Change (Alt+Down, F7)', 'Next Change (⌥↓, F7)', 'Next Change (Alt+↓, F7)'],
+    ['Search and run anything (⌘K)', 'Search and run anything (⌘K)', 'Search and run anything (Ctrl+K)'],
+    ['Switch (Alt+Shift+[ / Alt+Shift+])', 'Switch (⌥⇧[ / ⌥⇧])', 'Switch (Alt+Shift+[ / Alt+Shift+])'],
+    ['Maximize (double-click the header)', 'Maximize (double-click the header)', 'Maximize (double-click the header)'],
+    ['Review marks (U)', 'Review marks (U)', 'Review marks (U)'],
+  ];
+  for (const [text, mac, other] of cases) assert.deepStrictEqual([w.keyTip(text, true), w.keyTip(text, false)], [mac, other], text);
+});
+
+test('keyText rewrites every shortcut a sentence or a Help key cell names, wherever it stands', () => {
+  const cases = [
+    ['Alt+←/Alt+→', '⌥←/⌥→', 'Alt+←/Alt+→'], ['Alt+W / middle-click a tab', '⌥W / middle-click a tab', 'Alt+W / middle-click a tab'],
+    ['Mod+J', '⌘J', 'Ctrl+J'], ['Click/Shift+Click line number', 'Click/⇧Click line number', 'Click/Shift+Click line number'],
+    ['Ctrl+Alt+Shift+↓/↑', '⌃⌥⇧↓/↑', 'Ctrl+Alt+Shift+↓/↑'], ['also F7 / Shift+F7', 'also F7 / ⇧F7', 'also F7 / Shift+F7'],
+    ['Close the tab (Cmd+W is the browser’s)', 'Close the tab (⌘W is the browser’s)', 'Close the tab (Meta+W is the browser’s)'],
+    ['⌘+/⌘−/⌘0', '⌘+/⌘−/⌘0', '⌘+/⌘−/⌘0'], ['Nothing to rewrite + here', 'Nothing to rewrite + here', 'Nothing to rewrite + here'], ['', '', ''],
+  ];
+  for (const [text, mac, other] of cases) assert.deepStrictEqual([w.keyText(text, true), w.keyText(text, false)], [mac, other], text);
+});
+
+test('toastDrops: three toasts at most, the oldest leaving first, and the same words renew their toast', () => {
+  assert.strictEqual(w.TOAST_MAX, 3);
+  assert.deepStrictEqual(w.toastDrops([], 'a'), []);
+  assert.deepStrictEqual(w.toastDrops(['a', 'b'], 'c'), []);
+  assert.deepStrictEqual(w.toastDrops(['a', 'b', 'c'], 'd'), [0], 'a fourth drops the oldest');
+  assert.deepStrictEqual(w.toastDrops(['a', 'b', 'c'], 'b'), [1], 'said again: its toast is replaced, the others stay');
+  assert.deepStrictEqual(w.toastDrops(['a', 'b', 'c', 'd'], 'e'), [0, 1]);
+});
+
+test('toastDrops: a failure stays past the plain ones; only three failures make the oldest go', () => {
+  for (const [live, tag, want] of [
+    [[{ tag: 'a', sticky: true }, { tag: 'b' }, { tag: 'c' }], 'd', [1]],
+    [[{ tag: 'a', sticky: true }, { tag: 'b', sticky: true }, { tag: 'c', sticky: true }], 'd', [0]],
+    [[{ tag: 'a', sticky: true }, { tag: 'b' }], 'a', [0]],
+    [['a', 'b'], 'a', [0]],
+  ]) assert.deepStrictEqual(w.toastDrops(live, tag), want, JSON.stringify([live, tag]));
+});
+
+test('toastTone: a toast whose caller says it failed is a failure; one whose words say so is, unless it offers an action', () => {
+  for (const [msg, tone, action, want] of [
+    ['Cannot open the file: path must be absolute', '', false, 'error'],
+    ['Could not reach the server', '', false, 'error'],
+    ["Couldn't save KEY-1", '', false, 'error'],
+    ['Failed to pull main', '', false, 'error'],
+    ['Invalid branch name', '', false, 'error'],
+    ['Error: no such session', '', false, 'error'],
+    ['Round 2 failed to send', '', false, 'error'],
+    ['Saved', 'error', false, 'error'],
+    ['Parked KEY-1 · Undo moves it back to To Do', '', true, ''],
+    ['Could not park KEY-1', 'error', true, 'error'],
+    ['Could not park KEY-1', '', true, ''],
+    ['Pane sizes reset', '', false, ''],
+    ['', '', false, ''],
+  ]) assert.strictEqual(w.toastTone(msg, tone, action), want, msg);
+});
+
+test('signInPath: an expired session goes to the sign-in page, which is told why and keeps the deep link', () => {
+  assert.strictEqual(w.signInPath('#p=api&f=main.go'), '/login.html?signedout=1#p=api&f=main.go');
+  assert.strictEqual(w.signInPath(''), '/login.html?signedout=1');
+  assert.strictEqual(w.signInPath(undefined), '/login.html?signedout=1');
 });

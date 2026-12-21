@@ -1,0 +1,263 @@
+/* crew.css (CREW): the workspace header's crew parts, the stopped banner, the Agent pane's feed,
+   the start dialog's chips and the clean up blockers. */
+
+#wshead .stepper .step[data-cur] { color: var(--g-ff); font-weight: 600; }
+
+#rpAgent .af-head { display: flex; align-items: center; gap: 10px; height: var(--h-tab, 30px); padding: 0 10px; border-bottom: 1px solid var(--divider); background: var(--g-1e); flex: none; font-size: var(--fs-sm, 12px); }
+#rpAgent .af-title { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--g-e0); }
+#rpAgent .af-state { color: var(--g-9e); font-size: var(--fs-2xs, 11px); }
+#rpAgent .af-state[data-st="work"] { color: var(--work); }
+#rpAgent .af-state[data-st="fail"] { color: var(--fail); }
+#rpAgent .af-switch { display: inline-flex; gap: 2px; }
+#rpAgent .af-tab { height: var(--h-ctl, 24px); padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); cursor: pointer; white-space: nowrap; }
+#rpAgent .af-tab[aria-selected="true"] { background: var(--g-2e); color: var(--g-ff); }
+#rpAgent .af-tab:disabled { opacity: .45; cursor: default; }
+#rpAgent .af-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+#rpAgent .af-stop { height: var(--h-row, 22px); padding: 0 8px; gap: 4px; font-size: var(--fs-xs, 11.5px); color: var(--fail); }
+#rpAgent .af-feed { flex: 1 1 auto; overflow: auto; padding: 8px 12px; font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-sm, 12px); line-height: 1.5; }
+#rpAgent .af-feed.hidden { display: none; }
+#rpAgent.af-mode-feed > .ag-msgs, #rpAgent.af-mode-feed > .ag-compose { display: none; }
+#rpAgent .af-line { display: flex; gap: 8px; white-space: pre-wrap; word-break: break-word; color: var(--g-e0); }
+#rpAgent .af-mark { flex: none; width: 10px; color: var(--g-9e); }
+#rpAgent .af-line[data-k="text"] { color: var(--g-bd); }
+#rpAgent .af-line[data-k="live"], #rpAgent .af-line[data-k="live"] .af-mark { color: var(--work); }
+#rpAgent .af-line[data-k="exit"], #rpAgent .af-line[data-k="exit"] .af-mark { color: var(--fail); }
+#rpAgent .af-empty { color: var(--g-8a); font-family: inherit; }
+.vs-dot.af-dot { position: absolute; right: 6px; bottom: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--work); }
+
+.ns-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ns-chip { height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--g-3a); border-radius: 4px; background: var(--g-26); color: var(--g-bd); font-size: var(--fs-sm, 12px); cursor: pointer; white-space: nowrap; }
+.ns-chip[aria-pressed="true"] { border-color: var(--g-e0); color: var(--g-ff); }
+.ns-chip:disabled { opacity: .45; cursor: default; }
+.ns-consequence { font-size: var(--fs-xs, 11.5px); color: var(--g-9e); line-height: 1.4; }
+.ns-start-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+
+.dc-blockers { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.dc-blocker { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm, 12px); color: var(--g-e0); }
+.dc-blocker .dc-bx { color: var(--fail); flex: none; }
+.dc-blocker .btn { margin-left: auto; height: var(--h-row, 22px); padding: 0 8px; font-size: var(--fs-xs, 11.5px); }
+.dc-blockers-note { font-size: var(--fs-xs, 11.5px); color: var(--g-9e); }
+
+.eg-tab .eg-tab-agent { margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+.eg-tab .eg-tab-agent[data-agent="writing"] { color: var(--work); background: color-mix(in srgb, var(--work) 12%, transparent); }
+.eg-tab .eg-tab-agent[data-agent="stopped"] { color: var(--fail); background: color-mix(in srgb, var(--fail) 12%, transparent); }
+
+/* the header's stage steps open their pages; the Message agent composer sits under the header */
+#wshead .stepper .step[data-step] { cursor: pointer; }
+#wshead .stepper .step[data-step]:hover { color: var(--g-ff); }
+#wshead .crew-compose { margin: 4px 0 2px auto; width: min(560px, 100%); padding: 10px 12px; border: 1px solid var(--g-3a); border-radius: 8px; background: var(--g-1e); display: flex; flex-direction: column; gap: 8px; flex: none; }
+.crew-compose .ask-composer-to { font-size: var(--fs-sm, 12px); font-weight: 600; color: var(--g-e6); }
+.crew-compose .ask-composer-q { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--g-4a); color: var(--g-bd); font-size: var(--fs-sm, 12px); line-height: 1.45; max-height: 96px; overflow: auto; white-space: pre-wrap; }
+.crew-compose textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 58px; padding: 8px 10px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-16); color: var(--g-ed); font: inherit; font-size: var(--fs-md, 12.5px); line-height: 1.45; outline: none; }
+.crew-compose textarea:focus { border-color: var(--g-6b); }
+.crew-compose .ask-composer-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crew-compose .ask-composer-cons { margin-left: auto; font-size: var(--fs-xs, 11.5px); color: var(--g-8c); }
+.crew-compose .btn, .crew-compose .btn-ghost { height: var(--h-ctl, 24px); padding: 0 10px; font-size: var(--fs-sm, 12px); }
+.crew-compose .crew-compose-send:not(:disabled) { background: var(--g-3a); color: var(--g-ff); }
+
+/* Board chips and session badges (default 12): orange where the mark means you act (waiting for you,
+   your turn), blue pulsing while the agent works; a round number alone stays neutral. */
+.cb-dot[data-state="waiting"] { background: var(--you); }
+.cb-dot[data-state="turn"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--you); }
+.cb-dot[data-state="working"] { background: var(--work); }
+.bf-sess[data-state="waiting"] { background: var(--you); color: var(--you-ink); }
+.bf-sess[data-state="turn"] { background: color-mix(in srgb, var(--you) 14%, transparent); color: var(--you-text); box-shadow: inset 0 0 0 1.5px var(--you); }
+.bf-sess[data-state="working"] { background: var(--work); color: var(--g-11); }
+.bs-state[data-state="waiting"], .bs-state[data-state="turn"] { color: var(--you-text); }
+
+/* The Board's round chip (default 12): a round number alone is neutral; orange once it holds
+   comments you have not sent. */
+.bf-rev[data-tone="none"] { background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--text-dim); }
+.bf-rev[data-tone="you"] { background: color-mix(in srgb, var(--you) 14%, transparent); color: var(--you-text); }
+
+/* the agent menu's state dot after a row's label (wsheader.js; the row is ctxmenu.js's) */
+.mi .mi2-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 7px; vertical-align: 1px; background: var(--idle); }
+.mi .mi2-dot[data-tone="you"] { background: var(--you); }
+.mi .mi2-dot[data-tone="work"] { background: var(--work); }
+.mi .mi2-dot[data-tone="fail"] { background: var(--fail); }
+
+/* ---- D33, System 1: the workspace header is one 32px line. Key, title, the lane as segments with
+   the step's word; the ask bar (the state chip) at the right end, as wide as its text needs, a
+   hairline, then Pause and Message agent as quiet icons and ⋯. When the line is full the title gives
+   way first, then the step's word, and only then the chip's detail. No avatar, no persona, no second
+   line: the git tools sit in the status bar and the Changes pane. */
+#wshead { position: relative; padding: 0; gap: 0; container: wshead / inline-size; }
+/* the switch's wait (wsheader.js): the loading bar (app.css) along the header's foot, the top edge of
+   the workspace it brings */
+#wshead[data-ld-bar]::before { top: auto; bottom: 0; }
+#wsheadLine1 { box-sizing: border-box; height: 31px; gap: 10px; padding: 0 6px 0 12px; font-size: var(--fs-md, 12.5px); white-space: nowrap; }
+#wsheadLine2 { display: none; }
+/* the sides win: the chip's text is cut first, down to a few words; only then the title. The key,
+   the segments and the stage word never give way. */
+#wshead .wh-key { flex: none; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-md, 12.5px); font-weight: 600; color: var(--g-ff); }
+#wshead .wh-title { flex: 0 100000 auto; min-width: min(14ch, max-content); color: var(--g-b4); }
+#wshead .wh-title.wh-name { flex-shrink: 1000; min-width: 96px; font-weight: 600; color: var(--g-ff); }
+#wshead .wh-vsep { flex: none; width: 1px; height: 14px; background: var(--g-33); }
+#wshead .wh-lane { flex: none; gap: 7px; font-size: var(--fs-sm, 12px); }
+/* each segment takes a 24px square of clicks; its bar is drawn inside, 3px from the next */
+#wshead .wh-segs { display: inline-flex; gap: 0; flex: none; }
+#wshead .wh-segs .step { position: relative; width: var(--h-ctl, 24px); height: var(--h-ctl, 24px); }
+#wshead .wh-segs .step::before { content: ""; position: absolute; left: 1.5px; right: 1.5px; top: calc(50% - 2px); height: 4px; border-radius: 2px; background: var(--g-3a); }
+/* at a smaller text size (--h-ctl under 24) a segment still takes a --hit-min square of clicks */
+#wshead .wh-segs .step::after { content: ""; position: absolute; inset: min(0px, calc((100% - var(--hit-min)) / 2)); }
+#wshead .wh-segs .step[data-done]::before { background: var(--g-8a); }
+#wshead .wh-segs .step[data-cur]::before { background: var(--g-ff); }
+#wshead .wh-segs .step[data-step]:hover::before { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 28%, transparent); }
+#wshead .wh-segs .step:not([data-step]) { cursor: default; }
+#wshead .wh-segs .step::before { transition: background-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
+#wshead .wh-segs .step[data-step]:focus-visible { outline: 1.5px solid var(--focus-ring) !important; outline-offset: 1px; border-radius: 3px; }
+#wshead .wh-step { flex: none; font-weight: 600; color: var(--g-ff); }
+/* the status chip is centred on the whole bar where that clears both sides by 16px, else in the
+   middle of the free gap (wsheader.js fitChip measures it and sets --wh-lead, the room before it, and
+   --wh-side, what the right side needs at least). It is as wide as its text up to --chip-cap, and no
+   wider than the gap leaves it with 16px each side; past that its words end in "…". */
+#wshead .wh-right { margin-left: 0; gap: 0; flex: 1 1 var(--wh-side, 240px); min-width: 0; }
+#wshead .wh-right > .sc { --ch: var(--h-row-lg, 26px); margin: 0 16px 0 var(--wh-lead, 0px); }
+#wshead .wh-right > .sc .cl { max-width: var(--chip-cap, 720px); }
+#wshead .wh-right > .wh-tsep { margin: 0 6px 0 auto; }
+#wshead .sc .cseg { min-width: 96px; }
+#wshead .sc.has-nav .cl { margin-right: 2px; }
+.wh-ib { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--g-99); display: grid; place-items: center; cursor: pointer; }
+.wh-ib:hover { background: var(--hover-bg); color: var(--g-e6); }
+.wh-ib:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
+.wh-ib svg.ic { pointer-events: none; }
+/* the icons breathe with the bar, not the window: 4px up to a 667px bar, 12px from 2000px. A margin
+   between neighbours, not a gap on .wh-right, whose gap and the chip's margins fitChip measures.
+   The line's 6px end padding puts the last icon's centre over the right strip's icon column. */
+#wshead .wh-right > .wh-ib + .wh-ib { margin-left: clamp(4px, 0.6cqi, 12px); }
+@container wshead (max-width: 900px) { #wshead .sc :is(.cd, .ct), #wshead .wh-title:not(.wh-name) { display: none; } }
+@container wshead (max-width: 640px) { #wshead .wh-step { display: none; } }
+
+/* ---- the state chip (chiputil.js): one frame for every state, 24px high (26px as the header's ask
+   bar and a card's row). Icon slot, the label (state word, a detail that truncates first, the age),
+   the stepper ‹ 1 of 2 ›, the action segment: the chip's own end, as high as the chip. The fill is
+   the state's colour at 12 to 15%; the segment is orange only when you act. The chip is as wide as
+   its text and never draws outside its box: once the detail is gone the word truncates; the stepper
+   and the segment stay. */
+.sc { flex: 0 1 auto; min-width: 0; max-width: var(--cmax, 100%); box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: var(--ch, var(--h-ctl, 24px)); padding: 0 9px 0 8px; border-radius: 7px; font: 500 var(--fs-sm, 12px) var(--ui-font, Inter, sans-serif); white-space: nowrap; overflow: hidden; cursor: pointer; background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--g-b4); }
+.sc.has-seg { padding-right: 0; }
+.sc.full { --ch: var(--h-row-lg, 26px); display: flex; max-width: 100%; }
+.sc:hover { filter: brightness(1.12); }
+.sc:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 1px; }
+.sc .ci { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--g-8a); }
+.sc .ci svg { display: block; }
+.sc .cdot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.sc .cdot.pulse { /* pulse */ animation: cpulse var(--motion-pulse) ease-out infinite; box-shadow: 0 0 0 3px color-mix(in srgb, var(--work) 22%, transparent); }
+@keyframes cpulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--work) 50%, transparent); } 100% { box-shadow: 0 0 0 6px transparent; } }
+@media (prefers-reduced-motion: reduce) { .sc .cdot.pulse { animation: none; } }
+/* the words give way a million times sooner than the button: at a thousand, a 70px squeeze took 0.07px
+   off the button, enough to end its label in an ellipsis (N-S7) */
+.sc .cl { flex: 0 1000000 auto; min-width: 0; display: flex; align-items: baseline; gap: 7px; overflow: hidden; }
+.sc .cw { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.sc .cd { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .82; }
+/* .lead: a detail that stands without its word (chiputil's bare question) has no dot before it */
+.sc .cd.lead { opacity: 1; }
+.sc .cd:not(.nosep):not(.lead)::before, .sc .ct::before { content: "·"; margin-right: 7px; opacity: .6; }
+.sc .cd.nosep { margin-left: -3px; }
+/* a detail that cannot show its first word is dropped, never a lone "…" (wsheader.js wordShows) */
+.sc .cd.cd-gone { display: none; }
+.sc .ct { flex: none; font-variant-numeric: tabular-nums; }
+.sc .csp { flex: 1 1 0; min-width: 0; }
+.sc .cnav { flex: none; display: inline-flex; align-items: center; gap: 1px; }
+.sc .cn { min-width: 5ch; text-align: center; font-size: var(--fs-xs, 11.5px); font-variant-numeric: tabular-nums; opacity: .85; }
+.sc .cnb { flex: none; width: var(--hit-min, 24px); height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; opacity: .7; transition: background-color var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease); }
+.sc .cnb svg { display: block; pointer-events: none; }
+.sc .cnb:hover { opacity: 1; background: color-mix(in srgb, var(--overlay) 12%, transparent); }
+.sc .cnb:active { background: color-mix(in srgb, var(--overlay) 20%, transparent); }
+.sc .cnb:focus-visible { opacity: 1; outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
+/* motion (rule 0.9): a step of the stepper slides the label in from the side it came from, another
+   state or tone pops the dot; wsheader.js marks the chip it has just drawn, so a plain redraw is still */
+.sc[data-slide] .cl > * { animation: cslide var(--motion-fast) var(--motion-ease) both; }
+.sc[data-slide="back"] .cl > * { --cfrom: -10px; }
+.sc[data-pop] .ci { animation: cpop var(--motion-fast) var(--motion-ease) both; }
+@keyframes cslide { from { opacity: 0; transform: translateX(var(--cfrom, 10px)); } }
+@keyframes cpop { from { opacity: .3; transform: scale(.4); } 60% { transform: scale(1.25); } }
+@media (prefers-reduced-motion: reduce) { .sc[data-slide] .cl > *, .sc[data-pop] .ci { animation: none; } .sc .cnb, #wshead .wh-segs .step::before { transition: none; } }
+.sc[data-tone="you"] { color: var(--text-strong); }
+.sc[data-tone="you"] .ci { color: var(--you); }
+.sc[data-tone="work"] { color: var(--text-strong); }
+.sc[data-tone="work"] .ci { color: var(--work); }
+.sc[data-tone="fail"] { color: var(--text-strong); }
+.sc[data-tone="fail"] .ci { color: var(--fail); }
+.sc[data-tone="done"] { color: var(--text-strong); }
+.sc[data-tone="done"] .ci { color: var(--done); }
+.sc[data-tone="wait"] { color: var(--text-strong); }
+.sc[data-tone="wait"] .ci { color: var(--wait); }
+.cseg { flex: 0 1 auto; align-self: stretch; min-width: 44px; max-width: 100%; box-sizing: border-box; display: block; overflow: hidden; text-overflow: ellipsis; text-align: center; line-height: var(--ch, var(--h-ctl, 24px)); margin-left: 3px; padding: 0 14px; border: 0; border-radius: 0 7px 7px 0; font: 600 var(--fs-xs, 11.5px) var(--ui-font, Inter, sans-serif); white-space: nowrap; cursor: pointer; }
+.cseg.go { background: var(--you); color: var(--you-ink); }
+.cseg { font-size: var(--fs-md, 12.5px); transition: background-color var(--motion-fast) var(--motion-ease); }
+.cseg.q { background: color-mix(in srgb, var(--overlay) 10%, transparent); color: var(--g-f0); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 20%, transparent); }
+.cseg.q:hover:not([disabled]) { background: color-mix(in srgb, var(--overlay) 17%, transparent); }
+.cseg:focus-visible { outline: 1.5px solid var(--g-ff); outline-offset: -3px; }
+.cseg.go:focus-visible { outline-color: var(--you-ink); }
+.cseg[disabled] { opacity: .5; cursor: default; }
+.sc.full .cseg { min-width: 96px; }
+.sw-a .cseg { margin-left: 0; border-radius: 5px; }
+/* a switcher tile and a jump row are too small for the stepper: the chip there is its word alone */
+.wsj-chip .sc .cnav, .sw-a .sc .cnav { display: none; }
+@media (prefers-reduced-motion: reduce) { .cseg { transition: none; } }
+
+/* ---- the session rows under the chip (sessutil.html, D40): a workspace's agent sessions, one line
+   each: glyph, name, what it does, age. Nothing wraps or leaves its box: the activity gives way
+   first, then the name; the age stays whole. */
+.ssl { display: flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 100%; }
+.ssr { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; box-sizing: border-box; height: var(--h-row, 22px); padding: 0 8px; border-radius: 5px; font: 400 var(--fs-xs, 11.5px) var(--ui-font, Inter, sans-serif); white-space: nowrap; overflow: hidden; color: var(--g-9e); cursor: pointer; }
+.ssr:hover { background: color-mix(in srgb, var(--overlay) 6%, transparent); color: var(--g-cf); }
+.ssr:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1px; }
+.ssr .ssg { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--g-7a); }
+.ssr .ssg svg { display: block; }
+.ssr .cdot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ssr .cdot.pulse { animation: cpulse var(--motion-pulse) ease-out infinite; } /* pulse */
+@media (prefers-reduced-motion: reduce) { .ssr .cdot.pulse { animation: none; } }
+.ssr .ssn { flex: 0 1 auto; min-width: 4ch; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--g-cf); }
+.ssr .sst { flex: 1 9999 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ssr .ssa { flex: none; opacity: .7; font-variant-numeric: tabular-nums; }
+.ssr[data-tone="you"] .ssg { color: var(--you); }
+.ssr[data-tone="you"] .sst { color: var(--you-text); }
+.ssr[data-tone="work"] .ssg { color: var(--work); }
+.ssr[data-tone="fail"] .ssg { color: var(--fail); }
+.ssr[data-tone="fail"] .sst { color: var(--fail-text); }
+.ssr[data-tone="done"] .ssg { color: var(--done); }
+.ssr[data-tone="wait"] .ssg { color: var(--wait); }
+.ssr.ssm { height: var(--h-pill, 20px); padding-left: 29px; font-size: var(--fs-2xs, 11px); color: var(--g-8a); }
+.rpv > .ssl { margin-top: -4px; }
+.wp .ssl, .jp .ssl { margin: 0 -8px; }
+
+/* ---- the git tools in the status bar (#sbGit: the branch, the compare base, how far behind + Pull)
+   and the change filter and navigation in the Changes pane (#cvNav); their ids are the header's */
+/* the ask's ‹ › are drawn 22 tall and take 24 of clicks all the same (app.css .hit); the area grows
+   up and down only, the two being side by side and the chip measuring its own width */
+:where(.sc .cnb) { position: relative; isolation: isolate; }
+:where(.sc .cnb)::after { content: ""; position: absolute; z-index: -1; inset: min(0px, calc((100% - var(--hit-min, 24px)) / 2)) 0; }
+#statusbar { justify-content: flex-start; }
+#statusbar .sb-crumbs { flex: 1 1 0; }
+.sb-git { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -6px; margin-right: -4px; }
+.sb-git:empty, #app.tabview-on .sb-git { display: none; }
+/* a widget is the bar's 22 (the pill drawn 20 tall inside a clear 1px edge, its words clipping on their
+   own); its 24px of clicks is an ::after, as for the bar's keys below */
+.sb-git .tb-widget { height: var(--h-row, 22px); margin-top: -1px; border: solid transparent; border-width: 1px 0; background-clip: padding-box; padding: 0 7px; gap: 5px; border-radius: 6px; font-size: var(--fs-xs, 11.5px); font-weight: 400; color: inherit; overflow: visible; position: relative; isolation: isolate; }
+.sb-git .tb-widget > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* the bar is the window's foot: a widget's 24px of clicks stands on its foot and rises over the bar's
+   top, so nothing hangs below the window (app.css, beside .hit) */
+.sb-git .tb-widget::after { content: ""; position: absolute; z-index: -1; inset: auto 0 -1px; height: var(--hit-min); }
+.sb-git .tb-widget svg { width: 12px; height: 12px; }
+.sb-git[data-nobase] :is(#tbBase, #tbPull) { display: none; }
+.sb-git #tbBase > svg:first-child { display: none; }
+.sb-git #tbPull { color: var(--g-d6); }
+.sb-git #tbPull .cv-pull-label { display: inline; }
+.sb-git #tbPull .cv-pull-n { min-width: 14px; height: 14px; padding: 0 4px; border-radius: 7px; font: 600 var(--fs-2xs, 11px)/14px var(--ui-font); }
+.cv-nav { margin-left: auto; display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px; min-width: 0; }
+.cv-nav[data-nobase] { display: none; }
+.cv-nav .tb-widget { height: var(--h-row, 22px); padding: 0 6px; font-size: var(--fs-xs, 11.5px); font-weight: 400; color: var(--text-dim); }
+.cv-nav .tb-icon { width: 22px; height: 22px; }
+.cv-nav .tb-status { font-size: var(--fs-2xs, 11px); margin-right: 2px; }
+.cv-nav .chg-pos { min-width: 36px; font-size: var(--fs-2xs, 11px); }
+
+/* ---- a message of your own to the agent (landing.js): the box docked above its terminal tab */
+.land-compose { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 9px 12px 10px; background: var(--g-1e); border-bottom: 1px solid var(--divider); font-size: var(--fs-sm, 12px); min-width: 0; }
+.land-compose .lc-to { color: var(--g-e6); font-weight: 600; }
+.land-compose .lc-in { box-sizing: border-box; width: 100%; height: var(--h-btn, 28px); min-height: var(--h-btn, 28px); resize: none; padding: 5px 8px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-16); color: var(--g-ed); font: inherit; line-height: 1.35; outline: none; }
+.land-compose .lc-in:focus { border-color: var(--g-ed); }
+.land-compose .lc-a { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); }
+.land-compose .lc-a .bp, .land-compose .lc-a .btn-ghost { height: var(--h-row, 22px); padding: 0 10px; font-size: var(--fs-xs, 11.5px); }
+.land-compose .lc-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

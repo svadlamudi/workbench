@@ -10,8 +10,10 @@
      the next providers will, and writes its findings as JSON into #out. With ?phone, the page is the
      iframe the phone case measures. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/workbench.css">
 <link rel="stylesheet" href="../../web/palette.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #edhost, #rpTerm { width: 400px; height: 60px; }
   #edhost textarea, #rpTerm textarea { width: 100%; height: 100%; }
@@ -19,6 +21,7 @@
 </head><body>
 <div id="app" style="display: block; height: auto;">
   <nav id="wsbar" style="height: 32px;"><div class="ws-tab ws-dash">Dashboard</div><div class="ws-tabs"></div><button class="ws-add" data-menu title="Open a workspace">+</button></nav>
+  <footer id="statusbar"><button id="sbSearch" data-search aria-label="Search and run commands">⌘K</button></footer>
   <div id="dash" class="hidden" tabindex="-1" data-own-keys><div class="bcard" tabindex="0" data-id="t:PROJ-123">PROJ-123 Retry the upload worker</div></div>
   <div id="edhost"><textarea id="ed" aria-label="editor"></textarea></div>
   <div id="rpTerm" data-own-keys><div class="bterm" id="bTerm" data-own-keys><textarea id="term" aria-label="terminal"></textarea></div></div>
@@ -92,7 +95,10 @@ document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/theme.js"></script>
 <script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/paneutil.js"></script>
 <script src="../../web/paletteutil.js"></script>
 <script src="../../web/palette.js"></script>
 <script src="../../web/palettecmds.js"></script>

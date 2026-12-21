@@ -1,18 +1,22 @@
 'use strict';
-// stacks.js: the Stacks tool, a tab of the right panel beside a ticket's workspace whose work is split
+// stacks.js: the Stacks pane, a tab of the right panel beside a ticket's workspace whose work is split
 // into a stack (<spaces>/<KEY>-stack/G1..Gn, each group a folder of worktrees on one branch;
 // CB.rpTabs.stacks, its strip button "Stacks: <n>", Alt+5). Its button shows while the projects list
 // groups of the workspace's stack (CB.ws.stacks, else /api/projects' stack marks), with no request. As
-// the tab shows, and with its refresh, it reads the stack (GET /api/stacks: each group's branch, repos
-// and their local facts, its PRs and the group they chain on), then the open PRs' details from GitHub
-// (GET /api/prs, PRS_PER_ASK at a time, as prs.js reads them), never in the background. It lists the
-// ticket's own space, then a card per group drawn as the chain its PRs make, each with where it is at
-// (stackstatus.groupState), its branch, PR chips and local facts; the group shown is highlighted, and a
-// click on a card shows that group (CB.ws.setStack). A card's actions: Switch, Open PRs (the group, then
-// its PRs tab), Copy branch and Split Off…, a dialog that moves the group's worktrees into a workspace
-// and ticket of their own (POST /api/stacks/split): an existing ticket, found in the ledger or Jira; a
-// new Jira issue, which the server creates first; or a new no-ticket item. The pure helpers are
-// stackstatus's.
+// the tab shows it reads the stack (GET /api/stacks: each group's branch, repos and their local
+// facts, its PRs and the group they chain on), then the open PRs' details from GitHub (GET /api/prs,
+// PRS_PER_ASK at a time, as prs.js reads them), never in the background; Refresh is in the slot
+// head's ⋯. It is drawn in the shared pane anatomy (paneutil.js, pane.js; D39, D42): a head (the key,
+// how many groups, how many PRs are open), the groups bar, then the chain as rows on one rail: the
+// ticket's own space, then a row per group with its state, its PR and the word "here" on the one
+// shown, which is the row open as the pane opens. A click or Enter on a group shows it at once
+// (CB.ws.setStack: the workspace, its changes and its PRs follow) and opens its detail, which stays
+// until you go back: a refresh of the projects never closes it. An open row has
+// the branch (with Copy), what it builds on, its local state in words, its PRs, its size, and Open
+// PRs and Split off…, a dialog that moves the group's worktrees into a workspace and ticket of their
+// own (POST /api/stacks/split): an existing ticket, found in the ledger or Jira; a new Jira issue,
+// which the server creates first; or a new no-ticket item. A right click is the same actions. The
+// pure helpers are stackstatus's.
 
 (() => {
   const U = stackstatus;
@@ -24,11 +28,11 @@
 
   const svg = (d, w = 13) => `<svg viewBox="0 0 16 16" width="${w}" height="${w}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const ICON = {
-    refresh: svg('<path d="M13 8a5 5 0 11-1.6-3.7M13 2.8v2.6h-2.6"/>', 14),
-    copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h2"/>', 12),
     home: svg('<path d="M2.5 7.5L8 3l5.5 4.5M4 6.5v6.5h8V6.5"/>', 12),
+    // the build check's strip, drawn as Break Up's suggestion strip is
+    tick: svg('<path d="M3.5 8.5l3 3 6-7"/>', 12), bang: svg('<path d="M8 3.5v5.5M8 12v.5"/>', 12), down: svg('<path d="M4 6l4 4 4-4"/>', 12),
   };
-  const SPIN = '<span class="spin"></span>';
+  const SPIN = '<span class="ld-spin"></span>';
 
   const pane = $('#rpStacks'), strip = $('#rstrip [data-rtool="stacks"]');
   const stacks = new Map();  // parent path → {data, err, at, ask}: GET /api/stacks' answer and why it failed
@@ -43,7 +47,9 @@
   const tilde = p => String(p || '').replace(/^\/(Users|home)\/[^/]+/, '~');
   const github = () => typeof wbprofile === 'undefined' || wbprofile.feature('github');
   const jiraOn = () => typeof wbprofile !== 'undefined' && wbprofile.feature('jira');
-  const shown = () => open && !!CB.rp && CB.rp.place() === 'editor' && CB.rp.visible() && CB.rp.active() === TAB;
+  // inSlot says whether the pane is the one its own slot shows, wherever it is docked (right, bottom or left).
+  const inSlot = id => { const slot = (CB.dock && typeof CB.dock.slotOf === 'function' && CB.dock.slotOf(id)) || 'right'; return CB.panes && typeof CB.panes.visible === 'function' ? CB.panes.visible(slot) && CB.panes.active(slot) === id : CB.rp.visible() && CB.rp.active() === id; };
+  const shown = () => open && !!CB.rp && CB.rp.place() === 'editor' && inSlot(TAB);
   const copy = (text, what) => (has(CB.actions, 'copyText') ? CB.actions.copyText(text, what)
     : navigator.clipboard.writeText(text).then(() => toast('Copied ' + what), () => toast(text, 8000)));
 
@@ -70,14 +76,20 @@
   };
 
   // offered says whether the strip offers the tab: beside the editor of a workspace whose stack has
-  // groups, as the stack read last says (a 404 says it has none), else as the projects list them.
+  // groups, as the stack read last says, else as the projects list them, or one that could have one.
   function offered() {
     const w = here();
     if (!w || !CB.rp || CB.rp.place() !== 'editor') return false;
     const st = stacks.get(w.parent);
-    if (st && st.at && !st.err) return !!(st.data && list(st.data.groups).length);
-    return groupsKnown(w.parent).length > 0;
+    if (st && st.at && !st.err && st.data && list(st.data.groups).length) return true;
+    return groupsKnown(w.parent).length > 0 || canBreakUp(w);
   }
+  // canBreakUp is a workspace with no stack yet that Break up changes takes: the tab is offered there
+  // too, with the empty state that teaches what a stack is for and the one button that makes it.
+  // prsOf are the ticket's PRs, which choose the empty state's words; Break Up itself says no once
+  // there are any (breakup.js whyNot, A2-L38)
+  const prsOf = w => { const it = w && CB.inventory ? CB.inventory.get(w.parent) : null, d = CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null, t = it && d ? list(d.tickets).find(x => x.key === it.key) : null; return list(t && t.repos).map(r => r && r.pr).filter(Boolean); };
+  const canBreakUp = w => !!w && !!CB.breakup && typeof CB.breakup.takes === 'function' && !!CB.breakup.takes(w.parent);
 
   // sameGroups says whether the projects list the groups the stack read last named: when they do not
   // (a group discovered or dropped since), that read no longer decides whether the tab is offered.
@@ -111,10 +123,12 @@
     const st = stackOf(parent);
     if (st.ask) return st.ask;
     if (!force && st.data && Date.now() - st.at < STACK_FRESH) { loadDetails(st.data); return Promise.resolve(st.data); }
+    st.asked = Date.now();
     st.ask = request('stacks?' + new URLSearchParams({ ws: parent })).then(r => {
       st.ask = null;
       st.at = Date.now();
-      if (r.ok && r.json) { st.data = r.json; st.err = ''; } else if (r.status === 404) { st.data = null; st.err = ''; } else st.err = r.status === 503 ? `the stack routes are off here: ${said(r)}` : said(r);
+      st.from = st.asked; // when the read in hand was asked
+      if (r.ok && r.json) { st.data = r.json; st.err = ''; if (r.json.checkJob) followCheck(parent, r.json.checkJob); } else if (r.status === 404) { st.data = null; st.err = ''; } else st.err = r.status === 503 ? `the stack routes are off here: ${said(r)}` : said(r);
       follow();
       if (shown() && here() && here().parent === parent) { render(); if (st.data) loadDetails(st.data, force); }
       return st.data;
@@ -162,72 +176,460 @@
     if (!now && shown()) CB.rp.hide();
   }
 
-  // render draws the tab for the workspace shown: its head, the ticket's space and a card per group.
+  // ---- the pane (D39, D42): head, the groups bar, the chain as rows on one rail
+
+  const P = paneutil;
+  const SPACE_ROW = '@space';   // the row of the ticket's own space
+  let pick = undefined;         // the row open in place: undefined the one you are on, null none, else its id
+  let lastGood = 0;             // when the stack shown was read
+
+  let wantFocus = false;        // the pushed view takes the focus as it is drawn
+  const rowId = w => (w.group ? w.group : SPACE_ROW);
+  const openRow = w => (pick === undefined ? rowId(w) : pick);
+  // pa-scale (D43): the pane's tier from its own size (CB.pane.scale). Short and wide, a group's
+  // detail is a column beside the rail and its checks the context; narrow and medium, a group's row
+  // pushes its detail in the pane's place under a back line.
+  const scaler = CB.pane.scale ? CB.pane.scale(pane, () => { if (shown()) render(); }) : null;
+  const tier = () => (scaler ? scaler.tier() : 'narrow');
+  const cols = () => P.colsAt(tier());
+  // pushedId is the group whose detail is pushed (narrow, medium): one picked by hand, never the one
+  // the pane opens on, which is only marked.
+  const pushedId = () => (!cols() && pick && pick !== SPACE_ROW ? pick : '');
+  const root = () => $('.pa.sk', pane);
+
+  // render draws the pane for the workspace shown. A first read shows the skeleton; a read that
+  // failed keeps what was read, under the error; a workspace without a stack teaches Break up changes.
+  let skTimer = 0;
   function render() {
     if (!pane) return;
     const w = here(), st = w ? stackOf(w.parent) : null, data = st && st.data;
-    if (!w || (!data && !st.ask && !st.err)) { pane.innerHTML = '<div class="sk-empty">This workspace has no stack.</div>'; return; }
-    if (!data) {
-      pane.innerHTML = headHTML(w, null, !!st.ask) + (st.err ? `<div class="sk-note sk-err">Cannot read the stack: ${h(st.err)}</div>` : `<div class="sk-empty">${SPIN}Reading the stack…</div>`);
-      return;
+    // the row picked stays picked across every redraw and refresh, until its group is gone
+    if (data && pick && pick !== SPACE_ROW && !list(data.groups).some(g => g.id === pick)) pick = undefined;
+    const scroll = $('.tp-body', pane), top = scroll ? scroll.scrollTop : 0;
+    const focused = document.activeElement && pane.contains(document.activeElement) ? document.activeElement.closest('.pa-row') : null, focusId = focused ? focused.dataset.id : null;
+    const inView = !!(document.activeElement && pane.contains(document.activeElement) && document.activeElement.closest('.pa-view'));
+    const failed = !st || !st.err ? '' : P.unreached({ message: st.err }) ? P.unreachable({ stale: !!data }).replace('data-pa="retry"', 'data-pa="refresh"') : P.err({ title: 'Cannot read the stack', why: st.err, actions: P.btn('Try again', { act: 'refresh' }) });
+    let html;
+    if (!w || (!data && !st.ask && !st.err)) html = emptyHTML(w);
+    else if (!data) {
+      // a first read's skeleton shows after LOADING_AFTER, so a fast answer never flashes it
+      const waited = !!failed || Date.now() - (st.asked || 0) >= P.LOADING_AFTER;
+      if (!waited) { clearTimeout(skTimer); skTimer = setTimeout(() => { if (shown()) render(); }, P.LOADING_AFTER); }
+      html = `<div class="tp-body">${failed || (waited ? P.skeleton(4) : '')}</div>`;
     }
-    const groups = list(data.groups), states = groups.map(g => U.groupState(g, details)), chain = U.chainOf(groups);
-    const notes = [data.error ? `<span class="sk-err">GitHub: ${h(data.error)}</span>` : '', data.github === false ? '<span>GitHub is off: PRs are not read</span>' : '', st.err ? `<span class="sk-err">${h(st.err)}</span>` : ''].filter(Boolean);
+    else html = stackHTML(w, st, data, failed);
+    const pushed = data ? pushedHTML(w, data) : '';
+    paint(`<div class="tp pa sk" data-mo=""${pushed ? ' data-pa-view="1"' : ''}>${html}${pushed}</div>`, w ? w.parent : '');
+    CB.pane.busy(root(), !!(st && data && (st.ask || detailsBusy)));
+    if (pushed && (!document.activeElement || document.activeElement === document.body || !pane.contains(document.activeElement))) { const v = $('.pa-view', pane); if (v && (wantFocus || inView)) v.focus({ preventScroll: true }); }
+    wantFocus = false;
+    const now = $('.tp-body', pane);
+    if (now) now.scrollTop = top;
+    if (focusId != null) { const again = pane.querySelector(`.pa-row[data-id="${CSS.escape(focusId)}"] .tp-cr`); if (again) again.focus({ preventScroll: true }); }
+  }
+
+  // paint puts the pane's markup in (MO-flows-8). The stack drawn again for the same workspace moves
+  // in place: a row that stays is the same element, its state's glyph cross-fading and its words
+  // fading when they change; a row split off leaves as a ghost and a new one comes in, the others
+  // sliding (CB.motion.list); the detail and its checks ease to their new height, a newly picked
+  // group's facts fading in; a pushed detail comes in over the list. Any other draw only changes.
+  let painted = '';
+  const nodeOf = html => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+  function paint(html, space) {
+    const old = pane.firstElementChild, M = CB.motion && !CB.motion.reduced() && old && painted === space ? CB.motion : null;
+    painted = space;
+    if (old && old.outerHTML === html) return;
+    const next = M && nodeOf(html), chain0 = old && $('.sk-chain', old), chain1 = next && $('.sk-chain', next);
+    const view0 = old && $('.pa-view', old), view1 = next && $('.pa-view', next);
+    if (!M || !chain0 || !chain1 || !!view0 !== !!view1 && !view1) { pane.innerHTML = html; return; }
+    if (!view0 && view1) { pane.replaceChildren(next); M.enter($('.pa-view', next), { grow: false, dy: 0 }); return; }
+    if (view0 && view1) { pushedAgain(view0, view1, next, M); return; }
+    for (const a of ['data-pa-view']) if (next.hasAttribute(a)) old.setAttribute(a, next.getAttribute(a)); else old.removeAttribute(a);
+    patchHead($('.tp-head', old), $('.tp-head', next), M);
+    const ghost = c => c.classList.contains('mo-ghost'), markup = els => els.map(c => c.outerHTML).join('');
+    const vis0 = $('.pa-vis', old), vis1 = $('.pa-vis', next), visSame = !vis0 || !vis1 || markup([...vis0.children].filter(c => !ghost(c))) === vis1.innerHTML;
+    const list0 = $('.pa-list', old), list1 = $('.pa-list', next);
+    const lead0 = [...list0.children].filter(c => c !== chain0 && !ghost(c)), lead1 = [...list1.children].filter(c => c !== chain1), leadSame = markup(lead0) === markup(lead1);
+    const had = new Map([...chain0.children].filter(c => !ghost(c)).map(c => [c.dataset.id, c]));
+    const rows = [...chain1.children].map(r => { const o = had.get(r.dataset.id); if (!o) return r; patchRow(o, r, M); return o; });
+    const live = [...chain0.children].filter(c => !ghost(c)), same = live.length === rows.length && live.every((c, i) => c === rows[i]);
+    // the rail moves on the screen: rows kept slide to where the tally, the notes and the rows above
+    // put them, new ones come in, gone ones leave as ghosts. Nothing changed there moves nothing, so
+    // the ghosts and slides still going run on.
+    if (!leadSame && visSame && same) patchLead(list0, chain0, lead0, lead1, M);
+    else if (!visSame || !leadSame || !same) {
+      M.move(old, () => {
+        if (!visSame) patchVis(vis0, vis1, M);
+        if (!leadSame) { lead0.forEach(c => c.remove()); for (const c of lead1) { if (c.classList.contains('sk-tnote')) list0.append(c); else list0.insertBefore(c, chain0); } }
+        if (!same) chain0.replaceChildren(...rows, ...[...chain0.children].filter(ghost));
+      }, c => c.dataset.id || 'tnote', { selector: '.sk-chain > .pa-row, .sk-tnote' });
+      if (!leadSame) for (const c of lead1) if (!c.classList.contains('sk-tnote')) M.enter(c, { grow: false, dy: 0 });
+    }
+    for (const sel of ['.pa-detail', '.pa-ctx']) {
+      const a = $(sel, old), b = $(sel, next);
+      if (!a || !b || a.outerHTML === b.outerHTML) continue;
+      const picked = a.dataset.id !== b.dataset.id;
+      M.resize(a, () => { a.innerHTML = b.innerHTML; if (b.dataset.id) a.dataset.id = b.dataset.id; else delete a.dataset.id; }, { also: [] });
+      if (picked) for (const c of a.children) M.enter(c, { grow: false, dy: 0 });
+    }
+  }
+  // patchHead changes the head's words in place, each fading while it eases to its width (the
+  // groups chip, the stack's state, its age); a head of another shape takes the new one at once
+  function patchHead(a, b, M) {
+    if (!a || !b || a.outerHTML === b.outerHTML) return;
+    const ka = [...a.children], kb = [...b.children];
+    const leaf = (c0, c1) => !c0.children.length && !c1.children.length;
+    if (ka.length !== kb.length || ka.some((c, i) => c.tagName !== kb[i].tagName || !leaf(c, kb[i]) && c.outerHTML !== kb[i].outerHTML)) { a.replaceWith(b); return; }
+    kb.forEach((c1, i) => {
+      const c0 = ka[i];
+      if (!leaf(c0, c1)) return;
+      for (const n of c1.getAttributeNames()) c0.setAttribute(n, c1.getAttribute(n));
+      for (const n of c0.getAttributeNames()) if (!c1.hasAttribute(n) && n !== 'data-mo' && n !== 'style') c0.removeAttribute(n);
+      if (c0.textContent !== c1.textContent) { c0.setAttribute('data-mo', ''); M.text(c0, c1.textContent); }
+    });
+  }
+  // pushedAgain draws the pushed detail again (narrow, medium): the same group's facts that changed
+  // fade in, the view staying the same element (it keeps the keyboard); another group's (J / K) fade
+  // in whole. The list under it takes the new draw at once: it is not shown.
+  function pushedAgain(view0, view1, next, M) {
+    if (view0.dataset.id !== view1.dataset.id) { pane.replaceChildren(next); M.enter($('.sk-pushed', view1), { grow: false, dy: 0 }); return; }
+    const b0 = $('.sk-pushed', view0), b1 = $('.sk-pushed', view1), c0 = $('.pa-crumb', view0), c1 = $('.pa-crumb', view1);
+    if (c0 && c1 && c0.outerHTML !== c1.outerHTML) c0.replaceWith(c1);
+    if (b0 && b1 && b0.innerHTML !== b1.innerHTML) {
+      const k0 = [...b0.children], k1 = [...b1.children];
+      if (k0.length !== k1.length) { b0.replaceChildren(...k1); M.enter(b0, { grow: false, dy: 0 }); }
+      else k1.forEach((c, i) => { if (k0[i].outerHTML !== c.outerHTML) { k0[i].replaceWith(c); M.enter(c, { grow: false, dy: 0 }); } });
+    }
+    const old = view0.parentElement;
+    [...old.children].filter(c => c !== view0).forEach(c => c.remove());
+    old.prepend(...[...next.children].filter(c => c !== view1));
+  }
+  // patchLead changes what is over the rail alone (a read's error, a note): one that comes opens its
+  // height and fades in, one that goes closes its height as a ghost, the rows sliding with them; one
+  // of the same kind that stays is the same element, easing to the height of its new words
+  function patchLead(list0, chain0, lead0, lead1, M) {
+    const pool = lead0.slice(), kept = lead1.map(c => { const i = pool.findIndex(o => o.className === c.className); return i < 0 ? null : pool.splice(i, 1)[0]; });
+    for (const o of pool) M.leave(o, null, { dy: 0 });
+    lead1.forEach((c, i) => {
+      const o = kept[i], el = o || c;
+      if (o && o.outerHTML !== c.outerHTML) M.resize(o, () => { for (const a of c.getAttributeNames()) o.setAttribute(a, c.getAttribute(a)); o.innerHTML = c.innerHTML; });
+      if (c.classList.contains('sk-tnote')) list0.append(el); else list0.insertBefore(el, chain0);
+      if (!o) M.enter(el, { dy: 0 });
+    });
+  }
+  // patchVis puts the tally in: one that comes fades in, one that goes fades out as a still copy
+  function patchVis(a, b, M) {
+    const had = [...a.children].find(c => !c.classList.contains('mo-ghost')), now = b.firstElementChild;
+    if (had && !now) M.dismiss(had, { dy: 0, drop: [] });
+    [...a.children].filter(c => !c.classList.contains('mo-ghost')).forEach(c => c.remove());
+    a.append(...b.children);
+    if (now && !had) M.enter(now, { grow: false, dy: 0 });
+  }
+  // patchRow makes a kept row look as the new one: its class and state, its glyph cross-fading, its
+  // words fading; a row of another shape takes the new one's content at once
+  function patchRow(o, r, M) {
+    if (o.outerHTML === r.outerHTML) return;
+    for (const a of ['class', 'data-st', 'data-open']) if (r.hasAttribute(a)) o.setAttribute(a, r.getAttribute(a)); else o.removeAttribute(a);
+    const b0 = o.querySelector(':scope > .tp-cr'), b1 = r.querySelector(':scope > .tp-cr');
+    const kids = el => [...el.children].filter(c => !c.classList.contains('mo-copy')), shape = el => kids(el).map(c => c.className).join('|');
+    if (!b0 || !b1 || shape(b0) !== shape(b1) || o.children.length !== r.children.length) { o.innerHTML = r.innerHTML; return; }
+    for (const a of ['title', 'aria-expanded']) if (b1.hasAttribute(a)) b0.setAttribute(a, b1.getAttribute(a)); else b0.removeAttribute(a);
+    const was = kids(b0);
+    kids(b1).forEach((c1, i) => {
+      const c0 = was[i];
+      if (c0.outerHTML === c1.outerHTML) return;
+      if (c1.classList.contains('pa-g')) { M.dismiss(c0, { dy: 0, drop: [] }); c0.replaceWith(c1); M.enter(c1, { grow: false, dy: 0 }); return; }
+      // the words' tone goes with them: an attribute the new row has not is taken off
+      for (const a of c0.getAttributeNames()) if (!c1.hasAttribute(a) && a !== 'data-mo' && a !== 'style') c0.removeAttribute(a);
+      for (const a of c1.getAttributeNames()) c0.setAttribute(a, c1.getAttribute(a));
+      if (c0.innerHTML === c1.innerHTML) return;
+      if (c1.children.length || c0.children.length) { c0.innerHTML = c1.innerHTML; return; }
+      c0.setAttribute('data-mo', '');
+      M.text(c0, c1.textContent);
+    });
+  }
+
+  // emptyHTML teaches how a stack comes: Break up changes, offered where it takes the workspace.
+  function emptyHTML(w) {
+    const can = canBreakUp(w), prs = prsOf(w);
+    // a change that already has PRs is one piece for good: say so, teach nothing that cannot be done
+    if (prs.length) {
+      const merged = prs.every(p => p.merged || /^merged$/i.test(String(p.state || '')));
+      return `<div class="tp-body">${P.empty({ title: `One piece, ${merged ? 'merged' : 'in review'}`, rows: [
+        { icon: 'commit', text: `This ticket went up as ${prs.length === 1 ? 'one PR' : prs.length + ' PRs, one per repo'}, with no groups` },
+        { icon: 'arrow', text: 'A change is broken into groups before its first PR' },
+      ] })}</div>`;
+    }
+    return `<div class="tp-body">${P.empty({ title: 'One piece so far', rows: [
+      { icon: 'commit', text: 'Break up changes splits this ticket into groups' },
+      { icon: 'arrow', text: 'Each group gets its own branch and PR' },
+      { icon: 'down', text: 'Groups stack: a PR builds on the one below' },
+    ], action: can ? P.btn('Break up changes…', { act: 'breakup' }) : '', foot: 'Worth it when a change is too big to review in one sitting.' })}</div>`;
+  }
+
+  function stackHTML(w, st, data, failed) {
+    const groups = list(data.groups), rows = groups.map(g => U.rowState(g, details)), chain = U.chainOf(groups), hs = U.headState(groups, details);
+    if (!st.err) lastGood = st.at;
+    const head = P.head({ key: data.key || w.key, chip: `${groups.length} group${groups.length === 1 ? '' : 's'}`, status: hs.status, tone: hs.tone,
+      right: P.age(lastGood ? P.when(lastGood) : '', { stale: !!st.err, tip: lastGood ? P.whenTip(lastGood) : '' }) });
+    const notes = [data.error ? P.note(`GitHub: ${h(data.error)}`) : '', data.github === false ? P.note('GitHub is off: PRs are not read') : ''];
     const errs = [...new Set(groups.flatMap(g => list(g.prs)).map(p => details.get(p.url)).filter(d => d && d.error).map(d => d.error))];
-    if (errs.length) notes.push(`<span class="sk-err">PR details: ${h(errs[0])}</span>`);
-    const scroll = $('.sk-list', pane), top = scroll ? scroll.scrollTop : 0, focused = document.activeElement && pane.contains(document.activeElement) ? document.activeElement.closest('[data-group]') : null;
-    pane.innerHTML = headHTML(w, U.summaryText(states), !!st.ask || detailsBusy) +
-      (notes.length ? `<div class="sk-note">${notes.join('')}</div>` : '') +
-      `<div class="sk-list" role="list">${parentHTML(w, data)}${groups.map((g, i) => cardHTML(w, data, g, states[i], chain[i])).join('')}</div>`;
-    const list2 = $('.sk-list', pane);
-    if (list2) list2.scrollTop = top;
-    if (focused) { const again = pane.querySelector(`[data-group="${CSS.escape(focused.dataset.group)}"]`); if (again) again.focus({ preventScroll: true }); }
+    if (errs.length) notes.push(P.note(`PR details: ${h(errs[0])}`));
+    const wide = cols(), at = wide && pick == null ? rowId(w) : openRow(w), picked = wide ? groups.find(g => g.id === at) : null, pi = picked ? groups.indexOf(picked) : -1;
+    // a stack with no PR at all says so once, in the head: no bar of nothing, no word per row
+    const tally = groups.some(g => list(g.prs).length) ? P.tally(U.tallyParts(rows)) : '';
+    return head + `<div class="pa-body"><div class="pa-scale"><div class="pa-vis">${tally}</div>`
+      + `<div class="pa-list tp-body">${checkStripHTML(w, data)}${failed}${notes.join('')}<div class="sk-chain" role="list" data-mo="">${spaceRowHTML(w, data, at === SPACE_ROW)}`
+      + groups.map((g, i) => groupRowHTML(w, data, g, rows[i], chain[i], at === g.id)).join('')
+      + '</div><p class="tnote sk-tnote">Click a group to show it: the workspace, its changes and its PRs follow.</p></div>'
+      + `<div class="pa-detail sk-detail" tabindex="-1"${picked ? ` data-id="${h(picked.id)}"` : ''}>${picked ? P.sectionHead(`${picked.id} · ${U.titleOf(picked)}`) + detailHTML(w, data, picked, chain[pi]) : ''}</div>`
+      + `<div class="pa-ctx sk-ctx">${picked ? ctxHTML(picked) : ''}</div></div></div>`;
   }
 
-  function headHTML(w, summary, busy) {
-    return `<div class="sk-head"><span class="sk-title">Stacks</span><span class="sk-sum">${h(summary || '')}</span>` +
-      (CB.breakup && CB.breakup.takes(w.parent) ? `<button class="tbtn sk-breakup" data-act="breakup" title="Split the ticket's own space's changes into more pieces of the stack">Break Up…</button>` : '') +
-      `<button class="icon-btn sk-refresh" data-act="refresh" title="Read the stack and its PRs again"${busy ? ' disabled' : ''}>${busy ? SPIN : ICON.refresh}</button></div>`;
+  /* TEMP until f22rounds: pa-drill. The pushed detail of a group, narrow and medium: the same DOM as
+     CB.pane.stack's view (.pa-view under [data-pa-view]) with paneutil.crumb's back line, drawn from
+     the pane's own state so a redraw keeps it. */
+  function pushedHTML(w, data) {
+    const id = pushedId(), groups = list(data.groups), i = groups.findIndex(g => g.id === id);
+    if (i < 0) return '';
+    const g = groups[i];
+    return `<div class="pa-view sk-view" tabindex="-1" data-id="${h(g.id)}">${P.crumb({ back: 'Groups', name: `${g.id} · ${U.titleOf(g)}`, pos: `${i + 1} of ${groups.length}` })}`
+      + `<div class="tp-body sk-pushed">${detailHTML(w, data, g, U.chainOf(groups)[i])}${ctxHTML(g)}</div></div>`;
   }
 
-  // parentHTML is the ticket's own space, first in the list, which a click shows again.
-  function parentHTML(w, data) {
-    const on = !w.group;
-    return `<div class="sk-parent${on ? ' active' : ''}" role="listitem" tabindex="0" data-group="" title="${h(tilde(data.parent))}${on ? '\nShown' : '\nShow the ticket\'s own space'}">` +
-      `${ICON.home}<span class="sk-id">${h(data.key)}</span><span class="sk-name">ticket's space</span>${on ? '<span class="sk-here">shown</span>' : ''}</div>`;
+  // ctxHTML is a group's checks, the context of its detail: each PR's CI in words and the checks
+  // failing, by name; '' with no PR read.
+  function ctxHTML(g) {
+    const lines = list(g.prs).map(p => ({ p, d: details.get(p.url) })).filter(x => x.d && x.d.row).map(({ p, d }) => {
+      const ci = prsutil.prFacts(d.row).ci, st = ci.key === 'green' ? 'ok' : ci.key === 'red' ? 'fail' : ci.key === 'running' ? 'run' : 'open';
+      return P.kv(h(`${p.repo}#${p.number}`), P.ck(st, ci.text || 'No checks') + ci.failing.map(c => ' ' + P.ck('fail', c.name)).join(''));
+    });
+    return lines.length ? P.sectionHead('Checks', lines.length) + lines.join('') : '';
   }
 
-  // cardHTML is a group's card: id, name and state; the group it chains on; its branch; its PR chips;
-  // its local facts; its actions.
-  function cardHTML(w, data, g, state, link) {
-    const active = w.group === g.id, chips = U.prChips(g, details), f = U.localFacts(g);
-    const facts = [
-      f.dirty ? '<span class="sk-dirty" title="Changes not committed">★</span>' : '',
-      f.ahead ? `<span title="Commits not pushed">↑${f.ahead}</span>` : '',
-      f.behind ? `<span title="Commits on the remote branch not pulled">↓${f.behind}</span>` : '',
-      f.age ? `<span title="${h(new Date(f.at).toLocaleString())}">${h(f.age)}</span>` : '',
-    ].filter(Boolean).join('');
-    const repos = list(g.repos).map(r => r.repo).filter(Boolean);
-    const base = U.baseChip(g, link), on = base ? `<span class="sk-on" title="${h(base.title)}">${h(base.text)}</span>` : '';
-    const hint = g.keyHint ? `<span class="sk-hint" title="The branch names another ticket">${h(g.keyHint)}</span>` : '';
-    const prs = chips.length ? chips.map(c => `<a class="sk-pr pr-st" data-st="${h(c.tone)}" href="${h(c.url)}" target="_blank" rel="noopener noreferrer" title="${h(c.title)}">${c.ci ? `<span class="ci-dot" data-ci="${h(c.ci)}"></span>` : ''}${h(c.text)}</a>`).join('')
-      : `<span class="sk-dim">${h(repos.join(', ') || 'no repos')}</span>`;
-    const acts = [
-      active ? '' : `<button class="tbtn" data-act="switch" title="Show this group in the workspace">Switch</button>`,
-      chips.length ? `<button class="tbtn" data-act="prs" title="Show this group and its PRs tab">Open PRs</button>` : '',
-      g.branch ? `<button class="tbtn" data-act="copy" title="Copy ${h(g.branch)}">${ICON.copy}Copy branch</button>` : '',
-      `<button class="tbtn" data-act="split" title="Move this group's worktrees into a workspace and ticket of their own">Split Off…</button>`,
-    ].join('');
-    return `<div class="sk-card${active ? ' active' : ''}${link.after ? ' after' : ''}" role="listitem" tabindex="0" data-group="${h(g.id)}" style="--sk-indent:${link.indent}" title="${h(tilde(g.path))}">` +
-      `<div class="sk-top"><span class="sk-id">${h(g.id)}</span><span class="sk-name">${h(g.name || g.id)}</span>${hint}${on}<span class="sk-state" data-tone="${h(state.tone)}">${h(state.label)}</span></div>` +
-      (g.branch ? `<div class="sk-branch" title="${h(g.branch)}">${h(g.branch)}</div>` : '<div class="sk-branch sk-dim">its repos are on different branches</div>') +
-      `<div class="sk-prs">${prs}${facts ? `<span class="sk-facts">${facts}</span>` : ''}</div>` +
-      `<div class="sk-acts">${acts}</div></div>`;
+  // spaceRowHTML is the ticket's own space, first on the rail.
+  function spaceRowHTML(w, data, open) {
+    const on = !w.group, base = (list(data.groups).flatMap(g => list(g.prs)).find(p => p && p.base && !list(data.groups).some(g => g.branch === p.base)) || {}).base || 'main';
+    const detail = P.kv('Folder', h(tilde(data.parent)), { mono: true })
+      + `<div class="tp-btns">${on ? '' : P.btn('Show', { act: 'switch', key: '↵' })}${canBreakUp(w) ? P.btn('Break up changes…', { act: 'breakup' }) : ''}</div>`;
+    return P.row({ id: SPACE_ROW, st: 'none', glyph: `<i class="pa-g sk-home" data-st="none">${ICON.home}</i>`, text: 'The ticket\'s space', ev: `<span class="sk-mono">${h(on ? `here · ${base}` : base)}</span>`,
+      open, detail, cls: `sk-row${on ? ' sk-here' : ''}`, tip: tilde(data.parent) });
+  }
+
+  // groupRowHTML is a group's row: its state's glyph, its id and name, its PR and state in words
+  // ("here" first on the group shown); open, its branch, what it builds on, its local state, its PRs,
+  // its size and its actions.
+  function groupRowHTML(w, data, g, r, link, open) {
+    const on = w.group === g.id, c = list(g.prs).length ? null : checkFor(w, g);
+    let st = r.st, ev = h(U.evText(g, details, { here: on })), evTone = r.kind === 'run' ? 'run' : r.kind === 'fail' ? 'fail' : r.st === 'you' ? 'you' : '';
+    // a group with no PR yet carries its build check's result: a pass in the ordinary grey with a
+    // tick (passing is no news), a failure the app's failing red, the rest quiet words
+    if (c) {
+      const fails = c.state === 'fail' && !c.stale, passes = c.state === 'pass' && !c.stale, running = c.repos.find(x => x.state === 'run' && x.since);
+      st = fails ? 'fail' : st;
+      evTone = fails ? 'fail' : '';
+      ev = `${on ? 'here · ' : ''}${passes ? P.ic('check', 11, 'sk-builds') : ''}${h(U.checkWords(c))}${running ? ` · <span class="sk-since" data-since="${running.since}">${wtutil.elapsed(Date.now() - running.since)}</span>` : ''}`;
+    }
+    return P.row({ id: g.id, st, label: g.id, text: U.titleOf(g), ev, evTone,
+      cls: `sk-row${on ? ' sk-here' : ''}${open ? ' sel' : ''}`, tip: [U.titleOf(g), g.branch, tilde(g.path)].filter(Boolean).join('\n') });
+  }
+
+  // detailHTML is a group's facts: its branch, what it builds on, its local state, its PRs, its size
+  // and its actions. The stack's data names no files, so none are listed.
+  function detailHTML(w, data, g, link) {
+    const on = w.group === g.id, prs = U.prWords(g, details), size = U.sizeOf(g, details), c = checkFor(w, g);
+    const failing = !!c && !c.live && !c.stale && c.state === 'fail', redo = !!c && !c.live && (c.stale || c.state !== 'pass');
+    const out = c && c.repos.find(x => x.output && (x.state === 'fail' || x.state === 'base')) || (c && c.repos.find(x => x.output));
+    return (g.branch ? P.kv('Branch', h(g.branch), { mono: true, action: P.iconBtn('copy', { act: 'copy', tip: `Copy ${g.branch}`, size: 12 }) }) : P.kv('Branch', 'its repos are on different branches'))
+      + P.kv('Based on', h(U.basedOn(g, link, data.groups)))
+      + (g.keyHint ? P.kv('Ticket', `${h(g.keyHint)} <span class="pa-q">named by the branch</span>`) : '')
+      + P.kv('Local', h(U.localWords(g)))
+      + prs.map((p, i) => P.kv(i ? '' : 'PR', h(p.text), { action: `<a class="pa-ib" href="${h(p.url)}" target="_blank" rel="noopener noreferrer" title="Open on GitHub" aria-label="Open on GitHub">${P.ic('ext', 12)}</a>` })).join('')
+      + (size.known ? P.kv('Size', P.diff(size.added, size.removed, { width: 46 })) : '')
+      + checkHTML(w, data, g)
+      + (redo ? `<div class="tp-btns sk-check-btns">${failing ? P.btn('Move a change…', { act: 'check-move', disabled: true, tip: 'Coming soon: opens Break up changes on the plan these groups were made from, to move a change and replace them' }) : ''}`
+        + `${out ? P.btn('Open output', { act: 'check-out', tip: `The command, its exit and its whole output, of ${out.repo}` }) : ''}${P.btn('Re-run', { act: 'check-rerun', tip: 'Check that this group builds again' })}${on ? '' : P.btn('Show', { act: 'switch', key: '↵' })}</div>` : '')
+      + `<div class="tp-btns">${on || redo ? '' : P.btn('Show', { act: 'switch', key: '↵' })}${prs.length ? P.btn('Open PRs', { act: 'prs' }) : ''}${P.btn('Split off…', { act: 'split' })}</div>`;
+  }
+
+  // ---- the build check (stackcheck.go): after Create, Workbench checks that each new group builds,
+  // as a job whose steps stream as the suggestion's do (GET /api/stacks/check/events); its progress is
+  // the one-line strip Break Up's suggestion has, at the top of the list, and each group's row and
+  // detail carry its own result. Stop posts the cancel; Re-run checks a group again; Open output
+  // shows a result's whole output. A result reads "builds", never "works".
+
+  const runs = new Map();      // parent path → the check followed: {job, parent, mode, units, state, t0, t1, ms, ctrl, dropped, seen}
+  const stripOpen = new Map(); // parent path → whether the strip shows its steps
+  const CHECK_GIVE_UP = 5;
+  // WAIT is the strip's loading indicator: Break Up's, its one place
+  const wait = () => (CB.breakup && CB.breakup.wait) || '';
+
+  // liveRun is the check whose results stand for parent's stack: the one running, or the one just
+  // over until the stack is read again with the results it kept.
+  const liveRun = parent => { const run = runs.get(parent); return run && (run.state === 'running' || (stackOf(parent).from || 0) < run.t1) ? run : null; };
+  // checkFor is a group's results: the check's that stands for a group it checks, else those kept.
+  const checkFor = (w, g) => U.checkOf(g, w ? liveRun(w.parent) : null);
+
+  // checkHTML is a group's results in its detail: a line per repo, the error lines of one that does
+  // not build, the hint (only ever which groups pass) and the files a command left behind.
+  function checkHTML(w, data, g) {
+    const c = checkFor(w, g);
+    if (!c) return '';
+    const groups = list(data.groups), hint = c.live ? '' : U.checkHint(groups, groups.indexOf(g), x => checkFor(w, x));
+    return (c.stale ? P.kv('Build', 'checked before the last commit') : '')
+      + c.repos.map((r, i) => P.kv(i || c.stale ? '' : 'Build', h(U.checkLine(r)))).join('')
+      + c.repos.filter(r => (r.state === 'fail' || r.state === 'base') && r.tail).map(r => `<pre class="sk-check-out" aria-label="${h(r.repo)}: the command's last lines">${h(r.tail)}</pre>`).join('')
+      + (hint ? `<div class="sk-check-hint">${h(hint)}</div>` : '')
+      + c.repos.filter(r => list(r.left).length).map(r => P.kv('Left behind', h(`${r.repo}: ${r.left.join(', ')}`))).join('');
+  }
+
+  // checkStripHTML is the strip: running, "Checking that each group builds · G13 web" with Stop;
+  // over, how the stack's groups stand, the last run's results over those kept ("All 3 groups build ·
+  // 1m 48s", "1 of 3 groups does not build"); open, a line per group and repo. '' with no result.
+  function checkStripHTML(w, data) {
+    const run = runs.get(w.parent), now = liveRun(w.parent), groups = list(data.groups), live = !!run && run.state === 'running';
+    // the run's groups while it stands, else every group's results kept, one checked before its last
+    // commit as one stale step
+    const kept = g => { const rs = list(g.check && g.check.repos); return !rs.length ? [] : g.check.stale ? [{ group: g.id, repo: rs.map(r => r.repo).join(', '), state: 'stale' }] : rs.map(r => ({ ...r, group: g.id })); };
+    const units = now ? now.units : groups.flatMap(kept);
+    if (!units.length && !live) return '';
+    const ids = [...new Set(units.map(u => u.group))];
+    const stale = units.some(u => u.state === 'stale'), stateOf = id => { const us = units.filter(u => u.group === id); return us.some(u => u.state === 'stale') ? 'stale' : U.checkState(us); };
+    const sum = U.checkSummary(ids.map(stateOf), { ms: run && !live && !stale ? run.ms : 0, stopped: !!run && run.state === 'stopped' && !stale });
+    const at = units.filter(u => u.state === 'run').map(u => `${u.group} ${u.repo}`);
+    const line = live ? ['Checking that each group builds', ...(at.length ? [at.join(', ')] : [])].join(' · ') : run && run.state === 'lost' ? 'Lost touch with the build check: read the stack again for its results' : sum.line;
+    const state = live ? 'running' : sum.failing ? 'failed' : 'done', open = !!stripOpen.get(w.parent);
+    const icon = live ? wait() : sum.failing ? ICON.bang : !run || run.state === 'done' ? (units.every(u => u.state === 'pass') ? ICON.tick : '') : '';
+    const steps = units.map(u => {
+      const st = { run: 'now', pass: 'done', fail: 'failed', wait: 'todo' }[u.state] || 'stopped';
+      return `<li class="bk-step" data-st="${st}"><span class="bk-step-mark" aria-hidden="true">${{ now: wait(), done: ICON.tick, failed: ICON.bang }[st] || ''}</span><span>${h(`${u.group} ${u.repo} · ${U.repoWords(u)}`)}</span></li>`;
+    }).join('');
+    return `<div class="bk-prog sk-check" data-state="${state}"><div class="bk-prog-line">`
+      + `<button type="button" class="bk-prog-toggle" data-pa="check-fold" aria-expanded="${open}" aria-controls="skCheckBody" title="${open ? 'Hide' : 'Show'} each group's check">`
+      + `<span class="bk-prog-icon" aria-hidden="true">${icon}</span><span class="bk-prog-now" aria-live="polite">${h(line)}</span>`
+      + `<span class="bk-prog-time">${live ? wtutil.elapsed(Date.now() - run.t0) : ''}</span><span class="bk-prog-chev" aria-hidden="true">${ICON.down}</span></button>`
+      + `${live ? '<button type="button" class="bk-prog-stop" data-pa="check-stop" title="Stop the check: the results so far stay">Stop</button>' : ''}</div>`
+      + `<div class="bk-prog-body" id="skCheckBody"${open ? '' : ' hidden'}><ol class="bk-prog-steps">${steps}</ol></div></div>`;
+  }
+
+  // followCheck follows the check job of parent's stack, once; the one followed before is dropped.
+  function followCheck(parent, job) {
+    const was = runs.get(parent);
+    if (was && was.job === job) return;
+    if (was) dropRun(was);
+    const run = { job, parent, mode: '', units: [], state: 'running', t0: Date.now(), t1: 0, ms: 0, ctrl: null, dropped: false, seen: 0 };
+    runs.set(parent, run);
+    tick();
+    readRun(run);
+  }
+
+  function dropRun(run) {
+    run.dropped = true;
+    if (run.ctrl) run.ctrl.abort();
+  }
+
+  // readRun reads a check's events until done, as Break Up reads a suggestion's: the server replays a
+  // job's events to every reader, so after a dropped connection it reads from the start again and
+  // skips what it handled; a job the server no longer knows ends lost.
+  async function readRun(run) {
+    let attempts = 0;
+    while (run.state === 'running' && !run.dropped) {
+      const ctrl = run.ctrl = new AbortController();
+      let res = null;
+      try { res = await fetch('/api/stacks/check/events?' + new URLSearchParams({ job: run.job }), { signal: ctrl.signal, cache: 'no-store', headers: { Accept: 'text/event-stream' } }); } catch { /* down, or dropped */ }
+      if (run.dropped) return;
+      if (res && res.status === 401) { location.href = '/login.html' + location.hash; return; }
+      if (res && (res.status === 404 || res.status === 204)) { endRun(run, 'lost', 0); return; }
+      if (res && res.ok && res.body) {
+        const feed = wtutil.sseParser(), fresh = wtutil.replayFilter(run), reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        try {
+          while (run.state === 'running' && !run.dropped) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            for (const msg of feed(value)) {
+              if (!fresh()) continue;
+              attempts = 0;
+              const ev = wtutil.parseEvent(msg);
+              if (ev) heardRun(run, ev);
+            }
+          }
+        } catch { /* dropped or aborted */ }
+        if (run.state !== 'running') ctrl.abort();
+      }
+      if (run.state !== 'running' || run.dropped) return;
+      if (attempts >= CHECK_GIVE_UP) { endRun(run, 'lost', 0); return; }
+      await new Promise(r => setTimeout(r, dashutil.backoff(attempts++)));
+    }
+  }
+
+  // heardRun takes one of the check's events: the plan (its groups and repos), a step (a command
+  // starts or ends), or done.
+  function heardRun(run, ev) {
+    const d = ev.data || {};
+    if (ev.type === 'plan') {
+      run.mode = String(d.mode || '');
+      run.units = list(d.units).map(u => ({ group: String(u.group || ''), repo: String(u.repo || ''), cmd: String(u.cmd || ''), reason: String(u.reason || ''), state: 'wait' }));
+    } else if (ev.type === 'step') {
+      let u = run.units.find(x => x.group === d.group && x.repo === d.repo);
+      if (!u) run.units.push(u = { group: String(d.group || ''), repo: String(d.repo || '') });
+      Object.assign(u, d, d.state === 'run' ? { since: Date.now() } : {});
+    } else if (ev.type === 'done') { endRun(run, d.stopped ? 'stopped' : 'done', +d.ms || 0); return; }
+    if (shown()) render();
+  }
+
+  // endRun ends a check followed: its results are read again with the stack, by a read asked
+  // after it ended.
+  function endRun(run, state, ms) {
+    if (run.state !== 'running') return;
+    run.state = state;
+    run.t1 = Date.now();
+    run.ms = ms;
+    Promise.resolve(stackOf(run.parent).ask).then(() => load(run.parent, true));
+    if (shown()) render();
+  }
+
+  // tick moves the running check's clocks on, once a second, without drawing the pane again.
+  let ticker = 0;
+  function tick() {
+    if (ticker) return;
+    ticker = setInterval(() => {
+      const w = here(), run = w && runs.get(w.parent);
+      if (![...runs.values()].some(r => r.state === 'running')) { clearInterval(ticker); ticker = 0; return; }
+      if (!run || run.state !== 'running' || !shown()) return;
+      const t = $('.sk-check .bk-prog-time', pane);
+      if (t) t.textContent = wtutil.elapsed(Date.now() - run.t0);
+      for (const el of pane.querySelectorAll('.sk-since[data-since]')) el.textContent = wtutil.elapsed(Date.now() - +el.dataset.since);
+    }, 1000);
+  }
+
+  // stopCheck asks the server to stop the check running: its steps say how each group ends.
+  function stopCheck() {
+    const w = here(), run = w && runs.get(w.parent);
+    if (run && run.state === 'running') request('stacks/check/cancel', { job: run.job });
+  }
+
+  // rerun checks the group id again; a check of the stack running already is followed instead.
+  async function rerun(id) {
+    const w = here(), d = w && stackOf(w.parent).data;
+    if (!d) return;
+    const r = await request('stacks/check', { root: d.root, groups: [id] }), job = r.json && r.json.job;
+    if (!job) { toast(`Cannot check ${id}: ${said(r)}`); return; }
+    if (r.status === 409) toast('The stack is being checked already: following that check');
+    followCheck(w.parent, job);
+    if (shown()) render();
+  }
+
+  // openOutput opens a group's whole output, of the repo that failed first, in a tab of its own.
+  function openOutput(id) {
+    const w = here(), d = w && stackOf(w.parent).data, g = groupOf(id), c = g && checkFor(w, g);
+    const r = c && (c.repos.find(x => x.output && (x.state === 'fail' || x.state === 'base')) || c.repos.find(x => x.output));
+    if (r) window.open('/api/stacks/check/output?' + new URLSearchParams({ root: d.root, group: id, repo: r.repo }), '_blank', 'noopener');
   }
 
   // ---- actions
 
   const groupOf = id => { const w = here(), d = w && stackOf(w.parent).data; return d ? list(d.groups).find(g => g.id === id) || null : null; };
+  const groupId = id => (id === SPACE_ROW ? '' : id);
 
   // switchTo shows a group of the stack ('' for the ticket's own space) in the workspace.
   function switchTo(id) {
@@ -249,30 +651,92 @@
     go();
   }
 
-  pane.addEventListener('click', e => {
-    if (e.target.closest('a')) return;
-    const b = e.target.closest('[data-act]'), item = e.target.closest('[data-group]'), id = item ? item.dataset.group : null;
-    if (b) {
-      const act = b.dataset.act, w = here();
-      if (act === 'refresh' && w) { details.clear(); load(w.parent, true); }
-      else if (act === 'breakup' && w) breakUp(w);
-      else if (act === 'switch') switchTo(id);
-      else if (act === 'prs') openPRs(id);
-      else if (act === 'copy') { const g = groupOf(id); if (g && g.branch) copy(g.branch, 'branch'); }
-      else if (act === 'split') splitDialog(id);
-      return;
-    }
-    if (id !== null && !(getSelection() && String(getSelection()).length)) switchTo(id);
+  const refresh = () => { const w = here(); if (w) { details.clear(); load(w.parent, true); } };
+
+  // act runs an action of a row: its buttons and its ⋯ share them.
+  function act(name, id) {
+    const w = here();
+    if (name === 'refresh') refresh();
+    else if (name === 'breakup' && w) breakUp(w);
+    else if (name === 'switch') switchTo(groupId(id));
+    else if (name === 'prs') openPRs(id);
+    else if (name === 'copy') { const g = groupOf(id); if (g && g.branch) copy(g.branch, 'branch'); }
+    else if (name === 'split') splitDialog(id);
+    else if (name === 'check-stop') stopCheck();
+    else if (name === 'check-fold' && w) { stripOpen.set(w.parent, !stripOpen.get(w.parent)); render(); }
+    else if (name === 'check-rerun') rerun(id);
+    else if (name === 'check-out') openOutput(id);
+  }
+
+  // rowMenu is a row's menu, the right click's and the menu key's: what its open row's buttons do.
+  function rowMenu(el) {
+    const w = here(), id = el.dataset.id, g = id === SPACE_ROW ? null : groupOf(id);
+    if (!w || (id !== SPACE_ROW && !g)) return [];
+    const item = (label, name, title = '') => ({ html: `<span class="mcheck"></span><span>${h(label)}</span>`, title, action: () => act(name, id) });
+    const on = w.group === groupId(id);
+    if (!g) return [...(on ? [] : [item('Show', 'switch', 'Show the ticket\'s own space')]), ...(canBreakUp(w) ? [item('Break up changes…', 'breakup')] : [])];
+    return [...(on ? [] : [item('Show', 'switch', 'Show this group in the workspace')]), ...(list(g.prs).length ? [item('Open PRs', 'prs', 'Show this group and its PRs tab')] : []),
+      ...(g.branch ? [item('Copy branch', 'copy', g.branch)] : []), ...(checkFor(w, g) ? [item('Check it builds again', 'check-rerun', 'Run the build check of this group again')] : []),
+      'sep', item('Split off…', 'split', 'Move this group into a workspace and ticket of its own')];
+  }
+
+  // A click or Enter on a row shows its group (or the ticket's own space) in the workspace at once, and
+  // opens its detail: narrow and medium it is pushed (Esc or ‹ goes back); short and wide it shows in
+  // the column beside, J / K making it follow without switching. The detail stays as the workspace
+  // and the projects refresh: only Back, another row or the group going away closes it.
+  const focusRow = id => { const r = pane.querySelector(`.pa-row[data-id="${CSS.escape(id)}"] .tp-cr`); if (r) r.focus({ preventScroll: true }); };
+  const back = () => { const id = pushedId(); if (!id) return false; pick = null; render(); focusRow(id); return true; };
+  const stepPushed = dir => { const w = here(), d = w && stackOf(w.parent).data, gs = list(d && d.groups), i = gs.findIndex(g => g.id === pushedId()), to = gs[i + dir]; if (to) { pick = to.id; wantFocus = true; render(); } };
+  CB.pane.rows(pane, {
+    row: '.sk-row',
+    skip: e => !!(e.target.closest && e.target.closest('.pa-view')),
+    open: (el, e) => {
+      const w = here(), id = el.dataset.id;
+      if (!w) return;
+      const on = w.group === groupId(id);
+      if (on && openRow(w) === id && id === SPACE_ROW) pick = null; // the space's own row folds again
+      else pick = id;
+      wantFocus = !cols() && id !== SPACE_ROW;
+      render();
+      if (!wantFocus && !pushedId()) focusRow(id);
+      if (!on) switchTo(groupId(id));
+    },
+    select: el => { if (!cols() || el.dataset.id === SPACE_ROW || pick === el.dataset.id) return; pick = el.dataset.id; render(); focusRow(pick); },
+    close: () => {
+      const w = here();
+      if (!w) return false;
+      if (cols()) { const d = $('.pa-detail', pane); if (d && d.contains(document.activeElement)) { focusRow(d.dataset.id); return true; } return false; }
+      if (openRow(w) !== SPACE_ROW || pick === undefined && w.group) return false;
+      pick = null; render(); focusRow(SPACE_ROW); return true;
+    },
+    action: el => { switchTo(groupId(el.dataset.id)); },
+    menu: rowMenu,
   });
   pane.addEventListener('keydown', e => {
-    const item = e.target.closest && e.target.closest('[data-group]');
-    if (!item || e.target !== item || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTo(item.dataset.group); return; }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
-    const items = [...pane.querySelectorAll('[data-group]')], at = items.indexOf(item);
-    const next = items[Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
-    if (next) { next.focus(); next.scrollIntoView({ block: 'nearest' }); }
+    const view = e.target.closest && e.target.closest('.pa-view, .pa-detail');
+    if (!view || e.defaultPrevented || e.altKey) return;
+    if (e.key === 'Escape' && view.matches('.pa-view')) { e.preventDefault(); e.stopPropagation(); back(); }
+    else if (e.key === 'Enter' && !e.target.closest('button, a') && view.dataset.id) { e.preventDefault(); switchTo(view.dataset.id); }
+    else if (view.matches('.pa-view') && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); stepPushed(e.key === 'ArrowRight' ? 1 : -1); }
+  });
+  pane.addEventListener('click', e => {
+    const b = e.target.closest('button[data-pa]:not([data-pa="row"])');
+    if (!b || b.disabled) return;
+    if (b.closest('.pa-crumb')) { if (b.dataset.pa === 'back') back(); else stepPushed(b.dataset.pa === 'next' ? 1 : -1); return; }
+    const host = b.closest('.pa-row, .pa-view, .pa-detail');
+    act(b.dataset.pa, host ? host.dataset.id || '' : '');
+  });
+
+  // the collapsed line (pa-scale): "3 groups · 2 PRs open"
+  if (CB.pane.summary) CB.pane.summary(TAB, () => { const w = here(), d = w && stackOf(w.parent).data; return d ? U.summaryLine(list(d.groups), details) : ''; });
+
+  // Refresh is in the slot head's ⋯, above the layout's items: no pane refreshes on a key.
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu(TAB, (at, layout) => {
+    const w = here();
+    if (!w) return false;
+    showMenu(at, [{ html: '<span class="mcheck"></span><span>Refresh</span>', title: 'Read the stack and its PRs again', action: refresh },
+      ...(canBreakUp(w) ? [{ html: '<span class="mcheck"></span><span>Break up changes…</span>', title: 'Split the ticket\'s own space\'s changes into more pieces of the stack', action: () => breakUp(w) }] : []), 'sep', ...layout]);
+    return true;
   });
 
   // breakUp opens Break Up Changes for the ticket's own space, shown first when a group is.
@@ -298,22 +762,22 @@
     document.querySelector('.modal.sk-split')?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const tickets = list(has(CB.dash, 'data') && CB.dash.data() && CB.dash.data().tickets);
-    const firstTitle = (list(g.prs).find(p => p && p.title) || {}).title || '';
-    const sides = [['link', 'Existing ticket', 'Record the group under a ticket you already have'], ['jira', 'New Jira issue', 'Create an issue in Jira, then record the group under it'],
-      ['nt', 'No-ticket item', 'Record the group under a new no-ticket item']];
+    const firstTitle = U.titleOf(g) === g.name || U.titleOf(g) === g.id ? '' : U.titleOf(g);
+    // New Jira issue is offered only where Jira is on: what is off is not shown
+    const sides = [['link', 'Existing ticket', 'Record the group under a ticket you already have'], ...(jiraOn() ? [['jira', 'New Jira issue', 'Create an issue in Jira, then record the group under it']] : []),
+      ['nt', 'No ticket', 'Record the group under a new item with no Jira issue']];
     let mode = g.keyHint ? 'link' : 'nt', busy = false, force = false, picked = g.keyHint ? { key: g.keyHint, title: (tickets.find(t => t.key === g.keyHint) || {}).title || '' } : null;
     let jira = null, jiraSeq = 0, jiraTimer = 0;
-    let jiraOff = jiraOn() ? '' : 'Jira is off in this Workbench\'s profile'; // why New Jira issue cannot be used, or the server's 503
+    let jiraOff = ''; // the server's 503 for New Jira issue: the side goes, its reason shown once as the error
     const m = document.createElement('div');
     m.className = 'modal dash-new sk-split';
     m.setAttribute('data-own-keys', '');
     m.setAttribute('role', 'dialog');
     m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-labelledby', 'skSplitHead');
-    m.innerHTML = `<div class="form"><h2 id="skSplitHead">Split Off ${h(g.id)} ${h(g.name || '')}</h2>
-      <div class="dn-hint">${g.branch ? `<code>${h(g.branch)}</code> · ` : ''}${h(list(g.repos).map(r => r.repo).join(', '))} · from ${h(data.key)}'s stack</div>
+    m.innerHTML = `<div class="form"><h2 id="skSplitHead">Split off ${h(g.id)}</h2>
+      <div class="dc-title">${h(U.titleOf(g))} · ${h(list(g.repos).map(r => r.repo).join(', '))} · from ${h(data.key)}'s stack</div>
       <div class="dn-mode" role="radiogroup" aria-label="What the group splits off to">${sides.map(([s, label, tip]) => `<button type="button" role="radio" data-mode="${s}" title="${h(tip)}">${label}</button>`).join('')}</div>
-      <div class="dn-hint sk-jira-off hidden"></div>
       <div class="dn-part" data-part="link">
         <label for="skFind">Ticket</label><input id="skFind" class="sk-find" spellcheck="false" autocomplete="off" placeholder="Search your tickets${jiraOn() ? ' and Jira' : ''}, or type a key">
         <div class="sk-hits" role="listbox" aria-label="Tickets found"></div>
@@ -329,11 +793,11 @@
       <div class="dn-hint sk-plan"></div>
       <div class="as-status hidden" aria-live="polite">${SPIN}<span class="sk-status-text"></span></div>
       <div class="err" role="alert"></div>
-      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok">Split Off</button></div></div>`;
+      <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok">Split off</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [find, hits, proj, sum, key, title, plan, status, err, ok] = ['.sk-find', '.sk-hits', '.sk-proj', '.sk-sum', '.sk-key', '.sk-title-in', '.sk-plan', '.as-status', '.err', '.ok'].map(s => $(s, m));
-    const modes = $('.dn-mode', m), jiraNote = $('.sk-jira-off', m);
+    const modes = $('.dn-mode', m);
     proj.value = U.projectOf(data.key);
     sum.value = firstTitle;
     key.value = U.suggestKey(data.key, g.name, g.id);
@@ -356,21 +820,19 @@
     // update shows the side picked, the tickets found and what Split Off will do.
     function update() {
       for (const b of modes.children) {
-        const on = b.dataset.mode === mode, off = b.dataset.mode === 'jira' && !!jiraOff;
+        const on = b.dataset.mode === mode;
         b.setAttribute('aria-checked', String(on));
         b.tabIndex = on ? 0 : -1;
-        b.disabled = off;
-        b.title = off ? `New Jira issue is off: ${jiraOff}` : sides.find(s => s[0] === b.dataset.mode)[2];
+        b.classList.toggle('hidden', b.dataset.mode === 'jira' && !!jiraOff);
+        b.title = sides.find(s => s[0] === b.dataset.mode)[2];
       }
-      jiraNote.textContent = jiraOff ? `New Jira issue is off: ${jiraOff}` : '';
-      jiraNote.classList.toggle('hidden', !jiraOff);
       for (const p of m.querySelectorAll('.dn-part')) p.classList.toggle('hidden', p.dataset.part !== mode);
       if (mode === 'link') drawHits();
       const t = target(), why = U.splitCheck(t), p = U.splitPlan(g, data.parent, mode === 'jira' ? '' : t.key.trim());
       plan.textContent = mode === 'jira' && !why ? `Creates a ${U.SPLIT_TYPE} in ${t.project.trim()} in Jira. ${p.text}` : p.text;
       ok.disabled = busy || !!why;
       ok.title = why;
-      ok.textContent = force ? 'End Them and Split' : mode === 'jira' ? 'Create and Split Off' : 'Split Off';
+      ok.textContent = force ? 'End them and split' : mode === 'jira' ? 'Create and split off' : 'Split off';
       ok.classList.toggle('danger', force);
       ok.classList.toggle('primary', !force);
     }
@@ -380,7 +842,7 @@
       const q = find.value.trim(), typed = wbutil.ticketKey(q);
       const mine = U.ticketMatches(tickets, q, { exclude: data.key, hint: g.keyHint });
       const seen = new Set(mine.map(t => t.key));
-      const rows = mine.map(t => ({ key: t.key, title: t.title || '', where: 'ledger' }))
+      const rows = mine.map(t => ({ key: t.key, title: t.title || '', where: 'your board' }))
         .concat(list(jira && jira.q === dashutil.jiraQuery(q) ? jira.issues : []).filter(i => !seen.has(i.key) && i.key !== data.key).map(i => ({ key: i.key, title: i.summary || '', where: 'Jira' })));
       if (typed && typed !== data.key && !rows.some(r => r.key === typed)) rows.unshift({ key: typed, title: '', where: 'typed' });
       if (picked && !rows.some(r => r.key === picked.key)) picked = null;
@@ -415,7 +877,7 @@
       busy = true;
       err.textContent = '';
       update();
-      say(mode === 'jira' ? `Creating the issue in ${t.project.trim()}, then moving the worktrees…` : `Moving the worktrees to ${t.key.trim()}…`);
+      say(mode === 'jira' ? `Creating the issue in ${t.project.trim()}, then moving the repos…` : `Moving the repos to ${t.key.trim()}…`);
       const o = U.splitOutcome(await request('stacks/split', U.splitBody(data.parent, g.id, { ...t, force })));
       busy = false;
       say('');
@@ -424,7 +886,7 @@
         if (created) { mode = 'link'; picked = { key: created, title: t.summary }; find.value = created; }
         if (mode === 'jira' && o.jiraOff) { jiraOff = o.error; mode = g.keyHint ? 'link' : 'nt'; }
         force = o.busy.length > 0;
-        err.textContent = force ? `Still in use: ${o.busy.join(', ')}. End them and split?` : U.failText(o, was);
+        err.textContent = force ? `Still in use: ${o.busy.join(', ')}. End them and split?` : mode !== was && jiraOff ? `New Jira issue is off: ${jiraOff}` : U.failText(o, was);
         update();
         if (o.moved.length) { // worktrees moved before the failure: the projects and the stack changed
           stackOf(data.parent).at = 0;
@@ -436,10 +898,15 @@
       close();
       const wasShown = here() && here().parent === data.parent && here().group === g.id;
       if (wasShown && has(CB.ws, 'setStack')) CB.ws.setStack('');
-      toast(`${g.id} split off to ${o.key}${o.notes.length ? ': ' + o.notes[0] : ''}`, o.notes.length ? 6000 : 3000);
+      // what the split could not finish is said as a failure, after the news that it split
+      const said = U.splitToast(o, g.id);
+      toast(said.text, said.error ? 10000 : 3000, said.error ? { tone: 'error', title: said.title } : {});
       stackOf(data.parent).at = 0;
       if (typeof loadProjects === 'function') await loadProjects().catch(() => {});
       await load(data.parent, true); // the last group gone, a 404: the tab goes
+      // the new workspace's way back leads to the one it was split off from
+      const cameFrom = has(CB.ws, 'current') ? CB.ws.current() : '';
+      if (cameFrom && o.path && CB.shell && CB.shell.tabs && has(CB.shell.tabs, 'openedFrom')) CB.shell.tabs.openedFrom(cameFrom, o.path);
       if (has(CB.ws, 'openTicket') && o.key) CB.ws.openTicket(o.key, o.path || undefined);
       follow();
     }
@@ -490,7 +957,7 @@
   // takes the keyboard first.
   function toggle() {
     const showing = () => CB.rp.visible() && CB.rp.active() === TAB;
-    const focus = () => ($('.sk-card.active, .sk-parent.active', pane) || pane).focus({ preventScroll: true });
+    const focus = () => ($('.pa-row[data-open] .tp-cr, .sk-here .tp-cr', pane) || pane).focus({ preventScroll: true });
     if (showing() && !pane.contains(document.activeElement)) { focus(); return; }
     CB.rp.toggle(TAB);
     if (showing()) focus();
@@ -515,13 +982,19 @@
     details: () => details,
     group: () => { const w = here(); return w ? w.group : ''; },
     split: id => { const w = here(), g = id || (w && w.group); if (g) splitDialog(g); },
+    // refresh reads the stack and its PRs again, as Refresh in the slot head's ⋯ does
+    refresh,
   };
 
   // track follows the workspace shown, as the workspaces and the projects tell: the button offers
   // itself for a workspace with a stack; the tab shown reads the stack of another one, and draws again
-  // as the group shown changes.
+  // as the group shown changes. The row picked is kept (a3-39): a 'projects' event comes every few
+  // seconds, and took the open detail away with it.
+  let tracked = '';             // the stack (its parent space) the row picked belongs to
   function track() {
     const w0 = here();
+    // the row picked is the user's: it goes only with its stack, never on a refresh of the projects
+    if ((w0 ? w0.parent : '') !== tracked) { tracked = w0 ? w0.parent : ''; pick = undefined; }
     if (w0 && !sameGroups(w0.parent)) stackOf(w0.parent).at = 0;
     follow();
     const w = here();

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -30,6 +31,10 @@ type WalkEnv struct {
 	t               *testing.T
 	Dir, Root       string `json:"-"`
 	log, pids, gate string
+	cutMu           sync.Mutex
+	cut             bool       // the next turn is cut off at its gate (CutAtGate)
+	held            []*os.File // the gates opened to hold a stand-in there, closed as the test ends
+	stopCut         chan struct{}
 	Cfg             *configpkg.Config `json:"-"`
 	Wt              *Walkthroughs     `json:"-"`
 	Mux             *http.ServeMux    `json:"-"`
@@ -63,10 +68,66 @@ func NewWalkEnv(t *testing.T, env ...string) *WalkEnv {
 	e.Wt = newWalkthroughs(s)
 	e.Wt.launch = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	e.Wt.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, "WT_LOG=" + e.log, "WT_PIDS=" + e.pids, "WT_GATE=" + e.gate}, env...)
+	e.Wt.expiry = e.expiry
 	e.Mux = http.NewServeMux()
 	e.Wt.Routes(e.Mux)
+	stop := make(chan struct{})
+	t.Cleanup(func() { // after stopJobs: the stand-ins held at their gates are gone by then
+		close(stop)
+		e.cutMu.Lock()
+		defer e.cutMu.Unlock()
+		for _, f := range e.held {
+			f.Close()
+		}
+	})
+	e.stopCut = stop
 	t.Cleanup(e.stopJobs) // runs before the temporary directories go
 	return e
+}
+
+// CutAtGate makes the gate and has the next turn cut off at its time limit once the stand-in waits
+// there, its conversation begun: the cut follows the stand-in, however slow the machine, where a
+// short time limit could pass before it began. The error still names the turn's time limit.
+func (e *WalkEnv) CutAtGate() {
+	e.t.Helper()
+	e.MakeGate()
+	e.cutMu.Lock()
+	e.cut = true
+	e.cutMu.Unlock()
+}
+
+// expiry is the walkthroughs' expiry: the turn after CutAtGate expires once the gate has its reader,
+// which opening it for writing tells (it fails while none has it open), the stand-in held there till
+// the test ends. A gate removed first expires nothing.
+func (e *WalkEnv) expiry() <-chan struct{} {
+	e.cutMu.Lock()
+	defer e.cutMu.Unlock()
+	if !e.cut {
+		return nil
+	}
+	e.cut = false
+	at, gate, stop := make(chan struct{}), e.gate, e.stopCut
+	go func() {
+		for {
+			f, err := os.OpenFile(gate, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+			if err == nil {
+				e.cutMu.Lock()
+				e.held = append(e.held, f)
+				e.cutMu.Unlock()
+				close(at)
+				return
+			}
+			if !errors.Is(err, syscall.ENXIO) {
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	}()
+	return at
 }
 
 // stopJobs cancels the jobs still running and waits for them to end.

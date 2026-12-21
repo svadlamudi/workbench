@@ -122,18 +122,9 @@ const actionutil = (() => {
     return `${rel}:${line + 1}`;
   }
 
-  // kbdLabel shows a key spec like 'Mod+Alt+K' (Mod: Cmd on macOS, Ctrl elsewhere; Ctrl is the
-  // Control key) as macOS shows keys (⌃⌥⇧⌘K) or as Ctrl+Alt+K; ' / ' separates alternatives.
-  const KEY_MAC = { Left: '←', Right: '→', Up: '↑', Down: '↓', Enter: '↩', Escape: 'Esc', Backspace: '⌫', Backslash: '\\' };
-  const KEY_TEXT = { Left: '←', Right: '→', Up: '↑', Down: '↓', Backslash: '\\' };
-  function kbdLabel(spec, mac) {
-    if (!spec) return '';
-    return String(spec).split(' / ').map(one => {
-      const parts = one.split('+'), key = parts.pop(), has = m => parts.includes(m);
-      if (mac) return (has('Ctrl') ? '⌃' : '') + (has('Alt') ? '⌥' : '') + (has('Shift') ? '⇧' : '') + (has('Mod') || has('Cmd') ? '⌘' : '') + (KEY_MAC[key] || key);
-      return [...(has('Ctrl') || has('Mod') ? ['Ctrl'] : []), ...(has('Alt') ? ['Alt'] : []), ...(has('Shift') ? ['Shift'] : []), KEY_TEXT[key] || key].join('+');
-    }).join(' / ');
-  }
+  // kbdLabel shows a key spec like 'Mod+Alt+K' the one way shortcuts are written (wbutil.keyLabel).
+  const WB = typeof wbutil !== 'undefined' ? wbutil : require('./wbutil.js');
+  const kbdLabel = (spec, mac) => WB.keyLabel(spec, mac);
 
   // ---- Claude Code
 
@@ -302,16 +293,9 @@ const actionutil = (() => {
 
   // ---- git
 
-  // ago is a unix time as IntelliJ-short relative age.
-  function ago(t, now = Date.now() / 1000) {
-    const s = Math.max(0, now - t), d = s / 86400;
-    if (s < 60) return 'just now';
-    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-    if (d < 30) return `${Math.floor(d)} d ago`;
-    if (d < 365) return `${Math.floor(d / 30)} mo ago`;
-    return `${Math.floor(d / 365)} y ago`;
-  }
+  // ago is a unix time (seconds) in the one clock, paneutil.when; a clock ahead is now.
+  const clock = () => (typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js'));
+  const ago = (t, now = Date.now() / 1000) => clock().when(Math.min(t, now) * 1000, now * 1000);
 
   const isUncommitted = sha => /^0+$/.test(String(sha || ''));
 
@@ -600,7 +584,7 @@ if (typeof document !== 'undefined') (() => {
     if (!f || !appFn('showLocations')) { if (peekUsages) peekUsages(ed, { lineNumber: pos.lineNumber, column: w.startColumn }); return; }
     const seq = ++usagesSeq, line = pos.lineNumber - 1, char = w.startColumn - 1;
     const title = `Usages of <code>${escHtml(w.word)}</code>`;
-    const pending = setTimeout(() => { if (seq === usagesSeq && appFn('openBottom')) callApp('openBottom', title, '<div class="bmsg"><span class="spin"></span>Searching…</div>', ''); }, 250);
+    const pending = setTimeout(() => { if (seq === usagesSeq && appFn('openBottom')) callApp('openBottom', title, '<div class="bmsg"><span class="ld-spin"></span>Searching…</div>', ''); }, 250);
     let locs;
     try { locs = (await gopls(f, 'references', { line, char })) || []; } catch (err) {
       clearTimeout(pending);
@@ -671,39 +655,39 @@ if (typeof document !== 'undefined') (() => {
     const TEXT = 'editorTextFocus';
     const tour = () => { const s = appState(); return s && s.tour && Array.isArray(s.tour.steps) && s.tour.steps.length ? s.tour : null; };
     const list = [
-      { id: 'cb.findUsages', label: 'Find Usages', kbd: 'Ctrl+G', keys: [M.Alt | C.F7, M.CtrlCmd | C.KeyG, ctrl | C.KeyG], when: TEXT + ' && !findWidgetVisible', run: ed => CB.findUsages(ed, ed.getPosition()) },
-      { id: 'cb.gotoDeclaration', label: 'Go to Declaration or Usages', kbd: 'Mod+B', keys: [C.F12, ctrl | C.KeyB, M.CtrlCmd | C.KeyB], run: ed => builtin(ed, 'editor.action.revealDefinition') },
-      { id: 'cb.gotoImplementation', label: 'Go to Implementation(s)', kbd: 'Mod+Alt+B', keys: [M.CtrlCmd | M.Alt | C.KeyB], run: ed => builtin(ed, 'editor.action.goToImplementation') },
-      { id: 'cb.gotoTypeDefinition', label: 'Go to Type Declaration', kbd: 'Mod+Shift+B', keys: [M.CtrlCmd | M.Shift | C.KeyB], run: ed => builtin(ed, 'editor.action.goToTypeDefinition') },
-      { id: 'cb.peekDefinition', label: 'Quick Definition (Peek)', kbd: 'Alt+Space', keys: [ctrl | M.Shift | C.KeyI, M.Alt | C.Space], run: ed => builtin(ed, 'editor.action.peekDefinition') },
-      { id: 'cb.gotoLine', label: 'Go to Line/Column…', kbd: 'Mod+L', menuOnly: true, run: ed => builtin(ed, 'editor.action.gotoLine') },
-      { id: 'cb.fileStructure', label: 'File Structure', kbd: 'Mod+F12', keys: [M.CtrlCmd | C.F12], run: ed => palette(ed, '@') },
-      { id: 'cb.nextChange', label: 'Next Change', kbd: 'F7', keys: [M.Alt | C.DownArrow, C.F7], when: TEXT + ' && !parameterHintsVisible && !suggestWidgetVisible', run: () => callApp('goChange', 1) },
-      { id: 'cb.prevChange', label: 'Previous Change', kbd: 'Shift+F7', keys: [M.Alt | C.UpArrow, M.Shift | C.F7], when: TEXT + ' && !parameterHintsVisible && !suggestWidgetVisible', run: () => callApp('goChange', -1) },
-      { id: 'cb.nextFileChange', label: 'Next Change in This File', kbd: 'Ctrl+Alt+Shift+Down', keys: [ctrl | M.Alt | M.Shift | C.DownArrow], run: () => callApp('goFileChange', 1) },
-      { id: 'cb.prevFileChange', label: 'Previous Change in This File', kbd: 'Ctrl+Alt+Shift+Up', keys: [ctrl | M.Alt | M.Shift | C.UpArrow], run: () => callApp('goFileChange', -1) },
-      { id: 'cb.nextStep', label: 'Next Walkthrough Step', kbd: 'F8', keys: [C.F8], run: ed => { const t = tour(); return t ? callApp('goStep', t.step + 1) : builtin(ed, 'editor.action.marker.nextInFiles'); } },
-      { id: 'cb.prevStep', label: 'Previous Walkthrough Step', kbd: 'Shift+F8', keys: [M.Shift | C.F8], run: ed => { const t = tour(); return t ? callApp('goStep', t.step - 1) : builtin(ed, 'editor.action.marker.prevInFiles'); } },
-      { id: 'cb.locate', label: 'Select in Project View', kbd: 'Alt+F1', keys: [M.Alt | C.F1], run: () => callApp('locateInTree') },
-      { id: 'cb.toggleReviewed', label: 'Mark Change as Reviewed', kbd: 'Alt+X', keys: [M.Alt | C.KeyY, M.Alt | C.KeyX], run: () => callApp('toggleReviewed') },
-      { id: 'cb.toggleFileReviewed', label: 'Mark File as Reviewed', kbd: 'Alt+Shift+X', keys: [M.Alt | M.Shift | C.KeyY, M.Alt | M.Shift | C.KeyX], run: () => callApp('toggleFileReviewed') },
-      { id: 'cb.toggleUnreviewed', label: 'Step Through Unreviewed Changes Only', kbd: 'Alt+U', keys: [M.Alt | C.KeyU], run: () => { const s = appState(); return callApp('setChangeFilter', s && s.chgFilter === 'pending' ? 'all' : 'pending'); } },
-      { id: 'cb.oldCode', label: 'Show Old Code of the Change', kbd: 'Alt+D', keys: [M.Alt | C.KeyD], run: ed => CB.decor.oldCode(ed) },
+      { id: 'cb.findUsages', label: 'Find usages', kbd: 'Ctrl+G', keys: [M.Alt | C.F7, M.CtrlCmd | C.KeyG, ctrl | C.KeyG], when: TEXT + ' && !findWidgetVisible', run: ed => CB.findUsages(ed, ed.getPosition()) },
+      { id: 'cb.gotoDeclaration', label: 'Go to declaration or usages', kbd: 'Mod+B', keys: [C.F12, ctrl | C.KeyB, M.CtrlCmd | C.KeyB], run: ed => builtin(ed, 'editor.action.revealDefinition') },
+      { id: 'cb.gotoImplementation', label: 'Go to implementation(s)', kbd: 'Mod+Alt+B', keys: [M.CtrlCmd | M.Alt | C.KeyB], run: ed => builtin(ed, 'editor.action.goToImplementation') },
+      { id: 'cb.gotoTypeDefinition', label: 'Go to type declaration', kbd: 'Mod+Shift+B', keys: [M.CtrlCmd | M.Shift | C.KeyB], run: ed => builtin(ed, 'editor.action.goToTypeDefinition') },
+      { id: 'cb.peekDefinition', label: 'Quick definition (peek)', kbd: 'Alt+Space', keys: [ctrl | M.Shift | C.KeyI, M.Alt | C.Space], run: ed => builtin(ed, 'editor.action.peekDefinition') },
+      { id: 'cb.gotoLine', label: 'Go to line/column…', kbd: 'Mod+L', menuOnly: true, run: ed => builtin(ed, 'editor.action.gotoLine') },
+      { id: 'cb.fileStructure', label: 'File structure', kbd: 'Mod+F12', keys: [M.CtrlCmd | C.F12], run: ed => palette(ed, '@') },
+      { id: 'cb.nextChange', label: 'Next change', kbd: 'F7', keys: [M.Alt | C.DownArrow, C.F7], when: TEXT + ' && !parameterHintsVisible && !suggestWidgetVisible', run: () => callApp('goChange', 1) },
+      { id: 'cb.prevChange', label: 'Previous change', kbd: 'Shift+F7', keys: [M.Alt | C.UpArrow, M.Shift | C.F7], when: TEXT + ' && !parameterHintsVisible && !suggestWidgetVisible', run: () => callApp('goChange', -1) },
+      { id: 'cb.nextFileChange', label: 'Next change in this file', kbd: 'Ctrl+Alt+Shift+Down', keys: [ctrl | M.Alt | M.Shift | C.DownArrow], run: () => callApp('goFileChange', 1) },
+      { id: 'cb.prevFileChange', label: 'Previous change in this file', kbd: 'Ctrl+Alt+Shift+Up', keys: [ctrl | M.Alt | M.Shift | C.UpArrow], run: () => callApp('goFileChange', -1) },
+      { id: 'cb.nextStep', label: 'Next walkthrough step', kbd: 'F8', keys: [C.F8], run: ed => { const t = tour(); return t ? callApp('goStep', t.step + 1) : builtin(ed, 'editor.action.marker.nextInFiles'); } },
+      { id: 'cb.prevStep', label: 'Previous walkthrough step', kbd: 'Shift+F8', keys: [M.Shift | C.F8], run: ed => { const t = tour(); return t ? callApp('goStep', t.step - 1) : builtin(ed, 'editor.action.marker.prevInFiles'); } },
+      { id: 'cb.locate', label: 'Select in Project view', kbd: 'Alt+F1', keys: [M.Alt | C.F1], run: () => callApp('locateInTree') },
+      { id: 'cb.toggleReviewed', label: 'Mark change as reviewed', kbd: 'Alt+X', keys: [M.Alt | C.KeyY, M.Alt | C.KeyX], run: () => callApp('toggleReviewed') },
+      { id: 'cb.toggleFileReviewed', label: 'Mark file as reviewed', kbd: 'Alt+Shift+X', keys: [M.Alt | M.Shift | C.KeyY, M.Alt | M.Shift | C.KeyX], run: () => callApp('toggleFileReviewed') },
+      { id: 'cb.toggleUnreviewed', label: 'Step through unreviewed changes only', kbd: 'Alt+U', keys: [M.Alt | C.KeyU], run: () => { const s = appState(); return callApp('setChangeFilter', s && s.chgFilter === 'pending' ? 'all' : 'pending'); } },
+      { id: 'cb.oldCode', label: 'Show old code of the change', kbd: 'Alt+D', keys: [M.Alt | C.KeyD], run: ed => CB.decor.oldCode(ed) },
       { id: 'cb.back', label: 'Back', kbd: 'Alt+Left', keys: [M.Alt | C.LeftArrow], run: () => history.back() },
       { id: 'cb.forward', label: 'Forward', kbd: 'Alt+Right', keys: [M.Alt | C.RightArrow], run: () => history.forward() },
-      { id: 'cb.copyLink', label: 'Copy Workbench Link', kbd: 'Alt+Shift+C', keys: [M.Alt | M.Shift | C.KeyC], run: needFile(info => copyLink(info)) },
-      { id: 'cb.copyReference', label: 'Copy Reference', kbd: 'Mod+Alt+Shift+C', keys: [M.CtrlCmd | M.Alt | M.Shift | C.KeyC], run: withInfo(async info => copyText(await reference(info), 'reference', info.ed)) },
-      { id: 'cb.copyCodeBlock', label: 'Copy as Code Block with Path', run: withInfo(info => copyBlock(info)) },
-      { id: 'cb.copyGithubLink', label: 'Copy GitHub Link', run: needProject(info => copyGithub(info)) },
-      { id: 'cb.findInFiles', label: 'Find in Files…', kbd: 'Mod+Shift+F', keys: [M.CtrlCmd | M.Shift | C.KeyF], run: withInfo(info => openFind(info)) },
+      { id: 'cb.copyLink', label: 'Copy Workbench link', kbd: 'Alt+Shift+C', keys: [M.Alt | M.Shift | C.KeyC], run: needFile(info => copyLink(info)) },
+      { id: 'cb.copyReference', label: 'Copy reference', kbd: 'Mod+Alt+Shift+C', keys: [M.CtrlCmd | M.Alt | M.Shift | C.KeyC], run: withInfo(async info => copyText(await reference(info), 'reference', info.ed)) },
+      { id: 'cb.copyCodeBlock', label: 'Copy as code block with path', run: withInfo(info => copyBlock(info)) },
+      { id: 'cb.copyGithubLink', label: 'Copy GitHub link', run: needProject(info => copyGithub(info)) },
+      { id: 'cb.findInFiles', label: 'Find in files…', kbd: 'Mod+Shift+F', keys: [M.CtrlCmd | M.Shift | C.KeyF], run: withInfo(info => openFind(info)) },
       { id: 'cb.searchGoogle', label: 'Search with Google', run: withInfo(info => searchGoogle(info)) },
       { id: 'cb.openGithub', label: 'Open on GitHub', run: needProject(info => openGithub(info)) },
-      { id: 'cb.annotate', label: 'Annotate Selection (Git Blame)', run: needProject((info, ed) => (CB.git ? CB.git.annotate(ed) : say('Git tools are not loaded'))) },
-      { id: 'cb.lineHistory', label: 'Show History for Selection', run: needProject((info, ed) => (CB.git ? CB.git.history(ed) : say('Git tools are not loaded'))) },
+      { id: 'cb.annotate', label: 'Annotate selection (Git blame)', run: needProject((info, ed) => (CB.git ? CB.git.annotate(ed) : say('Git tools are not loaded'))) },
+      { id: 'cb.lineHistory', label: 'Show history for selection', run: needProject((info, ed) => (CB.git ? CB.git.history(ed) : say('Git tools are not loaded'))) },
       { id: 'cb.sendToClaude', label: 'Send to Claude Code', kbd: 'Mod+Alt+K', keys: [ctrl | M.Alt | C.KeyK, M.CtrlCmd | M.Alt | C.KeyK], run: ed => (CB.claude ? CB.claude.send(ed) : say('Claude Code is not available')) },
-      { id: 'cb.askSelection', label: 'Ask About Selection', kbd: 'Ctrl+Alt+A', keys: [ctrl | M.Alt | C.KeyA], run: ed => (CB.claude ? CB.claude.ask(ed) : say('The walkthrough chat is not available')) },
-      { id: 'cb.reviewComment', label: 'Add Review Comment…', run: ed => (CB.reviews ? CB.reviews.commentInEditor(ed) : say('Review comments are not available')) },
-      { id: 'cb.askChange', label: 'Ask the Agent about this change', run: ed => (CB.reviews ? CB.reviews.askInEditor(ed) : say('The Agent is not available')) },
+      { id: 'cb.askSelection', label: 'Ask about selection', kbd: 'Ctrl+Alt+A', keys: [ctrl | M.Alt | C.KeyA], run: ed => (CB.claude ? CB.claude.ask(ed) : say('The walkthrough chat is not available')) },
+      { id: 'cb.reviewComment', label: 'Add review comment…', run: ed => (CB.reviews ? CB.reviews.commentInEditor(ed) : say('Review comments are not available')) },
+      { id: 'cb.askChange', label: 'Ask the agent about this change', run: ed => (CB.reviews ? CB.reviews.askInEditor(ed) : say('The Agent is not available')) },
     ];
     // Monaco shows an action's last keybinding: the one the menus show goes last
     for (const a of list) a.keys = (a.keys || []).filter((k, i, all) => all.lastIndexOf(k) === i);
@@ -740,14 +724,14 @@ if (typeof document !== 'undefined') (() => {
     if (i0 && i0.inProject) remoteOf(i0).catch(() => {});
     const repoless = noRepo(i0);
     return [
-      { label: 'Absolute Path', action: () => copyText(path, 'absolute path', ed) },
-      { label: 'Path from Workspace Root', disabled: !i0 || !i0.inProject, action: () => copyText(info().rel, 'path from the workspace root', ed) },
-      { label: 'Path from Repository Root', disabled: !i0 || !i0.inProject || !!repoless, title: repoless, action: async () => { const i = info(); copyText((await remoteOf(i)).rel || i.rel, 'path from the repository root', ed); } },
-      { label: 'File Name', action: () => copyText(U.basename(path), 'file name', ed) },
-      { label: 'Path:Line', action: () => { const i = info(); return copyText(`${i.rel}:${ed ? U.spanText(i.a, i.b) : i.line}`, 'path and line', ed); } },
+      { label: 'Absolute path', action: () => copyText(path, 'absolute path', ed) },
+      { label: 'Path from workspace root', disabled: !i0 || !i0.inProject, action: () => copyText(info().rel, 'path from the workspace root', ed) },
+      { label: 'Path from repository root', disabled: !i0 || !i0.inProject || !!repoless, title: repoless, action: async () => { const i = info(); copyText((await remoteOf(i)).rel || i.rel, 'path from the repository root', ed); } },
+      { label: 'File name', action: () => copyText(U.basename(path), 'file name', ed) },
+      { label: 'Path:line', action: () => { const i = info(); return copyText(`${i.rel}:${ed ? U.spanText(i.a, i.b) : i.line}`, 'path and line', ed); } },
       '-',
-      { label: 'Workbench Link', kbd: ed ? kbd('Alt+Shift+C') : '', action: () => copyLink(info()) },
-      { label: 'GitHub Link', disabled: !i0 || !i0.inProject || !!repoless, title: repoless, action: () => copyGithub(info(), !ed) },
+      { label: 'Workbench link', kbd: ed ? kbd('Alt+Shift+C') : '', action: () => copyLink(info()) },
+      { label: 'GitHub link', disabled: !i0 || !i0.inProject || !!repoless, title: repoless, action: () => copyGithub(info(), !ed) },
     ];
   }
 
@@ -760,7 +744,7 @@ if (typeof document !== 'undefined') (() => {
       { label: 'GitHub', disabled: !inProject || !!repoless, title: repoless, action: () => openGithub(info(), !ed) },
       { label: 'GoLand', action: () => openURL(U.ideURL('goland', path, line())) },
       { label: 'IntelliJ IDEA', action: () => openURL(U.ideURL('idea', path, line())) },
-      { label: MAC ? 'Finder' : 'File Manager', sub: 'reveal', disabled: !inProject || !LOCAL, title: LOCAL ? '' : 'Only for a browser on the machine Workbench runs on (127.0.0.1 or localhost)', action: () => reveal(info()) },
+      { label: MAC ? 'Finder' : 'File manager', sub: 'reveal', disabled: !inProject || !LOCAL, title: LOCAL ? '' : 'Only for a browser on the machine Workbench runs on (127.0.0.1 or localhost)', action: () => reveal(info()) },
       { label: 'Terminal', sub: 'in the file’s folder', disabled: !inProject || !CB.term, action: () => openTerminal(info()) },
     ];
   }
@@ -771,7 +755,7 @@ if (typeof document !== 'undefined') (() => {
     return [
       item(ed, 'cb.annotate', { disabled: !ok, sub: repoless }),
       item(ed, 'cb.lineHistory', { disabled: !ok }),
-      { label: 'Close Annotations', hidden: !(CB.git && CB.git.annotated(ed)), action: () => CB.git.closeAnnotations(ed) },
+      { label: 'Close annotations', hidden: !(CB.git && CB.git.annotated(ed)), action: () => CB.git.closeAnnotations(ed) },
     ];
   }
 
@@ -787,28 +771,37 @@ if (typeof document !== 'undefined') (() => {
     const agent = !!(CB.agent && typeof CB.agent.askAbout === 'function');
     return [
       item(ed, 'cb.reviewComment', { hidden: !R.available(), disabled: !target, title: target ? '' : 'Put the caret on a changed line, or select lines of a change' }),
-      item(ed, 'cb.askChange', { disabled: !change || !agent, title: !agent ? 'The Agent tab is not loaded' : change ? '' : 'Put the caret on a changed line' }),
+      askItem(ed, { change: !!change && agent }),
     ];
   }
 
-  // menuItems is the editor's context menu.
+  // askItem is the menu's one Ask row: about the selection when there is one, else about the change at
+  // the caret; off, saying what it needs, with neither.
+  function askItem(ed, { change = false } = {}) {
+    const sel = ed.getSelection(), picked = !!sel && !sel.isEmpty() && !!CB.claude && askAvailable();
+    if (picked) return item(ed, 'cb.askSelection', { label: 'Ask the agent about the selection' });
+    if (change) return item(ed, 'cb.askChange', { label: 'Ask the agent about this change' });
+    return item(ed, 'cb.askChange', { label: 'Ask the agent…', disabled: true, title: 'Select code, or put the caret on a changed line, to ask about it' });
+  }
+
+  // menuItems is the editor's context menu. It has one agent row (askItem, as the diff toolbar has one
+  // agent button, a3-50): Send to Claude Code is its key alone (⌥⌘K) and the palette's row.
   function menuItems(ed) {
     const info = selectionInfo(ed);
     if (!info) return [];
     const ro = !!ed.getOption(monaco.editor.EditorOption.readOnly);
     const go = info.language === 'go', file = !!info.path;
     if (info.inProject) remoteOf(info).catch(() => {});
-    const claudeSub = CB.claude && typeof CB.claude.label === 'function' ? CB.claude.label(info) : '';
-    // a review tab's menu sends its change to Claude Code instead of the selection
-    const inReview = !!(CB.review && CB.review.of(ed.getDomNode()));
     // Paste from a menu reads the clipboard, which browsers allow pages on https and localhost only
     const canRead = !!(window.isSecureContext && navigator.clipboard && navigator.clipboard.readText);
+    // the review rows carry the one Ask row; a review tab's own menu has its own
+    const review = reviewItems(ed);
     return [
       { label: 'Cut', kbd: kbd('Mod+X'), disabled: ro, action: () => builtin(ed, 'editor.action.clipboardCutAction') },
       { label: 'Copy', kbd: kbd('Mod+C'), action: () => builtin(ed, 'editor.action.clipboardCopyAction') },
       { label: 'Paste', kbd: kbd('Mod+V'), disabled: ro || !canRead, title: canRead ? '' : `This page may not read the clipboard (it needs https or localhost): use ${kbd('Mod+V')}`, action: () => builtin(ed, 'editor.action.clipboardPasteAction') },
       {
-        label: 'Copy Special', items: () => [
+        label: 'Copy special', items: () => [
           item(ed, 'cb.copyCodeBlock'), item(ed, 'cb.copyReference'), item(ed, 'cb.copyLink', { disabled: !file }), item(ed, 'cb.copyGithubLink', { disabled: !info.inProject || !!noRepo(info), title: noRepo(info) }),
           '-', ...(file ? copyPathItems(info.path, ed).filter(it => it === '-' || !/Link$/.test(it.label)) : []),
         ],
@@ -817,23 +810,20 @@ if (typeof document !== 'undefined') (() => {
       item(ed, 'cb.findInFiles', { hidden: !CB.find }),
       item(ed, 'cb.findUsages', { disabled: !go }),
       {
-        label: 'Go To', items: () => [
+        label: 'Go to', items: () => [
           item(ed, 'cb.gotoDeclaration', { disabled: !go }), item(ed, 'cb.gotoImplementation', { disabled: !go }), item(ed, 'cb.gotoTypeDefinition', { disabled: !go }),
           item(ed, 'cb.gotoLine'), '-', item(ed, 'cb.nextChange'), item(ed, 'cb.prevChange'),
         ],
       },
       item(ed, 'cb.peekDefinition', { disabled: !go }),
       '-',
-      item(ed, 'cb.searchGoogle', { label: info.empty ? 'Search Word with Google' : 'Search with Google' }),
-      { label: 'Open In', disabled: !file, items: () => openInItems(info.path, ed) },
+      { label: 'Open in', disabled: !file, items: () => openInItems(info.path, ed) },
       { label: 'Git', disabled: !info.inProject || !CB.git, items: () => gitItems(ed) },
       '-',
-      ...reviewItems(ed),
-      item(ed, 'cb.sendToClaude', { hidden: !CB.claude || !CB.claude.available() || inReview, sub: claudeSub }),
-      item(ed, 'cb.askSelection', { hidden: !CB.claude || !askAvailable() }),
+      ...review,
+      ...(review.length ? [] : [item(ed, 'cb.askSelection', { label: 'Ask the agent about the selection', hidden: !CB.claude || !askAvailable() || info.empty })]),
       '-',
-      { label: 'Split Right', hidden: !groupsApi(), action: () => split(ed, 'right', false) },
-      { label: 'Command Palette', kbd: 'F1', action: () => palette(ed, '>') },
+      { label: 'Split right', hidden: !groupsApi(), action: () => split(ed, 'right', false) },
     ];
   }
 
@@ -886,6 +876,10 @@ if (typeof document !== 'undefined') (() => {
     openInItems,
     selectionInfo,
     fileInfo,
+    // revealFile shows a file in the file manager (POST /api/reveal); canReveal says the browser is on Workbench's machine
+    revealFile: path => reveal(fileInfo(path)).catch(err => say(`Cannot reveal it: ${(err && err.message) || err}`)),
+    canReveal: LOCAL,
+    fileManager: MAC ? 'Finder' : 'the file manager',
     copyText,
     reference,
     githubLink: (info, wholeFile) => githubOf(info, wholeFile),

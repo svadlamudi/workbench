@@ -2,16 +2,21 @@
 <html><head><meta charset="utf-8"><title>Workbench: the Walkthrough tab, in a browser</title>
 <!-- The browser tests of the Walkthrough tab following a run another started (run.mjs runs it in
      headless Chrome): walkthrough.js and its helpers as they are, with stubs of what app.js gives
-     it, and the walkthrough routes answered here as Workbench answers them across a restart, each
+     it (the pane's markup is paneutil.js's; its rows, CB.pane's, are the pane page's: walkpane.html), and the walkthrough routes answered here as Workbench answers them across a restart, each
      call kept in CALLS. walkcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/walkthrough.css">
+<link rel="stylesheet" href="../../web/ticketpane.css">
+<link rel="stylesheet" href="../../web/pane.css">
+<link rel="stylesheet" href="../../web/walkpane.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #rpWalk { width: 560px; }
   .hidden { display: none !important; }
 </style>
 </head><body>
-<div id="rpWalk"><div id="wtStatus"></div><div id="tSteps"></div><div id="wtChat" data-own-keys></div></div>
+<div id="rpWalk" class="rp-body"></div>
 <div id="menu" class="hidden"></div><div id="toast" class="hidden"></div>
 <pre id="out">pending</pre>
 <script>
@@ -89,6 +94,8 @@ window.fetch = async (url, opts = {}) => {
 };
 </script>
 <!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/profile.js"></script>
 <script>
 // read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
@@ -103,6 +110,8 @@ document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/dashutil.js"></script>
 <script src="../../web/wtutil.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
 <script src="../../web/walkthrough.js"></script>
 <script src="walkcases.js"></script>
 </body></html>

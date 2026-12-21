@@ -3,7 +3,7 @@
 // the dashboard's Board about the board, beside its Today about the day (the overseer, the today
 // scope), and beside a workspace's editor about that workspace. Each scope (the board, Today, or a
 // workspace's project) has its own chats, several at once, picked in the panel's header
-// (#rpAgentBar). A chat's agent is picked as it starts (the new chat's picker, New Chat) and stays,
+// (#rpAgentBar). A chat's agent is picked as it starts, in one place (the + menu), and stays,
 // each agent keeping its own conversation; its model and effort may change on any turn (the
 // composer's pickers). A question starts a turn (POST /api/agent/ask) whose answer streams in (GET
 // /api/agent/stream) with what the agent reads as it goes; a workspace's question takes along what
@@ -49,6 +49,7 @@
     '<path d="M12.2 10.2l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55z" fill="currentColor"/>';
   const ICON = {
     plus: line('M8 3v10M3 8h10', 13),
+    clip: line('M11.5 7.2l-4 4a2.1 2.1 0 01-3-3l4.6-4.6a1.4 1.4 0 012 2L6.6 10.1', 13),
     x: line('M4 4l8 8M12 4l-8 8', 11),
     send: line('M8 13V3.5M3.8 7.5L8 3.3l4.2 4.2', 14),
     stop: svg('<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/>', 12),
@@ -56,10 +57,10 @@
     warn: svg('<path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 6.5v3.2M8 11.4v.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>', 12),
     file: line('M4 1.5h5l3 3v10H4zM9 1.5v3h3', 12),
     change: line('M8 2.5v6M5 5.5h6M5 12.5h6', 12),
-    gauge: line('M2.5 11a5.5 5.5 0 1111 0M8 11l2.6-3.4', 12),
-    // a chat that only reads, and one with full access
+    // a chat that only reads (a lock), and one with full access, which edits (a pencil): two
+    // shapes, so that the state reads without its word (Z7-19)
     lock: line('M5 7.5V5.5a3 3 0 016 0v2M3.5 7.5h9v6h-9z', 12),
-    unlock: line('M5 7.5V5.5a3 3 0 015.8-1.1M3.5 7.5h9v6h-9z', 12),
+    edit: line('M10.5 2.5l3 3-7.5 7.5H3v-3zM9 4l3 3', 12),
     // the right strip's Walkthrough: a path between two stops
     walk: svg('<circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/>' +
       '<path d="M5.2 12.5h4.3a2.5 2.5 0 000-5h-3a2.5 2.5 0 010-5h4.3" fill="none" stroke="currentColor" stroke-width="1.2"/>', 12),
@@ -108,7 +109,7 @@
     gh_pr_review: line('M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8zM8 9.8a1.8 1.8 0 100-3.6 1.8 1.8 0 000 3.6z'),
   };
 
-  let barEl = null, paneEl = null, msgsEl = null, inputEl = null, sendEl = null, hintEl = null, ctxEl = null, agentEl = null, modelEl = null, effortEl = null, accessEl = null;
+  let barEl = null, paneEl = null, msgsEl = null, inputEl = null, sendEl = null, hintEl = null, ctxEl = null, agentEl = null, modelEl = null, effortEl = null, accessEl = null, fileEl = null;
   let tray = null;  // the composer's images (CB.attach.tray), the list of what it belongs to (holder().images)
   let off = '';     // why the agent cannot be used on this server
   let scope = null; // the scope shown: 'board', 'today', a workspace's project id, or '' for a workspace that is no project yet
@@ -134,7 +135,7 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const atEnd = el => el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW;
   const tilde = s => String(s || '').replace(/(^|[\s'"=])\/(?:Users|home)\/[^/\s]+/g, '$1~');
-  const when = at => { const d = new Date(at); return Number.isNaN(+d) ? '' : d.toLocaleString(); };
+  const when = at => paneutil.stamp(at);
   const shown = () => !!(CB.rp && CB.rp.visible() && CB.rp.active() === 'agent');
   const menuShown = () => !$('#menu').classList.contains('hidden');
   const ourMenu = () => !!menuFirst && menuShown() && $('#menu').firstElementChild === menuFirst;
@@ -169,6 +170,21 @@
   // setHTML replaces an element's content only when it changed, so redraws never swap a button out
   // from under a click.
   const drawn = new WeakMap();
+  // swapIcon cross-fades a button's icon (Send ⇄ Stop, MO-flows-2): a still copy of the old one fades
+  // out where it was as the new one fades in; the button works at once. Its first draw only sets it.
+  function swapIcon(el, html) {
+    if (drawn.get(el) === html) return;
+    const old = drawn.has(el) && el.querySelector(':scope > :not(.mo-copy)'), M = old && CB.motion && !CB.motion.reduced() ? CB.motion : null;
+    if (!M) { setHTML(el, html); return; }
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    const now = [...t.content.childNodes];
+    M.dismiss(old, { dy: 0, drop: [] });
+    for (const n of el.querySelectorAll(':scope > :not(.mo-copy)')) n.remove();
+    el.prepend(...now);
+    drawn.set(el, html);
+    for (const n of now) if (n.nodeType === 1) M.enter(n, { grow: false, dy: 0 });
+  }
   function setHTML(el, html) {
     if (drawn.get(el) === html) return;
     el.innerHTML = html;
@@ -517,10 +533,6 @@
 
   // ---- the agent, the model and the effort
 
-  // canPick reports whether the agent of what the composer belongs to may change: a new chat, or one
-  // whose first question never went.
-  const canPick = h => !!h && h.loaded !== false && !h.asking && !h.running && !agentutil.asked(h);
-
   // pickBlankAgent sets the agent of a scope's new chat, which the new chats of the scopes not seen
   // yet take too (agent.agent); another agent starts on its default model.
   function pickBlankAgent(p, agent) {
@@ -568,22 +580,6 @@
     const r = await request('POST', 'agent/settings', { id: c.id, model }).catch(failed);
     if (r.ok && r.json) conv(r.json);
     else { c.model = was; toast('Cannot change the model: ' + wtutil.errorText(r)); }
-    render();
-  }
-
-  // pickAgent sets the agent of what the composer belongs to.
-  async function pickAgent(agent) {
-    const h = holder(), c = current();
-    if (!h || h.agent === agent) return;
-    if (!canPick(h)) { toast(`${labelOf(h)} answers in this chat: start a new chat for another agent`); return; }
-    if (!c) {
-      pickBlankAgent(here(), agent);
-      render();
-      focusInput();
-      return;
-    }
-    const r = await request('POST', 'agent/settings', { id: c.id, agent }).catch(failed);
-    if (r.ok && r.json) conv(r.json); else toast('Cannot change the agent: ' + wtutil.errorText(r));
     render();
   }
 
@@ -638,8 +634,9 @@
   function editorContext(root) {
     const ws = workspace();
     if (!ws || !root || ws.root !== root || !CB.groups || !CB.actions) return null;
-    const ed = CB.groups.activeEditor();
-    return agentutil.editorContext(ed ? CB.actions.selectionInfo(ed) : null, root, S.base);
+    const ed = CB.groups.activeEditor(), info = ed ? CB.actions.selectionInfo(ed) : null;
+    if (info && info.f && info.f.binary) return null; // a picture or another binary is no text to take as context
+    return agentutil.editorContext(info, root, S.base);
   }
 
   // todayContext is the Today page as the user sees it, which each question of a today chat takes
@@ -713,7 +710,7 @@
     const body = withToday(c, { id: c.id, text: q, model: c.model, effort: c.effort, ...(sent.length ? { applied: sent } : {}) });
     const ctx = fixed(c.scope) ? null : attach ? { ...attach, ...(S.base ? { base: S.base } : {}) } : editorContext(c.root);
     if (ctx) body.context = ctx;
-    if (images.length) body.images = images.map(im => im.path);
+    if (images.length) { body.images = images.map(im => im.path); const names = typeof attachutil === 'undefined' ? null : attachutil.imageNames(images); if (names) body.imageNames = names; }
     const r = await request('POST', 'agent/ask', body).catch(failed);
     c.asking = null;
     took(c, r, asking, sent);
@@ -914,11 +911,11 @@
     set_status: (a, c) => board('move', a.key, a.status, c.scope === TODAY ? { leaveJira: true, remember: false } : {}),
     refresh: () => board('refreshNow'),
     archive: a => archive(a.key),
-    clean_up: a => (onBoard(a.key) ? opened(board('clean', a.key), `Opened Clean Up for ${a.key}`) : { ok: false, text: `${a.key} is not on the board` }),
+    clean_up: a => (onBoard(a.key) ? opened(board('clean', a.key), `Opened Clean up for ${a.key}`) : { ok: false, text: `${a.key} is not on the board` }),
     open_ticket: a => opened(details(a.key), `Showed ${a.key}'s details`),
     attach: a => board('attach', a.key),
     prefill_new_session: a => opened(board('newTicketSession', a.mode === 'local' ? '' : a.key || '', { ...a, ...planOf(a) }),
-      `Opened New Ticket Session${a.mode === 'local' ? ' on its No ticket side' : a.key ? ' for ' + a.key : ''}, filled in`),
+      `Opened New ticket workspace${a.mode === 'local' ? ' on its No ticket side' : a.key ? ' for ' + a.key : ''}, filled in`),
     open_file: (a, c) => openPath(c, a.path, { line: a.line }),
     open_review: (a, c) => openPath(c, a.path, { review: true }),
     add_task: a => addTask(a),
@@ -977,7 +974,8 @@
     return agentutil.sentOutcome(a.key, r);
   }
 
-  // archive archives a ticket as the card menu's Archive does, which the card confirmed already.
+  // archive archives a ticket as the card menu's Archive does, on one click: its card shows what it
+  // does, and archiving is local to Workbench.
   async function archive(key) {
     const r = await request('POST', 'tickets/archive', { key }).catch(failed);
     const j = r.json || {};
@@ -1122,22 +1120,26 @@
     const title = c ? agentutil.titleOf(c) : 'New chat';
     const tip = `${title}\n${labelOf(h)}, ${modelText(h)}${h.effort ? ', effort ' + h.effort : ''}\nYour chats: switch, rename, delete`;
     const chip = [h.model && agentutil.modelName(h.agent, h.model), h.effort].filter(Boolean).join(' · ');
-    setHTML(barEl, `<button class="ag-conv${c && c.running ? ' running' : ''}" data-ag="chats" data-menu title="${esc(tip)}">` +
+    // D-02: the head names the chat and what it is doing, apart from the session's own line above
+    const doing = agentutil.chatState(c);
+    setHTML(barEl, `<span class="ag-chat-st" role="status" title="This chat, not the workspace's agent session"><b>Chat</b>${doing ? ` · <span class="ag-chat-doing">${esc(doing)}</span>` : ''}</span>` +
+      `<button class="ag-conv${c && c.running ? ' running' : ''}" data-ag="chats" data-menu title="${esc(tip)}">` +
       `<span class="ag-conv-dot"></span>${mark(h.agent)}<span class="ag-conv-title">${esc(title)}</span>` +
       (chip ? `<span class="ag-conv-effort">${esc(chip)}</span>` : '') + '<span class="chev-d"></span></button>' +
-      `<button class="icon-btn ag-new" data-ag="new" title="New chat with ${esc(labelOf(h))}">${ICON.plus}</button>`);
+      `<button class="icon-btn ag-new" data-ag="new" data-menu title="New chat" aria-label="New chat">${ICON.plus}</button>`);
   }
 
   function renderBody(jump) {
     const c = current(), h = holder(), p = here(), ws = workspace();
     const edit = ws && h ? editorContext(ws.root) : null;
     const empty = !off && !!h && !h.asking && !h.error && (!c || (!c.messages.length && !c.running));
-    msgsEl.classList.toggle('ag-centered', empty || !!off || !h || (!!c && !c.loaded));
+    const reading = !off && !!h && ((!!c && !c.loaded) || (empty && !p.ready));
+    msgsEl.classList.toggle('ag-centered', !reading && (empty || !!off || !h));
     const follows = jump === 'end' || atEnd(msgsEl);
     if (off) patch(msgsEl, [{ id: '~off', sig: off, build: () => noteEl(off) }]);
     else if (!h) patch(msgsEl, [{ id: '~noproject', sig: NO_PROJECT, build: () => noteEl(NO_PROJECT) }]);
-    else if (c && !c.loaded) patch(msgsEl, [{ id: '~loading', sig: 'loading', build: () => div('ag-note', '<span class="spin"></span>Loading the chat…') }]);
-    else if (empty && !p.ready) patch(msgsEl, [{ id: '~loading-list', sig: 'loading', build: () => div('ag-note', '<span class="spin"></span>Loading your chats…') }]);
+    else if (c && !c.loaded) patch(msgsEl, [{ id: '~loading', sig: 'loading', build: () => div('ag-sk', paneutil.skeleton(4, { late: true })) }]);
+    else if (empty && !p.ready) patch(msgsEl, [{ id: '~loading-list', sig: 'loading', build: () => div('ag-sk', paneutil.skeleton(4, { late: true })) }]);
     else if (empty) {
       const e = emptyView(ws, edit);
       patch(msgsEl, [{ id: '~empty', sig: e.sig, build: e.build }]);
@@ -1156,7 +1158,7 @@
   function items(c) {
     const out = [], keys = linkedKeys(c), h = c || here().blank, own = '~' + (c ? c.id : 'new') + ':';
     if (c) {
-      const openTodo = c.scope === BOARD ? openIssues() : new Set();
+      const openTodo = c.scope === TODAY ? new Set() : openIssues();
       const ctx = { ...actx(c), c, keys, openTodo };
       const outcomes = agentutil.outcomes(c.messages, c.unsent);
       const ended = agentutil.lastTurn(c);
@@ -1189,6 +1191,11 @@
       out.push({ id: own + 'live', sig: [run.text.length, run.log.length + run.dropped, !!c.stopping, keys.size].join(':'), build: () => liveEl(c, run, ctx) });
     }
     if (h.error) out.push({ id: own + 'error', sig: h.error, build: () => errorEl(h.error, true) });
+    if (c && c.queued) {
+      const next = agentutil.queueNext(c);
+      out.push({ id: own + 'queued', sig: ['q', c.queued.text, c.queued.images.length, next].join('\u0001'), build: () => queuedEl(c.queued, next) });
+      if (next === 'send' && !c.flushing) { c.flushing = true; queueMicrotask(() => { c.flushing = false; flushQueue(c); }); }
+    }
     return out;
   }
 
@@ -1238,7 +1245,7 @@
     el.title = when(m.at);
     if (m.tools && m.tools.length) el.append(toolsEl(m.tools));
     if (segs.length) el.append(answerBody(segs, { ...ctx, m, outcomes }));
-    if (m.error) el.append(errorEl(m.error === 'stopped' ? 'Stopped.' : m.error, retry));
+    if (m.error) el.append(errorEl(m.error, retry));
     const cost = agentutil.costLine(m), foot = div('ag-foot');
     if (cost) {
       const line = div('ag-cost', esc(cost));
@@ -1260,9 +1267,9 @@
     CB.walk.answer({ conversation: c.id, answer: id, topic: agentutil.answerTopic(c, id) });
   }
 
-  // openIssues are the keys of the issues of the to-do lane a ticket session the board's agent starts
-  // moves to the start status in Jira, as CB.dash.startSession does: still to do (category new) and
-  // not on the board.
+  // openIssues are the keys of the issues of the to-do lane a ticket session an agent starts moves to
+  // the start status in Jira, as CB.dash.startSession does in every scope but Today's: still to do
+  // (category new) and not on the board.
   function openIssues() {
     const d = boardData(), list = v => (Array.isArray(v) ? v : []), on = new Set(list(d && d.tickets).map(t => t && t.key));
     return new Set(list(d && d.todo && d.todo.issues).filter(i => i && i.key && i.category === 'new' && !on.has(i.key)).map(i => i.key));
@@ -1274,8 +1281,12 @@
     const el = div('ag-msg ag-a ag-live');
     const last = run.log[run.log.length - 1];
     const doing = c.stopping ? 'Stopping…' : !last ? 'Thinking…' : last.kind === 'tool' ? toolText(last) : last.text;
-    el.append(div('ag-activity', `<span class="spin"></span><span class="ag-doing">${esc(doing)}</span>`));
+    // D-03: once the answer is being written the tool line folds to its sum and the spinner follows the text
+    const writing = !!run.text.trim() && !c.stopping, sum = writing ? wtutil.toolSummary(run.log.filter(l => l.kind === 'tool')) : '';
+    if (!writing) el.append(div('ag-activity', `<span class="ld-spin"></span><span class="ag-doing">${esc(doing)}</span>`));
+    else if (sum) el.append(div('ag-activity ag-done', `<span class="ag-doing">${esc(sum)}</span>`));
     if (run.text.trim()) el.append(answerBody(agentutil.parseAnswer(run.text, { streaming: true, ...actx(c) }), ctx));
+    if (writing) el.append(div('ag-activity ag-writing', '<span class="ld-spin"></span><span class="ag-doing">Writing…</span>'));
     return el;
   }
 
@@ -1288,7 +1299,7 @@
         box.append(md);
       } else if (s.kind === 'action') box.append(cardEl(s, ctx));
       else if (s.kind === 'refused') box.append(refusedEl(s, ctx));
-      else box.append(div('ag-card', `<div class="ag-card-head"><span class="spin"></span><span class="ag-card-title ag-dim">Writing a proposal…</span></div>`));
+      else box.append(div('ag-card', `<div class="ag-card-head"><span class="ld-spin"></span><span class="ag-card-title ag-dim">Writing a proposal…</span></div>`));
     }
     return box;
   }
@@ -1306,18 +1317,58 @@
     for (const a of frag.querySelectorAll('a[href]')) {
       const href = a.getAttribute('href');
       if (/^(https?:|mailto:)/i.test(href) || mdIsAttachment(href)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; continue; }
-      const target = ctx.root ? wtutil.codeTarget(href) : '';
+      const target = ctx.root ? wtutil.codeTarget(href) || agentutil.fileTarget(href) : '';
       a.removeAttribute('href');
       a.title = target ? 'Open ' + target : href;
       if (!target) continue;
       a.className = 'ag-ref goto'; // a code link, styled as the walkthrough's answers style theirs (walkthrough.css)
       a.dataset.ref = target;
       a.setAttribute('role', 'link');
+      if (ctx.c) unlinkMissing(a, ctx.c, target);
     }
-    for (const img of frag.querySelectorAll('img')) if (!mdIsAttachment(img.getAttribute('src'))) img.replaceWith(img.alt || '');
+    for (const img of frag.querySelectorAll('img')) {
+      const src = img.getAttribute('src') || '', own = ctx.root && ctx.c ? agentutil.imageTarget(src) : '';
+      if (mdIsAttachment(src)) continue;
+      if (!own) { img.replaceWith(img.alt || ''); continue; }
+      img.src = '/api/raw?' + new URLSearchParams({ project: ctx.c.scope, path: own });
+      img.className = 'ag-img';
+      img.loading = 'lazy';
+      img.title = own;
+    }
+    for (const pre of frag.querySelectorAll('pre')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'ag-code';
+      pre.replaceWith(wrap);
+      wrap.append(pre);
+      wrap.insertAdjacentHTML('beforeend', '<button class="tbtn ag-copy" data-ag="copy-code" title="Copy this block" aria-label="Copy this block">Copy</button>');
+    }
     if (ctx.root) linkRefs(frag);
     linkKeys(frag, ctx.keys);
     return frag;
+  }
+
+  // D-06: a link to a file the workspace does not hold is no link: it loses its underline and says
+  // so. there asks once a path (HEAD /api/file, which answers 404 for none) and keeps the answer;
+  // a call that failed otherwise leaves the link as it is.
+  const there = new Map(); // scope + path → Promise<true | false | null>
+  function exists(scope, path) {
+    const k = scope + '\u0001' + path;
+    if (!there.has(k)) {
+      there.set(k, fetch('/api/file?' + new URLSearchParams({ project: scope, path }), { method: 'HEAD' })
+        .then(r => (r.ok ? true : r.status === 404 ? false : null), () => null).then(v => { if (v === null) there.delete(k); return v; }));
+    }
+    return there.get(k);
+  }
+  function unlinkMissing(a, c, target) {
+    const r = wtutil.resolveRef(target, { root: c.root });
+    if (!r || !c.scope) return;
+    exists(c.scope, r.path).then(ok => {
+      if (ok !== false) return;
+      a.className = 'ag-ref-gone';
+      a.removeAttribute('role');
+      delete a.dataset.ref;
+      a.title = `No such file here: ${agentutil.refPath(target)}`;
+    });
   }
 
   const keyHTML = key => `<span class="ag-key" role="link" data-key="${esc(key)}" title="Show ${esc(key)}'s details">${esc(key)}</span>`;
@@ -1360,12 +1411,25 @@
   }
 
   // openRef opens a reference of an answer in its workspace, the lines marked.
-  function openRef(c, target) {
+  function openRef(c, target, at = null) {
     const r = wtutil.resolveRef(target, { root: c.root });
     const ws = workspace();
     if (!r || !ws || ws.root !== c.root) return;
-    if (typeof revealEditor === 'function') revealEditor();
-    openFile(r.path, { line: r.a, col: 0, center: true }).then(f => { setMarks(f, [[r.a, r.b]]); revealRange(f, r.a, r.b); recordHistory(true); }).catch(() => {});
+    // D-07: the chat keeps its place as the pane shrinks (a maximized one goes to its dock to show the
+    // editor): the message clicked stays where it was, unless that leaves the link clicked out of
+    // view, which then shows whole, centred in the transcript
+    const from = at && at.closest ? at.closest('.ag-msg') : null, box = from ? from.closest('.ag-msgs') : null;
+    const top = from ? from.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
+    const go = () => openFile(r.path, { line: r.a, col: 0, center: true }).then(f => { setMarks(f, [[r.a, r.b]]); revealRange(f, r.a, r.b); recordHistory(true); }).catch(() => toast(`Cannot open ${r.path}`));
+    if (CB.pane && CB.pane.reveal) CB.pane.reveal(go); else { if (typeof revealEditor === 'function') revealEditor(); go(); }
+    const anchor = () => {
+      if (!from || !from.isConnected || !box.isConnected) return;
+      box.scrollTop += from.getBoundingClientRect().top - box.getBoundingClientRect().top - top;
+      const b = box.getBoundingClientRect(), l = at.isConnected ? at.getBoundingClientRect() : null;
+      if (l && (l.top < b.top || l.bottom > b.bottom)) box.scrollTop += l.top - b.top - (box.clientHeight - l.height) / 2;
+    };
+    anchor();
+    requestAnimationFrame(() => { anchor(); requestAnimationFrame(anchor); });
   }
 
   // linksHTML is text with what it names linked (agentutil.linkSpans): the ticket keys of keys to
@@ -1423,7 +1487,7 @@
   }
 
   // cardEl is a proposal: what it does, its details, and Apply and Dismiss, or what became of it. A
-  // write says where it writes, previews the Markdown it posts, names the people, teams and fields it
+  // write says where it writes, and beside its Apply that it posts there as you, previews the Markdown it posts, names the people, teams and fields it
   // sets and whose pull request it is as Jira and GitHub name them, and links the issues and pull
   // requests it names and what it made; it applies once (agentutil.canApply), shows Applying… while
   // its route runs it, wherever it was asked, and offers no Retry once it failed, since what failed
@@ -1450,12 +1514,13 @@
     let foot = '';
     switch (state) {
       case 'live': foot = '<span class="ag-out ag-dim">Apply once the answer is complete</span>'; break;
-      case 'busy': foot = '<span class="ag-out ag-dim"><span class="spin"></span>Applying…</span>'; break;
-      case 'ready': foot = `<button class="tbtn primary" data-ag="apply">${esc(agentutil.applyLabel(a))}</button><button class="tbtn" data-ag="dismiss">Dismiss</button>`; break;
+      case 'busy': foot = '<span class="ag-out ag-dim"><span class="ld-spin"></span>Applying…</span>'; break;
+      case 'ready': foot = `<button class="tbtn primary" data-ag="apply">${esc(agentutil.applyLabel(a))}</button><button class="tbtn" data-ag="dismiss">Dismiss</button>` +
+        (where ? `<span class="ag-out ag-dim ag-as">Posts to ${esc(where)} as you</span>` : ''); break;
       case 'refused': foot = `<span class="ag-out bad">${ICON.warn}<span>${esc(agentutil.cardRefusal(a, ctx))}</span></span><button class="tbtn" data-ag="dismiss">Dismiss</button>`; break;
       case 'unknown': foot = `<span class="ag-out ag-dim">${ICON.warn}<span>${esc(lost.get(c.id + ':' + ref))}</span></span>`; break;
       case 'done': foot = `<span class="ag-out ok">${ICON.ok}${said(o.text || 'Done')}</span>` + (can ? '<button class="tbtn" data-ag="apply">Again</button>' : ''); break;
-      case 'failed': foot = `<span class="ag-out bad">${ICON.warn}${said(o.text || 'It failed')}</span>` + (can ? '<button class="tbtn" data-ag="apply">Retry</button>' : '') +
+      case 'failed': foot = `<span class="ag-out bad">${ICON.warn}${said(o.text || 'It failed')}</span>` + (can ? '<button class="tbtn" data-ag="apply">Try again</button>' : '') +
         (where ? '' : '<button class="tbtn" data-ag="dismiss">Dismiss</button>'); break;
       case 'dismissed': foot = '<span class="ag-out ag-dim">Dismissed</span>'; break;
     }
@@ -1501,8 +1566,42 @@
     return d;
   }
 
+  // errorEl is how a turn that ended short reads (agentutil.turnError): stopped is a quiet line with
+  // Continue; a failure one plain sentence with Retry, what the server said folded under Details.
   function errorEl(text, retry) {
-    return div('ag-err', `${ICON.warn}<span class="ag-err-text">${esc(text)}</span>` + (retry ? '<button class="tbtn" data-ag="retry">Retry</button>' : ''));
+    const e = agentutil.turnError(text);
+    if (e.quiet) return div('ag-stopped', `<span>${esc(e.text)}</span>` + (retry ? '<button class="tbtn" data-ag="retry" title="Ask the same again">Continue</button>' : ''));
+    return div('ag-err', `${ICON.warn}<span class="ag-err-text">${esc(e.text)}${e.details ? `<details class="ag-err-more"><summary>Details</summary><pre>${esc(e.details)}</pre></details>` : ''}</span>`
+      + (retry ? '<button class="tbtn" data-ag="retry">Try again</button>' : ''));
+  }
+
+  // queuedEl is the message waiting for the answer to end: its words, the chip that says so and
+  // Cancel, which puts it back in the field; after a turn that ended short it waits for Send now.
+  function queuedEl(q, next) {
+    const el = div('ag-asked ag-queued');
+    const bubble = div('ag-msg ag-user');
+    bubble.textContent = q.text;
+    if (q.text) el.append(bubble);
+    const thumbs = CB.attach ? CB.attach.thumbsHTML(q.images) : '';
+    if (thumbs) el.insertAdjacentHTML('beforeend', thumbs);
+    el.insertAdjacentHTML('beforeend', `<div class="ag-queue-line" role="status"><span class="ag-queue-chip">${next === 'hold' ? 'queued · not sent: the answer ended short' : 'queued · sends when the answer ends'}</span>`
+      + `${next === 'hold' ? '<button class="tbtn" data-ag="queue-send">Send now</button>' : ''}<button class="tbtn" data-ag="queue-cancel" title="Take it back into the field (Esc)">Cancel</button></div>`);
+    return el;
+  }
+  function flushQueue(c) {
+    const q = c && c.queued;
+    if (!q || current() !== c || c.running || c.asking) return;
+    c.queued = null;
+    send(q.text, q.images);
+  }
+  function cancelQueue(c) {
+    const q = c && c.queued;
+    if (!q) return;
+    c.queued = null;
+    if (inputEl) { inputEl.value = [q.text, inputEl.value].filter(Boolean).join('\n\n'); autosize(); }
+    putBack(q.images);
+    render();
+    focusInput();
   }
 
   const noteEl = text => div('ag-note', esc(text));
@@ -1526,12 +1625,10 @@
     lastChips = chips;
     const title = ws ? `Ask about ${ws.name}` : today ? 'Ask about your day' : 'Ask about your board';
     const text = agentutil.emptyText(scope, label, { taskSpace: !!(ws && CB.ws && typeof CB.ws.isTask === 'function' && CB.ws.isTask(ws.root)), full: fullAccessOf(h) });
-    const pick = canPick(h);
-    const sig = [scope, h.agent, pick, title, text, ...chips.map(ch => ch.label || ch.ask)].join('\u0001');
+    const sig = [scope, h.agent, title, text, ...chips.map(ch => ch.label || ch.ask)].join('\u0001');
     return {
       sig,
       build: () => div('ag-empty', `<div class="ag-empty-ic">${svg(SPARK, 24)}</div><div class="ag-empty-title">${esc(title)}</div>` +
-        (pick ? `<div class="ag-agents" role="radiogroup" aria-label="Agent">${agentutil.AGENTS.map(a => `<button class="ag-agent-opt${a === h.agent ? ' on' : ''}" role="radio" aria-checked="${a === h.agent}" data-pick="${a}">${mark(a)}<span>${esc(agentutil.agentLabel(a))}</span></button>`).join('')}</div>` : '') +
         `<div class="ag-empty-text">${esc(text)}</div>` +
         `<div class="ag-chips">${chips.map((ch, i) => `<button class="ag-chip${ch.dialog ? ' dialog' : ch.brief ? ' brief' : ''}" data-chip="${i}">` +
           `${ch.dialog ? ICON.plus : ch.brief ? svg(SPARK, 13) : ''}<span>${esc(ch.label || ch.ask)}</span></button>`).join('')}</div>`),
@@ -1547,20 +1644,22 @@
     sendEl.dataset.ag = running ? 'stop' : 'send';
     sendEl.classList.toggle('stop', running);
     sendEl.title = running ? (c.stopping ? 'Stopping…' : 'Stop the answer') : busy ? 'Send once the images uploaded' : 'Send (Enter)';
-    setHTML(sendEl, running ? ICON.stop : ICON.send);
+    swapIcon(sendEl, running ? ICON.stop : ICON.send);
     sendEl.disabled = running ? !!c.stopping : (!inputEl.value.trim() && !withImages()) || !!off || !h || !!h.asking || busy;
     inputEl.disabled = !!off || !h;
     inputEl.placeholder = ws ? `Ask about ${ws.name}…` : today ? 'Ask about your day…' : 'Ask about the board…';
     inputEl.setAttribute('aria-label', ws ? 'Message to the workspace assistant' : today ? 'Message to the overseer of your day' : 'Message to the board assistant');
-    hintEl.textContent = running ? `${label} is answering; Stop ends the turn` : busy ? 'Uploading the images…' : 'Enter sends · Shift+Enter starts a new line · paste or drop images';
+    const hint = running ? `${label} is answering; Stop ends the turn` : busy ? 'Uploading the images…' : 'Enter sends · Shift+Enter starts a new line';
+    if (CB.motion) CB.motion.text(hintEl, hint, { box: null }); else hintEl.textContent = hint;
+    fitHint();
     for (const el of [agentEl, modelEl, effortEl]) el.classList.toggle('hidden', !h);
     const actsAt = !!h && h.kind !== agentutil.QUESTION && h.kind !== 'briefing', full = fullAccessOf(h);
     accessEl.classList.toggle('hidden', !actsAt);
     accessEl.classList.toggle('full', full);
     accessEl.setAttribute('aria-pressed', String(full));
-    accessEl.title = full ? `${label} can edit files and run commands here, as Claude Code does in a terminal (auto mode). Click to make this chat read-only.`
+    accessEl.title = full ? `${label} can edit files and run commands here (auto mode). Click to make this chat read-only.`
       : `${label} only reads and proposes here. Click to give this chat full access: edit files and run commands.`;
-    setHTML(accessEl, `${full ? ICON.unlock : ICON.lock}<span>${full ? 'Full access' : 'Read-only'}</span>`);
+    setHTML(accessEl, `<span class="ag-access-ic" data-ic="${full ? 'edit' : 'lock'}">${full ? ICON.edit : ICON.lock}</span><span>${full ? 'Full access' : 'Read-only'}</span>`);
     const att = h && h.attach;
     const ctxText = agentutil.contextLabel(att || edit);
     ctxEl.classList.toggle('hidden', !ctxText);
@@ -1569,14 +1668,12 @@
     setHTML(ctxEl, !ctxText ? '' : att ? `${ICON.change}<span class="ag-ctx-text">${esc(ctxText)}</span><button class="ag-ctx-x" data-ag="unattach" title="Ask without the change">${ICON.x}</button>`
       : `${ICON.file}<span class="ag-ctx-text">${esc(ctxText)}</span>`);
     if (!h) return;
-    const pick = canPick(h);
-    agentEl.classList.toggle('fixed', !pick);
-    agentEl.title = pick ? 'The agent of this chat: Claude Code or Codex' : `${label} answers in this chat; each agent keeps its own conversation, so start a new chat for another`;
-    setHTML(agentEl, `${mark(h.agent)}<span>${esc(label)}</span>${pick ? '<span class="chev-d"></span>' : ''}`);
+    agentEl.title = `${label} answers in this chat. For another agent, start a new chat (+)`;
+    setHTML(agentEl, `${mark(h.agent)}<span>${esc(label)}</span>`);
     modelEl.title = `Model of ${label}'s next turns: ${modelText(h)}`;
-    setHTML(modelEl, `<span>${esc(modelText(h))}</span><span class="chev-d"></span>`);
+    setHTML(modelEl, `<span class="ag-pick-k">Model</span><span>${esc(modelText(h))}</span><span class="chev-d"></span>`);
     effortEl.title = `Effort of ${label}'s next turns: ${h.effort || 'its default'}`;
-    setHTML(effortEl, `${ICON.gauge}<span>${esc(h.effort || 'default')}</span><span class="chev-d"></span>`);
+    setHTML(effortEl, `<span class="ag-pick-k">Effort</span><span>${esc(h.effort || 'default')}</span><span class="chev-d"></span>`);
   }
 
   function autosize() {
@@ -1602,8 +1699,20 @@
 
   function sendInput() {
     const c = current(), h = holder();
-    if (c && c.running) { toast('Wait for the answer, or stop it'); return; }
     const text = inputEl.value;
+    if (c && c.running) {
+      // D-01: a message typed while the agent answers waits under the stream and goes when the answer ends
+      if (uploading()) { toast('Wait for the images to upload'); return; }
+      const q = agentutil.queueAdd(c.queued, text, takeImages());
+      if (!q || q === c.queued) return;
+      c.queued = q;
+      inputEl.value = '';
+      h.draft = '';
+      keepView(viewKey(), { draft: '' });
+      autosize();
+      render('end');
+      return;
+    }
     if (!h || (!text.trim() && !withImages() && !uploading())) return;
     if (uploading()) { toast('Wait for the images to upload'); return; }
     const problem = agentutil.questionProblem(text);
@@ -1621,9 +1730,41 @@
 
   // attachImages puts images pasted or dropped on the tab into the composer, for the question its
   // chat asks next.
+  const ONLY_IMAGES = 'Only images can be attached';
+  // takeFiles attaches the images of the files picked with the paperclip, and says so of the rest.
+  function takeFiles(files) {
+    const imgs = files.filter(f => /^image\//.test(f.type));
+    if (imgs.length < files.length) toast(ONLY_IMAGES);
+    if (imgs.length && tray) attachImages(imgs);
+  }
+  // attachMenu is the paperclip (D-11): in a ticket's workspace a menu of Image… and the ticket's
+  // QA captures, as the QA pane lists them; elsewhere the file picker at once.
+  const NO_CAPTURES = 'No QA captures yet';
+  function attachMenu(anchor) {
+    const ws = workspace();
+    if (!ws || !ws.key) { fileEl.click(); return; }
+    // a quiet row is a label, not an item: it takes no focus and no click (Z7-19)
+    const quiet = words => ({ html: `<span class="ag-dim">${esc(words)}</span>`, disabled: true });
+    const items = caps => [{ html: 'Image…', action: () => { fileEl.click(); } }, 'sep',
+      ...(caps === null ? [quiet('Reading the QA captures…')] : !caps.length ? [quiet(NO_CAPTURES)]
+        : [quiet('QA capture'), ...caps.map(c => ({ html: `<span class="ag-cap">${esc(c.name)}</span>`, title: `Attach ${c.name}`, action: () => { attachCapture(c); } }))])];
+    if (!menu(anchor, 'attach', () => items(null))) return;
+    request('GET', 'artifacts?' + new URLSearchParams({ key: ws.key })).then(r => (r.ok ? agentutil.captureItems(r.json) : []), () => [])
+      .then(caps => { if (ourMenu() && menuFirst.dataset.agMenu === 'attach') { showMenu(anchor, items(caps)); menuFirst = $('#menu').firstElementChild; if (menuFirst) menuFirst.dataset.agMenu = 'attach'; } });
+  }
+  // attachCapture puts a QA capture into the composer as a picture of its own name.
+  async function attachCapture(c) {
+    try {
+      const res = await fetch(c.url);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      attachImages([new File([blob], c.name, { type: /^image\//.test(blob.type) ? blob.type : 'image/png' })]);
+    } catch { toast(`Cannot attach ${c.name}`); }
+  }
   function attachImages(files) {
     const h = holder();
     if (off || !h) { toast(off || NO_PROJECT); return; }
+    if (!tray) return;
     tray.set(h.images);
     tray.add(files);
     focusInput();
@@ -1653,7 +1794,9 @@
   // askAbout asks about a change of a workspace's review tab (CB.agent.askAbout): it shows the
   // workspace's tab and its Agent tab, opens the workspace's chat updated last unless that one
   // answers (else its new chat), attaches the change to the composer and fills it with the
-  // question, which goes at once only for send: true with a question of its own.
+  // question, which goes at once only for send: true with a question of its own. It never
+  // overwrites what is typed (Z7-01): with text in the composer it stays on the chat shown, keeps
+  // the text, puts a question of its own after it, and sends nothing (composerWith).
   async function askAbout({ workspace: root = '', file = '', from = 0, to = 0, side = 'new', diff = '', question = '', send: now = false } = {}) {
     root = String(root).replace(/(.)\/+$/, '$1');
     if (!root.startsWith('/')) return false;
@@ -1665,20 +1808,29 @@
     if (!p || !ws || ws.root !== root) { toast(NO_PROJECT); return false; }
     await begin(p);
     await loadList(p);
+    const typed = inputEl.value.trim() !== '';
     const latest = p.list[0], id = latest && !latest.running ? latest.id : '';
-    if ((p.openId || '') !== id) openConv(id);
+    if (!typed && (p.openId || '') !== id) openConv(id);
     const h = holder();
     if (!h) return false;
     h.attach = agentutil.changeContext({ file, from, to, side, diff }, root);
-    const asked = String(question || '').trim(), q = asked || 'Explain this change';
+    const asked = String(question || '').trim(), q = agentutil.composerWith(inputEl.value, asked || 'Explain this change', !!asked);
     inputEl.value = h.draft = q;
     keepDraft();
     autosize();
     render('end');
     focusInput();
     inputEl.setSelectionRange(q.length, q.length);
-    if (now === true && asked) sendInput();
+    if (now === true && asked && !typed) sendInput();
     return true;
+  }
+
+  // fitHint shows the composer's hint whole or not at all (Z7-19): in a narrow dock it would be cut
+  // mid-word, and the Send button's tooltip says the same.
+  function fitHint() {
+    if (!hintEl) return;
+    hintEl.classList.remove('cut');
+    if (hintEl.clientWidth > 0 && hintEl.scrollWidth > hintEl.clientWidth + 1) hintEl.classList.add('cut');
   }
 
   // unattach drops the change the composer's question is about.
@@ -1779,18 +1931,19 @@
   // the board, and follows its turn; auto, for the briefing the page asks for itself, leaves the
   // panel and the keyboard as they are, the chat waiting in the today scope. It answers {status:
   // 'started' | 'existing' | 'running' | 'off' | 'error', briefing?, error?, auto?}; calls for a day
-  // while one is on its way share it, but force.
-  function brief({ force = false, auto = false, ...pick } = {}) {
+  // while one is on its way share it, but force. here: Today writes it into its own band, so, as for
+  // auto, the panel and the keyboard stay as they are.
+  function brief({ force = false, auto = false, here = false, ...pick } = {}) {
     const day = todayDay();
     if (!force && briefs.has(day)) return briefs.get(day);
-    const asked = askBriefing(day, force, auto, pick).catch(err => ({ status: 'error', error: err.message }))
+    const asked = askBriefing(day, force, auto, pick, here).catch(err => ({ status: 'error', error: err.message }))
       .finally(() => { if (briefs.get(day) === asked) briefs.delete(day); });
     if (!force) briefs.set(day, asked);
     return asked;
   }
 
   // askBriefing is brief's request for day, and what became of it.
-  async function askBriefing(day, force, auto, pick) {
+  async function askBriefing(day, force, auto, pick, here = false) {
     const run = Object.keys(pick).length ? pick : wtutil.walkPick(store.get('today.brief', null));
     const agent = agentutil.agentOf(run.agent);
     const body = { day, force: !!force, agent, model: agentutil.modelOf(run.model), effort: agentutil.effortOf(agent, run.effort), today: todayContext(), ...(auto ? { auto: true } : {}) };
@@ -1798,7 +1951,7 @@
     if (r.status === 404) return { status: 'off' };
     const b = r.json && r.json.briefing;
     if (!(r.ok || r.status === 409) || !b || !b.conv) return { status: 'error', error: wtutil.errorText(r), ...(b ? { briefing: b } : {}) };
-    await showBriefing(b, auto);
+    await showBriefing(b, auto || here);
     return { status: r.status === 202 ? 'started' : r.status === 409 ? 'running' : 'existing', briefing: b, ...(auto ? { auto: true } : {}) };
   }
 
@@ -1849,21 +2002,18 @@
       action: e => { if (e.target.closest('.ag-mi-del')) remove(s.id); else openConv(s.id); },
     }));
     if (!items.length) items.push({ html: '<span class="mcheck"></span><span class="msub">No chats yet</span>', action: () => true });
-    items.push('sep', ...agentutil.AGENTS.map(a => ({ html: `<span class="mcheck">${ICON.plus}</span>${mark(a)}<span>New Chat with ${esc(agentutil.agentLabel(a))}</span>`, action: () => { newChat(a); } })));
-    if (current()) items.push({ html: '<span class="mcheck"></span><span>Rename Chat…</span>', action: () => { startRename(); } });
+    if (current()) items.push('sep', { html: '<span class="mcheck"></span><span>Rename chat…</span>', action: () => { startRename(); } });
     if (fixed(scope)) {
       items.push('sep', ...agentutil.sessionItems().map(s => ({ html: `<span class="mcheck"></span><span>${esc(s.label)}</span>`, action: () => { newSession(s.dialog); } })));
     }
     return items;
   }
 
-  function agentMenu(anchor) {
-    const h = holder();
-    if (!h) return;
-    if (!canPick(h)) { toast(`${labelOf(h)} answers in this chat: start a new chat for another agent`); return; }
-    menu(anchor, 'agent', () => agentutil.AGENTS.map(a => ({
-      html: `<span class="mcheck">${a === h.agent ? '✓' : ''}</span>${mark(a)}<span>${esc(agentutil.agentLabel(a))}</span><span class="msub">${a === 'claude' ? 'Claude Code' : 'Codex CLI'}</span>`,
-      action: () => { pickAgent(a); },
+  // newMenu is the + menu, the one place a chat's agent is picked: a new chat with each agent.
+  function newMenu(anchor) {
+    menu(anchor, 'new', () => agentutil.AGENTS.map(a => ({
+      html: `<span class="mcheck">${ICON.plus}</span>${mark(a)}<span>New chat with ${esc(agentutil.agentLabel(a))}</span><span class="msub">${a === 'claude' ? 'Claude Code' : 'Codex CLI'}</span>`,
+      action: () => { newChat(a); },
     })));
   }
 
@@ -1898,7 +2048,7 @@
   // Enter takes one (agentutil.modelOf), Esc closes the menu.
   function customModel(take) {
     return {
-      html: '<span class="mcheck"></span><span>Custom Model…</span>',
+      html: '<span class="mcheck"></span><span>Custom model…</span>',
       action: e => {
         const mi = e.currentTarget;
         if (mi.querySelector('input')) return true;
@@ -1954,10 +2104,19 @@
     paneEl.innerHTML = '<div class="ag-msgs" tabindex="-1"></div><div class="ag-compose" data-own-keys><div class="ag-box">' +
       '<div class="ag-ctx hidden"></div><div class="ag-imgs" aria-label="Images that go with the question"></div>' +
       '<textarea class="ag-input" rows="1" spellcheck="false" placeholder="Ask about the board…" aria-label="Message to the board assistant"></textarea>' +
-      '<div class="ag-box-foot"><button class="ag-pick ag-agent" data-ag="agent" data-menu></button><button class="ag-pick ag-model" data-ag="model" data-menu></button>' +
+      '<div class="ag-box-foot"><button class="ag-clip" data-ag="attach" title="Attach an image or a QA capture (or paste, or drop images here)" aria-label="Attach">' + ICON.clip + '</button><input class="ag-file hidden" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true">' +
+      '<span class="ag-pick ag-agent fixed"></span><button class="ag-pick ag-model" data-ag="model" data-menu></button>' +
       '<button class="ag-pick ag-effort" data-ag="effort" data-menu></button><button class="ag-pick ag-access" data-ag="access"></button><span class="ag-hint"></span><button class="ag-send" data-ag="send"></button></div></div></div>';
     [msgsEl, inputEl, sendEl, hintEl, ctxEl, agentEl, modelEl, effortEl, accessEl] = ['.ag-msgs', '.ag-input', '.ag-send', '.ag-hint', '.ag-ctx', '.ag-agent', '.ag-model', '.ag-effort', '.ag-access']
       .map(s => $(s, paneEl));
+    // D-12: docked short, the transcript gets the height: the composer's picker row shows on focus
+    const fitShort = () => paneEl.classList.toggle('ag-short', paneEl.clientHeight > 0 && paneEl.clientHeight < agentutil.SHORT_PANE);
+    if (typeof ResizeObserver === 'function') { new ResizeObserver(fitShort).observe(paneEl); new ResizeObserver(fitHint).observe(hintEl); }
+    window.addEventListener('resize', () => { fitShort(); fitHint(); });
+    fileEl = $('.ag-file', paneEl);
+    fileEl.addEventListener('change', () => { takeFiles([...fileEl.files]); fileEl.value = ''; });
+    // D-11: a pasted file that is no image is refused in words, not dropped silently
+    inputEl.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (fs.length && !fs.some(f => /^image\//.test(f.type))) { e.preventDefault(); toast(ONLY_IMAGES); } });
     if (CB.attach) {
       tray = CB.attach.tray($('.ag-imgs', paneEl), { changed: () => renderComposer(current()), input: inputEl });
       CB.attach.intercept(inputEl, attachImages, { dropOn: paneEl });
@@ -1968,9 +2127,7 @@
       const key = e.target.closest('.ag-key');
       if (key) { details(key.dataset.key); return; }
       const ref = e.target.closest('.ag-ref');
-      if (ref) { if (c) openRef(c, ref.dataset.ref); return; }
-      const pick = e.target.closest('[data-pick]');
-      if (pick) { pickAgent(pick.dataset.pick); return; }
+      if (ref) { if (c) openRef(c, ref.dataset.ref, ref); return; }
       const chip = e.target.closest('[data-chip]');
       if (chip) {
         const ch = lastChips[+chip.dataset.chip];
@@ -1985,7 +2142,10 @@
         case 'send': sendInput(); break;
         case 'stop': stop(c); break;
         case 'retry': retry(c); break;
-        case 'agent': agentMenu(b); break;
+        case 'copy-code': { const pre = b.parentElement.querySelector('pre'); if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); }, () => toast('Cannot copy')); break; }
+        case 'queue-cancel': cancelQueue(c); break;
+        case 'queue-send': flushQueue(c); break;
+        case 'attach': attachMenu(b); break;
         case 'model': modelMenu(b); break;
         case 'effort': effortMenu(b); break;
         case 'access': toggleAccess(); break;
@@ -1997,12 +2157,13 @@
     });
     barEl.addEventListener('click', e => {
       const b = e.target.closest('[data-ag]');
-      if (b && b.dataset.ag === 'new') newChat();
+      if (b && b.dataset.ag === 'new') newMenu(b);
       else if (b && b.dataset.ag === 'chats') chatsMenu(b);
     });
     inputEl.addEventListener('keydown', e => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); sendInput(); }
+      else if (e.key === 'Escape' && current() && current().queued && !inputEl.value) { e.preventDefault(); cancelQueue(current()); }
       else if (e.key === 'Escape') { e.preventDefault(); inputEl.blur(); focusMain(); }
       else if (e.key === 'ArrowUp' && !inputEl.value) { // the last question again, as in a shell
         const c = current(), last = c && c.messages.findLast(m => m.role === 'user');
@@ -2054,6 +2215,9 @@
 
   init();
   window.CB.agent = {
+    // conversations lists the chats of a workspace this page knows of, newest first: {id, title}
+    conversations: root => [...convs.values()].filter(c => c.root && c.root === root && !c.readOnly)
+      .sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || ''))).map(c => ({ id: c.id, title: c.title || 'Chat' })),
     // open shows the Agent tab where the panel is, with a chat of its scope, '' the new one
     open: id => { if (CB.rp) CB.rp.show('agent'); if (id !== undefined) openConv(id); },
     // newChat shows the new chat of the Agent tab's scope, with agent ('claude' or 'codex') if given;
@@ -2082,8 +2246,10 @@
     // to, side, diff, question?, send?}: the composer is filled ("Explain this change" without a
     // question) and the change attached; it sends at once only for send: true with a question
     askAbout,
-    // brief finds or starts the day's briefing, {force, agent, model, effort, auto}, and briefing(day)
-    // reads it with the agent's spend (null where the agent is off)
+    // brief finds or starts the day's briefing, {force, agent, model, effort, auto, here}, and
+    // briefing(day) reads it with the agent's spend (null where the agent is off)
     brief, briefing,
+    // stopRun stops the turn a chat runs, by its id (Today's Stop on a briefing being written)
+    stopRun: id => request('POST', 'agent/stop', { id }).catch(failed),
   };
 })();

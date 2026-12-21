@@ -110,10 +110,10 @@ test('raw HTML passes through for the DOM sanitizer', () => {
 test('an image of the attachments folder loads from Workbench, lazily, in a link that opens it full size', () => {
   const path = `${FOLDER}/2026-10-19/${HASH}.png`, url = `${ORIGIN}/api/attachments/2026-10-19/${HASH}.png`;
   withFolder(() => {
-    assert.strictEqual(md(`![image](${path})`), `<p><a href="${url}" class="md-attach" title="${path}"><img src="${url}" alt="image" loading="lazy" class="md-attach"></a></p>\n`);
-    assert.strictEqual(md(`![shot](${path} "Login")`), `<p><a href="${url}" class="md-attach" title="${path}"><img src="${url}" alt="shot" title="Login" loading="lazy" class="md-attach"></a></p>\n`);
+    assert.strictEqual(md(`![image](${path})`), `<p><a href="${url}" class="md-attach" title="${path.split('/').pop()}"><img src="${url}" alt="image" loading="lazy" class="md-attach"></a></p>\n`);
+    assert.strictEqual(md(`![shot](${path} "Login")`), `<p><a href="${url}" class="md-attach" title="${path.split('/').pop()}"><img src="${url}" alt="shot" title="Login" loading="lazy" class="md-attach"></a></p>\n`);
     assert.strictEqual(md(`[![image](${path})](https://ci)`), `<p><a href="https://ci"><img src="${url}" alt="image" loading="lazy" class="md-attach"></a></p>\n`, 'in a link: no link of its own');
-    assert.strictEqual(md(`![image][s]\n\n[s]: ${path}`), `<p><a href="${url}" class="md-attach" title="${path}"><img src="${url}" alt="image" loading="lazy" class="md-attach"></a></p>\n`, 'a reference');
+    assert.strictEqual(md(`![image][s]\n\n[s]: ${path}`), `<p><a href="${url}" class="md-attach" title="${path.split('/').pop()}"><img src="${url}" alt="image" loading="lazy" class="md-attach"></a></p>\n`, 'a reference');
     for (const jpeg of ['jpg', 'jpeg', 'gif', 'webp']) assert.match(md(`![image](${FOLDER}/2026-10-19/${HASH}.${jpeg})`), /class="md-attach"/, jpeg);
   });
   const spaced = '/Users/me/My Files/docs/attachments';
@@ -196,4 +196,9 @@ test('a comment\'s web and mail links open in a new tab with neither opener nor 
     const shot = `${FOLDER}/2026-10-19/${HASH}.png`;
     assert.match(comment(`![shot](${shot})`), /<img src="http:\/\/127\.0\.0\.1:7878\/api\/attachments\/2026-10-19\/[0-9a-f]{32}\.png"/, 'an image of the attachments folder shows');
   });
+});
+
+test('a flow fence is left as source for the explainer, kept by the sanitizer', () => {
+  assert.strictEqual(md('```flow\nlanes: [a]\n```'), '<div class="flow-block"><pre class="flow-src">lanes: [a]</pre></div>\n');
+  assert.match(renderMarkdownDoc('```flow\nx\n```', { lines: true }), /<div class="flow-block" data-line="0" data-end="2" data-fence><pre class="flow-src">\nx<\/pre><\/div>/);
 });

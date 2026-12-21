@@ -1,0 +1,264 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the ship stages of the PRs tab, in a browser</title>
+<!-- The browser test of the ship stages (run.mjs runs it in headless Chrome): the PRs tab maximized
+     for a ticket's space shows PRs open, PR feedback and Merge; the web files as they are, with the
+     stubs of harness.html and the routes of a ticket with three PRs. shipcases.js writes its findings
+     as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/review.css">
+<link rel="stylesheet" href="../../web/plan.css">
+<link rel="stylesheet" href="../../web/doccomments.css">
+<link rel="stylesheet" href="../../web/artifacts.css">
+<link rel="stylesheet" href="../../web/ticketpane.css">
+<link rel="stylesheet" href="../../web/pane.css">
+<link rel="stylesheet" href="../../web/qapane.css">
+<link rel="stylesheet" href="../../web/planpane.css">
+<link rel="stylesheet" href="../../web/prs.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<style>
+  #host { width: 640px; height: 700px; display: flex; flex-direction: column; }
+  #host > .rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div class="rp-body" id="rpArtifacts" data-rp-pane="artifacts" tabindex="-1"></div><div class="rp-body" id="rpPlan" data-rp-pane="plan" tabindex="-1"></div><div class="rp-body hidden" id="rpPRs" data-rp-pane="prs" tabindex="-1"></div></div>
+<nav id="rstrip"><button data-rtool="artifacts"></button><button data-rtool="plan"></button><button data-rtool="prs"></button></nav>
+<div id="menu" class="hidden"></div><div id="modalBack" class="hidden"></div><div id="toast" class="hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which cases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget (run.mjs) draws one animation frame, at load, and none
+// after: a frame is a timer here, as the views and the cases wait for them. Layout is read as ever.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+// Nor does it tell a ResizeObserver of a size changed, which a frame does: the views' observers run
+// when a case says sizes changed (resized), on what they observe.
+window.OBSERVERS = [];
+window.ResizeObserver = class {
+  constructor(cb) { this.cb = cb; this.els = new Set(); OBSERVERS.push(this); }
+  observe(el) { this.els.add(el); }
+  unobserve(el) { this.els.delete(el); }
+  disconnect() { this.els.clear(); }
+};
+window.resized = () => { for (const o of OBSERVERS) if (o.els.size) o.cb([...o.els].map(target => ({ target })), o); };
+// the chords run first, as app.js's window key handler runs them (runChord)
+addEventListener('keydown', e => { const c = CB.chords.find(x => x.match(e)); if (c) { e.preventDefault(); e.stopPropagation(); c.run(e); } }, true);
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+window.DATA = {
+  qa: read('../../testdata/artifacts/PROJ-1024-qa-2.md'),
+  handoff: read('../../testdata/artifacts/PROJ-1024-review.md'),
+  plan: read('DEMO-1-export-plan.md'),
+  anchors: JSON.parse(read('../../testdata/reviews/doc-anchors.json')),
+};
+
+// Stubs of what app.js and the other scripts give plan.js, artifacts.js, doccomments.js and prs.js.
+const KEY = 'PROJ-12', SPACE = '/ws/PROJ-12';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mem = new Map();
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+window.TOASTS = [];
+window.MENU = [];
+window.REVEALED = []; // the elements reveal was asked to scroll into view
+function reveal(el) { REVEALED.push(el); }
+function toast(m) { TOASTS.push(m); }
+function showMenu(anchor, items) { MENU = items; }
+function hideMenu() {}
+function highlightFence(code) { return esc(code); }
+function renderMermaid() {}
+// colorFences as app.js's: the code's HTML replaced later, as Monaco's tokenizer answers
+function colorFences(root) {
+  for (const pre of root.querySelectorAll('pre[data-lang]')) {
+    if (pre.querySelector('[class^="mtk"]')) continue;
+    const code = pre.textContent;
+    setTimeout(() => { if (pre.textContent === code) pre.innerHTML = code.split('\n').map(l => `<span class="mtk1">${esc(l)}</span>`).join('\n'); }, 200);
+  }
+}
+function mdSetMode() {}
+function openFile() { return Promise.resolve(); }
+function revealEditor() {}
+let ACTIVE = 'plan';
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {}, bottomTabs: {},
+};
+CB.rp = { place: () => 'editor', visible: () => true, active: () => ACTIVE, ticket: () => KEY, ticketKnown: () => true, refresh() {}, width: () => 640, toggle() {}, hide() {},
+  show(tab) { window.SHOWN_TAB = tab; }, maximized: () => true };
+// the shell's primary action, its specs kept for the cases to read and run
+window.PRIMARIES = {};
+// a primary runs as shell.js's runAsked runs it: its confirm asked first, the keyboard on Cancel
+CB.shell = { primary: { register(spec) {
+  const run = it => { const q = spec.confirm && spec.confirm(it); return q ? CB.confirm({ ...q, start: 'cancel' }).then(yes => (yes ? spec.run(it) : false)) : spec.run(it); };
+  PRIMARIES[spec.id] = { ...spec, run };
+} } };
+// WS is the workspace showing: another ticket's space when a case switches to it
+window.WS = SPACE;
+CB.ws = { active: () => ({ path: WS, pid: 'p1' }) };
+CB.dash = { data: () => ({ tickets: [{ key: KEY, status: 'in-review', started: '2026-12-10', space: { exists: true, path: SPACE }, review: { round: 3 }, repos: [{ name: 'api', worktreeExists: true }, { name: 'web', worktreeExists: true }] }], sessions: [] }) };
+CB.reviewMode = { submit(ws) { window.SUBMITTED = ws; }, sendNow(ws) { window.SENT_NOW = ws; } };
+
+// A review of the space, kept here as the server would: comments on documents made by the boxes.
+window.REVIEW = { workspace: SPACE, key: KEY, round: 1, comments: [], rounds: [], edited: [] };
+const ROLE = name => (/-qa-\d+\.md$/.test(name) ? 'qa' : /-review\.md$/.test(name) ? 'handoff' : /-brief\.md$/.test(name) ? 'brief' : 'plan');
+let ids = 0;
+const changed = () => CB.emit('reviews', { workspace: SPACE });
+CB.reviews = {
+  available: () => true,
+  workspace: () => SPACE,
+  state: ws => (ws === SPACE ? REVIEW : null),
+  load: () => Promise.resolve(REVIEW),
+  async add(ws, f) {
+    window.ADDED = f;
+    const at = new Date().toISOString(), role = ROLE(f.doc.name);
+    const c = { id: 'c' + ++ids, kind: f.kind, file: '', side: '', start: f.start, end: f.end, anchor: f.anchor, body: f.body, status: window.SAVE_OUTDATED ? 'outdated' : 'draft', round: 0, created: at, updated: at,
+      doc: { key: f.doc.key, name: f.doc.name, role, ...(role === 'qa' ? { run: +f.doc.name.match(/qa-(\d+)/)[1] } : {}), path: `${SPACE}/ticket-docs/${f.doc.name}`, heading: f.doc.heading, quote: f.doc.quote, ...(window.SAVE_OUTDATED ? { gone: 'changed' } : {}) } };
+    REVIEW = { ...REVIEW, comments: [...REVIEW.comments, c] };
+    changed();
+    return c;
+  },
+  async update(ws, id, patch) {
+    REVIEW = { ...REVIEW, comments: REVIEW.comments.map(c => (c.id === id ? { ...c, ...patch, updated: new Date().toISOString() } : c)) };
+    changed();
+    return REVIEW.comments.find(c => c.id === id);
+  },
+  act(ws, c, action, edit) {
+    if (action === 'edit') edit(c);
+    else if (action === 'delete') { REVIEW = { ...REVIEW, comments: REVIEW.comments.filter(x => x.id !== c.id) }; changed(); }
+    else if (action === 'resolve' || action === 'reopen') CB.reviews.update(ws, c.id, { status: action === 'resolve' ? 'resolved' : 'submitted' });
+  },
+  // the box and the card, as review.js's composer and cardEl draw them
+  composer({ title = '', placeholder = '', text = '', draft = true, onSave, onCancel } = {}) {
+    const el = document.createElement('div');
+    el.className = 'cb-cm cb-cm-edit';
+    el.setAttribute('data-own-keys', '');
+    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-where">${esc(title)}</span></div><textarea class="cb-cm-input" rows="3" placeholder="${esc(placeholder)}"></textarea>`
+      + `<div class="cb-cm-foot"><span class="cb-cm-err"></span><button class="tbtn" data-c="cancel">Cancel</button><button class="tbtn primary" data-c="save">${draft ? 'Save Draft' : 'Save'}</button></div>`;
+    const ta = el.querySelector('textarea');
+    ta.value = text;
+    const save = async () => { try { await onSave(ta.value.trim()); } catch (e) { el.querySelector('.cb-cm-err').textContent = e.message || String(e); } };
+    el.addEventListener('click', e => { const b = e.target.closest('button[data-c]'); if (b && b.dataset.c === 'save') save(); else if (b) onCancel(); });
+    ta.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } });
+    return el;
+  },
+  cardOf(c) {
+    const el = document.createElement('div');
+    el.className = `cb-cm cb-cm-${c.status}`;
+    el.dataset.id = c.id;
+    el.innerHTML = `<div class="cb-cm-head"><span class="cb-cm-chip">${esc(c.status)}</span><span class="cb-cm-where">${esc(reviewutil.docPlace(c))}</span><button class="cb-cm-act" data-c="edit">Edit</button></div>`
+      + (c.doc && c.doc.quote ? `<div class="cb-cm-quote">“${esc(c.doc.quote)}”</div>` : '') + `<div class="cb-cm-body">${esc(c.body)}</div>`;
+    return el;
+  },
+};
+
+// The routes of a ticket with three PRs, lib, api and web, merged in that order (the profile's
+// announcement order). ROWS[url] is what GET /api/prs reads of a PR over an open, approved, green one;
+// AHEAD the repos GET /api/workspace/ahead answers; POSTS logs the writes, MERGE_FAIL[url] the gh
+// words a merge of it fails with.
+const PR = name => 'https://github.com/acme/' + name;
+window.URLS = { lib: PR('lib/pull/4'), api: PR('api/pull/12'), web: PR('web/pull/30') };
+window.PRS = { workspace: SPACE, kind: 'ticket', key: KEY, title: 'Export links', session: '',
+  recorded: [['web', URLS.web], ['api', URLS.api], ['lib', URLS.lib]].map(([repo, url]) => ({ repo, url })) };
+PRS.prs = PRS.recorded.map(r => r.url);
+window.ROWS = {};
+window.AHEAD = [];
+window.POSTS = [];
+window.GETS = []; // the paths and queries of the reads, for the cases that count them
+// SPACES and RUNS are other tickets' spaces (GET /api/prs/workspace by ws) and their merge runs (by key)
+window.SPACES = {};
+window.RUNS = {};
+window.MERGE_FAIL = {};
+// FB[url] are the feedback items GET /api/prs/feedback answers for a PR (none where it has no entry).
+window.FB = {};
+// RUN is the server's merge run; advanceRun plays it against ROWS at once: merges in order while
+// green, stops on a red CI, as internal/tickets/mergerun.go does over time.
+window.RUN = null;
+function advanceRun() {
+  for (const s of RUN.steps) {
+    if (s.state === 'merged') continue;
+    if (RUN.paused) { s.detail = 'paused'; break; }
+    const row = ROWS[s.url] || {}, ref = s.url.replace('https://github.com/', '').replace('/pull/', '#');
+    if (row.checks === 'running') { s.state = 'merging'; s.detail = 'waiting for CI'; return RUN; }
+    if (row.checks === 'red') { s.state = 'failed'; s.detail = `CI failed on ${ref} (${(row.failing || []).map(c => c.name).join(', ')})`; RUN.failed = { url: s.url, reason: s.detail }; return RUN; }
+    s.state = 'merged'; delete s.detail; POSTS.push({ path: '/run/merged', body: ref });
+  }
+  RUN.done = RUN.steps.every(s => s.state === 'merged');
+  return RUN;
+}
+const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+// STALE.prs set: GET /api/prs with stale=1 answers each row as kept ({stale: true}, its title 'kept
+// title'); STALE.ahead (the repos) set: GET /api/workspace/ahead with stale=1 answers those, stale
+window.STALE = { prs: false, ahead: null };
+window.fetch = async (url, opts = {}) => {
+  const u = new URL(url, 'http://wb.test'), body = opts.body ? JSON.parse(opts.body) : null;
+  if (opts.method === 'POST') POSTS.push({ path: u.pathname, body });
+  else GETS.push(u.pathname + u.search);
+  switch (u.pathname) {
+    case '/api/prs/workspace': return answer(SPACES[u.searchParams.get('ws')] || PRS);
+    case '/api/prs': return answer(u.searchParams.getAll('url').map(url => ({ url, title: 'PROJ-12: export links', state: 'OPEN', draft: false, checks: 'green', reviewDecision: 'APPROVED', failing: [], ...ROWS[url],
+      ...(STALE.prs && u.searchParams.get('stale') === '1' ? { title: 'kept title', stale: true } : {}) })));
+    case '/api/prs/feedback': {
+      const urls = u.searchParams.getAll('url'), at = '2026-12-17T13:00:00Z';
+      return answer({ workspace: SPACE, kind: 'ticket', key: KEY, fetchedAt: at, rate: { cost: 1, remaining: 4900, resetAt: '2026-12-17T14:00:00Z', low: false },
+        prs: (urls.length ? urls : PRS.prs).map(url => ({ url, repo: 'acme/' + url.split('/')[4], number: +url.split('/').pop(), title: 'PROJ-12: export links', state: 'OPEN', draft: false, fetchedAt: at, items: FB[url] || [] })) });
+    }
+    case '/api/workspace/ahead': return answer(STALE.ahead && u.searchParams.get('stale') === '1' ? { key: u.searchParams.get('key'), repos: STALE.ahead, stale: true } : { key: KEY, repos: AHEAD });
+    case '/api/prs/ready': ROWS[`https://github.com/${body.repo}/pull/${body.number}`] = { ...ROWS[`https://github.com/${body.repo}/pull/${body.number}`], draft: false };
+      return answer({ url: '', repo: body.repo, number: body.number });
+    case '/api/github/pr/merge': {
+      const at = `https://github.com/${body.repo}/pull/${body.number}`;
+      if (MERGE_FAIL[at]) return answer({ error: MERGE_FAIL[at] }, 502);
+      ROWS[at] = { ...ROWS[at], state: 'MERGED' };
+      return answer({ ok: true, method: body.method, merged: true });
+    }
+    case '/api/tickets/merge': {
+      const other = u.searchParams.get('key') !== KEY && RUNS[u.searchParams.get('key')];
+      if (opts.method !== 'POST') return other ? answer(other) : RUN ? answer(RUN) : answer({ error: 'no merge run' }, 404);
+      RUN = { key: body.key, method: body.method, steps: body.order.map(url => ({ url, state: 'pending' })), paused: false, done: false, started: '2026-12-17T14:02:00Z' };
+      return answer(advanceRun());
+    }
+    case '/api/tickets/merge/pause': RUN.paused = body.on; return answer(body.on ? RUN : advanceRun());
+    case '/api/tickets/merge/retry': delete RUN.failed; RUN.steps.forEach(s => { if (s.state === 'failed') { s.state = 'pending'; delete s.detail; } }); return answer(advanceRun());
+    case '/api/tickets/merge/send': return answer(RUN);
+    case '/api/tickets/push': AHEAD = AHEAD.map(a => ({ ...a, ahead: 0 })); return answer({ ok: true, repos: body.repos.map(name => ({ name, done: true })) });
+    default: return answer('', 200);
+  }
+};
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/profile.js"></script>
+<script>wbprofile.set(JSON.parse(read('../fixtures/profile.json'))); document.documentElement.dataset.profile = 'fixture';</script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="../../web/confirm.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/markdown.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
+<script src="../../web/artifactsutil.js"></script>
+<script src="../../web/doccommentsutil.js"></script>
+<script src="../../web/doccomments.js"></script>
+<script src="../../web/planutil.js"></script>
+<script src="../../web/plan.js"></script>
+<script src="../../web/artifacts.js"></script>
+<script src="../../web/prsutil.js"></script>
+<script src="../../web/prs.js"></script>
+<script src="../browser/wide.js"></script>
+<script src="shipcases.js"></script>
+</body></html>

@@ -14,6 +14,7 @@ import (
 // Live claudes outside the terminals say where they run; those in a pane of the terminals do not,
 // and ps runs once for as long as the same processes live.
 func TestDashboardSessionHosts(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	inPane, inPaneStart := testkit.StartSleeper(t)
 	outside, outsideStart := testkit.StartSleeper(t)

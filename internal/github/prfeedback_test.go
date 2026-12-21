@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -911,4 +912,46 @@ func TestPRFeedbackPrompt(t *testing.T) {
 			{What: "four PRs", Render: func() (string, error) { return PRFeedbackPrompt(c, "DEMO-7", 3, feedbackPath(c, "DEMO-7"), four) }},
 		}
 	})
+}
+
+// One answer of GET /api/prs/workspace serves the tabs and switches of prWorkspaceTTL: the ticket's
+// title changed in the ledger shows once it passed, or at once with fresh=1.
+func TestPRWorkspaceKeptBriefly(t *testing.T) {
+	cases := []struct {
+		name    string
+		advance time.Duration
+		query   string
+		want    string
+	}{
+		{"asked again at once", 0, "", "Export"},
+		{"just within the TTL", prWorkspaceTTL - time.Second, "", "Export"},
+		{"once it passed", prWorkspaceTTL, "", "Export the rows"},
+		{"fresh", 0, "&fresh=1", "Export the rows"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPRFeedbackEnv(t)
+			title := func(query string) string {
+				t.Helper()
+				rec := testkit.Call(t, e.mux, "GET", "/api/prs/workspace?"+url.Values{"ws": {e.ws}}.Encode()+query, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%d %s", rec.Code, rec.Body)
+				}
+				return testkit.Decode[PRWorkspace](t, rec).Title
+			}
+			if got := title(""); got != "Export" {
+				t.Fatalf("first: %q", got)
+			}
+			path := filepath.Join(e.tickets, "DEMO-7.json")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			testkit.WriteFile(t, path, strings.Replace(string(data), `"title": "Export"`, `"title": "Export the rows"`, 1))
+			e.clock.Advance(tc.advance)
+			if got := title(tc.query); got != tc.want {
+				t.Fatalf("title %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

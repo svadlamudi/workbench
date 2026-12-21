@@ -6,7 +6,7 @@
 // Enter runs, but a file named whole arriving takes over from Find in files: “…”; words that match
 // nothing list Find in files: “…”, whose Enter opens Find in Files on them; a path:line typed in the
 // All scope, its file the top hit, opened at the line; the :
-// scope's line; the @ scope's symbols of the file; the ~ scope's workspaces and terminals, Tab into
+// scope's line; the @ scope's symbols of the file; the ~ scope's workspaces and terminals, ~ alone leading with the workspaces that need you, then the tab strip's, Tab into
 // a workspace's actions and Close Tab, a terminal's Clear History a write that is the active row only
 // once typed for; the recents: the workspace shown leading the next empty state, but not in that
 // workspace; F1 in an editor, the palette on its commands, the editor's actions first, every one, its
@@ -65,9 +65,11 @@
     reset();
     SERVER.hold = true;
     type('hand');
-    check('typed, a loading row while the files are asked for', state().rows, ['loading:files']);
+    check('typed, the files asked for: no loading row for LOADING_AFTER (W65)', state().rows, []);
     await sleep(120);
     check('one ask, once typing paused', named('api'), [['api', 'find', 'hand']]);
+    await sleep(200);
+    check('a loading row once the files are asked for longer than LOADING_AFTER', state().rows, ['loading:files']);
     SERVER.release();
     await sleep(30);
     check('the files as the server ordered them', state().rows, ['file:' + HOME + '/api/upload/handler.go', 'file:' + HOME + '/api/worker/handler_test.go', 'file:' + HOME + '/api/cmd/handlers.go']);
@@ -136,6 +138,20 @@
     check('then the workspace\'s, once asked', state().rows.includes(`sym:${HOME}/api/policy/retry.go:9:5`), true);
     key('Escape');
 
+    // ~ alone: the workspaces first, the one that needs you leading, then the tab strip's order
+    {
+      const was = CB.inventory, needy = TABS[2].path;
+      CB.inventory = { get: path => ({ path, you: path === needy }), bucket: it => (it.you ? 'you' : 'idle') };
+      cmdK(document.getElementById('tree'));
+      type('~');
+      await sleep(60);
+      const ws = state().rows.filter(id => id.startsWith('ws:'));
+      check('~ alone: the workspace that needs you first, then the tabs in strip order, then the other places', [state().rows[0], ws.slice(0, 3), state().rows.indexOf(ws[ws.length - 1]) < state().rows.findIndex(id => !id.startsWith('ws:'))],
+        ['ws:' + needy, ['ws:' + needy, 'ws:' + TABS[0].path, 'ws:' + TABS[1].path], true]);
+      key('Escape');
+      CB.inventory = was;
+    }
+
     // the ~ scope: a workspace's actions, Close Tab
     cmdK(document.getElementById('tree'));
     type('~proj-123');
@@ -177,8 +193,8 @@
     check('elsewhere it leads Recent, the active row', { first: state().rows[0], active: state().active }, { first: 'ws:' + HOME + '/web', active: 'ws:' + HOME + '/web' });
     key('Escape');
 
-    // F1 in an editor: the palette on its commands, the editor's actions first, every one with
-    // nothing typed, in alphabetical order, Monaco's own Command Palette left out
+    // F1 in an editor: the palette on its commands, Workbench's first; the editor's actions only for
+    // what is typed, after them, Monaco's own Command Palette left out
     const secs = () => [...document.querySelectorAll('.pal .pal-sec')].map(h => h.textContent);
     const tree = document.getElementById('tree');
     ed.focus();
@@ -186,9 +202,12 @@
     const f1 = key('F1', { code: 'F1' }, ed);
     check('F1 in an editor opens the palette on its commands, the key taken before the editor', { shown: state().shown, scope: state().scope, chip: document.querySelector('.pal-chip').textContent, origin: pal.context().origin, taken: f1.defaultPrevented },
       { shown: true, scope: '>', chip: 'Commands', origin: 'editor', taken: true });
-    check('the editor\'s actions first, every one, alphabetical, the first active; its own Command Palette left out', { first: secs()[0], rows: state().rows.filter(id => id.startsWith('ed:')), active: state().active },
-      { first: 'Editor', rows: ['ed:editor.action.addCommentLine', 'ed:cb.findUsages', 'ed:editor.foldAll', 'ed:editor.action.formatDocument', 'ed:editor.action.removeCommentLine', 'ed:cb.sendToClaude'], active: 'ed:editor.action.addCommentLine' });
-    check('the app\'s commands after them', secs().slice(1, 2), ['Commands']);
+    check('with nothing typed, Workbench\'s commands and no editor action', { first: secs()[0], eds: state().rows.filter(id => id.startsWith('ed:')).length, active: state().active.startsWith('cmd:') },
+      { first: 'Commands', eds: 0, active: true });
+    type('o');
+    check('typed words find the editor\'s actions too, in their own section after Workbench\'s; its own Command Palette left out', { last: secs().includes('Editor') && secs().indexOf('Editor') > secs().indexOf('Commands'), fold: state().rows.includes('ed:editor.foldAll'), format: state().rows.includes('ed:editor.action.formatDocument'), palette: state().rows.some(id => /quickCommand/.test(id)) },
+      { last: true, fold: true, format: true, palette: false });
+    type('');
     key('Backspace');
     check('Backspace in the empty box goes back to everything', { shown: state().shown, scope: state().scope, chip: document.querySelector('.pal-chip').classList.contains('hidden') }, { shown: true, scope: '', chip: true });
     key('Escape');
@@ -213,9 +232,19 @@
     key('Escape');
 
     // / alone: Recent Files; :line a line of the file in front
+    window.fileIcon = name => `<i data-fi="${name.endsWith('.go') ? 'go' : 'file'}"></i>`;
     cmdK(tree);
     type('/');
     check('/ alone lists the recent files under Recent Files', secs(), ['Recent Files']);
+    // a3-04: a file's row wears the tree's icon of its type (app.js's fileIcon, a stand-in here), and
+    // no chevron (a chevron folds or drills)
+    {
+      const files = [...document.querySelectorAll('.pal-row')].filter(e => /^file:/.test(e.dataset.id || ''));
+      check('Go to File rows wear the tree\'s typed icon and end in no chevron',
+        { some: files.length > 0, icons: files.map(e => (e.querySelector('.pal-ic [data-fi]') || { dataset: {} }).dataset.fi === (e.dataset.id.endsWith('.go') ? 'go' : 'file')).every(Boolean), chevrons: files.filter(e => /›/.test((e.querySelector('.pal-more') || {}).textContent || '')).length },
+        { some: true, icons: true, chevrons: 0 });
+      delete window.fileIcon;
+    }
     type(':12');
     check(':line in the files\' scope goes to a line of the file in front', state().rows, ['line:go']);
     key('Escape');
@@ -232,7 +261,7 @@
     cmdK(tree);
     reset();
     type('%retry');
-    check('% shows its scope and a loading row while the files are searched', { chip: document.querySelector('.pal-chip').textContent, rows: state().rows }, { chip: 'Text', rows: ['loading:text'] });
+    check('% shows its scope, and no loading row while the files are searched for less than LOADING_AFTER (W65)', { chip: document.querySelector('.pal-chip').textContent, rows: state().rows }, { chip: 'Text', rows: [] });
     await sleep(260);
     const line = `text:${HOME}/api/worker/retry.go:41:6`;
     check('then each line that holds them, its text bold where it does and where it is, and Find in Files on them last', { asked: named('api'), rows: state().rows, t: rowEl(line).querySelector('.pal-t').innerHTML, s: rowEl(line).querySelector('.pal-s').textContent },

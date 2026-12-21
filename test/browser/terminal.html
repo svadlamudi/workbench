@@ -4,17 +4,22 @@
      web/terminal.js as it is, with stubs of what app.js gives it, the right panel open on the
      Terminal tab beside a workspace whose sessions GET /api/sessions answers with SESSIONS, xterm.js
      never loading, so that no terminal starts, and the sessions DELETE /api/sessions ends kept in
-     ENDED. terminalcases.js writes its findings as JSON into #out. -->
+     ENDED. The tabs sit in a slot's head beside its pane tabs (Agent | Terminals), with the app's
+     look. terminalcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/look.css">
+<link rel="stylesheet" href="../../web/terminal.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #host { width: 640px; height: 480px; display: flex; flex-direction: column; }
   #bTerm { flex: 1; position: relative; }
   .hidden { display: none !important; }
 </style>
 </head><body>
-<div id="host"><div id="bTermTabs"></div><div id="bTerm"></div></div>
+<div id="host"><section id="bpanel"><div class="pane-head"><div class="pane-tabs"><button aria-selected="false">Agent</button><button aria-selected="true">Terminals</button></div><span class="rp-sub" id="rpTermTabs"><span class="bterm-tabs" id="bTermTabs"></span></span></div><div id="bTerm"></div></section></div>
 <nav id="rstrip"><button data-rtool="terminal"></button></nav>
-<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<div id="menu" class="hidden"></div><div id="dash" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
 <pre id="out">pending</pre>
 <script>
 'use strict';
@@ -38,7 +43,9 @@ const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { m
 const S = { projects: [] };
 window.TOASTS = [];
 function toast(m) { TOASTS.push(m); }
-function showMenu() {}
+window.MENUS = []; // the rows of each menu shown
+function showMenu(anchor, items) { MENUS.push(items.filter(i => i !== 'sep').map(i => String(i.html || '').replace(/<[^>]+>/g, ''))); }
+window.themes = { current: () => 'dark', terminal: () => ({}), TEXT_BASE: 13 };
 function hideMenu() {}
 window.CB = {
   emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
@@ -52,11 +59,13 @@ window.CB = {
 // The workspace's sessions, a shell and a claude session, as GET /api/sessions lists them; DELETE
 // /api/sessions ends one, ENDED keeping its name.
 window.SESSIONS = [{ name: 'api-sh', kind: 'shell', workspace: WS, created: 1761000000, title: '' },
-  { name: 'PROJ-5-1', kind: 'claude', workspace: WS, created: 1761000060, title: '' }];
+  { name: 'PROJ-5-1', kind: 'claude', role: 'ticket', workspace: WS, created: 1761000060, title: '' }];
 window.ENDED = [];
 async function api(path, params = {}, opts = {}) {
   const method = opts.method || 'GET';
-  if (path === 'sessions' && method === 'GET') return SESSIONS.filter(s => s.workspace === params.workspace);
+  if (path === 'sessions' && method === 'GET') return SESSIONS.filter(s => !params.workspace || s.workspace === params.workspace);
+  if (path === 'sessions' && method === 'POST' && window.HOLD_POST) await window.HOLD_POST; // a start the cases hold, to see the page meanwhile
+  if (path === 'sessions' && method === 'POST') { const s = { name: `api-sh-${SESSIONS.length + 2}`, kind: params.kind, workspace: params.workspace, created: 1761000100, title: '', command: 'zsh' }; SESSIONS.push(s); return s; }
   if (path === 'sessions' && method === 'DELETE') { ENDED.push(params.name); SESSIONS = SESSIONS.filter(s => s.name !== params.name); return {}; }
   throw new Error(`no route ${method} ${path}`);
 }
@@ -74,9 +83,20 @@ function read(rel) {
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
 <script src="../../web/confirm.js"></script>
 <script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<!-- what names a tab (sessutil) and words a stopped agent's actions (crewutil), with what they read -->
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<script src="../../web/chiputil.js"></script>
+<script src="../../web/sessutil.js"></script>
+<script src="../../web/crewutil.js"></script>
 <script src="../../web/terminal.js"></script>
 <script src="terminalcases.js"></script>
 </body></html>

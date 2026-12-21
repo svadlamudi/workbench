@@ -49,7 +49,7 @@ func NewTodoEnv(t *testing.T) *todoEnv {
 	if err := os.MkdirAll(e.Srv.Cfg.DocsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.Srv.Cfg.Path = filepath.Join(e.Root, "cfg", "config.json")
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.Path = filepath.Join(e.Root, "cfg", "config.json") })
 	rv := server.ReviewsOf(e.Srv).(*Reviews)
 	rv.Dir = filepath.Join(e.Root, "cfg", "reviews")
 	return &todoEnv{TicketEnv: e, Tc: tc, TwgLog: twgLog, Rv: rv}

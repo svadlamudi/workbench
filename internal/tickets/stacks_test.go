@@ -16,6 +16,7 @@ import (
 )
 
 func TestStackOf(t *testing.T) {
+	t.Parallel()
 	spaces := filepath.Join(testkit.RealTempDir(t), "ws")
 	parent, stack := filepath.Join(spaces, "ACME-12"), filepath.Join(spaces, "ACME-12-stack")
 	g4 := filepath.Join(stack, "G4")
@@ -38,6 +39,7 @@ func TestStackOf(t *testing.T) {
 }
 
 func TestStackGroups(t *testing.T) {
+	t.Parallel()
 	spaces := filepath.Join(testkit.RealTempDir(t), "ws")
 	stack := filepath.Join(spaces, "ACME-12-stack")
 	for _, g := range []string{"G10", "G2", "G1"} {
@@ -65,6 +67,7 @@ func TestStackGroups(t *testing.T) {
 }
 
 func TestNaturalCompare(t *testing.T) {
+	t.Parallel()
 	names := []string{"G10", "b", "G2", "G1", "G02", "a10", "a9", "G", "G1b", "G1a"}
 	slices.SortFunc(names, textx.NaturalCompare)
 	if want := []string{"G", "G1", "G1a", "G1b", "G2", "G02", "G10", "a9", "a10", "b"}; !slices.Equal(names, want) {
@@ -73,6 +76,7 @@ func TestNaturalCompare(t *testing.T) {
 }
 
 func TestStackNameAndKeyHint(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ key, group, branch, name, hint string }{
 		{"ACME-12", "G4", "me/ACME-12-widget-sync", "widget-sync", ""},
 		{"ACME-12", "G5", "me/acme-12-lower-case", "lower-case", ""},
@@ -108,6 +112,7 @@ func discoveredProjects(s *serverpkg.Server) map[string][2]string {
 }
 
 func TestDiscoverStackGroups(t *testing.T) {
+	t.Parallel()
 	spaces := filepath.Join(testkit.RealTempDir(t), "ws")
 	parent, stack, lone := filepath.Join(spaces, "ACME-12"), filepath.Join(spaces, "ACME-12-stack"), filepath.Join(spaces, "BETA-3-stack")
 	testkit.MkDirs(t, parent, filepath.Join(stack, "logs"))

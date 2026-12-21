@@ -67,6 +67,24 @@
   const changed = () => { const s = appState(); return !!(s && s.changes && list(s.changes.files).length); };
   const offered = tab => !!(CB.rpTabs && CB.rpTabs[tab] && has(CB.rpTabs[tab], 'offered') && CB.rpTabs[tab].offered());
   const dashData = () => (has(CB.dash, 'data') ? CB.dash.data() : null);
+  // needsYou is where the workspace at path stands among those that need you, as Home lists them
+  // (homeutil.rows: stopped agents first, then what blocks you most, the longest wait first), else
+  // false. Its inventory bucket says whether it does: you, or stopped (only you can resume it). home
+  // is Home's order (homeOrder); without it each that needs you stands at 0, the tab order then.
+  const NEEDS_YOU = new Set(['you', 'stopped']);
+  function needsYou(path, home) {
+    if (!has(CB.inventory, 'get') || !has(CB.inventory, 'bucket')) return false;
+    const it = CB.inventory.get(path);
+    if (!it || !NEEDS_YOU.has(CB.inventory.bucket(it))) return false;
+    return home && home.has(path) ? home.get(path) : home ? home.size : 0;
+  }
+  // homeOrder is Home's Needs you order, path → place, or null without Home's ranking
+  function homeOrder() {
+    if (typeof homeutil === 'undefined' || !has(homeutil, 'rows') || !has(CB.inventory, 'all')) return null;
+    const asks = has(CB.asks, 'list') ? CB.asks.list() : [], d = dashData() || {};
+    const groups = safe(() => homeutil.rows(asks, CB.inventory.all(), { sessions: d.sessions || [], now: Date.now() }).groups, []);
+    return new Map(list(groups).filter(g => g && g.path).map((g, i) => [g.path, i]));
+  }
   const askOf = path => (has(CB.ws, 'askSpace') ? CB.ws.askSpace(path) : null);
   const isTask = path => has(CB.ws, 'isTask') && CB.ws.isTask(path);
   // keyOf is the ticket of a workspace: the Board's (a PR space's is its PR's ticket), else the key its
@@ -95,8 +113,11 @@
 
   // menuItemRows makes rows of ctxmenu.js's items ({label, sub, disabled, title, hidden, action};
   // '-' goes), their label after a verb: a disabled one is refused, its title saying why.
+  // inPhrase is a menu item's label after a verb, in sentence case: a plain first word goes lower case
+  // ("Copy absolute path"), a name keeps its capitals ("Open in GoLand", "Copy GitHub link")
+  const inPhrase = label => String(label || '').replace(/^[A-Z][a-z]+(?=[\s:/…]|$)/, w => w.toLowerCase());
   const menuItemRows = (items, prefix, verb) => list(items).filter(it => it && it !== '-' && !it.hidden && typeof it.action === 'function')
-    .map((it, i) => ({ id: `${prefix}:${i}`, kind: 'action', title: verb + it.label, subtitle: it.sub || '', off: it.disabled ? it.title || 'Not available here' : '', run: () => it.action() }));
+    .map((it, i) => ({ id: `${prefix}:${i}`, kind: 'action', title: verb + inPhrase(it.label), subtitle: it.sub || '', off: it.disabled ? it.title || 'Not available here' : '', run: () => it.action() }));
 
   // ---- the editor's actions, as F1 lists them
 
@@ -207,8 +228,8 @@
   provide({
     id: 'editor', section: 'Commands', scope: '>', min: 0,
     weight: p => (p.scope ? 1 : 0.8),
-    // in the > scope a section of their own, before the commands, every one with nothing typed
-    rows: (text, ctx, signal, parsed) => (parsed && parsed.scope ? editorRows(ctx).map(r => ({ ...r, section: 'Editor' })) : text ? editorRows(ctx) : []),
+    // only for words typed: in the > scope a section of their own, after Workbench's commands
+    rows: (text, ctx, signal, parsed) => (!text ? [] : parsed && parsed.scope ? editorRows(ctx).map(r => ({ ...r, section: 'Editor' })) : editorRows(ctx)),
     // from an editor whose caret is on a change, its Add Review Comment… first among the suggestions
     empty: ctx => {
       const ed = ctx && ctx.origin === 'editor' ? front(ctx) : null, R = reviews();
@@ -228,6 +249,9 @@
     return register(def);
   }
   const fileShown = ctx => beside(ctx) && !!frontPath(ctx);
+  // canGo says whether the page's history can go Back or Forward, where the browser tells (the
+  // Navigation API); true where it cannot tell.
+  const canGo = dir => { const n = typeof window !== 'undefined' && window.navigation; return !n || typeof n['canGo' + dir] !== 'boolean' || n['canGo' + dir]; };
   const projectShown = ctx => beside(ctx) && !!project();
   // reopen opens the palette again on a scope, the command run having closed it
   const reopen = scope => CB.palette.open({ scope });
@@ -243,7 +267,7 @@
     run: () => reopen('/'),
   });
   command({
-    id: 'file.structure', title: 'File Structure', subtitle: 'The symbols of the file in front (the @ scope)', icon: 'symbol', keys: 'Mod+F12', keywords: ['outline', 'symbols', 'members'],
+    id: 'file.structure', title: 'File structure', subtitle: 'The symbols of the file in front (the @ scope)', icon: 'symbol', keys: 'Mod+F12', keywords: ['outline', 'symbols', 'members'],
     when: fileShown, origins: ['editor'],
     run: () => reopen('@'),
   }, ['cb.fileStructure']);
@@ -263,7 +287,7 @@
     run: () => reopen('%'),
   });
   command({
-    id: 'file.findInFiles', title: 'Find in Files…', subtitle: 'Search the workspace\'s text (a one-line selection is the query)', icon: 'search', keys: 'Mod+Shift+F', keywords: ['grep', 'search', 'text'],
+    id: 'file.findInFiles', title: 'Find in files…', subtitle: 'Search the workspace\'s text (a one-line selection is the query)', icon: 'search', keys: 'Mod+Shift+F', keywords: ['grep', 'search', 'text'],
     when: projectShown, origins: ['editor'], suggest: { editor: 62 },
     run: ctx => { const ed = front(ctx); if (ed && has(CB.actions, 'run')) return CB.actions.run('cb.findInFiles', ed); return CB.find ? CB.find.open({}) : say('Find in Files is not loaded'); },
   }, ['cb.findInFiles']);
@@ -279,21 +303,21 @@
     run: () => quiet(CB.files.saveAll()),
   });
   command({
-    id: 'editor.closeTab', title: 'Close Tab', subtitle: ctx => base(frontPath(ctx)), icon: 'file', keys: 'Alt+W', keywords: ['editor'],
+    id: 'editor.closeTab', title: 'Close tab', subtitle: ctx => base(frontPath(ctx)), icon: 'file', keys: 'Alt+W', keywords: ['editor'],
     when: ctx => fileShown(ctx) && has(CB.groups, 'closeActive'), origins: ['editor'],
     run: () => quiet(CB.groups.closeActive()),
   }, ['cb.closeTab']);
   command({
-    id: 'editor.reopenTab', title: 'Reopen Closed Tab', icon: 'file', keys: 'Alt+Shift+T', keywords: ['editor', 'undo close'],
-    when: ctx => beside(ctx) && has(CB.groups, 'reopenClosed'),
+    id: 'editor.reopenTab', title: 'Reopen closed tab', icon: 'file', keys: 'Alt+Shift+T', keywords: ['editor', 'undo close'],
+    when: ctx => beside(ctx) && has(CB.groups, 'reopenClosed') && (!has(CB.groups, 'closedCount') || CB.groups.closedCount() > 0),
     run: () => quiet(CB.groups.reopenClosed()),
   }, ['cb.reopenClosedTab']);
-  for (const [dir, title, keys, suggest] of [['right', 'Split Right', 'Ctrl+Backslash', { editor: 64 }], ['down', 'Split Down', 'Ctrl+Shift+Backslash', null]]) {
+  for (const [dir, title, keys, suggest] of [['right', 'Split right', 'Ctrl+Backslash', { editor: 64 }], ['down', 'Split down', 'Ctrl+Shift+Backslash', null]]) {
     command({
-      id: 'editor.split' + title.slice(6), title, subtitle: 'The tab in front, in a group of its own', icon: 'view', keys, keywords: ['editor', 'group', 'side'],
+      id: 'editor.split' + dir[0].toUpperCase() + dir.slice(1), title, subtitle: 'The tab in front, in a group of its own', icon: 'view', keys, keywords: ['editor', 'group', 'side'],
       when: ctx => fileShown(ctx) && has(CB.groups, 'split'), origins: ['editor'], ...(suggest ? { suggest } : {}),
       run: () => quiet(CB.groups.split(null, dir)),
-    }, ['cb.split' + title.slice(6)]);
+    }, ['cb.split' + dir[0].toUpperCase() + dir.slice(1)]);
   }
   for (const [to, title, keys] of [['next', 'Next Editor Group', 'Ctrl+Alt+.'], ['prev', 'Previous Editor Group', 'Ctrl+Alt+,']]) {
     command({
@@ -303,18 +327,18 @@
     }, ['cb.' + to + 'Group']);
   }
   command({
-    id: 'editor.locate', title: 'Select in Project View', subtitle: 'The file in front, in the tree', icon: 'folder', keys: 'Alt+F1', keywords: ['tree', 'reveal', 'locate'],
+    id: 'editor.locate', title: 'Select in Project view', subtitle: 'The file in front, in the tree', icon: 'folder', keys: 'Alt+F1', keywords: ['tree', 'reveal', 'locate'],
     when: fileShown, origins: ['editor'],
     run: () => quiet(app('locateInTree')),
   }, ['cb.locate']);
   command({
     id: 'nav.back', title: 'Back', subtitle: 'Where the caret was before', icon: 'recent', keys: 'Alt+Left', keywords: ['navigate', 'history'],
-    when: beside,
+    when: ctx => beside(ctx) && canGo('Back'),
     run: () => history.back(),
   }, ['cb.back']);
   command({
     id: 'nav.forward', title: 'Forward', subtitle: 'Where Back came from', icon: 'recent', keys: 'Alt+Right', keywords: ['navigate', 'history'],
-    when: beside,
+    when: ctx => beside(ctx) && canGo('Forward'),
     run: () => history.forward(),
   }, ['cb.forward']);
 
@@ -332,31 +356,31 @@
   const workspaceShown = ctx => beside(ctx) && !!wsOf(ctx);
   const inEditor = ctx => !!(ctx && ctx.origin === 'editor');
   const CHANGES = [
-    ['next', 'Next Change', 'F7', () => app('goChange', 1), 'cb.nextChange'],
-    ['prev', 'Previous Change', 'Shift+F7', () => app('goChange', -1), 'cb.prevChange'],
-    ['nextInFile', 'Next Change in This File', 'Ctrl+Alt+Shift+Down', () => app('goFileChange', 1), 'cb.nextFileChange'],
-    ['prevInFile', 'Previous Change in This File', 'Ctrl+Alt+Shift+Up', () => app('goFileChange', -1), 'cb.prevFileChange'],
+    ['next', 'Next change', 'F7', () => app('goChange', 1), 'cb.nextChange'],
+    ['prev', 'Previous change', 'Shift+F7', () => app('goChange', -1), 'cb.prevChange'],
+    ['nextInFile', 'Next change in this file', 'Ctrl+Alt+Shift+Down', () => app('goFileChange', 1), 'cb.nextFileChange'],
+    ['prevInFile', 'Previous change in this file', 'Ctrl+Alt+Shift+Up', () => app('goFileChange', -1), 'cb.prevFileChange'],
   ];
   for (const [id, title, keys, run, covers] of CHANGES) {
     command({ id: 'changes.' + id, title, subtitle: 'Against the base branch', icon: 'changes', keys, keywords: ['diff', 'review', 'changes'], when: ctx => beside(ctx) && changed(), run: () => quiet(run()) }, [covers]);
   }
   command({
-    id: 'changes.reviewed', title: 'Mark Change as Reviewed', subtitle: 'Again to clear it', icon: 'check', keys: ctx => (inEditor(ctx) ? 'Alt+X' : 'X'), keywords: ['review', 'done'],
+    id: 'changes.reviewed', title: 'Mark change as reviewed', subtitle: 'Again to clear it', icon: 'check', keys: ctx => (inEditor(ctx) ? 'Alt+X' : 'X'), keywords: ['review', 'done'],
     when: ctx => beside(ctx) && changed(),
     run: () => app('toggleReviewed'),
   }, ['cb.toggleReviewed']);
   command({
-    id: 'changes.fileReviewed', title: 'Mark File as Reviewed', subtitle: 'Every change of the file in front; again to clear', icon: 'check', keys: ctx => (inEditor(ctx) ? 'Alt+Shift+X' : 'Shift+X'), keywords: ['review', 'done'],
+    id: 'changes.fileReviewed', title: 'Mark file as reviewed', subtitle: 'Every change of the file in front; again to clear', icon: 'check', keys: ctx => (inEditor(ctx) ? 'Alt+Shift+X' : 'Shift+X'), keywords: ['review', 'done'],
     when: ctx => beside(ctx) && changed(),
     run: () => app('toggleFileReviewed'),
   }, ['cb.toggleFileReviewed']);
   command({
-    id: 'changes.unreviewedOnly', title: () => ((appState() || {}).chgFilter === 'pending' ? 'Step Through All Changes' : 'Step Through Unreviewed Changes Only'), subtitle: 'What Next Change and Previous Change go to', icon: 'changes', keys: ctx => (inEditor(ctx) ? 'Alt+U' : 'U'), keywords: ['filter', 'review', 'pending'],
+    id: 'changes.unreviewedOnly', title: () => ((appState() || {}).chgFilter === 'pending' ? 'Step Through All Changes' : 'Step through unreviewed changes only'), subtitle: 'What Next Change and Previous Change go to', icon: 'changes', keys: ctx => (inEditor(ctx) ? 'Alt+U' : 'U'), keywords: ['filter', 'review', 'pending'],
     when: ctx => beside(ctx) && changed(),
     run: () => app('setChangeFilter', (appState() || {}).chgFilter === 'pending' ? 'all' : 'pending'),
   }, ['cb.toggleUnreviewed']);
   command({
-    id: 'changes.oldCode', title: 'Show Old Code of the Change', subtitle: 'At the caret; again to hide it', icon: 'changes', keys: ctx => (inEditor(ctx) ? 'Alt+D' : 'D'), keywords: ['diff', 'before', 'base'],
+    id: 'changes.oldCode', title: 'Show old code of the change', subtitle: 'At the caret; again to hide it', icon: 'changes', keys: ctx => (inEditor(ctx) ? 'Alt+D' : 'D'), keywords: ['diff', 'before', 'base'],
     when: ctx => fileShown(ctx) && changed(),
     run: () => app('toggleOldCode'),
   }, ['cb.oldCode']);
@@ -366,7 +390,7 @@
     run: ctx => quiet(CB.reviewMode.start(wsOf(ctx))),
   });
   command({
-    id: 'review.submit', title: 'Submit Review…', subtitle: 'Send the review\'s comments to the agent as a round', icon: 'changes', keywords: ['review', 'round', 'comments', 'feedback'],
+    id: 'review.submit', title: 'Send round…', subtitle: 'Send the review\'s comments to the agent as a round', icon: 'changes', keywords: ['submit', 'review', 'round', 'comments', 'feedback'],
     effect: 'dialog', when: ctx => workspaceShown(ctx) && has(CB.reviewMode, 'submit') && !!reviews(),
     run: ctx => quiet(CB.reviewMode.submit(wsOf(ctx))),
   });
@@ -381,7 +405,7 @@
     run: ctx => quiet(CB.pullMain.open(wsOf(ctx))),
   });
   command({
-    id: 'workspace.cleanUp', title: 'Clean Up This Ticket…', subtitle: 'End its sessions and jobs, then remove its workspace; shows what goes and asks first', icon: 'ticket',
+    id: 'workspace.cleanUp', title: 'Clean up this ticket…', subtitle: 'End its sessions and jobs, then remove its workspace; shows what goes and asks first', icon: 'ticket',
     keywords: ['clean', 'remove', 'finish', 'done', 'end sessions', 'kill'],
     effect: 'dialog', when: ctx => workspaceShown(ctx) && has(CB.dash, 'cleanable') && !!CB.dash.cleanable(wsOf(ctx)),
     run: ctx => quiet(CB.dash.cleanWorkspace(wsOf(ctx))),
@@ -413,15 +437,20 @@
   // ---- terminals
 
   const KIND_WORDS = { shell: 'Shell', claude: 'Claude', codex: 'Codex' };
+  // termWhere is where a new terminal shows: the slot the Terminals pane is docked in now.
+  function termWhere() {
+    const slot = CB.dock && CB.rp && CB.rp.slots && has(CB.dock, 'slotOf') ? CB.dock.slotOf('terminal', CB.rp.place(), CB.rp.slots.key()) : '';
+    return slot ? `In the workspace, in the ${slot} slot` : 'In the workspace';
+  }
   for (const [kind, priority] of [['shell', 60], ['claude', null], ['codex', null]]) {
     command({
-      id: 'term.new.' + kind, title: `New ${KIND_WORDS[kind]} Terminal`, subtitle: 'In the workspace, in the right panel', icon: 'terminal', keywords: ['terminal', 'session', 'tmux', kind],
+      id: 'term.new.' + kind, title: `New ${KIND_WORDS[kind]} Terminal`, subtitle: () => termWhere(), icon: 'terminal', keywords: ['terminal', 'session', 'tmux', kind],
       when: ctx => !!wsOf(ctx) && has(CB.term, 'newSession'), origins: ['terminal'], ...(priority ? { suggest: { terminal: priority } } : {}),
       run: () => quiet(CB.term.newSession(kind)),
     });
   }
   command({
-    id: 'term.clear', title: 'Clear Terminal History', subtitle: ctx => `Empties ${ctx.terminal}'s scrollback, which cannot be had back`, icon: 'terminal', keys: 'Ctrl+L', keywords: ['terminal', 'scrollback', 'clear'],
+    id: 'term.clear', title: 'Clear terminal history', subtitle: ctx => `Empties ${ctx.terminal}'s scrollback, which cannot be had back`, icon: 'terminal', keys: 'Ctrl+L', keywords: ['terminal', 'scrollback', 'clear'],
     effect: 'write', writes: ['terminal'], when: ctx => !!ctx.terminal && has(CB.term, 'clear'), origins: ['terminal'], suggest: { terminal: 62 },
     run: ctx => CB.term.clear(ctx.terminal),
   });
@@ -440,10 +469,10 @@
   function cycleTab(dir, ctx) {
     const ws = ctx.workspace, shown = ctx.dashboard ? DASH : (ws && ws.stack && ws.stack.parent) || wsOf(ctx) || DASH;
     const next = wbutil.cycle([DASH, ...tabsNow().map(t => t.path)], shown, dir);
-    if (next === DASH) CB.ws.showDashboard(); else if (next) CB.ws.open(next);
+    if (next === DASH) CB.ws.showHome(); else if (next) CB.ws.open(next);
   }
   command({
-    id: 'ws.open', title: 'Open Workspace', subtitle: 'A project without a tab', section: 'Places', icon: 'folder', keywords: ['project', 'workspace', 'switch'],
+    id: 'ws.open', title: 'Open workspace', subtitle: 'A project without a tab', section: 'Places', icon: 'folder', keywords: ['project', 'workspace', 'switch'],
     when: () => has(CB.ws, 'open') && projectsWithoutTab().length > 0, suggest: { workspace: 75 },
     choices: () => projectsWithoutTab().map(p => ({ id: 'ws:' + p.path, kind: 'workspace', icon: 'folder', title: p.name, subtitle: tilde(p.path), run: () => CB.ws.open(p.path), recent: { kind: 'workspace', ref: p.path, title: p.name, subtitle: tilde(p.path) } })),
   });
@@ -508,13 +537,18 @@
     run: () => quiet(CB.askSpace.openReview()),
   });
   command({
-    id: 'ws.runReviewer', title: 'Run Reviewer', subtitle: ctx => `Claude reviews ${(askOf(wsOf(ctx)) || {}).key || base(wsOf(ctx))}'s PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, icon: 'pr',
+    id: 'ws.runReviewer', title: 'Run reviewer', subtitle: ctx => `Claude reviews ${(askOf(wsOf(ctx)) || {}).key || base(wsOf(ctx))}'s PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, icon: 'pr',
     keywords: ['review', 'pull request', 'claude', 'reviewer', 'ask space'],
     when: ctx => workspaceShown(ctx) && (askOf(wsOf(ctx)) || {}).kind === 'review' && has(CB.askSpace, 'runReviewer'), suggest: { workspace: 70 },
     run: ctx => quiet(CB.askSpace.runReviewer(wsOf(ctx))),
   });
   command({
-    id: 'ws.cleanUp', title: 'Clean Up Space…', subtitle: ctx => `Remove ${base(wsOf(ctx))}'s worktrees and its folder; the clones stay`, icon: 'folder', keywords: ['ask space', 'remove', 'worktree'],
+    id: 'ws.cleanUpLocal', title: 'Clean up this workspace…', subtitle: ctx => `Remove ${base(wsOf(ctx))}'s worktrees and its folder; shows what goes and asks first`, icon: 'folder', keywords: ['clean', 'remove', 'worktree', 'workspace', 'delete'],
+    effect: 'dialog', when: ctx => workspaceShown(ctx) && has(CB.dash, 'localCleanable') && CB.dash.localCleanable(wsOf(ctx)), suggest: { workspace: 20 },
+    run: ctx => quiet(CB.dash.cleanWorkspace(wsOf(ctx))),
+  });
+  command({
+    id: 'ws.cleanUp', title: 'Clean up space…', subtitle: ctx => `Remove ${base(wsOf(ctx))}'s worktrees and its folder; the clones stay`, icon: 'folder', keywords: ['ask space', 'remove', 'worktree'],
     effect: 'dialog', when: ctx => workspaceShown(ctx) && !!askOf(wsOf(ctx)) && has(CB.askSpace, 'cleanUp'),
     run: ctx => quiet(CB.askSpace.cleanUp(wsOf(ctx))),
   });
@@ -539,12 +573,12 @@
     const exact = !!parsed && parsed.shape === 'path' && (parsed.path === rel || parsed.path === path);
     const line = parsed && parsed.line ? parsed.line - 1 : null, col = parsed && parsed.col ? parsed.col - 1 : 0;
     const row = {
-      id: 'file:' + path, kind: 'file', icon: 'file', title: base(rel), subtitle: line != null ? `${where}${where ? ' · ' : ''}line ${line + 1}` : where, keywords: [rel],
+      id: 'file:' + path, kind: 'file', icon: 'file', fileName: base(rel), title: base(rel), subtitle: line != null ? `${where}${where ? ' · ' : ''}line ${line + 1}` : where, keywords: [rel],
       recent: { kind: 'file', ref: path, title: base(rel), subtitle: where },
       verb: 'Open', run: () => openTo(path, line, col), actions: () => fileActions(path, p, line, col),
     };
     if (exact) row.key = parsed.text;
-    if (hasTab()) row.alt = { title: 'Open to the Side', run: () => openAside(path, line, col) };
+    if (hasTab()) row.alt = { title: 'Open to the side', run: () => openAside(path, line, col) };
     return row;
   }
   // fileActions are what a file's Tab lists: opening it, finding it in the tree, its Copy Path and
@@ -553,12 +587,12 @@
     const rel = relOf(path, p);
     const rows = [
       { id: 'fa:open', kind: 'action', title: 'Open', run: () => openTo(path, line, col) },
-      { id: 'fa:side', kind: 'action', title: 'Open to the Side', off: hasTab() ? '' : 'No editor is open to split', run: () => openAside(path, line, col) },
-      { id: 'fa:locate', kind: 'action', title: 'Select in Project View', keys: 'Alt+F1', run: async () => { await openTo(path, line, col); return quiet(app('locateInTree')); } },
+      { id: 'fa:side', kind: 'action', title: 'Open to the side', off: hasTab() ? '' : 'No editor is open to split', run: () => openAside(path, line, col) },
+      { id: 'fa:locate', kind: 'action', title: 'Select in Project view', keys: 'Alt+F1', run: async () => { await openTo(path, line, col); return quiet(app('locateInTree')); } },
     ];
     if (has(CB.actions, 'copyPathItems')) rows.push(...menuItemRows(safe(() => CB.actions.copyPathItems(path), []), 'fa:copy', 'Copy '));
     if (has(CB.actions, 'openInItems')) rows.push(...menuItemRows(safe(() => CB.actions.openInItems(path), []), 'fa:in', 'Open in '));
-    if (has(CB.find, 'open') && rel !== path) rows.push({ id: 'fa:find', kind: 'action', title: 'Find in Files in Its Folder…', subtitle: dirOf(rel) || (p ? p.name : ''), run: () => CB.find.open({ dir: dirOf(rel) }) });
+    if (has(CB.find, 'open') && rel !== path) rows.push({ id: 'fa:find', kind: 'action', title: 'Find in files in its folder…', subtitle: dirOf(rel) || (p ? p.name : ''), run: () => CB.find.open({ dir: dirOf(rel) }) });
     return rows;
   }
   // recentFiles are the editor's recent files, but the one in front, as rows
@@ -589,8 +623,9 @@
     id: 'files', section: 'Files', scope: '/', min: 0, ranked: true, loading: 'Searching files…',
     weight: p => (p.shape === 'path' ? 1.2 : 1),
     rows: fileRows,
-    // the empty state's Recent: the editor's last file but the one in front, after the palette's own
-    empty: ctx => (beside(ctx) ? { name: 'Recent', title: 'Recent', rows: recentFiles(ctx).slice(0, 1) } : []),
+    // the empty state's Recent: the editor's last file but the one in front (its last four on a large
+    // screen), after the palette's own
+    empty: ctx => (beside(ctx) ? { name: 'Recent', title: 'Recent', rows: recentFiles(ctx).slice(0, ctx.roomy ? 4 : 1) } : []),
     kinds: ['file'],
     // another project's file waits for its project to show again
     recall: (r, ctx) => { const p = project(); if (!p || !String(r.ref).startsWith(p.path + '/')) return undefined; return { ...fileRow(r.ref, p, null), here: beside(ctx) && frontPath(ctx) === r.ref }; },
@@ -665,11 +700,11 @@
       keywords: s.container ? [s.container] : undefined, verb: 'Go to',
       recent: { kind: 'file', ref: path, id: 'file:' + path, title: base(rel), subtitle: dirOf(rel) },
       run: () => openTo(path, s.line, s.char || 0),
-      alt: { title: 'Open to the Side', run: () => openAside(path, s.line, s.char || 0) },
+      alt: { title: 'Open to the side', run: () => openAside(path, s.line, s.char || 0) },
       actions: () => [
         { id: 'sa:go', kind: 'action', title: 'Go to', run: () => openTo(path, s.line, s.char || 0) },
-        { id: 'sa:side', kind: 'action', title: 'Open to the Side', run: () => openAside(path, s.line, s.char || 0) },
-        { id: 'sa:usages', kind: 'action', title: 'Find Usages', keys: 'Ctrl+G', run: async () => { await openTo(path, s.line, s.char || 0); if (has(CB.actions, 'run')) quiet(CB.actions.run('cb.findUsages')); } },
+        { id: 'sa:side', kind: 'action', title: 'Open to the side', run: () => openAside(path, s.line, s.char || 0) },
+        { id: 'sa:usages', kind: 'action', title: 'Find usages', keys: 'Ctrl+G', run: async () => { await openTo(path, s.line, s.char || 0); if (has(CB.actions, 'run')) quiet(CB.actions.run('cb.findUsages')); } },
       ],
     };
   }
@@ -715,6 +750,15 @@
       return sleep(WSYM_WAIT, signal).then(() => app('api', 'wsymbols', { project: p.id, q: text }, { signal })).then(found => {
         const syms = list(found).filter(x => x && x.name && x.path);
         return [...syms.filter(own), ...syms.filter(x => !own(x))].map(x => symbolRow(x, x.path, false, p));
+      }, err => {
+        // a gopls that is not installed is said in one plain line, here and in the status bar, never as the raw fork/exec error
+        const missing = paletteutil.goplsMissing(err && err.message);
+        if (!missing) throw err;
+        CB.goplsMissing = missing;
+        app('updateStatusBar');
+        // the row says what is wrong, its dim half the fix: neither is cut
+        const [what, fix] = missing.split(': run ');
+        throw Object.assign(new Error(missing), { title: what.replace(/^Workspace symbols/, 'Symbols'), sub: fix || '' });
       });
     },
   });
@@ -725,12 +769,12 @@
   function textRow(m, p) {
     const at = `${m.rel}:${m.line + 1}`;
     const row = {
-      id: `text:${m.path}:${m.line}:${m.col || 0}`, kind: 'file', icon: 'line', title: String(m.text || '').trim().slice(0, 240) || base(m.rel), subtitle: at,
+      id: `text:${m.path}:${m.line}:${m.col || 0}`, kind: 'file', icon: 'line', fixedSub: true, title: String(m.text || '').trim().slice(0, 240) || base(m.rel), subtitle: at,
       keywords: [at], verb: 'Open',
       recent: { kind: 'file', ref: m.path, id: 'file:' + m.path, title: base(m.rel), subtitle: dirOf(m.rel) },
       run: () => openTo(m.path, m.line, m.col || 0), actions: () => fileActions(m.path, p, m.line, m.col || 0),
     };
-    if (hasTab()) row.alt = { title: 'Open to the Side', run: () => openAside(m.path, m.line, m.col || 0) };
+    if (hasTab()) row.alt = { title: 'Open to the side', run: () => openAside(m.path, m.line, m.col || 0) };
     return row;
   }
   // textRows are the lines GET /api/findinfiles finds for the words typed, once typing paused, in
@@ -757,7 +801,7 @@
 
   // ---- places: the workspaces
 
-  // place describes a workspace: what it is (a ticket's workspace, a PR or main space, a task space,
+  // place describes a workspace: what it is (a ticket's workspace, a PR, review or main space, a task space,
   // a project), its title and the words it is found by, from its tab (CB.ws.list()) and its project.
   function place(path, t, p) {
     const ask = askOf(path), key = keyOf(path), data = dashData();
@@ -766,6 +810,10 @@
     if (ask && typeof askspaceutil !== 'undefined') {
       const s = askspaceutil.spaceOf(ask);
       if (s.kind === askspaceutil.PR) return { kind: 'PR space', icon: 'pr', title: `${s.ref || name}${s.title ? '  ' + s.title : ''}`, key: s.url, crumb: s.ref || name, state, ask, ticket: key, words: [s.ref, s.url, s.title, name, 'pr', 'pull request'] };
+      if (s.kind === askspaceutil.REVIEW) {
+        const refs = list(s.prs).map(pr => pr.ref).filter(Boolean);
+        return { kind: 'Review space', icon: 'pr', title: name, crumb: name, state, ask, ticket: key || s.key || '', words: [s.key, name, ...refs, 'review'], what: (refs.length ? refs : s.repos).join(', ') };
+      }
       return { kind: 'Main space', icon: 'folder', title: name, crumb: name, state, ask, ticket: '', words: [...s.repos, 'main', 'ask'], what: s.repos.length ? `the latest main of ${s.repos.join(', ')}` : '' };
     }
     if (isTask(path)) {
@@ -787,7 +835,7 @@
     ['plan', 'Plan', 'Alt+3', pl => !!pl.ticket && !pl.ask],
     ['artifacts', 'Artifacts', 'Alt+4', pl => !!pl.ticket && !pl.ask],
     ['rounds', 'Rounds', 'Alt+6', pl => !!pl.ticket && !pl.ask],
-    ['prs', 'PRs', '', pl => !!pl.ticket || pl.kind === 'PR space'],
+    ['prs', 'PRs', '', pl => !!pl.ticket || pl.kind === 'PR space' || pl.kind === 'Review space'],
     ['stacks', 'Stacks', 'Alt+5', (pl, path) => !!pl.ticket && has(CB.ws, 'stacks') && CB.ws.stacks(path).length > 0],
     ['env', 'Env', 'Alt+7', () => true],
     ['walkthrough', 'Walkthrough', '', () => true],
@@ -818,18 +866,21 @@
     ];
     for (const [tool, title, keys, applies] of TOOLS) if (applies(pl, path)) rows.push({ id: 'wa:' + tool, kind: 'action', title, keys, run: () => showTool(path, tool) });
     if (has(CB.reviewMode, 'start')) rows.push({ id: 'wa:review', kind: 'action', title: 'Review Changes', run: () => quiet(CB.reviewMode.start(path)) });
-    if (has(CB.reviewMode, 'submit') && reviews()) rows.push({ id: 'wa:submit', kind: 'action', title: 'Submit Review…', effect: 'dialog', run: () => { open(); return quiet(CB.reviewMode.submit(path)); } });
+    if (has(CB.reviewMode, 'submit') && reviews()) rows.push({ id: 'wa:submit', kind: 'action', title: 'Send round…', effect: 'dialog', run: () => { if (pl.ask) open(); return quiet(CB.reviewMode.submit(path)); } });
     if (has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: 'wa:pull', kind: 'action', title: 'Pull In Latest Main…', effect: 'dialog', run: () => quiet(CB.pullMain.open(path)) });
-    if (tab && has(CB.ws, 'close')) rows.push({ id: 'wa:close', kind: 'action', title: 'Close Tab', subtitle: 'Its sessions keep running', run: () => CB.ws.close(path) });
-    if (pl.ask && has(CB.askSpace, 'cleanUp')) rows.push({ id: 'wa:clean', kind: 'action', title: 'Clean Up Space…', subtitle: 'Remove its worktrees and its folder; the clones stay', effect: 'dialog', run: () => quiet(CB.askSpace.cleanUp(path)) });
-    rows.push({ id: 'wa:copy', kind: 'action', title: 'Copy Path', subtitle: tilde(path), run: () => copy(path, 'path') });
+    if (tab && has(CB.ws, 'close')) rows.push({ id: 'wa:close', kind: 'action', title: 'Close tab', subtitle: 'Its sessions keep running', run: () => CB.ws.close(path) });
+    if (has(CB.dash, 'localCleanable') && CB.dash.localCleanable(path)) rows.push({ id: 'wa:cleanws', kind: 'action', title: 'Clean up…', subtitle: 'Shows what it removes and asks first', effect: 'dialog', run: () => quiet(CB.dash.cleanWorkspace(path)) });
+    if (pl.ask && has(CB.askSpace, 'cleanUp')) rows.push({ id: 'wa:clean', kind: 'action', title: 'Clean up space…', subtitle: 'Remove its worktrees and its folder; the clones stay', effect: 'dialog', run: () => quiet(CB.askSpace.cleanUp(path)) });
+    rows.push({ id: 'wa:copy', kind: 'action', title: 'Copy path', subtitle: tilde(path), run: () => copy(path, 'path') });
     return rows;
   }
   function workspaceRow(path, t, p, ctx) {
     const pl = place(path, t, p);
-    const subtitle = [pl.kind, pl.what, pl.state, tilde(path)].filter(Boolean).join(' · ');
+    // a project is told apart by where it is; a ticket's, a task's or a PR's space by its key, so the
+    // home path every one of them shares is left out
+    const subtitle = [pl.kind, pl.what, pl.state, pl.kind === 'Project' ? tilde(path) : ''].filter(Boolean).join(' · ');
     const row = {
-      id: 'ws:' + path, kind: 'workspace', icon: pl.icon, title: pl.title, subtitle, keywords: pl.words.filter(Boolean),
+      id: 'ws:' + path, kind: 'workspace', icon: pl.icon, title: pl.title, subtitle, keywords: pl.words.filter(Boolean), same: keyOf(path) ? 'ticket:' + keyOf(path) : '',
       here: beside(ctx) && wsOf(ctx) === path, verb: 'Show',
       recent: { kind: 'workspace', ref: path, title: pl.title, subtitle },
       run: () => CB.ws.open(path),
@@ -861,7 +912,9 @@
   // row that opens one
   function workspaceRows(text, ctx, signal, parsed) {
     if (!has(CB.ws, 'open')) return [];
-    const rows = placeRows(ctx);
+    // with nothing typed the ones that need you lead (paletteutil.placesOrder), read fresh each time
+    const home = text ? null : homeOrder();
+    const rows = text ? placeRows(ctx) : placeRows(ctx).map(r => ({ ...r, you: needsYou(r.id.slice(3), home) }));
     if (parsed && parsed.shape === 'pr' && has(CB.askSpace, 'openPR') && !rows.some(r => r.key === parsed.pr.url)) {
       const url = parsed.pr.url, t = typeof askspaceutil !== 'undefined' ? askspaceutil.target(url) : null, ref = t ? t.ref : `${parsed.pr.repo}#${parsed.pr.number}`;
       return [...rows, { id: 'pr-open:' + url, kind: 'action', icon: 'pr', title: `Open PR Workspace for ${ref}…`, subtitle: 'Its head in a worktree, beside an agent to ask about it', key: parsed.text, effect: 'dialog', run: () => quiet(CB.askSpace.openPR(url)) }];
@@ -901,7 +954,7 @@
   // or Restart Claude for a claude that exited, Kill Session…, Copy Name.
   function termActions(s) {
     const rows = [{ id: 'ta:show', kind: 'action', title: 'Show', keys: 'Alt+F12', run: () => quiet(CB.term.show(s.name)) }];
-    if (has(CB.term, 'clear')) rows.push({ id: 'ta:clear', kind: 'action', title: 'Clear History', subtitle: 'Empties its scrollback, which cannot be had back', keys: 'Ctrl+L', effect: 'write', writes: ['terminal'], run: () => CB.term.clear(s.name) });
+    if (has(CB.term, 'clear')) rows.push({ id: 'ta:clear', kind: 'action', title: 'Clear history', subtitle: 'Empties its scrollback, which cannot be had back', keys: 'Ctrl+L', effect: 'write', writes: ['terminal'], run: () => CB.term.clear(s.name) });
     if (s.dead && s.kind === 'claude' && has(CB.term, 'resume')) {
       rows.push({ id: 'ta:resume', kind: 'action', title: 'Resume Claude', subtitle: 'Claude again in this session, on its conversation', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.resume(s.name)) });
       rows.push({ id: 'ta:restart', kind: 'action', title: 'Restart Claude', subtitle: 'Claude again in this session, in a new conversation', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.restart(s.name)) });

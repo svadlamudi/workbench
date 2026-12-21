@@ -57,7 +57,7 @@ Inside an editor, letters type and Monaco's own keys work; the review keys move 
 
 ## Deep links
 
-The address bar always links to where you are. Click a line number to highlight it, Shift+click to extend the range and Ctrl+click to add another; **Copy Link** in the status bar, or **Alt+Shift+C**, copies a link to the highlighted lines.
+The address bar always links to where you are. Click a line number to highlight it, Shift+click to extend the range and Ctrl+click to add another; **Copy link** in the status bar, or **Alt+Shift+C**, copies a link to the highlighted lines.
 
 ```
 http://host:7878/#p=<project>&f=<file>&l=<lines>

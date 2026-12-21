@@ -31,7 +31,8 @@ test('the team chips: All, your team first, the others, No team last; pressing t
   ]);
   assert.deepStrictEqual(u.teamChips(a, prefs(), { [u.ALL]: 5, 'team-red': 4, '': 1 }).map(c => c.count), [5, 4, 0, 1], 'counts given replace the answer\'s');
   assert.deepStrictEqual(u.toggleTeam(prefs(), a, 'team-blue'), ['team-red', 'team-blue']);
-  assert.deepStrictEqual(u.toggleTeam(prefs(), a, 'team-red'), [], 'letting go of your team leaves none');
+  assert.deepStrictEqual(u.toggleTeam(prefs(), a, 'team-red'), [u.ALL], 'letting go of the last team pressed is All, never none (Z5-02)');
+  assert.deepStrictEqual(u.toggleTeam(prefs({ teams: ['team-red', 'team-blue'] }), a, 'team-red'), ['team-blue']);
   assert.deepStrictEqual(u.toggleTeam(prefs(), a, u.ALL), [u.ALL]);
   assert.deepStrictEqual(u.toggleTeam(prefs({ teams: [u.ALL] }), a, u.ALL), ['team-red'], 'All let go is your team again');
   assert.deepStrictEqual(u.toggleTeam(prefs({ teams: [u.ALL] }), a, ''), [''], 'a team pressed while All is lets All go');
@@ -109,10 +110,13 @@ test('the words of a PR: age, its tone, CI and where your review stands', () => 
   assert.deepStrictEqual(['pass', 'fail', 'pending', ''].map(ci => u.ciOf({ ci }).tone), ['ok', 'bad', 'warn', '']);
   const a = answer(), chip = n => u.reviewChip(a.prs.find(p => p.number === n), NOW);
   assert.deepStrictEqual(chip(175), { text: 'requested', tone: 'warn', tip: 'Your review is requested, of you or a team of yours' });
-  assert.deepStrictEqual(chip(12), { text: 'pushed since', tone: 'info', tip: 'New commits since your review 2d ago' });
-  assert.deepStrictEqual(chip(170), { text: 'changes asked', tone: 'warn', tip: 'You requested changes 2d ago' });
+  // your review is a moment (paneutil.when): past a day its day and time, local, so a pattern
+  assert.deepStrictEqual([chip(12).text, chip(12).tone], ['pushed since', 'info']);
+  assert.match(chip(12).tip, /^New commits since your review (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
+  assert.deepStrictEqual([chip(170).text, chip(170).tone], ['changes asked', 'warn']);
+  assert.match(chip(170).tip, /^You requested changes (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
   assert.strictEqual(chip(9).text, 'approved');
-  assert.deepStrictEqual(u.reviewChip({ ...a.prs[1], reRequested: true }, NOW), { text: 're-requested', tone: 'warn', tip: 'Your review is asked for again since your review 2d ago' });
+  assert.match(u.reviewChip({ ...a.prs[1], reRequested: true }, NOW).tip, /^Your review is asked for again since your review (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
   assert.strictEqual(chip(181), null, 'none on your own PR');
   assert.strictEqual(chip(180), null, 'none when not asked nor reviewed');
 });
@@ -126,13 +130,16 @@ test('the notes and the fetch time', () => {
   const teamless = { ...answer(), jira: false, myTeam: null, prs: answer().prs.map(p => ({ ...p, team: { id: '', name: '' }, teamBy: '' })) };
   assert.match(u.notesOf(teamless)[0].text, /^Teams are unknown/);
   assert.strictEqual(u.notesOf(teamless).length, 1);
+  assert.strictEqual(u.notesOf(teamless)[0].kind, 'teams', 'the board shows it with its filters, not as a banner');
   assert.match(u.notesOf({ ...answer(), jira: false, myTeam: null })[0].text, /^Your team is not set/, 'review_teams gave teams without Jira');
   assert.deepStrictEqual(u.notesOf({ ...answer(), jira: false }), [], 'review_teams gave your team without Jira');
   assert.match(u.notesOf({ ...answer(), myTeam: null })[0].text, /^Your team is not set/);
-  assert.strictEqual(u.fetchedText('2026-10-20T14:59:50Z', NOW), 'fetched just now');
-  assert.strictEqual(u.fetchedText('2026-10-20T14:45:00Z', NOW), 'fetched 15 min ago');
-  assert.strictEqual(u.fetchedText('2026-10-20T12:00:00Z', NOW), 'fetched 3 h ago');
-  assert.strictEqual(u.fetchedText('2026-10-17T15:00:00Z', NOW), 'fetched 3 d ago');
+  // the one clock (paneutil.when): past a day, the day and the time, local, so a pattern
+  assert.strictEqual(u.fetchedText('2026-10-20T14:59:50Z', NOW), 'fetched now');
+  assert.strictEqual(u.fetchedText('2026-10-20T14:45:00Z', NOW), 'fetched 15m ago');
+  assert.strictEqual(u.fetchedText('2026-10-20T12:00:00Z', NOW), 'fetched 3h ago');
+  assert.match(u.fetchedText('2026-10-17T15:00:00Z', NOW), /^fetched (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
+  assert.strictEqual(u.fetchedText(new Date(NOW + 120000).toISOString(), NOW), 'fetched now', 'a clock ahead is now');
   assert.strictEqual(u.fetchedText('', NOW), 'not fetched yet');
   assert.strictEqual(u.fetching({ prs: [], refreshing: true }), true);
   assert.strictEqual(u.fetching({ ...answer(), refreshing: true }), false, 'with rows to show it shows them while it refetches');

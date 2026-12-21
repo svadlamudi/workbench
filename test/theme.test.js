@@ -12,7 +12,7 @@ const u = require('../web/editorutil.js');
 const web = f => fs.readFileSync(path.join(__dirname, '..', 'web', f), 'utf8');
 const APP_CSS = web('app.css');
 // The stylesheets, whose colours are all tokens
-const STYLED = ['app.css', 'workbench.css', 'editor.css', 'groups.css', 'review.css', 'agent.css', 'walkthrough.css', 'findinfiles.css', 'gitpanel.css', 'terminal.css', 'dashboard.css', 'today.css', 'reviewboard.css', 'taskwork.css', 'askspace.css', 'attach.css', 'prs.css', 'plan.css', 'artifacts.css', 'palette.css'];
+const STYLED = ['app.css', 'workbench.css', 'editor.css', 'groups.css', 'review.css', 'agent.css', 'walkthrough.css', 'findinfiles.css', 'gitpanel.css', 'terminal.css', 'dashboard.css', 'reviewboard.css', 'taskwork.css', 'askspace.css', 'attach.css', 'prs.css', 'plan.css', 'artifacts.css', 'palette.css'];
 
 // block is the declarations of the rule whose selector is exactly sel, as name → value.
 function block(css, sel) {
@@ -31,6 +31,8 @@ const TOKENS = {
   'new-ui-dark': block(APP_CSS, ':root[data-theme="new-ui-dark"]'),
 };
 const SHARED = block(APP_CSS, ':root');
+// shell.css's :root: the six meanings, their derived forms and the neutral ramp (docs/frontend.md › Colour)
+const SHELL = block(web('shell.css'), ':root');
 
 // luminance is the WCAG relative luminance of an opaque #RRGGBB colour.
 function luminance(hex) {
@@ -88,7 +90,7 @@ test('gives each theme the terminal colours xterm.js needs, Material Darker the 
   }
   const m = themes.terminal('material-darker');
   // CONSOLE_BACKGROUND_KEY, CONSOLE_NORMAL_OUTPUT, CARET_COLOR and the CONSOLE_*_OUTPUT colours
-  assert.deepStrictEqual([m.background, m.foreground, m.cursor], ['#212121', '#EEFFFF', '#FFCC00']);
+  assert.deepStrictEqual([m.background, m.foreground, m.cursor], ['#1A1A1A', '#EEFFFF', '#FFCC00']);
   assert.deepStrictEqual([m.red, m.green, m.yellow, m.blue, m.magenta, m.cyan, m.white, m.brightWhite],
     ['#FF5370', '#C3E88D', '#FFCB6B', '#82AAFF', '#C792EA', '#89DDFF', '#616161', '#F8F8F0']);
   assert.strictEqual(m.background, TOKENS['material-darker']['--term-bg'], 'the terminal pane is the terminal\'s colour');
@@ -104,12 +106,12 @@ test('every theme defines the same tokens, and the stylesheets use only defined 
   for (const n of names) assert.ok(!(n in SHARED), n + ' is themed and shared');
   // Set by the scripts (app.js as it lays out, dashboard.js on cards and sections, artifacts.js on a
   // capture's frame and the swipe's divider) or by the rules that use them
-  const runtime = new Set(['--rp-w', '--rp-room', '--mdzoom', '--secs-w', '--tint', '--af-iw', '--af-ih', '--af-cut']);
+  const runtime = new Set(['--rp-w', '--fit-from', '--rp-room', '--mdzoom', '--secs-w', '--lane-fit', '--dd-w', '--tint', '--af-iw', '--af-ih', '--af-cut']);
   for (const f of [...STYLED, 'claude.js']) {
     const css = web(f);
     const local = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
     for (const [, name] of css.matchAll(/var\((--[\w-]+)/g)) {
-      assert.ok(names.includes(name) || name in SHARED || local.has(name) || runtime.has(name), `${f} uses ${name}, which nothing defines`);
+      assert.ok(names.includes(name) || name in SHARED || name in SHELL || local.has(name) || runtime.has(name), `${f} uses ${name}, which nothing defines`);
     }
   }
 });
@@ -149,25 +151,41 @@ test('the tokens are colours, and the main pairs read', () => {
     assert.ok(c('--sel-text', '--sel') >= 4.5, `${id}: a selected row`);
     assert.ok(c('--on-accent', '--accent') >= 3, `${id}: a primary button`);
     assert.ok(c('--on-bright', '--mark') >= 4.5, `${id}: a step badge`);
-    for (const fg of ['--link', '--err', '--warn', '--ok', '--chg-add-text', '--chg-mod-text', '--info-text']) assert.ok(c(fg, '--bg') >= 4.5, `${id}: ${fg} on --bg is ${c(fg, '--bg').toFixed(2)}`);
+    for (const fg of ['--link', '--warn', '--chg-add-text', '--chg-mod-text']) assert.ok(c(fg, '--bg') >= 4.5, `${id}: ${fg} on --bg is ${c(fg, '--bg').toFixed(2)}`);
+    // the meanings (shell.css): marks at 3:1, their text forms (mixed with white) at 4.5:1
+    for (const m of ['--you', '--work', '--done', '--fail', '--wait']) {
+      assert.ok(contrast(SHELL[m], t['--bg']) >= 3, `${id}: ${m} on --bg is ${contrast(SHELL[m], t['--bg']).toFixed(2)}`);
+      const mix = /^color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, #FFFFFF\)$/.exec(SHELL[m + '-text']);
+      assert.ok(mix && mix[1] === m, `${m}-text is mixed from ${m}`);
+      const text = '#' + [1, 3, 5].map(i => Math.round(parseInt(SHELL[m].slice(i, i + 2), 16) * mix[2] / 100 + 255 * (100 - mix[2]) / 100).toString(16).padStart(2, '0')).join('');
+      assert.ok(contrast(text, t['--bg']) >= 4.5, `${id}: ${m}-text on --bg is ${contrast(text, t['--bg']).toFixed(2)}`);
+    }
     // marks and fills, not text
     for (const fg of ['--accent', '--focus', '--mark', '--chg-add', '--chg-mod', '--chg-del']) assert.ok(c(fg, '--bg') >= 3, `${id}: ${fg} on --bg is ${c(fg, '--bg').toFixed(2)}`);
   }
   // Material Darker is the reference's palette: the UI's background and foreground, its darker tool
-  // windows, selection, separators and the accent
+  // windows, selection, separators, and the bright neutral that took the accent's place in r14; its dim grey is lifted from the reference's
+  // #727272 to read at 4.5:1 (lens.test.js holds the WCAG thresholds)
   const m = TOKENS['material-darker'];
   assert.deepStrictEqual([m['--bg'], m['--text'], m['--sidebar-bg'], m['--sel'], m['--border-soft'], m['--accent'], m['--text-dim'], m['--text-disabled']],
-    ['#212121', '#B0BEC5', '#1A1A1A', '#404040', '#292929', '#FF9800', '#727272', '#474747']);
+    ['#212121', '#B0BEC5', '#1A1A1A', '#404040', '#292929', '#EDEDED', '#999999', '#474747']);
 });
 
-test('the login page takes its tokens from the default theme', () => {
+test('the login page takes its tokens from the themes and the shell\'s mark, and follows the theme picked', () => {
   const html = web('login.html');
   const style = /<style>([\s\S]*?)<\/style>/.exec(html)[1];
-  const own = block(style, '  :root');
+  // inner reads one of the page's own blocks, indented in its <style>
+  const inner = sel => { const at = style.indexOf(sel + ' {'); assert.ok(at >= 0, 'no rule ' + sel); return block(style.slice(at, style.indexOf('\n  }', at)).replace(/^\s+/, '') + '\n}', sel.trim()); };
+  const own = inner('  :root');
+  const shell = block(web('shell.css'), ':root');
   assert.ok(Object.keys(own).length >= 10);
-  for (const [n, v] of Object.entries(own)) assert.strictEqual(v, TOKENS['material-darker'][n] || SHARED[n], `login.html ${n}`);
+  for (const [n, v] of Object.entries(own)) assert.strictEqual(v, TOKENS['material-darker'][n] || SHARED[n] || shell[n], `login.html ${n}`);
+  const dark = inner('  :root[data-theme="new-ui-dark"]');
+  assert.ok(Object.keys(dark).length >= 8);
+  for (const [n, v] of Object.entries(dark)) assert.strictEqual(v, TOKENS['new-ui-dark'][n], `login.html new-ui-dark ${n}`);
   for (const [, name] of style.matchAll(/var\((--[\w-]+)/g)) assert.ok(name in own, 'login.html uses ' + name);
-  assert.deepStrictEqual(style.replace(/:root \{[\s\S]*?\n {2}\}/, '').match(/#[0-9a-f]{3,8}\b|\brgba?\(/gi), null, 'no colour but its tokens');
+  assert.deepStrictEqual(style.replace(/:root(\[[^\]]*\])? \{[\s\S]*?\n {2}\}/g, '').match(/#[0-9a-f]{3,8}\b|\brgba?\(/gi), null, 'no colour but its tokens');
+  assert.match(html, /cb\.theme/, 'it reads the theme picked');
 });
 
 test('both Monaco themes have the editor colours Workbench relies on', () => {
@@ -192,7 +210,15 @@ test('both Monaco themes have the editor colours Workbench relies on', () => {
   assert.strictEqual(u.MATERIAL_COLORS['editor.background'], TOKENS['material-darker']['--bg']);
   assert.strictEqual(u.THEME_COLORS['editor.background'], TOKENS['new-ui-dark']['--bg']);
   assert.deepStrictEqual([u.MATERIAL_COLORS['editorCursor.foreground'], u.MATERIAL_COLORS['editor.lineHighlightBackground'], u.MATERIAL_COLORS['editorLineNumber.foreground']],
-    ['#FFCC00', '#181818', '#424242']);
+    ['#FFCC00', '#181818', '#737373']);
+  // G-22: the line numbers read at 3:1 on the editor and its current line, the caret's line brighter
+  // still, and the page's --line-number (the git panel's patch) is the editor's
+  for (const [name, c, page] of [['cb-dark', u.THEME_COLORS, 'new-ui-dark'], ['cb-material-darker', u.MATERIAL_COLORS, 'material-darker']]) {
+    const no = c['editorLineNumber.foreground'], on = c['editorLineNumber.activeForeground'];
+    for (const bg of [c['editor.background'], c['editor.lineHighlightBackground'].slice(0, 7)]) assert.ok(contrast(no, bg) >= 3, `${name}: line numbers on ${bg} are ${contrast(no, bg).toFixed(2)}`);
+    assert.ok(contrast(on, c['editor.background']) > contrast(no, c['editor.background']), `${name}: the caret's line number is the brighter`);
+    assert.strictEqual(TOKENS[page]['--line-number'], no, `${page}: --line-number is the editor's`);
+  }
   assert.strictEqual(u.MATERIAL_COLORS[u.CHANGE_RULER.mod], TOKENS['material-darker']['--chg-mod'], 'the ruler marks the change bars\' colours');
   assert.strictEqual(u.THEME_COLORS[u.CHANGE_RULER.add + 'Reviewed'], TOKENS['new-ui-dark']['--chg-add'] + '66');
 });
@@ -253,4 +279,28 @@ test('docs/frontend.md says what every colour token is for', () => {
   const md = fs.readFileSync(path.join(__dirname, '..', 'docs', 'frontend.md'), 'utf8');
   const section = md.slice(md.indexOf('\n## Theme'));
   for (const n of [...Object.keys(TOKENS['material-darker']), ...Object.keys(SHARED).filter(n => !/-font$/.test(n))]) assert.ok(section.includes('`' + n + '`'), n);
+});
+
+// storageOf is a localStorage stand-in holding kept as cb.* JSON entries.
+const storageOf = kept => () => ({ getItem: k => (Object.prototype.hasOwnProperty.call(kept, k) ? JSON.stringify(kept[k]) : null) });
+
+test('look reads the density, the text size and the selected style, each its default when unset or unknown', () => {
+  const plain = { density: 'comfortable', textSize: 13, selectedStyle: 'hairline' };
+  assert.deepStrictEqual(themes.look(storageOf({})), plain);
+  assert.deepStrictEqual(themes.look(storageOf({ 'cb.ui.density': 'compact', 'cb.ui.textSize': 15, 'cb.ui.selectedStyle': 'raised' })), { density: 'compact', textSize: 15, selectedStyle: 'raised' });
+  assert.deepStrictEqual(themes.look(storageOf({ 'cb.ui.density': 'roomy', 'cb.ui.textSize': 30, 'cb.ui.selectedStyle': 'orange' })), plain);
+  assert.deepStrictEqual(themes.look(() => { throw new Error('blocked'); }), plain);
+});
+
+test('paint sets the theme, density and text size on the root before the first frame', () => {
+  const props = {};
+  const root = { dataset: {}, style: { setProperty: (k, v) => { props[k] = v; } } };
+  themes.paint(root, storageOf({ 'cb.theme': 'new-ui-dark', 'cb.ui.density': 'compact', 'cb.ui.textSize': 12 }));
+  assert.deepStrictEqual([root.dataset.theme, root.dataset.density, props['--ui-size']], ['new-ui-dark', 'compact', '12px']);
+});
+
+test('theme.js paints in <head>, before the stylesheets', () => {
+  const index = web('index.html');
+  assert.ok(index.indexOf('theme.js') < index.indexOf('look.css'), 'theme.js loads after look.css');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'web', 'theme.js'), 'utf8'), /themes\.paint\(document\.documentElement/);
 });

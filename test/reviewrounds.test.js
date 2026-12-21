@@ -87,8 +87,32 @@ test('opens a repo header\'s dialog on Request changes, any other on the verdict
     const choice = r.scopeStart(r.scopeChoices(quiet, GROUPS, { repo }), { repo });
     return r.startVerdict(r.submitPlan(quiet, { scope: r.scopeOf(choice), repoAt }), choice);
   };
-  assert.deepStrictEqual([opened('worker'), opened(''), opened(null)], ['changes', 'changes', 'approve'], 'no comments anywhere: only Everything opens on Approve');
+  assert.deepStrictEqual([opened('worker'), opened(''), opened(null)], ['changes', 'changes', ''], 'no comments anywhere: Everything opens on no verdict, never on Approve (A2-L27)');
+  const plan = r.submitPlan(quiet, { repoAt }), all = r.scopeStart(r.scopeChoices(quiet, GROUPS));
+  assert.strictEqual(r.startVerdict(plan, all, { asked: r.VERDICT_APPROVE }), 'approve', 'Approve asked for by name (the header\'s primary) opens on it');
+  assert.strictEqual(r.startVerdict(plan, all, { asked: r.VERDICT_APPROVE, shipped: true }), '', 'never on work already merged');
+  assert.strictEqual(r.startVerdict(plan, all, { asked: r.VERDICT_APPROVE, early: true }), 'changes', 'nor before the hand-off');
+  const pr = state => ({ pr: { url: 'https://example.test/pull/1', state } });
+  assert.deepStrictEqual([r.shippedOf({ status: 'merged' }), r.shippedOf({ status: 'pr-open', repos: [pr('MERGED'), pr('merged')] }), r.shippedOf({ status: 'pr-open', repos: [pr('MERGED'), pr('OPEN')] }), r.shippedOf({ status: 'awaiting-review', repos: [] }), r.shippedOf(null)],
+    [true, true, false, false, false]);
   assert.strictEqual(r.startVerdict(r.submitPlan(STATE, { repoAt }), r.scopeStart(r.scopeChoices(STATE, GROUPS))), 'changes', 'comments open');
+});
+
+test('mergedNote says how much of the ticket is merged', () => {
+  const pr = (state, mergedAt) => ({ pr: { url: 'https://example.test/pull/1', state, mergedAt } });
+  const tail = '. A new round reworks code that already shipped.';
+  for (const [repos, want] of [
+    [[pr('OPEN')], ''],
+    [[], ''],
+    [[{ branch: 'me/KEY-1' }], ''],
+    [[pr('MERGED')], 'The PR is merged' + tail],
+    [[pr('merged'), pr('OPEN')], '1 of 2 PRs are merged' + tail],
+    [[pr('OPEN', '2026-12-01T00:00:00Z'), pr('MERGED'), pr('CLOSED')], '2 of 3 PRs are merged' + tail],
+    [[pr('MERGED'), pr('MERGED')], 'All 2 PRs are merged' + tail],
+    [[...Array(7).fill(pr('MERGED')), pr('OPEN')], '7 of 8 PRs are merged' + tail],
+    [Array(8).fill(pr('MERGED')), 'All 8 PRs are merged' + tail],
+  ]) assert.strictEqual(r.mergedNote({ repos }), want, JSON.stringify(repos));
+  assert.deepStrictEqual([r.mergedNote({}), r.mergedNote(null)], ['', '']);
   assert.strictEqual(r.startVerdict(null, null), 'changes');
 });
 
@@ -137,12 +161,12 @@ test('knows a round queued goes again only for its own scope with nothing new th
 });
 
 test('says which round Submit sends when a round goes again: the oldest queued, as Send Now does', () => {
-  assert.strictEqual(r.againText(STATE, 2), 'Round 2 is queued: Submit sends it now, as Send Now does.');
+  assert.strictEqual(r.againText(STATE, 2), 'Round 2 is queued: sending delivers it now.');
   const behind = { ...STATE, rounds: [{ n: 1, verdict: 'approved', queuedAt: at(1) }, { n: 2, verdict: 'changes', queuedAt: at(2), scope: { repos: ['worker'] } }] };
-  assert.strictEqual(r.againText(behind, 2), 'Round 1, an approval, is queued ahead of it: Submit sends round 1 now, as Send Now does, and round 2 goes after it.');
+  assert.strictEqual(r.againText(behind, 2), 'Round 1, an approval, is queued ahead of it: round 1 goes now, and round 2 after it.');
   const changes = { ...behind, rounds: [{ ...behind.rounds[0], verdict: 'changes' }, behind.rounds[1]] };
-  assert.strictEqual(r.againText(changes, 2), 'Round 1 is queued ahead of it: Submit sends round 1 now, as Send Now does, and round 2 goes after it.');
-  assert.strictEqual(r.againText({ rounds: [{ n: 3, verdict: 'changes' }] }, 3), 'Round 3 reached no Claude session: Submit sends it again.');
+  assert.strictEqual(r.againText(changes, 2), 'Round 1 is queued ahead of it: round 1 goes now, and round 2 after it.');
+  assert.strictEqual(r.againText({ rounds: [{ n: 3, verdict: 'changes' }] }, 3), 'Round 3 reached no agent: sending delivers it again.');
   // the outcome names the round that went when it is not the dialog's
   const went = { ok: true, round: 1, delivered: 'typed', session: 'S', status: 'pr-open', prompt: 'P' };
   assert.strictEqual(r.submitOutcome(went, 200, { key: 'PROJ-1003', verdict: 'changes', round: 2 }).text, 'Round 1, queued ahead of round 2: sent to S; PROJ-1003 is PR open');
@@ -300,7 +324,7 @@ test('plans an approval of a scope: what the agent commits, what is left, the co
   assert.deepStrictEqual(lines(APPROVING, { repos: ['web'] }, [{ repo: 'web', label: 'web', ahead: 1, mode: 'amend' }]), [
     ['The agent commits web and opens or updates its draft PR; you keep reviewing worker (2 files).', false],
     [STAYS, false],
-    ['2 open comments here: approving resolves them.', true],
+    ['1 open comment and 1 outdated comment here: approving resolves them.', true],
     ['Round 2 asks for changes here and is queued: the agent makes them first, then commits them with this approval, unreviewed.', true],
     ['web: the agent amends its commit and force-pushes with --force-with-lease.', false],
     ['Your edits to web/main.go go in the commit.', false],
@@ -309,7 +333,7 @@ test('plans an approval of a scope: what the agent commits, what is left, the co
   assert.deepStrictEqual(lines(APPROVING, { files: ['web/main.go', 'worker/api.go'] }).slice(0, 4), [
     ['The agent commits 2 files and opens or updates their draft PRs; you keep reviewing worker (1 file) and web (2 files).', false],
     [STAYS, false],
-    ['2 open comments here: approving resolves them.', true],
+    ['1 open comment and 1 outdated comment here: approving resolves them.', true],
     ['Round 2 asks for changes here and is queued: the agent makes them first, then commits them with this approval, unreviewed.', true],
   ]);
   // round 2 asks for changes in worker alone: approving web goes after it
@@ -350,7 +374,7 @@ test('plans the last part of a review approved part by part: an approval of ever
 test('plans an approval of everything: the comments it resolves, the rounds queued it takes off the queue or goes after', () => {
   const lines = (st, updates = []) => r.approvalLines(st, { groups: GROUPS, repoAt, repoName: x => x || 'proj', updates }).map(l => [l.text, l.warn]);
   assert.deepStrictEqual(lines(APPROVING, [{ repo: 'api', label: 'api', ahead: 2, mode: 'follow-up' }]), [
-    ['3 comments are still open: approving resolves them.', true],
+    ['2 comments are still open and 1 outdated: approving resolves them.', true],
     ['Round 2 queued, not sent to the agent yet: approving takes it off the queue.', true],
     ['api: the agent adds a follow-up commit and pushes normally.', false],
     ['Your edits to worker/store.go, web/main.go go in the commits.', false],
@@ -364,9 +388,9 @@ test('plans an approval outside a ticket: it resolves comments and tells no agen
   const lines = (st, scope) => r.approvalLines(st, { scope, groups: GROUPS, repoAt, ticket: false, updates: [{ repo: 'web', label: 'web', ahead: 1, mode: 'amend' }] })
     .map(l => [l.text, l.warn]);
   const told = ['Outside a ticket, approving records the round and resolves its comments; no agent is told.', false];
-  assert.deepStrictEqual(lines(APPROVING, { repos: ['web'] }), [['2 open comments here: approving resolves them.', true], told]);
+  assert.deepStrictEqual(lines(APPROVING, { repos: ['web'] }), [['1 open comment and 1 outdated comment here: approving resolves them.', true], told]);
   assert.deepStrictEqual(lines(APPROVING, null), [
-    ['3 comments are still open: approving resolves them.', true], ['Round 2 queued, not sent to the agent yet: approving takes it off the queue.', true], told,
+    ['2 comments are still open and 1 outdated: approving resolves them.', true], ['Round 2 queued, not sent to the agent yet: approving takes it off the queue.', true], told,
   ]);
   assert.deepStrictEqual(lines({ round: 1, comments: [], rounds: [], edited: ['worker/api.go'] }, { repos: ['worker'] }), [told]);
 });

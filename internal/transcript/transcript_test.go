@@ -107,6 +107,28 @@ func TestTranscriptLongTexts(t *testing.T) {
 	if ti.LastText != want || ti.LastPrompt != want {
 		t.Errorf("text = %q, prompt = %q", ti.LastText, ti.LastPrompt)
 	}
+	if ti.LastMessage != long {
+		t.Errorf("the whole message is kept past the snippet: %d runes, want %d", len([]rune(ti.LastMessage)), len([]rune(long)))
+	}
+}
+
+func TestTranscriptLastMessageWhole(t *testing.T) {
+	words := strings.Repeat("word ", textx.BodyLen/4)
+	cases := []struct{ name, lines, want string }{
+		{"the blocks of one message join in order", `{"type":"assistant","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"First part."}]}}` + "\n" +
+			`{"type":"assistant","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"Which one?"}]}}` + "\n", "First part.\n\nWhich one?"},
+		{"an earlier message stays out", `{"type":"assistant","message":{"id":"m0","stop_reason":"end_turn","content":[{"type":"text","text":"Old."}]}}` + "\n" +
+			`{"type":"assistant","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"New."}]}}` + "\n", "New."},
+		{"past the limit it ends at a whole word", `{"type":"assistant","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"` + words + words + `"}]}}` + "\n",
+			strings.TrimSpace(strings.Repeat("word ", textx.BodyLen/5)) + "…"},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(t.TempDir(), "m.jsonl")
+		testkit.WriteFile(t, path, tc.lines)
+		if got := newTranscripts(t).Info(path).LastMessage; got != tc.want {
+			t.Errorf("%s: got %d runes %.60q, want %d runes %.60q", tc.name, len([]rune(got)), got, len([]rune(tc.want)), tc.want)
+		}
+	}
 }
 
 // One line can be megabytes (a tool result with a screenshot): the first read widens its window until

@@ -19,7 +19,10 @@
   const MAX_IDLE_MODELS = 30;    // models no tab holds (peek and definition targets) kept for reuse
   const DRAFT_KEEPALIVE = 60 << 10; // bytes of drafts a page going away still sends: keepalive bodies hold 64 KiB in all
   const DRAFT_RETRY = 5000;      // ms before a draft write the network or the server failed goes again
-  const CODE_SIZE = 13, CODE_SIZE_MIN = 8, CODE_SIZE_MAX = 32;
+  // baseSize is the editor's font size as Settings has it: its own (ui.editorSize) or the interface's.
+  const baseSize = () => (CB.prefs ? themes.codeSize(CB.prefs.get('ui.editorSize', themes.SAME), CB.prefs.get('ui.textSize', themes.TEXT_BASE)) : themes.TEXT_BASE);
+  const CODE_SIZE_MIN = 8, CODE_SIZE_MAX = 32;
+  const LINE_BASE = 13; // the size whose lines are 20 px high
   const CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
 
   // INPUT_SELECTOR matches where keys belong to an editor: app.js's window key handler runs only the
@@ -43,6 +46,19 @@
     (dirty.length === 1 ? ' has' : ' have') + ' unsaved changes';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const emit = (name, detail) => CB.emit(name, detail);
+  // leaveDirty is the one question before leaving files with unsaved edits (closing their tabs,
+  // switching the workspace's scope): Save (the action, Enter) saves them, Discard goes on without,
+  // Esc stays. It answers 'save' once all are saved, 'discard', or '' to stay (Cancel, or a save
+  // that failed, its banner saying why).
+  async function leaveDirty(dirty, doing = 'going on') {
+    const one = dirty.length === 1;
+    const how = await CB.confirm({ title: unsavedTitle(dirty), text: `Save ${one ? 'them' : 'them all'} before ${doing}?`, ok: one ? 'Save' : 'Save all', alt: 'Discard', icon: 'alert' });
+    if (!how) return '';
+    if (how === 'alt') return 'discard';
+    await Promise.all(dirty.filter(f => f.dirty()).map(f => Promise.resolve(f.save()).catch(() => {})));
+    if (dirty.some(f => f.dirty())) { notify('Not saved: nothing was closed', 4000); return ''; }
+    return 'save';
+  }
   const notify = (msg, ms) => (typeof toast === 'function' ? toast(msg, ms) : console.warn(msg));
   const appState = () => (typeof S !== 'undefined' && S) || null;
   const curPid = () => { const s = appState(); return s ? s.pid : null; };
@@ -138,12 +154,22 @@
     keybindings();
     coreActions();
     wirePeekEditors();
+    // a diff editor's own onDidDispose never fires: its sides' do, as it goes
+    monaco.editor.onDidCreateDiffEditor(d => d.getModifiedEditor().onDidDispose(repointHovers));
     // The editor measures its font when created; JetBrains Mono from Google Fonts may land later
     if (document.fonts) {
       document.fonts.ready.then(() => monaco.editor.remeasureFonts()).catch(() => {});
       document.fonts.addEventListener('loadingdone', () => monaco.editor.remeasureFonts());
     }
   }
+
+  // repointHovers works round Monaco 0.57: each editor made points Monaco's one hover factory at its
+  // own services, and a diff editor's two sides' services go with the diff editor. Until another
+  // editor is made, every action bar made then throws "InstantiationService has been disposed", the
+  // suggest widget of an editor that has not built it yet among them (built when the page is idle,
+  // so late on a busy page): that editor shows no completions. An editor made and dropped at once
+  // (no model, no DOM in the page, ~2 ms) points the factory back at the page's own services.
+  function repointHovers() { monaco.editor.create(document.createElement('div'), { model: null }).dispose(); }
 
   // monacoTheme is the Monaco theme of the page's colour theme (theme.js). Monaco has one theme for
   // all its editors and for the colour classes of CB.colorize: syncTheme applies the page's on
@@ -228,11 +254,11 @@
   // coreActions are the editor's own commands, in every editor and its F1 palette.
   function coreActions() {
     const K = monaco.KeyMod, C = monaco.KeyCode;
-    addAction({ id: 'cb.save', label: 'Save File', keybindings: [K.CtrlCmd | C.KeyS], run: ed => { const f = fileOfModel(ed.getModel()); return f ? f.save() : undefined; } });
-    addAction({ id: 'cb.zoomReset', label: 'Reset Font Size', keybindings: [K.CtrlCmd | C.Digit0], run: ed => setFontSize(ed, CODE_SIZE) });
+    addAction({ id: 'cb.save', label: 'Save file', keybindings: [K.CtrlCmd | C.KeyS], run: ed => { const f = fileOfModel(ed.getModel()); return f ? f.save() : undefined; } });
+    addAction({ id: 'cb.zoomReset', label: 'Reset font size', keybindings: [K.CtrlCmd | C.Digit0], run: ed => setFontSize(ed, baseSize()) });
     for (const t of themes.LIST) addAction({ id: 'cb.theme.' + t.id, label: `Theme: ${t.name}`, run: () => { if (CB.theme) CB.theme.set(t.id); } });
     addAction({
-      id: 'cb.contextMenu', label: 'Show Editor Context Menu', keybindings: [K.Shift | C.F10],
+      id: 'cb.contextMenu', label: 'Show editor context menu', keybindings: [K.Shift | C.F10],
       run: ed => {
         const pos = ed.getPosition(), p = pos && ed.getScrolledVisiblePosition(pos), box = ed.getDomNode().getBoundingClientRect();
         runMenuHooks(ed, { x: box.left + (p ? p.left : 0), y: box.top + (p ? p.top + p.height : 0), position: pos, target: null, keyboard: true, event: null });
@@ -847,13 +873,18 @@
 
   // ---------------------------------------------------------------- diagnostics
 
-  const diag = { pid: null, epoch: '', seq: 0, entries: new Map(), running: false, ctrl: null, off: false };
+  const diag = { pid: null, epoch: '', seq: 0, entries: new Map(), running: false, ctrl: null, off: false, switchedAt: -Infinity };
+  // DIAG_QUIET_MS: a switch's reads go first; the long poll, which holds a connection for up to its
+  // wait, asks again only this long after the last switch (perf r35)
+  const DIAG_QUIET_MS = 2000;
 
   // diagLoop long-polls gopls's diagnostics of the active project while the page is visible and
   // turns them into markers. Entries for files without a model wait until one is loaded.
   async function diagLoop() {
     let backoff = 0;
     while (!diag.off && visible()) {
+      const quiet = diag.switchedAt + DIAG_QUIET_MS - performance.now();
+      if (quiet > 0) { await sleep(quiet); continue; }
       const pid = curPid();
       if (!pid || ![...files.values()].some(f => f.pid === pid)) return;
       if (pid !== diag.pid) resetDiag(pid);
@@ -949,7 +980,9 @@
     flushDrafts(true);
     if ([...files.values()].some(f => !f._draftSafe())) { e.preventDefault(); e.returnValue = ''; }
   });
-  CB.on('project', () => { if (diag.ctrl) diag.ctrl.abort(); startDiag(); for (const f of files.values()) if (f.pid === curPid() && f.dirty() && f._syncable()) { f._bufVersion = null; f._onContent(); } });
+  const diagSwitched = () => { diag.switchedAt = performance.now(); if (diag.ctrl) diag.ctrl.abort(); };
+  CB.on('workspace', diagSwitched);
+  CB.on('project', () => { diagSwitched(); startDiag(); for (const f of files.values()) if (f.pid === curPid() && f.dirty() && f._syncable()) { f._bufVersion = null; f._onContent(); } });
 
   // gopls finished loading: ask again for what failed while it loaded
   const goplsState = new Map();
@@ -974,8 +1007,11 @@
       const v = await f._synced();
       if (at && v !== at) throw new Error('busy: the buffer changed');
       try {
-        return await req('GET', endpoint, { project: f.pid, path: f.path, ...params, client: CLIENT, ...(v ? { v } : {}) });
+        const answer = await req('GET', endpoint, { project: f.pid, path: f.path, ...params, client: CLIENT, ...(v ? { v } : {}) });
+        if (CB.goplsFailed) { CB.goplsFailed = null; CB.emit('gopls-failed', {}); }
+        return answer;
       } catch (err) {
+        if (err.status >= 500) { CB.goplsFailed = { text: String(err.message || err), at: Date.now() }; CB.emit('gopls-failed', CB.goplsFailed); }
         if (err.status !== 409 || attempt) throw err;
         f._bufVersion = null;
       }
@@ -1016,7 +1052,10 @@
         f._locs.set(key, p);
         p.catch(() => f._locs.delete(key));
       }
-      const locs = await p.catch(() => []);
+      const locs = await p.catch(err => {
+        if (endpoint === 'definition' && !/^busy/.test(String(err && err.message))) notify(`Cannot go to the definition: ${(err && err.message) || err}`, 6000);
+        return [];
+      });
       holdTargets(endpoint, pathsOf(locs));
       return locs.filter(l => fileOfModel(monaco.editor.getModel(monaco.Uri.file(l.path)))).map(l => ({ uri: monaco.Uri.file(l.path), range: U.locRange(l) }));
     };
@@ -1208,8 +1247,8 @@
 
   const codeFont = () => (getComputedStyle(document.documentElement).getPropertyValue('--code-font') || '').trim() || '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
   const uiFont = () => (getComputedStyle(document.documentElement).getPropertyValue('--ui-font') || '').trim() || 'Inter, -apple-system, "Segoe UI", system-ui, sans-serif';
-  const defaultSize = () => Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, +pref.get('codeSize', CODE_SIZE) || CODE_SIZE));
-  const lineHeightFor = size => Math.round(size * 20 / CODE_SIZE);
+  const defaultSize = () => Math.min(CODE_SIZE_MAX, Math.max(CODE_SIZE_MIN, +pref.get('codeSize', baseSize()) || baseSize()));
+  const lineHeightFor = size => Math.round(size * 20 / LINE_BASE);
 
   function editorOptions() {
     const size = defaultSize();
@@ -1284,6 +1323,22 @@
     });
     onModelChange(ed);
     return ed;
+  }
+
+  // renew readies an editor kept for another use (a workspace switch keeps its groups' editors, perf
+  // r34) as create() would make it: no model, the font a new editor gets, each context key at the
+  // value all editors have, no find widget, not the focused one. False for an editor not made here
+  // (or disposed).
+  function renew(ed) {
+    if (!state.has(ed)) return false;
+    ed.setModel(null);
+    for (const k of ctxKeys.values()) { const ck = k.keys.get(ed); if (ck && ck.get() !== k.value) ck.set(k.value); }
+    const size = defaultSize();
+    if (ed.getOption(monaco.editor.EditorOption.fontSize) !== size) ed.updateOptions({ fontSize: size, lineHeight: lineHeightFor(size) });
+    const find = ed.getContribution('editor.contrib.findController');
+    if (find && find.getState().isRevealed) find.closeFindWidget();
+    if (lastFocused === ed) lastFocused = null;
+    return true;
   }
 
   function runMenuHooks(ed, info) {
@@ -1377,6 +1432,18 @@
     pref.set('codeSize', size);
     notify(`Editor font ${size}px (Ctrl+0 resets)`, 1200);
   }
+
+  // A size picked in Settings (the editor's own, or the interface's it follows) sizes every editor
+  // and diff now, and drops the zoom ⌘= left: the setting is the size until an editor is zoomed again.
+  function applyBaseSize() {
+    const size = baseSize();
+    try { localStorage.removeItem('cb.codeSize'); } catch { /* private mode */ }
+    if (!monaco) return;
+    const opts = { fontSize: size, lineHeight: lineHeightFor(size) };
+    for (const d of monaco.editor.getDiffEditors ? monaco.editor.getDiffEditors() : []) d.updateOptions(opts);
+    for (const e of monaco.editor.getEditors()) e.updateOptions(opts);
+  }
+  if (CB.prefs) for (const key of ['ui.textSize', 'ui.editorSize']) CB.prefs.on(key, applyBaseSize);
 
   // revealLines scrolls 0-based lines a..b into view, centered, or a near the top when too tall.
   function revealLines(ed, a, b = a) {
@@ -1772,6 +1839,7 @@
     addAction,
     contextKey,
     list: () => [...editors],
+    renew,
     focused: () => (lastFocused && editors.has(lastFocused) ? lastFocused : null),
     fileOf: ed => (ed ? fileOfModel(ed.getModel()) : undefined),
     keyScope,
@@ -1780,7 +1848,8 @@
     languageFor: U.languageFor,
     fontSize: defaultSize,
     setFontSize,
-    resetZoom: ed => setFontSize(ed, CODE_SIZE),
+    resetZoom: ed => setFontSize(ed, baseSize()),
+    baseSize,
     revealLines,
     revealThird,
   };
@@ -1791,24 +1860,26 @@
     peek: path => { const f = files.get(path); return f && !f._disposed ? f : undefined; },
     all: () => [...files.values()],
     dirty: () => [...files.values()].filter(f => f.dirty()),
-    // confirmClose asks before closing the last tabs of files with unsaved edits (CB.confirm); Discard
-    // discards them.
+    // confirmClose asks before closing the last tabs of files with unsaved edits (CB.confirm): Save
+    // (the action, Enter) saves them and closes, Discard discards them, Esc keeps the tabs. A save
+    // that fails keeps them too, its banner saying why.
     async confirmClose(paths) {
       const dirty = paths.map(p => files.get(p)).filter(f => f && f.dirty());
       if (!dirty.length) return true;
-      if (!(await CB.confirm({ title: unsavedTitle(dirty), text: 'Close and discard them?', ok: 'Discard', danger: true }))) return false;
-      await Promise.all(dirty.filter(f => f.dirty()).map(f => f.discard().catch(() => {})));
-      return true;
+      const how = await leaveDirty(dirty, 'closing');
+      if (how === 'discard') await Promise.all(dirty.filter(f => f.dirty()).map(f => f.discard().catch(() => {})));
+      return !!how;
     },
     // disposeProject drops the models of a project (a project switch). With unsaved edits it asks
-    // (CB.confirm): Discard discards them, Cancel keeps those models (they come back with the
-    // project's tabs). A call for a project being asked about meanwhile answers with that one.
+    // as closing a tab does (leaveDirty): Save saves them, Discard discards them, Cancel keeps those
+    // models (they come back with the project's tabs). A call for a project being asked about
+    // meanwhile answers with that one.
     disposeProject(pid) {
       if (disposing.has(pid)) return disposing.get(pid);
       const done = (async () => {
         projectGen.set(pid, (projectGen.get(pid) || 0) + 1);
         const dirty = [...files.values()].filter(f => f.pid === pid && f.dirty());
-        const discard = !dirty.length || await CB.confirm({ title: unsavedTitle(dirty), text: 'Discard them?', ok: 'Discard', danger: true });
+        const discard = !dirty.length || !!await leaveDirty(dirty, 'switching');
         for (const ep of [...held.keys()]) holdTargets(ep, []);
         for (const f of [...files.values()].filter(x => x.pid === pid)) if (discard || !f.dirty()) f.dispose();
         if (diag.pid === pid) { if (diag.ctrl) diag.ctrl.abort(); resetDiag(null); }

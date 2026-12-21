@@ -15,7 +15,13 @@
 (() => {
   const DASH = '#dashboard';
   const cover = id => id === DASH; // a tab showing over the workspace
-  const NAVS = ['tabs', 'tree', 'grid']; // the ways to navigate the workspaces (ws.nav)
+  const NAVS = ['tabs', 'tree', 'grid', 'one']; // the ways to navigate the workspaces (ws.nav)
+  const NAV_CHOICES = [
+    { id: 'tree', label: 'Rail + Tree', sketch: 'rail' },
+    { id: 'tabs', label: 'Tab groups', sketch: 'tabs' },
+    { id: 'one', label: 'One tree', sketch: 'one' },
+    { id: 'grid', label: 'Workspace map', sketch: 'map' },
+  ];
   const G = wsgrouputil;
   const FAST_POLL = 5000;  // how often the project list reloads while a ticket session creates a workspace
   const SLOW_POLL = 10000; // and otherwise while the page shows, as often as the server discovers projects
@@ -87,11 +93,16 @@
   const stackInfo = new Map();     // space path → {at, groups: Map(id → group), ask}: GET /api/stacks's answer
 
   const bar = $('#wsbar');
-  bar.innerHTML = `<button class="ws-grid" title="Every workspace as a card: what it was asked and where it is at (Ctrl+Alt+W)">${ICON_GRID}<span>Workspaces</span><span class="ws-gbadge hidden"></span></button>`
-    + `<div class="ws-tab ws-dash" data-ws="${DASH}">${ICON_HOME}<span class="ws-name">Dashboard</span><span class="ws-badge hidden"></span></div>`
-    + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="All Workspace Tabs (Ctrl+Alt+W)">${ICON_MORE}</button>`
-    + `<button class="ws-add" data-menu title="Open a workspace, start a ticket session or a terminal">${ICON_PLUS}</button>`
+  // The anvil, the app's mark, is the strip's Home tab at its left end (resting on it lists the top
+  // views, anvilcard.js); the search (⌘K) and the gear close the strip.
+  bar.innerHTML = `<div class="ws-tab ws-dash" data-ws="${DASH}" data-anvil-home aria-label="Home">${anvilutil.markHTML()}<span class="ws-name">Home</span><span class="ws-badge hidden"></span></div>`
+    + `<button class="ws-grid" title="Workspace map: every workspace and where it is at">${ICON_GRID}<span>Map</span><span class="ws-gbadge hidden"></span></button>`
+    + `<div class="ws-tabs"></div><button class="ws-more hidden" data-menu title="${wbutil.keyTip('All Workspace Tabs (Ctrl+Alt+W)')}">${ICON_MORE}</button>`
+    + '<button class="ws-parked hidden" data-menu title="Parked workspaces"></button>'
+    + `<button class="ws-add" data-menu title="New: ticket workspace, scratch space, review, a workspace or a terminal">${ICON_PLUS}<span class="ws-add-caret">${window.CB && CB.icon ? CB.icon('chevron-down', 10) : ''}</span></button>`
+    + `<button class="ws-search" data-search title="${wbutil.keyTip('Search and run anything (⌘K)')}" aria-label="Search and run commands">${window.CB && CB.icon ? CB.icon('search') : ''}</button>`
     + `<button class="ws-gear" title="Settings: how to navigate the workspaces, the theme">${ICON_GEAR}</button>`;
+  const parkedBtn = $('.ws-parked', bar);
   const strip = $('.ws-tabs', bar), dashTab = $('.ws-dash', bar), badge = $('.ws-badge', bar), more = $('.ws-more', bar);
   const gridBtn = $('.ws-grid', bar), gridBadge = $('.ws-gbadge', bar);
 
@@ -150,16 +161,23 @@
 
   // ---- rendering
 
+  // events and a tab shown mark the strip, drawn once a frame (CB.draws, perf r33)
+  const view = CB.draws ? CB.draws.surface('workspaces', () => render()) : { mark: () => render() };
+
   function render() {
-    const waiting = dash ? (Array.isArray(dash.sessions) ? dash.sessions : []).filter(s => s && s.state === 'waiting').length : 0;
-    dashTab.classList.toggle('active', shown === DASH);
-    dashTab.title = waiting ? `Dashboard: ${waiting} session${waiting === 1 ? ' waits' : 's wait'} for you` : 'Dashboard: all sessions and tickets';
-    badge.textContent = waiting || '';
-    badge.classList.toggle('hidden', !waiting);
+    const home = CB.shell.home, asks = home.badge(), n = asks ? asks.n : 0;
+    dashTab.classList.toggle('active', home.active());
+    badge.textContent = n || '';
+    badge.dataset.you = '';
+    badge.classList.toggle('hidden', !n);
     const needs = nav === 'grid' && loaded ? tabsNeedingYou() : 0;
     gridBadge.textContent = needs || '';
     gridBadge.classList.toggle('hidden', !needs);
     gridBtn.classList.toggle('active', !!(CB.overview && CB.overview.view()));
+    gridBtn.title = wbutil.keyTip(`Workspace map: every workspace and where it is at${nav === 'grid' ? ' (Ctrl+Alt+W)' : ''}`);
+    const parked = CB.inventory && nav === 'tabs' ? CB.inventory.all().filter(i => i.parked && !i.hidden && !i.archived).length : 0;
+    parkedBtn.textContent = parked ? `+${parked} parked` : '';
+    parkedBtn.classList.toggle('hidden', !parked);
     // The Grid's strip holds the current workspace's tab alone: the others are the Grid's cards
     const html = nav === 'grid'
       ? (current && tab(current) ? tabHTML(tab(current)) : '')
@@ -202,16 +220,31 @@
   }
 
   // gcAttr colours a group's chip and tabs: a group's colour by name, an epic's tint as it is.
-  const gcAttr = c => (String(c).startsWith('#') ? ` style="--gc: ${esc(c)}"` : ` data-gc="${esc(c)}"`);
+  const gcAttr = c => (/^(#|var\()/.test(String(c)) ? ` style="--gc: ${esc(c)}"` : ` data-gc="${esc(c)}"`);
 
-  // tabsNeedingYou counts the Grid's cards whose sessions wait on you, or are at your turn: the
-  // Workspaces button's badge.
-  const tabsNeedingYou = () => (CB.overview ? CB.overview.cards().filter(c => c.status === 'waiting' || c.status === 'turn').length : 0);
+  // tabsNeedingYou is the Workspaces button's badge: the listed workspaces whose place is You
+  // (steputil.placeOf), the Map's You chip under All with nothing filtered.
+  const tabsNeedingYou = () => (CB.inventory ? CB.inventory.all().filter(i => !i.hidden && !i.archived && steputil.placeOf(i) === 'you').length : 0);
+
+  // syncMore words the overflow button: in Tab groups a "+N" tab of the tabs out of sight, badged with
+  // their asks; elsewhere the plain chevron.
+  function syncMore() {
+    const box = strip.getBoundingClientRect();
+    const tab = nav === 'tabs' ? wbutil.overflowTab([...strip.querySelectorAll('.ws-tab[data-path]')].map(el => {
+      const r = el.getBoundingClientRect(), it = CB.inventory && CB.inventory.get(el.dataset.path);
+      return { left: r.left, right: r.right, asks: it ? it.askCount : 0 };
+    }), box.left, box.right) : null;
+    more.classList.toggle('ws-plus', !!tab);
+    more.title = tab ? tab.title : wbutil.keyTip('All Workspace Tabs (Ctrl+Alt+W)');
+    const html = tab ? `${esc(tab.label)}${tab.badge ? `<b class="ws-plus-n">${esc(tab.badge)}</b>` : ''}` : ICON_MORE;
+    if (more.innerHTML !== html) more.innerHTML = html;
+  }
 
   // syncOverflow fades the edges of the strip that hide tabs and shows the button listing them all.
   function syncOverflow() {
     const o = wbutil.overflow(strip.scrollLeft, strip.clientWidth, strip.scrollWidth);
     more.classList.toggle('hidden', !o.over);
+    syncMore();
     strip.classList.toggle('fade-l', o.left);
     strip.classList.toggle('fade-r', o.right);
   }
@@ -225,19 +258,22 @@
     const n = counts.get(t.path);
     const cls = ['ws-tab'];
     if (loaded && t.state !== 'open') cls.push('ws-' + look(t));
-    if (t.path === shown) cls.push('active');
+    if (t.path === shown) cls.push('active'); else if (t.path === current) cls.push('ws-last');
     if (t.path === dragging) cls.push('dragging');
     if (at.group) cls.push('ws-ingroup');
     if (at.last) cls.push('ws-glast');
     if (at.hidden) cls.push('ws-hidden');
-    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}"${at.group ? gcAttr(at.group.color) : ''} title="${esc(tip(t, st, title, n))}">`
-      + (st ? `<span class="ws-dot ${st}"></span>` : '')
+    const it = CB.inventory ? CB.inventory.get(t.path) : null;
+    const step = it ? wsjumputil.stepOf(it) : null, next = step && step.word !== 'Idle' ? step : null;
+    return `<div class="${cls.join(' ')}" data-ws="${esc(t.path)}" data-path="${esc(t.path)}"${at.group ? gcAttr(at.group.color) : ''}${it ? ` data-state="${esc(it.state)}"` : ''} title="${esc(tip(t, st, title, n))}">`
+      + (it ? shellutil.dotHTML(it.state) : st ? `<span class="ws-dot ${st}"></span>` : '')
       + `<span class="ws-name">${esc(t.key || t.name)}</span>`
+      + (next ? `<span class="ws-next" data-actor="${esc(next.actor)}" data-tone="${esc(next.tone)}" title="${esc(wsjumputil.stepTip(next))}">${wsjumputil.stepHTML(next)}</span>` : '')
       + (t.state === 'open' ? stackChip(t) : '')
       + (taskSpaces.has(t.path) ? '<span class="tw-mark">task</span>' : '')
       + (askSpaces.has(t.path) ? '<span class="as-mark">ask</span>' : '')
       + (title ? `<span class="ws-title">${esc(title)}</span>` : '')
-      + (n ? `<span class="ws-count">${n.toLocaleString()}</span>` : '')
+      + (n && !next ? `<span class="ws-count">${n.toLocaleString()}</span>` : '')
       + `<span class="ws-close" title="Close Tab (its sessions keep running)">${ICON_X}</span></div>`;
   }
 
@@ -248,9 +284,11 @@
     const n = paths.length;
     const name = g.epic ? `Epic ${g.name}${g.epic.summary ? `: ${g.epic.summary}` : ''}` : g.name;
     const title = `${name}: ${n} tab${n === 1 ? '' : 's'}${st ? `, sessions ${st === 'turn' ? 'your turn' : st}` : ''}${g.epic && g.epic.progress ? `, ${g.epic.progress.tip.toLowerCase()}` : ''}\nClick to ${g.collapsed ? 'expand' : 'collapse'}; right-click ${g.epic ? 'for its details' : 'to rename, recolour or ungroup'}`;
+    const need = CB.inventory ? paths.filter(p => (CB.inventory.get(p) || {}).askCount > 0).length : 0;
     return `<div class="ws-gchip${g.collapsed ? ' shut' : ''}${g.epic ? ' epic' : ''}" data-gchip="${esc(g.id)}"${gcAttr(g.color)} title="${esc(title)}">`
       + `<span class="ws-gname">${esc(g.name)}</span>`
       + (g.collapsed ? `${st ? `<span class="ws-dot ${st}"></span>` : ''}<span class="ws-gcount">${n}</span>` : '')
+      + (need ? `<span class="ws-gneed"> · ${need} needs you</span>` : '')
       + '</div>';
   }
 
@@ -276,7 +314,7 @@
     if (!groups.length) return '';
     const g = t.spid ? groupInfo(t.path, t.stack) : null, n = groups.length;
     const title = (g ? `Showing stack group ${stackutil.stackName(g)} of ${t.key || t.name}` : `${t.key || t.name} has a stack of ${n} group${n === 1 ? '' : 's'}; showing the ticket's own space`)
-      + '\nClick to switch the workspace to the ticket\'s space or a group (Alt+Shift+[ / Alt+Shift+])';
+      + wbutil.keyTip('\nClick to switch the workspace to the ticket\'s space or a group (Alt+Shift+[ / Alt+Shift+])');
     return `<span class="ws-stack${g ? ' on' : ''}" data-menu title="${esc(title)}"><span class="ws-stack-name">${esc(g ? stackutil.stackName(g) : 'Stack')}</span><span class="ws-stack-caret">▾</span></span>`;
   }
 
@@ -294,39 +332,43 @@
       const d = await res.json();
       e.groups = new Map((Array.isArray(d && d.groups) ? d.groups : []).filter(g => g && typeof g.id === 'string').map(g => [g.id, g]));
       render();
-      const shownMenu = $('#menu:not(.hidden) [data-stack-menu]');
-      if (shownMenu && shownMenu.dataset.stackMenu === path) openStackMenu(path, stackAnchor);
+      if (stackMenuOf === path) openStackMenu(path, stackAnchor);
     }).catch(() => {}).finally(() => { e.ask = null; });
   }
 
   // openStackMenu shows a space's stack menu below its chip (anchor, else its tab's): the ticket's
   // own space, then each group with the dot of its state (stackutil.groupDot, once GET /api/stacks
   // told), checked on the one shown; and Show Stacks Tab where stacks.js offers it.
-  let stackAnchor = null; // where the stack menu last showed, which a fresh answer redraws it at
+  // stackMenuOf is the space whose stack menu shows, until that menu closes (the menu draws its rows
+  // from the items' words, so no mark of ours is left in it to find)
+  let stackAnchor = null, stackMenuOf = ''; // where the stack menu last showed, which a fresh answer redraws it at
   function openStackMenu(path, at = null) {
     const t = tab(path), el = [...strip.children].find(c => c.dataset.ws === path);
-    const anchor = at && at.isConnected ? at : el && $('.ws-stack', el);
+    const anchor = at && (at.isConnected || !(at instanceof Element)) ? at : el && $('.ws-stack', el);
     if (!t || t.state !== 'open' || !anchor) return;
     stackAnchor = anchor;
     loadStacks(path, 10000);
     const known = !!(stackInfo.get(path) || {}).at, state = g => stateOf(g);
     const check = on => `<span class="mcheck">${on ? '✓' : ''}</span>`;
+    // a pick switches to the workspace too, when the menu was opened from a row of another (Z4-05)
+    const pick = id => { setStack(path, id); if (path !== current) activate(path); };
     const items = [{
-      html: `${check(!t.spid)}<span class="ws-mi">${ICON_TICKET}</span><span data-stack-menu="${esc(path)}">${esc(t.key || t.name)} (ticket)</span><span class="msub">${esc(tilde(path))}</span>`,
-      title: 'The ticket\'s own space', action: () => { setStack(path, ''); },
+      html: `${check(!t.spid)}<span class="ws-mi">${ICON_TICKET}</span><span>${esc(t.key || t.name)} (ticket)</span><span class="msub">${esc(tilde(path))}</span>`,
+      title: 'The ticket\'s own space', action: () => { pick(''); },
     }, 'sep'];
     for (const p of groupsOf(path)) {
       const id = p.stack.group, g = groupInfo(path, id), st = known ? state(g) : null;
       const name = g.name && g.name !== id ? g.name : '';
       items.push({
-        html: `${check(t.spid === p.id)}<span class="ws-mi">${st ? `<span class="ws-sdot" data-tone="${esc(st.tone)}"></span>` : ''}</span><span>${esc(id)}</span>${name ? `<span class="ws-sname">${esc(name)}</span>` : ''}<span class="msub">${esc(g.branch || tilde(p.path))}</span>`,
+        html: `${check(t.spid === p.id)}<span class="ws-mi">${st ? `<span class="ws-sdot" data-tone="${esc(st.tone)}"></span>` : ''}</span><span>${esc(id)}</span>${name ? ` <span class="ws-sname">${esc(name)}</span>` : ''}<span class="msub">${esc(g.branch || tilde(p.path))}</span>`,
         title: [tilde(p.path), g.branch, st ? st.label : ''].filter(Boolean).join('\n'),
-        action: () => { setStack(path, id); },
+        action: () => { pick(id); },
       });
     }
-    if (CB.rpTabs && CB.rpTabs.stacks && CB.rp) items.push('sep', { html: '<span class="mcheck"></span><span>Show Stacks Tab</span>', title: 'Every group of the stack and where it is at', action: () => { activate(path); CB.rp.show('stacks'); } });
-    if (CB.breakup && CB.breakup.takes(path)) items.push({ html: '<span class="mcheck"></span><span>Break Up Changes…</span>', title: 'Split the ticket\'s own space\'s changes into more pieces of the stack', action: () => { activate(path); setStack(path, ''); CB.breakup.open(path); } });
-    showMenu(anchor, items);
+    if (CB.rpTabs && CB.rpTabs.stacks && CB.rp) items.push('sep', { html: '<span class="mcheck"></span><span>Show Stacks tab</span>', title: 'Every group of the stack and where it is at', action: () => { activate(path); CB.rp.show('stacks'); } });
+    if (CB.breakup && CB.breakup.takes(path)) items.push({ html: '<span class="mcheck"></span><span>Break up changes…</span>', title: 'Split the ticket\'s own space\'s changes into more pieces of the stack', action: () => { activate(path); setStack(path, ''); CB.breakup.open(path); } });
+    const shown = CB.menu ? CB.menu.open(0, 0, items, { anchor, host: '#menu', onClose: () => { if (stackMenuOf === path) stackMenuOf = ''; } }) : null;
+    stackMenuOf = shown ? path : '';
   }
 
   // DOT_TONES are the tones of stackutil.groupDot's dots, in stackstatus's words (its STATES' tones).
@@ -434,15 +476,21 @@
   function waitView(t) {
     const name = t.key || t.name, where = `<code>${esc(tilde(t.path))}</code>`, key = `<b>${esc(name)}</b>`;
     const btn = (act, label, primary) => `<button class="tbtn${primary ? ' primary' : ''}" data-act="${act}">${label}</button>`;
-    const close = btn('close', 'Close Tab');
-    const spin = '<span class="spin"></span>', dot = '<span class="ws-wait-dot"></span>';
+    const close = btn('close', 'Close tab');
+    const spin = '<span class="ld-spin"></span>', dot = '<span class="ws-wait-dot"></span>';
     const view = (lead, msg, sub, btns, brief) => ({
       lead, brief,
       text: msg.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'),
       html: `<div class="ws-wait-msg"><div>${lead}${msg}</div>${sub ? `<div class="ws-wait-sub">${sub}</div>` : ''}${btns ? `<div class="ws-wait-btns">${btns}</div>` : ''}</div>`,
     });
     if (t.state === 'gone') return view('', `${where} is no longer a project`, 'Its directory was deleted, or it left the project list.', close, `${name} is no longer a project`);
-    const ph = phaseOf(t), s = ph.session, term = s && s.tmux && s.tmux.session ? btn('terminal', 'Show Terminal') : '';
+    // Show Terminal only while that terminal is not the one showing already
+    const ph = phaseOf(t), s = ph.session, tname = s && s.tmux && s.tmux.session ? s.tmux.session : '';
+    const term = tname && !(CB.term && typeof CB.term.shown === 'function' && CB.term.shown() === tname) ? btn('terminal', 'Show Terminal') : '';
+    // how long the wait has been, from the session's start
+    const began = s && s.tmux && +s.tmux.created ? +s.tmux.created * 1000 : 0, mins = began ? Math.max(0, Math.floor((Date.now() - began) / 60000)) : 0;
+    const age = began ? ` · <span class="ws-wait-age">${mins < 1 ? 'just started' : mins < 60 ? `${mins} min so far` : `${Math.floor(mins / 60)} h so far`}</span>` : '';
+    const FILES_LATER = 'Files list here once the workspace exists';
     switch (ph.phase) {
       case 'busy':
         return view(spin, `${ph.label} the ticket session of ${key}…`, '', '', `${ph.label} the ticket session of ${name}…`);
@@ -454,14 +502,15 @@
           `The ticket session of ${name} exited before creating its workspace`);
       }
       case 'none':
-        return view('', `No ticket session is running for ${key}, so nothing creates ${where}`, '', btn('start', 'Start Session…', true) + close, `No ticket session is running for ${name}`);
+        return view('', `No ticket session is running for ${key}, so nothing creates ${where}`, '', btn('start', 'Start session…', true) + close, `No ticket session is running for ${name}`);
       case 'cleaned': {
         const running = !s ? '' : dashutil.ownsTicket(s, t.key) ? 'Its ticket session is still running.' : 'One of its sessions is still running.';
-        return view('', wbutil.cleanedText(key, ph.status), running, btn('close', 'Close Tab', true) + term, wbutil.cleanedText(name, ph.status));
+        return view('', wbutil.cleanedText(key, ph.status), running, btn('close', 'Close tab', true) + term, wbutil.cleanedText(name, ph.status));
       }
     }
-    if (s && s.state === 'waiting') return view(dot, `The ticket session of ${key} is waiting for you${s.detail ? ` (${esc(s.detail)})` : ''}`, `It creates ${where} once it can go on.`, term, `The ticket session of ${name} is waiting for you`);
-    return view(spin, `Waiting for ${where} — the ticket session creates it`, '', term, `Waiting for the workspace of ${name}`);
+    // said once, here: the tree only says what it will hold
+    if (s && s.state === 'waiting') return view(dot, `The agent of ${key} is waiting for you${s.detail ? ` (${esc(s.detail)})` : ''}`, `It creates ${where} once it can go on.`, term, FILES_LATER);
+    return { ...view(spin, `The agent of ${key} is creating its workspace${age}`, where, term, FILES_LATER), quiet: true };
   }
 
   // syncWait covers the editor area while the current workspace has no project yet (or any more),
@@ -481,8 +530,9 @@
     }
     if (w.html !== lastWait) el.innerHTML = lastWait = w.html;
     const tree = $('#tree'), msg = tree.querySelector('.tree-msg[data-wait]'), sig = w.lead + w.brief;
+    const quiet = w.quiet || /^Files list here/.test(w.brief);
     if (S.pid == null && (!msg || msg.dataset.wait !== sig)) {
-      tree.innerHTML = `<div class="tree-msg" data-wait="${esc(sig)}">${w.lead}${esc(w.brief)}</div>`;
+      tree.innerHTML = `<div class="tree-msg${quiet ? ' tree-msg-quiet' : ''}" data-wait="${esc(sig)}">${quiet ? '' : w.lead}${esc(w.brief)}</div>`;
     }
   }
 
@@ -581,7 +631,7 @@
     if (recent[0] !== id) { recent = wsswitchutil.remember(recent, id); store.set('ws.recent', recent); }
     if (moved && CB.overview && CB.overview.view()) callOut('overview', 'hide');
     setDash(id === DASH);
-    persist(); render(); syncWait(); announce();
+    persist(); view.mark(); syncWait(); announce();
   }
 
   // ---- the way to navigate: tabs, tree, grid
@@ -609,7 +659,7 @@
   // navOrder is the order Ctrl+Alt+[ and ] step through: the Dashboard, then the strip's tabs (by
   // epic, as the strip shows them), the Tree's rows or the Grid's cards.
   function navOrder() {
-    const shownOrder = nav === 'tree' && CB.wsTree ? CB.wsTree.order() : nav === 'grid' && CB.overview ? CB.overview.order()
+    const shownOrder = (nav === 'tree' || nav === 'one') && CB.wsTree ? CB.wsTree.order() : nav === 'grid' && CB.overview ? CB.overview.order()
       : groupBy === 'epic' ? stripLayout().filter(it => it.path).map(it => it.path) : null;
     return [DASH, ...(Array.isArray(shownOrder) ? shownOrder : open.map(t => t.path))];
   }
@@ -631,8 +681,8 @@
 
   // groupByItem is the menu item switching the strip to the other grouping.
   const groupByItem = () => (groupBy === 'epic'
-    ? { html: mi('', 'Group Tabs by My Groups'), title: 'Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('groups'); } }
-    : { html: mi('', 'Group Tabs by Epic'), title: 'Each Jira epic\'s tabs behind its chip, a sub-task after its story; Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('epic'); } });
+    ? { html: mi('', 'Group tabs by my groups'), title: 'Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('groups'); } }
+    : { html: mi('', 'Group tabs by epic'), title: 'Each Jira epic\'s tabs behind its chip, a sub-task after its story; Settings picks it for the Tree and the Grid too', action: () => { setGroupBy('epic'); } });
 
   // setScope picks the tab the Tree and the Grid show, kept for the next page and the other tabs;
   // cb:ws-scope tells them.
@@ -644,7 +694,10 @@
   }
 
   // inScope reports whether the Tree's or the Grid's tab shows a workspace: the Tabs show them all.
-  const inScope = path => nav === 'tabs' || scope === 'all' || ((askSpaces.get(path) || {}).kind === 'review') === (scope === 'reviews');
+  // Work is the map's tab (and One tree's): in the Tree it reads as All, as the Tree shows it, so the
+  // switcher goes through the rows the Tree has.
+  const scopeShown = () => (nav === 'tree' && scope === 'work' ? 'all' : scope);
+  const inScope = path => nav === 'tabs' || scopeShown() === 'all' || ((askSpaces.get(path) || {}).kind === 'review') === (scopeShown() === 'reviews');
 
   // toggleEpic collapses or expands an epic's chip, kept for the next page.
   function toggleEpic(id) {
@@ -664,7 +717,7 @@
       ...(g.epic.url ? [{ html: mi('', 'Open in Jira'), action: () => { window.open(g.epic.url, '_blank', 'noopener'); } }] : []),
       { html: mi('', g.collapsed ? 'Expand' : 'Collapse'), title: 'Click the chip to do the same', action: () => toggleEpic(g.id) },
       'sep',
-      { html: mi('', 'Close Epic\'s Tabs'), title: 'Their sessions keep running', action: () => closeTabs(tabbed, null) },
+      { html: mi('', 'Close epic\'s tabs'), title: 'Their sessions keep running', action: () => closeTabs(tabbed, null) },
       'sep', groupByItem(),
     ]);
   }
@@ -673,7 +726,14 @@
   function stepNav(dir) {
     const id = wbutil.cycle(navOrder(), shown, dir);
     if (!id) return;
-    if (id === DASH || isOpen(id)) activate(id); else CB.ws.open(id);
+    if (id === DASH) showHome(); else if (isOpen(id)) activate(id); else CB.ws.open(id);
+  }
+
+  // showHome shows the Home top tab, which every "Home" tab, row, tile and menu item names; the
+  // dashboard as it was where the shell has no Home tab.
+  function showHome() {
+    const tabs = CB.shell && CB.shell.tabs;
+    if (!tabs || !tabs.show('home', 'ws')) activate(DASH);
   }
 
   // navigator shows the way to every workspace: the Grid, the Tree (unfolded, or folded away), or the
@@ -681,6 +741,7 @@
   function navigator() {
     if (nav === 'grid') callOut('overview', 'toggle');
     else if (nav === 'tree') { if (CB.wsTree) CB.wsTree.toggle(); }
+    else if (nav === 'one') { const f = $('#wsnav .wn-filter'); if (f) f.focus(); }
     else openTabsMenu(more.classList.contains('hidden') ? $('.ws-add', bar) : more);
   }
 
@@ -700,6 +761,8 @@
     booting = false; restoreTo = null;
     if (!t) { setShown(id); return; }
     current = t.path;
+    // the project left reads nothing more while its tab gives way (app.js loadChanges)
+    if ((t.state === 'open' ? target(t) : null) !== S.pid) S.leaving = S.pid;
     setShown(t.path);
     if (t.state === 'open') { if (target(t) !== S.pid) await switchTo(target(t)); }
     else if (S.pid != null) await switchTo(null);
@@ -731,6 +794,17 @@
   // close removes a tab, showing its neighbour if it was shown.
   function close(path) {
     if (isOpen(path)) closeTabs([path], wbutil.neighbour(open.map(t => t.path), path));
+  }
+
+  // closeRemoved drops the tab of a workspace just cleaned up. Were it showing, the view it was
+  // opened from shows instead (as Back would), else Home: never a frame of a folder that is gone.
+  function closeRemoved(path) {
+    const top = CB.shell && CB.shell.tabs;
+    if (shown !== path || !top) { close(path); return; }
+    // back first, while the shell still knows the view; then the tab goes with no neighbour shown
+    const returned = !!top.backView() && top.back();
+    closeTabs([path], null);
+    if (!returned) top.show('home', 'back');
   }
 
   // watch reloads the project list every so often while the page shows, so a workspace deleted
@@ -795,25 +869,32 @@
   }
 
   const mi = (icon, label, sub) => `<span class="mcheck ws-mi">${icon}</span><span>${label}</span>${sub ? `<span class="msub">${sub}</span>` : ''}`;
+  // subMark is the one mark of a row that opens a submenu: the chevron at the row's right edge.
+  const subMark = () => `<span class="mkey mmore">${CB.icon ? CB.icon('chevron-right', 12) : '›'}</span>`;
 
-  // openAddMenu shows the strip's + menu, its items as wbutil.addMenuItems names them.
-  function openAddMenu(anchor) {
+  // addMenuItems are the strip's + menu's items, as wbutil.addMenuItems names them; openAddMenu
+  // shows them below anchor.
+  function addMenuItems(anchor) {
     const items = {
-      workspace: { html: mi(ICON_FOLDER, 'Open Workspace', '▸'), action: () => { openWorkspaceMenu(anchor); return true; } },
+      workspace: { html: mi(ICON_FOLDER, 'Open workspace') + subMark(), action: () => { openWorkspaceMenu(anchor); return true; } },
       main: { html: mi(ICON_MAIN, 'Open Main Workspace…'), title: 'The latest main of the repos you pick, beside an agent that answers how the code works', action: () => callAsk('openMain') },
       pr: { html: mi(ICON_PR, 'Open PR Workspace…'), title: 'A pull request at its head, compared with its base, beside an agent that answers questions about it', action: () => callAsk('openPR') },
       review: { html: mi(ICON_PR, 'Open Review Workspace…'), title: 'A ticket\'s pull requests, a worktree each at its head compared with its own base, beside an agent that answers questions about them', action: () => callAsk('openReview') },
-      ticket: { html: mi(ICON_TICKET, 'New Ticket Session…'), title: wbutil.newTicketTitle(), action: () => callOut('dash', 'newTicketSession') },
-      terminal: { html: mi(ICON_TERM, 'New Terminal'), title: 'A shell in the current workspace', action: () => callOut('term', 'newSession', 'shell') },
+      ticket: { html: mi(ICON_TICKET, 'New ticket workspace…'), title: wbutil.newTicketTitle(), action: () => callOut('dash', 'newTicketSession') },
+      terminal: { html: mi(ICON_TERM, 'New terminal'), title: 'A shell in the current workspace', action: () => callOut('term', 'newSession', 'shell') },
       settings: { html: mi(ICON_GEAR, 'Settings…'), title: 'How to navigate the workspaces, and the theme', action: () => callOut('settings', 'open') },
     };
-    showMenu(anchor, wbutil.addMenuItems().map(name => name === 'sep' ? 'sep' : items[name]));
+    return wbutil.addMenuItems().map(name => name === 'sep' ? 'sep' : items[name]);
+  }
+
+  function openAddMenu(anchor) {
+    showMenu(anchor, addMenuItems(anchor));
   }
 
   // openWorkspaceMenu lists the projects without a tab, in place of the "+" menu.
   function openWorkspaceMenu(anchor) {
     const lc = s => s.toLowerCase();
-    const items = [{ html: mi('‹', 'Open Workspace'), action: () => { openAddMenu(anchor); return true; } }, 'sep'];
+    const items = [{ html: mi('‹', 'Open workspace'), action: () => { openAddMenu(anchor); return true; } }, 'sep'];
     const rest = S.projects.filter(p => !isOpen(p.path) && !(p.stack && isOpen(p.stack.parent))).sort((a, b) => lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0);
     for (const p of rest) items.push({
       html: `<span class="mcheck"></span><span class="pbadge" style="background:${projectColor(p.name)}">${esc(projectInitials(p.name))}</span><span>${esc(p.name)}</span><span class="msub">${esc(tilde(p.path))}</span>`,
@@ -827,7 +908,7 @@
   // openTabsMenu lists every tab, for picking one the strip has scrolled out of view.
   function openTabsMenu(anchor) {
     const check = id => `<span class="mcheck">${id === shown ? '✓' : ''}</span>`;
-    const items = [{ html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Dashboard</span>`, action: () => { activate(DASH); } }, 'sep'];
+    const items = [{ html: `${check(DASH)}<span class="ws-mi">${ICON_HOME}</span><span>Home</span>`, action: () => { CB.shell.home.show('ws'); } }, 'sep'];
     for (const t of tabs) {
       const st = loaded ? statusOf(t) : '', title = wbutil.ticketTitle(dash, t.key);
       items.push({
@@ -837,6 +918,13 @@
       });
     }
     showMenu(anchor, items);
+  }
+
+  // localCleanItems is Clean Up… for a workspace that is no ticket's on the Board and no ask space: a
+  // folder of worktrees in the spaces dir (dashboard.js, localCleanable); none for any other.
+  function localCleanItems(path) {
+    if (!CB.dash || typeof CB.dash.localCleanable !== 'function' || !CB.dash.localCleanable(path)) return [];
+    return [{ html: mi(ICON_BROOM, 'Clean up…'), title: 'End its terminals, then remove its worktrees and its folder; shows what goes and asks first. Branches stay in the clones', action: () => CB.dash.cleanWorkspace(path) }];
   }
 
   // tabMenu is a workspace tab's right-click menu: Ticket details for a workspace that has a ticket,
@@ -849,17 +937,33 @@
     const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
     if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull In Latest Main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it (${wbprofile.opLabel('pullMain', key)} …)`, action: () => CB.pullMain.open(path) });
     if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) {
-      items.push({ html: mi(ICON_BROOM, 'Clean Up…'), title: `End ${key}'s sessions and jobs, then remove its workspace (${wbprofile.get().tool} clean); shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
+      items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
     }
+    items.push(...localCleanItems(path));
     if (items.length) items.push('sep');
     items.push(...groupItems([path], el));
     items.push('sep');
-    items.push({ html: '<span class="mcheck"></span><span>Close Tab</span><span class="msub">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
-    if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close Other Tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });
-    if (right.length) items.push({ html: '<span class="mcheck"></span><span>Close Tabs to the Right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) });
-    if ((askSpaces.get(path) || {}).kind === 'review') items.push('sep', { html: mi(ICON_PR, 'Run Reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, action: () => callAsk('runReviewer', path) });
-    if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean Up Space…</span>', title: 'Remove its worktrees and its folder; the clones stay', action: () => callAsk('cleanUp', path) });
+    items.push({ html: '<span class="mcheck"></span><span>Close tab</span><span class="mkey">Middle-click</span>', title: 'Its sessions keep running', action: () => close(path) });
+    if (others.length) items.push({ html: '<span class="mcheck"></span><span>Close other tabs</span>', title: 'Their sessions keep running', action: () => closeTabs(others, path) });
+    if (right.length) items.push({ html: '<span class="mcheck"></span><span>Close tabs to the right</span>', title: 'Their sessions keep running', action: () => closeTabs(right, path) });
+    if ((askSpaces.get(path) || {}).kind === 'review') items.push('sep', { html: mi(ICON_PR, 'Run reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, action: () => callAsk('runReviewer', path) });
+    if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean up space…</span>', title: 'End its terminals, then remove its worktrees and its folder; names what goes and asks first. The clones stay', action: () => callAsk('cleanUp', path) });
     showMenu(el, items);
+  }
+
+  // workspaceItems are a workspace's own menu items (the shell's ⋯ menu): Ticket details, Pull In
+  // Latest Main…, Clean Up…, its group, Run Reviewer and Clean Up Space… as its tab's menu has them.
+  function workspaceItems(path, anchor) {
+    const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
+    const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
+    if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull In Latest Main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it`, action: () => CB.pullMain.open(path) });
+    if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
+    items.push(...localCleanItems(path));
+    if (items.length) items.push('sep');
+    items.push(...groupItems([path], anchor || document.body));
+    if ((askSpaces.get(path) || {}).kind === 'review') items.push('sep', { html: mi(ICON_PR, 'Run reviewer'), title: `Claude reviews the PRs in a terminal at the space's root (${wbprofile.opLabel('reviewPrs')})`, action: () => callAsk('runReviewer', path) });
+    if (askSpaces.has(path)) items.push('sep', { html: '<span class="mcheck"></span><span>Clean up space…</span>', title: 'End its terminals, then remove its worktrees and its folder; names what goes and asks first. The clones stay', action: () => callAsk('cleanUp', path) });
+    return items;
   }
 
   // ---- groups
@@ -874,25 +978,26 @@
 
   const swatch = c => `<span class="ws-swatch" data-gc="${c}"></span>`;
 
-  // groupItems are the menu items putting workspaces in a group: Add to Group ▸ (a new one or any
-  // other), and Remove from Group while they are in one. anchor is where the submenu shows.
+  // groupItems are the menu items putting workspaces in a group: Add to group ▸ (a new one or any
+  // other), and Remove from group while they are in one. anchor is where the submenu shows.
   function groupItems(paths, anchor) {
     const ins = paths.map(p => G.groupOf(groups, p)), in1 = ins[0], same = ins.every(g => g === in1);
-    const items = [{ html: mi(ICON_GROUP, same && in1 ? 'Move to Group' : 'Add to Group', '▸'), title: 'Put it in a group: its tabs sit together behind the group\'s chip, and the Tree shows it there', action: () => { addToGroupMenu(paths, anchor); return true; } }];
-    if (ins.some(Boolean)) items.push({ html: mi('', same && in1 ? `Remove from ${esc(in1.name)}` : 'Remove from Group'), action: () => { saveGroups(G.unassign(groups, paths)); } });
+    const items = [{ html: mi(ICON_GROUP, same && in1 ? 'Move to group' : 'Add to group') + subMark(), title: 'Put it in a group: its tabs sit together behind the group\'s chip, and the Tree shows it there', items: () => addToGroupItems(paths), action: () => { addToGroupMenu(paths, anchor); return true; } }];
+    if (ins.some(Boolean)) items.push({ html: mi('', same && in1 ? `Remove from ${esc(in1.name)}` : 'Remove from group'), action: () => { saveGroups(G.unassign(groups, paths)); } });
     return items;
   }
 
-  // addToGroupMenu lists New Group… and each group, in place of the menu that offered it.
-  function addToGroupMenu(paths, anchor) {
+  // addToGroupMenu lists New group… and each group, in place of the menu that offered it.
+  const addToGroupMenu = (paths, anchor) => showMenu(anchor, addToGroupItems(paths));
+  function addToGroupItems(paths) {
     const cur = G.groupOf(groups, paths[0]);
-    const items = [{ html: mi(ICON_GROUP + '', 'New Group…'), title: 'Name a new group and pick its colour', action: () => { editGroup(null, paths); } }];
+    const items = [{ html: mi(ICON_GROUP + '', 'New group…'), title: 'Name a new group and pick its colour', action: () => { editGroup(null, paths); } }];
     if (groups.length) items.push('sep');
     for (const g of groups) items.push({
       html: `<span class="mcheck">${cur && cur.id === g.id && paths.every(p => g.paths.includes(p)) ? '✓' : ''}</span><span class="ws-mi">${swatch(g.color)}</span><span>${esc(g.name)}</span>`,
       action: () => { saveGroups(G.assign(groups, g.id, paths)); },
     });
-    showMenu(anchor, items);
+    return items;
   }
 
   // chipMenu is a group chip's right-click menu.
@@ -902,10 +1007,10 @@
     const tabbed = open.map(t => t.path).filter(p => g.paths.includes(p));
     showMenu(el, [
       { html: mi('', 'Rename…'), action: () => { editGroup(g.id); } },
-      { html: mi(swatch(g.color), 'Colour', '▸'), action: () => { colourMenu(g.id, el); return true; } },
+      { html: mi(swatch(g.color), 'Colour') + subMark(), action: () => { colourMenu(g.id, el); return true; } },
       { html: mi('', g.collapsed ? 'Expand' : 'Collapse'), title: 'Click the chip to do the same', action: () => { saveGroups(G.setCollapsed(groups, g.id, !g.collapsed)); } },
       'sep',
-      { html: mi('', 'Close Group\'s Tabs'), title: 'Their sessions keep running; the group stays', action: () => closeTabs(tabbed, null) },
+      { html: mi('', 'Close group\'s tabs'), title: 'Their sessions keep running; the group stays', action: () => closeTabs(tabbed, null) },
       { html: mi('', 'Ungroup'), title: 'The group goes; its workspaces stay', action: () => { saveGroups(G.remove(groups, g.id)); } },
       'sep', groupByItem(),
     ]);
@@ -927,7 +1032,7 @@
     const m = document.createElement('div');
     m.className = 'modal ws-gdialog';
     let color = g ? g.color : G.nextColor(groups);
-    m.innerHTML = `<div class="form"><h2>${g ? 'Edit Group' : 'New Group'}</h2>
+    m.innerHTML = `<div class="form"><h2>${g ? 'Edit Group' : 'New group'}</h2>
       <label>Name</label><input class="ws-gin" spellcheck="false" maxlength="${G.MAX_NAME}" autocomplete="off" value="${esc(g ? g.name : G.nextName(groups))}">
       <label>Colour</label><div class="ws-gcolors">${G.COLORS.map(c => `<button type="button" class="ws-gcolor" data-gc="${c}" title="${c}"></button>`).join('')}</div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">${g ? 'Save' : 'Create'}</button></div></div>`;
@@ -979,7 +1084,7 @@
     if (e.target.closest('.ws-close')) { close(id); return; }
     if (e.target.closest('.ws-stack')) return; // its click shows the tab and its stack menu
     if (cover(id)) e.preventDefault(); // the click would take back the focus the board gets
-    activate(id);
+    if (id === DASH) CB.shell.home.show('ws'); else activate(id);
     if (!cover(id)) dragTab(e, id);
   });
   strip.addEventListener('mousedown', e => {
@@ -999,16 +1104,22 @@
     tabMenu(el);
   });
   $('.ws-add', bar).addEventListener('click', e => {
-    reload(); // workspaces discovered since, for Open Workspace
-    openAddMenu(e.currentTarget);
+    reload(); // workspaces discovered since, for Open workspace
+    if (CB.shell && CB.shell.menus) CB.shell.menus.open('new', e.currentTarget); else openAddMenu(e.currentTarget);
   });
+  $('.ws-parked', bar).addEventListener('click', e => {
+    const parked = CB.inventory ? CB.inventory.all().filter(i => i.parked && !i.hidden && !i.archived) : [];
+    showMenu(e.currentTarget, parked.map(i => ({ html: `<span class="mcheck"></span><span>${esc(i.key || i.name)}</span><span class="msub">${esc(i.title || '')}</span>`, action: () => { CB.inventory.activate(i.path); } })));
+  });
+  CB.on('ready', () => { if (CB.railPreview) CB.railPreview.attach(strip, '.ws-tab[data-path]', { side: 'bottom' }); });
+  for (const ev of ['inventory', 'asks', 'tab']) CB.on(ev, view.mark);
   $('.ws-gear', bar).addEventListener('click', () => callOut('settings', 'open'));
   gridBtn.addEventListener('click', () => callOut('overview', 'toggle'));
   addEventListener('storage', e => { if (e.key === 'cb.ws.nav' && storedNav() !== nav) { nav = storedNav(); applyNav(); } }); // picked in another tab
   addEventListener('storage', e => { if (e.key === 'cb.ws.groupBy' && storedBy() !== groupBy) { groupBy = storedBy(); applyGroupBy(); } });
   addEventListener('storage', e => { if (e.key === 'cb.ws.scope' && storedScope() !== scope) { scope = storedScope(); emit('ws-scope', { scope }); } });
   addEventListener('storage', e => { if (e.key === 'cb.ws.epicOrder') { epicOrder = storedEpicOrder(); emit('ws-epics', { order: [...epicOrder] }); } });
-  more.addEventListener('click', e => openTabsMenu(e.currentTarget));
+  more.addEventListener('click', e => { if (more.classList.contains('ws-plus') && CB.wsJump) CB.wsJump.open(); else openTabsMenu(e.currentTarget); });
   strip.addEventListener('click', e => {
     const chip = e.target.closest('.ws-stack'), el = chip && chip.closest('.ws-tab');
     if (!el) return;
@@ -1061,13 +1172,13 @@
   });
 
   CB.on('project-loaded', syncWait);
-  CB.on('overview', () => render()); // the Workspaces button shows whether the Grid does
+  CB.on('overview', view.mark); // the Workspaces button shows whether the Grid does
 
   CB.on('changes', () => {
     const p = proj();
     if (!p || !S.changes) return; // a switch only reset them; the count stays until the new list
     const n = S.changes.files.length + (Array.isArray(S.changes.deleted) ? S.changes.deleted.length : 0), path = tabPath(p.path);
-    if (counts.get(path) !== n) { counts.set(path, n); render(); }
+    if (counts.get(path) !== n) { counts.set(path, n); view.mark(); }
   });
 
   // The dashboard tells the tabs' session states, and a ticket workspace appearing, turning into a
@@ -1077,7 +1188,7 @@
     const sig = wbutil.spacesSig(dash);
     if (loaded && spaces !== null && sig !== spaces) reload();
     spaces = sig;
-    render(); syncWait();
+    view.mark(); syncWait();
   });
 
   // Boot only loaded a project; now show the tab the page showed before, else that project's. The
@@ -1114,11 +1225,13 @@
       && !cover(shown) && !!current && groupsOf(current).length > 0,
     run: e => { stepStack(e.code === 'BracketRight' ? 1 : -1); },
   });
-  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace: tab, Tree row or Grid card'], ['Ctrl+Alt+W', 'Every workspace: the Grid, the Tree folded or unfolded, or the list of tabs (Settings picks which)'],
+  CB.help.push(['Ctrl+Alt+[ / Ctrl+Alt+]', 'Previous / next workspace: tab, Tree row or Grid card'], ['Ctrl+Alt+W', 'The workspace list of your navigation: fold or unfold the Tree, list the tabs in Tab groups, show the map in Grid (the map\'s own button opens it in the others)'],
     ['Middle-click workspace tab', 'Close the workspace tab; its sessions keep running'],
     ['Alt+Shift+[ / Alt+Shift+]', 'Previous / next stack group of the workspace, its ticket\'s own space among them (the stack chip on its tab)']);
 
   CB.ws = {
+    // refreshAskSpaces reads the ask spaces' marks again (a review space refreshed, cleaned up).
+    refreshAskSpaces: loadAskSpaces,
     // active is the current workspace, the one below the dashboard while that shows: {path, pid, key}
     // (pid null while a ticket session is still creating it), or null without one. While its tab
     // shows a group of the ticket's stack, path and pid are the group's, key the ticket's, and stack
@@ -1172,6 +1285,7 @@
     // close removes a workspace's tab (a stack group's: its space's), showing its neighbour; its
     // sessions keep running.
     close: path => { path = tabPath(path); if (isOpen(path)) close(path); },
+    closeRemoved: path => closeRemoved(tabPath(path)),
     // setStack switches the current workspace's tab, or the space's at path (or a group's of it), to
     // a group of the ticket's stack, '' back to the ticket's own space; the whole workspace follows.
     setStack: (group, path = current) => (typeof path === 'string' ? setStack(tabPath(path), typeof group === 'string' ? group : '') : undefined),
@@ -1195,14 +1309,31 @@
     // stepStack switches the current workspace to the next (dir 1) or previous (-1) of its ticket's
     // space and stack groups, as Alt+Shift+] and [ do.
     stepStack: dir => stepStack(dir < 0 ? -1 : 1),
-    // showDashboard shows the Dashboard's tab, as a click on it does.
-    showDashboard: () => { activate(DASH); },
+    // showDashboard shows the top tab of the dashboard's view (CB.shell.tabs), Home by default;
+    // coverDashboard shows the dashboard over the workspace, as the tabs do.
+    showDashboard: () => {
+      const tabs = CB.shell && CB.shell.tabs;
+      if (!tabs) { activate(DASH); return; }
+      tabs.show(tabs.current() || tabs.forView(CB.dash && CB.dash.view ? CB.dash.view() : '') || 'home');
+    },
+    coverDashboard: () => { activate(DASH); },
+    // showHome shows the Home top tab, whatever top tab showed last.
+    showHome: () => showHome(),
+    // menuItems are a workspace's menu items for the shell's ⋯ menu; addMenuItems the + menu's.
+    menuItems: (path, anchor) => (path ? workspaceItems(path, anchor) : []),
+    addMenuItems: anchor => { reload(); return addMenuItems(anchor || document.body); },
     // shown is the tab highlighted: '#dashboard' or a workspace path.
     shown: () => shown,
     // recent is the Dashboard's tab and every workspace tab, the most recently shown first, as Alt+Tab
     // goes through them (wsswitch.js); the ones never shown follow in the strip's order. With the Tree
     // or the Grid, those of its tab, and the one shown.
     recent: () => wsswitchutil.order(recent, [DASH, ...open.map(t => t.path)]).filter(id => id === DASH || id === shown || inScope(id)),
+    // recentAll is every tab shown, most recent first, the closed ones too: the switcher's row is
+    // every workspace that is not parked, not only the tabs.
+    recentAll: () => recent.slice(),
+    // newItems are the New menu's rows as the + menu draws them ({label, sub, title, action | submenu,
+    // disabled: why it is off}), 'sep' between groups: ⌘J offers them when there is no workspace yet.
+    newItems: () => { reload(); return newMenuItems(document.body); },
     // current is the path of the workspace below the dashboard (a ticket's space's while it shows a
     // group of its stack), null without one.
     current: () => current,
@@ -1241,6 +1372,8 @@
       return { groups: n, name: t && t.spid ? stackutil.stackName(groupInfo(path, t.stack)) : '' };
     },
     stackMenu: (path, anchor) => { if (isOpen(path)) openStackMenu(path, anchor); },
+    // isOpen is whether a workspace has a tab (a stack menu needs one)
+    isOpen,
     // changed is how many files a workspace's Changes list last held, null before it loaded.
     changed: path => (counts.has(path) ? counts.get(path) : null),
     // dashData is the dashboard's last data (cb:dashboard), null before the first.
@@ -1254,9 +1387,17 @@
       assign: (id, paths, before = null) => saveGroups(G.assign(groups, id, paths, before)),
       unassign: paths => saveGroups(G.unassign(groups, paths)),
       remove: id => saveGroups(G.remove(groups, id)),
+      // restore puts back the groups list() gave: a Delete Group taken back
+      restore: list => saveGroups((Array.isArray(list) ? list : []).map(g => ({ ...g, paths: [...g.paths] }))),
       move: (id, index) => saveGroups(G.move(groups, id, index)),
       setCollapsed: (id, on) => saveGroups(G.setCollapsed(groups, id, on)),
-      // menuItems are the Add to Group ▸ / Remove from Group items for paths (a menu's anchor).
+      // create makes a group of paths without asking ({name, color}), answering its id; rename,
+      // setShort (the rail's label) and setPinned (never folds in the rail) change one
+      create(spec = {}, paths = []) { const r = G.create(groups, spec, paths); saveGroups(r.groups); return r.id; },
+      rename: (id, name) => saveGroups(G.rename(groups, id, name)),
+      setShort: (id, short) => saveGroups(G.setShort(groups, id, short)),
+      setPinned: (id, on) => saveGroups(G.setPinned(groups, id, on)),
+      // menuItems are the Add to group ▸ / Remove from group items for paths (a menu's anchor).
       menuItems: (paths, anchor) => groupItems(paths, anchor),
       // colourMenu shows the colours for group id below anchor.
       colourMenu: (id, anchor) => colourMenu(id, anchor),
@@ -1304,6 +1445,82 @@
       render();
       emit('askspaces');
     },
+  };
+
+  // ---- the shell's New and item menus (FS03)
+
+  const outsideSessions = () => (dash && Array.isArray(dash.sessions) ? dash.sessions : []).filter(x => x && !x.ticket && (typeof dashutil.createOffer !== 'function' || dashutil.createOffer(x)));
+
+  // newItem is a New menu row: its icon and label, a few words of what it makes under it, a key;
+  // disabled names why it is off, in those words' place.
+  function newItem(label, sub, { key = '', title = '', run = null, disabled = '', submenu = null, icon = '' } = {}) {
+    if (submenu) return { label, sub, icon, submenu, title };
+    if (disabled) return { label, sub, icon, title: disabled, disabled };
+    return { label, sub, icon, key, title, run, action: () => { run(); } };
+  }
+
+  function newMenuItems(anchor) {
+    const sessions = outsideSessions();
+    const lc = x => x.toLowerCase();
+    const projects = S.projects.filter(p => !isOpen(p.path) && !(p.stack && isOpen(p.stack.parent))).sort((a, b) => (lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0));
+    // the workspaces closed from the rail (⌘J's Hidden) come first: opening one lists it in the rail again (Z4-03)
+    const closed = (CB.inventory ? CB.inventory.all() : []).filter(i => i.hidden && !i.archived).sort((a, b) => (lc(a.key || a.name) < lc(b.key || b.name) ? -1 : 1));
+    const openable = [...closed.map(i => ({ label: i.key || i.name, hint: 'closed', title: tilde(i.path), run: () => CB.inventory.activate(i.path) })),
+      ...projects.filter(p => !closed.some(i => i.path === p.path)).map(p => ({ label: p.name, hint: tilde(p.path), run: () => CB.ws.open(p.path) }))];
+    const spec = {
+      ticket: { title: 'Its workspace and ticket session', run: () => callOut('dash', 'newTicketSession', '', { mode: 'jira' }) },
+      noticket: { run: () => callOut('dash', 'newTicketSession', '', { mode: 'local' }) },
+      scratch: { title: 'A task space with its agent', run: () => callOut('taskWork', 'scratch') },
+      ask: { submenu: [
+        { label: 'On main…', title: 'The latest main of the repos you pick, beside an agent that answers how the code works', run: () => callAsk('openMain') },
+        { label: 'On a PR…', title: 'A pull request at its head, beside an agent that answers questions about it', run: () => callAsk('openPR') },
+      ] },
+      review: { title: 'A review workspace for the PRs', run: () => (CB.reviewBoard && CB.reviewBoard.addPRs ? CB.reviewBoard.addPRs() : callAsk('openReview')) },
+      bring: { submenu: sessions.map(x => ({ label: (x.transcript && x.transcript.title) || x.id, hint: x.state || '', run: () => { const items = CB.dash && CB.dash.cardMenu ? CB.dash.cardMenu('s:' + x.id) : []; if (items.length) showMenu(anchor, items); } })) },
+      workspace: { title: 'A project without a tab, or a workspace closed from the rail', submenu: openable.length ? openable : [{ label: 'Every workspace is open', disabled: true }] },
+      terminal: { title: 'A shell in the current workspace', run: () => callOut('term', 'newSession', 'shell') },
+      folder: { run: () => { if (typeof addProjectDialog === 'function') addProjectDialog(); } },
+    };
+    return wbutil.newMenuItems({ outside: sessions.length }).map(it => {
+      if (it === 'sep') return 'sep';
+      const x = spec[it.id];
+      if (!it.sub) return { label: it.label, icon: it.icon, ...x };
+      return newItem(it.label, it.off || it.sub, { key: it.off ? '' : it.key || '', title: x.title || '', run: x.run, submenu: it.off ? null : x.submenu || null, disabled: it.off, icon: it.icon });
+    });
+  }
+
+  function itemMenuExtras(x) {
+    const path = typeof x === 'string' ? x : x && x.path;
+    if (!path) return [];
+    const g = G.groupOf(groups, path), out = [];
+    if (g) {
+      out.push({ label: `Rename “${g.name}”…`, title: 'The group\'s name and colour', run: () => { editGroup(g.id); } });
+      out.push({ label: g.pinned ? 'Unpin the group' : 'Pin the group', title: 'A pinned group never folds in the rail', run: () => saveGroups(G.setPinned(groups, g.id, !g.pinned)) });
+    }
+    if (nav === 'tabs' && isOpen(path)) {
+      const paths = open.map(t => t.path), others = paths.filter(p => p !== path), right = paths.slice(paths.indexOf(path) + 1);
+      if (others.length) out.push({ label: 'Close other tabs', title: 'Their sessions keep running', run: () => closeTabs(others, path) });
+      if (right.length) out.push({ label: 'Close tabs to the right', title: 'Their sessions keep running', run: () => closeTabs(right, path) });
+    }
+    return out;
+  }
+
+  if (CB.shell && CB.shell.menus) {
+    CB.shell.menus.set('new', (item, anchor) => { reload(); return newMenuItems(anchor || document.body); });
+    CB.shell.menus.extend('item', itemMenuExtras);
+  }
+
+  CB.chords.push({
+    match: e => e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.code === 'KeyN' && !document.querySelector('.modal'),
+    run: () => callOut('dash', 'newTicketSession', '', { mode: 'jira' }),
+  });
+  CB.help.push(['Ctrl+Alt+N', 'New ticket workspace: from a Jira ticket']);
+
+  CB.nav = {
+    // choices are the ways to navigate the workspaces for Settings' cards: {id, label, sketch}
+    choices: () => NAV_CHOICES.map(c => ({ ...c })),
+    current: () => nav,
+    set: mode => setNav(mode),
   };
 
   reconcile();

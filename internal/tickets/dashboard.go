@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -83,12 +84,32 @@ type DashPayload struct {
 	Spaces       []dashSpace                     `json:"spaces"`
 	Refresh      *TicketRefresh                  `json:"refresh"`      // the last refresh, by hand or in the background; null before the first
 	RefreshEvery int                             `json:"refreshEvery"` // seconds between background refreshes, 0 for none
+	AutoCloseOut bool                            `json:"autoCloseOut"` // the background refresh closes out merged tickets Done in Jira (auto_close_out)
 	JiraTeam     bool                            `json:"jiraTeam"`     // jira_team is set: Move to In Progress and Assign to me give that team to the issues that have none
 	Todo         *jira.JiraTodo                  `json:"todo"`         // the To Do lane; null before the first fetch
 	Epics        []*jira.DashEpic                `json:"epics"`        // the epics of the tickets and To Do issues; null before Jira's hierarchy was read
 	SessionBoard map[string]terminal.SessionMark `json:"sessionBoard"` // the sessions of no ticket parked or dismissed, by id; null where the server keeps none
 	CleaningUp   []string                        `json:"cleaningUp"`   // the tickets a run of the Board's Clean up has yet to finish, sorted; empty without a ticket tool
+	Held         []string                        `json:"held"`         // the tickets paused by you (a <KEY>.hold file), sorted
+	Timing       *dashTiming                     `json:"-"`            // how long each part of the build took: the Server-Timing header
 }
+
+// dashTiming times a build's parts, for GET /api/dashboard's Server-Timing header, which the
+// switch-timing recorder keeps with the read: where a slow build spends its time (perf r35).
+type dashTiming struct {
+	at    time.Time
+	parts []string
+}
+
+func newDashTiming(at time.Time) *dashTiming { return &dashTiming{at: at} }
+
+// mark ends the part named name, timed from the end of the one before.
+func (t *dashTiming) mark(name string, now time.Time) {
+	t.parts = append(t.parts, fmt.Sprintf("%s;dur=%.1f", name, float64(now.Sub(t.at).Microseconds())/1000))
+	t.at = now
+}
+
+func (t *dashTiming) String() string { return strings.Join(t.parts, ", ") }
 
 type dashSpace struct {
 	Key       string `json:"key"`
@@ -246,10 +267,55 @@ func (d *dashboard) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), terminal.DashTimeout)
 	defer cancel()
+	asked := time.Now()
 	d.Mu.Lock()
+	timing := newDashTiming(asked)
+	timing.mark("lock", time.Now())
 	payload := d.Build(ctx, time.Now(), days)
 	d.Mu.Unlock()
-	httpx.WriteJSON(w, payload)
+	if payload.Timing != nil {
+		timing.parts = append(timing.parts, payload.Timing.parts...)
+	}
+	w.Header().Set("Server-Timing", timing.String())
+	httpx.WriteJSONTaggedAs(w, r, payload, payload.said())
+}
+
+// UnmarshalJSON reads an answer whose tickets name their listed sessions by id (TicketSessions), with
+// each put back as the top-level session of that id.
+func (p *DashPayload) UnmarshalJSON(data []byte) error {
+	type plain DashPayload
+	if err := json.Unmarshal(data, (*plain)(p)); err != nil {
+		return err
+	}
+	listed := map[string]*boardpkg.DashSession{}
+	boardpkg.MarkListed(p.Sessions)
+	for _, s := range p.Sessions {
+		if s.Listed {
+			listed[s.ID] = s
+		}
+	}
+	for _, t := range p.Tickets {
+		t.Sessions.Resolve(listed)
+	}
+	return nil
+}
+
+// said is the payload less what changes on every build without changing what the board shows: when
+// it was built, and when each waiter for the dev env's lock last polled (its alive and place stay).
+// GET /api/dashboard's ETag names it, so that a poll with nothing new is a 304 the client skips.
+func (p *DashPayload) said() *DashPayload {
+	same := *p
+	same.GeneratedAt = ""
+	same.Timing = nil
+	if p.DevEnv != nil {
+		env := *p.DevEnv
+		env.Queue = slices.Clone(env.Queue)
+		for i := range env.Queue {
+			env.Queue[i].Seen = ""
+		}
+		same.DevEnv = &env
+	}
+	return &same
 }
 
 // DashBuild is one build's view of the sources.
@@ -284,6 +350,7 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	if b.tag == nil {
 		b.tag = terminal.ClaudeTaggerOf(d.srv)
 	}
+	timing := newDashTiming(time.Now())
 	tickets := d.ledger.Read(b.ticketsDir)
 	for _, t := range tickets {
 		b.Known[t.Key] = true
@@ -293,10 +360,18 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	}
 	b.registered = d.ledger.Registered(b.ticketsDir)
 	maps.Copy(b.ledgerKeys, b.registered) // the latest `ticket start --session` wins
-	out := &DashPayload{GeneratedAt: timex.RFC3339(now), Spaces: b.spaces()}
+	timing.mark("ledger", time.Now())
+	out := &DashPayload{GeneratedAt: timex.RFC3339(now), Spaces: b.spaces(), Timing: timing}
+	timing.mark("spaces", time.Now())
+	d.transcripts.Now = func() time.Time { return now } // a team's staleness by the build's clock
 	d.transcripts.Begin(cfg.EffectiveClaudeProjectsDir())
 	procs := d.registry.Live(ctx, cfg.EffectiveClaudeSessionsDir(), now)
-	out.Sessions = b.sessions(procs, b.listPanes())
+	timing.mark("procs", time.Now())
+	panes := b.listPanes()
+	timing.mark("panes", time.Now())
+	out.Sessions = b.sessions(procs, panes)
+	boardpkg.MarkListed(out.Sessions)
+	timing.mark("sessions", time.Now())
 	if marks := terminal.SessionMarksOf(d.srv); marks != nil {
 		out.SessionBoard = marks.Sync(out.Sessions, b.tmuxErr == "", now)
 	}
@@ -308,7 +383,9 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 		b.noted = ext.autoCleanKeys()
 		ext.setJira(tickets)
 	}
+	timing.mark("devenv", time.Now())
 	out.Tickets, out.DoneOlder = b.tickets(tickets, out.Sessions, out.DevEnv, days)
+	timing.mark("tickets", time.Now())
 	if out.DevEnv != nil && out.DevEnv.Lock != nil {
 		out.DevEnv.Lock.Session = devEnvHolderOf(holderSessions(out.Sessions, out.Tickets, out.DevEnv.Lock.Ticket), out.DevEnv.Lock.Ticket)
 	}
@@ -327,10 +404,12 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 		}
 	}
 	out.CleaningUp = []string{}
+	out.Held = HeldKeys(b.ticketsDir)
 	if ext != nil {
 		out.Refresh = ext.refreshState()
 		out.CleaningUp = ext.cleaningUp()
 		out.RefreshEvery = int(cfg.EffectiveRefreshEvery() / time.Second)
+		out.AutoCloseOut = cfg.EffectiveAutoCloseOut()
 		out.JiraTeam = cfg.EffectiveJiraTeam() != ""
 		ext.setLocal(ctx, out.Tickets)
 		ext.setAutoClean(out.Tickets)
@@ -347,6 +426,7 @@ func (d *dashboard) Build(ctx context.Context, now time.Time, days int) *DashPay
 	}
 	d.transcripts.End()
 	d.ledger.Sweep()
+	timing.mark("extras", time.Now())
 	return out
 }
 
@@ -369,7 +449,7 @@ func (b *DashBuild) spaces() []dashSpace {
 	ents, _ := os.ReadDir(b.SpacesDir)
 	for _, e := range ents {
 		path := filepath.Join(b.SpacesDir, e.Name())
-		if fi, err := os.Stat(path); err != nil || !fi.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if fi, err := os.Stat(path); err != nil || !fi.IsDir() || strings.HasPrefix(e.Name(), ".") || strings.HasPrefix(e.Name(), "_") || strings.EqualFold(e.Name(), "archive") {
 			continue
 		}
 		if m, ok := spacespkg.AskspaceRoot(b.SpacesDir, path); ok {
@@ -553,7 +633,9 @@ func (b *DashBuild) paneSession(pane *boardpkg.TmuxPane) *boardpkg.DashSession {
 
 // claudeState folds a live process's registry entry (on the board, with the status its screen shows
 // where the entry is stale: DashBuild.shown) and transcript into a state. The entry's status is
-// authoritative; the transcript and the ticket hook only say why a busy session is busy.
+// authoritative, but for a lead whose turn ended while its teammates (in process, which the registry
+// does not count) or background agents still work: it works on until they are done, and it is not
+// the user's turn yet. The transcript and the ticket hook say why a busy session is busy.
 func claudeState(p *ledgerpkg.ClaudeProc, ti *boardpkg.TranscriptInfo, checking bool) (state, detail string) {
 	switch p.Status {
 	case terminal.ClaudeWaiting:
@@ -563,6 +645,9 @@ func claudeState(p *ledgerpkg.ClaudeProc, ti *boardpkg.TranscriptInfo, checking 
 	case terminal.ClaudeIdle:
 		if ti != nil && ti.Turn == transcript.TurnInterrupted {
 			return keys.DashIdle, "interrupted"
+		}
+		if left := leftRunning(ti); left != "" {
+			return keys.DashWorking, left
 		}
 		return keys.DashIdle, "your turn"
 	case terminal.ClaudeBusy:
@@ -579,8 +664,8 @@ func busyDetail(ti *boardpkg.TranscriptInfo, checking bool) string {
 	}
 	switch ti.Turn {
 	case transcript.TurnEnded:
-		if bg := backgroundWork(ti.PendingWorkflows, ti.PendingAgents); bg != "" {
-			return "background: " + bg
+		if left := leftRunning(ti); left != "" {
+			return left
 		}
 		if checking {
 			return "ticket check running"
@@ -623,8 +708,8 @@ func transcriptOnlyState(ti *boardpkg.TranscriptInfo) (state, detail string) {
 	case transcript.TurnAsking:
 		return keys.DashWaiting, "input needed"
 	case transcript.TurnEnded:
-		if bg := backgroundWork(ti.PendingWorkflows, ti.PendingAgents); bg != "" {
-			return keys.DashWorking, "background: " + bg
+		if left := leftRunning(ti); left != "" {
+			return keys.DashWorking, left
 		}
 		return keys.DashIdle, "your turn"
 	case transcript.TurnInterrupted:
@@ -643,6 +728,23 @@ func deadDetail(pane *boardpkg.TmuxPane) string {
 		return fmt.Sprintf("exit %d", *pane.DeadStatus)
 	}
 	return "exited"
+}
+
+// leftRunning says what a turn that ended left running, "" for nothing: its teammates still at work
+// first ("3 teammates", "3 teammates, 1 agent"), else its background work ("background: 2
+// workflows").
+func leftRunning(ti *boardpkg.TranscriptInfo) string {
+	if ti == nil || ti.Turn != transcript.TurnEnded {
+		return ""
+	}
+	bg := backgroundWork(ti.PendingWorkflows, ti.PendingAgents)
+	if ti.PendingTeammates > 0 {
+		return strings.Join(slices.DeleteFunc([]string{textx.CountNoun(ti.PendingTeammates, "teammate"), bg}, func(s string) bool { return s == "" }), ", ")
+	}
+	if bg != "" {
+		return "background: " + bg
+	}
+	return ""
 }
 
 // backgroundWork describes the work a turn left running, e.g. "2 workflows, 1 agent".
@@ -877,9 +979,10 @@ func (b *DashBuild) finishTicket(v *boardpkg.DashTicket) {
 }
 
 // ticketSessions are the ticket's live sessions and, exited, the other sessions the ledger
-// registered (in its ticket file or sessions/).
+// registered (in its ticket file or sessions/); none is an empty list, never null, which the page reads
+// as a ticket whose agent never ran.
 func (b *DashBuild) ticketSessions(t ledgerpkg.LedgerTicket, live []*boardpkg.DashSession) []*boardpkg.DashSession {
-	out := slices.Clone(live)
+	out := append([]*boardpkg.DashSession{}, live...)
 	seen := map[string]bool{}
 	for _, s := range live {
 		seen[s.ID] = true
@@ -960,10 +1063,28 @@ func (b *DashBuild) repos(t ledgerpkg.LedgerTicket, space string) []boardpkg.Das
 		}
 		if r.PR != "" {
 			v.PR = &boardpkg.DashPR{URL: r.PR, Number: prNumber(r.PR), State: r.State, CI: r.CI, MergedAt: r.MergedAt}
+			b.prRead(v.PR)
 		}
 		out = append(out, v)
 	}
 	return out
+}
+
+// prRead adds what the PR routes last read of a PR from GitHub to its row: its review decision, draft
+// and merge state, which the ledger does not keep. It asks GitHub nothing; a PR never read, or whose
+// read failed, stays as the ledger has it.
+func (b *DashBuild) prRead(pr *boardpkg.DashPR) {
+	ops := TicketOpsOf(b.srv)
+	if ops == nil || ops.PRState() == nil || ops.PRState().Statuses == nil {
+		return
+	}
+	st, ok := ops.PRState().Statuses.Peek(pr.URL)
+	if !ok || st.Error != "" || st.State == "" {
+		return
+	}
+	pr.Read, pr.ReadAt, pr.Title, pr.Draft = true, st.FetchedAt, st.Title, st.Draft
+	pr.ReviewDecision, pr.Checks, pr.Mergeable, pr.MergeState = st.ReviewDecision, st.Checks, st.Mergeable, st.MergeState
+	pr.Approved = st.ReviewDecision == "APPROVED" || st.ReviewDecision == "" && len(st.ApprovedBy) > 0
 }
 
 // deployOf is the ticket's last deploy to the dev env named env and whether it still runs there, and

@@ -57,8 +57,8 @@ const ui = { tabs: [], active: null, dash: false, activePath: HOME + '/api/worke
 // the editor in front, standing in for Monaco's: its actions as getSupportedActions lists them
 const ACTIONS = [
   ['editor.action.addCommentLine', 'Add Line Comment'], ['editor.foldAll', 'Fold All'], ['editor.action.formatDocument', 'Format Document'],
-  ['cb.findUsages', 'Find Usages'], ['cb.save', 'Save File'], ['cb.closeTab', 'Close Tab'], ['cb.sendToClaude', 'Send to Claude Code'],
-  ['cb.reviewComment', 'Add Review Comment…'], ['editor.action.gotoLine', 'Go to Line/Column...'], ['cb.nextChange', 'Next Change'],
+  ['cb.findUsages', 'Find usages'], ['cb.save', 'Save file'], ['cb.closeTab', 'Close tab'], ['cb.sendToClaude', 'Send to Claude Code'],
+  ['cb.reviewComment', 'Add review comment…'], ['editor.action.gotoLine', 'Go to Line/Column...'], ['cb.nextChange', 'Next change'],
   ['editor.action.quickCommand', 'Command Palette'],
 ];
 const ED = {
@@ -88,7 +88,7 @@ globalThis.history = { back: call('history.back'), forward: call('history.forwar
 globalThis.CB = {
   chords: [], help: [], on() {}, emit() {},
   ws: {
-    active: () => (ui.active ? { path: ui.active, pid: null, key: null } : null), list: () => ui.tabs, open: call('ws.open'), close: call('ws.close'), showDashboard: call('ws.showDashboard'),
+    active: () => (ui.active ? { path: ui.active, pid: null, key: null } : null), list: () => ui.tabs, open: call('ws.open'), close: call('ws.close'), showDashboard: call('ws.showDashboard'), showHome: call('ws.showHome'),
     isAsk: p => !!ASKS[p], askSpace: p => ASKS[p] || null, isTask: p => p === TASK.path, taskTitle: p => (p === TASK.path ? 'Tidy the worker logs' : ''),
   },
   dash: { data: () => DASH, visible: () => ui.dash, view: () => 'board', setView: call('dash.setView'), cleanable: p => (p === SPACE.path ? 'PROJ-123' : ''), cleanWorkspace: call('dash.cleanWorkspace') },
@@ -99,9 +99,9 @@ globalThis.CB = {
   editor: { fileOf: ed => (ed === ED ? files.get(ui.activePath) || null : null), focused: () => null, keyScope: () => '' },
   files: { peek: p => files.get(p), dirty: () => ui.dirty, saveAll: call('files.saveAll') },
   actions: {
-    list: () => [{ id: 'cb.findUsages', label: 'Find Usages', kbd: 'Ctrl+G' }, { id: 'cb.sendToClaude', label: 'Send to Claude Code', kbd: 'Ctrl+Alt+K' }],
+    list: () => [{ id: 'cb.findUsages', label: 'Find usages', kbd: 'Ctrl+G' }, { id: 'cb.sendToClaude', label: 'Send to Claude Code', kbd: 'Ctrl+Alt+K' }],
     run: call('actions.run'), copyText: call('copyText'),
-    copyPathItems: p => [{ label: 'Absolute Path', action: () => calls.push(['copied', p]) }, '-', { label: 'GitHub Link', disabled: true, title: 'No GitHub remote', action: () => calls.push(['github', p]) }],
+    copyPathItems: p => [{ label: 'Absolute path', action: () => calls.push(['copied', p]) }, '-', { label: 'GitHub link', disabled: true, title: 'No GitHub remote', action: () => calls.push(['github', p]) }],
     openInItems: () => [{ label: 'GoLand', action: call('goland') }],
     gopls: (f, ep) => Promise.resolve(ep === 'symbols' ? [{ name: 'Retry', kind: 12, line: 40, char: 5, detail: 'func(ctx)' }] : []),
   },
@@ -218,7 +218,7 @@ test('the changes and the review loop: keys in an editor and outside it, each ca
   const EDITOR = ctx('editor', { editor: ED }), TREE = ctx('workspace');
   assert.strictEqual(pal.row('changes.reviewed', EDITOR).keys, 'Alt+X');
   assert.strictEqual(pal.row('changes.reviewed', TREE).keys, 'X');
-  assert.strictEqual(pal.row('changes.unreviewedOnly', TREE).title, 'Step Through Unreviewed Changes Only');
+  assert.strictEqual(pal.row('changes.unreviewedOnly', TREE).title, 'Step through unreviewed changes only');
   for (const id of ['changes.next', 'changes.prev', 'changes.nextInFile', 'changes.prevInFile', 'changes.reviewed', 'changes.fileReviewed', 'changes.unreviewedOnly', 'changes.oldCode']) cmd(id).run(TREE);
   assert.deepStrictEqual(calls, [['goChange', 1], ['goChange', -1], ['goFileChange', 1], ['goFileChange', -1], ['toggleReviewed'], ['toggleFileReviewed'], ['setChangeFilter', 'pending'], ['toggleOldCode']]);
   const S0 = S.changes;
@@ -240,12 +240,12 @@ test('the changes and the review loop: keys in an editor and outside it, each ca
   assert.deepStrictEqual(calls, [['reviewMode.start', SPACE.path], ['reviewMode.submit', SPACE.path], ['reviewMode.sendNow', SPACE.path], ['pullMain.open', SPACE.path]]);
 });
 
-test('Clean Up This Ticket… is a dialog in a ticket\'s own workspace alone, opening its ticket\'s Clean Up from there', () => {
+test('Clean up this ticket… is a dialog in a ticket\'s own workspace alone, opening its ticket\'s Clean up from there', () => {
   ui.active = SPACE.path;
   const SP = ctx('workspace');
   assert.ok(applies('workspace.cleanUp', SP));
   const row = pal.row('workspace.cleanUp', SP);
-  assert.deepStrictEqual([row.title, row.effect], ['Clean Up This Ticket…', 'dialog']);
+  assert.deepStrictEqual([row.title, row.effect], ['Clean up this ticket…', 'dialog']);
   cmd('workspace.cleanUp').run(SP);
   assert.deepStrictEqual(calls, [['dash.cleanWorkspace', SPACE.path]]);
   for (const p of [API.path, PR.path, TASK.path]) {
@@ -274,7 +274,7 @@ test('the terminals\' commands: new ones in the workspace, Clear History a write
   assert.deepStrictEqual(calls, [['term.newSession', 'claude'], ['term.clear', 'api-sh'], ['term.kill', 'api-sh']]);
 });
 
-test('the workspaces\' commands: Open Workspace lists the projects without a tab; the tabs cycle with the Dashboard\'s', () => {
+test('the workspaces\' commands: Open workspace lists the projects without a tab; the tabs cycle with the Dashboard\'s', () => {
   const W = ctx('workspace');
   const choices = cmd('ws.open').choices(W);
   assert.deepStrictEqual(choices.map(c => c.title), ['acme-api-12', 'main', 'tidy-logs', 'web']);
@@ -283,8 +283,8 @@ test('the workspaces\' commands: Open Workspace lists the projects without a tab
   cmd('ws.prev').run(W);
   cmd('ws.next').run(ctx('board'));
   cmd('ws.close').run(W);
-  assert.deepStrictEqual(calls, [['ws.open', WEB.path], ['ws.showDashboard'], ['ws.open', SPACE.path], ['ws.open', SPACE.path], ['ws.close', API.path]]);
-  assert.ok(!applies('ws.cleanUp', W), 'Clean Up Space… only in an ask space');
+  assert.deepStrictEqual(calls, [['ws.open', WEB.path], ['ws.showHome'], ['ws.open', SPACE.path], ['ws.open', SPACE.path], ['ws.close', API.path]]);
+  assert.ok(!applies('ws.cleanUp', W), 'Clean up space… only in an ask space');
   ui.active = PR.path;
   assert.ok(applies('ws.cleanUp', ctx('workspace')));
 });
@@ -393,9 +393,10 @@ test('the editor\'s actions: as F1 lists them, with Workbench\'s keys and Monaco
   assert.ok(!ids.includes('ed:editor.action.quickCommand'), 'Monaco\'s own Command Palette is the > scope itself');
   const by = id => got.find(r => r.id === 'ed:' + id);
   assert.ok(got.every(r => !r.section), 'in the All scope, among the commands');
-  const listed = rows('editor', '>', EDITOR);
-  assert.deepStrictEqual(listed.map(r => r.id), ids, 'the > scope lists every one with nothing typed');
-  assert.ok(listed.every(r => r.section === 'Editor'), 'in a section of their own there, before the commands');
+  assert.deepStrictEqual(rows('editor', '>', EDITOR), [], 'none with nothing typed: the > scope opens on Workbench\'s commands');
+  const listed = rows('editor', '>a', EDITOR);
+  assert.deepStrictEqual(listed.map(r => r.id), ids, 'the > scope offers every one to what is typed');
+  assert.ok(listed.every(r => r.section === 'Editor'), 'in a section of their own there, after the commands');
   assert.deepStrictEqual(rows('editor', '', EDITOR), [], 'never in the empty state');
   assert.strictEqual(by('editor.action.addCommentLine').keys, 'Mod+K Mod+C');
   assert.strictEqual(by('editor.foldAll').keys, 'Mod+K Mod+0');
@@ -405,7 +406,7 @@ test('the editor\'s actions: as F1 lists them, with Workbench\'s keys and Monaco
   assert.deepStrictEqual([send.effect, send.writes, send.recent], ['write', ['terminal'], null]);
   assert.match(send.subtitle, /without Enter/);
   assert.strictEqual(by('cb.reviewComment').effect, 'dialog');
-  assert.deepStrictEqual(by('cb.findUsages').recent, { kind: 'editor', ref: 'cb.findUsages', title: 'Find Usages' });
+  assert.deepStrictEqual(by('cb.findUsages').recent, { kind: 'editor', ref: 'cb.findUsages', title: 'Find usages' });
   by('editor.action.formatDocument').run();
   assert.deepStrictEqual(calls, [['ed.focus'], ['ed.run', 'editor.action.formatDocument']]);
   assert.strictEqual(rows('editor', 'a', EDITOR), got, 'read once per opening');
@@ -435,7 +436,7 @@ test('the editor\'s actions show Monaco\'s own keys, as its F1 list did, where W
   const MONACO_ED = {
     ...ED,
     getSupportedActions: () => [['editor.action.commentLine', 'Toggle Line Comment'], ['editor.action.blockComment', 'Toggle Block Comment'], ['editor.action.copyLinesDownAction', 'Copy Line Down'],
-      ['editor.action.addCommentLine', 'Add Line Comment'], ['editor.action.indentLines', 'Indent Line'], ['editor.action.formatDocument', 'Format Document'], ['vs.editor.ICodeEditor:1:cb.findUsages', 'Find Usages'],
+      ['editor.action.addCommentLine', 'Add Line Comment'], ['editor.action.indentLines', 'Indent Line'], ['editor.action.formatDocument', 'Format Document'], ['vs.editor.ICodeEditor:1:cb.findUsages', 'Find usages'],
       ['editor.action.broken', 'Broken']].map(([id, label]) => ({ id, label, alias: label })),
     _standaloneKeybindingService: {
       lookupKeybinding: id => {
@@ -448,7 +449,7 @@ test('the editor\'s actions show Monaco\'s own keys, as its F1 list did, where W
   const warn = console.warn;
   console.warn = () => {};
   let listed;
-  try { listed = rows('editor', '>', ctx('editor', { editor: MONACO_ED })); } finally { console.warn = warn; }
+  try { listed = rows('editor', '>e', ctx('editor', { editor: MONACO_ED })); } finally { console.warn = warn; }
   const keys = Object.fromEntries(listed.map(r => [r.id.slice(3), r.keys]));
   assert.deepStrictEqual(keys, {
     'editor.action.commentLine': 'Mod+/', 'editor.action.blockComment': 'Alt+Shift+A', 'editor.action.copyLinesDownAction': 'Alt+Shift+Down',
@@ -493,7 +494,7 @@ test('the files: the recent ones with nothing typed, GET /api/find\'s once typin
   ]);
   assert.ok(calls.some(c => c[0] === 'revealEditor'), 'the editor comes out from under the Dashboard first');
   const acts = at.actions();
-  assert.deepStrictEqual(acts.map(a => [a.title, a.off || '']), [['Open', ''], ['Open to the Side', ''], ['Select in Project View', ''], ['Copy Absolute Path', ''], ['Copy GitHub Link', 'No GitHub remote'], ['Open in GoLand', ''], ['Find in Files in Its Folder…', '']]);
+  assert.deepStrictEqual(acts.map(a => [a.title, a.off || '']), [['Open', ''], ['Open to the side', ''], ['Select in Project view', ''], ['Copy absolute path', ''], ['Copy GitHub link', 'No GitHub remote'], ['Open in GoLand', ''], ['Find in files in its folder…', '']]);
   calls.length = 0;
   acts[3].run();
   acts[6].run();
@@ -507,6 +508,9 @@ test('the files: the recent ones with nothing typed, GET /api/find\'s once typin
   const rec = provider('files').recall({ kind: 'file', ref: HOME + '/api/worker/retry.go' }, W);
   assert.strictEqual(rec.here, true, 'the file in front is where the palette opened');
   assert.strictEqual(provider('files').recall({ kind: 'file', ref: HOME + '/web/app.js' }, W), undefined, 'another project\'s file waits');
+  const lastFiles = c => provider('files').empty(c).rows.map(r => r.id);
+  assert.deepStrictEqual(lastFiles(W), ['file:' + HOME + '/api/main.go'], 'the empty state\'s Recent: the last file but the one in front');
+  assert.deepStrictEqual(lastFiles({ ...W, roomy: true }), ['file:' + HOME + '/api/main.go', 'file:' + HOME + '/api/upload/handler.go'], 'on a large screen the last few');
 });
 
 test('a line of the file in front, and the symbols of the file and of the workspace', async () => {
@@ -593,17 +597,40 @@ test('the workspaces: tabs then projects, each saying what it is; the one the pa
   const by = p => got.find(r => r.id === 'ws:' + p);
   assert.deepStrictEqual(got.slice(0, 2).map(r => r.id), ['ws:' + SPACE.path, 'ws:' + API.path], 'the tabs first, in strip order');
   const space = by(SPACE.path);
-  assert.deepStrictEqual([space.title, space.key, space.crumb, space.subtitle], ['PROJ-123  Retry the upload worker', 'PROJ-123', 'PROJ-123', 'Workspace · open tab · ~/code/spaces/PROJ-123']);
-  assert.deepStrictEqual([by(PR.path).title, by(PR.path).key, by(PR.path).subtitle], ['api#12  Retry the upload', 'https://github.com/acme/api/pull/12', 'PR space · ~/code/spaces/ask/acme-api-12']);
-  assert.strictEqual(by(MAIN.path).subtitle, 'Main space · the latest main of api, web · ~/code/spaces/ask/main');
-  assert.deepStrictEqual([by(TASK.path).title, by(TASK.path).subtitle], ['Tidy the worker logs', 'Task space · ~/code/spaces/tasks/tidy-logs']);
-  assert.strictEqual(by(WEB.path).subtitle, 'Project · ~/code/web');
+  assert.deepStrictEqual([space.title, space.key, space.crumb, space.subtitle], ['PROJ-123  Retry the upload worker', 'PROJ-123', 'PROJ-123', 'Workspace · open tab']);
+  assert.deepStrictEqual([by(PR.path).title, by(PR.path).key, by(PR.path).subtitle], ['api#12  Retry the upload', 'https://github.com/acme/api/pull/12', 'PR space']);
+  assert.strictEqual(by(MAIN.path).subtitle, 'Main space · the latest main of api, web');
+  {
+    const REV = { id: 'review-proj-7', name: 'review-proj-7', path: HOME + '/spaces/review-proj-7' }, was = S.projects;
+    ASKS[REV.path] = { kind: 'review', path: REV.path, key: 'PROJ-7', trees: [{ dir: 'api-175' }, { dir: 'web-31' }], prs: [{ url: 'https://github.com/acme/api/pull/175', dir: 'api-175' }, { url: 'https://github.com/acme/web/pull/31', dir: 'web-31' }] };
+    S.projects = [...was, REV];
+    try {
+      const rev = rows('workspaces', '', W).find(r => r.id === 'ws:' + REV.path);
+      assert.strictEqual(rev.subtitle, 'Review space · api#175, web#31', 'a review space is named one, by its PRs, not "Main space · the latest main of" its folders (N-S6)');
+      assert.ok(rows('workspaces', 'review', W).some(r => r.id === 'ws:' + REV.path), 'and found by the word');
+    } finally { S.projects = was; delete ASKS[REV.path]; }
+  }
+  assert.deepStrictEqual([by(TASK.path).title, by(TASK.path).subtitle], ['Tidy the worker logs', 'Task space']);
+  assert.strictEqual(by(WEB.path).subtitle, 'Project · ~/code/web', 'only a project says where it is: the spaces share one home path');
   assert.ok(by(API.path).here && !space.here, 'the workspace the palette opened in is here');
   assert.ok(!rows('workspaces', 'p', ctx('board')).some(r => r.here), 'over the Board none is');
+  const was = CB.inventory;
+  CB.inventory = { get: path => (path === WEB.path ? { path, step: { actor: 'you' } } : path === API.path ? { path } : path === SPACE.path ? { path, step: { tone: 'fail' } } : null),
+    bucket: it => (it.step && it.step.actor === 'you' ? 'you' : it.step && it.step.tone === 'fail' ? 'stopped' : 'idle'), all: () => [] };
+  try {
+    const empty = rows('workspaces', '', W), you = () => Object.fromEntries(rows('workspaces', '', W).filter(r => r.you !== false).map(r => [r.id, r.you]));
+    assert.deepStrictEqual(empty.filter(r => r.you !== false).map(r => r.id).sort(), ['ws:' + SPACE.path, 'ws:' + WEB.path].sort(), 'with nothing typed each says whether it needs you, read fresh: a stopped agent does, only you can resume it');
+    assert.deepStrictEqual(you(), { ['ws:' + SPACE.path]: 0, ['ws:' + WEB.path]: 0 }, 'without Home\'s ranking, all alike: the tab order then');
+    globalThis.homeutil = { rows: () => ({ groups: [{ path: SPACE.path }, { path: '/elsewhere' }, { path: WEB.path }] }) };
+    assert.deepStrictEqual(you(), { ['ws:' + SPACE.path]: 0, ['ws:' + WEB.path]: 2 }, 'with it, where Home lists each: the stopped one first, as on Home');
+    globalThis.homeutil = { rows: () => ({ groups: [{ path: WEB.path }] }) };
+    assert.deepStrictEqual(you(), { ['ws:' + SPACE.path]: 1, ['ws:' + WEB.path]: 0 }, 'one Home does not list comes after those it does');
+    assert.ok(rows('workspaces', 'p', W).every(r => !('you' in r)), 'typed, not: the rank alone orders them');
+  } finally { CB.inventory = was; delete globalThis.homeutil; }
   const acts = space.actions();
-  assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Env', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Pull In Latest Main…', 'Close Tab', 'Copy Path']);
-  assert.deepStrictEqual(by(PR.path).actions().map(a => a.title), ['Show', 'Terminal', 'Agent', 'PRs', 'Env', 'Walkthrough', 'Review Changes', 'Submit Review…', 'Clean Up Space…', 'Copy Path']);
-  assert.ok(!by(WEB.path).actions().some(a => a.title === 'Close Tab'), 'no tab to close');
+  assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Env', 'Walkthrough', 'Review Changes', 'Send round…', 'Pull In Latest Main…', 'Close tab', 'Copy path']);
+  assert.deepStrictEqual(by(PR.path).actions().map(a => a.title), ['Show', 'Terminal', 'Agent', 'PRs', 'Env', 'Walkthrough', 'Review Changes', 'Send round…', 'Clean up space…', 'Copy path']);
+  assert.ok(!by(WEB.path).actions().some(a => a.title === 'Close tab'), 'no tab to close');
   CB.ws.stacks = p => (p === SPACE.path ? [{ id: 'G1' }, { id: 'G2' }] : []);
   try {
     assert.deepStrictEqual(space.actions().map(a => a.title).slice(3, 9), ['Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Stacks'], 'a ticket\'s workspace with a stack has its Stacks tool');
@@ -612,7 +639,7 @@ test('the workspaces: tabs then projects, each saying what it is; the one the pa
   } finally { delete CB.ws.stacks; }
   space.run();
   acts.find(a => a.title === 'Plan').run();
-  acts.find(a => a.title === 'Close Tab').run();
+  acts.find(a => a.title === 'Close tab').run();
   space.alt.run();
   assert.deepStrictEqual(calls, [['ws.open', SPACE.path], ['ws.open', SPACE.path], ['rp.show', 'plan', 'api'], ['ws.close', SPACE.path], ['ws.open', SPACE.path], ['term.open']]);
   const typed = rows('workspaces', 'https://github.com/acme/web/pull/7', W);
@@ -642,7 +669,7 @@ test('the terminals: read as the palette opens, the workspace\'s lifted, their t
   assert.ok(by('api-sh').here, 'the terminal the palette opened from is here');
   assert.strictEqual(by('PROJ-123-1').subtitle, 'Ticket session · exited · ~/code/spaces/PROJ-123');
   const acts = by('PROJ-123-1').actions();
-  assert.deepStrictEqual(acts.map(a => [a.title, a.effect || 'read']), [['Show', 'read'], ['Clear History', 'write'], ['Resume Claude', 'write'], ['Restart Claude', 'write'], ['Kill Session…', 'dialog'], ['Copy Name', 'read']]);
+  assert.deepStrictEqual(acts.map(a => [a.title, a.effect || 'read']), [['Show', 'read'], ['Clear history', 'write'], ['Resume Claude', 'write'], ['Restart Claude', 'write'], ['Kill Session…', 'dialog'], ['Copy Name', 'read']]);
   assert.strictEqual(acts[1].keys, 'Ctrl+L');
   assert.ok(acts.filter(a => a.effect === 'write').every(a => a.writes.includes('terminal') && a.subtitle));
   calls.length = 0;

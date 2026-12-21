@@ -106,6 +106,26 @@ func CloneAt(t *testing.T, dir, origin string) {
 	Git(t, dir, "remote", "add", "origin", origin)
 }
 
+// holdCall is a stand-in's wait while HoldCLI holds the call, its arguments joined by spaces.
+const holdCall = `while [ -e "$dir/.hold-$*" ]; do sleep 0.02; done`
+
+// HoldCLI holds the calls named (their arguments joined by spaces) of the stand-in whose ledger dir is
+// dir, StandInCloseOut or StandInTodo: each, logged, waits until let go, so that a test acts while
+// it runs, however slow the machine. let(call) lets one go; the test's end lets go any still held.
+func HoldCLI(t *testing.T, dir string, calls ...string) (let func(call string)) {
+	t.Helper()
+	let = func(call string) {
+		if err := os.Remove(filepath.Join(dir, ".hold-"+call)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Error(err)
+		}
+	}
+	for _, c := range calls {
+		WriteFile(t, filepath.Join(dir, ".hold-"+c), "")
+		t.Cleanup(func() { let(c) })
+	}
+	return let
+}
+
 // Invocations reads a stand-in's log: the arguments of each call.
 func Invocations(t *testing.T, path string) [][]string {
 	t.Helper()
@@ -145,12 +165,14 @@ func Joined(calls [][]string) []string {
 // .jira-fails exists: then it only warns. clean KEY refuses, printing .refuse-KEY, while that exists
 // (its dry run lists the refusal's lines as blocking), fails printing .fail-KEY while that exists,
 // and else has nothing to remove; set fails while .refuse-set exists. While .slow exists, board
-// sleeps for the seconds in it once it has done its work, and clean first.
+// sleeps for the seconds in it once it has done its work, and clean first. A call HoldCLI holds
+// waits, logged, until the test lets it go.
 const StandInCloseOut = `#!/bin/sh
 dir=@DIR@ log=@LOG@
 mkdir "$dir/.busy" 2>/dev/null || { echo OVERLAP >> "$log"; exit 99; }
 trap 'rmdir "$dir/.busy"' EXIT
 rec=$(mktemp) && { printf '%s\n' "$@"; echo ----; } > "$rec" && cat "$rec" >> "$log"; rm -f "$rec"
+` + holdCall + `
 case "$1" in
 board)
 	if [ -e "$dir/.board-fails" ]; then echo 'ticket: gh: not logged in' >&2; exit 1; fi

@@ -183,6 +183,7 @@ func prURLs(prs []stackPR) []string {
 }
 
 func TestStacksRoute(t *testing.T) {
+	t.Parallel()
 	e := newStackEnv(t)
 	for ws, code := range map[string]int{
 		e.parent: http.StatusOK, filepath.Join(e.group("G2"), "api", "widget.go"): http.StatusOK, e.group("G1"): http.StatusOK,
@@ -256,6 +257,7 @@ func TestStacksRoute(t *testing.T) {
 }
 
 func TestChainGroups(t *testing.T) {
+	t.Parallel()
 	repo := func(b string) []stackRepo { return []stackRepo{{Repo: "api", Branch: b}} }
 	pr := func(state, base, head string) stackPR { return stackPR{State: state, Base: base, Head: head} }
 	groups := []stackGroup{
@@ -292,6 +294,7 @@ func TestChainGroups(t *testing.T) {
 // Once the group a group's PR is stacked on is split off, its branch is no group's: the group is on
 // that branch, one more search reads that branch's PRs, and it needs a retarget once they merged.
 func TestStacksOnABranchSplitOff(t *testing.T) {
+	t.Parallel()
 	e := newStackEnv(t)
 	moved := filepath.Join(e.spaces, "ACME-15", "api")
 	testkit.MkDirs(t, filepath.Dir(moved))
@@ -311,6 +314,7 @@ func TestStacksOnABranchSplitOff(t *testing.T) {
 }
 
 func TestGroupPRs(t *testing.T) {
+	t.Parallel()
 	repos := []stackRepo{{Repo: "api", Branch: "b"}, {Repo: "web", Branch: "b2"}}
 	found := []stackPR{
 		{URL: "u1", Repo: "api", Head: "b"}, {URL: "u2", Repo: "Web", Head: "b2"}, {URL: "u3", Repo: "api", Head: "b2"},
@@ -324,6 +328,7 @@ func TestGroupPRs(t *testing.T) {
 // A stack group is a workspace of its ticket on GitHub: its PRs are those whose head is its branch,
 // found by searching for its branch, never the ticket's other PRs; the ticket's space keeps its own.
 func TestStackGroupPRScoping(t *testing.T) {
+	t.Parallel()
 	e := newStackEnv(t)
 	workspace := func(ws, query string) github.PRWorkspace {
 		t.Helper()
@@ -371,6 +376,7 @@ func TestStackGroupPRScoping(t *testing.T) {
 // A group's repo whose open PR is stacked on another branch is compared with origin/<that branch>,
 // from what the last search kept: the first Changes request waits for no search.
 func TestStackRepoBases(t *testing.T) {
+	t.Parallel()
 	e := newStackEnv(t)
 	g1, g2 := e.group("G1"), e.group("G2")
 	if got := e.srv.WorkspaceRepoBases(g2); got != nil {
@@ -403,6 +409,7 @@ func TestStackRepoBases(t *testing.T) {
 
 // A stack group's walkthroughs are kept in its ticket's space, a folder per group, and listed.
 func TestStackGroupWalkPlace(t *testing.T) {
+	t.Parallel()
 	e := tour.NewWalkStoreEnv(t)
 	group := filepath.Join(e.Spaces, "PROJ-1024-stack", "G2")
 	testkit.MkStackRepo(t, filepath.Join(group, "api"), false)

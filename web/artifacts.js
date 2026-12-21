@@ -26,11 +26,8 @@
   const POLL = 10000;              // ms between listings while the tab shows and the page is visible
   const REVIEW_FRESH = 3000;       // ms the review of the ticket's space answers again without asking
   const HOVER_PLAY = 400;          // ms the mouse rests on a GIF's tile before it plays
-  const PAIR_META = 172;           // px of a pair row's state cell
-  const GRID_RATIO = [0.75, 2.5];  // the shapes a grid tile's frame keeps to, a tall capture contained in a wider one
   const STRIP_MAX = 12;            // figures a strip of the Report shows before "+N more"
-  const HINT_OPENS = 3;            // the lightbox's first opens, which show its hint
-  const ZOOM_STEP = 1.25, ZOOM_MIN = 0.05, ZOOM_MAX = 8, FIT_MAX = 2, PIXELATED = 2;
+  const ZOOM_STEP = 1.25, ZOOM_MIN = 0.05, ZOOM_MAX = 8, FIT_MAX = 1, PIXELATED = 2;
   const VIDEO_STEP = 1 / 30;       // s a paused video steps
   const VIDEO_NEAR = 0.05;         // s around its time a pin on a video shows
   const SWIPE_RATIO = 0.02;        // how far the shapes of a before and its after may differ for Swipe
@@ -39,6 +36,7 @@
   const SPEEDS = [0.5, 1, 2];
   const CROP_W = 322;              // px of the rail's preview of an annotated copy
   const CROP_H_MAX = 200;
+  const CMP_ROOM = 700;            // px a pane needs to show a pair side by side, else it maximizes
   const CROP_MIN = 480;            // px of the image the preview shows at least
   const KINDS = { image: 'image', animation: 'animation', video: 'video' };
 
@@ -63,8 +61,7 @@
     fail: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>', 12, 2),
     unverified: svg('<circle cx="8" cy="8" r="6"/><path d="M6.4 6.3a1.7 1.7 0 113 1.3c-.7.4-1.4.8-1.4 1.6"/><path d="M8 11.4v.2"/>', 12, 1.6),
   };
-  const VERDICT_WORDS = { pass: 'pass', fail: 'fail', unverified: 'unverified' };
-  const SPIN = '<span class="spin"></span>';
+  const SPIN = '<span class="ld-spin"></span>';
   const NOT_SHOWN = 'This capture does not show here, so nothing can be drawn on it';
   const SEEN_SHOWN = 'This is the annotated copy of what a comment was left on: go back to the capture to draw on it';
   const DOUBLE_CLICK = 1000;        // ms a point's box may be open when a double-click comes: its first click's, which it closes
@@ -78,8 +75,9 @@
   let lb = null;                   // the lightbox open
 
   const list = v => (Array.isArray(v) ? v : []);
-  const fullTime = at => { const t = Date.parse(at || ''); return Number.isNaN(t) ? '' : new Date(t).toLocaleString(); };
-  const ago = at => (typeof prsutil !== 'undefined' ? prsutil.ago(at) : fullTime(at));
+  // one time format for every pane (paneutil.when), the whole of it in the tooltip
+  const fullTime = at => paneutil.whenTip(at);
+  const ago = at => paneutil.when(at);
   const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
   const capital = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const sentence = s => { const t = capital(String(s || '').trim()); return /[.!?]$/.test(t) ? t : t + '.'; };
@@ -107,7 +105,9 @@
 
   const keyHere = () => (CB.rp ? CB.rp.ticket() : '');
   const here = () => { const k = keyHere(); return k ? ticketOf(k) : null; };
-  const shown = () => !!CB.rp && CB.rp.place() === 'editor' && CB.rp.visible() && CB.rp.active() === TAB;
+  // slotHere is the slot the layout keeps the pane in (dock.js): the right one unless it was moved.
+  const slotHere = () => (CB.dock && typeof CB.dock.slotOf === 'function' && CB.dock.slotOf(TAB)) || 'right';
+  const shown = () => !!CB.rp && CB.rp.place() === 'editor' && (CB.panes && typeof CB.panes.visible === 'function' ? CB.panes.visible(slotHere()) && CB.panes.active(slotHere()) === TAB : CB.rp.visible() && CB.rp.active() === TAB);
 
   // request calls a route: {ok, status, json, text}, also when the network fails; a 401 goes to the
   // login page as api() does. A listing the browser kept answers its 304 itself, as a 200.
@@ -148,16 +148,20 @@
       const was = [t.text, t.err, t.off].join('\n'), relisted = r.ok && !!r.json && r.text !== t.text;
       t.off = r.status === 403 ? r.text : '';
       t.err = r.ok || t.off ? '' : r.text;
+      t.down = !r.ok && r.status === 0;
+      if (r.ok) t.readAt = t.at;
       if (relisted) {
         t.text = r.text;
         t.seq++;
         t.listing = r.json;
         t.model = null;
+        t.gallery = null;
         const shared = U.sharedFolders(r.json);
         if (shared.length) lastFolders = shared.map(U.shortPath);
       }
       if (was !== [t.text, t.err, t.off].join('\n') && t === here()) follow();
       if (relisted && lb && lb.t === t) lb.relist();
+      if (relisted && t === here() && CB.panes) CB.panes.refresh();
       return t;
     });
     return t.ask;
@@ -262,165 +266,297 @@
   }
   const stopPoll = () => { clearInterval(pollTimer); pollTimer = 0; };
 
-  const viewOf = t => (t.view === 'report' || t.view === 'gallery' ? t.view : list(t.listing && t.listing.artifacts).length ? 'gallery' : 'report');
+  // ---- the pane (D39, D42): one head, Criteria | Captures | Report, on the shared anatomy
+  // (paneutil.js, pane.css, pane.js)
+
+  const P = paneutil;
+  const VIEWS = ['criteria', 'gallery', 'report'];
+  const CRIT_ST = { pass: 'ok', partial: 'fail', fail: 'fail', unverified: 'open', running: 'run', waits: 'wait', open: 'open', other: 'none' };
+  const CRIT_WORD = { partial: 'partial', fail: 'fail', unverified: 'unverified', running: 'checking', waits: 'waits for env', open: 'not yet' };
+  const TALLY = [['ok', 'pass'], ['fail', 'fail'], ['run', 'checking'], ['wait', 'waits for env'], ['open', 'not yet']];
+  // wordOf is a criterion's state in a word: the report's own for a verdict Workbench has no name for
+  const wordOf = r => (r.state === 'other' ? r.word || 'other' : CRIT_WORD[r.state] || '');
+  // runOf is the newest run's state (artifactsutil.runStateOf): the report's Verdict line decides
+  const runOf = t => { const m = modelOf(t); return U.runStateOf({ rows: critRows(t), live: U.qaStageOf(t.listing).live, q: m.newest ? m.newest.q : null, split: splitOf(t) }); };
+  // splitOf lays the run's rows against the criteria the Ticket pane lists for its ticket
+  // (ticketpaneutil.runSplit): the criteria under the id the Ticket shows, the gate items as checks,
+  // and the criteria the run left out; while the Ticket has not drawn the ticket, every row as it is.
+  function splitOf(t) {
+    const rows = critRows(t), tp = typeof ticketpaneutil !== 'undefined' ? ticketpaneutil : null;
+    const ticket = tp && CB.ticketPane && CB.ticketPane.rows ? CB.ticketPane.rows(t.key) : null;
+    return tp ? tp.runSplit(ticket, rows) : { known: false, criteria: rows.map(r => ({ ...r, shown: r.id })), checks: [], missing: [] };
+  }
+  const isDropped = r => r.state === 'other' && U.DROPPED.test(r.text || '');
+  // critCount is the Criteria tab's count: the Ticket's criteria in the run, not dropped, else (a run
+  // of gate items alone) its checks
+  const critCount = sp => (sp.known ? sp.criteria.filter(r => !isDropped(r)).length || sp.checks.length : sp.criteria.length);
+
+  // critRows are the criteria of the newest QA report, else the hand-off's, with their states
+  // (artifactsutil.acceptanceOf): what the Criteria tab lists and the head tallies.
+  function critRows(t) {
+    const m = modelOf(t);
+    if (!m.rows) { const md = m.newest ? m.newest.markdown : m.handoff ? m.handoff.markdown : ''; m.rows = md ? U.acceptanceOf(md, m.names, t.key).map(r => ({ ...r, captures: r.captures.filter(n => m.byName.has(n)) })) : []; }
+    return m.rows;
+  }
+
+  // viewOf is the tab shown: the one picked, else Criteria while a report has criteria, else the
+  // captures, else the Report.
+  function viewOf(t) {
+    if (VIEWS.includes(t.view)) return t.view;
+    if (!t.listing) return 'gallery';
+    return critRows(t).length ? 'criteria' : list(t.listing.artifacts).length ? 'gallery' : 'report';
+  }
+
+  const bodyOf = () => $('.af-body', pane) || $('.af-report', pane) || pane;
 
   function setView(t, view) {
     t.view = view;
     store.set('af.view.' + t.key, view);
+    const had = pane.contains(document.activeElement);
     render();
-    const focus = view === 'report' ? $('.af-report', pane) : $('.af-body', pane);
-    if (focus && pane.contains(document.activeElement)) focus.focus({ preventScroll: true });
+    if (had && !(lb && !splitOn(t))) bodyOf().focus({ preventScroll: true });
   }
+
+  // splitOn says a capture shows beside the list: the pane wide (maximized, or docked bottom), on
+  // Criteria or Captures, with a capture to show.
+  // tierNow is the pane's pa-scale tier (D43), from its own width and height: short and wide show a
+  // capture beside the list, narrow and medium push it over the pane.
+  const tierNow = () => { const r = pane.getBoundingClientRect(), tier = paneutil.tierOf(r.width, r.height); if (r.width) pane.dataset.tier = tier; return tier; };
+  // A capture needs room beside the list: under 760 wide (a docked-bottom pane beside a tree and a
+  // right pane is 480) the list keeps the width and a capture opens over it, as when narrow.
+  const splitOn = t => !!t && !!t.listing && viewOf(t) !== 'report' && list(t.listing.artifacts).length > 0 && paneutil.colsAt(tierNow()) && pane.getBoundingClientRect().width >= paneutil.TIER.cols;
+
+  // evOn says the picked criterion's evidence shows beside the list (A2-L12): the pane wide, on
+  // Criteria, with criteria and no capture to show there instead. The rows then pick, not open.
+  const evOn = t => !!t && !!t.listing && viewOf(t) === 'criteria' && !list(t.listing.artifacts).length && critRows(t).length > 0 && paneutil.colsAt(tierNow()) && pane.getBoundingClientRect().width >= paneutil.TIER.cols;
 
   // render draws the tab for the workspace shown: what applies of waiting for its ticket, a ticket
-  // with none, the routes off, its first listing, one that failed and nothing yet; else the tool's
-  // shell (its head, a banner when the last listing failed, the view's bars), then the view.
+  // with none, the routes off, its first listing, one that failed and nothing yet; else the pane's
+  // shell (its head and tally, an error over the stale content when the last listing failed, the
+  // tabs), then the tab. The capture open stays over, or beside, what is drawn.
   function render() {
     const t = here();
+    if (lb && lb.t !== t) lb.close({ force: true });
     const msg = stateHTML(t);
-    if (msg) { pane.dataset.shell = ''; pane.classList.remove('af-stale'); pane.innerHTML = msg; return; }
+    if (lb) lb.el.remove();
+    if (msg) { if (lb) lb.close({ force: true }); pane.dataset.shell = ''; pane.innerHTML = `<div class="tp pa qa">${msg}</div>`; return; }
     const view = viewOf(t), shell = `${t.key}\n${view}`;
-    if (pane.dataset.shell !== shell) {
+    if (pane.dataset.shell !== shell || !$('.qa', pane)) {
       pane.dataset.shell = shell;
-      pane.innerHTML = `<div class="af-head"></div><div class="dc-rv"></div><div class="af-banner hidden"></div><div class="af-main">${view === 'gallery' ? galleryShell() : reportShell()}</div>`;
+      pane.innerHTML = `<div class="tp pa qa" data-view="${view}"><div class="qa-top"></div><div class="qa-banner"></div><div class="tp-main"><div class="qa-tabs"></div><div class="qa-col">${
+        view === 'gallery' ? galleryShell() : view === 'report' ? reportShell() : '<div class="tp-body af-body qa-crits" tabindex="-1"></div>'}</div></div></div>`;
     }
-    $('.af-head', pane).innerHTML = headHTML(t, view);
-    drawRvBar(t);
-    const banner = $('.af-banner', pane);
-    banner.classList.toggle('hidden', !t.err);
-    banner.innerHTML = t.err ? `<span>Cannot list ${esc(t.key)}'s captures again: ${esc(t.err)}</span><button class="tbtn" data-af="refresh">Try Again</button>` : '';
-    pane.classList.toggle('af-stale', !!t.err);
-    if (view === 'gallery') drawGallery(t); else drawReport(t);
+    const root = $('.qa', pane);
+    $('.qa-top', pane).innerHTML = headHTML(t);
+    $('.qa-tabs', pane).innerHTML = tabsHTML(t, view);
+    $('.qa-banner', pane).innerHTML = t.err && downOf(t) ? P.unreachable({ stale: true }) : t.err ? P.err({ title: `Cannot list ${t.key}'s captures again`, why: t.err, actions: P.btn('Try again', { data: { af: 'refresh' } }) }) : '';
+    root.classList.toggle('af-stale', !!t.err);
+    CB.pane.busy(root, !!t.ask && !!t.listing);
+    if (view === 'gallery') drawGallery(t); else if (view === 'report') drawReport(t); else drawCriteria(t);
+    syncViewer(t);
   }
 
-  // drawRvBar draws the review bar under the head, for both views (CB.docComments.bar).
-  function drawRvBar(t) {
-    const el = $('.dc-rv', pane);
-    if (!el) return;
-    el.classList.toggle('hidden', !CB.reviews || !CB.reviews.available());
-    if (CB.docComments) CB.docComments.bar(el, spaceOf(t.key), t.key);
+  function sandboxOf(key) {
+    const d = CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null, tk = d && list(d.tickets).find(x => x && x.key === key);
+    return tk && typeof envutil !== 'undefined' ? envutil.sandboxEnv(tk) : null;
   }
 
-  // stateHTML is what the tab shows instead of the tool, '' once a listing has something.
+  // downOf says a ticket's last call never reached Workbench (no answer at all), which reads the same
+  // in every pane (paneutil.unreachable)
+  const downOf = t => !!t.down || P.unreached(t.err);
+
+  // stateHTML is what the tab shows instead of the pane, '' once a listing has something: the first
+  // load as skeleton rows, a failure as an error, nothing yet as the empty state that teaches.
+  // qaWait is a first read on the one loading contract (paneutil.loading), what the read it waits on
+  const qaWait = what => P.loading({ rows: 4, waited: CB.pane.waiting(`qa ${what}`, () => { if (shown()) render(); }).waited() });
   function stateHTML(t) {
-    const wrap = (key, body) => `<div class="af-head"><span class="af-title">Artifacts</span>${key ? `<span class="af-key">${esc(key)}</span>` : ''}</div><div class="af-empty">${body}</div>`;
     if (!t) {
       const waiting = !CB.dash || !CB.dash.data() || (CB.ws && typeof CB.ws.askKnown === 'function' && !CB.ws.askKnown());
-      return wrap('', waiting ? `${SPIN}Finding the workspace's ticket…` : 'Captures belong to a ticket\'s QA: this workspace has no ticket.');
+      if (!waiting) CB.pane.answered('qa ticket');
+      return waiting ? P.head({ key: 'QA', ui: true, status: 'Finding the workspace\'s ticket', tone: 'prog' }) + qaWait('ticket')
+        : P.empty({ title: 'No ticket here', rows: [{ icon: 'bot', text: 'Captures belong to a ticket\'s QA: this workspace has no ticket' }] });
     }
-    if (t.off) return wrap(t.key, esc(sentence(t.off)));
-    if (!t.listing && t.err) return wrap(t.key, `<div>Cannot list ${esc(t.key)}'s captures: ${esc(t.err)}</div><button class="tbtn" data-af="refresh">Try Again</button>`);
+    CB.pane.answered('qa ticket');
+    if (t.listing || t.err || t.off) CB.pane.answered(`qa ${t.key}`);
+    if (t.off) return P.empty({ title: 'QA is off here', foot: sentence(t.off) });
+    if (!t.listing && t.err && downOf(t)) return P.head({ key: 'QA', ui: true, chip: t.key }) + P.unreachable();
+    if (!t.listing && t.err) return P.head({ key: 'QA', ui: true, chip: t.key }) + P.err({ title: `Cannot list ${t.key}'s captures`, why: t.err, actions: P.btn('Try again', { data: { af: 'refresh' } }) });
     const docs = wbprofile.get().spaceDocsFolder;
     if (!t.listing) {
-      const folders = lastFolders || list(wbprofile.get().dirs.artifacts).map(U.shortPath);
-      return wrap(t.key, `${SPIN}Looking for ${esc(t.key)}'s captures in its workspace's ${esc(docs)}/qa${folders.length ? ` and ${esc(folders.join(', '))}` : ''}, and its QA reports in ${esc(docs)}…`);
+      return P.head({ key: 'QA', ui: true, chip: t.key, status: 'Reading the captures', tone: 'prog' }) + qaWait(t.key);
     }
     if (U.toolOf(t.listing).on) return '';
-    const lower = t.key.toLowerCase();
-    return wrap(t.key, `<b>No captures, QA report or hand-off for ${esc(t.key)} yet.</b><br>The ticket session saves its captures as <code>${esc(U.shortPath(U.savedIn(t.listing)))}/${esc(lower)}_before_&lt;state&gt;.png</code> and `
-      + `<code>…_after_&lt;state&gt;.png</code>, each QA run's report as <code>${esc(docs)}/${esc(t.key)}-qa-&lt;N&gt;.md</code>, then its hand-off, <code>${esc(docs)}/${esc(t.key)}-review.md</code>. They show here as they appear.`);
+    return P.empty({ title: 'No QA yet', rows: [{ icon: 'bot', text: 'The agent runs QA after the build gate' }, { icon: 'image', text: 'Captures land here as they are taken' }, { key: '↵', text: 'Opens a capture in this pane' }],
+      foot: `Each criterion gets a verdict with the captures that prove it. The report is ${docs}/${t.key}-qa-<N>.md; captures are saved in ${U.shortPath(U.savedIn(t.listing))}.` });
   }
 
-  function headHTML(t, view) {
+  // headHTML is the pane head and the line under it: the newest run (its menu picks the run whose
+  // captures show), "independent" while its worker wrote none of the code (its env is the Report's),
+  // one state word and how fresh it is; then, while the run is live, the
+  // outcome bar with its label line, else the progress bar and "N of M pass".
+  function headHTML(t) {
+    const m = modelOf(t), rows = critRows(t), n = rows.length, by = k => rows.filter(r => CRIT_ST[r.state] === k).length, run = runOf(t);
+    const fresh = m.newest ? m.newest.modified : m.handoff ? m.handoff.modified : '';
+    const right = t.err && t.readAt ? P.age(P.when(t.readAt), { stale: true, tip: 'The last listing that was read' }) : P.age(P.when(fresh), { tip: P.whenTip(fresh) });
+    const head = P.head({ key: m.newest ? m.newest.label : m.handoff ? 'Hand-off' : 'Captures', ui: true, menu: m.rounds.rounds.length > 0, act: 'run', tip: 'Which QA run\'s captures show',
+      chip: U.independentOf(m.newest && m.newest.q, { live: !!run.live }) ? 'independent' : '', status: run.status, tone: run.tone, right });
+    if (!n) return head;
+    if (run.live) return head + P.tally(TALLY.map(([k, word]) => [k, by(k), word]));
+    return head + staleHTML(t, m) + `<div class="pa-meta">${P.seg(rows.map(r => ({ id: r.id, state: CRIT_ST[r.state], tip: `${r.id} · ${wordOf(r) || 'pass'}` })), 'data-af-crit')}<span class="qa-tally" title="${esc(run.tallyTip || run.tally)}">${esc(run.tally)}</span></div>`;
+  }
+
+  // staleHTML is the one line under the head while the newest run is older than the code: the round
+  // that changed it since, and Run QA again, which opens the agent's message box holding the ask.
+  function staleHTML(t, m) {
+    const stale = m.newest ? U.staleOf(m.newest.modified, (reviewOf(t) || {}).rounds) : null;
+    if (!stale) return '';
+    return P.note(`<b>Older than the code</b> · round ${stale.round} changed it after this run`, P.btn('Run QA again', { data: { af: 'rerun' }, tip: 'Opens the message box of the agent with the ask written: you send it' })).replace('class="pa-note"', 'class="pa-note qa-stale"');
+  }
+  function rerun(t) {
+    const space = spaceOf(t.key);
+    if (!space || !CB.wsHeader || !CB.wsHeader.message || !CB.wsHeader.message(space, U.rerunText(t.key))) toast(`Ask the agent of ${t.key} to run QA again: its workspace is not open here`, 6000);
+  }
+
+  // the collapsed line (pa-scale): "QA 2 · 4/4 pass"
+  if (CB.pane && CB.pane.summary) CB.pane.summary(TAB, () => {
+    const t = here();
+    if (!t || !t.listing) return '';
+    const m = modelOf(t), sp = splitOf(t), rows = (sp.known && sp.criteria.length ? sp.criteria : critRows(t)).filter(r => !isDropped(r)), run = runOf(t), q = m.newest && m.newest.q;
+    return U.summaryLine({ run: m.newest ? m.newest.label : '', pass: rows.filter(r => CRIT_ST[r.state] === 'ok').length, fail: rows.filter(r => CRIT_ST[r.state] === 'fail').length, total: rows.length, live: !!run.live, verdict: q && (q.said || q.ok || q.ended) ? run.status : '' });
+  });
+
+  function tabsHTML(t, view) {
     const n = list(t.listing.artifacts).length;
-    const seg = ['gallery', 'report'].map(v => `<button data-af-view="${v}" aria-pressed="${v === view}" title="${v === 'gallery' ? 'The captures (G)' : 'The QA report, or the hand-off (R)'}">${capital(v)}</button>`).join('');
-    return `<span class="af-title">Artifacts</span><span class="af-n" title="${esc(plural(n, 'capture'))}">${n.toLocaleString()}${t.listing.more ? '+' : ''}</span><span class="af-key">${esc(t.key)}</span>`
-      + `<span class="af-seg af-views" role="group" aria-label="View">${seg}</span><span class="spacer"></span>`
-      + `<button class="icon-btn${t.ask ? ' busy' : ''}" data-af="refresh" title="List the captures and the QA reports again">${ICON.refresh}</button>`;
+    return P.tabs([{ id: 'criteria', label: 'Criteria', count: critCount(splitOf(t)) || '', on: view === 'criteria', tip: 'The evidence by criterion' },
+      { id: 'gallery', label: 'Captures', count: n ? `${n.toLocaleString()}${t.listing.more ? '+' : ''}` : '', on: view === 'gallery', tip: 'Every capture, by QA run' },
+      { id: 'report', label: 'Report', on: view === 'report', tip: 'The QA report, or the hand-off' }], { attr: 'data-af-view', label: 'QA' });
   }
 
-  // noteHTML is the note under the bars: the verdicts of the report in use and where they come from,
-  // the folders read, and what is left out.
-  function noteHTML(t, m) {
-    const l = t.listing, parts = [], sep = '<span class="sep">·</span>';
-    if (m.criteria.length) parts.push(['pass', 'fail', 'unverified'].map(v => `<span class="vcount" data-v="${v}">${VICON[v]}<b>${m.summary[v]}</b> ${VERDICT_WORDS[v]}</span>`).join(''));
-    if (m.newest) parts.push(`<span><button class="af-link" data-af="report" data-doc="${esc(m.newest.name)}" title="${esc(m.newest.name)}">${esc(m.newest.label)}</button>, <span title="${esc(fullTime(m.newest.modified))}">${esc(ago(m.newest.modified))}</span></span>`);
-    else if (m.handoff) parts.push(`<span>from the hand-off, <button class="af-link" data-af="report" data-doc="handoff">${esc(m.handoff.name)}</button>: no QA report saved yet</span>`);
-    parts.push(`<span>${esc(plural(list(l.artifacts).length, 'capture'))} in ${esc(list(l.folders).map(U.shortPath).join(', ') || 'no folder')}</span>`);
-    const skipped = list(l.skipped);
-    if (skipped.length) {
-      parts.push(`<span class="af-warn" title="${esc(U.skippedTip(l))}">${esc(plural(skipped.length, 'file'))} named for ${esc(t.key)} ${skipped.length === 1 ? 'is' : 'are'} not shown</span>`);
-    }
-    for (const u of list(l.unreadable)) { const at = u.indexOf(': '); parts.push(`<span class="af-err">Cannot read ${esc(U.shortPath(at > 0 ? u.slice(0, at) : u))}${at > 0 ? ': ' + esc(u.slice(at + 2)) : ''}</span>`); }
-    if (l.more) parts.push(`<span class="af-warn">Showing the newest ${list(l.artifacts).length.toLocaleString()} captures</span>`);
+  // warnHTML are the notices over a list: what the listing left out or could not read, and the
+  // comments on captures gone from the folders.
+  function warnHTML(t) {
+    const l = t.listing, out = [], skipped = list(l.skipped);
+    if (skipped.length) out.push(P.note(`<span title="${esc(U.skippedTip(l))}">${esc(plural(skipped.length, 'file'))} named for ${esc(t.key)} ${skipped.length === 1 ? 'is' : 'are'} not shown</span>`));
+    for (const u of list(l.unreadable)) { const at = u.indexOf(': '); out.push(P.note(`Cannot read ${esc(U.shortPath(at > 0 ? u.slice(0, at) : u))}${at > 0 ? ': ' + esc(u.slice(at + 2)) : ''}`)); }
+    if (l.more) out.push(P.note(`Showing the newest ${list(l.artifacts).length.toLocaleString()} captures`));
     const gone = goneOf(t), lost = mediaOf(t).filter(c => c.status !== 'resolved' && gone.has(c.media.name)).length;
-    if (gone.size) {
-      parts.push(`<button class="af-link af-warn" data-af="gone" title="${esc(`${[...gone.keys()].join(', ')}: their comments go with every round, outdated, until resolved`)}">`
-        + `${esc(plural(lost, 'comment'))} on ${esc(plural(gone.size, 'capture'))} no longer listed</button>`);
-    }
-    return parts.join(sep);
+    if (gone.size) out.push(P.note(`<span title="${esc(`${[...gone.keys()].join(', ')}: their comments go with every round, outdated, until resolved`)}">${esc(plural(lost, 'comment'))} on ${esc(plural(gone.size, 'capture'))} no longer listed</span>`, P.btn('Show', { quiet: true, data: { af: 'gone' } })));
+    return out.join('');
   }
 
-  // showGone shows the gallery's section of the captures gone from the folders, its first one picked.
+  // showGone shows the captures gone from the folders in the list, the first one picked.
   function showGone(t) {
     const first = [...goneOf(t).keys()].sort()[0];
     if (!first) return;
+    t.only = '';
     if (viewOf(t) !== 'gallery') setView(t, 'gallery');
     if (!t.gallery || !t.gallery.order.includes(first)) setFilters(t, U.DEFAULT_FILTERS);
     select(t, first, { focus: true });
   }
 
-  // ---- the gallery
+  // ---- Criteria: a row per criterion, opening in place on its evidence and the captures that prove it
 
-  function galleryShell() {
-    return `<div class="af-bar">
-      <button class="af-menu" data-af="round" title="Which QA round's captures to show" aria-haspopup="menu">Round <b></b><span class="chev-d"></span></button>
-      <span class="af-seg af-phase" role="group" aria-label="Phase"></span>
-      <label class="af-check" title="Only the captures with open comments"><input type="checkbox" data-af="comments">With comments <span class="af-n"></span></label>
-      <span class="af-search">${ICON.search}<input type="search" data-af="text" placeholder="Filter by state" aria-label="Filter by state or file name" spellcheck="false" autocomplete="off"><kbd>/</kbd></span>
-    </div><div class="af-note"></div><div class="af-body" tabindex="-1"></div>`;
+  function drawCriteria(t) {
+    const m = modelOf(t), body = $('.af-body', pane), rows = critRows(t), counts = countsOf(t), top = body.scrollTop;
+    ensureGallery(t);
+    if (!rows.length) {
+      body.innerHTML = P.empty({ title: 'No criteria yet', rows: [{ icon: 'bot', text: 'The QA report lists each criterion with its verdict' }, { icon: 'image', text: 'Captures shows what was taken so far' }, { key: ']', text: 'Next tab' }] });
+      return;
+    }
+    if (t.crit && !rows.some(r => r.id === t.crit)) t.crit = '';
+    const beside = evOn(t), picked = beside ? t.crit || rows[0].id : '';
+    const cited = new Set(rows.flatMap(r => r.captures));
+    // the Ticket's criteria first, under the ids it shows them by, then the gate items, each under a
+    // head of its own while there are gate items
+    const sp = splitOf(t), ids = sp.known ? sp.criteria.map(r => r.shown) : [];
+    const rowHTML = r => {
+      const open = !beside && t.crit === r.id, cm = r.captures.reduce((s, n) => s + ((counts.get(n) || {}).open || 0), 0), word = wordOf(r);
+      const ev = word && r.state !== 'unverified' ? esc(word) : `${word ? esc(word) : ''}${P.cmt(cm)}${P.count('image', r.captures.length)}`;
+      const shots = r.captures.slice(0, 4).map(n => { const a = m.byName.get(n), ph = PHASE_TAG[U.parseName(n, t.key).phase] || ''; return `<button class="qa-shot" data-af-open="${esc(n)}" title="Open ${esc(n)}" aria-label="Open ${esc(n)}">${thumbHTML(a)}${ph ? `<span class="lbl">${ph}</span>` : ''}</button>`; }).join('');
+      const first = r.captures[0], detail = `${r.evidence ? `<p>${esc(r.evidence)}</p>` : ''}${shots ? `<div class="qa-shots">${shots}</div>` : ''}`
+        + ((first && pairOf(t, first)) || r.captures.length > 4 || !first ? `<div class="tp-btns">${first && pairOf(t, first) ? P.btn('Compare', { key: 'C', data: { 'af-open': first, cmp: '1' }, tip: 'The before beside the after' }) : ''}`
+        + `${r.captures.length > 4 ? `<span class="pa-q">+${r.captures.length - 4} more in Captures</span>` : ''}${!first ? '<span class="pa-q">No capture cited</span>' : ''}</div>` : '');
+      const shown = r.shown || r.id, tp = typeof ticketpaneutil !== 'undefined' ? ticketpaneutil : null;
+      const own = tp ? tp.leadRef(r.title, [...ids, r.id, shown]).words : r.title, title = U.critTitle([own, r.named, r.evidence]);
+      return P.row({ id: r.id, st: CRIT_ST[r.state] || 'open', label: shown, html: title ? U.inlineCode(title, esc) : '<span class="pa-q">(no text)</span>', ev, evTone: { fail: 'fail', partial: 'fail', running: 'run' }[r.state] || '', open, detail: beside ? '' : detail, tip: shown !== r.id ? `${shown} · ${r.id} in this report` : `${r.id} · ${r.text || word || ''}`, cls: `af-critrow${picked === r.id ? ' qa-pick' : ''}` });
+    };
+    const html = sp.known && sp.checks.length
+      ? (sp.criteria.length ? P.sectionHead('Criteria', critCount({ ...sp, checks: [] })) + sp.criteria.map(rowHTML).join('') : '') + P.sectionHead('Checks', sp.checks.length) + sp.checks.map(rowHTML).join('')
+      : (sp.known ? sp.criteria : rows).map(rowHTML).join('');
+    drawEvidence(t, beside ? rows.find(r => r.id === picked) : null);
+    const sb = sandboxOf(t.key), waits = U.signInRows(rows);
+    const notes = (sb ? P.note(`<b>${esc(sb.title)}</b> ${esc(sb.status)}${sb.url ? ` · ${esc(sb.url.replace(/^https?:\/\//, ''))}` : ''}`, P.btn('Logins and builds', { quiet: true, data: { af: 'env' }, tip: 'The Env pane: its logins and builds' })) : '')
+      + (waits.length ? P.note(`<b>${esc(waits.map(r => r.id).join(', '))}</b> need${waits.length === 1 ? 's' : ''} a real sign-in on the dev env`, P.btn('Dev env queue', { quiet: true, data: { af: 'env' }, tip: 'The dev env queue and its wait' })) : '');
+    const rest = U.uncitedOf(t.gallery.order, cited, m.rounds.of, m.newest ? `qa-${m.newest.round}` : '').filter(n => m.byName.has(n));
+    const extra = rest.length ? P.sectionHead('Not cited by a criterion', rest.length) + rest.map(n => rowOf(t, { a: m.byName.get(n), name: n, p: U.parseName(n, t.key) }, counts)).join('') : '';
+    body.style.setProperty('--qa-idw', `${U.idWidth([...sp.criteria.map(r => r.shown || r.id), ...sp.checks.map(r => r.id)])}ch`);
+    body.innerHTML = `${warnHTML(t)}${html}${notes}${extra}`;
+    body.scrollTop = top;
+    select(t, t.sel, { scroll: false });
+    markShown(t);
   }
 
-  // syncBar shows the filters and the counts of the gallery g in the bar's controls, kept as they are
-  // so the filter field keeps its caret.
-  function syncBar(t, g) {
-    const f = t.filters, round = m => m.rounds.rounds.find(r => r.id === f.round), m = modelOf(t);
-    $('[data-af="round"] b', pane).textContent = f.round && round(m) ? round(m).label : 'All rounds';
-    $('.af-phase', pane).innerHTML = ['all', 'before', 'after', 'other'].map(p =>
-      `<button data-af-phase="${p}" aria-pressed="${f.phase === p}">${capital(p)} <span class="fn">${g.phases[p].toLocaleString()}</span></button>`).join('');
-    const box = $('[data-af="comments"]', pane);
-    box.checked = f.comments;
-    box.parentElement.querySelector('.af-n').textContent = g.commented.toLocaleString();
-    const field = $('[data-af="text"]', pane);
-    if (field.value !== f.text) field.value = f.text;
+  // drawEvidence is the column beside the list (evOn): the picked criterion whole, its verdict in
+  // the report's words and its evidence; null takes the column away.
+  function drawEvidence(t, r) {
+    const root = $('.qa', pane);
+    if (!root) return;
+    let col = $(':scope > .qa-ev', root);
+    root.classList.toggle('qa-evs', !!r);
+    if (!r) { if (col) col.remove(); return; }
+    if (!col) { col = document.createElement('div'); col.className = 'qa-ev'; col.setAttribute('aria-live', 'polite'); root.append(col); }
+    const word = r.text || wordOf(r) || 'not yet';
+    col.innerHTML = `<div class="qa-ev-h">${P.glyph(CRIT_ST[r.state] || 'open', '')}<b>${esc(r.id)}</b><span class="m">${esc(word)}</span></div><p class="qa-ev-t">${U.inlineCode(r.title, esc)}</p>`
+      + `${P.sectionHead('Evidence')}${r.evidence ? `<p class="qa-ev-p">${U.inlineCode(r.evidence, esc)}</p>` : '<p class="qa-ev-p pa-q">The report gives none for this criterion.</p>'}`
+      + `<div class="tp-btns">${P.btn('Show in Report', { quiet: true, data: { 'af-view': 'report' }, tip: 'The QA report this row is from' })}</div>`;
+  }
+
+  // openCrit opens a criterion's row in place, closing the one open; beside the list, its first
+  // capture shows, or with none to show its evidence does (the row picked, never unpicked).
+  function openCrit(t, id, { focus = true } = {}) {
+    t.crit = t.crit === id && !evOn(t) ? '' : id;
+    drawCriteria(t);
+    const row = t.crit && pane.querySelector(`.af-critrow[data-id="${CSS.escape(t.crit)}"]`), r = critRows(t).find(x => x.id === t.crit);
+    if (row && focus) { row.querySelector('.tp-cr').focus({ preventScroll: true }); row.scrollIntoView({ block: 'nearest' }); }
+    else if (focus) { const was = pane.querySelector(`.af-critrow[data-id="${CSS.escape(id)}"] .tp-cr`); if (was) was.focus({ preventScroll: true }); }
+    if (r && r.captures[0] && lb && splitOn(t)) lb.show(r.captures[0]);
+  }
+
+  // ---- Captures: one line per capture, or per state taken before and after
+
+  function galleryShell() {
+    return '<div class="qa-bar"></div><div class="tp-body af-body" tabindex="-1"></div>';
+  }
+
+  // chipOn is the filter chip in use: Pairs, Video, Commented, else All.
+  const chipOn = t => (t.only === 'video' ? 'video' : t.filters.phase === U.PAIRS ? 'pairs' : t.filters.comments ? 'commented' : 'all');
+
+  // syncBar draws the toolbar: the four filter chips with their counts, and the search field, kept
+  // while it has the keyboard so the caret stays.
+  function syncBar(t, g, all) {
+    const box = $('.qa-bar', pane), on = chipOn(t), field = box.querySelector('[data-pa="search-field"]');
+    const kinds = list(t.listing.artifacts).filter(a => a.kind !== KINDS.image).length, pairs = pairsOf({ gallery: all }).length;
+    const sig = JSON.stringify([on, all.order.length, pairs, kinds, all.commented, t.filters.round]);
+    if (field && document.activeElement === field) { box._sig = ''; return; }
+    if (box._sig === sig && field && field.value === t.filters.text) return;
+    box._sig = sig;
+    box.innerHTML = P.bar({ attr: 'data-af-fc', search: { placeholder: 'Filter by state', label: 'Filter by state or file name', value: t.filters.text },
+      chips: [{ id: 'all', label: 'All', count: all.order.length, on: on === 'all' }, { id: 'pairs', label: 'Pairs', count: pairs, on: on === 'pairs', tip: 'Only the states captured before and after' },
+        { id: 'video', label: 'Video', count: kinds, on: on === 'video', tip: 'Only the recordings' }, { id: 'commented', label: 'Commented', count: all.commented, on: on === 'commented', tip: 'Only the captures with open comments' }] });
+  }
+
+  function setChip(t, id) {
+    t.only = id === 'video' ? 'video' : '';
+    setFilters(t, { phase: id === 'pairs' ? U.PAIRS : 'all', comments: id === 'commented' });
   }
 
   function setFilters(t, patch) {
     t.filters = U.cleanFilters({ ...t.filters, ...patch });
     session.set('af.filters.' + t.key, t.filters);
-    drawGallery(t, { top: true });
+    if (viewOf(t) === 'gallery') drawGallery(t, { top: true }); else { t.gallery = null; setView(t, 'gallery'); }
   }
 
   const sizeOf = a => natural.get(a.url) || (a.width && a.height ? { w: a.width, h: a.height } : null);
-  const gridRatio = a => { const s = sizeOf(a); return Math.min(GRID_RATIO[1], Math.max(GRID_RATIO[0], s ? s.w / s.h : 16 / 10)); };
-
-  // drawContext is what a draw of the gallery reads once for all its tiles: the ticket and its model,
-  // the open comments' counts and pins by capture, the captures gone that comments are on, and the
-  // room a pair's frame has (half of the row beside the state's cell) and a grid's frames' height,
-  // which the tab's width sets (artifacts.css).
-  function drawContext(t, body) {
-    const css = getComputedStyle(body), w = body.clientWidth - 24 || (CB.rp ? CB.rp.width() - 24 : 600), narrow = w < 560;
-    const pins = new Map();
-    for (const c of mediaOf(t)) if (!pins.has(c.media.name)) pins.set(c.media.name, U.pinsOf(mediaOf(t), c.media.name));
-    return { t, m: modelOf(t), counts: countsOf(t), pins, gone: goneOf(t), width: w,
-      pair: { w: Math.max(80, ((narrow ? w : w - PAIR_META - 12) - 12) / 2), h: parseFloat(css.getPropertyValue('--af-h')) || 280 },
-      gridH: parseFloat(css.getPropertyValue('--af-g')) || 210 };
-  }
-
-  // goneWords says where a capture gone was: "Gone from /tmp" (U.goneFrom).
-  const goneWords = a => U.goneFrom(a.path);
-
-  // countOf is a capture's comments as its badge counts them: those open, or for a capture gone every
-  // one not resolved, outdated as they are.
-  function countOf(ctx, a) {
-    if (!a.gone) return ctx.counts.get(a.name);
-    const pins = list(ctx.pins.get(a.name));
-    return { open: pins.length, drafts: pins.filter(p => p.st === 'draft').length };
-  }
-
-  // roomOf is the room a capture's frame has: a pair's, or a grid tile's height times its shape.
-  const roomOf = (ctx, a, grid) => (grid ? { w: ctx.gridH * gridRatio(a), h: ctx.gridH } : ctx.pair);
-
   // thumbOf is the address a capture's tile loads: its thumbnail at the smallest edge covering the
   // box it shows in (room) on this screen, the capture itself where the server makes none.
   function thumbOf(a, room) {
@@ -444,173 +580,117 @@
 
   const PHASE_TAG = { before: 'Before', after: 'After' };
 
-  // tileHTML is a capture's tile: its frame (the image contained, sized from the listing before it
-  // loads), its tag, comment badge and play badge, then its caption and note. A tile is kept across
-  // redraws while its data-sig stays the same.
-  function tileHTML(ctx, it, { section, grid = false, tag = true, caption = '' }) {
-    const a = it.a, p = it.p, s = sizeOf(a) || { w: 16, h: 10 }, c = countOf(ctx, a), room = roomOf(ctx, a, grid), note = a.gone ? goneWords(a) : ctx.m.notes.get(a.name) || '';
-    const tagText = !tag ? '' : PHASE_TAG[p.phase] || p.lead || '';
-    const round = it.round !== section ? it.roundLabel : '';
-    const words = [PHASE_TAG[p.phase] || capital(p.lead || 'other'), p.label || a.name, it.roundLabel, a.gone ? goneWords(a) : '', c && c.open ? commentWords(c) : ''].filter(Boolean).join(', ');
-    const inner = `<div class="af-frame"><div class="af-fit" style="--af-iw:${s.w};--af-ih:${s.h}">${mediaHTML(a, thumbOf(a, room))}${dotsHTML(ctx.pins.get(a.name))}</div>`
-      + `${tagText ? `<span class="af-tag">${esc(tagText)}</span>` : ''}${badgeHTML(c)}`
-      + `${a.kind !== KINDS.image ? `<span class="af-play">${ICON.play}</span>` : ''}</div>`
-      + `<div class="af-cap"><span class="nm" title="${esc(a.name)}">${esc(caption || p.label || a.name)}</span>${round ? `<span class="rd">${esc(round)}</span>` : ''}</div>`
-      + (note ? `<div class="af-capnote${a.gone ? ' af-warn' : ''}">${esc(note)}</div>` : '');
-    const flex = grid ? ` style="flex:${gridRatio(a)} 1 ${Math.round(room.w)}px"` : '';
-    return `<div class="af-tile" role="button" tabindex="-1" data-name="${esc(a.name)}" data-kind="${esc(a.kind)}" data-sig="${hash(inner + flex)}" aria-label="${esc(words)}"${flex}>${inner}</div>`;
+  // thumbHTML is a capture shown small, at its own shape: its thumbnail, a video at its first frame.
+  function thumbHTML(a) {
+    const s = sizeOf(a) || { w: 16, h: 10 };
+    return `<span class="pa-th" data-kind="${esc(a.kind)}" style="--pa-w:${s.w};--pa-h:${s.h}">${mediaHTML(a, thumbOf(a, { w: 104, h: 76 }))}</span>`;
   }
 
-  function citesHTML(cites) {
-    return cites.length ? `<span class="af-cites">${cites.map(c => `<span class="af-cite" data-v="${esc(c.verdict)}" title="${esc(`${c.id}: ${c.verdict}`)}">${VICON[c.verdict] || ''}${esc(c.id)}</span>`).join('')}</span>` : '';
+  const ridsHTML = cites => (list(cites).length ? `<span class="pa-rid">${esc(cites.map(c => c.id).join(' '))}</span>` : '');
+  const KIND_WORD = { video: 'Video', animation: 'GIF' };
+
+  // rowOf is a capture's line: its thumb, its state's name, then its kind, phase and the criteria
+  // citing it; pairHTML a state's line, its before beside its after.
+  function rowOf(t, it, counts, section = '') {
+    const a = it.a, p = it.p, m = modelOf(t), c = a.gone ? { open: U.pinsOf(mediaOf(t), a.name).length } : counts.get(a.name);
+    const meta = [KIND_WORD[a.kind], PHASE_TAG[p.phase] || capital(p.lead || ''), it.roundLabel && it.round !== section ? it.roundLabel : '', a.gone ? goneWords(a) : ''].filter(Boolean).map(esc).join(' · ');
+    return P.mediaRow({ thumbs: thumbHTML(a), one: true, name: p.label || a.name, meta: `<span>${meta || esc(U.typeLabel(p.ext))}</span>${ridsHTML(m.cites.get(a.name))}`, comments: c && c.open, sel: t.sel === a.name,
+      data: { name: a.name, kind: a.kind }, cls: 'af-tile', tip: a.name });
   }
 
-  // pairHTML is a pair row: the state's cell (its label, variant, the after's type and size, the
-  // criteria citing either capture, the comments, Compare), its before and its after.
-  function pairHTML(ctx, row, section) {
-    const a = row.after.a, s = sizeOf(a), open = [row.before, row.after].map(x => ctx.counts.get(x.name) || { open: 0, drafts: 0 });
-    const n = { open: open[0].open + open[1].open, drafts: open[0].drafts + open[1].drafts };
-    const cm = n.open ? `<span class="af-cm-n${n.drafts ? ' draft' : ''}">${ICON.talk}${esc(commentWords(n))}</span>` : '';
-    const meta = `<div class="af-meta"><span class="af-state">${esc(row.state || a.name)}</span>`
-      + `<span class="af-sub">${row.variant ? `<span class="af-chip">${esc(row.variant)}</span>` : ''}<span class="af-chip">${esc(U.typeLabel(row.after.p.ext))}</span>${s ? `${s.w}×${s.h}` : ''}</span>`
-      + `${citesHTML(row.cites)}${cm}<button class="tbtn" data-af="compare" data-name="${esc(a.name)}" title="Compare the before and the after (C)">${ICON.compare}Compare</button></div>`;
-    return `<div class="af-pair" data-pair="${esc(row.after.name)}">${meta}${tileHTML(ctx, row.before, { section, caption: row.before.name })}${tileHTML(ctx, row.after, { section, caption: row.after.name })}</div>`;
+  function pairHTML(t, row, counts) {
+    const n = [row.before, row.after].reduce((s, x) => s + ((counts.get(x.name) || {}).open || 0), 0);
+    return P.mediaRow({ thumbs: thumbHTML(row.before.a) + thumbHTML(row.after.a), name: row.state || row.after.name, meta: `<span>Before and after${row.variant ? ` · ${esc(row.variant)}` : ''}</span>${ridsHTML(row.cites)}`, comments: n,
+      sel: t.sel === row.after.name || t.sel === row.before.name, data: { name: row.after.name, mate: row.before.name, kind: row.after.a.kind, pair: '1' }, cls: 'af-tile af-pair', tip: `${row.before.name}\n${row.after.name}` });
   }
 
-  // sectionHTML is a round's section: its sticky head, then its groups; the tiles of a group of a lead
-  // word carry no tag, which the group names, nor those of After only and Before only.
-  function sectionHTML(ctx, s) {
-    const r = s.round, groups = s.groups.map(g => {
-      const count = g.rows ? plural(g.rows.length, 'state') : g.items.length.toLocaleString();
-      const head = `<div class="af-group">${esc(g.label)} <span class="af-n">${esc(count)}</span>${g.note ? `<span class="af-warn">${esc(g.note)}</span>` : ''}</div>`;
-      if (g.rows) return head + `<div class="af-pairs"><div class="af-cols"><span></span><span>Before</span><span>After</span></div>${g.rows.map(row => pairHTML(ctx, row, r.id)).join('')}</div>`;
-      const tagged = g.kind === U.OTHER && g.label === 'Other' || g.kind === U.GONE;
-      return head + `<div class="af-grid">${g.items.map(it => tileHTML(ctx, it, { section: r.id, grid: true, tag: tagged })).join('')}</div>`;
-    }).join('');
-    return `<section class="af-sec" data-round="${esc(r.id)}"><div class="af-sec-head"><span class="af-sec-title">${esc(r.label)}</span>`
-      + `<span class="af-sec-sub"${r.at ? ` title="${esc(fullTime(r.at))}"` : ''}>${esc(r.sub)}</span><span class="af-sec-n">${esc(plural(s.n, 'capture'))}</span></div>${groups}</section>`;
+  function sectionHTML(t, s, counts) {
+    const r = s.round;
+    return `<section class="af-sec" data-round="${esc(r.id)}">${P.sectionHead(r.label, s.n, r.sub ? `<span class="tp-link" title="${esc([r.sub, r.at ? fullTime(r.at) : ''].filter(Boolean).join(' · '))}">${esc(r.sub)}</span>` : '')}`
+      + s.groups.map(g => (g.rows ? g.rows.map(row => pairHTML(t, row, counts)).join('') : g.items.map(it => rowOf(t, it, counts, r.id)).join(''))).join('') + '</section>';
   }
 
   function emptyGalleryHTML(t, g) {
     if (!list(t.listing.artifacts).length) {
-      return `<div class="af-empty"><b>No captures for ${esc(t.key)} yet.</b><br>The ticket session saves them as <code>${esc(U.shortPath(U.savedIn(t.listing)))}/${esc(t.key.toLowerCase())}_before_&lt;state&gt;.png</code> and <code>…_after_&lt;state&gt;.png</code>; its ${modelOf(t).newest ? 'QA report' : 'hand-off'} shows in the Report.</div>`;
+      return P.empty({ title: 'No captures yet', rows: [{ icon: 'image', text: 'Captures land here as they are taken' }, { icon: 'bot', text: `The ${modelOf(t).newest ? 'QA report' : 'hand-off'} shows in Report` }],
+        foot: `The ticket session saves them in ${U.shortPath(U.savedIn(t.listing))} as ${t.key.toLowerCase()}_before_<state>.png and …_after_<state>.png.` });
     }
-    return `<div class="af-empty">No captures match these filters${g.why ? `: ${esc(g.why)}` : ''}.<br><button class="tbtn" data-af="clear">Clear Filters</button></div>`;
+    return P.empty({ title: 'No captures match', rows: [{ icon: 'filter', text: t.only === 'video' ? 'No recording among these captures' : g.why || 'Nothing matches these filters' }], action: P.btn('Clear filters', { key: 'Esc', data: { af: 'clear' } }) });
   }
 
-  // gallerySig is what a draw of the gallery depends on: the listing, the comments on its captures,
-  // the filters, and the room its tiles have on this screen.
-  const gallerySig = (t, ctx) => JSON.stringify([t.seq, mediaOf(t).map(c => [c.id, c.status, c.round, c.created, c.media.x, c.media.y, c.media.w, c.media.h, c.media.annotatedUrl]),
-    t.filters, Math.round(ctx.width), ctx.pair.h, ctx.gridH, devicePixelRatio]);
+  // onlyKinds keeps the recordings of a gallery (the Video chip), its order with them.
+  function onlyKinds(g) {
+    const keep = it => it.a.kind !== KINDS.image;
+    const sections = g.sections.map(s => { const groups = s.groups.map(x => (x.rows ? { ...x, rows: x.rows.filter(r => keep(r.after) || keep(r.before)) } : { ...x, items: x.items.filter(keep) })).filter(x => (x.rows || x.items).length);
+      return { ...s, groups, n: groups.reduce((n, x) => n + (x.rows ? x.rows.length * 2 : x.items.length), 0) }; }).filter(s => s.groups.length);
+    const names = new Set(sections.flatMap(s => s.groups.flatMap(x => (x.rows ? x.rows.flatMap(r => [r.before.name, r.after.name]) : x.items.map(it => it.name)))));
+    return { ...g, sections, order: g.order.filter(n => names.has(n)) };
+  }
 
-  // drawGallery draws the gallery of the filters (artifactsutil.galleryOf), keeping the tiles that did
-  // not change, so that nothing flashes, the capture at the top of the view where it was, and the
-  // selection by name; a filter of a round no longer there is dropped first. A draw of what is drawn
-  // already changes nothing but the bar and the note; top scrolls to the top.
+  const galleryArgs = (t, filters) => ({ rounds: modelOf(t).rounds, filters, counts: countsOf(t), cites: modelOf(t).cites, gone: [...goneOf(t).values()] });
+  // ensureGallery is the gallery of the filters, which the viewer steps through, made when no list of
+  // captures was drawn yet.
+  function ensureGallery(t) {
+    if (!t.gallery) { const g = U.galleryOf(t.listing, galleryArgs(t, t.filters)); t.gallery = t.only === 'video' ? onlyKinds(g) : g; }
+    return t.gallery;
+  }
+
+  // drawGallery draws the captures of the filters (artifactsutil.galleryOf) as lines by QA run, the
+  // list scrolled where it was and the selection kept by name; a filter of a round no longer there is
+  // dropped first; top scrolls to the top.
   function drawGallery(t, { top = false } = {}) {
-    const m = modelOf(t), body = $('.af-body', pane), ctx = drawContext(t, body);
+    const m = modelOf(t), body = $('.af-body', pane), counts = countsOf(t);
     const filters = U.cleanFilters(t.filters, m.rounds.rounds.map(r => r.id));
     if (filters.round !== t.filters.round) { t.filters = filters; session.set('af.filters.' + t.key, filters); }
-    const g = t.gallery = U.galleryOf(t.listing, { rounds: m.rounds, filters: t.filters, counts: ctx.counts, cites: m.cites, gone: [...ctx.gone.values()] });
-    syncBar(t, g);
-    $('.af-note', pane).innerHTML = noteHTML(t, m);
-    const sig = gallerySig(t, ctx);
-    if (!top && body._sig === sig) return;
-    body._sig = sig;
-    const mark = top ? null : scrollMark(body), focused = body.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.name : '';
-    const sizes = new Map([...body.querySelectorAll('.af-sec')].map(sec => [sec.dataset.round, sec.offsetHeight]));
-    const old = new Map();
-    for (const el of body.querySelectorAll('.af-tile[data-name]')) old.set(`${el.dataset.name}\n${el.dataset.sig}`, el);
-    body.innerHTML = g.sections.length ? g.sections.map(s => sectionHTML(ctx, s)).join('') : emptyGalleryHTML(t, g);
-    for (const el of body.querySelectorAll('.af-tile[data-name]')) {
-      const k = `${el.dataset.name}\n${el.dataset.sig}`, was = old.get(k);
-      if (was) { el.replaceWith(was); old.delete(k); }
+    const base = U.galleryOf(t.listing, galleryArgs(t, t.filters)), g = t.gallery = t.only === 'video' ? onlyKinds(base) : base;
+    syncBar(t, g, U.galleryOf(t.listing, galleryArgs(t, { ...U.DEFAULT_FILTERS, round: t.filters.round })));
+    const html = warnHTML(t) + (g.sections.length ? g.sections.map(s => sectionHTML(t, s, counts)).join('') : emptyGalleryHTML(t, g));
+    const sig = hash(html), focused = body.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.name : '';
+    if (top || body._sig !== sig) {
+      // a run picked anew fades the captures in; captures arriving in the same run come in, the
+      // others moving to make room; the body's first draw does neither
+      const scroll = top ? 0 : body.scrollTop, drawn = body._sig !== undefined, draw = () => { body.innerHTML = html; body.scrollTop = scroll; };
+      body._sig = sig;
+      if (drawn && top) { draw(); CB.motion.enter(body, { dy: 0, grow: false }); }
+      else if (drawn) CB.motion.move(body, draw, el => el.dataset.name || '', { selector: '.af-tile[data-name]' });
+      else { draw(); body.setAttribute('data-mo', ''); }
     }
-    // a section out of view keeps the size it had until it shows, so the sections above the mark take
-    // the room they took
-    for (const sec of body.querySelectorAll('.af-sec')) if (sizes.get(sec.dataset.round)) sec.style.containIntrinsicSize = `auto ${sizes.get(sec.dataset.round)}px`;
-    restoreScroll(body, mark);
     select(t, t.sel && g.order.includes(t.sel) ? t.sel : '', { focus: !!focused, scroll: false });
   }
 
-  // scrollMark is where the gallery is scrolled to, which a draw puts back: the first tile in view (of
-  // those of its name, the nth) and how far below the top it sits, else the section in view. A
-  // section out of view (content-visibility) is unsized once drawn anew, so scrollTop alone would land
-  // elsewhere.
-  function scrollMark(body) {
-    const top = body.getBoundingClientRect().top;
-    for (const sec of body.querySelectorAll('.af-sec')) {
-      const r = sec.getBoundingClientRect();
-      if (r.bottom <= top) continue;
-      const tile = [...sec.querySelectorAll('.af-tile[data-name]')].find(el => el.getBoundingClientRect().bottom > top);
-      if (!tile) return { scroll: body.scrollTop, round: sec.dataset.round, at: r.top - top };
-      const same = [...body.querySelectorAll(`.af-tile[data-name="${CSS.escape(tile.dataset.name)}"]`)];
-      return { scroll: body.scrollTop, name: tile.dataset.name, nth: same.indexOf(tile), at: tile.getBoundingClientRect().top - top };
-    }
-    return { scroll: body.scrollTop };
-  }
+  // rowsOf are the lines of captures drawn; lineOf the one a capture is on (a pair's holds both).
+  const rowsOf = () => [...pane.querySelectorAll('.af-body .af-tile')];
+  const lineOf = name => rowsOf().find(el => el.dataset.name === name || el.dataset.mate === name) || null;
 
-  // restoreScroll scrolls the gallery to a mark: its tile, else its section, where it was in view,
-  // else to the same scrollTop; to the top without one.
-  function restoreScroll(body, mark) {
-    body.scrollTop = mark ? mark.scroll : 0;
-    if (!mark || !(mark.name || mark.round)) return;
-    const el = mark.name ? body.querySelectorAll(`.af-tile[data-name="${CSS.escape(mark.name)}"]`)[mark.nth] || body.querySelector(`.af-tile[data-name="${CSS.escape(mark.name)}"]`)
-      : body.querySelector(`.af-sec[data-round="${CSS.escape(mark.round)}"]`);
-    if (el) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - mark.at;
-  }
-
-  // select makes a capture the gallery's selection: its tiles ringed, the one the keyboard reaches.
-  function select(t, name, { focus = false, scroll = true } = {}) {
+  // select makes a capture the list's selection: its line picked, the one the keyboard reaches; with
+  // a capture showing beside the list, that capture shows.
+  function select(t, name, { focus = false, scroll = true, show = false } = {}) {
     t.sel = name;
-    const tiles = [...pane.querySelectorAll('.af-body .af-tile')];
-    let first = null;
-    for (const el of tiles) {
-      const on = !!name && el.dataset.name === name;
-      el.classList.toggle('sel', on);
-      el.tabIndex = on && !first ? 0 : -1;
-      if (on && !first) first = el;
-    }
-    if (!first && tiles[0]) tiles[0].tabIndex = 0;
+    const rows = rowsOf(), first = name ? lineOf(name) : null;
+    for (const el of rows) { el.classList.toggle('sel', el === first); el.tabIndex = el === first ? 0 : -1; }
+    if (!first && rows[0]) rows[0].tabIndex = 0;
     if (first && scroll) reveal(first, $('.af-body', pane));
     if (first && focus) first.focus({ preventScroll: true });
+    if (show && name && lb && lb.name !== name && splitOn(t)) lb.show(name);
   }
 
-  // step moves the selection: by the gallery's order (dir), or to the tile above or below on screen.
+  // markShown marks, in Criteria, the criterion whose capture shows beside the list (fill + hairline,
+  // pa-picked): the one open if it cites it, else the first that does. Captures marks its own line (select).
+  function markShown(t) {
+    for (const el of pane.querySelectorAll('.af-critrow.pa-picked')) el.classList.remove('pa-picked');
+    if (!lb || lb.t !== t || !splitOn(t) || viewOf(t) !== 'criteria') return;
+    const rows = critRows(t), r = rows.find(x => x.id === t.crit && x.captures.includes(lb.name)) || rows.find(x => x.captures.includes(lb.name));
+    const el = r && pane.querySelector(`.af-critrow[data-id="${CSS.escape(r.id)}"]`);
+    if (el) el.classList.add('pa-picked');
+  }
+
+  // step moves the selection over the lines: the next, the previous, the first, the last, a page.
   function step(t, how) {
-    const order = t.gallery ? t.gallery.order : [], at = order.indexOf(t.sel), body = $('.af-body', pane);
-    if (!order.length) return;
-    if (how === 'first' || how === 'last') { select(t, order[how === 'first' ? 0 : order.length - 1], { focus: true }); return; }
-    if (how === 'prev' || how === 'next') { select(t, order[at < 0 ? 0 : Math.max(0, Math.min(order.length - 1, at + (how === 'next' ? 1 : -1)))], { focus: true }); return; }
-    const cur = pane.querySelector('.af-body .af-tile.sel') || pane.querySelector('.af-body .af-tile');
-    if (!cur) return;
-    if (how === 'pageUp' || how === 'pageDown') {
-      body.scrollTop += (how === 'pageDown' ? 1 : -1) * body.clientHeight;
-      const top = body.getBoundingClientRect().top;
-      const firstShown = [...body.querySelectorAll('.af-tile')].find(el => el.getBoundingClientRect().bottom > top + 40);
-      if (firstShown) select(t, firstShown.dataset.name, { focus: true, scroll: false });
-      return;
-    }
-    const r = cur.getBoundingClientRect(), down = how === 'down', cx = r.left + r.width / 2;
-    let best = null, bestScore = Infinity;
-    for (const el of body.querySelectorAll('.af-tile')) {
-      const q = el.getBoundingClientRect(), dy = down ? q.top - r.bottom : r.top - q.bottom;
-      if (dy < -4) continue;
-      const score = dy * 4 + Math.abs(q.left + q.width / 2 - cx);
-      if (score < bestScore) { best = el; bestScore = score; }
-    }
-    if (best) select(t, best.dataset.name, { focus: true });
-  }
-
-  // stepRound selects the first capture of the round before or after the selection's.
-  function stepRound(t, dir) {
-    const secs = [...pane.querySelectorAll('.af-body .af-sec')];
-    const cur = pane.querySelector('.af-body .af-tile.sel'), at = cur ? secs.indexOf(cur.closest('.af-sec')) : -1;
-    const to = secs[Math.max(0, Math.min(secs.length - 1, at + dir))];
-    const tile = to && to.querySelector('.af-tile');
-    if (!tile) return;
-    $('.af-body', pane).scrollTop += to.getBoundingClientRect().top - $('.af-body', pane).getBoundingClientRect().top;
-    select(t, tile.dataset.name, { focus: true, scroll: false });
+    const rows = rowsOf(), body = $('.af-body', pane), cur = rows.findIndex(el => el.classList.contains('sel'));
+    if (!rows.length) return;
+    const page = Math.max(1, Math.floor(body.clientHeight / 48) - 1);
+    const at = how === 'pageDown' ? Math.min(rows.length - 1, Math.max(0, cur) + page) : how === 'pageUp' ? Math.max(0, cur - page) : P.move(rows.length, cur, { up: 'prev', down: 'next' }[how] || how);
+    select(t, rows[at].dataset.name, { focus: true, show: true });
   }
 
   // pairOf is the before and the after a capture compares as: the gallery's pair row holding it.
@@ -633,7 +713,7 @@
   // ---- the Report
 
   function reportShell() {
-    return '<div class="af-src"></div><div class="af-note"></div><div class="af-report" tabindex="-1"></div>';
+    return '<div class="qa-sum"></div><div class="af-src"></div><div class="af-report" tabindex="-1"></div>';
   }
 
   // docOf is the report the Report shows: the one picked while its file is listed, else the one a box
@@ -648,9 +728,21 @@
   const reportDocs = m => [...m.reports.map(r => ({ name: r.name, role: 'qa', run: r.round, label: r.label })),
     ...(m.handoff ? [{ name: m.handoff.name, role: 'handoff', run: 0, label: 'the hand-off' }] : [])];
 
+  // sumHTML is the Report's lead rows: who ran it, when and for how long, and where. The verdict and
+  // the tally are the head's, said once (Rule 0.8).
+  function sumHTML(t, m, doc) {
+    if (!doc) return '';
+    const st = U.qaStageOf(t.listing), q = doc.kind === 'qa' ? doc.q : null;
+    const worker = q && q.worker ? P.kv('Worker', `<span title="${esc(q.worker)}">${U.independentOf(q) ? 'independent · wrote none of the code' : esc(q.worker)}</span>`) : '';
+    const ms = q ? U.tookMs(q.started, q.finished) : -1, took = ms < 0 ? '' : `took ${P.took(ms) || 'under a minute'}`;
+    const ran = P.kv('Ran', `<span title="${esc(P.whenTip(doc.modified))}">${esc(P.when(doc.modified))}${took ? ` · ${esc(took)}` : ''}</span>`);
+    const env = st.env && doc.kind === 'qa' && m.newest && doc.name === m.newest.name ? P.kv('Env', `<span title="${esc(st.env)}">${esc(st.env)}</span>`) : '';
+    return worker + ran + env;
+  }
+
   function drawReport(t) {
     const m = modelOf(t), doc = docOf(t, m), body = $('.af-report', pane);
-    $('.af-note', pane).innerHTML = noteHTML(t, m);
+    $('.qa-sum', pane).innerHTML = sumHTML(t, m, doc);
     if (!doc) {
       $('.af-src', pane).innerHTML = '';
       const docs = esc(wbprofile.get().spaceDocsFolder);
@@ -809,7 +901,7 @@
     const used = new Set(), plain = doc.kind === 'qa' && !doc.q.ok;
     if (doc.kind === 'qa' && doc.q.ok) qaHead(node, t, doc);
     if (doc.kind === 'handoff') orderSections(node);
-    if (!plain) stats(node, m, doc);
+    if (!plain) noCriteria(node, m, doc);
     if (!plain) for (const table of node.querySelectorAll('table')) criteriaRows(table, t, m, used);
     for (const l of node.querySelectorAll('ul, ol')) {
       const items = [...l.children], named = items.filter(li => list(refs.get(li)).length === 1);
@@ -824,9 +916,93 @@
       else if (el.tagName === 'LI') el.insertAdjacentHTML('beforeend', stripHTML(t, names));
       else el.insertAdjacentHTML('afterend', stripHTML(t, names));
     }
+    foldSections(node, t, doc);
     if (typeof renderMermaid === 'function') renderMermaid(node);
     if (typeof colorFences === 'function') colorFences(node);
-    requestAnimationFrame(() => { for (const e of node.querySelectorAll('.af-crit .e')) if (e.scrollHeight > e.clientHeight + 1) e.insertAdjacentHTML('afterend', '<button class="more" data-af="more-ev" data-derived>more</button>'); });
+    requestAnimationFrame(() => moreEvidence(node));
+  }
+
+  // moreEvidence gives a criterion's evidence clamped to two lines its "more", once it is laid out
+  // (a fold opened lays its rows out).
+  function moreEvidence(node) {
+    for (const e of node.querySelectorAll('.af-crit .e:not(.open)')) {
+      if (e.scrollHeight > e.clientHeight + 1 && !(e.nextElementSibling && e.nextElementSibling.matches('.more'))) e.insertAdjacentHTML('afterend', '<button class="more" data-af="more-ev" data-derived>more</button>');
+    }
+  }
+
+  // ---- the Report as fold lines (D39): a line per section of the document, its content under it
+
+  // foldsOf is what the reader folded of a report by hand: section key → open.
+  function foldsOf(t, name) {
+    if (!t.folds) t.folds = new Map();
+    if (!t.folds.has(name)) t.folds.set(name, new Map());
+    return t.folds.get(name);
+  }
+
+  // foldSections puts each ## section of the report drawn under a fold line: the section's title, a
+  // dim line of what it holds (artifactsutil.foldMeta), and its blocks under it, their source lines
+  // kept, so the comments on the report anchor in them as before; the line itself is Workbench's
+  // (derived), and the heading it repeats stays in the document, not shown. Open as it first shows:
+  // the first section that says something and any with a failure or a finding (foldsOpen), then as
+  // the reader left them. What comes before the first ## (the title, the head line) stays on top.
+  function foldSections(node, t, doc) {
+    const heads = [...node.children].filter(el => el.tagName === 'H2');
+    if (!heads.length) return;
+    const seen = new Set(), by = foldsOf(t, doc.name);
+    const secs = heads.map(h => {
+      const els = [];
+      for (let n = h.nextElementSibling; n && n.tagName !== 'H2'; n = n.nextElementSibling) els.push(n);
+      const own = el => { const c = el.cloneNode(true); for (const x of c.querySelectorAll('[data-derived]')) x.remove(); return c.textContent; };
+      const title = own(h).trim(), text = els.filter(el => !el.matches('[data-derived]')).map(own).join(' ');
+      let key = U.foldKey(title);
+      while (seen.has(key)) key += '-2';
+      seen.add(key);
+      const q = (sel, map = x => x) => els.flatMap(el => [...(el.matches(sel) ? [el] : []), ...el.querySelectorAll(sel)]).map(map);
+      const criteria = q('.af-crit', r => (r.querySelector('.vchip') || { dataset: {} }).dataset.v || '');
+      const rows = q('tbody tr').length + q('.af-build > div').length, items = q('li').length, captures = q('.af-fig[data-name]').length;
+      const findings = /^findings$/i.test(title) ? (doc.kind === 'qa' && doc.q.findings ? doc.q.findings.rows.length : rows) : 0;
+      return { h, els, title, key, criteria, rows, items, captures, text, empty: !text.trim() && !captures, fails: criteria.filter(v => v === 'fail' || v === 'partial').length, findings };
+    });
+    const dflt = new Set(U.foldsOpen(secs));
+    for (const sec of secs) {
+      const d = document.createElement('details'), sum = document.createElement('summary'), body = document.createElement('div');
+      d.className = 'tp-fold pa-fold qa-rf';
+      d.dataset.fold = sec.key;
+      d.open = by.has(sec.key) ? by.get(sec.key) : dflt.has(sec.key);
+      sum.dataset.derived = '';
+      sum.innerHTML = `${P.ic('chevr', 13, 'tp-ic')}<b>${esc(sec.title)}</b><span class="m">${esc(U.foldMeta(sec))}</span><span class="qa-rfc"></span>`;
+      body.className = 'qa-rfb';
+      sec.h.before(d);
+      body.append(sec.h, ...sec.els);
+      d.append(sum, body);
+    }
+  }
+
+  // foldCounts shows on each fold line the comments its section holds, so a folded one says so.
+  function foldCounts(body) {
+    for (const d of body.querySelectorAll('.qa-rf[data-fold]')) {
+      const at = d.querySelector(':scope > summary .qa-rfc');
+      if (at) at.innerHTML = P.cmt(d.querySelectorAll('.dc-thread .cb-cm[data-id]').length || '');
+    }
+  }
+
+  // reportFoot is what ends the Report: "Comments on the report", a fold of this report's comments
+  // as rows that go to their passage (opening its fold), then Open in editor and Copy path.
+  const FOOT_WORDS = 90;
+  function reportFoot(t) {
+    const body = $('.af-report', pane), m = t.listing ? modelOf(t) : null, doc = m && docOf(t, m);
+    if (!body || !doc || body._docName !== doc.name) return;
+    foldCounts(body);
+    const placed = list(dc.counts().placed).filter(p => p.c.status !== 'resolved'), drafts = placed.filter(p => p.c.status === 'draft').length;
+    const meta = !placed.length ? '0' : [drafts ? plural(drafts, 'draft') : '', placed.length - drafts ? `${placed.length - drafts} open` : ''].filter(Boolean).join(' · ');
+    const rows = placed.map(p => `<div class="pa-row" data-st="${p.c.status === 'draft' ? 'draft' : 'open'}" data-id="${esc(p.c.id)}"><button class="tp-cr" data-af="dc-go" data-id="${esc(p.c.id)}" title="Go to its passage">${P.glyph(p.c.status === 'draft' ? 'draft' : 'open')}`
+      + `<span class="tp-tx">${esc(String(p.c.body || '').replace(/\s+/g, ' ').slice(0, FOOT_WORDS))}</span><span class="tp-ev">${p.c.status === 'draft' ? 'draft · ' : ''}L${p.start}${p.end > p.start ? `–${p.end}` : ''}</span></button></div>`).join('');
+    const html = P.fold('Comments on the report', esc(meta), { open: !!t.footOpen, id: '~comments', body: rows || '<p class="tnote">Select words in the report and press <kbd>C</kbd>, or use the + beside a block.</p>' })
+      + `<div class="tp-btns qa-rbtns">${doc.path ? P.btn('Open in editor', { key: 'O', data: { af: 'doc-open' } }) + P.btn('Copy path', { quiet: true, data: { af: 'doc-path' } }) : ''}</div>`;
+    let foot = body.querySelector(':scope > .qa-rfoot');
+    if (!foot) { foot = document.createElement('div'); foot.className = 'qa-rfoot'; foot.dataset.derived = ''; }
+    if (foot._html !== html) { foot._html = html; foot.innerHTML = html; }
+    if (foot !== body.lastElementChild) body.append(foot);
   }
 
   // A list item is about the capture it names when what it says beside the capture's path fits its
@@ -891,17 +1067,15 @@
     for (const i of U.sectionOrder(heads.map(h => h.textContent))) node.append(...sections[i]);
   }
 
-  // stats puts the stat tiles of a report's verdicts after its head: Pass, Fail, Unverified, and
-  // Findings for a QA report or Captures for the hand-off; "No criteria table in this report" without one.
-  function stats(node, m, doc) {
+  // noCriteria says "No criteria table in this report" after the head of one without any. The counts
+  // of its verdicts are the head's tally and the lead rows' chips, not tiles.
+  function noCriteria(node, m, doc) {
     const criteria = doc.kind === 'qa' ? doc.q.criteria : U.criteriaOf(doc.markdown, m.names, '');
-    const sum = U.summaryOf(criteria), box = document.createElement('div');
-    const tile = (v, label, val) => `<div class="af-stat"${v ? ` data-v="${v}"` : ''}><span class="lbl">${v ? VICON[v] : ''}${esc(label)}</span><span class="val">${val.toLocaleString()}</span></div>`;
-    const last = doc.kind === 'qa' ? tile('', 'Findings', doc.q.findings ? doc.q.findings.rows.length : 0) : tile('', 'Captures', m.names.length);
-    box.className = 'af-sum';
+    if (criteria.length) return;
+    const box = document.createElement('div');
+    box.className = 'af-nocrit';
     box.dataset.derived = '';
-    box.innerHTML = criteria.length ? tile('pass', 'Pass', sum.pass) + tile('fail', 'Fail', sum.fail) + tile('unverified', 'Unverified', sum.unverified) + last
-      : '<div class="af-nocrit">No criteria table in this report</div>';
+    box.textContent = 'No criteria table in this report';
     const after = node.querySelector('.af-meta-line') || node.querySelector('h1');
     let at = after;
     if (doc.kind === 'handoff') for (let n = after && after.nextElementSibling; n && n.tagName !== 'H2'; n = n.nextElementSibling) at = n;
@@ -953,8 +1127,9 @@
     const a = t && t.listing && tile ? modelOf(t).byName.get(tile.dataset.name) : null;
     if (a && w && h && !(a.width && a.height) && !natural.has(a.url)) {
       natural.set(a.url, { w, h });
-      fit.style.setProperty('--af-iw', w);
-      fit.style.setProperty('--af-ih', h);
+      const th = el.closest('.pa-th');
+      if (th) { th.style.setProperty('--pa-w', w); th.style.setProperty('--pa-h', h); }
+      if (fit) { fit.style.setProperty('--af-iw', w); fit.style.setProperty('--af-ih', h); }
     }
   }
 
@@ -1018,50 +1193,108 @@
 
   // ---- the tab's controls and keys
 
+  const inViewer = e => !!lb && lb.el.contains(e.target);
+
+  // The lines of captures and criteria are the shared row (CB.pane.rows): a click or Enter opens, J / K
+  // move, [ ] step the tabs, / filters, a right click is the row's menu.
+  const item = (label, action, title = '') => ({ html: `<span class="mcheck"></span><span>${esc(label)}</span>`, action, title });
+  function rowMenu(t, el) {
+    if (el.matches('.af-critrow')) {
+      const r = critRows(t).find(x => x.id === el.dataset.id);
+      if (!r) return [];
+      return [item(t.crit === r.id ? 'Close' : 'Open', () => openCrit(t, r.id)), ...(r.captures[0] ? [item('Open its capture', () => openLightbox(t, r.captures[0]))] : []),
+        'sep', item('Copy criterion', () => copy(`${r.id}: ${r.title}`, r.id)), item('Show in the report', () => setView(t, 'report'))];
+    }
+    const a = captureOf(t, el.dataset.name);
+    if (!a) return [];
+    return [item('Open', () => openLightbox(t, a.name)), ...(pairOf(t, a.name) ? [item('Compare before and after', () => openLightbox(t, a.name, { compare: true }))] : []),
+      'sep', item('Open original', () => open(a.url, '_blank', 'noopener'), 'Open the capture in a new tab'), item('Copy path', () => copy(a.path, 'the path of ' + a.name))];
+  }
+  if (CB.pane.tabsFit) CB.pane.tabsFit(pane);
+  CB.pane.rows(pane, {
+    row: '.af-body .af-tile, .af-body .af-critrow',
+    skip: inViewer,
+    open: el => { const t = here(); if (!t) return; if (el.matches('.af-critrow')) openCrit(t, el.dataset.id); else { select(t, el.dataset.name, { scroll: false }); openLightbox(t, el.dataset.name); } },
+    select: el => { const t = here(); if (t && el.matches('.af-tile')) select(t, el.dataset.name, { scroll: false, show: true }); },
+    menu: el => { const t = here(); return t ? rowMenu(t, el) : []; },
+    tab: dir => { const t = here(); if (!t || !t.listing) return false; setView(t, P.tabStep(VIEWS, viewOf(t), dir)); bodyOf().focus({ preventScroll: true }); return true; },
+    filter: () => qaBar.openSearch(),
+  });
+  const qaBar = CB.pane.bar(pane, { attr: 'data-af-fc', filter: id => { const t = here(); if (t) setChip(t, id); }, search: text => { const t = here(); if (t) setFilters(t, { text }); } });
+
   pane.addEventListener('click', e => {
     const t = here();
-    if (!t) return;
+    if (e.target.closest('.pa-still [data-pa="retry"]')) { if (t) refresh(t); else if (CB.dash && CB.dash.refresh) CB.dash.refresh(); return; }
+    if (!t || inViewer(e)) return;
     const view = e.target.closest('[data-af-view]');
     if (view) { setView(t, view.dataset.afView); return; }
-    const phase = e.target.closest('[data-af-phase]');
-    if (phase) { setFilters(t, { phase: phase.dataset.afPhase }); return; }
+    const seg = e.target.closest('[data-af-crit]');
+    if (seg) { t.crit = ''; if (viewOf(t) !== 'criteria') setView(t, 'criteria'); openCrit(t, seg.dataset.afCrit); return; }
+    const run = e.target.closest('[data-pa="run"]');
+    if (run) { roundMenu(t, run); return; }
+    const shot = e.target.closest('[data-af-open]');
+    if (shot) { openLightbox(t, shot.dataset.afOpen, { compare: !!shot.dataset.cmp }); return; }
+    if (e.target.closest('.pa-down [data-pa="retry"]')) { refresh(t); return; }
     const b = e.target.closest('[data-af]');
     if (b && b.tagName === 'BUTTON' && !b.disabled) {
       ({
-        refresh: () => { load(t, true); loadReview(t); },
-        round: () => roundMenu(t, b),
+        refresh: () => refresh(t),
+        rerun: () => rerun(t),
         'show-held': () => showHeld(t),
         newest: () => { t.kept = ''; drawReport(t); },
-        clear: () => setFilters(t, U.DEFAULT_FILTERS),
+        clear: () => { t.only = ''; setFilters(t, U.DEFAULT_FILTERS); },
         gone: () => showGone(t),
-        compare: () => openLightbox(t, b.dataset.name, { compare: true }),
+        env: () => CB.panes.show('env', 'qa'),
         doc: () => docMenu(t, b),
         report: () => { if (b.dataset.doc) { t.report = b.dataset.doc; store.set('af.report.' + t.key, t.report); } setView(t, 'report'); },
-        more: () => { t.view = 'gallery'; store.set('af.view.' + t.key, 'gallery'); t.filters = U.cleanFilters({ text: b.dataset.prefix }); session.set('af.filters.' + t.key, t.filters); render(); },
+        more: () => { t.only = ''; t.filters = U.cleanFilters({ text: b.dataset.prefix }); session.set('af.filters.' + t.key, t.filters); setView(t, 'gallery'); },
         'more-ev': () => { b.previousElementSibling.classList.add('open'); b.remove(); },
+        'dc-go': () => dc.pick(b.dataset.id),
+        'doc-open': () => openDoc(t),
+        'doc-path': () => { const d = docOf(t, modelOf(t)); if (d && d.path) copy(d.path, 'the path of ' + d.name); },
       }[b.dataset.af] || (() => {}))();
       return;
     }
     const ev = e.target.closest('.af-crit .e');
     if (ev && !ev.classList.contains('open') && !e.target.closest('a')) { ev.classList.add('open'); ev.nextElementSibling?.matches('.more') && ev.nextElementSibling.remove(); return; }
-    const tile = e.target.closest('.af-tile[data-name], .af-fig[data-name]');
-    if (!tile || e.target.closest('a, video[controls]')) return;
-    const a = t.listing && modelOf(t).byName.get(tile.dataset.name);
-    if (tile.matches('.af-fig') && a && a.kind !== KINDS.image && !tile.classList.contains('playing')) { playInline(tile, a); return; }
-    if (tile.matches('.af-fig.playing')) return;
-    if (tile.matches('.af-tile')) select(t, tile.dataset.name, { scroll: false });
-    openLightbox(t, tile.dataset.name);
+    const fig = e.target.closest('.af-fig[data-name]');
+    if (!fig || e.target.closest('a, video[controls]')) return;
+    const a = t.listing && modelOf(t).byName.get(fig.dataset.name);
+    if (a && a.kind !== KINDS.image && !fig.classList.contains('playing')) { playInline(fig, a); return; }
+    if (fig.matches('.af-fig.playing')) return;
+    openLightbox(t, fig.dataset.name);
   });
-  pane.addEventListener('change', e => { const t = here(); if (t && e.target.matches('[data-af="comments"]')) setFilters(t, { comments: e.target.checked }); });
-  pane.addEventListener('input', e => { const t = here(); if (t && e.target.matches('[data-af="text"]')) setFilters(t, { text: e.target.value }); });
+
+  const refresh = t => { load(t, true); loadReview(t); if (shown()) render(); };
+
+  // openDoc shows the report's file in the editor (O, Open in editor).
+  function openDoc(t) {
+    const d = t.listing ? docOf(t, modelOf(t)) : null;
+    if (!d || !d.path) return false;
+    const go = () => { if (typeof openFile === 'function') Promise.resolve(openFile(d.path)).catch(() => {}); };
+    if (CB.pane && CB.pane.reveal) CB.pane.reveal(go); else go();
+    return true;
+  }
+
+  // a fold of the Report opened or closed: kept as the reader left it, and the comments' marks, which
+  // sit beside their passages, placed anew
+  pane.addEventListener('toggle', e => {
+    const t = here(), d = e.target;
+    if (!t || !d.matches || !d.matches('.af-report details[data-fold]')) return;
+    const body = $('.af-report', pane);
+    if (d.dataset.fold === '~comments') { t.footOpen = d.open; return; }
+    if (body && body._docName) foldsOf(t, body._docName).set(d.dataset.fold, d.open);
+    if (d.open) moreEvidence(d);
+    if (viewOf(t) === 'report') dc.decorate();
+  }, true);
 
   pane.addEventListener('keydown', e => {
     const t = here();
-    if (!t || !t.listing || e.defaultPrevented) return;
+    if (!t || !t.listing || e.defaultPrevented || inViewer(e)) return;
     const view = viewOf(t), field = !!(e.target.closest && e.target.closest('input, textarea, select'));
-    const action = U.paneKey(e, { view, field });
+    const action = U.paneKey(e, { view: view === 'report' ? 'report' : 'gallery', field });
     const fig = e.target.closest && e.target.closest('.af-tile[data-name], .af-fig[data-name]');
-    // in the Report, C compares a figure focused, as in the Gallery, else comments; the other keys of
+    // in the Report, C compares a figure focused, as in the lists, else comments; the other keys of
     // its comments are doccomments.js's
     if (view === 'report' && action === 'comment') {
       e.preventDefault();
@@ -1070,43 +1303,41 @@
       return;
     }
     if (view === 'report' && !(action === 'open' && fig) && dc.key(e)) { e.preventDefault(); e.stopPropagation(); return; }
-    if (!action || action === 'clear') return;
-    if (action === 'open' && !fig) return;
-    e.preventDefault();
-    e.stopPropagation();
-    ({
+    if (view === 'report' && !field && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'o' || e.key === 'O') && openDoc(t)) { e.preventDefault(); e.stopPropagation(); return; }
+    const run = {
       gallery: () => setView(t, 'gallery'),
       report: () => setView(t, 'report'),
-      filter: () => $('[data-af="text"]', pane)?.focus(),
-      open: () => openLightbox(t, fig.dataset.name),
-      compare: () => { if (t.sel && pairOf(t, t.sel)) openLightbox(t, t.sel, { compare: true }); },
-      prevRound: () => stepRound(t, -1),
-      nextRound: () => stepRound(t, 1),
-    }[action] || (() => step(t, action)))();
+      open: () => fig && openLightbox(t, fig.dataset.name),
+      compare: () => { const name = view === 'criteria' && t.crit ? (critRows(t).find(r => r.id === t.crit) || { captures: [] }).captures[0] : t.sel; if (name && pairOf(t, name)) openLightbox(t, name, { compare: true }); },
+      pageUp: () => step(t, 'pageUp'), pageDown: () => step(t, 'pageDown'),
+    }[action];
+    if (!run || (action === 'open' && !fig)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    run();
   });
 
-  // Esc in the gallery's bar or field clears the filters (the field first), before app.js's Esc,
-  // which would send the keyboard to the editor
+  // Esc closes the criterion open, else clears the list's filters, before app.js's Esc, which would
+  // send the keyboard to the editor
   const clearable = e => {
     const t = here();
-    if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal') || !t || !t.listing || viewOf(t) !== 'gallery') return false;
-    if (!pane.contains(e.target) || !$('#menu').classList.contains('hidden')) return false;
-    const field = e.target.matches && e.target.matches('[data-af="text"]');
-    return field ? !!e.target.value || U.filtered(t.filters) : !!e.target.closest('.af-bar, .af-body') && U.filtered(t.filters);
+    if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal') || !t || !t.listing || viewOf(t) === 'report') return false;
+    if (!pane.contains(e.target) || inViewer(e) || !$('#menu').classList.contains('hidden') || e.target.matches('[data-pa="search-field"]')) return false;
+    return viewOf(t) === 'criteria' ? !!t.crit : U.filtered(t.filters) || !!t.only;
   };
   CB.chords.push({
     match: clearable,
-    run: e => {
+    run: () => {
       const t = here();
-      if (e.target.matches('[data-af="text"]') && e.target.value) setFilters(t, { text: '' }); else setFilters(t, U.DEFAULT_FILTERS);
+      if (viewOf(t) === 'criteria') openCrit(t, t.crit); else { t.only = ''; setFilters(t, U.DEFAULT_FILTERS); }
     },
   });
 
-  // roundMenu picks the round the gallery shows: all rounds, or one, with its own captures' count.
+  // roundMenu picks the QA run whose captures the list shows: every run, or one, with its count.
   function roundMenu(t, anchor) {
-    const m = modelOf(t), item = (label, id, n) => ({ html: `<span class="mcheck">${t.filters.round === id ? '✓' : ''}</span><span>${esc(label)}</span>${n != null ? `<span class="mhint">${n}</span>` : ''}`, action: () => setFilters(t, { round: id }) });
-    const counts = (t.gallery || {}).rounds || new Map();
-    showMenu(anchor, [item('All rounds', '', null), 'sep', ...m.rounds.rounds.map(r => item(`${r.label} · ${counts.get(r.id) || 0}`, r.id, null))]);
+    const m = modelOf(t), pick = (label, id) => ({ html: `<span class="mcheck">${t.filters.round === id ? '✓' : ''}</span><span>${esc(label)}</span>`, action: () => setFilters(t, { round: id }) });
+    const c = U.runCounts(m.rounds);
+    showMenu(anchor, [pick(`Every run · ${plural(c.total, 'capture')}`, ''), 'sep', ...m.rounds.rounds.map(r => pick(`${r.label} · ${plural(c.runs.get(r.id) || 0, 'capture')}`, r.id))]);
   }
 
   // docMenu picks the report the Report shows: the QA reports, newest first, then the hand-off.
@@ -1196,7 +1427,7 @@
       v.addEventListener('play', () => this.lb.motionChanged(this));
       v.addEventListener('pause', () => this.lb.motionChanged(this));
       v.addEventListener('error', () => this.broke(`<div>This video's format does not play in this browser.</div><div>${esc(a.name)} · ${esc(R.sizeText(a.size))}</div>`
-        + '<div class="row"><button class="tbtn" data-lb="copy-path">Copy Path</button><button class="tbtn" data-lb="original">Open Original</button></div>'));
+        + '<div class="row"><button class="tbtn" data-lb="copy-path">Copy path</button><button class="tbtn" data-lb="original">Open Original</button></div>'));
       this.canvas.append(v);
       this.motion = { kind: 'video', v, speed: 1 };
     }
@@ -1450,8 +1681,14 @@
   // Lightbox is the dialog showing a ticket's captures one at a time in the gallery's order (or a
   // pair, compared): its top bar, its stages, the transport of a GIF or a video, the rail of the
   // capture's comments and facts, and the filmstrip.
+  // The tool row's tools by the order they give way to its ⋯ in a row too narrow, and their names there.
+  const TOOL_GIVE = ['sbs', 'pan', 'fit', 'box', 'point', 'swipe', 'before', 'after'];
+  const TOOL_NAME = { fit: 'Fit', point: 'Point', box: 'Box', pan: 'Pan', swipe: 'Swipe', sbs: 'Side by side', before: 'Before', after: 'After' };
+  const toolId = el => el.dataset.v || el.dataset.tool || 'fit';
+
   class Lightbox {
-    constructor(t, name, { compare = false } = {}) {
+    constructor(t, name, { compare = false, auto = false } = {}) {
+      this.auto = auto;
       this.t = t;
       this.name = name;
       this.tool = offReason(t) ? 'pan' : 'box';
@@ -1474,66 +1711,55 @@
     }
 
     build() {
-      this.scrim = document.createElement('div');
-      this.scrim.className = 'af-scrim';
       this.el = document.createElement('div');
-      this.el.className = 'modal af-lb';
+      this.el.className = 'af-lb';
       this.el.tabIndex = -1;
-      this.el.setAttribute('role', 'dialog');
-      this.el.setAttribute('aria-modal', 'true');
+      this.el.setAttribute('role', 'region');
       this.el.setAttribute('data-own-keys', '');
       this.el.innerHTML = '<div class="af-lb-top"></div><div class="af-lb-main"><div class="af-col"><div class="af-sides"></div><div class="af-transport hidden"></div></div>'
         + '<aside class="af-lb-rail"><div class="af-rail-scroll"></div><div class="af-rail-foot"></div></aside></div><div class="af-lb-film"></div>';
-      document.body.append(this.scrim, this.el);
+      mountViewer(this);
       this.top = $('.af-lb-top', this.el);
       this.sides = $('.af-sides', this.el);
       this.transport = $('.af-transport', this.el);
       this.rail = $('.af-rail-scroll', this.el);
       this.foot = $('.af-rail-foot', this.el);
       this.film = $('.af-lb-film', this.el);
-      this.scrim.addEventListener('click', () => this.close());
       this.el.addEventListener('click', e => this.click(e));
       this.el.addEventListener('change', e => this.change(e));
       this.el.addEventListener('keydown', e => this.key(e));
       this.el.addEventListener('keyup', e => this.keyUp(e));
       this.el.addEventListener('mouseover', e => this.hover(e, true));
       this.el.addEventListener('mouseout', e => this.hover(e, false));
-      // the focus stays in the dialog while no dialog opened over it
-      this.onFocus = e => {
-        if (!this.el.contains(e.target) && !e.target.closest('.modal, #menu') && this.isTop()) this.el.focus({ preventScroll: true });
-      };
-      document.addEventListener('focusin', this.onFocus);
-      // a key reaching the page's body while the lightbox is on top found the focus taken away (a dialog
-      // over it closed, giving the focus back to a control gone since): it is the lightbox's
-      this.onKey = e => {
-        if ((e.target === document.body || e.target === document.documentElement) && this.isTop()) { this.el.focus({ preventScroll: true }); this.key(e); }
-      };
-      document.addEventListener('keydown', this.onKey);
-      this.onResize = () => { for (const s of this.stages || []) if (s.fitted) s.fit(); else s.apply(); this.drawLayers(); };
+      this.onResize = () => { this.fitTools(); for (const s of this.stages || []) if (s.fitted) s.fit(); else s.apply(); this.drawLayers(); };
       addEventListener('resize', this.onResize);
-      const opens = +store.get('af.hints', 0) || 0;
-      this.hint = opens < HINT_OPENS;
-      store.set('af.hints', opens + 1);
-      this.el.focus({ preventScroll: true });
+      this.sized = new ResizeObserver(() => { if (this.stages) this.onResize(); else this.fitTools(); });
+      this.sized.observe(this.el);
+      this.facts = !!store.get('af.facts', false);
+      if (!this.auto) this.el.focus({ preventScroll: true });
     }
 
-    // close closes the lightbox, once the comment being written is dropped; closed, it does nothing.
-    close() {
-      if (!this.el.isConnected) return;
-      if (this.writing) { this.discardWriting(() => this.close()); return; }
+    // close goes back to the list, once the comment being written is dropped; closed, it does nothing.
+    // Beside the list (the wide pane) the capture stays and the list takes the keyboard, unless force.
+    close({ force = false } = {}) {
+      if (this.closed) return;
+      if (!force && splitOn(this.t) && this.el.isConnected) { const line = lineOf(this.name) || bodyOf(); line.focus({ preventScroll: true }); return; }
+      if (this.writing) { this.discardWriting(() => this.close({ force })); return; }
+      this.closed = true;
       if (this.drag) this.drag.cancel();
       for (const s of this.stages || []) s.stopMotion();
-      document.removeEventListener('focusin', this.onFocus);
-      document.removeEventListener('keydown', this.onKey);
       removeEventListener('resize', this.onResize);
+      this.sized.disconnect();
+      const had = this.el.contains(document.activeElement);
+      nav.drop(this.el);
       this.el.remove();
-      this.scrim.remove();
-      // a dialog opened over the lightbox (Submit Review…) leaves the app's scrim to the last dialog
-      if (!document.querySelector('.modal')) $('#modalBack').classList.add('hidden');
       lb = null;
-      const tile = pane.querySelector(`.af-tile[data-name="${CSS.escape(this.name)}"], .af-fig[data-name="${CSS.escape(this.name)}"]`);
+      const root = $('.qa', pane);
+      if (root) root.classList.remove('qa-split');
+      if (!had) return;
+      const tile = lineOf(this.name) || pane.querySelector(`.af-fig[data-name="${CSS.escape(this.name)}"]`);
       if (tile && tile.matches('.af-tile')) select(this.t, this.name, { focus: true }); else if (tile) tile.focus({ preventScroll: true });
-      else if (this.opener && document.contains(this.opener)) this.opener.focus({ preventScroll: true });
+      else if (this.opener && pane.contains(this.opener)) this.opener.focus({ preventScroll: true }); else bodyOf().focus({ preventScroll: true });
     }
 
     // ---- what shows
@@ -1551,8 +1777,8 @@
     }
     // toolNow is the tool a drag on the capture takes: Pan while drawing is blocked.
     toolNow() { return this.blocked() ? 'pan' : this.tool; }
-    // isTop reports whether the lightbox is the dialog on top, which the keyboard is for.
-    isTop() { const modals = document.querySelectorAll('.modal'); return modals[modals.length - 1] === this.el; }
+    // isTop reports that no dialog is over the page, so the keyboard is the viewer's.
+    isTop() { return !document.querySelector('.modal'); }
 
     // sidesOf is what the stages show for a capture: it, or the before and the after of its pair
     // compared, side by side or the after over the before (over).
@@ -1569,25 +1795,26 @@
       if (this.writing) { this.discardWriting(() => this.el.isConnected && this.show(name)); return; }
       if (this.drag) this.drag.cancel();
       const a = this.capture(name);
-      if (!a) { this.close(); return; }
+      if (!a) { this.close({ force: true }); return; }
       const mark = this.focusMark();
       this.name = name;
       this.picked = '';
       this.drawing = this.moving = null;
       this.stale = false;
       if (this.cmp && !pairOf(this.t, name)) this.cmp = false;
+      this.roomForTwo();
       const { pair, sides, over } = this.sidesOf(name);
       this.shownUrls = this.urlsOf(name);
       this.el.classList.toggle('af-cmp-on', this.cmp);
       this.el.setAttribute('aria-label', this.cmp ? `Compare ${pair.state}` : name);
+      queueMicrotask(() => markShown(this.t));
       for (const s of this.stages || []) s.stopMotion();
       this.sides.classList.toggle('two', sides.length === 2);
-      this.sides.innerHTML = sides.map((x, i) => `<div class="af-side">${this.cmp ? `<div class="af-side-lbl">${this.swipe ? '<span class="af-tag">Before</span> ⇆ <span class="af-tag">After</span>' : `<span class="af-tag">${i ? 'After' : 'Before'}</span>`}<span>${esc(this.swipe ? pair.state : x.name)}</span></div>` : ''}`
+      this.sides.innerHTML = sides.map((x, i) => `<div class="af-side">${this.cmp ? `<div class="af-side-lbl">${this.swipe ? '<span class="af-tag">Before</span> ⇆ <span class="af-tag">After</span>' : `<span class="af-tag">${i ? 'After' : 'Before'}</span>`}<span class="af-side-nm" title="${esc(this.swipe ? pair.state : x.name)}">${esc(this.swipe ? pair.state : x.name)}</span></div>` : ''}`
         + `<div class="af-stage" data-tool="${this.toolNow()}"></div></div>`).join('');
       this.stages = [...this.sides.querySelectorAll('.af-side')].map((box, i) => new Stage(box, this, i));
       this.stages.forEach((s, i) => s.show(sides[i], { over }));
       if (a.gone) this.seen(mediaOf(this.t).find(c => c.media.name === a.name && c.media.annotatedUrl === a.url));
-      if (this.hint && !this.cmp && !a.gone) this.sides.querySelector('.af-stage').insertAdjacentHTML('beforeend', `<div class="af-hint">${this.off() ? 'Scroll to pan, ⌘-scroll to zoom · Esc closes' : 'Drag to draw a box · click to drop a point · scroll to pan, ⌘-scroll to zoom · Esc cancels'}</div>`);
       this.drawTop();
       this.drawTransport();
       this.drawRail();
@@ -1599,7 +1826,7 @@
     // relist follows a new listing: the capture shown may have gone (the lightbox closes), been taken
     // again or come back (it shows anew, once the comment being written is saved or dropped).
     relist() {
-      if (!this.capture()) { toast(`${this.name} is gone from its folder`, 4000); this.close(); return; }
+      if (!this.capture()) { toast(`${this.name} is gone from its folder`, 4000); this.close({ force: true }); return; }
       if (this.urlsOf(this.name) !== this.shownUrls) {
         if (!this.writing) { this.show(this.name); return; }
         this.stale = true;
@@ -1612,7 +1839,7 @@
     // refresh follows the review: the pins, the rail and the counts; a capture gone whose comments are
     // all resolved since leaves.
     refresh() {
-      if (!this.capture()) { toast(`Every comment on ${this.name} is resolved`, 3000); this.close(); return; }
+      if (!this.capture()) { toast(`Every comment on ${this.name} is resolved`, 3000); this.close({ force: true }); return; }
       if (this.urlsOf(this.name) !== this.shownUrls && !this.writing) { this.show(this.name); return; }
       this.drawLayers();
       this.drawRail();
@@ -1659,6 +1886,14 @@
       if (i !== at) this.show(o[i]);
     }
 
+    // roomForTwo maximizes the pane as the two sides first show side by side in a pane under
+    // CMP_ROOM wide (Z6-26): two halves of a narrow pane show neither capture.
+    roomForTwo() {
+      const two = this.cmp && !this.swipe;
+      if (two && !this.roomed && CB.panes && typeof CB.panes.maximized === 'function' && !CB.panes.maximized(slotHere()) && pane.getBoundingClientRect().width < CMP_ROOM) CB.panes.maximize(slotHere(), true);
+      this.roomed = two;
+    }
+
     toggleCompare() {
       const pair = pairOf(this.t, this.name);
       if (!this.cmp && !pair) { toast('This capture has no before or after to compare with', 2500); return; }
@@ -1669,7 +1904,7 @@
 
     // swipeable says whether the pair shown is the same shape, within SWIPE_RATIO, which Swipe needs.
     swipeable() {
-      const pair = this.cmp && pairOf(this.t, this.name), a = pair && sizeOf(pair.before.a), b = pair && sizeOf(pair.after.a);
+      const pair = pairOf(this.t, this.name), a = pair && sizeOf(pair.before.a), b = pair && sizeOf(pair.after.a);
       return !!a && !!b && Math.abs(a.w / a.h - b.w / b.h) / (a.w / a.h) <= SWIPE_RATIO;
     }
 
@@ -1691,7 +1926,6 @@
     // stageFailed follows a capture that does not show: Pan alone, without the transport or the hint.
     stageFailed() {
       for (const s of this.stages) s.el.dataset.tool = this.toolNow();
-      this.sides.querySelector('.af-hint')?.remove();
       this.drawTop();
       this.drawTransport();
       this.drawRail();
@@ -1699,38 +1933,46 @@
 
     // ---- the top bar
 
+    // drawTop draws the viewer's two lines: the back line (‹ the list, the capture's name, its place
+    // in the list, ‹ ›), then the toolbar: how a state taken before and after shows (Before, After,
+    // Side by side, Swipe), the tools, Fit and ⋯.
     drawTop() {
       const t = this.t, a = this.capture();
       if (!a) return;
       const mark = this.focusMark();
-      const p = U.parseName(a.name, t.key), m = modelOf(t), round = a.gone ? { label: 'No longer listed' } : m.rounds.rounds.find(r => r.id === m.rounds.of.get(a.name));
-      const zoom = `<span class="vr"></span><span class="af-zoom"><button class="icon-btn" data-lb="out" title="Zoom out (−)">−</button><span class="pct"></span><button class="icon-btn" data-lb="in" title="Zoom in (+)">+</button>`
-        + '<button class="tbtn" data-lb="fit" title="Fit (0)">Fit</button><button class="tbtn" data-lb="actual" title="Actual size (1)">1:1</button></span><span class="vr"></span>';
-      const off = this.blocked(), tool = this.toolNow();
-      const tools = `<span class="af-seg" role="group" aria-label="Tool">${[['pan', 'Pan', 'V', ICON.pan, 'Pan (V); Space and a drag pan with any tool'], ['box', 'Box', 'B', ICON.box, 'Draw a box to comment on (B)'],
-        ['point', 'Point', 'P', ICON.point, 'Drop a point to comment on (P)']].map(([id, label, , icon, tip]) => `<button data-lb="tool" data-tool="${id}" aria-pressed="${tool === id}" title="${esc(off && id !== 'pan' ? off : tip)}"${off && id !== 'pan' ? ' disabled' : ''}>${icon}${label}</button>`).join('')}</span>`;
-      let head;
-      if (this.cmp) {
-        const pair = pairOf(t, this.name), pairs = pairsOf(t), at = pairs.findIndex(x => x.after.name === pair.after.name);
-        const rl = x => (m.rounds.rounds.find(r => r.id === m.rounds.of.get(x.name)) || {}).label || '';
-        head = `<span class="af-lb-name">${esc(pair.state)}</span><span class="af-chip">Before · ${esc(rl(pair.before))}</span><span class="af-chip">After · ${esc(rl(pair.after))}</span>`
-          + `${at >= 0 ? `<span class="af-lb-pos">pair ${at + 1} of ${pairs.length}</span>` : ''}<span class="spacer"></span>`
-          + `<span class="af-seg" role="group" aria-label="Compare mode"><button data-lb="sbs" aria-pressed="${!this.swipe}" title="Side by side (S switches)">Side by side</button>`
-          + `<button data-lb="swipe" aria-pressed="${this.swipe}" title="${this.swipeable() ? 'The after over the before, a divider to drag (S switches; [ and ] move it)' : 'Swipe needs a before and an after of the same shape'}"${this.swipeable() ? '' : ' disabled'}>Swipe</button></span>`
-          + `${this.swipe ? '' : tools}${zoom}<button class="tbtn" data-lb="lock" aria-pressed="${this.lock}" title="Zoom and scroll move both sides (L)">Linked</button>`;
-      } else {
-        const o = this.order(), at = o.indexOf(a.name);
-        head = `<span class="af-lb-name" title="${esc(a.path)}">${esc(a.name)}</span>${PHASE_TAG[p.phase] || p.lead ? `<span class="af-tag">${esc(PHASE_TAG[p.phase] || p.lead)}</span>` : ''}`
-          + `${p.label ? `<span class="af-chip">${esc(p.label)}</span>` : ''}${round ? `<span class="af-chip">${esc(round.label)}</span>` : ''}<span class="af-lb-pos">${at + 1} of ${o.length}</span><span class="spacer"></span>${tools}${zoom}`;
-      }
-      const canCompare = this.cmp || !!pairOf(t, this.name);
-      this.top.innerHTML = head + `<button class="tbtn" data-lb="compare" aria-pressed="${this.cmp}" title="${this.cmp ? 'Back to the capture alone (C)' : canCompare ? 'Compare the before and the after (C)' : 'No before or after of this state to compare with'}"${canCompare ? '' : ' disabled'}>${ICON.compare}Compare</button>`
-        + `<button class="icon-btn" data-lb="more" title="More: Open Original, Copy Path, Show in Gallery…" aria-haspopup="menu">${ICON.more}</button><button class="icon-btn" data-lb="close" title="Close (Esc)">${ICON.close}</button>`;
+      const p = U.parseName(a.name, t.key), pair = pairOf(t, this.name), off = this.blocked(), tool = this.toolNow();
+      const pairs = pairsOf(t), o = this.order(), at = this.cmp ? pairs.findIndex(x => pair && x.after.name === pair.after.name) : o.indexOf(a.name), n = this.cmp ? pairs.length : o.length;
+      const crumb = P.crumb({ back: viewOf(t) === 'criteria' ? 'Criteria' : viewOf(t) === 'report' ? 'Report' : 'Captures', name: (this.cmp && pair ? pair.state : p.label) || a.name, pos: at >= 0 ? `${at + 1} of ${n}` : '', attr: 'data-lbn' });
+      const on = this.cmp ? (this.swipe ? 'swipe' : 'sbs') : p.phase;
+      const chip = (id, label, tip, disabled = false) => `<button class="pa-fc" data-lb="view" data-v="${id}" aria-pressed="${on === id}" title="${esc(tip)}"${disabled ? ' disabled' : ''}>${label}</button>`;
+      const views = pair ? chip('before', 'Before', 'The capture taken before the change') + chip('after', 'After', 'The capture taken after it')
+        + chip('sbs', 'Side by side', 'The before beside the after (C)') + chip('swipe', 'Swipe', this.swipeable() ? 'The after over the before, a divider to drag (S; [ and ] move it)' : 'Swipe needs a before and an after of the same shape', !this.swipeable()) : '';
+      const TOOL_NAME = { pan: 'Pan', box: 'Draw a box to comment on', point: 'Drop a point to comment on' };
+      const tools = this.swipe ? '' : [['pan', 'Pan (V); Space and a drag pan with any tool', ICON.pan], ['box', 'Draw a box to comment on (B)', ICON.box], ['point', 'Drop a point to comment on (P)', ICON.point]].map(([id, tip, icon]) =>
+        `<button class="pa-ib hit" data-lb="tool" data-tool="${id}" aria-pressed="${tool === id}" aria-label="${esc(TOOL_NAME[id])}" title="${esc(off && id !== 'pan' ? off : tip)}"${off && id !== 'pan' ? ' disabled' : ''}>${icon}</button>`).join('');
+      this.top.innerHTML = `${crumb}<div class="pa-bar">${views}<span class="tp-sp"></span>${tools}<button class="pa-fc af-fitb" data-lb="fit" title="Fit (0); 1 is the actual size"><span class="pct"></span></button>`
+        + `<button class="pa-ib hit" data-lb="more" title="More: zoom, Open Original, Copy Path…" aria-label="More" aria-haspopup="menu">${P.ic('more', 14)}</button></div>`;
       this.drawZoom();
+      this.fitTools();
       this.refocus(mark);
     }
 
-    drawZoom() { const pct = this.top.querySelector('.pct'), s = this.stages && this.stages[0]; if (pct && s) pct.textContent = `${Math.round(s.view.scale * 100)}%`; }
+    drawZoom() { const pct = this.top.querySelector('.pct'), s = this.stages && this.stages[0]; if (pct && s) pct.textContent = s.fitted ? 'Fit' : `${Math.round(s.view.scale * 100)}%`; }
+
+    // fitTools keeps the tool row whole: every tool shows while the row has room; in a row too narrow
+    // the last of TOOL_GIVE that are there leave for the row's ⋯ (data-of; moreMenu lists them),
+    // measured as drawn (artifactsutil.toolSplit). Nothing is ever cut at the row's edge.
+    fitTools() {
+      const bar = this.top && this.top.querySelector('.pa-bar'), more = bar && bar.querySelector('[data-lb="more"]');
+      if (!bar || !more) return;
+      const els = [...bar.querySelectorAll('[data-lb="view"], [data-lb="tool"], [data-lb="fit"]')];
+      for (const el of els) el.removeAttribute('data-of');
+      if (!bar.clientWidth) return;
+      const cs = getComputedStyle(bar), gap = parseFloat(cs.columnGap) || 0, pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const room = bar.clientWidth - pad - more.getBoundingClientRect().width - 2 * gap;
+      const out = new Set(U.toolSplit(els.map(el => ({ id: toolId(el), w: el.getBoundingClientRect().width })), room, { gap, order: TOOL_GIVE }));
+      for (const el of els) if (out.has(toolId(el))) el.setAttribute('data-of', '');
+    }
 
     viewChanged(stage, sync) {
       if (sync && this.cmp && this.lock && !this.swipe) for (const s of this.stages) if (s !== stage && s.size) { s.view = { ...stage.view }; s.fitted = stage.fitted; s.apply(false); }
@@ -2020,26 +2262,27 @@
       const pins = this.comments(), off = this.off(), space = spaceOf(t.key), top = this.rail.scrollTop;
       const p = U.parseName(a.name, t.key), round = m.rounds.rounds.find(r => r.id === m.rounds.of.get(a.name)), s = sizeOf(a), pair = pairOf(t, a.name);
       const mate = pair ? (pair.after.name === a.name ? pair.before : pair.after) : null;
-      const cites = m.where.map(w => { const c = w.cites.get(a.name); return c ? `${w.label}: ${[...c.places, ...(c.criteria.length ? [c.criteria.join(', ')] : [])].join('; ')}` : ''; }).filter(Boolean);
-      this.rail.innerHTML = `<div class="af-rail-sec"><div class="af-rail-h">Comments <span class="af-n">${pins.length}</span><span class="spacer"></span>`
+      const cited = [...new Set(m.where.flatMap(w => { const c = w.cites.get(a.name); return c ? c.criteria : []; }))];
+      const none = !off && !pins.length;
+      this.rail.innerHTML = `<div class="af-rail-sec af-rail-cm"${none ? ' data-none' : ''}><div class="af-rail-h">Comments <span class="af-n">${pins.length}</span><span class="spacer"></span>`
         + `<label class="af-check"><input type="checkbox" data-lb="resolved"${this.resolved ? ' checked' : ''}>Show resolved</label></div>`
         + (off ? `<div class="af-rail-off">${esc(off)}</div>` : pins.length ? '' : this.blocked() ? `<div class="af-rail-none">${esc(this.blocked())}.</div>`
           : `<div class="af-rail-none">${this.tool === 'pan' ? 'Pick Box or Point, then draw' : 'Drag on the capture to draw a box, or click to drop a point'}, to comment on it.</div>`)
         + '<div class="af-cards"></div></div>'
-        + `<div class="af-rail-sec"><div class="af-rail-h">This capture</div><dl class="af-facts">`
-        + `<dt>File</dt><dd><code>${esc(U.shortPath(a.path))}</code>${a.gone ? '<span class="af-warn">gone</span>' : ''}<button class="act" data-lb="copy-path">Copy Path</button></dd>`
+        + `<div class="af-rail-sec af-rail-facts"${this.facts ? ' data-open' : ''}><button class="af-rail-h" data-lb="facts" aria-expanded="${!!this.facts}" title="What this capture is">${P.ic('chevr', 12, 'tp-ic')}This capture</button><dl class="af-facts">`
+        + `<dt>File</dt><dd><span class="af-fname" title="${esc(U.shortPath(a.path))}">${esc(a.name)}</span>${a.gone ? '<span class="af-warn">gone</span>' : ''}${P.iconBtn('copy', { tip: 'Copy the path', size: 13, data: { lb: 'copy-path' } })}</dd>`
         + `<dt>Image</dt><dd>${s ? `${s.w}×${s.h} ` : ''}${esc(U.typeLabel(p.ext))} · ${esc(R.sizeText(a.size))}</dd>`
-        + `${round ? `<dt>Round</dt><dd title="${esc(round.sub)}">${esc(round.label)}</dd>` : ''}`
-        + `${mate ? `<dt>${PHASE_TAG[mate.p.phase]}</dt><dd>${esc(mate.name)}<button class="act" data-lb="compare">Compare</button></dd>` : ''}`
-        + cites.map(c => { const i = c.indexOf(': '); return `<dt>${esc(c.slice(0, i))}</dt><dd>${esc(c.slice(i + 2))}</dd>`; }).join('')
-        + `<dt>Captured</dt><dd>${esc(fullTime(a.modified))}</dd></dl></div>`;
+        + `${round ? `<dt>Run</dt><dd title="${esc(round.sub)}">${esc(round.label)}</dd>` : ''}`
+        + `${mate ? `<dt>Pair</dt><dd><button class="act" data-lb="compare" title="${esc(mate.name)}">Compare with the ${esc(String(PHASE_TAG[mate.p.phase]).toLowerCase())}</button></dd>` : ''}`
+        + `${cited.length ? `<dt>Cited by</dt><dd>${esc(cited.join(', '))}</dd>` : ''}`
+        + `<dt>Captured</dt><dd title="${esc(fullTime(a.modified))}">${esc(ago(a.modified))}</dd></dl></div>`;
       const cards = $('.af-cards', this.rail);
       for (const pin of pins) cards.append(this.card(pin, space));
       if (this.writing && !this.writing.id) cards.insertAdjacentHTML('beforeend', `<div class="af-writing"><span class="af-pin" data-st="new">${pins.length + 1}</span>Writing a comment on a ${this.writing.region.shape === 'point' ? 'point' : 'box'}…</div>`);
       this.rail.scrollTop = top;
       const st = reviewOf(t), sb = R.submitButton(st, t.key), next = st ? R.nextRound(st).n : 1;
-      this.foot.innerHTML = `<button class="tbtn${sb.primary && !off ? ' primary' : ''}" data-lb="submit" title="${esc(off || sb.title)}"${off ? ' disabled' : ''}>Submit Review…${sb.badge ? ` <span class="n">${sb.badge}</span>` : ''}</button>`
-        + `<div class="why">${off ? '' : `Opens Submit Review on round ${next} of ${esc(t.key)}'s review: your comments on captures go with those on code and the documents, each kind one you can leave out.`}</div>`;
+      // no Submit and no instructions here: the header keeps the one primary and says where the drafts go
+      this.foot.innerHTML = off ? `<div class="why">${esc(off)}</div>` : sb.badge ? `<div class="why">${sb.badge} draft${sb.badge === 1 ? '' : 's'} for round ${next}</div>` : '';
       this.refocus(mark);
     }
 
@@ -2059,24 +2302,29 @@
         card.insertAdjacentHTML('beforeend', `<div class="af-gone">${esc(why)} <button data-lb="seen" data-id="${esc(c.id)}">Show what you commented on</button></div>`);
       }
       box.append(card);
-      const crop = this.cropOf(c);
-      if (crop) box.insertAdjacentHTML('beforeend', `<div class="af-anno"><div class="crop" data-lb="seen" data-id="${esc(c.id)}" title="The annotated copy the agent opens: the spot drawn into the capture" style="${crop}"></div></div>`);
+      const crop = this.cropOf(c, pin);
+      if (crop) box.insertAdjacentHTML('beforeend', `<div class="af-anno"><div class="crop" data-lb="seen" data-id="${esc(c.id)}" title="${crop.plain ? 'The spot on the capture' : 'The annotated copy the agent opens: the spot drawn into the capture'}" style="${crop.style}">${crop.mark}</div></div>`);
       box.dataset.space = space;
       return box;
     }
 
-    // cropOf is the style showing a comment's annotated copy cropped around its spot, at least
-    // CROP_MIN of the image wide so a point's ring shows near its own size; '' without a copy.
-    cropOf(c) {
-      const m = c.media, W = +m.width, H = +m.height;
-      if (!m.annotatedUrl || !W || !H) return '';
+    // cropOf is a comment's capture cropped around its spot, at least CROP_MIN of the image wide:
+    // {style, mark, plain}. A still capture as it was commented on shows plain, its spot marked by the
+    // pin the viewer draws (Z6-25: the annotated copy's ring is the agent's); else the annotated copy,
+    // the one thing left of what it was left on. null with neither.
+    cropOf(c, pin = {}) {
+      const m = c.media, W = +m.width, H = +m.height, { url, plain } = U.cropSource(m, this.capture(m.name), c.status);
+      if (!url || !W || !H) return null;
       const px = R.spotPixels(m), box = m.shape === 'point' ? { x0: px.x, y0: px.y, x1: px.x, y1: px.y } : px;
       const margin = Math.max(24, Math.min(W, H) * 0.06), cw = Math.min(W, Math.max(CROP_MIN, box.x1 - box.x0 + 2 * margin));
       const cx = Math.max(0, Math.min(W - cw, (box.x0 + box.x1) / 2 - cw / 2));
       const ch = Math.min(H, Math.max(box.y1 - box.y0 + 2 * margin, Math.min(cw * CROP_H_MAX / CROP_W, H))), cy = Math.max(0, Math.min(H - ch, (box.y0 + box.y1) / 2 - ch / 2));
-      const pos = (at, len, all) => (all > len ? (at / (all - len)) * 100 : 0);
-      return `aspect-ratio:${cw.toFixed(1)}/${ch.toFixed(1)};background-image:url(&quot;${esc(m.annotatedUrl)}&quot;);background-size:${((W / cw) * 100).toFixed(3)}% auto;`
+      const pos = (at, len, all) => (all > len ? (at / (all - len)) * 100 : 0), pct = (v, len) => ((v / len) * 100).toFixed(3) + '%';
+      const style = `aspect-ratio:${cw.toFixed(1)}/${ch.toFixed(1)};background-image:url(&quot;${esc(url)}&quot;);background-size:${((W / cw) * 100).toFixed(3)}% auto;`
         + `background-position:${pos(cx, cw, W).toFixed(3)}% ${pos(cy, ch, H).toFixed(3)}%`;
+      const pt = m.shape === 'point', st = pin.st || 'open';
+      const mark = plain ? `<div class="af-region${pt ? ' point' : ''}" data-st="${esc(st)}" style="left:${pct(box.x0 - cx, cw)};top:${pct(box.y0 - cy, ch)};width:${pt ? 0 : pct(box.x1 - box.x0 + 1, cw)};height:${pt ? 0 : pct(box.y1 - box.y0 + 1, ch)}"><span class="af-pin" data-st="${esc(st)}">${esc(String(pin.n || ''))}</span></div>` : '';
+      return { style, mark, plain };
     }
 
     // seen shows in the stage what a comment was left on, an outdated one's above all: its annotated
@@ -2088,7 +2336,6 @@
       s.seen = true;
       const n = (this.comments().find(p => p.c.id === c.id) || {}).n || '';
       s.el.querySelector('.af-stage-lbl')?.remove();
-      s.el.querySelector('.af-hint')?.remove();
       s.el.insertAdjacentHTML('beforeend', a.gone ? `<div class="af-stage-lbl"><span title="${esc(a.path)}">${esc(goneWords(a))}: the annotated copy kept with comment ${n}</span></div>`
         : `<div class="af-stage-lbl"><span>What you commented on: the annotated copy kept with comment ${n}</span><button class="tbtn" data-lb="back-to">Back to the capture</button></div>`);
       this.drawTransport();
@@ -2141,11 +2388,14 @@
       }
       const card = e.target.closest('.af-card .cb-cm[data-id]');
       if (card && !e.target.closest('a, button')) { this.pick(card.dataset.id, { seek: true }); return; }
+      const nb = e.target.closest('[data-lbn]');
+      if (nb) { ({ back: () => this.close({ force: !splitOn(this.t) }), prev: () => this.go('prev'), next: () => this.go('next') }[nb.dataset.lbn] || (() => {}))(); return; }
       const b = e.target.closest('[data-lb]');
       if (!b || b.disabled) return;
       const s = this.stages[0], a = this.capture();
       ({
         close: () => this.close(),
+        view: () => this.setMode(b.dataset.v),
         tool: () => this.setTool(b.dataset.tool),
         in: () => s.zoomTo(s.view.scale * ZOOM_STEP),
         out: () => s.zoomTo(s.view.scale / ZOOM_STEP),
@@ -2156,8 +2406,8 @@
         swipe: () => { if (!this.swipe) this.toggleSwipe(); },
         lock: () => { this.lock = !this.lock; this.drawTop(); },
         more: () => this.moreMenu(b),
-        submit: () => submitReview(this.t),
         'copy-path': () => a && copy(a.path, 'the path of ' + a.name),
+        facts: () => { this.facts = !this.facts; store.set('af.facts', this.facts); this.drawRail(); },
         original: () => a && open(a.url, '_blank', 'noopener'),
         play: () => s.togglePlay(),
         back: () => s.stepMotion(-1),
@@ -2172,18 +2422,39 @@
       if (e.target.matches('[data-lb="speed"]')) this.stages[0].setSpeed(+e.target.value);
     }
 
+    // setMode shows a state taken before and after one of four ways: its before, its after, the two
+    // side by side, or the after swiped over the before.
+    setMode(mode) {
+      const pair = pairOf(this.t, this.name);
+      if (!pair) return;
+      if (mode === 'before' || mode === 'after') { this.cmp = this.swipe = false; this.show(pair[mode].name); return; }
+      if (mode === 'swipe' && !this.swipeable()) { toast('Swipe needs a before and an after of the same shape', 2500); return; }
+      this.cmp = true;
+      this.swipe = mode === 'swipe';
+      this.show(pair.after.name);
+    }
+
     moreMenu(anchor) {
       const t = this.t, a = this.capture(), c = this.picked && this.commentOf(this.picked);
       if (!a) return;
       const item = (label, action, title = '') => ({ html: `<span class="mcheck"></span><span>${esc(label)}</span>`, action, title });
       const p = U.parseName(a.name, t.key), others = p.pair ? list(t.listing.artifacts).filter(x => x.name !== a.name && U.parseName(x.name, t.key).pair === p.pair) : [];
+      const folded = [...this.top.querySelectorAll('.pa-bar > [data-of]')].map(el => {
+        const id = toolId(el), sel = el.dataset.lb === 'fit' ? '[data-lb="fit"]' : el.dataset.lb === 'view' ? `[data-lb="view"][data-v="${id}"]` : `[data-lb="tool"][data-tool="${id}"]`;
+        return { html: `<span class="mcheck">${el.getAttribute('aria-pressed') === 'true' ? '✓' : ''}</span><span>${esc(TOOL_NAME[id] || id)}</span>`, title: el.title, disabled: el.disabled, tool: id,
+          action: () => { const b = this.top.querySelector(`.pa-bar > ${sel}`); if (b && !b.disabled) b.click(); } };
+      });
       showMenu(anchor, [
-        a.gone ? item('Open the Annotated Copy', () => open(a.url, '_blank', 'noopener'), 'The capture is gone from its folder: this is what is kept of it')
-          : item('Open Original', () => open(a.url, '_blank', 'noopener'), 'Open the capture in a new tab'),
-        item('Copy Path', () => copy(a.path, 'the path of ' + a.name)),
-        ...(c && c.media.annotated ? [item('Copy Annotated Copy\'s Path', () => copy(c.media.annotated, 'the annotated copy\'s path'), 'The copy the agent opens, the spot drawn')] : []),
-        item('Show in Gallery', () => { this.close(); setView(t, 'gallery'); select(t, a.name, { focus: true }); }),
-        ...(others.length ? ['sep', ...others.map(x => item(`${capital(U.parseName(x.name, t.key).phase)}: ${x.name}`, () => this.show(x.name), fullTime(x.modified)))] : []),
+        ...(folded.length ? [...folded, 'sep'] : []),
+        a.gone ? item('Open the annotated copy', () => open(a.url, '_blank', 'noopener'), 'The capture is gone from its folder: this is what is kept of it')
+          : item('Open original', () => open(a.url, '_blank', 'noopener'), 'Open the capture in a new tab'),
+        item('Copy path', () => copy(a.path, 'the path of ' + a.name)),
+        ...(c && c.media.annotated ? [item('Copy the annotated copy\'s path', () => copy(c.media.annotated, 'the annotated copy\'s path'), 'The copy the agent opens, the spot drawn')] : []),
+        item('Show in captures', () => { this.close({ force: !splitOn(t) }); if (viewOf(t) !== 'gallery') setView(t, 'gallery'); select(t, a.name, { focus: true }); }),
+        'sep', item('Zoom in', () => this.stages[0].zoomTo(this.stages[0].view.scale * ZOOM_STEP), '+'), item('Zoom out', () => this.stages[0].zoomTo(this.stages[0].view.scale / ZOOM_STEP), '−'),
+        item('Actual size', () => this.stages[0].zoomTo(1), '1'), ...(this.cmp && !this.swipe ? [item(this.lock ? 'Free the two sides' : 'Link the two sides', () => { this.lock = !this.lock; }, 'Zoom and scroll move both sides (L)')] : []),
+        ...(CB.panes && typeof CB.panes.maximized === 'function' ? [item(CB.panes.maximized(slotHere()) ? 'Restore the pane' : 'Maximize the pane', () => CB.panes.maximize(slotHere(), !CB.panes.maximized(slotHere())), 'The big view is the pane maximized')] : []),
+        ...(others.length ? ['sep', ...others.map(x => item(`Show the ${U.parseName(x.name, t.key).phase}`, () => this.show(x.name), `${x.name} · ${fullTime(x.modified)}`))] : []),
       ]);
     }
 
@@ -2198,7 +2469,6 @@
       const s = this.stages[0], inComposer = !!e.target.closest('.af-composer'), field = !!e.target.closest('input, select, textarea');
       const mode = { compare: this.cmp, swipe: this.swipe, drawing: !!this.drag, composer: inComposer || (field && e.key !== 'Escape'), button: !!e.target.closest('button, a[href]'),
         motion: !!s.motion && s.motion.kind !== 'img-gif' && !this.cmp, paused: !s.playing(), pin: !!this.picked && (this.commentOf(this.picked) || {}).status === 'draft' };
-      if (e.key === 'Tab') { this.trap(e); return; }
       const action = U.lbKey(e, mode);
       if (!action || (field && action !== 'close')) return;
       e.preventDefault();
@@ -2228,32 +2498,65 @@
       const s = this.stages[0];
       if (!this.spaceDragged && s.motion && s.motion.kind !== 'img-gif' && !this.cmp && !e.target.closest('input, textarea, select')) s.togglePlay();
     }
-
-    // trap keeps Tab within the dialog.
-    trap(e) {
-      const all = [...this.el.querySelectorAll('button:not([disabled]), input, select, textarea, [tabindex="0"]')].filter(x => x.offsetParent);
-      if (!all.length) return;
-      const at = all.indexOf(document.activeElement), next = e.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : (at < 0 || at === all.length - 1 ? 0 : at + 1);
-      e.preventDefault();
-      all[next].focus();
-    }
   }
 
   // openLightbox opens the lightbox on a capture, compared with its pair with compare, in the
   // gallery's order (that of its filters, though the Report shows).
-  function openLightbox(t, name, { compare = false } = {}) {
+  function openLightbox(t, name, { compare = false, auto = false } = {}) {
     if (!t.listing || !captureOf(t, name)) return;
-    if (lb) lb.close();
+    ensureGallery(t);
+    if (lb && lb.t === t) {
+      if (compare !== lb.cmp && (!compare || pairOf(t, name))) { lb.cmp = compare; lb.swipe = false; }
+      lb.show(name);
+      if (!auto && !splitOn(t)) { lb.auto = false; lb.el.focus({ preventScroll: true }); }
+      return;
+    }
+    if (lb) lb.close({ force: true });
     if (lb) return;
-    if (!t.gallery) t.gallery = U.galleryOf(t.listing, { rounds: modelOf(t).rounds, filters: t.filters, counts: countsOf(t), cites: modelOf(t).cites, gone: [...goneOf(t).values()] });
-    lb = new Lightbox(t, name, { compare });
+    lb = new Lightbox(t, name, { compare, auto: auto || splitOn(t) });
   }
+
+  // nav is the pane's push / back stack (CB.pane.stack): narrow, the viewer takes the pane's place
+  // under its back line; Esc and its ‹ return to the list.
+  const nav = CB.pane.stack(() => $('.qa', pane));
+
+  // mountViewer puts the viewer where the pane's width has it: beside the list in the wide pane (the
+  // list, the capture, its comments), else over the pane as a pushed view.
+  function mountViewer(v) {
+    const root = $('.qa', pane);
+    if (!root || !$('.tp-main', root)) return;
+    const split = splitOn(v.t);
+    root.classList.toggle('qa-split', split);
+    if (split) { nav.drop(v.el); v.el.classList.remove('pa-view'); if (v.el.parentElement !== root) root.append(v.el); }
+    else if (nav.top() && nav.top().el === v.el) nav.remount();
+    else nav.push(v.el, { focus: false, onBack: () => v.close({ force: true }) });
+  }
+
+  // syncViewer follows the pane's width and tab: wide, a capture always shows beside the list (the
+  // one picked, else the first); narrow again, one that only came with the width goes.
+  function syncViewer(t) {
+    const split = splitOn(t);
+    if (lb && lb.t === t && (viewOf(t) === 'report' || (lb.auto && !split))) lb.close({ force: true });
+    if (lb && lb.t === t) { mountViewer(lb); markShown(t); return; }
+    const root = $('.qa', pane);
+    if (root) root.classList.remove('qa-split');
+    if (root && viewOf(t) === 'criteria' && evOn(t) !== root.classList.contains('qa-evs')) drawCriteria(t);
+    if (!split || lb) return;
+    const order = ensureGallery(t).order, crit = viewOf(t) === 'criteria' && critRows(t).find(r => r.id === t.crit);
+    const name = (crit && crit.captures[0]) || (t.sel && order.includes(t.sel) ? t.sel : order[0]);
+    if (name) { openLightbox(t, name, { auto: true }); if (lb && !t.sel) select(t, name, { scroll: false }); }
+    markShown(t);
+  }
+
+  // redraw draws the tab shown again, what is open kept.
+  function redraw(t) { const v = viewOf(t); if (v === 'gallery') drawGallery(t); else if (v === 'report') drawReport(t); else drawCriteria(t); }
 
   // dc is the Report's comments (CB.docComments.mount): on the report rendered, its documents the QA
   // reports and the hand-off, a box keeping its report shown (t.pin), Show of a strip's row picking
   // that report, and the source line's chip, the picker and the strip's button told the counts.
   const dc = CB.docComments.mount({
     view: 'report',
+    foldOthers: true,
     body: () => $('.af-report', pane),
     scroller: () => $('.af-report', pane),
     doc: () => {
@@ -2288,6 +2591,7 @@
       const chip = src && src.querySelector('[data-dc-chip]'), html = dc.chip();
       if (chip && html) chip.outerHTML = html; else if (chip) chip.remove(); else if (src && html) (src.querySelector('.af-held + .af-show') || src.querySelector('.af-file') || src).insertAdjacentHTML('afterend', html);
       strip.title = U.toolOf(t.listing, openHere(t)).title;
+      if (viewOf(t) === 'report') reportFoot(t);
     },
     redraw: () => { const t = here(); if (t && t.listing && viewOf(t) === 'report' && pane.dataset.shell) drawReport(t); },
   });
@@ -2335,50 +2639,56 @@
     if (moved) load(t, true);
     else if (row && row.status === 'verifying' && t.listing && !U.toolOf(t.listing).on) load(t);
   });
+  // the Ticket pane's criteria for the ticket shown changed: the head, the tabs and Criteria follow
+  CB.on('criteria', d => { const t = here(); if (t && d && d.key === t.key && t.listing && shown() && pane.dataset.shell) render(); });
   CB.on('reviews', d => {
     const t = here();
     if (!t || !d || (d.workspace !== spaceOf(t.key) && !d.off)) return;
-    if (shown() && t.listing && pane.dataset.shell) { drawRvBar(t); if (viewOf(t) === 'gallery') drawGallery(t); else drawReport(t); }
+    if (shown() && t.listing && pane.dataset.shell) redraw(t);
     if (lb && lb.t === t) lb.refresh();
     strip.title = U.toolOf(t.listing, openHere(t)).title;
   });
   addEventListener('focus', () => { const t = here(); if (t) load(t); });
   document.addEventListener('visibilitychange', () => { const t = here(); if (t && shown() && document.visibilityState === 'visible') load(t); });
-  // The tab widened or narrowed: once it settles, the gallery draws again, its tiles taking the
-  // thumbnails their frames now need (those whose thumbnail stays are kept)
+  // The tab widened or narrowed: once it settles, a capture shows beside the list or over it
   let resizeTimer = 0;
-  new ResizeObserver(() => {
+  const widthChanged = () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { const t = here(); if (t && t.listing && shown() && pane.dataset.shell && viewOf(t) === 'gallery') drawGallery(t); }, RESIZE_SETTLE);
-  }).observe(pane);
+    resizeTimer = setTimeout(() => { const t = here(); if (t && t.listing && shown() && pane.dataset.shell) syncViewer(t); }, RESIZE_SETTLE);
+  };
+  new ResizeObserver(widthChanged).observe(pane);
+  addEventListener('resize', widthChanged);
+  CB.on('rpanel', () => { const t = here(); if (t && t.listing && shown() && pane.dataset.shell) syncViewer(t); });
 
   // Alt+4 shows the tool, gives a shown one the keyboard first, or hides it, as Alt+2 does the Ticket tab
   function toggleTool() {
     const focused = () => pane.contains(document.activeElement);
-    if (shown() && !focused()) { ($('.af-body', pane) || $('.af-report', pane) || pane).focus({ preventScroll: true }); return; }
+    if (shown() && !focused()) { bodyOf().focus({ preventScroll: true }); return; }
     CB.rp.toggle(TAB);
-    if (shown()) ($('.af-body', pane) || $('.af-report', pane) || pane).focus({ preventScroll: true });
+    if (shown()) bodyOf().focus({ preventScroll: true });
   }
   CB.chords.push({
     match: e => e.code === 'Digit4' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !document.querySelector('.modal') && !!CB.rp && CB.rp.place() === 'editor' && !!CB.rp.ticket(),
     run: toggleTool,
   });
   CB.help.push(
-    [U.SHORTCUT, 'Show / hide the Artifacts tab: the ticket\'s QA captures and report (focuses a shown one first)'],
-    ['G / R in the Artifacts tab', 'Gallery / Report'],
-    ['← → ↑ ↓, Home, End, Page Up / Down in the Gallery', 'Select a capture; [ and ] go by QA round, / filters by state, Esc clears the filters'],
-    ['Enter or Space on a capture; C on a pair', 'Open it in the lightbox; compare its before and its after'],
-    ['V / B / P in the lightbox', 'Pan / draw a box / drop a point to comment on (Space and a drag pan with any tool)'],
-    ['+ / − / 0 / 1 in the lightbox', 'Zoom in / out, fit, actual size (⌘ or Ctrl and scroll, or a pinch, zoom at the pointer; scrolling pans)'],
-    ['← → / Home / End / N / Shift+N in the lightbox', 'Previous / next capture, first / last; next / previous comment on the capture'],
-    ['Space / , / . in the lightbox', 'Play or pause a GIF or a video; while paused, the previous / next frame'],
-    ['C / S / L / [ ] in the lightbox', 'Compare the before and the after; side by side or swipe; link or free the two sides; move the divider'],
+    [U.SHORTCUT, 'Show / hide the QA pane: the ticket\'s criteria, captures and report (focuses a shown one first)'],
+    ['[ / ] in the QA pane', 'The previous / next tab: Criteria, Captures, Report'],
+    ['J / K or ↑ ↓, Home, End in a list', 'Move over the criteria or the captures; / filters by state, Esc clears the filters'],
+    ['Enter or Space on a row; C on a pair', 'Open it in the pane; compare its before and its after. Esc goes back'],
+    ['V / B / P on a capture', 'Pan / draw a box / drop a point to comment on (Space and a drag pan with any tool)'],
+    ['+ / − / 0 / 1 on a capture', 'Zoom in / out, fit, actual size (⌘ or Ctrl and scroll, or a pinch, zoom at the pointer; scrolling pans)'],
+    ['← → / Home / End / N / Shift+N on a capture', 'Previous / next capture, first / last; next / previous comment on the capture'],
+    ['Space / , / . on a capture', 'Play or pause a GIF or a video; while paused, the previous / next frame'],
+    ['C / S / L / [ ] on a capture', 'Compare the before and the after; side by side or swipe; link or free the two sides; move the divider'],
     ['Enter / Delete on a draft\'s pin', 'Edit / delete the comment'],
   );
 
+  const showPane = () => { if (CB.panes && typeof CB.panes.show === 'function') CB.panes.show(TAB); else if (CB.rp) CB.rp.show(TAB); };
+
   window.CB.artifacts = {
-    // open opens the lightbox on a capture of the ticket of the workspace shown
-    open: (name, opts) => { const t = here(); if (t) openLightbox(t, name, opts); },
+    // open shows a capture of the ticket of the workspace shown in the pane's viewer
+    open: (name, opts) => { const t = here(); if (!t) return; if (!shown()) showPane(); openLightbox(t, name, opts); },
     // report shows the Report on one of the ticket's QA reports or its hand-off by name: the docked
     // Ticket tab's link to the view that takes comments on it
     report: name => {
@@ -2389,10 +2699,39 @@
       store.set('af.report.' + t.key, t.report);
       t.view = 'report';
       store.set('af.view.' + t.key, 'report');
-      if (CB.rp) CB.rp.show(TAB);
+      showPane();
       if (shown()) render();
     },
-    // lightbox is the lightbox open, or null (for the tests and the screenshots)
+    // openAt opens the QA report or hand-off named in an editor tab at lines start..end (1-based),
+    // flashed: where a comment on it lives, beside the pane that asked (r21). False when the ticket
+    // shown has no document of that name (or its listing is not read yet).
+    openAt: (name, { start = 1, end = start } = {}) => {
+      const t = here(), m = t && t.listing ? modelOf(t) : null;
+      const d = m && (m.handoff && m.handoff.name === name ? m.handoff : m.reports.find(r => r.name === name));
+      if (!d || !d.path || typeof openFile !== 'function') return false;
+      Promise.resolve(openFile(d.path, { line: Math.max(0, start - 1), center: true, target: { startLineNumber: start, startColumn: 1, endLineNumber: Math.max(start, end), endColumn: 10000 } })).catch(() => {});
+      return true;
+    },
+    // lightbox is the viewer open on a capture, or null (for the tests and the screenshots)
     lightbox: () => lb,
+    // stage is the QA stage head of the ticket shown (artifactsutil.qaStageOf), null before a listing
+    stage: () => { const t = here(); return t && t.listing ? U.qaStageOf(t.listing) : null; },
+    // stageOf is the QA stage of any ticket whose captures were listed, null before (handoff.js's step notes)
+    stageOf: key => { const t = key && tickets.get(key); return t && t.listing ? U.qaStageOf(t.listing) : null; },
+    // evidence is what shows beside the list in the wide pane: the capture and the criterion opened
+    evidence: () => { const t = here(); return t && lb && splitOn(t) ? { name: lb.name, cited: t.crit || '' } : null; },
+    // view shows one of the pane's tabs: criteria, gallery (Captures) or report
+    view: name => { const t = here(); if (t && t.listing && VIEWS.includes(name)) setView(t, name); },
+    // refresh lists the captures and the reports again, as Refresh in the slot head's ⋯ does
+    refresh: () => { const t = here(); if (t) refresh(t); },
   };
+
+  // Refresh is in the slot head's ⋯, above the layout's items: no pane refreshes on a key.
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('artifacts', (at, layout) => {
+    const t = here();
+    if (!t) return false;
+    showMenu(at, [{ html: '<span class="mcheck"></span><span>Refresh</span>', title: 'List the captures and the QA reports again', action: () => refresh(t) }, 'sep', ...layout]);
+    return true;
+  });
+
 })();

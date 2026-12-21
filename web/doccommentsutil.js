@@ -247,7 +247,9 @@ const doccommentsutil = (() => {
   }
 
   const lineLabel = (start, end) => (end > start ? `L${start}–${end}` : `L${start}`);
-  const firstLine = c => str(c.body).trim().split('\n')[0];
+  // firstLine is a comment's one line as its row in every pane reads it (paneutil.leadLine).
+  const P = typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js');
+  const firstLine = c => P.leadLine(c.body).text;
   const open = c => c.status === 'draft' || c.status === 'submitted';
 
   // stripRows are the rows of a document's strip, in order: the outdated comments of the document

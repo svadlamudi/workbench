@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/svadlamudi/workbench/internal/testkit"
 )
@@ -212,6 +213,56 @@ func TestGitRepoChanges_Statuses(t *testing.T) {
 func TestGitRepoChanges_OutsideGit(t *testing.T) {
 	if rc := GitRepoChanges(t.TempDir(), ""); rc != nil {
 		t.Fatalf("got %+v", rc)
+	}
+}
+
+// A diff against the work tree refreshes the index it reads under index.lock, optional locks off or
+// not. GitRepoChanges diffs on a copy, so the user's own git never finds the lock taken: the
+// repo's index stays the same file, unchanged, a lock the user holds stops nothing, and the copy
+// is gone afterwards.
+func TestGitRepoChanges_LeavesTheIndexAlone(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		t.Run(fmt.Sprint("linked worktree ", linked), func(t *testing.T) {
+			dir := testkit.NewRepo(t, map[string]string{"a.go": "1\n", "b.go": "1\n"})
+			index := filepath.Join(dir, ".git", "index")
+			if linked {
+				wt := filepath.Join(t.TempDir(), "wt")
+				testkit.Git(t, dir, "worktree", "add", "-q", "-b", "wt", wt)
+				dir, index = wt, filepath.Join(dir, ".git", "worktrees", "wt", "index")
+			}
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			testkit.WriteFile(t, filepath.Join(dir, "a.go"), "2\n")
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(filepath.Join(dir, "b.go"), later, later); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Stat(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := func() {
+				t.Helper()
+				rc := GitRepoChanges(dir, "HEAD")
+				if rc == nil || len(rc.Files) != 1 || rc.Files["a.go"] == nil || rc.Files["a.go"].Status != "M" {
+					t.Fatalf("got %+v", rc)
+				}
+			}
+			changed()
+			after, err := os.Stat(index)
+			if err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+				t.Errorf("the index was rewritten: before %v %d, after %v %d, %v", before.ModTime(), before.Size(), after.ModTime(), after.Size(), err)
+			}
+
+			testkit.WriteFile(t, index+".lock", "the user's")
+			changed()
+			if data, err := os.ReadFile(index + ".lock"); err != nil || string(data) != "the user's" {
+				t.Errorf("the user's lock: %q %v", data, err)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("left in TMPDIR: %v", left)
+			}
+		})
 	}
 }
 

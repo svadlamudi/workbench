@@ -191,8 +191,8 @@ const stackstatus = (() => {
   function splitPlan(group, parent, key) {
     const repos = list(group && group.repos).map(r => r && r.repo).filter(Boolean);
     const target = key ? `${dirOf(parent)}/${key}` : `${dirOf(parent)}/<the new issue's key>`;
-    const what = repos.length ? `${plural(repos.length, 'worktree')} (${andList(repos)})` : 'its worktrees';
-    return { target, repos, text: `Moves ${what} to ${target}, with its go.work, and records them in the ledger under ${key || 'the new issue'}. Branches, commits and PRs stay as they are.` };
+    const what = repos.length === 1 ? `its repo (${repos[0]})` : repos.length ? `its ${repos.length} repos (${andList(repos)})` : 'its repos';
+    return { target, repos, text: `Moves ${what} into ${key ? `${key}'s` : 'the new issue\'s'} own workspace. Branches, commits and PRs stay as they are.` };
   }
 
   // splitBody is POST /api/stacks/split's body for a target ({mode, key, title, summary, project,
@@ -238,6 +238,19 @@ const stackstatus = (() => {
     return { ok: false, key: str(j.key), path: str(j.path), project: str(j.project), notes: list(j.notes).map(str), moved: list(j.moved).map(str), created: !!j.created, error, busy, retry: !r || !r.status || r.status >= 500, jiraOff: !!r && r.status === 503 && /\b(jira|twg)/i.test(error) };
   }
 
+  // SPLIT_FAILS word, plainly, the steps a split may fail at after the worktrees moved (stacksplit.go's
+  // notes); a note none matches is news of what it did (terminals ended, runs left), no failure.
+  const SPLIT_FAILS = [[/ failed: /, 'a ticket tool command failed'], [/PR was not looked up/, 'a PR could not be looked up'], [/^go\.work: /, 'the Go workspace file was not updated'],
+    [/ledger still names/, 'the ticket it came from still lists it'], [/\bstays?: /, 'something was left behind']];
+  // splitToast is the toast of a split that went through: {text, error, title}. The news first; then,
+  // an error, the steps after it that did not finish in plain words, their raw text the tooltip.
+  function splitToast(o, group) {
+    const done = `${group} split off to ${o.key}`, failed = [], raw = [];
+    for (const n of o.notes) { const f = SPLIT_FAILS.find(([re]) => re.test(n)); if (f) { raw.push(n); if (!failed.includes(f[1])) failed.push(f[1]); } }
+    if (!failed.length) return { text: done, error: false, title: '' };
+    return { text: `${done}, but ${andList(failed)}. Hover for what it said.`, error: true, title: raw.join('\n') };
+  }
+
   // failText says why a split failed, for the dialog: that the issue was created first (mode jira,
   // created), the server's words, then what moved already and where, and its notes.
   function failText(o, mode) {
@@ -246,8 +259,197 @@ const stackstatus = (() => {
     return `${mode === 'jira' && o.created && o.key ? `Created ${o.key} in Jira, but the split failed: ` : ''}${o.error.replace(/\.$/, '')}${moved || notes ? '.' : ''}${moved}${notes}`;
   }
 
-  return { SHORTCUT, failText, baseChip, PRS_PER_ASK, MATCHES_MAX, CHAIN_INDENT_MAX, SPLIT_TYPE, STATES, detailOf, prsOf, groupState, summaryText, chainOf, prChips, localFacts,
-    keyKind, suggestKey, projectOf, ticketMatches, splitPlan, splitBody, splitCheck, splitOutcome };
+  // ---- the pane (D39, D42): a group as the one row, the groups bar, the head's word
+
+  const prName = p => `${str(p.repo || du.prRef(p.url).repo)}#${+p.number || du.prRef(p.url).number}`;
+
+  // titleOf is what a group is called in words: its first PR's title, else the subject of its last
+  // commit (the title typed in Break Up Changes, which made the commit), else its name, the branch's
+  // slug.
+  function titleOf(group) {
+    const g = group || {}, pr = list(g.prs).find(p => p && str(p.title).trim());
+    const subject = list(g.repos).map(r => str(r && r.subject).trim()).find(Boolean);
+    return (pr ? str(pr.title).trim() : subject) || str(g.name) || str(g.id);
+  }
+
+  // rowState is a group as its row shows it: {st, kind, word}, st the state glyph (paneutil's), kind
+  // its part of the groups bar (ok, run, fail, wait, open) and word the state in words. An attention
+  // state comes first; else an open PR goes by its checks (running, passing), then by its review.
+  function rowState(group, details) {
+    const s = groupState(group, details), open = prsOf(group, details).filter(p => p.state === 'OPEN');
+    if (s.id === 'merged') return { st: 'ok', kind: 'ok', word: 'merged' };
+    if (s.id === 'closed') return { st: 'skip', kind: 'open', word: 'closed' };
+    if (s.id === 'nopr' || s.id === 'local') return { st: 'open', kind: 'open', word: 'no PR' };
+    if (s.id === 'retarget') return { st: 'you', kind: 'wait', word: 'needs retarget' };
+    if (s.id === 'ci') return { st: 'fail', kind: 'fail', word: 'CI failing' };
+    if (s.id === 'changes') return { st: 'you', kind: 'wait', word: 'changes requested' };
+    if (open.some(p => p.checks === 'running')) return { st: 'run', kind: 'run', word: 'CI running' };
+    if (s.id === 'approved') return { st: 'ok', kind: 'ok', word: 'approved' };
+    if (open.length && open.every(p => p.checks === 'green')) return { st: 'ok', kind: 'ok', word: 'CI passing' };
+    return { st: 'wait', kind: 'wait', word: s.id === 'draft' ? 'draft' : 'in review' };
+  }
+
+  // TALLY is the groups bar's parts in order, each a word of rowState's and what the label line says.
+  const TALLY = [['ok', 'merged', 'merged'], ['ok', 'CI passing', 'PR passing'], ['ok', 'approved', 'approved'], ['run', 'CI running', 'CI running'], ['fail', 'CI failing', 'CI failing'],
+    ['wait', 'needs retarget', 'needs retarget'], ['wait', 'changes requested', 'changes requested'], ['wait', 'in review', 'in review'], ['wait', 'draft', 'draft'], ['open', 'closed', 'closed'], ['open', 'no PR', 'no PR']];
+  // tallyParts are the groups bar's parts (paneutil.tally's): one part per state that has groups,
+  // its width their count, [[kind, n, word]].
+  function tallyParts(rowStates) {
+    const rs = list(rowStates);
+    return TALLY.map(([kind, word, says]) => [kind, rs.filter(r => r && r.word === word).length, says]).filter(p => p[1] > 0);
+  }
+
+  // headState is the pane head's one state word: how many PRs are open, its tone fail while a
+  // group's CI fails, prog while one runs, done once every group merged.
+  function headState(groups, details) {
+    const gs = list(groups), rs = gs.map(g => rowState(g, details));
+    const open = gs.flatMap(g => prsOf(g, details)).filter(p => p.state === 'OPEN').length;
+    const all = gs.flatMap(g => list(g.prs)).length;
+    const status = open ? `${plural(open, 'PR')} open` : all && rs.every(r => r.word === 'merged') ? 'All merged' : all ? 'No PR open' : 'No PRs yet';
+    const tone = rs.some(r => r.kind === 'fail') ? 'fail' : rs.some(r => r.kind === 'run') ? 'prog' : rs.length && rs.every(r => r.word === 'merged') ? 'done' : '';
+    return { status, tone };
+  }
+
+  // evText is the right end of a group's row: "here" on the group shown, its PRs ("web#58", "+1" for
+  // more) and its state. A group with no PR says only what its branch is behind by: that no PR is
+  // open yet is said once, by the head.
+  function evText(group, details, { here = false } = {}) {
+    const prs = prsOf(group, details), r = rowState(group, details), f = localFacts(group);
+    const what = prs.length ? `${prName(prs[0])}${prs.length > 1 ? ` +${prs.length - 1}` : ''} · ${r.word}` : f.behind ? `${f.behind} behind` : r.word === 'no PR' ? '' : r.word;
+    return [here ? 'here' : '', what].filter(Boolean).join(' · ');
+  }
+
+  // localWords say a group's local state in words, a repo each: "web · not committed · 1 ahead",
+  // "api · 3 behind", a repo with nothing to say left out; "Nothing to commit or push" with none.
+  function localWords(group) {
+    const out = list(group && group.repos).filter(Boolean).map(r => {
+      const facts = [r.dirty ? 'not committed' : '', +r.ahead > 0 ? `${+r.ahead} ahead` : '', +r.behind > 0 ? `${+r.behind} behind` : '', r.upstream === false ? 'not pushed' : ''].filter(Boolean);
+      return facts.length ? `${str(r.repo || r.name)} · ${facts.join(' · ')}` : '';
+    }).filter(Boolean);
+    return out.length ? out.join(', ') : group && group.dirty ? 'Changes not committed' : 'Nothing to commit or push';
+  }
+
+  const REVIEW_WORDS = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes requested', REVIEW_REQUIRED: 'review required' };
+  // prWords are a group's PRs in words, each {url, text}: "web#58 · Draft · review required".
+  function prWords(group, details) {
+    return prsOf(group, details).map(p => {
+      const state = p.state === 'MERGED' ? 'Merged' : p.state === 'CLOSED' ? 'Closed' : p.draft ? 'Draft' : 'Open';
+      const ci = p.state !== 'OPEN' ? '' : { red: 'CI failing', running: 'CI running', green: 'CI passing' }[p.checks] || '';
+      return { url: p.url, text: [prName(p), state, p.state === 'OPEN' ? REVIEW_WORDS[p.reviewDecision] || '' : '', ci].filter(Boolean).join(' · ') };
+    });
+  }
+
+  // basedOn says what a group builds on: "G1 · export-endpoint" for a group of the stack, another
+  // branch by its name, else its PRs' base or "main"; " (merged)" once that base merged.
+  function basedOn(group, link, groups) {
+    const g = group || {}, on = (link && link.on) || '', merged = g.onMerged ? ' (merged)' : '';
+    if (on) { const b = list(groups).find(x => x && x.id === on); return `${on}${b && b.name && b.name !== on ? ` · ${b.name}` : ''}${merged}`; }
+    if (g.onBranch) return str(g.onBranch) + merged;
+    return str((list(g.prs).find(p => p && p.base) || {}).base) || 'main';
+  }
+
+  // sizeOf is a group's change size as GitHub read its PRs: {added, removed, known}, known false
+  // until a PR's details were read.
+  function sizeOf(group, details) {
+    const rows = list(group && group.prs).map(p => p && detailOf(details, p.url)).filter(Boolean);
+    return { added: rows.reduce((s, r) => s + (+r.additions || 0), 0), removed: rows.reduce((s, r) => s + (+r.deletions || 0), 0), known: rows.length > 0 };
+  }
+
+  // ---- the build check (stackcheck.go): whether each group builds, live from its job's events or
+  // as kept (a group's check, GET /api/stacks), in words; a result says "builds", never "works"
+
+  // CHECK_ORDER is a group's state from its repos': the first of these one of them has.
+  const CHECK_ORDER = ['run', 'fail', 'timeout', 'stopped', 'base', 'pass', 'skip'];
+  const checkState = repos => CHECK_ORDER.find(st => list(repos).some(r => r && r.state === st)) || (list(repos).length ? 'wait' : '');
+
+  // checkOf is a group's results: the live run's for a group it checks, else those kept, each
+  // {state, stale, live, repos}; null with none.
+  function checkOf(group, run) {
+    const g = group || {}, units = run ? list(run.units).filter(u => u && u.group === g.id) : [];
+    if (units.length) return { state: checkState(units), stale: false, live: true, repos: units };
+    const c = g.check;
+    return c && list(c.repos).length ? { state: checkState(c.repos), stale: !!c.stale, live: false, repos: list(c.repos) } : null;
+  }
+
+  // secs is a duration in words: "9s", "1m 48s", "5m".
+  function secs(ms) {
+    const s = Math.max(0, Math.round((+ms || 0) / 1000)), m = Math.floor(s / 60);
+    return m ? `${m}m${s % 60 ? ` ${s % 60}s` : ''}` : `${s}s`;
+  }
+
+  // cmdName is a command as a result names it: its first words, up to an option or a shell's
+  // operator, three at most, the first a program's name without its folder.
+  function cmdName(cmd) {
+    const words = [];
+    for (const w of str(cmd).trim().split(/\s+/)) {
+      if (!w || /^-|^(&&|\|\||\||;)$/.test(w) || words.length === 3) break;
+      words.push(words.length ? w : w.slice(w.lastIndexOf('/') + 1));
+    }
+    return words.join(' ');
+  }
+
+  // repoWords are a repo's result in words, as a group's row and the strip's steps say it.
+  function repoWords(r) {
+    const x = r || {};
+    return { run: 'building', wait: 'waiting', pass: 'builds', fail: 'does not build', base: 'fails on main as well', timeout: `timed out after ${secs(x.ms)}`,
+      stopped: 'stopped', stale: 'checked before the last commit', skip: `not checked: ${str(x.reason) || 'no build command'}` }[x.state] || str(x.state);
+  }
+
+  // checkWords are a group's row's words: "building api", "does not build · api", "builds", "fails on
+  // main as well", "not checked: no build command"; "checked before the last commit" once a repo
+  // moved on since.
+  function checkWords(c) {
+    if (!c) return '';
+    if (c.stale) return 'checked before the last commit';
+    const rs = list(c.repos), of = st => rs.filter(r => r.state === st).map(r => str(r.repo));
+    if (c.state === 'run') return `building ${of('run').join(', ')}`;
+    if (c.state === 'fail') return `does not build · ${of('fail').join(', ')}`;
+    if (c.state === 'pass') { const not = of('skip'); return not.length ? `builds · ${not.join(', ')} not checked` : 'builds'; }
+    if (c.state === 'skip') { const why = [...new Set(rs.map(r => str(r.reason)))]; return why.length === 1 ? repoWords(rs[0]) : 'not checked'; }
+    if (c.state === 'timeout') return repoWords(rs.filter(r => r.state === 'timeout').sort((a, b) => b.ms - a.ms)[0]);
+    return repoWords({ state: c.state });
+  }
+
+  // checkLine is a repo's result in a group's detail: "api does not build · go build · exit 1 · 9s".
+  function checkLine(r) {
+    const x = r || {}, ran = ['pass', 'fail', 'base'].includes(x.state);
+    return [`${str(x.repo)} ${repoWords(x)}`, x.cmd && x.state !== 'skip' ? cmdName(x.cmd) : '', ran && x.state !== 'pass' ? `exit ${+x.code || 0}` : '', ran ? secs(x.ms) : ''].filter(Boolean).join(' · ');
+  }
+
+  // checkSummary is the strip's line once a run is over, or for the results kept: "All 3 groups
+  // build", "1 of 3 groups does not build", else how many groups are at each state (stale: checked
+  // before the last commit); then how long the run took, when known. failing says whether a group
+  // does not build.
+  function checkSummary(states, { ms = 0, stopped = false } = {}) {
+    const sts = list(states).filter(Boolean), n = sts.length, count = st => sts.filter(x => x === st).length, fail = count('fail');
+    let line;
+    if (fail) line = `${fail} of ${plural(n, 'group')} ${fail === 1 ? 'does' : 'do'} not build`;
+    else if (n && count('pass') === n) line = n === 1 ? 'The group builds' : `All ${n} groups build`;
+    else {
+      line = [[count('pass'), 'builds', 'build'], [count('base'), 'fails on main as well', 'fail on main as well'], [count('timeout'), 'timed out', 'timed out'],
+        [count('stopped'), 'stopped', 'stopped'], [count('skip') + count('wait'), 'not checked', 'not checked'], [count('stale'), 'checked before the last commit', 'checked before the last commit']].filter(p => p[0]).map(([k, one, many], i) => `${i ? k : plural(k, 'group')} ${k === 1 ? one : many}`).join(', ');
+      if (stopped) line = `Stopped: ${line}`;
+    }
+    return { line: ms ? `${line} · ${secs(ms)}` : line, failing: fail > 0 };
+  }
+
+  // checkHint is the plain fact a failing group's detail gives in a Stacked stack: the next group,
+  // built on it in a repo that fails, builds, so the failing one probably needs something it adds.
+  function checkHint(groups, i, checkFor) {
+    const gs = list(groups), g = gs[i], c = g && checkFor(g);
+    if (!c || c.stale || c.state !== 'fail') return '';
+    const failing = list(c.repos).filter(r => r.state === 'fail').map(r => r.repo);
+    const next = gs.slice(i + 1).find(n => list(n.repos).some(r => r && failing.includes(r.repo) && r.localBase));
+    const nc = next && checkFor(next);
+    return nc && nc.state === 'pass' && !nc.stale ? `${next.id} builds, so ${g.id} probably needs something ${next.id} adds.` : '';
+  }
+
+  // summaryLine is the pane's collapsed line (pa-scale): "3 groups · 2 PRs open".
+  const summaryLine = (groups, details) => { const gs = Array.isArray(groups) ? groups : []; return gs.length ? `${gs.length} group${gs.length === 1 ? '' : 's'} · ${headState(gs, details).status}` : ''; };
+
+  return { summaryLine, titleOf, rowState, tallyParts, headState, evText, localWords, prWords, basedOn, sizeOf, SHORTCUT, failText, baseChip, PRS_PER_ASK, MATCHES_MAX, CHAIN_INDENT_MAX, SPLIT_TYPE, STATES, detailOf, prsOf, groupState, summaryText, chainOf, prChips, localFacts,
+    keyKind, suggestKey, projectOf, ticketMatches, splitPlan, splitBody, splitCheck, splitOutcome, splitToast,
+    checkState, checkOf, checkWords, checkLine, checkSummary, checkHint, cmdName, repoWords, secs };
 })();
 
 if (typeof module !== 'undefined') module.exports = stackstatus;

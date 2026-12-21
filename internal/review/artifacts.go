@@ -624,6 +624,7 @@ type artifactList struct {
 	Reports     []spaces.TicketDoc `json:"reports"`     // the QA reports, the latest run first
 	Feedback    []feedbackFile     `json:"feedback"`    // the review feedback files, the latest round first
 	Handoff     *spaces.TicketDoc  `json:"handoff"`
+	Runs        []qaRun            `json:"runs"` // a QA run per report, as Reports orders them (qaRunOf)
 }
 
 // artifactEntry is a capture as a listing names it.
@@ -746,6 +747,10 @@ func (ar *artifacts) list(key string) artifactList {
 	}
 	out.Skipped = out.Skipped[:min(len(out.Skipped), maxArtifactsSkipped)]
 	out.Reports, out.Feedback, out.Handoff = artifactDocs(ar.cfg, key)
+	out.Runs = make([]qaRun, 0, len(out.Reports))
+	for _, r := range out.Reports {
+		out.Runs = append(out.Runs, qaRunOf(r))
+	}
 	return out
 }
 
@@ -1066,4 +1071,89 @@ func overWhite(img *image.RGBA) {
 		gap := 255 - img.Pix[i+3]
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = img.Pix[i]+gap, img.Pix[i+1]+gap, img.Pix[i+2]+gap, 255
 	}
+}
+
+// ---- the QA runs
+
+// qaRun is what a QA run's report tells of the run beyond its text: the env it ran on (its
+// `Environment:` line), and while its criteria are not all checked yet, live: how far it is.
+type qaRun struct {
+	Run  int     `json:"run"`
+	Name string  `json:"name"`
+	Env  string  `json:"env"`
+	Live *qaLive `json:"live,omitempty"`
+}
+
+// qaLive is a run whose report is partial: checked of total criteria have a verdict.
+type qaLive struct {
+	Run     int `json:"run"`
+	Checked int `json:"checked"`
+	Total   int `json:"total"`
+}
+
+var (
+	qaEnvLine    = regexp.MustCompile(`(?im)^\s*(?:[-*]\s+)?\**(?:environment|qa env|env)\**\s*:\s*\**(.+?)\**\s*$`)
+	qaVerdict    = regexp.MustCompile(`(?i)^\**(pass|fail|partial|unverified)\b`)
+	qaDelimRow   = regexp.MustCompile(`^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$`)
+	qaCriterion  = regexp.MustCompile(`^\**[A-Za-z][A-Za-z0-9]*-\d+`)
+	verdictNames = []string{"verdict", "result", "status"}
+)
+
+// qaRunOf reads a QA report's run, env and, while it is partial, how many criteria it checked.
+func qaRunOf(doc spaces.TicketDoc) qaRun {
+	out := qaRun{Run: doc.Round, Name: doc.Name}
+	if m := qaEnvLine.FindStringSubmatch(doc.Markdown); m != nil {
+		out.Env = strings.Trim(strings.TrimSpace(m[1]), "`")
+	}
+	checked, total := criteriaChecked(doc.Markdown)
+	if total > 0 && checked < total {
+		out.Live = &qaLive{Run: doc.Round, Checked: checked, Total: total}
+	}
+	return out
+}
+
+func cellsOf(line string) []string {
+	s := strings.TrimSpace(line)
+	s = strings.TrimSuffix(strings.TrimPrefix(s, "|"), "|")
+	cells := strings.Split(s, "|")
+	for i := range cells {
+		cells[i] = strings.TrimSpace(cells[i])
+	}
+	return cells
+}
+
+// criteriaChecked counts the rows of a report's criteria tables (an ID column and a verdict column)
+// and those with a verdict.
+func criteriaChecked(markdown string) (checked, total int) {
+	lines := strings.Split(markdown, "\n")
+	for i := 0; i+1 < len(lines); i++ {
+		if !strings.Contains(lines[i], "|") || !qaDelimRow.MatchString(lines[i+1]) || !strings.Contains(lines[i+1], "-") {
+			continue
+		}
+		head, id, verdict := cellsOf(lines[i]), -1, -1
+		for k, h := range head {
+			h = strings.ToLower(strings.Trim(h, "*_` "))
+			if h == "id" {
+				id = k
+			}
+			for _, v := range verdictNames {
+				if h == v && verdict < 0 {
+					verdict = k
+				}
+			}
+		}
+		j := i + 2
+		for ; j < len(lines) && strings.Contains(lines[j], "|") && strings.TrimSpace(lines[j]) != ""; j++ {
+			cells := cellsOf(lines[j])
+			if id < 0 || verdict < 0 || id >= len(cells) || !qaCriterion.MatchString(cells[id]) {
+				continue
+			}
+			total++
+			if verdict < len(cells) && qaVerdict.MatchString(cells[verdict]) {
+				checked++
+			}
+		}
+		i = j - 1
+	}
+	return checked, total
 }

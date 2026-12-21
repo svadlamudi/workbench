@@ -424,3 +424,103 @@ test('follows the generation the server says runs, when it writes the walkthroug
   assert.strictEqual(w.runningOf({ encoded: 'x' }, {}), null);
   assert.strictEqual(w.runningOf(null, {}), null);
 });
+
+// ---- the Walkthrough pane (D39)
+
+const paneTour = (step, seen = []) => ({ title: 'How Export CSV reaches the invoices', step, visited: new Set(seen),
+  steps: [{ rel: 'web/src/ExportButton.tsx', lines: '7' }, { rel: 'web/src/api.ts', lines: '23-24' }, { rel: 'api/main.go', lines: '12' }, { rel: '', lines: '' }] });
+
+test('a step row says its file and lines, and its pin its state', () => {
+  const t = paneTour(1, [0, 1]);
+  assert.deepStrictEqual(t.steps.map(w.stepLoc), ['ExportButton.tsx:7', 'api.ts:23-24', 'main.go:12', '']);
+  assert.deepStrictEqual(t.steps.map((_, i) => w.stepState(t, i)), ['ok', 'on', '', '']);
+  assert.strictEqual(w.stepState(null, 0), '');
+  assert.strictEqual(w.stepLoc({ file: 'app/main.go' }), 'main.go');
+});
+
+test('the pane head says the title, n of m, and which of ‹ › has a step', () => {
+  assert.deepStrictEqual(w.headModel(paneTour(1)), { title: 'How Export CSV reaches the invoices', pos: '2 of 4', prev: true, next: true, prevTip: 'Previous step · 1 of 4 (K, Shift+F8)', nextTip: 'Next step · 3 of 4 (J, F8)', label: 'Step 2 of 4' });
+  assert.deepStrictEqual(w.headModel(paneTour(0)), { title: 'How Export CSV reaches the invoices', pos: '1 of 4', prev: false, next: true, prevTip: 'First step', nextTip: 'Next step · 2 of 4 (J, F8)', label: 'Step 1 of 4' });
+  assert.deepStrictEqual(w.headModel(paneTour(3)), { title: 'How Export CSV reaches the invoices', pos: '4 of 4', prev: true, next: false, prevTip: 'Previous step · 3 of 4 (K, Shift+F8)', nextTip: 'Last step', label: 'Step 4 of 4' });
+  assert.deepStrictEqual(w.headModel({ title: ' ', step: 9, steps: [{}] }), { title: 'Walkthrough', pos: '1 of 1', prev: false, next: false, prevTip: 'First step', nextTip: 'Last step', label: 'Step 1 of 1' });
+  assert.deepStrictEqual(w.headModel(null), { title: 'Walkthrough', pos: '', prev: false, next: false, prevTip: '', nextTip: '', label: '' });
+
+test('the head\'s chevrons name the step they go to', () => {
+  for (const [step, want] of [
+    [1, { prev: true, next: true, prevTip: 'Previous step · 1 of 4 (K, Shift+F8)', nextTip: 'Next step · 3 of 4 (J, F8)', label: 'Step 2 of 4' }],
+    [0, { prev: false, next: true, prevTip: 'First step', nextTip: 'Next step · 2 of 4 (J, F8)', label: 'Step 1 of 4' }],
+    [3, { prev: true, next: false, prevTip: 'Previous step · 3 of 4 (K, Shift+F8)', nextTip: 'Last step', label: 'Step 4 of 4' }],
+  ]) {
+    const m = w.headModel({ title: 'T', step, steps: [1, 2, 3, 4] });
+    assert.deepStrictEqual({ prev: m.prev, next: m.next, prevTip: m.prevTip, nextTip: m.nextTip, label: m.label }, want, String(step));
+  }
+});
+  // the note in the editor: Back and Next always there (off at the ends), Ask only with a conversation
+  const ids = m => m.buttons.map(b => [b.id, b.key, b.on]);
+  assert.deepStrictEqual([w.noteModel(paneTour(1)).pos, ids(w.noteModel(paneTour(1)))], ['2 of 4', [['back', 'K', true], ['next', 'J', true]]]);
+  assert.deepStrictEqual(ids(w.noteModel(paneTour(0), { ask: true })), [['back', 'K', false], ['next', 'J', true], ['ask', 'C', true]]);
+  assert.deepStrictEqual(ids(w.noteModel(paneTour(3))), [['back', 'K', true], ['next', 'J', false]]);
+});
+
+test('a click or Enter on a step moves the editor there; J and K step; Esc leaves', () => {
+  const at = { step: 1, n: 4 };
+  const cases = [
+    ['click', 2, at, { go: 2 }],
+    ['click', 1, at, { go: 1 }],
+    ['enter', 2, at, { go: 2, focus: true }],
+    ['click', 9, at, {}],
+    ['click', -1, at, {}],
+    ['next', -1, at, { go: 2 }],
+    ['prev', -1, at, { go: 0 }],
+    ['next', -1, { step: 3, n: 4 }, {}],
+    ['prev', -1, { step: 0, n: 4 }, {}],
+    ['close', -1, at, { leave: true }],
+    ['next', -1, { step: 0, n: 0 }, {}],
+  ];
+  for (const [how, i, state, want] of cases) assert.deepStrictEqual(w.stepAct(state, how, i), want, `${how} ${i} on ${JSON.stringify(state)}`);
+});
+
+test('the pane keeps one short line of a note: its first sentence, plain, cut with …', () => {
+  const cases = [
+    ['**exportUrl** builds the address from the filters that were applied, not the ones being picked.\n\nIt reuses `listQuery`.', 'exportUrl builds the address from the filters that were applied, not the ones being picked.'],
+    ['The route of the export.', 'The route of the export.'],
+    ['See [the handler](api/export.go:16) first. Then the rest.', 'See the handler first.'],
+    ['# Heading\n\nBody.', 'Heading'],
+    ['- one item\n- two', 'one item two'],
+    ['```go\nfunc x() {}\n```\nAfter the code.', 'After the code.'],
+    ['Calls v1.2 of the API today. More.', 'Calls v1.2 of the API today.'],
+    ['', ''],
+    [null, ''],
+  ];
+  for (const [note, want] of cases) assert.strictEqual(w.shortNote(note), want, JSON.stringify(note));
+  const long = w.shortNote('word '.repeat(60), 40);
+  assert.ok(long.length <= 40 && long.endsWith('…') && !long.includes('\n'), long);
+  const whole = w.shortNote('word '.repeat(60), Infinity);
+  assert.ok(whole.length === 299 && !whole.endsWith('…'), whole);
+});
+
+test('a step names its repo and the line its note goes under', () => {
+  assert.deepStrictEqual([{ rel: 'web/src/api.ts' }, { rel: './api/main.go' }, { rel: 'main.go' }, { rel: '/abs/x.go' }, {}, null].map(w.stepRepo), ['web', 'api', '', '', '', '']);
+  assert.deepStrictEqual([[[22, 22]], [[6, 9], [12, 14]], [[30, 50]], [[0, 4]], [], null].map(w.noteLine), [22, 6, 30, 0, 0, 0]);
+  // the note over a long range: in view already, above the viewport, and with the code's first line below it
+  assert.deepStrictEqual([{ noteTop: 500, codeBottom: 700, scrollTop: 400, height: 600 }, { noteTop: 500, codeBottom: 700, scrollTop: 640, height: 600 }, { noteTop: 500, codeBottom: 700, scrollTop: 0, height: 600 }, { noteTop: 3, codeBottom: 200, scrollTop: 90, height: 600 }].map(w.noteScroll), [null, 492, 492, 0]);
+});
+
+test('C asks and O shows in the editor, outside a field and without a modifier', () => {
+  assert.deepStrictEqual(['c', 'C', 'o', 'O', 'x'].map(key => w.paneKey({ key })), ['ask', 'ask', 'show', 'show', '']);
+  assert.strictEqual(w.paneKey({ key: 'c' }, { field: true }), '');
+  assert.strictEqual(w.paneKey({ key: 'c', metaKey: true }), '');
+  assert.strictEqual(w.paneKey({ key: 'o', altKey: true }), '');
+});
+
+test('the other walkthroughs leave out the one shown, the project\'s own first', () => {
+  const tours = [{ encoded: 'a', project: 'p2' }, { encoded: 'b', project: 'p1' }, { encoded: 'c', project: 'p1' }, null, { project: 'p1' }];
+  assert.deepStrictEqual(w.otherTours(tours, 'b', 'p1').map(t => t.encoded), ['c', 'a']);
+  assert.deepStrictEqual(w.otherTours(tours, '', 'p1').map(t => t.encoded), ['b', 'c', 'a']);
+  assert.deepStrictEqual(w.otherTours(null, '', 'p1'), []);
+  assert.deepStrictEqual(w.otherTours([{ id: 2, encoded: 'a', project: 'p1' }, { id: 1, encoded: 'a', project: 'p1' }, { id: 3, encoded: 'b', project: 'p1' }], '', 'p1').map(t => t.id), [2, 3], 'the same walkthrough saved twice is listed once, its newest save');
+});
+
+test('summaryLine: the collapsed line of the Walkthrough pane', () => {
+  assert.deepStrictEqual([{ steps: [1, 2, 3, 4], step: 1 }, { steps: [1], step: 0 }, { steps: [1, 2], step: 9 }, { steps: [] }, null].map(w.summaryLine), ['Step 2 of 4', 'Step 1 of 1', 'Step 2 of 2', '', '']);
+});

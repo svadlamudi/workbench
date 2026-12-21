@@ -41,6 +41,7 @@ type mergeAnswer struct {
 // leaveJira asked to leave Jira as it is. An nt- key, or another status, never runs twg, and while
 // Jira is off (no twg) the move runs only the set.
 func TestTicketsStatusMerged(t *testing.T) {
+	t.Parallel()
 	f := config.ExampleFlow
 	e, twgLog := newMergeEnv(t)
 	checked := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
@@ -116,6 +117,7 @@ func TestTicketsStatusMerged(t *testing.T) {
 // have without Jira, and a second move to the merged lane finds the issue in the merged status rather
 // than walking it alongside the first, which could take it back.
 func TestTicketsStatusMergedInTurn(t *testing.T) {
+	t.Parallel()
 	f := config.ExampleFlow
 	key := "PROJ-1003"
 	walk := []string{testkit.MergeList(key), jirapkg.MergeRead(key), testkit.MergeMove(key, f.Ids.Review), testkit.MergeList(key), jirapkg.MergeRead(key), testkit.MergeMove(key, f.Ids.Merge), testkit.MergeList(key), jirapkg.MergeRead(key)}
@@ -184,6 +186,7 @@ func TestTicketsStatusMergedInTurn(t *testing.T) {
 // older one, so that a ticket moved to the merged lane does not show as out of step with Jira; once
 // the ledger reads Jira after it, the ledger's shows again.
 func TestDashboardShowsTheStatusAMoveRead(t *testing.T) {
+	t.Parallel()
 	f := config.ExampleFlow
 	e, _ := newMergeEnv(t)
 	checked := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)

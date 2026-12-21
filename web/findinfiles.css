@@ -1,27 +1,43 @@
-/* findinfiles.css: Find in Files in the bottom panel's Find tab (findinfiles.js). The results reuse
-   app.css's usages rows (.blist, .urow); colours are app.css tokens. */
+/* findinfiles.css: the Find pane (findinfiles.js) on the shared pane anatomy: pane.css draws its
+   parts (the bars, the field, the chips, the rows, the code lines, the states); here is only what is
+   Find's own layout. Colours are app.css tokens. */
 
-.cb-find { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-soft); }
-.cb-find-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 10px; border-bottom: 1px solid var(--border-soft); }
+.cb-find { min-height: 0; background: var(--toolwin-bg); }
+.cb-find .fi-search { height: 36px; gap: 2px; padding: 0 4px 0 8px; }
+.cb-find .fi-opts { padding: 0 6px 0 8px; height: 30px; align-items: flex-start; }
+.cb-find .fi-opts[hidden], .cb-find .fi-meta[hidden], .cb-find .fi-lines[hidden] { display: none; }
+.cb-find .fi-maskf { flex: 1 1 110px; min-width: 70px; margin-right: 2px; }
+.cb-find .cb-find-q::placeholder, .cb-find .cb-find-mask::placeholder { color: var(--text-dimmer); font-family: var(--ui-font); }
+.cb-find .fi-meta { padding: 2px 12px 6px; }
+.cb-find .fi-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cb-find .fi-ms { flex: none; margin-left: auto; }
+.cb-find .fi-banner:empty { display: none; }
+.cb-find .cb-find-list { padding-bottom: 8px; outline: none; }
+.cb-find .fi-file .tp-cr { padding: 0 10px; }
+.cb-find .fi-file .tp-tx .d { margin-left: 6px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); font-weight: 400; }
+.cb-find .fi-file[data-folded] .tp-tx { color: var(--text-dim); }
+.cb-find .fi-none .tr { width: 100%; border-radius: 6px; cursor: pointer; }
+.cb-find .fi-none .tr:hover { background: var(--row-hover); }
+.cb-find .fi-none .tr b { color: var(--text-strong); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.cb-find .fi-q { font: 500 var(--fs-sm, 12px) var(--code-font); overflow-wrap: anywhere; }
+.cb-find .fi-note { margin: 8px 12px 0; }
 
-.cb-find-field { flex: 1 1 340px; min-width: 220px; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 3px 0 6px; background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 4px; }
-.cb-find-field:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.cb-find-glass { flex: none; color: var(--text-dim); }
-.cb-find-hist { flex: none; width: 14px; height: 22px; display: grid; place-items: center; color: var(--text-dim); margin-right: 2px; }
-.cb-find-hist:hover { color: var(--text); }
-.cb-find-q { flex: 1; min-width: 0; height: 24px; background: none; border: 0; outline: none; color: var(--text); font: 13px var(--code-font); }
-.cb-find-q::placeholder, .cb-find-mask::placeholder { color: var(--text-dimmer); font-family: var(--ui-font); }
-.cb-find-opt { flex: none; min-width: 24px; height: 22px; padding: 0 4px; border-radius: 3px; color: var(--text-dim); font: 600 11.5px var(--code-font); }
-.cb-find-opt:hover { background: var(--hover); color: var(--text); }
-.cb-find-opt[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+/* pa-scale (D43) with D44: the hits are the list and the editor is their detail, so the pane has no
+   detail or context column at any tier and the list takes the whole grid. The
+   search line, the options and the meta line stay on top. */
+.cb-find .fi-body { border-top: 0; }
+.cb-find .pa-scale { grid-template-columns: minmax(0, 1fr); }
+.cb-find .pa-scale > .pa-list { grid-column: 1; }
+.cb-find .fi-step { flex: none; display: inline-flex; align-items: center; gap: 2px; margin: -4px -6px -4px 8px; }
+.cb-find .fi-step[hidden] { display: none; }
+.cb-find .fi-step .fi-pos { margin-right: 4px; }
+.cb-find .fi-ms { margin-left: auto; }
+@container pane (max-width: 420px) { .cb-find .fi-ms { display: none; } .cb-find .fi-step { margin-left: auto; } }
+/* short (docked bottom, 760 or wider and under 420 high): the groups in columns; wide (maximized): the
+   line has the full width, its number then the cut line, one group under another */
+.cb-find[data-tier="short"] .fi-groups { columns: 340px; column-gap: 0; column-rule: 1px solid var(--divider); }
+.cb-find[data-tier="short"] .fi-group { break-inside: avoid; }
 
-.cb-find-mask { flex: 0 1 230px; min-width: 140px; height: 28px; padding: 0 8px; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; outline: none; font: 12.5px var(--code-font); }
-.cb-find-mask:focus { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.cb-find-scope { flex: 0 1 auto; max-width: 260px; height: 28px; padding: 0 6px; background: var(--input-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; font: 12.5px var(--ui-font); outline: none; text-overflow: ellipsis; }
-.cb-find-scope:focus { border-color: var(--focus); }
-.cb-find-sum { flex: 1 0 auto; text-align: right; color: var(--text-dim); white-space: nowrap; font-size: 12.5px; }
-.cb-find-sum.err { color: var(--err); white-space: normal; text-align: left; }
-
-.cb-find-list .urow.item { padding-left: 30px; }
-.cb-find-list .urow.item .cb-find-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.cb-find-unsaved { flex: none; padding: 0 6px; border-radius: 8px; font: 500 10.5px/16px var(--ui-font); color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+/* docked right or bottom the slot head already says Find: the group's own tab line shows only when it
+   has another tab (Annotate, History, Usages) to pick */
+.dock-wrap > #bottom > .bhead:has(#bTabFind.active):not(:has(.btab:not(.hidden) ~ .btab:not(.hidden))) { display: none; }

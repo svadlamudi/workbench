@@ -1,0 +1,77 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the request scheduler, in a browser</title>
+<!-- The browser tests of web/netsched.js, the request scheduler every /api fetch goes through (run.mjs
+     runs it in headless Chrome). A stand-in for the network (NET) takes each request netsched.js
+     sends, keeps it with the time it went out, and answers it when a case says so (or at once, for
+     the paths in NET.auto); an aborted one fails as the browser's would. Loaded with ?tab=<name>
+     (in an iframe of the page itself) it is one more tab of the app: it polls GET /api/dashboard
+     every 500 ms and tells its parent what it sent and what it got (with &lag=1, on a localStorage of
+     its own). netschedcases.js writes its
+     findings as JSON into #out. -->
+</head><body>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+const TAB = new URLSearchParams(location.search).get('tab') || '';
+// ?lag=1: this tab's localStorage is its own and never hears the other tabs' writes (tabs are other
+// processes, whose storage can lag), the worst case of two tabs each reading its own lease
+if (new URLSearchParams(location.search).get('lag')) {
+  const own = new Map();
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: k => (own.has(k) ? own.get(k) : null), setItem: (k, v) => own.set(k, String(v)), removeItem: k => own.delete(k) } });
+}
+// HIDDEN makes this document hidden or shown, as a tab switched away from or back to
+window.HIDDEN = false;
+Object.defineProperty(document, 'visibilityState', { get: () => (HIDDEN ? 'hidden' : 'visible'), configurable: true });
+Object.defineProperty(document, 'hidden', { get: () => HIDDEN, configurable: true });
+window.setHidden = on => { HIDDEN = on; document.dispatchEvent(new Event('visibilitychange')); };
+
+// NET: every request sent, {method, url, path, at, done, aborted}, answered by answer(r, body)
+window.NET = { sent: [], auto: new Set(), seq: 0 };
+NET.out = () => NET.sent.filter(r => !r.done && !r.aborted);
+NET.answer = (r, body = { ok: true, url: r.url }) => { r.done = true; r.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })); };
+window.fetch = (input, init = {}) => new Promise((resolve, reject) => {
+  // as Chrome's: fetch's own priority is high, low or auto, and anything else throws
+  if (init.priority != null && !['high', 'low', 'auto'].includes(init.priority)) throw new TypeError(`priority: ${init.priority}`);
+  const u = new URL(String(input), location.href);
+  const r = { method: String(init.method || 'GET').toUpperCase(), url: u.pathname + u.search, path: u.pathname, at: performance.now(), done: false, aborted: false, resolve };
+  NET.sent.push(r);
+  if (init.signal) init.signal.addEventListener('abort', () => { if (!r.done) { r.aborted = true; reject(new DOMException('aborted', 'AbortError')); } });
+  if (NET.auto.has(u.pathname)) setTimeout(() => NET.answer(r, { n: ++NET.seq, from: TAB }), 5);
+});
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/netschedutil.js"></script>
+<script src="../../web/netsched.js"></script>
+<script>
+// A tab: polls the dashboard as dashboard.js does, without input. TICK keeps run.mjs's virtual clock
+// stepping, as a live page's own timers do: with nothing due it jumps to the next timer, and a message
+// between tabs still on its way is not something due, so a 3 s wait could pass before it lands.
+window.TICK = () => setInterval(() => {}, 50);
+if (TAB) {
+  TICK();
+  NET.auto.add('/api/dashboard');
+  window.GOT = [];
+  const poll = async () => {
+    try { const r = await fetch('/api/dashboard'); GOT.push((await r.json()).from); } catch (err) { GOT.push('error ' + err.message); }
+    setTimeout(poll, 500);
+  };
+  setTimeout(poll, 2000); // past the page load's own input moment
+  window.report = () => ({ tab: TAB, sent: NET.sent.filter(r => r.path === '/api/dashboard').length, got: GOT.slice() });
+}
+</script>
+<script src="netschedcases.js"></script>
+</body></html>

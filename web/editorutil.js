@@ -22,6 +22,38 @@ const editorutil = (() => {
   };
   const SHELL_FILES = new Set(['.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.zshenv', '.profile', '.envrc', '.env']);
 
+  // IMAGE_EXT are the files the editor shows as pictures: the types GET /api/raw serves.
+  const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico']);
+  // BINARY_KINDS name the other files that are no text, by extension, in plain words.
+  const BINARY_KINDS = {
+    pdf: 'PDF document', zip: 'Zip archive', gz: 'Gzip archive', tgz: 'Gzip archive', tar: 'Tar archive', bz2: 'Bzip2 archive', xz: 'XZ archive', '7z': '7-Zip archive', jar: 'Java archive',
+    mp4: 'Video', mov: 'Video', webm: 'Video', mkv: 'Video', mp3: 'Audio', wav: 'Audio', ogg: 'Audio', flac: 'Audio',
+    woff: 'Font', woff2: 'Font', ttf: 'Font', otf: 'Font', so: 'Shared library', dylib: 'Shared library', dll: 'Shared library', a: 'Static library', o: 'Object file', exe: 'Program', wasm: 'WebAssembly module',
+    db: 'Database', sqlite: 'Database', bin: 'Binary data', dat: 'Binary data', class: 'Java class', pyc: 'Compiled Python', docx: 'Word document', xlsx: 'Spreadsheet', pptx: 'Presentation', psd: 'Photoshop image', tiff: 'TIFF image', tif: 'TIFF image', heic: 'HEIC image',
+  };
+  const extOf = path => { const b = base(path).toLowerCase(), dot = b.lastIndexOf('.'); return dot > 0 ? b.slice(dot + 1) : ''; };
+  const isImage = path => IMAGE_EXT.has(extOf(path));
+
+  // sizeText is a file's size in plain units: 0 bytes, 1 byte, 512 bytes, 77 KB, 1.2 MB, 3.4 GB.
+  function sizeText(n) {
+    const b = Math.max(0, Math.round(+n || 0));
+    if (b < 1024) return `${b} byte${b === 1 ? '' : 's'}`;
+    if (b < 1048576) return `${Math.round(b / 1024)} KB`;
+    if (b < 1073741824) return `${+(b / 1048576).toFixed(1)} MB`;
+    return `${+(b / 1073741824).toFixed(1)} GB`;
+  }
+
+  // rawURL is where a picture's bytes come from: GET /api/raw, which serves the image types alone,
+  // sandboxed; v (the file's stamp) makes a changed file load anew.
+  const rawURL = (pid, path, v = '') => '/api/raw?' + new URLSearchParams({ project: pid || '', path, ...(v ? { v: String(v) } : {}) });
+
+  // binaryView is what the editor shows for a file that is no text (GET /api/file's binary): a
+  // picture for an image, else what the file is in plain words; both with its size.
+  function binaryView(path, size) {
+    const ext = extOf(path), image = IMAGE_EXT.has(ext);
+    return { kind: image ? 'image' : 'binary', what: image ? `${ext === 'jpg' ? 'JPEG' : ext.toUpperCase()} image` : BINARY_KINDS[ext] || (ext ? `Binary file (.${ext})` : 'Binary file'), size: sizeText(size) };
+  }
+
   // languageFor is the Monaco language id of a file, always passed explicitly when a model is made:
   // go.mod and go.work get the custom gomod grammar, Makefiles the makefile one, go.sum none.
   function languageFor(path) {
@@ -102,9 +134,9 @@ const editorutil = (() => {
   // THEME_COLORS are the editor colours of the cb-dark theme.
   const THEME_COLORS = {
     'editor.background': '#1E1F22', 'editor.foreground': '#BCBEC4', 'editorGutter.background': '#1E1F22',
-    'editorLineNumber.foreground': '#4B5059', 'editorLineNumber.activeForeground': '#A1A3AB',
+    'editorLineNumber.foreground': '#6F737A', 'editorLineNumber.activeForeground': '#A1A3AB',
     'editor.lineHighlightBackground': '#26282E', 'editor.lineHighlightBorder': '#00000000',
-    'editorCursor.foreground': '#CED0D6', 'editor.selectionBackground': '#214283', 'editor.inactiveSelectionBackground': '#2142838C',
+    'editorCursor.foreground': '#CED0D6', 'editor.selectionBackground': '#43454A', 'editor.inactiveSelectionBackground': '#43454A8C',
     'editor.selectionHighlightBackground': '#3A3D4166', 'editor.wordHighlightBackground': '#A0AABE29', 'editor.wordHighlightStrongBackground': '#F064642E', 'editor.wordHighlightTextBackground': '#A0AABE29',
     'editor.findMatchBackground': '#2D543F', 'editor.findMatchHighlightBackground': '#2D543F99',
     'editorIndentGuide.background1': '#2F3134', 'editorIndentGuide.activeBackground1': '#43454A', 'editorWhitespace.foreground': '#4B505980',
@@ -112,16 +144,16 @@ const editorutil = (() => {
     'editorInlayHint.typeBackground': '#2B2D30', 'editorInlayHint.typeForeground': '#8C8F94',
     'editorHoverWidget.background': '#2B2D30', 'editorHoverWidget.border': '#393B40', 'editorHoverWidget.foreground': '#DFE1E5', 'editorHoverWidget.statusBarBackground': '#2B2D30',
     'editorWidget.background': '#2B2D30', 'editorWidget.border': '#393B40', 'editorWidget.foreground': '#DFE1E5', 'widget.shadow': '#00000080',
-    'editorSuggestWidget.background': '#2B2D30', 'editorSuggestWidget.border': '#393B40', 'editorSuggestWidget.selectedBackground': '#2E436E',
-    'list.hoverBackground': '#35373B', 'list.activeSelectionBackground': '#2E436E', 'list.focusBackground': '#2E436E', 'list.inactiveSelectionBackground': '#393B40',
-    'input.background': '#1E1F22', 'input.border': '#4E5157', 'inputOption.activeBorder': '#3574F0', 'focusBorder': '#3574F0',
+    'editorSuggestWidget.background': '#2B2D30', 'editorSuggestWidget.border': '#393B40', 'editorSuggestWidget.selectedBackground': '#43454A',
+    'list.hoverBackground': '#35373B', 'list.activeSelectionBackground': '#43454A', 'list.focusBackground': '#43454A', 'list.inactiveSelectionBackground': '#393B40',
+    'input.background': '#1E1F22', 'input.border': '#4E5157', 'inputOption.activeBorder': '#8E9195', 'focusBorder': '#8E9195',
     'scrollbarSlider.background': '#FFFFFF1F', 'scrollbarSlider.hoverBackground': '#FFFFFF33', 'scrollbarSlider.activeBackground': '#FFFFFF40', 'scrollbar.shadow': '#00000000',
     'editorOverviewRuler.border': '#00000000',
     'editorStickyScroll.background': '#1E1F22', 'editorStickyScroll.shadow': '#00000099', 'editorStickyScrollHover.background': '#26282E', 'editorStickyScroll.border': '#2F3134',
-    'editorLink.activeForeground': '#548AF7', 'editorBracketMatch.background': '#43454A', 'editorBracketMatch.border': '#00000000',
-    'peekView.border': '#3574F0', 'peekViewEditor.background': '#1E1F22', 'peekViewResult.background': '#2B2D30', 'peekViewTitle.background': '#2B2D30',
-    'peekViewResult.selectionBackground': '#2E436E', 'peekViewEditor.matchHighlightBackground': '#2D543F',
-    'menu.background': '#2B2D30', 'menu.foreground': '#DFE1E5', 'menu.selectionBackground': '#2E436E', 'menu.separatorBackground': '#393B40', 'menu.border': '#393B40',
+    'editorLink.activeForeground': '#DFE1E5', 'editorBracketMatch.background': '#43454A', 'editorBracketMatch.border': '#00000000',
+    'peekView.border': '#8E9195', 'peekViewEditor.background': '#1E1F22', 'peekViewResult.background': '#2B2D30', 'peekViewTitle.background': '#2B2D30',
+    'peekViewResult.selectionBackground': '#43454A', 'peekViewEditor.matchHighlightBackground': '#2D543F',
+    'menu.background': '#2B2D30', 'menu.foreground': '#DFE1E5', 'menu.selectionBackground': '#43454A', 'menu.separatorBackground': '#393B40', 'menu.border': '#393B40',
     'editorError.foreground': '#F75464', 'editorWarning.foreground': '#E0A33D', 'editorInfo.foreground': '#3592C4',
     ...rulerColors('#4E8A4F', '#3F6EA8', '#7C7F86'),
   };
@@ -212,18 +244,21 @@ const editorutil = (() => {
   // CARET_COLOR, CARET_ROW_COLOR, LINE_NUMBERS_COLOR, SELECTION_*, IDENTIFIER_UNDER_CARET,
   // TEXT_SEARCH_RESULT, INDENT_GUIDE, MATCHED_BRACE, INLAY_DEFAULT, STICKY_LINES_BACKGROUND,
   // CTRL_CLICKABLE, the change and diff colours), the widgets in app.css's Material Darker palette,
-  // and brackets in DEFAULT_BRACES's colour whatever their depth. Two are fainter than the scheme's:
+  // and brackets in DEFAULT_BRACES's colour whatever their depth. The line numbers are brighter than
+  // the scheme's #424242 (1.6:1), at 3:1 on the editor and its current line (G-22). Two are fainter than the scheme's:
   // the scroll bars' accent, as Monaco's slider and the diff's viewport are always there, and the
   // occurrences of a word, which Monaco marks for any word (keywords too) where gopls has none.
   const MATERIAL_COLORS = {
     'editor.background': '#212121', 'editor.foreground': '#EEFFFF', 'editorGutter.background': '#212121',
-    'editorLineNumber.foreground': '#424242', 'editorLineNumber.activeForeground': '#616161',
+    'editorLineNumber.foreground': '#737373', 'editorLineNumber.activeForeground': '#9E9E9E',
     'editor.lineHighlightBackground': '#181818', 'editor.lineHighlightBorder': '#00000000',
     'editorCursor.foreground': '#FFCC00', 'editor.selectionBackground': '#353535', 'editor.selectionForeground': '#FFFBF7', 'editor.inactiveSelectionBackground': '#35353599',
-    'editor.selectionHighlightBackground': '#FF980033', 'editor.wordHighlightBackground': '#FF980080', 'editor.wordHighlightStrongBackground': '#FF980080', 'editor.wordHighlightTextBackground': '#FF980040',
-    'editor.findMatchBackground': '#FF9800', 'editor.findMatchForeground': '#1A1A1A', 'editor.findMatchHighlightBackground': '#F8E71C', 'editor.findMatchHighlightForeground': '#212C32',
+    'editor.selectionHighlightBackground': '#FFFFFF19', 'editor.wordHighlightBackground': '#FFFFFF40', 'editor.wordHighlightStrongBackground': '#FFFFFF40', 'editor.wordHighlightTextBackground': '#FFFFFF20',
+    // ⌘F's hits are the boxed highlight of Find in Files and its landing: a tint with a hairline, the
+    // code keeping its colours; the current hit is the stronger box
+    'editor.findMatchBackground': '#FFFFFF2C', 'editor.findMatchBorder': '#BDBDBD', 'editor.findMatchHighlightBackground': '#FFFFFF13', 'editor.findMatchHighlightBorder': '#FFFFFF40',
     'editor.findRangeHighlightBackground': '#FFFFFF0D', 'editor.rangeHighlightBackground': '#FFFFFF0D', 'editor.hoverHighlightBackground': '#FFFFFF14',
-    'editorIndentGuide.background1': '#424242', 'editorIndentGuide.activeBackground1': '#FF9800', 'editorWhitespace.foreground': '#616161', 'editorRuler.foreground': '#424242',
+    'editorIndentGuide.background1': '#424242', 'editorIndentGuide.activeBackground1': '#BDBDBD', 'editorWhitespace.foreground': '#616161', 'editorRuler.foreground': '#424242',
     'editorBracketMatch.background': '#353535', 'editorBracketMatch.border': '#FFCC00',
     ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(n => [`editorBracketHighlight.foreground${n}`, '#89DDFF'])), 'editorBracketHighlight.unexpectedBracket.foreground': '#FF5370',
     'editorInlayHint.background': '#1A1A1A', 'editorInlayHint.foreground': '#B0BEC5', 'editorInlayHint.parameterBackground': '#1A1A1A', 'editorInlayHint.parameterForeground': '#B0BEC5',
@@ -231,17 +266,17 @@ const editorutil = (() => {
     'editorHoverWidget.background': '#292929', 'editorHoverWidget.border': '#353535', 'editorHoverWidget.foreground': '#B0BEC5', 'editorHoverWidget.statusBarBackground': '#292929',
     'editorWidget.background': '#292929', 'editorWidget.border': '#353535', 'editorWidget.foreground': '#B0BEC5', 'widget.shadow': '#00000080',
     'editorSuggestWidget.background': '#292929', 'editorSuggestWidget.border': '#353535', 'editorSuggestWidget.selectedBackground': '#404040',
-    'editorSuggestWidget.highlightForeground': '#FF9800', 'editorSuggestWidget.focusHighlightForeground': '#FF9800',
+    'editorSuggestWidget.highlightForeground': '#BDBDBD', 'editorSuggestWidget.focusHighlightForeground': '#BDBDBD',
     'list.hoverBackground': '#323232', 'list.activeSelectionBackground': '#404040', 'list.activeSelectionForeground': '#FFFFFF', 'list.focusBackground': '#404040',
-    'list.inactiveSelectionBackground': '#323232', 'list.highlightForeground': '#FF9800',
-    'input.background': '#1A1A1A', 'input.border': '#474747', 'input.foreground': '#EEFFFF', 'inputOption.activeBorder': '#FF9800', 'inputOption.activeBackground': '#FF980033', 'focusBorder': '#FF9800',
-    'scrollbarSlider.background': '#FF980026', 'scrollbarSlider.hoverBackground': '#FF980059', 'scrollbarSlider.activeBackground': '#FF980099', 'scrollbar.shadow': '#00000000',
-    'editorOverviewRuler.border': '#00000000', 'editorOverviewRuler.wordHighlightForeground': '#FF9800A0', 'editorOverviewRuler.wordHighlightStrongForeground': '#FF9800A0',
-    'editorOverviewRuler.findMatchForeground': '#F8E71C', 'editorOverviewRuler.errorForeground': '#FF5370', 'editorOverviewRuler.warningForeground': '#FFCB6B',
+    'list.inactiveSelectionBackground': '#323232', 'list.highlightForeground': '#BDBDBD',
+    'input.background': '#1A1A1A', 'input.border': '#474747', 'input.foreground': '#EEFFFF', 'inputOption.activeBorder': '#BDBDBD', 'inputOption.activeBackground': '#FFFFFF19', 'focusBorder': '#BDBDBD',
+    'scrollbarSlider.background': '#FFFFFF13', 'scrollbarSlider.hoverBackground': '#FFFFFF2C', 'scrollbarSlider.activeBackground': '#FFFFFF4C', 'scrollbar.shadow': '#00000000',
+    'editorOverviewRuler.border': '#00000000', 'editorOverviewRuler.wordHighlightForeground': '#FFFFFF50', 'editorOverviewRuler.wordHighlightStrongForeground': '#FFFFFF50',
+    'editorOverviewRuler.findMatchForeground': '#FFFFFF50', 'editorOverviewRuler.errorForeground': '#FF5370', 'editorOverviewRuler.warningForeground': '#FFCB6B',
     'editorStickyScroll.background': '#1A1A1A', 'editorStickyScroll.shadow': '#00000099', 'editorStickyScrollHover.background': '#292929', 'editorStickyScroll.border': '#292929',
-    'editorLink.activeForeground': '#F78C6C', 'textLink.foreground': '#89DDF7', 'textLink.activeForeground': '#89DDF7', 'textCodeBlock.background': '#1A1A1A', 'textPreformat.foreground': '#C792EA',
-    'peekView.border': '#FF9800', 'peekViewEditor.background': '#1A1A1A', 'peekViewEditorGutter.background': '#1A1A1A', 'peekViewResult.background': '#292929', 'peekViewTitle.background': '#292929',
-    'peekViewResult.selectionBackground': '#404040', 'peekViewEditor.matchHighlightBackground': '#FF980059', 'peekViewResult.matchHighlightBackground': '#FF980059',
+    'editorLink.activeForeground': '#FFFFFF', 'textLink.foreground': '#E0E0E0', 'textLink.activeForeground': '#FFFFFF', 'textCodeBlock.background': '#1A1A1A', 'textPreformat.foreground': '#C792EA',
+    'peekView.border': '#BDBDBD', 'peekViewEditor.background': '#1A1A1A', 'peekViewEditorGutter.background': '#1A1A1A', 'peekViewResult.background': '#292929', 'peekViewTitle.background': '#292929',
+    'peekViewResult.selectionBackground': '#404040', 'peekViewEditor.matchHighlightBackground': '#FFFFFF2C', 'peekViewResult.matchHighlightBackground': '#FFFFFF2C',
     'menu.background': '#292929', 'menu.foreground': '#B0BEC5', 'menu.selectionBackground': '#404040', 'menu.selectionForeground': '#FFFFFF', 'menu.separatorBackground': '#353535', 'menu.border': '#353535',
     'diffEditor.insertedLineBackground': '#264B33', 'diffEditor.removedLineBackground': '#41454B', 'diffEditor.insertedTextBackground': '#2E7D4A80', 'diffEditor.removedTextBackground': '#5A606880',
     'editorError.foreground': '#FF5370', 'editorWarning.foreground': '#FFCB6B', 'editorInfo.foreground': '#C3E88D',
@@ -653,7 +688,26 @@ const editorutil = (() => {
     return out;
   }
 
+  // caretTarget is what C comments on with nothing selected: the caret's line when it is inside the
+  // change's lines on the caret's side, else the whole change (whole: {side, start, end}, reviewutil's
+  // changeTarget; line 0 for a caret on the side that lacks the change).
+  function caretTarget(whole, side, line) {
+    if (!whole) return null;
+    return line && whole.side === side && line >= whole.start && line <= whole.end ? { side, start: line, end: line } : whole;
+  }
+
+  // revealDelta is how far to scroll (px, down positive) so a box is whole inside a view, both
+  // {top, bottom}: its bottom first, never pushing its top out; 0 when it shows already. A box taller
+  // than the view keeps its top in.
+  function revealDelta(box, view, pad = 8) {
+    const below = box.bottom + pad - view.bottom, above = box.top - pad - view.top;
+    if (below > 0) return Math.max(0, Math.min(below, above));
+    return above < 0 ? above : 0;
+  }
+
   return {
+    caretTarget, revealDelta,
+    IMAGE_EXT, isImage, sizeText, binaryView, rawURL,
     languageFor, colorLanguage, goplsFile, themeRules, THEME_COLORS, MATERIAL, materialRules, MATERIAL_COLORS, monacoThemes, CHANGE_RULER,
     SEM_TYPES, SEM_MODS, remapTokens, tokensFit, symbolTree, locRange, hintSpecs, formatSteps,
     diagMarkers, diagApplies, diagCounts, diffLines, reloadEdits, splitLines, eolOf, changeAt, changeSpecs, mergeRanges, markSpecs, markClick, tourSpecs,

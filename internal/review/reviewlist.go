@@ -283,6 +283,7 @@ type ReviewsPR struct {
 	Mine                bool           `json:"mine"`
 	MyReview            string         `json:"myReview"`
 	MyReviewAt          string         `json:"myReviewAt"`
+	MyReviewHead        string         `json:"myReviewHead"` // the commit your latest review was of, "" when GitHub names none
 	PushedSinceMyReview bool           `json:"pushedSinceMyReview"`
 	Participating       bool           `json:"participating"`
 	Section             string         `json:"section"`
@@ -422,7 +423,7 @@ func (rl *ReviewListOps) handleGet(w http.ResponseWriter, r *http.Request) {
 		}
 		timer.Stop()
 	}
-	httpx.WriteJSON(w, rl.answer())
+	httpx.WriteJSONTagged(w, r, rl.answer())
 }
 
 // ReviewListsBySrv holds each server's review list, whose authors the review spaces' listing reads.
@@ -1064,6 +1065,7 @@ func reviewsRowOf(n *reviewsNode, me string) ReviewsPR {
 		if slices.Contains(reviewsMyStates, v.State) {
 			row.MyReview, row.MyReviewAt = v.State, v.SubmittedAt
 			if v.Commit != nil && v.Commit.Oid != "" {
+				row.MyReviewHead = v.Commit.Oid
 				row.PushedSinceMyReview = v.Commit.Oid != n.HeadRefOid
 			} else {
 				row.PushedSinceMyReview = headAt != "" && timex.ParseRFC3339(headAt).After(timex.ParseRFC3339(v.SubmittedAt))

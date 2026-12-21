@@ -14,7 +14,9 @@
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 8000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(20); } return true; }
+  async function until(fn, ms = 8000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(20); } return true; }
+  // upon is until for what a change sets going: it answers in the microtask of the change (upon.js)
+  const upon = (fn, ms = 8000, label) => window.upon(fn, ms).then(ok => { if (!ok && label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return ok; });
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
 
   const button = () => $('.bd-cleanup');
@@ -37,7 +39,7 @@
       [b.getAttribute('aria-label'), b.disabled, b.nextElementSibling.classList.contains('bd-when') || b.nextElementSibling.classList.contains('bd-refresh')],
       ['Clean up 3', false, true]);
     check('its tooltip says what it does', b.title, 'Clean up the 3 finished tickets that keep a workspace, as the refresh closes one out: ' +
-      'idle terminals killed, tix clean, and a merged one marked done; it shows what goes and asks first');
+      'idle terminals killed, its workspace removed, and a merged one marked done; it shows what goes and asks first');
   }
 
   // open opens the dialog and waits for every row's dry run
@@ -55,10 +57,12 @@
     await until(() => dialog());
     check('it opens on the candidates in the Board\'s order, each checked, checking at first', [text($('h2', dialog())), states(), ok().disabled],
       ['Clean up finished tickets', [['PROJ-12', 'checking', true, false], ['PROJ-11', 'checking', true, false], ['PROJ-13', 'checking', true, false]], true]);
-    check('its line says what a cleanup removes, in the profile\'s words', text($('.cu-what', dialog())),
-      'Each cleanup kills the ticket\'s idle terminals, then tix clean removes its space, the docs and captures in its ticket-docs with it, its worktrees, ' +
-      'and its branches once merged; what else the ticket left goes with it, as each row lists: its Agent tab conversations, its review (set aside first), ' +
-      'its editor drafts, a queued pull, its hold on the dev env. Nothing is forced: a ticket it would refuse, or with work running, is left as it is.');
+    const fold = $('details.wm-disc', dialog());
+    check('Z5-15: its line says what a cleanup removes in one line; the rest is a closed What goes fold under the rows, an icon a line, in the profile\'s words',
+      [text($('.cu-what', dialog())), Math.round($('.cu-what', dialog()).getBoundingClientRect().height) <= 20, !!fold && !fold.open, !!fold && text($('summary', fold)).startsWith('What goes'),
+        !!fold && !!($('.cu-rows', dialog()).compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING), fold ? [...fold.querySelectorAll('.cu-goes li')].filter(li => li.querySelector('svg')).map(text) : []],
+      ['Removes each workspace and its merged branches; nothing is forced.', true, true, true, true, ['Its idle terminals', 'Its space, with the docs and captures in its ticket-docs',
+        'Its worktrees, and its branches once merged', 'Its Agent tab conversations', 'Its review, set aside first', 'Its editor drafts', 'A queued pull', 'Its hold on the dev env']]);
     check('each row names its lane', rows().map(r => text($('.cu-lane', r))), ['Released', 'Done', 'Done']);
     await until(() => rows().every(r => r.dataset.state !== 'checking') && !ok().disabled);
     check('one dry run previews them all', sent(), [{ keys: ['PROJ-12', 'PROJ-11', 'PROJ-13'], dryRun: true }]);
@@ -81,6 +85,112 @@
     $('.btn.cancel', dialog()).click();
     await sleep(100);
     check('Cancel closes it and runs nothing', [!!dialog(), sent().filter(b => !b.dryRun)], [false, []]);
+  }
+
+  // ---- MO-chrome-10: the dialog fades in over its scrim, eases to its new height as its dry run
+  // lands, and closes as a still copy fading where it was, the dialog itself gone at once
+  async function motion() {
+    const M = CB.motion, kinds = el => (el ? el.getAnimations().map(a => [Math.round(a.effect.getTiming().duration), Object.keys(a.effect.getKeyframes()[0]).filter(k => !['offset', 'easing', 'composite', 'computedOffset', 'boxSizing'].includes(k)).sort().join(' ')]) : null);
+    M.reduced(false);
+    POSTS.length = 0;
+    button().click();
+    await upon(() => dialog());
+    check('the dialog fades in and settles 6px over --motion-fast, its scrim fading in under it (MO-chrome-10)', [kinds(dialog()), kinds($('#modalBack'))], [[[120, 'opacity translate']], [[120, 'opacity translate']]]);
+    const h0 = dialog().getBoundingClientRect().height;
+    // the fade is held where it is, so it still goes on when the dry run lands however long that takes
+    for (const a of dialog().getAnimations()) a.pause();
+    const landed = () => rows().every(r => r.dataset.state !== 'checking') && !ok().disabled;
+    await upon(() => dialog().getAnimations().some(a => 'height' in (a.effect.getKeyframes()[0] || {})) || landed());
+    const sized = kinds(dialog()).filter(k => k[1] === 'height');
+    const goesTo = dialog().getAnimations().filter(a => 'height' in (a.effect.getKeyframes()[0] || {})).map(a => parseFloat(a.effect.getKeyframes().pop().height));
+    check('as its dry run lands it eases to its new height over --motion-size, and its fade goes on', [sized.length > 0 && sized.every(k => k[0] === 170), kinds(dialog()).some(k => k[1] === 'opacity translate'), goesTo.length > 0 && goesTo.every(h => Math.round(h) !== Math.round(h0))], [true, true, true]);
+    await until(landed);
+    {
+      // content that grows by itself (CB.motion.enter, by its height) carries the dialog with it: the
+      // dialog adds no ease of its own, so with every ease finished before the dialog hears of the
+      // change (a test's settle, a tab put away and back), nothing is left pinning it short
+      const finishAll = () => document.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+      finishAll();
+      await sleep(0);
+      const note = document.createElement('p');
+      note.textContent = 'Two of these have work that is not pushed yet.';
+      dialog().querySelector('.form, .body, .rows') ? dialog().querySelector('.form, .body, .rows').appendChild(note) : dialog().appendChild(note);
+      M.enter(note);
+      const grew = kinds(note).some(k => k[1].split(' ').includes('height'));
+      finishAll();
+      await sleep(0);
+      const pinned = dialog().getAnimations().filter(a => a.playState === 'running').map(a => Object.keys(a.effect.getKeyframes()[0]).filter(k => k === 'height' || k === 'width').join());
+      const natural = dialog().style.height === '' && dialog().style.width === '';
+      check('content that grows by itself carries the dialog: once every ease is finished, the dialog runs no ease of its size and has its own height, nothing pinned',
+        [grew, pinned, natural], [true, [], true]);
+      note.remove();
+      finishAll();
+      await sleep(0);
+    }
+    {
+      // a transform on the dialog (its entrance's scale; the runner's reduced motion drops the CSS one,
+      // so the case puts one on) is no part of its box: each growth eases from the layout height it
+      // has to the one it takes, never the scaled ones, so its first frame is the frame before it
+      const finishAll = () => document.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+      const d = dialog(), body = d.querySelector('.form') || d, near = (a, b) => Math.abs(a - b) <= 1;
+      const ease = () => d.getAnimations().filter(a => 'height' in (a.effect.getKeyframes()[0] || {})).pop();
+      const grow = async () => {
+        const p = document.createElement('p');
+        p.className = 'cu-scale-note';
+        p.textContent = 'One more line that grows the dialog.';
+        const eased = upon(() => !!ease());
+        body.insertBefore(p, body.querySelector('.row-btns'));
+        await eased;
+        const a = ease(), k = a ? a.effect.getKeyframes().map(f => parseFloat(f.height)) : [NaN, NaN];
+        finishAll();
+        await sleep(0);
+        return k;
+      };
+      finishAll();
+      await sleep(0);
+      finishAll();
+      await sleep(0);
+      const h0 = d.offsetHeight;
+      d.style.scale = '0.5';
+      const k1 = await grow(), h1 = d.offsetHeight, k2 = await grow(), h2 = d.offsetHeight;
+      // a line more halfway through an ease: the next ease starts at the frame shown, not where the
+      // first was going
+      const line = () => { const p = document.createElement('p'); p.className = 'cu-scale-note'; p.textContent = 'One more line that grows the dialog.'; body.insertBefore(p, body.querySelector('.row-btns')); };
+      const began = upon(() => !!ease());
+      line();
+      await began;
+      const first = ease();
+      if (first) first.currentTime = first.effect.getTiming().duration / 2;
+      const shown = parseFloat(getComputedStyle(d).height);
+      const followed = upon(() => !!ease() && ease() !== first);
+      line();
+      await followed;
+      const next = ease(), k3 = next && next !== first ? next.effect.getKeyframes().map(f => parseFloat(f.height)) : [NaN, NaN];
+      finishAll();
+      await sleep(0);
+      const h3 = d.offsetHeight;
+      d.style.scale = '';
+      for (const n of d.querySelectorAll('.cu-scale-note')) n.remove();
+      await sleep(0);
+      finishAll();
+      await sleep(0);
+      check('scaled (as by its entrance), the dialog grows from the layout height it has to the one it takes, twice over, never from or to the scaled box; a line more halfway through an ease starts the next from the frame shown',
+        [h1 > h0, near(k1[0], h0), near(k1[1], h1), near(k2[0], h1), near(k2[1], h2), shown > h2 + 1, near(k3[0], shown), near(k3[1], h3)], [true, true, true, true, true, true, true, true]);
+    }
+    $('.btn.cancel', dialog()).click();
+    const copies = [...document.querySelectorAll('.mo-copy')];
+    check('Cancel: the dialog and its scrim go at once, each a still inert copy fading out where it was', [!!dialog(), $('#modalBack').classList.contains('hidden'), copies.length, copies.every(c => c.inert && !c.id && !c.classList.contains('modal')), copies.map(c => kinds(c)[0][0])], [false, true, 2, true, [120, 120]]);
+    document.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+    await sleep(0);
+    M.reduced(true);
+    button().click();
+    await until(() => dialog());
+    await until(() => rows().every(r => r.dataset.state !== 'checking') && !ok().disabled);
+    check('under reduced motion it opens, grows and closes with no animation and no copy', [kinds(dialog()), kinds($('#modalBack'))], [[], []]);
+    $('.btn.cancel', dialog()).click();
+    check('nor leaves a copy', [!!dialog(), document.querySelectorAll('.mo-copy').length], [false, 0]);
+    M.reduced(null);
+    await sleep(100);
   }
 
   // ---- Clean up N: the checked keys, each row's outcome as it lands
@@ -164,7 +274,7 @@
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, previewThenCancel, run, closedWhileRunning, brokenAnswer, nothingLeft]) {
+    for (const phase of [board, previewThenCancel, motion, run, closedWhileRunning, brokenAnswer, nothingLeft]) {
       OUT.phase = phase.name;
       await phase();
       write();

@@ -311,6 +311,73 @@ func TestSlackReadRetry(t *testing.T) {
 	}
 }
 
+// A read whose MCP server is signed out or failed stops on claude's init line: 424 with the server,
+// in one call of claude (no asking again), nothing kept; a stand-in that hangs after its init line
+// proves claude is stopped there and not left to its timeout. A server connected, missing, not
+// listed, or another server signed out reads as before. A reaction through a signed-out connector
+// is 502 in the same words and is not recorded.
+func TestSlackNeedsSignIn(t *testing.T) {
+	const (
+		needsAuth = "the MCP server plugin:acme-ctx:ctx needs you to sign in: run /mcp in a Claude Code terminal, sign in to it, then try again"
+		failed    = "the MCP server plugin:acme-ctx:ctx failed to connect: run /mcp in a Claude Code terminal, reconnect it, then try again"
+	)
+	for _, tc := range []struct {
+		stream  string
+		code    int
+		err     string
+		status  string
+		calls   int
+		timeout time.Duration
+	}{
+		{stream: "needsauth", code: http.StatusFailedDependency, err: needsAuth, status: "needs-auth", calls: 1},
+		{stream: "failed", code: http.StatusFailedDependency, err: failed, status: "failed", calls: 1},
+		{stream: "connected", code: http.StatusOK, calls: 1},
+		{stream: "message", code: http.StatusOK, calls: 1},
+		{stream: "notools,message", code: http.StatusOK, calls: 2},
+		{stream: "noinit", code: http.StatusOK, calls: 1},
+		{stream: "needsauth-other", code: http.StatusOK, calls: 1},
+		{stream: "needsauth-hang", code: http.StatusFailedDependency, err: needsAuth, status: "needs-auth", calls: 1, timeout: 20 * time.Second},
+	} {
+		t.Run(tc.stream, func(t *testing.T) {
+			r := NewReviewEnv(t)
+			e := newSlackEnv(t, r.Srv, r.Mux, r.Root)
+			if tc.timeout > 0 {
+				e.sl.timeout = tc.timeout
+			}
+			e.streams(tc.stream, "done")
+			code, got := e.post(t, "/api/reviews/slack", map[string]string{"link": slLink})
+			if n := len(e.calls(t)); code != tc.code || n != tc.calls {
+				t.Fatalf("%d %v, %d calls of claude; want %d, %d calls", code, got, n, tc.code, tc.calls)
+			}
+			e.sl.mu.Lock()
+			kept := len(e.sl.marks)
+			e.sl.mu.Unlock()
+			if tc.code == http.StatusOK {
+				if !slices.Equal(anyStrings(got["prs"]), []string{slAPI12, slWeb7}) || kept != 1 {
+					t.Errorf("read: %v, %d kept", got, kept)
+				}
+				return
+			}
+			mcp, _ := got["mcp"].(map[string]any)
+			if got["error"] != tc.err || mcp["server"] != "plugin:acme-ctx:ctx" || mcp["status"] != tc.status || kept != 0 {
+				t.Errorf("blocked: %v, %d kept", got, kept)
+			}
+		})
+	}
+
+	r := NewReviewEnv(t)
+	e := newSlackEnv(t, r.Srv, r.Mux, r.Root)
+	e.streams("message", "needsauth")
+	if code, _ := e.post(t, "/api/reviews/slack", map[string]string{"link": slLink}); code != http.StatusOK {
+		t.Fatalf("read: %d", code)
+	}
+	if code, got := e.post(t, "/api/reviews/slack/react", map[string]string{"link": slLink}); code != http.StatusBadGateway ||
+		got["error"] != "cannot add :eyes: to the Slack message: the MCP server claude.ai Chat needs you to sign in: run /mcp in a Claude Code terminal, sign in to it, then try again" ||
+		!e.mark(t, slLink).Looking.IsZero() || len(e.calls(t)) != 2 {
+		t.Errorf("react signed out: %d %v, %d calls", code, got, len(e.calls(t)))
+	}
+}
+
 // What a read or a reaction cannot do: a message linking no PR is 422 with its text and kept nowhere,
 // one claude cannot read 502 in its words, a reaction refused 502 and not recorded, a reaction to a
 // message never read 404, a bad link 400; with no read tools both routes are 503 and run no claude, and

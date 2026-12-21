@@ -457,15 +457,51 @@ func (o *TicketTool) DeliverRound(ctx context.Context, t ledgerpkg.LedgerTicket,
 	return name, SubmitStarted, false, nil, err
 }
 
+// SubmitLive is how ResumeTicket answers for a ticket whose claude runs already: nothing was started.
+const SubmitLive = "live"
+
+// ResumeTicket brings back the ticket's agent on the conversation it had, with no prompt: claude
+// --resume in the dead pane of its session, else in a new ticket session when its terminal is gone
+// (ended from outside, or by a reboot). A claude of the ticket still running is left as it is
+// (SubmitLive). It never starts a new conversation: without one to resume the conflict is
+// no-session, and the caller offers a fresh start.
+func (o *TicketTool) ResumeTicket(ctx context.Context, t ledgerpkg.LedgerTicket, cols, rows int) (name, mode string, conflict *SubmitConflict, err error) {
+	panes, err := o.Panes()
+	if err != nil {
+		return "", "", nil, err
+	}
+	pane := TicketPane(panes, t.Key)
+	if pane != nil && !pane.Dead {
+		return pane.Session, SubmitLive, nil, nil
+	}
+	var reg terminal.ClaudeRegistry
+	procs := reg.Live(ctx, o.S.Cfg.EffectiveClaudeSessionsDir(), o.Now())
+	if p := o.OutsideClaude(procs, panes, t, reg.Parent); p != nil {
+		detail := fmt.Sprintf("claude (pid %d) runs %s outside Workbench's terminals, in %s", p.PID, t.Key, p.CWD)
+		return "", "", &SubmitConflict{Reason: ConflictExternal, Detail: detail}, nil
+	}
+	id, transcript := o.resumable(t, pane)
+	if id == "" {
+		return "", "", &SubmitConflict{Reason: "no-session", Detail: "no conversation of " + t.Key + " to resume"}, nil
+	}
+	dir := terminal.ConversationDir(transcript)
+	if dir != "" && !fsx.IsDir(dir) {
+		refusal := &terminal.ResumeRefusal{Reason: terminal.NoDirectory, Dir: o.Tilde(dir)}
+		return "", "", &SubmitConflict{Reason: terminal.NoDirectory, Detail: refusal.Error()}, nil
+	}
+	name, err = o.launchClaude(t.Key, pane, panes, dir, id, "", cols, rows, true)
+	return name, SubmitResumed, nil, err
+}
+
 // roundStops reports whether a conversation of its own for a review round would stop what the idle
-// claude p still runs: a background shell, or the background agents or workflows its last turn left
-// running.
+// claude p still runs: a background shell, or the teammates, background agents or workflows its last
+// turn left running.
 func (o *TicketTool) roundStops(p *ledgerpkg.ClaudeProc) bool {
 	if p.Status == terminal.ClaudeShell {
 		return true
 	}
 	ti := o.transcriptOf(p.SessionID)
-	return ti != nil && ti.PendingAgents+ti.PendingWorkflows > 0
+	return ti != nil && ti.PendingAgents+ti.PendingWorkflows+ti.PendingTeammates > 0
 }
 
 // Promptable says whether the live claude p of a pane of the terminals takes a prompt typed now, or
@@ -586,8 +622,9 @@ func (o *TicketTool) resumable(t ledgerpkg.LedgerTicket, pane *board.TmuxPane) (
 // launchClaude runs claude on conversation id for the ticket, resuming it or else starting it on the
 // prompt, as the terminals start their agents (their claude command and agent environment):
 // respawned in the dead pane of its Claude session, which keeps its name, else in a new ticket
-// session, the ticket's next Claude session name, from dir (ticket_cwd when that is gone). The
-// session's tag then names conversation id, the one a Resume continues.
+// session, the ticket's next Claude session name, from dir (ticket_cwd when that is gone), in the
+// conversation's permission mode (SessionMode: the mode it was explicitly started with, else Settings'). The session's tag then names conversation id, the one a
+// Resume continues.
 func (o *TicketTool) launchClaude(key string, pane *board.TmuxPane, panes []board.TmuxPane, dir, id, prompt string, cols, rows int, resume bool) (string, error) {
 	name := ""
 	if pane != nil {
@@ -602,7 +639,11 @@ func (o *TicketTool) launchClaude(key string, pane *board.TmuxPane, panes []boar
 	if resume {
 		conv = []string{"--resume", id}
 	}
-	argv, standIn := o.submitArgv(key, id, prompt, slices.Concat(conv, []string{"-n", name, "--settings", terminal.InProcessTeammates}, terminal.PromptArgs(prompt))...)
+	args := slices.Concat(conv, []string{"-n", name}, terminal.ModeArgs(o.Term.SessionMode(id)), []string{"--settings", terminal.InProcessTeammates})
+	if prompt != "" {
+		args = append(args, terminal.PromptArgs(prompt)...)
+	}
+	argv, standIn := o.submitArgv(key, id, prompt, args...)
 	var launch []string
 	if standIn {
 		launch = argv

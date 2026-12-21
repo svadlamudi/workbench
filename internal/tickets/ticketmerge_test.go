@@ -84,6 +84,7 @@ var reachedNote = config.MergeNote{Reached: true}
 // merged tickets' notes say that Jira reached Ready to Ship, the refresh leaving their issues to
 // Jira from then on.
 func TestRefreshMovesMergedIssuesToTheMergedStatus(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	for key, jira := range map[string]string{"PROJ-1003": "In Progress", "PROJ-1031": readyToShip, "PROJ-1032": "Released"} {
 		e.Ticket(t, key, keyspkg.StatusInReview, jira, jirapkg.CategoryInProgress)
@@ -132,6 +133,7 @@ func TestRefreshMovesMergedIssuesToTheMergedStatus(t *testing.T) {
 // Workbench was down. A twg failure leaves the refresh OK, with a warning, and its card says the
 // refresh tries again; once a try goes through, the note says Jira reached Ready to Ship.
 func TestRefreshRetriesTheIssuesJiraLagsBehind(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	e.Ticket(t, "PROJ-1004", keyspkg.StatusMerged, "In Review", jirapkg.CategoryInProgress)
 	e.InJira(t, "PROJ-1004", "In Review")
@@ -179,6 +181,7 @@ func TestRefreshRetriesTheIssuesJiraLagsBehind(t *testing.T) {
 // it alone, no twg call made, its card saying so, until Move Jira to Ready to Ship tries it on
 // demand: that starts the count afresh, even when Jira still cannot take the issue there.
 func TestRefreshStopsAfterMaxAutoMergeTries(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	e.Ticket(t, "PROJ-1004", keyspkg.StatusMerged, "In Progress", jirapkg.CategoryInProgress)
 	e.InJira(t, "PROJ-1004", "In Progress")
@@ -217,6 +220,7 @@ func TestRefreshStopsAfterMaxAutoMergeTries(t *testing.T) {
 // takes its issue to Ready to Ship. A move that leaves Jira as it is with remember false, as the
 // Today overseer's, makes no such choice: the next refresh takes the issue there.
 func TestRefreshLeavesJiraAsTheUserChose(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	for _, key := range []string{"PROJ-1007", "PROJ-1008"} {
 		e.Ticket(t, key, keyspkg.StatusInReview, "In Progress", jirapkg.CategoryInProgress)
@@ -266,6 +270,7 @@ func TestRefreshLeavesJiraAsTheUserChose(t *testing.T) {
 // refresh that moves it to merged forgets what was noted of it before, the choice to leave Jira as it
 // is among it, and takes its issue to Ready to Ship.
 func TestRefreshForgetsTheNoteOfATicketMergedAnew(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	e.Ticket(t, "PROJ-1007", keyspkg.StatusInReview, "In Progress", jirapkg.CategoryInProgress)
 	e.InJira(t, "PROJ-1007", "In Progress")
@@ -285,6 +290,7 @@ func TestRefreshForgetsTheNoteOfATicketMergedAnew(t *testing.T) {
 // not walked again, its card keeping the Jira mark, whose Move Jira to Ready to Ship walks it on
 // demand. Once the ticket leaves merged and is merged anew, the refresh walks its issue again.
 func TestRefreshLeavesAnIssueMovedBackInJira(t *testing.T) {
+	t.Parallel()
 	const key = "PROJ-1003"
 	for _, by := range []string{"the refresh", "the board", "Jira"} {
 		t.Run("taken there by "+by, func(t *testing.T) {
@@ -346,6 +352,7 @@ func TestRefreshLeavesAnIssueMovedBackInJira(t *testing.T) {
 // changed since it picked the tickets wins: a ticket moved out of merged meanwhile, as in a terminal,
 // is not walked, nor one the user chose to leave Jira as it is for.
 func TestRefreshWalksUnderTheLockAsTheLedgerSaysThen(t *testing.T) {
+	t.Parallel()
 	e, _ := NewJiraMergeEnv(t)
 	textx.WriteScript(t, filepath.Join(e.Bin, "twg"), config.StandInWorkflow, "@LOG@", e.CLILog, "@TMP@", e.Root) // one log for both, in order
 	for _, key := range []string{"PROJ-1003", "PROJ-1004", "PROJ-1005"} {
@@ -405,6 +412,7 @@ func TestRefreshWalksUnderTheLockAsTheLedgerSaysThen(t *testing.T) {
 // a warning says so, and no try counts against them. The refresh still ends OK, its close-out run,
 // and the next one takes the issues there.
 func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	keys := []string{"PROJ-1003", "PROJ-1004", "PROJ-1005"}
 	for _, key := range keys {
@@ -449,6 +457,7 @@ func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
 // the merged ones read Ready to Ship or past it, or never read, or off the way to it, which only a
 // move to merged tries; the tickets not merged and the no-ticket items have nothing to walk.
 func TestRefreshLeavesJiraAloneWhenNothingLags(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	for key, jira := range map[string]string{"PROJ-1031": readyToShip, "PROJ-1032": "Released", "PROJ-13": "Blocked"} {
 		e.Ticket(t, key, keyspkg.StatusMerged, jira, jirapkg.CategoryInProgress)
@@ -471,6 +480,7 @@ func TestRefreshLeavesJiraAloneWhenNothingLags(t *testing.T) {
 // A refresh takes the merged tickets' issues to Ready to Ship once `ticket board --refresh` moved
 // them, and before its close-out.
 func TestRefreshMovesJiraBeforeTheCloseOut(t *testing.T) {
+	t.Parallel()
 	e, _ := NewJiraMergeEnv(t)
 	textx.WriteScript(t, filepath.Join(e.Bin, "twg"), config.StandInWorkflow, "@LOG@", e.CLILog, "@TMP@", e.Root) // one log for both, in order
 	e.Ticket(t, "PROJ-1003", keyspkg.StatusInReview, "In Progress", jirapkg.CategoryInProgress)
@@ -496,6 +506,7 @@ func TestRefreshMovesJiraBeforeTheCloseOut(t *testing.T) {
 // It refuses a ticket not merged, one that names no Jira issue and a key the ledger lacks before twg
 // runs, and answers 503 where twg is not configured.
 func TestTicketsJiraMerged(t *testing.T) {
+	t.Parallel()
 	e := jirapkg.NewTicketEnv(t)
 	twgLog := flowOn(t, e)
 	checked := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
@@ -559,6 +570,7 @@ func TestTicketsJiraMerged(t *testing.T) {
 // move whose card said Jira stays as it is, and that is held to. Any other move of the ticket
 // forgets its note, the refresh's tries starting afresh. The notes outlive the server in their file.
 func TestTicketsStatusRemembersLeavingJira(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	for _, key := range []string{"PROJ-1003", "PROJ-1004", "PROJ-1005", "PROJ-1006"} {
 		e.Ticket(t, key, keyspkg.StatusInReview, "In Progress", jirapkg.CategoryInProgress)
@@ -613,6 +625,7 @@ func TestTicketsStatusRemembersLeavingJira(t *testing.T) {
 // The merge notes file is replaced whole through a temporary file and read again whenever it changes;
 // a file that does not parse leaves the notes read last, and so does a file gone.
 func TestMergeNotesFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "cache", mergeNotesFile)
 	now := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
 	m := &github.MergeNotes{Path: path, Now: func() time.Time { return now }}
@@ -664,6 +677,7 @@ func TestMergeNotesFile(t *testing.T) {
 // A refresh takes the issue of a merged Jira ticket to the workflow's merged status when the ledger
 // read it on the workflow's way there, or, just moved to merged, in any status short of it, or never.
 func TestJiraMergeCandidate(t *testing.T) {
+	t.Parallel()
 	w := config.ExampleWorkflow(t)
 	ticket := func(key, status, jira, category string) ledger.LedgerTicket {
 		lt := ledger.LedgerTicket{Key: key, Status: status}
@@ -713,6 +727,7 @@ func TestJiraMergeCandidate(t *testing.T) {
 // merged runs only `set` too, the refresh walks nothing, and moving Jira to the merged status answers
 // 503 naming the setting. No twg call is made.
 func TestJiraLegsFollowTheWorkflow(t *testing.T) {
+	t.Parallel()
 	e, twgLog := NewJiraMergeEnv(t)
 	for _, key := range []string{"PROJ-1003", "PROJ-1004", "PROJ-1005"} {
 		e.Ticket(t, key, keyspkg.StatusImplementing, "In Progress", jirapkg.CategoryInProgress)

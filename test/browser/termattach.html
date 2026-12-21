@@ -1,0 +1,162 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: when a terminal attaches, in a browser</title>
+<!-- The browser tests of when a session's terminal attaches (run.mjs runs it in headless Chrome):
+     web/terminal.js as it is, with stubs of what app.js gives it, a stand-in for xterm.js (FakeTerminal)
+     and for WebSocket (SOCKETS keeps each one opened). PANE says whether the Terminals pane shows and
+     which slot is maximized. WEBGL counts the
+     WebGL renderers alive. termattachcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/terminal.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<style>
+  #host { width: 640px; height: 480px; display: flex; flex-direction: column; }
+  #bTerm { flex: 1; position: relative; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><section id="bpanel"><div id="bTermTabs"></div><div id="bTerm"></div></section></div>
+<nav id="rstrip"><button data-rtool="terminal"></button></nav>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which termattachcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// Headless Chrome under a virtual time budget draws one animation frame, at load: a frame is a timer
+// here, as in board.html, and a ResizeObserver hears of nothing.
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives terminal.js: the toasts are kept.
+const WS = '/ws/PROJ-5';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const basename = p => String(p).replace(/\/+$/, '').split('/').pop();
+// This browser showed PROJ-6-1 in its workspace before (term.active), from before attaches were kept
+const mem = new Map([['term.active', { '/ws/PROJ-6': 'PROJ-6-1' }]]);
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, v); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+function showMenu() {}
+function hideMenu() {}
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [], rpTabs: {},
+  rp: { visible: () => PANE.shown, active: () => 'terminal', place: () => 'editor',
+    slots: { slotOf: () => 'bottom', maximized: slot => PANE.max === slot } },
+  ws: { active: () => ({ path: PANE.ws }), list: () => [] },
+  loadScript: () => Promise.resolve(),
+};
+// PANE is the Terminals pane as app.js would tell of it: shown or not, the maximized slot, the workspace.
+window.PANE = { shown: false, max: '', ws: WS };
+// SOCKETS are the terminal sockets opened: the session and the size each attached with; LIVE the
+// sockets themselves, by session, to drop one.
+window.SOCKETS = [];
+window.LIVE = new Map();
+window.WebSocket = class {
+  constructor(url) { const q = new URL(url).searchParams; SOCKETS.push({ name: q.get('name'), cols: +q.get('cols'), rows: +q.get('rows') }); LIVE.set(q.get('name'), this); this.readyState = 0; }
+  send() {} close() {}
+};
+WebSocket.OPEN = 1;
+// A stand-in for xterm.js and its add-ons: a terminal of 8x16 px cells that fits its element. Its
+// _core has xterm's idle task queues (IdleQueue, one class as in xterm): the resize queued while out
+// of view and the buffers' memory clean-up; IdleQueue's run() runs what is queued, as an idle
+// callback does, a task that answers true again. As in xterm, a fit that changes the size resizes
+// the renderer at once (resized counts them, inFrame those run inside an animation frame), unless
+// the terminal is paused (seen out of view): then the resize waits in _pausedResizeTask, for an idle
+// callback or flush(). Its renderer is a DOM renderer as xterm's (a _widthCache) whose renderRows
+// counts the rows drawn (drawn), which setRenderer replaces and refresh() draws with. TERMS keeps
+// every terminal made; FRAME says whether a frame callback runs.
+window.DomRenderer = class { constructor() { this._widthCache = {}; this.drawn = 0; } renderRows() { this.drawn++; } };
+window.IdleQueue = class { constructor() { this.tasks = []; } enqueue(task) { this.tasks.push(task); } run() { while (this.tasks.length) if (!this.tasks[0]()) this.tasks.shift(); } };
+window.TERMS = [];
+window.Terminal = class {
+  constructor() {
+    this.cols = 80; this.rows = 24; this.options = {}; this.parser = { registerCsiHandler() {}, registerOscHandler() {} };
+    this.resized = 0; this.inFrame = 0;
+    const put = { _queue: new IdleQueue(), set(fn) { this._queue.tasks.length = 0; this._queue.enqueue(fn); }, flush() { this._queue.run(); } };
+    this._core = { _renderService: { _isPaused: false, _pausedResizeTask: put, _renderer: { value: new DomRenderer() }, setRenderer(r) { this._renderer.value = r; } }, _bufferService: { buffers: { normal: { _memoryCleanupQueue: new IdleQueue() }, alt: { _memoryCleanupQueue: new IdleQueue() } } } };
+    TERMS.push(this);
+  }
+  loadAddon(a) { if (a.activate) a.activate(this); } open(el) { this.el = el; }
+  attachCustomKeyEventHandler() {} onData() {} onBinary() {} onResize() {} onTitleChange() {} onBell() {} onRender() {} onSelectionChange() {} onScroll() {} onKey() {}
+  focus() {} reset() {} write() {} input() {} paste() {} registerLinkProvider() {}
+  refresh(a, b) { this._core._renderService._renderer.value.renderRows(a, b); }
+};
+window.FitAddon = { FitAddon: class { activate(t) { this.t = t; } fit() {
+  const t = this.t, cols = Math.floor(t.el.clientWidth / 8), rows = Math.floor(t.el.clientHeight / 16);
+  if (cols === t.cols && rows === t.rows) return;
+  t.cols = cols; t.rows = rows;
+  const rs = t._core._renderService, go = () => { t.resized++; if (FRAME.on) t.inFrame++; return false; };
+  if (rs._isPaused) rs._pausedResizeTask.set(go); else go();
+} } };
+window.FRAME = { on: false };
+{ const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = fn => raf(t => { FRAME.on = true; try { fn(t); } finally { FRAME.on = false; } }); }
+window.UnicodeGraphemesAddon = { UnicodeGraphemesAddon: class {} };
+window.WebLinksAddon = { WebLinksAddon: class {} };
+// WEBGL keeps how many WebGL renderers live, how many were made, and how many lived each time one
+// went (itself included). ATLAS is the glyph atlas they share while one lives, as xterm.js's do: the
+// canvases of its pages; WEBGL.grow(w) adds a page of w x w px, as drawing glyphs in new colours does,
+// and tells every renderer.
+window.WEBGL = { live: 0, made: 0, wentAt: [], gls: new Set() };
+window.ATLAS = null;
+window.WebglAddon = { WebglAddon: class {
+  constructor() { WEBGL.live++; WEBGL.made++; WEBGL.gls.add(this); if (!ATLAS) ATLAS = [{ width: 512, height: 512 }]; this.adds = []; this.removes = []; }
+  get textureAtlas() { return ATLAS && ATLAS[0]; }
+  onContextLoss() {} onAddTextureAtlasCanvas(fn) { this.adds.push(fn); } onRemoveTextureAtlasCanvas(fn) { this.removes.push(fn); }
+  dispose() { if (this.gone) return; this.gone = true; WEBGL.gls.delete(this); WEBGL.wentAt.push(WEBGL.live--); if (!WEBGL.live) ATLAS = null; }
+} };
+WEBGL.grow = w => { const c = { width: w, height: w }; ATLAS.push(c); for (const g of WEBGL.gls) g.adds.forEach(f => f(c)); };
+window.themes = { current: () => 'dark', terminal: () => ({}) };
+
+// The workspaces' sessions, a shell and a claude session, as GET /api/sessions lists them (all of them
+// without a workspace); DELETE
+// /api/sessions ends one, ENDED keeping its name.
+window.SESSIONS = [{ name: 'api-sh', kind: 'shell', workspace: WS, created: 1761000000, title: '' },
+  { name: 'PROJ-5-1', kind: 'claude', workspace: WS, created: 1761000060, title: '' },
+  { name: 'PROJ-6-1', kind: 'claude', workspace: '/ws/PROJ-6', created: 1761000090, title: '' }];
+window.ENDED = [];
+async function api(path, params = {}, opts = {}) {
+  const method = opts.method || 'GET';
+  if (path === 'sessions' && method === 'GET') return SESSIONS.filter(s => !params.workspace || s.workspace === params.workspace);
+  if (path === 'sessions' && method === 'DELETE') { ENDED.push(params.name); SESSIONS = SESSIONS.filter(s => s.name !== params.name); return {}; }
+  throw new Error(`no route ${method} ${path}`);
+}
+</script>
+<!-- The profile the util scripts read (web/profile.js): the example's, as GET /api/profile answers it -->
+<script src="../../web/profile.js"></script>
+<script>
+// read reads a file beside the page (run.mjs gives Chrome --allow-file-access-from-files).
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="../../web/confirm.js"></script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/apputil.js"></script>
+<!-- what names a tab (sessutil) and words a stopped agent's actions (crewutil), with what they read -->
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<script src="../../web/chiputil.js"></script>
+<script src="../../web/sessutil.js"></script>
+<script src="../../web/crewutil.js"></script>
+<script src="../../web/terminal.js"></script>
+<script src="termattachcases.js"></script>
+</body></html>

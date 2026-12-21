@@ -2,14 +2,14 @@
   "round1": {
     "summary": "A first pass: questions on the plan, the hand-off and the button.",
     "comments": [
-      { "doc": "PROJ-12-export-plan.md", "at": "Accountants want a month of invoices", "lines": 3, "body": "Name the support request that asked for this." },
-      { "doc": "PROJ-12-export-plan.md", "at": "1. api: `GET /api/invoices/export.csv`", "lines": 2, "body": "Newest first, or the order the list is sorted in?" },
-      { "doc": "PROJ-12-export-plan.md", "at": "- An account without invoices in the period", "body": "What does such an account see instead?" },
-      { "doc": "PROJ-12-review.md", "at": "- `src/invoices/ExportButton.tsx` (new)", "body": "Say what it does while the list is empty." },
-      { "doc": "PROJ-12-review.md", "at": "1. Open Invoices on the demo account", "body": "Which demo account? There are two." },
-      { "doc": "PROJ-12-review.md", "at": "**Standard**", "body": "Light, surely: nothing changes for those who don't use it." },
-      { "capture": "proj-12_after_invoices_overview.png", "shape": "box", "on": "#export", "body": "Make it a secondary button: Apply is the primary one." },
-      { "file": "api/export.go", "at": "_ = cw.Write(exportColumns)", "body": "The write errors go unchecked." }
+      { "doc": "PROJ-12-export-plan.md", "at": "Accountants want a month of invoices", "lines": 3, "body": "Name the support request that asked for this.", "did": "Named the support request in the plan's Goal." },
+      { "doc": "PROJ-12-export-plan.md", "at": "1. api: `GET /api/invoices/export.csv`", "lines": 2, "body": "Newest first, or the order the list is sorted in?", "did": "The order the list is sorted in: the export follows the list." },
+      { "doc": "PROJ-12-export-plan.md", "at": "- An account without invoices in the period", "body": "What does such an account see instead?", "did": "It gets a file with the header row and no lines; the plan says so." },
+      { "doc": "PROJ-12-review.md", "at": "- `src/invoices/ExportButton.tsx` (new)", "body": "Say what it does while the list is empty.", "did": "Disabled while the list is empty, its tooltip says why." },
+      { "doc": "PROJ-12-review.md", "at": "1. Open Invoices on the demo account", "body": "Which demo account? There are two.", "did": "Named it: the demo account with forty invoices." },
+      { "doc": "PROJ-12-review.md", "at": "**Standard**", "body": "Light, surely: nothing changes for those who don't use it.", "did": "Kept Standard: the export reads through the shared query helper." },
+      { "capture": "proj-12_after_invoices_overview.png", "shape": "box", "on": "#export", "body": "Make it a secondary button: Apply is the primary one.", "did": "Made it a secondary button beside Apply." },
+      { "file": "api/export.go", "at": "_ = cw.Write(exportColumns)", "body": "The write errors go unchecked.", "did": "A failed write now ends the export with a 500 and a log line." }
     ]
   },
   "round2": [

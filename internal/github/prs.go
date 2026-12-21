@@ -25,6 +25,7 @@ import (
 	jirapkg "github.com/svadlamudi/workbench/internal/jira"
 	keyspkg "github.com/svadlamudi/workbench/internal/keys"
 	ledgerpkg "github.com/svadlamudi/workbench/internal/ledger"
+	"github.com/svadlamudi/workbench/internal/memo"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/textx"
 	"github.com/svadlamudi/workbench/internal/tickettool"
@@ -35,6 +36,7 @@ import (
 const (
 	PRTTL     = 2 * time.Minute  // a PR's state is fetched again after this
 	prErrTTL  = 15 * time.Second // and after a failure, this
+	prStale   = 24 * time.Hour   // a PR's state fetched this recently answers GET /api/prs?stale=1 at once, past PRTTL
 	prTimeout = 30 * time.Second // one gh query
 	prWorkers = 4                // gh queries at once
 	maxPRs    = 20               // PRs a request names
@@ -94,6 +96,7 @@ type PRStatus struct {
 	UpdatedAt          string       `json:"updatedAt,omitempty"`
 	FetchedAt          string       `json:"fetchedAt"`
 	Error              string       `json:"error,omitempty"` // why it could not be fetched; the fields above but url, repo and number are then empty
+	Stale              bool         `json:"stale,omitempty"` // kept from a fetch past PRTTL, answered at once while GitHub is asked again (GET /api/prs?stale=1)
 }
 
 // prComments are a PR's conversation comments: how many, and who wrote them.
@@ -147,6 +150,8 @@ type PROps struct {
 	Feedback *PRCache[PRFeedback] `json:"-"` // the PRs' review feedback
 	found    *PRCache[prFound]    // the searches for tickets' PRs (prfind.go), by findKey
 
+	workspaces memo.Memo[PRWorkspace] // GET /api/prs/workspace's answers, by workspace and find
+
 	mu        sync.Mutex
 	rate      InboxRate          // GitHub's budget, as the last feedback query reported it
 	lastFound map[string]prFound // what the last search that worked found, by findKey
@@ -167,7 +172,9 @@ func PROpsOf(s *serverpkg.Server) *PROps {
 }
 
 func NewPROps(o *tickettool.TicketTool) *PROps {
-	p := &PROps{o: o, Now: time.Now, ttl: PRTTL, errTTL: prErrTTL, Timeout: prTimeout, Slots: make(chan struct{}, prWorkers), readying: map[string]bool{}, lastFound: map[string]prFound{}}
+	p := &PROps{o: o, Now: time.Now, ttl: PRTTL, errTTL: prErrTTL, Timeout: prTimeout, Slots: make(chan struct{}, prWorkers), readying: map[string]bool{}, lastFound: map[string]prFound{},
+		workspaces: memo.Memo[PRWorkspace]{TTL: prWorkspaceTTL, Max: 64}}
+	p.workspaces.Now = func() time.Time { return p.Now() }
 	p.Run = p.runGH
 	p.Statuses = NewPRCache(p, p.query, func(pr PRStatus) bool { return pr.Error != "" }, func(url string, err error) PRStatus {
 		pr := PRRowOf(url)
@@ -204,9 +211,11 @@ func (p *PROps) gh(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// handlePRs is GET /api/prs?url=…&url=…&fresh=1: the rows of up to maxPRs pull requests, each named
-// by its web address, in the order asked. fresh fetches them again whatever was kept. A PR that
-// could not be fetched is a row with its error.
+// handlePRs is GET /api/prs?url=…&url=…&fresh=1&stale=1: the rows of up to maxPRs pull requests, each
+// named by its web address, in the order asked. fresh fetches them again whatever was kept. stale
+// answers a row kept past PRTTL at once, marked stale, and fetches it again behind it, which a request
+// without stale then waits for (PRCache.GetStale). A PR that could not be fetched is a row with its
+// error.
 func (p *PROps) handlePRs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if len(q["url"]) == 0 || len(q["url"]) > maxPRs {
@@ -228,10 +237,21 @@ func (p *PROps) handlePRs(w http.ResponseWriter, r *http.Request) {
 		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
 	}
+	stale, err := textx.BoolValue(q, "stale")
+	if err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
+	}
 	out := make([]PRStatus, len(urls))
 	var wg sync.WaitGroup
 	for i, u := range urls {
-		wg.Go(func() { out[i] = p.Get(r.Context(), u, fresh) })
+		wg.Go(func() {
+			if stale && !fresh {
+				out[i], out[i].Stale = p.Statuses.GetStale(r.Context(), u)
+				return
+			}
+			out[i] = p.Get(r.Context(), u, fresh)
+		})
 	}
 	wg.Wait()
 	httpx.WriteJSON(w, out)
@@ -295,6 +315,39 @@ func (c *PRCache[T]) Get(ctx context.Context, url string, fresh bool) T {
 	}
 }
 
+// GetStale is Get answering at once, stale, what is kept of a PR past the routes' ttl but within
+// prStale, while a query, started now unless one is out, fetches it again behind; a failure kept is
+// not answered so. A later Get waits for that query.
+func (c *PRCache[T]) GetStale(ctx context.Context, url string) (T, bool) {
+	c.Mu.Lock()
+	now := c.p.Now()
+	if k, ok := c.Kept[url]; ok && !c.current(k, now) && c.stale(k, now) {
+		if _, out := c.fetches[url]; !out {
+			f := &prFetch[T]{done: make(chan struct{})}
+			c.fetches[url] = f
+			go c.fetch(url, f)
+		}
+		c.Mu.Unlock()
+		return k.V, true
+	}
+	c.Mu.Unlock()
+	return c.Get(ctx, url, false), false
+}
+
+// stale reports whether what is kept, a result and not a failure, may still answer GetStale at now.
+func (c *PRCache[T]) stale(k PRKept[T], now time.Time) bool {
+	return !c.failed(k.V) && now.Sub(k.At) < prStale && !now.Before(k.At)
+}
+
+// Peek returns what is kept of a PR, however old, and asks GitHub nothing: for a reader that shows
+// what was last read beside other things (the board's rows), where a query per PR would be too much.
+func (c *PRCache[T]) Peek(url string) (T, bool) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	k, ok := c.Kept[url]
+	return k.V, ok
+}
+
 // current reports whether what is kept is still good at now: ttl for a result, errTTL for a
 // failure.
 func (c *PRCache[T]) current(k PRKept[T], now time.Time) bool {
@@ -306,13 +359,14 @@ func (c *PRCache[T]) current(k PRKept[T], now time.Time) bool {
 }
 
 // fetch runs a PR's query, keeps what it found unless the PR was forgotten meanwhile (forget), forgets
-// what is past its time and hands the result to the requests waiting for it.
+// what is past its time, and past prStale for GetStale, and hands the result to the requests waiting
+// for it.
 func (c *PRCache[T]) fetch(url string, f *prFetch[T]) {
 	v := c.query(url)
 	c.Mu.Lock()
 	now := c.p.Now()
 	for u, k := range c.Kept {
-		if !c.current(k, now) {
+		if !c.current(k, now) && !c.stale(k, now) {
 			delete(c.Kept, u)
 		}
 	}

@@ -389,3 +389,22 @@ test('a comment marker stays where edits moved it, else goes where its text is, 
     'its line moved since it showed (lines added above on disk): its new line');
   assert.strictEqual(u.markerLine({ line: 1, kind: 'open' }, { lines }), 1, 'a review comment\'s marker: its line, as before');
 });
+
+test('caretTarget: C with nothing selected comments the caret line inside a change, else the whole change', () => {
+  const eu = require('../web/editorutil.js');
+  const whole = { side: 'new', start: 1, end: 13 };
+  assert.deepStrictEqual(eu.caretTarget(whole, 'new', 3), { side: 'new', start: 3, end: 3 });
+  assert.deepStrictEqual(eu.caretTarget(whole, 'new', 14), whole, 'a caret outside the lines takes the whole change');
+  assert.deepStrictEqual(eu.caretTarget(whole, 'old', 3), whole, 'a caret on the other side takes the whole change');
+  assert.deepStrictEqual(eu.caretTarget(whole, 'new', 0), whole);
+  assert.strictEqual(eu.caretTarget(null, 'new', 3), null);
+});
+
+test('revealDelta scrolls a box whole into its view, never pushing its top out', () => {
+  const eu = require('../web/editorutil.js');
+  const view = { top: 100, bottom: 500 };
+  assert.strictEqual(eu.revealDelta({ top: 200, bottom: 300 }, view), 0);
+  assert.strictEqual(eu.revealDelta({ top: 450, bottom: 560 }, view), 68, 'the bottom plus the pad comes in');
+  assert.strictEqual(eu.revealDelta({ top: 60, bottom: 160 }, view), -48, 'a box above comes down');
+  assert.strictEqual(eu.revealDelta({ top: 120, bottom: 700 }, view), 12, 'a box taller than the view keeps its top in');
+});

@@ -1,0 +1,428 @@
+/* pane.css: the one pane anatomy (D39, D42), on top of ticketpane.css's tp-* (D27). A pane's root is
+   <div class="tp pa">: slot head 32 (dock.js) · pane head 34 (tp-head) · tabs 30 (tp-tabs) · toolbar
+   32 (pa-bar) · section label 26 (tp-h) · rows 26 (pa-row > tp-cr, opening in place: tp-crx) · media
+   rows 48 (pa-mr) · key and value 26 (pa-kv) · fold line 28 (tp-fold) · buttons 24 (tp-btn, grey
+   only) · a pushed view's back line 30 (pa-crumb). States: pa-empty, pa-sk, pa-still and the data-busy
+   hairline, pa-err, pa-note. Visuals (Rule 0.8): pa-stack + pa-lbl, tp-seg, pa-ck, pa-diff, pa-conv,
+   pa-cell, pa-spark. Markup: paneutil.js. Behaviour: pane.js. No control in a pane is orange. */
+.pa { position: relative; flex: 1; height: 100%; container: pane / inline-size; --pa-line: var(--g-2e); }
+.rp-body:has(> .pa) { display: flex; flex-direction: column; overflow: hidden; min-width: 0; padding: 0; background: var(--bg); }
+.pa .tp-body { overflow: auto; }
+.pa-ic { flex: none; display: inline-block; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.pa kbd { margin-left: 2px; padding: 0 4px; border: 1px solid var(--g-44); border-radius: 3px; background: none; color: var(--g-9e); font: 500 var(--fs-2xs, 11px)/calc(14px * var(--k, 1)) var(--code-font); }
+.pa-q, .pa-age { flex: none; color: var(--text-dim); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+.pa-age.stale { color: var(--text-dim); }
+
+/* head */
+.pa .tp-head { grid-template-columns: minmax(0, auto) minmax(0, auto) minmax(0, auto) minmax(0, 1fr) auto; }
+.pa .tp-head > .pa-age, .pa .tp-head > .pa-q { grid-column: 5; padding-right: 6px; }
+.pa .tp-chip { min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa .tp-key.ui { color: var(--g-f0); font: 600 var(--fs-md, 12.5px) Inter, sans-serif; }
+.pa button.tp-key { height: var(--h-ctl, 24px); margin-left: -6px; padding: 0 2px 0 6px; border-radius: 6px; }
+.pa button.tp-key:hover, .pa button.tp-key[aria-expanded="true"] { background: var(--g-35); color: var(--g-ff); }
+.pa-keyt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pa .tp-status[data-tone="fail"]::before { background: var(--fail); }
+.pa .tp-status[data-tone="you"]::before { background: var(--you); }
+.pa .tp-status[data-tone="wait"]::before { background: none; box-shadow: inset 0 0 0 1.5px var(--wait); }
+.pa-tally { flex: none; padding: 0 12px 7px; min-width: 0; }
+.pa-meta { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px 6px; min-width: 0; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); white-space: nowrap; }
+.pa-meta .tp-seg { flex: 1; max-width: 160px; margin: 0; }
+.pa .tp-segi { transition: background-color var(--motion-size) var(--motion-ease), box-shadow var(--motion-size) var(--motion-ease); }
+.pa .tp-segi[data-st="fail"] { background: var(--fail); }
+.pa .tp-segi[data-st="wait"] { background: none; box-shadow: inset 0 0 0 1.5px var(--wait); }
+.pa .tp-segi:not([data-pa-seg], [data-id]) { cursor: default; }
+/* later loads keep the old content under the loading bar (data-busy; pane.js busy draws it, app.css) */
+
+/* toolbar */
+.pa-bar { flex: none; position: relative; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.pa .pa-fc { flex: none; display: inline-flex; align-items: center; gap: 5px; height: var(--h-row, 22px); padding: 0 8px; border-radius: 6px; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); font-weight: 500; }
+.pa .pa-fc:hover { color: var(--g-e0); background: color-mix(in srgb, var(--overlay) 4%, transparent); }
+.pa .pa-fc em { font-style: normal; font-size: var(--fs-2xs, 11px); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pa .pa-fc[aria-pressed="true"] { background: var(--g-35); color: var(--g-ff); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 22%, transparent); }
+.pa .pa-fc:disabled { opacity: .45; cursor: default; }
+.pa .pa-fc.pa-fcm { display: none; background: var(--g-35); color: var(--g-ff); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 22%, transparent); }
+.pa .pa-ib { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--g-8c); }
+.pa .pa-ib:hover, .pa .pa-ib[aria-pressed="true"], .pa .pa-ib[aria-expanded="true"] { background: var(--g-35); color: var(--g-ff); }
+.pa .pa-ib:disabled { opacity: .4; cursor: default; }
+.pa-in { display: none; flex: 1; align-items: center; gap: 6px; min-width: 0; height: var(--h-ctl, 24px); padding: 0 4px 0 7px; border: 1px solid color-mix(in srgb, var(--overlay) 40%, transparent); border-radius: 6px; background: var(--g-1b); color: var(--text-dimmer); }
+.pa-in input { flex: 1; min-width: 0; height: var(--h-row, 22px); padding: 0; border: 0; outline: 0; background: none; color: var(--g-e6); font: 400 var(--fs-sm, 12px) var(--code-font); }
+.pa-bar[data-search] > .pa-in { display: flex; position: absolute; left: 8px; right: 6px; top: 4px; z-index: 1; }
+.pa-bar[data-search] > [data-pa="search"] { visibility: hidden; }
+@container pane (max-width: 339px) {
+  .pa .pa-bar > .pa-fc:not(.pa-fcm) { display: none; }
+  .pa .pa-bar > .pa-fc.pa-fcm { display: inline-flex; }
+}
+
+/* section label, rows */
+.pa .pa-h { height: var(--h-row-lg, 26px); margin: 0; padding: 0 12px; }
+.pa .pa-h .n { font-weight: 400; }
+.pa .pa-h .tp-link { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.pa-row[data-open] > .tp-cr, .pa-row.sel > .tp-cr { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); }
+.pa-row[data-st="ok"]:not([data-open]) .tp-tx { color: var(--g-99); }
+.pa .tp-cr:focus-visible, .pa .pa-mr:focus-visible { outline: 1px solid color-mix(in srgb, var(--overlay) 55%, transparent); outline-offset: -1px; }
+.pa .tp-ev { display: inline-flex; align-items: center; gap: 7px; }
+.pa .tp-ev[data-st="fail"] { color: var(--fail-text); font: 500 var(--fs-2xs, 11px) Inter, sans-serif; }
+.pa .tp-crx > p { margin: 2px 0 6px; }
+.pa .tp-crx .tp-btns { margin-top: 8px; }
+.pa-cmt { display: inline-flex; align-items: center; gap: 3px; color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.pa-rid { color: var(--g-8e); font: 500 var(--fs-2xs, 11px) var(--code-font); }
+
+/* the state glyphs: one glyph and one word each */
+.pa-g { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; font-style: normal; color: var(--idle); }
+.pa-g b { display: block; border-radius: 50%; }
+/* a stage's mark before a tab's label (paneutil.tabs' st, D-panesB-10) */
+.tp-tl { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.tp-tl > .pa-g { width: 12px; height: 12px; }
+/* CB.pane.tabsFit's steps, taken only while a label would be cut: 1 the compact words (pane.js), 2
+   tighter tabs, 3 no count on the tabs not shown */
+.tp .tp-tabs[data-fit="2"], .tp .tp-tabs[data-fit="3"] { gap: 0; padding-inline: 4px; }
+.tp .tp-tabs[data-fit="2"] .tp-tab, .tp .tp-tabs[data-fit="3"] .tp-tab { padding: 0 3px; gap: 2px; }
+.tp .tp-tabs[data-fit="3"] .tp-tab:not([aria-selected="true"]) .tp-c { display: none; }
+/* counts in tabular figures from the first paint, so a changed number keeps its width (MO-panes-1) */
+.tp-tab .tp-c, .pa-h > .n, .tp-h > .n { font-variant-numeric: tabular-nums; }
+.pa-g[data-st="open"] b { width: 9px; height: 9px; border: 1.5px solid var(--g-6b); }
+.pa-g[data-st="draft"] b { width: 9px; height: 9px; border: 1.5px dashed var(--g-99); }
+.pa-g[data-st="wait"] b { width: 9px; height: 9px; border: 1.5px solid var(--wait); }
+.pa-g[data-st="run"] b { width: 7px; height: 7px; background: var(--work); box-shadow: 0 0 0 3px color-mix(in srgb, var(--work) 20%, transparent); }
+.pa-g[data-st="you"] b { width: 7px; height: 7px; background: var(--you); }
+.pa-g[data-st="ok"] { color: var(--done); }
+.pa-g[data-st="fail"] { color: var(--fail); }
+.pa-g[data-st="skip"], .pa-g[data-st="old"], .pa-g[data-st="none"] { color: var(--text-dim); }
+.pa-g.pa-num { display: block; width: 16px; height: 16px; border-radius: 8px; background: var(--g-33); color: var(--g-bd); font: 600 9.5px/16px var(--code-font); text-align: center; }
+.pa-g.pa-num[data-tone="on"] { background: var(--g-ed); color: var(--g-11); }
+.pa-g.pa-num[data-tone="ok"] { background: color-mix(in srgb, var(--done) 18%, transparent); color: var(--done); }
+
+/* media row */
+.pa-mr { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px; min-width: 0; cursor: pointer; outline: none; }
+.pa-mr:hover { background: color-mix(in srgb, var(--overlay) 3.5%, transparent); }
+.pa-mr.sel { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); }
+.pa-mr .th { flex: none; display: flex; align-items: center; gap: 3px; width: 104px; height: 38px; justify-content: flex-start; }
+.pa-th { position: relative; flex: 0 1 auto; min-width: 0; max-width: 50px; max-height: 38px; aspect-ratio: var(--pa-w, 16) / var(--pa-h, 10); height: 100%; border-radius: 3px; overflow: hidden; background: var(--g-11); }
+.pa-mr .th.one .pa-th { max-width: 104px; }
+.pa-th > img, .pa-th > video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pa-th[data-kind="video"]::after, .pa-th[data-kind="animation"]::after { content: ""; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; transform: translate(-50%, -50%); border-radius: 50%;
+  background: color-mix(in srgb, var(--g-14) 78%, transparent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 7.5v9l7-4.5z' fill='%23fff'/%3E%3C/svg%3E") center / 100% no-repeat; }
+.pa-mr .tt { flex: 1; min-width: 0; }
+.pa-mr .l1 { display: flex; align-items: center; gap: 6px; color: var(--g-da); white-space: nowrap; }
+.pa-mr .l1 > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pa-mr .l2 { display: flex; align-items: center; gap: 6px; margin-top: 1px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); white-space: nowrap; overflow: hidden; }
+@container pane (max-width: 300px) { .pa-mr .th { width: 58px; } .pa-mr .th .pa-th:nth-child(n+2) { display: none; } }
+
+/* key and value, fold line */
+.pa-kv { display: flex; align-items: center; gap: 8px; min-height: var(--h-row-lg, 26px); padding: 0 12px; min-width: 0; white-space: nowrap; }
+.pa-kv .k { flex: none; width: 64px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); overflow: hidden; text-overflow: ellipsis; }
+.pa-kv .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-d6); }
+.pa-kv .v.mono { font: 400 var(--fs-xs, 11.5px) var(--code-font); }
+.pa-kv .v .pa-ck { margin-right: 4px; }
+.pa-kv .a { flex: none; display: inline-flex; gap: 2px; color: var(--g-8c); }
+.tp-crx .pa-kv { padding: 0; min-height: var(--h-row, 22px); }
+.pa .pa-fold > summary b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-e0); font-weight: 600; }
+/* the note gives way before the label (r17fable-1); a fold whose note must stay whole says so */
+.pa .pa-fold > summary .m { flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+
+/* a pushed view (D42): the list gives way to the view, its back line first; Esc returns */
+.pa[data-pa-view] > :not(.pa-view) { display: none; }
+.pa-view { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
+.pa-crumb { flex: none; display: flex; align-items: center; gap: 6px; height: var(--h-tab, 30px); padding: 0 6px 0 4px; border-bottom: 1px solid var(--pa-line); white-space: nowrap; min-width: 0; }
+.pa .pa-crumb .bk { flex: none; display: inline-flex; align-items: center; gap: 2px; height: var(--h-row, 22px); padding: 0 6px 0 2px; border-radius: 6px; color: var(--g-bd); font-size: var(--fs-sm, 12px); }
+.pa .pa-crumb .bk:hover { background: var(--g-35); color: var(--g-ff); }
+.pa-crumb .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-f0); font-weight: 600; }
+
+/* wide (maximized, docked bottom): columns */
+.pa-cols { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.pa-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--pa-line); }
+.pa-col:first-child { border-left: 0; }
+.pa-col.list { flex: none; width: 360px; }
+.pa-col.cm { flex: none; width: 280px; }
+#bpanel .pa-col.list { width: 330px; }
+
+/* notice, error, empty, loading */
+.pa-note { display: flex; align-items: center; gap: 8px; min-height: var(--h-tab, 30px); margin: 6px 8px; padding: 3px 6px 3px 9px; border: 1px solid var(--g-2c); border-radius: 6px; background: var(--g-1b); color: var(--g-bd); font-size: var(--fs-xs, 11.5px); white-space: nowrap; min-width: 0; }
+.pa-note .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pa-note b { color: var(--g-e6); font-weight: 600; }
+.pa-err { flex: none; margin: 6px 8px; padding: 7px 9px 9px; border: 1px solid color-mix(in srgb, var(--fail) 28%, transparent); border-radius: 6px; color: var(--g-d6); font-size: var(--fs-sm, 12px); }
+.pa-err .l1 { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.pa-err .l1 b { min-width: 0; color: var(--g-f0); font-weight: 600; overflow-wrap: anywhere; }
+.pa-err .why { margin: 3px 0 0 21px; color: var(--fail-text); font: 400 var(--fs-2xs, 11px) var(--code-font); overflow-wrap: anywhere; }
+.pa-err .tp-btns { margin: 7px 0 0 21px; }
+.pa-empty { padding: 18px 16px; color: var(--g-bd); font-size: var(--fs-md, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
+.pa-empty .eh { margin-bottom: 8px; color: var(--g-f0); font-size: var(--fs-base, 13px); font-weight: 600; }
+.pa-empty .tr { display: flex; align-items: center; gap: 10px; min-height: var(--h-row-lg, 26px); }
+.pa-empty .tk { flex: none; display: grid; place-items: center; min-width: 24px; color: var(--text-dim); }
+.pa-empty .tk kbd { margin: 0; white-space: nowrap; }
+.pa-empty .tp-btns { margin-top: 12px; }
+.pa-empty .tnote, .pa .tnote { margin: 10px 0 0; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); line-height: 1.5; }
+.pa-empty code { padding: 1px 4px; border-radius: 4px; background: var(--g-2c); color: var(--g-d6); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.pa-still { display: flex; align-items: center; gap: 8px; height: var(--h-row-lg, 26px); padding: 0 12px; color: var(--text-dim); font-size: var(--fs-sm, 12px); white-space: nowrap; }
+/* its Try again is the panes' grey button outside a pane too (the tree, the rail, Home, the Board) */
+:where(.pa-still) .tp-btn { flex: none; display: inline-flex; align-items: center; height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--card-bg); color: var(--text); font-size: var(--fs-xs, 11.5px); font-weight: 500; }
+:where(.pa-still) .tp-btn:hover { background: var(--card-hover); }
+
+/* visuals (Rule 0.8): never colour alone, the label line follows the bar */
+.pa-stack { display: flex; gap: 2px; height: 10px; min-width: 0; }
+.pa-stack.s { display: inline-flex; height: 6px; vertical-align: middle; }
+.pa-stack i { min-width: 5px; border-radius: 2px; background: var(--g-3a); }
+.pa-stack i.ok { background: var(--done); }
+.pa-stack i.rp { background: var(--g-9e); }
+.pa-stack i.skp { background: repeating-linear-gradient(135deg, var(--g-6b) 0 2px, var(--g-30) 2px 4px); }
+.pa-stack i.run { background: var(--work); }
+.pa-stack i.fail { background: var(--fail); }
+.pa-stack i.wait { background: none; box-shadow: inset 0 0 0 1.5px var(--wait); }
+.pa-stack i.open { background: none; box-shadow: inset 0 0 0 1.5px var(--g-7a); }
+.pa-lbl { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 5px; color: var(--g-bd); font-size: var(--fs-xs, 11.5px); white-space: nowrap; }
+.pa-lbl span { display: inline-flex; align-items: center; gap: 4px; }
+.pa-lbl b { color: var(--g-e0); font-weight: 600; }
+.pa-ck { display: inline-flex; align-items: center; gap: 4px; height: var(--h-chip, 18px); padding: 0 6px 0 3px; border: 1px solid var(--g-38); border-radius: 4px; color: var(--g-bd); font-size: var(--fs-2xs, 11px); font-weight: 500; vertical-align: middle; white-space: nowrap; }
+.pa-ck[data-st="fail"] { border-color: color-mix(in srgb, var(--fail) 60%, transparent); color: var(--fail-text); }
+.pa-ck .pa-g { width: 13px; height: 13px; }
+.pa-diff { display: inline-flex; gap: 1px; height: 4px; margin-right: 7px; vertical-align: middle; }
+.pa-diff i { min-width: 2px; border-radius: 1px; background: var(--g-8a); }
+.pa-diff i.rm { background: repeating-linear-gradient(90deg, var(--g-8a) 0 2px, transparent 2px 4px); }
+.pa-stat { color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); white-space: nowrap; }
+.pa-conv { display: flex; align-items: flex-end; gap: 8px; height: 64px; padding: 6px 12px; }
+.pa-conv span { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 16px; }
+.pa-conv em { color: var(--g-9e); font: 400 var(--fs-2xs, 11px) var(--code-font); font-style: normal; }
+.pa-conv i { width: 16px; border-radius: 2px; background: var(--g-8a); }
+.pa-conv i.run { background: var(--work); }
+.pa-conv u { color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); text-decoration: none; }
+.pa-conv div { align-self: center; margin-left: 10px; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); line-height: 1.4; }
+.pa-conv div b { color: var(--g-e6); font-weight: 600; }
+.pa-cell { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 44px; height: 24px; border-radius: 5px; background: var(--g-26); color: var(--g-bd); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.pa-cell[data-st="ok"] { background: color-mix(in srgb, var(--done) 15%, transparent); }
+.pa-cell[data-st="fail"] { background: color-mix(in srgb, var(--fail) 16%, transparent); }
+.pa-cell[data-st="run"] { background: color-mix(in srgb, var(--work) 13%, transparent); }
+.pa-cell.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 50%, transparent); }
+.pa-cell .dot { width: 3px; height: 3px; border-radius: 2px; background: var(--g-44); }
+.pa-spark { display: inline-flex; align-items: center; gap: 7px; color: var(--g-9e); font-size: var(--fs-2xs, 11px); }
+
+
+/* pa-drill (D42, f22rounds): a list whose rows push one detail view inside the pane. The pane's list
+   is one child of the root, .pa-drill-list; the detail is .pa-drill, drawn by CB.pane.drill. Below
+   760px the detail takes the pane's place under its back line (pa-crumb); from 760px (maximized,
+   docked bottom) the list stays at the left and the detail fills the rest, with no back line. */
+.pa-drill-list { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pa-drill { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; outline: none; }
+.pa[data-pa-drill="push"] > :not(.pa-drill) { display: none; }
+.pa[data-pa-drill="split"] { flex-direction: row; }
+.pa[data-pa-drill="split"] > .pa-drill-list { flex: none; width: clamp(190px, 40cqw, 250px); border-right: 1px solid var(--pa-line); }
+.pa[data-pa-drill="split"] > .pa-drill > .pa-crumb { display: none; }
+@container pane (min-width: 1100px) { .pa[data-pa-drill="split"] > .pa-drill-list { width: 404px; } }
+.pa-drill.pa-drill-in { animation: pa-drill-in var(--motion-page) var(--motion-ease); }
+.pa-drill-list.pa-drill-back { animation: pa-drill-back var(--motion-page) var(--motion-ease); }
+@keyframes pa-drill-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes pa-drill-back { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .pa-drill.pa-drill-in, .pa-drill-list.pa-drill-back { animation: none; } }
+.pa-crumb > .pa-g { flex: none; }
+.pa-crumb > .pa-q { flex: none; }
+.pa-drill-bar { border-bottom: 1px solid var(--pa-line); }
+.pa-drill-cols { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.pa-drill-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--pa-line); }
+.pa-drill-col:first-child { flex: 1.25; border-left: 0; }
+.pa-drill-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.pa-conv-mini { flex: none; align-items: flex-end; gap: 4px; height: 46px; padding: 0; }
+.pa-conv-mini > span { width: 22px; opacity: .45; }
+.pa-conv-mini > span.cur { opacity: 1; }
+.pa-conv-mini > span.cur u { color: var(--g-f0); font-weight: 600; }
+.pa-conv-mini i { width: 14px; }
+.pa-conv-mini i.fail, .pa-conv i.fail { background: var(--fail); }
+.pa-conv-mini i.ok, .pa-conv i.ok { background: var(--done); }
+
+/* the shared comment row and the round line (D39, f22rounds): paneutil.commentRow, codeLine,
+   replyBox, foldLine, avatar */
+.pa-sp { flex: 1; min-width: 0; }
+.pa-av { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--g-3c); color: var(--g-da); font: 600 8px/1 Inter, sans-serif; }
+.pa-av.bot { background: var(--g-35); color: var(--text); }
+.pa-cr { position: relative; }
+/* the place column is as wide as the list's longest place (paneutil.placeCols sets --pa-pl, in
+   characters of the code font), up to the pane's cap (--pa-pl-max, D-panesA-5); the line number is
+   never cut */
+.pa-pl { flex: none; display: inline-flex; width: min(calc(var(--pa-pl, 17) * 1ch + 1px), var(--pa-pl-max, 112px)); min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.pa-pl > .f { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa-pl > .n { flex: none; }
+/* a long name gives way in its middle, its tail kept (paneutil.placeCell, r20fable-5) */
+.pa-pl > .f:has(> .ft) { display: inline-flex; }
+.pa-pl > .f > .fh { flex: 0 1 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; }
+.pa-pl > .f > .ft { flex: none; }
+/* a heading gives way between words, its head never under 4 characters and its ellipsis: where
+   that and the last word do not fit, the last word drops to the hidden second line and the heading
+   is cut at its end (paneutil.placeCell) */
+.pa-pl > .f.fw { flex-wrap: wrap; align-content: flex-start; max-height: 1lh; }
+.pa-pl > .f.fw > .fh { flex: 1 1 calc(5ch + 1px); }
+.pa-pl > .f.fw.end > .fh::after { content: '…'; }
+/* files alike give way in what they share; what tells them apart keeps its end, cut from its front
+   only where even it has no room (paneutil.fileCell, a3-64) */
+.pa-pl > .f.fd > .fh { flex: 0 1000 auto; }
+.pa-pl > .f.fd > .ft { flex: 0 1 auto; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; }
+.pa-pl > .f.fd > .ft > span { flex: none; }
+/* docked, the place leaves the point its 55% and the row's end its room: 34% at most, less in a
+   narrow pane (r14fable-2); the same width on every row */
+.pa.cm .cm-body, .pa.rd .pa-drill-scroll { --pa-pl-max: max(min(34%, calc(45% - 120px)), 12ch); }
+.cm[data-tier="short"] .cm-body { --pa-pl-max: 280px; }
+.cm-wide .cm-body, .pa.rd .rd-ctx .pa-drill-scroll { --pa-pl-max: 380px; }
+/* a comment's tag as a chip after its words (paneutil.tagChip, A2-L01): the category bold, the rest
+   dim; opened, the comment says it in full, so the chip gives the words its room. Narrow, the chip
+   is the category alone (D-panesA-4). */
+.pa-tag { flex: none; max-width: 40%; height: var(--h-chip, 18px); margin-left: 6px; padding: 0 6px; border: 1px solid var(--g-38); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; color: var(--g-9e); font-size: var(--fs-2xs, 11px); line-height: calc(16px * var(--k, 1)); white-space: nowrap; }
+.pa-tag > b { font-weight: 500; color: inherit; }
+/* its kind's colour dot leads it (paneutil.tagKind); a chip that cannot show its words whole is the
+   dot alone, its words in its tooltip; one with no room for the dot goes (pane.js fitTags) */
+.pa-tag { --pa-tag-k: var(--g-7a); }
+.pa-tag[data-k="fail"] { --pa-tag-k: var(--fail); }
+.pa-tag[data-k="wait"] { --pa-tag-k: var(--wait); }
+.pa-tag[data-k="run"] { --pa-tag-k: var(--work); }
+.pa-tag[data-k="ok"] { --pa-tag-k: var(--done); }
+.pa-tag[data-k="skp"] { --pa-tag-k: var(--g-6b); }
+.pa-tag-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--pa-tag-k); vertical-align: 1px; }
+.pa-tag.pa-tag-dot-only { width: 16px; padding: 0; border-color: transparent; text-align: center; }
+.pa-tag.pa-tag-dot-only > :not(.pa-tag-dot) { display: none; }
+.pa-tag.pa-tag-dot-only > .pa-tag-dot { margin: 0; }
+.pa-tag.pa-tag-gone { display: none; }
+.pa-cr[data-open] > .tp-cr > .pa-tag, .pa-row[data-open] > .tp-cr > .pa-tag { display: none; }
+@container pane (max-width: 420px) { .pa-tag .r { display: none; } }
+/* the point is what a row says: it keeps about 60% of the row, and the place and the tag give way
+   before it (r14fable-2): the place's cap leaves it room (above), the tag's reviewer part goes under
+   the cols tier (opened, the comment says it), then the tag is cut first and the place next, at its
+   file, its line number kept; the word at the end stays whole. */
+.pa-cr > .tp-cr > .tp-tx { min-width: 55%; }
+.pa-cr > .tp-cr > .tp-tx:has(~ .pa-av):has(~ .pa-tag):has(~ .tp-ev) { min-width: 50%; } /* an agent's tagged row with its word: the avatar too */
+.pa-cr > .tp-cr > .pa-pl { flex: 0 1 auto; min-width: min(12ch, calc(var(--pa-pl, 17) * 1ch + 1px)); }
+.pa-cr > .tp-cr > .pa-tag { flex: 0 12 auto; min-width: 0; }
+.pa-cr > .tp-cr > .tp-ev { flex: none; }
+@container pane (max-width: 759.98px) { .pa-tag .r { display: none; } }
+.pa-cr .tp-ev { font: 400 var(--fs-2xs, 11px) Inter, sans-serif; color: var(--text-dim); }
+.pa-cr .tp-ev[data-st="you"] { color: var(--g-ed); font-weight: 600; }
+.pa-cr .tp-ev[data-st="run"] { color: var(--work-text); }
+.pa-cr.out > .tp-cr .tp-tx { color: var(--text-dim); text-decoration: line-through; }
+.pa .pa-cr > .pa-more { position: absolute; right: 4px; top: 1px; display: none; background: var(--g-2a); }
+/* an open row keeps its ⋯, so its last cell (a tag, a state word) stops short of it */
+/* the ⋯ stays while the row is open or holds the keyboard: its last cell stops short of it then */
+.pa .pa-cr[data-open] > .tp-cr, .pa .pa-cr > .tp-cr:focus-visible { padding-right: 32px; }
+.pa .pa-cr:hover > .pa-more, .pa .pa-cr[data-open] > .pa-more, .pa .pa-cr > .tp-cr:focus-visible + .pa-more, .pa .pa-cr > .pa-more[aria-expanded="true"] { display: inline-grid; }
+.pa-snb { display: flex; align-items: center; gap: 8px; height: var(--h-row-lg, 26px); margin-top: 4px; padding: 0 8px; border: 1px solid var(--g-2c); border-radius: 6px; background: var(--g-1b); min-width: 0; white-space: nowrap; }
+.pa-snb .ln { flex: none; color: var(--text-dimmer); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.pa-snb code { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); font: 400 var(--fs-2xs, 11px) var(--code-font); font-variant-ligatures: none; }
+.pa .pa-rbox { display: flex; align-items: center; justify-content: space-between; width: 100%; height: var(--h-btn, 28px); margin-top: 7px; padding: 0 6px 0 9px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-1b); color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }
+.pa .pa-rbox.on { display: block; height: auto; padding: 6px 8px; border-color: color-mix(in srgb, var(--overlay) 40%, transparent); }
+.pa-rbox textarea { display: block; width: 100%; min-height: var(--h-bar, 34px); padding: 0; border: 0; outline: 0; resize: vertical; background: none; color: var(--g-e6); font: inherit; }
+.pa .pa-rf > summary { padding: 0 10px 0 8px; min-width: 0; }
+.pa .pa-rf > summary b { flex: none; color: var(--g-f0); font-weight: 600; font-size: var(--fs-md, 12.5px); }
+.pa .pa-rf.dim > summary b { color: var(--g-bd); font-weight: 500; }
+.pa .pa-rf:first-child { border-top: 0; }
+.pa .pa-rf[open] { padding-bottom: 6px; }
+.pa-rfb { min-width: 0; }
+.pa-rf:not([open]) > .pa-rfb { display: none; }
+
+/* ---- f22plan/find: the field that always shows, with its toggles inside (Find's search line and
+   mask), and the code line (22, mono): a line of code under a row (Find's matches; a diff's lines),
+   its number in a dim gutter, the match marked, the picked one Fill + hairline. */
+.pa-in.f { display: flex; }
+.pa-in.f:focus-within { border-color: color-mix(in srgb, var(--overlay) 62%, transparent); }
+.pa-in.f:not(:focus-within) { border-color: var(--g-35); }
+.pa-in.f > .pa-ic { flex: none; }
+.pa .pa-in .t, .pa-empty .tk .t { flex: none; display: grid; place-items: center; height: var(--h-chip, 18px); min-width: 20px; padding: 0 4px; border-radius: 4px; color: var(--text-dim); font: 500 var(--fs-2xs, 11px) var(--code-font); }
+.pa .pa-in button.t:hover { color: var(--g-e0); background: color-mix(in srgb, var(--overlay) 5%, transparent); }
+.pa .pa-in .t[aria-pressed="true"], .pa-empty .tk .t.on { background: var(--g-35); color: var(--g-ff); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 22%, transparent); }
+.pa-cl { display: flex; align-items: center; height: var(--h-row, 22px); padding-right: 10px; min-width: 0; white-space: nowrap; color: var(--g-a8); font: 400 var(--fs-2xs, 11px) var(--code-font); cursor: pointer; outline: none; }
+.pa-cl:hover { background: color-mix(in srgb, var(--overlay) 3.5%, transparent); }
+.pa-cl .ln { flex: none; width: 44px; margin-right: 10px; color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); text-align: right; }
+.pa-cl .c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.pa-cl mark { padding: 0 1px; border-radius: 2px; background: color-mix(in srgb, var(--overlay) 16%, transparent); color: var(--g-ff); }
+.pa-cl.sel { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); }
+.pa-cl:focus-visible { outline: 1px solid color-mix(in srgb, var(--overlay) 55%, transparent); outline-offset: -1px; }
+.pa .tp-tx.hi { color: var(--g-f0); font-weight: 500; }
+/* settings.css's .eh (the help page: padding 28px 34px) reached every pane's empty title */
+.pa-empty .eh { padding: 0; max-width: none; }
+/* ---- end f22plan/find */
+
+/* f22plan: a teach row whose words wrap in a narrow slot keeps its line's air */
+.pa-empty .tr { padding: 2px 0; line-height: 1.4; }
+.pa-empty .tr + .tr { margin-top: 2px; }
+
+/* pa-scale (D43, feedback/pa-scale.md): every pane scales by its OWN width and height, on the numbers
+   of paneutil.TIER and no other (test/paneutil.test.js reads every `@container pane` query). .pa-body
+   is the size container; a grid wrapper .pa-scale sits between it and the four regions (a container
+   cannot restyle itself by its own query): .pa-vis (the high-level visual), .pa-list, .pa-detail,
+   .pa-ctx. Narrow (w ≤ 420) and medium: one column, the visual then the list; the detail is pushed
+   (pa-drill) or opens in place, so .pa-detail and .pa-ctx do not show beside the list. Short (w ≥ 480,
+   under 420 high: docked bottom, also beside a tree and a right pane) and wide (w ≥ 760, 420 high or
+   more: maximized): list | detail, the context under the detail until 1100, then a third column. The
+   list column is 320 and gives way under 760 (a 480 slot keeps 190 of list and 290 of detail). The
+   visual: one line in narrow and at the top of the list column in short, a band in medium, a 96px
+   band on top in wide. Row meta (.pa-meta-x: id, age, size) shows from medium up. An empty detail
+   or context takes no column: the list (or the detail) has its width. */
+.pa-body { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; container: pane / size; }
+.pa-scale { --pa-list-w: clamp(190px, 40cqw, 320px); flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.pa-scale > * { min-width: 0; min-height: 0; }
+.pa-scale > .pa-vis { grid-row: 1; overflow: hidden; }
+.pa-scale > .pa-list { grid-row: 2; overflow: auto; }
+.pa-scale > .pa-detail, .pa-scale > .pa-ctx { display: none; overflow: auto; }
+@container pane (max-width: 420px) {
+  .pa-scale > .pa-vis { max-height: 30px; }
+  .pa-scale > .pa-vis.pa-hist { max-height: none; }
+  .pa-scale > .pa-vis .pa-stack { height: 6px; }
+  .pa-scale .pa-meta-x { display: none; }
+}
+@container pane (min-width: 760px) or ((min-width: 480px) and (max-height: 419.98px)) {
+  .pa-scale { grid-template-columns: var(--pa-list-w) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .pa-scale > .pa-vis { grid-column: 1 / -1; }
+  .pa-scale > .pa-list { grid-column: 1; grid-row: 2 / 4; }
+  .pa-scale > .pa-detail { display: block; grid-column: 2; grid-row: 2; border-left: 1px solid var(--pa-line); }
+  .pa-scale > .pa-ctx { display: block; grid-column: 2; grid-row: 3; max-height: 45cqh; border-left: 1px solid var(--pa-line); border-top: 1px solid var(--pa-line); }
+  .pa-scale > .pa-ctx:empty, .pa-scale > .pa-detail:empty { display: none; }
+  .pa-scale > .pa-list:not(:has(~ .pa-detail:not(:empty), ~ .pa-ctx:not(:empty))) { grid-column: 1 / -1; }
+}
+@container pane (min-width: 760px) and (min-height: 420px) {
+  .pa-scale > .pa-vis { min-height: 96px; }
+  .pa-scale > .pa-vis .pa-stack:not(.s) { height: 14px; }
+}
+@container pane (min-width: 480px) and (max-height: 419.98px) {
+  .pa-scale > .pa-vis { grid-column: 1; grid-row: 2; align-self: start; max-height: 30px; }
+  .pa-scale > .pa-vis:not(:empty) ~ .pa-list { margin-top: 30px; }
+}
+@container pane (min-width: 1100px) {
+  .pa-scale { grid-template-columns: var(--pa-list-w) minmax(0, 1fr) 320px; }
+  .pa-scale > .pa-detail { grid-row: 2 / 4; }
+  .pa-scale > .pa-ctx { grid-column: 3; grid-row: 2 / 4; max-height: none; border-top: 0; }
+  .pa-scale > .pa-detail:not(:has(~ .pa-ctx:not(:empty))) { grid-column: 2 / -1; }
+}
+/* end pa-scale */
+
+/* motion (Rule 0.9), once for every pane; pane.js marks the body. A fold's body opens and closes by
+   its height; bars grow in as a pane comes into view; a pane maximized or restored fades in at its
+   new size. None of it under prefers-reduced-motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .pa { interpolate-size: allow-keywords; }
+  .pa details.tp-fold::details-content { height: 0; overflow: clip; transition: height var(--motion-size) var(--motion-ease), content-visibility var(--motion-size) allow-discrete var(--motion-ease); }
+  .pa details.tp-fold[open]::details-content { height: auto; }
+  .pa-rf > .pa-rfb { transition: display var(--motion-size) allow-discrete var(--motion-ease); }
+  .rp-body[data-pa-grow] :is(.pa-stack, .tp-seg) > i { animation: pa-grow-x var(--motion-size) var(--motion-ease) both; transform-origin: left center; }
+  .rp-body[data-pa-grow] .pa-conv i { animation: pa-grow-y var(--motion-size) var(--motion-ease) both; transform-origin: center bottom; }
+  .rp-body[data-pa-fade] { animation: pa-fade var(--motion-fast) var(--motion-ease) both; }
+}
+@keyframes pa-grow-x { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes pa-grow-y { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes pa-fade { from { opacity: .35; } to { opacity: 1; } }
+
+/* a comment's words (CB.pane.words, D-panesA-6): rendered Markdown, the same in Comments, Rounds and
+   Plan */
+.cm-words { margin: 7px 0 0; color: var(--g-e0); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cm-words.cm-md { white-space: normal; max-width: 100ch; }
+.cm-md > :first-child { margin-top: 0; }
+.cm-md > :last-child { margin-bottom: 0; }
+.cm-md p { margin: 6px 0; }
+.cm-md :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 2px; color: var(--g-f0); font-size: var(--fs-md, 12.5px); font-weight: 600; }
+.cm-md ul, .cm-md ol { margin: 4px 0; padding-left: 17px; }
+.cm-md strong { color: var(--g-f0); font-weight: 600; }
+.cm-md code { padding: 1px 4px; border-radius: 3px; background: var(--g-2a); color: var(--g-cf); font: 400 var(--fs-xs, 11.5px) var(--code-font); font-variant-ligatures: none; }
+.cm-md pre { margin: 6px 0; padding: 6px 8px; border-radius: 4px; background: var(--g-1b); overflow: auto; }
+.cm-md pre code { padding: 0; background: none; }
+.cm-md blockquote { margin: 6px 0; padding: 1px 0 1px 10px; border-left: 2px solid var(--g-4a); }
+.cm-md a { color: inherit; text-decoration: underline; }
+.cm-md img { max-width: 100%; }
+/* A table in a comment's or a thread's Markdown (Comments, Rounds, Plan, PRs, the editor's thread card)
+   scrolls in its own box:
+   its words stay whole however narrow the pane, and it never widens the row. */
+:is(.cm-md, .pp-md, .cb-cm-body) table { display: block; width: max-content; max-width: 100%; margin: 6px 0; overflow-x: auto; border-collapse: collapse; font-size: var(--fs-sm, 12px); }
+:is(.cm-md, .pp-md, .cb-cm-body) :is(th, td) { min-width: 4ch; max-width: 34ch; padding: 3px 8px; border: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+:is(.cm-md, .pp-md, .cb-cm-body) th { font-weight: 600; white-space: nowrap; }
+:is(.cm-md, .pp-md, .cb-cm-body) :is(th, td) code { white-space: nowrap; }

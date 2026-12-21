@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a reload on a top view, in a browser</title>
+<!-- boot.html on a reload of a page left on a top view (bootstub.js's server and state), once per
+     row of BOOT_TABS: the page reloads itself, each load seeding the view the page was left on
+     (shell.lastTab), the Dashboard's view and its day (board.view), and Start each day on Home
+     (board.todayFirst). boottabcases.js keeps each load's finding in sessionStorage and writes them
+     all as JSON into #out on the last. -->
+<base href="../../web/">
+<script src="../test/browser/bootstub.js"></script>
+<script>
+// BOOT_TABS are the reloads: [name, lastTab, board.view's view, its day (today or yesterday), todayFirst]
+window.BOOT_TABS = [
+  ['left on Stats the same day', 'stats', 'today', 'today', true],
+  ['left on Environments the same day', 'envs', 'board', 'today', true],
+  ['left on the Board the same day', 'board', 'today', 'today', true],
+  ['left on Stats yesterday, a new day opening on Home', 'stats', 'today', 'yesterday', true],
+  ['left on Environments yesterday, Start each day on Home off', 'envs', 'board', 'yesterday', false],
+];
+window.BOOT_TAB_AT = JSON.parse(sessionStorage.getItem('boottab.at') || '0');
+(() => {
+  const [, last, view, when, first] = BOOT_TABS[BOOT_TAB_AT];
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const now = new Date(), day = when === 'today' ? ymd(now) : ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  const set = (k, v) => localStorage.setItem('cb.' + k, JSON.stringify(v));
+  set('today.dayStart', '00:00');
+  set('shell.lastTab', last);
+  set('board.view', { view, day });
+  set('board.todayFirst', first);
+})();
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/boottabcases.js"></script>
+</body></html>

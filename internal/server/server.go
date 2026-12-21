@@ -61,6 +61,8 @@ type Server struct {
 	Projects  map[string]*Project `json:"-"`
 	ReadRoots []string            `json:"-"`
 	loginMu   sync.Mutex          // a login attempt's turn
+
+	prefetches sync.WaitGroup // the reads POST /api/changes/prefetch started, which a stop waits for
 }
 
 // monacoVendor is the URL prefix of the vendored Monaco build. Its version is in the path, so
@@ -84,6 +86,7 @@ func (s *Server) Routes(mux *http.ServeMux, static http.Handler) {
 	mux.HandleFunc("GET /api/file", s.handleFile)
 	mux.HandleFunc("GET /api/raw", s.handleRaw)
 	mux.HandleFunc("GET /api/changes", s.handleChanges)
+	mux.HandleFunc("POST /api/changes/prefetch", s.handleChangesPrefetch)
 	mux.HandleFunc("GET /api/branches", s.handleBranches)
 	mux.HandleFunc("GET /api/semantic", s.handleSemantic)
 	mux.HandleFunc("GET /api/hints", s.handleHints)
@@ -97,6 +100,14 @@ func (s *Server) Routes(mux *http.ServeMux, static http.Handler) {
 	mux.HandleFunc("GET /api/tours", s.handleTours)
 	mux.HandleFunc("DELETE /api/tours", s.handleDeleteTour)
 	mux.HandleFunc("GET /api/highlights", s.handleHighlights)
+	s.OnStop(func(deadline time.Time) {
+		done := make(chan struct{})
+		go func() { s.prefetches.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Until(deadline)):
+		}
+	})
 	for _, reg := range RouteRegistrars {
 		reg(s, mux)
 	}
@@ -595,10 +606,24 @@ func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WaitFirstIndex(r.Context(), p, ChangesIndexWait)
-	pc := p.Changes(r.FormValue("base"))
+	pc := *p.SharedChanges(r.FormValue("base")) // a copy: the read is shared with other callers
 	state, version, _ := p.Status()
 	pc.Indexing = version == 0 && !strings.HasPrefix(state, "error")
-	httpx.WriteJSON(w, pc)
+	httpx.WriteJSON(w, &pc)
+}
+
+// handleChangesPrefetch is POST /api/changes/prefetch?project=&base=, the rail's hover or press of a
+// workspace: GET /api/changes's read of it started now (Project.PrefetchChanges), so that the switch
+// that follows finds its repos kept. 202 at once, with no body.
+func (s *Server) handleChangesPrefetch(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r)
+	if err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.prefetches.Add(1)
+	p.PrefetchChanges(r.FormValue("base"), s.prefetches.Done)
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (s *Server) handleBranches(w http.ResponseWriter, r *http.Request) {
@@ -1290,7 +1315,9 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	b = min(b, n-1)
 	ha, hb := a+1, b+1
 	if f.Exists { // a deleted file's lines are HEAD's already
-		diff, err := git.GitTool(ctx, f.repo, nil, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", commit, "--", f.rel)
+		index := git.CopyIndex(f.repo)
+		defer index.Remove()
+		diff, err := git.GitToolEnv(ctx, f.repo, index.Env, nil, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", commit, "--", f.rel)
 		if err != nil {
 			httpx.HTTPErr(w, git.GitStatusCode(ctx, err), err)
 			return
@@ -1354,6 +1381,7 @@ func (s *Server) PrintedConfig() map[string]configpkg.ConfigEntry {
 		"profile_dir": c.ProfileAt, "walkthrough_timeout": c.EffectiveWalkthroughTimeout().String(), "auto_walkthrough": c.EffectiveAutoWalkthrough(),
 		"day_start": c.DayStartText(), "task_model": c.EffectiveTaskModel(), "jira_rest": c.EffectiveJiraREST(), "remote_control": c.EffectiveRemoteControl(),
 		"agent_plugins": textx.OrEmpty(c.AgentPlugins), "claude_config_dir": c.EffectiveClaudeConfigDir(""), "slack": c.EffectiveSlack(),
+		"checks": c.EffectiveChecks(), "check_parallel": c.EffectiveCheckParallel(), "check_timeout": c.EffectiveCheckTimeout().String(),
 	}
 	out := map[string]configpkg.ConfigEntry{}
 	v := reflect.ValueOf(c).Elem()

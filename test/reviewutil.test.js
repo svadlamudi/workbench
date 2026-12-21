@@ -119,6 +119,17 @@ test('counts reviewed spans and words the counter', () => {
   assert.strictEqual(r.countText({ differences: 0, reviewable: 0, reviewed: 0 }), 'No differences');
 });
 
+test('countShort is the narrow toolbar\'s counter', () => {
+  for (const [c, fileState, want] of [
+    [{ differences: 1, reviewable: 1, reviewed: 0 }, null, '0/1'],
+    [{ differences: 12, reviewable: 12, reviewed: 7 }, null, '7/12'],
+    [{ differences: 0 }, null, '0'],
+    [{ differences: 3, reviewable: 0 }, 'all', 'Reviewed'],
+    [{ differences: 3, reviewable: 0 }, 'none', 'Not reviewed'],
+    [{ differences: 3, reviewable: 0 }, null, '3'],
+  ]) assert.strictEqual(r.countShort(c, fileState), want, JSON.stringify([c, fileState]));
+});
+
 const CHANGES = {
   base: 'origin/main',
   repos: [{ path: '' }, { path: 'svc' }],
@@ -137,6 +148,10 @@ test('lists the change set in the Changes view order', () => {
   ]);
   assert.deepStrictEqual(r.changeSet(null), []);
   assert.deepStrictEqual([r.fileText(2, 12), r.fileText(-1, 3), r.fileText(-1, 0)], ['file 3 of 12', 'file – of 3', 'No files']);
+  // the changes still read: nothing for a fast read, then "Loading files…"; a list there says its place
+  for (const [loading, total, want] of [[0, 0, ''], [299, 0, ''], [300, 0, 'Loading files…'], [5000, 0, 'Loading files…'], [400, 3, 'file – of 3'], [null, 0, 'No files']]) {
+    assert.strictEqual(r.fileText(-1, total, { loading }), want, `${loading}/${total}`);
+  }
 });
 
 test('steps through files without wrapping, from outside the set at its ends', () => {
@@ -222,4 +237,182 @@ test('comments with C, which no modifier may come with', () => {
   assert.strictEqual(k('c', 'KeyC'), 'comment');
   assert.deepStrictEqual([k('C', 'KeyC', { shiftKey: true }), k('ç', 'KeyC', { altKey: true }), k('c', 'KeyC', { ctrlKey: true })], [null, null, null]);
   assert.strictEqual(r.kbd('comment', true), 'C');
+});
+
+// ---- a round's one state (roundPhase)
+
+test('a round moves queued → sending → working → answered → done, one word each', () => {
+  const R = r, at = '2026-01-10T12:00:00Z';
+  const ids = (r, ctx) => R.roundPhase(r, ctx).id;
+  const queued = { n: 2, verdict: 'changes', queuedAt: at }, sent = { n: 2, verdict: 'changes', delivered: 'typed', deliveredAt: at };
+  assert.strictEqual(ids(null), 'unsent', 'the round being drafted');
+  assert.strictEqual(ids(null, { sending: true }), 'sending', 'its Send clicked');
+  assert.strictEqual(ids({ n: 2, verdict: 'changes' }), 'unsent', 'recorded, reached no session');
+  assert.deepStrictEqual([ids(queued), R.roundPhase({ ...queued, lastError: 'busy: at work' }).error], ['queued', 'busy: at work']);
+  assert.strictEqual(ids(queued, { sending: true }), 'sending', 'Send now clicked on a queued round');
+  assert.strictEqual(ids(sent, { latest: true, open: 3 }), 'working', 'just delivered, the agent not seen yet: it is with the agent');
+  assert.strictEqual(ids(sent, { latest: true, open: 3, agent: 'work' }), 'working');
+  assert.strictEqual(ids(sent, { latest: true, open: 3, agent: 'stopped' }), 'stopped', 'a dead session is never "working… 3m so far"');
+  assert.strictEqual(ids(sent, { latest: true, open: 3, agent: 'idle' }), 'answered', 'the ticket is back with you: the chip\'s word');
+  assert.strictEqual(ids({ ...sent, outcome: { text: 'Fixed two.', at } }, { latest: true, open: 1, agent: 'work' }), 'answered', 'its outcome is recorded');
+  assert.strictEqual(ids(sent, { latest: false, open: 2, agent: 'work' }), 'answered', 'only the newest round can be live');
+  assert.strictEqual(ids(sent, { latest: true, open: 0, yours: 2 }), 'answered', 'every comment got an answer, some wait on you');
+  assert.strictEqual(ids(sent, { latest: true, open: 0 }), 'done');
+  assert.deepStrictEqual([ids({ n: 3, verdict: 'approved', delivered: 'typed' }), R.roundPhase({ n: 3, verdict: 'approved' }).word], ['done', 'approved']);
+  assert.strictEqual(ids({ n: 3, verdict: 'approved', queuedAt: at }), 'queued', 'an approval waits for the agent as any round');
+  for (const p of Object.values(R.ROUND_PHASES)) assert.ok(p.word && p.glyph && p.tone, JSON.stringify(p));
+});
+
+test('a round the agent took itself while it was queued is not queued: its outcome says it reached the agent', () => {
+  const R = r, at = '2026-01-10T12:00:00Z';
+  // as the server keeps it once the outcome is recorded (roundoutcome.go: delivered "taken")
+  const taken = { n: 1, verdict: 'changes', author: 'reviewer', delivered: 'taken', deliveredAt: at, outcome: { text: 'Fixed.', commits: '1a2b3c4..5d6e7f8', at } };
+  const next = { n: 2, verdict: 'changes', author: 'reviewer', queuedAt: at };
+  const st = { rounds: [taken, next] };
+  assert.deepStrictEqual(R.queuedRounds(st).map(r => r.n), [2], 'queued only the one not yet delivered');
+  assert.strictEqual(R.roundPhase(taken, { open: 2 }).id, 'answered');
+  assert.strictEqual(R.DELIVERED.taken, 'The agent took it itself');
+  assert.ok(!/queued/.test(R.roundsTip({ rounds: [taken] })), R.roundsTip({ rounds: [taken] }));
+});
+
+test('agentOf reads the agent from the item the chip reads', () => {
+  const R = r;
+  assert.deepStrictEqual([R.agentOf(null), R.agentOf({ step: { tone: 'work' } }), R.agentOf({ agentWorking: true }), R.agentOf({ step: { tone: 'fail' } }), R.agentOf({ state: 'fail' }), R.agentOf({ step: { tone: 'you' } })],
+    ['', 'work', 'work', 'stopped', 'stopped', 'idle']);
+});
+
+test('queuedWhy is the one line a queued round shows in Rounds and Comments', () => {
+  const R = require('../web/reviewutil.js').reviewutil || require('../web/reviewutil.js');
+  assert.equal(R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z' })), 'goes when the agent is idle');
+  assert.equal(R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z', lastError: 'no conversation to resume' })), 'last try: no conversation to resume');
+  assert.equal(R.queuedWhy(R.roundPhase({ n: 4, queuedAt: '2026-01-01T00:00:00Z', lastError: 'no-session: no conversation of PROJ-12 to resume' })), 'last try: no conversation of PROJ-12 to resume', 'the server\'s reason code is not for reading');
+});
+
+test('a round held for its Undo window says where it goes, and Undo says the drafts are drafts again', () => {
+  assert.deepStrictEqual([r.holdText(2, 'PROJ-12'), r.holdText(3, '')], ['Sending round 2 to PROJ-12\'s agent…', 'Sending round 3 to the agent…']);
+  assert.strictEqual(r.undoneText(2), 'Round 2 not sent: its comments are drafts again');
+});
+
+test('the Terminals pane says a held round is sending, and the round-sent toast names the workspace whose agent started, not its session', () => {
+  for (const [label, got, want] of [
+    ['held round 2', r.sendingText(2), 'Sending round 2…'],
+    ['started for a ticket', r.startedFor('PROJ-12'), "started PROJ-12's agent"],
+    ['started for a named space', r.startedFor('scratch'), "started scratch's agent"],
+  ]) assert.strictEqual(got, want, label);
+});
+
+test('sending a round has one name, the title follows the verdict, and a count that differs from the chip says why', () => {
+  assert.deepStrictEqual([r.sendTitle(2), r.approveTitle('PROJ-12'), r.approveTitle('')], ['Send round 2', 'Approve PROJ-12', 'Approve']);
+  assert.strictEqual(r.countNote(5, 7, 2), '5 of 7 drafts are in this round; 2 are on outdated lines and go along in a section of their own.');
+  assert.strictEqual(r.countNote(6, 7, 1), '6 of 7 drafts are in this round; 1 is on outdated lines and goes along in a section of its own.');
+  assert.deepStrictEqual([r.countNote(5, 5, 0), r.countNote(5, 7, 1), r.countNote(5, 7, 0)], ['', '', ''], 'said only when the outdated lines are the whole difference');
+});
+
+test('the list of what a round sends says why it counts more than the drafts', () => {
+  assert.deepStrictEqual([r.goesText(12, 7), r.goesText(7, 7), r.goesText(1, 0), r.goesText(2, 1)],
+    ['12 comments go with it: your 7 drafts and 5 sent before that are still open:', '7 comments go with it:', '1 comment goes with it:', '2 comments go with it: your 1 draft and 1 sent before that is still open:']);
+});
+
+test('the send toast says so when the send took a later number than the page named', () => {
+  const R = r;
+  const sent = { ok: true }, j = { round: 6, delivered: 'typed' };
+  assert.equal(R.sentToast(sent, j, 3, 6).text, 'Round 6 sent: 3 comments');
+  assert.equal(R.sentToast(sent, j, 3).text, 'Round 6 sent: 3 comments', 'no number was shown');
+  assert.equal(R.sentToast(sent, j, 3, 5).text, 'Sent as round 6 (a round 5 file was already there): 3 comments');
+  assert.deepEqual(R.sentToast({ ok: true, queued: true }, { round: 6 }, 1, 5), { text: 'Round 6 queued (a round 5 file was already there): 1 comment. It goes when the agent is idle', undo: 6 });
+  assert.equal(R.renumbered(5, 5), '');
+  assert.equal(R.sentLine('Queued: sends when the agent is idle', 5, 6), 'Sent as round 6 (a round 5 file was already there). Queued: sends when the agent is idle', 'the dialog\'s result line');
+  assert.equal(R.sentLine('Sent to the agent', 5, 5), 'Sent to the agent');
+});
+
+test('no user-facing string says Submit Review', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  for (const file of ['changes.js', 'review.js', 'reviewutil.js', 'doccomments.js', 'artifacts.js']) {
+    const code = fs.readFileSync(path.join(__dirname, '../web', file), 'utf8').split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
+    assert.deepEqual(code.match(/Submit Review|'Submit'|>Submit</g), null, file);
+  }
+});
+
+test('reviewFoot: the Changes pane foot of a ticket under review (r28)', () => {
+  const sent = { n: 1, verdict: 'changes', delivered: 'typed' };
+  const foot = o => { const f = r.reviewFoot({ ticket: true, status: 'awaiting-review', next: 2, rounds: [sent], ...o }); return f && [f.label, f.verdict, f.why]; };
+  for (const [name, o, want] of [
+    ['drafts saved: send the round', { going: 7 }, ['Send round 2 · 7 comments…', 'changes', '']],
+    ['one draft', { going: 1 }, ['Send round 2 · 1 comment…', 'changes', '']],
+    ['no drafts: approve', {}, ['Approve & open draft PRs…', 'approve', '']],
+    ['PRs open: submit, no verdict picked', { prs: 2 }, ['Submit review…', '', '']],
+    ['the agent still on the round', { now: { n: 3, phase: r.roundPhase({ delivered: 'typed' }, { latest: true, open: 1, agent: 'work' }) } }, ['Approve & open draft PRs…', 'approve', 'The agent is still on round 3 · you can approve when it answers']],
+    ['…with PRs open', { prs: 1, now: { n: 3, phase: r.roundPhase({ delivered: 'typed' }, { latest: true, open: 1, agent: 'work' }) } }, ['Submit review…', '', 'The agent is still on round 3 · you can submit when it answers']],
+    ['the agent answered', { now: { n: 3, phase: r.roundPhase({ delivered: 'typed' }, { latest: true, open: 0 }) } }, ['Approve & open draft PRs…', 'approve', '']],
+    ['a round queued', { queued: [4] }, ['Approve & open draft PRs…', 'approve', 'Round 4 has not reached the agent yet · it goes when the agent is idle']],
+    ['drafts go after a queued round', { going: 2, queued: [4] }, ['Send round 2 · 2 comments…', 'changes', '']],
+    ['a round on its way', { going: 2, sending: 2 }, ['Send round 2 · 2 comments…', 'changes', 'Round 2 is on its way to the agent']],
+    ['a comment being written', { writing: 1 }, ['Approve & open draft PRs…', 'approve', 'Save or cancel the comment being written first']],
+    ['two being written', { going: 1, writing: 2 }, ['Send round 2 · 1 comment…', 'changes', 'Save or cancel the comments being written first']],
+    ['approved, PRs not open yet', { rounds: [sent, { n: 2, verdict: 'approve' }] }, ['Approve & open draft PRs…', 'approve', 'Approved in round 2 · the agent is committing and opening the draft PRs']],
+    ['not handed off yet', { early: true, earlyWhy: 'no hand-off yet' }, ['Approve & open draft PRs…', 'approve', 'no hand-off yet']],
+    ['implementing with a round out', { status: 'implementing', now: { n: 1, phase: r.roundPhase({ delivered: 'typed' }, { latest: true, open: 1, agent: 'work' }) } }, ['Approve & open draft PRs…', 'approve', 'The agent is still on round 1 · you can approve when it answers']],
+    ['implementing, no round yet', { status: 'implementing', rounds: [] }, null],
+    ['awaiting review, no round yet', { rounds: [] }, ['Approve & open draft PRs…', 'approve', '']],
+    ['merged', { status: 'merged' }, null],
+    ['parked', { status: 'parked' }, null],
+    ['shipped', { shipped: true }, null],
+    ['not a ticket\'s own workspace', { ticket: false }, null],
+  ]) assert.deepStrictEqual(foot(o), want, name);
+  assert.strictEqual(r.reviewFoot({ ticket: true, status: 'awaiting-review' }).tip, 'The agent commits each repo, pushes the branch and opens draft PRs; drafts notify no one');
+  assert.strictEqual(r.reviewFoot({ ticket: true, status: 'awaiting-review', queued: [2] }).tip, 'Round 2 has not reached the agent yet · it goes when the agent is idle');
+});
+
+test('latestRound: a ticket\'s newest round and its one state, from its review summary and its agent (r32)', () => {
+  const at = o => { const x = r.latestRound(o); return x && [x.n, x.phase.id, x.phase.word]; };
+  for (const [name, o, want] of [
+    ['no round sent', {}, null],
+    ['the agent at work on it', { sent: 2, agent: 'work' }, [2, 'working', 'agent working']],
+    ['its session died', { sent: 2, agent: 'stopped' }, [2, 'stopped', 'agent stopped']],
+    ['the agent rests, nothing open', { sent: 2 }, [2, 'done', 'done']],
+    ['the agent rests, comments of its own left open', { sent: 2, open: 3 }, [2, 'answered', 'answered']],
+    ['the open ones are drafts', { sent: 2, open: 3, drafts: 3 }, [2, 'done', 'done']],
+    ['approved, with comments of an older round open', { sent: 41, verdict: 'approved', open: 5, agent: 'work' }, [41, 'done', 'approved']],
+    ['a round queued', { sent: 3, queued: [4, 5] }, [4, 'queued', 'queued']],
+  ]) assert.deepStrictEqual(at(o), want, name);
+});
+
+test('approvedToast says what the agent does next', () => {
+  for (const [repos, prs, want] of [
+    [3, false, 'Approved · the agent is committing and opening 3 draft PRs'],
+    [1, false, 'Approved · the agent is committing and opening 1 draft PR'],
+    [0, false, 'Approved · the agent is committing and opening the draft PRs'],
+    [2, true, 'Approved · the agent is updating 2 PRs'],
+  ]) assert.strictEqual(r.approvedToast(repos, prs), want);
+});
+
+test('stranded: the first queued round that met no session and no conversation to resume (r29)', () => {
+  const q = (n, lastError = '') => ({ n, verdict: 'changes', queuedAt: '2026-01-02T04:20:00Z', ...(lastError ? { lastError } : {}) });
+  for (const [name, rounds, want] of [
+    ['none queued', [{ n: 1, verdict: 'changes', delivered: 'typed' }], 0],
+    ['queued, the agent only busy', [q(2)], 0],
+    ['queued, it failed for another reason', [q(2, 'failed: tmux is gone')], 0],
+    ['queued with no session', [q(2, 'no-session: no conversation of KEY-1 to resume')], 2],
+    ['the first such of two', [q(2), q(3, 'no-session: no conversation of KEY-1 to resume')], 3],
+    ['no state', null, 0],
+  ]) assert.strictEqual(r.stranded(rounds ? { rounds } : null), want, name);
+});
+
+test('reviewFoot: a round with no session to go to starts one, unless drafts or a send come first (r29)', () => {
+  const sent = { n: 1, verdict: 'changes', delivered: 'typed' };
+  const foot = o => { const f = r.reviewFoot({ ticket: true, status: 'implementing', next: 3, rounds: [sent, { n: 2, verdict: 'changes', queuedAt: 'x' }], queued: [2], ...o }); return f && [f.label, f.act, f.round, f.why]; };
+  for (const [name, o, want] of [
+    ['stranded: start a session and send it', { stranded: 2 }, ['Start a session and send round 2', 'start', 2, '']],
+    ['queued, not stranded: off, it goes by itself', {}, ['Approve & open draft PRs…', 'dialog', 0, 'Round 2 has not reached the agent yet · it goes when the agent is idle']],
+    ['stranded with drafts: the round goes, a session started for it', { stranded: 2, going: 3 }, ['Send round 3 · 3 comments…', 'dialog', 0, '']],
+    ['stranded while a comment is written', { stranded: 2, writing: 1 }, ['Approve & open draft PRs…', 'dialog', 0, 'Save or cancel the comment being written first']],
+  ]) assert.deepStrictEqual(foot(o), want, name);
+  assert.match(r.reviewFoot({ ticket: true, status: 'implementing', rounds: [sent], stranded: 2 }).tip, /Settings' permission mode/);
+});
+
+test('a round queued with no session to go to offers to start one (r29)', () => {
+  const o = r.submitOutcome({ round: 2, queued: true, conflict: { error: 'no-session', detail: 'no conversation of KEY-1 to resume' } }, 200, { key: 'KEY-1', verdict: 'changes' });
+  assert.deepStrictEqual([o.ok, o.queued, o.sendNow, o.start, o.text], [true, true, true, true, 'Queued: KEY-1 has no Claude session to send it to, and no conversation to resume']);
+  const busy = r.submitOutcome({ round: 2, queued: true, conflict: { error: 'busy' } }, 200, { key: 'KEY-1', verdict: 'changes' });
+  assert.strictEqual(!!busy.start, false, 'a busy agent takes it once idle: Send Now');
 });

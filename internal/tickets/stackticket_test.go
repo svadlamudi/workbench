@@ -11,6 +11,7 @@ import (
 )
 
 func TestStackTicketPath(t *testing.T) {
+	t.Parallel()
 	spaces, parent, group := testkit.StackSpaces(t)
 	for path, want := range map[string]string{
 		group:                                       parent,

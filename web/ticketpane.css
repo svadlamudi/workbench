@@ -1,0 +1,219 @@
+/* The Ticket pane (D27, option B: tabs). A compact head, the title once, four tabs. No control in it
+   is orange: orange (--tp-you) only marks the question that waits on you, never a button. */
+.dd.dd-pane.tp-on { --tp-you: var(--you); --tp-you-text: var(--you-text); --tp-line: var(--g-2e); --tp-dim: var(--text-dim); min-width: 0; background: var(--bg); }
+.tp { display: flex; flex-direction: column; min-width: 0; min-height: 0; color: var(--g-c8); font-size: var(--fs-md, 12.5px); line-height: 1.45; scrollbar-color: var(--g-4a) transparent; }
+.tp ::-webkit-scrollbar-thumb { background: var(--g-4a); }
+.tp :is(button, a, summary):focus-visible { outline: 1px solid color-mix(in srgb, var(--overlay) 55%, transparent); outline-offset: -1px; }
+.tp button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.tp-ic { flex: none; display: inline-block; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Not maximized, the pane is the tabs alone, its body the one scroller: the hand-off page keeps to
+   the maximized pane, the hand-off stage, as the Overview tab carries its summary. */
+#app:not(.pane-max-right, .pane-max-bottom, .pane-max-left) :is(#rpanel, #bpanel, #sidebar) > #rpTicket:has(.tp) { display: flex; flex-direction: column; overflow: hidden; }
+#rpTicket .tp { flex: 1; height: 100%; }
+#app:not(.pane-max-right, .pane-max-bottom, .pane-max-left) #rpTicket .tp-body { overflow: auto; }
+
+/* head: key · source · status · ⋯, the title on its own line beside the code */
+.tp-head { flex: none; display: grid; grid-template-columns: minmax(0, auto) auto minmax(0, auto) minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; min-height: var(--h-bar, 34px); padding: 0 6px 0 12px; min-width: 0; }
+.tp-head > * { grid-row: 1; }
+.tp-key { grid-column: 1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; color: var(--g-e6); font: 500 var(--fs-sm, 12px) var(--code-font); text-decoration: none; }
+.tp-key .tp-ic { color: var(--text-dim); }
+/* the Jira link is 16px of words: it takes the 24px a click needs (its own box cuts a long key, so no .hit) */
+a.tp-key { min-height: var(--hit-min, 24px); }
+a.tp-key:hover { color: var(--g-ff); }
+.tp-chip { grid-column: 2; flex: none; padding: 0 6px; border: 1px solid var(--g-38); border-radius: 4px; color: var(--g-9e); font-size: var(--fs-2xs, 11px); font-weight: 500; line-height: calc(16px * var(--k, 1)); }
+.tp-status { grid-column: 3; flex: 0 1 auto; min-width: 0; display: block; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-status::before { content: ""; display: inline-block; margin-right: 5px; vertical-align: 1px; width: 6px; height: 6px; border-radius: 2px; background: var(--idle); }
+.tp-status[data-tone="work"]::before { background: var(--work); }
+.tp-status[data-tone="done"]::before { background: var(--done); }
+.tp-sp { grid-column: 4; }
+.tp-head .ld-spin { grid-column: 5; width: 10px; height: 10px; }
+.tp-ib { grid-column: 6; display: grid; place-items: center; width: 24px; height: 24px; margin: 5px 0; border-radius: 6px; color: var(--g-8c); }
+.tp .tp-ib { display: grid; }
+.tp-ib:hover, .tp-ib[aria-expanded="true"] { background: var(--g-35); color: var(--g-ff); }
+.tp-title { grid-row: 2; grid-column: 1 / -1; min-width: 0; margin: 0; padding: 0 6px 6px 0; color: var(--g-f0); font-size: var(--fs-lg, 14px); font-weight: 600; line-height: calc(19px * var(--k, 1)); letter-spacing: -.005em; overflow-wrap: anywhere; }
+.tp-meta { flex: none; padding: 0 12px 4px; min-width: 0; font-size: var(--fs-xs, 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-meta:empty { display: none; }
+.tp-dim { color: var(--tp-dim); }
+
+/* tabs */
+.tp-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tp-tabs { flex: none; display: flex; align-items: center; gap: 2px; height: var(--h-tab, 30px); padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.tp .tp-tab { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: var(--h-ctl, 24px); padding: 0 9px; border-radius: 6px; color: var(--g-9e); font-size: var(--fs-sm, 12px); font-weight: 500; overflow: hidden; }
+.tp .tp-tab:hover { color: var(--g-e0); background: color-mix(in srgb, var(--overlay) 4%, transparent); }
+.tp .tp-tab[aria-selected="true"] { background: var(--g-35); color: var(--g-ff); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 22%, transparent); }
+/* the selected tab's count on its #353535 fill: --text-dim is 4.3:1 there, --text above 6:1 */
+.tp .tp-tab[aria-selected="true"] .tp-c { color: var(--text); }
+.tp-c { color: var(--text-dim); font-size: var(--fs-2xs, 11px); font-variant-numeric: tabular-nums; }
+.tp-body { flex: 1; min-width: 0; min-height: 0; border-top: 1px solid var(--tp-line); outline: none; }
+@container ticket (max-width: 400px) { .tp .tp-tab { padding: 0 7px; gap: 4px; } }
+@container ticket (max-width: 330px) { .tp-tabs { gap: 0; padding: 0 6px; } .tp .tp-tab { padding: 0 5px; gap: 3px; font-size: var(--fs-xs, 11.5px); } }
+@container ticket (max-width: 270px) { .tp .tp-tab .tp-c { display: none; } .tp .tp-tab { padding: 0 4px; font-size: var(--fs-2xs, 11px); } }
+
+/* dots and state glyphs */
+.tp-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
+.tp-dot[data-st="ok"] { background: var(--done); }
+.tp-dot[data-st="run"] { background: var(--work); box-shadow: 0 0 0 3px color-mix(in srgb, var(--work) 18%, transparent); }
+.tp-dot[data-st="fail"] { background: var(--fail); }
+.tp-dot[data-st="you"] { width: 6px; height: 6px; background: var(--tp-you); }
+.tp-g { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--idle); }
+.tp-g[data-st="ok"] { color: var(--done); }
+.tp-g[data-st="you"] { color: var(--tp-you); }
+.tp-g[data-st="run"] i { width: 7px; height: 7px; border-radius: 50%; background: var(--work); box-shadow: 0 0 0 3px color-mix(in srgb, var(--work) 20%, transparent); }
+
+/* Overview */
+.tp-ov { padding: 4px 12px 10px; }
+.tp-col { min-width: 0; container: tpcol / inline-size; }
+/* a narrow column gives what waits on you two lines: the words, then Answer */
+@container tpcol (max-width: 300px) {
+  .tp-row:has(> .tp-btn) { flex-wrap: wrap; row-gap: 4px; padding-bottom: 4px; }
+  .tp-row > .tp-t:has(~ .tp-btn) { flex-basis: calc(100% - 50px); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .tp-row > .tp-btn { margin-left: 46px; }
+}
+.tp-h { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; min-width: 0; }
+.tp-h .tp-link { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.tp-row { display: flex; align-items: center; gap: 8px; min-height: var(--h-row-lg, 26px); min-width: 0; white-space: nowrap; color: var(--g-d6); text-decoration: none; }
+.tp .tp-row { width: 100%; }
+a.tp-row:hover .tp-t, button.tp-row:hover .tp-t { color: var(--g-ff); }
+.tp-row > .tp-ic { color: var(--text-dim); }
+.tp-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-d6); }
+.tp-t code, .tp-crx code, .tp-ask code, .tp-ships code, .tp-repos code { padding: 1px 4px; border-radius: 4px; background: var(--g-2c); color: var(--g-d6); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.tp-sum { color: var(--g-9e); font-size: var(--fs-xs, 11.5px); }
+.tp-who { flex: none; width: 38px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
+.tp-who[data-who="you"] { color: var(--tp-you-text); font-weight: 600; }
+.tp-r { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
+.tp .tp-link { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+.tp .tp-link:hover { color: var(--g-e0); }
+.tp .tp-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--g-44); border-radius: 6px; background: var(--g-2a); color: var(--g-e0); font-size: var(--fs-xs, 11.5px); font-weight: 500; white-space: nowrap; }
+.tp .tp-btn:hover { background: var(--g-35); border-color: var(--g-5a); color: var(--g-ff); }
+.tp .tp-btn.tp-quiet { border-color: transparent; background: none; color: var(--g-9e); padding: 0 4px; }
+.tp .tp-btn.tp-quiet:hover { color: var(--g-e0); }
+.tp-seg { display: flex; gap: 2px; height: 5px; margin: 2px 0 2px; }
+.tp-segi { flex: 1; min-width: 0; border-radius: 2px; background: var(--g-3a); cursor: pointer; }
+.tp-segi[data-st="ok"] { background: var(--done); }
+.tp-segi[data-st="run"] { background: var(--work); }
+.tp-segi[data-st="you"] { background: var(--tp-you); }
+.tp-ships { margin: 0 0 6px; color: var(--g-bd); line-height: 1.5; overflow-wrap: anywhere; }
+.tp-ships b { color: var(--g-e6); font-weight: 600; }
+table.tp-repos { width: 100%; border-collapse: collapse; font-size: var(--fs-sm, 12px); table-layout: auto; }
+#rpTicket table.tp-repos td { padding: 4px 8px 4px 0; border-top: 1px solid var(--g-2a); color: var(--g-bd); line-height: 1.45; vertical-align: top; overflow-wrap: break-word; white-space: normal; }
+#rpTicket table.tp-repos td:first-child { color: var(--g-e0); font: 500 var(--fs-xs, 11.5px) var(--code-font); white-space: nowrap; }
+#rpTicket table.tp-repos td:nth-child(2) { color: var(--text-dim); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+#rpTicket table.tp-repos td:last-child { padding-right: 0; }
+/* a column too narrow for repo | files | note side by side stacks them: the repo and its files on a
+   line, the note under them at the column's width, so no code name breaks mid-word (N-Q5) */
+@container tpcol (max-width: 560px) {
+  #rpTicket table.tp-repos, #rpTicket table.tp-repos tbody { display: block; }
+  #rpTicket table.tp-repos tr { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; padding: 4px 0; border-top: 1px solid var(--g-2a); }
+  #rpTicket table.tp-repos td { padding: 0; border-top: 0; }
+  #rpTicket table.tp-repos td:last-child { flex: 1 0 100%; min-width: 0; }
+}
+.tp-none { padding: 4px 0; color: var(--tp-dim); font-size: var(--fs-sm, 12px); line-height: 1.5; overflow-wrap: anywhere; }
+.tp-pad { padding: 8px 12px 12px; }
+.tp-fold { border-top: 1px solid var(--g-2a); }
+.tp-fold > summary { display: flex; align-items: center; gap: 6px; height: var(--h-btn, 28px); padding: 0 12px 0 8px; color: var(--g-bd); font-size: var(--fs-sm, 12px); cursor: pointer; list-style: none; white-space: nowrap; }
+.tp-fold > summary::-webkit-details-marker { display: none; }
+.tp-fold > summary .tp-ic { color: var(--text-dim); transition: transform var(--motion-fast) var(--motion-ease); }
+.tp-fold[open] > summary .tp-ic { transform: rotate(90deg); }
+.tp-folded { padding: 0 12px 8px; min-width: 0; overflow-wrap: anywhere; }
+.tp-pad > .tp-fold { margin: 12px -12px 0; }
+.tp-folded .dd-sec { padding: 6px 0; }
+.tp-folded .dd-sec h3 { display: none; }
+.tp-folded .tbtn.primary, .tp .tbtn.primary { background: var(--g-2a); border-color: var(--g-44); color: var(--g-e0); }
+
+/* wide (maximized, or docked bottom): the Overview side by side */
+@container ticket (min-width: 760px) {
+  .tp-ov { display: flex; gap: 0; padding: 2px 0 8px; }
+  .tp-ov > .tp-col { flex: 1; padding: 0 14px; border-right: 1px solid var(--g-2a); }
+  .tp-ov > .tp-col:last-child { border-right: 0; }
+  .tp-ov .tp-ovw { display: block; }
+  .tp-ov > .tp-col { min-width: 0; }
+  .tp-ov .tp-crits.tp-ovw { margin: 4px -12px 0; }
+  .tp-ov .tp-sec:first-child > .tp-h { margin-top: 6px; }
+  .tp-ov > .tp-col:empty { display: none; }
+}
+
+/* docked bottom: the title joins the head line, the tabs stand at the left */
+#bpanel .tp-head { column-gap: 10px; }
+#bpanel .tp-sp { display: none; }
+#bpanel .tp-title { grid-row: 1; grid-column: 4; padding: 0; font-size: var(--fs-base, 13px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bpanel .tp-meta { display: none; }
+#bpanel .tp-main { flex-direction: row; border-top: 1px solid var(--tp-line); }
+#bpanel .tp-tabs { flex: none; flex-direction: column; align-items: stretch; gap: 2px; width: 132px; height: auto; padding: 6px; border-right: 1px solid var(--g-2a); overflow: hidden auto; }
+#bpanel .tp .tp-tab { flex: none; justify-content: space-between; }
+#bpanel .tp-body { border-top: 0; }
+
+/* Criteria */
+.tp-crits { padding: 2px 0 8px; }
+.tp .tp-cr { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--h-row-lg, 26px); padding: 0 12px; min-width: 0; white-space: nowrap; }
+.tp .tp-cr:hover { background: color-mix(in srgb, var(--overlay) 3.5%, transparent); }
+.tp-crit[data-open] > .tp-cr { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); }
+.tp-crit.tp-lit > .tp-cr { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 50%, transparent); }
+.tp-id { flex: none; min-width: 32px; color: var(--g-8e); font: 500 var(--fs-2xs, 11px) var(--code-font); }
+.tp-tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); }
+.tp-crit[data-st="ok"] .tp-tx { color: var(--g-99); }
+.tp-ev { flex: none; color: var(--text-dimmer); font: 400 var(--fs-2xs, 11px) var(--code-font); }
+.tp-ev[data-st="run"] { color: var(--work); font: 500 var(--fs-2xs, 11px) Inter, sans-serif; }
+.tp-ev[data-st="you"] { color: var(--g-e0); font: 600 var(--fs-2xs, 11px) Inter, sans-serif; }
+.tp-crx { padding: 4px 12px 10px 34px; background: var(--g-26); color: var(--g-bd); font-size: var(--fs-md, 12.5px); line-height: 1.55; overflow-wrap: anywhere; }
+.tp-evl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
+.tp-evl .tp-ic { color: var(--done); }
+.tp-proof { padding: 1px 5px; border-radius: 4px; background: var(--g-2a); color: var(--g-bd); font-size: var(--fs-2xs, 11px); overflow-wrap: anywhere; }
+.tp-ask { margin: 6px 12px 8px 34px; padding: 1px 0 2px 10px; border-left: 2px solid var(--tp-you); }
+.tp-qh { color: var(--tp-you-text); font-size: var(--fs-2xs, 11px); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+.tp-ask p { margin: 2px 0 7px; color: var(--g-da); line-height: 1.5; overflow-wrap: anywhere; }
+.tp-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* a question's answers (paneutil.ask): each a whole line of the card, its words wrapping (an answer
+   is often a sentence), never wider than the card; the way to answer in your own words under them */
+.tp-ask { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.tp-opts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.tp-opts + .tp-btns { margin-top: 6px; }
+.tp-ask .tp-btn.tp-opt { display: block; width: 100%; max-width: 100%; height: auto; min-height: var(--h-ctl, 24px); padding: 4px 9px; line-height: 1.35; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.tp-hint { color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); }
+
+/* Description and Activity */
+.tp .tp-md { font-size: var(--fs-md, 12.5px); line-height: 1.6; overflow-wrap: anywhere; }
+.tp .tp-md > :first-child { margin-top: 0; }
+.tp .tp-md pre, .tp .tp-md table { max-width: 100%; overflow: auto; }
+.tp .tp-md table { display: block; }
+.tp-pad > .tp-sec:first-child > .tp-h { margin-top: 2px; }
+.tp-evt { display: flex; gap: 10px; min-height: var(--h-ctl, 24px); padding: 3px 0; border-top: 1px solid var(--g-2a); min-width: 0; }
+.tp-evt:first-of-type { border-top: 0; }
+.tp-ago { flex: none; width: 64px; color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); text-align: right; }
+.tp-et { flex: 1; min-width: 0; color: var(--g-cf); overflow-wrap: anywhere; }
+.tp-comment { padding: 6px 0; border-top: 1px solid var(--g-2a); min-width: 0; }
+.tp-chead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; color: var(--tp-dim); font-size: var(--fs-xs, 11.5px); }
+.tp-chead b { color: var(--g-e0); font-weight: 600; }
+.tp-chead .tp-ago { width: auto; text-align: left; }
+
+/* the Overview's rows that go somewhere are the whole row, with an arrow at the right */
+.tp button.tp-row.tp-go { width: 100%; text-align: left; cursor: pointer; border-radius: 4px; }
+.tp button.tp-row.tp-go:hover, .tp button.tp-row.tp-plan:hover { background: color-mix(in srgb, var(--overlay) 4%, transparent); }
+.tp button.tp-row.tp-go:focus-visible { outline: 1px solid color-mix(in srgb, var(--overlay) 55%, transparent); outline-offset: -1px; }
+/* what only the wide Overview shows: the criteria listed under their bar, the activity column */
+.tp-ovw { display: none; }
+/* the hand-off as a section: when it was written, the repos (the name and the files never wrap), its passes */
+.tp-ho .tp-hwhen { margin-left: 8px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-dim); }
+.tp-ho .tp-hfirst { margin: 0 0 4px; font-size: var(--fs-xs, 11.5px); }
+.tp-repos td:first-child, .tp-repos td:nth-child(2) { white-space: nowrap; }
+.tp-hfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; min-width: 0; }
+.tp-hfoot .tp-sp { flex: 1; }
+/* the hand-off's open question (handoff.js), under the ticket's head at every tier */
+.tp > .ho-page { flex: none; max-height: none; overflow: visible; padding: 0 12px 8px; border-bottom: 0; }
+.tp > .ho-page .ho-ask { margin: 2px 0 0; }
+.tp-crit .tp-id { white-space: nowrap; }
+/* a row nothing describes: its id, and its verdict said as a verdict (N-Q6) */
+.tp-crit .tp-bare { color: var(--text-dim); font-style: italic; }
+.tp-crit .tp-ev.tp-vd { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Docked, the pane's actions are in its slot head's ⋯ (dock.js headMenu): one ⋯, not two stacked. */
+:is(#sidebar, #rpanel, #bpanel) .tp .tp-ib[data-act="tp-menu"] { display: none; }
+
+/* b4panes round 2 (A2-L15, A2-L32): the sentence that says what is next wraps, never cut; a dropped
+   criterion is dim and struck, and out of the count */
+.tp-row.tp-next { height: auto; min-height: var(--h-row-lg, 26px); align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+.tp-row.tp-next > .tp-t { white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 1.4; }
+.tp-crit.tp-dropped .tp-tx { color: var(--text-dim); text-decoration: line-through; }
+/* the plan's top headings under its row, wide Overview only (A2-L15) */
+.tp button.tp-row.tp-plansec { display: none; padding-left: 31px; color: var(--text-dim); }
+@container ticket (min-width: 760px) { .tp button.tp-row.tp-plansec { display: flex; } }

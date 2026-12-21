@@ -21,24 +21,28 @@ func NewRepo(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// GitEnv isolates git from the user's config and gives commits an author.
-func GitEnv(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_AUTHOR_NAME", "t")
-	t.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "t")
-	t.Setenv("GIT_COMMITTER_EMAIL", "t@example.com")
+// gitEnv isolates git from the user's config and gives commits an author.
+var gitEnv = [][2]string{{"GIT_CONFIG_GLOBAL", os.DevNull}, {"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_AUTHOR_NAME", "t"},
+	{"GIT_AUTHOR_EMAIL", "t@example.com"}, {"GIT_COMMITTER_NAME", "t"}, {"GIT_COMMITTER_EMAIL", "t@example.com"}}
+
+// GitEnv gives the test gitEnv. Main gives it the whole test binary, so that a test that runs git can
+// run beside others (a parallel test cannot set the environment): GitEnv then sets nothing.
+func GitEnv(t testing.TB) {
+	for _, kv := range gitEnv {
+		if os.Getenv(kv[0]) != kv[1] {
+			t.Setenv(kv[0], kv[1])
+		}
+	}
 }
 
-func Git(t *testing.T, dir string, args ...string) {
+func Git(t testing.TB, dir string, args ...string) {
 	t.Helper()
 	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
 
-func WriteFile(t *testing.T, path, content string) {
+func WriteFile(t testing.TB, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)

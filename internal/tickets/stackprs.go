@@ -122,18 +122,19 @@ type stackRepo struct {
 
 // stackGroup is a group as GET /api/stacks answers it.
 type stackGroup struct {
-	ID       string      `json:"id"`
-	Path     string      `json:"path"`
-	Project  string      `json:"project"`
-	Branch   string      `json:"branch"`  // its repos' branch; "" when they differ
-	Name     string      `json:"name"`    // stackName
-	KeyHint  string      `json:"keyHint"` // stackKeyHint
-	Dirty    bool        `json:"dirty"`
-	Repos    []stackRepo `json:"repos"`
-	PRs      []stackPR   `json:"prs"`
-	On       string      `json:"on"`       // the group whose branch one of its PRs is based on; "" for none
-	OnBranch string      `json:"onBranch"` // the branch, not a default one, that PR or another is based on; "" for none
-	OnMerged bool        `json:"onMerged"` // its open PR is based on that group, or that branch, whose PRs all merged
+	ID       string          `json:"id"`
+	Path     string          `json:"path"`
+	Project  string          `json:"project"`
+	Branch   string          `json:"branch"`  // its repos' branch; "" when they differ
+	Name     string          `json:"name"`    // stackName
+	KeyHint  string          `json:"keyHint"` // stackKeyHint
+	Dirty    bool            `json:"dirty"`
+	Repos    []stackRepo     `json:"repos"`
+	PRs      []stackPR       `json:"prs"`
+	On       string          `json:"on"`              // the group whose branch one of its PRs is based on; "" for none
+	OnBranch string          `json:"onBranch"`        // the branch, not a default one, that PR or another is based on; "" for none
+	OnMerged bool            `json:"onMerged"`        // its open PR is based on that group, or that branch, whose PRs all merged
+	Check    *stackCheckView `json:"check,omitempty"` // the build check's results (stackcheck.go)
 }
 
 // stackAnswer is what GET /api/stacks answers.
@@ -145,6 +146,7 @@ type stackAnswer struct {
 	GitHub        bool         `json:"github"`
 	Error         string       `json:"error"` // why a search for PRs failed
 	Groups        []stackGroup `json:"groups"`
+	CheckJob      string       `json:"checkJob,omitempty"` // the build check running for the stack
 }
 
 // handleStacks is GET /api/stacks?ws=: the stack of the ticket whose space, stack or group ws is, or
@@ -216,6 +218,7 @@ func (st *stackOps) answer(ctx context.Context, spaces, key string) stackAnswer 
 			}
 		}
 	}
+	stackChecksOf(st.s).fill(&out)
 	c := st.searches()
 	out.GitHub = c != nil && st.s.Cfg.GithubOn()
 	if !out.GitHub {

@@ -11,7 +11,7 @@ const {
   killable, busyKillable, resumeCommand, refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, autoCleanText, autoCleanTip,
   lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
   displayState, stateLabel, bestDisplayState, ticketStatus, untracked, openAction, paneAction, resumableOutside, projectSlug,
-  sessionCwd, shellQuote, resumeLine, deadPane, sessionName, ownsTicket,
+  sessionCwd, shellQuote, resumeLine, deadPane, sessionName, ownsTicket, withTicketSessions,
 } = require('../web/dashutil.js');
 const wbprofile = require('../web/profile.js');
 const PROFILE = require('./fixtures/profile.json'), PROFILE_OFF = require('./fixtures/profile-off.json');
@@ -19,6 +19,22 @@ const PROFILE = require('./fixtures/profile.json'), PROFILE_OFF = require('./fix
 wbprofile.set(PROFILE);
 test.after(() => wbprofile.reset());
 const withProfile = (p, fn) => { wbprofile.set(p); try { return fn(); } finally { wbprofile.set(PROFILE); } };
+
+test('withTicketSessions: a ticket\'s sessions named by id are the top-level ones of that id; whole ones stay, unknown ids go', () => {
+  const live = { id: 'a', state: 'working' }, shell = { id: 'tmux:K-1-sh-1', state: 'idle' }, exited = { id: 'x', state: 'exited' };
+  for (const [name, tickets, want] of [
+    ['ids and an exited one', [{ key: 'K-1', sessions: ['a', exited, 'tmux:K-1-sh-1'] }], [[live, exited, shell]]],
+    ['whole objects, as before', [{ key: 'K-1', sessions: [live, exited] }], [[live, exited]]],
+    ['an id no longer at the top', [{ key: 'K-1', sessions: ['gone', 'a'] }], [[live]]],
+    ['no sessions, and null', [{ key: 'K-1', sessions: [] }, { key: 'K-2', sessions: null }], [[], null]],
+  ]) {
+    const data = withTicketSessions({ sessions: [live, shell], tickets });
+    assert.deepStrictEqual(data.tickets.map(t => t.sessions), want, name);
+  }
+  const data = withTicketSessions({ sessions: [live], tickets: [{ key: 'K-1', sessions: ['a'] }] });
+  assert.strictEqual(data.tickets[0].sessions[0], live, 'the very object of the top-level list');
+  assert.deepStrictEqual(withTicketSessions(null), null);
+});
 
 test('takes the ticket key out of a bare key or a Jira link', () => {
   for (const [input, want] of [
@@ -140,15 +156,15 @@ test('orders states by urgency', () => {
   assert.strictEqual(bestState(['bogus']), '');
 });
 
-test('says how long ago a time was, compactly', () => {
+test('says how long ago a time was, compactly; ago is the one clock, paneutil.when (TB9)', () => {
   const now = Date.parse('2026-01-02T12:00:00Z');
   for (const [t, rel, sentence] of [
-    ['2026-01-02T11:59:58Z', 'now', 'just now'],
-    ['2026-01-02T11:59:18Z', '42s', '42s ago'],
+    ['2026-01-02T11:59:58Z', 'now', 'now'],
+    ['2026-01-02T11:59:18Z', '42s', 'now'],
     ['2026-01-02T11:55:00Z', '5m', '5m ago'],
     ['2026-01-02T09:00:00Z', '3h', '3h ago'],
-    ['2025-12-30T12:00:00Z', '3d', '3d ago'],
     ['2026-01-02T12:20:00Z', '20m', 'in 20m'],
+    ['2026-01-04T12:00:00Z', '2d', 'in 2d'],
     [now - 90000, '1m', '1m ago'],
     ['', '', ''],
     [null, '', ''],
@@ -156,6 +172,19 @@ test('says how long ago a time was, compactly', () => {
   ]) {
     assert.strictEqual(relTime(t, now), rel, String(t));
     assert.strictEqual(ago(t, now), sentence, String(t));
+  }
+  // past a day it is the day and the time, past a week the date: local clock times, so local dates
+  const local = new Date(2026, 0, 12, 12, 0).getTime();
+  assert.deepStrictEqual([ago(new Date(2026, 0, 9, 23, 20).getTime(), local), ago(new Date(2026, 0, 2, 8, 0).getTime(), local), ago(new Date(2025, 11, 16, 8, 0).toISOString(), local)],
+    ['Fri 23:20', 'Jan 2', 'Dec 16 2025']);
+});
+
+test('one clock: the same ages read the same words on the Board (relTime, ago) and on Today (waitAge, waitAgo)', () => {
+  const today = require('../web/todayutil.js'), now = Date.parse('2026-01-12T12:00:00Z');
+  for (const [ago_, age] of [[0, 'now'], [3e3, 'now'], [42e3, '42s'], [5 * 6e4, '5m'], [3 * 36e5, '3h'], [30 * 36e5, '30h'], [47 * 36e5, '47h'], [49 * 36e5, '2d'], [10 * 864e5, '10d']]) {
+    const t = now - ago_;
+    assert.deepStrictEqual([relTime(t, now), today.waitAge(t, now)], [age, age], `age ${ago_}`);
+    assert.strictEqual(today.waitAgo(t, now), ago(t, now), `moment ${ago_}`);
   }
 });
 
@@ -234,6 +263,8 @@ test('tells a claude session whose turn ended from an idle shell', () => {
   assert.strictEqual(stateLabel(''), 'unknown');
   assert.strictEqual(bestDisplayState(['idle', 'turn', 'exited']), 'turn');
   assert.strictEqual(bestDisplayState(['turn', 'waiting']), 'waiting');
+  assert.deepStrictEqual([bestDisplayState(['turn', 'working']), bestDisplayState(['turn', 'working'], true), bestDisplayState(['waiting', 'working']), bestDisplayState(['nope'])], ['working', 'turn', 'waiting', ''],
+    'a turn that merely ended goes behind a session at work unless the step is yours; one that asks you is always first');
   assert.strictEqual(bestDisplayState([]), '');
   const states = tmuxStates({ sessions: [{ id: 'x', ...turn, tmux: { session: 'A-1-claude' } }, { id: 'y', ...shell, tmux: { session: 'A-1-sh-1' } }] });
   assert.deepStrictEqual([...states], [['A-1-claude', 'turn'], ['A-1-sh-1', 'idle']], 'the terminal tabs show it too');
@@ -478,21 +509,36 @@ test('summarises a finished refresh', () => {
   assert.strictEqual(refreshSummary(null), '');
   assert.strictEqual(refreshSummary({ running: true }), 'Refreshing…');
   assert.strictEqual(refreshSummary({ ok: false, error: '\ngh: not logged in\nmore' }), 'Refresh failed: gh: not logged in');
-  assert.strictEqual(refreshSummary({ ok: true, changed: [], discovered: [], warnings: [] }), 'Refreshed: nothing changed');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [], discovered: [], warnings: [] }), 'Up to date');
   assert.strictEqual(refreshSummary({ ok: true, changed: [{ key: 'A-1', from: 'implementing', to: 'merged' }], discovered: [{}, {}, {}, {}], warnings: ['jira: twg failed'] }),
-    'Refreshed: A-1 Implementing → Ready to Ship, 4 PRs found (1 warning)');
-  assert.strictEqual(refreshSummary({ ok: true, changed: [{ key: 'A-1', from: 'x', to: 'y' }, {}, {}], discovered: [{}] }), 'Refreshed: 3 tickets moved, 1 PR found');
+    'A-1 Implementing → Ready to Ship · found 4 PRs (1 warning)');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [{ key: 'A-1', from: 'x', to: 'y' }, {}, {}], discovered: [{}] }), 'Moved 3 on the Board · found 1 PR');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [{ key: 'nt-docs', from: 'implementing', to: 'merged' }] }), 'nt-docs Implementing → Ready to Ship', 'a key keeps its case');
+});
+
+test("a refresh's one line reads like the owner's example: what moved in Jira, then what closed out", () => {
+  const moved = key => ({ key, goal: 'Ready to Ship', statuses: ['In Review', 'Ready to Ship'] });
+  assert.strictEqual(refreshSummary({ ok: true, jira: [moved('PROJ-1'), moved('PROJ-2'), moved('PROJ-3')], changed: [{ key: 'PROJ-9', from: 'merged', to: 'done' }], closed: ['PROJ-9'] }),
+    'Moved 3 in Jira to Ready to Ship · closed out PROJ-9');
+});
+
+test('a refresh that changed nothing says Up to date, counting warnings only while their banner may show', () => {
+  const run = more => ({ ok: true, changed: [], discovered: [], closed: [], warnings: [], ...more });
+  assert.strictEqual(refreshSummary(run({})), 'Up to date');
+  assert.strictEqual(refreshSummary(run({ warnings: ['jira: twg failed'] })), 'Up to date (1 warning)');
+  assert.strictEqual(refreshSummary(run({ warnings: ['jira: twg failed'] }), { warnings: false }), 'Up to date', 'its banner dismissed');
+  assert.strictEqual(refreshSummary(run({ blocked: [{ key: 'D-3', reason: 'x' }] })), 'Up to date', 'a blocked close-out is its card\'s flag');
 });
 
 test('names the tickets a refresh closed out, not again as moved', () => {
   const done = key => ({ key, from: 'merged', to: 'done' });
-  assert.strictEqual(refreshSummary({ ok: true, changed: [done('D-1')], closed: ['D-1'] }), 'Refreshed: Closed out D-1 (Done in Jira)');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [done('D-1')], closed: ['D-1'] }), 'Closed out D-1');
   assert.strictEqual(refreshSummary({ ok: true, changed: [done('D-1'), done('D-2')], closed: ['D-1', 'D-2'], blocked: [{ key: 'D-3', reason: 'x' }] }),
-    'Refreshed: Closed out D-1, D-2 (Done in Jira)');
-  assert.strictEqual(refreshSummary({ ok: true, changed: [done('A-1'), done('A-2'), done('A-3')], closed: ['A-1', 'A-2', 'A-3'] }), 'Refreshed: 3 tickets closed out');
+    'Closed out D-1, D-2');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [done('A-1'), done('A-2'), done('A-3')], closed: ['A-1', 'A-2', 'A-3'] }), 'Closed out 3');
   assert.strictEqual(refreshSummary({ ok: true, changed: [{ key: 'A-1', from: 'in-review', to: 'merged' }, { key: 'B-1', from: 'in-review', to: 'done' }], closed: ['B-1'], discovered: [{}], warnings: ['w'] }),
-    'Refreshed: A-1 In Review → Ready to Ship, Closed out B-1 (Done in Jira), 1 PR found (1 warning)');
-  assert.strictEqual(refreshSummary({ ok: true, changed: [], closed: [], blocked: [{ key: 'D-3', reason: 'x' }] }), 'Refreshed: nothing changed');
+    'A-1 In Review → Ready to Ship · closed out B-1 · found 1 PR (1 warning)');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [], closed: [], blocked: [{ key: 'D-3', reason: 'x' }] }), 'Up to date');
 });
 
 test('toasts a background refresh only when it changed something', () => {
@@ -516,25 +562,25 @@ const stuck = { key: 'PROJ-1004', statuses: ['In Review'], error: 'twg jira work
 
 test('tells what a refresh did in Jira for the merged tickets', () => {
   assert.strictEqual(refreshSummary({ ok: true, changed: [{ key: 'PROJ-1003', from: 'in-review', to: 'merged' }], jira: [walked, there], warnings: [] }),
-    'Refreshed: PROJ-1003 In Review → Ready to Ship, PROJ-1003: Jira In Progress → In Review → Ready to Ship');
+    'PROJ-1003 In Review → Ready to Ship · moved PROJ-1003 in Jira to Ready to Ship');
   assert.strictEqual(refreshSummary({ ok: true, changed: [], jira: [stuck], warnings: ['PROJ-1004 is merged, but Jira could not move it to Ready to Ship: …'] }),
-    'Refreshed: PROJ-1004: Jira not moved to Ready to Ship (twg jira workitem transition: The transition is not valid for the issue) (1 warning)');
+    'PROJ-1004 not moved in Jira to Ready to Ship (twg jira workitem transition: The transition is not valid for the issue) (1 warning)');
   const many = [walked, { ...walked, key: 'A-1' }, { ...walked, key: 'A-2' }, stuck, { ...stuck, key: 'A-3' }, { ...stuck, key: 'A-4' }];
-  assert.strictEqual(refreshSummary({ ok: true, jira: many }), 'Refreshed: 3 issues moved to Ready to Ship in Jira, Jira could not move 3 issues to Ready to Ship');
-  assert.strictEqual(refreshSummary({ ok: true, jira: [there] }), 'Refreshed: nothing changed', 'an issue there already moved nowhere');
+  assert.strictEqual(refreshSummary({ ok: true, jira: many }), 'Moved 3 in Jira to Ready to Ship · Jira could not move 3 to Ready to Ship');
+  assert.strictEqual(refreshSummary({ ok: true, jira: [there] }), 'Up to date', 'an issue there already moved nowhere');
   const goalless = ({ goal, ...x }) => x;
-  assert.strictEqual(refreshSummary({ ok: true, jira: many.map(goalless) }), 'Refreshed: 3 issues moved to Ready to Ship in Jira, Jira could not move 3 issues to Ready to Ship', 'an older server names no goal: the merged status');
-  withProfile(PROFILE_OFF, () => assert.strictEqual(refreshSummary({ ok: true, jira: many.map(goalless) }), 'Refreshed: 3 issues moved on in Jira, Jira could not move 3 issues on', 'no merged status to name'));
+  assert.strictEqual(refreshSummary({ ok: true, jira: many.map(goalless) }), 'Moved 3 in Jira to Ready to Ship · Jira could not move 3 to Ready to Ship', 'an older server names no goal: the merged status');
+  withProfile(PROFILE_OFF, () => assert.strictEqual(refreshSummary({ ok: true, jira: many.map(goalless) }), 'Moved 3 in Jira · Jira could not move 3', 'no merged status to name'));
 });
 
 test('tells what a refresh did in Jira for the tickets it moved into review, by the Jira status each went toward', () => {
   const reviewed = { key: 'PROJ-1005', goal: 'In Review', statuses: ['In Progress', 'In Review'], output: 'PROJ-1005: In Progress → In Review' };
   const refused = { key: 'PROJ-1006', goal: 'In Review', statuses: ['Blocked'], error: 'PROJ-1006 is Blocked in Jira, not on the way to In Review' };
-  assert.strictEqual(refreshSummary({ ok: true, jira: [refused] }), 'Refreshed: PROJ-1006: Jira not moved to In Review (PROJ-1006 is Blocked in Jira, not on the way to In Review)');
+  assert.strictEqual(refreshSummary({ ok: true, jira: [refused] }), 'PROJ-1006 not moved in Jira to In Review (PROJ-1006 is Blocked in Jira, not on the way to In Review)');
   const many = [reviewed, { ...reviewed, key: 'A-1' }, { ...reviewed, key: 'A-2' }, refused, { ...refused, key: 'A-3' }, { ...refused, key: 'A-4' }];
-  assert.strictEqual(refreshSummary({ ok: true, jira: many }), 'Refreshed: 3 issues moved to In Review in Jira, Jira could not move 3 issues to In Review');
+  assert.strictEqual(refreshSummary({ ok: true, jira: many }), 'Moved 3 in Jira to In Review · Jira could not move 3 to In Review');
   const mixed = [walked, { ...walked, key: 'A-1' }, reviewed, stuck, { ...stuck, key: 'A-3' }, refused];
-  assert.strictEqual(refreshSummary({ ok: true, jira: mixed }), 'Refreshed: 3 issues moved on in Jira, Jira could not move 3 issues on');
+  assert.strictEqual(refreshSummary({ ok: true, jira: mixed }), 'Moved 3 in Jira · Jira could not move 3');
 });
 
 test('lists the issues a refresh changed in Jira, part of the way too, whose details the board then fetches again', () => {
@@ -576,10 +622,10 @@ test('counts no warnings in the toast whose banner was dismissed', () => {
   const run = (trigger, finishedAt, warnings) => ({ ok: true, trigger, finishedAt, changed: [{ key: 'A-1', from: 'merged', to: 'done' }], closed: ['A-1'], warnings });
   const toastOf = (r, dismissed) => refreshSummary(r, { warnings: !bannerDismissed(r, dismissed) });
   const dismissed = refreshNotice(run('auto', '2026-10-16T10:00:00Z', twg));
-  assert.strictEqual(toastOf(run('auto', '2026-10-16T10:30:00Z', twg), dismissed), 'Refreshed: Closed out A-1 (Done in Jira)');
-  assert.strictEqual(toastOf(run('auto', '2026-10-16T10:30:00Z', [...twg, 'A-2 api: no clone']), dismissed), 'Refreshed: Closed out A-1 (Done in Jira) (2 warnings)');
-  assert.strictEqual(toastOf(run('manual', '2026-10-16T10:30:00Z', twg), dismissed), 'Refreshed: Closed out A-1 (Done in Jira) (1 warning)');
-  assert.strictEqual(refreshSummary(run('auto', '2026-10-16T10:30:00Z', twg)), 'Refreshed: Closed out A-1 (Done in Jira) (1 warning)');
+  assert.strictEqual(toastOf(run('auto', '2026-10-16T10:30:00Z', twg), dismissed), 'Closed out A-1');
+  assert.strictEqual(toastOf(run('auto', '2026-10-16T10:30:00Z', [...twg, 'A-2 api: no clone']), dismissed), 'Closed out A-1 (2 warnings)');
+  assert.strictEqual(toastOf(run('manual', '2026-10-16T10:30:00Z', twg), dismissed), 'Closed out A-1 (1 warning)');
+  assert.strictEqual(refreshSummary(run('auto', '2026-10-16T10:30:00Z', twg)), 'Closed out A-1 (1 warning)');
   assert.strictEqual(refreshSummary({ ok: false, error: 'timed out after 3m0s', warnings: twg }, { warnings: false }), 'Refresh failed: timed out after 3m0s');
 });
 
@@ -759,14 +805,14 @@ test('shares the In review lane between PR open and in review, after Awaiting re
   assert.ok(ids.indexOf('verifying') < ids.indexOf('awaiting-review') && ids.indexOf('awaiting-review') < ids.indexOf('in-review'));
 });
 
-test('starts a To Do issue from the working lanes only', () => {
-  for (const lane of ['sessions', 'research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(todoCard, lane), { act: 'start' }, lane);
+test('starts a To Do issue from the working lanes only: Start session opens, Research only its button on Research', () => {
+  for (const lane of ['sessions', 'research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(todoCard, lane), { act: 'start', action: lane === 'research' ? 'research' : 'start' }, lane);
   for (const lane of ['todo', 'merged', 'done', 'parked']) assert.strictEqual(dropRule(todoCard, lane), null, lane);
   for (const lane of ['awaiting-review', 'in-review']) {
-    assert.deepStrictEqual(dropRule(todoCard, lane), { act: 'track', refuse: 'Start it first: drag it to a working lane' }, 'Jira has it in To Do: ' + lane);
+    assert.deepStrictEqual(dropRule(todoCard, lane), { act: 'track', refuse: 'Start it first, from its card', label: 'Start it first' }, 'Jira has it in To Do: ' + lane);
   }
   withProfile(PROFILE_OFF, () => {
-    for (const lane of ['sessions', 'research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(todoCard, lane), { act: 'start' }, 'it still starts: ' + lane);
+    for (const lane of ['sessions', 'research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(todoCard, lane), { act: 'start', action: lane === 'research' ? 'research' : 'start' }, 'it still starts: ' + lane);
     for (const lane of ['awaiting-review', 'in-review']) assert.strictEqual(dropRule(todoCard, lane), null, 'no Track on board, nor its refusal, without a ticket tool: ' + lane);
   });
 });
@@ -779,7 +825,7 @@ test('moves a ticket by its status, Done, Ready to Ship and the hand-off being t
   assert.deepStrictEqual(dropRule({ ...ticketAt('awaiting-review'), bare: true }, 'in-review'), { act: 'status', status: 'in-review' },
     'a bare ticket, tracked with no session or space, has no session to commit its work: it just moves');
   for (const s of ['research', 'awaiting-review', 'pr-open', 'in-review', 'parked', 'done']) {
-    assert.deepStrictEqual(dropRule(ticketAt(s), 'merged'), { act: 'merge' }, s + ': Move to Ready to Ship & Clean Up');
+    assert.deepStrictEqual(dropRule(ticketAt(s), 'merged'), { act: 'merge' }, s + ': Move to Ready to Ship & clean up');
   }
   assert.deepStrictEqual(dropRule({ ...ticketAt('in-review'), bare: true }, 'merged'), { act: 'merge' }, 'one with nothing here moves at once, as the board finds it');
   assert.strictEqual(dropRule({ ...ticketAt('merged'), lane: 'staging' }, 'merged'), null, 'Released is merged already');
@@ -805,12 +851,13 @@ test('moves a session of no ticket between Implementing, Parked and Done, and no
   assert.deepStrictEqual(dropRule(at('done'), 'implementing'), { act: 'restore' }, 'a dismissed one that Show dismissed lists in Done');
   assert.deepStrictEqual(dropRule(at('done'), 'parked'), { act: 'park' });
   for (const lane of ['implementing', 'parked', 'done']) assert.strictEqual(dropRule(at(lane), lane), null, 'its own column: ' + lane);
-  for (const lane of ['todo', 'sessions', 'research', 'verifying', 'awaiting-review', 'in-review', 'merged']) assert.strictEqual(dropRule(at('implementing'), lane), null, lane);
+  for (const lane of ['todo', 'sessions', 'research', 'verifying', 'awaiting-review', 'in-review', 'merged', 'staging']) assert.strictEqual(dropRule(at('implementing'), lane), null, lane);
 });
 
 test('labels what a drop does', () => {
   assert.strictEqual(dropLabel({ act: 'status', status: 'merged' }, 'Merged'), 'Move to Merged');
-  assert.strictEqual(dropLabel({ act: 'start' }, 'Research'), 'Start a ticket session');
+  assert.strictEqual(dropLabel({ act: 'start', action: 'research' }, 'Research'), 'Research only…', 'a drop on Research opens Start session, Research only its button');
+  assert.strictEqual(dropLabel({ act: 'start', action: 'start' }, 'Implementing'), 'Start session…');
   assert.strictEqual(dropLabel({ act: 'done' }, 'Done'), 'Mark done & clean up');
   assert.strictEqual(dropLabel({ act: 'merge' }, 'Ready to Ship'), 'Move & clean up');
   assert.strictEqual(dropLabel({ act: 'submit' }, 'In review'), 'Commit & open draft PRs');
@@ -821,8 +868,31 @@ test('labels what a drop does', () => {
   assert.strictEqual(dropLabel({ act: 'todo', refuse: 'Close its open PRs first' }, 'To Do'), 'Close its open PRs first', 'a refusal says why');
   assert.strictEqual(dropLabel({ act: 'track', status: 'in-review' }, 'In review'), 'Track on board (no session)');
   assert.strictEqual(dropLabel({ act: 'track', status: 'awaiting-review' }, 'Awaiting review'), 'Track on board (no session)');
-  assert.strictEqual(dropLabel({ act: 'track', refuse: 'Start it first: drag it to a working lane' }, 'In review'), 'Start it first: drag it to a working lane');
+  assert.strictEqual(dropLabel({ act: 'track', refuse: 'Start it first, from its card' }, 'In review'), 'Start it first, from its card');
   assert.strictEqual(dropLabel(null, 'Done'), '');
+});
+
+test('edgeState: Home\'s state colours the card', () => {
+  const { edgeState } = require('../web/dashutil.js');
+  assert.deepStrictEqual([
+    edgeState('stopped', 'working', true), edgeState('you', 'working', true), edgeState('you', 'turn', false), edgeState('you', 'waiting', false),
+    edgeState('agent', 'turn', false), edgeState('', 'turn', false), edgeState('idle', '', false),
+  ], ['stopped', 'waiting', 'turn', 'waiting', 'working', 'turn', '']);
+});
+
+test('a refusal\'s lane label fits a lane', () => {
+  const refusals = [
+    ...['awaiting-review', 'in-review'].map(lane => dropRule(todoCard, lane)),
+    dropRule({ kind: 'ticket', key: 'A-1', status: 'merged', lane: 'merged' }, 'staging'),
+    dropRule({ kind: 'ticket', key: 'A-1', status: 'in-review', lane: 'in-review', openPRs: 1 }, 'todo'),
+    dropRule({ kind: 'ticket', key: 'A-1', status: 'in-review', lane: 'in-review' }, 'todo'),
+  ];
+  assert.deepStrictEqual(refusals.map(r => dropLabel(r, 'X')), [
+    'Start it first', 'Start it first', 'Follows Jira', 'Close its open PRs first', 'Still in review']);
+  for (const r of refusals) {
+    assert.ok(dropLabel(r, 'X').length <= 30, dropLabel(r, 'X'));
+    assert.ok(r.refuse.length >= dropLabel(r, 'X').length, r.refuse);
+  }
 });
 
 // ---- Back to To Do
@@ -877,33 +947,33 @@ test('sends a ticket back to To Do from any lane, but not one with open PRs, nor
     assert.deepStrictEqual(dropRule(dragged('A-1', s), 'todo'), { act: 'todo' }, 'a Jira ticket in ' + s);
     assert.deepStrictEqual(dropRule(dragged('nt-fix', s), 'todo'), { act: 'todo' }, 'a no-ticket item in ' + s);
   }
-  const prs = { act: 'todo', refuse: 'Close its open PRs first' }, inReview = { act: 'todo', refuse: 'Refresh, or move it out of In Review first' };
+  const prs = { act: 'todo', refuse: 'Close its open PRs first', label: 'Close its open PRs first' }, inReview = { act: 'todo', refuse: 'Refresh, or move it out of In Review first', label: 'Still in review' };
   assert.deepStrictEqual(dropRule(dragged('A-1', 'awaiting-review', { openPRs: 1 }), 'todo'), prs, 'a partial approval opened PRs while it awaits review');
   assert.deepStrictEqual(dropRule(dragged('A-1', 'pr-open'), 'todo'), inReview, 'its status says its PRs are open, and the ledger records none ended');
   assert.deepStrictEqual(dropRule(dragged('A-1', 'in-review'), 'todo'), inReview);
   assert.deepStrictEqual(dropRule(dragged('A-1', 'in-review', { endedPRs: 2 }), 'todo'), { act: 'todo' }, 'its PRs all closed or merged: their states decide');
   assert.deepStrictEqual(dropRule(dragged('A-1', 'in-review', { openPRs: 1, endedPRs: 1 }), 'todo'), prs);
-  for (const s of ['merged', 'done']) assert.strictEqual(dropRule(dragged('A-1', s, { openPRs: 1 }), 'todo'), null, s + ': Clean Up suits it');
+  for (const s of ['merged', 'done']) assert.strictEqual(dropRule(dragged('A-1', s, { openPRs: 1 }), 'todo'), null, s + ': Clean up suits it');
   assert.strictEqual(dropRule(dragged('nt-fix', 'todo'), 'todo'), null, 'in To Do already');
   for (const s of ['starting', 'session exited']) assert.strictEqual(dropRule(dragged('A-1', s), 'todo'), null, 'no ledger entry: ' + s);
 });
 
 test('moves a todo item off To Do only onto Parked or Done, or to start it', () => {
   const nt = dragged('nt-fix', 'todo'), jira = dragged('A-1', 'todo');
-  assert.deepStrictEqual(dropRule(nt, 'research'), { act: 'launch', status: 'research' }, 'a no-ticket item launches, as a parked one does');
-  assert.deepStrictEqual(dropRule(nt, 'implementing'), { act: 'launch', status: 'implementing' });
+  assert.deepStrictEqual(dropRule(nt, 'research'), { act: 'status', status: 'research' }, 'a no-ticket item moves, and no more: its session starts from its card');
+  assert.deepStrictEqual(dropRule(nt, 'implementing'), { act: 'status', status: 'implementing' });
   assert.deepStrictEqual(dropRule(nt, 'parked'), { act: 'status', status: 'parked' });
   assert.deepStrictEqual(dropRule(nt, 'done'), { act: 'done' }, 'Done keeps its dialog');
   for (const lane of ['verifying', 'awaiting-review', 'in-review', 'merged', 'sessions']) assert.strictEqual(dropRule(nt, lane), null, lane);
   assert.deepStrictEqual(dropRule({ ...nt, live: true }, 'research'), { act: 'status', status: 'research' }, 'a live session runs it already');
   assert.strictEqual(dropRule({ ...nt, live: true }, 'verifying'), null);
-  for (const lane of ['sessions', 'research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(jira, lane), { act: 'start' }, 'a Jira ticket starts as a To Do issue: ' + lane);
+  for (const lane of ['research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(jira, lane), { act: 'status', status: lane }, 'a Jira ticket starts as a To Do issue: ' + lane);
   assert.deepStrictEqual(dropRule(jira, 'parked'), { act: 'status', status: 'parked' });
   assert.deepStrictEqual(dropRule(jira, 'done'), { act: 'done' });
   for (const lane of ['awaiting-review', 'in-review', 'merged']) assert.strictEqual(dropRule(jira, lane), null, lane);
 });
 
-test('takes no drop of a ticket the ticket tool would do without one: only a Jira ticket waiting in To Do starts', () => {
+test('takes no drop of a ticket the ticket tool would do without one', () => {
   const lanes = ['todo', 'research', 'implementing', 'verifying', 'awaiting-review', 'in-review', 'merged', 'done', 'parked'];
   withProfile(PROFILE_OFF, () => {
     for (const s of ['research', 'implementing', 'verifying', 'awaiting-review', 'pr-open', 'in-review', 'merged', 'done', 'parked']) {
@@ -916,14 +986,13 @@ test('takes no drop of a ticket the ticket tool would do without one: only a Jir
     const nt = dragged('nt-fix', 'todo'), jira = dragged('A-1', 'todo');
     for (const lane of lanes.filter(l => l !== 'todo')) assert.strictEqual(dropRule(nt, lane), null, 'no launch, move or Done of a no-ticket item: ' + lane);
     assert.strictEqual(dropRule({ ...nt, live: true }, 'research'), null);
-    for (const lane of ['sessions', 'research', 'implementing', 'verifying']) assert.deepStrictEqual(dropRule(jira, lane), { act: 'start' }, 'a Jira ticket still starts: ' + lane);
-    for (const lane of ['awaiting-review', 'in-review', 'merged', 'done', 'parked']) assert.strictEqual(dropRule(jira, lane), null, lane);
+    for (const lane of ['research', 'implementing', 'verifying', 'awaiting-review', 'in-review', 'merged', 'done', 'parked']) assert.strictEqual(dropRule(jira, lane), null, 'a move is the ticket tool\'s, and a drag starts nothing: ' + lane);
     const at = lane => ({ kind: 'session', key: 'tmux:adhoc-sh-1', status: '', lane });
     assert.deepStrictEqual([dropRule(at('implementing'), 'parked'), dropRule(at('parked'), 'done'), dropRule(at('done'), 'implementing')],
       [{ act: 'park' }, { act: 'dismiss' }, { act: 'restore' }], 'a session\'s marks are no ticket tool\'s');
   });
   withProfile({ ...PROFILE, features: { ...PROFILE.features, ticketTool: false }, tool: '' }, () => {
-    assert.deepStrictEqual(dropRule(dragged('A-1', 'merged'), 'staging'), { act: 'status', refuse: 'Released follows Jira: a refresh moves a merged ticket here once Jira says so' },
+    assert.deepStrictEqual(dropRule(dragged('A-1', 'merged'), 'staging'), { act: 'status', refuse: 'Released follows Jira: a refresh moves a merged ticket here once Jira says so', label: 'Follows Jira' },
       'the staged lane still says why it takes none');
     assert.strictEqual(dropRule(dragged('A-1', 'merged'), 'done'), null);
   });
@@ -940,11 +1009,11 @@ test('counts a ticket\'s PRs that may be open, and those ended, as the ledger ha
 
 test('words why the server sent nothing back to To Do', () => {
   assert.strictEqual(todoProblem('A-1', { error: 'todo' }), 'A-1 is in To Do already');
-  assert.strictEqual(todoProblem('A-1', { error: 'finished' }), 'A-1 is merged or done: Clean Up suits it, not Back to To Do');
+  assert.strictEqual(todoProblem('A-1', { error: 'finished' }), 'A-1 is merged or done: Clean up suits it, not Back to To Do');
   assert.strictEqual(todoProblem('A-1', { error: 'open-prs', detail: 'A-1 has open PRs: https://github.com/o/web/pull/12; close them first\nmore' }),
     'A-1 has open PRs: https://github.com/o/web/pull/12; close them first', 'the server says which, or why they may be open');
   assert.strictEqual(todoProblem('A-1', { error: 'open-prs' }), 'A-1 has open PRs: close them first');
-  assert.strictEqual(todoProblem('A-1', { error: 'blocked', detail: 'A-1 clean --reset would:\n…' }), 'tix clean --reset refuses until what blocks it is fixed, or Force');
+  assert.strictEqual(todoProblem('A-1', { error: 'blocked', detail: 'A-1 clean --reset would:\n…' }), 'Back to To Do refuses until what blocks it is fixed, or Force');
   assert.strictEqual(todoProblem('A-1', { error: 'busy', detail: 'A-1-2 is working' }), 'Sessions of A-1 are at work (A-1-2 is working): tick Stop to end them');
   assert.strictEqual(todoProblem('A-1', { error: 'submitting' }), 'A submit or review round of A-1 is running; try again once it is through');
   assert.strictEqual(todoProblem('A-1', { error: 'other' }), 'other');
@@ -1013,7 +1082,7 @@ test('starts a no-ticket item waiting in To Do or Parked by its launch, as a dro
   assert.strictEqual(launchLane(card('nt-later', 'todo', { noTicket: true })), 'research', 'out of To Do once its session starts');
   assert.strictEqual(launchLane(card('nt-later', 'parked', { noTicket: true })), 'research');
   assert.strictEqual(launchLane(card('nt-later', 'todo', { noTicket: true, sessions: live })), '', 'a live session runs it already');
-  assert.strictEqual(launchLane(card('nt-later', 'implementing', { noTicket: true })), '', 'at work: the New Ticket Session dialog starts another');
+  assert.strictEqual(launchLane(card('nt-later', 'implementing', { noTicket: true })), '', 'at work: the New ticket workspace dialog starts another');
   assert.strictEqual(launchLane(card('DEMO-4', 'todo')), '', 'a Jira ticket starts in the dialog');
   assert.strictEqual(launchLane(null), '');
   withProfile(PROFILE_OFF, () => assert.strictEqual(launchLane(card('nt-later', 'todo', { noTicket: true })), '', 'no ticket tool to launch it: the dialog starts it'));
@@ -1179,7 +1248,7 @@ test('names a ticket\'s docs by what follows its key', () => {
 
 const {
   isNoTicketKey, isNoTicket, hasLive, noTicketSlug, noTicketKey, boardKeys, criteriaLines, criterionId, noTicketProblem, localRequest,
-  drawerTabs, drawerTab, briefPath, briefOf, plansOf, briefTitle, briefOptions, briefFields, NO_TICKET_LIMITS,
+  drawerTabs, drawerTab, headStatus, briefPath, briefOf, plansOf, briefTitle, briefOptions, briefFields, NO_TICKET_LIMITS,
 } = require('../web/dashutil.js');
 
 test('reads back what a brief was made of, as local.go writes one', () => {
@@ -1237,6 +1306,7 @@ test('previews a new item\'s key from its title, as the server makes it', () => 
   assert.strictEqual(noTicketKey('Fix the copy'), 'nt-fix-the-copy');
   assert.strictEqual(noTicketKey('Fix the copy', new Set(['nt-fix-the-copy', 'nt-fix-the-copy-2'])), 'nt-fix-the-copy-3');
   assert.strictEqual(noTicketKey('!!!'), 'nt-item');
+  assert.strictEqual(noTicketKey('nt-role-copy'), 'nt-role-copy', 'a title that starts nt- is not prefixed twice');
   assert.ok(isNoTicketKey(noTicketKey('x'.repeat(80))));
   assert.deepStrictEqual([...boardKeys({ tickets: [{ key: 'nt-a' }, { key: 'A-1' }, null], sessions: [{ ticket: 'nt-b' }, {}] })].sort(), ['A-1', 'nt-a', 'nt-b']);
   assert.strictEqual(boardKeys(null).size, 0);
@@ -1298,16 +1368,16 @@ test('builds the body of a new item\'s request', () => {
 
 test('starts a parked or research no-ticket item without a live session from Research and Implementing', () => {
   const nt = (status, live = false) => ({ kind: 'ticket', status, lane: laneOf(status), noTicket: true, live });
-  assert.deepStrictEqual(dropRule(nt('parked'), 'research'), { act: 'launch', status: 'research' });
-  assert.deepStrictEqual(dropRule(nt('parked'), 'implementing'), { act: 'launch', status: 'implementing' });
-  assert.deepStrictEqual(dropRule(nt('research'), 'implementing'), { act: 'launch', status: 'implementing' });
+  assert.deepStrictEqual(dropRule(nt('parked'), 'research'), { act: 'status', status: 'research' });
+  assert.deepStrictEqual(dropRule(nt('parked'), 'implementing'), { act: 'status', status: 'implementing' });
+  assert.deepStrictEqual(dropRule(nt('research'), 'implementing'), { act: 'status', status: 'implementing' });
   assert.strictEqual(dropRule(nt('research'), 'research'), null, 'its own lane');
   assert.deepStrictEqual(dropRule(nt('parked', true), 'research'), { act: 'status', status: 'research' }, 'a live session runs it already');
   assert.deepStrictEqual(dropRule(nt('verifying'), 'implementing'), { act: 'status', status: 'implementing' });
   assert.deepStrictEqual(dropRule(nt('parked'), 'verifying'), { act: 'status', status: 'verifying' });
   assert.deepStrictEqual(dropRule(nt('parked'), 'done'), { act: 'done' });
   assert.deepStrictEqual(dropRule({ ...nt('parked'), noTicket: false }, 'research'), { act: 'status', status: 'research' }, 'a Jira ticket just moves');
-  assert.strictEqual(dropLabel({ act: 'launch', status: 'research' }, 'Research'), 'Start its session');
+  assert.strictEqual(dropLabel({ act: 'status', status: 'research' }, 'Research'), 'Move to Research', 'a drop moves; it starts nothing');
   assert.ok(hasLive({ sessions: [{ state: 'idle' }] }) && !hasLive({ sessions: [{ state: 'exited' }] }) && !hasLive({}));
 });
 
@@ -1328,6 +1398,16 @@ test('docked beside a workspace, the details leave the plans to its Plan tab; th
   assert.deepStrictEqual(ids(drawerTabs(true, false, true)), ['brief', 'handoff']);
   assert.deepStrictEqual(ids(drawerTabs(false, true, true)), ['children', 'details', 'handoff', 'comments']);
   assert.deepStrictEqual(ids(drawerTabs(false, false, false)), ['details', 'handoff', 'plans', 'comments'], 'the Board\'s drawer');
+  assert.deepStrictEqual(ids(drawerTabs(false, false, false, 2)), ['details', 'prs', 'handoff', 'plans', 'comments'], 'with pull requests, their tab after Details');
+  assert.deepStrictEqual(ids(drawerTabs(true, false, false, 1)), ['brief', 'prs', 'handoff', 'plans']);
+  assert.deepStrictEqual(ids(drawerTabs(false, true, false, 1)), ['children', 'details', 'prs', 'handoff', 'plans', 'comments']);
+  assert.strictEqual(drawerTab(drawerTabs(false), 'prs'), 'details', 'a drawer left on PRs opens a ticket with none on Details');
+  assert.deepStrictEqual(headStatus('Ready to Ship', 'READY TO SHIP'), { ledger: 'Ready to Ship', jira: '' }, 'the status once: Jira says the same');
+  assert.deepStrictEqual(headStatus('In Review', 'in-review'), { ledger: 'In Review', jira: '' });
+  assert.deepStrictEqual(headStatus('Implementing', 'In Progress'), { ledger: 'Implementing', jira: 'In Progress' }, 'Jira only where it differs');
+  assert.deepStrictEqual(headStatus('Implementing', 'In Progress', 'In Progress'), { ledger: 'Implementing', jira: '' }, 'nor where it is the status the lane keeps the issue in');
+  assert.deepStrictEqual(headStatus('Implementing', 'To Do', 'In Progress'), { ledger: 'Implementing', jira: 'To Do' }, 'an issue that fell behind its lane says so');
+  assert.deepStrictEqual(headStatus('', 'To Do'), { ledger: '', jira: 'To Do' }, 'an issue the board does not track has Jira\'s alone');
   assert.strictEqual(drawerTab(drawerTabs(false, false, true), 'plans'), 'details', 'a dock left on Plans opens on Details');
   assert.strictEqual(drawerTab(drawerTabs(true, false, true), 'plans'), 'brief');
 });
@@ -1447,7 +1527,7 @@ test('leaves the To Do lane alone and puts no-ticket items in their status lanes
 // ---- what a session offers: Attach and Resume, Details, moving into a workspace, Create Workspace
 
 const { rowAction, sessionActs, sessionBadge, sessionMenu, placeOf, attachTip, resumeTip, moveKind, moveOffer, createOffer, busyNote, cdCommand, moveProblem,
-  workspaceTitle, baseChoices, workspaceRequest, submitOutside } = require('../web/dashutil.js');
+  workspaceTitle, baseChoices, workspaceRequest, submitOutside, repoRow, REPO_ROW } = require('../web/dashutil.js');
 
 const CONV = '33333333-3333-4333-8333-333333333333';
 // The kinds of sessions the board shows, of PROJ-1003 unless said: a claude in Workbench's
@@ -1494,16 +1574,17 @@ test('offers Attach, Resume or Details by where a session runs', () => {
   assert.strictEqual(resumeTip({ id: CONV }, null), 'Resume this conversation in a terminal');
 });
 
-test('marks a ticket\'s card by its most urgent session, and lists them with what each offers', () => {
+test('marks a ticket\'s card by the session it leads with, and lists them with what each offers', () => {
   const shell = { id: 'tmux:PROJ-1003-sh-1', agent: 'shell', state: 'idle', detail: 'shell', ticket: 'PROJ-1003', tmux: { session: 'PROJ-1003-sh-1', kind: 'shell', dead: false } };
   const t = { ...t1003, sessions: [kinds.live, shell, kinds.outside, kinds.dead] };
-  assert.deepStrictEqual(sessionBadge(t), { state: 'turn', count: 4 }, 'your turn goes before working, and the dead pane to resume counts too');
+  assert.deepStrictEqual(sessionBadge(t), { state: 'working', count: 4 }, 'a session at work goes before one whose turn merely ended, and the dead pane to resume counts too');
+  assert.deepStrictEqual(sessionBadge(t, { yours: true }), { state: 'turn', count: 4 }, 'with the workspace\'s step yours, your turn goes first');
   const listed = m => m.items.map(i => [i.name, i.state, i.acts.join(' ')]);
   assert.deepStrictEqual(listed(sessionMenu(t)), [
-    ['PROJ-1003-2', 'turn', 'attach'], ['web-7', 'working', 'details'], ['PROJ-1003-sh-1', 'idle', 'attach'], ['PROJ-1003-claude', 'exited', 'resume'],
+    ['web-7', 'working', 'details'], ['PROJ-1003-2', 'turn', 'attach'], ['PROJ-1003-sh-1', 'idle', 'attach'], ['PROJ-1003-claude', 'exited', 'resume'],
   ], 'by the state they show as, the mark\'s first, then the panes left to resume in');
   assert.deepStrictEqual(sessionMenu(t, 2).more, 2);
-  assert.strictEqual(sessionMenu(t).items[0].s, kinds.live);
+  assert.strictEqual(sessionMenu(t, 8, { yours: true }).items[0].s, kinds.live);
   // an active ticket whose conversations all ended offers the latest, resumed in a new terminal
   const ended = { ...t1003, sessions: [kinds.ended] };
   assert.deepStrictEqual(sessionBadge(ended), { state: 'exited', count: 1 });
@@ -1588,14 +1669,15 @@ test('sums up a ticket\'s review on its card, and in short in its footer', () =>
   const ago2h = new Date(NOW - 2 * 3600e3).toISOString();
   assert.strictEqual(reviewChip(null), null);
   assert.strictEqual(reviewChip({ round: 1, open: 0, drafts: 0, outdated: 0, verdict: '', submitted: '' }), null, 'nothing in it yet');
-  assert.deepStrictEqual(reviewChip({ round: 1, open: 2, drafts: 2 }, NOW), { text: 'Round 1 · 2 comments', short: 'R1·2', tone: 'warn', tip: '2 open comments, 2 not sent yet' });
+  assert.deepStrictEqual(reviewChip({ round: 1, open: 2, drafts: 2 }, NOW), { text: 'Round 1 · 2 comments to send', short: 'Round 1 · 2 to send', tone: 'you', tip: '2 open comments, 2 not sent yet' });
   assert.deepStrictEqual(reviewChip({ round: 2, open: 3, drafts: 0, outdated: 1, verdict: 'changes', submitted: ago2h }, NOW),
-    { text: 'Round 2 · 3 comments', short: 'R2·3', tone: 'info', tip: 'Last round: Changes asked for 2h ago\n3 open comments\n1 outdated comment' });
-  assert.strictEqual(reviewChip({ round: 2, open: 1, verdict: 'changes', submitted: ago2h }, NOW).text, 'Round 2 · 1 comment');
-  assert.deepStrictEqual(reviewChip({ round: 2, open: 0, verdict: 'changes', submitted: ago2h }, NOW), { text: 'Round 2', short: 'R2', tone: 'info', tip: 'Last round: Changes asked for 2h ago' });
+    { text: 'Round 1 · 3 comments', short: 'Round 1 · 3 open', tone: 'none', tip: 'Last round: Changes asked for 2h ago\n3 open comments on current lines\n1 outdated comment' });
+  assert.strictEqual(reviewChip({ round: 2, open: 1, verdict: 'changes', submitted: ago2h }, NOW).text, 'Round 1 · 1 comment', 'the last round sent, as the Rounds pane lists it');
+  assert.strictEqual(reviewChip({ round: 2, open: 12, drafts: 7, verdict: 'changes', submitted: ago2h }, NOW).short, 'Round 2 · 7 to send', 'the unsent count, as the header says it');
+  assert.deepStrictEqual(reviewChip({ round: 2, open: 0, verdict: 'changes', submitted: ago2h }, NOW), { text: 'Round 1', short: 'Round 1', tone: 'none', tip: 'Last round: Changes asked for 2h ago' });
   assert.deepStrictEqual(reviewChip({ round: 3, open: 0, verdict: 'approved', submitted: ago2h }, NOW), { text: 'Approved', short: 'Approved', tone: 'ok', tip: 'Approved 2h ago' });
   assert.deepStrictEqual(reviewChip({ round: 3, open: 1, drafts: 1, verdict: 'approved', submitted: ago2h }, NOW),
-    { text: 'Round 3 · 1 comment', short: 'R3·1', tone: 'warn', tip: 'Last round: Approved 2h ago\n1 open comment, 1 not sent yet' });
+    { text: 'Round 3 · 1 comment to send', short: 'Round 3 · 1 to send', tone: 'you', tip: 'Last round: Approved 2h ago\n1 open comment, 1 not sent yet' });
 });
 
 test('says a ticket\'s work was approved in part while the last round approved some of it', () => {
@@ -1603,7 +1685,7 @@ test('says a ticket\'s work was approved in part while the last round approved s
   assert.deepStrictEqual(reviewChip({ round: 4, open: 0, verdict: 'approved', partial: true, submitted: ago2h }, NOW),
     { text: 'Approved in part', short: 'Part approved', tone: 'info', tip: 'Approved in part 2h ago' });
   assert.deepStrictEqual(reviewChip({ round: 4, open: 2, drafts: 0, verdict: 'approved', partial: true, submitted: ago2h }, NOW),
-    { text: 'Round 4 · 2 comments', short: 'R4·2', tone: 'info', tip: 'Last round: Approved in part 2h ago\n2 open comments' });
+    { text: 'Round 3 · 2 comments', short: 'Round 3 · 2 open', tone: 'none', tip: 'Last round: Approved in part 2h ago\n2 open comments' });
   assert.strictEqual(reviewChip({ round: 4, open: 0, verdict: 'approved', partial: false, submitted: ago2h }, NOW).text, 'Approved');
   assert.strictEqual(reviewChip({ round: 5, open: 0, verdict: 'approved', partial: true, submitted: ago2h, queued: [4] }, NOW).text, 'Round 4 queued', 'queued first');
 });
@@ -1611,10 +1693,10 @@ test('says a ticket\'s work was approved in part while the last round approved s
 test('shows the rounds queued to reach the agent on the card', () => {
   const ago2h = new Date(NOW - 2 * 3600e3).toISOString();
   assert.deepStrictEqual(reviewChip({ round: 5, open: 2, drafts: 1, verdict: 'changes', submitted: ago2h, queued: [4] }, NOW),
-    { text: 'Round 4 queued', short: 'R4 queued', tone: 'info', tip: 'Round 4 goes to the agent once its session is idle\nLast round: Changes asked for 2h ago\n2 open comments, 1 not sent yet' });
+    { text: 'Round 4 queued', short: 'Round 4 queued', tone: 'info', tip: 'Round 4 goes when the agent is idle\nLast round: Changes asked for 2h ago\n2 open comments, 1 not sent yet' });
   assert.deepStrictEqual(reviewChip({ round: 5, open: 0, verdict: 'changes', submitted: ago2h, queued: [3, 4], queueError: 'external: claude (pid 7) runs R-1 outside Workbench' }, NOW),
-    { text: 'Rounds 3 and 4 queued', short: 'R3,4 queued', tone: 'warn', tip: 'Rounds 3 and 4 go to the agent once its session is idle\nLast try: external: claude (pid 7) runs R-1 outside Workbench\nLast round: Changes asked for 2h ago' });
-  assert.strictEqual(reviewChip({ round: 2, open: 0, verdict: 'changes', submitted: ago2h, queued: [] }, NOW).text, 'Round 2');
+    { text: 'Rounds 3 and 4 queued', short: '2 rounds queued', tone: 'warn', tip: 'Rounds 3 and 4 go when the agent is idle\nLast try: external: claude (pid 7) runs R-1 outside Workbench\nLast round: Changes asked for 2h ago' });
+  assert.strictEqual(reviewChip({ round: 2, open: 0, verdict: 'changes', submitted: ago2h, queued: [] }, NOW).text, 'Round 1');
 });
 
 test('notes the walkthrough of an awaiting-review ticket\'s changes on its card, ready or being written', () => {
@@ -1651,7 +1733,7 @@ test('lists the QA reports by run for the Hand-off tab, the latest first', () =>
 
 const { START_LANES, trackable, bareTicket, retrackable, untrackedLabel, untrackedTip, untrackedItems, UNTRACKED_ACTS, trackOutcome } = require('../web/dashutil.js');
 
-const START_FIRST = 'Start it first: drag it to a working lane';
+const START_FIRST = 'Start it first, from its card';
 const browse = key => 'https://example.atlassian.net/browse/' + key;
 
 test('tracks an issue Jira has in progress, or in review, and nothing else', () => {
@@ -1667,12 +1749,12 @@ test('tracks a To Do issue in progress dropped on Awaiting review or In review, 
   const doing = { kind: 'todo', key: 'PROJ-1031', status: '', lane: 'todo', mine: true, category: 'indeterminate' };
   assert.deepStrictEqual(dropRule(doing, 'awaiting-review'), { act: 'track', status: 'awaiting-review' });
   assert.deepStrictEqual(dropRule(doing, 'in-review'), { act: 'track', status: 'in-review' }, 'the lane\'s status, which open PRs outrank on the server');
-  for (const lane of START_LANES) assert.deepStrictEqual(dropRule(doing, lane), { act: 'start' }, 'starting stays: ' + lane);
+  for (const lane of START_LANES) assert.deepStrictEqual(dropRule(doing, lane), { act: 'start', action: lane === 'research' ? 'research' : 'start' }, 'starting stays: ' + lane);
   for (const lane of ['todo', 'merged', 'done', 'parked']) assert.strictEqual(dropRule(doing, lane), null, lane);
-  assert.deepStrictEqual(dropRule({ ...doing, category: 'new' }, 'in-review'), { act: 'track', refuse: START_FIRST }, 'Jira has it in To Do');
+  assert.deepStrictEqual(dropRule({ ...doing, category: 'new' }, 'in-review'), { act: 'track', refuse: START_FIRST, label: 'Start it first' }, 'Jira has it in To Do');
   const child = { kind: 'todo', key: 'PROJ-1034', status: '', lane: 'todo', mine: false, category: '' };
   for (const lane of ['awaiting-review', 'in-review']) assert.strictEqual(dropRule(child, lane), null, 'an epic\'s child that is no To Do issue of yours, though in review: ' + lane);
-  assert.deepStrictEqual(dropRule(child, 'implementing'), { act: 'start' }, 'it still starts from a working lane');
+  assert.deepStrictEqual(dropRule(child, 'implementing'), { act: 'start', action: 'start' }, 'it still starts from a working lane');
   assert.deepStrictEqual(dropRule(ticketAt('awaiting-review'), 'in-review'), { act: 'submit' }, 'a ticket keeps its own rules');
   assert.strictEqual(dropRule(dragged('A-1', 'todo'), 'in-review'), null, 'a ticket waiting in To Do is on the board already');
 });
@@ -1683,7 +1765,7 @@ test('words the chip of the issues in progress the board does not track, and whe
   const what = 'Jira issues assigned to you that Jira has in progress, or in review, with no ticket on the board. Track on board records one, and its open PRs, without starting a session.';
   const read = new Date(NOW - 2 * 60e3).toISOString();
   assert.strictEqual(untrackedTip({ checked: read }, NOW), what + ' Read 2m ago.');
-  assert.strictEqual(untrackedTip({ checked: new Date(NOW - 2e3).toISOString() }, NOW), what + ' Read just now.');
+  assert.strictEqual(untrackedTip({ checked: new Date(NOW - 2e3).toISOString() }, NOW), what + ' Read now.');
   assert.strictEqual(untrackedTip({ checked: '' }, NOW), what, 'never read: no age');
   assert.strictEqual(untrackedTip({ checked: read, failed: true, error: 'twg: exit 1\nunauthorized' }, NOW),
     what + ' Read 2m ago.\nCannot update your Jira issues: twg: exit 1; these are the last ones read');
@@ -1865,31 +1947,31 @@ test('moves Jira along with a Jira ticket moved to Merged or to in-review alone,
   assert.ok(jiraFollows(ticket, 'merged'));
   for (const [t, status, what] of [[ticket, 'done', 'another status'], [{ key: 'nt-fix-login', noTicket: true }, 'merged', 'a no-ticket item has no issue'],
     [{ key: 'T-1' }, 'merged', 'no Jira key'], [null, 'merged', 'no ticket']]) assert.ok(!jiraFollows(t, status), what);
-  assert.strictEqual(moveTip(ticket, 'merged'), 'Move PROJ-1003 to Ready to Ship in Jira, then tix set PROJ-1003 status merged');
-  assert.strictEqual(moveTip(ticket, 'parked'), 'tix set PROJ-1003 status parked');
+  assert.strictEqual(moveTip(ticket, 'merged'), 'Move PROJ-1003 to Ready to Ship in Jira, then move it to Ready to Ship on the board');
+  assert.strictEqual(moveTip(ticket, 'parked'), 'Move PROJ-1003 to Parked on the board');
   withProfile(PROFILE_OFF, () => {
     assert.ok(!jiraFollows(ticket, 'merged') && !jiraFollows(ticket, 'in-review'), 'Jira off, and no merged or review status');
-    assert.strictEqual(moveTip(ticket, 'merged'), ' set PROJ-1003 status merged');
+    assert.strictEqual(moveTip(ticket, 'merged'), 'Move PROJ-1003 to Merged on the board');
   });
   withProfile({ ...PROFILE, jira: { ...PROFILE.jira, reviewStatus: '' } }, () => {
     assert.ok(!jiraFollows(ticket, 'in-review') && jiraFollows(ticket, 'merged'), 'no review status: a move into review leaves Jira alone');
   });
 });
 
-test('says in Move to ▸ Ready to Ship… that Clean Up opens first for a ticket that keeps something here', () => {
+test('says in Move to ▸ Ready to Ship… that Clean up opens first for a ticket that keeps something here', () => {
   const ticket = { key: 'PROJ-1003', status: 'in-review' };
   assert.strictEqual(moveTip(ticket, 'merged', { clean: true }),
-    'Move PROJ-1003 to Ready to Ship in Jira, then tix set PROJ-1003 status merged; Clean Up opens first, to clean up its workspace after the move, or keep it');
+    'Move PROJ-1003 to Ready to Ship in Jira, then move it to Ready to Ship on the board; Clean up opens first, to clean up its workspace after the move, or keep it');
   assert.strictEqual(moveTip({ key: 'nt-fix-login', noTicket: true }, 'merged', { clean: true }),
-    'tix set nt-fix-login status merged; Clean Up opens first, to clean up its workspace after the move, or keep it', 'a no-ticket item has no issue');
+    'Move nt-fix-login to Ready to Ship on the board; Clean up opens first, to clean up its workspace after the move, or keep it', 'a no-ticket item has no issue');
   assert.strictEqual(moveTip(ticket, 'merged', { clean: false }), moveTip(ticket, 'merged'), 'one with nothing here just moves');
 });
 
-test('says plainly that Move & Clean Up moves first, as the ticket tool\'s clean cleans only merged tickets', () => {
+test('says plainly that Move & clean up moves first, as the ticket tool\'s clean cleans only merged tickets', () => {
   assert.strictEqual(mergeFirst({ key: 'PROJ-1003', status: 'in-review' }),
-    'Move & Clean Up moves PROJ-1003 to Ready to Ship first, in Jira too, as tix clean cleans only merged tickets, then cleans it up; Just Move only moves it, keeping its workspace.');
+    'Move & clean up moves PROJ-1003 to Ready to Ship first, in Jira too, as Clean up only works on merged or done tickets, then cleans it up; Just move only moves it, keeping its workspace.');
   assert.strictEqual(mergeFirst({ key: 'nt-fix-login', noTicket: true }),
-    'Move & Clean Up moves nt-fix-login to Ready to Ship first, as tix clean cleans only merged tickets, then cleans it up; Just Move only moves it, keeping its workspace.');
+    'Move & clean up moves nt-fix-login to Ready to Ship first, as Clean up only works on merged or done tickets, then cleans it up; Just move only moves it, keeping its workspace.');
 });
 
 // steps is a Clean Up's steps that record their order in ran: a move answering moved, and a clean
@@ -1901,14 +1983,14 @@ function steps(moved) {
   return { ran, move, clean };
 }
 
-test('Move & Clean Up moves first, then cleans once the ticket moved', async () => {
+test('Move & clean up moves first, then cleans once the ticket moved', async () => {
   const s = steps({ ok: true, text: 'PROJ-1003 moved to Ready to Ship · Jira: In Review → Ready to Ship' });
   assert.deepStrictEqual(await cleanRun({ move: s.move, clean: s.clean }),
     { moved: { ok: true, text: 'PROJ-1003 moved to Ready to Ship · Jira: In Review → Ready to Ship' }, cleaned: { ok: true } });
   assert.deepStrictEqual(s.ran, ['move', 'clean']);
 });
 
-test('Move & Clean Up cleans nothing when the move does not happen, declined or failed', async () => {
+test('Move & clean up cleans nothing when the move does not happen, declined or failed', async () => {
   for (const moved of [{ ok: false, text: 'Jira could not move PROJ-1003 to Ready to Ship: it failed; the card stays where it was' },
     { ok: false, text: 'Cannot move PROJ-1003: ticket: the ledger is locked' }, { ok: false, text: 'A move of PROJ-1003 is on its way already' }]) {
     const s = steps(moved);
@@ -1917,7 +1999,7 @@ test('Move & Clean Up cleans nothing when the move does not happen, declined or 
   }
 });
 
-test('Move & Clean Up cleans nothing once the dialog was closed while the move ran', async () => {
+test('Move & clean up cleans nothing once the dialog was closed while the move ran', async () => {
   let closed = false;
   const s = steps({ ok: true, text: 'PROJ-1003 moved to Ready to Ship' });
   const move = () => { closed = true; return s.move(); };
@@ -1929,7 +2011,7 @@ test('Move & Clean Up cleans nothing once the dialog was closed while the move r
   assert.deepStrictEqual(open.ran, ['move', 'clean']);
 });
 
-test('Just Move moves alone, a plain Clean Up or a Try Again after the move only cleans, and Cancel runs nothing', async () => {
+test('Just move moves alone, a plain Clean up or a Try again after the move only cleans, and Cancel runs nothing', async () => {
   const just = steps({ ok: true, text: 'PROJ-1003 moved to Ready to Ship' });
   assert.deepStrictEqual(await cleanRun({ move: just.move }), { moved: { ok: true, text: 'PROJ-1003 moved to Ready to Ship' }, cleaned: null });
   assert.deepStrictEqual(just.ran, ['move']);
@@ -1981,8 +2063,8 @@ test('moves Jira to In Review with a Jira ticket moved to in-review, and asks to
   assert.ok(jiraFollows(ticket, 'in-review'));
   assert.ok(!jiraFollows(ticket, 'pr-open'), 'draft PRs opened: Jira stays as it is');
   assert.ok(!jiraFollows({ key: 'nt-fix-login', noTicket: true }, 'in-review'), 'a no-ticket item has no issue');
-  assert.strictEqual(moveTip(ticket, 'in-review'), 'Move PROJ-1003 to In Review in Jira, then tix set PROJ-1003 status in-review');
-  assert.strictEqual(moveTip(ticket, 'pr-open'), 'tix set PROJ-1003 status pr-open');
+  assert.strictEqual(moveTip(ticket, 'in-review'), 'Move PROJ-1003 to In Review in Jira, then move it to In Review on the board');
+  assert.strictEqual(moveTip(ticket, 'pr-open'), 'Move PROJ-1003 to PR open on the board');
 
   assert.deepStrictEqual(moveOutcome('PROJ-1003', 'in-review', r(200, { ok: true, output: 'PROJ-1003: status=in-review',
     jira: step(0, 'PROJ-1003: In Progress → In Review', ['In Progress', 'In Review']) })),
@@ -2043,4 +2125,212 @@ test('says how Move Jira to Ready to Ship went', () => {
   assert.strictEqual(jiraMergedOutcome('PROJ-12', r(409, null, 'PROJ-12 is in-review on the board, not merged: moving it to Merged takes its issue to Ready to Ship\n')).text,
     'Cannot move PROJ-12 in Jira: PROJ-12 is in-review on the board, not merged: moving it to Merged takes its issue to Ready to Ship');
   assert.strictEqual(jiraMergedOutcome('PROJ-1003', { ok: false, status: 0, json: null, text: 'Failed to fetch' }).text, 'Cannot move PROJ-1003 in Jira: Failed to fetch');
+});
+
+test('localWorkspace takes a folder right in the spaces dir only', () => {
+  const { localWorkspace } = require('../web/dashutil.js');
+  for (const [path, spaces, want] of [
+    ['/Users/u/ws/nt-fix', '~/ws', true],
+    ['/home/u/ws/nt-fix/', '/home/u/ws', true],
+    ['/Users/u/ws/nt-fix/api', '~/ws', false],
+    ['/Users/u/src/api', '~/ws', false],
+    ['/Users/u/ws', '~/ws', false],
+    ['/Users/u/ws/nt-fix', '', false],
+    ['/Users/u/ws/ABC-1-stack', '~/ws', false],
+    ['/Users/u/ws/_archive', '~/ws', false],
+    ['/Users/u/ws/.cache', '~/ws', false],
+    ['/Users/u/ws/Archive', '~/ws', false],
+  ]) assert.strictEqual(localWorkspace(path, spaces), want, `${path} in ${spaces}`);
+  assert.strictEqual(localWorkspace('/data/w/spaces/nt-fix', ['~/ws', '/data/w/spaces']), true);
+  assert.strictEqual(localWorkspace('/data/w/spaces/nt-fix', ['~/ws', '']), false);
+  assert.strictEqual(require('../web/dashutil.js').spacesDirOf({ spaces: [{ key: 'A-1', path: '/data/w/spaces/A-1' }] }), '/data/w/spaces');
+  assert.strictEqual(require('../web/dashutil.js').spacesDirOf({}), '');
+});
+
+test('wsCleanPlan words the worktrees, what blocks and the action', () => {
+  const { wsCleanPlan, wsCleanDone } = require('../web/dashutil.js');
+  assert.deepStrictEqual(wsCleanPlan({ ok: true, trees: [{ name: 'api', branch: 'nt-fix', dirty: 0, unpushed: 0 }, { name: 'web', branch: '', dirty: 0, unpushed: 0 }], sessions: ['nt-fix'], others: [] }), {
+    rows: [{ name: 'api', branch: 'nt-fix', note: 'nothing unsaved', warn: false }, { name: 'web', branch: '', note: 'nothing unsaved', warn: false },
+      { name: 'Ends 1 terminal', branch: '', note: 'nt-fix', warn: false }],
+    blocked: false, stuck: '', goes: 'Removes 2 worktrees and the folder. Branches stay in the clones.', action: 'Remove 2 worktrees', force: 'Force: remove it with what is unsaved',
+  });
+  const blocked = wsCleanPlan({ ok: false, forceable: true, atWork: true, reason: 'api has 2 uncommitted files', trees: [{ name: 'api', branch: 'b', dirty: 2, unpushed: 1 }], sessions: ['s'], others: ['notes.md'] });
+  assert.deepStrictEqual(blocked.rows, [{ name: 'api', branch: 'b', note: '2 uncommitted files · 1 commit no remote branch holds', warn: true },
+    { name: 'Ends 1 terminal', branch: '', note: 's', warn: true }, { name: 'Also in the folder', branch: '', note: 'notes.md', warn: true }]);
+  assert.deepStrictEqual([blocked.blocked, blocked.stuck, blocked.action, blocked.force], [true, '', 'Remove 1 worktree', 'Force: remove it with what is unsaved, ending the terminal at work']);
+  const stuck = wsCleanPlan({ ok: false, reason: 'nt-fix is being made, refreshed or removed', trees: [] });
+  assert.deepStrictEqual([stuck.blocked, stuck.stuck, stuck.action], [false, 'nt-fix is being made, refreshed or removed', 'Remove folder']);
+  assert.strictEqual(wsCleanPlan({ ok: true, trees: [{ name: 'api', unreadable: true }] }).rows[0].note, 'git cannot read it');
+  assert.strictEqual(wsCleanDone('nt-fix', { killed: ['a', 'b'] }), 'Removed nt-fix; ended a, b');
+  assert.strictEqual(wsCleanDone('nt-fix', {}), 'Removed nt-fix');
+});
+
+test('a card\'s footer shows one mark for what is wrong, every flag in its tooltip', () => {
+  const { footFlags } = require('../web/dashutil.js');
+  assert.strictEqual(footFlags([{ icon: 'box', tone: 'ok', tip: 'Sandbox e1: up' }, { icon: 'pause', tone: '', tip: 'Check paused' }]), null, 'nothing wrong, no mark');
+  assert.deepStrictEqual(footFlags([{ icon: 'box', tone: 'ok', tip: 'Sandbox e1: up' }, { icon: 'clock', tone: 'warn', tip: 'Stale' }, { icon: 'x', tone: 'bad', tip: 'Checks are failing' }]),
+    { icon: 'x', tone: 'bad', word: '', more: 1, tip: 'Checks are failing\nStale\nSandbox e1: up' }, 'the worst, how many more, and all of them in words');
+  assert.deepStrictEqual(footFlags([{ icon: 'clock', tone: 'warn', tip: 'Stale', word: 'quiet 3 days' }]), { icon: 'clock', tone: 'warn', word: 'quiet 3 days', more: 0, tip: 'Stale' }, 'its word beside its icon');
+  const { sessionWord, homeStates, stepChip } = require('../web/dashutil.js');
+  assert.deepStrictEqual(['waiting', 'turn', 'working', 'exited', 'nope'].map(sessionWord), ['asks you', 'your turn', 'working', 'stopped', ''], 'a session mark says its state in a word: one that waits, waits on you');
+  // a lane is the ticket's status: the card says its workspace's stage only where the two disagree
+  assert.deepStrictEqual(stepChip('implementing', 'Review', 'Implementing'), { word: 'Review', tip: 'Its workspace is at Review; the lane (Implementing) is its ticket\'s status' });
+  assert.deepStrictEqual([['implementing', 'Implement'], ['research', 'Plan'], ['in-review', 'Review'], ['in-review', 'Ship'], ['awaiting-review', 'Review'], ['merged', 'Ship'], ['done', 'Shipped'], ['implementing', ''], ['todo', 'Research'], ['parked', 'QA']]
+    .map(([lane, stage]) => stepChip(lane, stage)), Array(10).fill(null), 'agreeing, no stage, or a lane that stands for none: no chip');
+  assert.strictEqual(stepChip('verifying', 'Implement').word, 'Implement');
+  // one session at work and one whose turn merely ended: the card leads with working, as Home places the workspace;
+  // with the workspace's step yours the turn leads, and a session that asks you leads either way
+  const { sessionBadge, sessionMenu, leadState } = require('../web/dashutil.js');
+  const sess = (name, state, detail) => ({ id: name, name, agent: 'claude', state, detail });
+  const mixed = { key: 'A-1', status: 'implementing', sessions: [sess('A-1-25', 'idle', 'your turn'), sess('A-1-14', 'working', 'responding')] };
+  assert.deepStrictEqual([sessionBadge(mixed), sessionWord(sessionBadge(mixed).state), sessionMenu(mixed).items.map(i => i.name)], [{ state: 'working', count: 2 }, 'working', ['A-1-14', 'A-1-25']]);
+  assert.deepStrictEqual([sessionBadge(mixed, { yours: true }), sessionMenu(mixed, 8, { yours: true }).items.map(i => i.name)], [{ state: 'turn', count: 2 }, ['A-1-25', 'A-1-14']]);
+  const asking = { ...mixed, sessions: [...mixed.sessions, sess('A-1-30', 'waiting', 'permission prompt')] };
+  assert.deepStrictEqual([sessionBadge(asking).state, sessionWord(sessionBadge(asking).state), sessionMenu(asking).items[0].name], ['waiting', 'asks you', 'A-1-30']);
+  assert.deepStrictEqual([leadState(['turn']), leadState(['idle', 'turn', 'exited']), leadState(['turn', 'starting']), leadState([])], ['turn', 'turn', 'starting', '']);
+  assert.deepStrictEqual(['stopped', 'you', 'agent', 'others', 'idle', 'done', 'parked'].map(homeStates), [['stopped'], ['waiting'], ['working'], [], [], [], []],
+    'the chips count as Home does: yours need you, a stopped one is stopped, ask or no ask, an agent at work is working, never two');
+  const { filterCounts: countsOf } = require('../web/dashutil.js');
+  const home = { 'A-1': 'stopped', 'A-2': 'you', 'A-3': 'agent', 'A-4': 'idle' };
+  const oneOfEach = [{ key: 'x', lanes: new Map([['implementing', Object.keys(home).map(key => ({ key }))]]) }];
+  assert.deepStrictEqual(countsOf(oneOfEach, it => homeStates(home[it.key])), { waiting: 1, stopped: 1, working: 1, total: 4 }, 'Home\'s You, Stopped and Working, a card each');
+  assert.strictEqual(footFlags(null), null);
+});
+
+test('repoRow: a short list shows whole; a long one shows the repos picked last and those picked now, in the listed order, and counts the rest', () => {
+  const ten = ['api', 'web', 'docs', 'infra', 'mobile', 'billing', 'search', 'mailer', 'gateway', 'worker'];
+  assert.strictEqual(REPO_ROW, 6);
+  assert.deepStrictEqual(repoRow(ten.slice(0, 7)), { shown: ten.slice(0, 7), more: 0 }, 'one more than the row is not worth a More');
+  assert.deepStrictEqual(repoRow(ten), { shown: ten.slice(0, 6), more: 4 });
+  assert.deepStrictEqual(repoRow(ten, { lastPicked: { worker: 2, mailer: 1 } }), { shown: ['api', 'web', 'docs', 'infra', 'mailer', 'worker'], more: 4 });
+  assert.deepStrictEqual(repoRow(ten, { picked: ['gateway'] }), { shown: [...ten.slice(0, 6), 'gateway'], more: 3 }, 'a picked repo never hides behind More');
+  assert.deepStrictEqual(repoRow(ten, { open: true }), { shown: ten, more: 0 });
+  assert.deepStrictEqual(repoRow(null), { shown: [], more: 0 });
+});
+
+test('a lane\'s head says what the lane means and who acts there', () => {
+  const { laneTip } = require('../web/dashutil.js');
+  assert.strictEqual(laneTip('awaiting-review', 'Awaiting review', 1), 'Awaiting review: 1 card\nThe agent is done and waits for you: look over the change, then open its pull requests.');
+  assert.strictEqual(laneTip('custom', 'Custom', 3), 'Custom: 3 cards', 'a lane it does not know says its count alone');
+  for (const id of ['todo', 'research', 'implementing', 'verifying', 'awaiting-review', 'in-review', 'merged', 'staging', 'done', 'parked']) assert.ok(laneTip(id, id, 0).includes('\n'), id);
+});
+
+test('a card\'s hover says what is next, its sessions, its pull requests and what is wrong', () => {
+  const { cardSummary } = require('../web/dashutil.js');
+  const t = { key: 'PROJ-7', title: 'Page the export', status: 'pr-open',
+    repos: [{ name: 'api', pr: { url: 'https://github.com/acme/api/pull/41', number: 41, state: 'open', ci: 'red' } }],
+    sessions: [{ id: 's1', agent: 'claude', state: 'waiting', detail: 'permission prompt' }] };
+  const c = cardSummary(t, { step: { word: 'Reply', next: 'Answer its question.', tone: 'you' }, lane: 'In Review', flags: [{ tip: 'Checks are failing' }, null] });
+  assert.deepStrictEqual([c.key, c.title, c.lane, c.next, c.flags, c.more], ['PROJ-7', 'Page the export', 'In Review', { word: 'Reply', text: 'Answer its question.', tone: 'you' }, ['Checks are failing'], 0]);
+  assert.deepStrictEqual(c.prs, [{ ref: 'api #41', state: 'draft', ci: 'red' }]);
+  assert.deepStrictEqual(c.sessions.map(s => [s.state, s.label]), [['waiting', 'asks you']]);
+  assert.strictEqual(cardSummary(t, { step: { word: 'Answer', next: 'Answer the 5 threads.' } }).next.text, 'the 5 threads.', 'the step\'s word once');
+  const bare = cardSummary({ key: 'PROJ-8' });
+  assert.deepStrictEqual([bare.title, bare.next, bare.sessions, bare.prs, bare.flags], ['PROJ-8', null, [], [], []]);
+});
+
+test('a board is empty with no card, no epic, no ticket and no session, once its data is in', () => {
+  const { boardEmpty } = require('../web/dashutil.js');
+  const none = [{ key: '', count: 0 }];
+  assert.strictEqual(boardEmpty({ tickets: [], sessions: [] }, none), true);
+  assert.strictEqual(boardEmpty(null, none), false, 'not before the data is in');
+  assert.strictEqual(boardEmpty({ tickets: [], sessions: [{ id: 's' }] }, none), false);
+  assert.strictEqual(boardEmpty({ tickets: [{ key: 'A-1' }] }, none), false, 'a done ticket too old to show is still a ticket');
+  assert.strictEqual(boardEmpty({}, [{ key: '', count: 2 }]), false);
+  assert.strictEqual(boardEmpty({}, [{ key: 'A-9', count: 0 }, { key: '', count: 0 }]), false, 'an epic of yours with nothing in it yet');
+});
+
+const d = require('../web/dashutil.js');
+
+test('a session mark says stopped only where the card\'s edge is red', () => {
+  for (const [state, edge, want] of [
+    ['exited', 'stopped', 'exited'],
+    ['exited', '', 'ended'],
+    ['exited', 'turn', 'ended'],
+    ['working', 'stopped', 'exited'],
+    ['waiting', 'waiting', 'waiting'],
+    ['working', 'working', 'working'],
+  ]) assert.strictEqual(d.markState(state, edge), want, `${state} on a ${edge || 'plain'} edge`);
+  assert.deepStrictEqual(['exited', 'ended'].map(d.sessionWord), ['stopped', 'ended']);
+});
+
+test('a card\'s dock shows one state, by priority: Stopped, Asks you or Your turn, a blocked clean-up or check, then working or ended', () => {
+  const chip = (word, tone, short = '', act = '') => ['chip', word, tone, short, act], quiet = (word, tone) => ['quiet', word, tone, '', ''];
+  const shown = st => st && [st.kind, st.word, st.tone, st.short || '', st.act || ''];
+  for (const [input, want, why] of [
+    [{ edge: 'stopped', mark: 'exited', cleanBlocked: true, checkBlocked: true }, chip('Stopped', 'stop'), 'stopped above all'],
+    [{ edge: '', mark: 'exited' }, chip('Stopped', 'stop'), 'a session mark stopped'],
+    [{ edge: 'waiting', mark: 'working', cleanBlocked: true }, chip('Asks you', 'you'), 'an ask open over a blocked clean-up'],
+    [{ edge: 'turn', mark: 'turn', checkBlocked: true }, chip('Your turn', 'you'), 'your turn over a blocked check'],
+    [{ edge: 'turn', mark: 'turn', review: true, cleanBlocked: true }, chip('Review', 'you', '', 'review'), 'a hand-off waiting on you over your turn'],
+    [{ edge: 'waiting', mark: 'waiting', review: true }, chip('Asks you', 'you'), 'an ask open over the hand-off'],
+    [{ edge: 'stopped', mark: 'exited', review: true }, chip('Stopped', 'stop'), 'stopped over the hand-off'],
+    [{ edge: '', mark: '', cleanBlocked: true, checkBlocked: true }, chip('Clean-up blocked', 'block', 'Blocked'), 'clean-up before the check'],
+    [{ edge: 'working', mark: 'working', checkBlocked: true }, chip('Check blocked', 'block', 'Blocked'), 'a blocked check over an agent at work'],
+    [{ edge: 'working', mark: 'working' }, quiet('working', 'work'), 'at work'],
+    [{ edge: 'starting', mark: 'starting' }, quiet('working', 'work'), 'starting is at work'],
+    [{ edge: '', mark: 'ended' }, quiet('ended', 'dim'), 'its sessions done'],
+    [{ edge: '', mark: '' }, null, 'no session, nothing blocked'],
+    // N-15: a merged or done ticket is never your turn; only an explicit ask still asks you there
+    [{ edge: 'turn', mark: 'turn', finished: true }, quiet('ended', 'dim'), 'a finished ticket whose agent waits at your turn'],
+    [{ edge: '', mark: 'turn', finished: true, cleanBlocked: true }, chip('Clean-up blocked', 'block', 'Blocked'), 'a finished ticket\'s clean-up blocked, not your turn'],
+    [{ edge: 'waiting', mark: 'turn', finished: true }, chip('Asks you', 'you'), 'an ask open on a finished ticket'],
+    [{ edge: '', mark: 'waiting', finished: true }, chip('Asks you', 'you'), 'a session waiting on you on a finished ticket'],
+    [{ edge: 'stopped', mark: 'exited', finished: true }, chip('Stopped', 'stop'), 'a finished ticket\'s agent stopped'],
+  ]) assert.deepStrictEqual(shown(d.dockState(input)), want, why);
+});
+
+test('the dock\'s words are in one function, a word for every state the dock shows', () => {
+  const keys = ['stopped', 'asks', 'review', 'turn', 'clean', 'check', 'blocked', 'working', 'ended'];
+  assert.deepStrictEqual(keys.map(d.dockWord), ['Stopped', 'Asks you', 'Review', 'Your turn', 'Clean-up blocked', 'Check blocked', 'Blocked', 'working', 'ended']);
+  for (const input of [{ edge: 'stopped' }, { edge: 'waiting' }, { review: true }, { edge: 'turn' }, { cleanBlocked: true }, { checkBlocked: true }, { edge: 'working' }, { mark: 'ended' }]) {
+    const st = d.dockState(input);
+    assert.strictEqual(st.word, d.dockWord(st.key), JSON.stringify(input));
+    if (st.short) assert.strictEqual(st.short, d.dockWord('blocked'));
+  }
+});
+
+test('a card\'s dock round: Merged once its PRs merged, else its review in short, else none', () => {
+  assert.strictEqual(d.dockRound({ state: 'merged' }, d.reviewChip({ verdict: 'approved', round: 3 })), 'Merged');
+  assert.strictEqual(d.dockRound({ state: 'open' }, d.reviewChip({ round: 7, open: 32 })), 'Round 7 · 32 open');
+  assert.strictEqual(d.dockRound(null, d.reviewChip({ verdict: 'approved', round: 4 })), 'Approved');
+  assert.strictEqual(d.dockRound(null, null), '');
+});
+
+test('the narrowest dock\'s round: a tick once merged or approved, else the round\'s number alone', () => {
+  for (const [prs, review, want] of [
+    [{ state: 'merged' }, { round: 4, open: 2 }, '✓'],
+    [null, { verdict: 'approved', round: 4 }, '✓'],
+    [{ state: 'open' }, { round: 13, open: 32 }, '13'],
+    [null, { round: 3, open: 0 }, '3'],
+    [null, null, ''],
+  ]) assert.strictEqual(d.dockRoundNum(prs, review), want, JSON.stringify([prs, review]));
+});
+
+test('a narrow dock\'s round: a tick once merged or approved, else R and the round, and its open comments', () => {
+  for (const [prs, review, want] of [
+    [{ state: 'merged' }, { round: 4, open: 2 }, '✓'],
+    [null, { verdict: 'approved', round: 4 }, '✓'],
+    [{ state: 'open' }, { round: 7, open: 32 }, 'R7 · 32'],
+    [null, { round: 3, open: 0 }, 'R3'],
+    [null, null, ''],
+  ]) assert.strictEqual(d.dockRoundShort(prs, review), want, JSON.stringify([prs, review]));
+});
+
+test('the need-you chip says the places Home counts that have no card on the Board', () => {
+  assert.deepStrictEqual(d.offBoardText(1), { text: ' +1', label: '1 more with no card on the Board',
+    tip: '+1 needs you with no card on the Board (an ask of no workspace, a review space or a project): Home lists it' });
+  assert.deepStrictEqual([d.offBoardText(2).text, d.offBoardText(2).tip.slice(0, 13)], [' +2', '+2 need you w']);
+});
+
+test('a start preselects the permission mode Settings has, else Auto', () => {
+  const cases = [
+    ['unset', undefined, 'auto'],
+    ['empty', '', 'auto'],
+    ['set to ask', 'default', 'default'],
+    ['set to auto', 'auto', 'auto'],
+    ['set to plan', 'plan', 'plan'],
+    ['a mode claude has not', 'yolo', 'auto'],
+  ];
+  for (const [name, setting, want] of cases) assert.strictEqual(require('../web/dashutil.js').permissionPick(setting), want, name);
 });

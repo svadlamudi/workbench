@@ -4,7 +4,7 @@
 // (the presets, a box to say how, the keyboard on the first preset, Esc giving it back to the
 // button); a preset sent as its instruction, the card showing it running with Cancel, which takes the
 // keyboard, and the words proposed opening in the edit box; Cancel aborting the request; a failure
-// on the card with Dismiss; words proposed while the card did not show staged on it with Accept,
+// an error toast with Try again, nothing inline; words proposed while the card did not show staged on it with Accept,
 // Edit and Discard, Accept saving them, and a draft edited meanwhile not taking them; the words typed
 // sent with Enter; and Reword Reviewer Drafts…: the agents' drafts listed and ticked, In my voice
 // picked, each run staged on its card, Accept All saving them, Discard All cancelling those running.
@@ -14,7 +14,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 4000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(10); } return true; }
+  async function until(fn, ms = 4000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(10); } return true; }
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const words = el => (el ? el.innerText.replace(/\s+/g, ' ').trim() : '');
   const card = id => $(`#thread .cb-cm[data-id="${id}"]`);
@@ -35,13 +35,18 @@
   }
 
   async function popover() {
+    // the run asks for reduced motion; Z7-26 is about the motion, so this case lets it play
+    CB.motion.reduced(false);
     press('r1', 'reword');
+    check('Z7-26: the popover comes in as a menu does, on the motion token', !!pop() && pop().getAnimations().length > 0, true);
     await until(() => document.activeElement && document.activeElement.classList.contains('cb-rw-preset'));
     check('Reword… opens a popover: the presets, a box to say how, Cancel and Reword', [$$('.cb-rw-preset', pop()).map(words), !!$('textarea', pop()), $$('.cb-cm-foot button', pop()).map(words)],
       [['Shorter', 'Softer', 'More direct', 'As a question', 'In my voice (plain, no AI tone)'], true, ['Cancel', 'Reword']]);
     check('the keyboard on its first preset', words(document.activeElement), 'Shorter');
     key('Escape');
     check('Esc closes it, the keyboard back on Reword…', [!!pop(), words(document.activeElement)], [false, 'Reword…']);
+    check('Z7-26: and it goes as a menu does: a fading copy, no popover left to find', [...document.querySelectorAll('.mo-copy')].map(e => [e.classList.contains('cb-rw-pop'), !!e.querySelector('.cb-rw-preset')]), [[false, true]]);
+    CB.motion.reduced(null);
 
     REWORDS.push('wait');
     press('r1', 'reword');
@@ -75,12 +80,23 @@
     REWORDS.push({ status: 502, error: 'the comment could not be reworded: claude failed: API Error: 529 overloaded' });
     press('r2', 'reword');
     await until(() => !!pop());
+    const popBox = pop().getBoundingClientRect(), cardBox = card('r2').getBoundingClientRect();
+    check('Z7-05: the popover opens clear of the card, so the words it rewords stay readable',
+      popBox.top >= cardBox.bottom - 0.5 || popBox.bottom <= cardBox.top + 0.5, true);
     $('.cb-rw-preset[data-p="direct"]', pop()).click();
-    await until(() => !!$('.cb-rw-failed', card('r2')));
-    check('a failure stays on the card, in Claude\'s words, with Dismiss', words($('.cb-rw-failed', card('r2'))),
-      'the comment could not be reworded: claude failed: API Error: 529 overloaded Dismiss');
-    press('r2', 'reword-discard');
-    check('Dismiss clears it', !!$('.cb-rw', card('r2')), false);
+    await until(() => FAILS.length === 1);
+    const failed = FAILS[0];
+    check('Z7-06: a failure is an error toast in sentence case with Try again, and nothing inline on the card',
+      [failed.m, failed.tone, failed.actions.map(a => a.label), !!$('.cb-rw', card('r2'))],
+      ['The comment could not be reworded: Claude failed: API Error: 529 overloaded', 'error', ['Try again'], false]);
+    const asks = () => CALLS.filter(x => x.path === 'reviews/comments/reword').map(x => x.body.instruction), before = asks().length;
+    REWORDS.push({ status: 502, error: 'claude ended without an answer' });
+    failed.actions[0].run();
+    await until(() => FAILS.length === 2);
+    check('Try again asks again with the same preset; its failure is a toast again, Claude named as Claude',
+      [asks().length - before, asks()[before] === asks()[before - 1], FAILS[1].m, !!$('.cb-rw', card('r2'))], [1, true, 'Claude ended without an answer', false]);
+    FAILS[1].close();
+    await sleep(0);
   }
 
   async function staged() {
@@ -88,11 +104,11 @@
     REWORDS.push('wait');
     press('u1', 'reword');
     await until(() => !!pop());
-    const ta = $('textarea', pop());
+    const ta = $('textarea', pop()), sentBefore = rewordCalls().length;
     ta.value = 'name the function';
     ta.focus();
     key('Enter');
-    await until(() => rewordCalls().length === 4);
+    await until(() => rewordCalls().length === sentBefore + 1);
     check('Enter sends the words typed', rewordCalls().at(-1).body.instruction, 'name the function');
     SHOWN.delete('u1');
     drawThread();
@@ -141,6 +157,7 @@
     check('Accept All is the action now', [$('[data-rw="accept"]', m).disabled, $('[data-rw="accept"]', m).classList.contains('primary')], [false, true]);
     $('[data-rw="accept"]', m).click();
     await until(() => !$$('.rw-st', m).length);
+    check('the keyboard stays in the dialog when Accept All turns off', [m.contains(document.activeElement), !!document.activeElement.disabled], [true, false]);
     check('Accept All saves them', [REVIEW.comments.filter(c => c.author).map(c => c.body), words($('.rs-out', m))],
       [['This retries with no cap.', 'Name it `retryAll`.'], 'Saved 2 reworded drafts.']);
 
@@ -150,11 +167,14 @@
     $('[data-rw="go"]', m).click();
     await until(() => $$('.rw-st[data-st="running"]', m).length === 2);
     const running = rewordCalls().slice(-2);
+    $('[data-rw="discard"]', m).focus();
     $('[data-rw="discard"]', m).click();
     await until(() => !$$('.rw-st', m).length);
+    check('the keyboard stays in the dialog when Discard All turns off', [$('[data-rw="discard"]', m).disabled, m.contains(document.activeElement), !!document.activeElement.disabled], [true, true, false]);
     check('Discard All cancels those running', [running.map(c => c.signal.aborted), CB.reviews.rewordCount(WS)], [[true, true], 2]);
     WAITING.length = 0;
     key('Escape');
+    await until(() => !$('.modal.rv-reword'), 3000);
     check('Esc closes it', [!!$('.modal.rv-reword'), $('#modalBack').classList.contains('hidden')], [false, true]);
   }
 

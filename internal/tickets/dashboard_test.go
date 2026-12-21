@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +66,7 @@ func findTicket(ts []*board.DashTicket, key string) *board.DashTicket {
 }
 
 func TestDashboardSessions(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	got := e.Build(dashDays)
 	want := []string{
@@ -108,6 +111,7 @@ func TestDashboardSessions(t *testing.T) {
 }
 
 func TestDashboardTickets(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	got := e.Build(dashDays)
 	var keys []string
@@ -179,6 +183,7 @@ func TestDashboardTickets(t *testing.T) {
 }
 
 func TestDashboardSourcesAndSecrets(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	got := e.Build(dashDays)
 	want := []dashSpace{{Key: "DEMO-1", Path: e.ws("DEMO-1"), ProjectID: "demo-1"}, {Key: "DEMO-3", Path: e.ws("DEMO-3")}}
@@ -212,6 +217,7 @@ func TestDashboardSourcesAndSecrets(t *testing.T) {
 // A dead pane whose transcript a live process (say, a resume in another terminal) has open keeps its
 // own id, so ids stay unique.
 func TestDashboardDeadPaneOfALiveTranscript(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	pid, start := testkit.StartSleeper(t)
 	ledger.WriteProc(t, e.sessions, pid, ledger.ClaudeProc{PID: pid, SessionID: testkit.SidE, ProcStart: start, Kind: "interactive", Status: terminal.ClaudeIdle})
@@ -236,6 +242,7 @@ func TestDashboardDeadPaneOfALiveTranscript(t *testing.T) {
 // The dashboard shows what the terminals run, transcripts and workspaces, so it exists only where the
 // terminals do: on loopback, or with allow_remote_terminals.
 func TestRegisterDashboard_OnlyWhereTerminalsAre(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		listen string
 		allow  bool
@@ -261,6 +268,7 @@ func TestRegisterDashboard_OnlyWhereTerminalsAre(t *testing.T) {
 // Resume is offered only for a conversation that exists: a claude quit before its first prompt left
 // no transcript, and `claude --resume` of it fails.
 func TestDashboardResumeNeedsATranscript(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	e.transcript(t, "ended.jsonl", testkit.SidA, testkit.DashNow.Add(-time.Hour))
 	exit0 := 0
@@ -283,6 +291,7 @@ func TestDashboardResumeNeedsATranscript(t *testing.T) {
 // claude --resume finds the conversation: the board can tell it lives outside its ticket's
 // workspace and offer Move. A dead pane that still names its path keeps that.
 func TestDashboardDeadPaneTakesTheTranscriptsDirectory(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	e.transcript(t, "conversation.jsonl", testkit.SidA, testkit.DashNow.Add(-time.Hour))
 	exit0 := 0
@@ -300,6 +309,7 @@ func TestDashboardDeadPaneTakesTheTranscriptsDirectory(t *testing.T) {
 // A claude that has not registered 20 s after it started is stopped at a prompt of its own, such as
 // the folder trust dialog, so it waits for the user.
 func TestDashboardClaudeStuckBeforeRegistering(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	sec := func(d time.Duration) int64 { return testkit.DashNow.Add(-d).Unix() }
 	e.panes = []board.TmuxPane{
@@ -334,6 +344,7 @@ func TestDashboardClaudeStuckBeforeRegistering(t *testing.T) {
 // its turn running, a question asked, or workflows left running, for a fresh entry, and for one
 // joined to a pane by its conversation's tag alone.
 func TestDashboardStaleRegistry(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	ms := func(d time.Duration) int64 { return testkit.DashNow.Add(-d).UnixMilli() }
 	type live struct {
@@ -416,6 +427,7 @@ func TestDashboardStaleRegistry(t *testing.T) {
 // The dashboard retags a Claude pane whose claude moved to another conversation, calling tmux only
 // then, and only for the pane's own process: a claude started inside the pane is another one.
 func TestDashboardRetagsMovedConversations(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	var calls []string
 	e.d.retag = func(session, id string) error { calls = append(calls, session+" "+id); return nil }
@@ -458,6 +470,7 @@ func TestDashboardRetagsMovedConversations(t *testing.T) {
 // The stand-in for a ticket the ledger does not have yet says "starting" only while its session can
 // still get the ticket's workflow going.
 func TestDashboardPlaceholderTicketStatus(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	if n9 := findTicket(e.Build(dashDays).Tickets, "NEW-9"); n9 == nil || n9.Status != "starting" {
 		t.Fatalf("NEW-9 while its session launches: %+v", n9)
@@ -477,6 +490,7 @@ func TestDashboardPlaceholderTicketStatus(t *testing.T) {
 // A review space's session is the review board's: no ticket stands in for the space's folder, which
 // sessions started there before were tagged with, and the session carries the space's kind.
 func TestDashboardAskspaceSessionsHaveNoTicket(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.ws("review-abc-12"), spacespkg.AskspaceMarker), testkit.RvSpaceMarker)
 	e.panes = append(e.panes, board.TmuxPane{Socket: "cbt-test", Session: "review-abc-12-1", PaneID: "%10", Kind: "claude", Role: "adhoc",
@@ -500,6 +514,7 @@ func TestDashboardAskspaceSessionsHaveNoTicket(t *testing.T) {
 }
 
 func TestDashboardHandler(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t).profiled(t)
 	e.Srv.Cfg.TmuxSocket = fmt.Sprintf("cbt-names-dash-%d-%d", os.Getpid(), time.Now().UnixNano()) // no server runs there
 	e.Srv.Cfg.Listen = "127.0.0.1:7878"
@@ -544,9 +559,93 @@ func TestDashboardHandler(t *testing.T) {
 	}
 }
 
+// GET /api/dashboard sends a ticket's live sessions once, at the top, the ticket naming each by its
+// id, and the ledger's exited ones (in no top-level row) whole; a reader of the JSON gets each ticket
+// its sessions back, the listed ones the very top-level ones (perf r36).
+func TestDashboardTicketSessionsByID(t *testing.T) {
+	t.Parallel()
+	e := DemoEnv(t)
+	body, err := json.Marshal(e.Build(dashDays))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Tickets []struct {
+			Key      string            `json:"key"`
+			Sessions []json.RawMessage `json:"sessions"`
+		} `json:"tickets"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		t.Fatal(err)
+	}
+	sent := map[string][]string{} // an id as sent, a whole session as {id}
+	for _, tk := range wire.Tickets {
+		for _, raw := range tk.Sessions {
+			var id string
+			if json.Unmarshal(raw, &id) != nil {
+				var whole struct{ ID string }
+				if err := json.Unmarshal(raw, &whole); err != nil {
+					t.Fatal(err)
+				}
+				id = "{" + whole.ID + "}"
+			}
+			sent[tk.Key] = append(sent[tk.Key], id)
+		}
+	}
+	want := map[string][]string{
+		"DEMO-1": {testkit.SidB, "tmux:demo-1-codex-1", testkit.SidA, "tmux:demo-1-sh-1", "{" + testkit.SidG + "}", "{" + sidJ + "}"},
+		"NEW-9":  {testkit.SidF},
+		"DEMO-3": {testkit.SidE},
+		"DEMO-2": {"{" + testkit.SidK + "}"},
+	}
+	if !maps.EqualFunc(sent, want, slices.Equal) {
+		t.Errorf("ticket sessions as sent = %v, want %v", sent, want)
+	}
+
+	var got DashPayload
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range got.Tickets {
+		gotIDs, wantIDs := dashSessionIDs(tk.Sessions), []string{}
+		for _, id := range want[tk.Key] {
+			wantIDs = append(wantIDs, strings.Trim(id, "{}"))
+		}
+		if !slices.Equal(gotIDs, wantIDs) || slices.ContainsFunc(tk.Sessions, func(s *board.DashSession) bool { return s.State == "" }) {
+			t.Errorf("%s read back: sessions %v, want %v, each with its state", tk.Key, gotIDs, wantIDs)
+		}
+	}
+	demo1 := findTicket(got.Tickets, "DEMO-1")
+	if demo1 == nil || demo1.Sessions[0] != findSession(got.Sessions, testkit.SidB) {
+		t.Errorf("DEMO-1's first session read back is not the top-level %s", testkit.SidB)
+	}
+}
+
+// GET /api/dashboard says how long each part of its build took (Server-Timing), in order, so that the
+// switch-timing recorder can say where a slow build went (perf r35).
+func TestDashboardServerTiming(t *testing.T) {
+	t.Parallel()
+	e := DemoEnv(t)
+	rec := httptest.NewRecorder()
+	e.d.handle(rec, httptest.NewRequest("GET", "/api/dashboard", nil))
+	got := rec.Header().Get("Server-Timing")
+	var names []string
+	for part := range strings.SplitSeq(got, ", ") {
+		name, dur, ok := strings.Cut(part, ";dur=")
+		if _, err := strconv.ParseFloat(dur, 64); !ok || err != nil {
+			t.Errorf("part %q of %q has no duration", part, got)
+		}
+		names = append(names, name)
+	}
+	if want := []string{"lock", "ledger", "spaces", "procs", "panes", "sessions", "devenv", "tickets", "extras"}; !slices.Equal(names, want) {
+		t.Errorf("Server-Timing parts = %v, want %v", names, want)
+	}
+}
+
 // Builds share the caches under the lock; responses are written after it, from values no later build
 // changes (go test -race checks).
 func TestDashboardConcurrentRequests(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	done := make(chan int)
 	for range 8 {
@@ -564,8 +663,12 @@ func TestDashboardConcurrentRequests(t *testing.T) {
 }
 
 func TestClaudeState(t *testing.T) {
+	t.Parallel()
 	turn := func(turn, tool string, workflows, agents int) *board.TranscriptInfo {
 		return &board.TranscriptInfo{Turn: turn, PendingTool: tool, PendingWorkflows: workflows, PendingAgents: agents}
+	}
+	team := func(turn string, teammates, agents int) *board.TranscriptInfo {
+		return &board.TranscriptInfo{Turn: turn, PendingTeammates: teammates, PendingAgents: agents}
 	}
 	for _, tc := range []struct {
 		status, waitingFor string
@@ -579,6 +682,14 @@ func TestClaudeState(t *testing.T) {
 		{terminal.ClaudeIdle, "", turn(transcriptpkg.TurnInterrupted, "", 0, 0), false, keyspkg.DashIdle, "interrupted"},
 		{terminal.ClaudeIdle, "", turn(transcriptpkg.TurnEnded, "", 0, 0), false, keyspkg.DashIdle, "your turn"},
 		{terminal.ClaudeIdle, "", nil, false, keyspkg.DashIdle, "your turn"},
+		// a lead whose turn ended while its teammates (in process: the registry does not count them) work
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 3, 0), false, keyspkg.DashWorking, "3 teammates"},
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 1, 2), false, keyspkg.DashWorking, "1 teammate, 2 agents"},
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 0, 1), false, keyspkg.DashWorking, "background: 1 agent"},
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnInterrupted, 2, 0), false, keyspkg.DashIdle, "interrupted"},
+		{terminal.ClaudeWaiting, "permission prompt", team(transcriptpkg.TurnEnded, 2, 0), false, keyspkg.DashWaiting, "permission prompt"},
+		{terminal.ClaudeBusy, "", team(transcriptpkg.TurnEnded, 2, 0), true, keyspkg.DashWorking, "2 teammates"},
+		{terminal.ClaudeBusy, "", team(transcriptpkg.TurnTool, 2, 0), false, keyspkg.DashWorking, "running a tool"},
 		{terminal.ClaudeBusy, "", nil, false, keyspkg.DashWorking, ""},
 		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 2, 0), true, keyspkg.DashWorking, "background: 2 workflows"},
 		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 1, 1), false, keyspkg.DashWorking, "background: 1 workflow, 1 agent"},
@@ -597,6 +708,7 @@ func TestClaudeState(t *testing.T) {
 }
 
 func TestPaneState(t *testing.T) {
+	t.Parallel()
 	now := testkit.DashNow
 	code, signal := 2, 9
 	fresh, stuck, old := now.Add(-launchWait), now.Add(-launchWait-time.Second), now.Add(-time.Hour)
@@ -618,6 +730,7 @@ func TestPaneState(t *testing.T) {
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnAsking, PendingTool: "AskUserQuestion"}, fresh, keyspkg.DashWaiting, "input needed"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded}, fresh, keyspkg.DashIdle, "your turn"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingAgents: 2}, fresh, keyspkg.DashWorking, "background: 2 agents"},
+		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingTeammates: 2, PendingWorkflows: 1}, fresh, keyspkg.DashWorking, "2 teammates, 1 workflow"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnTool, PendingTool: "Bash"}, fresh, keyspkg.DashWorking, "running Bash"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnTool, PendingTool: "Bash"}, stuck, keyspkg.DashWaiting, "check the terminal"}, // resumed, at the trust dialog
 		{board.TmuxPane{Kind: "codex", Activity: now.Add(-time.Second).Unix()}, nil, old, keyspkg.DashWorking, "output"},
@@ -633,6 +746,7 @@ func TestPaneState(t *testing.T) {
 }
 
 func TestTicketOf(t *testing.T) {
+	t.Parallel()
 	b := &DashBuild{SpacesDir: "/ws", Known: map[string]bool{"DEMO-1": true, "PROJ-1003": true},
 		ledgerKeys: map[string]string{"s1": "DEMO-1"}}
 	for _, tc := range []struct {
@@ -657,6 +771,7 @@ func TestTicketOf(t *testing.T) {
 }
 
 func TestParseTmuxPanes(t *testing.T) {
+	t.Parallel()
 	line := func(vals map[string]string) string {
 		parts := make([]string, len(terminal.TmuxPaneFields))
 		for i, f := range terminal.TmuxPaneFields {
@@ -749,6 +864,7 @@ func TestListTmuxPanes(t *testing.T) {
 }
 
 func TestAttachHint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ socket, session, want string }{
 		{"workbench", "PROJ-1003-claude", "tmux -L workbench attach -t =PROJ-1003-claude"},
 		{"my socket", "it's", `tmux -L 'my socket' attach -t '=it'\''s'`},
@@ -770,6 +886,7 @@ func dashSessionIDs(ss []*board.DashSession) []string {
 // awaiting-review has a board column of its own, and a payload without the ticket routes has no
 // To Do lane.
 func TestDashboardAwaitingReview(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.tickets, "DEMO-7.json"), `{"key": "DEMO-7", "status": "awaiting-review", "updated": "2026-10-15T11:00:00Z"}`)
 	got := e.Build(dashDays)
@@ -785,6 +902,7 @@ func TestDashboardAwaitingReview(t *testing.T) {
 // ticket waiting for the lock has its place in the queue while its waiter polls, and none once that
 // stopped, as the payload's queue says.
 func TestDashboardDevEnvQueue(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t).profiled(t)
 	at := func(d time.Duration) string { return timex.RFC3339(testkit.DashNow.Add(d)) }
 	testkit.WriteFile(t, filepath.Join(e.tickets, "dev.lock"), fmt.Sprintf(`{"ticket":"DEMO-2","reason":"deploy + test","since":%q,"expires":%q,"granted":true}`,
@@ -814,6 +932,7 @@ func TestDashboardDevEnvQueue(t *testing.T) {
 // A ticket the user parked in the queue has no place there, whatever its waiter's polls, and its card
 // says since when it is parked; the waiters behind it are numbered as though it were not there.
 func TestDashboardDevEnvQueueParked(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t).profiled(t)
 	at := func(d time.Duration) string { return timex.RFC3339(testkit.DashNow.Add(d)) }
 	testkit.WriteFile(t, filepath.Join(e.tickets, "dev.lock"), fmt.Sprintf(`{"ticket":"DEMO-2","reason":"deploy + test","since":%q,"expires":%q}`, at(-time.Minute), at(time.Hour)))
@@ -838,6 +957,7 @@ func TestDashboardDevEnvQueueParked(t *testing.T) {
 // terminals has that one, and that one before a side claude of the ticket waiting in the terminals once
 // the ledger registered it to the ticket; one with none left is gone, since its last claude ended.
 func TestDashboardDevEnvHolder(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	at := func(d time.Duration) string { return timex.RFC3339(testkit.DashNow.Add(d)) }
 	lock := func(key string) {
@@ -876,6 +996,7 @@ func TestDashboardDevEnvHolder(t *testing.T) {
 // the CLI tells them: registered to it, or working in its space; its place is numbered among the
 // live waiters, passed over or not.
 func TestDashboardDevEnvQueueKeptBySession(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t).profiled(t)
 	at := func(d time.Duration) string { return timex.RFC3339(testkit.DashNow.Add(d)) }
 	registered, start := testkit.StartSleeper(t)
@@ -898,6 +1019,7 @@ func TestDashboardDevEnvQueueKeptBySession(t *testing.T) {
 // A finished ticket without a completed date is listed whatever the window, as `ticket board` lists
 // it, and counts in no doneOlder.
 func TestDashboardFinishedWithoutCompleted(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.tickets, "DEMO-8.json"), `{"key": "DEMO-8", "status": "merged", "completed": null, "updated": "2026-01-15T11:00:00Z"}`)
 	testkit.WriteFile(t, filepath.Join(e.tickets, "DEMO-9.json"), `{"key": "DEMO-9", "status": "done", "updated": "2026-01-15T11:00:00Z"}`)
@@ -917,6 +1039,7 @@ func TestDashboardFinishedWithoutCompleted(t *testing.T) {
 // An nt- ticket is marked noTicket and has no Jira link or Jira state, even where its ledger entry
 // says otherwise; so is the stand-in for one whose session Workbench launched.
 func TestDashboardNoTicket(t *testing.T) {
+	t.Parallel()
 	e := newDashEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.tickets, "nt-fix-login.json"), `{"key": "nt-fix-login", "title": "Fix the login redirect", "status": "parked",
 		"jira": "notes/nt-fix-login-brief.md", "updated": "2026-10-15T09:00:00Z"}`)
@@ -945,6 +1068,22 @@ func TestDashboardNoTicket(t *testing.T) {
 	}
 }
 
+// A ticket whose agent never ran sends "sessions":[], not null: the page reads an empty list as
+// never run, and null as a session that stopped.
+func TestDashboardTicketWithoutSessions(t *testing.T) {
+	t.Parallel()
+	e := newDashEnv(t)
+	testkit.WriteFile(t, filepath.Join(e.tickets, "DEMO-7.json"), `{"key": "DEMO-7", "status": "research", "updated": "2026-10-15T09:00:00Z"}`)
+	testkit.WriteFile(t, filepath.Join(e.tickets, "DEMO-6.json"), `{"key": "DEMO-6", "status": "research", "updated": "2026-10-15T09:00:00Z", "sessions": {}}`)
+	tickets := e.Build(dashDays).Tickets
+	for _, key := range []string{"DEMO-7", "DEMO-6"} {
+		data, err := json.Marshal(findTicket(tickets, key))
+		if err != nil || !strings.Contains(string(data), `"sessions":[]`) {
+			t.Errorf("%s: JSON %s, %v", key, data, err)
+		}
+	}
+}
+
 // untrackedKeys is the keys of the untracked work, in its order.
 func untrackedKeys(u *untrackedWork) []string {
 	var keys []string
@@ -960,6 +1099,7 @@ func untrackedKeys(u *untrackedWork) []string {
 // one in the workflow's merged status, Ready to Ship; a lane that failed to fetch again gives the last
 // good issues it kept. Without a merged status, an issue in any status Jira has in progress is one.
 func TestUntrackedOf(t *testing.T) {
+	t.Parallel()
 	w := configpkg.ExampleWorkflow(t)
 	if u := untrackedIn(nil, nil, w); u != nil {
 		t.Errorf("before the first fetch: %+v", u)
@@ -997,6 +1137,7 @@ func TestUntrackedOf(t *testing.T) {
 // A merged ticket whose issue Jira has in the workflow's staged status is in the staged column; with no
 // staged status there is no such column.
 func TestDashboardStagingColumn(t *testing.T) {
+	t.Parallel()
 	w := configpkg.ExampleWorkflow(t)
 	staged := &ledger.JiraSync{Status: "Released", Category: "indeterminate"}
 	for _, tc := range []struct {
@@ -1023,6 +1164,7 @@ func TestDashboardStagingColumn(t *testing.T) {
 
 // Without a dev env the dashboard reads none of its files: no lock, queue or deploy.
 func TestDashboardWithoutADevEnv(t *testing.T) {
+	t.Parallel()
 	e := DemoEnv(t)
 	e.Srv.Cfg.DevEnv = &configpkg.DevEnvConfig{}
 	got := e.Build(dashDays)
@@ -1032,6 +1174,7 @@ func TestDashboardWithoutADevEnv(t *testing.T) {
 }
 
 func TestSandboxOf(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		in   *ledger.LedgerSandbox

@@ -64,7 +64,7 @@ function mdIsAttachment(src) {
 }
 
 // renderMarkdownDoc renders a Markdown document to HTML. opts.highlight(code, lang) returns the HTML
-// for a fenced code block with a language; mermaid blocks are left as source for the diagram renderer.
+// for a fenced code block with a language; mermaid and flow blocks are left as source for the diagram renderers (renderMermaid, CB.explainer.flows).
 // opts.lines renders with lines: each block's data-end (its last line, trailing blank ones included
 // for a list), a list item's and a table row's data-line and data-end, fenced code marked data-fence
 // and its text after a line break (which the parser drops, so code opening on a blank line keeps it),
@@ -267,6 +267,7 @@ function mdRenderBlocks(nodes, ctx, tight) {
         break;
       case 'code':
         if (b.lang === 'mermaid') out += `<div class="mermaid-block"${dl}${fence}><pre class="mermaid-src">${lead}${mdEsc(b.text)}</pre></div>\n`;
+        else if (b.lang === 'flow') out += `<div class="flow-block"${dl}${fence}><pre class="flow-src">${lead}${mdEsc(b.text)}</pre></div>\n`;
         else if (b.lang && ctx.highlight) out += `<pre${dl}${fence} data-lang="${mdEsc(b.lang)}">${lead}${ctx.highlight(b.text, b.lang)}</pre>\n`;
         else out += `<pre${dl}${fence}${b.lang ? ` data-lang="${mdEsc(b.lang)}"` : ''}>${lead}${mdEsc(b.text)}</pre>\n`;
         break;
@@ -333,11 +334,11 @@ function mdInlineHold(s, ctx, hold) {
   // of its own; its code spans, held already, stay held.
   const inner = txt => mdInlineHeld(txt, { ...ctx, inLink: true }, hold);
   // img renders an image; one of the attachments folder loads from Workbench, lazily, in a link
-  // that opens it full size.
+  // that opens it full size (attach.js shows it in the lightbox) and is titled by its file's name.
   const img = (src, title, alt) => {
     const url = mdAttachmentURL(src), at = { src: url || src, alt: alt.replace(/\0\d+\0/g, '') };
     const tag = `<img src="${mdEsc(at.src)}" alt="${mdEsc(at.alt)}"${title ? ` title="${mdEsc(title)}"` : ''}${url ? ' loading="lazy" class="md-attach"' : ''}>`;
-    return !url || ctx.inLink ? tag : `<a href="${mdEsc(url)}" class="md-attach" title="${mdEsc(src)}">${tag}</a>`;
+    return !url || ctx.inLink ? tag : `<a href="${mdEsc(url)}" class="md-attach" title="${mdEsc(src.split('/').pop())}">${tag}</a>`;
   };
   return s
     // Code spans
@@ -372,7 +373,8 @@ const MD_DROP = new Set('SCRIPT STYLE IFRAME FRAME FRAMESET OBJECT EMBED APPLET 
 const MD_ATTRS = new Set(['title', 'align', 'class', 'dir', 'lang', 'data-line', 'data-end', 'data-fence', 'data-lang', 'data-anchor', 'href', 'src', 'alt', 'width', 'height', 'colspan', 'rowspan', 'start', 'open', 'checked', 'disabled', 'type', 'valign', 'loading']);
 
 // sanitizeMarkdownHTML parses html into an inert fragment and strips everything that could run
-// script or restyle the page: only allowlisted tags and attributes survive, URLs must be safe.
+// script or restyle the page: only allowlisted tags and attributes survive, URLs must be safe. A
+// heading reads one level down (aria-level), so the page's own name stays its only level-1 heading.
 function sanitizeMarkdownHTML(html) {
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
@@ -388,6 +390,7 @@ function sanitizeMarkdownHTML(html) {
         const v = a.value.replace(/[\0-\x20]/g, '').toLowerCase();
         if ((name === 'href' || name === 'src') && /^(javascript|vbscript|data):/.test(v) && !(name === 'src' && v.startsWith('data:image/'))) el.removeAttribute(a.name);
       }
+      if (/^H[1-6]$/.test(el.tagName)) el.setAttribute('aria-level', +el.tagName[1] + 1);
       if (el.tagName === 'INPUT') {
         if ((el.getAttribute('type') || '').toLowerCase() !== 'checkbox') { el.remove(); continue; }
         el.setAttribute('disabled', '');
@@ -399,7 +402,7 @@ function sanitizeMarkdownHTML(html) {
 }
 
 // MD_OWN_CLASSES are the classes renderMarkdownDoc gives its own elements, by tag.
-const MD_OWN_CLASSES = { UL: ['tasks'], OL: ['tasks'], LI: ['task'], DIV: ['mermaid-block'], PRE: ['mermaid-src'], A: ['md-attach'], IMG: ['md-attach'] };
+const MD_OWN_CLASSES = { UL: ['tasks'], OL: ['tasks'], LI: ['task'], DIV: ['mermaid-block', 'flow-block'], PRE: ['mermaid-src', 'flow-src'], A: ['md-attach'], IMG: ['md-attach'] };
 
 // dropForeignClasses strips the classes raw HTML gave the elements of a sanitized fragment, keeping
 // only those renderMarkdownDoc gives its own, so that a document cannot borrow the app's styles (a

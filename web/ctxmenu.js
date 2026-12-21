@@ -1,11 +1,18 @@
 'use strict';
-// ctxmenu.js: CB.menu, the workbench's context menus. A menu opens at the pointer (or below an
-// anchor), with submenus, keyboard navigation and type-ahead, and never takes the focus: the editor
-// keeps its caret, selection and clipboard target while the menu shows, and the menu reads keys
-// through a window listener that runs before app.js's. An item is {label, html, kbd, sub, icon,
-// checked, disabled, hidden, action, items} or '-' ('sep' too); items may be an array or a function
-// returning one (or a promise of one), read when the submenu opens. The placement and list helpers
-// (menuutil) are pure and tested in node; the menu reuses app.css's .menu/.mi look.
+// ctxmenu.js: CB.menu, the workbench's one menu component: every menu and context menu is drawn
+// here, in one row layout (docs/frontend.md › Menus). A menu opens at the pointer (or by an anchor),
+// with submenus, keyboard navigation and type-ahead. A menu button's menu takes the keyboard and names
+// its highlighted row (aria-activedescendant), its button marked expanded (aria-haspopup,
+// aria-expanded, aria-controls), and gives the keyboard back as it closes; a menu over an editor, a
+// field or a terminal never takes it: the editor keeps its caret, selection and clipboard target while
+// the menu shows. The menu reads keys through a window listener that runs before app.js's. An item is {label, desc, icon, kbd, hint, checked,
+// disabled, hidden, action, items, title, mid (its id in a list the user orders)} or '-' ('sep'
+// too); items may be an array or a function returning one (or a promise of one), read when the
+// submenu opens. A row is its icon, its label with its description on a dim second line, a hint
+// (a count) and the shortcut at its right end, and a chevron when it opens a submenu. app.js's
+// showMenu(anchor, items) is CB.menu.show: the same menu in #menu, for items given as html (their
+// check, label, sub text and key are read into the row's parts, menuutil.htmlRow). The placement
+// and list helpers (menuutil) are pure and tested in node.
 
 const menuutil = (() => {
   // place puts a w×h menu at the pointer (x, y) in a vw×vh viewport: right of and below the pointer,
@@ -32,7 +39,99 @@ const menuutil = (() => {
     return { left: Math.round(Math.max(margin, Math.min(r.left, vw - margin - w))), top: Math.round(top) };
   }
 
-  const isSep = it => it === '-' || it === 'sep';
+  // placeAnchored puts a w×h menu by an anchor box r in a vw×vh viewport and caps its height, so it
+  // never runs past the window: below the anchor, or above it when it does not fit below and above
+  // has more room; maxHeight is the room on the side it opens on (the menu scrolls inside it).
+  function placeAnchored(r, w, h, vw, vh, { margin = 8, gap = 4, least = 96 } = {}) {
+    const below = vh - margin - (r.bottom + gap), above = r.top - gap - margin;
+    const up = h > below && above > below;
+    const maxHeight = Math.max(least, Math.floor(up ? above : below));
+    const shown = Math.min(h, maxHeight);
+    const top = up ? Math.max(margin, r.top - gap - shown) : Math.max(margin, Math.min(r.bottom + gap, vh - margin - shown));
+    return { left: Math.round(Math.max(margin, Math.min(r.left, vw - margin - w))), top: Math.round(top), maxHeight, up };
+  }
+
+  const isSep = it => it === '-' || it === 'sep' || !!(it && it.sep);
+
+  // labelOf is a menu item's label, whichever shape it has: {label}, or app.js's {html} whose first
+  // plain span is the label (its check, twisty and sub text are not).
+  function labelOf(it) {
+    if (!it || isSep(it)) return '';
+    if (it.label != null) return String(it.label).trim();
+    const html = String(it.html || '').replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<span class="(?:mcheck|msub|tw|mindent)[^"]*"[^>]*>[\s\S]*?<\/span>/g, '');
+    return html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  }
+
+  // WORKSPACE_MENU says where each item of a workspace's ⋯ menu goes, by its label, first match
+  // wins: a top group (open, life, group), a submenu named for what it holds, or dropped: as a
+  // repeat of another item (same: the label it repeats; it stays when that one is absent), or always
+  // (Open Workspace: the menu is the workspace's own, and the rail's menu leads with Open; Resume:
+  // a stopped workspace's chip is where its agent is resumed, the one orange action).
+  const WORKSPACE_MENU = [
+    { re: /^Open Workspace\b/i, drop: true },
+    { re: /^Details…/i, drop: true, same: /^(Session|Ticket) details\b/i },
+    { re: /^Session details\b/i, drop: true, same: /^Ticket details\b/i },
+    { re: /^Attach$/i, drop: true, same: /^Attach terminal\b/i },
+    { re: /^Resume\b/i, drop: true },
+    { re: /^Open$/i, top: 'open' },
+    { re: /^(Session|Ticket) details\b/i, top: 'open' },
+    { re: /^Start Session/i, top: 'open', unlessSession: true, unlessChip: true },
+    { re: /^(Park|Unpark|Archive)\b/i, top: 'life' },
+    { re: /^(Close|Show in the rail)$/i, top: 'life' },
+    { re: /^Clean up\b/i, top: 'life' },
+    { re: /^(Add to|Move to|Remove from) Group\b|^Remove from /i, top: 'group' },
+    { re: /^Move (up|down)$/i, top: 'group' },
+    { re: /^(Pull in latest|Rebase\b|Break Up Changes|Stacks…)/i, sub: 'Git' },
+    { re: /^(Attach\b|Remote Control)/i, sub: 'Agent session' },
+    { re: /^(Move to$|Back to |Open in Jira|Copy ticket|Copy link|Review$|Review hand-off|Run Reviewer|Commit & Open|Walkthrough)/i, sub: 'Ticket' },
+  ];
+  const SUB_ORDER = ['Ticket', 'Git', 'Agent session'];
+
+  // tidyWorkspace turns a workspace menu's flat items into a short one grouped by what the user is
+  // after: this ticket (its details, then Ticket ›, Git › and Agent session ›, each named for what
+  // it holds), the workspace's life (park, close, clean up), then its place in the rail with what
+  // no rule names. There is no catch-all submenu. Repeats are dropped, "Start Session…" too for a
+  // workspace whose session runs or whose header chip offers it beside the menu (chip), and a submenu that would hold one item gives it back to its
+  // group. Items keep their own shape; a submenu is {label, submenu: items}.
+  function tidyWorkspace(items, { session = false, chip = false, primary = '' } = {}) {
+    // primary is the label of the header chip's own action: the row that repeats it is left out
+    const offered = String(primary || '').trim().toLowerCase();
+    const flat = [];
+    for (const it of items || []) {
+      if (!it || isSep(it)) continue;
+      if (Array.isArray(it.submenu) && /^Ticket$/i.test(labelOf(it))) flat.push(...it.submenu.filter(x => x && !isSep(x)));
+      else flat.push(it);
+    }
+    const labels = flat.map(labelOf);
+    const tops = { open: [], life: [], group: [], other: [] }, subs = Object.fromEntries(SUB_ORDER.map(g => [g, []]));
+    const seen = new Set();
+    flat.forEach((it, i) => {
+      const label = labels[i], rule = WORKSPACE_MENU.find(r => r.re.test(label));
+      if (!label || seen.has(label.toLowerCase())) return;
+      if (rule && rule.drop && (!rule.same || labels.some((l, j) => j !== i && rule.same.test(l)))) return;
+      if (rule && ((rule.unlessSession && session) || (rule.unlessChip && chip))) return;
+      if (offered && label.toLowerCase() === offered) return;
+      seen.add(label.toLowerCase());
+      if (rule && rule.top) tops[rule.top].push(it);
+      else if (rule && rule.sub) subs[rule.sub].push(it);
+      else if (rule && rule.drop) tops.open.push(it);
+      else tops.other.push(it);
+    });
+    const out = [];
+    const group = list => { if (list.length) { if (out.length) out.push('sep'); out.push(...list); } };
+    group([...tops.open, ...SUB_ORDER.flatMap(g => (subs[g].length > 1 ? [{ label: g, submenu: subs[g] }] : subs[g]))]);
+    group(tops.life);
+    group([...tops.group, ...tops.other]);
+    return out;
+  }
+
+  // gutter says which leading columns a menu keeps, from its rows ({check, icon}): the check column
+  // when a row can be checked, the icon column when at least two rows have an icon. A menu with
+  // neither starts every row's text at its padding, and draws no lone icon.
+  function gutter(rows) {
+    const list = (rows || []).filter(r => r && !isSep(r));
+    return { checks: list.some(r => r.check), icons: list.filter(r => r.icon).length >= 2 };
+  }
 
   // visible drops hidden and empty items and the separators that would lead, trail or double up.
   function visible(items) {
@@ -74,7 +173,7 @@ const menuutil = (() => {
     return -1;
   }
 
-  return { place, placeSub, placeBelow, visible, step, edge, typeahead, isSep };
+  return { place, placeSub, placeBelow, placeAnchored, visible, step, edge, typeahead, isSep, labelOf, tidyWorkspace, gutter };
 })();
 
 if (typeof module !== 'undefined') module.exports = menuutil;
@@ -90,65 +189,173 @@ if (typeof document !== 'undefined') (() => {
   const CLOSE_DELAY = 260; // ms before a submenu closes for a sibling the pointer crosses on its way in
   const MODIFIERS = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|OS)$/;
 
-  // Extra rules on top of app.css's .menu and .mi: submenu arrows, key labels, disabled items, and
-  // a highlight that follows the keyboard as well as the pointer (so .mi:hover is neutralized).
+  // The row: app.css's .menu is the box (its border, fill, padding); these rules are the rows, the
+  // same in every menu. A row is as tall as a button (--h-btn), taller only for its description,
+  // which wraps rather than cut; the label wraps too, so no menu runs past its max width.
   const style = document.createElement('style');
   style.id = 'cb-menu-style';
   style.textContent = `
-.cb-menu { z-index: 2600; min-width: 230px; max-height: calc(100vh - 8px); user-select: none; -webkit-user-select: none; outline: none; }
-.cb-menu .cb-mi { height: 26px; gap: 8px; }
-.cb-menu .cb-mi:hover { background: none; }
-.cb-menu .cb-mi.sel { background: var(--sel); }
-.cb-menu .cb-mi.disabled { color: var(--text-dimmer); }
-.cb-menu .cb-mi.disabled .cb-mkbd, .cb-menu .cb-mi.disabled .msub { color: var(--text-dimmer); }
-.cb-menu .cb-mlabel { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cb-menu .msub { flex: 0 1 auto; max-width: 240px; }
-.cb-menu .cb-mkbd { flex: none; margin-left: 16px; color: var(--text-dim); font-size: 12px; }
-.cb-menu .cb-mcheck { flex: none; width: 12px; color: var(--text); }
-.cb-menu .cb-mic { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
-.cb-menu .cb-marrow { flex: none; width: 6px; height: 6px; margin: 0 2px 0 10px; border-top: 1.4px solid var(--text-dim); border-right: 1.4px solid var(--text-dim); transform: rotate(45deg); }
-.cb-menu .cb-mi.sel .cb-mkbd, .cb-menu .cb-mi.sel .msub { color: var(--text); }
+.cb-menu { z-index: 2600; min-width: 220px; max-width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 8px); box-sizing: border-box; user-select: none; -webkit-user-select: none; outline: none; }
+.cb-menu > .cb-mi { display: flex; align-items: flex-start; gap: 8px; height: auto; min-height: var(--h-btn, 28px); padding: calc((var(--h-btn, 28px) - 18px * var(--k, 1)) / 2) 10px; box-sizing: border-box; border-radius: 4px; white-space: normal; line-height: calc(18px * var(--k, 1)); cursor: default; }
+.cb-menu > .cb-mi:hover { background: none; color: inherit; }
+.cb-menu > .cb-mi.sel { background: var(--sel); color: var(--sel-text, var(--text)); }
+.cb-menu > .cb-mi.disabled, .cb-menu > .cb-mi.disabled :is(.cb-mic, .cb-mdesc, .cb-mhint, .cb-mkbd, .cb-marrow) { color: var(--text-dimmer); }
+.cb-menu .cb-mcheck { flex: none; width: 14px; text-align: center; color: var(--text); }
+.cb-menu .cb-mic { flex: none; width: 16px; height: calc(18px * var(--k, 1)); display: grid; place-items: center; color: var(--text-dim); }
+.cb-menu .cb-mic svg { width: 16px; height: 16px; }
+.cb-menu .cb-mi.sel .cb-mic { color: inherit; }
+.cb-menu .cb-mtext { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.cb-menu .cb-mlabel { overflow-wrap: anywhere; }
+.cb-menu .cb-mlabel.cb-mhtml { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cb-menu .cb-mdesc { color: var(--text-dim); font-size: var(--fs-2xs, 11px); line-height: calc(15px * var(--k, 1)); overflow-wrap: anywhere; }
+.cb-menu .cb-mhint { flex: none; margin-left: 12px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cb-menu kbd.cb-mkbd { flex: none; margin-left: 16px; font: var(--fs-xs, 11.5px) var(--ui-font); line-height: inherit; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cb-menu .cb-marrow { flex: none; width: 12px; height: calc(18px * var(--k, 1)); margin-left: 8px; display: grid; place-items: center; color: var(--text-dim); }
+.cb-menu .cb-marrow svg { width: 12px; height: 12px; }
+.cb-menu .cb-mi.sel :is(.cb-mdesc, .cb-mhint, .cb-mkbd, .cb-marrow) { color: var(--text); }
+.cb-menu .cb-mi.cb-mback { color: var(--text-dim); }
+.cb-menu .cb-mi.cb-mback .cb-mic svg { transform: rotate(180deg); width: 12px; height: 12px; }
 .cb-menu .msep { margin: 4px 4px; }
+.cb-menu.nogutter .cb-mhtml .mcheck { display: none; }
 `;
   document.head.appendChild(style);
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // keyText writes an item's key the one way shortcuts are written (wbutil.keyLabel).
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const keyText = kbd => (typeof wbutil !== 'undefined' && wbutil.keyLabel ? wbutil.keyLabel(kbd, MAC) : String(kbd));
   const report = err => { console.error(err); if (typeof toast === 'function') toast(err && err.message ? err.message : String(err), 4000); };
 
   // M: the open menu. levels[0] is the menu, later ones its open submenus; each level is
   // {el, items, on (the highlighted index, -1 for none), parent, parentIndex, depth}.
   const M = { levels: [], opts: null, timer: 0, listening: false };
 
-  function itemHTML(it, i, checks) {
-    if (U.isSep(it)) return '<div class="msep" role="separator"></div>';
-    const label = it.html != null ? `<span class="cb-mlabel">${it.html}</span>` : `<span class="cb-mlabel">${esc(it.label)}</span>`;
-    return `<div class="mi cb-mi${it.disabled ? ' disabled' : ''}" role="menuitem" data-i="${i}"${it.disabled ? ' aria-disabled="true"' : ''}${it.items ? ' aria-haspopup="menu" aria-expanded="false"' : ''}${it.title ? ` title="${esc(it.title)}"` : ''}>` +
-      (checks ? `<span class="cb-mcheck">${it.checked ? '✓' : ''}</span>` : '') +
-      (it.icon ? `<span class="cb-mic">${it.icon}</span>` : '') + label +
-      (it.sub ? `<span class="msub">${esc(it.sub)}</span>` : '') +
-      (it.kbd && !it.items ? `<span class="cb-mkbd">${esc(it.kbd)}</span>` : '') +
-      (it.items ? '<span class="cb-marrow"></span>' : '') + '</div>';
+  // viaPointer: the last input was the pointer's (a right-click), not a key. A menu the pointer opened
+  // gives the keyboard back with no focus ring (Z4-20): a ring on a rail avatar reads as a second
+  // selected workspace. The ring comes back with the next key pressed on it.
+  let viaPointer = false;
+  addEventListener('pointerdown', () => { viaPointer = true; }, true);
+  addEventListener('keydown', () => { viaPointer = false; }, true);
+  // syncRail tells the rail its keyboard mark may have changed (rail.js kbFocus: the quiet focus is
+  // part of it, and setting or lifting it moves no focus)
+  const syncRail = () => { if (window.CB && CB.rail && CB.rail.syncKbFocus) CB.rail.syncKbFocus(); };
+  function giveBack(el, quiet) {
+    if (quiet) {
+      el.setAttribute('data-quiet-focus', '');
+      const off = () => { el.removeAttribute('data-quiet-focus'); el.removeEventListener('keydown', off); el.removeEventListener('blur', off); syncRail(); };
+      el.addEventListener('keydown', off);
+      el.addEventListener('blur', off);
+    }
+    el.focus({ preventScroll: true, focusVisible: !quiet });
+    syncRail(); // el may have had the focus already: no focusin then
   }
 
-  // render builds a level's element, measured off screen; the caller places it.
-  function render(items, depth) {
-    const el = document.createElement('div');
+  // iconHTML is an item's icon: a name of CB.icon's, or html of its own (an svg, a badge).
+  const iconHTML = icon => (!icon ? '' : /^[a-z][a-z0-9-]*$/.test(icon) && CB.icon && CB.icons && CB.icons.names().includes(icon) ? CB.icon(icon, 16) : String(icon));
+  const chevron = () => (CB.icon ? CB.icon('chevron-right', 12) : '›');
+
+  // DESC, KEY, HINT and MORE are the parts of a row given as html (app.js's classic rows) read into
+  // the row's own: its sub text, its shortcut, its count, the mark of a submenu drawn in place.
+  const DESC = '.msub, .nm-sub, .mi2-d', KEY = '.mkey:not(.mmore)', HINT = '.mhint', MORE = '.mmore';
+  const plainText = el => !el.querySelector('*:not(br)');
+  // GLYPH are the characters older rows lead with, as the icons they stand for
+  const GLYPH = { '⟳': 'refresh', '+': 'plus', '↗': 'external', '⧉': 'copy' };
+  // htmlRow reads a row given as html into {label or labelHTML, desc, icon, checked, back, kbd,
+  // hint, more, disabled}: its leading .mcheck (✓ a check, ◂ or .mback back, else an icon), its
+  // first words the label, a .msub (.nm-sub, .mi2-d) the description, .mkey the shortcut, .mhint a
+  // count; a label holding more than words (a badge, a swatch, a dot) keeps its html.
+  function htmlRow(html) {
+    const t = document.createElement('template');
+    t.innerHTML = String(html);
+    let root = t.content;
+    const out = {};
+    if (root.children.length === 1 && !root.textContent.replace(root.children[0].textContent, '').trim() && root.children[0].matches('.m-disabled, [aria-disabled="true"]')) { out.disabled = true; root = root.children[0]; }
+    const take = sel => { const el = root.querySelector(sel); if (!el) return null; el.remove(); return el; };
+    const lead = [...root.children].find(c => c.matches('.mcheck'));
+    if (lead) {
+      lead.remove();
+      const txt = lead.textContent.trim();
+      if (lead.classList.contains('mback') || txt === '◂' || txt === '‹') out.back = true;
+      else if (txt === '✓' || lead.classList.contains('on')) out.checked = true;
+      else if (GLYPH[txt] && !lead.firstElementChild) out.icon = GLYPH[txt];
+      else if (lead.firstElementChild || txt) out.icon = lead.innerHTML;
+    }
+    // a list's own icon holder after the check (workspaces.js's .ws-mi) is the row's icon
+    const own = !out.icon ? [...root.children].find(c => c.matches('.ws-mi')) : null;
+    if (own) { own.remove(); if (own.innerHTML.trim()) out.icon = own.innerHTML; }
+    const desc = take(DESC), key = take(KEY), hint = take(HINT), more = take(MORE);
+    if (desc && desc.textContent.trim()) out.desc = desc.textContent.trim();
+    if (key && key.textContent.trim() && key.textContent.trim() !== '▸') out.kbd = key.textContent.trim();
+    else if (key) out.more = true;
+    if (hint && hint.textContent.trim()) out.hint = hint.textContent.trim();
+    if (more) out.more = true;
+    const words = root.textContent.replace(/\s+/g, ' ').trim();
+    const parts = [...root.childNodes].filter(n => n.nodeType === 1 || n.textContent.trim());
+    if (parts.every(n => n.nodeType !== 1 || plainText(n))) out.label = words;
+    else { out.labelHTML = parts.length === 1 && parts[0].nodeType === 1 && parts[0].matches('span:not([class])') ? parts[0].innerHTML : [...root.childNodes].map(n => (n.nodeType === 1 ? n.outerHTML : esc(n.textContent))).join(''); out.label = words; }
+    return out;
+  }
+
+  // row is an item with its parts as the row draws them: a row given as html read into them.
+  function row(it) {
+    if (U.isSep(it) || it.html == null) return it;
+    const got = htmlRow(it.html);
+    return { ...it, ...got, label: it.label != null ? it.label : got.label, labelHTML: got.labelHTML != null ? got.labelHTML : esc(got.label), disabled: it.disabled || got.disabled, html: undefined };
+  }
+
+  function itemHTML(it, i, { checks, icons }, ids) {
+    if (U.isSep(it)) return '<div class="msep" role="separator"></div>';
+    const label = it.labelHTML != null ? `<span class="cb-mlabel${/</.test(it.labelHTML) ? ' cb-mhtml' : ''}">${it.labelHTML}</span>` : `<span class="cb-mlabel">${esc(it.label)}</span>`;
+    const desc = it.desc || it.sub;
+    const sub = !!it.items || !!it.more;
+    return `<div class="mi cb-mi${it.disabled ? ' disabled' : ''}${it.back ? ' cb-mback' : ''}" role="menuitem" id="${ids}-${i}" data-i="${i}"${it.mid ? ` data-mid="${esc(it.mid)}"` : ''}${it.disabled ? ' aria-disabled="true"' : ''}${it.items ? ' aria-haspopup="menu" aria-expanded="false"' : ''}${it.title ? ` title="${esc(it.title)}"` : ''}>` +
+      (checks ? `<span class="cb-mcheck">${it.checked ? '✓' : ''}</span>` : '') +
+      (icons || it.back ? `<span class="cb-mic">${it.back ? chevron() : iconHTML(it.icon)}</span>` : '') +
+      `<span class="cb-mtext">${label}${desc ? `<span class="cb-mdesc">${esc(desc)}</span>` : ''}</span>` +
+      (it.hint ? `<span class="cb-mhint">${esc(it.hint)}</span>` : '') +
+      (it.kbd && !sub ? `<kbd class="cb-mkbd">${esc(keyText(it.kbd))}</kbd>` : '') +
+      (sub ? `<span class="cb-marrow">${chevron()}</span>` : '') + '</div>';
+  }
+
+  // leadGutter tells whether a drawn menu keeps a leading column: one row is checked (or leads
+  // back), or at least two have an icon (menuutil.gutter).
+  function leadGutter(el) {
+    const rows = [...el.querySelectorAll('.cb-mi')];
+    return rows.some(d => (d.querySelector('.cb-mcheck') || {}).textContent === '✓') || rows.filter(d => { const ic = d.querySelector('.cb-mic'); return ic && ic.innerHTML.trim(); }).length >= 2;
+  }
+
+  // render builds a level's element (the host's, #menu, for showMenu's), measured off screen; the
+  // caller places it. Its listeners read the level the element shows now.
+  function render(items, depth, host) {
+    const el = host || document.createElement('div');
+    if (!host) el.id = `cb-menu-${M.seq || 0}-${depth}`;
     el.className = 'menu cb-menu';
     el.setAttribute('role', 'menu');
+    el.tabIndex = -1;
+    el.removeAttribute('aria-activedescendant');
     el.dataset.depth = String(depth);
-    const checks = items.some(it => it && typeof it === 'object' && 'checked' in it);
-    el.innerHTML = items.map((it, i) => itemHTML(it, i, checks)).join('');
+    delete el.dataset.order;
+    el.style.maxHeight = '';
+    const rows = items.map(row);
+    const cols = U.gutter(rows.map(it => (it && typeof it === 'object' ? { check: !!it.checked || !!it.back, icon: !!it.icon } : it)));
+    el.innerHTML = rows.map((it, i) => itemHTML(it, i, cols, el.id + '-' + depth)).join('');
+    el.classList.toggle('nogutter', !cols.checks && !cols.icons);
     el.style.visibility = 'hidden';
     el.style.left = '0px';
     el.style.top = '0px';
-    document.body.appendChild(el);
-    const level = { el, items, on: -1, parent: null, parentIndex: -1, depth };
-    el.addEventListener('mousedown', e => e.preventDefault()); // keep the focus and selection where they are
-    el.addEventListener('contextmenu', e => e.preventDefault());
-    el.addEventListener('mousemove', e => { const mi = e.target.closest('.cb-mi'); if (mi) hover(level, +mi.dataset.i); });
-    el.addEventListener('mouseenter', () => onEnter(level));
-    el.addEventListener('mouseleave', e => onLeave(level, e));
-    el.addEventListener('click', e => { const mi = e.target.closest('.cb-mi'); if (mi) choose(level, +mi.dataset.i, false); });
+    if (!el.isConnected) document.body.appendChild(el);
+    const level = { el, items: rows, on: -1, parent: null, parentIndex: -1, depth, host: !!host };
+    el.cbLevel = level;
+    if (!el.cbBound) {
+      el.cbBound = true;
+      const lv = () => el.cbLevel;
+      el.addEventListener('mousedown', e => e.preventDefault()); // keep the focus and selection where they are
+      el.addEventListener('contextmenu', e => e.preventDefault());
+      el.addEventListener('mousemove', e => { const mi = e.target.closest('.cb-mi'); if (mi && lv()) hover(lv(), +mi.dataset.i); });
+      el.addEventListener('mouseenter', () => { if (lv()) onEnter(lv()); });
+      el.addEventListener('mouseleave', e => { if (lv()) onLeave(lv(), e); });
+      el.addEventListener('click', e => { const mi = e.target.closest('.cb-mi'); if (mi && lv()) choose(lv(), +mi.dataset.i, false, e); });
+    }
     return level;
   }
 
@@ -164,6 +371,7 @@ if (typeof document !== 'undefined') (() => {
     level.on = i;
     for (const mi of level.el.querySelectorAll('.cb-mi')) mi.classList.toggle('sel', +mi.dataset.i === i);
     const el = i >= 0 ? itemEl(level, i) : null;
+    if (el) level.el.setAttribute('aria-activedescendant', el.id); else level.el.removeAttribute('aria-activedescendant');
     if (el) {
       const er = el.getBoundingClientRect(), lr = level.el.getBoundingClientRect();
       if (er.top < lr.top) level.el.scrollTop -= lr.top - er.top + 4;
@@ -179,8 +387,11 @@ if (typeof document !== 'undefined') (() => {
   function closeFrom(depth) {
     while (M.levels.length > depth) {
       const l = M.levels.pop();
-      l.el.remove();
+      const had = l.el.contains(document.activeElement);
+      // showMenu's host stays in the page, empty and hidden, for what asks whether #menu shows
+      if (l.host) { l.el.cbLevel = null; l.el.innerHTML = ''; l.el.className = 'menu hidden'; l.el.style.visibility = ''; } else l.el.remove();
       if (l.parent) { const p = itemEl(l.parent, l.parentIndex); if (p) p.setAttribute('aria-expanded', 'false'); }
+      if (had && l.parent && M.levels.includes(l.parent)) l.parent.el.focus({ preventScroll: true });
     }
   }
 
@@ -203,6 +414,7 @@ if (typeof document !== 'undefined') (() => {
       parentEl.setAttribute('aria-expanded', 'true');
       show(sub, U.placeSub(parentEl.getBoundingClientRect(), sub.el.offsetWidth, sub.el.offsetHeight, innerWidth, innerHeight));
       if (selectFirst) setActive(sub, U.edge(sub.items, 1));
+      if (level.el.contains(document.activeElement)) sub.el.focus({ preventScroll: true });
     };
     if (got && typeof got.then === 'function') {
       fill([{ label: 'Loading…', disabled: true }]);
@@ -239,7 +451,7 @@ if (typeof document !== 'undefined') (() => {
     if (depth >= 0 && !M.levels[depth + 1]) { clearTimeout(M.timer); setActive(level, -1); }
   }
 
-  function choose(level, i, keyboard) {
+  function choose(level, i, keyboard, e) {
     const it = level.items[i];
     if (!it || U.isSep(it) || it.disabled) return;
     if (it.items) {
@@ -249,7 +461,21 @@ if (typeof document !== 'undefined') (() => {
       if (sub && sub.parentIndex === i) { if (keyboard) setActive(sub, U.edge(sub.items, 1)); } else openSub(level, i, keyboard);
       return;
     }
+    // showMenu's rows run before the menu goes (app.js's rule): one answering true keeps it, having
+    // drawn it again; one that opened another menu keeps that one
+    if (level.host) {
+      const seq = M.seq, ev = e || { target: itemEl(level, i), preventDefault() {}, stopPropagation() {} };
+      let r;
+      try { r = typeof it.action === 'function' ? it.action(ev) : undefined; } catch (err) { report(err); }
+      if (r && typeof r.then === 'function') r.catch(report);
+      if (r === true) { if (e) e.stopPropagation(); return; }
+      if (M.seq === seq) close();
+      return;
+    }
+    // the keyboard goes back to what had it before the menu, so a dialog the item opens gives it back there
+    const from = M.from, quiet = M.byPointer, lost = () => !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
     close();
+    if (from && from !== document.body && from.isConnected && lost()) giveBack(from, quiet);
     if (typeof it.action !== 'function') return;
     // Run in the click (or key) itself: copying to the clipboard needs the user's gesture
     try {
@@ -274,7 +500,7 @@ if (typeof document !== 'undefined') (() => {
       const it = level.items[level.on];
       if (it && it.items && !it.disabled) openSub(level, level.on, true);
     } else if (k === 'ArrowLeft') { take(); if (M.levels.length > 1) closeFrom(M.levels.length - 1); }
-    else if (k === 'Escape') { take(); close(); }
+    else if (k === 'Escape') { take(); if (M.levels.length > 1) closeFrom(M.levels.length - 1); else { const to = M.opener, quiet = M.byPointer; close(); if (to && to.isConnected && typeof to.focus === 'function') giveBack(to, quiet); } }
     else if (k === 'Enter' || k === ' ') { take(); if (level.on >= 0) choose(level, level.on, true); }
     else if (MODIFIERS.test(k)) { /* a modifier alone: the menu stays */ }
     else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -285,7 +511,16 @@ if (typeof document !== 'undefined') (() => {
   }
   window.addEventListener('keydown', onKey, true);
 
-  function onDown(e) { if (!(e.target.closest && e.target.closest('.cb-menu'))) close(); }
+  // KEEP are the anchors that draw showMenu's menu again on their own click (app.js's rule), and an
+  // anchor element toggles its menu itself
+  const KEEP = '#projBtn, #tbProject, #tbBase, #chgFilter, [data-menu]';
+  function onDown(e) {
+    const t = e.target;
+    if (t.closest && t.closest('.cb-menu')) return;
+    const o = M.opts || {};
+    if (o.host && t.closest && (t.closest(KEEP) || (o.anchor instanceof Element && o.anchor.contains(t)))) return;
+    close();
+  }
   function onWheel(e) { if (!(e.target.closest && e.target.closest('.cb-menu'))) close(); }
   function onBlur() { close(); }
 
@@ -300,20 +535,51 @@ if (typeof document !== 'undefined') (() => {
   }
 
   const rectOf = a => (a && typeof a.getBoundingClientRect === 'function' ? a.getBoundingClientRect() : a);
+  // typing is where the keyboard stays while a menu shows: a field, an editor or a terminal keeps its
+  // caret and selection, so a menu opened from one is read out by its rows' own role alone
+  const typing = el => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .monaco-editor, .xterm, [data-own-keys]'));
+
+  // trigger marks the element a menu opened from as a menu button, expanded while its menu shows
+  // (aria-haspopup, aria-expanded, aria-controls): every trigger, from the one opener.
+  function trigger(anchor, menuEl) {
+    if (!(anchor instanceof Element) || typing(anchor)) return null;
+    if (!anchor.hasAttribute('aria-haspopup')) anchor.setAttribute('aria-haspopup', 'menu');
+    anchor.setAttribute('aria-expanded', 'true');
+    if (menuEl.id) anchor.setAttribute('aria-controls', menuEl.id);
+    return anchor;
+  }
 
   // open shows a menu at the pointer (x, y), or below opts.anchor (an element or a rect). opts:
-  // select 'first' highlights the first item (a menu opened from the keyboard), onClose runs when
+  // order names the list its rows are reordered in, select 'first' highlights the first item (a menu opened from the keyboard), onClose runs when
   // it closes. It returns {close} or null when no item is left to show.
   function open(x, y, items, opts = {}) {
     close();
+    M.seq = (M.seq || 0) + 1;
     const list = U.visible(resolve(items) || []);
     if (!list.length) return null;
-    const level = render(list, 0);
+    const host = opts.host ? document.querySelector(opts.host) : null;
+    const level = render(list, 0, host);
+    if (opts.order) level.el.dataset.order = opts.order; // the list its rows are reordered in (reorder.js)
     M.levels = [level];
     M.opts = opts;
+    M.from = document.activeElement;
+    M.byPointer = viaPointer;
+    M.opener = opts.anchor && typeof opts.anchor.focus === 'function' ? opts.anchor : M.from; // where Esc puts the keyboard back
+    M.trigger = trigger(opts.anchor, level.el);
+    if (host) host.classList.remove('hidden');
     const w = level.el.offsetWidth, h = level.el.offsetHeight;
-    show(level, opts.anchor ? U.placeBelow(rectOf(opts.anchor), w, h, innerWidth, innerHeight) : U.place(x, y, w, h, innerWidth, innerHeight));
+    if (opts.anchor && opts.beside) show(level, U.placeSub(rectOf(opts.anchor), w, h, innerWidth, innerHeight, { overlap: -6 })); // a rail tile's: to its right, as a submenu sits
+    else if (opts.anchor) {
+      // by its anchor, below or above, never taller than that side (it scrolls inside)
+      const p = U.placeAnchored(rectOf(opts.anchor), w, h, innerWidth, innerHeight);
+      level.el.style.maxHeight = p.maxHeight + 'px';
+      show(level, p);
+    } else show(level, U.place(x, y, w, h, innerWidth, innerHeight));
+    if (CB.motion) CB.motion.enter(level.el, { grow: false, dy: -4 });
     if (opts.select === 'first') setActive(level, U.edge(list, 1));
+    // a menu button's menu takes the keyboard, its highlighted row read out (aria-activedescendant);
+    // a menu over a field, an editor or a terminal leaves the keyboard there
+    if (M.trigger && !typing(M.from)) level.el.focus({ preventScroll: true });
     listen(true);
     return { close, el: level.el };
   }
@@ -321,7 +587,14 @@ if (typeof document !== 'undefined') (() => {
   function close() {
     clearTimeout(M.timer);
     if (!M.levels.length) return false;
+    // each level goes at once; a still copy of it fades where it was, not a menu to anything that asks
+    if (CB.motion) for (const l of M.levels) CB.motion.dismiss(l.el, { dy: -4, drop: ['menu', 'cb-menu'] });
+    const had = M.levels.some(l => l.el.contains(document.activeElement));
     closeFrom(0);
+    if (M.trigger) { M.trigger.setAttribute('aria-expanded', 'false'); M.trigger.removeAttribute('aria-controls'); M.trigger = null; }
+    // the keyboard the menu took goes back where it was
+    const back = [M.from, M.opener].find(x => x && x !== document.body && x.isConnected && typeof x.focus === 'function');
+    if (had && back) back.focus({ preventScroll: true });
     listen(false);
     const opts = M.opts;
     M.opts = null;
@@ -333,7 +606,11 @@ if (typeof document !== 'undefined') (() => {
     open,
     // openAt opens a menu below an anchor element (or rect), above it when only that fits.
     openAt: (anchor, items, opts = {}) => open(0, 0, items, { ...opts, anchor }),
+    // show is app.js's showMenu: the menu in #menu by an anchor (an element or {getBoundingClientRect}),
+    // its items given as html or as rows, its order list in items.order
+    show: (anchor, items) => open(0, 0, items, { anchor, host: '#menu', order: (items && items.order) || '' }),
     close,
     isOpen: () => M.levels.length > 0,
+    leadGutter,
   };
 })();

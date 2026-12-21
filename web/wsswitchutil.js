@@ -32,7 +32,58 @@ const wsswitchutil = (() => {
   // step moves the pick i by dir among n tabs, wrapping around.
   const step = (i, n, dir) => (n < 1 ? -1 : (((i + (dir < 0 ? -1 : 1)) % n) + n) % n);
 
-  return { MAX, clean, remember, order, start, step };
+  // ORDERS are the orders the row may take (Settings › Workspaces › ⌥Tab order): the most recently
+  // shown first, or the workspaces that need you before the rest.
+  const ORDERS = ['recent', 'needs'];
+  const orderOf = v => (ORDERS.includes(v) ? v : ORDERS[0]);
+
+  // needsYou tells a workspace waits on the user: the one bucketing's answer (steputil.bucketOf).
+  const needsYou = it => !!it && (typeof steputil !== 'undefined' ? steputil : require('./steputil.js')).bucketOf(it) === 'you';
+
+  // scope is the row: the ids of the Home tab (dash) and of every workspace that is not parked,
+  // hidden or archived, whether or not it has a tab. The one shown (current) keeps slot 1, parked or
+  // not; the rest go the most recently shown first, then the open tabs in the strip's order (tabs),
+  // then the others as the inventory lists them. With order 'needs' the workspaces that need you
+  // come right after slot 1, each part keeping its recency.
+  function scope(recent, items, { current = '', dash = '', tabs = [], order: how = ORDERS[0] } = {}) {
+    const all = (Array.isArray(items) ? items : []).filter(it => it && typeof it.path === 'string' && it.path);
+    const live = all.filter(it => it.path === current || !(it.parked || it.hidden || it.archived));
+    const there = new Set(live.map(it => it.path));
+    const ids = order(recent, [...(dash ? [dash] : []), ...clean(tabs).filter(p => there.has(p)), ...live.map(it => it.path)]);
+    const first = ids.includes(current) ? [current] : [];
+    const rest = ids.filter(id => id !== current);
+    if (orderOf(how) !== 'needs') return [...first, ...rest];
+    const by = new Map(live.map(it => [it.path, it]));
+    const you = rest.filter(id => needsYou(by.get(id)));
+    return [...first, ...you, ...rest.filter(id => !you.includes(id))];
+  }
+
+  // flip is where a quick tap goes: the tab shown before the current one, whatever order the row
+  // takes, so the tap stays a reflex; '' when there is none.
+  const flip = (recent, items, opts = {}) => scope(recent, items, { ...opts, order: ORDERS[0] }).find(id => id !== opts.current) || '';
+
+  // digit is the tile a digit key selects among n: '1' the first to '9' the ninth, -1 for any other
+  // key or a tile that is not there.
+  function digit(key, n) {
+    const m = /^(?:Digit|Numpad)?([1-9])$/.exec(String(key == null ? '' : key));
+    return m && +m[1] <= n ? +m[1] - 1 : -1;
+  }
+
+  // ACTIONS are the chip actions the A key runs from the row, by primary id: the ones that are
+  // reversible and ask for nothing (Resume, Continue, Send round, Pull).
+  const ACTIONS = ['resume', 'stop-pending', 'send-round', 'pull'];
+
+  // actOf is what A runs on a workspace with this chip and primary: {id, label}, or null when its
+  // chip has no action of its own, the action is disabled, needs input (a fresh session asks for its
+  // repos first) or is not one of ACTIONS.
+  function actOf(chip, primary) {
+    const a = chip && chip.action, p = primary;
+    if (!a || !a.own || a.disabled || !p || p.disabled || !ACTIONS.includes(p.id)) return null;
+    if (/…\s*$/.test(String(a.label))) return null;
+    return { id: p.id, label: String(a.label) };
+  }
+
+  return { MAX, ORDERS, ACTIONS, clean, remember, order, orderOf, needsYou, scope, flip, digit, actOf, start, step };
 })();
 
 if (typeof module !== 'undefined') module.exports = wsswitchutil;

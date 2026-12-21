@@ -86,7 +86,13 @@ func GitToolCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
 
 // GitTool runs git in dir and returns what it printed. A failure is a *GitError.
 func GitTool(ctx context.Context, dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	return GitToolEnv(ctx, dir, nil, stdin, args...)
+}
+
+// GitToolEnv is GitTool with env added to the tools' environment.
+func GitToolEnv(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := GitToolCmd(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

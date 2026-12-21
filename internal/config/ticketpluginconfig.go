@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,7 @@ const (
 type TicketPluginConfig struct {
 	Strings  map[string]string   // tickets_dir, spaces_dir, clones_dir, docs_dir, ticket_cwd, space_docs_folder, and dev_env for dev_env.name, "" for none
 	Lists    map[string][]string // space_local_files, granular_repos
+	Checks   map[string]string   // checks: each repo's build, by its name in lower case
 	Problems []string            // the plugin's values Workbench leaves out, and why
 }
 
@@ -357,6 +359,28 @@ func (raw ticketToolConfig) settings() *TicketPluginConfig {
 		slices.Sort(repos)
 		out.Lists["granular_repos"] = repos
 	}
+	out.Checks = raw.checks(&out.Problems)
+	return out
+}
+
+// checks are the repos' build commands, repos.<name>.build, as checks takes them; a value it would
+// refuse is a problem and left out.
+func (raw ticketToolConfig) checks(problems *[]string) map[string]string {
+	out := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(raw.Repos)) {
+		var r struct {
+			Build *string `json:"build"`
+		}
+		if json.Unmarshal(raw.Repos[name], &r) != nil || r.Build == nil {
+			continue
+		}
+		checks, err := parseChecks(map[string]string{name: *r.Build})
+		if err != nil {
+			*problems = append(*problems, "repos."+name+".build: "+err.Error())
+			continue
+		}
+		maps.Copy(out, checks)
+	}
 	return out
 }
 
@@ -432,6 +456,10 @@ func (c *Config) fromTicketPlugin(key string) bool {
 	if key == "ticket_cli" {
 		return c.TicketCLISource() == SourcePlugin
 	}
+	if key == "checks" {
+		pc, _ := c.TicketPluginConfig()
+		return c.Checks == nil && !c.sets(key) && pc != nil && len(pc.Checks) > 0
+	}
 	_, isString := c.pluginString(key)
 	_, isList := c.pluginList(key)
 	return isString || isList
@@ -468,7 +496,7 @@ func (c *Config) SettingSource(key string) string {
 // ticketPluginKeys are the settings Workbench may take from the ticket plugin's config, as
 // -check-config lists them.
 var ticketPluginKeys = []string{"tickets_dir", "spaces_dir", "clones_dir", "docs_dir", "ticket_cwd", "space_docs_folder", "space_local_files",
-	"granular_repos", "dev_env"}
+	"granular_repos", "dev_env", "checks"}
 
 // TicketPluginConfigProblem is the -check-config problem of the ticket plugin's config, while the
 // ticket tool is the plugin's: a `ticket config` that failed, in the tool's words (a team it cannot

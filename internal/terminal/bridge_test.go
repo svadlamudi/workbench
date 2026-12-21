@@ -159,13 +159,12 @@ func TestBridgeWriteTimeoutClosesTheConnection(t *testing.T) {
 		client.Close()
 		waitDone(t, done)
 	})
-	time.Sleep(ws.WriteWait + time.Second) // the tab is frozen: nothing is read
+	waitDone(t, done) // the tab stays frozen, reading nothing, until the bridge gives up on it
 	_ = client.SetReadDeadline(time.Now().Add(10 * time.Second))
 	n, err := io.Copy(io.Discard, client) // the tab thaws and reads what arrived
 	if err != nil {
 		t.Fatalf("after a write timed out the connection stayed open: read %d bytes, then %v", n, err)
 	}
-	waitDone(t, done)
 }
 
 // exit-copy-mode is served before the frames after it, so the keys typed after it reach the

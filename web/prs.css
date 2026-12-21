@@ -1,120 +1,178 @@
-/* prs.css: the PRs tool of the right panel (prs.js): its head and bar, a section per pull request
-   with its details and its feedback by file, Send to agent's confirm, a .modal with Submit Review…'s
-   plan and outcome (review.css), and Ready for review's, a small one. Colours are app.css tokens;
-   the PR state chips and the CI dots are dashboard.css's (.pr-st, .ci-dot), the cards review.css's. */
+/* prs.css: the PRs pane (prs.js) on the one pane anatomy (pane.css, paneutil.js): its head, its tabs
+   (Pull requests | Feedback | Checks), a row per pull request that opens on its facts, the reviewers'
+   comments drawn with the one comment row, and, wide, the picked PR's facts and threads beside the
+   rows. Then Send to agent's confirm, a .modal with Submit Review…'s plan and outcome (review.css),
+   and the ship stages. Colours are app.css tokens; the cards over the editors are review.css's. */
 
-#rpPRs { overflow: hidden; outline: none; font-size: 12.5px; container: prs / inline-size; }
-.pp-empty { padding: 28px 16px; color: var(--text-dim); text-align: center; }
-.pp-empty .tbtn { margin-top: 10px; }
-/* a narrow tab leaves the PR announcement's words out of its head and Ready for review's out of a
-   draft's entry, a narrower one the ticket's key too, and at the narrowest the title shortens rather
-   than the buttons */
-@container prs (max-width: 500px) { .pp-announce, .pp-ready, .pp-prfb { display: none; } }
-@container prs (max-width: 420px) { .pp-key { display: none; } .pp-title { overflow: hidden; text-overflow: ellipsis; } }
+#rpPRs { overflow: hidden; outline: none; font-size: var(--fs-md, 12.5px); }
+.pp { --pp-line: var(--border-soft); }
+.pp .tp-main { border-top: 1px solid var(--pp-line); }
+.pp .tp-main > .tp-body { border-top: 0; }
+.pp .tp-body { padding-bottom: 12px; }
+.pp .pa-bar { border-bottom: 1px solid var(--pp-line); }
+.pp-d { margin-left: 4px; color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); }
+.pp .tp-ev .pp-d { margin-left: 0; }
+.pp .tp-ev { min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+/* a feedback row's end gives way before its point (r16fable-1): the chips and who are cut first,
+   down to the date alone, which stays whole; the point keeps its floor (pane.css) */
+.pp .pp-fb-row > .tp-cr > .tp-ev { flex: 0 1 auto; max-width: none; gap: 0; }
+.pp-evl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-evd { flex: none; }
+/* a one-report fold line: the headline is cut with "…", "· bot report, no action" stays whole */
+.pp .pa-fold[data-fold^="bots:"] > summary .m { flex: none; overflow: visible; }
+.pp-err { color: var(--fail); overflow-wrap: anywhere; }
+.pp-warn { color: var(--text-dim); }
+.pp-none { padding: 8px 12px; color: var(--text-dim); }
+.pp-pad { padding: 2px 12px 10px; }
 
-/* the head: the count, the ticket, the PR announcement, Show resolved and the refresh */
-.pp-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border-soft); }
-.pp-title { color: var(--text); font-weight: 600; white-space: nowrap; }
-.pp-n { color: var(--text-dimmer); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pp-key { min-width: 0; padding: 0 7px; overflow: hidden; border-radius: 9px; background: var(--muted-bg); color: var(--text-dim); font-size: 11.5px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-.pp-all { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.pp-all input { margin: 0; accent-color: var(--accent); }
-.pp-head .icon-btn { flex: none; }
-.pp-head .icon-btn:disabled { opacity: .4; cursor: default; }
-.pp-head .tbtn { flex: none; height: 22px; padding: 0 8px; gap: 5px; font-size: 12px; white-space: nowrap; }
-.pp-head .tbtn svg { flex: none; color: var(--text-dim); }
+/* a line over rows that names a branch or a PR: as the section label, in its own case */
+.pp .pp-bh { gap: 8px; margin-top: 4px; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.pp-bh .pp-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font: 500 var(--fs-xs, 11.5px) var(--code-font); }
+.pp-bh .pp-base { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dimmer); font-weight: 400; font-size: var(--fs-xs, 11.5px); }
+/* the picked PR's own head, over its facts: its title whole, on as many lines as it needs */
+.pp .pp-bh.pp-fh { height: auto; min-height: var(--h-row, 26px); align-items: baseline; flex-wrap: wrap; min-width: 0; padding-block: 4px; }
+.pp-bh.pp-fh .pp-base { flex: 1 1 12ch; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.pp-bh .n { flex: none; color: var(--text-dimmer); }
+:is(.pp-c2, .pp-c3) .pp-bh .pp-branch { flex: none; }
 
-/* the bar: Get PR feedback, the walk through the comments, Send to agent */
-.pp-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
-.pp-bar .tbtn { white-space: nowrap; }
-.pp-walk { display: inline-flex; align-items: center; gap: 4px; }
-.pp-walk .tbtn { gap: 3px; padding: 0 7px; }
-.pp-pos { min-width: 68px; color: var(--text-dim); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.pp-note { flex: none; display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 5px 12px; border-bottom: 1px solid var(--border-soft); color: var(--text-dimmer); font-size: 11.5px; }
-.pp-sep { color: var(--text-disabled); }
-.pp-warn { color: var(--warn); }
-.pp-err { color: var(--err); overflow-wrap: anywhere; }
-.pp-dim { color: var(--text-dimmer); }
+/* a PR's open row: its facts wrap rather than cut, its actions on one line that wraps */
+.pp .tp-crx .pa-kv, .pp-pad .pa-kv { align-items: baseline; padding: 0; min-height: var(--h-row, 22px); white-space: normal; }
+.pp .tp-crx .pa-kv .v, .pp-pad .pa-kv .v { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.pp .pa-kv .v a { text-decoration: none; }
+.pp .pa-kv .v .pa-ck { margin: 1px 4px 1px 0; }
+/* a check with a long name wraps inside the facts column, never off its edge */
+.pp .pa-kv .v { min-width: 0; }
+.pp .pa-kv .v .pa-ck { max-width: 100%; height: auto; min-height: var(--h-chip, 18px); white-space: normal; overflow-wrap: anywhere; }
+.pp .tp-btns { margin-top: 8px; }
+.pp .tp-btns .tp-sp { flex: 1; }
+/* narrow, a PR row keeps its buttons on one line: Open PR workspace stays in its ⋯ */
+@container pane (max-width: 400px) { .pp .pp-drill .pp-prx .tp-btns > .tp-quiet { display: none; } }
+.pp .pp-prx { outline: none; }
+.pp a.tp-btn { text-decoration: none; }
+.pp-ready-err { margin-top: 6px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: var(--fs-sm, 12px); overflow-wrap: anywhere; }
+.pp-ready-err.pp-err { border-color: color-mix(in srgb, var(--fail) 30%, transparent); }
 
-/* a PR: its ref, state and title, its actions, its details */
-.pp-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 18px; overflow: auto; }
-.pp-bgroup { display: flex; flex-direction: column; gap: 8px; }
-.pp-bgroup + .pp-bgroup { padding-top: 6px; border-top: 1px solid var(--border-soft); }
-.pp-bgroup-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 0 2px; font-size: 11.5px; }
-.pp-branch { min-width: 0; overflow: hidden; color: var(--text-dim); font-family: var(--code-font); text-overflow: ellipsis; white-space: nowrap; }
-.pp-base { flex: none; max-width: 45%; overflow: hidden; color: var(--text-dimmer); text-overflow: ellipsis; white-space: nowrap; }
-.pp-pr { display: grid; gap: 7px; min-width: 0; padding: 9px 10px 10px; border-radius: 6px; background: color-mix(in srgb, var(--overlay) 3.5%, transparent); }
-.pp-pr-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pp-ref { flex: none; color: var(--link); font-weight: 600; text-decoration: none; white-space: nowrap; }
-.pp-ref:hover { text-decoration: underline; }
-.pp-pr-title { flex: 1; min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
-.pp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pp-acts .tbtn { height: 22px; padding: 0 8px; font-size: 12px; text-decoration: none; }
-.pp-acts .tbtn svg { color: var(--text-dim); }
-.pp-acts .tbtn .spin { width: 10px; height: 10px; margin-right: 0; }
-.pp-acts .icon-btn { width: 24px; height: 22px; }
-.pp-ready-err { font-size: 12px; overflow-wrap: anywhere; }
-.pp-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 3px 12px; }
-.pp-facts-none { display: block; color: var(--text-dim); }
-.pp-k { color: var(--text-dimmer); font-size: 11.5px; }
-.pp-v { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
-.pp-v .ci-dot { margin-right: -5px; }
-.pp-v a { color: var(--link); text-decoration: none; }
-.pp-v a:hover { text-decoration: underline; }
-.pp-failing { min-width: 0; }
-.pp-rv { min-width: 0; overflow-wrap: anywhere; }
-.pp-rv b { color: var(--text); font-weight: 500; }
-.pp-pr [data-tone="ok"] { color: var(--ok-text); }
-.pp-pr [data-tone="bad"] { color: var(--err); }
-.pp-pr [data-tone="warn"] { color: var(--warn); }
-.pp-dec { font-weight: 500; }
+/* a comment's open row: where it is, its line, what it says, its replies, the reply box */
+.pp-place { color: var(--text-dimmer); font: 400 var(--fs-2xs, 11px) var(--code-font); overflow-wrap: anywhere; }
+.pp-cl { display: flex; gap: 10px; margin: 4px 0 0; padding: 2px 8px; border-radius: 4px; background: var(--input-bg); font: 400 var(--fs-xs, 11.5px)/calc(18px * var(--k, 1)) var(--code-font); white-space: pre; overflow: hidden; }
+.pp-cl .ln { flex: none; color: var(--text-dimmer); }
+.pp-cl .c { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.pp-md { margin: 6px 0 0; color: var(--text); overflow-wrap: anywhere; }
+/* an opened thread keeps a reading measure however wide the pane: its words, replies, reply box and
+   actions stop at 100ch, so maximized on a wide screen the actions stay beside what they act on */
+.pp .pp-fb-row .tp-crx > :is(.pp-md, .pp-rp, .pp-rbox, .pp-reply, .pp-note, .tp-btns, .pp-cl) { max-width: 100ch; }
+.pp-md > :first-child { margin-top: 0; }
+.pp-md > :last-child { margin-bottom: 0; }
+.pp-md pre { max-width: 100%; overflow: auto; }
+.pp-md img { max-width: 100%; }
+.pp-rp { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--border); }
+.pp-rp-who { display: flex; align-items: baseline; gap: 8px; }
+.pp-rp-who b { color: var(--text); font-weight: 600; }
+.pp-rp .pp-md { margin-top: 2px; }
+.pp .pp-rbox { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: var(--h-btn, 28px); margin-top: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg); color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }
+.pp .pp-rbox:hover { border-color: var(--border-strong); color: var(--text-dim); }
+.pp-reply { display: grid; gap: 4px; margin-top: 8px; cursor: default; }
+/* the box grows with what is typed, up to 40% of the window, then scrolls: every line typed shows */
+.pp-reply textarea { field-sizing: content; max-height: 40vh; width: 100%; min-height: 56px; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--input-bg); color: var(--text); font: inherit; resize: vertical; }
+.pp-reply textarea:focus { border-color: var(--border-strong); outline: none; }
+.pp-reply-btns { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.pp-note .pp-reply-btns { align-items: center; }
+.pp-note textarea { min-height: 40px; }
+.pp .pp-only { margin-right: 6px; }
+/* Send … to agent is an action, not a filter: a button at the row's right end */
+.pp .pa-bar > .pp-sendall { margin-left: 6px; }
+.pp .pa-bar > .pp-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* where it was read from goes once the bar has no room to say it (a sliver of it says nothing) */
+@container pane (max-width: 480px) { .pp-from { display: none; } }
 
-/* its feedback: a head, the files and the conversation, a row per comment */
-.pp-fb { display: grid; gap: 4px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
-.pp-fb-head { display: flex; align-items: center; gap: 8px; color: var(--text-dimmer); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
-.pp-fb-head .pp-n, .pp-fb-head .pp-dim { font-weight: 400; letter-spacing: 0; text-transform: none; }
-.pp-fb-head .pp-pick-pr { height: 20px; padding: 0 7px; font-size: 11.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.pp-none { color: var(--text-dim); }
-.pp-group { display: grid; gap: 1px; }
-.pp-file { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 2px 2px; color: var(--text-dim); font: 12px var(--code-font); }
-.pp-file svg { flex: none; color: var(--text-dimmer); }
-.pp-fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pp-file .pp-n { font-family: var(--ui-font); }
-.pp-file.missing .pp-fname { color: var(--text-dimmer); }
-.pp-item { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; border-radius: 5px; outline: none; cursor: pointer; }
-.pp-item:hover { background: var(--row-hover); }
-.pp-item:focus-visible { box-shadow: inset 0 0 0 1px var(--focus); }
-.pp-item.sel { background: var(--sel); }
-.pp-tick { flex: none; width: 14px; padding-top: 2px; }
-.pp-tick input { margin: 0; accent-color: var(--accent); cursor: pointer; }
-.pp-main { flex: 1; display: grid; gap: 2px; min-width: 0; }
-.pp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
-.pp-who { color: var(--text); font-weight: 500; }
-.pp-place { color: var(--text-dim); font: 11.5px var(--code-font); }
-.pp-age { margin-left: auto; color: var(--text-dimmer); font-size: 11.5px; white-space: nowrap; }
-.pp-ex { overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
-.pp-item.resolved .pp-who, .pp-item.resolved .pp-ex { color: var(--text-dimmer); }
-.pp-whole { display: block; margin-top: 4px; cursor: default; }
-.pp-item.whole .pp-ex { display: none; }
-.pp-chip { padding: 0 6px; border-radius: 8px; background: var(--muted-bg); color: var(--text-dim); font-size: 10.5px; line-height: 16px; white-space: nowrap; }
-.pp-chip[data-tone="open"] { background: color-mix(in srgb, var(--feedback) 18%, transparent); color: var(--feedback); }
-.pp-chip[data-tone="ok"] { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok-text); }
-.pp-chip[data-tone="outdated"] { background: color-mix(in srgb, var(--outdated) 26%, transparent); color: var(--text-dim); }
-.pp-chip[data-tone="warn"] { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
-.pp-chip[data-tone="bad"] { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
-
-/* a thread's Reply and Resolve, shown on its row's hover or focus, and the reply's composer */
-.pp-tacts { display: inline-flex; gap: 2px; align-items: center; }
-.pp-tact { height: 18px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text-dim); font-size: 11px; cursor: pointer; opacity: 0; }
-.pp-item:hover .pp-tact, .pp-item:focus-within .pp-tact, .pp-item.sel .pp-tact { opacity: 1; }
-.pp-tact:hover, .pp-tact:focus-visible { border-color: var(--border); color: var(--text); }
-.pp-reply { display: grid; gap: 4px; margin-top: 4px; cursor: default; }
-.pp-reply textarea { width: 100%; min-height: 56px; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--input-bg); color: var(--text); font: inherit; resize: vertical; }
-.pp-reply textarea:focus { border-color: var(--focus); outline: none; }
-.pp-reply-btns { display: flex; gap: 6px; justify-content: flex-end; }
+/* wide (maximized, docked bottom): the rows, the picked PR's facts, its threads. The rows take what
+   their titles need (up to 760px); with no open threads there is no threads column: the rows have
+   the width and the facts sit beside them (pp-two) */
+.pp .pa-scale { --pa-list-w: clamp(190px, 40cqw, 760px); }
+.pp .pa-scale.pp-two { grid-template-columns: minmax(190px, 1fr) minmax(0, min(45%, 480px)); }
+.pp .pa-scale.pp-two > .pa-detail { grid-column: 2; grid-row: 2 / 4; }
+/* Feedback's Open / Resolved / Reviews filter the tab above them: quieter than the tabs, words with
+   a line under the one on, not a second row of pills */
+.pp .pa-bar > .pa-fc[data-pp-fc] { padding: 0 2px; margin-right: 10px; border-radius: 0; background: none; box-shadow: none; font-weight: 400; }
+.pp .pa-bar > .pa-fc[data-pp-fc][aria-pressed="true"] { color: var(--text-strong); box-shadow: inset 0 -1px 0 var(--text-dim); }
+/* narrow, a thread's who and when go under its words instead of off the edge */
+@container pane (max-width: 420px) {
+  .pp .pp-fb-row > .tp-cr { height: auto; min-height: var(--h-row-lg, 26px); flex-wrap: wrap; row-gap: 0; padding-top: 3px; padding-bottom: 3px; }
+  .pp .pp-fb-row > .tp-cr > .tp-tx { flex: 1 1 60%; }
+  .pp .pp-fb-row > .tp-cr > .tp-ev { flex: 1 1 100%; max-width: 100%; padding-left: 22px; text-align: left; }
+}
+.pp .pa-body { border-top: 0; }
+.pp .pa-scale > .tp-body { border-top: 0; }
+.pp-c2, .pp-c3 { padding-bottom: 12px; outline: none; }
+/* a PR pushed (narrow, medium): its facts, then its threads */
+.pp .pa-crumb .bk { background: none; border: 0; cursor: pointer; }
+.pp-drill > .pp-prx { padding: 6px 0 8px; border-bottom: 1px solid var(--pp-line); }
+/* docked bottom, the tabs stack at the left as the Ticket pane's do */
+#bpanel .pp { display: grid; grid-template-columns: 132px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+#bpanel .pp > .tp-head { grid-column: 1 / -1; }
+#bpanel .pp > .tp-tabs { flex-direction: column; align-items: stretch; height: auto; padding: 6px; gap: 2px; overflow: auto; border-top: 1px solid var(--pp-line); border-right: 1px solid var(--pp-line); }
+#bpanel .pp > .tp-tabs .tp-tab { flex: none; justify-content: space-between; }
+#bpanel .pp > .tp-main { flex-direction: column; min-width: 0; min-height: 0; }
+#bpanel .pp > .tp-main > .tp-body { flex: 1; width: auto; }
 
 /* Send to agent's confirm */
 .pp-send .form { overflow: auto; }
 .pp-send .rs-plan b { color: var(--text); font-weight: 600; }
 .pp-send .btn:disabled { opacity: .5; cursor: default; }
 
+
+/* the Merge tab's table, notes and cards (prs.js mergeHTML), in the shell's colours */
+.pp-merge .btn { height: var(--h-row, 22px); padding: 0 8px; font-size: var(--fs-2xs, 11px); border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); white-space: nowrap; cursor: pointer; }
+.pp-merge .btn:hover:not([disabled]) { background: var(--hover); color: var(--text-strong); }
+.pp-merge .btn[disabled] { opacity: .45; cursor: default; }
+.ps-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ps-head b { font-size: var(--fs-lg, 14px); color: var(--text-strong); }
+.ps-dim { color: var(--text-dim); }
+.ps-mono { font-family: 'JetBrains Mono', monospace; font-size: var(--fs-2xs, 11px); }
+.ps-table { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ps-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
+.ps-row:last-child { border-bottom: 0; }
+.ps-ref { flex: none; max-width: 140px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pp .ps-shared { margin: 0 0 6px; }
+.ps-ci { min-width: 44px; flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--text-dim); white-space: nowrap; }
+.ps-ci > .pa-g { width: 12px; height: 12px; }
+.ps-ci[data-ci="green"] { color: var(--done); }
+.ps-ci[data-ci="red"] { color: var(--fail); }
+.ps-ci[data-ci="running"] { color: var(--text); }
+.ps-chip { flex: none; min-width: 52px; height: var(--h-chip, 18px); padding: 0 8px; border-radius: 4px; background: var(--border-soft); color: var(--text-dim); font-size: var(--fs-2xs, 11px); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+.ps-chip[data-tone="merged"], .ps-chip[data-tone="approved"] { background: var(--visited-bg); color: var(--done); }
+.ps-chip[data-tone="open"] { color: var(--text); }
+.ps-chip[data-tone="bad"] { color: var(--fail); }
+.ps-chip[data-tone="held"] { color: var(--text); }
+.ps-live { width: 8px; height: 8px; border-radius: 4px; background: var(--work); animation: st-pulse var(--motion-pulse) ease-in-out infinite; flex: none; } /* pulse */
+.ps-note { border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; background: var(--card-bg); }
+.ps-note b { color: var(--text-strong); }
+.ps-bad { border-color: color-mix(in srgb, var(--fail) 35%, transparent); }
+.ps-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.ps-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 6px; color: var(--text); }
+.ps-sec { font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+.ps-row2 { display: flex; gap: 6px; flex-wrap: wrap; }
+.ps-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ps-cchip.dim { color: var(--text-dim); background: var(--muted-bg); }
+.ps-cchip { height: var(--h-pill, 20px); padding: 0 8px; border-radius: 4px; background: var(--visited-bg); color: var(--done); font-size: var(--fs-2xs, 11px); font-weight: 600; display: inline-flex; align-items: center; }
+/* The Merge tab (a ticket's space): the same pane at every tier, its table and cards in the pane's body. */
+.pp .pp-merge { display: flex; flex-direction: column; gap: 12px; padding: 12px; font-size: var(--fs-xs, 11.5px); color: var(--text); }
+/* the merge order: a number before each PR's title, joined by a rail down the list */
+.pp-ord { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 6px; border-radius: 8px; background: var(--hover); color: var(--text); font: 600 var(--fs-2xs, 11px)/1 var(--code-font); font-style: normal; vertical-align: middle; }
+.pp-chained + .pp-chained .pp-ord::before { content: ""; position: absolute; left: 50%; bottom: 100%; width: 1px; height: calc(var(--h-row-lg, 26px) - 16px); background: var(--border-strong); }
+.pp-threads-wait { padding-top: 4px; }
+/* a thread's ⋯ lies over its row's right edge (pane.css .pa-cr > .pa-more): its words keep their width */
+.pp .pp-fb-row > .pa-more { top: 1px; }
+/* an opened thread keeps its ⋯ showing: who and when stop before it, never under it */
+.pp .pp-fb-row[data-open] > .tp-cr, .pp .pp-fb-row > .tp-cr:focus-visible { padding-right: 30px; }
+/* a title every PR shares is said once, over the rows, which then lead with repo#n (G-37) */
+.pp .pp-shared { margin-top: 4px; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.pp-shared > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 500; font-size: var(--fs-sm, 12px); }
+.pp .pp-noti .tp-id { color: var(--text); }
+
+.ps-acts { display: inline-flex; gap: 6px; margin-left: auto; }
+.ps-step[data-state="wait"] { color: var(--text-dim); opacity: .6; }
+.ps-step .btn { margin-left: auto; }
+.pp-tri { margin-left: auto; height: 22px; font: inherit; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.pp-tri:focus-visible { border-color: var(--border-strong); outline: none; }

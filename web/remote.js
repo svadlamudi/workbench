@@ -43,8 +43,8 @@
     if (!st || !st.enabled) return;
     const items = remoteutil.headLines(st, nowSecs()).map(label => ({ label, disabled: true }));
     items.push('-',
-      { label: 'Open Terminal', action: () => CB.term.show(st.session), disabled: !st.running || !CB.term },
-      { label: 'Copy claude.ai/code Link', action: copyLink, hidden: !st.url },
+      { label: 'Open terminal', action: () => CB.term.show(st.session), disabled: !st.running || !CB.term },
+      { label: 'Copy claude.ai/code link', action: copyLink, hidden: !st.url },
       { label: 'Open claude.ai/code', action: () => window.open(st.url, '_blank', 'noopener'), hidden: !st.url },
       '-',
       { label: 'Restart', action: restart });

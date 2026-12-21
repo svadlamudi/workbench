@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/svadlamudi/workbench/internal/fsx"
@@ -280,31 +281,7 @@ func workFingerprint(ctx context.Context, dir string) string {
 	h := sha256.New()
 	h.Write(head)
 	h.Write(st)
-	for _, rec := range strings.Split(string(st), "\x00") {
-		path := ""
-		switch {
-		case strings.HasPrefix(rec, "1 "):
-			if f := strings.SplitN(rec, " ", 9); len(f) == 9 {
-				path = f[8]
-			}
-		case strings.HasPrefix(rec, "2 "):
-			if f := strings.SplitN(rec, " ", 10); len(f) == 10 {
-				path = f[9]
-			}
-		case strings.HasPrefix(rec, "u "):
-			if f := strings.SplitN(rec, " ", 11); len(f) == 11 {
-				path = f[10]
-			}
-		case strings.HasPrefix(rec, "? "):
-			path = rec[2:]
-		}
-		if path == "" {
-			continue
-		}
-		if fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path))); err == nil {
-			fmt.Fprintf(h, "\x00%s\x00%d\x00%d", path, fi.Size(), fi.ModTime().UnixNano())
-		}
-	}
+	git.StatusStats(h, dir, st)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -357,7 +334,14 @@ type RoundChanges struct {
 	From  int               `json:"from"`
 	To    int               `json:"to"`
 	Repos []roundRepoChange `json:"repos"`
-	None  string            `json:"none,omitempty"` // why there is nothing to diff: neither round has a snapshot
+	None  string            `json:"none,omitempty"`  // why there is nothing to diff: neither round has a snapshot
+	Error string            `json:"error,omitempty"` // in a batch: why this round cannot be diffed (no such round)
+}
+
+// RoundBatch is GET /api/reviews/rounds/changes?rounds=: the changes after each round asked for, in
+// the order asked.
+type RoundBatch struct {
+	Changes []RoundChanges `json:"changes"`
 }
 
 // roundRepoChange is a repo's changes between two rounds.
@@ -366,8 +350,85 @@ type roundRepoChange struct {
 	From  string            `json:"from"` // the commit the changes are from
 	To    string            `json:"to"`   // the one they go to; "" for the work tree now
 	Files []roundFileChange `json:"files"`
-	Cut   bool              `json:"cut,omitempty"`   // more files than are sent
-	Error string            `json:"error,omitempty"` // why it could not be diffed
+	// Commits are those made between the two sides, newest first: from the head the older snapshot
+	// was taken on to the head of the newer (or HEAD now). Nil when they cannot be told.
+	Commits []roundCommit `json:"commits"`
+	Cut     bool          `json:"cut,omitempty"`   // more files than are sent
+	Error   string        `json:"error,omitempty"` // why it could not be diffed
+	// Behind says the worktree does not hold the newer side yet (a review space's PR pushed since it
+	// was brought up to date): Error says "not up to date".
+	Behind bool `json:"behind,omitempty"`
+	// Merged says the base branch was merged in (or rebased onto) between the two sides, and what of
+	// it is left out of Files and Commits: the ticket's own change is what a round is sized by.
+	Merged *roundMerged `json:"merged,omitempty"`
+	// upFrom and upTo are where each side forked from the base branch; "" when it cannot be told.
+	upFrom, upTo string
+}
+
+// roundMerged is what came in from the base branch between two rounds, left out of their changes; or,
+// when its part could not be told from the ticket's (Mixed), counted in with them and said so.
+type roundMerged struct {
+	Base    string `json:"base"`            // the base branch, as the Changes view names it
+	Commits int    `json:"commits"`         // its commits that came in
+	Files   int    `json:"files"`           // the files only they changed, not listed
+	Mixed   bool   `json:"mixed,omitempty"` // the base moved between the two and its changes are in the list
+}
+
+// roundCommit is a commit made between two rounds.
+type roundCommit struct {
+	SHA     string    `json:"sha"`
+	Short   string    `json:"short"`
+	Subject string    `json:"subject"`
+	At      time.Time `json:"at,omitzero"`
+}
+
+// roundMaxCommits bounds the commits listed between two rounds.
+const roundMaxCommits = 50
+
+// roundCommits lists the commits between a repo's two sides. A snapshot is a commit of the work tree
+// whose parent is the HEAD it was taken on, so the commits between two rounds run from the older
+// snapshot's parent (snapFrom; the base commit itself otherwise) to the newer one's (to; "" HEAD).
+// The base branch's own commits, merged in or rebased onto between the two (upstream: where the newer
+// side forked from it, "" for none), are not the round's: the first parents alone are followed, and
+// what the base already holds is left out.
+func roundCommits(ctx context.Context, dir, from string, snapFrom bool, to, upstream string) []roundCommit {
+	a, b := from, "HEAD"
+	if snapFrom {
+		a = from + "^"
+	}
+	if to != "" {
+		b = to + "^"
+	}
+	return commitsBetween(ctx, dir, a, b, upstream)
+}
+
+// commitsBetween are the commits on b's first parents that a does not hold, newest first, those the
+// base branch already holds (upstream: where b forked from it, "" for none) left out; nil when either
+// side is not a commit of the repo.
+func commitsBetween(ctx context.Context, dir, a, b, upstream string) []roundCommit {
+	for _, c := range []string{a, b} {
+		if _, err := git.GitTool(ctx, dir, nil, "rev-parse", "--verify", "--quiet", c+"^{commit}"); err != nil {
+			return nil
+		}
+	}
+	args := []string{"log", "--no-color", "--first-parent", "--format=%H%x1f%h%x1f%cI%x1f%s", "-n", strconv.Itoa(roundMaxCommits), b, "^" + a}
+	if upstream != "" {
+		args = append(args, "^"+upstream)
+	}
+	out, err := git.GitTool(ctx, dir, nil, args...)
+	if err != nil {
+		return nil
+	}
+	commits := []roundCommit{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.SplitN(line, "\x1f", 4)
+		if len(f) != 4 {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339, f[2])
+		commits = append(commits, roundCommit{SHA: f[0], Short: f[1], At: at, Subject: f[3]})
+	}
+	return commits
 }
 
 // roundFileChange is a file the changes touched.
@@ -419,6 +480,15 @@ func (rv *Reviews) handleRoundChanges(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if list := r.FormValue("rounds"); list != "" {
+		ns, err := roundList(list)
+		if err != nil {
+			httpx.HTTPErr(w, http.StatusBadRequest, err)
+			return
+		}
+		httpx.WriteJSON(w, rv.diffRoundBatch(r.Context(), ws, rv.reviewRounds(ws), ns))
+		return
+	}
 	from, err := roundParam(r.FormValue("from"), "base")
 	var to int
 	if err == nil {
@@ -444,10 +514,135 @@ func (rv *Reviews) handleRoundChanges(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, rv.diffRounds(r.Context(), ws, rounds, from, to))
 }
 
-// diffRounds diffs the repos round from or round to snapshot (from 0: the base; to 0: the work tree).
-func (rv *Reviews) diffRounds(ctx context.Context, ws string, rounds []ReviewRound, from, to int) RoundChanges {
-	res := RoundChanges{From: from, To: to, Repos: []roundRepoChange{}}
-	var a, b map[string]string
+// roundsAtOnce bounds the rounds one batch asks for.
+const roundsAtOnce = 64
+
+// roundList reads the rounds a batch asks for: numbers and ranges, comma-separated ("1,3,5-9"), each
+// once, in the order first named, roundsAtOnce at most.
+func roundList(v string) ([]int, error) {
+	bad := fmt.Errorf("bad rounds %q: round numbers and ranges, as 1,3,5-9, %d at most", v, roundsAtOnce)
+	var out []int
+	seen := map[int]bool{}
+	for part := range strings.SplitSeq(v, ",") {
+		lo, hi, isRange := strings.Cut(strings.TrimSpace(part), "-")
+		a, err := strconv.Atoi(lo)
+		b := a
+		if err == nil && isRange {
+			b, err = strconv.Atoi(hi)
+		}
+		if err != nil || a < 1 || b < a || b-a >= roundsAtOnce {
+			return nil, bad
+		}
+		for n := a; n <= b; n++ {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+		if len(out) > roundsAtOnce {
+			return nil, bad
+		}
+	}
+	return out, nil
+}
+
+// nextSnapRound is the round after n with a snapshot of the code, the one the changes after round n
+// run to; 0 (the work tree now) when there is none.
+func nextSnapRound(rounds []ReviewRound, n int) int {
+	next := 0
+	for _, rd := range rounds {
+		if rd.N > n && len(rd.Snapshots) > 0 && (next == 0 || rd.N < next) {
+			next = rd.N
+		}
+	}
+	return next
+}
+
+// diffRoundBatch diffs, for each round n of ns, round n's snapshot against the next round's with one
+// (nextSnapRound; the work tree after the last), as diffRounds does each, all their repos read at
+// once (roundWorkers at a time) and each repo's base label and state read once for them all. A
+// round there is not answers its error.
+func (rv *Reviews) diffRoundBatch(ctx context.Context, ws string, rounds []ReviewRound, ns []int) RoundBatch {
+	out := RoundBatch{Changes: make([]RoundChanges, len(ns))}
+	type job struct {
+		i, j, from, to int
+		repo, a, b     string
+	}
+	var jobs []job
+	for i, n := range ns {
+		if roundNumbered(rounds, n) == nil {
+			out.Changes[i] = RoundChanges{From: n, Repos: []roundRepoChange{}, Error: fmt.Sprintf("no round %d", n)}
+			continue
+		}
+		to := nextSnapRound(rounds, n)
+		res, a, b, names := roundPlan(rounds, n, to)
+		out.Changes[i] = res
+		for j, repo := range names {
+			jobs = append(jobs, job{i: i, j: j, from: n, to: to, repo: repo, a: a[repo], b: b[repo]})
+		}
+	}
+	if len(jobs) == 0 {
+		return out
+	}
+	cache, states := rv.RoundCache(ws), &roundStates{}
+	sem := make(chan struct{}, min(len(jobs), roundWorkers))
+	var wg sync.WaitGroup
+	for _, jb := range jobs {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			label := states.label(rv, ws, jb.repo)
+			state, ok := states.state(ctx, filepath.Join(ws, filepath.FromSlash(jb.repo)), label, jb.to == 0)
+			out.Changes[jb.i].Repos[jb.j] = rv.repoRoundKeyed(ctx, ws, jb.repo, jb.a, jb.b, jb.from, jb.to, cache, label, state, ok)
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// roundStates reads each repo's base label and state (roundStateKey) once for the rounds of a batch,
+// whoever of them asks first.
+type roundStates struct {
+	mu   sync.Mutex
+	once map[string]*roundStateOnce
+}
+
+type roundStateOnce struct {
+	once  sync.Once
+	label string
+	state string
+	ok    bool
+}
+
+func (rs *roundStates) of(key string) *roundStateOnce {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.once == nil {
+		rs.once = map[string]*roundStateOnce{}
+	}
+	if rs.once[key] == nil {
+		rs.once[key] = &roundStateOnce{}
+	}
+	return rs.once[key]
+}
+
+func (rs *roundStates) label(rv *Reviews, ws, repo string) string {
+	o := rs.of("label\x00" + repo)
+	o.once.Do(func() { o.label = rv.repoBaseLabel(ws, repo) })
+	return o.label
+}
+
+func (rs *roundStates) state(ctx context.Context, dir, label string, work bool) (string, bool) {
+	o := rs.of(fmt.Sprintf("state\x00%s\x00%s\x00%t", dir, label, work))
+	o.once.Do(func() { o.state, o.ok = roundStateKey(ctx, dir, label, work) })
+	return o.state, o.ok
+}
+
+// roundPlan is what a diff of round from to round to reads: the answer to fill in, its Repos one slot
+// per repo either round snapshots (names, in order) with the snapshots a and b, or None saying why
+// there is nothing to diff.
+func roundPlan(rounds []ReviewRound, from, to int) (res RoundChanges, a, b map[string]string, names []string) {
+	res = RoundChanges{From: from, To: to, Repos: []roundRepoChange{}}
 	if rd := roundNumbered(rounds, from); rd != nil {
 		a = rd.Snapshots
 	}
@@ -460,7 +655,7 @@ func (rv *Reviews) diffRounds(ctx context.Context, ws string, rounds []ReviewRou
 			missing = from
 		}
 		res.None = fmt.Sprintf("Round %d went out before Workbench kept a snapshot of the code with each round", missing)
-		return res
+		return res, nil, nil, nil
 	}
 	repos := map[string]bool{}
 	for repo := range a {
@@ -469,28 +664,134 @@ func (rv *Reviews) diffRounds(ctx context.Context, ws string, rounds []ReviewRou
 	for repo := range b {
 		repos[repo] = true
 	}
-	cache := rv.RoundCache(ws)
-	for _, repo := range slices.Sorted(maps.Keys(repos)) {
-		dir := filepath.Join(ws, filepath.FromSlash(repo))
-		rc := roundRepoChange{Repo: repo, From: a[repo], To: b[repo], Files: []roundFileChange{}}
-		switch {
-		case from == 0:
-			rc.From = rv.repoBase(ctx, ws, repo)
-		case rc.From == "":
-			rc.Error = fmt.Sprintf("round %d has no snapshot of this repo", from)
-		}
-		if to != 0 && rc.To == "" {
-			rc.Error = fmt.Sprintf("round %d has no snapshot of this repo", to)
-		}
-		if rc.Error == "" && rc.From == "" {
-			rc.Error = "the repo has no base commit"
-		}
-		if rc.Error == "" {
-			rc = cachedDiff(ctx, dir, cache, from, to, rc)
-		}
-		res.Repos = append(res.Repos, rc)
+	names = slices.Sorted(maps.Keys(repos))
+	res.Repos = make([]roundRepoChange, len(names))
+	return res, a, b, names
+}
+
+// diffRounds diffs the repos round from or round to snapshot (from 0: the base; to 0: the work tree).
+func (rv *Reviews) diffRounds(ctx context.Context, ws string, rounds []ReviewRound, from, to int) RoundChanges {
+	res, a, b, names := roundPlan(rounds, from, to)
+	if len(names) == 0 {
+		return res
 	}
+	// the repos are read at once, each into its own slot (a review space holds 7 or 8)
+	cache := rv.RoundCache(ws)
+	sem := make(chan struct{}, min(len(names), roundWorkers))
+	var wg sync.WaitGroup
+	for i, repo := range names {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			res.Repos[i] = rv.repoRound(ctx, ws, repo, a[repo], b[repo], from, to, cache)
+		})
+	}
+	wg.Wait()
 	return res
+}
+
+// roundWorkers is how many repos a diff of rounds reads at once.
+const roundWorkers = 8
+
+// roundsKept bounds the repos' diffs of rounds kept in memory (Reviews.rounds).
+const roundsKept = 512
+
+// repoRound is one repo's changes from round from (snapshot snapFrom) to round to (snapTo; "" for
+// the work tree now), kept in memory by what they depend on (roundStateKey): a round's snapshot never
+// changes, so the same rounds, HEAD, branch, base and work tree answer the same. While those cannot
+// be told it is read each time.
+func (rv *Reviews) repoRound(ctx context.Context, ws, repo, snapFrom, snapTo string, from, to int, cache string) roundRepoChange {
+	dir := filepath.Join(ws, filepath.FromSlash(repo))
+	label := rv.repoBaseLabel(ws, repo)
+	state, ok := roundStateKey(ctx, dir, label, to == 0)
+	return rv.repoRoundKeyed(ctx, ws, repo, snapFrom, snapTo, from, to, cache, label, state, ok)
+}
+
+// repoRoundKeyed is repoRound with the repo's base label and state (roundStateKey) read.
+func (rv *Reviews) repoRoundKeyed(ctx context.Context, ws, repo, snapFrom, snapTo string, from, to int, cache, label, state string, ok bool) roundRepoChange {
+	if !ok {
+		return rv.readRepoRound(ctx, ws, repo, snapFrom, snapTo, from, to, label, cache)
+	}
+	key := strings.Join([]string{ws, repo, strconv.Itoa(from), strconv.Itoa(to), snapFrom, snapTo, label, state}, "\x00")
+	rc, _ := rv.rounds.Do(key, func() (roundRepoChange, error) {
+		// shared by whoever asks meanwhile: the first asker going away does not cut it short
+		rc := rv.readRepoRound(context.WithoutCancel(ctx), ws, repo, snapFrom, snapTo, from, to, label, cache)
+		if rc.Error != "" {
+			return rc, errors.New(rc.Error) // not kept: read again next time
+		}
+		return rc, nil
+	})
+	return rc
+}
+
+// roundStateKey sums up what a repo's diff of rounds depends on besides the rounds' snapshots: HEAD
+// and its branch, where the base branch label points (one rev-parse), and with work the work tree as
+// it stands (`git status`, and the size and modification time of each file it lists). ok false when
+// git cannot tell, as when label names no commit.
+func roundStateKey(ctx context.Context, dir, label string, work bool) (string, bool) {
+	args := []string{"rev-parse"}
+	if label != "" {
+		args = append(args, label+"^{commit}")
+	}
+	refs, err := git.GitTool(ctx, dir, nil, append(args, "HEAD", "--symbolic-full-name", "HEAD")...)
+	if err != nil {
+		return "", false
+	}
+	h := sha256.New()
+	h.Write(refs)
+	if work {
+		st, err := git.GitTool(ctx, dir, nil, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
+		if err != nil {
+			return "", false
+		}
+		h.Write(st)
+		git.StatusStats(h, dir, st)
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
+// readRepoRound reads one repo's changes between two rounds (see repoRound), its diff from the
+// round cache on disk when it holds there (cachedDiff).
+func (rv *Reviews) readRepoRound(ctx context.Context, ws, repo, snapFrom, snapTo string, from, to int, label, cache string) roundRepoChange {
+	dir := filepath.Join(ws, filepath.FromSlash(repo))
+	rc := roundRepoChange{Repo: repo, From: snapFrom, To: snapTo, Files: []roundFileChange{}}
+	switch {
+	case from == 0:
+		rc.From = rv.repoBase(ctx, ws, repo)
+	case rc.From == "":
+		rc.Error = fmt.Sprintf("round %d has no snapshot of this repo", from)
+	}
+	if to != 0 && rc.To == "" {
+		rc.Error = fmt.Sprintf("round %d has no snapshot of this repo", to)
+	}
+	if rc.Error == "" && rc.From == "" {
+		rc.Error = "the repo has no base commit"
+	}
+	if rc.Error != "" {
+		return rc
+	}
+	headFrom, headTo := "", "HEAD"
+	if from != 0 {
+		headFrom = rc.From + "^"
+	}
+	if rc.To != "" {
+		headTo = rc.To + "^"
+	}
+	rc.upFrom, rc.upTo = forkedFrom(ctx, dir, rc.From, label, headFrom), forkedFrom(ctx, dir, cmp.Or(rc.To, "HEAD"), label, headTo)
+	upFrom, upTo := rc.upFrom, rc.upTo
+	rc = cachedDiff(ctx, dir, cache, from, to, rc)
+	// both heads already in the base (the ticket merged into it, the work tree moved on): the
+	// base's own files cannot be told from the ticket's, so the answer says it is mixed
+	if rc.Merged == nil && len(rc.Files) > 0 && from != 0 && upFrom == "" && upTo == "" && label != "" && bothInBase(ctx, dir, headFrom, headTo, label) {
+		rc.Merged = &roundMerged{Mixed: true}
+	}
+	if rc.Merged != nil {
+		rc.Merged.Base = label
+	}
+	if rc.Error == "" {
+		rc.Commits = roundCommits(ctx, dir, rc.From, from != 0, rc.To, cmp.Or(upTo, upFrom))
+	}
+	return rc
 }
 
 // repoBase is the commit a repo of a workspace is compared with in the Changes view: where HEAD
@@ -512,10 +813,71 @@ func (rv *Reviews) repoBase(ctx context.Context, ws, repo string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// repoBaseLabel names the base branch a repo of a workspace is compared with (GitBase's label).
+func (rv *Reviews) repoBaseLabel(ws, repo string) string {
+	dir := filepath.Join(ws, filepath.FromSlash(repo))
+	base, _ := rv.S.WorkspaceBase(ws)
+	if nb, ok := rv.S.WorkspaceRepoBases(ws)[filepath.FromSlash(repo)]; ok {
+		base = nb.Base
+	}
+	_, label := git.GitBase(dir, base)
+	if label == "HEAD" {
+		return ""
+	}
+	return label
+}
+
+// forkedFrom is where commit forked from the base branch: their merge base; "" when it cannot be told,
+// or when the head commit was taken on (head; "" for the base commit itself) is in the base branch
+// already (work on the base branch itself, or merged into it): then nothing tells the two apart.
+func forkedFrom(ctx context.Context, dir, commit, base, head string) string {
+	if commit == "" || base == "" {
+		return ""
+	}
+	out, err := git.GitTool(ctx, dir, nil, "merge-base", "--end-of-options", commit, base)
+	if err != nil {
+		return ""
+	}
+	fork := strings.TrimSpace(string(out))
+	if head != "" {
+		if h, err := git.GitTool(ctx, dir, nil, "rev-parse", "--verify", "--quiet", head+"^{commit}"); err != nil || strings.TrimSpace(string(h)) == fork {
+			return ""
+		}
+	}
+	return fork
+}
+
+// bothInBase reports two different heads that are both already in the base branch label, on a work
+// tree whose branch is not the base itself (work done on the base is the round's own).
+func bothInBase(ctx context.Context, dir, headFrom, headTo, label string) bool {
+	rev := func(r string) string {
+		out, err := git.GitTool(ctx, dir, nil, "rev-parse", "--verify", "--quiet", r+"^{commit}")
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	a, b := rev(headFrom), rev(headTo)
+	if a == "" || b == "" || a == b {
+		return false
+	}
+	for _, h := range []string{a, b} {
+		if _, err := git.GitTool(ctx, dir, nil, "merge-base", "--is-ancestor", h, label); err != nil {
+			return false
+		}
+	}
+	cur, err := git.GitTool(ctx, dir, nil, "rev-parse", "--abbrev-ref", "HEAD")
+	return err == nil && strings.TrimSpace(string(cur)) != strings.TrimPrefix(label, "origin/")
+}
+
 // cachedDiff is a repo's changes from round from to round to (rc, its From and To set) from the
 // cache when they hold there, else read (diffRepoRound) and cached unless they failed.
 func cachedDiff(ctx context.Context, dir, cache string, from, to int, rc roundRepoChange) roundRepoChange {
-	key := rc.From + ".." + rc.To
+	// "v2 ": an answer cached before the base branch was told apart is read again once
+	key := "v2 " + rc.From + ".." + rc.To
+	if rc.upFrom != "" && rc.upTo != "" && rc.upFrom != rc.upTo {
+		key += " base:" + rc.upFrom + ".." + rc.upTo // the base branch came in between: its files are left out
+	}
 	if rc.To == "" {
 		fp := workFingerprint(ctx, dir)
 		if fp == "" {
@@ -543,7 +905,11 @@ func cachedDiff(ctx context.Context, dir, cache string, from, to int, rc roundRe
 }
 
 // diffRepoRound fills a repo's changes from its From commit to its To one, or to the work tree as it
-// stands (snapshotTree).
+// stands (snapshotTree). When the base branch came in between the two (each side forked from another
+// commit of it: upFrom, upTo), the files only the base changed are left out and counted in Merged: a
+// file is the ticket's when either side differs there from the base commit it forked from. A file
+// both changed stays, with the base's part of its lines. Where the base moved and the two cannot be
+// told apart, nothing is left out and Merged says so (Mixed): a size is never the base's unsaid.
 func diffRepoRound(ctx context.Context, dir string, rc *roundRepoChange) {
 	ctx, cancel := context.WithTimeout(ctx, roundSnapTimeout)
 	defer cancel()
@@ -575,8 +941,36 @@ func diffRepoRound(ctx context.Context, dir string, rc *roundRepoChange) {
 	if repo := rc.Repo; repo != "" {
 		prefix = repo + "/"
 	}
+	var own map[string]bool // the files the ticket changed on either side; nil when the base did not move
+	if rc.upFrom != "" && rc.upTo != "" && rc.upFrom != rc.upTo {
+		own = map[string]bool{}
+		for _, side := range [][2]string{{rc.upFrom, rc.From}, {rc.upTo, to}} {
+			names, err := git.GitTool(ctx, dir, nil, append(base, "--name-only", "-z", side[0], side[1])...)
+			if err != nil {
+				own = nil
+				break
+			}
+			for _, name := range strings.Split(strings.TrimSuffix(string(names), "\x00"), "\x00") {
+				own[name] = true
+			}
+		}
+	}
+	if own == nil && rc.upFrom != rc.upTo {
+		// the base moved, or one side no longer shows where it forked: the list holds the base's changes too
+		rc.Merged = &roundMerged{Mixed: true}
+	}
+	if own != nil {
+		rc.Merged = &roundMerged{}
+		if n, err := git.GitTool(ctx, dir, nil, "rev-list", "--count", rc.upTo, "^"+rc.upFrom); err == nil {
+			rc.Merged.Commits, _ = strconv.Atoi(strings.TrimSpace(string(n)))
+		}
+	}
 	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
+		if own != nil && !own[fields[i+1]] {
+			rc.Merged.Files++
+			continue
+		}
 		if len(rc.Files) == roundDiffMaxFiles {
 			rc.Cut = true
 			break

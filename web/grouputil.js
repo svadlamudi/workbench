@@ -356,6 +356,16 @@
   // relTo is path relative to root, or path itself when it lies elsewhere.
   const relTo = (path, root) => (root && path.startsWith(root.replace(/\/$/, '') + '/') ? path.slice(root.replace(/\/$/, '').length + 1) : path);
 
+  // openFailText is what a file that would not open says: the path inside its project (the bare
+  // name outside one) and the reason in plain words, never the system call or the path on disk.
+  function openFailText(path, root, err) {
+    const inside = relTo(path, root), rel = inside === path ? path.slice(path.lastIndexOf('/') + 1) : inside;
+    const said = String((err && err.message) || err || '').trim();
+    if (/no such file or directory|\bnot found\b/i.test(said)) return `${rel} isn't in this worktree any more`;
+    const why = said.replace(/^[a-z]+ \/\S*: /, '').split(path).join(rel);
+    return why ? `Cannot open ${rel}: ${why}` : `Cannot open ${rel}`;
+  }
+
   // deepLink is a Workbench link to lines a..b (1-based) of path in project pid: l= marks lines, c=
   // only places the caret (app.js stateHash's scheme).
   function deepLink(base, pid, path, a, b, mark) {
@@ -387,7 +397,7 @@
   const grouputil = {
     MAX_GROUPS, MAX_TABS, leaf, isLeaf, leaves, pathTo, split, remove, resize, sashMove, rects, neighbour, normalize, validTree,
     tabKey, keyPath, keyKind, insertTab, replaceTab, moveTab, dropIndex, pinnedFirst, closeSet, nextActive, evict, labels, pickGroup,
-    layoutOf, validLayout, savedSpot, migrate, lineSpan, spanText, relTo, deepLink, githubLink, viewCursor,
+    layoutOf, validLayout, savedSpot, migrate, lineSpan, spanText, relTo, openFailText, deepLink, githubLink, viewCursor,
   };
   if (typeof module !== 'undefined') module.exports = grouputil;
   else window.grouputil = grouputil;

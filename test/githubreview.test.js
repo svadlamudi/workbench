@@ -45,6 +45,11 @@ test('githubStart ticks every draft, and starts each PR on a comment with no wor
   assert.deepStrictEqual([...ch.bodies.values()], ['', '', '']);
 });
 
+test('githubStart leaves a draft left out in the Comments pane unticked', () => {
+  const { groups } = R.githubGroups([draft('in', 'svc-175/a.go', 1), draft('out', 'svc-175/a.go', 2, { out: true })], PRS);
+  assert.deepStrictEqual([...R.githubStart(groups).picked], ['in']);
+});
+
 test('githubEvents turns approving and requesting changes off on your own PR, as GitHub refuses them', () => {
   assert.deepStrictEqual(R.githubEvents(false).map(e => [e.value, e.disabled]), [['comment', false], ['approve', false], ['request_changes', false]]);
   const own = R.githubEvents(true);
@@ -69,7 +74,7 @@ test('githubPRPlan counts the drafts ticked inline and folded, and says why a re
   assert.strictEqual(R.githubCountText(R.githubPRPlan(svc, ch, plan)), '2 inline');
   // a head moved, a PR GitHub could not read
   p = R.githubPRPlan(svc, ch, { ...plan, moved: 'bbbb1750000' });
-  assert.match(p.why, /head moved since this space took it \(aaaa175, now bbbb175\): open the review space again/);
+  assert.match(p.why, /head moved since this space took it \(aaaa175, now bbbb175\): bring it up to date first/);
   assert.strictEqual(R.githubPRPlan(svc, ch, { ...plan, error: 'acme/svc#175 is closed' }).why, 'acme/svc#175 is closed');
   // your own: a comment goes, an approval does not
   const own = { url: SVC2, head: 'h', inline: ['d6'], folded: [], own: true };

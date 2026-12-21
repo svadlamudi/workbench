@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the Environments tab, in a browser</title>
+<!-- The browser test of the Environments tab (run.mjs runs it in headless Chrome):
+     web/index.html's own head, markup and scripts, read from the file as the app ships them and
+     written in here, on the stand-in server of rounds.html (roundsstub.js: a ticket's space
+     ACME-12) with envstub.js and envsstub.js: every workspace's envs and the dev env queue.
+     envscases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/envstub.js"></script>
+<script src="../test/browser/envsstub.js"></script>
+<script>
+// Z5-01: columns a build before saved while the page had no size (each its 24px padding) are healed on boot
+localStorage.setItem('cb.envs.cols', JSON.stringify({ name: 24, kind: 24, status: 24, exp: 24, url: 24, builds: 24 }));
+</script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/envscases.js"></script>
+</body></html>

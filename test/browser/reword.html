@@ -7,7 +7,9 @@
      and the review routes answered by fetch from REVIEW, the reword route as each case says
      (REWORDS). rewordcases.js writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/review.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>.hidden { display: none !important; } #thread { width: 640px; }</style>
 </head><body>
 <div id="thread" class="cb-rv-thread" style="position: static"></div>
@@ -28,7 +30,9 @@ window.CB = {
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
   chords: [], help: [],
   confirm: () => Promise.resolve(true),
+  toast: (m, o = {}) => { let done; const t = { m, ...o, closed: new Promise(r => { done = r; }) }; t.close = () => done('closed'); FAILS.push(t); return t; },
 };
+window.FAILS = []; // CB.toast's toasts: {m, tone, actions, close}
 const WS = '/ws/review-abc-12';
 window.S = { pid: 'p1', projects: [{ id: 'p1', path: WS, name: 'review-abc-12' }] };
 window.TOASTS = [];
@@ -73,6 +77,8 @@ window.fetch = async (url, opts = {}) => {
 };
 </script>
 <!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
 <script src="../../web/profile.js"></script>
 <script>
 function read(rel) {
@@ -86,7 +92,11 @@ document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/editorutil.js"></script>
 <script src="../../web/reviewutil.js"></script>
+<script src="../../web/paneutil.js"></script>
 <script src="../../web/review.js"></script>
+<!-- the modal system, as the app runs it: it adopts the Reword dialog as it lands (modal.js KINDS) -->
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
 <script>
 // The thread a review tab shows of r1, r2 and u1: their cards (CB.reviews.cardOf with the
 // workspace), drawn again as the review or a rewording changes, or in place of a card the edit box

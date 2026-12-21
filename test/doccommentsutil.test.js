@@ -137,15 +137,22 @@ test('lists the strip\'s rows: this document\'s outdated, the others\' in the pi
   const shown = { key: 'PROJ-1024', name: 'S-qa-2.md' };
   const rows = u.stripRows(comments, shown, docs, { outdated: [comments[0]], roles: ['qa', 'handoff'], boxes: [{ key: 'PROJ-1024', name: 'S-qa-9.md', text: 'half' }] });
   assert.deepStrictEqual(rows.map(r => [r.kind, r.c ? r.c.id : '', r.name, r.label]), [
-    ['outdated', 'a', 'S-qa-2.md', 'was L25 · Criteria › R-02 · Comment a'],
-    ['other', 'b', 'S-qa-1.md', 'On QA 1 · QA 2 ran since · L23 · Criteria › R-02 · Comment b'],
-    ['other', 'c', 'S-review.md', 'On the hand-off · L39 · How to see it on dev · Comment c'],
-    ['gone', 'e', 'S-qa-0.md', 'On S-qa-0.md, no longer there · L3 · Comment e'],
+    ['outdated', 'a', 'S-qa-2.md', 'was L25 · Criteria › R-02 · Comment a more'],
+    ['other', 'b', 'S-qa-1.md', 'On QA 1 · QA 2 ran since · L23 · Criteria › R-02 · Comment b more'],
+    ['other', 'c', 'S-review.md', 'On the hand-off · L39 · How to see it on dev · Comment c more'],
+    ['gone', 'e', 'S-qa-0.md', 'On S-qa-0.md, no longer there · L3 · Comment e more'],
     ['box', '', 'S-qa-9.md', 'A comment you were writing on S-qa-9.md, which is no longer there'],
   ]);
   const resolved = u.stripRows(comments, shown, docs, { outdated: [comments[0]], roles: ['qa', 'handoff'], resolved: true });
   assert.ok(resolved.some(r => r.c && r.c.id === 'd'), 'Show resolved');
   assert.deepStrictEqual(u.stripRows([], shown, docs), []);
+});
+
+test('a strip row reads a comment as its row in every pane does: the words, never the tag line or its marks', () => {
+  const c = doc('t', 'S-review.md', 'submitted', 4, 4, 'y', { body: 'Bot: **Disagreement** · evidence review\nThe table has no source.', doc: { role: 'handoff', heading: '' } });
+  const [row] = u.stripRows([c], { key: 'PROJ-1024', name: 'S-qa-2.md' }, [{ name: 'S-review.md', role: 'handoff', label: 'the hand-off' }]);
+  assert.strictEqual(row.label, 'On the hand-off · L4 · The table has no source.');
+  assert.ok(!row.label.includes('*'));
 });
 
 test('counts each outline entry\'s open comments, by the first line of their passages', () => {

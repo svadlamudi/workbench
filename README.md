@@ -17,11 +17,9 @@ Follow one ticket through Workbench, from your morning to its merge. Every pictu
 
 ### 1. Plan your day
 
-#### Today: what needs you
+#### Home: what needs you
 
-Who is waiting on you, what you can wrap up, today's list, what is getting old, yesterday's standup and your week, under an overseer that says what to do next.
-
-[![Today's six cards under the overseer's next step](docs/today.png)](docs/today.png)
+Who is waiting on you, every workspace at its stage, your PRs by the steps left to merge them, what shipped, and today's list. **⌘K › Copy standup** copies yesterday and today as bullets from anywhere.
 
 #### The Board
 
@@ -234,7 +232,7 @@ What needs something you have not installed or set up stays off, and the rest wo
 | --- | --- |
 | [Installing Workbench](docs/guide/install.md) | Install it, sign in, add a project, move over from codebrowse |
 | [Your setup](docs/guide/setup.md) | Install the ticket plugin; wire in your profile, ticket tool, skills and Jira writes |
-| [Today and the Queue](docs/guide/today.md) | Start your day: who waits on you, what to wrap up, your list, the standup |
+| [Today and the Queue](docs/guide/today.md) | Where the day starts now, and the dev env queue |
 | [Working a ticket](docs/guide/board.md) | Start a ticket session, follow it, review its hand-off, pull in main, approve, clean up |
 | [Reviewing changes](docs/guide/review.md) | Review the code, the plan and the QA evidence, comment on screenshots and videos, send rounds |
 | [Walkthroughs](docs/guide/walkthroughs.md) | Follow a walkthrough, have one written, write your own |

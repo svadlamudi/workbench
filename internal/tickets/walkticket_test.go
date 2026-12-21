@@ -19,6 +19,7 @@ import (
 // GET /api/dashboard notes on each awaiting-review ticket how the walkthrough of its workspace's
 // changes stands, and on no other ticket.
 func TestDashboardNotesTheWalkthroughOfATicketAwaitingReview(t *testing.T) {
+	t.Parallel()
 	e := walkthrough.NewTicketWalkEnv(t)
 	walkthrough.WalksBySrv.Store(e.S, e.Wt)
 	t.Cleanup(func() { walkthrough.WalksBySrv.Delete(e.S) })

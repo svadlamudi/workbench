@@ -844,7 +844,8 @@ func (j *JiraOps) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := terminal.TicketInput{Ticket: v.Get("key"), Model: v.Get("model"), Effort: v.Get("effort"), Review: v.Get("review"), Plan: v.Get("plan"),
-		Planner: v.Get("planner"), PlannerEffort: v.Get("plannerEffort"), Extra: v.Get("extra")}
+		Planner: v.Get("planner"), PlannerEffort: v.Get("plannerEffort"), Extra: v.Get("extra"),
+		Repos: terminal.RepoList(v["repos"]), QAEnv: v.Get("qaEnv"), PermissionMode: v.Get("permissionMode"), StopAfter: v.Get("stopAfter")}
 	replace, _ := strconv.ParseBool(v.Get("replace"))
 	cols, rows := terminal.TermSize(v.Get("cols"), v.Get("rows"))
 	ctx := context.WithoutCancel(r.Context()) // a client that leaves does not stop a start halfway
@@ -2585,6 +2586,7 @@ type TicketDocs struct {
 	Feedback []spacespkg.TicketDoc `json:"feedback"`
 	QA       []spacespkg.TicketDoc `json:"qa"`
 	Plans    []spacespkg.TicketDoc `json:"plans"`
+	Research []spacespkg.TicketDoc `json:"research"` // <KEY>-research*.md, newest first
 }
 
 // qaInfix names a QA run's report, <KEY>-qa-<N>.md, which a ticket's session writes.
@@ -2598,7 +2600,12 @@ const (
 	docApproval = "approval"
 	DocQA       = "qa"
 	DocPlan     = "plan"
+	DocResearch = "research"
 )
+
+// researchInfix names a ticket's research docs, <KEY>-research*.md, which its session writes live
+// before the plan.
+const researchInfix = "-research"
 
 // DocRole classifies a file of a docs folder as key's: its review hand-off, a no-ticket item's brief,
 // a round's feedback or approval file or a QA run's report, with its round or run, or else a plan,
@@ -2624,6 +2631,9 @@ func DocRole(name, key string, longer []string) (role string, round int) {
 	if n := qaRound(name, key); n > 0 {
 		return DocQA, n
 	}
+	if strings.HasPrefix(name, key+researchInfix) {
+		return DocResearch, 0
+	}
 	return DocPlan, 0
 }
 
@@ -2644,13 +2654,13 @@ func (j *JiraOps) handleDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := j.o.S.Cfg
-	httpx.WriteJSON(w, readTicketDocs(spacespkg.TicketDocDirs(cfg, key), key, keyspkg.LongerKeys(key, cfg.EffectiveDocsDir(), cfg.EffectiveTicketsDir(), cfg.EffectiveSpacesDir())))
+	httpx.WriteJSONTagged(w, r, readTicketDocs(spacespkg.TicketDocDirs(cfg, key), key, keyspkg.LongerKeys(key, cfg.EffectiveDocsDir(), cfg.EffectiveTicketsDir(), cfg.EffectiveSpacesDir())))
 }
 
 // readTicketDocs reads key's files in dirs, a name of several folders the first's (DocEntries; see
 // DocRole), leaving out those of the longer keys.
 func readTicketDocs(dirs []string, key string, longer []string) TicketDocs {
-	out := TicketDocs{Feedback: []spacespkg.TicketDoc{}, QA: []spacespkg.TicketDoc{}, Plans: []spacespkg.TicketDoc{}}
+	out := TicketDocs{Feedback: []spacespkg.TicketDoc{}, QA: []spacespkg.TicketDoc{}, Plans: []spacespkg.TicketDoc{}, Research: []spacespkg.TicketDoc{}}
 	for _, e := range spacespkg.DocEntries(dirs) {
 		role, round := DocRole(e.Name(), key, longer)
 		if role == "" {
@@ -2668,6 +2678,8 @@ func readTicketDocs(dirs []string, key string, longer []string) TicketDocs {
 			out.Feedback = append(out.Feedback, doc)
 		case role == DocQA:
 			out.QA = append(out.QA, doc)
+		case role == DocResearch:
+			out.Research = append(out.Research, doc)
 		default:
 			out.Plans = append(out.Plans, doc)
 		}
@@ -2675,9 +2687,12 @@ func readTicketDocs(dirs []string, key string, longer []string) TicketDocs {
 	byRound := func(a, b spacespkg.TicketDoc) int { return cmp.Compare(b.Round, a.Round) }
 	slices.SortStableFunc(out.Feedback, byRound)
 	slices.SortStableFunc(out.QA, byRound)
-	slices.SortStableFunc(out.Plans, func(a, b spacespkg.TicketDoc) int {
+	newest := func(a, b spacespkg.TicketDoc) int {
 		return cmp.Or(b.Mtime.Compare(a.Mtime), strings.Compare(a.Name, b.Name))
-	})
+	}
+	slices.SortStableFunc(out.Plans, newest)
+	slices.SortStableFunc(out.Research, newest)
+	out.Research = out.Research[:min(len(out.Research), MaxTicketDocs)]
 	out.Feedback = out.Feedback[:min(len(out.Feedback), MaxTicketDocs)]
 	out.QA = out.QA[:min(len(out.QA), MaxTicketDocs)]
 	out.Plans = out.Plans[:min(len(out.Plans), MaxTicketDocs)]
@@ -2694,6 +2709,7 @@ type planFile struct {
 	Modified string `json:"modified"`
 	Size     int64  `json:"size"`
 	Brief    bool   `json:"brief,omitempty"`
+	Research bool   `json:"research,omitempty"`
 
 	mtime time.Time
 }
@@ -2751,7 +2767,7 @@ func listPlanFiles(dirs []string, key string, longer []string) []planFile {
 	out := []planFile{}
 	for _, e := range spacespkg.DocEntries(dirs) {
 		role, _ := DocRole(e.Name(), key, longer)
-		if role != DocPlan && role != DocBrief {
+		if role != DocPlan && role != DocBrief && role != DocResearch {
 			continue
 		}
 		fi, err := e.Info()
@@ -2759,7 +2775,7 @@ func listPlanFiles(dirs []string, key string, longer []string) []planFile {
 			continue
 		}
 		out = append(out, planFile{Name: e.Name(), Path: e.Path(), Modified: fi.ModTime().UTC().Format(time.RFC3339Nano),
-			Size: fi.Size(), Brief: role == DocBrief, mtime: fi.ModTime()})
+			Size: fi.Size(), Brief: role == DocBrief, Research: role == DocResearch, mtime: fi.ModTime()})
 	}
 	slices.SortStableFunc(out, func(a, b planFile) int { return cmp.Or(b.mtime.Compare(a.mtime), strings.Compare(a.Name, b.Name)) })
 	return out[:min(len(out), MaxTicketDocs)]

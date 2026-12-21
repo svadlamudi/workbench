@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the plan as a stage page, in a browser</title>
+<!-- The browser test of the Plan tab as a stage page: research, the flow, the decisions and Send N answers (run.mjs runs it in headless Chrome):
+     web/index.html's own head, markup and scripts on overviewstub.js's workspaces, with
+     planqastub.js's plan, research, captures, QA reports and hand-off. plancases.js writes its findings as
+     JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/wide.js"></script>
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.PQ_REVIEW = true; // planqastub.js answers the review of ACME-12's space, with comments on its plan</script>
+<script src="../test/browser/planqastub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/plancases.js"></script>
+</body></html>

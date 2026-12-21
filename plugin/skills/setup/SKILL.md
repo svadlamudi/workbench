@@ -77,7 +77,7 @@ Workbench reads its own settings (`~/.config/workbench/config.json` and its prof
 1. `claude_config_dir`, only when Claude Code's folder isn't `~/.claude` (the `CLAUDE_CONFIG_DIR` the login shell exports): Workbench finds the installed plugin there.
 
 Then:
-1. Leave `ticket_cli` and the keys Workbench takes from the plugin's config out of Workbench's config and profile: `tickets_dir`, `spaces_dir`, `clones_dir`, `docs_dir`, `ticket_cwd`, `space_docs_folder`, `space_local_files`, `granular_repos` and `dev_env`'s `name`. One either file sets wins over the plugin's value, even set empty: show which of them the user's files set, and suggest removing each unless the user wants it to differ. `workbench -check-config` (when the command is there) lists what Workbench took from the plugin and what it left out, and why.
+1. Leave `ticket_cli` and the keys Workbench takes from the plugin's config out of Workbench's config and profile: `tickets_dir`, `spaces_dir`, `clones_dir`, `docs_dir`, `ticket_cwd`, `space_docs_folder`, `space_local_files`, `granular_repos` and `dev_env`'s `name`; `checks` is merged repo by repo with the repos' `build`. One either file sets wins over the plugin's value, even set empty: show which of them the user's files set, and suggest removing each unless the user wants it to differ. `workbench -check-config` (when the command is there) lists what Workbench took from the plugin and what it left out, and why.
 1. Restart Workbench after editing its profile.
 
 ## Report

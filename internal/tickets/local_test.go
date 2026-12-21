@@ -3,6 +3,7 @@
 package tickets
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -40,6 +41,7 @@ func fixture(t *testing.T, name, dir string) {
 }
 
 func TestNoTicketKeys(t *testing.T) {
+	t.Parallel()
 	long := "nt-" + strings.Repeat("a", keyspkg.MaxNoTicketKey-3)
 	for _, key := range []string{"nt-fix-login", "nt-a", "nt-1a", "nt-item-2026", "nt-2026-2", "nt-12-34", long} {
 		if !keyspkg.IsNoTicketKey(key) {
@@ -72,6 +74,7 @@ func TestNoTicketKeys(t *testing.T) {
 }
 
 func TestNoTicketSlug(t *testing.T) {
+	t.Parallel()
 	slugs := map[string]string{
 		strings.Repeat("x", 50):        strings.Repeat("x", 40),
 		"a " + strings.Repeat("x", 45): "a-" + strings.Repeat("x", 38),
@@ -103,6 +106,7 @@ func TestNoTicketSlug(t *testing.T) {
 // The dialog's preview looks translit.json up a character at a time and lower-cases what it finds,
 // so the server spells a title as it does only while each key is one character and each value ASCII.
 func TestTranslitTable(t *testing.T) {
+	t.Parallel()
 	data, err := web.FS.ReadFile("translit.json")
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +123,7 @@ func TestTranslitTable(t *testing.T) {
 }
 
 func TestLocalInputChecks(t *testing.T) {
+	t.Parallel()
 	if got := splitCriteria([]string{"- R-01: First\n\n2. Second\r\n* third ", "R-4) Fourth\tline", "  ", "r02: fifth", "R2D2 is a robot"}); !slices.Equal(got,
 		[]string{"First", "Second", "third", "Fourth line", "fifth", "R2D2 is a robot"}) {
 		t.Errorf("splitCriteria = %q", got)
@@ -163,6 +168,7 @@ func TestLocalInputChecks(t *testing.T) {
 }
 
 func TestBriefMarkdown(t *testing.T) {
+	t.Parallel()
 	want := testkit.ReadString(t, filepath.Join("testdata", "local", "brief.md"))
 	guidance, err := localGuidance("Keep the change to the export dialog.\n\n## Background\nThe ticket's session reads this brief instead of a Jira issue.\n\n```md\n# not a heading of the brief\n```")
 	if err != nil {
@@ -199,6 +205,7 @@ func TestBriefMarkdown(t *testing.T) {
 // leave their lines out. Plan efforts, planners and planner efforts it does not know, an effort its
 // planner lacks among them, it leaves out, the planner with its effort.
 func TestBriefPlanOptions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		launch briefLaunch
 		lines  string
@@ -235,6 +242,7 @@ func TestBriefPlanOptions(t *testing.T) {
 }
 
 func TestWriteNewFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nt-x-brief.md")
 	if err := fsx.WriteNewFile(path, []byte("first\n")); err != nil {
@@ -257,6 +265,7 @@ func TestWriteNewFile(t *testing.T) {
 // A new item started at once: its brief, its ledger entry through `ticket start`, and its session
 // launched like a Jira ticket's, which the board and the docs then show.
 func TestLocalCreateStarts(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	got := e.item(t, map[string]any{"title": "Fix the export copy", "acs": []string{"The dialog says Export CSV", "- R-02: No user-facing text says download link"},
 		"guidance": "Keep the change to the export dialog.\r\n\r\n## Background\r\nThe ticket's session reads this brief instead of a Jira issue.\n\n```md\n# not a heading of the brief\n```\n",
@@ -304,6 +313,7 @@ func TestLocalCreateStarts(t *testing.T) {
 
 // An item not started waits in To Do; form values work as for the other session routes.
 func TestLocalCreateTodo(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	got := e.item(t, map[string]any{"title": "Write the board docs", "acs": "First\nSecond", "start": false})
 	key := "nt-write-the-board-docs"
@@ -341,6 +351,7 @@ func TestLocalCreateTodo(t *testing.T) {
 // What fails after the item exists leaves it in To Do with the error said; what fails before leaves
 // nothing behind.
 func TestLocalCreateFailures(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	for _, title := range []string{"fail-start", "no-entry"} {
 		rec := e.post(t, map[string]any{"title": title})
@@ -400,6 +411,7 @@ func TestLocalCreateFailures(t *testing.T) {
 }
 
 func TestLocalValidation(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	fixture(t, "nt-fix-login.json", e.Tickets)
 	fixture(t, "nt-fix-login-brief.md", e.DocsDir)
@@ -442,6 +454,7 @@ func TestLocalValidation(t *testing.T) {
 // A key starts its item later: the model and effort default to the brief's, a parked item or one in
 // the to-do lane moves to research, and an existing session answers as POST /api/sessions/ticket does.
 func TestLocalStartExisting(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	fixture(t, "nt-fix-login.json", e.Tickets)
 	fixture(t, "nt-fix-login-brief.md", e.DocsDir)
@@ -455,7 +468,7 @@ func TestLocalStartExisting(t *testing.T) {
 		t.Fatalf("item %+v", got)
 	}
 	want := "--session-id\n" + got.SessionID + "\n-n\nnt-fix-login-1\n--settings\n" + terminal.SessionSettings("high") + "\n--model\nsonnet\n--effort\nhigh\n" +
-		"/ticket nt-fix-login\nenv truecolor 1\n"
+		"--permission-mode\nauto\n/ticket nt-fix-login\nenv truecolor 1\n"
 	if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 1 && r[0] == want }) {
 		t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
 	}
@@ -505,9 +518,55 @@ func TestLocalStartExisting(t *testing.T) {
 	}
 }
 
+// An existing item starts in Settings' ticket_defaults.permission_mode, auto while unset; a mode the
+// start picks, or its brief keeps from an earlier pick, wins over Settings'.
+func TestLocalStartExistingPermissionMode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, settings, pick, brief, want string
+	}{
+		{"unset in Settings", "", "", "", "auto"},
+		{"default in Settings", "default", "", "", "default"},
+		{"auto in Settings", "auto", "", "", "auto"},
+		{"plan in Settings", "plan", "", "", "plan"},
+		{"picked at the start over Settings' plan", "plan", "acceptEdits", "", "acceptEdits"},
+		{"kept in the brief over Settings' plan", "plan", "", "bypassPermissions", "bypassPermissions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewLocalEnv(t)
+			fixture(t, "nt-fix-login.json", e.Tickets)
+			fixture(t, "nt-fix-login-brief.md", e.DocsDir)
+			if tc.brief != "" {
+				brief := filepath.Join(e.DocsDir, "nt-fix-login-brief.md")
+				testkit.WriteFile(t, brief, testkit.ReadString(t, brief)+"- Permission mode: "+tc.brief+"\n")
+			}
+			e.Srv.Cfg.TicketCommand = nil
+			e.Srv.Cfg.TicketDefaults.PermissionMode = tc.settings
+			claude, record := testkit.ClaudeStandIn(t, "3")
+			e.O.Term.Claude = claude
+			in := map[string]any{"key": "nt-fix-login", "cols": 90, "rows": 30}
+			if tc.pick != "" {
+				in["permissionMode"] = tc.pick
+			}
+			got := e.item(t, in)
+			want := "--session-id\n" + got.SessionID + "\n-n\nnt-fix-login-1\n--settings\n" + terminal.SessionSettings("high") + "\n--model\nopus\n--effort\nhigh\n" +
+				"--permission-mode\n" + tc.want + "\n/ticket nt-fix-login\nenv truecolor 1\n"
+			if !testkit.Eventually(5*time.Second, func() bool { r := testkit.Runs(record); return len(r) == 1 && r[0] == want }) {
+				t.Fatalf("claude ran with %q, want %q", testkit.Runs(record), want)
+			}
+			// a mode the start or the brief names lasts for the session's life; Settings' is read again
+			e.Srv.Cfg.TicketDefaults.PermissionMode = "default"
+			if got, want := e.O.Term.SessionMode(got.SessionID), cmp.Or(tc.pick, tc.brief, "default"); got != want {
+				t.Errorf("its resumes take %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // An item left waiting in To Do keeps its review effort in its brief's ## Options, auto leaving it out,
 // and its later launch from the board starts on it, the request's own winning when it gives one.
 func TestLocalReviewEffortKept(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	waiting := e.item(t, map[string]any{"title": "Fix the totals", "start": false, "review": "Medium"})
 	if b := testkit.ReadString(t, waiting.Brief); waiting.Started || !strings.HasSuffix(b, "## Guidance\n\n## Options\n\n- Review effort: medium\n") {
@@ -542,6 +601,7 @@ func TestLocalReviewEffortKept(t *testing.T) {
 // starts on them; the request's planner, the session too, wins with its own effort, none falling back
 // to the brief's.
 func TestLocalPlanOptionsKept(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	waiting := e.item(t, map[string]any{"title": "Fix the totals", "start": false, "review": "high", "plan": "Max", "planner": "Codex", "plannerEffort": "XHigh"})
 	if b := testkit.ReadString(t, waiting.Brief); waiting.Started || !strings.HasSuffix(b, "## Options\n\n- Review effort: high\n- Plan effort: max\n- Planner: codex at xhigh\n") {
@@ -575,6 +635,7 @@ func TestLocalPlanOptionsKept(t *testing.T) {
 // space's before docs_dir's, as every reader of its docs takes it. A new item's brief goes to
 // docs_dir, where it outlives the space.
 func TestLocalBriefInSpace(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	e.Srv.Cfg.TicketCommand = nil
 	claude, record := testkit.ClaudeStandIn(t, "3")
@@ -603,6 +664,7 @@ func TestLocalBriefInSpace(t *testing.T) {
 // tagged with it or named after it as before. Creations run one at a time, so two at once get two
 // keys.
 func TestLocalUniqueKeys(t *testing.T) {
+	t.Parallel()
 	e := NewLocalEnv(t)
 	if err := os.MkdirAll(filepath.Join(e.Spaces, "nt-cleanup"), 0o755); err != nil {
 		t.Fatal(err)
@@ -649,6 +711,7 @@ func TestLocalUniqueKeys(t *testing.T) {
 
 // The Jira routes refuse nt- keys, which name no Jira issue, before running anything.
 func TestJiraRoutesRefuseNoTicketKeys(t *testing.T) {
+	t.Parallel()
 	e, twgLog := jira.NewJiraEnv(t)
 	e.WithTerminals(t)
 	fixture(t, "nt-fix-login.json", e.Tickets)
@@ -676,6 +739,7 @@ func TestJiraRoutesRefuseNoTicketKeys(t *testing.T) {
 
 // POST /api/sessions/ticket and resume-claude take nt- keys as they are.
 func TestTicketSessionsTakeNoTicketKeys(t *testing.T) {
+	t.Parallel()
 	cmd, record := testkit.FakeClaude(t, "")
 	cfg := config.TicketsConfig(t, cmd)
 	spaces := cfg.EffectiveSpacesDir()
@@ -718,6 +782,7 @@ func TestTicketSessionsTakeNoTicketKeys(t *testing.T) {
 }
 
 func TestLongerKeys(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	docsDir, tickets, spaces := filepath.Join(root, "docs"), filepath.Join(root, "tickets"), filepath.Join(root, "ws")
 	for _, name := range []string{"nt-fix-brief.md", "nt-fix-login-brief.md", "nt-fix-login-plan.md", "nt-fixed-brief.md", "nt-fix-x-y-brief.md"} {

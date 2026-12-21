@@ -1,6 +1,6 @@
 // Tests for web/wbutil.js's Pull in latest main: the repos GET /api/workspace/main-status answers,
 // each row's offered strategies and the choice it starts on, the choices remembered and queued, what
-// each row says will happen, Pull In's words, what it types, the badge of the repos behind
+// each row says will happen, the repos up to date in one line, Pull In's words, what it does and types, the badge of the repos behind
 // origin/main, and how a Pull In went, with the pull a skill's (SKILL), a prompt's (PROMPT) or the
 // built-in's (profile-off.json). Run with: node --test
 // test/
@@ -83,8 +83,9 @@ test('the choices are remembered for the next time, never past a change in what 
     api: { offers: 'rebase:force squash:force merge:push skip, starting on merge', strategy: 'squash', push: true },
     docs: { offers: 'update skip, starting on update', strategy: 'skip', push: false }, worker: { offers: 'rebase:force merge:push skip, starting on skip', strategy: 'rebase', push: true },
   });
+  // worker is up to date, so the dialog folds it into its up-to-date line: it keeps its default
   assert.deepStrictEqual(w.pullChoices(REPOS, { remembered: kept }), {
-    worker: { strategy: 'rebase', push: true }, web: { strategy: 'merge', push: false }, docs: { strategy: 'skip', push: false },
+    worker: { strategy: 'skip', push: true }, web: { strategy: 'merge', push: false }, docs: { strategy: 'skip', push: false },
     api: { strategy: 'squash', push: true }, infra: { strategy: 'skip', push: false },
   });
   // web was pulled in, so it is up to date and starts on skip: its choice goes
@@ -116,25 +117,25 @@ test('the choices Pull In sends: every row, push only where Push when done is ch
 test('each row says plainly what will happen', () => {
   const line = (r, strategy, push = true) => w.choiceLine(r, { strategy, push });
   const edge3 = repo('api', { ahead: 3, behind: 7, pushed: true, pr: PR, offers: COMMITS_PUSHED, default: 'rebase' });
-  assert.strictEqual(line(edge3, 'rebase'), 'rebase 3 commits onto origin/main (7 behind), fold conflict fixes into them, then force-push (lease) to me/PROJ-1040, updating PR #255');
-  assert.strictEqual(line(web, 'rebase'), 'rebase its commit onto origin/main (3 behind), fold conflict fixes into it, then force-push (lease) to me/PROJ-1040, updating PR #255');
-  assert.strictEqual(line(api, 'squash'), "rebase 3 commits onto origin/main (7 behind) and squash them into one, keeping the first one's message, then force-push (lease) to me/PROJ-1040");
-  assert.strictEqual(line(api, 'merge'), 'merge origin/main (7 behind) into the branch, conflict fixes in the merge commit, then push to me/PROJ-1040');
-  assert.strictEqual(line(api, 'merge', false), 'merge origin/main (7 behind) into the branch, conflict fixes in the merge commit; no push');
-  assert.strictEqual(line(docs, 'update'), 'move the branch to origin/main (2 behind), keep 2 uncommitted files, resolving any conflicts, and commit nothing');
-  assert.strictEqual(line(repo('docs', { ahead: 0, behind: 1, offers: UPDATE, default: 'update' }), 'update'), 'move the branch to origin/main (1 behind)');
-  assert.strictEqual(line(docs, 'skip'), 'leave it as it is, 2 behind origin/main');
-  assert.strictEqual(line(worker, 'skip'), 'already up to date');
-  assert.strictEqual(line(worker, 'rebase', false), 'already up to date: nothing to rebase');
-  assert.strictEqual(line(worker, 'merge', false), 'already up to date: nothing to merge');
-  assert.strictEqual(line(worker, 'rebase'), "already up to date, then force-push (lease) to me/PROJ-1040 if origin's differs");
-  assert.strictEqual(line(worker, 'merge'), "already up to date, then push to me/PROJ-1040 if origin's differs");
+  assert.strictEqual(line(edge3, 'rebase'), 'Rebases 3 commits onto origin/main (7 behind), folds conflict fixes into them and force-pushes (lease) to me/PROJ-1040, updating PR #255.');
+  assert.strictEqual(line(web, 'rebase'), 'Rebases its commit onto origin/main (3 behind), folds conflict fixes into it and force-pushes (lease) to me/PROJ-1040, updating PR #255.');
+  assert.strictEqual(line(api, 'squash'), "Rebases 3 commits onto origin/main (7 behind), squashes them into one with the first one's message and force-pushes (lease) to me/PROJ-1040.");
+  assert.strictEqual(line(api, 'merge'), 'Merges origin/main (7 behind) into the branch, puts conflict fixes in the merge commit and pushes to me/PROJ-1040.');
+  assert.strictEqual(line(api, 'merge', false), 'Merges origin/main (7 behind) into the branch, puts conflict fixes in the merge commit and pushes nothing.');
+  assert.strictEqual(line(docs, 'update'), 'Moves the branch to origin/main (2 behind), keeps 2 uncommitted files, resolves any conflicts and commits nothing.');
+  assert.strictEqual(line(repo('docs', { ahead: 0, behind: 1, offers: UPDATE, default: 'update' }), 'update'), 'Moves the branch to origin/main (1 behind).');
+  assert.strictEqual(line(docs, 'skip'), 'Leaves it as it is, 2 behind origin/main.');
+  assert.strictEqual(line(worker, 'skip'), 'Already up to date.');
+  assert.strictEqual(line(worker, 'rebase', false), 'Already up to date: nothing to rebase.');
+  assert.strictEqual(line(worker, 'merge', false), 'Already up to date: nothing to merge.');
+  assert.strictEqual(line(worker, 'rebase'), "Already up to date: force-pushes (lease) to me/PROJ-1040 if origin's differs.");
+  assert.strictEqual(line(worker, 'merge'), "Already up to date: pushes to me/PROJ-1040 if origin's differs.");
   const cloud2 = repo('worker', { ahead: 2, pushed: true, uncommitted: ['a.go'], offers: COMMITS_PUSHED, default: 'skip' });
-  assert.strictEqual(line(cloud2, 'squash'), "squash 2 commits into one, keeping the first one's message, keep 1 uncommitted file uncommitted, then force-push (lease) to me/PROJ-1040");
-  assert.strictEqual(line(repo('docs', { ahead: 0, uncommitted: ['a.go'], offers: UPDATE, default: 'skip' }), 'update'), 'already up to date: nothing to update');
-  assert.strictEqual(w.choiceLine(infra), 'left alone: a rebase is in progress');
+  assert.strictEqual(line(cloud2, 'squash'), "Squashes 2 commits into one with the first one's message, keeps 1 uncommitted file and force-pushes (lease) to me/PROJ-1040.");
+  assert.strictEqual(line(repo('docs', { ahead: 0, uncommitted: ['a.go'], offers: UPDATE, default: 'skip' }), 'update'), 'Already up to date: nothing to update.');
+  assert.strictEqual(w.choiceLine(infra), 'Left alone: a rebase is in progress.');
   const never = repo('infra', { ahead: 2, behind: 1, uncommitted: ['a.go'], offers: [{ strategy: 'rebase' }, { strategy: 'squash' }, { strategy: 'merge' }, { strategy: 'skip' }], default: 'rebase' });
-  assert.strictEqual(line(never, 'rebase'), 'rebase 2 commits onto origin/main (1 behind), fold conflict fixes into them, keep 1 uncommitted file uncommitted; no push (never pushed)');
+  assert.strictEqual(line(never, 'rebase'), 'Rebases 2 commits onto origin/main (1 behind), folds conflict fixes into them, keeps 1 uncommitted file and pushes nothing (never pushed).');
   assert.strictEqual(w.choiceLine(web), w.choiceLine(web, { strategy: 'rebase', push: true }), 'its default without a choice');
   assert.strictEqual(line(web, 'update'), w.choiceLine(web), 'a strategy not offered reads as the default');
 });
@@ -189,10 +190,28 @@ test("lists a repo's commits ahead and behind, its uncommitted files, and whethe
   assert.strictEqual(w.repoFacts(infra), '');
 });
 
-test('says what Pull In types, and into which session', () => {
-  assert.strictEqual(w.pullNote('PROJ-1040', 'PROJ-1040-1', `${CMD} web=rebase,push`),
-    `Pull In types ${CMD} web=rebase,push into PROJ-1040-1, PROJ-1040's Claude session. It resolves conflicts by the ticket's plan and hand-off, and runs the repos' quick checks before any push.`);
-  assert.match(w.pullNote('nt-fix-x', '', '/pull-main nt-fix-x x=update'), /^Pull In types \/pull-main nt-fix-x x=update into nt-fix-x's Claude session, resumed or started when none runs\. /);
+test('says in plain words what Pull In does, naming the repos it does something to; its tooltip what it types, and into which session', () => {
+  const note = (repos, more = {}) => w.pullNote('PROJ-1040', repos, { ...w.pullChoices(repos), ...more });
+  for (const [repos, more, want] of [
+    [REPOS, {}, "PROJ-1040's agent pulls in main for web, docs and api, resolves any conflicts by the plan and hand-off, and runs the quick checks before any push."],
+    [REPOS, { api: { strategy: 'skip', push: false } }, "PROJ-1040's agent pulls in main for web and docs, resolves any conflicts by the plan and hand-off, and runs the quick checks before any push."],
+    [[docs], {}, "PROJ-1040's agent pulls in main for docs, resolves any conflicts by the plan and hand-off, and runs the quick checks before any push."],
+  ]) assert.strictEqual(note(repos, more), want);
+  assert.ok(!note(REPOS).includes(CMD), 'the command is not in the note');
+  assert.strictEqual(w.pullNoteTip('PROJ-1040', 'PROJ-1040-1', `${CMD} web=rebase,push`), `Types ${CMD} web=rebase,push into PROJ-1040-1, PROJ-1040's Claude session`);
+  assert.strictEqual(w.pullNoteTip('nt-fix-x', '', '/pull-main nt-fix-x x=update'), "Types /pull-main nt-fix-x x=update into nt-fix-x's Claude session, resumed or started when none runs");
+});
+
+test('a repo up to date with nothing to squash folds into one line, each one\'s uncommitted files in its tooltip, and keeps its default', () => {
+  const two = repo('sdk', { ahead: 2, pushed: true, offers: COMMITS_PUSHED, default: 'skip' });
+  const fresh = repo('site', { ahead: 0, uncommitted: ['a.md', 'b.md'], offers: UPDATE, default: 'skip' });
+  for (const [r, want] of [[worker, true], [fresh, true], [two, false], [web, false], [docs, false], [infra, false]]) assert.strictEqual(w.upToDate(r), want, r.repo);
+  assert.deepStrictEqual(w.freshLine([web, worker, two, fresh, infra]), { text: 'worker and site are up to date', tip: 'worker: nothing uncommitted\nsite: 2 uncommitted files' });
+  assert.deepStrictEqual(w.freshLine([fresh]), { text: 'site is up to date', tip: 'site: 2 uncommitted files' });
+  assert.deepStrictEqual(w.freshLine([web, two]), { text: '', tip: '' });
+  const asked = { worker: { strategy: 'rebase', push: true }, sdk: { strategy: 'squash', push: true } };
+  assert.deepStrictEqual(w.pullChoices([worker, two], { queued: asked }), { worker: { strategy: 'skip', push: true }, sdk: { strategy: 'squash', push: true } },
+    'a queued choice of a repo up to date is not taken: it has no card to show it');
 });
 
 test('names a PR by its number', () => {
@@ -224,10 +243,10 @@ test('a repo whose PR is merged starts on Skip, which says why, its row naming t
   assert.strictEqual(w.repoFacts(shipped), '0 ahead · 42 behind · nothing uncommitted · pushed · PR #318 merged');
   assert.strictEqual(w.repoFacts(squashed), '2 ahead · 5 behind · nothing uncommitted · pushed · PR #77 merged');
   assert.deepStrictEqual(w.pullChoices([shipped, squashed, web]), { api: { strategy: 'skip', push: false }, worker: { strategy: 'skip', push: true }, web: { strategy: 'rebase', push: true } });
-  assert.strictEqual(w.choiceLine(shipped), 'leave it as it is: PR #318 is merged, 42 behind origin/main');
-  assert.strictEqual(w.choiceLine(squashed, { strategy: 'skip', push: true }), 'leave it as it is: PR #77 is merged, 5 behind origin/main');
-  assert.strictEqual(w.choiceLine(shipped, { strategy: 'update' }), 'move the branch to origin/main (42 behind)', 'another choice says what it does');
-  assert.strictEqual(w.choiceLine(repo('api', { pushed: true, pr: PR, prMerged: true, offers: COMMIT_PUSHED, default: 'skip' })), 'already up to date');
+  assert.strictEqual(w.choiceLine(shipped), 'Leaves it as it is: PR #318 is merged, 42 behind origin/main.');
+  assert.strictEqual(w.choiceLine(squashed, { strategy: 'skip', push: true }), 'Leaves it as it is: PR #77 is merged, 5 behind origin/main.');
+  assert.strictEqual(w.choiceLine(shipped, { strategy: 'update' }), 'Moves the branch to origin/main (42 behind).', 'another choice says what it does');
+  assert.strictEqual(w.choiceLine(repo('api', { pushed: true, pr: PR, prMerged: true, offers: COMMIT_PUSHED, default: 'skip' })), 'Already up to date.');
   assert.deepStrictEqual(w.pullButton([shipped, squashed, web], w.pullChoices([shipped, squashed, web])),
     { label: 'Pull In 1 Repo (1 Force-Pushed)', title: 'Force-pushes web with the lease, rewriting its branch on origin', can: true, repos: 1, forced: 1 });
   assert.deepStrictEqual(w.pullView([shipped, worker]), { behind: 1, can: true, note: '' }, 'a pull can still update it');
@@ -248,22 +267,30 @@ test('says how a queued pull left the queue, once the status has it no more', ()
   assert.strictEqual(w.queueLeft(null, null, sent), null, 'nothing was queued: an older pull');
   assert.strictEqual(w.queueLeft(was, null, { ...sent, at: Date.parse('2026-10-22T09:59:00Z') }), null, 'left before this one was queued');
   assert.strictEqual(w.queueLeft(was, null, null), null);
-  assert.strictEqual(w.leftText(sent, 'PROJ-1040'), `Pull in latest main went to PROJ-1040-1: ${prompt}`);
-  assert.strictEqual(w.leftText({ ...sent, delivered: 'resumed', session: 'PROJ-1040-2' }, 'PROJ-1040'), `Pull in latest main went to PROJ-1040-2, PROJ-1040's conversation resumed: ${prompt}`);
-  assert.strictEqual(w.leftText({ ...sent, delivered: 'started', session: 'PROJ-1040-2' }, 'PROJ-1040'), `Pull in latest main started PROJ-1040-2: ${prompt}`);
-  assert.strictEqual(w.leftText({ prompt, dropped: 'up-to-date: no repo of PROJ-1040 is behind origin/main as the last fetch left it', at: 1 }, 'PROJ-1040'),
-    'The queued Pull in latest main of PROJ-1040 was dropped: up-to-date: no repo of PROJ-1040 is behind origin/main as the last fetch left it');
+  // plain words, never the command (the toast's tooltip has it: pullText)
+  for (const [l, want] of [
+    [sent, "PROJ-1040's queued pull of main went to PROJ-1040-1"],
+    [{ ...sent, delivered: 'resumed', session: 'PROJ-1040-2' }, "PROJ-1040's queued pull of main went to PROJ-1040-2, its conversation resumed"],
+    [{ ...sent, delivered: 'started', session: 'PROJ-1040-2' }, "PROJ-1040's queued pull of main started PROJ-1040-2"],
+    [{ prompt, dropped: 'up-to-date: no repo of PROJ-1040 is behind origin/main as the last fetch left it', at: 1 }, "PROJ-1040's queued pull of main was dropped: up-to-date: no repo of PROJ-1040 is behind origin/main as the last fetch left it"],
+  ]) assert.strictEqual(w.leftText(l, 'PROJ-1040'), want);
+  assert.strictEqual(w.pullText('PROJ-1040', prompt), prompt, 'the tooltip names what it typed');
 });
 
 test('says where Pull In went: typed, typed while it works (Send Now), resumed or started, with the session', () => {
   const cmd = `${CMD} web=rebase,push`, sent = more => ({ ok: true, key: 'PROJ-1040', prompt: cmd, delivered: 'typed', session: 'PROJ-1040-1', ...more });
-  assert.deepStrictEqual(w.pullOutcome(sent(), 200, { key: 'PROJ-1040' }),
-    { ok: true, text: `Typed ${cmd} into PROJ-1040-1`, session: 'PROJ-1040-1', prompt: cmd, retry: false, copy: false, warn: false, queued: false, sendNow: false, look: false, refused: {} });
-  assert.strictEqual(w.pullOutcome(sent({ working: true }), 200, { key: 'PROJ-1040' }).text, `Typed ${cmd} into PROJ-1040-1 while it works: Claude Code runs it after this turn`);
-  assert.strictEqual(w.pullOutcome(sent({ delivered: 'resumed', session: 'PROJ-1040-2' }), 200, { key: 'PROJ-1040' }).text, `Resumed PROJ-1040's conversation in PROJ-1040-2 on ${cmd}`);
-  assert.strictEqual(w.pullOutcome(sent({ delivered: 'started', session: 'PROJ-1040-2' }), 200, { key: 'PROJ-1040' }).text, `Started PROJ-1040-2 on ${cmd}`);
-  const enter = w.pullOutcome(sent({ ok: false, output: 'the prompt was typed, but its Enter failed' }), 200, { key: 'PROJ-1040' });
-  assert.deepStrictEqual([enter.ok, enter.warn, enter.session, enter.text], [true, true, 'PROJ-1040-1', `Typed ${cmd} into PROJ-1040-1, but the prompt was typed, but its Enter failed: press Enter in its terminal`]);
+  const picked = { web: { strategy: 'rebase', push: true }, api: { strategy: 'skip', push: false } };
+  assert.deepStrictEqual(w.pullOutcome(sent(), 200, { key: 'PROJ-1040', picked }),
+    { ok: true, text: 'Sent to PROJ-1040-1: it pulls in main for web', session: 'PROJ-1040-1', prompt: cmd, retry: false, copy: false, warn: false, queued: false, sendNow: false, look: false, refused: {} });
+  for (const [more, want] of [
+    [{ working: true }, 'Sent to PROJ-1040-1 while it works: it pulls in main for web after this turn'],
+    [{ delivered: 'resumed', session: 'PROJ-1040-2' }, "Resumed PROJ-1040's conversation in PROJ-1040-2: it pulls in main for web"],
+    [{ delivered: 'started', session: 'PROJ-1040-2' }, 'Started PROJ-1040-2: it pulls in main for web'],
+    [{ ok: false, output: 'the prompt was typed, but its Enter failed' }, 'Sent to PROJ-1040-1: it pulls in main for web, but the prompt was typed, but its Enter failed: press Enter in its terminal'],
+  ]) assert.strictEqual(w.pullOutcome(sent(more), 200, { key: 'PROJ-1040', picked }).text, want);
+  assert.strictEqual(w.pullOutcome(sent(), 200, { key: 'PROJ-1040' }).text, 'Sent to PROJ-1040-1: it pulls in main', 'with no choices known it names no repo');
+  const enter = w.pullOutcome(sent({ ok: false, output: 'x' }), 200, { key: 'PROJ-1040' });
+  assert.deepStrictEqual([enter.ok, enter.warn, enter.session], [true, true, 'PROJ-1040-1']);
 });
 
 test('a choice refused, as the repos changed since the dialog read them, says why by repo, with Look Again', () => {
@@ -281,7 +308,7 @@ test('says why Pull In reached no session, offering the command to paste or a re
   assert.deepStrictEqual(why({ error: 'waiting', detail: 'it asks for a permission', name: 'PROJ-1040-1' }),
     { ok: false, text: 'PROJ-1040-1 is waiting for you (it asks for a permission): answer it, then Pull In again', session: 'PROJ-1040-1', prompt: cmd, retry: true, copy: true, warn: false, queued: false, sendNow: false, look: false, refused: {} });
   const outside = why({ error: 'external', detail: 'claude (pid 7) runs PROJ-1040 outside Workbench\'s terminals, in /ws/PROJ-1040' });
-  assert.strictEqual(outside.text, `PROJ-1040's Claude session runs outside Workbench (claude (pid 7) runs PROJ-1040 outside Workbench's terminals, in /ws/PROJ-1040): paste ${cmd} there yourself`);
+  assert.strictEqual(outside.text, "PROJ-1040's Claude session runs outside Workbench (claude (pid 7) runs PROJ-1040 outside Workbench's terminals, in /ws/PROJ-1040): copy the pull's prompt and paste it there yourself");
   assert.deepStrictEqual([outside.copy, outside.retry], [true, false]);
   const busy = why({ error: 'busy', detail: 'claude in PROJ-1040-1 has not registered yet', name: 'PROJ-1040-1' });
   assert.deepStrictEqual([busy.text, busy.retry, busy.copy], ['PROJ-1040-1 is busy (claude in PROJ-1040-1 has not registered yet): Pull In again in a moment', true, false]);
@@ -294,14 +321,14 @@ test('says why Pull In reached no session, offering the command to paste or a re
 });
 
 test('a pull the session cannot take yet is queued: it goes once the session is idle, Send Now typing it now into one at work', () => {
-  const cmd = `${CMD} web=rebase,push api=merge,push`, queued = c => w.pullOutcome({ ok: false, key: 'PROJ-1040', prompt: cmd, session: c.name || '', queued: true, queuedAt: '2026-10-22T10:00:00Z', conflict: c }, 200, { key: 'PROJ-1040' });
+  const cmd = `${CMD} web=rebase,push api=merge,push`, queued = c => w.pullOutcome({ ok: false, key: 'PROJ-1040', prompt: cmd, session: c.name || '', queued: true, queuedAt: '2026-10-22T10:00:00Z', conflict: c }, 200, { key: 'PROJ-1040', picked: { web: { strategy: 'rebase', push: true }, api: { strategy: 'merge', push: true }, docs: { strategy: 'skip', push: false } } });
   assert.deepStrictEqual(queued({ error: 'busy', detail: 'claude is busy', name: 'PROJ-1040-1' }), {
-    ok: true, text: `Queued: ${cmd} goes to PROJ-1040-1 once it is idle (claude is busy). Send Now types it now, and Claude Code runs it after this turn.`,
+    ok: true, text: 'Queued: the pull of main for api and web goes to PROJ-1040-1 once it is idle (claude is busy). Send Now types it now, and Claude Code runs it after this turn.',
     session: 'PROJ-1040-1', prompt: cmd, retry: false, copy: false, warn: false, queued: true, sendNow: true, look: false, refused: {},
   });
   const asking = queued({ error: 'waiting', detail: 'permission prompt', name: 'PROJ-1040-1' });
   assert.deepStrictEqual([asking.ok, asking.queued, asking.sendNow, asking.session, asking.text],
-    [true, true, false, 'PROJ-1040-1', `Queued: ${cmd} goes to PROJ-1040-1 once it is idle. It is waiting for you (permission prompt): answer it first.`]);
+    [true, true, false, 'PROJ-1040-1', 'Queued: the pull of main for api and web goes to PROJ-1040-1 once it is idle. It is waiting for you (permission prompt): answer it first.']);
   assert.strictEqual(w.pullOutcome({ ok: true, key: 'PROJ-1040', prompt: cmd, delivered: 'typed', session: 'PROJ-1040-1' }, 200, { key: 'PROJ-1040' }).queued, false);
 });
 
@@ -312,12 +339,12 @@ test("reads main-status's queued pull, and says it waits, or that Pull In sends 
   assert.deepStrictEqual(q, { at: Date.parse('2026-10-22T10:00:00Z'), error: 'busy', detail: 'claude is busy', session: 'PROJ-1040-1', lastError: 'external: claude (pid 7) runs PROJ-1040 outside Workbench',
     prompt, repos: { web: { strategy: 'rebase', push: true } } });
   assert.strictEqual(w.queuedText(q, 'PROJ-1040'),
-    `Queued: ${prompt} goes to PROJ-1040-1 once it is idle (claude is busy). Send Now types it now, and Claude Code runs it after this turn. Its last try failed: external: claude (pid 7) runs PROJ-1040 outside Workbench.`);
+    'Queued: the pull of main for web goes to PROJ-1040-1 once it is idle (claude is busy). Send Now types it now, and Claude Code runs it after this turn. Its last try failed: external: claude (pid 7) runs PROJ-1040 outside Workbench.');
   assert.strictEqual(w.queuedText(q, 'PROJ-1040', prompt), w.queuedText(q, 'PROJ-1040'));
-  assert.strictEqual(w.queuedText({ ...q, lastError: '' }, 'PROJ-1040', `${CMD} web=merge`),
-    `Queued: ${prompt} goes to PROJ-1040-1 once it is idle (claude is busy). Pull In sends ${CMD} web=merge in its place.`);
-  assert.strictEqual(w.queuedText({ ...q, lastError: '' }, 'PROJ-1040', ''), `Queued: ${prompt} goes to PROJ-1040-1 once it is idle (claude is busy).`);
-  assert.strictEqual(w.queuedText({ error: 'busy' }, 'nt-fix-x'), "Queued: /pull-main nt-fix-x goes to nt-fix-x's Claude session once it is idle. Send Now types it now, and Claude Code runs it after this turn.");
+  assert.strictEqual(w.queuedText({ ...q, lastError: '' }, 'PROJ-1040', `${CMD} web=merge docs=update`, { web: { strategy: 'merge', push: false }, docs: { strategy: 'update', push: false } }),
+    'Queued: the pull of main for web goes to PROJ-1040-1 once it is idle (claude is busy). Pull In sends the pull of main for docs and web in its place.');
+  assert.strictEqual(w.queuedText({ ...q, lastError: '' }, 'PROJ-1040', ''), 'Queued: the pull of main for web goes to PROJ-1040-1 once it is idle (claude is busy).');
+  assert.strictEqual(w.queuedText({ error: 'busy' }, 'nt-fix-x'), "Queued: the pull of main goes to nt-fix-x's Claude session once it is idle. Send Now types it now, and Claude Code runs it after this turn.");
   assert.strictEqual(w.mainQueued({ queued: null }), null);
   assert.strictEqual(w.mainQueued({}), null);
   assert.strictEqual(w.mainQueued(null), null);
@@ -334,21 +361,21 @@ test('a pull by a prompt: what Pull In types is the prompt filled in, and its wo
   const choices = w.pullChoices(REPOS), picked = w.pullRepos(REPOS, choices), words = 'api=merge,push docs=update infra=skip web=rebase,push worker=skip';
   const cmd = w.pullCommand('PROJ-1040', REPOS, choices);
   assert.strictEqual(cmd, `Bring PROJ-1040's branches up to date with origin/main, each repo as chosen: ${words}. Leave any repo not named alone. In each named repo's worktree under /home/me/code/spaces/PROJ-1040:\n1. Check that it is on the ticket's branch with no rebase, merge or cherry-pick in progress, then run \`git fetch origin main\`. Stash the uncommitted changes that belong to the work, never web/node_modules, go.work, go.work.sum or anything under /home/me/code/spaces/PROJ-1040/ticket-docs, and bring them back at the end, still uncommitted.\n2. rebase: \`git rebase origin/main\`. squash: rebase, then squash the branch's commits into one with the first one's message. merge: \`git merge origin/main\`. update, for a branch with no commits of its own: \`git merge --ff-only origin/main\`. skip: nothing.\n3. At a conflict you cannot resolve with confidence, put the repo back as it was and say what decision it needs.\n4. Run the repo's quick checks (its build, and the tests of the packages the branch changes) before any push.\n5. With ,push: push once done, with --force-with-lease --force-if-includes after a rebase or squash. Never push a repo without ,push, never create a branch on origin, and stop at a refused push.\nThen record each head you rebased, squashed or merged with \`/home/me/bin/tix repo PROJ-1040 <repo> --commit <sha>\`, add a dated entry for this pull to a "Main pulled in" section at the end of /home/me/code/spaces/PROJ-1040/ticket-docs/PROJ-1040-review.md if the hand-off is written, and report per repo what moved, each conflict, the checks and the push.`);
-  assert.strictEqual(w.pullNote('PROJ-1040', 'PROJ-1040-1', cmd, picked),
-    `Pull In types the pull prompt for PROJ-1040 (${words}) into PROJ-1040-1, PROJ-1040's Claude session. It resolves conflicts by the ticket's plan and hand-off, and runs the repos' quick checks before any push.`);
+  assert.strictEqual(w.pullNoteTip('PROJ-1040', 'PROJ-1040-1', cmd, picked), `Types the pull prompt for PROJ-1040 (${words}) into PROJ-1040-1, PROJ-1040's Claude session`);
   const sent = w.pullOutcome({ ok: true, key: 'PROJ-1040', prompt: cmd, delivered: 'typed', session: 'PROJ-1040-1' }, 200, { key: 'PROJ-1040', picked });
-  assert.deepStrictEqual([sent.text, sent.prompt], [`Typed the pull prompt for PROJ-1040 (${words}) into PROJ-1040-1`, cmd], 'the toast names the prompt; Copy Prompt copies it whole');
+  assert.deepStrictEqual([sent.text, sent.prompt, w.pullText('PROJ-1040', sent.prompt, picked)], ['Sent to PROJ-1040-1: it pulls in main for api, docs and web', cmd, `the pull prompt for PROJ-1040 (${words})`],
+    'the words are plain, the tooltip names the prompt; Copy Prompt copies it whole');
   const outside = w.pullOutcome({ prompt: cmd, error: 'external', detail: 'claude (pid 7) runs PROJ-1040 outside Workbench\'s terminals' }, 409, { key: 'PROJ-1040', picked });
   assert.deepStrictEqual([outside.text, outside.prompt, outside.copy],
-    [`PROJ-1040's Claude session runs outside Workbench (claude (pid 7) runs PROJ-1040 outside Workbench's terminals): paste the pull prompt for PROJ-1040 (${words}) there yourself`, cmd, true]);
+    ["PROJ-1040's Claude session runs outside Workbench (claude (pid 7) runs PROJ-1040 outside Workbench's terminals): copy the pull's prompt and paste it there yourself", cmd, true]);
   const queued = w.pullOutcome({ ok: false, key: 'PROJ-1040', prompt: cmd, session: 'PROJ-1040-1', queued: true, conflict: { error: 'busy', detail: 'claude is busy', name: 'PROJ-1040-1' } }, 200, { key: 'PROJ-1040', picked });
-  assert.strictEqual(queued.text, `Queued: the pull prompt for PROJ-1040 (${words}) goes to PROJ-1040-1 once it is idle (claude is busy). Send Now types it now, and Claude Code runs it after this turn.`);
+  assert.strictEqual(queued.text, 'Queued: the pull of main for api, docs and web goes to PROJ-1040-1 once it is idle (claude is busy). Send Now types it now, and Claude Code runs it after this turn.');
   const q = w.mainQueued({ queued: { key: 'PROJ-1040', prompt: cmd, repos: picked, conflict: { error: 'busy', name: 'PROJ-1040-1' } } });
   const merge = { ...choices, web: { strategy: 'merge', push: false } }, other = w.pullCommand('PROJ-1040', REPOS, merge);
-  assert.strictEqual(w.queuedText(q, 'PROJ-1040', other, w.pullRepos(REPOS, merge)), `Queued: the pull prompt for PROJ-1040 (${words}) goes to PROJ-1040-1 once it is idle. `
-    + 'Pull In sends the pull prompt for PROJ-1040 (api=merge,push docs=update infra=skip web=merge worker=skip) in its place.');
+  assert.strictEqual(w.queuedText(q, 'PROJ-1040', other, w.pullRepos(REPOS, merge)), 'Queued: the pull of main for api, docs and web goes to PROJ-1040-1 once it is idle. '
+    + 'Pull In sends the pull of main for api, docs and web in its place.');
   assert.strictEqual(w.queuedText(q, 'PROJ-1040', cmd, picked), w.queuedText(q, 'PROJ-1040'), 'the rows send what is queued');
-  assert.strictEqual(w.leftText({ prompt: cmd, delivered: 'typed', session: 'PROJ-1040-1', at: 1 }, 'PROJ-1040'), 'Pull in latest main went to PROJ-1040-1: the pull prompt for PROJ-1040');
+  assert.strictEqual(w.leftText({ prompt: cmd, delivered: 'typed', session: 'PROJ-1040-1', at: 1 }, 'PROJ-1040'), "PROJ-1040's queued pull of main went to PROJ-1040-1");
 });
 
 test('a pull by the built-in prompt, the profile setting none', () => {
@@ -357,9 +384,8 @@ test('a pull by the built-in prompt, the profile setting none', () => {
   const cmd = w.pullCommand('PROJ-1040', REPOS, choices);
   assert.ok(cmd.startsWith(`Pull the latest origin/main into PROJ-1040's repos, each as chosen: ${words}. Leave any repo not named alone. In each named repo's worktree under /home/me/.local/share/workbench/spaces/PROJ-1040:\n1. `), cmd);
   assert.ok(cmd.includes('/home/me/.local/share/workbench/spaces/PROJ-1040/ticket-docs/PROJ-1040-review.md') && !cmd.includes('{'), 'the key filled in everywhere');
-  assert.strictEqual(w.pullNote('PROJ-1040', '', cmd, picked),
-    `Pull In types the built-in pull prompt for PROJ-1040 (${words}) into PROJ-1040's Claude session, resumed or started when none runs. It resolves conflicts by the ticket's plan and hand-off, and runs the repos' quick checks before any push.`);
+  assert.strictEqual(w.pullNoteTip('PROJ-1040', '', cmd, picked), `Types the built-in pull prompt for PROJ-1040 (${words}) into PROJ-1040's Claude session, resumed or started when none runs`);
   assert.strictEqual(w.pullOutcome({ ok: true, key: 'PROJ-1040', prompt: cmd, delivered: 'started', session: 'PROJ-1040-2' }, 200, { key: 'PROJ-1040', picked }).text,
-    `Started PROJ-1040-2 on the built-in pull prompt for PROJ-1040 (${words})`);
-  assert.strictEqual(w.queuedText({ error: 'busy' }, 'nt-fix-x'), "Queued: the built-in pull prompt for nt-fix-x goes to nt-fix-x's Claude session once it is idle. Send Now types it now, and Claude Code runs it after this turn.");
+    'Started PROJ-1040-2: it pulls in main for api, docs and web');
+  assert.strictEqual(w.queuedText({ error: 'busy' }, 'nt-fix-x'), "Queued: the pull of main goes to nt-fix-x's Claude session once it is idle. Send Now types it now, and Claude Code runs it after this turn.");
 });

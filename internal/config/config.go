@@ -126,6 +126,9 @@ type Config struct {
 	GranularRepos        []string            `json:"granular_repos,omitzero"`          // the repos whose row in Pull in latest main starts on merge rather than rebase
 	ReviewOrgs           []string            `json:"review_orgs,omitzero"`             // the GitHub orgs whose open PRs the Board's Review mode lists; none is the orgs of the ledger's PRs
 	ReviewTeams          map[string][]string `json:"review_teams,omitzero"`            // the Review mode's teams by their authors: a team (a Jira team's ID or ARI, or a name) and the GitHub logins whose PRs are its
+	Checks               map[string]string   `json:"checks,omitzero"`                  // the build check's command by repo name, or "off" (checks.go)
+	CheckParallel        int                 `json:"check_parallel,omitempty"`         // the groups of a Separate stack the build check runs at once
+	CheckTimeout         string              `json:"check_timeout,omitempty"`          // how long one command of the build check runs, e.g. "5m"
 
 	// The shell Workbench runs programs through, as a login shell: -lc, and -lic for those that read
 	// the shell's interactive files too.
@@ -172,6 +175,9 @@ type Config struct {
 	// Whether Workbench writes the walkthrough of a ticket's changes itself once the ticket comes to
 	// await review without one (walkticket.go); nil is true.
 	AutoWalkthrough *bool `json:"auto_walkthrough,omitempty"`
+	// Whether the background refresh (refresh_every) closes out the merged tickets Done in Jira, as
+	// Refresh by hand always does; nil is true.
+	AutoCloseOut *bool `json:"auto_close_out,omitempty"`
 	// Whether a review round sent to a ticket's idle Claude session starts a conversation of its own,
 	// opened on the ticket operation's skill, in place of the conversation of the rounds before it
 	// (tickets.go DeliverRound); nil is false.
@@ -179,6 +185,8 @@ type Config struct {
 	// How often Workbench reads the PR feedback of the tickets in review, queuing what is new as a
 	// round (prwatch.go), e.g. "15m": a Go duration from 5m to 24h; "" never.
 	WatchPRFeedback string `json:"watch_pr_feedback,omitempty"`
+	// ReviewAutoCleanup lets the review space watcher clean up, never forced, a space whose PRs are all merged or closed.
+	ReviewAutoCleanup bool `json:"review_auto_cleanup,omitempty"`
 	// The dashboard's agent runs this argv prefix in place of claude, likewise, and asks claude for
 	// agent_model when it is set; so does the rewording of a review comment (reviewreword.go).
 	AgentCmd   []string `json:"agent_cmd,omitempty"`
@@ -197,6 +205,13 @@ type Config struct {
 	DayStart string `json:"day_start,omitempty"`
 	// The model claude tidies a task typed on the Today page with, at low effort; "" is Haiku 5.5.
 	TaskModel string `json:"task_model,omitempty"`
+	// SetupDone records that first launch finished (Setup writes it); IsSetupDone also takes a
+	// config with projects as set up, so current users never see the wizard.
+	SetupDone bool `json:"setup_done,omitempty"`
+	// TicketDefaults are the start options a new ticket session gets unless its start says otherwise.
+	TicketDefaults TicketDefaults `json:"ticket_defaults,omitzero"`
+	// UI seeds the browser's shell preferences (CB.prefs) in a browser that has none stored.
+	UI map[string]any `json:"ui,omitempty"`
 	// The Claude Code plugins every claude agent of the Agent tab and of the walkthroughs loads: an
 	// installed plugin's name, name@marketplace, or a plugin's folder (agentplugins.go).
 	AgentPlugins []string `json:"agent_plugins,omitzero"`
@@ -250,6 +265,15 @@ func (c *Config) Defaults() *SettingDefaults {
 
 // sets reports whether profile.json or config.json sets key: a value they set empty stays empty,
 // where one they leave out takes its built-in default.
+// TicketsDirView is the part of c that EffectiveTicketsDir reads, the ticket plugin's lookup and run
+// included, for a goroutine to read away from c: the Settings page writes c under the server's lock
+// while Workbench runs, and the caller holds that lock. The view has its own Sources, the map a save
+// writes into; Builtin is shared, as nothing writes it.
+func (c *Config) TicketsDirView() *Config {
+	return &Config{Path: c.Path, TicketsDir: c.TicketsDir, TicketCLI: c.TicketCLI, ClaudeConfigDir: c.ClaudeConfigDir, LoginShell: c.LoginShell,
+		Builtin: c.Builtin, Sources: maps.Clone(c.Sources)}
+}
+
 func (c *Config) sets(key string) bool {
 	_, ok := c.Sources[key]
 	return ok
@@ -705,6 +729,7 @@ func (c *Config) checkSettings() []error {
 	_, err = ParseDayStart(c.DayStart)
 	check("day_start", err)
 	check("task_model", checkTaskModel(c.TaskModel))
+	check("ticket_defaults", c.TicketDefaults.Check())
 	check("jira_rest", checkJiraREST(c.JiraREST))
 	check("remote_control", CheckRemoteControl(c.RemoteControl))
 	_, err = parseRepoNames(c.GranularRepos)
@@ -713,6 +738,11 @@ func (c *Config) checkSettings() []error {
 	check("review_orgs", err)
 	_, err = parseReviewTeams(c.ReviewTeams)
 	check("review_teams", err)
+	_, err = parseChecks(c.Checks)
+	check("checks", err)
+	check("check_parallel", checkCheckParallel(c.CheckParallel))
+	_, err = parseCheckTimeout(c.CheckTimeout)
+	check("check_timeout", err)
 	check("login_shell", checkLoginShell(c.LoginShell))
 	for _, p := range [][2]string{{"clones_dir", c.ClonesDir}, {"spaces_dir", c.SpacesDir}, {"ticket_cwd", c.TicketCwd}, {"tickets_dir", c.TicketsDir},
 		{"docs_dir", c.DocsDir}, {"ticket_cli", c.TicketCLI}, {"claude_config_dir", c.ClaudeConfigDir}} {
@@ -948,6 +978,12 @@ func (c *Config) write(data []byte) error {
 // itself: auto_walkthrough, true unless it is false.
 func (c *Config) EffectiveAutoWalkthrough() bool {
 	return c.AutoWalkthrough == nil || *c.AutoWalkthrough
+}
+
+// EffectiveAutoCloseOut reports whether the background refresh closes out the merged tickets Done in
+// Jira: auto_close_out, true unless it is false.
+func (c *Config) EffectiveAutoCloseOut() bool {
+	return c.AutoCloseOut == nil || *c.AutoCloseOut
 }
 
 // freshRounds reports whether a ticket's review round starts a conversation of its own: fresh_rounds,

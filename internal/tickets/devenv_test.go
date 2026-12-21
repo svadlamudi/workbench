@@ -55,7 +55,7 @@ func init() { devEnvNudges = false }
 func devEnvOn(t *testing.T, e *review.ReviewEnv) {
 	t.Helper()
 	configpkg.WithExampleProfile(t, e.Srv.Cfg)
-	e.Srv.Cfg.TicketCLI = filepath.Join(e.Root, "bin", "tix")
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.TicketCLI = filepath.Join(e.Root, "bin", "tix") })
 	textx.WriteScript(t, e.Srv.Cfg.TicketCLI, standInLockTicket, "@LOG@", e.CLILog)
 	TicketOpsOf(e.Srv).devEnv.StopDispatch()
 }
@@ -171,6 +171,7 @@ func TestDevEnvRoutes(t *testing.T) {
 // have been using dev, it says only the one that was acts on it. Its goldens hold it for the example
 // profile and for a dev env of a name alone.
 func TestDevEnvRevokeText(t *testing.T) {
+	t.Parallel()
 	cfg := configpkg.WithExampleProfile(t, &configpkg.Config{TicketCLI: "/home/me/bin/tix"})
 	env := cfg.EffectiveDevEnv()
 	deploy := "The user took the dev lock from DEMO-7. Stop deploying and testing on dev now. " +
@@ -488,6 +489,7 @@ func nudgeRows(ns []ledger.DevEnvNotice) []string {
 // session, only the one waiting for the lock acts on it. Its goldens hold it for the example profile
 // and for a dev env of a name alone.
 func TestDevEnvNudgeText(t *testing.T) {
+	t.Parallel()
 	cfg := configpkg.WithExampleProfile(t, &configpkg.Config{TicketCLI: "/home/me/bin/tix"})
 	env := cfg.EffectiveDevEnv()
 	lock := func(reason, since, expires string) *ledger.DevEnvLock {
@@ -873,7 +875,7 @@ func TestDevEnvRoutesWithoutADevEnv(t *testing.T) {
 	TicketOpsOf(e.Srv).devEnv.nudges = true
 	TicketOpsOf(e.Srv).devEnv.dispatchOnce(context.Background())
 	TicketOpsOf(e.Srv).devEnv.dispatchOnce(context.Background())
-	e.Srv.Cfg.Builtin, e.Srv.Cfg.TicketCLI = &configpkg.SettingDefaults{}, ""
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.Builtin, c.TicketCLI = &configpkg.SettingDefaults{}, "" })
 	for path, body := range routes {
 		if rec := testkit.Call(t, e.Mux, "POST", path, body); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "set ticket_cli") {
 			t.Errorf("%s without a ticket tool: %d %s", path, rec.Code, rec.Body)
@@ -891,6 +893,7 @@ func TestDevEnvRoutesWithoutADevEnv(t *testing.T) {
 // may not be the one waiting, they say only that one acts on them. Their goldens hold them for the
 // example profile and for a dev env of a name alone.
 func TestDevEnvParkTexts(t *testing.T) {
+	t.Parallel()
 	cfg := configpkg.WithExampleProfile(t, &configpkg.Config{TicketCLI: "/home/me/bin/tix"})
 	env := cfg.EffectiveDevEnv()
 	wait := "in the background (`tix lock DEMO-8 --wait forever --reason \"deploy + test\"`), starting the wait again whenever it ends: DEMO-8 gets no turn until the user resumes it. "
@@ -1064,6 +1067,7 @@ func TestDevEnvParkNoticeDeliveredQueuedAndDropped(t *testing.T) {
 // once its ticket took the lock up, was parked again or left the queue, but not while the lock is only
 // handed to it in its turn; a revoke's to parked as a revoke's.
 func TestDevEnvParkNoticesMoot(t *testing.T) {
+	t.Parallel()
 	parked := ledger.DevEnvWaiter{Ticket: "DEMO-8", Parked: "2026-10-20T20:00:00Z"}
 	inLine := ledger.DevEnvWaiter{Ticket: "DEMO-8"}
 	held := func(granted bool) *ledger.DevEnvLock {

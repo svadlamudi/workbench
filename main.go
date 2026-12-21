@@ -17,10 +17,12 @@ import (
 
 	_ "github.com/svadlamudi/workbench/internal/agent"
 	"github.com/svadlamudi/workbench/internal/agentrun"
+	_ "github.com/svadlamudi/workbench/internal/asks"
 	_ "github.com/svadlamudi/workbench/internal/askspace"
 	"github.com/svadlamudi/workbench/internal/cli"
 	configpkg "github.com/svadlamudi/workbench/internal/config"
 	_ "github.com/svadlamudi/workbench/internal/envs"
+	"github.com/svadlamudi/workbench/internal/hangup"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	"github.com/svadlamudi/workbench/internal/terminal"
 	_ "github.com/svadlamudi/workbench/internal/tickets"
@@ -29,6 +31,7 @@ import (
 )
 
 func main() {
+	hangup.Keep() // started under nohup or a launcher that ignores SIGHUP, the terminals it opens still hang up on close
 	if len(os.Args) > 1 && os.Args[1] == "tour" {
 		if err := cli.RunTour(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

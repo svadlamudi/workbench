@@ -1,0 +1,55 @@
+/* agentfeed.css: the Agent pane's Feed (agentfeed.js) as activity in plain words: what the agent asks
+   of you pinned first and whole, its own words in the UI face, its tool calls folded into runs
+   (paneutil's fold line) whose raw calls show only once opened, in the code face. After crew.css,
+   whose head and line colours it keeps. */
+#rpAgent .af-feed:not(.hidden) { display: flex; flex-direction: column; overflow: hidden; padding: 0; font-family: inherit; font-size: var(--fs-md, 12.5px); line-height: 1.5; }
+#rpAgent .af-scroll { flex: 1 1 auto; height: auto; min-height: 0; overflow: auto; padding: 6px 0 10px; }
+
+/* the asks band takes a third of the feed at most and scrolls (Z7-10) */
+#rpAgent .af-asks { flex: none; max-height: 34%; overflow: auto; border-bottom: 1px solid var(--g-2e); }
+#rpAgent .af-q { display: flex; align-items: flex-start; gap: 8px; padding: 6px 12px; border-left: 2px solid var(--you); background: none; cursor: pointer; }
+#rpAgent .af-q + .af-q { border-top: 1px solid var(--g-2e); }
+#rpAgent .af-q:hover, #rpAgent .af-q:focus-visible { background: color-mix(in srgb, var(--overlay) 6%, transparent); outline: none; }
+#rpAgent .af-qv { flex: none; height: var(--h-chip, 18px); padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--you) 22%, transparent); color: var(--you); font-size: var(--fs-2xs, 11px); font-weight: 600; line-height: var(--h-chip, 18px); }
+#rpAgent .af-qb { flex: 1 1 auto; min-width: 0; color: var(--g-f0); overflow-wrap: anywhere; }
+#rpAgent .af-qb p { margin: 0; white-space: pre-wrap; }
+/* a decision's questions, one compact row each: a hollow dot, the one to answer now a filled one;
+   the question in regular weight, two lines at most; its options on one line after it */
+#rpAgent .af-qi { position: relative; padding-left: 14px; }
+#rpAgent .af-qi + .af-qi { margin-top: 4px; }
+#rpAgent .af-qi::before { content: ""; position: absolute; left: 1px; top: calc(0.75em - 3px); width: 6px; height: 6px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--idle); }
+#rpAgent .af-qi.on::before { border-color: var(--you); background: var(--you); }
+#rpAgent .af-qb .af-qp { margin: 0; font-weight: 400; color: var(--g-c8); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#rpAgent .af-qi.on .af-qp { color: var(--g-f0); }
+#rpAgent .af-qo { display: block; margin: 1px 0 0; padding: 0; list-style: none; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rpAgent .af-qo li { display: inline; }
+#rpAgent .af-qo li + li::before { content: " · "; }
+/* a decision's code spans, in the code face the agent's Markdown gives them (.cm-md code) */
+#rpAgent .af-qb .af-qp code, #rpAgent .af-qo code { padding: 1px 4px; border-radius: 3px; background: var(--g-2a); color: var(--g-cf); font: 400 var(--fs-xs, 11.5px) var(--code-font); font-variant-ligatures: none; }
+
+#rpAgent .af-scroll .af-line { display: flex; gap: 8px; padding: 4px 12px; color: var(--g-d6); white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+#rpAgent .af-line[data-k="you"], #rpAgent .af-line[data-k="note"], #rpAgent .af-line[data-k="asked"] { color: var(--g-9e); }
+#rpAgent .af-line[data-k="exit"] { color: var(--fail); }
+/* the agent's own words are Markdown (.cm-md gives its paragraphs, lists, code and quotes), read in
+   an 80ch column; a code block or a table scrolls sideways inside it, never the feed */
+#rpAgent .af-line[data-k="text"] { white-space: normal; }
+#rpAgent .af-md { flex: 1 1 auto; min-width: 0; max-width: 80ch; }
+#rpAgent .af-qb .af-md p { white-space: normal; }
+/* a file:line reference of the agent's words opens the file (Z7-11), as a chat answer's does */
+#rpAgent .af-ref { color: var(--link); cursor: pointer; }
+#rpAgent .af-ref:hover, #rpAgent .af-ref:focus-visible { text-decoration: underline; outline: none; }
+#rpAgent .af-who { flex: none; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); line-height: calc(19px * var(--k, 1)); }
+
+#rpAgent .af-run { border-top: 0; }
+#rpAgent .af-run > summary { height: var(--h-ctl, 24px); padding: 0 12px 0 8px; }
+#rpAgent .af-run > summary b { flex: none; color: var(--g-bd); font-weight: 500; font-size: var(--fs-sm, 12px); }
+#rpAgent .af-run.live > summary b { color: var(--work); }
+#rpAgent .af-run > summary .m { white-space: nowrap; font-size: var(--fs-sm, 12px); }
+#rpAgent .af-run[open] { padding-bottom: 4px; }
+#rpAgent .af-run > .pa-rfb { margin: 0 12px 0 26px; padding: 4px 8px; border-left: 1px solid var(--g-33); }
+#rpAgent .af-run.af-opened > .pa-rfb { animation: af-open var(--motion-size) var(--motion-ease); }
+#rpAgent .af-step { display: flex; gap: 8px; min-width: 0; color: var(--g-9e); font: 400 var(--fs-2xs, 11px)/1.6 var(--code-font, ui-monospace, monospace); }
+#rpAgent .af-step b { flex: none; color: var(--g-bd); font-weight: 500; }
+#rpAgent .af-step span { min-width: 0; overflow-wrap: anywhere; }
+@keyframes af-open { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #rpAgent .af-run.af-opened > .pa-rfb { animation: none; } }

@@ -8,7 +8,9 @@
      its first line until a case lets it go (RUN). cleanupcases.js writes its findings as JSON into
      #out. -->
 <link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
 <link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/modal.css">
 <style>
   #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
   #host > #dash { flex: 1; }
@@ -130,7 +132,20 @@ wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
 <script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
 <script src="../../web/dashutil.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<script src="../../web/icons.js"></script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="modalanatomy.js"></script>
 <script src="../../web/dashboard.js"></script>
+<script src="upon.js"></script>
 <script src="cleanupcases.js"></script>
 </body></html>

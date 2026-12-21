@@ -39,7 +39,7 @@ func newMoveEnv(t *testing.T) *moveEnv {
 	testkit.Git(t, filepath.Join(clones, "web"), "worktree", "add", "-q", "-b", "me/DEMO-9", filepath.Join(s.Spaces, "DEMO-9", "web"))
 	s.O.SrcDir, s.O.Term.SrcDir = clones, clones
 	s.O.IdleWait, s.O.IdlePoll = 5*time.Second, 20*time.Millisecond
-	s.O.Term.Claude = []string{"/bin/sh", "-c", `printf '%s\n' "$@" > "$0"; IFS= read -r line; printf '%s\n' "$line" > "$0.typed"; exec sleep 300`, s.record}
+	s.O.Term.Claude = []string{"/bin/sh", "-c", `printf '%s\n' "$@" > "$0.part" && mv "$0.part" "$0"; IFS= read -r line; printf '%s\n' "$line" > "$0.typed"; exec sleep 300`, s.record}
 	m := &moveEnv{submitEnv: s, clones: clones, space: filepath.Join(s.Spaces, "DEMO-7"), web: filepath.Join(clones, "web")}
 	if err := os.MkdirAll(m.space, 0o755); err != nil {
 		t.Fatal(err)
@@ -113,6 +113,7 @@ func waitLine(t *testing.T, path string) string {
 // The directory a conversation resumes from is the one its transcript is filed under: of the ones it
 // names, its newest line's (a /cd moved it there) or its first's, the first when neither matches.
 func TestConversationDir(t *testing.T) {
+	t.Parallel()
 	projects := t.TempDir()
 	line := func(dir string) string {
 		return `{"type":"user","cwd":"` + dir + `","message":{"role":"user","content":"x"}}` + "\n"
@@ -139,6 +140,7 @@ func TestConversationDir(t *testing.T) {
 // /cd goes into an idle claude of the terminals at once, out of copy mode, and its terminal moves to
 // the ticket's workspace. A claude that has not registered, works or waits is never typed into.
 func TestSessionsMoveTyped(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t)
 	m.conversation(t, submitPane, m.web)
 	typed := filepath.Join(m.Root, "typed")
@@ -180,6 +182,7 @@ func TestSessionsMoveTyped(t *testing.T) {
 // A pane here that ran the conversation before is not resumed for it either, which would put a
 // second claude on it.
 func TestSessionsMoveOutside(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t)
 	m.conversation(t, submitPane, m.web)
 	m.register(t, os.Getpid(), submitPane, terminal.ClaudeIdle, "")
@@ -210,6 +213,7 @@ func TestSessionsMoveOutside(t *testing.T) {
 // keeps its name. /cd follows once the registry shows the claude idle; one that does not go idle in
 // time is left alone.
 func TestSessionsMoveResumes(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t)
 	settings := `{"teammateMode":"in-process"}`
 	m.conversation(t, submitPane, m.web)
@@ -220,7 +224,7 @@ func TestSessionsMoveResumes(t *testing.T) {
 	if got := testkit.Decode[map[string]any](t, rec); rec.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
 		t.Fatalf("no claude: %d %v", rec.Code, got)
 	}
-	if args := m.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitPane, "-n", "DEMO-7-1", "--settings", settings}) {
+	if args := m.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitPane, "-n", "DEMO-7-1", "--permission-mode", "auto", "--settings", settings}) {
 		t.Errorf("claude ran with %q", args)
 	}
 	if got := waitLine(t, m.record+".typed"); got != "/cd "+m.space+"\n" {
@@ -243,7 +247,7 @@ func TestSessionsMoveResumes(t *testing.T) {
 	if got := testkit.Decode[map[string]any](t, rec); rec.Code != http.StatusOK || got["name"] != "DEMO-7-claude" || got["mode"] != moveResumed {
 		t.Fatalf("a dead pane: %d %v", rec.Code, got)
 	}
-	if args := m.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitNew, "-n", "DEMO-7-claude", "--settings", settings}) {
+	if args := m.claudeArgs(t); !slices.Equal(args, []string{"--resume", submitNew, "-n", "DEMO-7-claude", "--permission-mode", "auto", "--settings", settings}) {
 		t.Errorf("claude ran with %q", args)
 	}
 	if got := waitLine(t, m.record+".typed"); got != "/cd "+m.space+"\n" {
@@ -264,6 +268,7 @@ func TestSessionsMoveResumes(t *testing.T) {
 
 // A move needs a conversation claude wrote, a ticket with a workspace and a directory to resume in.
 func TestSessionsMoveRefusals(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t)
 	m.conversation(t, submitPane, m.web)
 	gone := filepath.Join(m.clones, "gone")
@@ -298,6 +303,7 @@ func TestSessionsMoveRefusals(t *testing.T) {
 // Create Workspace starts from where the conversation lives: its directory, that directory's clone
 // and branch, the clones to pick from and its first prompt.
 func TestWorkspaceFacts(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t)
 	api := filepath.Join(m.clones, "api")
 	m.conversation(t, submitPane, filepath.Join(api, "web"))
@@ -331,6 +337,7 @@ func TestWorkspaceFacts(t *testing.T) {
 // at a time: the ledger entry (a Jira ticket's titled from Jira when known, a new no-ticket item's
 // with its brief), ticket space with the repos and base, ticket start --session, then the move.
 func TestCreateWorkspace(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t)
 	m.Srv.Cfg.DocsDir, m.Srv.Cfg.BriefRef = filepath.Join(m.Root, "docs"), "notes/{key}-brief.md"
 	jira.JiraOpsOf(m.Srv).Mu.Lock()

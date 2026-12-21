@@ -6,4 +6,4 @@ import (
 	"github.com/svadlamudi/workbench/internal/testkit"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) { testkit.MainSharedCache(m) }

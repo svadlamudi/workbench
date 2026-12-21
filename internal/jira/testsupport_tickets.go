@@ -37,7 +37,7 @@ func NewTicketEnv(t *testing.T) *TicketEnv {
 	t.Helper()
 	testkit.GitEnv(t)
 	root := testkit.RealTempDir(t)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache")) // where the terminals write their tmux config
+	testkit.CacheHome(t, filepath.Join(root, "cache")) // where the terminals write their tmux config
 	e := &TicketEnv{Root: root, Src: filepath.Join(root, "src"), Spaces: filepath.Join(root, "ws"), Bin: filepath.Join(root, "bin"),
 		CLILog: filepath.Join(root, "ticket.log"), GHLog: filepath.Join(root, "gh.log"), gate: filepath.Join(root, "gate")}
 	e.Tickets = testkit.CopyTicketFixtures(t, filepath.Join(root, "tickets"), e.Src, e.Spaces)
@@ -63,6 +63,9 @@ func NewTicketEnv(t *testing.T) *TicketEnv {
 	e.O.Login = []string{"/bin/sh", "-c", `exec "$@"`, "sh"}
 	e.O.Env = []string{"PATH=" + e.Bin + ":/usr/bin:/bin", "HOME=" + root}
 	e.O.SrcDir = e.Src
+	// the server's own goroutines (the terminals' first Ready writes the tmux config under
+	// XDG_CACHE_HOME) end before root is removed: cleanups run last first
+	t.Cleanup(func() { e.Srv.StopFeatures(time.Now().Add(10 * time.Second)) })
 	return e
 }
 

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: what changed since your review and its re-check, in a browser</title>
+<!-- The browser test of the re-review page (FR05) and its re-check (run.mjs runs it in headless Chrome):
+     web/index.html as the app ships it, on publishstub.js and rereviewstub.js: a review space published, nine threads answered.
+     rereviewcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/publishstub.js"></script>
+<script src="../test/browser/rereviewstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/roundsanatomy.js"></script>
+<script src="../test/browser/rereviewcases.js"></script>
+</body></html>

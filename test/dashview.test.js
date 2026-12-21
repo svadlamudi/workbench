@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   boardLanes, epicSections, boardColumns, sectionColumns, NO_EPIC, dashViews, FILTER_STATES, DAY_START,
-  cardStates, filterSections, filterCounts, filterLabel, filterTip, dayKey, initialView,
+  cardStates, inventoryStates, inventoryCounts, filterSections, filterCounts, filterLabel, filterTip, dayKey, initialView,
   searchKey, searchSections, noMatchText, shownTip, clearedNote,
 } = require('../web/dashutil.js');
 const wbprofile = require('../web/profile.js');
@@ -50,7 +50,9 @@ const keysOf = sec => Object.fromEntries([...sec.lanes].filter(([, items]) => it
 test('names the Dashboard\'s views, the states the Board filters by, and where a day starts', () => {
   assert.deepStrictEqual(dashViews(), ['today', 'board', 'queue'], 'the pull requests to review are the Board\'s Review mode');
   withProfile(PROFILE_OFF, () => assert.deepStrictEqual(dashViews(), ['today', 'board'], 'the Queue only with a dev env, whose lock it shows'));
-  assert.deepStrictEqual(FILTER_STATES, ['waiting', 'turn', 'working']);
+  assert.deepStrictEqual(FILTER_STATES, ['waiting', 'stopped', 'working'], 'one chip for what needs you, then Home\'s Stopped and Working');
+  assert.deepStrictEqual(FILTER_STATES.map(s => require('../web/dashutil.js').chipLabel(s, 8)), ['need you', 'stopped', 'working'], 'the chip says the bucket\'s word');
+  assert.strictEqual(require('../web/dashutil.js').chipLabel('waiting', 1), 'needs you');
   assert.strictEqual(DAY_START, '08:00');
 });
 
@@ -58,7 +60,8 @@ test('reads the display states of a card\'s live sessions, the ended ones left o
   const [mixed, ended] = board().tickets;
   assert.deepStrictEqual(cardStates(mixed), ['waiting', 'working']);
   assert.deepStrictEqual(cardStates(ended), ['turn'], 'an exited session shows nothing');
-  assert.deepStrictEqual(cardStates(card('A-2', 'verifying', [shell])), ['idle'], 'an idle shell is not at your turn');
+  assert.deepStrictEqual(cardStates(card('A-2', 'verifying', [shell])), [], 'a plain shell never counts for a ticket');
+  assert.deepStrictEqual(cardStates(card('A-2', 'verifying', [{ ...shell, state: 'working' }])), [], 'not even a busy one');
   assert.deepStrictEqual(cardStates({ session: working }), ['working'], 'a session of no ticket');
   assert.deepStrictEqual(cardStates({ session: { ...turn, detail: 'interrupted' } }), ['idle'], 'an interrupted claude is not at your turn');
   assert.deepStrictEqual(cardStates({ session: exited }), []);
@@ -71,8 +74,8 @@ test('filters the sections to the cards of the states picked, any of them, dropp
   const data = board(), secs = epicSections(data, lanesOf(data));
   assert.deepStrictEqual(secs.map(s => s.key), ['DEMO-1', NO_EPIC]);
   const waits = filterSections(secs, new Set(['waiting']));
-  assert.deepStrictEqual(waits.map(s => [s.key, s.count]), [['DEMO-1', 1]], 'the section of no epic has no card waiting');
-  assert.deepStrictEqual(keysOf(waits[0]), { implementing: ['DEMO-30'] });
+  assert.deepStrictEqual(waits.map(s => [s.key, s.count]), [['DEMO-1', 2]], 'the section of no epic has no card waiting');
+  assert.deepStrictEqual(keysOf(waits[0]), { research: ['DEMO-31'], implementing: ['DEMO-30'] }, 'a session at your turn needs you as one waiting does');
   const union = filterSections(secs, ['working', 'turn']);
   assert.deepStrictEqual(union.map(s => [s.key, s.count]), [['DEMO-1', 2], [NO_EPIC, 2]]);
   assert.deepStrictEqual(union.map(keysOf), [{ research: ['DEMO-31'], implementing: ['DEMO-30'] }, { implementing: ['s:free'], verifying: ['A-1'] }],
@@ -81,16 +84,16 @@ test('filters the sections to the cards of the states picked, any of them, dropp
   assert.deepStrictEqual(filterSections(secs, ['waiting', 'turn', 'working']).flatMap(s => [...s.lanes.values()].flat()).length, 4);
   assert.strictEqual(filterSections(secs, new Set()), secs, 'no filter: the sections as they were');
   assert.strictEqual(filterSections(secs, ['idle', 'exited']), secs, 'states the Board does not filter by count for nothing');
-  assert.deepStrictEqual(filterSections(secs, ['waiting'])[0].lanes.get('research'), [], 'every lane is there, maybe empty');
+  assert.deepStrictEqual(filterSections(secs, ['waiting'])[0].lanes.get('todo'), [], 'every lane is there, maybe empty');
   assert.strictEqual(secs[0].count, 3, 'the sections given are left as they were');
   assert.deepStrictEqual(filterSections(null, ['waiting']), []);
 });
 
 test('counts the cards each filter shows, not the sessions, and every card but To Do\'s', () => {
   const data = board(), secs = epicSections(data, lanesOf(data));
-  assert.deepStrictEqual(filterCounts(secs), { waiting: 1, turn: 1, working: 3, total: 8 },
+  assert.deepStrictEqual(filterCounts(secs), { waiting: 2, stopped: 0, working: 3, total: 8 },
     'A-1\'s two working sessions are one card; DEMO-30 counts as waiting and as working');
-  assert.deepStrictEqual(filterCounts([]), { waiting: 0, turn: 0, working: 0, total: 0 });
+  assert.deepStrictEqual(filterCounts([]), { waiting: 0, stopped: 0, working: 0, total: 0 });
   const counts = filterCounts(secs);
   for (const st of FILTER_STATES) {
     const shown = filterSections(secs, [st]).reduce((n, s) => n + s.count, 0);
@@ -177,7 +180,7 @@ test('searches an epic of yours by its key or its summary, keeping its section w
 test('combines a search with the chips: a card shows when it passes both, a To Do card never', () => {
   const data = searchBoard(), secs = epicSections(data, lanesOf(data));
   const both = (q, states) => cardKeys(searchSections(filterSections(secs, states), q));
-  assert.deepStrictEqual(both('widget', ['waiting']), ['DEMO-30']);
+  assert.deepStrictEqual(both('widget', ['waiting']), ['DEMO-31', 'DEMO-30']);
   assert.deepStrictEqual(both('widget', ['turn', 'waiting']), ['DEMO-31', 'DEMO-30']);
   assert.deepStrictEqual(both('export', ['working']), ['AB-1'], 'To Do\'s AB-9 has the word but no session');
   assert.deepStrictEqual(both('AB-12', ['working']), []);
@@ -194,7 +197,7 @@ test('tells a search for a key, and says what a search or a filter found nothing
   }
   assert.strictEqual(noMatchText(' export ', []), 'No card matches “export”');
   assert.strictEqual(noMatchText('export', ['waiting']), 'No card matching “export” has a session waiting for you');
-  assert.strictEqual(noMatchText('', new Set(['working', 'turn'])), 'No card has a session at your turn or working', 'the chips alone');
+  assert.strictEqual(noMatchText('', new Set(['working', 'turn'])), 'No card has a session waiting for you or working', 'the chips alone');
   assert.strictEqual(shownTip('export', []), 'The cards matching “export”, of every card');
   assert.strictEqual(shownTip('', ['waiting']), 'The cards with a session waiting for you, of every card but To Do');
   assert.strictEqual(shownTip('export', ['waiting']), 'The cards matching “export” with a session waiting for you, of every card but To Do');
@@ -206,26 +209,26 @@ test('tells a search for a key, and says what a search or a filter found nothing
 
 test('folds exactly the empty columns while a filter is on, Done and To Do too, whatever was folded by hand', () => {
   const data = board(), lanes = lanesOf(data), secs = epicSections(data, lanes);
-  const collapsed = new Set(['implementing', 'parked']);
+  const folds = { implementing: true, parked: true };
   const open = cols => cols.filter(c => !c.folded).map(c => c.id);
   const shown = filterSections(secs, ['working']);
-  assert.deepStrictEqual(open(boardColumns(shown, lanes, { collapsed, filtering: true })), ['implementing', 'verifying']);
-  assert.deepStrictEqual(open(boardColumns(secs, lanes, { collapsed })), ['todo', 'research', 'verifying', 'awaiting-review', 'done'],
-    'without a filter the folds made by hand hold, and Done stays open');
-  const cols = boardColumns(shown, lanes, { collapsed, filtering: true });
+  assert.deepStrictEqual(open(boardColumns(shown, lanes, { folds, filtering: true })), ['implementing', 'verifying']);
+  assert.deepStrictEqual(open(boardColumns(secs, lanes, { folds, open: ['done'] })), ['todo', 'research', 'verifying', 'awaiting-review', 'done'],
+    'without a filter the folds made by hand hold, and Done stays open while it holds Show older');
+  const cols = boardColumns(shown, lanes, { folds, filtering: true });
   assert.deepStrictEqual(sectionColumns(shown[1], cols).filter(c => !c.folded).map(c => `${c.id}:${c.items.length}`), ['implementing:1', 'verifying:1'],
     'a section shows the columns the filter left cards in, its own ones maybe empty');
 });
 
 test('words what a filter shows, for its chip and for a board with nothing to show', () => {
   assert.strictEqual(filterLabel(['waiting']), 'waiting for you');
-  assert.strictEqual(filterLabel(new Set(['working', 'turn'])), 'at your turn or working', 'in the chips\' order');
-  assert.strictEqual(filterLabel(['working', 'waiting', 'turn']), 'waiting for you, at your turn or working');
+  assert.strictEqual(filterLabel(new Set(['working', 'turn'])), 'waiting for you or working', 'in the chips\' order');
+  assert.strictEqual(filterLabel(['working', 'waiting', 'turn']), 'waiting for you or working', 'your turn is one of what waits for you');
   assert.strictEqual(filterLabel([]), '');
   assert.strictEqual(filterTip('waiting', { cards: 2, sessions: 3 }), '2 cards · 3 sessions waiting for you\nShow only these cards');
   assert.strictEqual(filterTip('working', { cards: 1, sessions: 1 }), '1 card working\nShow only these cards', 'sessions only when they are more');
-  assert.strictEqual(filterTip('turn', { cards: 1, sessions: 1, pressed: true }), '1 card at your turn\nClick again to show every card');
-  assert.strictEqual(filterTip('turn', { cards: 0, sessions: 2 }), 'No card has a session at your turn');
+  assert.strictEqual(filterTip('waiting', { cards: 1, sessions: 1, pressed: true }), '1 card waiting for you\nClick again to show every card');
+  assert.strictEqual(filterTip('waiting', { cards: 0, sessions: 2 }), 'No card has a session waiting for you');
   assert.strictEqual(filterTip('waiting', { pressed: true }), '0 cards waiting for you\nClick again to show every card');
 });
 
@@ -252,7 +255,7 @@ test('opens on Today the first time a day, else on the view shown last', () => {
   assert.deepStrictEqual(initialView({ stored: { view: 'reviews', day: today }, today }), { view: 'board', day: today }, 'the Reviews tab shown last is the Board now');
   assert.deepStrictEqual(initialView({ stored: { view: 'today', day: today }, todayFirst: false, today }), { view: 'today', day: today });
   assert.deepStrictEqual(initialView({ stored: { view: 'board', day: '2026-10-18' }, todayFirst: false, today }), { view: 'board', day: today },
-    'Open Today first each morning unchecked');
+    'Start each day on Home unchecked');
   assert.deepStrictEqual(initialView({ stored: null, today }), { view: 'today', day: today }, 'never shown');
   assert.deepStrictEqual(initialView({ stored: null, todayFirst: false, today }), { view: 'board', day: today });
   assert.deepStrictEqual(initialView({ stored: { view: 'graph', day: today }, today }), { view: 'board', day: today }, 'a view there is not');
@@ -260,7 +263,7 @@ test('opens on Today the first time a day, else on the view shown last', () => {
   assert.deepStrictEqual(initialView({ stored: { view: 'board', day: '2026-10-18' }, todayFirst: undefined, today }).view, 'today');
 });
 
-const { stages, stageSections, stageCounts, stageTip, laneOf, ticketLane, dropRule: stageDropRule, stagingFollows } = require('../web/dashutil.js');
+const { stages, stageSections, stageCounts, laneOf, ticketLane, dropRule: stageDropRule, stagingFollows } = require('../web/dashutil.js');
 
 const stageSecs = () => [
   { key: 'E-1', count: 6, lanes: new Map([['todo', [{ key: 'J-1' }]], ['research', [{ key: 'A-1' }]], ['implementing', [{ key: 'A-2' }]], ['in-review', [{ key: 'A-3' }]],
@@ -279,7 +282,6 @@ test('shows no stage chips with Jira off, and nothing of a stage there is not', 
   withProfile(PROFILE_OFF, () => {
     assert.deepStrictEqual(stages(), []);
     assert.deepStrictEqual(stageCounts(stageSecs()), {});
-    assert.strictEqual(stageTip('review', 2), '');
     assert.deepStrictEqual(keysIn(stageSections(stageSecs(), 'review')), keysIn(stageSecs()), 'a stage there is not filters nothing');
   });
 });
@@ -287,8 +289,6 @@ test('shows no stage chips with Jira off, and nothing of a stage there is not', 
 test('counts the cards of each stage, of every section', () => {
   assert.deepStrictEqual(stageCounts(stageSecs()), { progress: 3, review: 1, deploy: 1, staging: 1 });
   assert.deepStrictEqual(stageCounts([]), { progress: 0, review: 0, deploy: 0, staging: 0 });
-  assert.match(stageTip('progress', 3), /^3 cards in In Progress \(Research, Implementing, Verifying, Awaiting review\)\nClick to show only these$/);
-  assert.match(stageTip('staging', 1, true), /^1 card in Released\nClick again or press Esc/);
 });
 
 test('shows only the cards of a stage pressed, the sections with none of them gone', () => {
@@ -326,13 +326,44 @@ test('refuses every drop on Released, which follows Jira, and moves a card in it
   const follows = stagingFollows();
   assert.strictEqual(follows, 'Released follows Jira: a refresh moves a merged ticket here once Jira says so');
   const merged = { kind: 'ticket', key: 'A-1', status: 'merged', lane: 'merged' };
-  assert.deepStrictEqual(stageDropRule(merged, 'staging'), { act: 'status', refuse: follows });
-  assert.deepStrictEqual(stageDropRule({ kind: 'ticket', key: 'A-2', status: 'in-review', lane: 'in-review' }, 'staging'), { act: 'status', refuse: follows });
-  assert.deepStrictEqual(stageDropRule({ kind: 'todo', key: 'J-1', lane: 'todo', mine: true }, 'staging'), { act: 'status', refuse: follows });
+  assert.deepStrictEqual(stageDropRule(merged, 'staging'), { act: 'status', refuse: follows, label: 'Follows Jira' });
+  assert.deepStrictEqual(stageDropRule({ kind: 'ticket', key: 'A-2', status: 'in-review', lane: 'in-review' }, 'staging'), { act: 'status', refuse: follows, label: 'Follows Jira' });
+  assert.deepStrictEqual(stageDropRule({ kind: 'todo', key: 'J-1', lane: 'todo', mine: true }, 'staging'), { act: 'status', refuse: follows, label: 'Follows Jira' });
   const staged = { ...merged, lane: 'staging' };
   for (const lane of ['todo', 'research', 'implementing', 'verifying', 'awaiting-review', 'in-review', 'done', 'parked']) {
     assert.deepStrictEqual(stageDropRule(staged, lane), stageDropRule(merged, lane), lane);
   }
   assert.strictEqual(stageDropRule(staged, 'merged'), null, 'merged already');
   assert.strictEqual(stageDropRule(staged, 'staging'), null);
+});
+
+test('reads a card\'s states from the inventory, as Home and Needs you count them', () => {
+  const ask = (kind, state = 'open') => ({ kind, state });
+  assert.deepStrictEqual(inventoryStates(null, [ask('turn')]), null, 'no inventory item: the card\'s sessions count');
+  assert.deepStrictEqual(inventoryStates({ state: 'work' }, []), ['working']);
+  assert.deepStrictEqual(inventoryStates({ state: 'you' }, [ask('turn'), ask('decision'), ask('gate')]), ['waiting'], 'one need however many asks, of any kind');
+  assert.deepStrictEqual(inventoryStates({ state: 'work', step: { actor: 'you', word: 'Review' } }, []), ['waiting', 'working'], 'the step says it needs you, with no ask');
+  assert.deepStrictEqual(inventoryStates({ state: '', step: { actor: 'agent', word: 'Working' } }, []), []);
+  const items = [{ state: 'work' }, { state: 'work', hidden: true }, { state: 'you' }, { state: 'idle' }];
+  const asks = [ask('turn'), ask('decision'), ask('question'), ask('turn', 'answered')];
+  assert.deepStrictEqual(inventoryCounts(asks, items), { waiting: 2, turn: 1, working: 1 });
+  const needs = asks.filter(a => a.state === 'open').length, n = inventoryCounts(asks, items);
+  assert.strictEqual(n.waiting + n.turn, needs, 'waiting + your turn is the Needs you count');
+});
+
+test('filters and counts the cards by a states function when given one', () => {
+  const data = board(), secs = epicSections(data, lanesOf(data));
+  const none = () => [], all = () => ['working'];
+  assert.deepStrictEqual(filterCounts(secs, none), { waiting: 0, stopped: 0, working: 0, total: 8 });
+  assert.strictEqual(filterCounts(secs, all).working, 8);
+  assert.deepStrictEqual(filterSections(secs, ['waiting'], none), []);
+});
+
+test('the drawer says the next step as every surface does, the ledger\'s line under it as the agent\'s note', () => {
+  const { drawerNext } = require('../web/dashutil.js');
+  const step = { word: 'Review', actor: 'you', next: 'Review what round 3 changed.' };
+  assert.deepStrictEqual(drawerNext(step, 'address review round 37'), [{ label: 'Next', text: 'Review what round 3 changed.' }, { label: "Agent's note", text: 'address review round 37' }]);
+  assert.deepStrictEqual(drawerNext(step, 'review what round 3 changed'), [{ label: 'Next', text: 'Review what round 3 changed.' }], 'the same words once');
+  assert.deepStrictEqual(drawerNext(null, 'open the PRs'), [{ label: 'Next', text: 'open the PRs' }], 'no workspace: the ledger is all there is');
+  assert.deepStrictEqual(drawerNext({ next: '' }, ''), []);
 });

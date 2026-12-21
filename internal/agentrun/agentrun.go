@@ -294,7 +294,7 @@ func codexRel(root, path string) string {
 // as a whole, and streams its progress into the job. A failed run still says whether claude began
 // the conversation, and under which id.
 func RunClaude(ctx context.Context, j *WalkJob, c ClaudeRun) (WalkResult, error) {
-	runCtx, cancel := context.WithTimeout(ctx, c.Timeout)
+	runCtx, cancel := c.limited(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, c.Argv[0], c.Argv[1:]...)
 	cmd.Dir, cmd.Env = c.Dir, c.Env
@@ -309,7 +309,8 @@ func RunClaude(ctx context.Context, j *WalkJob, c ClaudeRun) (WalkResult, error)
 		return nil
 	}
 	cmd.WaitDelay = 5 * time.Second
-	st := &WalkStream{Job: j, Root: c.Dir, Started: c.Started, SessionID: c.SessionID, Deltas: map[string]bool{}, Tools: map[string]bool{}}
+	st := &WalkStream{Job: j, Root: c.Dir, Started: c.Started, SessionID: c.SessionID, Deltas: map[string]bool{}, Tools: map[string]bool{},
+		Need: c.NeedTools, halt: cancel}
 	stdout, stderr := &LineWriter{Line: st.Line}, &TailWriter{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	j.Status("Starting Claude")
@@ -323,6 +324,8 @@ func RunClaude(ctx context.Context, j *WalkJob, c ClaudeRun) (WalkResult, error)
 	switch {
 	case ctx.Err() != nil:
 		return failed, ErrWalkCancelled
+	case st.Blocked != nil:
+		return failed, *st.Blocked
 	case runCtx.Err() != nil:
 		return failed, WalkTimeout{"claude", c.Timeout}
 	case res == nil:
@@ -346,7 +349,7 @@ func RunClaude(ctx context.Context, j *WalkJob, c ClaudeRun) (WalkResult, error)
 // whether codex began a thread, and its id. A turn that completed went well, whatever errors codex
 // reported on the way (it retries a dropped stream, saying so).
 func RunCodex(ctx context.Context, j *WalkJob, c ClaudeRun) (WalkResult, error) {
-	runCtx, cancel := context.WithTimeout(ctx, c.Timeout)
+	runCtx, cancel := c.limited(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, c.Argv[0], c.Argv[1:]...)
 	cmd.Dir, cmd.Env = c.Dir, c.Env
@@ -511,11 +514,33 @@ func TomlString(s string) string {
 }
 
 // AgentImage is an image a question carries, kept in the attachments folder (attachments.go): its
-// path, the URL showing it and its type.
+// path, the URL showing it, its type and the name its file was attached with (the folder keeps it
+// under its hash), where the question said one.
 type AgentImage struct {
 	Path string `json:"path"`
 	URL  string `json:"url"`
 	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
+}
+
+const agentMaxImageName = 120 // runes of an attached file's name a question keeps
+
+// NameAgentImages gives each image the name its file was attached with, as names has it by path: its
+// last path segment, clipped, with no control character; an image names says nothing of keeps none.
+func NameAgentImages(images []AgentImage, names map[string]string) []AgentImage {
+	for i := range images {
+		name := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, names[images[i].Path])
+		if at := strings.LastIndexAny(name, `/\`); at >= 0 {
+			name = name[at+1:]
+		}
+		images[i].Name = ClipText(strings.TrimSpace(name), agentMaxImageName)
+	}
+	return images
 }
 
 // AgentKit is what a claude turn may use: its built-in tools (--tools), the rules it uses them by
@@ -669,15 +694,34 @@ type claudeInputMessage struct {
 }
 
 // ClaudeRun is one run of claude -p: its whole command line, where and with what environment it
-// runs, how long it may take, the status once it is up, the conversation it runs in, and what it
-// reads on stdin (nil for nothing).
+// runs, how long it may take, the status once it is up, the conversation it runs in, what it reads
+// on stdin (nil for nothing), and the MCP tools it cannot do without: when the init line shows
+// every server of those signed out or failed, the run stops there with MCPBlocked (nil: never).
+// Expired, when it closes, cuts the run off as its time limit does: a test's stand-in at its gate.
 type ClaudeRun struct {
-	Argv, Env []string      `json:"-"`
-	Dir       string        `json:"-"`
-	Timeout   time.Duration `json:"-"`
-	Started   string        `json:"-"`
-	SessionID string        `json:"-"`
-	Stdin     []byte        `json:"-"`
+	Argv, Env []string        `json:"-"`
+	Dir       string          `json:"-"`
+	Timeout   time.Duration   `json:"-"`
+	Started   string          `json:"-"`
+	SessionID string          `json:"-"`
+	Stdin     []byte          `json:"-"`
+	NeedTools []string        `json:"-"`
+	Expired   <-chan struct{} `json:"-"`
+}
+
+// limited is ctx with c's time limit: done once c.Timeout passed or c.Expired closed.
+func (c ClaudeRun) limited(ctx context.Context) (context.Context, context.CancelFunc) {
+	runCtx, cancel := context.WithTimeout(ctx, c.Timeout)
+	if c.Expired != nil {
+		go func() {
+			select {
+			case <-c.Expired:
+				cancel()
+			case <-runCtx.Done():
+			}
+		}()
+	}
+	return runCtx, cancel
 }
 
 // codexEvent is a line of codex exec --json, as far as CodexStream reads it: thread.started,
@@ -888,6 +932,8 @@ type WalkEvent struct {
 	SessionID   string     `json:"sessionId,omitempty"`
 	GeneratedAt *time.Time `json:"generatedAt,omitempty"`
 	Answer      string     `json:"answer,omitempty"`
+	// a job's answer of its own kind, on done: a break-up's proposal (a pointer: events stay comparable)
+	Data *json.RawMessage `json:"data,omitempty"`
 }
 
 // WalkJob is a generation or a question: claude at work, and the events it produced so far; a
@@ -897,6 +943,9 @@ type WalkJob struct {
 	Target            tourpkg.WalkTarget `json:"-"`
 	Cancel            context.CancelFunc `json:"-"`
 
+	// Rewrite, when set, rewrites each event before it is kept (a break-up's tool events in plain words)
+	Rewrite func(WalkEvent) WalkEvent `json:"-"`
+
 	mu      sync.Mutex
 	Events  [][]byte `json:"-"` // JSON, in order; done is the last
 	done    bool
@@ -904,6 +953,9 @@ type WalkJob struct {
 }
 
 func (j *WalkJob) Emit(ev WalkEvent) {
+	if j.Rewrite != nil {
+		ev = j.Rewrite(ev)
+	}
 	data, err := json.Marshal(ev)
 	if err != nil {
 		return
@@ -1819,6 +1871,7 @@ type streamLine struct {
 	TotalCostUSD    float64         `json:"total_cost_usd"`
 	DurationMs      int64           `json:"duration_ms"`
 	NumTurns        int             `json:"num_turns"`
+	MCPServers      []MCPServer     `json:"mcp_servers"` // the init line's
 }
 
 // TextCall is one short call of claude that reads text and answers text: what it is for (kind,
@@ -1827,10 +1880,24 @@ type streamLine struct {
 type TextCall struct {
 	Kind, Started, Model, Effort, Rules, Prompt string        `json:"-"`
 	Timeout                                     time.Duration `json:"-"`
+	Job                                         *WalkJob      `json:"-"` // streams the call's status and its text as it is written, when set
+	// Tools makes it a read-only run (ReadArgs): the built-in tools it may use, of ReadTools; Dirs the
+	// folders they reach besides Dir, its working directory; the prompt goes on stdin
+	Tools, Dirs []string `json:"-"`
+	Dir         string   `json:"-"`
 }
 
+// ReadTools are the tools a read-only run may have: reading and searching files, nothing that runs a
+// command, writes or reaches the network.
+var ReadTools = []string{"Read", "Grep", "Glob"}
+
+// ReadDenied are refused a read-only run besides --restricted's own refusals: the editing and web
+// tools (WalkDenied), the shell and the agents that could run it.
+var ReadDenied = append(slices.Clone(WalkDenied), "Bash", "Task", "Agent")
+
 // WalkStream turns claude's stream-json output into job events: tool calls, and text as it streams
-// in. It keeps the conversation's id and the final result.
+// in. It keeps the conversation's id and the final result. When the init line shows the MCP servers
+// of Need blocked, it keeps that in Blocked and halts the run.
 type WalkStream struct {
 	Job       *WalkJob        `json:"-"`
 	Root      string          `json:"-"`
@@ -1843,6 +1910,9 @@ type WalkStream struct {
 	Tools     map[string]bool `json:"-"` // tool calls sent
 	wrote     bool            // text was sent
 	textFrom  string          // the message the last text came from
+	Need      []string        `json:"-"`
+	Blocked   *MCPBlocked     `json:"-"`
+	halt      func()          // stops the run
 }
 
 // Line reads one line. Anything before its first '{' is dropped: the login shell's terminal escapes
@@ -1864,6 +1934,13 @@ func (st *WalkStream) Line(raw []byte) {
 	case "system":
 		if l.Subtype == "init" {
 			st.SessionID, st.begun = cmp.Or(l.SessionID, st.SessionID), true
+			if b, blocked := MCPBlockedBy(l.MCPServers, st.Need); blocked {
+				st.Blocked = &b
+				if st.halt != nil {
+					st.halt()
+				}
+				return
+			}
 			st.Job.Status(st.Started)
 		}
 	case "stream_event":
@@ -2027,14 +2104,30 @@ var termEscapeRe = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b
 // tomlBareKey is a TOML key that needs no quotes.
 var tomlBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// RunText runs one text turn of claude, as launch and env start it, in dir.
+// RunText runs one text turn of claude, as launch and env start it, in dir. With c.Job it streams
+// into that job, the text as it is written (--include-partial-messages); without, into one of its own.
+// With c.Tools it is a read-only run (ReadArgs) in c.Dir, the prompt on stdin.
 func RunText(ctx context.Context, cfg *configpkg.Config, launch, env []string, dir string, c TextCall) (WalkResult, error) {
 	if c.Model != "" && !terminal.ModelRe.MatchString(c.Model) {
 		return WalkResult{}, fmt.Errorf("%q is not a model name", c.Model)
 	}
-	j := &WalkJob{ID: textx.RandomHex(8), Kind: c.Kind, Cancel: func() {}, Changed: make(chan struct{})}
-	argv := slices.Concat(launch, cfg.EffectiveAgentCmd(), TextArgs(c.Model, c.Effort, c.Rules, c.Prompt))
-	return RunClaude(ctx, j, ClaudeRun{Argv: argv, Dir: dir, Env: env, Timeout: c.Timeout, Started: c.Started})
+	j, args := c.Job, TextArgs(c.Model, c.Effort, c.Rules, c.Prompt)
+	var stdin []byte
+	if len(c.Tools) > 0 {
+		for _, t := range c.Tools {
+			if !slices.Contains(ReadTools, t) {
+				return WalkResult{}, fmt.Errorf("%q is no read-only tool", t)
+			}
+		}
+		args, stdin, dir = ReadArgs(c.Model, c.Effort, c.Rules, c.Tools, c.Dirs), []byte(c.Prompt), c.Dir
+	}
+	if j == nil {
+		j = &WalkJob{ID: textx.RandomHex(8), Kind: c.Kind, Cancel: func() {}, Changed: make(chan struct{})}
+	} else {
+		args = slices.Insert(args, 1, "--include-partial-messages")
+	}
+	argv := slices.Concat(launch, cfg.EffectiveAgentCmd(), args)
+	return RunClaude(ctx, j, ClaudeRun{Argv: argv, Dir: dir, Env: env, Timeout: c.Timeout, Started: c.Started, Stdin: stdin})
 }
 
 // TidyDirOf is where a task's turn runs: the config's directory, else the ticket tool's.
@@ -2045,6 +2138,27 @@ func TidyDirOf(cfg *configpkg.Config) string {
 		}
 	}
 	return cfg.EffectiveTicketCwd()
+}
+
+// ReadArgs is the command line of a read-only run: print mode streaming JSON, no session kept,
+// --restricted (no settings files of the user's or a project's, so none of their rules or hooks; no
+// tool that runs a command or code; file tools held to the working directory and dirs), no MCP
+// server, no permission prompts (dontAsk: what no rule allows is refused), the tools, allowed, and
+// ReadDenied refused besides; the model, the effort, the folders, and rules in place of claude's own
+// system prompt. The prompt comes on stdin.
+func ReadArgs(model, effort, rules string, tools, dirs []string) []string {
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--restricted", "--strict-mcp-config",
+		"--permission-mode", "dontAsk", "--tools", strings.Join(tools, ",")}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	args = append(args, terminal.EffortArgs(effort)...)
+	args = append(append(args, "--allowedTools"), tools...)
+	args = append(append(args, "--disallowedTools"), ReadDenied...)
+	if len(dirs) > 0 {
+		args = append(append(args, "--add-dir"), dirs...)
+	}
+	return append(args, "--system-prompt", rules)
 }
 
 // TextArgs is the command line of a call TextRun makes: print mode streaming JSON, which RunClaude

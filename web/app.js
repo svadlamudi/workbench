@@ -13,13 +13,21 @@ const store = {
   set(k, v) { try { localStorage.setItem('cb.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
 };
 
+// api asks /api/<path> and answers its JSON. With opts.tagged, {tag}, the ETag of the answer the
+// caller holds ('' for none), it names that answer (If-None-Match) and answers api.SAME when the
+// server says nothing changed (304), else the new answer, leaving its ETag in tagged.tag.
 async function api(path, params = {}, opts = {}) {
+  const { tagged, ...init } = opts;
+  if (tagged && tagged.tag) init.headers = { ...init.headers, 'If-None-Match': tagged.tag };
   const qs = new URLSearchParams(params).toString();
-  const res = await fetch('/api/' + path + (qs ? '?' + qs : ''), opts);
-  if (res.status === 401) { location.href = '/login.html' + location.hash; throw new Error('unauthorized'); }
+  const res = await fetch('/api/' + path + (qs ? '?' + qs : ''), init);
+  if (res.status === 401) { location.href = wbutil.signInPath(location.hash); throw new Error('unauthorized'); }
+  if (tagged && res.status === 304) return api.SAME;
   if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
+  if (tagged) tagged.tag = res.headers.get('ETag') || '';
   return res.json();
 }
+api.SAME = Object.freeze({ same: true });
 
 // scrollIntoView also scrolls overflow:hidden ancestors (the whole layout); only scroll the container.
 function reveal(el, container, center) {
@@ -30,14 +38,7 @@ function reveal(el, container, center) {
   else if (er.bottom > cr.bottom) container.scrollTop += er.bottom - cr.bottom;
 }
 
-let toastTimer;
-function toast(msg, ms = 2600) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.classList.remove('hidden');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
-}
+// Toasts are toast.js's (CB.toast, and toast() and toastAction() for short).
 
 // ---------------------------------------------------------------- workbench hooks
 // The editor (editor.js, groups.js, review.js and the menus) and the workbench scripts
@@ -58,6 +59,72 @@ window.CB = {
   help: [],       // [keys, description] rows appended to the keyboard shortcuts dialog
 };
 const emit = CB.emit;
+
+// CB.draws is how a view draws after events (perf r33): its listeners mark it (surface.mark), and
+// every view marked draws once, together, at the next animation frame, or FALLBACK_MS on where no
+// frame comes (a hidden tab, a headless test). A view hidden then (its shown() false) is not drawn:
+// it stays marked and draws at the first flush that finds it shown, which its box coming back into
+// view asks for (its el, watched for size). Before the views draw, the before() hooks run (the
+// inventory settles, a surface marked first), so a build in the flush does not mark again a view
+// drawn in it. now() draws a marked view at once, for a step that reads its drawing at once.
+CB.draws = (() => {
+  const FALLBACK_MS = 50;
+  const surfaces = new Map(), hooks = [], drawn = {};
+  let frame = 0, timer = 0, flushing = false;
+  const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (waiting()) schedule(); });
+  const waiting = () => [...surfaces.values()].some(s => s.dirty);
+  const safe = fn => { try { fn(); } catch (e) { console.error(e); } };
+  function schedule() {
+    if (frame || timer) return;
+    frame = requestAnimationFrame(flush);
+    timer = setTimeout(flush, FALLBACK_MS);
+  }
+  function draw(s) {
+    s.dirty = false;
+    drawn[s.id] = (drawn[s.id] || 0) + 1;
+    safe(s.draw);
+  }
+  function flush() {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    frame = timer = 0;
+    if (flushing) return;
+    flushing = true;
+    try {
+      const all = [...surfaces.values()], firsts = all.filter(s => s.first);
+      for (const s of firsts) if (s.dirty && s.shown()) draw(s);
+      if (waiting()) hooks.forEach(safe);
+      for (const s of all) if (!s.first && s.dirty && s.shown()) draw(s);
+    } finally { flushing = false; }
+    if ([...surfaces.values()].some(s => s.dirty && s.shown())) schedule();
+  }
+  return {
+    // surface(id, draw, {shown, el, first}) is a view's handle: mark() asks for a draw, now() draws
+    // it at once if it is marked and shown. A first surface draws ahead of the views (the inventory's
+    // build, which they read).
+    surface(id, fn, { shown = () => true, el = null, first = false } = {}) {
+      const s = { id, draw: fn, shown: () => { try { return !!shown(); } catch { return true; } }, dirty: false, el: null, first };
+      surfaces.set(id, s);
+      const watch = () => { const box = typeof el === 'function' ? el() : el; if (box && box !== s.el && sized) { s.el = box; sized.observe(box); } };
+      watch();
+      return {
+        mark() { s.dirty = true; watch(); schedule(); },
+        now() { if (s.dirty && s.shown()) draw(s); },
+        dirty: () => s.dirty,
+        // clean says it is drawn already, by a way of its own
+        clean() { s.dirty = false; },
+      };
+    },
+    before(fn) { hooks.push(fn); },
+    flush,
+    // drawn is how many times each view has drawn through here, by id
+    drawn: () => ({ ...drawn }),
+    pending: () => [...surfaces.values()].filter(s => s.dirty).map(s => s.id),
+  };
+})();
+// boot.done turns true (and cb:booted fires) once the first project shows, or once the list of
+// projects said there is none: before that "nothing chosen" is still loading (D-help-3).
+CB.boot = { done: false };
 
 // ownsKeys reports whether el sits in an element marked data-own-keys (a terminal, say), which gets
 // every key itself: no app shortcut, Esc or double Shift fires there.
@@ -88,15 +155,15 @@ addEventListener('storage', e => { if (e.key === 'cb.theme') CB.theme.set(themes
 
 const ICON = {
   chev: '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  folder: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="#AFB1B3" stroke-width="1.1" stroke-linejoin="round"/></svg>',
-  folderIgn: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="#C9A26D" stroke-width="1.1" stroke-linejoin="round"/></svg>',
-  module: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="#AFB1B3" stroke-width="1.1" stroke-linejoin="round"/><rect x="9" y="9" width="6" height="6" rx="1" fill="#3592C4"/></svg>',
-  go: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 1.5h7l3 3v10H3z" fill="#2A3B52" stroke="#4C9CE0" stroke-width="1"/><text x="8" y="12.2" text-anchor="middle" font-size="5.6" font-weight="700" fill="#7EC3FF" font-family="Inter,sans-serif">GO</text></svg>',
-  gotest: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 1.5h7l3 3v10H3z" fill="#2A3B52" stroke="#4C9CE0" stroke-width="1"/><text x="8" y="12.2" text-anchor="middle" font-size="5.6" font-weight="700" fill="#7EC3FF" font-family="Inter,sans-serif">GO</text><circle cx="12.5" cy="12.5" r="3" fill="#5FB865"/></svg>',
-  md: '<svg class="ic" viewBox="0 0 16 16"><text x="8" y="11.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="#548AF7" font-family="Inter,sans-serif">M↓</text></svg>',
-  file: '<svg class="ic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#AFB1B3" stroke-width="1"/></svg>',
-  cfg: '<svg class="ic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#AFB1B3" stroke-width="1"/><path d="M5.5 8h5M5.5 10.5h5" stroke="#E5C07B" stroke-width="1.1"/></svg>',
-  code: '<svg class="ic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#AFB1B3" stroke-width="1"/><path d="M6.5 7.5l-1.5 1.5 1.5 1.5M9.5 7.5l1.5 1.5-1.5 1.5" fill="none" stroke="#C77DBB" stroke-width="1.1"/></svg>',
+  folder: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
+  folderIgn: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
+  module: '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/></svg>',
+  go: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 1.5h7l3 3v10H3z" fill="none" stroke="currentColor" stroke-width="1"/><text x="8" y="12.2" text-anchor="middle" font-size="5.6" font-weight="700" fill="currentColor" font-family="Inter,sans-serif">GO</text></svg>',
+  gotest: '<svg class="ic" viewBox="0 0 16 16"><path d="M3 1.5h7l3 3v10H3z" fill="none" stroke="currentColor" stroke-width="1"/><text x="8" y="12.2" text-anchor="middle" font-size="5.6" font-weight="700" fill="currentColor" font-family="Inter,sans-serif">GO</text><circle cx="12.5" cy="12.5" r="3" fill="currentColor"/></svg>',
+  md: '<svg class="ic" viewBox="0 0 16 16"><text x="8" y="11.5" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" font-family="Inter,sans-serif">M↓</text></svg>',
+  file: '<svg class="ic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="currentColor" stroke-width="1"/></svg>',
+  cfg: '<svg class="ic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="currentColor" stroke-width="1"/><path d="M5.5 8h5M5.5 10.5h5" stroke="currentColor" stroke-width="1.1"/></svg>',
+  code: '<svg class="ic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="currentColor" stroke-width="1"/><path d="M6.5 7.5l-1.5 1.5 1.5 1.5M9.5 7.5l1.5 1.5-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>',
   lock: '<svg viewBox="0 0 16 16" width="12" height="12"><rect x="3.5" y="7" width="9" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>',
 };
 
@@ -110,12 +177,21 @@ function fileIcon(name) {
 }
 
 function projectColor(name) {
-  const colors = ['#C27D3E', '#3D8BCD', '#7A57D1', '#3D9A6A', '#C24E6A', '#A0862E', '#2E8C9A'];
+  const colors = ['var(--badge-bg)'];
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return colors[h % colors.length];
 }
-const gitBadge = (branch, dirty) => branch ? `<span class="tbranch">${esc(branch)}</span>${dirty ? '<span class="tdirty" title="Uncommitted changes">★</span>' : ''}` : '';
+// gitBadge is a repo row's git state: its branch in brackets (none where the root row names the
+// branch its repos share, show false; tip its tooltip) and a dot for uncommitted changes.
+const DIRTY_DOT = '<span class="tdirty" role="img" aria-label="Uncommitted changes" title="Uncommitted changes"></span>';
+const gitBadge = (branch, dirty, { show = true, tip = '' } = {}) => (branch
+  ? `${show ? `<span class="tbranch"${tip ? ` title="${esc(tip)}"` : ''}>${esc(branch)}</span>` : ''}${dirty ? DIRTY_DOT : ''}` : '');
+// hoistTip is the root row's branch tooltip: how many of the repos are on it.
+const hoistTip = (hoist, entries) => {
+  const repos = (entries || []).filter(e => e.dir && e.branch).length, on = repos - hoist.except.length;
+  return `${on === repos ? `All ${repos}` : `${on} of ${repos}`} repos are on ${hoist.branch}`;
+};
 const projectInitials = n => (n.replace(/[^A-Za-z0-9]/g, ' ').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2) || '?').toUpperCase();
 
 // ---------------------------------------------------------------- state
@@ -128,6 +204,7 @@ const S = {
   expanded: new Set(),
   treeSel: null,        // rel path
   treeVersion: -1,
+  leaving: null,        // the project a switch is leaving (workspaces.js), whose changes are read no more
   status: {},
   base: '',             // branch to compare with, '' for the default (main, master, ...)
   changes: null,        // /api/changes result: { base, files: [{ path, rel, status, changes }] }
@@ -217,18 +294,23 @@ async function switchProject(pid, { restore = true, skipActive = false } = {}) {
     }
     CB.groups.reset();
     S.tree.clear(); S.treeSel = null; S.treeVersion = -1; S.status = {};
-    S.pid = pid;
+    S.pid = pid; S.leaving = null;
     swapTour(pid);
     const base = store.get('base.' + pid, '');
     S.base = typeof base === 'string' ? base : '';
     S.reviewList = store.get('reviewed.' + pid, []);
     S.reviewed = new Set(S.reviewList);
-    setChanges(null);
+    // the changes are read at once, beside the tree and not after it (perf-r21 item 7), and out before
+    // the kept list draws: what waits for them sees them coming (changes.js's tab count, the badge)
+    if (proj()) loadChanges({ fresh: false });
+    setChanges(changesKept.get(changesKey(pid, S.base)) || null);
     const p = proj();
     S.expanded = new Set(store.get('expanded.' + pid, []));
     S.recent = store.get('recent.' + pid, []);
     renderProjectWidgets();
     updateStatusBar(); updateCrumbs();
+    // another workspace's editor is readable at its first paint: no fade (perf-r19 fix 7)
+    waitSwitch(p ? pid : '');
     emit('project', { pid, prev });
     if (gen !== switchGen) return;
     if (!p) $('#tree').innerHTML = '<div class="tree-msg">No project yet. Use the project menu above to add a folder.</div>';
@@ -237,11 +319,10 @@ async function switchProject(pid, { restore = true, skipActive = false } = {}) {
       await refreshTree(true);
       if (gen !== switchGen) return;
       pollStatus();
-      loadChanges();
       if (restore) restoreTabs(pid, skipActive);
     }
   } finally {
-    if (gen === switchGen) restoring = false;
+    if (gen === switchGen) { restoring = false; S.leaving = null; }
   }
   emit('project-loaded', { pid });
 }
@@ -263,11 +344,7 @@ function renderProjectWidgets() {
   const ws = !p && CB.ws ? CB.ws.active() : null;
   const name = p ? p.name : ws ? ws.key || basename(ws.path) : 'No project';
   $('#projBtnName').textContent = name;
-  $('#tbProjName').textContent = name;
-  const badge = $('#tbProjBadge');
-  badge.textContent = p || ws ? projectInitials(name) : '?';
-  badge.style.background = p ? projectColor(p.name) : '#555';
-  document.title = p || ws ? `${name} – Workbench` : 'Workbench';
+  if (CB.shell && CB.shell.markPage) CB.shell.markPage(); // the title, the heading and the main region
 }
 
 let projMenuSeq = 0; // a newer open or hideMenu cancels a menu still waiting for the project list
@@ -312,7 +389,7 @@ async function openProjectMenu(anchor, refresh = true) {
       p.show_ignored = r.show_ignored; S.tree.clear(); refreshTree(true);
     } });
     items.push({ html: '<span class="mcheck">⟳</span><span>Reindex Project</span>', action: async () => { await api('projects/reindex', { project: p.id }, { method: 'POST' }); toast('Reindexing ' + p.name + '…'); setTimeout(() => refreshTree(true), 1500); } });
-    if (!p.stack) items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from List</span>`, action: async () => {
+    if (!p.stack) items.push({ html: `<span class="mcheck"></span><span>${p.auto ? 'Hide' : 'Remove'} “${esc(p.name)}” from list</span>`, action: async () => {
       const verb = p.auto ? 'Hide' : 'Remove';
       if (!(await CB.confirm({ title: `${verb} project "${p.name}" from the list?`, text: 'Files on disk are not touched.', ok: verb }))) return;
       await api('projects', { project: p.id }, { method: 'DELETE' });
@@ -325,35 +402,30 @@ async function openProjectMenu(anchor, refresh = true) {
   showMenu(anchor, items);
 }
 
+// showMenu shows items by anchor (an element or {getBoundingClientRect}) in #menu: CB.menu's one
+// menu component (ctxmenu.js), its rows given as html or as rows; an action answering true keeps the
+// menu (it drew it again). items.order names the list its rows are reordered in (reorder.js).
 function showMenu(anchor, items) {
-  const m = $('#menu');
-  m.innerHTML = '';
-  for (const it of items) {
-    if (it === 'sep') { m.insertAdjacentHTML('beforeend', '<div class="msep"></div>'); continue; }
-    const d = document.createElement('div');
-    d.className = 'mi'; d.innerHTML = it.html;
-    if (it.title) d.title = it.title;
-    // An action returning true keeps the menu open (it re-rendered it, so the click target is gone)
-    d.addEventListener('click', e => { if (it.action(e) === true) e.stopPropagation(); else hideMenu(); });
-    m.appendChild(d);
-  }
-  const r = anchor.getBoundingClientRect();
-  m.style.left = Math.max(8, Math.min(r.left, innerWidth - 540)) + 'px';
-  m.classList.remove('hidden');
-  // Below the anchor, or above it when only that fits (anchors in the bottom panel or status bar)
-  const h = m.offsetHeight;
-  m.style.top = (r.bottom + 4 + h > innerHeight - 8 && r.top - 4 - h >= 8 ? r.top - 4 - h : r.bottom + 4) + 'px';
+  if (window.CB && CB.menu) CB.menu.show(anchor, items);
 }
-const hideMenu = () => { projMenuSeq++; $('#menu').classList.add('hidden'); };
+
+// hideMenu closes #menu's menu at once; a still copy of it fades where it was (CB.motion.dismiss,
+// without the menu class, so nothing that asks for an open menu finds it)
+const hideMenu = () => {
+  projMenuSeq++;
+  const m = $('#menu');
+  if (m && !m.classList.contains('hidden') && window.CB && CB.menu) CB.menu.close();
+  else if (m) m.classList.add('hidden');
+};
 
 function addProjectDialog() {
   const back = $('#modalBack');
   const m = document.createElement('div');
   m.className = 'modal';
   m.innerHTML = `<div class="form"><h2>Add Project</h2>
-    <label>Folder</label><input class="path" spellcheck="false" placeholder="${esc(wbprofile.get().dirs.clones || '~')}/..." autocomplete="off">
+    <label>Folder</label><input class="path" aria-label="Folder" spellcheck="false" placeholder="${esc(wbprofile.get().dirs.clones || '~')}/..." autocomplete="off">
     <div class="sugg hidden"></div>
-    <label>Name</label><input class="name" spellcheck="false" placeholder="defaults to folder name">
+    <label>Name</label><input class="name" aria-label="Name" spellcheck="false" placeholder="defaults to folder name">
     <div class="err"></div>
     <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Add &amp; Index</button></div></div>`;
   document.body.appendChild(m); back.classList.remove('hidden');
@@ -407,7 +479,8 @@ async function fetchDir(rel) {
 async function refreshTree(force) {
   if (!S.pid) return;
   const pid = S.pid, gen = switchGen;
-  if (force) S.tree.clear();
+  // the tree of another project gives way to skeleton rows at once; the same one's stays till it is read again
+  if (force) { const fresh = treeDrawn !== (proj() || {}).path; S.tree.clear(); if (fresh) renderTree(); }
   const dirs = ['', ...[...S.expanded].sort()];
   await Promise.all(dirs.map(d => fetchDir(d).catch(err => { if (pid === S.pid && !projectGone(err)) S.expanded.delete(d); })));
   if (pid === S.pid && gen === switchGen) renderTree();
@@ -418,11 +491,13 @@ function renderTree() {
   const el = $('#tree');
   if (!p) return;
   const out = [];
-  const rootOpen = !S.expanded.has('!root');
-  out.push(`<div class="trow root ${rootOpen ? 'open' : ''} ${S.treeSel === '' ? 'sel' : ''}" data-p="" data-d="1" style="padding-left:6px"><span class="tw">${ICON.chev}</span>${ICON.folder}<span class="tn">${esc(p.name)}</span>${gitBadge(S.status.branch, S.status.dirty)}<span class="tpath">${esc(p.path.replace(/^\/(home|Users)\/[^/]+/, '~'))}</span></div>`);
+  const rootOpen = !S.expanded.has('!root'), top = S.tree.get('') || [], hoist = apputil.sharedBranch(top, S.status.branch);
+  const rootBadge = hoist.branch ? gitBadge(hoist.branch, false, { tip: hoistTip(hoist, top) }) : gitBadge(S.status.branch, S.status.dirty);
+  out.push(`<div class="trow root ${rootOpen ? 'open' : ''} ${S.treeSel === '' ? 'sel' : ''}" data-p="" data-d="1" style="padding-left:6px"><span class="tw">${ICON.chev}</span>${ICON.folder}<span class="tn">${esc(p.name)}</span>${rootBadge}<span class="tpath-room"><span class="tpath" title="${esc(p.path)}">\u200E${esc(p.path.replace(/^\/(home|Users)\/[^/]+/, '~'))}\u200E</span></span></div>`);
+  // a folder asked for and not answered yet shows skeleton rows under it at once (G-02)
   const walk = (dir, depth) => {
     const ents = S.tree.get(dir);
-    if (!ents) return;
+    if (!ents) { out.push(treeSkeleton(6 + depth * 18)); return; }
     for (const e of ents) {
       const rel = dir ? dir + '/' + e.name : e.name;
       const pad = 6 + depth * 18;
@@ -430,21 +505,50 @@ function renderTree() {
       if (e.ignored) cls.push('ign');
       if (S.treeSel === rel) cls.push('sel');
       if (e.dir) {
-        const open = S.expanded.has(rel) && S.tree.has(rel);
+        const open = S.expanded.has(rel);
         if (open) cls.push('open');
         if (S.chgPending.has(rel)) cls.push('chg-M');
-        out.push(`<div class="${cls.join(' ')}" data-p="${esc(rel)}" data-d="1" style="padding-left:${pad}px" title="${e.reason ? esc(e.reason) : ''}"><span class="tw">${ICON.chev}</span>${e.ignored ? ICON.folderIgn : ICON.folder}<span class="tn">${esc(e.name)}</span>${gitBadge(e.branch, e.dirty)}</div>`);
+        const tip = e.reason || (S.chgPending.has(rel) ? 'Holds changes not reviewed yet' : ''), show = !!dir || !hoist.branch || hoist.except.includes(e.name);
+        out.push(`<div class="${cls.join(' ')}" data-p="${esc(rel)}" data-d="1" style="padding-left:${pad}px" title="${esc(tip)}"><span class="tw">${ICON.chev}</span>${e.ignored ? ICON.folderIgn : ICON.folder}<span class="tn">${esc(e.name)}</span>${gitBadge(e.branch, e.dirty, { show })}${S.chgPending.has(rel) ? '<span class="tmk" aria-hidden="true">•</span>' : ''}</div>`);
         if (open) walk(rel, depth + 1);
       } else {
-        if (e.name.endsWith('_test.go')) cls.push('test');
-        const chg = changeClass(p.path + '/' + rel);
+        const chg = changeClass(p.path + '/' + rel), mark = apputil.changeMark(chg);
         if (chg) cls.push(chg);
-        out.push(`<div class="${cls.join(' ')}" data-p="${esc(rel)}" style="padding-left:${pad}px" title="${e.reason ? esc(e.reason) : ''}"><span class="tw"></span>${fileIcon(e.name)}<span class="tn">${esc(e.name)}</span></div>`);
+        // a changed file says so by its status letter, as a Changes row does: no tint, no coloured name (Z6-20)
+        out.push(`<div class="${cls.join(' ')}" data-p="${esc(rel)}" style="padding-left:${pad}px" title="${esc(e.reason || apputil.changeTitle(chg))}"><span class="tw"></span>${fileIcon(e.name)}<span class="tn">${esc(e.name)}</span>${mark ? `<span class="tmk" aria-hidden="true">${mark}</span>` : ''}</div>`);
       }
     }
   };
   if (rootOpen) walk('', 1);
+  const badges = treeDrawn === p.path ? treeBadges(el) : null;
   el.innerHTML = out.join('');
+  treeDrawn = p.path;
+  if (badges) moveBadges(el, badges);
+}
+
+let treeDrawn = ''; // the project the tree was last drawn for
+const treeSkeleton = pad => (typeof paneutil === 'undefined' ? '' : `<div class="tree-sk" style="padding-left:${pad}px">${paneutil.skeleton(3)}</div>`);
+// treeBadges and moveBadges move a folder row's git badges when the tree draws again for the same
+// project (MO-flows-10): a branch named anew cross-fades its words while the badge eases to its new
+// width; the uncommitted dot comes in, or leaves, beside the name or branch.
+function treeBadges(el) {
+  const out = new Map();
+  for (const r of el.querySelectorAll('.trow[data-d]')) {
+    const b = r.querySelector(':scope > .tbranch');
+    out.set(r.dataset.p, { branch: b ? b.textContent : null, star: r.querySelector(':scope > .tdirty:not(.mo-ghost)') });
+  }
+  return out;
+}
+function moveBadges(el, was) {
+  const M = window.CB && CB.motion;
+  if (!M || M.reduced()) return;
+  for (const r of el.querySelectorAll('.trow[data-d]')) {
+    const old = was.get(r.dataset.p), b = r.querySelector(':scope > .tbranch'), star = r.querySelector(':scope > .tdirty');
+    if (!old) continue;
+    if (b && old.branch != null && old.branch !== b.textContent) { const to = b.textContent; b.textContent = old.branch; b.setAttribute('data-mo', ''); M.text(b, to); }
+    if (star && !old.star) M.enter(star, { axis: 'x', dy: 0 });
+    if (!star && old.star) { (b || r.querySelector(':scope > .tn')).after(old.star); M.leave(old.star, null, { axis: 'x', dy: 0 }); }
+  }
 }
 
 async function toggleDir(rel, open) {
@@ -456,7 +560,7 @@ async function toggleDir(rel, open) {
   if (open === undefined) open = !S.expanded.has(rel);
   if (open) {
     S.expanded.add(rel);
-    if (!S.tree.has(rel)) await fetchDir(rel);
+    if (!S.tree.has(rel)) { renderTree(); await fetchDir(rel).catch(err => { S.expanded.delete(rel); renderTree(); throw err; }); }
     // IntelliJ-style compaction: auto-expand single-child directory chains.
     let cur = rel;
     for (let i = 0; i < 10; i++) {
@@ -478,6 +582,8 @@ function selectTreeRow(rel, scroll) {
   if (scroll) { const r = treeRows().find(r => r.dataset.p === rel); reveal(r, $('#tree'), scroll === 'center'); }
 }
 
+function collapseTree() { S.expanded.clear(); renderTree(); saveSession(); }
+
 async function locateInTree({ focus = true } = {}) {
   const path = S.active;
   if (!path) return;
@@ -496,6 +602,18 @@ async function locateInTree({ focus = true } = {}) {
   saveSession();
 }
 
+// treeMenu are a tree row's actions: Open (a folder opens or closes), Open diff for a changed file,
+// and Copy path and Copy relative path.
+function treeMenu(p, rel, dir) {
+  const path = rel ? p.path + '/' + rel : p.path, item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
+  const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(`Copied ${what}`, 2000), err => CB.toast(`Could not copy ${what}`, { tone: 'error', title: String(err && err.message || err) }));
+  const items = [dir ? item(S.expanded.has(rel) ? 'Close' : 'Open', () => toggleDir(rel)) : item('Open', () => openFile(path, { preview: false }).catch(() => {}))];
+  if (!dir && S.chgByPath.has(path)) items.push(item('Open diff', () => CB.groups.open(path, { kind: 'review', preview: true, focus: true, push: true }).catch(() => {})));
+  items.push('sep', item('Copy path', () => copy(path, 'the path')));
+  if (rel) items.push(item('Copy relative path', () => copy(rel, 'the relative path')));
+  return items;
+}
+
 function initTree() {
   const el = $('#tree');
   el.addEventListener('click', e => {
@@ -503,11 +621,21 @@ function initTree() {
     const rel = row.dataset.p, p = proj();
     selectTreeRow(rel);
     if (row.dataset.d) toggleDir(rel);
-    else if (p) openFile(p.path + '/' + rel, { focus: false }).catch(() => {});
+    else if (p) openFile(p.path + '/' + rel, { focus: false, preview: true }).catch(() => {}); // D44: one preview tab, as in Find and Changes
   });
+  // a right click is the row's menu, as a Changes row's (Z6-20)
+  el.addEventListener('contextmenu', e => {
+    const row = e.target.closest('.trow'), p = proj();
+    if (!row || !p || !CB.menu) return;
+    e.preventDefault();
+    const rel = row.dataset.p;
+    selectTreeRow(rel);
+    CB.menu.open(e.clientX, e.clientY, treeMenu(p, rel, !!row.dataset.d));
+  });
+  // a double click keeps the tab open and takes the keyboard there
   el.addEventListener('dblclick', e => {
-    const row = e.target.closest('.trow'); if (!row || row.dataset.d) return;
-    focusEditor();
+    const row = e.target.closest('.trow'), p = proj(); if (!row || row.dataset.d || !p) return;
+    openFile(p.path + '/' + row.dataset.p, { preview: true }).then(() => { CB.groups.keepActive(); focusEditor(); }).catch(() => {});
   });
   el.addEventListener('keydown', e => {
     const rows = treeRows();
@@ -542,24 +670,96 @@ function initTree() {
     }
   });
   $('#btnLocate').addEventListener('click', () => locateInTree());
-  $('#btnCollapse').addEventListener('click', () => { S.expanded.clear(); renderTree(); saveSession(); });
+  $('#btnCollapse').addEventListener('click', collapseTree);
+  // Docked away from the sidebar, Files has no title row (app.css): its three actions are in the slot
+  // head's ⋯, above the layout's
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('project', (at, layout) => {
+    const row = (label, hint, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>${hint ? `<span class="mhint">${hint}</span>` : ''}`, action });
+    showMenu(at, [row('Select Opened File', '⌥F1', () => locateInTree()), row('Collapse All', '', collapseTree), row('Switch Project…', '', () => openProjectMenu(at)), 'sep', ...layout]);
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------- changes against the base branch
 // The base is main by default: gutter bars (editor.js), tree and tab colors, next/previous change,
 // review marks.
 
-let changesSeq = 0;
-
-async function loadChanges() {
-  if (!S.pid) return;
-  const pid = S.pid, seq = ++changesSeq;
-  let res;
-  try { res = await api('changes', { project: pid, base: S.base }); } catch (err) { projectGone(err); return; }
-  if (pid === S.pid && seq === changesSeq) setChanges(res);
+// changesKept holds the last /api/changes answer of each workspace and base (perf-r19 fix 1): a
+// revisit shows it at once while loadChanges asks again behind it. The newest CHANGES_KEPT stay.
+const changesKept = new Map(), CHANGES_KEPT = 16;
+const changesKey = (pid, base) => pid + '\n' + (base || '');
+function keepChanges(key, res) {
+  changesKept.delete(key);
+  changesKept.set(key, res);
+  while (changesKept.size > CHANGES_KEPT) changesKept.delete(changesKept.keys().next().value);
 }
 
+// loadChanges asks GET /api/changes for the project and base shown, and draws the answer if they are
+// still the ones shown. A call while the same ask is out joins it (perf-r19 fix 2); with fresh (the
+// default: a save, a commit, a refresh) it also asks once more after it lands, since the ask out may
+// have started before what made the caller ask. A caller that only wants the list there (a switch,
+// the Changes pane shown) passes fresh false. The project a switch is leaving reads nothing: its
+// workspace's tab shows before the switch sets S.pid (perf-r21 item 6).
+const changesFlights = new Map();
+function loadChanges({ fresh = true } = {}) {
+  if (!S.pid || S.pid === S.leaving) return Promise.resolve();
+  const pid = S.pid, base = S.base, key = changesKey(pid, base), out = changesFlights.get(key);
+  if (out) { if (fresh) out.again = true; return out.done; }
+  const flight = { again: false };
+  changesFlights.set(key, flight);
+  const shown = () => pid === S.pid && base === S.base;
+  flight.done = (async () => {
+    let res;
+    try { res = await api('changes', { project: pid, base }); } catch (err) {
+      changesFlights.delete(key);
+      if (!projectGone(err) && shown()) switchFailed(err);
+      return;
+    }
+    changesFlights.delete(key);
+    if (res && !res.indexing) keepChanges(key, res);
+    if (shown()) setChanges(res);
+    if (flight.again && shown()) await loadChanges();
+  })();
+  return flight.done;
+}
+// changesOut says an ask for the changes shown is out
+const changesOut = () => !!S.pid && changesFlights.has(changesKey(S.pid, S.base));
+
+// The switch's wait (perf-r19, "ready"): from the switch to the first changes of the project it
+// opened, on the one wait clock (CB.pane.waiting 'switch:<pid>': nothing under LOADING_AFTER, then
+// its stages). A revisit with kept changes is ready at once. cb:switch-wait tells the header's hint
+// and the editor's file count; cb:workspace-ready {pid, ms} says the changes are there. A failed
+// read clears the wait and says so with Try again, which a later answer takes away.
+let switchWait = null, switchAt = null, switchFail = null;
+function waitSwitch(pid) {
+  if (switchWait) CB.pane.answered('switch:' + switchWait.pid);
+  if (switchFail) { switchFail.close(); switchFail = null; }
+  switchWait = pid && !S.changes ? { pid } : null;
+  switchAt = pid ? { pid, t0: performance.now() } : null;
+  if (switchWait) CB.pane.waiting('switch:' + pid, () => emit('switch-wait', { pid }));
+  else if (pid) queueMicrotask(switchReady);
+  emit('switch-wait', { pid });
+}
+function switchReady() {
+  if (switchFail) { switchFail.close(); switchFail = null; }
+  if (switchAt && switchAt.pid === S.pid) { emit('workspace-ready', { pid: S.pid, ms: Math.round(performance.now() - switchAt.t0) }); switchAt = null; }
+  if (!switchWait || switchWait.pid !== S.pid) return;
+  CB.pane.answered('switch:' + switchWait.pid);
+  switchWait = null;
+  emit('switch-wait', { pid: S.pid });
+}
+function switchFailed(err) {
+  const pid = S.pid, waited = !!switchWait && switchWait.pid === pid;
+  if (waited) { CB.pane.answered('switch:' + pid); switchWait = null; emit('switch-wait', { pid }); }
+  if (!waited || S.changes) return;
+  const name = (proj() || {}).name || pid;
+  switchFail = CB.toast(`Could not read the changes of ${name}`, { tone: 'error', tag: 'switch-changes', title: String(err && err.message || err), actions: [{ label: 'Try again', run: () => { if (S.pid === pid) { waitSwitch(pid); loadChanges(); } } }] });
+}
+// CB.switchWait is the wait shown: {pid, waited} while a switch waits for its changes, else null
+CB.switchWait = () => (switchWait && switchWait.pid === S.pid ? { pid: switchWait.pid, waited: CB.pane.waiting('switch:' + switchWait.pid).waited() } : null);
+
 function setChanges(res) {
+  if (res) switchReady();
   S.changes = res;
   S.chgByPath = new Map();
   for (const c of res ? res.files : []) S.chgByPath.set(c.path, c);
@@ -644,7 +844,7 @@ function setChangeFilter(mode) {
 
 function openReviewMenu(anchor) {
   const check = on => `<span class="mcheck">${on ? '✓' : ''}</span>`;
-  const item = (on, label, key, action) => ({ html: `${check(on)}<span>${esc(label)}</span>${key ? `<span class="msub">${esc(key)}</span>` : ''}`, action });
+  const item = (on, label, key, action) => ({ html: `${check(on)}<span>${esc(label)}</span>${key ? `<span class="mkey">${esc(key)}</span>` : ''}`, action });
   const rv = activeReview(), f = activeFile(), c = caret(), path = S.active;
   const atChange = rv ? rv.state().current >= 0 : !!(f && c && stopIndexAt(S.chgStops, f.path, c.line) >= 0);
   const fileState = path ? fileReview(S.chgStops, path, S.reviewed) : null;
@@ -716,14 +916,16 @@ function renderChangesWidget() {
   updateChangePos();
 }
 
-// updateChangePos shows "n/m" between the arrows, n being the change the caret is in ("-" if none),
-// for all changes and for the open file's.
+// updateChangePos shows "change n of m" between the arrows (its unit said: the pane counts files),
+// n being the change the caret is in ("-" if none), and "n/m" for the open file's. A tight pane
+// drops the count rather than show a bare "n/m" (changespane.css).
 function updateChangePos() {
   const el = $('#chgPos');
   if (!el) return;
   const stops = navStops(), path = S.active, c = caret(), line = c ? c.line : -1;
   const i = path ? stopIndexAt(stops, path, line) : -1;
-  el.textContent = S.chgStops.length ? `${i < 0 ? '-' : i + 1}/${stops.length}` : '';
+  el.innerHTML = S.chgStops.length ? `<span class="chg-u">change </span>${i < 0 ? '-' : i + 1}<span class="chg-of"> of </span>${stops.length}` : '';
+  el.title = S.chgStops.length ? `${i < 0 ? 'No change at the caret' : `Change ${i + 1}`} of ${stops.length} ${stops.length === 1 ? 'change' : 'changes'}${S.chgFilter === 'pending' ? ' not reviewed yet' : ''}, over every file` : '';
   const mine = path ? stops.filter(st => st.path === path) : [];
   const j = path ? stopIndexAt(mine, path, line) : -1;
   const changed = !!path && S.chgByPath.has(path);
@@ -890,7 +1092,7 @@ function updateLinkButton() {
   const b = $('#sbLink');
   if (!b) return;
   b.classList.toggle('hidden', !f);
-  b.title = f && f.marks ? `Copy link to lines ${formatRanges(f.marks)} (Alt+Shift+C)` : 'Copy link to this line or selection (Alt+Shift+C)';
+  b.title = wbutil.keyTip(f && f.marks ? `Copy link to lines ${formatRanges(f.marks)} (Alt+Shift+C)` : 'Copy link to this line or selection (Alt+Shift+C)');
 }
 
 function recordHistory(replace) {
@@ -979,27 +1181,22 @@ function colorUsages(snippets) {
   }
 }
 
-// The bottom tool window has a tab per .btab[data-t]: Usages, and Find, Annotate and History
-// (findinfiles.js, gitpanel.js). Elements with data-pane, panes and head widgets alike, show only
-// while their tab is the active one. The walkthrough and the terminal live in the right panel:
-// their old tabs ('tour', 'terminal') show there. Its height, its tab and whether it shows are the
-// place's (see the right panel's places), kept with them for the next page.
+// The Find group (#bottom) has a tab per .btab[data-t]: Usages, and Find, Annotate and History
+// (findinfiles.js, gitpanel.js). It lives in the left slot, in place of the sidebar's Project and
+// Changes views, its ids and hooks (CB.bottomTabs, S.bottomTab) as they were. Elements with
+// data-pane show only while their tab is the active one. Whether the place left it showing Find
+// comes back with the place (restoreBottom).
 const usagesHead = { title: '', count: '' };
 let bottomPrev = null; // the tab shown before the current one, for dismissUsages
-let bottomH = apputil.FRAME.botH; // px, the place's
-// bottomWant is whether the place has the panel showing, and its tab: Find comes back with the
-// place (restoreBottom) once its project loaded.
 let bottomWant = { bot: false, botTab: null };
+const findShown = () => !$('#bottom').classList.contains('hidden');
 
-// bottomHeight is the place's height of the panel, kept within what the window leaves.
-const bottomHeight = () => Math.round(Math.min(bottomH, Math.max(80, innerHeight * 0.75)));
-
-// restoreBottom shows the panel again if the place left it showing Find: its last query searched
-// again. The other tabs' contents came from a search or a selection the page no longer has.
+// restoreBottom shows Find again if the place left it showing: its last query searched again. The
+// other tabs' contents came from a search or a selection the page no longer has.
 function restoreBottom() {
   const last = store.get('find.last', null), history = store.get('find.history', []);
   if (!bottomWant.bot || !apputil.BOTTOM_KEPT.includes(bottomWant.botTab) || !S.pid || !CB.find) return;
-  if (!$('#bottom').classList.contains('hidden') && S.bottomTab === bottomWant.botTab) return;
+  if (findShown() && S.bottomTab === bottomWant.botTab) return;
   const query = typeof last === 'string' ? last : Array.isArray(history) && typeof history[0] === 'string' ? history[0] : undefined;
   CB.find.open({ query, focus: false });
 }
@@ -1011,39 +1208,58 @@ function openBottom(title, html, count) {
   showBottom('usages');
 }
 
+// setFind shows the Find group in the sidebar in place of its views, or takes it away.
+function setFind(on) {
+  $('#bottom').classList.toggle('hidden', !on);
+  if (slotOf('find') !== 'left') { if (!quiet) followFind(on); return; }
+  if (!on) return;
+  dropLeftDock();
+  $('#sidebar').classList.remove('hidden');
+  $('#splitSide').classList.remove('hidden');
+  // f22plan/changes: Find takes the sidebar's place only from the views that are in it; a view docked
+  // in another slot keeps showing there.
+  for (const v of ['project', 'changes']) if (slotOf(v) === 'left') $(v === 'project' ? '#viewProject' : '#viewChanges').classList.add('hidden');
+}
+
 function showBottom(tab) {
-  if (tab === 'tour' || tab === 'terminal') { showRight(tab === 'tour' ? 'walkthrough' : tab); return; }
-  const open = !$('#bottom').classList.contains('hidden');
+  if (tab === 'tour') { showSlot('right', 'walkthrough'); return; }
+  if (tab === 'terminal') { showSlot('bottom', 'terminal'); return; }
+  const open = findShown();
   if (!open) bottomPrev = null;
   else if (S.bottomTab !== tab) { bottomHook(S.bottomTab, 'hide'); bottomPrev = S.bottomTab; }
   S.bottomTab = tab;
   bottomWant = { bot: true, botTab: tab };
-  $('#bottom').classList.remove('hidden');
-  $('#splitBottom').classList.remove('hidden');
-  $('#bottom').style.height = bottomHeight() + 'px';
+  setFind(true);
   for (const b of document.querySelectorAll('#bottom .btab')) b.classList.toggle('active', b.dataset.t === tab);
   for (const el of document.querySelectorAll('#bottom [data-pane]')) el.classList.toggle('hidden', el.dataset.pane !== tab);
   if (tab === 'usages') { $('#bTitle').innerHTML = usagesHead.title; $('#bCount').textContent = usagesHead.count; }
   else { $('#bTitle').textContent = ''; $('#bCount').textContent = ''; }
   bottomHook(tab, 'show');
-  keepPlace();
+  renderSlots();
   emit('bottom', { tab });
+  if (!open) emitPane(slotOf('find'), 'find', 'api');
 }
 
 // dismissUsages backs out of a usages search that showed nothing worth listing: back to the tab it
 // replaced, else closed.
 function dismissUsages() {
-  if (S.bottomTab !== 'usages' || $('#bottom').classList.contains('hidden')) return;
+  if (S.bottomTab !== 'usages' || !findShown()) return;
   if (bottomPrev && bottomPrev !== 'usages') showBottom(bottomPrev); else closeBottom();
 }
 
+// closeBottom takes the Find group away: the sidebar's view comes back, or the sidebar hides with
+// none.
 function closeBottom() {
-  if (!$('#bottom').classList.contains('hidden')) bottomHook(S.bottomTab, 'hide');
   bottomWant = { bot: false, botTab: S.bottomTab || null };
-  $('#bottom').classList.add('hidden');
-  $('#splitBottom').classList.add('hidden');
-  keepPlace();
+  if (!findShown()) return;
+  bottomHook(S.bottomTab, 'hide');
+  setFind(false);
+  const home = slotOf('find') === 'left';
+  if (home) leftMax = false;
+  if (home && CB.views) CB.views.show(CB.views.current());
+  renderSlots();
   emit('bottom', null);
+  emitPane(slotOf('find'), home ? leftTab() : '', 'api');
 }
 
 // bottomHook runs a workbench script's show or hide hook for a tab (CB.bottomTabs); its errors stay
@@ -1053,7 +1269,6 @@ function bottomHook(tab, name) {
   if (!h || !h[name]) return;
   try { h[name](); } catch (err) { console.error(err); }
 }
-
 function selectUsage(i, open) {
   if (!bItems.length) return;
   bSel = Math.max(0, Math.min(bItems.length - 1, i));
@@ -1080,284 +1295,706 @@ function initBottom() {
   initTour();
 }
 
-// ---------------------------------------------------------------- right panel
-// The right tool window sits beside the editor and beside the dashboard, which leaves it uncovered.
-// Beside the editor it has the workspace's tools, a Terminal, a Walkthrough and an Agent tab (agent.js,
-// about the workspace), a Ticket tab while the workspace has a ticket (its details as the board's
-// drawer shows them), a PRs tab for a workspace with pull requests (prs.js), a Plan tab for one
-// whose ticket has a plan (plan.js, Alt+3) and an Artifacts tab for a ticket's workspace with QA
-// captures or reports (artifacts.js, Alt+4); beside the board an Agent tab about the board, and the
-// Terminal once a session showed there (the board's Attach, Alt+F12), so a session can be watched
-// next to the board.
-// Each place keeps its own tab, whether the panel shows, its width and whether it is maximized: the
-// board, and each workspace; a workspace also keeps the panes around its editor, its frame: the
-// sidebar's view and width, and the bottom panel's height and whether it shows. A workspace not seen
-// yet starts from the defaults (apputil.placeState). localStorage keeps them as rp.places, so a
-// reload or a crash finds each place as it was left. A terminal shown beside the board stays in view
-// when the board goes.
-// The right strip's buttons open it. CB.rp is its API; cb:rpanel {tab, via} tells which tab it shows,
-// null when it hides; CB.rpTabs[tab] = {show(), hide()} hooks into a tab showing and leaving, and
-// offered() into whether its strip button shows.
+// ---------------------------------------------------------------- pane slots
+// The panes sit in three slots around the editor: left (the sidebar's Project and Changes views and
+// the Find group), right (#rpanel: the workspace's tools, each offered by its script) and bottom
+// (#bpanel: the Agent and the Terminals, one at a time). Beside a top-tab view (the board place) only
+// the bottom slot opens, under the view. Each place keeps its slots: the board, and each workspace,
+// whose left slot comes back with it too; a workspace not seen yet starts from apputil.SLOTS.
+// localStorage keeps them as rp.places (rp.v 3), so a reload or a crash finds each place as it was
+// left. A terminal shown under the board stays in view when the board goes.
+// The strips' buttons open the slots. CB.rp routes a tab to its slot; cb:rpanel {tab, via, slot}
+// tells which tab a slot shows, null when one hides, and cb:pane {slot, id, via} the same for every
+// slot; CB.rpTabs[tab] = {show(), hide(), offered()} hooks into a right or bottom tab.
 
-const RP_PLACES = apputil.RP_PLACES; // the tabs each place may show
-const RP_WIDTH = 640, RP_MIN = 280, RP_EDITOR = 360; // px: default width, narrowest, editor width kept beside it
+const RP_PLACES = apputil.RP_PLACES;
+const BOT_H = 280, BOT_MIN = 80;
 const RP_KEPT = 60; // places rp.places keeps, those left last
-// place is where the panel is now, key its name in places (placeKey); termBeside that the terminal
-// showed beside the board since it showed.
-const right = { place: 'editor', key: 'editor', tab: 'terminal', shown: false, max: false, termBeside: false };
-// places holds how each place left the panel and its frame (apputil.cleanPlaces), by placeKey. Places
-// stored before rp.v 2, when the frame and rpW were the same everywhere, keep the frame they had.
-const RP_V = 2;
-const places = apputil.cleanPlaces(store.get('rp.places', {}), +store.get('rp.v', 1) >= RP_V ? null : legacyFrame());
-let framing = false; // applyFrame is laying a place's frame out: keepPlace waits for it to finish
+const SLOT_IDS = ['left', 'right', 'bottom'];
+const right = { place: 'editor', key: 'editor', tab: 'comments', shown: false, max: false };
+const bot = { tab: 'terminal', shown: false, h: BOT_H, max: false };
+// leftDock is a pane docked on the left that is not the sidebar's own (its views and the Find
+// group keep their state where they always did: CB.views and #bottom)
+const leftDock = { tab: '', shown: false };
+// want is the width asked of each side slot (right: 0 until dragged, the default then); what shows
+// is fitted to the window (layoutSizes)
+const want = { left: apputil.SLOTS.left.w, right: 0 };
+let leftMax = false;
+let lastLeft = 'project'; // the left tab shown last, for the strip's fold button
+const places = apputil.cleanPlaces(store.get('rp.places', {}), +store.get('rp.v', 1) >= 2 ? null : legacyFrame(), { docked: true });
+narrowDefaultForgotten(places);
+let framing = false; // applyNative is laying a place's left slot out: keepPlace waits for it to finish
 let placed = false;  // initRight laid the first place out: before, what shows is no place's
 
-// legacyFrame is the frame and width every place had before each kept its own.
+// legacyFrame is the frame and width every place had before each kept its own (rp.v 1).
 function legacyFrame() {
   const b = store.get('bottom', null), open = !!(b && typeof b === 'object' && b.open);
   return { side: store.get('leftTool', 'project'), sideW: +store.get('sideW', 0), bot: open, botTab: open ? b.tab : null, botH: +store.get('bottomH', 0), w: +store.get('rpW', 0) };
 }
 
-const walkShown = () => right.shown && right.tab === 'walkthrough';
-// rightPlace is where the panel is: beside the board while the dashboard shows, else the editor.
-const rightPlace = () => ($('#dash').classList.contains('hidden') ? 'editor' : 'board');
-// rightTabs are the tabs the panel offers where it is (apputil.placeTabs), rightTools the right
-// strip's buttons there: the Ticket tab is offered until the board and the ask spaces tell that the
-// workspace shown has no ticket (rightTicket), its button once they tell which it has.
-const rightTabs = () => apputil.placeTabs(right.place, { beside: right.termBeside, ticket: rightTicket() !== '' });
-const rightTools = () => (right.place === 'board' ? rightTabs() : apputil.placeTabs('editor', { ticket: !!rightTicket() }));
-// rightRoom is the width the panel leaves the rest: the right strip, the Tree's side pane, the tool
-// strip, the sidebar and RP_EDITOR of editor. As --rp-room it caps the panel in app.css, which follows
-// the window's width.
-const rightRoom = () => $('#rstrip').offsetWidth + $('#wsnav').offsetWidth + $('#toolstrip').offsetWidth + $('#sidebar').offsetWidth + RP_EDITOR;
-const rightClamp = w => Math.round(Math.max(RP_MIN, Math.min(innerWidth - rightRoom(), w)));
-// The width goes in --rp-w, which a maximized panel leaves aside (app.css)
-const setRightWidth = w => $('#rpanel').style.setProperty('--rp-w', w + 'px');
-const rightWidth = () => parseFloat($('#rpanel').style.getPropertyValue('--rp-w')) || RP_WIDTH;
-// placeWidth is a place's width, the default for a place that has none.
-const placeWidth = st => Math.max(RP_MIN, (st && st.w) || RP_WIDTH);
-const sideClamp = w => Math.round(Math.max(160, Math.min(innerWidth * 0.7, w)));
+// narrowDefaultForgotten drops the 380 px every place stored while that was the right slot's fixed
+// default, once: those places take the default of now (apputil.rightDefault).
+function narrowDefaultForgotten(all) {
+  if (store.get('rp.w380', false)) return;
+  for (const st of Object.values(all)) if (st.right && st.right.w === 380) st.right.w = 0;
+  store.set('rp.w380', true);
+}
 
-// placeKey names a place: the board, the workspace shown (by its directory; a stack group shown by
-// its ticket's space's, so that switching groups keeps the panel), or the editor of no workspace.
+const walkShown = () => right.shown && right.tab === 'walkthrough';
+const covering = () => !$('#dash').classList.contains('hidden') || !$('#tabview').classList.contains('hidden');
+// rightPlace is where the slots are: under a top-tab view ('board'), else beside the editor.
+const rightPlace = () => (covering() ? 'board' : 'editor');
+const rightTabs = () => apputil.placeTabs(right.place, { ticket: rightTicket() !== '' });
+const rightTools = () => (right.place === 'board' ? rightTabs() : apputil.placeTabs('editor', { ticket: !!rightTicket() }));
+const setRightWidth = w => $('#rpanel').style.setProperty('--rp-w', w + 'px');
+const rightWanted = () => want.right || apputil.rightDefault(innerWidth);
+// sideRoom is the width the two side slots and the editor share: the window less the workspace bar
+// and the strips.
+const sideRoom = () => innerWidth - $('#wsnav').offsetWidth - $('#toolstrip').offsetWidth - $('#rstrip').offsetWidth;
+// mainRows is the height the editor and the bottom slot share.
+const mainRows = () => $('#toolstrip').offsetHeight || $('#center').offsetHeight + ($('#bpanel').classList.contains('hidden') ? 0 : $('#bpanel').offsetHeight);
+const botClamp = h => { const rows = mainRows(); return rows > 0 ? apputil.fitBottom(h, rows) : Math.round(Math.max(BOT_MIN, h)); };
+// leftWanted is the width the left slot asks for: the one it was given, whatever pane it shows (Find
+// cuts its lines around the match rather than widening the slot).
+const leftWanted = () => (leftTab() ? want.left : 0);
+// kept is the side slot dragged or opened last: while the window is tight it keeps its width and
+// the other one gives.
+let kept = '';
+const fitted = (keep = kept) => apputil.fitWidths({ room: sideRoom(), left: leftWanted(), right: right.shown ? rightWanted() : 0, keep });
+
+// The workspace Tree gives before the panes do: when a pane opening or the window narrowing would
+// take the side slots more than a fifth of the width asked (apputil.squeezed), the Tree folds to
+// its rail, and it comes back once there is room for it again. A Tree the user unfolds while it is
+// tight stays (kept): their choice holds until they fold it, there is room again, or the window gets
+// narrower than it was when they chose. The fold is transient: the Tree's stored state stays the
+// user's, so a reload finds it as they left it and fits it again.
+const tree = { open: null, auto: false, kept: false, keptAt: 0, w: 0, busy: false };
+function fitTree() {
+  const nav = $('#wsnav'), api = CB.wsTree;
+  if (tree.busy || !api || typeof api.toggle !== 'function' || nav.classList.contains('hidden') || nav.classList.contains('one')) return;
+  if (!placed || right.place !== 'editor' || SLOT_IDS.some(slotMax) || nav.getAnimations().length) return;
+  const open = !nav.classList.contains('folded'), ask = { left: leftWanted(), right: right.shown ? rightWanted() : 0 };
+  const tight = open && apputil.squeezed({ room: sideRoom(), ...ask });
+  if (tree.open === null) tree.open = open; // as the page found it: no choice made yet
+  if (open !== tree.open) Object.assign(tree, { open, auto: false, kept: tight, keptAt: innerWidth }); // the user folded or unfolded it
+  else if (open && (!tight || innerWidth < tree.keptAt)) tree.kept = false;
+  const fold = tight && !tree.kept;
+  const unfold = !open && tree.auto && !apputil.squeezed({ room: sideRoom() + nav.offsetWidth - tree.w, ...ask });
+  if (!fold && !unfold) return;
+  if (fold) tree.w = nav.offsetWidth;
+  Object.assign(tree, { open: unfold, auto: fold });
+  const focused = document.activeElement;
+  tree.busy = true;
+  try { api.toggle({ transient: true }); } finally { tree.busy = false; }
+  if (focused && focused !== document.activeElement && typeof focused.focus === 'function') focused.focus({ preventScroll: true });
+}
+
+// layoutSizes gives the slots their sizes: the widths asked, fitted so that the editor keeps its
+// minimum and nothing is pushed past the window (keep: the slot that gives last), and the bottom
+// slot's height, which leaves the editor its rows. A side slot hidden keeps the width it showed, so
+// that it closes from there (app.css .pane-out); while the other side opens or closes, the one that
+// stays eases to its new width over the same time and curve (.pane-fit), so the editor between them
+// changes size in one continuous move.
+function layoutSizes(keep = '') {
+  if (keep) kept = keep;
+  fitTree();
+  const maxB = bot.shown && bot.max, asked = { left: Math.max(apputil.SIDE_MIN, want.left), right: rightWanted() };
+  // Behind a maximized slot the others keep the widths asked: they are fitted as it is restored
+  const w = SLOT_IDS.some(slotMax) ? asked : fitted();
+  const side = $('#sidebar'), rp = $('#rpanel'), was = { left: side.offsetWidth, right: rp.offsetWidth };
+  if (w.left || !side.classList.contains('hidden')) side.style.width = (w.left || asked.left) + 'px';
+  if (w.right || !rp.classList.contains('hidden')) setRightWidth(w.right || asked.right);
+  $('#bpanel').style.height = maxB ? '' : botClamp(bot.h) + 'px';
+  const pushing = el => el.classList.contains('pane-in') || el.classList.contains('pane-out');
+  for (const [el, other, k] of [[side, rp, 'left'], [rp, side, 'right']]) {
+    if (!was[k] || el.classList.contains('hidden') || pushing(el) || !pushing(other)) continue;
+    const now = el.offsetWidth;
+    if (Math.abs(now - was[k]) < 1) continue;
+    el.classList.remove('pane-fit');
+    el.style.setProperty('--fit-from', was[k] + 'px');
+    void el.offsetWidth;
+    el.classList.add('pane-fit');
+    clearTimeout(el._fit);
+    el._fit = setTimeout(() => el.classList.remove('pane-fit'), PANE_ANIM);
+  }
+}
+
+// homeOf is the slot a pane lives in until the user docks it elsewhere, slotAt where a place's
+// layout docks it (CB.dock), slotOf where it is docked now. kindOf tells the sidebar's own panes,
+// which keep their state where they always did (a 'view' at home: CB.views; 'find': the Find group),
+// from every other pane, which a slot shows by its body ([data-rp-pane]): Project or Changes docked
+// away from the left is one of those, in its own wrapper (dock.js), apart from the other view.
+const homeOf = tab => ((paneSpec(tab) || {}).slot || apputil.slotOf(tab));
+const slotAt = (tab, place, key) => (CB.dock ? CB.dock.slotOf(tab, place, key) : homeOf(tab));
+const slotOf = tab => slotAt(tab, right.place, right.key);
+const SIDE_VIEWS = ['project', 'changes'];
+const kindOf = tab => (tab === 'find' ? 'find' : SIDE_VIEWS.includes(tab) && slotOf(tab) === 'left' ? 'view' : 'pane');
+const bodyOf = tab => tab;
+const slotState = slot => (slot === 'left' ? leftDock : slot === 'bottom' ? bot : right);
+const hostOf = slot => $(slot === 'left' ? '#sidebar' : slot === 'bottom' ? '#bpanel' : '#rpanel');
+const viewNow = () => (CB.views ? CB.views.current() : store.get('leftTool', 'project'));
+const paneIds = () => (CB.panes && typeof CB.panes.list === 'function' ? CB.panes.list() : [...apputil.LEFT_TABS, ...RP_PLACES.editor, ...apputil.BOTTOM_TABS]);
+// leftTab is the left slot's pane shown: a pane docked there, 'find', a sidebar view, or '' with the
+// slot hidden.
+function leftTab() {
+  if (leftDock.shown) return leftDock.tab;
+  if (findShown() && slotOf('find') === 'left') return 'find';
+  const v = viewNow();
+  return v && slotOf(v) === 'left' ? v : '';
+}
+// nowIn is the pane a slot shows, '' for a hidden one.
+const nowIn = slot => (slot === 'left' ? leftTab() : slot === 'bottom' ? (bot.shown ? bot.tab : '') : right.shown ? right.tab : '');
+// availHere says whether the place offers a pane: a right tool beside the editor (the Ticket tab
+// with a ticket), the sidebar's own beside the editor, the Agent and the Terminals everywhere.
+const availHere = tab => { const home = homeOf(tab); return home === 'right' ? rightTabs().includes(tab) : home === 'bottom' || right.place === 'editor'; };
+const offeredHere = tab => availHere(tab) && (homeOf(tab) === 'left' || rightOffered(tab)); // a bottom pane may come and go too (Beside)
+
+// The engine changing the sidebar's view or the Find group itself is quiet: their events need no
+// following (followView, followFind).
+let quiet = false;
+function quietly(fn) { const was = quiet; quiet = true; try { fn(); } finally { quiet = was; } }
+
 function placeKey(place) {
   if (place === 'board') return 'board';
   const ws = CB.ws && CB.ws.active();
   return ws ? 'ws:' + (ws.stack ? ws.stack.parent : ws.path) : 'editor';
 }
 
-// frameNow is the frame as it shows: the sidebar's view ('' hidden) and width, and the bottom panel.
-const frameNow = () => ({
-  side: CB.views ? CB.views.current() : store.get('leftTool', 'project'),
-  sideW: Math.round(parseFloat($('#sidebar').style.width)) || apputil.FRAME.sideW,
-  ...bottomWant,
-  botH: bottomH,
-});
-
-// applyFrame lays out a place's frame (apputil.cleanFrame): the sidebar's width and view, the bottom
-// panel's height, and the panel closed unless the place left it showing Find on the same tab, or
-// Find to come back once the project loaded (restoreBottom).
-function applyFrame(f) {
+// applyNative lays out what a place's slots hold of the sidebar's own: the view and the Find group
+// the slots docking them show (Find coming back once the project loaded: restoreBottom), a pane
+// docked on the left, and the left slot's width.
+function applyNative(st) {
   framing = true;
   try {
-    $('#sidebar').style.width = sideClamp(f.sideW) + 'px';
-    if (CB.views && CB.views.current() !== f.side) CB.views.show(f.side);
-    bottomH = f.botH;
-    const keep = f.bot && apputil.BOTTOM_KEPT.includes(f.botTab);
-    if ($('#bottom').classList.contains('hidden')) { /* restoreBottom shows it */ }
-    else if (keep && S.bottomTab === f.botTab) $('#bottom').style.height = bottomHeight() + 'px';
-    else closeBottom();
-    bottomWant = { bot: keep, botTab: keep ? f.botTab : null };
+    want.left = st.left.w;
+    const tabIn = slot => (st[slot].shown && slotOf(st[slot].tab) === slot ? st[slot].tab : '');
+    const findSlot = slotOf('find'), lt = tabIn('left');
+    const view = kindOf(lt) === 'view' ? lt : '', find = tabIn(findSlot) === 'find';
+    Object.assign(leftDock, { tab: lt && kindOf(lt) === 'pane' ? lt : '', shown: !!lt && kindOf(lt) === 'pane' });
+    quietly(() => {
+      if (!find && findShown()) closeBottom();
+      // Find shows over the sidebar's view, which stays
+      const under = find && findSlot === 'left' && SIDE_VIEWS.some(v => slotOf(v) === 'left');
+      if (CB.views && CB.views.current() !== view && !under) CB.views.show(view);
+      bottomWant = { bot: find, botTab: find ? 'find' : null };
+      leftMax = !!st.left.max && !!lt;
+      if (find) restoreBottom();
+    });
   } finally {
     framing = false;
   }
 }
 
-// keepPlace records the panel and the frame as its place has them now, and keeps the places in
-// localStorage.
+// keepPlace records the slots as their place has them now, and keeps the places in localStorage.
 function keepPlace() {
   if (framing || !placed) return;
-  places[right.key] = { tab: right.tab, shown: right.shown, w: rightWidth(), max: right.max, at: Date.now(), ...frameNow() };
+  const lt = leftTab();
+  if (lt) lastLeft = lt;
+  places[right.key] = {
+    left: { tab: lt || lastLeft, shown: !!lt, w: want.left, max: leftMax && !!lt },
+    right: { tab: right.tab, shown: right.shown, w: want.right, max: right.max },
+    bottom: { tab: bot.tab, shown: bot.shown, h: bot.h, max: bot.max },
+    at: Date.now(),
+  };
   for (const k of Object.keys(places).sort((a, b) => places[b].at - places[a].at).slice(RP_KEPT)) delete places[k];
   store.set('rp.places', places);
 }
 
-// placeState is how the place named key left the panel (apputil.placeState).
 const placeState = key => apputil.placeState(places, key);
 
-// TASK_LAYOUT is how a task space (a workspace whose root holds TASK.md, CB.ws.isTask) and an ask
-// space (a PR or main workspace, CB.ws.isAsk) show the panel the first time they show: its Agent
-// tab, maximized. After that the place keeps the panel as it was left, as every workspace does.
-const TASK_LAYOUT = { tab: 'agent', shown: true, w: 0, max: true };
+// TASK_LAYOUT is how a task space (CB.ws.isTask) and an ask space (CB.ws.isAsk) show the first time:
+// the Agent at the bottom, maximized. After that the place keeps its slots as every workspace does.
+const TASK_LAYOUT = { bottom: { tab: 'agent', shown: true, max: true } };
 
-// entryOf is how the place named key shows the panel as it comes: as the place left it, but a task
-// or ask space never shown before in the agent layout.
 function entryOf(key) {
   const path = key.startsWith('ws:') ? key.slice(3) : '';
-  const agentFirst = !!path && !places[key] && !!CB.ws && [CB.ws.isTask, CB.ws.isAsk].some(is => typeof is === 'function' && is(path));
-  return agentFirst ? { ...TASK_LAYOUT } : placeState(key);
+  // a review space opens on its stage's layout (reviewflow.js), never on an empty Agent chat
+  const review = !!path && !!CB.reviewFlow && typeof CB.reviewFlow.isSpace === 'function' && CB.reviewFlow.isSpace(path);
+  const agentFirst = !!path && !review && !places[key] && !!CB.ws && [CB.ws.isTask, CB.ws.isAsk].some(is => typeof is === 'function' && is(path));
+  const st = placeState(key);
+  return agentFirst ? { ...st, bottom: { ...st.bottom, ...TASK_LAYOUT.bottom } } : st;
 }
 
-// rightOffered reports whether a tool's script offers its strip button where the panel is
-// (CB.rpTabs[tab].offered: the PRs tool beside a workspace with pull requests, the Plan tab beside
-// one whose ticket has a plan, the Artifacts tool beside a ticket's workspace with captures or
-// reports); a tool without the hook always has its button.
 function rightOffered(tab) {
   const h = CB.rpTabs[tab];
   if (!h || typeof h.offered !== 'function') return true;
   try { return !!h.offered(); } catch (err) { console.error(err); return false; }
 }
 
-function renderRight() {
-  const on = right.shown, tools = rightTools(), ticket = rightTicket();
-  $('#rpanel').classList.toggle('hidden', !on);
-  $('#splitRight').classList.toggle('hidden', !on || right.max);
-  $('#app').classList.toggle('rp-max', on && right.max);
-  $('#rpMax').title = right.max ? 'Restore (double-click the header)' : 'Maximize (double-click the header)';
-  for (const el of document.querySelectorAll('#rpanel [data-rp-pane]')) el.classList.toggle('hidden', el.dataset.rpPane !== right.tab);
-  for (const b of document.querySelectorAll('#rstrip [data-rtool]')) {
-    b.classList.toggle('hidden', !tools.includes(b.dataset.rtool) || !rightOffered(b.dataset.rtool));
-    b.classList.toggle('active', on && b.dataset.rtool === right.tab);
-  }
-  $('#rstrip [data-rtool="agent"]').title = right.place === 'board' ? 'Agent: ask about the board' : 'Agent: ask about this workspace';
-  $('#rstrip [data-rtool="ticket"]').title = `Ticket${ticket ? ': ' + ticket : ''} (${TICKET_SHORTCUT})`;
-  keepPlace();
+const paneSpec = id => (CB.panes && typeof CB.panes.get === 'function' ? CB.panes.get(id) : null);
+const paneTitle = id => (paneSpec(id) || {}).title || id;
+
+// headTabs is a pane head's tabs: the panes of the shown one's group docked in the slot (the bottom
+// slot lists every pane docked there: Agent | Terminals), else its title alone. Each can be dragged
+// to another slot (dock.js).
+function headTabs(slot, tab) {
+  const spec = paneSpec(tab), group = spec && spec.group, here = id => slotOf(id) === slot && offeredHere(id);
+  let ids = slot === 'bottom' ? paneIds().filter(here) : group ? paneIds().filter(id => (paneSpec(id) || {}).group === group && here(id)) : [];
+  if (!ids.includes(tab)) ids = slot === 'bottom' ? [...ids, tab] : [tab];
+  ids = dockutil.tabOrder(ids, slot, homeOf);
+  if (CB.reorder) ids = CB.reorder.order('tabs.' + slot, ids);
+  // a pane alone in its slot has a plain title, the bottom's too: a lone tab would read as a box (Z7-21)
+  if (ids.length < 2) return `<span class="pane-title" role="heading" aria-level="2" data-tab="${esc(tab)}"${slot === 'bottom' ? ` data-bp="${esc(tab)}"` : ''}>${esc(paneTitle(tab))}</span>`;
+  return ids.map(id => `<button role="tab" data-tab="${esc(id)}"${slot === 'bottom' ? ` data-bp="${esc(id)}"` : ''}${(id === 'terminal' || id === 'agent') && window.CB && CB.rail && CB.rail.outTip ? ` title="${esc(CB.rail.outTip())}"` : ''} aria-selected="${id === tab}">${esc(paneTitle(id))}</button>`).join('');
 }
 
-// enterPlace gives the panel next, the state the place named key left it in (entryOf), maximized
-// only when next says so, and runs the show hook of the tab that comes; a tab the place does not
-// offer leaves the panel hidden, and a board left showing its terminal shows it again
-// (apputil.placeEntry). Beside the editor the place's frame comes back with it. The caller ran the
-// leaving tab's hide hook. It answers the tab shown now.
+const HEAD_ACTS = { max: ['max', 'Maximize · double-click head'], restore: ['min', 'Restore · double-click head or Esc'], min: ['minus', 'Minimize'], menu: ['more', 'Pane actions: its own, move it, reset the layout'] };
+
+// headsPut is the markup renderHeads last put in a head's tabs or button, and that markup as the
+// page wrote it back: a head whose markup is the same, and that no one changed since, keeps its
+// elements, so a switch that keeps the heads redraws none of them and forces no layout (perf r19)
+const headsPut = new WeakMap();
+const headSame = (el, s) => { const was = headsPut.get(el); return !!was && was.s === s && was.dom === el.innerHTML; };
+const headPut = (el, s) => { el.innerHTML = s; headsPut.set(el, { s, dom: el.innerHTML }); };
+
+// headKeys are the tabs a head's markup draws, by data-tab, in order
+const headKeys = html => [...html.matchAll(/data-tab="([^"]*)"/g)].map(m => m[1]).join('\n');
+// headsFor is the workspace the heads were last drawn for
+let headsFor = null;
+
+// renderHeads draws each slot's head. Its tabs move to their new places when one docks there,
+// leaves or is reordered, the new one coming in (MO-chrome-11); the first drawing only draws. A
+// workspace switch draws them at once, being another place and no change of this one, and so does
+// a head whose tabs stay the same ones (the one selected changed): neither is measured (perf r23).
+function renderHeads() {
+  const lt = leftTab(), shown = { left: lt || (slotOf(lastLeft) === 'left' ? lastLeft : 'project'), right: right.tab, bottom: bot.tab };
+  const ws = window.CB.ws && CB.ws.current ? CB.ws.current() || '' : '', switched = headsFor !== null && ws !== headsFor;
+  headsFor = ws;
+  for (const slot of SLOT_IDS) {
+    const head = document.querySelector(`.pane-head[data-slot="${slot}"]`), max = slotMax(slot);
+    const tabs = $('.pane-tabs', head), drawn = headTabs(slot, shown[slot]), put = () => headPut(tabs, drawn);
+    if (!headSame(tabs, drawn)) {
+      // a head of two panes or more is a tablist; one of a single pane is its title, a heading
+      if (/role="tab"/.test(drawn)) tabs.setAttribute('role', 'tablist'); else tabs.removeAttribute('role');
+      const M = window.CB.motion, was = [...tabs.children], moves = !switched && headKeys(drawn) !== was.map(t => esc(t.dataset.tab || '')).join('\n');
+      if (M && moves) M.list(tabs, put, t => t.dataset.tab || '');
+      else {
+        put();
+        // the same tabs drawn anew carry on what they had running (a tab still fading in)
+        if (M && !switched) { const old = new Map(was.map(t => [t.dataset.tab, t])); for (const t of tabs.children) M.carry(old.get(t.dataset.tab), t); }
+      }
+    }
+    const b = $('[data-act="max"]', head), [name, tip] = HEAD_ACTS[max ? 'restore' : 'max'];
+    if (b.title !== tip) b.title = tip;
+    b.classList.toggle('pane-restore', max);
+    if (window.CB.icon) { const icon = CB.icon(name, 16); if (!headSame(b, icon)) headPut(b, icon); }
+  }
+}
+
+// The push: a slot opening grows from its strip and one closing shrinks into it (app.css .pane-in,
+// .pane-out, 120 ms; none with reduced motion). A place coming back lays out at once.
+const PANE_ANIM = 200; // ms: the class is dropped once the animation ended
+const wasOpen = { left: null, right: null, bottom: null };
+function pushed(slot, open) {
+  const host = hostOf(slot), was = wasOpen[slot];
+  wasOpen[slot] = open;
+  if (was === null || was === open || placing || framing || !placed || covering() && slot !== 'bottom') return false;
+  host.classList.remove('pane-in', 'pane-out');
+  void host.offsetWidth;
+  host.classList.add(open ? 'pane-in' : 'pane-out');
+  clearTimeout(host._pushed);
+  host._pushed = setTimeout(() => host.classList.remove('pane-in', 'pane-out'), PANE_ANIM);
+  return open;
+}
+
+// renderSlots shows each slot as its state says: the panes, the strips' buttons, the heads, the
+// sizes, and a maximized slot over the others (app.css #app.pane-max-<slot>).
+// maxedShown is the maximized slot renderSlots drew last ('' for none): 'pane-max' tells of a change.
+let maxedShown = '';
+// swapped fades in the pane a shown slot swapped to (PRs for the Ticket, say: W58-10), over
+// --motion-fast; a slot opening, closing or coming back with its place is the push's, not this.
+const bodyWas = { left: '', right: '', bottom: '' };
+function swapped(slot, id) {
+  const host = hostOf(slot), now = host.classList.contains('hidden') ? '' : id, was = bodyWas[slot];
+  bodyWas[slot] = now;
+  if (!was || !now || was === now || !placed || placing || framing || !(window.CB && window.CB.motion)) return;
+  const el = host.querySelector(`:scope > [data-rp-pane="${CSS.escape(now)}"]`);
+  if (el) window.CB.motion.enter(el, { grow: false, dy: 0 });
+}
+
+// The left slot's own views (Files, Changes, Find) swap their bodies as the right and bottom slots'
+// panes do (swapped): the one coming in enters over --motion-fast with no slide (Z8-06). They are
+// shown and hidden from several places (CB.views, setFind), so their classes are watched.
+const LEFT_VIEWS = ['#viewProject', '#viewChanges', '#bottom'];
+let leftShown = '';
+function leftSwapped() {
+  const side = $('#sidebar'), now = side && !side.classList.contains('hidden') && !leftDock.shown ? LEFT_VIEWS.find(sel => { const el = $(sel); return !!el && el.parentElement === side && !el.classList.contains('hidden'); }) || '' : '';
+  const was = leftShown;
+  leftShown = now;
+  if (!was || !now || was === now || !placed || placing || framing || !(window.CB && window.CB.motion)) return;
+  window.CB.motion.enter($(now), { grow: false, dy: 0 });
+}
+{
+  const seen = new MutationObserver(leftSwapped);
+  for (const sel of ['#sidebar', ...LEFT_VIEWS]) { const el = document.querySelector(sel); if (el) seen.observe(el, { attributes: true, attributeFilter: ['class'] }); }
+}
+
+let stripsDrawn = false;
+function renderSlots() {
+  const tools = rightTools(), ticket = rightTicket(), app = $('#app');
+  if (leftDock.shown && slotOf(leftDock.tab) !== 'left') leftDock.shown = false;
+  const lt = leftTab();
+  if (!lt) leftMax = false;
+  const maxR = right.shown && right.max, maxB = bot.shown && bot.max, maxL = !!lt && leftMax && right.place === 'editor';
+  $('#sidebar').classList.toggle('hidden', !lt);
+  $('#sidebar').classList.toggle('left-docked', leftDock.shown);
+  $('#splitSide').classList.toggle('hidden', !lt);
+  $('#rpanel').classList.toggle('hidden', !right.shown);
+  $('#bpanel').classList.toggle('hidden', !bot.shown);
+  $('#app').classList.toggle('b-shown', !!bot.shown); // the toast sits over it (app.css)
+  $('#splitRight').classList.toggle('hidden', !right.shown || maxR);
+  app.classList.toggle('pane-max-right', maxR);
+  app.classList.toggle('pane-max-bottom', maxB);
+  app.classList.toggle('pane-max-left', maxL);
+  app.classList.toggle('rp-max', maxR || maxB);
+  const body = { left: leftDock.shown ? bodyOf(leftDock.tab) : '', right: bodyOf(right.tab), bottom: bodyOf(bot.tab) };
+  for (const slot of SLOT_IDS) {
+    const skip = slot === 'right' ? ':not([data-override])' : '';
+    for (const el of hostOf(slot).querySelectorAll(`:scope > [data-rp-pane]${skip}, :scope > .pane-head [data-rp-pane]`)) el.classList.toggle('hidden', el.dataset.rpPane !== body[slot]);
+    swapped(slot, body[slot]);
+  }
+  const maxed = SLOT_IDS.find(slotMax) || '';
+  if (maxed !== maxedShown) { maxedShown = maxed; queueMicrotask(() => emit('pane-max', { slot: maxed })); }
+  for (const b of document.querySelectorAll('#rstrip .vs-btn, #toolstrip .vs-btn')) {
+    const id = stripPane(b);
+    if (!id) continue;
+    // a tool a workspace starts to offer comes into its strip, its neighbours making room (MO-chrome-11)
+    const off = b.classList.contains('hidden');
+    if (b.dataset.rtool) b.classList.toggle('hidden', !tools.includes(id) || !rightOffered(id));
+    if (stripsDrawn && off && !b.classList.contains('hidden') && window.CB.motion) window.CB.motion.enter(b);
+    const slot = slotOf(id), on = nowIn(slot) === id;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on)); // a toggle: its pane shows or not (Z8-15)
+    b.classList.toggle('covered', on && !!maxed && maxed !== slot);
+  }
+  const tb = document.querySelector('.vstrip [data-rtool="ticket"]');
+  if (tb) tb.dataset.tip = wbutil.keyTip(`Ticket${ticket ? ': ' + ticket : ''} (${TICKET_SHORTCUT})`);
+  stripsDrawn = true;
+  renderHeads();
+  const opened = SLOT_IDS.filter(slot => pushed(slot, !!nowIn(slot)));
+  // the sidebar fitted narrower beside a pane pushed open eases there with the push, as it eased
+  // wider on the pane's – (minSlot, W65)
+  const side = $('#sidebar'), sideWas = opened.length && !opened.includes('left') && lt && window.CB.motion ? side.getBoundingClientRect() : null;
+  layoutSizes(opened.includes('right') ? 'right' : opened.includes('left') ? 'left' : '');
+  if (sideWas && sideWas.width) window.CB.motion.resize(side, null, { from: { w: sideWas.width, h: sideWas.height } });
+  keepPlace();
+}
+const renderRight = renderSlots;
+const stripPane = b => b.dataset.rtool || b.dataset.view || b.dataset.lpane || b.dataset.bpane || '';
+
+// shownTabs is the pane each slot shows by its body, null for none: a pane docked on the left, and
+// what the right and the bottom slots show.
+const shownTabs = () => ({ left: leftDock.shown ? leftDock.tab : null, right: right.shown ? right.tab : null, bottom: bot.shown ? bot.tab : null });
+
+function emitPane(slot, id, via) { emit('pane', { slot, id: id || '', via: via || 'api' }); }
+
+// told tells what changed in the slots between was and now.
+function told(was, now, via = 'api') {
+  for (const slot of SLOT_IDS) {
+    if (was[slot] === now[slot]) continue;
+    emit('rpanel', now[slot] ? { tab: now[slot], via, slot } : null);
+    emitPane(slot, now[slot], via);
+  }
+}
+
+// dockedEntry is what the slots show as a place comes, given how it left them (st): a slot whose
+// pane the place does not offer, or which the layout docks elsewhere now, stays hidden on the first
+// pane it does hold; the board shows no right slot.
+function dockedEntry(st) {
+  const out = {};
+  for (const slot of SLOT_IDS) {
+    const s = st[slot], ok = id => slotOf(id) === slot && availHere(id);
+    out[slot] = ok(s.tab) ? { ...s } : { ...s, tab: paneIds().find(ok) || s.tab, shown: false, max: false };
+  }
+  return out;
+}
+
+// enterPlace gives the slots the state the place named key left them in (entryOf), each pane where
+// the place's layout docks it; beside the editor its left slot comes back with it. The caller ran
+// the leaving tabs' hide hooks. It answers the tabs shown now.
 function enterPlace(key, next) {
   right.key = key;
-  const st = apputil.placeEntry(right.place, next, right.termBeside, rightTicket() !== '');
-  Object.assign(right, { tab: st.tab, shown: st.shown, termBeside: st.beside, max: !!next.max && st.shown });
-  setRightWidth(placeWidth(next));
-  if (right.place === 'editor') applyFrame(apputil.cleanFrame(next));
-  renderRight();
-  const now = right.shown ? right.tab : null;
-  if (now) rightHook(now, 'show');
+  if (CB.dock) CB.dock.apply(right.place, key);
+  const st = dockedEntry(next);
+  Object.assign(right, { tab: st.right.tab, shown: st.right.shown, max: st.right.shown && st.right.max });
+  Object.assign(bot, { tab: st.bottom.tab, shown: st.bottom.shown, h: st.bottom.h, max: st.bottom.shown && st.bottom.max && !right.max });
+  want.right = st.right.w > 0 ? st.right.w : 0;
+  if (right.place === 'editor') applyNative(st); else leftDock.shown = false;
+  renderSlots();
+  const now = shownTabs();
+  for (const t of Object.values(now)) if (t) rightHook(t, 'show');
   return now;
 }
 
-// followPlace moves the panel to where it is now, once the dashboard showed or hid: the tab shown
-// leaves, and how the place left the panel comes back, a terminal beside the board staying in view
-// beside the editor. The panel's functions look first, so that a dashboard hidden a moment ago, whose
-// cb:dash is still to come, never finds the panel in the wrong place. The hooks of the tab leaving
-// see the panel as it was, those of the tab coming as it is now.
+// followPlace moves the slots to where they are now, once a top-tab view showed or hid: the tabs
+// shown leave, and how the place left the slots comes back, a terminal under the board staying in
+// view beside the editor (in the slot that docks it there).
 let placing = false;
 function followPlace() {
   const place = rightPlace();
   if (placing || place === right.place) return;
   placing = true;
-  const was = right.shown ? right.tab : null;
-  let now = null;
+  const was = shownTabs();
+  let now = was;
   try {
-    if (was) rightHook(was, 'hide');
+    for (const t of Object.values(was)) if (t) rightHook(t, 'hide');
     keepPlace();
     const key = placeKey(place);
     let next = entryOf(key);
-    if (place === 'editor' && was === 'terminal') {
-      next = { ...next, tab: 'terminal', shown: true, max: false };
-      places.board = { ...placeState('board'), tab: 'agent', shown: false };
+    if (place === 'editor' && was.bottom === 'terminal') {
+      const slot = slotAt('terminal', place, key);
+      next = { ...next, [slot]: { ...next[slot], tab: 'terminal', shown: true, max: false } };
+      const board = placeState('board');
+      places.board = { ...board, bottom: { ...board.bottom, tab: 'agent', shown: false } };
     }
-    Object.assign(right, { place, termBeside: false });
+    right.place = place;
     now = enterPlace(key, next);
   } finally {
     placing = false;
   }
-  if (now !== was) emit('rpanel', now ? { tab: now, via: 'api' } : null);
+  told(was, now);
 }
 
-// followWorkspace gives the panel the state the workspace shown now left it in, once another
-// workspace shows beside it.
 function followWorkspace() {
   followPlace();
   const key = placeKey(right.place);
   if (right.place !== 'editor' || key === right.key) return;
-  const was = right.shown ? right.tab : null;
-  if (was) rightHook(was, 'hide');
-  keepPlace();
-  const now = enterPlace(key, entryOf(key));
-  if (now !== was) emit('rpanel', now ? { tab: now, via: 'api' } : null);
+  const was = shownTabs();
+  placing = true;
+  let now = was;
+  try {
+    for (const t of Object.values(was)) if (t) rightHook(t, 'hide');
+    keepPlace();
+    now = enterPlace(key, entryOf(key));
+  } finally {
+    placing = false;
+  }
+  told(was, now);
 }
 
-// rightHook runs a script's show or hide hook for a right panel tab (CB.rpTabs); its errors stay out
-// of app.js.
 function rightHook(tab, name) {
   const h = CB.rpTabs[tab];
   if (!h || !h[name]) return;
   try { h[name](); } catch (err) { console.error(err); }
 }
 
-// showRight shows the panel with a tab. Showing what shows already changes nothing and tells
-// nothing; via says what asked (strip, tab or api) for cb:rpanel. The terminal asked for
-// beside the board joins its tabs there; a tab only the other place has shows once the panel is
-// there (a walkthrough opened while the board shows comes up beside the editor).
-function showRight(tab = right.tab, via = 'api') {
+// unmaxOthers restores a slot maximized over the one about to show.
+function unmaxOthers(slot) {
+  if (slot !== 'left') leftMax = false;
+  if (slot !== 'right') right.max = false;
+  if (slot !== 'bottom') bot.max = false;
+}
+
+// paneLeave takes the pane a slot shows out of use, before another takes the slot or it hides.
+function paneLeave(tab) {
+  const kind = kindOf(tab);
+  if (kind === 'view') quietly(() => { if (CB.views && CB.views.current() === tab) CB.views.show(''); });
+  else if (kind === 'find') quietly(() => { if (findShown()) closeBottom(); });
+  else rightHook(tab, 'hide');
+}
+
+// dropLeftDock hides a pane docked on the left as the sidebar's own view or the Find group shows.
+function dropLeftDock() {
+  if (!leftDock.shown) return;
+  rightHook(leftDock.tab, 'hide');
+  leftDock.shown = false;
+}
+
+// clearLeft makes room on the left for a pane docked there: the one shown leaves, or the sidebar's
+// own view and the Find group do.
+function clearLeft() {
+  if (leftDock.shown) { rightHook(leftDock.tab, 'hide'); return; }
+  quietly(() => {
+    if (findShown() && slotOf('find') === 'left') closeBottom();
+    const v = viewNow();
+    if (CB.views && v && slotOf(v) === 'left') CB.views.show('');
+  });
+}
+
+// followView keeps the left slot in step with the sidebar's view shown by its own script
+// (changes.js): a pane docked on the left gives way to it. (A view docked away is shown by its slot:
+// CB.views routes it there.)
+function followView(v) {
+  if (v && slotOf(v) === 'left') dropLeftDock();
+}
+
+// followFind does the same for the Find group docked away from the left.
+function followFind(on) {
+  const slot = slotOf('find'), st = slotState(slot);
+  if (on && !(st.shown && st.tab === 'find')) {
+    unmaxOthers(slot);
+    if (st.shown) paneLeave(st.tab);
+    Object.assign(st, { tab: 'find', shown: true });
+  } else if (!on && st.shown && st.tab === 'find') Object.assign(st, { shown: false, max: false });
+}
+
+// showSlot shows a pane in the slot that docks it (asked names the slot the caller thought of: the
+// pane's home). Showing what shows already changes nothing and tells nothing; via says what asked
+// (strip, tab, dock or api). A right tool asked for under the board shows once the editor is back.
+function showSlot(asked, tab, via = 'api') {
   followPlace();
-  if (right.place === 'board' && tab === 'terminal' && !right.termBeside) {
-    right.termBeside = true;
-    renderRight();
+  const slot = slotOf(tab), kind = kindOf(tab);
+  if (slot === 'left' && kind !== 'pane') {
+    dropLeftDock();
+    if (right.max || bot.max) { unmaxOthers('left'); renderSlots(); }
+    if (kind === 'find') {
+      if (!findShown()) showBottom('find');
+      const q = via === 'api' ? null : $('.cb-find-q');
+      if (q) { q.focus(); q.select(); }
+      return;
+    }
+    if (CB.views && (findShown() || CB.views.current() !== tab)) CB.views.show(tab);
+    return;
   }
-  if (!rightTabs().includes(tab)) {
-    const other = right.place === 'board' ? 'editor' : 'board';
-    if (RP_PLACES[other].includes(tab)) {
-      places[placeKey(other)] = { ...placeState(placeKey(other)), tab, shown: true, at: Date.now() };
+  if (!availHere(tab)) {
+    if (right.place === 'board' && RP_PLACES.editor.includes(tab)) {
+      const key = placeKey('editor'), st = placeState(key), to = slotAt(tab, 'editor', key);
+      places[key] = { ...st, [to]: { ...st[to], tab, shown: true }, at: Date.now() };
       keepPlace();
     }
     return;
   }
-  if (right.shown && right.tab === tab) return;
-  if (right.shown) rightHook(right.tab, 'hide');
-  right.tab = tab;
-  right.shown = true;
-  renderRight();
-  rightHook(tab, 'show');
-  emit('rpanel', { tab, via });
+  const st = slotState(slot);
+  if (st.shown && st.tab === tab) return;
+  unmaxOthers(slot);
+  if (slot === 'left') clearLeft();
+  else if (st.shown) paneLeave(st.tab);
+  Object.assign(st, { tab, shown: true });
+  quietly(() => { if (kind === 'find' && !findShown()) showBottom('find'); });
+  renderSlots();
+  if (kind === 'pane') rightHook(tab, 'show');
+  if (kind === 'find' && via !== 'api') { const q = $('.cb-find-q'); if (q) { q.focus(); q.select(); } }
+  emit('rpanel', { tab, via, slot });
+  emitPane(slot, tab, via);
 }
 
-// hideRight hides the panel, un-maximized for next time; a keyboard focus inside goes beside it.
-function hideRight() {
+// hideSlot hides a slot, un-maximized for next time; a keyboard focus inside goes beside it.
+function hideSlot(slot) {
   followPlace();
-  if (!right.shown) return;
-  const had = $('#rpanel').contains(document.activeElement);
-  rightHook(right.tab, 'hide');
-  right.shown = false;
-  right.max = false;
-  renderRight();
+  if (slot === 'left' && !leftDock.shown) {
+    const folded = leftTab();
+    leftMax = false;
+    if (findShown() && slotOf('find') === 'left') closeBottom();
+    const v = viewNow();
+    if (CB.views && v && slotOf(v) === 'left') CB.views.show('');
+    if (folded) lastLeft = folded; // Find folded comes back as Find, not as the view under it
+    return;
+  }
+  const st = slotState(slot), host = hostOf(slot);
+  if (!st.shown) return;
+  const had = host.contains(document.activeElement);
+  paneLeave(st.tab);
+  st.shown = false;
+  st.max = false;
+  if (slot === 'left') leftMax = false;
+  renderSlots();
   if (had) focusMain();
   emit('rpanel', null);
+  emitPane(slot, '', 'api');
 }
 
-function toggleRight(tab = right.tab, via = 'api') {
+// toggleSlot is a strip button: it shows its pane, or hides it; while another slot is maximized
+// over the pane it brings it back in view instead (nothing changes behind a maximized pane).
+function toggleSlot(asked, tab, via = 'api') {
   followPlace();
-  if (right.shown && right.tab === tab) hideRight(); else showRight(tab, via);
+  const slot = slotOf(tab), on = nowIn(slot) === tab;
+  const covered = SLOT_IDS.some(x => x !== slot && slotMax(x));
+  if (on && covered) { unmaxOthers(slot); renderSlots(); } else if (on) hideSlot(slot); else showSlot(slot, tab, via);
 }
 
-const toggleMax = () => { right.max = !right.max; renderRight(); };
+// reopen shows a hidden slot again (dock.js, after a pane moved there): the pane it showed last, else
+// the first one docked there.
+function reopen(slot) {
+  const last = slot === 'left' ? lastLeft : slotState(slot).tab, ok = id => slotOf(id) === slot && offeredHere(id);
+  const tab = ok(last) ? last : paneIds().find(ok);
+  if (tab) showSlot(slot, tab, 'strip');
+}
 
-// focusMain gives the keyboard to what shows beside the right panel: the dashboard, else the editor.
+// relayout follows a pane docked elsewhere (dock.js moved it): a slot left on a pane it no longer
+// holds stays hidden on the first one it does.
+function relayout() {
+  for (const slot of SLOT_IDS) {
+    const st = slotState(slot), ok = id => slotOf(id) === slot && availHere(id);
+    if (slot === 'left') { if (st.shown && !ok(st.tab)) st.shown = false; continue; }
+    if (!ok(st.tab)) Object.assign(st, { tab: paneIds().find(ok) || st.tab, shown: false, max: false });
+  }
+  if (!ok2(lastLeft)) lastLeft = paneIds().find(ok2) || 'project';
+  renderSlots();
+}
+const ok2 = id => slotOf(id) === 'left';
+
+const slotShown = slot => !!nowIn(slot);
+const slotMax = slot => slotShown(slot) && (slot === 'left' ? leftMax : slot === 'bottom' ? bot.max : right.max);
+
+// focusSlot gives the keyboard to the pane a slot shows: its terminal, else its body or the slot.
+function focusSlot(slot) {
+  const host = hostOf(slot), seen = el => el.offsetParent !== null;
+  const term = [...host.querySelectorAll('.term-view:not(.hidden) .xterm-helper-textarea')].find(seen);
+  const body = [...host.querySelectorAll(':scope > .rp-body, :scope > .sview, :scope > #bottom')].find(seen);
+  const to = term || (body && body.hasAttribute('tabindex') ? body : host);
+  to.focus({ preventScroll: true });
+}
+
+// setMax maximizes a shown slot over the region between the strips (one at a time), or restores it.
+// The keyboard goes into the maximized pane, off the editor it covers, and back as it is restored.
+let focusKept = null;
+function setMax(slot, on = true) {
+  followPlace();
+  if (!slotShown(slot) || slotMax(slot) === !!on) return;
+  const host = hostOf(slot), from = host.getBoundingClientRect(), M = window.CB && window.CB.motion;
+  const under = () => [$('#center'), ...SLOT_IDS.filter(s => s !== slot && slotShown(s)).map(hostOf)].filter(Boolean);
+  leftMax = slot === 'left' && !!on;
+  right.max = slot === 'right' && !!on;
+  bot.max = slot === 'bottom' && !!on;
+  renderSlots();
+  // W58-10: maximized, the pane grows out of its slot; restored, its box closes back onto its slot
+  // (W63-7) and what it covered fades in again
+  if (M) M.reveal(host, from);
+  if (M && !on) for (const el of under()) M.enter(el, { grow: false, dy: 0 });
+  const at = document.activeElement;
+  if (on && !host.contains(at)) { focusKept = at; focusSlot(slot); }
+  if (!on && focusKept) {
+    const back = focusKept;
+    focusKept = null;
+    if ((host.contains(at) || at === document.body) && back.isConnected && back.offsetParent !== null) back.focus({ preventScroll: true });
+  }
+}
+const toggleMax = (slot = 'right') => setMax(slot, !slotMax(slot));
+const showRight = (tab = right.tab, via = 'api') => showSlot(slotOf(tab), tab, via);
+const hideRight = () => hideSlot('right');
+const toggleRight = (tab = right.tab, via = 'api') => toggleSlot(slotOf(tab), tab, via);
+
+// escRestores is Esc in a maximized pane: it restores it, unless the pane takes Esc itself (a
+// terminal, an input) or something lies over it.
+function escRestores(e) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  const slot = SLOT_IDS.find(slotMax), t = e.target;
+  if (!slot || !(t instanceof Element) || document.querySelector('.modal, #menu:not(.hidden), #modalBack:not(.hidden)')) return;
+  if (t.closest('[data-own-keys], input, textarea, select, [contenteditable=""], [contenteditable="true"], .monaco-editor')) return;
+  if (t !== document.body && !hostOf(slot).contains(t)) return;
+  e.preventDefault();
+  setMax(slot, false);
+}
+
 function focusMain() {
-  const d = $('#dash');
-  if (!d.classList.contains('hidden')) d.focus({ preventScroll: true }); else focusEditor();
+  if (covering()) {
+    const v = !$('#tabview').classList.contains('hidden') ? $('#tabview') : $('#dash');
+    v.focus({ preventScroll: true });
+  } else focusEditor();
 }
 
-// revealEditor brings the editor out from under the dashboard and a maximized right panel, for a
+// revealEditor brings the editor out from under the dashboard and a maximized slot, for a
 // walkthrough step to show in.
 function revealEditor() {
-  if (right.max) toggleMax();
-  if ($('#dash').classList.contains('hidden')) return;
+  for (const slot of SLOT_IDS) if (slotMax(slot)) setMax(slot, false);
+  if (!covering()) return;
   const ws = CB.ws && CB.ws.active();
   if (ws) CB.ws.open(ws.path, { activate: true }); else if (CB.dash) CB.dash.hide();
 }
 
-// syncWalk fills the Walkthrough tab: the walkthrough loaded, else the saved ones.
+// syncWalk fills the Walkthrough pane (walkthrough.js draws it): the walkthrough loaded, else the saved ones.
 function syncWalk() {
-  for (const id of ['#tCtl', '#tSteps', '#tNote']) $(id).classList.toggle('hidden', !S.tour);
-  $('#tList').classList.toggle('hidden', !!S.tour);
-  if (S.tour) renderTourHead(); else renderTourList();
+  if (CB.walk && CB.walk.draw) CB.walk.draw(true);
   tourButton();
 }
 
@@ -1366,7 +2003,8 @@ function syncWalk() {
 // its button, titled with the key and TICKET_SHORTCUT, while the workspace has one, and the tab
 // follows the ticket as the board, the workspace or the ask spaces change (syncTicket).
 const TICKET_SHORTCUT = 'Alt+2';
-const TICKET_WAIT = '<div class="dd-loading"><span class="spin"></span>Finding the workspace\'s ticket…</div>';
+// (paneutil loads after app.js: the skeleton is asked for when it shows)
+const ticketWait = () => `<div class="dd-loading">${paneutil.skeleton(4, { late: true })}</div>`;
 
 // rightTicket is the ticket of the workspace shown (dashutil.workspaceTicket), '' for none, null
 // until the board's first poll tells, and for a workspace the board gives none, until the ask
@@ -1387,7 +2025,7 @@ function rightTicket() {
 function showTicket() {
   const pane = $('#rpTicket'), key = rightTicket();
   if (key && CB.dash) CB.dash.mountDetails(pane, key);
-  else pane.innerHTML = TICKET_WAIT;
+  else pane.innerHTML = ticketWait();
 }
 
 // syncTicket follows the ticket of the workspace shown once the board, the workspace or the ask
@@ -1415,49 +2053,182 @@ function toggleTicket() {
   if (shown()) pane.focus({ preventScroll: true });
 }
 
-// syncDash follows the dashboard showing (the status bar goes, app.css), whoever showed it. A change
-// dashboard.js did not tell with cb:dash {visible}, which it does as it shows or from a mutation
-// observer of its own, is told here once those had their turn.
+// syncDash follows a top-tab view showing, whoever showed it. A change dashboard.js did not tell
+// with cb:dash {visible}, which it does as it shows or from a mutation observer of its own, is told
+// here once those had their turn.
 let dashOn = false;
 function syncDash(told) {
   const on = !$('#dash').classList.contains('hidden');
   $('#app').classList.toggle('dash-on', on);
+  $('#app').classList.toggle('tabview-on', covering());
   followPlace();
+  updateStatusBar();
   if (told) { dashOn = on; return; }
   queueMicrotask(() => { if (on !== dashOn) { dashOn = on; emit('dash', { visible: on }); } });
 }
 
+// stripClick runs both strips' buttons: a pane's button toggles it in the slot that docks it (the lit
+// one hides its slot, any other shows it there; G-42: no fold buttons beside them). A sidebar view at
+// home, with nothing over it, is left to changes.js, which toggles the views itself.
+function stripClick(e) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const id = stripPane(b);
+  if (b.id === 'lsWorkspaces') { e.stopPropagation(); if (CB.overview && CB.overview.show) CB.overview.show(); return; }
+  if (!id) return;
+  const plain = !!b.dataset.view && slotOf(id) === 'left' && !findShown() && !leftDock.shown && !SLOT_IDS.some(slotMax);
+  if (plain) return;
+  e.stopPropagation();
+  const slot = slotOf(id);
+  toggleSlot(slot, id, 'strip');
+  // a pane opened from the keyboard (a click with no pointer: Enter or Space) takes the keyboard, its
+  // first control, once it is drawn: its body comes before the strip in the tab order (walkthrough #2)
+  if (e.detail === 0 && shownTabs()[slot] === id) focusPane(slot, id, b);
+}
+
+// focusPane puts the keyboard on the first control shown in the body of pane id in slot once it is
+// drawn (within a second), else on the body itself; unless the keyboard went somewhere other than the
+// strip's button (from) or the page meanwhile.
+function focusPane(slot, id, from, until = performance.now() + 1000) {
+  setTimeout(() => {
+    const a = document.activeElement;
+    if ((a !== from && a !== document.body && a) || shownTabs()[slot] !== id) return;
+    const host = hostOf(slot), body = host && host.querySelector(`:scope > [data-rp-pane="${CSS.escape(id)}"]`);
+    if (!body || !body.getClientRects().length) { if (performance.now() < until) focusPane(slot, id, from, until); return; }
+    const to = [...body.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .find(el => el.getClientRects().length && !el.closest('[hidden], .hidden'));
+    if (to) { to.focus(); return; }
+    if (!body.hasAttribute('tabindex')) body.tabIndex = -1;
+    body.focus();
+  }, 16);
+}
+
+// minSlot is a pane head's –: the pane goes and what it gave room to opens into its place from where
+// it was (CB.motion.reveal over --motion-size), as a maximize grows the pane (MO-panes-12). A pane
+// beside it that the room lets take its own size again (the sidebar, fitted narrower beside the right
+// pane at 1280 and 1440) eases to it on the same step (CB.motion.resize), so the editor's edge beside
+// it travels with it rather than jumping (W65). Only the button eases; a pane hidden any other way,
+// or a splitter dragged, moves at once.
+function minSlot(slot) {
+  const M = window.CB && window.CB.motion;
+  const room = M ? [$('#center'), ...SLOT_IDS.filter(s => s !== slot && slotShown(s)).map(hostOf)].filter(Boolean) : [];
+  const was = room.map(el => el.getBoundingClientRect());
+  hideSlot(slot);
+  const sized = room.map((el, i) => i > 0 && M.resize(el, null, { from: { w: was[i].width, h: was[i].height } }).length > 0);
+  room.forEach((el, i) => { if (!sized[i]) M.reveal(el, was[i]); });
+  if (slot === 'left') focusMain();
+}
+
+// headAct runs a pane head's maximize, minimize and menu buttons and its tabs.
+function headAct(e) {
+  const head = e.target.closest('.pane-head[data-slot]');
+  if (!head) return;
+  const slot = head.dataset.slot === 'right' && !right.shown && bot.shown ? 'bottom' : head.dataset.slot, act = e.target.closest('[data-act]'), tab = e.target.closest('.pane-tabs button[data-tab]');
+  if (act && act.dataset.act === 'max') toggleMax(slot);
+  else if (act && act.dataset.act === 'min') minSlot(slot);
+  else if (act && act.dataset.act === 'menu') { e.stopPropagation(); if (CB.dock) CB.dock.menu(act, nowIn(slot)); }
+  else if (tab) showSlot(slot, tab.dataset.tab, 'tab');
+}
+
+function headDouble(e) {
+  const head = e.target.closest('.pane-head[data-slot]');
+  if (head && !e.target.closest('button, input, .rp-sub')) toggleMax(head.dataset.slot);
+}
+
+// resetSizes gives every slot its default size back; slotSizes and setSlotSizes read and put back
+// the sizes asked for (Reset Pane Sizes' Undo).
+function resetSizes() {
+  setSlotSizes({ left: apputil.SLOTS.left.w, right: 0, bottom: BOT_H });
+}
+const slotSizes = () => ({ left: want.left, right: want.right, bottom: bot.h });
+function setSlotSizes(s) {
+  want.left = s.left;
+  want.right = s.right;
+  bot.h = s.bottom;
+  renderSlots();
+}
+
+// renderWorkspacesItem shows the left strip's "Workspaces N" while no rail or Tree lists them (the
+// Tab groups and Mission Control modes): it opens the map.
+function renderWorkspacesItem() {
+  const b = $('#lsWorkspaces'), nav = CB.ws && CB.ws.nav ? CB.ws.nav() : 'tree';
+  const n = CB.inventory ? CB.inventory.all().filter(i => !i.hidden).length : 0;
+  b.classList.toggle('hidden', nav === 'tree' || nav === 'one');
+  $('.vs-ws-n', b).textContent = n;
+  b.setAttribute('aria-label', `Workspace map: ${n} workspaces`);
+  b.title = wbutil.keyTip(nav === 'grid' ? 'Workspace map (Ctrl+Alt+W)' : 'Workspace map');
+}
+
+// sideShown shows the sidebar while the left slot has a pane, whichever it is.
+function sideShown() {
+  const on = !!leftTab();
+  $('#sidebar').classList.toggle('hidden', !on);
+  $('#splitSide').classList.toggle('hidden', !on);
+}
+
 function initRight() {
-  const panel = $('#rpanel'), split = $('#splitRight');
-  const room = () => panel.style.setProperty('--rp-room', rightRoom() + 'px');
-  room();
-  const roomy = new ResizeObserver(room);
-  roomy.observe($('#sidebar'));
-  roomy.observe($('#wsnav'));
-  setRightWidth(placeWidth(places[right.key]));
-  applyFrame(placeState(right.key));
+  const panel = $('#rpanel'), split = $('#splitRight'), side = $('#sidebar'), bp = $('#bpanel');
+  for (const head of document.querySelectorAll('.pane-head[data-slot]')) {
+    if (!$('[data-act="menu"]', head)) $('[data-act="max"]', head).insertAdjacentHTML('beforebegin', '<button class="pane-act" data-act="menu" aria-label="Pane menu" aria-haspopup="menu" aria-expanded="false"></button>');
+    for (const b of head.querySelectorAll('.pane-act')) { b.classList.add('ib'); if (HEAD_ACTS[b.dataset.act] && b.dataset.act !== 'max') { b.title = HEAD_ACTS[b.dataset.act][1]; if (CB.icon) b.innerHTML = CB.icon(HEAD_ACTS[b.dataset.act][0], 16); } }
+    head.addEventListener('click', headAct);
+    head.addEventListener('dblclick', headDouble);
+  }
+  for (const b of document.querySelectorAll('.vstrip .vs-btn')) b.classList.add('ib');
+  for (const host of [side, panel, bp]) if (!host.hasAttribute('tabindex')) host.tabIndex = -1;
+  const st = placeState(right.key);
+  if (CB.dock) CB.dock.apply(right.place, right.key);
+  const first = dockedEntry(st);
+  Object.assign(bot, { tab: first.bottom.tab, shown: first.bottom.shown, h: first.bottom.h, max: first.bottom.shown && first.bottom.max });
+  Object.assign(right, { tab: first.right.tab });
+  want.right = first.right.w > 0 ? first.right.w : 0;
+  applyNative({ ...first, right: { ...first.right, shown: false } });
   placed = true;
   store.set('rp.places', places);
-  store.set('rp.v', RP_V);
-  drag(split, (dx, start) => { setRightWidth(rightClamp(start - dx)); keepPlace(); }, () => panel.offsetWidth, 'x');
-  split.addEventListener('dblclick', () => { setRightWidth(RP_WIDTH); keepPlace(); });
-  $('#rpMax').addEventListener('click', toggleMax);
-  $('#rpHide').addEventListener('click', hideRight);
-  $('.rp-head', panel).addEventListener('dblclick', e => { if (!e.target.closest('button, .rp-sub')) toggleMax(); });
-  $('#rstrip').addEventListener('click', e => { const b = e.target.closest('[data-rtool]'); if (b) toggleRight(b.dataset.rtool, 'strip'); });
-  new MutationObserver(() => syncDash(false)).observe($('#dash'), { attributes: true, attributeFilter: ['class'] });
+  store.set('rp.v', apputil.PLACES_V);
+  drag(split, (dx, start) => { kept = 'right'; want.right = start - dx; want.right = fitted().right || want.right; renderSlots(); }, () => panel.offsetWidth, 'x');
+  split.addEventListener('dblclick', () => { want.right = 0; renderSlots(); });
+  drag($('#splitSide'), (dx, start) => { kept = 'left'; want.left = start + dx; want.left = fitted().left || want.left; renderSlots(); }, () => side.offsetWidth, 'x');
+  $('#splitSide').addEventListener('dblclick', () => { want.left = apputil.SLOTS.left.w; renderSlots(); });
+  drag($('#splitBot'), (dy, start) => { bot.h = botClamp(start - dy); bp.style.height = bot.h + 'px'; keepPlace(); }, () => bp.offsetHeight, 'y');
+  $('#splitBot').addEventListener('dblclick', () => { bot.h = BOT_H; renderSlots(); });
+  for (const s of document.querySelectorAll('#splitSide, #splitRight, #splitBot')) s.title = 'Drag to resize, double-click to reset';
+  side.addEventListener('dblclick', e => {
+    if (e.target.closest('#sidebar > .sview > .panel-head, #sidebar > #bottom > .bhead') && !e.target.closest('button, input, select, .rp-sub')) toggleMax('left');
+  });
+  $('#toolstrip').addEventListener('click', stripClick, true);
+  $('#rstrip').addEventListener('click', stripClick, true);
+  addEventListener('resize', () => layoutSizes());
+  new ResizeObserver(() => layoutSizes()).observe($('#wsnav'));
+  $('#wsnav').addEventListener('transitionend', e => { if (e.target === e.currentTarget) layoutSizes(); });
+  addEventListener('keydown', escRestores);
+  const observe = el => new MutationObserver(() => syncDash(false)).observe(el, { attributes: true, attributeFilter: ['class'] });
+  observe($('#dash'));
+  observe($('#tabview'));
   CB.on('dash', () => syncDash(true));
-  CB.on('project', () => { if (walkShown()) syncWalk(); }); // the walkthrough may have changed with it
+  CB.on('project', () => { if (walkShown()) syncWalk(); });
   CB.on('workspace', () => { followWorkspace(); syncTicket(); });
-  CB.on('sideview', keepPlace);
+  CB.on('sideview', d => {
+    const v = (d && d.view) || '', here = !v || slotOf(v) === 'left';
+    if (findShown() && slotOf('find') === 'left' && here && d && d.view !== 'find') {
+      bottomHook(S.bottomTab, 'hide');
+      bottomWant = { bot: false, botTab: S.bottomTab || null };
+      setFind(false);
+      emit('bottom', null);
+    }
+    if (!quiet) followView(v);
+    renderSlots();
+    queueMicrotask(sideShown); // changes.js shows or hides the sidebar after telling: the slot says
+    if (!framing) emitPane(here ? 'left' : slotOf(v || 'project'), here ? leftTab() : v, 'api');
+  });
   CB.on('project-loaded', restoreBottom);
-  for (const name of ['dashboard', 'askspaces']) CB.on(name, syncTicket); // which ticket the workspace has
-  // A workspace whose tab closes keeps its place, for when it opens again.
+  for (const name of ['dashboard', 'askspaces']) CB.on(name, syncTicket);
+  for (const name of ['ws-nav', 'inventory']) CB.on(name, renderWorkspacesItem);
   CB.on('workspace-closed', d => {
     if (d && right.key === 'ws:' + d.path) right.key = placeKey(right.place);
   });
   syncDash();
-  renderRight();
+  renderSlots();
 }
 
 CB.rpTabs.walkthrough = { show: syncWalk };
@@ -1466,26 +2237,61 @@ CB.chords.push({
   match: e => e.code === 'Digit2' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !document.querySelector('.modal') && rightPlace() === 'editor' && !!rightTicket(),
   run: toggleTicket,
 });
-CB.help.push(['Double-click right panel header', 'Maximize / restore the right panel (double-click its edge: reset its width)'],
+CB.help.push(['Double-click a pane header', 'Maximize / restore the pane (double-click the right pane\'s edge: reset its width)'],
   [TICKET_SHORTCUT, 'Show / hide the Ticket tab, the details of the workspace\'s ticket (focuses a shown one first)']);
+
+// askedSlot is the slot a CB.rp question is about. Before the other slots, every tool lived in the
+// one right panel: the Terminals' and the Agent's own scripts still ask CB.rp about their pane,
+// wherever it is docked, the others about the right slot.
+const OWN_CALLERS = [[/\/terminal\.js/, 'terminal'], [/\/(agent|agentfeed)\.js/, 'agent']];
+function askedSlot() {
+  const caller = callerFile();
+  const own = OWN_CALLERS.find(([re]) => re.test(caller));
+  return own ? slotOf(own[1]) : 'right';
+}
+// callerFile is the file of the nearest script outside app.js on the stack. It reads V8's call sites
+// (Error.prepareStackTrace) for their file names alone: the stack as text formats every frame, which
+// cost a switch 13 to 90 ms over the many CB.rp questions asked in it.
+const isCaller = f => /\.js\b/.test(f) && !/\/app\.js\b/.test(f);
+function callerFile() {
+  const was = Error.prepareStackTrace;
+  let sites = null;
+  try {
+    Error.prepareStackTrace = (_, s) => s;
+    sites = new Error().stack;
+  } finally { Error.prepareStackTrace = was; }
+  if (Array.isArray(sites)) {
+    for (const site of sites) { const f = String((site && site.getFileName && site.getFileName()) || ''); if (isCaller(f)) return f; }
+    return '';
+  }
+  return String(sites || '').split('\n').slice(1).find(isCaller) || '';
+}
+// maxSlot is the slot CB.rp.maximize acts on: the asked one, or the bottom one while only it shows
+// (a task space's agent, maximized as it starts).
+const maxSlot = () => (askedSlot() === 'right' && !right.shown && bot.shown ? 'bottom' : askedSlot());
+const slotTab = slot => (slot === 'left' ? leftTab() || lastLeft : slotState(slot).tab);
+
 CB.rp = {
   show: (tab, via) => showRight(tab, via),
   toggle: (tab, via) => toggleRight(tab, via),
-  hide: hideRight,
-  active: () => { followPlace(); return right.tab; },  // the tab shown, or shown next
-  visible: () => { followPlace(); return right.shown; },
-  place: () => { followPlace(); return right.place; }, // 'board' beside the dashboard, else 'editor'
-  // maximize maximizes the panel while it shows (on, the default) or restores it; maximized tells
-  maximize: (on = true) => { followPlace(); if (right.shown && right.max !== !!on) toggleMax(); },
-  maximized: () => { followPlace(); return right.shown && right.max; },
-  // width is the panel's width, or what it takes once shown
-  width: () => (right.shown ? $('#rpanel').offsetWidth : rightClamp(rightWidth())),
-  // ticket is the ticket of the workspace shown, whose details the Ticket tab shows, '' for none;
-  // ticketKnown tells whether the board and the ask spaces told which it is yet
+  hide: tab => { followPlace(); const slot = tab ? slotOf(tab) : askedSlot(); if (!tab || nowIn(slot) === tab) hideSlot(slot); },
+  active: () => { followPlace(); return slotTab(askedSlot()); },
+  visible: () => { followPlace(); return slotShown(askedSlot()); },
+  place: () => { followPlace(); return right.place; }, // 'board' under a top-tab view, else 'editor'
+  maximize: (on = true) => setMax(maxSlot(), on),
+  maximized: () => { followPlace(); return slotMax(askedSlot()); },
+  width: () => { const slot = askedSlot(), host = hostOf(slot); return host.offsetWidth || (slot === 'bottom' ? $('#center').offsetWidth : slot === 'right' ? fitted('right').right || rightWanted() : want.left); },
   ticket: () => rightTicket() || '',
   ticketKnown: () => rightTicket() !== null,
-  // refresh draws the strip's buttons again, as a tool's script offers its button or no longer does
-  refresh: () => { followPlace(); renderRight(); },
+  refresh: () => { followPlace(); renderSlots(); },
+  // slots: the three slots, for CB.panes (shell.js) and CB.dock (dock.js)
+  slots: {
+    show: showSlot, hide: hideSlot, toggle: toggleSlot, reopen, maximize: setMax, slotOf, homeOf, relayout, resetSizes, sizes: slotSizes, setSizes: setSlotSizes,
+    active: slot => { followPlace(); return slotTab(slot); },
+    visible: slot => { followPlace(); return slotShown(slot); },
+    maximized: slot => { followPlace(); return slotMax(slot); },
+    key: () => { followPlace(); return right.key; },
+  },
 };
 
 // ---------------------------------------------------------------- coloured code
@@ -1579,7 +2385,7 @@ function inlineMd(s) {
 
 // ---------------------------------------------------------------- markdown preview
 // Markdown files get a preview next to the source, like GoLand: Editor, Editor and Preview, or
-// Preview, switched with the buttons at the top right of the file. A review tab of a Markdown file
+// Preview, switched with the buttons at the right end of the file's tab row. A review tab of a Markdown file
 // gets them too, its diff where a file tab has the editor: Diff, Diff and Preview, or Preview, which
 // render the file as the diff's current version shows it (a deleted file's base version) and mark
 // its changes and comments. The preview is a pane beside the tab's editor or diff in its group
@@ -1598,15 +2404,15 @@ const MD_ZOOM_MIN = 0.5, MD_ZOOM_MAX = 3;
 const mdModes = new Map();       // path → the mode picked for the file in its file tabs
 const mdReviewModes = new Map(); // path → the mode picked for the file in its review tabs
 const mdViews = new Map();       // group id, kind of tab and path (mdKey) → the file's preview pane there (mdOpen, reviewView)
-const mdBars = new WeakMap();    // editor → the mode buttons it shows over a file in Editor or Diff mode
+const mdBars = new WeakMap();    // editor → the file it shows in Editor or Diff mode (mdBar)
 let mdZoom = 1;
 
 const isMarkdown = path => /\.(md|markdown)$/i.test(path);
 const mdPicked = kind => (kind === 'review' ? mdReviewModes : mdModes);
-const mdMode = (path, kind = 'file', shown = '') => apputil.mdModeOf(kind, mdPicked(kind).get(path), store.get(apputil.mdModeKey(kind), null), shown);
+const mdMode = (path, kind = 'file', shown = '', width = 0) => apputil.mdModeOf(kind, mdPicked(kind).get(path), store.get(apputil.mdModeKey(kind), null), shown, width);
 const mdKey = (gid, path, kind = 'file') => gid + '\n' + kind + '\n' + path;
 const mdSplit = () => Math.max(15, Math.min(85, +store.get('mdSplit', 50) || 50)); // the source's share, in %
-const modesHTML = (mode, kind) => apputil.mdModeList(kind).map(m => `<button data-m="${m.id}" title="${m.title}"${m.id === mode ? ' class="on"' : ''}>${MD_ICONS[m.id]}</button>`).join('');
+const modesHTML = (mode, kind) => apputil.mdModeList(kind).map(m => `<button data-m="${m.id}" role="radio" aria-checked="${m.id === mode}" tabindex="${m.id === mode ? 0 : -1}" title="${m.title}"${m.id === mode ? ' class="on"' : ''}>${MD_ICONS[m.id]}</button>`).join('');
 
 // mdShown is the preview of the active group's visible tab, if it has one.
 function mdShown() {
@@ -1628,7 +2434,13 @@ function wireMarkdown(monaco) {
   for (const ed of CB.editor.list()) wire(ed);
   monaco.editor.onDidCreateEditor(wire);
   // a review tab moved to another group takes its preview along: it is the new group's from now on
-  CB.on('active', d => { const rv = d.kind === 'review' ? activeReview() : null; if (rv) mdSyncReview(rv); });
+  CB.on('active', d => {
+    const rv = d.kind === 'review' ? activeReview() : null;
+    if (rv) mdSyncReview(rv);
+    // a tab in front that is no Markdown file's (an image, a page) takes the mode buttons away
+    const g = d.group && CB.groups.groupOf(d.group);
+    if (g && !(isMarkdown(g.active || '') && (g.activeKind === 'file' || g.activeKind === 'review'))) mdTools(g, null);
+  });
   // a review tab's file, diff or review marks changed (its next file loaded, or failed to)
   CB.on('review-marks', d => { mdSyncReview(d.tab); const v = reviewView(d.tab); if (v) markChanges(v); });
   // it wants its diff in view (a comment to show, the text to edit) where its preview covers it:
@@ -1646,7 +2458,7 @@ function mdSync(ed) {
   if (!g || g.editor !== ed) return;
   const f = CB.editor.fileOf(ed), src = f && isMarkdown(f.path) && !f.binary ? fileSource(g, f) : null;
   if (src) mdShow(g, src, mdViews.get(mdKey(g.id, src.path)) || null);
-  else mdBar(ed, null);
+  else { mdBar(ed, null); mdTools(g, null); }
 }
 
 // mdSyncReview follows what a review tab's diff shows: a Markdown file gets its preview in its mode,
@@ -1659,6 +2471,7 @@ function mdSyncReview(rv) {
   const src = reviewSource(rv), v = reviewView(rv, g.id);
   if (src) { mdShow(g, src, v); return; }
   mdBar(de.getModifiedEditor(), null);
+  mdTools(g, null);
   if (!(isMarkdown(rv.path) && rv.kind === 'loading' && mdMode(rv.path, 'review') !== 'source')) CB.groups.aside(g.id, rv.path, null, { kind: 'review' });
 }
 
@@ -1666,13 +2479,33 @@ function mdSyncReview(rv) {
 // apputil.mdStep): its preview v closes, takes the mode, or opens, anew when v renders other text;
 // the mode buttons sit over the editor or diff in Editor or Diff mode.
 function mdShow(g, src, v) {
-  const mode = mdMode(src.path, src.kind, mdShows(src, v)), step = apputil.mdStep(mode, v ? v.mode : '', !!v && (v.model !== src.model || v.ed !== src.ed));
+  const mode = mdMode(src.path, src.kind, mdShows(src, v), g.el ? g.el.clientWidth : 0), step = apputil.mdStep(mode, v ? v.mode : '', !!v && (v.model !== src.model || v.ed !== src.ed));
   // whatever the tab's aside is goes in Editor or Diff mode: its preview, one it took along from
   // another group, or the one of the file the review tab showed before
   if (mode === 'source') CB.groups.aside(g.id, src.path, null, { kind: src.kind });
   else if (step === 'set') mdRemode(g.id, src.path, v, mode);
   else if (step === 'open') mdOpen(g.id, src, mode);
   mdBar(src.bar, mode === 'source' ? src : null);
+  mdTools(g, src, mode);
+  if (src.kind === 'file') mdFollowWidth(g);
+}
+
+// mdFollowWidth keeps the file tabs of group g that show no picked mode in the one their width
+// gives (apputil.mdModeOf): Split widens to Preview as the group narrows, and back. A tab first laid
+// out unseen or behind another page has the wrong width to choose by; this puts it right once shown.
+const mdWidthWatched = new WeakSet();
+function mdFollowWidth(g) {
+  if (!g.el || mdWidthWatched.has(g.el) || typeof ResizeObserver === 'undefined') return;
+  mdWidthWatched.add(g.el);
+  new ResizeObserver(() => {
+    const width = g.el.clientWidth;
+    if (!width) return;
+    for (const v of mdViews.values()) {
+      if (v.gid !== g.id || v.kind !== 'file' || (v.mode !== 'split' && v.mode !== 'preview')) continue;
+      const mode = mdMode(v.path, 'file', '', width);
+      if (mode !== v.mode && (mode === 'split' || mode === 'preview')) mdRemode(g.id, v.path, v, mode);
+    }
+  }).observe(g.el);
 }
 
 // mdShows is the mode src's tab shows its file in already: its preview v's, Editor or Diff while the
@@ -1736,10 +2569,9 @@ const mdAside = v => ({ kind: v.kind, mode: apputil.mdAsideMode(v.mode), split: 
 function mdOpen(gid, src, mode) {
   const el = document.createElement('div');
   el.className = 'md-pane' + (src.kind === 'review' ? ' md-review' : '');
-  el.innerHTML = `<div class="md-preview" tabindex="0"><div class="md-body"></div></div><div class="md-modes">${modesHTML(mode, src.kind)}</div>`;
+  el.innerHTML = '<div class="md-preview" tabindex="0"><div class="md-body"></div></div>';
   const v = { key: mdKey(gid, src.path, src.kind), gid, kind: src.kind, path: src.path, model: src.model, pid: src.pid, ed: src.ed, rv: src.rv, mode, el,
     pv: $('.md-preview', el), body: $('.md-body', el), timer: 0, syncIgnore: null, syncTimer: 0, frame: 0, ownCaret: false, subs: [] };
-  $('.md-modes', el).addEventListener('click', e => { const b = e.target.closest('button[data-m]'); if (b) mdSetMode(v.path, b.dataset.m, true, v.kind); });
   v.pv.addEventListener('click', e => previewClick(v, e));
   v.pv.addEventListener('dblclick', e => previewDouble(v, e));
   v.pv.addEventListener('scroll', () => previewScrolled(v), { passive: true });
@@ -1767,8 +2599,9 @@ function mdClose(v) {
 // mdRemode lays preview v out in another mode by its tab, path's in group gid.
 function mdRemode(gid, path, v, mode) {
   v.mode = mode;
-  $('.md-modes', v.el).innerHTML = modesHTML(mode, v.kind);
   CB.groups.aside(gid, path, v.el, mdAside(v));
+  const g = CB.groups.groupOf(gid);
+  if (g && g.active === path && g.activeKind === v.kind) mdTools(g, v, mode);
 }
 
 // mdSetMode switches a Markdown file to a mode in every group showing it in a kind of tab ('file' or
@@ -1800,24 +2633,29 @@ function mdReveal(path) {
   if ((v && v.kind === 'file' && v.path === path ? v.mode : mdMode(path)) === 'preview') mdSetMode(path, 'split', false);
 }
 
-// mdBar shows the mode buttons of src over editor ed: a group's editor showing a Markdown file in
-// Editor mode, or the current version of a review tab's diff in Diff mode (src.bar). src null takes
-// them away: the other modes have them on the preview.
+// mdBar keeps which file editor ed shows in Editor mode (a group's editor), or in Diff mode (the
+// current version of a review tab's diff, src.bar), for mdShows; src null: none.
 function mdBar(ed, src) {
   let b = mdBars.get(ed);
-  if (!src) { if (b && b.on) { ed.removeOverlayWidget(b.widget); b.on = false; } return; }
-  if (!b) {
-    const node = document.createElement('div');
-    node.className = 'md-modes md-modes-ov';
-    b = { node, on: false, path: '', kind: 'file', widget: { getId: () => 'cb.mdModes', getDomNode: () => node, getPosition: () => ({ preference: window.monaco.editor.OverlayWidgetPositionPreference.TOP_RIGHT_CORNER }) } };
-    node.addEventListener('mousedown', e => e.preventDefault()); // the editor keeps the focus
-    node.addEventListener('click', e => { const btn = e.target.closest('button[data-m]'); if (btn && b.path) mdSetMode(b.path, btn.dataset.m, true, b.kind); });
-    mdBars.set(ed, b);
+  if (!src) { if (b) b.on = false; return; }
+  if (!b) { b = { on: false, path: '', kind: 'file' }; mdBars.set(ed, b); }
+  Object.assign(b, { on: true, path: src.path, kind: src.kind });
+}
+
+// mdTools puts the mode buttons of group g's tab in front at the right end of its tab row: the mode
+// that tab shows src in, or none while it shows no Markdown file. A click keeps the keyboard where it is.
+function mdTools(g, src, mode) {
+  const host = g && (g.tools || (g.el && g.el.querySelector('.eg-tools')));
+  if (!host) return;
+  if (!host.dataset.wired) {
+    host.dataset.wired = '1';
+    host.addEventListener('mousedown', e => { if (e.target.closest('button[data-m]')) e.preventDefault(); });
+    host.addEventListener('click', e => { const b = e.target.closest('button[data-m]'); if (b && host.dataset.path) mdSetMode(host.dataset.path, b.dataset.m, true, host.dataset.kind); });
   }
-  b.path = src.path;
-  b.kind = src.kind;
-  b.node.innerHTML = modesHTML('source', src.kind);
-  if (!b.on) { ed.addOverlayWidget(b.widget); b.on = true; }
+  if (!src) { host.replaceChildren(); delete host.dataset.path; return; }
+  host.dataset.path = src.path;
+  host.dataset.kind = src.kind;
+  host.innerHTML = `<div class="md-modes" role="radiogroup" aria-label="Markdown view">${modesHTML(mode, src.kind)}</div>`;
 }
 
 function renderMarkdownPreview(v) {
@@ -1835,7 +2673,7 @@ function renderMarkdownPreview(v) {
     const href = a.getAttribute('href');
     if (/^([a-z][\w+.-]*:|\/\/)/i.test(href)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; continue; }
     if (href.startsWith('#')) continue;
-    // Relative links open in Workbench; the href is a deep link so middle-click and Copy Link work
+    // Relative links open in Workbench; the href is a deep link so middle-click and Copy link work
     const [p, frag = ''] = href.split('#');
     const path = mdResolve(v.path, p);
     const lm = /^L(\d+)(?:-L?(\d+))?$/.exec(frag);
@@ -2206,12 +3044,20 @@ async function goStep(i, { push = true } = {}) {
   showRight('walkthrough');
   if (!st.path) { recordHistory(true); return; }
   const first = st.ranges[0];
-  const f = await openFile(st.path, { line: first ? first[0] : 0, col: 0, center: true, push: false, focus: false }).catch(() => null);
+  const f = await openFile(st.path, { line: first ? first[0] : 0, col: 0, center: true, push: false, focus: false, preview: true }).catch(() => null); // f22plan D44: a step's file is a preview tab
   if (!f || S.tour !== t || t.step !== i) return;
   setMarks(f, st.ranges.length ? st.ranges : null);
   if (first) revealRange(f, first[0], Math.max(...st.ranges.filter(r => r[0] - first[0] < 60).map(r => r[1])));
+  walkNote();
   recordHistory(!push);
 }
+
+// f22plan/walk D44: the shown step's note is read in the editor, under the step's line
+// (walkthrough.js places it); it goes when the step changes or the walkthrough closes.
+function walkNote() {
+  if (CB.walk && CB.walk.note) CB.walk.note();
+}
+// end f22plan/walk D44
 
 // tourBadges shows the walkthrough's step numbers in the gutters of the editors (editor.js).
 function tourBadges() {
@@ -2229,6 +3075,7 @@ function swapTour(pid) {
   if (!was && !S.tour) return;
   if (S.tour) renderTour(); else tourBadges();
   if (walkShown()) syncWalk(); else tourButton();
+  walkNote();
 }
 
 // endTour closes the current walkthrough and shows the list of saved ones.
@@ -2237,80 +3084,28 @@ function endTour() {
   tourBadges();
   for (const f of CB.files.all()) if (f.marks) setMarks(f, null);
   if (walkShown()) syncWalk(); else tourButton();
+  walkNote();
   recordHistory(true);
 }
 
-const timeAgo = d => {
-  const s = (Date.now() - new Date(d).getTime()) / 1000;
-  if (s < 60) return 'just now';
-  if (s < 3600) return Math.floor(s / 60) + ' min ago';
-  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
-  return Math.floor(s / 86400) + ' d ago';
-};
-let tourItems = [], tourSel = 0;
+// timeAgo words when d was in the one clock, paneutil.when (rounds.js reads it too).
+const timeAgo = d => paneutil.when(d);
 
-async function renderTourList() {
-  const el = $('#tList');
-  $('#tTitle').textContent = 'Walkthroughs';
-  let tours = [];
-  try { tours = await api('tours'); } catch { /* ignore */ }
-  if (S.tour) return;
-  const here = tours.filter(t => t.project === S.pid), other = tours.filter(t => t.project !== S.pid);
-  tourItems = [...here, ...other];
-  tourSel = Math.min(tourSel, Math.max(0, tourItems.length - 1));
-  const icon = '<svg viewBox="0 0 16 16" width="15" height="15"><circle cx="3.5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12.5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M5.2 12.5h4.3a2.5 2.5 0 000-5h-3a2.5 2.5 0 010-5h4.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
-  const row = (t, i) => {
-    const pn = (S.projects.find(p => p.id === t.project) || {}).name || t.project;
-    return `<div class="titem ${i === tourSel ? 'sel' : ''}" data-i="${i}"><span class="tic">${icon}</span><div class="tmain"><div class="ttitle">${esc(t.title)}</div><div class="tmeta">${t.steps} step${t.steps === 1 ? '' : 's'} · ${esc(pn)} · ${timeAgo(t.created)}</div></div><button class="icon-btn tdel" title="Delete walkthrough"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button></div>`;
-  };
-  let html = '';
-  if (here.length) html += `<div class="tgroup">This project</div>` + here.map((t, i) => row(t, i)).join('');
-  if (other.length) html += `<div class="tgroup">Other projects</div>` + other.map((t, i) => row(t, here.length + i)).join('');
-  html += `<div class="tempty">${tours.length ? '' : '<b>No walkthroughs yet.</b><br>'}A walkthrough is a guided tour through the code: each step highlights lines in a file and explains them. Ask your coding agent to <b>“make a Workbench walkthrough of …”</b>; it writes the steps as JSON and runs <code>workbench tour &lt; tour.json</code>, which validates them and adds the tour here. Opening a <code>#tour=</code> link works too.</div>`;
-  el.innerHTML = html;
-}
-
-async function openSavedTour(i) {
-  const t = tourItems[i];
-  if (!t) return;
-  await loadTour(t.encoded, 0, true);
-}
-
-const stepLoc = st => st.rel ? `${basename(st.rel)}${st.lines ? ':' + st.lines : ''}` : '';
-
+// renderTour has the Walkthrough pane (walkthrough.js) draw the walkthrough and its step again, and
+// marks the strip button and the editors' gutters.
 function renderTour() {
-  const t = S.tour;
-  if (!t) return;
-  $('#tSteps').classList.remove('hidden');
-  $('#tNote').classList.remove('hidden');
-  $('#tList').classList.add('hidden');
-  $('#tCtl').classList.remove('hidden');
-  $('#tSteps').innerHTML = t.steps.map((st, i) => `<div class="tstep ${i === t.step ? 'active' : ''} ${t.visited.has(i) ? 'visited' : ''}" data-i="${i}">
-    <span class="tnum">${i + 1}</span><div class="tbody"><div class="ttl">${esc(st.title || stepLoc(st) || 'Step ' + (i + 1))}</div><div class="tloc" title="${esc(st.rel)}">${esc(st.rel ? dirname(st.rel) + (dirname(st.rel) ? '/' : '') + stepLoc(st) : '')}</div></div></div>`).join('');
-  const st = t.steps[t.step];
-  $('#tNote').innerHTML = `<h3>${esc(st.title || 'Step ' + (t.step + 1))}${st.rel ? `<span class="tloc">${esc(st.rel)}${st.lines ? ':' + esc(st.lines) : ''}</span>` : ''}</h3>` +
-    (st.note ? renderMarkdown(st.note) : '<div class="empty-note">No notes for this step.</div>');
-  colorFences($('#tNote'));
-  $('#tNote').scrollTop = 0;
-  reveal($('#tSteps .tstep.active'), $('#tSteps'));
-  renderTourHead();
+  if (!S.tour) return;
+  if (CB.walk && CB.walk.draw) CB.walk.draw();
   tourButton();
   tourBadges();
-}
-
-function renderTourHead() {
-  const t = S.tour;
-  if (!t) return;
-  $('#tTitle').textContent = t.title;
-  $('#tPos').textContent = `${t.step + 1} / ${t.steps.length}`;
-  $('#tPrev').disabled = t.step === 0;
-  $('#tNext').disabled = t.step === t.steps.length - 1;
 }
 
 // tourButton marks the right strip's Walkthrough button while a walkthrough is loaded, and titles it
 // with the walkthrough and the step shown (apputil.walkTitle).
 function tourButton() {
-  const b = $('#rstrip [data-rtool="walkthrough"]');
+  // the button follows its pane to whichever strip the layout puts it on (dock.js)
+  const b = document.querySelector('[data-rtool="walkthrough"]');
+  if (!b) return;
   b.classList.toggle('touring', !!S.tour);
   b.title = apputil.walkTitle(S.tour);
 }
@@ -2332,43 +3127,8 @@ function gotoTarget(target) {
   openFile(path, { line: a, col: 0, center: true }).then(f => { setMarks(f, [[a, b]]); revealRange(f, a, b); recordHistory(true); }).catch(() => {});
 }
 
-function initTour() {
-  // The steps the walkthrough tab asks for show in the editor, also when the dashboard or the
-  // maximized panel covered it
-  const stepTo = i => { revealEditor(); goStep(i); };
-  $('#tSteps').addEventListener('click', e => { const r = e.target.closest('.tstep'); if (r) stepTo(+r.dataset.i); });
-  $('#tSteps').addEventListener('keydown', e => {
-    if (!S.tour) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); stepTo(S.tour.step + 1); }
-    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); stepTo(S.tour.step - 1); }
-    else if (e.key === 'Enter') { e.preventDefault(); revealEditor(); focusEditor(); }
-  });
-  $('#tPrev').addEventListener('click', () => S.tour && stepTo(S.tour.step - 1));
-  $('#tNext').addEventListener('click', () => S.tour && stepTo(S.tour.step + 1));
-  $('#tEnd').addEventListener('click', endTour);
-  const list = $('#tList');
-  list.addEventListener('click', async e => {
-    const it = e.target.closest('.titem');
-    if (!it) return;
-    const i = +it.dataset.i;
-    if (e.target.closest('.tdel')) {
-      const t = tourItems[i];
-      if (!(await CB.confirm({ title: `Delete walkthrough "${t.title}"?`, ok: 'Delete', danger: true }))) return;
-      await api('tours', { id: t.id }, { method: 'DELETE' }).catch(err => toast(err.message));
-      renderTourList();
-      return;
-    }
-    revealEditor();
-    openSavedTour(i);
-  });
-  list.addEventListener('keydown', e => {
-    const move = d => { tourSel = Math.max(0, Math.min(tourItems.length - 1, tourSel + d)); list.querySelectorAll('.titem').forEach(r => r.classList.toggle('sel', +r.dataset.i === tourSel)); reveal(list.querySelector('.titem.sel'), list); };
-    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    else if (e.key === 'Enter') { e.preventDefault(); revealEditor(); openSavedTour(tourSel); }
-  });
-  $('#tNote').addEventListener('click', e => { const a = e.target.closest('a.goto'); if (a) { e.preventDefault(); revealEditor(); gotoTarget(a.dataset.goto); } });
-}
+// The Walkthrough pane's own gestures are walkthrough.js's (its rows, on CB.pane.rows).
+function initTour() {}
 
 // ---------------------------------------------------------------- the palette's keys, the shortcuts
 
@@ -2429,14 +3189,17 @@ async function pollStatus() {
   let st;
   try { st = await api('status', { project: pid }); } catch (err) { if (!projectGone(err)) statusTimer = setTimeout(pollStatus, 5000); return; }
   if (pid !== S.pid) return;
-  const prev = S.status;
+  const prev = S.status, was = S.treeVersion;
   S.status = st;
   if (prev.branch !== st.branch || prev.dirty !== st.dirty) renderTree();
   if (st.version !== S.treeVersion) {
     const first = S.treeVersion === -1;
     S.treeVersion = st.version;
     if (!first || st.index === 'ready') refreshTree(false);
-    loadChanges(); // a commit or checkout changes the diff without touching any file
+    // a commit or checkout changes the diff without touching any file; the switch itself asked
+    // already, and the first index finishing (one bump, nothing else moved) leaves its answer standing
+    // (perf-r21 item 9)
+    if (!first && !apputil.indexedOnly(prev, st, was, S.changes)) loadChanges();
   }
   updateStatusBar();
   emit('status', { pid, status: st });
@@ -2446,47 +3209,63 @@ async function pollStatus() {
 
 // updateStatusBar shows the caret, the file's path, line separator, encoding and indentation, and
 // whether it has unsaved edits or cannot be saved (and why).
+CB.on('gopls-failed', () => updateStatusBar());
+// sbText sets a bar item's words, cross-faded where they change (MO-chrome-12); never its size, so
+// its neighbours take their places at once. The caret's place is set plainly: it changes as you type.
+function sbText(el, s, html = false) {
+  if (window.CB && window.CB.motion) return window.CB.motion.text(el, s, { box: null, html });
+  if (html) el.innerHTML = s; else el.textContent = s;
+}
 function updateStatusBar() {
   const path = S.active, file = path ? CB.files.peek(path) : null, c = caret();
-  $('#sbPos').textContent = c ? `${c.line + 1}:${c.col + 1}` : '';
+  $('#sbPos').textContent = c ? `Ln ${c.line + 1}, Col ${c.col + 1}` : '';
   updateChangePos();
   updateLinkButton();
   const text = !!file && !file.binary && !file.model.isDisposed();
   const eol = $('#sbEol');
-  eol.textContent = text ? apputil.eolLabel(file.model.getEOL()) : '';
+  sbText(eol, text ? apputil.eolLabel(file.model.getEOL()) : '');
   eol.title = text && file.eol === 'mixed' ? `The file mixes line endings; saving writes ${apputil.eolLabel(file.model.getEOL())} throughout` : 'Line separator';
-  $('#sbEnc').textContent = text ? (file.bom ? 'UTF-8 BOM' : 'UTF-8') : '';
-  $('#sbIndent').textContent = text ? apputil.indentLabel(file.model.getOptions()) : '';
+  sbText($('#sbEnc'), text ? (file.bom ? 'UTF-8 BOM' : 'UTF-8') : '');
+  sbText($('#sbIndent'), text ? apputil.indentLabel(file.model.getOptions()) : '');
   const state = $('#sbState'), ro = !!file && !file.writable, dirty = !!file && file.dirty();
   state.innerHTML = ro ? `${ICON.lock}<span>Read-only</span>` : dirty ? 'Modified' : '';
   state.title = ro ? `Read-only: ${file.binary ? 'a binary or very large file' : file.readOnlyReason || 'outside the project'}` : dirty ? 'Unsaved changes' : '';
   state.classList.toggle('hidden', !ro && !dirty);
   $('#tbBranchName').textContent = file && file.branch ? file.branch : '';
-  $('#tbBranch').style.visibility = file && file.branch ? '' : 'hidden';
+  $('#tbBranch').classList.toggle('hidden', !(file && file.branch));
   const p = proj();
-  const crumbs = $('#sbCrumbs');
-  if (path && p) {
+  // a top view over the workspace leaves the bar to what holds everywhere: the connection, Remote,
+  // ⌘K and Help (app.css .sb-cover); the hidden workspace's file, index and git facts wait for it
+  const crumbs = $('#sbCrumbs'), cover = covering();
+  $('#statusbar').classList.toggle('sb-cover', cover);
+  if (cover) sbText(crumbs, '', true);
+  else if (path && p) {
     const rel = relInProject(path);
     const parts = rel != null ? [p.name, ...rel.split('/')] : ((file && file.rel) || path).split('/').filter(Boolean);
-    crumbs.innerHTML = parts.map((x, i) => (i === parts.length - 1 ? fileIcon(x) : '') + `<span>${esc(x)}</span>`).join('<span class="sep">›</span>');
-  } else crumbs.innerHTML = p ? esc(p.name) : '';
+    sbText(crumbs, parts.map((x, i) => (i === parts.length - 1 ? fileIcon(x) : '') + `<span>${esc(x)}</span>`).join('<span class="sep">›</span>'), true);
+  } else sbText(crumbs, p ? esc(p.name) : '', true);
   const st = S.status || {};
   const g = $('#sbGopls');
   let gtext = '', cls = '';
   if (st.index && st.index !== 'ready') { gtext = 'Indexing…'; cls = 'busy'; }
-  else if (st.gopls === 'ready') { gtext = 'gopls'; cls = 'ok'; }
+  else if (st.gopls === 'ready' && CB.goplsFailed) { gtext = 'gopls failing'; cls = 'warn'; }
   else if (st.gopls && st.gopls.startsWith('error')) { gtext = st.gopls; cls = 'err'; }
   else if (st.gopls && st.gopls !== 'stopped') { gtext = 'gopls: ' + st.gopls; cls = 'busy'; }
   else if (st.gopls === 'stopped') { gtext = 'gopls idle'; }
-  g.textContent = gtext; g.title = gtext; g.className = 'sb-gopls ' + cls;
-  $('#tbStatus').textContent = st.files != null ? `${st.files.toLocaleString()} files indexed` : '';
+  // a gopls that is not installed is no idle one: say so, with what installs it (palette-ide-nav.js sets it)
+  if (CB.goplsMissing && cls !== 'ok' && cls !== 'busy') { gtext = 'gopls missing'; cls = 'missing'; }
+  sbText(g, gtext); g.title = cls === 'missing' ? CB.goplsMissing : cls === 'warn' ? `gopls requests fail: ${CB.goplsFailed.text}` : gtext; g.className = 'sb-gopls ' + (cls === 'missing' ? 'warn' : cls) + (gtext ? '' : ' hidden');
+  sbText($('#sbIndex'), st.files != null ? `${st.files.toLocaleString()} files indexed` : '');
 }
 
 // updateCrumbs shows the symbols around the caret under the editor, from the outline the editor
 // keeps of the file (editor.js).
 function updateCrumbs() {
-  const el = $('#crumbs'), f = activeFile(), c = caret();
-  if (!f) { el.innerHTML = ''; return; }
+  const el = $('#crumbs'), f = activeFile(), c = caret(), shown = CB.groups ? CB.groups.activePath() : null;
+  if (!f && !shown) { el.innerHTML = ''; return; }
+  // a tab whose file is not in its editor yet (a review tab loading the next file) names the tab's
+  // file, never the one the editor still holds
+  if (!f || (shown && f.path !== shown)) { el.innerHTML = `<span class="c" style="color:var(--text-dimmer)">${esc(basename(shown || f.path))}</span>`; return; }
   const syms = apputil.enclosing(f.symbols ? f.symbols.list : [], c ? c.line : 0);
   if (!syms.length) { el.innerHTML = `<span class="c" style="color:var(--text-dimmer)">${esc(basename(f.path))}</span>`; return; }
   el.innerHTML = syms.map(s => `<span class="c" data-l="${s.line}" data-ch="${s.char}">${esc(apputil.crumbLabel(s))}</span>`).join('<span class="sep">›</span>');
@@ -2556,7 +3335,7 @@ function initKeys() {
     if (runChord(e)) return;
     if (ownsKeys(e.target) || dashShown()) {
       shiftClean = false;
-      if (e.key === 'Escape' && !ownsKeys(e.target) && !$('#menu').classList.contains('hidden')) hideMenu();
+      if (e.key === 'Escape' && !$('#menu').classList.contains('hidden') && !(e.target.closest && e.target.closest('.xterm, .monaco-editor'))) hideMenu();
       return;
     }
     if (e.key === 'Shift' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2574,7 +3353,7 @@ function initKeys() {
     // nothing types (keyboard policy)
     const scope = CB.editor ? CB.editor.keyScope(e.target) : '';
     const input = !scope && !!(e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'));
-    const doc = !!(e.target.closest && e.target.closest('.pl-doc, .af-report')); // the Plan tab's and the Report's documents (doccomments.js)
+    const doc = !!(e.target.closest && e.target.closest('.pl-doc, .af-report, .cm-pane')); // the Plan tab's and the Report's documents (doccomments.js), and the Comments pane, whose X resolves
     const action = apputil.appKey(e, { scope, input, modal: !!document.querySelector('.modal'), tour: !!S.tour, preview: !!mdFocused(), doc });
     if (!action) return;
     if (action !== 'escape') e.preventDefault();
@@ -2601,22 +3380,91 @@ function initKeys() {
   });
 }
 
-// initSplitters lets the sidebar's and the bottom panel's edges resize them, for the place shown
-// (keepPlace); initRight gave them the place's sizes.
-function initSplitters() {
-  const side = $('#sidebar');
-  drag($('#splitSide'), (dx, start) => { side.style.width = sideClamp(start + dx) + 'px'; keepPlace(); }, () => side.offsetWidth, 'x');
-  const bottom = $('#bottom');
-  drag($('#splitBottom'), (dy, start) => { bottomH = Math.round(Math.max(80, Math.min(innerHeight * 0.75, start - dy))); bottom.style.height = bottomH + 'px'; keepPlace(); }, () => bottom.offsetHeight, 'y');
+// watchReach runs the one probe of the page (connutil): every PROBE_EVERY while the page shows, and
+// at once when a view has waited for its first answer (CB.reach.check). A probe unanswered for
+// PROBE_TIMEOUT is a slow server, two misses in a row an unreachable one. The status bar says so
+// while Home does not show; Home says it in its own band (cb:reach). Reached again, the panes that
+// said so ask again.
+function watchReach() {
+  const el = $('#sbConn');
+  if (!el || typeof connutil === 'undefined') return;
+  let net = { fails: 0, down: false, slow: false }, inflight = null, answeredAt = 0;
+  const homeShows = () => { const h = document.querySelector('.hm'); return !!h && h.getClientRects().length > 0; };
+  const paint = () => {
+    const show = (net.down || net.slow) && !homeShows(), words = connutil.line(net);
+    el.classList.toggle('hidden', !show);
+    if (!show) return;
+    const span = el.querySelector('span');
+    if (span && span.textContent === words) return;
+    el.innerHTML = `<span>${esc(words)}</span><button class="sb-conn-retry" title="${esc(connutil.WORDS.retryTip)}">${esc(connutil.WORDS.retry)}</button>`;
+  };
+  // ask is one probe, given up as slow after PROBE_TIMEOUT whether or not the fetch honours its signal
+  async function ask() {
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = 0;
+    const late = new Promise(r => { timer = setTimeout(() => { if (ctl) ctl.abort(); r('late'); }, connutil.PROBE_TIMEOUT); });
+    try {
+      const res = await Promise.race([fetch(connutil.PROBE_PATH, { cache: 'no-store', hold: false, ...(ctl ? { signal: ctl.signal } : {}) }), late]);
+      return res === 'late' ? { ok: false, timedOut: true } : { ok: connutil.answered(res.status), timedOut: false };
+    } catch (e) {
+      return { ok: false, timedOut: !!(ctl && ctl.signal.aborted) };
+    } finally { clearTimeout(timer); }
+  }
+  function probe(force) {
+    if (inflight) return inflight;
+    inflight = (async () => {
+      const { ok, timedOut } = await ask();
+      if (ok) answeredAt = Date.now();
+      const was = net;
+      net = force && !ok && !timedOut ? { fails: connutil.DOWN_AFTER, down: true, slow: false } : connutil.reach(net, ok, { timedOut });
+      paint();
+      if (was.down !== net.down || was.slow !== net.slow) emit('reach', { down: net.down, slow: net.slow });
+      if (was.down && !net.down) for (const b of document.querySelectorAll('.pa-down [data-pa="retry"]')) b.click();
+      return ok;
+    })().finally(() => { inflight = null; });
+    return inflight;
+  }
+  // check probes now unless one is out or one answered in the last 5 s
+  const check = () => (inflight || Date.now() - answeredAt < 5000 ? inflight || Promise.resolve(true) : probe(false));
+  el.addEventListener('click', e => {
+    if (!e.target.closest('.sb-conn-retry')) return;
+    probe(true);
+    for (const b of document.querySelectorAll('[data-pa="retry"]')) if (b.getClientRects().length) b.click();
+  });
+  setInterval(() => { if (!document.hidden) probe(false); else paint(); }, connutil.PROBE_EVERY);
+  CB.on('dash-view', paint);
+  window.CB = window.CB || {};
+  CB.reach = { probe: (force = true) => probe(force), check, down: () => net.down, slow: () => net.slow, state: () => ({ ...net }) };
 }
+
+// initChrome fills the strips and the status bar with their icons and wires the status bar's ?
+// (Help); palette.js wires what opens the search ([data-search]: the rail's icon, the status bar's ⌘K).
+function initChrome() {
+  const ic = (sel, name, size = 16) => { for (const el of document.querySelectorAll(sel)) el.insertAdjacentHTML('afterbegin', CB.icon(name, size)); };
+  ic('#sbHelp', 'help');
+  ic('#sbLink', 'link', 12);
+  for (const el of document.querySelectorAll('[title]')) { const tip = wbutil.keyTip(el.title); if (tip !== el.title) el.title = tip; } // the page's own tooltips name their keys the one way
+  for (const [sel, name, label] of [['[data-view="project"]', 'folder', 'Project'], ['[data-view="changes"]', 'diff', 'Changes'], ['[data-lpane="find"]', 'search', 'Find'], ['[data-bpane="agent"]', 'bot', 'Agent'], ['[data-bpane="terminal"]', 'terminal', 'Terminals']]) {
+    ic('.vstrip ' + sel, name);
+    $('.vstrip ' + sel).insertAdjacentHTML('beforeend', `<span class="vs-label">${label}</span>`);
+  }
+  ic('#lsWorkspaces', 'grid');
+  renderWorkspacesItem();
+  $('#sbHelp').addEventListener('click', () => (CB.helpOverlay ? CB.helpOverlay.open() : openHelp()));
+  renderHeads();
+}
+
+// The splitters are wired in initRight, with the slots they resize.
+function initSplitters() {}
 
 function drag(handle, onMove, getStart, axis) {
   handle.addEventListener('mousedown', e => {
     e.preventDefault();
     const s0 = axis === 'x' ? e.clientX : e.clientY, start = getStart();
     const mv = ev => onMove((axis === 'x' ? ev.clientX : ev.clientY) - s0, start);
-    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); document.body.style.cursor = ''; };
+    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); document.body.style.cursor = ''; handle.classList.remove('dragging'); };
     addEventListener('mousemove', mv); addEventListener('mouseup', up);
+    handle.classList.add('dragging');
     document.body.style.cursor = axis === 'x' ? 'col-resize' : 'row-resize';
   });
 }
@@ -2644,13 +3492,44 @@ function initEditor() {
 
 // ---------------------------------------------------------------- boot
 
+// bootRetry re-asks what boot waits on (the "Try again" of its "Still loading…"), so a first answer
+// that never comes can be asked for again; the first answer of either wins.
+let bootRetry = null;
+function askAgain(ask) {
+  return new Promise((resolve, reject) => {
+    let out = 0, settled = false;
+    const settle = (fn, v) => { if (settled) return; settled = true; bootRetry = null; fn(v); };
+    const go = () => { out++; Promise.resolve().then(ask).then(v => settle(resolve, v), e => { if (--out === 0 || e.unauthorized) settle(reject, e); }); };
+    bootRetry = go;
+    go();
+  });
+}
+
+// paintBoot is the project tree's first paint while boot waits on the server: the one answer
+// state's stages (paneutil.loading), never "No project" before the projects answered.
+function paintBoot() {
+  if (CB.boot.done || !CB.pane) return;
+  const tree = $('#tree');
+  if (tree) tree.innerHTML = paneutil.loading({ rows: 6, waited: CB.pane.waiting('boot', paintBoot).waited() });
+}
+
+function booted() {
+  if (CB.boot.done) return;
+  if (CB.pane) CB.pane.answered('boot');
+  CB.boot.done = true;
+  emit('booted');
+  if (CB.reach) CB.reach.check();
+}
+
 async function boot() {
-  await wbprofile.load();
+  watchReach();
+  paintBoot();
+  $('#tree').addEventListener('click', e => { if (!CB.boot.done && e.target.closest('[data-pa="retry"]') && bootRetry) { bootRetry(); if (CB.reach) CB.reach.probe(); } });
+  await askAgain(() => wbprofile.load());
   emit('profile'); // what waits for the profile shows now: the Dashboard a reload brings back
   initMdZoom();
   initTree(); initBottom(); initRight(); initKeys(); initSplitters(); initEditor();
   $('#projBtn').addEventListener('click', e => openProjectMenu(e.currentTarget));
-  $('#tbProject').addEventListener('click', e => openProjectMenu(e.currentTarget));
   $('#tbBase').addEventListener('click', e => openBaseMenu(e.currentTarget));
   $('#chgPrev').addEventListener('click', () => goChange(-1));
   $('#chgNext').addEventListener('click', () => goChange(1));
@@ -2658,12 +3537,11 @@ async function boot() {
   $('#chgFileDown').addEventListener('click', () => goFileChange(1));
   $('#chgMark').addEventListener('click', toggleReviewed);
   $('#chgFilter').addEventListener('click', e => openReviewMenu(e.currentTarget));
-  $('#tbSearch').addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays where it was: the palette's context
-  $('#tbSearch').addEventListener('click', () => openPalette(''));
-  $('#tbHelp').addEventListener('click', openHelp);
+  initChrome();
   $('#sbLink').addEventListener('click', copyLink);
   await document.fonts.ready.catch(() => {});
-  await loadProjects();
+  await askAgain(loadProjects);
+  if (CB.pane) CB.pane.answered('boot'); // the tree is the projects' now: switchProject paints it
   // Files open in Monaco, so nothing opens before it loaded; without it the tree still works
   await CB.monaco.catch(err => toast('Cannot load the editor: ' + err.message, 10000));
   // A reload's walkthrough comes back at its step, the right panel staying as its place left it
@@ -2674,9 +3552,10 @@ async function boot() {
   // A reload's own address: the layout puts the caret, selection and scroll back where they were
   const own = apputil.ownLink(link, pid && CB.groups ? CB.groups.savedSpot(pid) : null);
   await switchProject(pid, { restore: true, skipActive: !own && !!(link && (link.path || link.tour)) });
+  booted();
   if (tour && S.pid === pid) await loadTour(tour.raw, tour.step, false, { show: false });
   if (link && !own && S.pid === pid) await openDeepLink(link); // unless a workspace tab was picked meanwhile
-  if (!S.projects.length) addProjectDialog();
+  if (!S.projects.length) { if (!(window.CB && CB.setup && CB.setup.pending)) addProjectDialog(); }
   else restoreBottom();
   emit('ready');
 }

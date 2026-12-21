@@ -12,7 +12,7 @@ const envutil = (() => {
   const str = v => (typeof v === 'string' ? v : '');
   const TAB = 'env';
   const SHORTCUT = 'Alt+7';
-  const TONES = ['ok', 'info', 'warn', 'bad', 'dim'];
+  const TONES = ['ok', 'info', 'wait', 'warn', 'bad', 'dim'];
   const SOON_MS = 24 * 3600 * 1000; // an env expiring sooner than this warns
   const SOURCE_LEDGER = 'ledger', SOURCE_SET = 'set';
 
@@ -54,8 +54,30 @@ const envutil = (() => {
   function expiresText(expires, now = Date.now()) {
     const exp = Date.parse(str(expires));
     if (Number.isNaN(exp)) return { text: '', soon: false, past: false };
-    if (exp <= now) return { text: `ran out ${D.ago(expires, now)}`, soon: false, past: true };
-    return { text: `expires ${D.ago(expires, now)} (${D.clockAt(expires, now)})`, soon: exp - now < SOON_MS, past: false };
+    if (exp <= now) return { text: leftText(expires, now), soon: false, past: true };
+    return { text: `expires ${leftText(expires, now)} (${D.clockAt(expires, now)})`, soon: exp - now < SOON_MS, past: false };
+  }
+
+  // leftText is when an env goes, in the words every view says it in: 'in 2d', 'ran out 5h ago', ''
+  // without a time. expiresText's sentence and the Environments table's cell both say this.
+  function leftText(expires, now = Date.now()) {
+    const exp = Date.parse(str(expires));
+    if (Number.isNaN(exp)) return '';
+    return exp <= now ? `ran out ${D.ago(expires, now)}` : D.ago(expires, now);
+  }
+
+  // The characters of a commit every view shows: git's own short hash, the shortest a tool records, so
+  // that builds recorded at 7 and at 8 characters read alike.
+  const HASH_LEN = 7;
+
+  // buildOf reads a deployed build's commit as every view shows it: {hash, full, dirty, text}, its
+  // hash cut to HASH_LEN, whether uncommitted changes were deployed with it, and the two in words
+  // ('fff2af20 + uncommitted'). A commit that is no hash shows as it is.
+  function buildOf(commit) {
+    const c = str(commit).trim(), m = /^([0-9a-f]{7,40})\b(.*)$/i.exec(c);
+    if (!m) return { hash: c, full: c, dirty: false, text: c };
+    const dirty = /uncommitted|dirty/i.test(m[2]), hash = m[1].slice(0, HASH_LEN);
+    return { hash, full: m[1], dirty, text: hash + (dirty ? ' + uncommitted' : '') };
   }
 
   const SANDBOX_WORDS = { created: 'up', creating: 'being made', error: 'failed', gone: 'gone', deleted: 'deleted' };
@@ -82,7 +104,7 @@ const envutil = (() => {
     const hold = { active: ['holds the lock', 'ok'], pending: ['handed the lock, not taken up yet', 'warn'], expired: ['its lock expired', 'bad'] }[t.devEnvLock];
     let status = '', tone = 'dim';
     if (hold) [status, tone] = hold;
-    else if (t.devEnvQueue > 0) [status, tone] = [`#${+t.devEnvQueue} in the queue`, 'info'];
+    else if (t.devEnvQueue > 0) [status, tone] = [`#${+t.devEnvQueue} in the queue`, 'wait'];
     else if (t.devEnvParked) [status, tone] = ['parked in the queue', 'warn'];
     else if (d && d.onDevEnv) [status, tone] = ['runs its build', 'ok'];
     else if (d) [status, tone] = ['ran its build before', 'dim'];
@@ -173,11 +195,11 @@ const envutil = (() => {
       fields: list(env.fields).filter(f => f && str(f.label)).map(f => ({ label: f.label, value: str(f.value) })),
       commands: list(env.commands).filter(c => c && str(c.label) && str(c.cmd)).map(c => ({ label: c.label, cmd: c.cmd })),
       deployed: list(env.deployed).filter(d => d && str(d.app)).map(d => ({
-        app: d.app, commit: str(d.commit), ref: str(d.ref), when: str(d.at) ? D.ago(d.at, now) : '', at: str(d.at), here: d.here !== false })),
+        app: d.app, commit: str(d.commit), build: buildOf(d.commit), ref: str(d.ref), when: str(d.at) ? D.ago(d.at, now) : '', at: str(d.at), here: d.here !== false })),
       note: str(env.note),
       source: env.source || SOURCE_SET, alsoLedger: !!env.alsoLedger,
       by: env.source === SOURCE_LEDGER ? 'the ticket tool' : str(env.author),
-      updated: str(env.updated) ? D.ago(env.updated, now) : '',
+      updated: str(env.updated) ? D.ago(env.updated, now) : '', updatedAt: str(env.updated),
     };
   }
 
@@ -282,25 +304,148 @@ const envutil = (() => {
   function stripTitle(cards) {
     const head = `Env (${SHORTCUT})`;
     const lines = list(cards).map(c => `${c.title}${c.status ? ': ' + c.status : ''}${c.expires ? ', ' + c.expires : ''}`);
-    return lines.length ? `${head}\n${lines.join('\n')}` : `${head}: none set for this workspace`;
+    return `${head}\n${lines.length ? lines.join('\n') : 'none set for this workspace'}`;
   }
 
-  // stripTone is the strip button's dot: the worst tone of the cards, '' while none is in trouble or
-  // there are none.
+  // stripTone is the strip button's dot: the worst tone of the cards (a wait on others below a
+  // warning), '' while there are none.
   function stripTone(cards) {
     const tones = list(cards).map(c => c.tone);
-    return tones.includes('bad') ? 'bad' : tones.includes('warn') ? 'warn' : tones.length ? 'ok' : '';
+    return ['bad', 'warn', 'wait'].find(t => tones.includes(t)) || (tones.length ? 'ok' : '');
   }
 
   // workspaceOf is the workspace whose envs show beside the editor of ws ({path, stack}): a stack's
   // group shows its ticket's.
   const workspaceOf = ws => (!ws ? '' : ws.stack && str(ws.stack.parent) ? ws.stack.parent : str(ws.path));
 
+  // ---- the pane (D39: one environment per tab, in the shared pane anatomy)
+
+  const cap = s => { const v = str(s).trim(); return v ? v.charAt(0).toUpperCase() + v.slice(1) : ''; };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  // PANE_TONES are a card's tone as the pane head's state word shows it: green done, blue at work,
+  // red failed, yellow only for a wait on someone else; a warning stays grey, its words say it.
+  const PANE_TONES = { ok: 'done', info: 'prog', bad: 'fail', wait: 'wait', warn: '', dim: '' };
+
+  // steps are what a card being made has so far, as the rows a pane shows while it waits: the env
+  // itself, then its links, logins and builds, each ok once the card has it, the first it lacks the
+  // one at work, the others open. [] for a card that is not being made (its tone is not info).
+  function steps(card) {
+    if (!card || card.tone !== 'info') return [];
+    const parts = [['env', 'Environment', true, card.title], ['links', 'Links', !!card.url || list(card.links).length > 0, ''],
+      ['logins', 'Logins', !!card.credsFile, ''], ['deployed', 'Builds', list(card.deployed).length > 0, '']];
+    let live = false;
+    return parts.map(([id, label, done, note]) => {
+      const state = done ? 'ok' : live ? 'open' : 'run';
+      if (state === 'run') live = true;
+      return { id, label, state, note: state === 'run' ? str(card.status) : note };
+    });
+  }
+
+  // headState is the pane head of a card: its title, its kind as the one chip, one state word with
+  // its tone ("Ready", "Creating · 2 of 4", "Failed"), and at the right when it goes ("expires in
+  // 1d", stale once it ran out) or, without an expiry, when it was set.
+  function headState(card) {
+    const c = card || {}, st = steps(c), done = st.filter(s => s.state === 'ok').length;
+    const word = cap(c.status) || (c.expired ? 'Expired' : '');
+    const exp = str(c.expires).replace(/\s*\(.*\)$/, '');
+    return { key: str(c.title), chip: kindSaid(c) ? '' : str(c.kind), status: st.length ? `${word} · ${done} of ${st.length}` : word, tone: PANE_TONES[c.tone] || '',
+      right: exp || str(c.updated), rightTip: str(c.expires), stale: !!c.expired };
+  }
+  // kindSaid is whether a card's title names its kind already ("Sandbox e1" of kind sandbox): the
+  // head then carries no chip saying it again.
+  const kindSaid = c => { const k = str(c.kind).trim().toLowerCase(); return !k || str(c.title).trim().toLowerCase().split(/\s+/).includes(k); };
+
+  // summaryLine is the pane's collapsed line (pa-scale, D43): the env's short name and its state,
+  // and for one that goes, in how long: "e1 ready · 1d left", at most 24 chars; '' with no env. The short name is the title without its kind
+  // ("Sandbox e1" of kind sandbox is "e1"), else its name.
+  function summaryLine(card) {
+    if (!card) return '';
+    const title = str(card.title).trim(), kind = str(card.kind).trim();
+    const short = kind && title.toLowerCase().startsWith(kind.toLowerCase() + ' ') ? title.slice(kind.length + 1).trim() : title || str(card.name);
+    const word = (str(card.status) || (card.expired ? 'expired' : '')).toLowerCase();
+    const line = [short, word].filter(Boolean).join(' '), left = card.expired ? null : /^expires in (\S+)/.exec(str(card.expires)), full = left ? `${line} · ${left[1]} left` : line;
+    return full.length <= 24 ? full : line.length > 24 ? line.slice(0, 23) + '…' : line;
+  }
+
+  // TAB_GLYPHS are a tab's state glyph by its card's tone (paneutil.glyph's states).
+  const TAB_GLYPHS = { ok: 'ok', info: 'run', bad: 'fail', wait: 'wait', warn: 'open', dim: 'none' };
+  // tabWord is what a tab says beside its env's name: its state, whole (the tab cuts it where the row is full), and for one that goes, in how
+  // long ("ready · 1d left"): with more than one env the tabs are the pane's head.
+  function tabWord(card) {
+    const c = card || {}, word = (str(c.status) || (c.expired ? 'expired' : '')).toLowerCase(), left = c.expired ? null : /^expires in (\S+)/.exec(str(c.expires));
+    return [word, left ? `${left[1]} left` : ''].filter(Boolean).join(' · ');
+  }
+
+  // paneTabs are the pane's tabs, one per env: [{id, label, st, count, on, tip}], st the state glyph
+  // and count the tab's words; cur names the one shown, the first when it names none. pick is the
+  // name shown.
+  function paneTabs(cards, cur = '') {
+    const cs = list(cards), pick = (cs.find(c => c.name === cur) || cs[0] || {}).name || '';
+    return { pick, tabs: cs.map(c => ({ id: c.name, label: c.title, st: c.expired ? 'fail' : TAB_GLYPHS[c.tone] || 'open', count: tabWord(c), on: c.name === pick,
+      tip: [`${c.title}${c.status ? ': ' + c.status : ''}`, c.expires].filter(Boolean).join(', ') })) };
+  }
+
+  // linkRows are a card's pages as rows: its main page first, then its others: [{label, url, text, j}],
+  // j the link's place among the card's links, -1 for the main page.
+  function linkRows(card) {
+    const c = card || {};
+    return (c.url ? [{ label: 'Main', url: c.url, text: shortURL(c.url), j: -1 }] : []).concat(list(c.links).map((l, j) => ({ label: l.label, url: l.url, text: shortURL(l.url), j })));
+  }
+
+  // foldSummary is the dim count of a fold line ("Details 11"): its rows are the labels, the line
+  // does not repeat them.
+  function foldSummary(sections) {
+    const n = list(sections).reduce((k, s) => k + list(s.rows).length, 0);
+    return n ? String(n) : '';
+  }
+
+  // labelWidth is the label column's width (px) for labels as ink measures them: the longest, from
+  // 52 to 200.
+  const labelWidth = (labels, ink) => Math.min(200, Math.max(52, Math.ceil(Math.max(0, ...list(labels).map(l => ink(str(l))))) + 2));
+
+  // setBy is the pane's foot line, a whole sentence: who told of the env, when (the pane's moment in
+  // words, paneutil.when), and what it replaces.
+  function setBy(card, when = (card || {}).updated) {
+    const c = card || {};
+    if (c.source === SOURCE_LEDGER) return 'From the ticket tool';
+    return `Set${c.by ? ' by ' + c.by : ''}${when ? ' ' + when : ''}${c.alsoLedger ? ' (replaces the ticket tool\'s values)' : ''}`;
+  }
+
+  // failure is what a pane says of an env in trouble: {title, why}, null for one that is not.
+  function failure(card) {
+    const c = card || {};
+    if (c.tone !== 'bad') return null;
+    return { title: `${c.title}: ${c.status || 'expired'}`, why: c.expired ? c.expires : '' };
+  }
+
   // EXAMPLE is what the empty tab shows a skill would run.
   const EXAMPLE = 'workbench env <KEY or path> set sandbox --kind sandbox --status ready --url https://… --cmd "SSH=ssh …"';
 
-  return { TAB, SHORTCUT, TONES, SOURCE_LEDGER, SOURCE_SET, EXAMPLE, safeURL, slug, toneOf, expiresText, sandboxEnv, devEnvEnv, fromTicket, byLabel, overlay, merge, card, model,
-    stripTitle, stripTone, workspaceOf, shortURL, MASK, loginsView, affixes, fieldSections, commandSections, cardSections };
+  // cutAddress fits a login address on one line of room pixels, measured by ink(text): [head, mid,
+  // tail], mid '' where it fits whole. Its "@domain" stays whole while it can, the local part giving
+  // way ("verylongmail…@accounts.example.test"); where the domain alone is too wide the local part
+  // keeps its first letters and the domain its last labels ("ve…@…sandbox.example.test"); an address
+  // with no "@" is cut at its end. The row's copy button still copies all of it.
+  const DOTS = '\u2026', LOCAL_MIN = 2;
+  function cutAddress(addr, room, ink) {
+    const text = String(addr == null ? '' : addr), at = text.lastIndexOf('@');
+    if (!text || !(room > 0) || ink(text) <= room) return [text, '', ''];
+    const longest = (from, fits) => { let n = 0; for (let i = 1; i <= from.length; i++) { if (fits(from.slice(0, i))) n = i; else break; } return n; };
+    if (at < 1) { const n = Math.max(1, longest(text, h => ink(h + DOTS) <= room)); return [text.slice(0, n), DOTS, '']; }
+    const local = text.slice(0, at), domain = text.slice(at);
+    const n = longest(local, h => ink(h + DOTS + domain) <= room);
+    if (n >= 1 && n < local.length) return [local.slice(0, n), DOTS, domain];
+    if (n === local.length) return [text, '', ''];
+    // the domain alone is too wide: the last labels that fit, the last one whatever the room
+    const head = local.slice(0, Math.min(LOCAL_MIN, local.length)), labels = domain.slice(1).split('.'), mid = `${head.length < local.length ? DOTS : ''}@${DOTS}`;
+    let keep = 1;
+    for (let k = 2; k < labels.length; k++) { if (ink(head + mid + labels.slice(-k).join('.')) <= room) keep = k; else break; }
+    return [head, mid, labels.slice(-keep).join('.')];
+  }
+
+  return { cutAddress, leftText, buildOf, SOON_MS, TAB, SHORTCUT, TONES, SOURCE_LEDGER, SOURCE_SET, EXAMPLE, safeURL, slug, toneOf, expiresText, sandboxEnv, devEnvEnv, fromTicket, byLabel, overlay, merge, card, model,
+    stripTitle, stripTone, workspaceOf, shortURL, MASK, loginsView, affixes, fieldSections, commandSections, cardSections,
+    PANE_TONES, steps, headState, tabWord, paneTabs, linkRows, foldSummary, labelWidth, setBy, failure, summaryLine, plural };
 })();
 
 if (typeof module !== 'undefined') module.exports = envutil;

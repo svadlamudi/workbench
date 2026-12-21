@@ -149,7 +149,7 @@ func (rv *Reviews) createMedia(w http.ResponseWriter, r *http.Request, req Revie
 	}
 	m.Annotated, m.AnnotatedURL = a.Path, a.URL
 	now := rv.stamp()
-	rv.add(w, ws, ReviewComment{Kind: commentMedia, Media: m, Body: body, Author: req.Author, Status: ReviewDraft, Created: now, Updated: now})
+	rv.add(w, ws, req.draftFields.newDraft(ReviewComment{Kind: commentMedia, Media: m, Body: body, Author: req.Author, Status: ReviewDraft, Created: now, Updated: now}))
 }
 
 // mediaOf checks a request's comment on a capture of ws's ticket: the ticket's capture found, and

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the lens (contrast, motion, targets), in a browser</title>
+<!-- The lens as a gate (D50): web/index.html's own head, markup and scripts, read from the file as
+     the app ships them and written in here, on the boot's stand-in server (bootstub.js), with the
+     lenses of lens.js. lenscases.js holds reduced motion, the theme tokens' contrast and the shared
+     controls' 24px targets on it, and writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/bootstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/lens.js"></script>
+<script src="../test/browser/lenscases.js"></script>
+</body></html>

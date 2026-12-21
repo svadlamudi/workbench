@@ -301,6 +301,14 @@
     return { top: b.top, bottom: b.bottom };
   }
 
+  // unfold opens the folds (<details>) an element of the document is under, so that it shows: a
+  // view may draw its document's sections as fold lines (the QA pane's Report).
+  function unfold(el) {
+    for (let x = el && el.parentElement && el.parentElement.closest('details'); x; x = x.parentElement && x.parentElement.closest('details')) x.open = true;
+  }
+  // laidOut reports whether an element shows: one under a closed fold does not.
+  const laidOut = el => !!el && (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);
+
   // ---- mount
 
   // mount comments on the document a view renders with lines. opts: view ('plan' or 'report'), body
@@ -325,6 +333,7 @@
     const ranges = new Map();    // comment id → the range of its words found, drawn or not
     const opened = new Set();    // the ids of the strip rows showing their passage
     let resolved = pref.get(`dc.resolved.${view}`, false) === true;
+    let othersOpen = false;      // opts.foldOthers: the other documents' rows showing under the strip's line
     let picked = '', hover = '', cursor = null, cursorAt = '', pending = '', seq = 0, pinned = '';
     let shown = null;            // the last decorate: {d, lines, placed, outdated, rows, comments, space}
     let heldOn = false, saved = null, frame = 0, selFrame = 0, hoverBlock = null, linesCache = { md: null, lines: [] };
@@ -440,6 +449,7 @@
       requestAnimationFrame(() => {
         if (!b.el || !b.el.isConnected) return;
         const ta = b.el.querySelector('textarea'), sc = scroller();
+        unfold(b.el);
         ta.focus({ preventScroll: true });
         ta.setSelectionRange(ta.value.length, ta.value.length);
         if (sc && typeof reveal === 'function') reveal(b.el, sc);
@@ -508,7 +518,7 @@
         const c = await CB.reviews.add(space, { kind: R.DOC, doc: { key: b.key, name: b.name, quote: D.plainText(b.quote), heading: D.plainText(b.heading) }, start: b.start, end: b.end, anchor: b.anchor, body: text });
         closeBox(b);
         if (c && c.status === 'outdated') {
-          notify(`Saved as an outdated comment: the passage changed on disk since you selected it. It is at the top of ${NOUN[view]}, and the next round sends it under the outdated comments, quoting the passage as you read it.`, 8000);
+          notify(`Saved as an outdated comment: the passage changed on disk since you selected it. ${opts.listsOutdated ? 'It is in the Comments list, marked outdated' : `It is at the top of ${NOUN[view]}`}, and the next round sends it under the outdated comments, quoting the passage as you read it.`, 8000);
         } else if (c && c.id) pick(c.id, { scroll: false });
       } catch (e) {
         if (e && e.status === 400 && /ticket's workspace/.test(e.message || '')) { refused.set(b.key, e.message); decorate(); }
@@ -534,7 +544,7 @@
       if (!picked || !scroll) return;
       const sc = scroller(), el = sc && (sc.querySelector(`.dc-thread .cb-cm[data-id="${CSS.escape(picked)}"]`) || sc.querySelector(`.dc-row[data-id="${CSS.escape(picked)}"]`));
       if (!el) return;
-      for (let x = el.closest('details'); x; x = x.parentElement.closest('details')) x.open = true;
+      unfold(el);
       if (typeof reveal === 'function') reveal(el, sc);
       el.classList.remove('cb-cm-flash');
       void el.offsetWidth;
@@ -569,7 +579,7 @@
     function moveCursor(dir) {
       const b = body(), sc = scroller();
       if (!b) return;
-      const all = blocksOf(b);
+      const all = blocksOf(b).filter(laidOut);
       if (!all.length) return;
       let at = cursor ? all.indexOf(cursor) : -1;
       if (at < 0) {
@@ -642,7 +652,8 @@
     }
 
     function cardOf(c) {
-      const el = CB.reviews.cardOf(c);
+      // f22plan/plan: a view may draw a comment under its passage itself (opts.card), as the Plan's shared comment row
+      const el = opts.card ? opts.card(c) : CB.reviews.cardOf(c);
       el.classList.add('dc-card');
       return el;
     }
@@ -695,10 +706,10 @@
     // rowHTML is a strip row's one line, the agent that wrote its comment (R.authorLabel), and its
     // buttons.
     function rowHTML(r) {
-      if (r.kind === 'box') return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span><button class="cb-cm-act" data-dc="copy">Copy</button><button class="cb-cm-act" data-dc="discard">Discard</button></div>`
+      if (r.kind === 'box') return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span><button class="cb-cm-act hit" data-dc="copy">Copy</button><button class="cb-cm-act hit" data-dc="discard">Discard</button></div>`
         + `<div class="dc-row-said">${escHtml(r.box.text || textOf(r.box))}</div>`;
       const c = r.c, acts = [...(!c.round ? [['delete', 'Delete']] : []), c.status === 'resolved' ? ['reopen', 'Reopen'] : ['resolve', 'Resolve'], ...(r.kind === 'other' ? [['show', 'Show']] : [])], by = R.authorLabel(c);
-      return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : ''}${acts.map(([a, l]) => `<button class="cb-cm-act" data-dc="${a}">${l}</button>`).join('')}</div>`;
+      return `<div class="dc-row-head"><span class="dc-row-text" title="${escHtml(r.label)}">${escHtml(r.label)}</span>${by ? `<span class="cb-cm-author">${escHtml(by)}</span>` : ''}${acts.map(([a, l]) => `<button class="cb-cm-act hit" data-dc="${a}">${l}</button>`).join('')}</div>`;
     }
 
     function rowEl(r) {
@@ -720,23 +731,38 @@
     // passage gone: said so; an edit of a comment of the strip), and the boxes put aside on documents
     // no longer listed; hidden with none.
     function drawStrip(b, d, stripRows, lost) {
+      // f22plan/plan: a view that shows only its own document's threads (opts.own) leaves the other documents' rows out
+      if (opts.own) stripRows = stripRows.filter(r => r.kind !== 'other');
+      // a view that lists its outdated comments elsewhere (opts.listsOutdated: the Plan's Comments
+      // list) leaves them out, so the strip is there only for what has no other place
+      if (opts.listsOutdated) stripRows = stripRows.filter(r => r.kind !== 'outdated');
+      // a view that folds them (opts.foldOthers: the QA Report) keeps the other documents' comments
+      // behind the strip's one line until it is opened; one of them showing its passage stays in view
+      const elsewhere = r => r.kind === 'other' || r.kind === 'gone';
+      const folded = !!opts.foldOthers && !othersOpen;
+      const all = stripRows;
+      if (folded) stripRows = stripRows.filter(r => !elsewhere(r) || (r.c && opened.has(r.c.id)));
       const fixed = typeof opts.strip === 'function' ? opts.strip() : opts.strip;
       if (fixed && strip !== fixed) strip = fixed;
       if (!strip) strip = document.createElement('div');
       strip.classList.add('dc-strip');
       strip.dataset.derived = '';
       if (!fixed && b.firstElementChild !== strip) { before(); b.prepend(strip); }
-      const mine = stripRows.filter(r => r.kind === 'outdated').length, others = stripRows.filter(r => r.kind === 'other' || r.kind === 'gone').length;
-      const show = stripRows.length > 0 || !!lost;
+      const mine = all.filter(r => r.kind === 'outdated').length, others = all.filter(elsewhere).length;
+      const show = all.length > 0 || !!lost;
       strip.classList.toggle('hidden', !show);
       const headText = (mine ? `${plural(mine, 'outdated comment')}: ${mine === 1 ? 'its passage' : 'their passages'} changed since` : '')
         + (others ? `${mine ? ' · ' : ''}${others.toLocaleString()} on ${others === 1 ? 'another document' : 'other documents'}` : '');
-      const headKey = `${mine}:${others}:${resolved}`;
+      const headKey = `${mine}:${others}:${resolved}:${othersOpen}`;
       let head = strip.querySelector(':scope > .dc-strip-head');
       if (!head) { head = document.createElement('div'); head.className = 'dc-strip-head'; strip.prepend(head); }
       if (head.dataset.k !== headKey) {
         head.dataset.k = headKey;
-        head.innerHTML = `${mine ? '<span class="dc-mark">!</span>' : ''}<span class="dc-strip-text">${escHtml(headText || 'Comments')}</span><span class="spacer"></span>`
+        const mineText = mine ? `${plural(mine, 'outdated comment')}: ${mine === 1 ? 'its passage' : 'their passages'} changed since` : '';
+        const text = opts.foldOthers && others
+          ? `${mine ? `<span class="dc-strip-text">${escHtml(mineText)} ·</span>` : ''}<button class="dc-strip-text dc-strip-fold" data-dc="others" aria-expanded="${othersOpen}" title="${othersOpen ? 'Hide them' : 'Show them here'}">${escHtml(`${plural(others, 'comment')} on ${others === 1 ? 'another document' : 'other documents'}`)} <span class="dc-strip-chev">${othersOpen ? '⌄' : '›'}</span></button>`
+          : `<span class="dc-strip-text">${escHtml(headText || 'Comments')}</span>`;
+        head.innerHTML = `${mine ? '<span class="dc-mark">!</span>' : ''}${text}<span class="spacer"></span>`
           + `<label class="dc-check" title="Show the resolved comments too"><input type="checkbox" data-dc="resolved"${resolved ? ' checked' : ''}>Show resolved</label>`;
       }
       let rowsBox = strip.querySelector(':scope > .dc-rows');
@@ -782,6 +808,8 @@
     function drawBar(sc, b, p, on) {
       const blocks = owners(b, p.start - 1, p.end - 1);
       if (!blocks.length || !sc.offsetParent) return;
+      // a passage under a closed fold has no place to draw its bar beside
+      if (!blocks.some(x => laidOut(blockTop(x)))) { const was = bars.get(p.c.id); if (was) { was.remove(); bars.delete(p.c.id); } return; }
       let el = bars.get(p.c.id);
       if (!el) { el = document.createElement('div'); el.className = 'dc-bar'; el.dataset.derived = ''; el.dataset.id = p.c.id; bars.set(p.c.id, el); }
       if (el.parentElement !== sc) sc.append(el);
@@ -948,8 +976,8 @@
     function chipMenu(anchor) {
       if (typeof showMenu !== 'function') return;
       showMenu(anchor, [
-        { html: '<span class="mcheck"></span><span>Next Comment</span><span class="mhint">N</span>', action: () => next(1) },
-        { html: '<span class="mcheck"></span><span>Previous Comment</span><span class="mhint">Shift+N</span>', action: () => next(-1) },
+        { html: '<span class="mcheck"></span><span>Next comment</span><span class="mhint">N</span>', action: () => next(1) },
+        { html: '<span class="mcheck"></span><span>Previous comment</span><span class="mhint">Shift+N</span>', action: () => next(-1) },
         'sep',
         { html: `<span class="mcheck">${resolved ? '✓' : ''}</span><span>Show Resolved</span>`, action: () => setResolved(!resolved) },
       ]);
@@ -986,6 +1014,7 @@
         act(commentOf(row.dataset.id), stripAct.dataset.dc);
         return;
       }
+      if (t.closest('[data-dc="others"]')) { othersOpen = !othersOpen; decorate(); return; }
       if (t.closest('[data-dc="resolved"]')) return;
       const row = t.closest('.dc-row[data-id]');
       if (row && !t.closest('a, button, .cb-cm-body')) {
@@ -1126,10 +1155,18 @@
     CB.on('reviews', ev => { const d = opts.doc(); if (d && d.key && ev && (ev.off || ev.workspace === spaceOf(d.key))) decorate(); });
 
     return {
-      decorate, before, keep, key, comment, next, holds, held,
+      decorate, before, keep, key, comment, next, holds, held, pick,
       counts: () => last,
       composing: () => [...boxes.values()].some(b => !!textOf(b).trim()),
       chip,
+      // f22plan/plan: for a view that lists its document's comments beside it as rows: the review's
+      // workspace, a comment picked and shown in the document, a card's action run by its id, and
+      // Show Resolved
+      space: () => (shown ? shown.space : ''),
+      pick: id => pick(id),
+      act: (id, action) => act(commentOf(id), action),
+      resolved: () => resolved,
+      setResolved,
     };
   }
 
@@ -1139,9 +1176,9 @@
   // own) into el for the review of workspace ws, the ticket key's: the round and the comments
   // (reviewutil.barText; its title the rounds and the comments of each kind; a click on it opens the
   // Rounds tab, rounds.js), Send Now while a round
-  // is queued (its title the answer that hands the round to a session waiting at its gate), and
-  // Submit Review…, badged with the new comments of every kind, opening the dialog
-  // (CB.reviewMode.submit). Comments on documents off, it says why instead.
+  // is queued (its title the answer that hands the round to a session waiting at its gate), and the
+  // count of new comments of every kind. It has no Submit button: the round goes from the header's
+  // primary (one action, one place). Comments on documents off, it says why instead.
   function bar(el, ws, key = '') {
     if (!el) return;
     if (!el.dataset.dcRv) {
@@ -1151,8 +1188,7 @@
         if (e.target.closest('.dc-rv-text.rd-opens') && CB.rounds) { CB.rounds.show(); return; }
         const b = e.target.closest('[data-dc-act]');
         if (!b || b.disabled || !CB.reviewMode) return;
-        if (b.dataset.dcAct === 'submit') CB.reviewMode.submit(el.dataset.ws);
-        else if (b.dataset.dcAct === 'sendnow') CB.reviewMode.sendNow(el.dataset.ws);
+        if (b.dataset.dcAct === 'sendnow') CB.reviewMode.sendNow(el.dataset.ws);
       });
     }
     el.dataset.ws = ws || '';
@@ -1166,8 +1202,8 @@
       const tip = st ? [R.roundsTip(st, r => r || baseName(ws)), R.kindsText(n), rounds ? 'Click to see every round, its comments and what changed after it' : ''].filter(Boolean).join('\n') : '';
       const sb = R.submitButton(st, k);
       html = `<span class="dc-rv-text${rounds ? ' rd-opens' : ''}" title="${escHtml(tip)}">${escHtml(st ? R.barText(nx.n, n, nx.again, queued.map(r => r.n)) : 'Review')}</span>`
-        + (queued.length ? `<button class="tbtn" data-dc-act="sendnow" title="${escHtml(R.sendNowTitle(st, k, waiting(ws)))}">Send Now</button>` : '')
-        + `<button class="tbtn${sb.primary ? ' primary' : ''}" data-dc-act="submit" title="${escHtml(sb.title)}"><span>Submit<span class="dc-rv-long"> Review</span>…</span>${sb.badge ? ` <span class="n">${sb.badge.toLocaleString()}</span>` : ''}</button>`;
+        + (sb.badge ? `<span class="dc-rv-new" title="${escHtml(sb.title.replace(/ \(Send round… opens on them\)/, ''))}">${sb.badge.toLocaleString()} new</span>` : '')
+        + (queued.length ? `<button class="tbtn" data-dc-act="sendnow" title="${escHtml(R.sendNowTitle(st, k, waiting(ws)))}">Send now</button>` : '');
     }
     if (el._dcHtml === html) return;
     const a = document.activeElement, act = a && el.contains(a) ? a.dataset.dcAct : '';

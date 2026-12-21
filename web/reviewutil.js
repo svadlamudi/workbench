@@ -217,6 +217,14 @@ const reviewutil = (() => {
     return n;
   }
 
+  // countShort is countText for a narrow toolbar: reviewed/differences, the sentence its title.
+  function countShort({ differences, reviewable, reviewed }, fileState = null) {
+    if (!differences) return '0';
+    if (reviewable) return `${(+reviewed || 0).toLocaleString()}/${differences.toLocaleString()}`;
+    if (fileState) return fileState === 'all' ? 'Reviewed' : 'Not reviewed';
+    return differences.toLocaleString();
+  }
+
   // ---- files
 
   // changeSet lists the files of an /api/changes result in the Changes view's order: by repo (the
@@ -242,8 +250,11 @@ const reviewutil = (() => {
   }
 
   // fileText is the toolbar's place in the change set: "file 3 of 12", "file – of 12" for a file not
-  // in it, "No files" for none.
-  const fileText = (index, total) => (!total ? 'No files' : `file ${index >= 0 ? (index + 1).toLocaleString() : '–'} of ${total.toLocaleString()}`);
+  // in it, "No files" for none. While the changes are still read (loading: the wait in ms) it says
+  // nothing until LOADING_AFTER, then "Loading files…", never "No files" (perf-r19).
+  const LOADING_AFTER = 300;
+  const fileText = (index, total, { loading = null } = {}) => (loading != null && !total ? (loading < LOADING_AFTER ? '' : 'Loading files…')
+    : !total ? 'No files' : `file ${index >= 0 ? (index + 1).toLocaleString() : '–'} of ${total.toLocaleString()}`);
 
   // stepFile is the entry after (dir 1) or before (dir -1) path in the change set that ok takes,
   // without wrapping; from a path not in it, the first or the last. null when none.
@@ -698,9 +709,99 @@ const reviewutil = (() => {
     return key(a) === key(b);
   }
 
+  // ---- a round's one state (roundPhase): the chip, the Rounds pane, Comments and the hand-off all
+  // read it, so no two of them word the same round differently.
+  //   unsent    recorded, its prompt neither sent nor queued (yours to paste, or to send again)
+  //   queued    waits for the agent to be able to take it
+  //   sending   Send was just clicked: the server has not answered yet
+  //   working   with the agent, which is at work on it
+  //   stopped   with the agent, whose session ended before it answered
+  //   answered  the agent came back and some of its comments are still open: yours to read
+  //   done      nothing of it is left open (or it approved)
+  // word is the state in a line of meta, glyph paneutil's state glyph, tone the chip's tone.
+  const ROUND_PHASES = {
+    unsent: { word: 'not sent', glyph: 'open', tone: 'wait' },
+    queued: { word: 'queued', glyph: 'wait', tone: 'wait' },
+    sending: { word: 'sending', glyph: 'run', tone: 'work' },
+    working: { word: 'agent working', glyph: 'run', tone: 'work' },
+    stopped: { word: 'agent stopped', glyph: 'fail', tone: 'fail' },
+    answered: { word: 'answered', glyph: 'you', tone: 'you' },
+    done: { word: 'done', glyph: 'ok', tone: 'done' },
+  };
+  // DELIVERED words how a round's prompt reached the agent (reviews.go's delivered values; taken:
+  // the agent took its own round itself and recorded what came of it, roundoutcome.go).
+  const DELIVERED = { typed: 'Typed into the session', resumed: 'Resumed the session', started: 'Started a session', taken: 'The agent took it itself' };
+
+  // agentOf is what a workspace's agent does, from its inventory item (the one the chip reads):
+  // work, stopped (its session died), idle (it rests, or waits on you), '' when not known.
+  function agentOf(item) {
+    if (!item) return '';
+    const step = item.step || {};
+    if (step.tone === 'fail' || item.state === 'fail') return 'stopped';
+    if (step.tone === 'work' || item.agentWorking || item.state === 'work') return 'work';
+    return 'idle';
+  }
+
+  // roundPhase is the state of round r: {id, word, glyph, tone, error}. latest says it is the newest
+  // round, the only one an agent can still be on; open counts its comments no answer came for yet
+  // and yours those the agent answered and left open for you; agent is agentOf's word ('' reads as at work, as a round just delivered is); sending says its
+  // Send was clicked and not answered yet. A round with no r (the one being drafted) is only ever
+  // sending or unsent.
+  function roundPhase(r, { latest = false, open = 0, yours = 0, agent = '', sending = false, bare = false } = {}) {
+    const of = (id, extra) => ({ id, ...ROUND_PHASES[id], ...extra });
+    const delivered = !!(r && r.delivered), outcome = !!(r && r.outcome && (String(r.outcome.text || '').trim() || r.outcome.summary || list(r.outcome.results).length || r.outcome.commits));
+    if (!delivered) {
+      if (sending) return of('sending');
+      if (r && r.queuedAt) return of('queued', { error: String(r.lastError || '') });
+      if (r && r.verdict === VERDICT_APPROVED) return of('done', { word: 'approved' });
+      return of('unsent');
+    }
+    if (r.verdict === VERDICT_APPROVED) return of('done', { word: 'approved' });
+    // a round of words alone (bare: it sent no comment) has nothing to close: until its outcome is
+    // recorded it stands where the agent does, never done the moment it was sent
+    const waits = open > 0 || (bare && latest && !outcome);
+    if (!waits) return of(yours > 0 ? 'answered' : 'done');
+    if (outcome || !latest) return of('answered');
+    if (agent === 'stopped') return of('stopped');
+    if (agent === 'idle') return of('answered');
+    return of('working');
+  }
+
+  // latestRound is a ticket's newest round and its one state (roundPhase): {n, phase}, null before any
+  // round. It reads the review summary the dashboard gives each ticket (sent: the last round sent,
+  // verdict its verdict, queued the rounds still to reach the agent, open and drafts the comments) and
+  // what the ticket's agent does (agent: work, stopped, idle). The header chip says it (steputil's
+  // reviewNote) and Approve and Submit review… wait on it (reviewFoot): one source, so they cannot
+  // disagree. A round the agent rests on is answered, whatever it left open; an approval is done.
+  function latestRound({ sent = 0, verdict = '', queued = [], open = 0, drafts = 0, agent = 'idle' } = {}) {
+    const q = list(queued);
+    if (q.length) return { n: q[0], phase: roundPhase({ queuedAt: 'queued' }) };
+    if (!sent) return null;
+    if (verdict === VERDICT_APPROVED) return { n: sent, phase: roundPhase({ delivered: 'sent', verdict }) };
+    const busy = agent === 'work' || agent === 'stopped';
+    return { n: sent, phase: roundPhase({ delivered: 'sent' }, { latest: true, open: busy ? 1 : Math.max(0, open - drafts), agent }) };
+  }
+
+  // REASON_CODE is the server's code before a refusal's words ("no-session: no conversation…"): the
+  // words alone are for reading.
+  const REASON_CODE = /^[a-z]+(-[a-z]+)+:\s*/;
+  // queuedWhy says what a queued round waits for, the one line Rounds and Comments both show: why
+  // its last try failed, else that it goes by itself.
+  // rewordFailText is a failed rewording's words for its error toast (Z7-06): the server's reason in
+  // sentence case, Claude named as Claude.
+  function rewordFailText(error) {
+    const t = String(error || '').trim().replace(/\bclaude(?=\s)/g, 'Claude') || 'Claude did not answer';
+    return t[0].toUpperCase() + t.slice(1);
+  }
+  const queuedWhy = phase => (phase && phase.error ? `last try: ${phase.error.replace(REASON_CODE, '')}` : 'goes when the agent is idle');
+  // sendNowWhy is why Send now cannot go for a queued round (Z7-09): its agent has not registered
+  // yet, so the server refuses until it has; '' when it can go.
+  const NOT_REGISTERED = /has not registered yet/;
+  const sendNowWhy = round => (round && NOT_REGISTERED.test(String(round.lastError || '')) ? 'The agent is still starting: Send now works once it is up, and the round goes by itself then' : '');
+
   // queuedRounds are a review's rounds waiting to reach the agent, those asking for changes and the
   // approvals alike, oldest first.
-  const queuedRounds = st => list(st && st.rounds).filter(r => r && !r.delivered && r.queuedAt);
+  const queuedRounds = st => list(st && st.rounds).filter(r => r && roundPhase(r).id === 'queued');
 
   // roundsText names rounds by their numbers: "round 3", "rounds 3 and 4".
   const roundsText = ns => (list(ns).length === 1 ? `round ${ns[0]}` : `rounds ${andList(list(ns).map(String))}`);
@@ -716,9 +817,9 @@ const reviewutil = (() => {
   // is another (an approval, say); else it sends it again.
   function againText(st, n) {
     const queued = queuedRounds(st), first = queued[0];
-    if (!queued.some(r => r.n === n)) return `Round ${n} reached no Claude session: Submit sends it again.`;
-    if (first.n === n) return `Round ${n} is queued: Submit sends it now, as Send Now does.`;
-    return `Round ${first.n}${first.verdict === VERDICT_APPROVED ? ', an approval,' : ''} is queued ahead of it: Submit sends round ${first.n} now, as Send Now does, and round ${n} goes after it.`;
+    if (!queued.some(r => r.n === n)) return `Round ${n} reached no agent: sending delivers it again.`;
+    if (first.n === n) return `Round ${n} is queued: sending delivers it now.`;
+    return `Round ${first.n}${first.verdict === VERDICT_APPROVED ? ', an approval,' : ''} is queued ahead of it: round ${first.n} goes now, and round ${n} after it.`;
   }
 
   // roundsTip lists the rounds of a review so far, for the Changes view's review bar's tooltip: what
@@ -728,12 +829,12 @@ const reviewutil = (() => {
   // approval too, goes once the agent can take it, with why its last try failed; a ticket's approval
   // neither sent nor queued is not sent, its prompt left to paste. repoName names a repo, when words a
   // round's time.
-  function roundsTip(st, repoName = r => r, when = ms => new Date(ms).toLocaleString()) {
+  function roundsTip(st, repoName = r => r, when = ms => (typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js')).stamp(ms)) {
     const rounds = list(st && st.rounds);
     if (!rounds.length) return `Round ${(st && st.round) || 1}: no review submitted yet`;
     const pending = pendingRound(st), ticket = !!(st && st.key);
     return rounds.map(r => {
-      const gh = fromGitHub(r), n = gh ? list(r.prFeedback).length : list(r.comments).length, at = Date.parse(r.submitted || ''), queued = !r.delivered && !!r.queuedAt;
+      const gh = fromGitHub(r), n = gh ? list(r.prFeedback).length : list(r.comments).length, at = Date.parse(r.submitted || ''), queued = roundPhase(r).id === 'queued';
       const approved = r.verdict === VERDICT_APPROVED, covers = r.scope ? scopeText(r.scope, repoName) : '', by = authorOf(r);
       const verdict = approved ? `approved${covers ? ` (covers ${covers})` : ''}${queued ? ', queued' : ticket && !r.delivered ? ', not sent' : ''}`
         : queued ? 'changes requested, queued' : r === pending || ((gh || r.author) && !r.delivered) ? 'changes requested, not sent yet' : 'changes requested';
@@ -801,10 +902,36 @@ const reviewutil = (() => {
   }
 
   // startVerdict is the verdict a Submit Review… dialog opens on, from its plan (submitPlan's) and the
-  // choice it opens with (scopeStart's): Request changes when it opened for a repo, a repo header's
-  // Submit…, or before the ticket's work is handed off (early), which an approval waits for, else the
-  // plan's.
-  const startVerdict = (plan, choice, { early = false } = {}) => (early || (choice && choice.code === COVERS_REPO) ? VERDICT_CHANGES : (plan && plan.verdict) || VERDICT_CHANGES);
+  // choice it opens with (scopeStart's): Request changes while there is something to send (comments
+  // open, or a round that reached no agent), when it opened for a repo (a repo header's Submit…) or
+  // before the ticket's work is handed off (early), which an approval waits for. Approve only when
+  // it was asked for by name (asked: the header's Approve) on work not shipped yet; otherwise none
+  // (''): an approval is never one keystroke away before the reviewer picks it.
+  function startVerdict(plan, choice, { early = false, asked = '', shipped = false } = {}) {
+    if (asked === VERDICT_APPROVE && !early && !shipped) return VERDICT_APPROVE;
+    if (early || (choice && choice.code === COVERS_REPO) || !plan || plan.verdict === VERDICT_CHANGES) return VERDICT_CHANGES;
+    return '';
+  }
+
+  // shippedOf says a ticket's work is merged or done (its status, or every PR it has merged): there is
+  // nothing left for an approval to commit, so Submit Review… offers none.
+  function shippedOf(ticket) {
+    const t = ticket || {}, prs = list(t.repos).filter(r => r && r.pr && r.pr.url);
+    if (['merged', 'done'].includes(String(t.status || t.column || ''))) return true;
+    return prs.length > 0 && prs.every(r => String(r.pr.state || '').toUpperCase() === 'MERGED' || !!r.pr.mergedAt);
+  }
+  const SHIPPED_WHY = 'The work is merged: there is nothing left to approve.';
+
+  // mergedNote is the Send round dialog's line on a ticket some of whose PRs merged: how many, and that a
+  // round reworks shipped code; '' with none merged (or no PR).
+  function mergedNote(ticket) {
+    const prs = list(ticket && ticket.repos).filter(r => r && r.pr && r.pr.url);
+    const merged = prs.filter(r => String(r.pr.state || '').toUpperCase() === 'MERGED' || !!r.pr.mergedAt).length;
+    if (!merged) return '';
+    const what = prs.length === 1 ? 'The PR is merged' : merged === prs.length ? `All ${prs.length} PRs are merged` : `${merged} of ${prs.length} PRs are merged`;
+    return `${what}. A new round reworks code that already shipped.`;
+  }
+  const PICK_VERDICT = 'Pick a verdict first';
 
   // approveWait is why ticket key's Submit Review… offers no Approve before its work is handed off,
   // shown under the option: the ticket still being planned (its ledger status research), else no
@@ -812,6 +939,56 @@ const reviewutil = (() => {
   const approveWait = (key, status) => status === 'research'
     ? `Approve commits the work and opens draft PRs: ${key} is still being planned. To approve the plan, answer its session's gate in the terminal.`
     : `Approve commits the work and opens draft PRs: ${key} has no hand-off yet; it is offered once the work is handed off for review.`;
+
+  // reviewFoot is the Changes pane's foot in a ticket's own workspace while its work is under review
+  // (r28): one button that opens Send round in place, worded for what it would do, or off with the
+  // reason beside it. null where it has no place: no ticket, a review space, the work shipped, or the
+  // ticket not in review (no round yet, not awaiting or in review). In: ticket (the review is a
+  // ticket's, in its own workspace), status (the ledger's), shipped, prs (PRs open), going (drafts the
+  // next round carries), next (its number), rounds (the review's), ev (roundsutil.evidenceOf), queued
+  // (rounds not reached the agent), sending (a round on its way, 0 for none), early and earlyWhy (the
+  // work not handed off, approveWait), writing (comments being written on the ticket's documents).
+  // Out: {label, verdict ('' for none picked), why ('' when it can go), tip}.
+  // stranded is the first queued round the dispatcher could not send because its ticket has no Claude
+  // session and no conversation to resume (its lastError no-session): it never goes by itself, as the
+  // dispatcher only resumes; Send Now starts a session on it. 0 for none.
+  const NO_SESSION = 'no-session';
+  function stranded(st) {
+    const r = queuedRounds(st || {}).find(x => String(x.lastError || '').startsWith(NO_SESSION + ':'));
+    return r ? r.n : 0;
+  }
+  // START_LABEL is what starts the ticket's session on a round that has none to go to (r29)
+  const START_LABEL = 'Start a session and send';
+  const FOOT_REVIEWING = new Set(['awaiting-review', 'in-review', 'pr-open']), FOOT_OFF = new Set(['merged', 'done', 'parked']);
+  // now is the ticket's newest round and its state (latestRound, as the chip reads it): Approve and
+  // Submit review… wait while that round is with the agent, and say so in the chip's words.
+  function reviewFoot({ ticket = false, status = '', shipped = false, prs = 0, going = 0, next = 1, rounds = [], now = null, queued = [], sending = 0, early = false, earlyWhy = '', writing = 0, stranded: lost = 0 } = {}) {
+    const rs = list(rounds);
+    if (!ticket || shipped || FOOT_OFF.has(status) || !(FOOT_REVIEWING.has(status) || rs.length)) return null;
+    const last = rs[rs.length - 1], q = list(queued);
+    const send = going > 0;
+    // a round queued with no session to go to: the foot starts one on it (Send Now), as nothing else will
+    if (lost && !send && !writing && !sending) {
+      return { label: `${START_LABEL} round ${lost}`, verdict: '', why: '', act: 'start', round: lost,
+        tip: `No Claude session runs this ticket and none can be resumed: starts one, in Settings' permission mode, on round ${lost}` };
+    }
+    const label = send ? `Send round ${next} · ${plural(going, 'comment')}…` : prs ? 'Submit review…' : 'Approve & open draft PRs…';
+    const verdict = send ? VERDICT_CHANGES : prs ? '' : VERDICT_APPROVE;
+    let why = '';
+    if (writing) why = `Save or cancel the comment${writing === 1 ? '' : 's'} being written first`;
+    else if (sending) why = `Round ${sending} is on its way to the agent`;
+    else if (!send && q.length) why = `Round ${q[0]} has not reached the agent yet · it goes when the agent is idle`;
+    else if (!send && last && last.verdict === VERDICT_APPROVE && !prs) why = `Approved in round ${last.n} · the agent is committing and opening the draft PRs`;
+    else if (!send && now && now.phase.id === 'working') why = `The agent is still on round ${now.n} · you can ${prs ? 'submit' : 'approve'} when it answers`;
+    else if (!send && now && now.phase.id === 'stopped') why = `The agent stopped before it answered round ${now.n} · resume it, then ${prs ? 'submit' : 'approve'} once it answers`;
+    else if (!send && !prs && early) why = earlyWhy;
+    const tip = why || (send ? 'Pick what the round covers, then it goes to the agent' : prs ? 'Send a round, or approve to have the agent update the open PRs'
+      : 'The agent commits each repo, pushes the branch and opens draft PRs; drafts notify no one');
+    return { label, verdict, why, tip, act: 'dialog', round: 0 };
+  }
+  // approvedToast is what a toast says once an approval went to the agent: repos, the repos it covers.
+  const approvedToast = (repos, prs) => (prs ? `Approved · the agent is updating ${repos ? plural(repos, 'PR') : 'the PRs'}`
+    : `Approved · the agent is committing and opening ${repos ? plural(repos, 'draft PR') : 'the draft PRs'}`);
 
   // scopeOnVerdict is the choice left picked as the dialog's verdict changes: the same, its kinds kept
   // for a round asking for changes, as an approval covers its code part alone (scopeOf).
@@ -1044,6 +1221,30 @@ const reviewutil = (() => {
     return `${capital(roundsText(ns))} stay${one ? 's' : ''} queued: ${who} waits for your answer. "${answerText(rounds)}" is copied: paste it as your answer to hand it ${one ? 'the round' : 'the rounds'} now, or ${one ? 'it goes' : 'they go'} once ${who} is idle.`;
   }
 
+  // sendTitle is the one name of sending a round: the palette row (with an ellipsis), the dialog's
+  // title and, with its count, the button. approveTitle is the dialog's title while its verdict approves.
+  const sendTitle = n => `Send round ${n}`;
+  const approveTitle = key => (key ? `Approve ${key}` : 'Approve');
+
+  // countNote says why the dialog's count differs from the drafts the chip counted, when the
+  // comments on outdated lines are the whole difference; '' otherwise.
+  const countNote = (open, drafted, outdated) => (drafted > open && outdated > 0 && drafted - open === outdated
+    ? `${open} of ${drafted} drafts are in this round; ${outdated} ${outdated === 1 ? 'is' : 'are'} on outdated lines and ${outdated === 1 ? 'goes' : 'go'} along in a section of ${outdated === 1 ? 'its' : 'their'} own.` : '');
+
+  // goesText heads the list of what a round sends: its count, and, when it is more than the drafts
+  // the chip counted, why: the comments sent before that are still open go again.
+  const goesText = (open, drafts) => `${open} comment${open === 1 ? '' : 's'} go${open === 1 ? 'es' : ''} with it` +
+    (drafts && drafts < open ? `: your ${drafts} draft${drafts === 1 ? '' : 's'} and ${open - drafts} sent before that ${open - drafts === 1 ? 'is' : 'are'} still open:` : ':');
+
+  // holdText is the toast of a round held for its Undo window before it goes; undoneText the toast
+  // once Undo took it back, held or queued.
+  const holdText = (n, key) => `Sending round ${n} to ${key ? `${key}'s agent` : 'the agent'}…`;
+  // sendingText is what the Terminals pane says while a round is held, beside its Undo; startedFor
+  // the round-sent toast's word for the agent started for it, naming the workspace, not the session.
+  const sendingText = n => `Sending round ${n}…`;
+  const startedFor = name => `started ${name}'s agent`;
+  const undoneText = n => `Round ${n} not sent: its comments are drafts again`;
+
   // queuedOutcome words a round the agent cannot take now, queued to go once it can: when its session
   // is idle, after the rounds ahead of it; a claude outside Workbench never gets it, the prompt is
   // for the user to run there; a try to send it that failed is tried again. A ticket's claude waiting
@@ -1056,6 +1257,7 @@ const reviewutil = (() => {
     const c = r.conflict || {}, who = r.session || c.name || (key ? `${key}'s Claude session` : "the workspace's claude terminal");
     const res = { ok: true, queued: true, session: r.session || c.name || '', prompt, retry: false, copy: false, sendNow: true, confirm: false, warn: false, answer: '', rounds: [] };
     if (c.error === CONFLICT_EXTERNAL) return { ...res, text: `Queued: ${conflictText(c, key)}`, copy: !!prompt, sendNow: false };
+    if (c.error === NO_SESSION) return { ...res, start: true, text: `Queued: ${key || 'this workspace'} has no Claude session to send it to, and no conversation to resume` };
     if (c.error === CONFLICT_FAILED) return { ...res, warn: true, text: `Queued: sending it failed${c.detail ? ` (${c.detail})` : ''}, and it is tried again shortly` };
     const when = `sends when ${who} is idle${c.error === 'waiting' ? ` (it waits for you${c.detail ? ': ' + c.detail : ''})` : ''}`, ahead = list(r.ahead);
     const waits = c.error === 'waiting' ? who : ahead.length ? waiting : '';
@@ -1106,6 +1308,26 @@ const reviewutil = (() => {
     const ahead = verdict === VERDICT_CHANGES && round && r.round && r.round !== round ? `Round ${r.round}, queued ahead of round ${round}` : '';
     const head = approves || ahead;
     return { ...none, ok: true, warn: !!failed, text: (head ? `${head}: ${sent[0].toLowerCase()}${sent.slice(1)}` : sent) + moved + failed, session, prompt, retry: false, copy: false };
+  }
+
+  // sentToast is what a toast says of a round that went out from the header (Send round, Send now):
+  // {text, undo}. Plain words, no session id: "Round 2 sent: 13 comments", with what went wrong after
+  // when something did; a round queued says when it goes, and only that one offers Undo (undo: the
+  // round to take back, its comments drafts again), since a round delivered cannot be unsent. Any
+  // other outcome keeps the outcome's own words. o is submitOutcome's or sendNowOutcome's, j the
+  // server's answer, comments how many the round carries.
+  // shown is the number the page named before the send: a round file that turned up since pushes
+  // the send on (the server never overwrites one), and the toast says so.
+  const renumbered = (shown, n) => (shown > 0 && n > shown ? ` (a round ${shown} file was already there)` : '');
+  // sentLine is the Send round dialog's result line: the outcome's own words, led by the round the
+  // send made when that is not the one the dialog named.
+  const sentLine = (text, shown, n) => (renumbered(shown, n) ? `Sent as round ${n}${renumbered(shown, n)}. ${text}` : text);
+  function sentToast(o, j, comments = 0, shown = 0) {
+    const r = j || {}, n = r.round, k = comments ? `: ${comments.toLocaleString()} comment${comments === 1 ? '' : 's'}` : '';
+    if (!o || !n) return { text: (o && o.text) || '', undo: 0 };
+    if (o.queued && !o.answer) return { text: `Round ${n} queued${renumbered(shown, n)}${k}. ${o.warn ? o.text.replace(/^Queued: /, '') : 'It goes when the agent is idle'}`, undo: n };
+    if (o.ok && r.delivered && r.delivered !== 'none') return { text: `${renumbered(shown, n) ? `Sent as round ${n}${renumbered(shown, n)}` : `Round ${n} sent`}${k}${r.ok === false && r.output ? `. ${r.output}` : ''}`, undo: 0 };
+    return { text: o.text, undo: 0 };
   }
 
   // sendNowOutcome reads POST /api/reviews/deliver's answer, Send Now's, or a refusal's body with its
@@ -1229,24 +1451,27 @@ const reviewutil = (() => {
     const line = (text, warn = false) => out.push({ text, warn });
     const them = n => (n === 1 ? 'it' : 'them');
     const goesAfter = ns => line(`${capital(roundsText(ns))} ${ns.length === 1 ? 'is' : 'are'} queued: this approval goes after ${them(ns.length)}.`);
-    const resolved = n => { if (n) line(`${plural(n, 'open comment')} here: approving resolves ${them(n)}.`, true); };
+    // stillOpen names the open and the outdated apart, so the open count is the scope chip's (Z7-08)
+    const stillOpen = (open, outdated) => (open ? `${plural(open, 'comment')} ${open === 1 ? 'is' : 'are'} still open${outdated ? ` and ${outdated.toLocaleString()} outdated` : ''}`
+      : `${plural(outdated, 'outdated comment')} ${outdated === 1 ? 'is' : 'are'} still unresolved`);
+    const resolved = (open, outdated = 0) => { if (open + outdated) line(`${andList([open ? plural(open, 'open comment') : '', outdated ? plural(outdated, 'outdated comment') : ''].filter(Boolean))} here: approving resolves ${them(open + outdated)}.`, true); };
     if (scope && !scopeRepos(scope, repoAt).size) return [{ text: 'Pick the files this approval covers.', warn: false }];
     if (!scope) {
       const unresolved = p.open + p.outdated, open = list(st && st.comments).filter(isOpen);
       const byKind = [[KIND_PLAN, 'on the plan'], [KIND_REPORTS, 'on the QA reports and the hand-off'], [KIND_MEDIA, 'on captures']]
         .map(([k, words]) => [open.filter(c => commentKind(c) === k).length, words]).filter(([n]) => n).map(([n, words]) => `${n.toLocaleString()} ${words}`);
-      if (unresolved) line(`${plural(unresolved, 'comment')} ${unresolved === 1 ? 'is' : 'are'} still open${byKind.length ? `, ${andList(byKind)}` : ''}: approving resolves ${them(unresolved)}.`, true);
+      if (unresolved) line(`${capital(stillOpen(p.open, p.outdated))}${byKind.length ? `, ${andList(byKind)}` : ''}: approving resolves ${them(unresolved)}.`, true);
       if (queued.some(r => r.verdict === VERDICT_CHANGES)) line(`${queuedText(p.queued)}, not sent to the agent yet: approving takes ${them(p.queued.length)} off the queue.`, true);
       else if (ticket && p.queued.length) goesAfter(p.queued);
     } else if (!ticket) {
-      resolved(p.open + p.outdated);
+      resolved(p.open, p.outdated);
     } else {
       const repos = scopeRepos(scope, repoAt), rest = restAfter(st, scope, groups), own = submitPlan(st, { scope, repoAt });
       line(`The agent commits ${scopeText(scope, repoName)} and opens or updates ${single(scope) ? 'its' : 'their'} draft PR${repos.size > 1 ? 's' : ''}`
         + `${rest.length ? `; you keep reviewing ${restText(rest, repoName)}` : ''}.`);
       if (unapproved(st, scope, groups)) line(P.text('ui.approve_partial_note'));
       else line(P.text('ui.approve_finish_note'), true);
-      resolved(own.open + own.outdated);
+      resolved(own.open, own.outdated);
       const asks = queued.filter(r => r.verdict === VERDICT_CHANGES && asksHere(st, r, scope, groups, repoAt)), after = queued.filter(r => !asks.includes(r));
       if (asks.length) {
         line(`${capital(roundsText(asks.map(r => r.n)))} ${asks.length === 1 ? 'asks for changes here and is' : 'ask for changes here and are'} queued: `
@@ -1275,12 +1500,12 @@ const reviewutil = (() => {
     const fresh = cs.filter(isNew), sent = cs.filter(c => c && c.status === 'submitted' && c.round && !queued.includes(c.round));
     const them = x => (x === 1 ? 'it' : 'them'), whose = key ? `${key}'s review` : 'the review';
     const still = sent.length ? `${plural(sent.length, 'comment')} sent with ${roundsText([...new Set(sent.map(c => c.round))].sort((a, b) => a - b))} ${sent.length === 1 ? 'is' : 'are'} still open` : '';
-    let title = 'Submit Review…: request changes, or approve';
+    let title = 'Send round…: request changes, or approve';
     if (fresh.length) {
       const byKind = KINDS.map(k => [k, fresh.filter(c => commentKind(c) === k).length]).filter(([, x]) => x).map(([k, x]) => `${x.toLocaleString()} ${KIND_ON[k]}`);
-      title = `Send your ${plural(fresh.length, 'draft comment')} in round ${n} of ${whose}: ${byKind.join(', ')} (Submit Review… opens on ${them(fresh.length)})`
+      title = `Send your ${plural(fresh.length, 'draft comment')} in round ${n} of ${whose}: ${byKind.join(', ')} (Send round… opens on ${them(fresh.length)})`
         + (still ? `; ${still} and go${sent.length === 1 ? 'es' : ''} again with ${them(fresh.length)}` : '');
-    } else if (still) title = `${still}: Submit Review… sends ${them(sent.length)} again as round ${n}`;
+    } else if (still) title = `${still}: Send round… sends ${them(sent.length)} again as round ${n}`;
     return { badge: fresh.length, primary: fresh.length > 0, title };
   }
 
@@ -1329,10 +1554,11 @@ const reviewutil = (() => {
     return { groups, other };
   }
 
-  // githubStart is what the dialog starts with: every draft ticked, each PR's event a comment and its
-  // body empty. {picked: Set of ids, events: Map url → event, bodies: Map url → text}.
+  // githubStart is what the dialog starts with: every draft ticked but those left out in the Comments
+  // pane (out), each PR's event a comment and its body empty. {picked: Set of ids, events: Map url →
+  // event, bodies: Map url → text}.
   function githubStart(groups) {
-    return { picked: new Set(list(groups).flatMap(g => g.drafts.map(c => c.id))), events: new Map(list(groups).map(g => [g.url, GH_COMMENT])), bodies: new Map(list(groups).map(g => [g.url, ''])) };
+    return { picked: new Set(list(groups).flatMap(g => g.drafts.filter(c => !c.out).map(c => c.id))), events: new Map(list(groups).map(g => [g.url, GH_COMMENT])), bodies: new Map(list(groups).map(g => [g.url, ''])) };
   }
 
   // githubEvents are a PR's choices of event, {value, label, disabled, title}: on the user's own PR
@@ -1360,7 +1586,7 @@ const reviewutil = (() => {
     const folded = plan ? ticked.filter(id => folds.has(id)).length : null, inline = plan ? ticked.length - folded : null;
     let why = '';
     if (going && plan && plan.error) why = plan.error;
-    else if (going && plan && plan.moved) why = `Its head moved since this space took it (${String(plan.head || '').slice(0, 7)}, now ${String(plan.moved).slice(0, 7)}): open the review space again to bring it up to date first`;
+    else if (going && plan && plan.moved) why = `Its head moved since this space took it (${String(plan.head || '').slice(0, 7)}, now ${String(plan.moved).slice(0, 7)}): bring it up to date first`;
     else if (going && plan && plan.own && GH_OWN[event]) why = `GitHub does not let you ${GH_OWN[event]} your own pull request`;
     else if (going && event !== GH_APPROVE && !body && !ticked.length) why = 'Write a few words: a review that comments or requests changes needs words or comments';
     return { going, ticked, event, body, inline, folded, why };
@@ -1550,13 +1776,13 @@ const reviewutil = (() => {
 
   return {
     spanOf, kindOf, anchorLine, spanAt, stepSpan, firstSpan, mapLine, anchors, revertedLines, runSpans, touches, mapRuns, spanStates, counts,
-    countText, changeSet, fileText, stepFile, pendingFile, viewOf, eolName, sizeText, banners, baseHeader, reviewKey, modeKey, editRefusal, kbd,
+    countText, countShort, changeSet, fileText, stepFile, pendingFile, viewOf, eolName, sizeText, banners, baseHeader, reviewKey, modeKey, editRefusal, kbd,
     commentSide, diffSide, spanLines, changeTarget, changeRef, selectionLines, lineLabel, spanHeader, hunkText, unifiedDiff, runSpan, runAt, runDiff,
     editorTarget, statusLabel, AGENT_NAME, authorOf, authorLabel, isOpen, isDraft, isNew, fileComments, zoneAfter, commentCounts, kindsText, barText, pendingRound, nextRound, commentMarks, markerHover,
     reviewStart, mergeComment, dropComment, submitPlan, planText, filesText, conflictText, submitOutcome, sendNowOutcome, repoOf, inScope, covers, namesFiles, leavesCode,
-    sameScope, queuedRounds, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
+    reviewFoot, approvedToast, stranded, START_LABEL, sameScope, ROUND_PHASES, DELIVERED, roundPhase, latestRound, agentOf, sentToast, renumbered, sentLine, queuedRounds, queuedWhy, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, shippedOf, SHIPPED_WHY, mergedNote, PICK_VERDICT, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
     CODE_LEFT_OUT, restAfter, restText, repoProgress, VERDICT_CHANGES, VERDICT_APPROVED, VERDICT_APPROVE, COVERS_ALL, COVERS_REPO, COVERS_FILES, UPDATE_AMEND,
-    UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied,
+    UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied, holdText, sendingText, startedFor, sendNowWhy, rewordFailText, undoneText, sendTitle, approveTitle, countNote, goesText,
     submitButton, sendNowTitle, MEDIA, MEDIA_WORDS, isMedia, spotPixels, clockText, spotLabel, frameLabel, mediaPlace, DOC, isDoc, isLines, KIND_PLAN, KIND_CODE,
     KIND_MEDIA, KIND_REPORTS, KINDS, KIND_WORDS, KIND_ON, PLAN_WORDS, CODE_WORDS, REPORTS_WORDS, commentKind, docPlace, docLabel,
     GH_COMMENT, GH_APPROVE, GH_REQUEST_CHANGES, githubRef, isGitHubDraft, githubGroups, githubStart, githubEvents, githubPRPlan, githubCountText,

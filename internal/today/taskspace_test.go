@@ -24,6 +24,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/httpx"
 	serverpkg "github.com/svadlamudi/workbench/internal/server"
 	spacespkg "github.com/svadlamudi/workbench/internal/spaces"
+	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/tickets"
 )
@@ -520,7 +521,7 @@ func TestTaskspaceRefusals(t *testing.T) {
 		}
 	}
 	noClones := newTaskspaceEnv(t)
-	noClones.srv.Cfg.ClonesDir, noClones.srv.Cfg.Builtin = "", &configpkg.SettingDefaults{}
+	terminal.SetConfig(t, noClones.srv, func(c *configpkg.Config) { c.ClonesDir, c.Builtin = "", &configpkg.SettingDefaults{} })
 	noClones.ts.clones = func() []string { return []string{} }
 	if rec := noClones.start(t, codeBody()); rec.Code != http.StatusBadRequest || testkit.ErrorOf(t, rec) != "api is no clone: "+askspace.ErrNoClones.Error() {
 		t.Errorf("without clones_dir: %d %s", rec.Code, rec.Body)

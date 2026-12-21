@@ -1,7 +1,7 @@
 'use strict';
 // overviewutil.js: pure helpers of the workspace overview (overview.js), the Grid and the Tree the
 // strip's first two tabs show: a card per workspace (cards), telling what was asked of it and where
-// it is at, their order (sort), the filters (match, FILTERS) and the Tree's sections, by the user's
+// it is at, their order (sort), the filter's words (match) and the Tree's sections, by the user's
 // groups (sections) or by Jira epic (epicSections), and the review spaces' by their PRs' author
 // (authorSections), which the tabs Work, Reviews and All (SCOPES, byScope) show apart or together.
 // No DOM, so the node tests load it; the browser sees it as the global overviewutil.
@@ -12,6 +12,8 @@ const overviewutil = (() => {
   const P = typeof wbprofile !== 'undefined' ? wbprofile : typeof require === 'function' ? require('./profile.js') : null;
   // dashutil loads after this file in the page, so it is looked up when the epics are asked for
   const D = () => (typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js'));
+  // steputil loads after this file too: the chips' words are read from it when drawn
+  const S = () => (typeof steputil !== 'undefined' ? steputil : require('./steputil.js'));
 
   const list = v => (Array.isArray(v) ? v : []);
   const str = v => (v == null ? '' : String(v));
@@ -20,17 +22,53 @@ const overviewutil = (() => {
   const base = p => str(p).replace(/\/+$/, '').split('/').pop();
   const MAX_ASK = 280;
 
-  // RANK orders the session states, the ones waiting on you first; '' is a workspace with no session.
-  const RANK = { waiting: 0, turn: 1, working: 2, starting: 3, exited: 4, idle: 5, '': 6 };
-  const WORDS = { waiting: 'Waiting for you', turn: 'Your turn', working: 'Working', starting: 'Starting', exited: 'Exited', idle: 'Idle', '': 'No session' };
+  // WORDS are a card's leading session state in words, as every other surface says them (a session
+  // waiting on you "Asks you", dashutil.stateLabel); '' is a workspace with no session.
+  const WORDS = { waiting: 'Asks you', turn: 'Your turn', working: 'Working', starting: 'Starting', exited: 'Exited', idle: 'Idle', '': 'No session' };
 
-  // FILTERS are the Grid's status filters: which session states each keeps.
-  const FILTERS = [
-    { id: 'all', name: 'All', keeps: () => true },
-    { id: 'you', name: 'Needs you', keeps: s => s === 'waiting' || s === 'turn' },
-    { id: 'working', name: 'Working', keeps: s => s === 'working' || s === 'starting' },
-    { id: 'idle', name: 'Idle', keeps: s => s === 'idle' || s === 'exited' || s === '' },
+  const CHIP_ALIASES = { waiting: 'blocked' };
+  // chipId is a chip's id as MAP_CHIPS names it ('waiting' is Blocked), 'all' for none
+  const chipId = id => (MAP_CHIPS.some(x => x.id === id) ? id : CHIP_ALIASES[id] || 'all');
+
+  // treeChips is the Tree's one filter row, the Map's chips (MAP_CHIPS, a chip a bucket, so they add
+  // up to the workspaces listed): a chip per bucket that has workspaces (the one picked stays, even
+  // at none), then Reviews while there are review spaces. No chip on shows every workspace, so there
+  // is no All chip and no second count of them. counts: {you, agents, …}, by chip id.
+  const REVIEWS_CHIP = 'reviews';
+  // loose: the asks of no workspace, which You counts too, as Home's You does (homeutil.outsideOf).
+  function treeChips(counts, chip, { reviews = 0, scope = 'all', withReviews = true, loose = 0 } = {}) {
+    const at = chipId(chip), n = { ...(counts || {}) }, more = Math.max(0, +loose || 0);
+    if (more) n.you = (+n.you || 0) + more;
+    const tipOf = f => (f.id === 'you' && more ? `${f.tip}; ${more} of them ${more === 1 ? 'an ask' : 'asks'} of no workspace, in ⌘J` : f.tip);
+    const out = MAP_CHIPS.filter(f => n[f.id] > 0 || f.id === at).map(f => ({ id: f.id, name: f.name, tip: tipOf(f), n: +n[f.id] || 0, on: f.id === at }));
+    if (withReviews && (reviews > 0 || scope === 'reviews')) out.push({ id: REVIEWS_CHIP, name: 'Reviews', tip: 'Only the review spaces, by their PRs\' author', n: +reviews || 0, on: scope === 'reviews' });
+    return out;
+  }
+
+  // MAP_CHIPS are the who-acts chips of the Map, the Cards and the Tree: a chip a place
+  // (steputil.placeOf), so each workspace is under one chip and the chips add up to all of them: a
+  // stopped agent with an ask open is Stopped, not You as well; a finished one Done; Parked only the
+  // ones you parked; Quiet the ones resting on their own. Each chip's word is steputil.bucketWord's
+  // short word for its place. None on shows every workspace, so there is no All chip beside the All tab.
+  const placeChip = (id, place, tip) => ({ id, bucket: place, tip, get name() { return S().bucketWord(place, true); } });
+  const MAP_CHIPS = [
+    placeChip('you', 'you', 'Waiting on you: an ask, your turn, or blocked on you'),
+    placeChip('stopped', 'stopped', 'The agent stopped: nothing moves until you resume it'),
+    placeChip('agents', 'working', 'An agent is working'),
+    placeChip('blocked', 'waiting', 'Blocked on others: a teammate, CI, a queue'),
+    placeChip('idle', 'idle', 'Nothing running and nothing asked'),
+    placeChip('done', 'done', 'Merged or approved: nothing left but to clean up'),
+    placeChip('parked', 'parked', 'Parked by you: nothing runs until you take it up again'),
+    placeChip('quiet', 'quiet', 'Nothing of it moved for over a week, and it waits on no one'),
   ];
+  // mapChipOf is the chip a workspace of place p is under; keepsMap whether chip (none: '' or 'all')
+  // keeps it
+  const mapChipOf = b => (MAP_CHIPS.find(c => c.bucket === b) || MAP_CHIPS.find(c => c.id === 'idle')).id;
+  const keepsMap = (chip, b) => chipId(chip) === 'all' || mapChipOf(b) === chipId(chip);
+  // mapChips are the chips over the workspaces' places, each {id, name, tip, n, on}: a chip for
+  // each place that has workspaces, as the Tree's row, the one on staying at none too
+  const chipCounts = places => { const n = {}; for (const p of list(places)) { const id = mapChipOf(p); n[id] = (n[id] || 0) + 1; } return n; };
+  const mapChips = (places, on) => treeChips(chipCounts(places), on, { withReviews: false });
 
   const LANES = { todo: 'To Do', 'in-progress': 'In Progress', 'awaiting-review': 'Awaiting Review', 'in-review': 'In Review', parked: 'Parked', staging: 'Staging', done: 'Done' };
   function laneName(col) {
@@ -93,17 +131,6 @@ const overviewutil = (() => {
     return Number.isNaN(t) ? 0 : t;
   };
 
-  // ago is how long ago a time was, in a word: now, 5m, 3h, 2d, 4w; '' for no time.
-  function ago(ms, now) {
-    if (!ms) return '';
-    const s = Math.max(0, (now - ms) / 1000);
-    if (s < 60) return 'now';
-    if (s < 3600) return Math.floor(s / 60) + 'm';
-    if (s < 86400) return Math.floor(s / 3600) + 'h';
-    if (s < 86400 * 14) return Math.floor(s / 86400) + 'd';
-    return Math.floor(s / (86400 * 7)) + 'w';
-  }
-
   // sessionTime is when a session last did something.
   const sessionTime = s => Math.max(when(s.lastActive), when(s.since), when(s.transcript && s.transcript.mtime), when(s.tmux && s.tmux.activity));
 
@@ -143,12 +170,12 @@ const overviewutil = (() => {
   // cards is a card per workspace: each project (a ticket's stack groups fold into its space) and
   // each tab still waiting on its ticket session. ctx: {projects, tabs (CB.ws.list()), dash (the
   // dashboard's data), tasks and asks (Maps of path to the task's title and to the ask space's
-  // mark), counts (Map of path to changed files), groups, now, open}. With open, only the workspaces
+  // mark), counts (Map of path to changed files), groups, open}. With open, only the workspaces
   // with a tab: the open ones, those waiting on their ticket session, and those gone (state 'gone'),
   // which only closing takes away.
   function cards(ctx) {
     const c = ctx || {};
-    const dash = c.dash || null, now = c.now || Date.now();
+    const dash = c.dash || null;
     const tasks = c.tasks || new Map(), asks = c.asks || new Map(), counts = c.counts || new Map();
     const tabs = new Map(list(c.tabs).filter(t => t && t.path).map(t => [t.path, t]));
     const projects = list(c.projects).filter(p => p && typeof p.path === 'string' && p.path.startsWith('/') && !(p.stack && p.stack.parent) && (!c.open || tabs.has(p.path)));
@@ -164,8 +191,9 @@ const overviewutil = (() => {
       const paths = [path, ...W.stackGroups(c.projects, path).map(p => p.path)];
       const sessions = paths.flatMap(p => W.sessionsOf(dash, { path: p, key }));
       const uniq = [...new Map(sessions.map((s, i) => [s.id || (s.tmux && s.tmux.session) || 'n' + i, s])).values()];
-      const ranked = uniq.map(s => ({ s, st: dotState(s) })).sort((a, b) => RANK[a.st] - RANK[b.st] || sessionTime(b.s) - sessionTime(a.s));
-      const status = ranked.length ? ranked[0].st : '';
+      // the status is its agents' (D40): a plain shell, however busy, never counts for the state
+      const ranked = uniq.filter(W.isAgent).map(s => ({ s, st: dotState(s) })).sort((a, b) => D().leadRank(a.st) - D().leadRank(b.st) || sessionTime(b.s) - sessionTime(a.s));
+      const status = ranked.length ? ranked[0].st : uniq.length ? 'idle' : '';
       const top = ranked.length ? ranked[0].s : null;
       const ask = askOf({ ticket, task, mark, sessions: ranked.map(r => r.s).filter(isClaude) });
       const activity = Math.max(when(ticket && ticket.lastActivity), ...uniq.map(sessionTime), 0);
@@ -179,7 +207,7 @@ const overviewutil = (() => {
         next: ticket ? oneLine(ticket.next) : '',
         prs: prsOf(ticket),
         changed: counts.has(path) ? counts.get(path) : null,
-        activity, ago: ago(activity, now),
+        activity,
         group: group ? { id: group.id, name: group.name, color: group.color } : null,
         tab: tabs.has(path),
         type: ticket ? str(ticket.type) : '', parent: ticket && ticket.parent && ticket.parent.key ? ticket.parent : null,
@@ -197,28 +225,26 @@ const overviewutil = (() => {
     return s.detail === 'background shell' ? 'working' : 'turn';
   };
 
-  // sort puts the cards waiting on you first, then the busiest, each most recently active first.
-  const sort = cs => [...list(cs)].sort((a, b) => RANK[a.status] - RANK[b.status] || b.activity - a.activity || a.name.localeCompare(b.name));
+  // sort orders cards by place (placeOf, a card's steputil.placeOf: the chips' order, You first), then
+  // the most recently active, then by name; with no placeOf by activity and name alone.
+  const PLACE_RANK = c => { const i = MAP_CHIPS.findIndex(x => x.bucket === c); return i < 0 ? MAP_CHIPS.length : i; };
+  const sort = (cs, placeOf) => [...list(cs)].sort((a, b) => (placeOf ? PLACE_RANK(placeOf(a)) - PLACE_RANK(placeOf(b)) : 0) || b.activity - a.activity || a.name.localeCompare(b.name));
 
   // match reports whether a card matches the filter's words (all of them, anywhere in its key, name,
   // ask, group, lane, path, its Jira parent's and epic's key or summary, or a review space's author)
-  // and its status filter.
-  function match(card, text = '', filter = 'all') {
-    const f = FILTERS.find(x => x.id === filter) || FILTERS[0];
-    if (!f.keeps(card.status)) return false;
+  function match(card, text = '') {
     const up = card.parent || {}, epic = up.epic || {};
     const by = card.author || {};
     const hay = [card.key, card.name, card.ask, card.group && card.group.name, card.laneName, card.path, KINDS[card.kind], up.key, up.summary, epic.key, epic.summary, by.login, by.name].join('\n').toLowerCase();
     return oneLine(text).toLowerCase().split(' ').filter(Boolean).every(w => hay.includes(w));
   }
 
-  // counts is how many cards each status filter keeps, of those matching text.
-  const tally = (cs, text = '') => Object.fromEntries(FILTERS.map(f => [f.id, list(cs).filter(c => match(c, text, f.id)).length]));
-
-  // summary tells a set of cards' states in a few words: [{tone, text}], those needing you first.
-  function summary(cs) {
-    const n = keep => list(cs).filter(c => keep(c.status)).length;
-    const you = n(s => s === 'waiting' || s === 'turn'), busy = n(s => s === 'working' || s === 'starting');
+  // summary tells a set of cards' states in a few words, by their places (placeOf, as the chips count
+  // them): [{tone, text}], who needs you first ("2 need you" is the You chip's number of them), then
+  // how many an agent works in; none with no placeOf.
+  function summary(cs, placeOf) {
+    const n = place => (placeOf ? list(cs).filter(c => placeOf(c) === place).length : 0);
+    const you = n('you'), busy = n('working');
     const out = [];
     if (you) out.push({ tone: 'waiting', text: `${you} need${you === 1 ? 's' : ''} you` });
     if (busy) out.push({ tone: 'working', text: `${busy} working` });
@@ -229,7 +255,11 @@ const overviewutil = (() => {
   // its cards sorted. shut is the Set of section ids folded ('' for Ungrouped); while text filters,
   // only matching cards stay, a section keeping all of its own when its name matches, and every
   // section with a match shows unfolded. A group without cards still shows, unless text filters.
-  function sections(cs, groups, shut = new Set(), text = '') {
+  // UNGROUPED is the one name of the section of the workspaces in no group of yours, wherever a
+  // surface lists it (the rail, the Tree, the Grid).
+  const UNGROUPED = 'Ungrouped';
+
+  function sections(cs, groups, shut = new Set(), text = '', { placeOf } = {}) {
     const words = oneLine(text).toLowerCase();
     const at = new Map(list(cs).map(c => [c.path, c]));
     const keep = (c, nameHit) => !words || nameHit || match(c, text);
@@ -239,11 +269,11 @@ const overviewutil = (() => {
       const mine = g.paths.map(p => at.get(p)).filter(Boolean);
       const shown = mine.filter(c => keep(c, nameHit));
       if (words && !shown.length && !nameHit) continue;
-      out.push({ id: g.id, name: g.name, color: g.color, group: g, cards: shown, all: mine.length, shut: !words && shut.has(g.id), summary: summary(mine) });
+      out.push({ id: g.id, name: g.name, color: g.color, group: g, cards: shown, all: mine.length, shut: !words && shut.has(g.id), summary: summary(mine, placeOf) });
     }
-    const loose = sort(list(cs).filter(c => !G.groupOf(groups, c.path)));
+    const loose = sort(list(cs).filter(c => !G.groupOf(groups, c.path)), placeOf);
     const shown = loose.filter(c => keep(c, false));
-    if (shown.length || (!words && loose.length)) out.push({ id: '', name: 'Ungrouped', color: '', group: null, cards: shown, all: loose.length, shut: !words && shut.has(''), summary: summary(loose) });
+    if (shown.length || (!words && loose.length)) out.push({ id: '', name: UNGROUPED, color: '', group: null, cards: shown, all: loose.length, shut: !words && shut.has(''), summary: summary(loose, placeOf) });
     return out;
   }
 
@@ -265,7 +295,7 @@ const overviewutil = (() => {
   // keepOrder keeps the cards in the order given, as the strip's tabs are, in place of sorting them.
   // rank is the epics' order the user dragged them into (section ids): those in it come first, in
   // its order, the others after by key.
-  function epicSections(cs, dash, shut = new Set(), text = '', { keepOrder = false, rank = [] } = {}) {
+  function epicSections(cs, dash, shut = new Set(), text = '', { keepOrder = false, rank = [], placeOf } = {}) {
     const du = D();
     const keys = du.epicKeys(dash), epics = new Map(list(dash && dash.epics).filter(e => e && e.key).map(e => [e.key, e]));
     const words = oneLine(text).toLowerCase().split(' ').filter(Boolean);
@@ -275,7 +305,7 @@ const overviewutil = (() => {
       const e = du.epicOf(c, keys) || (du.isEpic({ key: c.key, type: c.type }, keys) ? { key: c.key, summary: c.ask } : null);
       return e ? { id: EPIC_SEC + e.key, key: e.key, summary: e.summary } : { id: NO_EPIC };
     };
-    for (const c of keepOrder ? list(cs) : sort(cs)) {
+    for (const c of keepOrder ? list(cs) : sort(cs, placeOf)) {
       const at = secOf(c);
       if (!secs.has(at.id)) {
         const e = at.key ? epics.get(at.key) || {} : null;
@@ -296,7 +326,7 @@ const overviewutil = (() => {
       if (words.length && !shown.length) continue;
       const items = nest(shown, keys);
       out.push({ id: s.id, name: s.name, title: s.title, epic: s.epic, cards: items.filter(i => i.card).map(i => i.card), items,
-        all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine) });
+        all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine, placeOf) });
     }
     return out;
   }
@@ -310,10 +340,10 @@ const overviewutil = (() => {
   // login, beside a name that is not it), author ({login, name}, null for Unknown author), cards
   // (sorted), items ([{card, depth: 0}]), all, shut, summary}. shut and text work as sections' do,
   // an author's login or name matching keeping all of their cards.
-  function authorSections(cs, shut = new Set(), text = '') {
+  function authorSections(cs, shut = new Set(), text = '', { placeOf } = {}) {
     const words = oneLine(text).toLowerCase().split(' ').filter(Boolean);
     const secs = new Map();
-    for (const c of sort(cs)) {
+    for (const c of sort(cs, placeOf)) {
       const a = c.author && c.author.login ? c.author : null, id = a ? AUTHOR_SEC + a.login.toLowerCase() : NO_AUTHOR;
       if (!secs.has(id)) secs.set(id, { id, name: a ? a.name || a.login : 'Unknown author', title: a && a.name && a.name !== a.login ? a.login : '', author: a, mine: [] });
       secs.get(id).mine.push(c);
@@ -325,7 +355,7 @@ const overviewutil = (() => {
       const shown = s.mine.filter(c => !words.length || nameHit || match(c, text));
       if (words.length && !shown.length) continue;
       out.push({ id: s.id, name: s.name, title: s.title, author: s.author, cards: shown, items: shown.map(card => ({ card, depth: 0 })),
-        all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine) });
+        all: s.mine.length, shut: !words.length && shut.has(s.id), summary: summary(s.mine, placeOf) });
     }
     return out;
   }
@@ -363,8 +393,258 @@ const overviewutil = (() => {
     return out;
   }
 
-  return { RANK, WORDS, FILTERS, KINDS, SCOPES, SCOPE_DEFAULT, ago, laneName, askOf, cards, sort, match, tally, summary, sections, epicSections, rankAfterMove,
-    scopeOf, byScope, scopeCounts, reviewAuthor, authorSections, NO_EPIC, OTHER, NO_AUTHOR };
+  // ---- one list for the Tree, the rail, the map and the Cards (the inventory's items)
+
+  const isOverviewCard = (c, path) => !!c && c.path === path && typeof c.words === 'string';
+
+  // cardOfItem is the overview card of an inventory item: its own, else one made from the item (a
+  // review request, a source's item), so the sections take every item alike.
+  function cardOfItem(item) {
+    const it = item || {};
+    if (isOverviewCard(it.card, it.path)) return it.card;
+    const activity = when(it.since);
+    return {
+      path: str(it.path), pid: it.pid == null ? null : it.pid, key: str(it.key), name: str(it.name) || str(it.key) || base(it.path), state: 'open',
+      kind: it.kind === 'review-request' || it.kind === 'review' ? 'review' : str(it.kind) || 'project',
+      ask: str(it.title), askFrom: '', status: '', words: '', detail: '', sessions: 0, lane: '', laneName: '', next: '',
+      prs: { n: 0, merged: 0, open: 0, failing: 0 }, changed: null, activity,
+      group: it.group ? { id: it.group.id, name: it.group.name, color: it.group.color } : null, tab: !!it.open,
+      type: '', parent: (it.ticket && it.ticket.parent) || null, author: it.author && it.author.login ? it.author : null,
+    };
+  }
+
+  // navCards are the cards of the inventory's items every nav surface lists: not archived, each
+  // once; hidden and parked ones stay in (the Tree folds them into sections of their own).
+  const navCards = items => list(items).filter(i => i && i.path && !i.archived).map(cardOfItem);
+  // listedCards are the workspaces the Map, the Cards and the Tree list and count, one list for the
+  // three so "All N" is one number: every item of the inventory but the hidden and archived ones, an
+  // item with no card of its own (a review asked of you, no space yet) by a card made from it.
+  const listedCards = items => navCards(list(items).filter(i => i && !i.hidden));
+
+  const REVIEWS_SEC = '~reviews';
+
+  // railGroups are the rail's groups of cards, the Tree's sections in the Tree's order under All
+  // with nothing filtered: the user's groups then Ungrouped, or each epic then No epic and Other;
+  // then the review spaces as one group, in their authors' order. Each: {id, kind ('group', 'epic',
+  // 'loose' or 'reviews'), name, title, key, color, epic, pinned, cards}. With no group of yours the
+  // loose section is the only one of its kind and needs no name (lone: the rail leaves its label out).
+  function railGroups(cs, { by = 'groups', groups = [], dash = null, rank = [], placeOf } = {}) {
+    const { work, reviews } = byScope(cs, 'all');
+    const secs = by === 'epic' ? epicSections(work, dash, new Set(), '', { rank, placeOf }) : sections(work, groups, undefined, '', { placeOf });
+    const lone = by !== 'epic' && !secs.some(s => s.group && s.cards.length);
+    const out = secs.filter(s => s.cards.length).map(s => ({
+      id: s.id, kind: s.epic ? 'epic' : s.group ? 'group' : 'loose', lone: lone && !s.group, name: s.name, title: str(s.title), key: s.epic ? s.epic.key : '',
+      color: s.epic ? '' : str(s.color), epic: s.epic || null, pinned: !!(s.group && s.group.pinned), short: s.group ? str(s.group.short) : '', cards: s.cards,
+    }));
+    const rs = authorSections(reviews, undefined, '', { placeOf }).flatMap(s => s.cards);
+    if (rs.length) out.push({ id: REVIEWS_SEC, kind: 'reviews', name: 'Reviews', title: '', key: '', color: '', epic: null, pinned: false, short: '', cards: rs });
+    return out;
+  }
+
+  // treeOrder is the paths of the Tree's rows under scope, every section unfolded, nothing filtered;
+  // placeOf orders them as the Tree draws them (sort).
+  function treeOrder(cs, { by = 'groups', groups = [], dash = null, rank = [], scope = 'all', placeOf } = {}) {
+    const { work, reviews } = byScope(cs, scope);
+    const secs = by === 'epic' ? epicSections(work, dash, new Set(), '', { rank, placeOf }) : sections(work, groups, undefined, '', { placeOf });
+    return [...secs, ...authorSections(reviews, undefined, '', { placeOf })].flatMap(s => s.cards.map(c => c.path));
+  }
+
+  // ---- the rail's labels
+
+  const numberOf = key => (str(key).match(/(\d+)\s*$/) || [])[1] || '';
+  const isShout = w => /^[A-Z0-9]{2,3}$/.test(w);
+
+  // shortTitle is an epic's or a group's name short enough for a label: what follows its last
+  // colon, without the leading all-capital tags ("Q3 MVP Checkout" reads "Checkout"), in its own
+  // case.
+  function shortTitle(title) {
+    const tail = oneLine(str(title).split(':').pop());
+    const words = tail.split(' ').filter(Boolean);
+    let i = 0;
+    while (i < words.length - 1 && isShout(words[i])) i++;
+    return words.slice(i).join(' ');
+  }
+
+  const LABEL_CHAR = 5.1, LABEL_SLOT = 40, LABEL_PAD = 4;
+  const SHORT_WORDS = { 'No epic': 'No epic', Reviews: 'Reviews', Other: 'Other' };
+
+  // fitWords is as many whole words of text as fit in n characters; a first word too long is cut.
+  function fitWords(text, n) {
+    const words = oneLine(text).split(' ').filter(Boolean);
+    let out = '';
+    for (const w of words) {
+      const next = out ? `${out} ${w}` : w;
+      if (next.length > n) break;
+      out = next;
+    }
+    return out || (words[0] || '').slice(0, Math.max(0, n));
+  }
+
+  // railLabel is the label beside a rail group of count avatars, which grows with the group:
+  // {num, name, word, tip}. An epic shows its number alone (no project prefix) while the group is
+  // one or two avatars tall, then as much of its short name as fits; a group of yours as much of
+  // its name (or the short name you gave it); No epic, Other and Reviews their word. Ungrouped is
+  // never called anything else: where the word does not fit the label is left out, and a lone
+  // section (no group of yours) has none.
+  function railLabel(group, count) {
+    const g = group || {}, n = Math.max(1, +count || 1);
+    const room = Math.floor((n * LABEL_SLOT - LABEL_PAD) / LABEL_CHAR);
+    if (g.kind === 'epic') {
+      const num = numberOf(g.key) || str(g.key), name = shortTitle(g.title);
+      const tip = [g.key, g.title].filter(Boolean).join(' · ');
+      if (n <= 2 || !name) return { num, name: '', word: false, tip };
+      return { num, name: fitWords(name, Math.max(0, room - num.length - 3)), word: false, tip };
+    }
+    if (g.kind === 'group') {
+      const full = str(g.short).trim() || shortTitle(g.name) || str(g.name);
+      return { num: '', name: fitWords(full, room), word: false, tip: str(g.name) };
+    }
+    if (g.lone) return { num: '', name: '', word: true, tip: '' };
+    const full = str(g.name), short = full === UNGROUPED ? '' : SHORT_WORDS[full] || full;
+    const tip = full === UNGROUPED ? `${UNGROUPED}: in no group of yours` : full === 'Other' ? 'Other: workspaces of no ticket' : full === 'No epic' ? 'Tickets in no epic' : full;
+    return { num: '', name: full.length <= room ? full : short.length <= room ? short : fitWords(short, room), word: true, tip };
+  }
+
+  // twoLineLabel is the two-line label over a rail group (the "Two-line" setting): the epic's number
+  // over its short name, at most 11 characters; a word for the rest.
+  function twoLineLabel(group) {
+    const g = group || {};
+    if (g.kind === 'epic') return { num: numberOf(g.key) || str(g.key), name: fitWords(shortTitle(g.title), 11), word: false, tip: [g.key, g.title].filter(Boolean).join(' · ') };
+    if (g.kind === 'group') return { num: '', name: fitWords(str(g.short).trim() || shortTitle(g.name) || str(g.name), 11), word: false, tip: str(g.name) };
+    return { num: '', name: g.lone ? '' : SHORT_WORDS[g.name] || str(g.name), word: true, tip: railLabel(g, 9).tip };
+  }
+
+  // SPINES are the per-epic colours of the Tree's epic heads (the rail's section line is one neutral
+  // for every section, nav.css): an epic's is a neutral grey, so it never reads as a state; a group's
+  // is the colour its user picked for it (shell.css's --grp-*).
+  const SPINES = ['var(--g-5a)', 'var(--g-66)', 'var(--g-6b)', 'var(--g-72)', 'var(--g-77)', 'var(--g-7a)', 'var(--g-7e)', 'var(--g-8a)'];
+  const GROUP_SPINES = { grey: 'var(--grp-grey)', blue: 'var(--grp-blue)', red: 'var(--grp-red)', yellow: 'var(--grp-yellow)', green: 'var(--grp-green)', pink: 'var(--grp-pink)', purple: 'var(--grp-purple)', cyan: 'var(--grp-cyan)' };
+  function spineColor(group) {
+    const g = group || {};
+    if (g.kind === 'group') return GROUP_SPINES[g.color] || SPINES[0];
+    if (g.kind !== 'epic') return '';
+    let h = 0;
+    for (const ch of str(g.key)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return SPINES[h % SPINES.length];
+  }
+
+  // MAP is the map's geometry in px: a tile, the gap between tiles, an area's padding inside its
+  // border, its borders (the left one is the group's colour bar) and the tiles a row of a new area.
+  const MAP = Object.freeze({ tileW: 190, tileH: 108, gap: 20, padX: 20, padTop: 24, padBottom: 20, borderL: 3, borderR: 1, borderY: 1, perRow: 3 });
+  const mapFrameW = MAP.borderL + MAP.borderR + 2 * MAP.padX;
+
+  // mapPerRow is how many tiles a row of an area w px wide holds, as its wrapping tiles lay out.
+  const mapPerRow = w => Math.max(1, Math.floor((w - mapFrameW + MAP.gap) / (MAP.tileW + MAP.gap)));
+
+  // mapAreaSize is the outer size of an area holding n tiles: MAP.perRow a row, or as many as fit a
+  // width w the user gave it, every row inside its border. perRow is the tiles a row then holds.
+  function mapAreaSize(n, w = 0) {
+    const per = w ? mapPerRow(w) : MAP.perRow, count = Math.max(0, +n || 0);
+    const cols = Math.max(1, Math.min(count, per)), rows = Math.max(1, Math.ceil(count / per));
+    const fit = mapFrameW + cols * MAP.tileW + (cols - 1) * MAP.gap;
+    return { w: Math.max(fit, w ? Math.round(w) : 0), h: 2 * MAP.borderY + MAP.padTop + MAP.padBottom + rows * MAP.tileH + (rows - 1) * MAP.gap, perRow: per };
+  }
+
+  // mapLayout gives each area ({id, n}) its rect on the map: the one kept (kept: id → {x, y, w, h}),
+  // grown to hold its tiles, else the next place of a flow of `columns` columns (two at least), each
+  // area as wide as MAP.perRow tiles, but for the biggest of those laid out, which spreads over the
+  // columns no other area takes, so a wide window shows wide rows rather than an empty right side.
+  // Given the canvas's width, a column is as wide as its widest area, the columns after the biggest
+  // area's go to the right edge and it takes the room between, in whole tiles: a busy Ungrouped
+  // fills the window beside a one-tile Parked. Where those columns would run past the canvas's right
+  // edge, the smaller areas take a tile fewer a row, down to one, so every area still shows beside
+  // the biggest; if even that runs past, it lays out in one column fewer, the smaller areas then
+  // under the biggest.
+  function mapLayout(areas, { kept = {}, columns = 2, pad = 20, colGap = 30, width = 0 } = {}) {
+    const over = rects => rects.some(r => !kept[r.id] && r.rect.x + r.rect.w > width - pad);
+    let out = null;
+    for (let cols = Math.max(2, Math.floor(columns) || 2); cols >= 1; cols--) {
+      for (let cap = MAP.perRow; cap >= (cols > 1 ? 1 : MAP.perRow); cap--) {
+        out = flowLayout(areas, { kept, cols, cap, pad, colGap, width });
+        if (!width || !over(out)) return out;
+      }
+    }
+    return out;
+  }
+
+  // flowLayout is mapLayout's flow in cols columns, the areas but the biggest cap tiles a row at most.
+  function flowLayout(areas, { kept, cols, cap, pad, colGap, width }) {
+    const colW = mapAreaSize(MAP.perRow).w;
+    const flowing = list(areas).filter(a => !kept[a.id]);
+    const spare = Math.max(0, cols - flowing.length);
+    const big = spare || width ? flowing.reduce((b, a) => (a.n > (b ? b.n : MAP.perRow) ? a : b), null) : null;
+    const height = Array(cols).fill(0);
+    const placed = list(areas).map(a => {
+      const n = Math.max(0, +a.n || 0), k = kept[a.id];
+      if (k) {
+        const fit = mapAreaSize(n, +k.w || 0);
+        return { a, kept: { x: +k.x || 0, y: +k.y || 0, w: fit.w, h: Math.max(+k.h || 0, fit.h) } };
+      }
+      let span = 1;
+      if (a === big) while (span <= spare && mapPerRow(span * (colW + colGap) - colGap) < n) span++;
+      const per = Math.min(Math.max(n, 1), mapPerRow(span * (colW + colGap) - colGap));
+      const fit = a === big ? MAP.perRow : Math.min(Math.max(n, 1), cap);
+      const size = span > 1 ? mapAreaSize(n, mapFrameW + per * MAP.tileW + (per - 1) * MAP.gap) : fit < MAP.perRow ? mapAreaSize(n, mapFrameW + fit * MAP.tileW + (fit - 1) * MAP.gap) : mapAreaSize(n);
+      let c = 0, best = Infinity;
+      for (let i = 0; i + span <= cols; i++) { const top = Math.max(...height.slice(i, i + span)); if (top < best) { best = top; c = i; } }
+      for (let i = c; i < c + span; i++) height[i] = best + size.h + colGap;
+      return { a, n, c, span, y: best, size };
+    });
+    const at = Array.from({ length: cols }, (_, i) => pad + i * (colW + colGap));
+    const b = width && big ? placed.find(p => p.a === big) : null;
+    if (b) {
+      const colWidth = Array(cols).fill(0);
+      for (const p of placed) if (!p.kept && p !== b) colWidth[p.c] = Math.max(colWidth[p.c], p.size.w);
+      for (let i = 0; i < b.c; i++) at[i + 1] = at[i] + (colWidth[i] ? colWidth[i] + colGap : 0);
+      let right = Math.max(0, width - pad);
+      for (let i = cols - 1; i >= b.c + b.span; i--) if (colWidth[i]) right -= colWidth[i] + colGap;
+      const room = Math.max(b.size.w, right - at[b.c]), per = Math.min(Math.max(b.n, 1), mapPerRow(room));
+      const was = b.size.h;
+      b.size = mapAreaSize(b.n, mapFrameW + per * MAP.tileW + (per - 1) * MAP.gap);
+      for (const p of placed) if (!p.kept && p.y > b.y && p.c >= b.c && p.c < b.c + b.span) p.y -= was - b.size.h; // what was under it moves up the rows it lost
+      for (let i = b.c + 1; i < b.c + b.span; i++) at[i] = at[b.c];
+      let x = at[b.c] + Math.max(b.size.w, ...colWidth.slice(b.c, b.c + b.span)) + colGap;
+      for (let i = b.c + b.span; i < cols; i++) { at[i] = x; if (colWidth[i]) x += colWidth[i] + colGap; }
+    }
+    return placed.map(p => ({ id: p.a.id, rect: p.kept || { x: at[p.c], y: pad + p.y, w: p.size.w, h: p.size.h } }));
+  }
+
+  // mapTileCenter is where tile i of an area at rect sits (its centre), for the minimap's dots.
+  function mapTileCenter(rect, i) {
+    const per = mapPerRow(rect.w), col = i % per, row = Math.floor(i / per);
+    return { x: rect.x + MAP.borderL + MAP.padX + col * (MAP.tileW + MAP.gap) + MAP.tileW / 2, y: rect.y + MAP.borderY + MAP.padTop + row * (MAP.tileH + MAP.gap) + MAP.tileH / 2 };
+  }
+
+  // mapFits says whether everything on the map (bounds b, world units) shows in a w × h canvas at
+  // view {x, y, z}: then the minimap has nothing to add.
+  const mapFits = (b, view, w, h) => !!b && b.x * view.z + view.x >= 0 && b.y * view.z + view.y >= 0
+    && (b.x + b.w) * view.z + view.x <= w && (b.y + b.h) * view.z + view.y <= h;
+
+  // stageBar is a ticket's stage as the map's tile draws it: a segment a step, done, cur or todo,
+  // and the words for its tooltip; null without two steps or more to draw.
+  function stageBar(stage) {
+    const steps = list(stage && stage.steps);
+    if (steps.length < 2) return null;
+    const at = steps.findIndex(s => s && s.cur), done = steps.every(s => s && s.done);
+    const cur = at >= 0 ? steps[at] : null;
+    return {
+      segs: steps.map(s => (s && s.cur ? 'cur' : s && s.done ? 'done' : 'todo')),
+      tip: done ? `Done: all ${steps.length} steps` : cur ? `${str(cur.label)}: step ${at + 1} of ${steps.length}` : `${steps.length} steps`,
+    };
+  }
+
+  // nextLine is a card's Next text when it adds to the words the card already shows (its state, its
+  // step, its lane, its stage): '' for "Next Done" under Done or "Reply to the session" beside Reply.
+  const plainWords = t => str(t).toLowerCase().replace(/^next:?\s*/, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  function nextLine(next, shown) {
+    const n = plainWords(next);
+    if (!n) return '';
+    const said = list(shown).map(plainWords).filter(Boolean);
+    return said.some(w => n === w || n.startsWith(w + ' ') || w.startsWith(n + ' ')) ? '' : str(next).trim();
+  }
+
+  return { MAP_CHIPS, mapChipOf, keepsMap, mapChips, WORDS, REVIEWS_CHIP, treeChips, chipCounts, chipId, KINDS, cardOfItem, navCards, listedCards, railGroups, treeOrder, REVIEWS_SEC, UNGROUPED, numberOf, shortTitle, railLabel, twoLineLabel, spineColor, SPINES, SCOPES, SCOPE_DEFAULT, laneName, askOf, cards, sort, match, summary, sections, epicSections, rankAfterMove,
+    scopeOf, byScope, scopeCounts, reviewAuthor, authorSections, NO_EPIC, OTHER, NO_AUTHOR, MAP, mapPerRow, mapAreaSize, mapLayout, mapTileCenter, mapFits, stageBar, nextLine };
 })();
 
 if (typeof module !== 'undefined') module.exports = overviewutil;

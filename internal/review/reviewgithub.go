@@ -213,6 +213,7 @@ func (rv *Reviews) handleGitHubPost(w http.ResponseWriter, r *http.Request) {
 		res := postReview(ctx, p, plan, ask)
 		if res.OK {
 			rv.markPosted(ws, plan.drafts, res.ReviewURL)
+			rv.recordPublish(ws, plan, ask.Event, res.ReviewURL)
 		}
 		out.Results[i] = res
 	}

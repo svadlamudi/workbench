@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,29 +103,27 @@ func GitRepoChanges(dir, base string) *repoChanges {
 		return nil
 	}
 	rc := &repoChanges{Base: label, Commit: commit, Files: map[string]*FileDiff{}}
+	index := CopyIndex(dir)
+	defer index.Remove()
 
-	// Changed and deleted files; a rename is both, as --no-renames lists it
+	// Changed and deleted files, and their line runs, from one diff: its raw part lists them (a rename
+	// is both, as --no-renames lists it), its -U0 patch has the runs. One walk of the tree, where a
+	// --name-status diff and a patch took two.
 	var deleted []string
-	if out, err := GitOutput(dir, "diff", "--name-status", "-z", "--no-renames", commit); err == nil {
-		fields := strings.Split(string(out), "\x00")
-		for i := 0; i+1 < len(fields); i += 2 {
-			rel := filepath.FromSlash(fields[i+1])
-			switch fields[i] {
+	if out, err := gitOutputEnv(dir, index.Env, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "-p", "-z", "-U0", commit); err == nil {
+		raw, patch := splitRawPatch(string(out))
+		for _, e := range raw {
+			switch e.status {
 			case "A":
-				rc.Files[rel] = &FileDiff{Status: "A", Changes: []LineChange{}}
+				rc.Files[e.rel] = &FileDiff{Status: "A", Changes: []LineChange{}}
 			case "M", "T":
-				rc.Files[rel] = &FileDiff{Status: "M", Changes: []LineChange{}}
+				rc.Files[e.rel] = &FileDiff{Status: "M", Changes: []LineChange{}}
 			case "D":
-				deleted = append(deleted, rel)
+				deleted = append(deleted, e.rel)
 			}
 		}
-	}
-
-	// Line runs, from one patch for the whole repo
-	if len(rc.Files) > 0 {
-		out, err := GitOutput(dir, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", commit)
-		if err == nil && len(out) <= maxDiffSize {
-			for path, changes := range parsePatch(string(out)) {
+		if len(rc.Files) > 0 && len(patch) <= maxDiffSize {
+			for path, changes := range parsePatch(patch) {
 				if d, ok := rc.Files[filepath.FromSlash(path)]; ok {
 					d.Changes = changes
 				}
@@ -133,7 +132,7 @@ func GitRepoChanges(dir, base string) *repoChanges {
 	}
 
 	// Untracked files are entirely new
-	if out, err := GitOutput(dir, "ls-files", "-o", "--exclude-standard", "-z"); err == nil {
+	if out, err := gitOutputEnv(dir, index.Env, "ls-files", "-o", "--exclude-standard", "-z"); err == nil {
 		for _, f := range strings.Split(string(out), "\x00") {
 			if f == "" || strings.HasSuffix(f, "/") { // a trailing slash is a nested repo
 				continue
@@ -154,6 +153,28 @@ func GitRepoChanges(dir, base string) *repoChanges {
 		}
 	}
 	return rc
+}
+
+// rawEntry is one file of a diff's raw part: its status letter and its path, relative to the repo.
+type rawEntry struct{ status, rel string }
+
+// splitRawPatch splits the output of diff --raw -p -z into its raw part's files and its patch. Each
+// raw file is ":<modes> <shas> <status>" and its path, each ending in a NUL; an empty field (two NULs:
+// no path is empty) ends the raw part, and the patch follows as -p writes it without -z.
+func splitRawPatch(out string) (raw []rawEntry, patch string) {
+	head := out
+	if i := strings.Index(out, "\x00\x00"); i >= 0 {
+		head, patch = out[:i+1], out[i+2:]
+	}
+	fields := strings.Split(head, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		meta := fields[i]
+		if !strings.HasPrefix(meta, ":") {
+			break
+		}
+		raw = append(raw, rawEntry{status: meta[strings.LastIndexByte(meta, ' ')+1:], rel: filepath.FromSlash(fields[i+1])})
+	}
+	return raw, patch
 }
 
 // GitBase returns the commit to diff against: where HEAD forked from base if this repo has it,
@@ -245,7 +266,66 @@ func GitBranches(dir string) []string {
 // GitOutput runs git in dir, its hooks off (GitNoHooks); pathspecs are literal, so file names like
 // "[id].tsx" match exactly.
 func GitOutput(dir string, args ...string) ([]byte, error) {
-	return exec.Command("git", append([]string{"-c", GitNoHooks, "--literal-pathspecs", "-C", dir}, args...)...).Output()
+	return gitOutputEnv(dir, nil, args...)
+}
+
+// gitOutputEnv is GitOutput with env added to the server's environment.
+func gitOutputEnv(dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", append([]string{"-c", GitNoHooks, "--literal-pathspecs", "-C", dir}, args...)...)
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	return cmd.Output()
+}
+
+// IndexCopy is a private copy of a repo's index for the git commands that diff against the work
+// tree. Such a diff refreshes the index it reads under its index.lock, optional locks off or not,
+// so on the repo's own index it could make the user's git fail; the copy takes the refresh instead.
+// Env has git read the copy; nil, when there is none, has git read the repo's own index.
+type IndexCopy struct {
+	Env  []string
+	path string
+}
+
+// CopyIndex copies the index of the repo at dir, a linked worktree's own in one. The copy keeps the
+// index's modification time, which git compares the files' with to tell a file edited in the same
+// instant the index was written, whose size and time alone say nothing.
+func CopyIndex(dir string) *IndexCopy {
+	out, err := GitOutput(dir, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return &IndexCopy{}
+	}
+	src := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(src) {
+		src = filepath.Join(dir, src)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return &IndexCopy{}
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return &IndexCopy{}
+	}
+	f, err := os.CreateTemp("", "workbench-index-")
+	if err != nil {
+		return &IndexCopy{}
+	}
+	c := &IndexCopy{Env: []string{"GIT_INDEX_FILE=" + f.Name(), "GIT_OPTIONAL_LOCKS=0"}, path: f.Name()}
+	_, copyErr := io.Copy(f, in)
+	if closeErr := f.Close(); copyErr != nil || closeErr != nil || os.Chtimes(c.path, fi.ModTime(), fi.ModTime()) != nil {
+		c.Remove()
+		return &IndexCopy{}
+	}
+	return c
+}
+
+// Remove deletes the copy.
+func (c *IndexCopy) Remove() {
+	if c.path != "" {
+		_ = os.Remove(c.path)
+	}
 }
 
 // parsePatch splits a multi-file -U0 patch into line runs per new path. Splitting takes the newline

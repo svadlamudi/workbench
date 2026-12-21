@@ -50,8 +50,39 @@ func registerTerminals(s *serverpkg.Server, mux *http.ServeMux) {
 	tm := NewTerminals(s)
 	tm.Routes(mux)
 	tm.superviseRemoteControl(mux)
+	// the first Ready writes the tmux config and the sweep may forget picks: a stop waits for both, so
+	// that nothing writes into the cache or the picks after the server stopped
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		if tm.Ready() != nil {
+			return
+		}
+		// the picks' folder and the tickets dir are read from a view of the config taken under the
+		// server's lock, which the Settings page writes under: the tickets dir's lookup may run the
+		// ticket plugin's `ticket config`, so not under the lock itself
+		s.Mu.Lock()
+		view := s.Cfg.TicketsDirView()
+		s.Mu.Unlock()
+		known := ledgerConversations(view.EffectiveTicketsDir())
+		if gone := tm.sweepPicksIn(pickDirOf(view), time.Now(), func(id string) bool { return known[id] }); len(gone) > 0 {
+			slog.Info("forgot the permission modes of old conversations", "count", len(gone))
+		}
+	}()
+	startupSweeps.Store(s, swept)
+	s.OnStop(func(deadline time.Time) {
+		select {
+		case <-swept:
+		case <-time.After(time.Until(deadline)):
+		}
+		startupSweeps.Delete(s)
+	})
 	sessionTaggers.Store(s, tm.setClaudeSession)
 }
+
+// startupSweeps holds, for each server whose terminal routes are registered, the channel closed once
+// the startup's first Ready and sweep of old permission picks have ended: they read the config.
+var startupSweeps sync.Map // *server -> chan struct{}
 
 // sessionTaggers holds terminals.setClaudeSession of each server whose terminal routes are
 // registered, for claudeSessionTaggerFor.
@@ -118,9 +149,10 @@ type Terminals struct {
 	Host   string            `json:"-"` // tmux titles a pane with the host name until its program sets one
 	SrcDir string            `json:"-"` // clones_dir, the main clones, a root of resume-claude (resumeRoots); "" for none
 
-	once sync.Once
-	err  error      // why tmux cannot be used, from ready
-	Mu   sync.Mutex `json:"-"` // held while picking a session name and creating the session
+	once  sync.Once
+	err   error      // why tmux cannot be used, from ready
+	picks modePicks  // the permission modes conversations were explicitly started with
+	Mu    sync.Mutex `json:"-"` // held while picking a session name and creating the session
 }
 
 func NewTerminals(s *serverpkg.Server) *Terminals {
@@ -180,6 +212,8 @@ func (tm *Terminals) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions", tm.handle(tm.handleKill))
 	mux.HandleFunc("POST /api/sessions/ticket", tm.handle(tm.handleTicket))
 	mux.HandleFunc("POST /api/sessions/resume", tm.handle(tm.handleResume))
+	mux.HandleFunc("POST /api/sessions/relaunch", tm.handle(tm.handleRelaunch))
+	mux.HandleFunc("GET /api/sessions/launch", tm.handle(tm.handleLaunch))
 	mux.HandleFunc("POST /api/sessions/resume-claude", tm.handle(tm.handleResumeClaude))
 	mux.HandleFunc("POST /api/sessions/clear", tm.handle(tm.handleClear))
 	mux.HandleFunc("POST /api/sessions/paste", tm.handle(tm.handlePaste))
@@ -298,7 +332,7 @@ func (tm *Terminals) StartClaude(root, prompt string, cols, rows int) (string, e
 		return "", err
 	}
 	id := textx.NewUUID()
-	argv := WithArgs(adhocArgv(keys.SessionClaude, name, id, tm.Shell, tm.Claude, tm.Codex), PromptArgs(prompt)...)
+	argv := WithArgs(adhocArgv(keys.SessionClaude, name, id, tm.startMode(""), tm.Shell, tm.Claude, tm.Codex), PromptArgs(prompt)...)
 	n := NewSessionCmd{Name: name, Dir: root, Cols: cols, Rows: rows, Env: AgentEnv, Argv: argv,
 		Tags: SessionTags(root, ticket, keys.SessionClaude, AdhocRole, id, nil), KeepDead: true}
 	if err := tm.Tmux.NewSession(n); err != nil {

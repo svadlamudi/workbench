@@ -3,21 +3,21 @@
 
 /* session tabs, after the bottom panel's own tabs: they scroll sideways (the wheel too) under a
    hidden scrollbar, as the editor and workspace tabs do, and the + after them stays in reach */
-#bTermTabs { align-self: center; align-items: center; gap: 2px; height: 26px; min-width: 34px; }
+#bTermTabs { align-self: center; align-items: center; gap: 2px; height: var(--h-row-lg, 26px); min-width: 34px; }
 #bTermTabs.no-workspace { display: none; }
 .term-tabs { display: flex; align-items: center; gap: 2px; height: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .term-tabs::-webkit-scrollbar { display: none; }
-.term-tab { display: flex; align-items: center; gap: 6px; height: 24px; max-width: 240px; padding: 0 4px 0 8px; border-radius: 5px; color: var(--text-dim); white-space: nowrap; flex: none; }
+.term-tab { display: flex; align-items: center; gap: 6px; height: var(--h-ctl, 24px); max-width: 240px; padding: 0 4px 0 8px; border-radius: 5px; color: var(--text-dim); white-space: nowrap; flex: none; }
 .term-tab:hover { background: var(--hover); color: var(--text); }
 .term-tab.active { background: var(--active-bg); color: var(--text-strong); }
 .term-tab-label { overflow: hidden; text-overflow: ellipsis; }
-.term-tab.bell .term-tab-label { color: var(--warn); }
-.term-tab.bell .cb-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 40%, transparent); }
+.term-tab.bell .term-tab-label { color: var(--you); }
+.term-tab.bell .cb-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--you) 40%, transparent); }
 .term-tab.offline .term-tab-label { opacity: .5; }
 .term-tab-x { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 3px; color: var(--text-dim); visibility: hidden; flex: none; }
 .term-tab:hover .term-tab-x, .term-tab.active .term-tab-x { visibility: visible; }
 .term-tab-x:hover { background: var(--border); color: var(--text); }
-.term-add { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); font-size: 16px; line-height: 1; flex: none; }
+.term-add { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--text-dim); font-size: var(--fs-2xl, 16px); line-height: 1; flex: none; }
 .term-add:hover { background: var(--hover); color: var(--text); }
 
 /* one host per workspace, one view per session; FitAddon measures the view and subtracts the
@@ -25,7 +25,7 @@
 .term-host, .term-view { position: absolute; inset: 0; }
 .term-view .xterm { height: 100%; padding: 4px 0 0 10px; }
 .term-view .xterm .xterm-viewport { background-color: var(--term-bg); } /* xterm.css paints the padding black */
-.term-msg { position: absolute; top: 8px; right: 14px; z-index: 6; padding: 3px 10px; border-radius: 4px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); color: var(--text); font-size: 12px; pointer-events: none; animation: term-msg-in .15s .4s both; }
+.term-msg { position: absolute; top: 8px; right: 14px; z-index: 6; padding: 3px 10px; border-radius: 4px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); color: var(--text); font-size: var(--fs-sm, 12px); pointer-events: none; animation: term-msg-in var(--motion-fast) var(--motion-ease) .4s both; }
 @keyframes term-msg-in { from { opacity: 0; } } /* quick connects never show it */
 .term-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; color: var(--text-dim); text-align: center; }
 .term-empty b { color: var(--text); font-weight: 500; }
@@ -33,15 +33,38 @@
 
 /* Closing a tab (askClose) and ending sessions (askEnd) */
 .modal.term-close, .modal.term-end { width: min(480px, calc(100vw - 32px)); }
-.term-close .form .tc-check, .term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+.term-close .form .tc-check, .term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: var(--fs-base, 13px); cursor: pointer; }
 .term-close .form .tc-check input, .term-end .form .tc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
-.tc-note { display: block; color: var(--text-dimmer); font-size: 12px; }
-.tc-state { color: var(--text-dim); font-size: 12px; margin-left: 8px; }
+.tc-note { display: block; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }
+.tc-state { color: var(--text-dim); font-size: var(--fs-sm, 12px); margin-left: 8px; }
 .tc-state.tc-warn { color: var(--warn); }
 .tc-list { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
-.tc-sel { font-size: 12px; color: var(--text-dimmer); }
-.tc-sel button { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; font-size: 12px; }
+.tc-sel { font-size: var(--fs-sm, 12px); color: var(--text-dimmer); }
+.tc-sel button { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; font-size: var(--fs-sm, 12px); }
 .term-end .err, .term-close .err { white-space: pre-line; }
-.term-end .btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
-.term-end .btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+.term-end .btn.danger { background: transparent; border-color: color-mix(in srgb, var(--fail) 55%, transparent); color: var(--fail-text); }
+.term-end .btn.danger:hover { background: color-mix(in srgb, var(--overlay) 8%, transparent); border-color: var(--fail); }
 .term-end .btn.danger:disabled { opacity: .5; }
+
+
+/* In a slot's head the session tabs are not the slot's tabs (Agent | Terminals): a hairline parts
+   the two, the slot's tabs keep their width (the sessions scroll), and only the pane tab is boxed.
+   The session shown is its white text alone (no fill, ring or underline; look.css keeps one selected
+   style without edge bars, hence the !important), the others dim with a fill on hover only. No
+   weight change: the tabs would shift on every switch. An agent's session carries the agent's icon. */
+.pane-head .pane-tabs:has(~ #rpTermTabs:not(.hidden)) { flex: none; }
+.pane-head #rpTermTabs { position: relative; margin-left: 8px; padding-left: 9px; }
+.pane-head #rpTermTabs::before { content: ""; position: absolute; left: 0; top: 50%; width: 1px; height: 14px; margin-top: -7px; background: var(--border); }
+.pane-head #bTermTabs .term-tab { padding: 0 2px 0 6px; }
+.pane-head :is(#bTermTabs, #rpTermTabs) .term-tab.active { background: none !important; box-shadow: none !important; color: var(--text-strong) !important; }
+.term-tab-ic { flex: none; color: var(--text-dim); }
+.term-tab-rename { width: 14ch; height: var(--h-pill, 20px); padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--bg); color: var(--text); font: inherit; outline: none; }
+.term-add.term-more { margin-left: -2px; }
+.term-stopped { display: inline-flex; align-items: center; gap: 6px; color: var(--fail); font-weight: 500; }
+.term-stopped b { color: inherit; }
+.term-empty-sub { display: block; margin-top: 6px; max-width: 52ch; color: var(--text-dim); }
+.term-starting { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+.term-starting .ld-spin { margin: 0; }
+
+/* a session on its way (Z7-16): its tab shows at once with a starting dot, and takes no click until it is made */
+.term-tab.opening { cursor: progress; color: inherit; }

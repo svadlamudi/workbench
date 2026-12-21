@@ -16,7 +16,7 @@
 //   section    where it lists in the All scope: 'Commands' (default) or 'Places'; every command
 //              lists in the > scope, the Places ones in ~ too
 //   icon       one of ICONS' names
-//   keys       optional: the shortcut that does the same elsewhere, as actionutil.kbdLabel takes it
+//   keys       optional: the shortcut that does the same elsewhere, as wbutil.keyLabel takes it
 //              ('Mod+Shift+F', 'Alt+F12', 'T'; a chord as 'Mod+K Mod+C'): shown, never bound
 //   when       optional ctx => bool: whether it applies now, asked on every render
 //   here       optional ctx => bool: it is where the palette was opened (left out of Recent)
@@ -24,6 +24,8 @@
 //              'today', 'queue', 'panel', 'workspace'), which lift it by context there
 //   suggest    optional: the origins whose empty state suggests it, a list or {origin: priority}
 //              (lower first; the default 50, the built-in ones 80 and up)
+//   recent     optional false: never kept among the recents nor lifted by them, as a write is not
+//              (a layout reset: Reset Pane Sizes, Reset Pane Layout)
 //   effect     'read' (default), 'dialog' (opens the app's own dialog, which asks; its title ends in
 //              "…") or 'write' (writes at once, as its button does)
 //   writes     with 'write': what it writes, ['ledger', 'Jira', 'GitHub', 'terminal'], its mark
@@ -51,7 +53,7 @@
 //                 row only while nothing that matches is listed; in its own scope they are what was
 //                 asked for, not "nothing found"
 //   empty         optional ctx => rows or {name, title, rows} or a list of them: its sections of the
-//                 empty state, by name: 'Recent', 'This ticket', 'Waiting for you', 'Suggested'
+//                 empty state, by name: 'Recent', 'This ticket', 'Needs you', 'Suggested'
 //   kinds, recall the recents' kinds it makes rows of again: recall(recent, ctx) answers the row,
 //                 null when its thing is gone (the recent is dropped), undefined when not known yet
 //   loading       optional: its loading row's words ('Searching Jira…')
@@ -79,6 +81,7 @@
   const U = paletteutil;
   const MAC = CB.actions && typeof CB.actions.isMac === 'boolean' ? CB.actions.isMac : /Mac|iPhone|iPad/.test(navigator.platform || '') || /Mac OS X/.test(navigator.userAgent || '');
   const EFFECTS = ['read', 'dialog', 'write'];
+  const ROOMY_MQ = '(min-width: 1800px) and (min-height: 1000px)'; // palette.css's large screen
   const ORIGINS = ['editor', 'terminal', 'board', 'today', 'queue', 'panel', 'workspace'];
   const STORE_KEY = 'palette.recent';
   const LIVE_WAIT = 400;   // ms after typing stops before the live region says what was found
@@ -91,9 +94,8 @@
   const list = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
   const text = (v, ctx) => (typeof v === 'function' ? String(safe(() => v(ctx), '') ?? '') : v == null ? '' : String(v));
   const isPromise = v => !!v && typeof v.then === 'function';
-  const kbdOne = spec => (typeof actionutil !== 'undefined' ? actionutil.kbdLabel(spec, MAC) : String(spec).replace(/Mod\+/g, MAC ? '⌘' : 'Ctrl+'));
-  // keyText shows a key spec: alternatives by ' / ', a chord's keys by a space
-  const keyText = spec => String(spec || '').split(' / ').map(alt => alt.split(' ').map(kbdOne).join(' ')).join(' / ');
+  // keyText shows a key spec the one way shortcuts are written (wbutil.keyLabel)
+  const keyText = spec => wbutil.keyLabel(spec, MAC);
   const recentStore = {
     get: () => { const v = typeof store !== 'undefined' ? store.get(STORE_KEY, []) : []; return Array.isArray(v) ? v : []; },
     set: v => { if (typeof store !== 'undefined') store.set(STORE_KEY, v); },
@@ -104,6 +106,7 @@
   const ICONS = {
     command: svg('<path d="M4.5 6l3 2.5-3 2.5M8.5 11.5h3"/><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/>'),
     search: svg('<circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4l3.6 3.6"/>'),
+    you: '<span class="st" data-st="you"></span>', // the app's own needs-you dot (shell.css)
     home: svg('<path d="M2.5 7.5L8 3l5.5 4.5V13.5h-11z"/><path d="M6.5 13.5V10h3v3.5"/>'),
     view: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13M6 6v7.5"/>'),
     board: svg('<rect x="1.5" y="2.5" width="3.6" height="11" rx="1"/><rect x="6.2" y="2.5" width="3.6" height="7" rx="1"/><rect x="10.9" y="2.5" width="3.6" height="9" rx="1"/>'),
@@ -137,7 +140,8 @@
     error: svg('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5M8 10.8v.1"/>'),
     more: svg('<circle cx="4" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12" cy="8" r=".6"/>'),
   };
-  const iconOf = row => ICONS[row.icon] || ICONS[{ command: 'command', scope: 'scope', more: 'more', error: 'error' }[row.kind]] || '';
+  // a file's row wears the tree's icon of its type (app.js's fileIcon), so a file looks the same in both
+  const iconOf = row => (row.fileName && typeof fileIcon === 'function' && fileIcon(row.fileName)) || ICONS[row.icon] || ICONS[{ command: 'command', scope: 'scope', more: 'more', error: 'error' }[row.kind]] || '';
 
   // ---- the registry
 
@@ -170,9 +174,11 @@
       section: cmd.section || 'Commands', icon: cmd.icon || 'command', keys: text(cmd.keys, ctx), effect, verb: cmd.verb,
       context: Array.isArray(cmd.origins) && ctx && cmd.origins.includes(ctx.origin) ? 150 : 0,
       here: typeof cmd.here === 'function' ? !!safe(() => cmd.here(ctx), false) : false,
-      recent: effect === 'write' ? null : { kind: 'command', ref: cmd.id },
+      recent: effect === 'write' || cmd.recent === false ? null : { kind: 'command', ref: cmd.id },
     };
     if (effect === 'write') row.writes = list(cmd.writes);
+    const off = typeof cmd.off === 'function' ? String(safe(() => cmd.off(ctx), '') || '') : '';
+    if (off) row.off = off; // why it cannot run here: listed greyed with the reason, never hidden
     if (cmd.arg) row.arg = cmd.arg;
     if (typeof cmd.choices === 'function') row.choices = c => cmd.choices(c);
     if (typeof cmd.actions === 'function') row.actions = c => cmd.actions(c);
@@ -198,6 +204,7 @@
     active: -1,
     moved: false,   // a row was moved to, by a key or the pointer, since the query last changed
     touched: false, // something was typed or moved to since the palette opened
+    opening: false, // the draw at open is under way: it only changes
     times: { open: 0, key: 0 },
   };
   const asks = new Map(); // provider id → {key, done, rows, ctrl, timer}
@@ -213,13 +220,13 @@
     const E = CB.editor;
     const inEditor = !!(E && typeof E.keyScope === 'function' && a && E.keyScope(a));
     const inTerm = !!(a && a.closest && a.closest('#rpTerm, .bterm'));
-    const inPanel = !!(a && a.closest && a.closest('#rpanel, #rstrip'));
+    const inPanel = !!(a && a.closest && a.closest('#rpanel, #rstrip, #bpanel, #toolstrip'));
     const dash = !!(CB.dash && typeof CB.dash.visible === 'function' && CB.dash.visible());
     const view = dash && typeof CB.dash.view === 'function' ? CB.dash.view() || '' : '';
     const o = ORIGINS.includes(origin) ? origin : inEditor ? 'editor' : inTerm ? 'terminal' : inPanel ? 'panel' : dash ? (view || 'board') : 'workspace';
     const call = (obj, fn, d) => (obj && typeof obj[fn] === 'function' ? safe(() => obj[fn](), d) : d);
     return {
-      origin: o, mac: MAC,
+      origin: o, mac: MAC, roomy: roomy(),
       editor: inEditor && typeof E.focused === 'function' ? E.focused() : null,
       terminal: call(CB.term, 'shown', null),
       place: call(CB.rp, 'place', ''),
@@ -234,6 +241,7 @@
 
   let back, root, input, chip, says, listEl, foot, live, desc, closeBtn;
   const rowEls = new Map(); // row id → {el, html}, the rows shown
+  const groupEls = new Map(); // section key → its group element, kept so its rows move as you type
   const freeIds = [];       // the element ids of rows no longer shown, which new rows take again
   let idCount = 0, liveTimer = 0, lastPointer = '';
   const takeId = () => freeIds.pop() || 'palR' + idCount++;
@@ -248,8 +256,8 @@
     root.setAttribute('aria-label', 'Command palette');
     root.setAttribute('data-own-keys', '');
     root.innerHTML = `<div class="pal-head">${ICONS.search}<span class="pal-chip hidden" aria-hidden="true"></span>`
-      + '<input class="pal-q" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" aria-describedby="palDesc" spellcheck="false" autocomplete="off" autocapitalize="off">'
-      + `<kbd class="pal-kbd" aria-hidden="true">${esc(keyText('Mod+K'))}</kbd><button type="button" class="pal-x" aria-label="Close">${svg('<path d="M4 4l8 8M12 4l-8 8"/>')}</button></div>`
+      + '<input class="pal-q" role="combobox" aria-label="Search and run anything" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" aria-describedby="palDesc" spellcheck="false" autocomplete="off" autocapitalize="off">'
+      + `<button type="button" class="pal-x" aria-label="Close">${svg('<path d="M4 4l8 8M12 4l-8 8"/>')}</button></div>`
       + '<div class="pal-says hidden" id="palSays"></div>'
       + '<div class="pal-list" id="palList" role="listbox" aria-label="Results"></div>'
       + '<div class="pal-foot" aria-hidden="true"><div class="pal-keys"></div><div class="pal-scopes"></div></div>'
@@ -258,6 +266,7 @@
     chip = root.querySelector('.pal-chip');
     says = root.querySelector('.pal-says');
     listEl = root.querySelector('.pal-list');
+    listEl.setAttribute('data-mo', ''); // drawn at open without the helper; later draws move its sections
     foot = root.querySelector('.pal-foot');
     live = root.querySelector('[role="status"]');
     desc = root.querySelector('#palDesc');
@@ -275,7 +284,7 @@
       if (at === lastPointer) return; // a row that came under a still pointer does not take over
       lastPointer = at;
       const el = e.target.closest('.pal-row'), r = el && st.flat[+el.dataset.i];
-      if (r && r.kind !== 'message' && r.kind !== 'loading') { st.moved = true; setActive(+el.dataset.i, { scroll: false }); }
+      if (r && r.kind !== 'message' && r.kind !== 'loading' && !r.stale) { st.moved = true; setActive(+el.dataset.i, { scroll: false }); }
     });
     listEl.addEventListener('click', e => {
       const el = e.target.closest('.pal-row');
@@ -298,6 +307,9 @@
   }
 
   // fitViewport keeps the sheet above an on-screen keyboard at phone width.
+  // roomy is a large screen, whose palette is wider and taller (palette.css) and lists more (U.ROOMY).
+  const roomy = () => !!window.matchMedia && matchMedia(ROOMY_MQ).matches;
+
   function fitViewport() {
     if (root && window.visualViewport) root.style.setProperty('--pal-vh', Math.round(visualViewport.height) + 'px');
   }
@@ -319,9 +331,12 @@
     recents = recentStore.get();
     fitViewport();
     document.body.append(back, root);
+    // the box fades in and settles 4px, its scrim fades (motion.js; none under reduced motion)
+    if (CB.motion) { CB.motion.enter(back, { grow: false, dy: 0 }); CB.motion.enter(root, { grow: false, dy: -4 }); }
     st.shown = true;
     root.classList.toggle('pal-term', st.ctx.origin === 'terminal');
-    render();
+    st.opening = true;
+    try { render(); } finally { st.opening = false; }
     input.focus({ preventScroll: true });
     st.times.open = performance.now() - t0;
   }
@@ -335,6 +350,7 @@
     asks.clear();
     clearTimeout(liveTimer);
     const ctx = st.ctx;
+    if (CB.motion) { CB.motion.dismiss(back); CB.motion.dismiss(root); } // a still copy fades out; the palette goes now
     root.remove();
     back.remove();
     live.textContent = '';
@@ -362,11 +378,11 @@
   const scopeName = p => (U.scopeOf(p) || { name: '' }).name;
   const loadingRow = p => ({ id: 'loading:' + p.id, kind: 'loading', title: p.loading || `Searching ${String(p.section).toLowerCase()}…`, section: p.section });
   function errorRow(p, err, again) {
-    const row = { id: 'error:' + p.id, kind: 'error', title: (err && err.title) || `${p.section} failed: ${(err && err.message) || err}`, section: p.section, icon: 'error' };
-    if (err && err.retry) { row.retry = again; row.verb = 'Try Again'; }
+    const row = { id: 'error:' + p.id, kind: 'error', title: (err && err.title) || `${p.section} failed: ${(err && err.message) || err}`, section: p.section, icon: 'error', subtitle: (err && err.sub) || '' };
+    if (err && err.retry) { row.retry = again; row.verb = 'Try again'; }
     return row;
   }
-  const cancel = a => { if (a.ctrl) a.ctrl.abort(); clearTimeout(a.timer); };
+  const cancel = a => { if (a.ctrl) a.ctrl.abort(); clearTimeout(a.timer); clearTimeout(a.later); };
 
   // cleanRows takes a provider's answer: the rows with an id and a title, in its section, a second
   // action (⌘Enter) that writes left out, as no gesture of a search result writes but its own row's.
@@ -381,24 +397,36 @@
     });
   }
 
-  // providerRows is what a provider has for the query: its rows at once, or a loading row while a
-  // server search waits or runs, then what it answered for that very query.
+  // providerRows is what a provider has for the query: its rows at once, or while a server search
+  // waits or runs (waitRows) what it had, then a loading row, then what it answered for that very query.
   function providerRows(p, parsed, scope) {
     const key = scope + '\n' + parsed.text;
     const a = asks.get(p.id);
-    if (a && a.key === key) return a.done ? a.rows : [loadingRow(p)];
+    if (a && a.key === key) return a.done ? a.rows : waitRows(p, a);
+    const prev = (a ? (a.done ? a.rows : a.prev) : []).filter(r => r.kind !== 'loading' && r.kind !== 'error');
     if (a) cancel(a);
     asks.delete(p.id);
     const again = () => { asks.delete(p.id); render({ keep: true }); };
+    const entry = { key, done: false, rows: [], at: Date.now(), prev };
     if (p.wait > 0) {
-      const entry = { key, done: false, rows: [] };
       entry.timer = setTimeout(() => { entry.timer = 0; ask(p, parsed, entry, again); }, p.wait);
       asks.set(p.id, entry);
-      return [loadingRow(p)];
+      return waitRows(p, entry);
     }
-    const entry = { key, done: false, rows: [] };
     const now = ask(p, parsed, entry, again, true);
-    return now || [loadingRow(p)];
+    return now || waitRows(p, entry);
+  }
+
+  // waitRows is what a provider shows while its search runs. An answer within LOADING_AFTER never
+  // flashes the loading row and never moves the box: until then the rows it had for the last query
+  // stay where they are, stale (no key picks or runs one), with nothing if it had none, and a quiet
+  // loading row that only tells the view a search is out; after that, its loading row.
+  const LOADING_AFTER = (window.paneutil && paneutil.LOADING_AFTER) || 300;
+  function waitRows(p, entry) {
+    const waited = Date.now() - entry.at;
+    if (waited >= LOADING_AFTER) return [loadingRow(p)];
+    if (!entry.later) entry.later = setTimeout(() => { if (asks.get(p.id) === entry && !entry.done && st.shown) render({ keep: true }); }, LOADING_AFTER - waited);
+    return [...entry.prev.map(r => ({ ...r, stale: true })), { ...loadingRow(p), quiet: true }];
   }
 
   // ask asks a provider; a sync answer comes back (sync), a promise is followed: its rows, or its
@@ -459,30 +487,36 @@
         cands.push({ row: commandRow(cmd, ctx), weight: cmdWeight, order: 0 });
       }
     }
-    let waiting = false;
+    let waiting = false, quietly = false;
     providers.forEach((p, i) => {
       if (!inScope(p, L.scope)) return;
       if (q.length < (typeof p.min === 'number' ? p.min : 1)) return;
       const rows = providerRows(p, parsed, L.scope);
       const w = weightOf(p, parsed, ctx);
       for (const row of rows) {
+        if (row.quiet) { quietly = true; continue; }
         if (row.kind === 'loading') waiting = true;
         cands.push({ row, weight: w, order: i + 1, ranked: !!p.ranked, fallback: !!p.fallback });
       }
     });
-    const ranked = U.rank(cands, q, { recents: U.recentsById(recents), now: Date.now() });
+    let ranked = U.tidy(U.rank(cands, q, { recents: U.recentsById(recents), now: Date.now() }));
+    if (L.scope === '~' && !q) ranked = U.placesOrder(ranked);
     const qkey = L.scope + '\n' + q;
     if (!L.scope && (typed || !L.top || L.top.query !== qkey)) L.top = { query: qkey, id: U.topHit(ranked) };
     const prefixes = {};
     for (const p of providers) if (p.scope && !prefixes[p.section]) prefixes[p.section] = p.scope;
     prefixes.Commands = '>';
     if (!prefixes.Places) prefixes.Places = '~';
-    const secs = U.sections(ranked, { top: L.scope ? '' : L.top.id, scope: L.scope, prefixes })
+    const secs = U.sections(ranked, { top: L.scope ? '' : L.top.id, scope: L.scope, prefixes, roomy: !!ctx.roomy })
       .map(s => ({ name: s.name, title: s.name, rows: s.rows.map(r => ({ ...r.row, hits: r.hits, score: r.score, match: r.match, fallback: !!r.fallback })) }));
     // a scope of fallbacks only (? asks): their rows are what was asked for
     const asking = !!L.scope && providers.some(p => p.scope === L.scope) && providers.every(p => p.scope !== L.scope || p.fallback);
     const found = ranked.some(r => (asking || !r.fallback) && !['loading', 'error'].includes(r.row.kind));
-    if (!found && !waiting && q) {
+    // a provider that failed says why in its own row: "nothing matches" above it would say it twice
+    // a search out for less than LOADING_AFTER leaves the line as it was: no flash of it either way
+    const none = !found && !waiting && q && !ranked.some(r => r.row.kind === 'error') && (!quietly || st.none);
+    st.none = !!none;
+    if (none) {
       const words = L.scope ? `No ${scopeName(L.scope).toLowerCase()} match “${q}”` : `No commands, places, tickets or files match “${q}”`;
       secs.unshift({ name: '', title: '', rows: [{ id: 'msg:none', kind: 'message', title: words }] });
     }
@@ -509,13 +543,13 @@
       }
       if (row === null) { gone = true; continue; }
       keep.push(e);
-      if (row && row.id && !row.here && row.effect !== 'write') out.push({ ...row, section: 'Recent', icon: row.icon || 'recent' });
+      if (row && row.id && !row.here && U.recallable(row)) out.push({ ...row, section: 'Recent', icon: row.icon || 'recent' });
     }
     if (gone) { recents = keep; recentStore.set(recents); }
     return out;
   }
 
-  // emptyView is the empty state: Recent, the providers' sections (This ticket, Waiting for you),
+  // emptyView is the empty state: Recent, the providers' sections (This ticket, Needs you),
   // and what the origin suggests.
   function emptyView(ctx) {
     const by = new Map([['Recent', { name: 'Recent', title: 'Recent', rows: recentRows(ctx) }]]);
@@ -531,11 +565,11 @@
     }
     const sugg = [...commands.values()].map((cmd, i) => ({ cmd, i, at: suggestAt(cmd, ctx.origin) }))
       .filter(x => x.at >= 0 && applies(x.cmd, ctx)).sort((a, b) => a.at - b.at || a.i - b.i)
-      .map(x => commandRow(x.cmd, ctx)).filter(r => !r.here);
+      .map(x => ({ ...commandRow(x.cmd, ctx), same: x.cmd.same || '' })).filter(r => !r.here);
     by.set('Suggested', { name: 'Suggested', title: 'Suggested', rows: [...(by.has('Suggested') ? by.get('Suggested').rows : []), ...sugg] });
     const seen = new Set();
-    for (const s of by.values()) s.rows = s.rows.filter(r => !seen.has(r.id) && seen.add(r.id));
-    const out = U.emptySections([...by.values()]);
+    for (const s of by.values()) s.rows = s.rows.filter(r => !seen.has(r.id) && !(r.same && seen.has(r.same)) && seen.add(r.id) && seen.add(r.same || r.id));
+    const out = U.emptySections([...by.values()], { roomy: !!ctx.roomy });
     if (window.matchMedia && matchMedia('(max-width: 600px)').matches) out.push({ name: 'Scopes', title: '', rows: [{ id: 'scope:list', kind: 'scope', icon: 'scope', title: 'Scopes', subtitle: 'Search only commands, tickets, files…', scope: '?', verb: 'Show' }] });
     return out;
   }
@@ -554,8 +588,9 @@
   // render draws the level shown: the sections, the active row (kept by id across a redraw that
   // typing did not cause, but a fallback no one moved to, Ask the agent: … active only as nothing
   // else matched yet, which the best row that a late answer brings takes over), the input's chip,
-  // the footer and the live region.
-  function render({ keep = false, typed = false } = {}) {
+  // the footer and the live region. Only a deliberate move (move: a level in or out) animates the
+  // list; typing and the answers it brings just swap the rows, so a key paints in one frame (perf #9).
+  function render({ keep = false, typed = false, move = false } = {}) {
     if (!st.shown) return;
     const t0 = performance.now();
     const L = level();
@@ -563,7 +598,7 @@
     const keepId = L.keep || (keep && cur && (st.moved || !cur.fallback) ? cur.id : '');
     const secs = L.kind === 'arg' ? [] : L.kind === 'top' ? topView(L, typed) : drillView(L);
     drawHead(L);
-    drawList(secs);
+    drawList(secs, move && !st.opening);
     const query = L.kind === 'arg' ? '' : L.query;
     const at = U.pick(st.flat, { keep: keepId, query, best: !!query.trim(), choices: L.kind === 'choices' });
     setActive(at, { announce: false });
@@ -621,32 +656,45 @@
   function rowHTML(r) {
     if (r.kind === 'message') return `<span class="pal-msg">${esc(r.title)}</span>`;
     const indent = r.indent > 0 ? ` style="--pal-indent:${Math.min(8, Math.floor(r.indent))}"` : '';
-    const icon = r.kind === 'loading' ? '<span class="spin" aria-hidden="true"></span>' : `<span class="pal-ic" aria-hidden="true"${indent}>${r.checked ? ICONS.check : iconOf(r)}</span>`;
+    const icon = r.kind === 'loading' ? '<span class="ld-spin" aria-hidden="true"></span>' : `<span class="pal-ic" aria-hidden="true"${indent}>${r.checked ? ICONS.check : iconOf(r)}</span>`;
     const mark = r.effect === 'write' && list(r.writes).length ? `<span class="pal-mark">${esc(U.markText(r.writes))}</span>` : '';
     const keys = r.keys ? `<kbd class="pal-k">${esc(keyText(r.keys))}</kbd>` : '';
-    const more = r.actions || r.choices ? `<span class="pal-more" aria-hidden="true" title="${r.choices ? 'Choices' : 'Actions'} (Tab)">›</span>` : '';
+    // choices drill in (›); a row's other actions are the app's one "more" mark (⋯), never a chevron (D40: a chevron folds)
+    const more = r.choices ? '<span class="pal-more" aria-hidden="true" title="Choices (Tab)">›</span>' : r.actions ? '<span class="pal-more pal-acts" aria-hidden="true" title="More actions (Tab)">⋯</span>' : '';
     const sub = r.off || r.subtitle;
     return `${icon}<span class="pal-t">${hilite(r.title, r.hits)}</span>${sub ? `<span class="pal-s">${esc(sub)}</span>` : '<span class="pal-s"></span>'}${mark}${keys}${more}`;
   }
 
-  // drawList draws the sections, reusing each row's element by its id.
-  function drawList(secs) {
+  // drawList draws the sections, reusing each row's element by its id and each section's group by
+  // its title. A moving draw (a level in or out) moves the kept rows and sections to their new
+  // places, brings new ones in, lets the gone ones leave and eases the list's height, so the box
+  // grows and shrinks (CB.motion.list, 60 rows or fewer); every other draw (open, typing, a
+  // provider's late answer) only changes, measuring nothing.
+  function drawList(secs, moving = false) {
     const flat = [];
-    const frag = document.createDocumentFragment();
-    const seen = new Set();
+    const seen = new Set(), keys = new Set(), groups = [], fill = [];
     secs.forEach((s, si) => {
       if (!s.rows.length) return;
-      const group = document.createElement('div');
-      group.setAttribute('role', 'group');
+      const key = s.title ? 't:' + s.title : 'n:' + si;
+      keys.add(key);
+      let group = groupEls.get(key);
+      if (!group) {
+        group = document.createElement('div');
+        group.setAttribute('role', 'group');
+        group.dataset.sec = key;
+        group.setAttribute('data-mo', '');
+        groupEls.set(key, group);
+      }
+      const kids = [];
       if (s.title) {
-        const h = document.createElement('div');
+        const h = group.querySelector(':scope > .pal-sec') || document.createElement('div');
         h.className = 'pal-sec';
         h.id = 'palSec' + si;
         h.setAttribute('role', 'presentation');
         h.textContent = s.title;
         group.setAttribute('aria-labelledby', h.id);
-        group.append(h);
-      }
+        kids.push(h);
+      } else group.removeAttribute('aria-labelledby');
       for (const r of s.rows) {
         if (seen.has(r.id)) continue;
         seen.add(r.id);
@@ -663,7 +711,7 @@
         if (rec.html !== html) { rec.el.innerHTML = html; rec.html = html; }
         const el = rec.el;
         el.className = 'pal-row' + (r.kind === 'message' ? ' pal-message' : '') + (r.kind === 'loading' ? ' pal-loading' : '') + (r.kind === 'error' ? ' pal-error' : '')
-          + (r.off ? ' off' : '') + (r.effect === 'write' ? ' write' : '');
+          + (r.off ? ' off' : '') + (r.effect === 'write' ? ' write' : '') + (r.fixedSub ? ' pal-fixsub' : '');
         el.dataset.i = i;
         el.dataset.id = r.id;
         if (r.kind === 'message') { el.setAttribute('role', 'presentation'); el.removeAttribute('aria-selected'); el.removeAttribute('aria-label'); }
@@ -671,14 +719,22 @@
           el.setAttribute('role', 'option');
           el.setAttribute('aria-selected', 'false');
           el.setAttribute('aria-label', rowLabel(r));
-          if (r.off || r.kind === 'loading') el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled');
+          if (r.off || r.kind === 'loading' || r.stale) el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled');
         }
-        group.append(el);
+        kids.push(el);
       }
-      frag.append(group);
+      groups.push(group);
+      fill.push([group, kids]);
     });
+    for (const k of [...groupEls.keys()]) if (!keys.has(k)) groupEls.delete(k);
+    const M = moving && CB.motion && !CB.motion.reduced() ? CB.motion : null;
+    const rowKey = n => n.dataset.id || (n.classList.contains('pal-sec') ? 'head' : '');
+    const place = () => {
+      for (const [g, kids] of fill) if (M && g.isConnected) M.list(g, () => g.replaceChildren(...kids), rowKey); else g.replaceChildren(...kids);
+      listEl.replaceChildren(...groups);
+    };
+    if (M) M.list(listEl, place, g => g.dataset.sec || '', { box: listEl }); else place();
     for (const [id, rec] of rowEls) if (!seen.has(id)) { rec.el.remove(); freeIds.push(rec.el.id); rowEls.delete(id); }
-    listEl.replaceChildren(frag);
     st.flat = flat;
     st.active = -1;
   }
@@ -693,7 +749,8 @@
       el.classList.add('on');
       el.setAttribute('aria-selected', 'true');
       input.setAttribute('aria-activedescendant', el.id);
-      if (scroll) revealRow(el);
+      // the list's first row (as typing picks it) is shown by the list's top, with nothing measured
+      if (scroll) { if (st.flat.findIndex(r => r.kind !== 'message') === i) listEl.scrollTop = 0; else revealRow(el); }
     } else input.removeAttribute('aria-activedescendant');
     drawFoot();
     if (announce && row && row.effect === 'write') say(`${row.title}, ${U.writesText(row.writes) || 'writes at once'}`);
@@ -708,7 +765,6 @@
     else if (er.bottom > lr.bottom) listEl.scrollTop += er.bottom - lr.bottom;
   }
 
-  const MOD = MAC ? '⌘' : 'Ctrl+';
   // verbOf is what the footer says Enter does on a row.
   function verbOf(r) {
     if (!r) return '';
@@ -726,14 +782,14 @@
     if (!L) return;
     const k = (key, what) => `<span><kbd>${esc(key)}</kbd> ${esc(what)}</span>`;
     const parts = [];
-    if (L.kind === 'arg') parts.push(k('↵', L.row.arg.verb || 'Run'));
-    else if (r && !r.off && r.kind !== 'message' && r.kind !== 'loading' && (r.kind !== 'error' || r.retry)) {
-      parts.push(k('↵', verbOf(r)));
-      if (r.alt) parts.push(k(MOD + '↵', r.alt.title));
-      if (r.actions || r.choices) parts.push(k('⇥', r.choices ? 'Choices' : 'Actions'));
+    if (L.kind === 'arg') parts.push(k(keyText('Enter'), L.row.arg.verb || 'Run'));
+    else if (r && !r.off && !r.stale && r.kind !== 'message' && r.kind !== 'loading' && (r.kind !== 'error' || r.retry)) {
+      parts.push(k(keyText('Enter'), verbOf(r)));
+      if (r.alt) parts.push(k(keyText('Mod+Enter'), r.alt.title));
+      if (r.actions || r.choices) parts.push(k(keyText('Tab'), r.choices ? 'Choices' : 'Actions'));
     }
-    if (st.levels.length > 1) parts.push(k('←', 'Back'), k('esc', 'Back'));
-    else parts.push(k('esc', 'Close'));
+    if (st.levels.length > 1) parts.push(k(keyText('Left'), 'Back'), k(keyText('Escape'), 'Back'));
+    else parts.push(k(keyText('Escape'), 'Close'));
     if (!MAC && L.kind === 'top' && !L.scope && !L.query && st.ctx && st.ctx.origin === 'terminal' && st.ctx.terminal) parts.push(k(keyText('Mod+K Mod+K'), 'Kill to End of Line'));
     foot.querySelector('.pal-keys').innerHTML = parts.join('');
   }
@@ -800,7 +856,7 @@
     L.keep = st.flat[st.active] ? st.flat[st.active].id : '';
     st.levels.push({ kind, row, rows, query: '', keep: '' });
     st.moved = false;
-    render();
+    render({ move: true });
     return true;
   }
 
@@ -810,7 +866,7 @@
     st.levels.pop();
     const L = level();
     st.moved = false;
-    render({ keep: true });
+    render({ keep: true, move: true });
     say(st.levels.length === 1 ? 'Back to results' : 'Back');
     return !!L;
   }
@@ -820,13 +876,13 @@
     const L = level();
     L.keep = st.flat[st.active] ? st.flat[st.active].id : '';
     st.levels.push({ kind: 'arg', row, text: row.arg.text != null ? String(row.arg.text) : '' });
-    render();
+    render({ move: true });
     say(`${row.title}: ${row.arg.says || row.arg.prompt || ''}`);
   }
 
   // runRow does what Enter (how 'default') or ⌘Enter ('alt') does on a row.
   function runRow(row, how, e) {
-    if (!row || row.kind === 'message' || row.kind === 'loading') return;
+    if (!row || row.stale || row.kind === 'message' || row.kind === 'loading') return;
     if (row.kind === 'more' || row.kind === 'scope') { setScope(row.scope); return; }
     if (row.kind === 'error') { if (row.retry) row.retry(); return; }
     if (row.off) { say(`${row.title}: ${row.off}`); return; }
@@ -963,9 +1019,8 @@
 
   // ---- the ⌘K chord
 
-  // otherDialog reports a dialog other than the palette, or the Artifacts lightbox, which keep their
-  // keys.
-  const otherDialog = () => !!document.querySelector('.modal:not(.pal)') || !!(CB.artifacts && typeof CB.artifacts.lightbox === 'function' && safe(() => CB.artifacts.lightbox(), false));
+  // otherDialog reports a dialog other than the palette, which keeps its keys.
+  const otherDialog = () => !!document.querySelector('.modal:not(.pal)');
 
   // chord runs ⌘K and ⌘⇧P: they open the palette (⌘⇧P on its commands), from a terminal too (whose
   // Clear History is Ctrl+L, terminal.js); open, ⌘K closes it. Off the Mac, from a terminal with
@@ -986,25 +1041,25 @@
     [keyText('Mod+Shift+P'), 'The palette on its commands'],
     [`${keyText('Mod+K')} then ${keyText('Mod+C')}, ${keyText('Mod+U')}…`, 'In an editor: Monaco\'s own chords on that key, as before (the palette shows between the two keys)']);
 
-  // ---- the ⌘K button of the workspace strip
 
-  // addButton puts the ⌘K button at the right end of the workspace strip, after its + (which follows
-  // the tabs): the one bar over the Dashboard and the workspaces alike.
-  function addButton() {
-    const add = document.querySelector('#wsbar .ws-add');
-    if (!add || document.querySelector('#wsbar .ws-pal')) return;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'ws-pal';
-    b.title = `Search and run anything (${keyText('Mod+K')})`;
-    b.setAttribute('aria-label', 'Search and run commands');
-    b.setAttribute('aria-keyshortcuts', MAC ? 'Meta+K' : 'Control+K');
-    b.innerHTML = `${ICONS.search}<kbd>${esc(keyText('Mod+K'))}</kbd>`;
-    b.addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays where it was: the palette's context
-    b.addEventListener('click', () => { if (st.shown) close(); else open(); });
-    add.after(b);
+  // ---- what opens the search with the pointer ([data-search]): the icon under the anvil on the
+  // rail, in the Tree's head and on the tab strip, and the status bar's quiet ⌘K
+
+  // wireSearchBox makes them open the palette, or close it again; the keyboard stays where it was,
+  // the palette's context.
+  function wireSearchBox() {
+    const opener = e => (e.target.closest ? e.target.closest('[data-search]') : null);
+    if (!document.addEventListener) return;
+    for (const b of document.querySelectorAll('[data-search]')) b.setAttribute('aria-keyshortcuts', MAC ? 'Meta+K' : 'Control+K');
+    document.addEventListener('mousedown', e => { if (opener(e)) e.preventDefault(); });
+    document.addEventListener('click', e => {
+      if (!opener(e)) return;
+      e.stopPropagation();
+      if (CB.hoverCards) CB.hoverCards.closeAll();
+      if (st.shown) close(); else open();
+    }, true);
   }
-  addButton();
+  wireSearchBox();
 
   CB.palette = {
     register, provide, open, close,

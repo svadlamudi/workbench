@@ -469,6 +469,8 @@ func TestBuiltinPromptWording(t *testing.T) {
 		"until a message approves the work.",
 		"Read your diff before you go on. A line `Review effort: <light, medium, high or max>` after these steps says how thoroughly to review the change " +
 			"before you hand it off; without one, judge that by the change's risk.",
+		"A line `Stop after: research` after these steps ends the session once the plan is written: say \"Stopped after research, as asked\" and stop before you ask me to approve it.",
+		"A line `Repos: <repo>, <repo>` after these steps names the repos to start with.",
 	} {
 		if !strings.Contains(ticket, want) {
 			t.Errorf("the ticket prompt lacks %q:\n%s", want, ticket)

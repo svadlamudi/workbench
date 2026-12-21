@@ -9,9 +9,9 @@
 // (narrowed, hiddenCount), what Keep on review board, Remove from review board and Restore keep
 // (track, untrack, removal, restore, pruneTracked, trackState), the groups pasted messages start
 // (pasteOf, pastesOf, addPaste, unpaste, prunePasted, pasteMark) and the Slack links Add Slack PRs takes
-// (slackLinkOf), whether anyone reviewed a PR (reviewed, the
+// (slackLinkOf) and the words of a read that failed (slackFailure), whether anyone reviewed a PR (reviewed, the
 // bar's Unreviewed), the cards moved by hand (dropRule, place, unplace, placedOf, prunePlaced), what
-// Start review asks for (startRequest, ntKeyOf), the words of a card (mergedText, spaceTip,
+// Start review asks for (startRequest, startError, ntKeyOf), the words of a card (mergedText, spaceTip,
 // linksText), and Clean up's spaces whose PRs you all approved or that merged, with its words
 // (doneWhy, cleanupCandidates, cleanupLabel, cleanupWhy, cleanupPlan, cleanupOutcome, cleanupSummary). No DOM or reviewboard.js state, so the node tests load
 // it; the browser sees it as the global reviewboardutil.
@@ -140,7 +140,9 @@ const reviewboardutil = (() => {
   // PRs of a pasted message (pasted, as the store keeps them) one card, kept on the board, those the
   // answer has not as extra read them. With the bar's Unreviewed, only the cards none of whose PRs
   // anyone reviewed (reviewed). placed ({card id: {lane, at}}) are the cards moved by hand.
-  // folds ({lane: true}) folds lanes; a lane folds to a strip whatever it holds. prefs are the bar's
+  // folds ({lane: true | false}) are the lanes folded and opened by hand: a lane folds to a strip
+  // whatever it holds, and one opened stays open. A lane neither names folds while it is empty and
+  // another lane holds a card (laneFolded), as the Board's empty lanes do. prefs are the bar's
   // filters (shownBy) and its Card (a ticket's PRs, or a parent's with its sub-tasks': cardKey);
   // showDismissed brings back the PRs dismissed, each card of them gone. extra are the rows of GET
   // /api/prs/reviews/extra: of those the answer has not, a merged or closed PR a space holds is on the
@@ -172,9 +174,13 @@ const reviewboardutil = (() => {
     return LANES.map(l => {
       const mine = cards.filter(c => c.lane === l.id);
       if (l.id === 'merged') mine.sort((x, y) => at(y.merged) - at(x.merged) || x.id.localeCompare(y.id));
-      return { ...l, folded: !!(folds && folds[l.id]), count: mine.length, cards: mine };
+      return { ...l, folded: laneFolded(folds, l.id, mine.length, cards.length), count: mine.length, cards: mine };
     });
   }
+
+  // laneFolded says whether a lane of count cards shows as a strip: as folds has it by hand, else
+  // while it is empty and the board (total cards) is not.
+  const laneFolded = (folds, id, count, total) => (folds && typeof folds[id] === 'boolean' ? folds[id] : !count && total > 0);
 
   // rowsOf splits the lanes into rows (the bar's Rows), each with the cards of every lane that are its:
   // by 'epic' a row per epic, the oldest card's first, No epic last; by 'team' a row per team, yours
@@ -263,6 +269,15 @@ const reviewboardutil = (() => {
 
   // narrowed reports whether the search box or CI narrows the board, which the bar counts and an
   // empty lane says.
+  // filtersText says the filters and the layout that are not as they start, in words, for the button
+  // that holds them on a narrow header: 'Filters' with none, else 'Filters: CI failing, drafts'.
+  function filtersText(prefs) {
+    const p = ru.prefsOf(prefs), d = ru.prefsOf(null);
+    const on = [p.ci !== d.ci && { pass: 'CI passing', fail: 'CI failing' }[p.ci], p.drafts && 'drafts', p.unreviewed && 'unreviewed',
+      p.card !== d.card && `card per ${p.card}`, p.rows !== d.rows && `rows by ${p.rows}`].filter(Boolean);
+    return on.length ? `Filters: ${on.join(', ')}` : 'Filters';
+  }
+
   const narrowed = prefs => { const p = ru.prefsOf(prefs); return !!p.ticket.trim() || p.ci !== 'all' || p.unreviewed; };
 
   // chipCounts are what the team chips count: the open PRs on the board with All pressed, by their
@@ -509,7 +524,8 @@ const reviewboardutil = (() => {
     return Object.fromEntries(Object.entries(p).filter(([id]) => ids.has(id)));
   }
 
-  const mergedText = (t, now = Date.now()) => (at(t) ? `merged ${ru.ageText(t, now)} ago` : 'merged');
+  // a merge is a moment: said in the one clock, paneutil.when ("merged Wed 14:19", "merged 3h ago")
+  const mergedText = (t, now = Date.now()) => (at(t) ? `merged ${(typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js')).when(Math.min(at(t), now), now)}` : 'merged');
 
   // openRequest is what Open review workspace posts for a card (reviewsutil.spaceRequest): its
   // ticket's (or parent's) review space with every PR of the card's key the answer lists, a lone PR
@@ -517,6 +533,42 @@ const reviewboardutil = (() => {
   function openRequest(card, answer, by = 'ticket') {
     if (!card.key && list(card.prs).length > 1) return { kind: 'review', key: ntKeyOf(card), urls: list(card.prs).map(p => p.url).slice(0, 40) };
     return ru.spaceRequest({ key: card.key, name: card.name, prs: card.prs }, answer, by);
+  }
+
+  // startError words why a review could not start (POST /api/askspaces' error) plainly, with what to
+  // do next; an error it does not know is said as it came.
+  function startError(text) {
+    const t = String(text || '').trim();
+    const clone = /the origin of (\S+) is no GitHub repo/i.exec(t);
+    if (/GitHub is off|\bgh\b.*(PATH|not found|not installed)/i.test(t)) return 'The review could not start: the GitHub CLI (gh) was not found. Install it, or put it on your PATH, then start again.';
+    if (clone) return `The review could not start: your clone ${clone[1]} does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again.`;
+    if (/not signed in|gh auth login|authentication/i.test(t)) return 'The review could not start: GitHub needs a sign-in. Run gh auth login in a terminal, then start again.';
+    return `The review could not start: ${t || 'the server gave no reason'}`;
+  }
+
+  // slackFailure words a read of a Slack message that brought no PR (POST /api/reviews/slack's answer
+  // {ok, json, text}): an MCP server signed out or not connected names itself and /mcp; a message
+  // read with no PR says so; anything else is said as it came.
+  function slackFailure(r) {
+    const mcp = r && r.json && r.json.mcp;
+    if (mcp && mcp.server) {
+      return mcp.status === 'failed'
+        ? `${mcp.server} is not connected. Run /mcp in a Claude Code terminal, reconnect it, then try again.`
+        : `Sign in to ${mcp.server} to read Slack. Run /mcp in a Claude Code terminal, sign in, then try again.`;
+    }
+    if (r && r.ok) return 'The message links no pull request on GitHub.';
+    return `Cannot read the message: ${(r && r.json && r.json.error) || (r && r.text)}`;
+  }
+
+  // prFacts are a pull request's facts as Add PRs… lists it, from its row of GET
+  // /api/prs/reviews/extra: its title and author, its state (open, draft, merged or closed), its size
+  // (lines added and deleted) and its CI in words with a tone (ok, bad, run, or '' for none); null
+  // for a link GitHub gave no row for.
+  function prFacts(row) {
+    if (!row || !row.url) return null;
+    const state = row.merged ? 'merged' : row.closed ? 'closed' : row.draft ? 'draft' : 'open';
+    const [ci, ciTone] = { pass: ['CI passing', 'ok'], fail: ['CI failing', 'bad'], pending: ['CI running', 'run'] }[row.ci] || ['No CI', ''];
+    return { title: str(row.title), author: str(row.author), state, add: Math.max(0, +row.additions || 0), del: Math.max(0, +row.deletions || 0), ci, ciTone };
   }
 
   // startRequest is what Start review fills Open Review Workspace with (askspace.js openReview): the
@@ -587,11 +639,12 @@ const reviewboardutil = (() => {
     return { text: `Clean up ${n}`, tip: `Clean up ${which} whose PRs you all approved or that merged: idle terminals killed, the worktrees and folder removed; it shows what goes and asks first` };
   }
 
-  // CLEANUP_WHAT is the dialog's line on what a cleanup removes.
-  const CLEANUP_WHAT = 'Each cleanup kills the space\'s idle terminals, then removes its worktrees with git worktree remove, the refs of its PRs\' heads ' +
-    'Workbench fetched and its folder; the clones, their branches and origin\'s refs stay. What else the space left goes with it, as each row lists: ' +
-    'its Agent tab conversations, its review comments (set aside first), its editor drafts. A space with work running is left as it is, and so is ' +
-    'one with a worktree with uncommitted changes or commits no branch holds, or other files in its folder, unless you tick its Force, which removes them too.';
+  // CLEANUP_WHAT is the dialog's one line on what a cleanup removes; CLEANUP_GOES is all it
+  // removes, [icon, words] each, and CLEANUP_KEEPS what it leaves, for the dialog's What goes fold.
+  const CLEANUP_WHAT = 'Removes each review space\'s worktrees and folder; nothing is forced.';
+  const CLEANUP_GOES = [['terminal', 'Its idle terminals'], ['branch', 'Its worktrees (git worktree remove) and the PR head refs Workbench fetched; the clones and their branches stay'],
+    ['folder', 'Its folder'], ['bot', 'Its Agent tab conversations'], ['comment', 'Its review comments, set aside first'], ['diff', 'Its editor drafts']];
+  const CLEANUP_KEEPS = 'A space with work running is left as it is, and so is one with uncommitted changes, commits no branch holds or other files in its folder, unless you tick its Force.';
 
   // cleanupWhy words a candidate's PRs: "approved" or "merged" for all of them alike, else each, as
   // repo#n merged.
@@ -643,13 +696,13 @@ const reviewboardutil = (() => {
     return text ? text[0].toUpperCase() + text.slice(1) : 'Nothing was cleaned up';
   }
 
-  return {
+  return { filtersText, laneFolded,
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
     reviewed, pasteOf, pastesOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
-    MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, ntKeyOf,
-    doneWhy, cleanupCandidates, cleanupLabel, CLEANUP_WHAT, cleanupWhy, cleanupPlan, cleanupOutcome, CLEANUP_LOST, cleanupSummary,
+    MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, startError, slackFailure, prFacts, ntKeyOf,
+    doneWhy, cleanupCandidates, cleanupLabel, CLEANUP_WHAT, CLEANUP_GOES, CLEANUP_KEEPS, cleanupWhy, cleanupPlan, cleanupOutcome, CLEANUP_LOST, cleanupSummary,
   };
 })();
 

@@ -72,12 +72,14 @@ const reviewsutil = (() => {
   }
 
   // toggleTeam is the teams pressed once chip id is pressed or let go: All alone or back to your team,
-  // a team added to or taken from those pressed (All let go first).
+  // a team added to or taken from those pressed (All let go first); the last one let go is All, never
+  // none, which would empty every lane.
   function toggleTeam(prefs, answer, id) {
     const now = picked(prefs, answer);
     if (id === ALL) return now.includes(ALL) ? picked({ teams: null }, answer) : [ALL];
     const base = now.filter(t => t !== ALL);
-    return base.includes(id) ? base.filter(t => t !== id) : [...base, id];
+    const next = base.includes(id) ? base.filter(t => t !== id) : [...base, id];
+    return next.length ? next : [ALL];
   }
 
   // teamPasses reports whether a PR's team is shown: All, its team pressed, or one that concerns you
@@ -192,7 +194,8 @@ const reviewsutil = (() => {
   // reviewChip is where your review of a PR stands: {text, tone, tip}, null when there is nothing to
   // say (never reviewed, not asked).
   function reviewChip(pr, now = Date.now()) {
-    const since = pr.myReviewAt ? ` ${ageText(pr.myReviewAt, now)} ago` : '';
+    // your review is a moment: the one clock, paneutil.when ("since your review Wed 14:19")
+    const since = pr.myReviewAt ? ` ${clock().when(Math.min(at(pr.myReviewAt) || now, now), now)}` : '';
     if (pr.mine) return null;
     if (pr.requested && pr.reRequested) return { text: 're-requested', tone: 'warn', tip: `Your review is asked for again since your review${since}` };
     if (pr.myReview && pr.pushedSinceMyReview) return { text: 'pushed since', tone: 'info', tip: `New commits since your review${since}` };
@@ -216,12 +219,13 @@ const reviewsutil = (() => {
     return { ...out, none: !parts.length, standIn, tip: parts.length ? parts.join(' · ') : standIn ? words : 'No one else reviewed it yet' };
   }
 
-  // fetchedText says when the answer was fetched: just now, N min ago, N h ago, N d ago.
+  // fetchedText says when the answer was fetched, in the one clock (paneutil.when): fetched now,
+  // fetched 5m ago, fetched Thu 23:20; a clock ahead is now.
+  const clock = () => (typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js'));
   function fetchedText(fetched, now = Date.now()) {
     const ms = at(fetched);
     if (!ms) return 'not fetched yet';
-    const m = Math.max(0, Math.round((now - ms) / 60000));
-    return m < 1 ? 'fetched just now' : m < 60 ? `fetched ${m} min ago` : m < 48 * 60 ? `fetched ${Math.floor(m / 60)} h ago` : `fetched ${Math.floor(m / 1440)} d ago`;
+    return `fetched ${clock().when(Math.min(ms, now), now)}`;
   }
 
   // notesOf are the notes over the board: the last fetch's failure (the rows are older), teams unknown
@@ -232,7 +236,7 @@ const reviewsutil = (() => {
     if (a.error && a.partial) notes.push({ tone: 'warn', text: `Part of the last fetch failed: ${a.error}. It is fetched again shortly.` });
     else if (a.error) notes.push({ tone: 'bad', text: `The last fetch failed: ${a.error}${list(a.prs).length ? '. These are the PRs from before; it is fetched again shortly.' : ''}` });
     if (a.jira === false && !a.myTeam && !list(a.prs).some(teamId)) {
-      notes.push({ tone: 'warn', text: 'Teams are unknown: Jira is off or no team field is set (jira_fields.team), and review_teams lists no authors, so every PR is No team.' });
+      notes.push({ tone: 'warn', kind: 'teams', text: 'Teams are unknown: Jira is off or no team field is set (jira_fields.team), and review_teams lists no authors, so every PR is No team.' });
     } else {
       if (a.jiraError) notes.push({ tone: 'warn', text: `Jira could not name every ticket's team (${a.jiraError}), so some PRs show as No team.` });
       if (!a.myTeam) notes.push({ tone: 'warn', text: 'Your team is not set or not known (jira_team, or a review_teams team that lists you), so Your team lists nothing: pick teams with the chips.' });

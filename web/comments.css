@@ -1,0 +1,134 @@
+/* comments.css: the Comments pane (comments.js) on the one pane anatomy (pane.css): what is its own.
+   Tabs, rows, the round line, the reply box and the states are pane.css's and ticketpane.css's. */
+.cm-pane { outline: none; background: var(--bg); }
+.cm-pane:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: -1.5px; }
+.cm .tp-main { min-height: 0; }
+.cm-cols { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.cm .cm-body { flex: 1; overflow: auto; padding-bottom: 8px; }
+.cm .pa-rf > summary .pa-q { overflow: hidden; text-overflow: ellipsis; }
+.cm .pa-rf > summary .m { flex: 0 1 auto; }
+.cm .cm-bar { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; width: 84px; height: var(--h-pill, 20px); padding: 0 2px; }
+.cm-none { padding: 12px 14px; }
+.cm-out { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+.cm-out[data-st="you"] { color: var(--g-ed); }
+.cm-out .cm-words { flex: 1; min-width: 0; margin: 0; color: inherit; }
+.cm-evd { display: flex; align-items: center; gap: 6px; min-height: var(--h-pill, 20px); margin-top: 2px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); min-width: 0; }
+.cm-evd span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-bd); font-family: var(--code-font); font-size: var(--fs-2xs, 11px); }
+.cm-moved { display: flex; align-items: center; gap: 8px; height: var(--h-btn, 28px); padding: 0 12px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); white-space: nowrap; }
+.cm-qa { margin: 2px 12px 6px 34px; }
+.cm-push { flex: none; display: flex; align-items: center; gap: 7px; min-height: var(--h-bar, 34px); padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--g-2a); color: var(--text-dim); min-width: 0; }
+.cm-push-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g-e0); font-weight: 600; }
+
+/* an outdated draft's choices, under its row (FX02) */
+.cm-move { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 2px 12px 7px 34px; min-width: 0; }
+.cm-move-note { flex: 1 1 100%; min-width: 0; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+.cm .cm-move .btn { display: inline-flex; align-items: center; height: var(--h-ctl, 24px); padding: 0 9px; border: 1px solid var(--g-44); border-radius: 6px; background: var(--g-2a); color: var(--g-e0); font-size: var(--fs-xs, 11.5px); font-weight: 500; white-space: nowrap; }
+.cm .cm-move .btn:hover { background: var(--g-35); border-color: var(--g-5a); color: var(--g-ff); }
+
+/* pa-scale (D43), by the pane's own tier (data-tier, paneutil.tierOf). Narrow and medium: tabs, the
+   visual as one line, the list. Short (docked bottom, 480 and wider): tabs stacked at the left | the
+   line over the list. Wide (maximized): the three tabs as one bar across the top, then the list at
+   the pane's width. A row opens in place at every tier and its click goes to the editor (D44), so
+   there is no detail column; the picked comment's history and its file's other comments stand
+   beside the list where the pane is wide (and short from 1100), and only while one is picked. */
+.cm-vl { flex: none; display: flex; align-items: center; gap: 8px; height: var(--h-tab, 30px); padding: 0 12px; border-bottom: 1px solid var(--g-2a); white-space: nowrap; min-width: 0; overflow: hidden; }
+/* the label after the bar is never cut (A2-06): the small columns and the bar give way first */
+.cm-vl > .pa-conv { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.cm-vlb { flex: 0 1 84px; display: inline-flex; align-items: center; min-width: 24px; }
+.cm-vlb > .pa-stack { width: 100%; }
+.cm-vl .pa-q { flex: none; }
+.cm-lcol { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cm-ctx { flex: none; width: 340px; min-width: 0; overflow: auto; border-left: 1px solid var(--pa-line); }
+.cm-cs { padding: 2px 14px 8px; min-width: 0; }
+.cm-cs.np { padding: 2px 0 8px; }
+.cm-cs .tp-h { display: flex; align-items: center; margin: 8px 0 4px; }
+.cm-cs.np .tp-h { padding: 0 14px; }
+.cm-ev { display: flex; align-items: center; gap: 7px; min-height: var(--h-row-lg, 26px); white-space: nowrap; min-width: 0; }
+.cm-ev > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); font-size: var(--fs-sm, 12px); }
+.cm .cm-also { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--h-row-lg, 26px); padding: 0 12px 0 8px; white-space: nowrap; min-width: 0; text-align: left; }
+.cm .cm-also:hover { background: color-mix(in srgb, var(--overlay) 4%, transparent); }
+.cm .cm-also.sel { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); cursor: default; }
+.cm-also .pa-pl { width: 64px; }
+.cm-also .tp-tx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--g-cf); }
+/* the row's ⋯ lies over the row's right end on a fade, so it never squeezes the state word */
+.cm .pa-cr > .pa-more { background: linear-gradient(90deg, transparent, var(--g-2a) 35%); width: 34px; justify-items: end; padding-right: 5px; border-radius: 0 6px 6px 0; }
+/* wide: the tabs are one bar, each part as wide as its count; the list reads at a line's length */
+.cm-band { flex: none; display: flex; align-items: stretch; gap: 3px; padding: 12px 14px 10px; border-bottom: 1px solid var(--pa-line); min-width: 0; overflow: hidden; }
+.cm .cm-bt { flex: 1 1 0; display: flex; flex-direction: column; gap: 6px; min-width: 96px; padding: 6px 8px 5px; border-radius: 6px; text-align: left; color: var(--g-9e); font-size: var(--fs-sm, 12px); white-space: nowrap; }
+.cm .cm-bt:hover { background: color-mix(in srgb, var(--overlay) 4%, transparent); color: var(--g-e0); }
+.cm .cm-bt[aria-selected="true"] { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 22%, transparent); color: var(--g-ff); }
+.cm-bt > .pa-stack { height: 14px; }
+.cm-bt:not([aria-selected="true"]) > .pa-stack { opacity: .6; }
+.cm-btl b { color: var(--g-f0); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* the list takes the pane's width as columns: place | first line | who, outcome (A2-L02); the place
+   column's width is pane.css's (--pa-pl) */
+.cm-wide .cm-body { flex: 1 1 auto; }
+.cm-wide .cm-body .tp-ev { min-width: 72px; text-align: right; justify-content: flex-end; }
+.cm-wide .cm-ctx { flex: 1 1 340px; min-width: 340px; }
+.cm-wide .cm-ctx > .cm-cs { max-width: 560px; }
+/* the bottom slot: stacked tabs only where the pane is short (480 and wider); narrower it is a
+   narrow pane that happens to be low: tabs as a row over the list */
+#bpanel .cm .cm-body { border-top: 0; }
+#bpanel .cm:not([data-tier="short"]) .tp-main { flex-direction: column; }
+#bpanel .cm:not([data-tier="short"]) .tp-tabs { flex-direction: row; align-items: center; width: auto; height: var(--h-tab, 30px); padding: 0 8px; border-right: 0; overflow: hidden; }
+.cm[data-tier="short"] .tp-main { flex-direction: row; }
+.cm[data-tier="short"] .tp-tabs { flex: none; flex-direction: column; align-items: stretch; gap: 2px; width: 132px; height: auto; padding: 6px; border-right: 1px solid var(--g-2a); overflow: hidden auto; }
+.cm[data-tier="short"] .tp-tabs .tp-tab { flex: none; justify-content: space-between; }
+@media (prefers-reduced-motion: no-preference) { .cm-bt > .pa-stack, .cm .cm-bt { transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease); } }
+
+/* what Open counts, when some of it is outdated: the two sets the Board's card counts apart */
+.cm-parts { padding: 4px 12px 2px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); }
+/* An open draft's meta, as its card in the diff reads it: tick and state, severity, triage, draft k of N */
+.cm-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 22px; margin-top: 4px; white-space: nowrap; min-width: 0; }
+.cm-meta .cb-cm-triage { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pa-cr[data-shape="compact"] > .tp-crx > .cm-meta:first-child { margin-top: 0; }
+/* A review space's foot: Submit review, a filled neutral button the foot's width in a docked pane
+   (under 760, as the Changes pane's foot draws it: r21), at the left only maximized; not orange: the header's chip keeps the orange. Off, the same box at half strength and the
+   reason beside it. Its own class, not .btn.primary, so the shell's flattening of the panes'
+   primaries (shell.css) leaves it as drawn here. */
+.cm-submit { flex: none; display: flex; align-items: center; gap: 6px 10px; min-height: var(--h-bar, 34px); padding: 7px 10px; border-top: 1px solid var(--g-2a); min-width: 0; }
+.cm-submit-why { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+:is(.cm-pane, .cvp) .cm-submit .cm-submit-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 28px; padding: 0 12px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-2a); color: var(--g-f0); font-size: var(--fs-sm, 12px); font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--motion-fast, 120ms) var(--motion-ease), border-color var(--motion-fast, 120ms) var(--motion-ease); }
+:is(.cm-pane, .cvp) .cm-submit .cm-submit-btn:hover:not(:disabled) { background: var(--g-33); border-color: var(--g-4a); }
+:is(.cm-pane, .cvp) .cm-submit .cm-submit-btn:active:not(:disabled) { background: var(--g-26); }
+:is(.cm-pane, .cvp) .cm-submit .cm-submit-btn:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
+:is(.cm-pane, .cvp) .cm-submit .cm-submit-btn:disabled { opacity: .5; cursor: default; }
+:is(.cm-pane, .cvp) .cm-submit .cm-submit-btn kbd { opacity: .7; }
+@container pane (max-width: 759.98px) {
+  .cm-submit { flex-direction: column; align-items: stretch; }
+  :is(.cm-pane, .cvp) .cm-submit .cm-submit-btn { width: 100%; }
+  .cm-submit-why { white-space: normal; }
+}
+
+/* r21: a comment's place goes to where it lives (the row itself opens in place); "On <doc>" too.
+   Opened over Comments (a capture in its slot, or Comments maximized), the pane shown has a back line
+   like a drill's (pa-crumb): ‹ Comments and the place it came for. */
+.cm-pane .pa-cr > .tp-cr > .pa-pl { cursor: pointer; }
+.cm-pane .pa-cr > .tp-cr > .pa-pl:hover { color: var(--g-f0); text-decoration: underline; text-underline-offset: 2px; }
+.cm-on-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.cm-on-link:hover, .cm-on-link:focus-visible { color: var(--g-f0); text-decoration: underline; text-underline-offset: 2px; }
+.cm-back { flex: none; display: flex; align-items: center; gap: 6px; height: var(--h-tab, 30px); padding: 0 6px 0 4px; border-bottom: 1px solid var(--g-2e); white-space: nowrap; min-width: 0; background: var(--toolwin-bg); }
+.cm-back:has(+ .rp-body.hidden) { display: none; }
+.cm-back-btn { flex: none; display: inline-flex; align-items: center; gap: 2px; height: var(--h-row, 22px); padding: 0 6px 0 2px; border: 0; border-radius: 6px; background: none; color: var(--g-bd); font: inherit; font-size: var(--fs-sm, 12px); cursor: pointer; }
+.cm-back-btn:hover, .cm-back-btn:focus-visible { background: var(--g-35); color: var(--g-ff); }
+.cm-back-on { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
+
+/* r21 A2: a list's rows under heads by what they are on (Code, Plan, each QA report, each document,
+   Media), each with its kind's icon, name and count and an Open on the right; it folds. Code in a
+   space of several repos has a line per repo. */
+.cm-sec { min-width: 0; }
+.cm-sec:not([open]) > :not(summary) { display: none; }
+.cm-sec-h { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 12px; color: var(--text-dim); font-size: var(--fs-2xs, 11px); font-weight: 600; letter-spacing: .02em; list-style: none; cursor: pointer; user-select: none; }
+.cm-sec-h::-webkit-details-marker { display: none; }
+.cm-sec-h::marker { content: ''; }
+.cm-sec-h:hover { color: var(--g-e0); }
+.cm-sec-h:focus-visible { outline: 1px solid color-mix(in srgb, var(--overlay) 55%, transparent); outline-offset: -1px; }
+.cm-sec-h .cm-sec-ic { flex: none; opacity: .85; }
+.cm-sec-h .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-sec-h .pa-q { flex: none; font-weight: 400; }
+.cm-sec:not([open]) > .cm-sec-h { color: var(--text-dim); }
+.cm-sec:not([open]) > .cm-sec-h .nm::after { content: ' ›'; }
+.cm-sec-open { flex: none; height: var(--hit-min, 24px); padding: 0 6px; border: 0; border-radius: 4px; background: none; color: var(--g-bd); font: inherit; font-weight: 500; cursor: pointer; }
+.cm-sec-open:hover, .cm-sec-open:focus-visible { background: var(--g-35); color: var(--g-ff); }
+.cm-repo { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 10px 0 30px; color: var(--g-8a); font: 400 var(--fs-2xs, 11px) 'JetBrains Mono', ui-monospace, monospace; }
+.cm-repo .pa-q { font-family: Inter, sans-serif; }

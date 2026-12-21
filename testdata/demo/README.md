@@ -25,10 +25,11 @@ committing them: the leak guard (`tools/leakcheck`) passes an image only once it
 | --- | --- |
 | `demo.mjs` | the world, Workbench in it, and the screenshots |
 | `repos/<repo>/main`, `repos/<repo>/ticket` | each repo's main branch, and the ticket's changes, a commit on its branch |
+| `repos/<repo>/stack` | the changes of `PROJ-14` of the board, which Break Up Changes makes a stack of: `PROJ-14-stack/G1` (`api`, "Tax per line in the API") and `G2` (`web`, "Tax column on the invoice") |
 | `docs/round1`, `docs/round2` | the ticket's plans, QA report and hand-off as review round 1 reads them, and as the ticket session revised them for round 2 |
 | `app/invoices.html` | the app's invoices page, which the QA captures are rendered from (`?state=before`, `after` or `empty`) and the recording of the export (`idle`, `after`, `exported`) |
 | `board.json` | the rest of the team's board: the other tickets, in every lane, written into the ledger with their times relative to now |
-| `comments.json` | the review comments: round 1's, sent; round 2's, drafts, one on a frame of the recording; and the two `shots` adds before Submit Review… |
+| `comments.json` | the review comments: round 1's, sent, each with what the agent did of it (`did`, recorded as round 1's outcome, one entry a comment led by its id, so each shows the agent's answer); round 2's, drafts, one on a frame of the recording; and the two `shots` adds before Send round… |
 | `tour.json` | the walkthrough `shots` shows, made a link by `workbench tour` |
 | `remote.json` | the made-up Jira issue of `PROJ-12` and its two draft PRs with their reviews, which the Ticket and PRs tabs show |
 | `tix.mjs` | the ticket tool (`ticket_cli`): the ledger of the world, in the protocol of `docs/contracts.md` |
@@ -55,7 +56,11 @@ takes round 1's comments, on the plans, the hand-off, a capture and a line of co
 `POST /api/reviews/comments`, and sends the round (`POST /api/reviews/submit`) to the ticket's
 session, a new one in tmux running `bin/agent`. Its answer is `docs/round2`: the plan and the hand-off
 revised, which leaves three of round 1's comments outdated, and the ticket handed off again. Round 2's
-drafts follow, the one on the recording with the still of its frame (`POST /api/attachments`).
+drafts follow, the one on the recording with the still of its frame (`POST /api/attachments`). Last,
+`PROJ-14` of the board, an implementing ticket with no session and no PR, gets its space with
+`repos/<repo>/stack` committed in each repo, and Break Up Changes' own route
+(`POST /api/stacks/breakup`, stacked) breaks it up into the groups `G1` and `G2` of
+`code/spaces/PROJ-14-stack`, the world's one stack, for the Stacks pane and Split off.
 
 `shots` opens the space in Chrome and goes through the screenshots in the order `demo.mjs`'s `shots`
 lists them: it sets the ticket's sandbox (`POST /api/envs/set`) with a file of two made-up logins,

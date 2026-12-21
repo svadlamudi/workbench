@@ -40,6 +40,7 @@ type askspaceCleanupLine struct {
 	OK         bool                   `json:"ok"`
 	Reason     string                 `json:"reason,omitempty"`
 	Forceable  bool                   `json:"forceable,omitempty"`
+	AtWork     bool                   `json:"atWork,omitempty"` // a terminal of the space is at work: Force does not end it
 	Sessions   []string               `json:"sessions"`
 	Killed     []string               `json:"killed"`
 	Trees      []string               `json:"trees"`
@@ -98,8 +99,7 @@ func (a *Askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 		line.Reason = filepath.Base(root) + " is no review or PR space"
 		return line
 	}
-	o := spaceEnderOf(a.S)
-	if o == nil {
+	if spaceEnderOf(a.S) == nil {
 		line.Reason = "the ticket routes are off, so its terminals cannot be told"
 		return line
 	}
@@ -109,15 +109,15 @@ func (a *Askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 		return line
 	}
 	defer a.Release(name)
-	names, reason := o.SpaceTerminals(root)
-	if reason != "" {
-		line.Reason = reason
+	pre := a.preflight(ctx, name, root)
+	o, names, e := pre.ender, pre.names, pre.end
+	if pre.refused != "" {
+		line.Reason = pre.refused
 		return line
 	}
-	e := o.SpaceEnd(ctx, name, root, names)
 	line.Sessions = slices.Clone(names)
-	if reason := e.WhyAtWork(); reason != "" {
-		line.Reason = reason
+	if pre.atWork != "" {
+		line.Reason, line.AtWork = pre.atWork, true
 		return line
 	}
 	held, others := a.holdings(ctx, root)
@@ -153,6 +153,31 @@ func (a *Askspaces) cleanupSpace(ctx context.Context, path string, force, dryRun
 	return line
 }
 
+// spacePreflight is what every clean-up of a space checks before it removes anything: the terminals
+// that go with it by name, why it cannot be told or must be left alone (refused: a terminal also
+// working elsewhere), and what of it is at work (atWork, naming the terminal), which only the
+// dialog's Force ends. Without the ticket routes it is empty: there are no terminals to tell.
+type spacePreflight struct {
+	ender           spaceEnder
+	names           []string
+	end             SpaceEnd
+	refused, atWork string
+	waiting         bool // all that is at work only waits for the user: the dialog ends it without Force
+}
+
+func (a *Askspaces) preflight(ctx context.Context, name, root string) spacePreflight {
+	o := spaceEnderOf(a.S)
+	if o == nil {
+		return spacePreflight{}
+	}
+	names, refused := o.SpaceTerminals(root)
+	if refused != "" {
+		return spacePreflight{ender: o, refused: refused}
+	}
+	end := o.SpaceEnd(ctx, name, root, names)
+	return spacePreflight{ender: o, names: names, end: end, atWork: end.WhyAtWork(), waiting: end.Waiting()}
+}
+
 // spaceEnder is what a space's cleanup asks of the ticket routes: the terminals of a space and what
 // else of it lives on, and ending them as the Board's Clean up ends a ticket's.
 type spaceEnder interface {
@@ -165,6 +190,7 @@ type spaceEnder interface {
 // SpaceEnd is what lives on of a space beyond its terminals.
 type SpaceEnd interface {
 	WhyAtWork() string                        // why the cleanup leaves the space alone; "" when nothing of it is at work
+	Waiting() bool                            // all that is at work is agents waiting for the user
 	Preview(live bool) []tickettool.Belonging // what ending it ends
 	End(ctx context.Context, res *tickettool.CleanResult)
 }

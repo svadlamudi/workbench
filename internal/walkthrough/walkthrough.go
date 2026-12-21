@@ -219,7 +219,8 @@ type Walkthroughs struct {
 	Auto   *WalkAuto         `json:"-"` // writes the walkthrough of a ticket come to await review; nil when off
 
 	generateTimeout, turnTimeout, finishTimeout, keep time.Duration
-	noteFresh                                         time.Duration // how long a change set's fingerprint stands for a card's note
+	noteFresh                                         time.Duration          // how long a change set's fingerprint stands for a card's note
+	expiry                                            func() <-chan struct{} // a turn's Expired (ClaudeRun); nil but in tests
 
 	Mu         sync.Mutex                   `json:"-"`
 	jobs       map[string]*agentrun.WalkJob // by id, until keep after they finish
@@ -349,19 +350,20 @@ func (wt *Walkthroughs) RunningJob(project, kind string) *agentrun.WalkJob {
 
 // WalkRequest holds the routes' parameters, sent as a JSON body or as query and form values.
 type WalkRequest struct {
-	Project      string    `json:"project"`
-	Force        bool      `json:"force"`
-	Agent        string    `json:"agent"`
-	Model        string    `json:"model"`
-	Effort       string    `json:"effort"`
-	Mode         string    `json:"mode"`         // WalkModeCode for a walkthrough of the code an answer is about
-	Conversation string    `json:"conversation"` // the question's conversation whose answer it tours
-	Answer       string    `json:"answer"`       // the answer's message; a generation's may be "" for the last that came whole
-	Changed      bool      `json:"changed"`      // a generation of a walkthrough of the changes alone, refused without any
-	Question     string    `json:"question"`
-	Step         *walkStep `json:"step"`
-	Images       []string  `json:"images"` // a question's, as the paths POST /api/attachments answered
-	Job          string    `json:"job"`
+	Project      string            `json:"project"`
+	Force        bool              `json:"force"`
+	Agent        string            `json:"agent"`
+	Model        string            `json:"model"`
+	Effort       string            `json:"effort"`
+	Mode         string            `json:"mode"`         // WalkModeCode for a walkthrough of the code an answer is about
+	Conversation string            `json:"conversation"` // the question's conversation whose answer it tours
+	Answer       string            `json:"answer"`       // the answer's message; a generation's may be "" for the last that came whole
+	Changed      bool              `json:"changed"`      // a generation of a walkthrough of the changes alone, refused without any
+	Question     string            `json:"question"`
+	Step         *walkStep         `json:"step"`
+	Images       []string          `json:"images"`     // a question's, as the paths POST /api/attachments answered
+	ImageNames   map[string]string `json:"imageNames"` // the name each was attached with, by its path
+	Job          string            `json:"job"`
 }
 
 // walkStep is the walkthrough step a question is about; Index counts from 0.
@@ -598,6 +600,7 @@ func (wt *Walkthroughs) handleAsk(w http.ResponseWriter, r *http.Request) {
 		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
 	}
+	images = agentrun.NameAgentImages(images, req.ImageNames)
 	question := strings.TrimSpace(req.Question)
 	if question == "" && len(images) == 0 || len(question) > walkMaxQuestion || !utf8.ValidString(question) || strings.ContainsRune(question, 0) {
 		httpx.HTTPErr(w, http.StatusBadRequest, fmt.Errorf("the question must be UTF-8 text of 1 to %d bytes, or images", walkMaxQuestion))
@@ -1302,7 +1305,15 @@ func (wt *Walkthroughs) claude(ctx context.Context, j *agentrun.WalkJob, t walkT
 	}
 	t.plugins, t.settings = agentrun.AgentReachLoad(cfg, wt.Env, t.effort)
 	return agentrun.RunClaude(ctx, j, agentrun.ClaudeRun{Argv: slices.Concat(wt.launch, cfg.EffectiveWalkthroughCmd(), walkArgs(cfg, t)), Dir: t.root,
-		Env: agentrun.AgentTurnEnv(wt.Env, cfg.Path), Timeout: t.timeout, Started: t.started, SessionID: t.sessionID, Stdin: stdin})
+		Env: agentrun.AgentTurnEnv(wt.Env, cfg.Path), Timeout: t.timeout, Started: t.started, SessionID: t.sessionID, Stdin: stdin, Expired: wt.expired()})
+}
+
+// expired is the next turn's Expired: nil unless a test cuts its turns off at their gate.
+func (wt *Walkthroughs) expired() <-chan struct{} {
+	if wt.expiry == nil {
+		return nil
+	}
+	return wt.expiry()
 }
 
 // codex runs a turn as the agent's Codex turns run: codex exec in its read-only sandbox, codex_cmd
@@ -1328,7 +1339,8 @@ func (wt *Walkthroughs) codex(ctx context.Context, j *agentrun.WalkJob, t walkTu
 		settings = CodexOffline
 	}
 	argv := slices.Concat(wt.launch, codex, agentrun.CodexArgs(CodexReadOnly, t.model, t.effort, WalkSystemPromptOf(wt.S.Cfg, t.Mode), t.root, thread, t.prompt, off, images, settings...))
-	return agentrun.RunCodex(ctx, j, agentrun.ClaudeRun{Argv: argv, Dir: t.root, Env: wt.Env, Timeout: t.timeout, Started: t.started, SessionID: thread})
+	return agentrun.RunCodex(ctx, j, agentrun.ClaudeRun{Argv: argv, Dir: t.root, Env: wt.Env, Timeout: t.timeout, Started: t.started, SessionID: thread,
+		Expired: wt.expired()})
 }
 
 // AgentLost reports whether a resumed turn failed for the agent no longer having the conversation:

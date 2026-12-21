@@ -356,7 +356,9 @@ func (sl *reviewSlack) ready(w http.ResponseWriter, r *http.Request) (*config.Sl
 	return nil, nil, slackLink{}, false
 }
 
-// handleRead reads a Slack message, keeps it with its PRs, and answers its text.
+// handleRead reads a Slack message, keeps it with its PRs, and answers its text. A read whose MCP
+// server is signed out or failed stops on claude's init line, is not asked again, and answers 424
+// with the server ({error, mcp: {server, status}}): not 401, which the page takes for its own login.
 func (sl *reviewSlack) handleRead(w http.ResponseWriter, r *http.Request) {
 	cfg, a, l, ok := sl.ready(w, r)
 	if !ok {
@@ -378,7 +380,12 @@ func (sl *reviewSlack) handleRead(w http.ResponseWriter, r *http.Request) {
 		text, err = slackMessageText(answer)
 	}
 	slog.Info("slack message read", "link", l.Link, "bytes", len(text), "error", err)
-	if err != nil {
+	var blocked agentrun.MCPBlocked
+	switch {
+	case errors.As(err, &blocked):
+		httpx.WriteJSONCode(w, http.StatusFailedDependency, map[string]any{"error": err.Error(), "mcp": map[string]string{"server": blocked.Server, "status": blocked.Status}})
+		return
+	case err != nil:
 		httpx.WriteJSONCode(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
@@ -515,7 +522,8 @@ func slackCommented(res github.GithubPosted, ask *github.GithubReviewAsk) bool {
 // ---- the turns
 
 // run asks claude once with the tools of slack the turn may use, tools alone, and answers its text
-// and how many tool calls its stream showed.
+// and how many tool calls its stream showed. When the init line shows the servers of tools signed
+// out or failed, claude is stopped there and the error is agentrun.MCPBlocked.
 func (sl *reviewSlack) run(ctx context.Context, a agentrun.AgentHost, kind, started, rules, prompt string, tools []string) (string, int, error) {
 	cfg := sl.s.Cfg
 	model := cfg.EffectiveTaskModel()
@@ -533,7 +541,7 @@ func (sl *reviewSlack) run(ctx context.Context, a agentrun.AgentHost, kind, star
 	}
 	j := &agentrun.WalkJob{ID: textx.RandomHex(8), Kind: kind, Cancel: func() {}, Changed: make(chan struct{})}
 	argv := slices.Concat(a.Launcher(), cfg.EffectiveAgentCmd(), slackArgs(model, settings, plugins, connectors, tools, rules, prompt))
-	res, err := agentrun.RunClaude(ctx, j, agentrun.ClaudeRun{Argv: argv, Dir: a.TidyDir(), Env: env, Timeout: sl.timeout, Started: started})
+	res, err := agentrun.RunClaude(ctx, j, agentrun.ClaudeRun{Argv: argv, Dir: a.TidyDir(), Env: env, Timeout: sl.timeout, Started: started, NeedTools: tools})
 	a.NoteTidy(a.Clock(), res.CostUSD)
 	_, called := agentrun.AgentTranscript(j)
 	return res.Text, len(called), err

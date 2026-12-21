@@ -15,7 +15,9 @@
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 8000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(20); } return true; }
+  async function until(fn, ms = 8000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(20); } return true; }
+  // waitFor: until for a wait the steps after it rely on (until fails loudly on a timeout)
+  const waitFor = until;
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const pane = $('#rpAgent');
   const cards = () => [...pane.querySelectorAll('.ag-card')];
@@ -33,7 +35,7 @@
   async function apply(i, states = /^(done|failed)$/) {
     const ref = card(i).dataset.ref;
     card(i).querySelector('[data-ag="apply"]').click();
-    await until(() => card(i) && states.test(card(i).dataset.state));
+    await waitFor(() => card(i) && states.test(card(i).dataset.state));
     return ref;
   }
 
@@ -50,8 +52,8 @@
   // ---- the board's answer: a card per write, each saying what it does and where it writes
   async function shown() {
     CB.rpTabs.agent.show();
-    await until(() => cards().length === 21);
-    await until(() => /alice's/.test(text(card(8).querySelector('.ag-card-title'))) && state(12) === 'refused' && /Alice Example/.test(text(card(0).querySelector('.ag-rows'))));
+    await waitFor(() => cards().length === 21);
+    await waitFor(() => /alice's/.test(text(card(8).querySelector('.ag-card-title'))) && state(12) === 'refused' && /Alice Example/.test(text(card(0).querySelector('.ag-rows'))));
     check('a card per write, and one per proposal the page refuses', cards().length, 21);
     check('each card says what applying it does', cards().map(c => text(c.querySelector('.ag-card-title'))), TITLES);
     check('each card says where it writes, a refused one that it is refused', cards().map(tags),
@@ -93,12 +95,12 @@
     const host = document.getElementById('host');
     host.style.width = '230px';
     CB.emit('dashboard');
-    await until(() => qa().classList.contains('long'));
+    await waitFor(() => qa().classList.contains('long'));
     check('a preview that fits a wide panel folds in a narrow one, and shows Show all', [wide, qa().classList.contains('long'), getComputedStyle(qa().querySelector('.ag-pv-more')).display !== 'none'],
       [false, true, true]);
     host.style.width = '';
     CB.emit('dashboard');
-    await until(() => !qa().classList.contains('long'));
+    await waitFor(() => !qa().classList.contains('long'));
     check('and shows whole again once the panel is wide', qa().classList.contains('long'), false);
     check('the previews say what they are; the writes that post no Markdown preview none', cards().slice(0, 19).map(c => text(c.querySelector('.ag-pv-label'))),
       ['Description', null, null, 'Comment', 'Comment', null, 'Comment', null, null, 'Review comment', null, null, null, null, 'Comment', null, 'Comment', 'Comment', 'Comment']);
@@ -124,6 +126,26 @@
     card(2).querySelector('.ag-card-title .ag-key[data-key="PROJ-1040"]').click();
     card(0).querySelector('.ag-rows .ag-key[data-key="PROJ-1036"]').click();
     check('the keys a card names open their details, as the board\'s do', DETAILS, ['PROJ-1041', 'PROJ-1040', 'PROJ-1036']);
+  }
+
+  // ---- a write's card says beside its Apply that it posts there as you; only a press of Apply applies
+  // it: no Enter, ⌘↵ or Space elsewhere in the tab does
+  async function deliberate() {
+    const as = c => text(c.querySelector('.ag-as'));
+    check('each write that offers Apply says it posts as you, and where', cards().map(c => (c.dataset.state === 'ready' ? as(c) : null)),
+      [...Array(6).fill('Posts to Jira as you'), ...Array(6).fill('Posts to GitHub as you'), null, null, null, 'Posts to GitHub as you', ...Array(3).fill('Posts to Jira as you'), null, null]);
+    check('Apply is a button of its own', cards().filter(c => c.dataset.state === 'ready').every(c => c.querySelector('[data-ag="apply"]').tagName === 'BUTTON'), true);
+    const sent = () => CALLS.filter(x => x.method === 'POST').length, before = sent(), states = cards().map(c => c.dataset.state);
+    const keys = [{ key: 'Enter' }, { key: 'Enter', metaKey: true }, { key: 'Enter', ctrlKey: true }, { key: ' ' }];
+    const press = el => { el.focus(); for (const k of keys) for (const type of ['keydown', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, { ...k, bubbles: true, cancelable: true })); };
+    const input = pane.querySelector('.ag-input');
+    input.value = '';
+    press(input);
+    document.activeElement.blur();
+    for (const k of keys) for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { ...k, bubbles: true, cancelable: true }));
+    for (const el of [card(4), card(4).querySelector('.ag-card-title'), card(4).querySelector('.ag-pv') || card(4)]) { el.tabIndex = -1; press(el); }
+    await sleep(100);
+    check('no key outside Apply applies a card: from the empty composer, the page, or a card itself', [sent() - before, cards().map(c => c.dataset.state)], [0, states]);
   }
 
   // ---- a create applied: the route asked with its fields and its card, the outcome it recorded on the card
@@ -154,7 +176,7 @@
     const b = card(2).querySelector('[data-ag="apply"]');
     b.click();
     b.click();
-    await until(() => state(2) === 'done');
+    await waitFor(() => state(2) === 'done');
     check('two clicks at once write once', [posts('jira/update').length, posts('jira/update')[0].body], [1, { key: 'PROJ-1040', priority: 'High', add_labels: ['ui'] }]);
     check('the update says what it changed', text(card(2).querySelector('.ag-out')), 'Updated PROJ-1040: priority High, + label ui');
     // another tab applied the link meanwhile: this page, which does not know yet, asks; the route refuses
@@ -192,8 +214,8 @@
     check('a failed rerun says why, with neither Retry nor Dismiss', [card(10).dataset.state, text(card(10).querySelector('.ag-out')), buttons(card(10))],
       ['failed', 'gh run rerun: run 9876543210 cannot be rerun: it is still in progress', []]);
     card(11).querySelector('[data-ag="apply"]').click();
-    await until(() => TOASTS.length > 0);
-    await until(() => state(11) === 'ready');
+    await waitFor(() => TOASTS.length > 0);
+    await waitFor(() => state(11) === 'ready');
     check('a write whose route this Workbench lacks is not applied: it says so, and the card stays as it was', [TOASTS, card(11).dataset.state, buttons(card(11))],
       [['Not applied: 404 page not found'], 'ready', ['Request Review', 'Dismiss']]);
   }
@@ -208,7 +230,7 @@
       ['refused', UNKNOWN, []]);
     const ref = card(12).dataset.ref;
     card(12).querySelector('[data-ag="dismiss"]').click();
-    await until(() => state(12) === 'dismissed');
+    await waitFor(() => state(12) === 'dismissed');
     check('Dismiss tells the agent why the card offered no Apply, and writes nothing', [told(ref).map(b => [b.dismissed, b.result]), posts('github/pr/review').length],
       [[[true, OWN]], 1]);
   }
@@ -223,14 +245,14 @@
     input.value = 'Try that again';
     input.dispatchEvent(new Event('input'));
     pane.querySelector('[data-ag="send"]').click();
-    await until(() => posts('agent/ask').length === 1);
+    await waitFor(() => posts('agent/ask').length === 1);
     const applied = posts('agent/ask')[0].body.applied || [];
     check('the next question tells the agent why the page refused its proposals', applied.map(o => [o.ref, o.refused, o.result]),
       [[del.dataset.ref, true, 'Workbench offers no action "jira_delete" in this chat'], [labels.dataset.ref, true, 'Jira labels can\'t hold spaces: "needs review"']]);
     check('and what it wrote', applied.map(o => o.action), [{ action: 'jira_delete', key: 'PROJ-1040' }, JSON.parse(REFUSED[1])]);
     const ref = del.dataset.ref;
     del.querySelector('[data-ag="dismiss"]').click();
-    await until(() => state(19) === 'dismissed');
+    await waitFor(() => state(19) === 'dismissed');
     check('Dismiss tells the agent of the refusal, dismissed', told(ref).map(b => [b.refused, b.dismissed, b.result]), [[true, true, 'Workbench offers no action "jira_delete" in this chat']]);
   }
 
@@ -239,10 +261,10 @@
     const c = CONVS.c0ffee01, ref = card(16).dataset.ref;
     c.messages = [...c.messages, { id: 'ap900002', role: 'applied', ref, action: PROPOSED[16], ok: false, applying: true, text: '', at: '2026-10-22T09:02:00Z' }];
     dispatchEvent(new Event('focus'));
-    await until(() => state(16) === 'busy');
+    await waitFor(() => state(16) === 'busy');
     check('a write another tab applies shows Applying…, with nothing to click', [card(16).dataset.state, text(card(16).querySelector('.ag-out')), buttons(card(16))], ['busy', 'Applying…', []]);
     c.messages = c.messages.map(m => (m.id === 'ap900002' ? { ...m, applying: false, ok: true, text: 'Commented on PROJ-1041' } : m));
-    await until(() => state(16) === 'done', 10000);
+    await waitFor(() => state(16) === 'done', 10000);
     check('the page reads it again until its outcome is in', [card(16).dataset.state, text(card(16).querySelector('.ag-out'))], ['done', 'Commented on PROJ-1041']);
     LOSE.add('jira/comment');
     const lost = await apply(17, /^unknown$/);
@@ -251,7 +273,7 @@
       ['unknown', 'Workbench gave no answer, so it may still be applying it: reload to see how it went', []]);
     c.messages = c.messages.map(m => (m.ref === lost && m.applying ? { ...m, applying: false, ok: true, text: 'Commented on PROJ-1042' } : m));
     dispatchEvent(new Event('focus'));
-    await until(() => state(17) === 'done');
+    await waitFor(() => state(17) === 'done');
     check('read again, it shows what became of it', text(card(17).querySelector('.ag-out')), 'Commented on PROJ-1042');
     check('a card applied once was asked once', posts('jira/comment').map(x => x.body.key), ['PROJ-1040', 'PROJ-1042']);
   }
@@ -260,7 +282,7 @@
   async function dismiss() {
     const ref = card(9).dataset.ref;
     card(9).querySelector('[data-ag="dismiss"]').click();
-    await until(() => card(9).dataset.state === 'dismissed');
+    await waitFor(() => card(9).dataset.state === 'dismissed');
     check('Dismiss tells the agent and writes nothing', [told(ref).map(b => b.dismissed), posts('github/pr/review').length, buttons(card(9))], [[true], 1, []]);
   }
 
@@ -268,7 +290,7 @@
   async function today() {
     window.VIEW = 'today';
     CB.emit('dash-view', { view: 'today' });
-    await until(() => cards().length === 1 && /bob/.test(text(card(0).querySelector('.ag-rows'))));
+    await waitFor(() => cards().length === 1 && /bob/.test(text(card(0).querySelector('.ag-rows'))));
     check('beside Today the overseer\'s writes are cards too', [text(card(0).querySelector('.ag-card-title')), tags(card(0)), buttons(card(0))],
       ['Comment on acme/api#175', ['GitHub'], ['Add Comment', 'Dismiss']]);
     const tools = pane.querySelector('.ag-tools');
@@ -283,13 +305,13 @@
   async function starts() {
     window.VIEW = 'board';
     CB.emit('dash-view', { view: 'board' });
-    await until(() => cards().length === 21);
+    await waitFor(() => cards().length === 21);
     const proposals = [{ action: 'start_ticket', key: 'PROJ-1036', model: 'opus', review: 'light' },
       { action: 'start_no_ticket', title: 'Fix the copy', review: 'medium', start: false }, { action: 'prefill_new_session', mode: 'jira', key: 'PROJ-1040', review: 'max' }];
     CONVS.c0ffee03 = { id: 'c0ffee03', title: 'Start the copy fix', created: at, updated: at, agent: 'claude', model: '', effort: '', scope: 'board', root: '', kind: '', messages: [
       { id: 'aaaa0003', role: 'user', text: 'Start the copy fix', at }, { id: 'bbbb0003', role: 'assistant', text: proposals.map(block).join('\n\n'), at }], running: false };
     CB.agent.open('c0ffee03');
-    await until(() => cards().length === 3);
+    await waitFor(() => cards().length === 3);
     for (const i of [0, 1, 2]) await apply(i);
     check('Apply runs the board\'s flow with the review effort the card names', STARTS.map(([flow, a, b]) => (flow === 'createItem' ? [flow, a.title, a.review] : [flow, a, b.review])),
       [['startSession', 'PROJ-1036', 'light'], ['createItem', 'Fix the copy', 'medium'], ['newTicketSession', 'PROJ-1040', 'max']]);
@@ -302,19 +324,19 @@
     window.PLACE = 'editor';
     window.ACTIVE = { path: WS_ROOT, pid: 'proj-12', key: null };
     CB.emit('workspace');
-    await until(() => text(pane.querySelector('.ag-empty-title')) === 'Ask about PROJ-12');
+    await waitFor(() => text(pane.querySelector('.ag-empty-title')) === 'Ask about PROJ-12');
     const access = pane.querySelector('.ag-access');
     check('a workspace\'s new chat has full access, and says its agent acts on what it is asked', [text(access), access.getAttribute('aria-pressed'), text(pane.querySelector('.ag-empty-text'))],
-      ['Full access', 'true', "Claude sees the workspace's changes, its ticket, the file you have open, Jira and GitHub, and does what you ask, as Claude Code does in a terminal: " +
-        'it edits files and runs commands, and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.']);
+      ['Full access', 'true', "Claude sees the workspace's changes, its ticket, the file you have open, Jira and GitHub, and does what you ask: " +
+        'it edits files and runs commands here, and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.']);
     access.click();
-    await until(() => text(pane.querySelector('.ag-access')) === 'Read-only');
+    await waitFor(() => text(pane.querySelector('.ag-access')) === 'Read-only');
     check('Read-only keeps it to reading, and proposing cards in Jira and GitHub', [text(pane.querySelector('.ag-access')), text(pane.querySelector('.ag-empty-text'))],
       ['Read-only', "Claude reads the workspace's changes, its ticket, the file you have open, Jira and GitHub, and proposes actions as cards, there too. Nothing changes until you apply one."]);
     pane.querySelector('.ag-access').click();
-    await until(() => text(pane.querySelector('.ag-access')) === 'Full access');
+    await waitFor(() => text(pane.querySelector('.ag-access')) === 'Full access');
     CB.agent.open('c0ffee04');
-    await until(() => cards().length === 4 && state(1) === 'refused' && /bob/.test(text(card(0).querySelector('.ag-rows'))));
+    await waitFor(() => cards().length === 4 && state(1) === 'refused' && /bob/.test(text(card(0).querySelector('.ag-rows'))));
     check('a workspace\'s writes are cards, each saying what it does and where it writes', cards().map(c => [text(c.querySelector('.ag-card-title')), tags(c)]),
       [['Comment on acme/api#175', ['GitHub']], ['Comment on acme/web#255', ['GitHub']], ['Comment on PROJ-1040', ['Jira']], ['Create a PROJ Task: Follow up the retry', ['Jira']]]);
     check('each offers its action but a repo not of the workspace, refused in its words before Apply', [cards().map(buttons), text(card(1).querySelector('.ag-out'))],
@@ -335,7 +357,7 @@
   // write puts the findings so far in #out, so that a page stopped short shows where
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [shown, previews, links, create, refused, once, jira, github, refusals, refusedProposals, elsewhere, dismiss, today, starts, workspace]) {
+    for (const phase of [shown, previews, links, deliberate, create, refused, once, jira, github, refusals, refusedProposals, elsewhere, dismiss, today, starts, workspace]) {
       OUT.phase = phase.name;
       await phase();
       write();

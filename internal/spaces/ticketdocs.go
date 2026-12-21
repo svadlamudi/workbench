@@ -407,19 +407,22 @@ func TaskspaceJoin(names []string) string {
 
 // AskspaceMark is what an ask space's marker says of it, and what GET /api/askspaces lists.
 type AskspaceMark struct {
-	Kind      string                       `json:"kind"`
-	URL       string                       `json:"url,omitempty"`    // a PR space's pull request
-	Repo      string                       `json:"repo,omitempty"`   // its repo as gh names it: OWNER/REPO, HOST/OWNER/REPO off github.com
-	Number    int                          `json:"number,omitempty"` // its number
-	Title     string                       `json:"title,omitempty"`
-	State     string                       `json:"state,omitempty"` // OPEN, CLOSED or MERGED, as gh read it last
-	Base      string                       `json:"base,omitempty"`  // its base branch as origin's ref, origin/<base branch>, which names its fork
-	Fork      string                       `json:"fork,omitempty"`  // the commit its changes are compared with: where its head left the base, found as it was opened last
-	Key       string                       `json:"key,omitempty"`   // a review space's ticket
-	PRs       []configpkg.AskspaceReviewPR `json:"prs,omitempty"`   // a review space's pull requests, each with its worktree
-	Trees     []AskspaceTree               `json:"trees"`
-	Created   string                       `json:"created"`
-	Refreshed string                       `json:"refreshed,omitempty"`
+	Kind       string                       `json:"kind"`
+	URL        string                       `json:"url,omitempty"`    // a PR space's pull request
+	Repo       string                       `json:"repo,omitempty"`   // its repo as gh names it: OWNER/REPO, HOST/OWNER/REPO off github.com
+	Number     int                          `json:"number,omitempty"` // its number
+	Title      string                       `json:"title,omitempty"`
+	State      string                       `json:"state,omitempty"` // OPEN, CLOSED or MERGED, as gh read it last
+	Base       string                       `json:"base,omitempty"`  // its base branch as origin's ref, origin/<base branch>, which names its fork
+	Fork       string                       `json:"fork,omitempty"`  // the commit its changes are compared with: where its head left the base, found as it was opened last
+	Key        string                       `json:"key,omitempty"`   // a review space's ticket
+	PRs        []configpkg.AskspaceReviewPR `json:"prs,omitempty"`   // a review space's pull requests, each with its worktree
+	Trees      []AskspaceTree               `json:"trees"`
+	Created    string                       `json:"created"`
+	Refreshed  string                       `json:"refreshed,omitempty"`
+	Reviewer   string                       `json:"reviewer,omitempty"`   // a review space's: the session its reviewer agent ran in last
+	ReviewerAt string                       `json:"reviewerAt,omitempty"` // when that run started
+	Guidance   string                       `json:"guidance,omitempty"`   // a review space's: what the person who asked for the review told its reviewer
 }
 
 // Tree is the worktree of the clone named name in m, nil for none.

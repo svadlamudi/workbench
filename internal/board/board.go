@@ -1,6 +1,7 @@
 package board
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -42,6 +43,17 @@ type DashPR struct {
 	State    string  `json:"state,omitempty"`
 	CI       string  `json:"ci,omitempty"`
 	MergedAt *string `json:"mergedAt,omitempty"`
+	// What GitHub last said of it, where the PR routes read it (the ledger keeps none of these): Read
+	// says they did, at ReadAt. With them the Ticket pane says what keeps the PR from merging.
+	Read           bool   `json:"read,omitempty"`
+	ReadAt         string `json:"readAt,omitempty"`
+	Title          string `json:"title,omitempty"`
+	Draft          bool   `json:"draft,omitempty"`
+	ReviewDecision string `json:"reviewDecision,omitempty"` // APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED; "" where no review is required
+	Approved       bool   `json:"approved,omitempty"`       // approved by its decision, or by a reviewer where none is required
+	Checks         string `json:"checks,omitempty"`         // green, red, running or none, as GitHub gave them then
+	Mergeable      string `json:"mergeable,omitempty"`      // MERGEABLE, CONFLICTING or UNKNOWN
+	MergeState     string `json:"mergeState,omitempty"`     // GitHub's mergeStateStatus: BEHIND, DIRTY, CLEAN, BLOCKED, …
 }
 
 type DashRepo struct {
@@ -98,6 +110,75 @@ type DashSession struct {
 	Attach     string          `json:"attach,omitempty"` // the command attaching a terminal to its tmux session
 
 	LastActiveAt time.Time `json:"-"`
+	// Listed: the dashboard's answer lists it at its top, the one session there with its id, so a
+	// ticket's JSON names it by that id (TicketSessions)
+	Listed bool `json:"-"`
+}
+
+// TicketSessions are a ticket's sessions. In JSON a Listed one is only its id, which the reader looks
+// up in the answer's top-level sessions, and the others (the ledger's exited ones) go whole: the
+// dashboard's answer had sent every live session twice, at the top and in its ticket (perf r36).
+type TicketSessions []*DashSession
+
+func (ts TicketSessions) MarshalJSON() ([]byte, error) {
+	if ts == nil {
+		return []byte("null"), nil
+	}
+	out := make([]any, len(ts))
+	for i, s := range ts {
+		if s != nil && s.Listed {
+			out[i] = s.ID
+		} else {
+			out[i] = s
+		}
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON reads an id as a Listed session with only that id, for Resolve to put back.
+func (ts *TicketSessions) UnmarshalJSON(data []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == nil {
+		*ts = nil
+		return nil
+	}
+	out := make(TicketSessions, len(raw))
+	for i, r := range raw {
+		var id string
+		if json.Unmarshal(r, &id) == nil {
+			out[i] = &DashSession{ID: id, Listed: true}
+			continue
+		}
+		out[i] = &DashSession{}
+		if err := json.Unmarshal(r, out[i]); err != nil {
+			return err
+		}
+	}
+	*ts = out
+	return nil
+}
+
+// Resolve puts back each Listed session of ts as the session of listed with its id.
+func (ts TicketSessions) Resolve(listed map[string]*DashSession) {
+	for i, s := range ts {
+		if s != nil && s.Listed && listed[s.ID] != nil {
+			ts[i] = listed[s.ID]
+		}
+	}
+}
+
+// MarkListed marks the sessions an answer lists at its top, each under an id no other there has.
+func MarkListed(ss []*DashSession) {
+	n := map[string]int{}
+	for _, s := range ss {
+		n[s.ID]++
+	}
+	for _, s := range ss {
+		s.Listed = n[s.ID] == 1
+	}
 }
 
 func (s *DashSession) SetTimes(since time.Time, ti *TranscriptInfo) {
@@ -140,7 +221,7 @@ type DashTicket struct {
 	Hook         ledger.HookState `json:"hook"`
 	Flags        []string         `json:"flags"`
 	LastActivity string           `json:"lastActivity"`
-	Sessions     []*DashSession   `json:"sessions"` // live ones, and the ledger's exited ones
+	Sessions     TicketSessions   `json:"sessions"` // live ones (by id in JSON), and the ledger's exited ones
 
 	// Of a ticket awaiting review: ready while the walkthrough of its space's changes is current,
 	// writing while one is being written (walkticket.go).
@@ -179,16 +260,18 @@ type JiraMergeNote struct {
 
 // ReviewSummary sums up a workspace's review (reviews.go) for its ticket's card: the round being
 // drafted, its open comments (drafts and those sent, unresolved), drafts and outdated ones, the
-// verdict of the last round sent and when, whether it approved part of the work, and the rounds
-// queued to reach the agent.
+// verdict of the last round sent and when, whether it approved part of the work, how many of that
+// round's own comments are still open, and the rounds queued to reach the agent.
 type ReviewSummary struct {
 	Round      int    `json:"round"`
+	Sent       int    `json:"sent,omitempty"` // the last round sent: not always round-1, a round file on disk pushes round on
 	Open       int    `json:"open"`
 	Drafts     int    `json:"drafts"`
 	Outdated   int    `json:"outdated"`
 	Verdict    string `json:"verdict"`              // changes or approved; "" before a round was sent
 	Submitted  string `json:"submitted"`            // when the last round was sent
 	Partial    bool   `json:"partial,omitempty"`    // the last round approved part of the work, its scope
+	LastOpen   int    `json:"lastOpen,omitempty"`   // the last round's own comments the agent left open: not resolved, answered or declined
 	Queued     []int  `json:"queued,omitempty"`     // the rounds queued, oldest first
 	QueueError string `json:"queueError,omitempty"` // why the oldest of them failed to go out last
 }
@@ -275,7 +358,10 @@ type TranscriptInfo struct {
 	PendingTool      string   `json:"pendingTool,omitempty"`
 	PendingWorkflows int      `json:"pendingWorkflows,omitempty"` // still running when the turn ended
 	PendingAgents    int      `json:"pendingAgents,omitempty"`    // background agents still running then
+	PendingTeammates int      `json:"pendingTeammates,omitempty"` // teammates whose turn has not ended (transcript.Team)
+	Teammates        []string `json:"teammates,omitempty"`        // their names
 	LastText         string   `json:"lastText,omitempty"`
+	LastMessage      string   `json:"lastMessage,omitempty"` // the last assistant message whole (textx.BodyLen), for the row that opens it
 
 	Mtime  time.Time `json:"-"`
 	Closed bool      `json:"-"` // the last turn ended for good: Claude wrote its turn_duration, after its Stop hooks ran

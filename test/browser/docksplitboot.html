@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a stored dock layout of Files and Changes, in a browser</title>
+<!-- The browser test of a reload with a dock layout stored (run.mjs runs it in headless Chrome):
+     web/index.html as the app ships it, on overviewstub.js and docksplitstub.js, with dock.layout as
+     an older Workbench kept it, Files and Changes one pane (files) docked right for every workspace,
+     and as this one keeps it, web's own layout with the two apart. docksplitbootcases.js writes its
+     findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script src="../test/browser/docksplitstub.js"></script>
+<script>
+localStorage.setItem('cb.dock.layout', JSON.stringify({ all: { files: 'right' }, own: { ['ws:' + OV.P.web]: { project: 'bottom', changes: 'right' } } }));
+</script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/docksplitbootcases.js"></script>
+</body></html>

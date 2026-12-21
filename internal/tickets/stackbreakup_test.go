@@ -3,14 +3,22 @@
 package tickets
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	"github.com/svadlamudi/workbench/internal/config"
@@ -67,6 +75,7 @@ func piece(title string, files ...string) map[string]any {
 // The changes list every file changed since the fork from main, committed, staged, unstaged and
 // untracked, with lines; the workspace's index and working tree stay as they were.
 func TestBreakupChanges(t *testing.T) {
+	t.Parallel()
 	e := newBreakupEnv(t)
 	api := filepath.Join(e.space, "api")
 	before := testkit.GitOut(t, api, "status", "--porcelain")
@@ -98,6 +107,7 @@ func TestBreakupChanges(t *testing.T) {
 // its files as the workspace has them; a later piece's branch starts on the last earlier one that
 // changed the repo, recorded as its workbench-base; the workspace stays as it was.
 func TestBreakupStacked(t *testing.T) {
+	t.Parallel()
 	e := newBreakupEnv(t)
 	api := filepath.Join(e.space, "api")
 	before := testkit.GitOut(t, api, "status", "--porcelain")
@@ -161,6 +171,7 @@ func TestBreakupStacked(t *testing.T) {
 // Separate pieces all start where the workspace forked from main, record no base, and count on from
 // the stack's groups; files in no piece are noted.
 func TestBreakupSeparate(t *testing.T) {
+	t.Parallel()
 	e := newBreakupEnv(t)
 	testkit.Git(t, filepath.Join(e.Src, "api"), "worktree", "add", "-q", "-b", "me/ACME-12-old", filepath.Join(e.stack, "G3", "api"))
 	code, got := e.breakup(t, map[string]any{"ws": e.space, "mode": "separate", "pieces": []any{
@@ -187,6 +198,7 @@ func TestBreakupSeparate(t *testing.T) {
 // Refusals change nothing: a file the changes lack, one in two pieces, a piece with no file, a bad
 // mode, a group's path, a branch a repo has already.
 func TestBreakupRefused(t *testing.T) {
+	t.Parallel()
 	e := newBreakupEnv(t)
 	testkit.Git(t, filepath.Join(e.Src, "web"), "branch", "me/ACME-12-ui")
 	cases := []struct {
@@ -216,6 +228,7 @@ func TestBreakupRefused(t *testing.T) {
 // A step that fails undoes every piece made before it: web's commits cannot be signed, so the second
 // piece fails and the first one's worktree and branch go too.
 func TestBreakupUndo(t *testing.T) {
+	t.Parallel()
 	e := newBreakupEnv(t)
 	web := filepath.Join(e.Src, "web")
 	testkit.Git(t, web, "config", "commit.gpgsign", "true")
@@ -234,9 +247,9 @@ func TestBreakupUndo(t *testing.T) {
 	}
 }
 
-// A proposal keeps the files the changes have, each once, drops pieces left empty, titles one that has
-// none and puts the files it left out in a last piece; the prompt lists every file.
-func TestBreakupPropose(t *testing.T) {
+// proposeEnv is newBreakupEnv with the fake claude of testdata/breakup, logging its calls to log.
+func proposeEnv(t *testing.T) (*breakupEnv, *agentrun.FakeAgentHost, string) {
+	t.Helper()
 	e := newBreakupEnv(t)
 	a := agentrun.UseFakeAgentHost(e.Srv)
 	script, err := filepath.Abs(filepath.Join("testdata", "breakup", "claude.sh"))
@@ -246,29 +259,313 @@ func TestBreakupPropose(t *testing.T) {
 	log := filepath.Join(e.Root, "claude.log")
 	e.Srv.Cfg.AgentCmd = []string{"/bin/sh", script}
 	a.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + e.Root, "AG_LOG=" + log}
-	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", map[string]any{"ws": e.space, "mode": "separate", "count": 3, "instructions": "cache first"})
-	got := testkit.Decode[breakupProposal](t, rec)
+	return e, a, log
+}
+
+// propose starts a proposal and returns its job.
+func (e *breakupEnv) propose(t *testing.T, body map[string]any) string {
+	t.Helper()
+	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", body)
+	got := testkit.Decode[map[string]string](t, rec)
+	if rec.Code != http.StatusAccepted || got["job"] == "" {
+		t.Fatalf("propose: %d %s", rec.Code, rec.Body)
+	}
+	return got["job"]
+}
+
+// events reads a proposal's events to its done event.
+func (e *breakupEnv) events(t *testing.T, job string) []agentrun.WalkEvent {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	e.Mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/stacks/breakup/events?"+url.Values{"job": {job}}.Encode(), nil).WithContext(ctx))
+	var out []agentrun.WalkEvent
+	for _, ev := range agentrun.ParseSSE(t, rec.Body.String()) {
+		out = append(out, ev.Ev)
+	}
+	if len(out) == 0 || out[len(out)-1].Type != "done" {
+		t.Fatalf("events of %s end without done: %d %s", job, rec.Code, rec.Body)
+	}
+	return out
+}
+
+// secondsRe is a time in seconds in a step's line, which the machine's speed sets.
+var secondsRe = regexp.MustCompile(`\b\d+s\b`)
+
+// steps are a proposal's step, status and tool events as "name: text" (seconds as Ns), its text events
+// as "text".
+func steps(events []agentrun.WalkEvent) []string {
+	var out []string
+	for _, ev := range events {
+		switch ev.Type {
+		case "step":
+			out = append(out, ev.Name+": "+secondsRe.ReplaceAllString(ev.Text, "Ns"))
+		case "tool":
+			out = append(out, "tool: "+ev.Text)
+		case "status":
+			out = append(out, "status: "+ev.Text)
+		case "text":
+			out = append(out, "text")
+		}
+	}
+	return out
+}
+
+// A proposal runs as a job: its steps stream as they start and learn their numbers, and done carries
+// the pieces: the files the changes have, each once, pieces left empty dropped, one with no title
+// titled, the files it left out in a last piece. The prompt lists every file; the call streams.
+func TestBreakupPropose(t *testing.T) {
+	t.Parallel()
+	e, a, log := proposeEnv(t)
+	events := e.events(t, e.propose(t, map[string]any{"ws": e.space, "mode": "separate", "count": 3, "instructions": "cache first"}))
+	wantSteps := []string{
+		"read: Reading the changes",
+		"read: Reading the changes: 6 files, +10 −1, in 2 repos",
+		"fit: What Claude gets: the diffs of all 6 files",
+		"ask: Asking Claude",
+		"status: Starting Claude",
+		"status: Waiting for its answer",
+		"text",
+		"ask: Asking Claude: answered in Ns",
+		"check: Checking the answer",
+		"check: Checking the answer: 2 groups proposed; 4 files left out went into Remaining changes; 3 made up or doubled, dropped",
+	}
+	if got := steps(events); !reflect.DeepEqual(got, wantSteps) {
+		t.Errorf("steps\n%q\nwant\n%q", got, wantSteps)
+	}
+	done := events[len(events)-1]
+	var got breakupProposal
+	if done.OK == nil || !*done.OK || done.Data == nil || json.Unmarshal(*done.Data, &got) != nil {
+		t.Fatalf("done: %+v", done)
+	}
 	want := breakupProposal{Note: "Split by layer; check the build.", Pieces: []breakupProposed{
 		{Title: "Add the token cache", Files: []string{"api/cache.go"}, Why: "The cache alone."},
 		{Title: "Part 2", Files: []string{"web/README"}, Why: "Docs."},
 		{Title: breakupRestTitle, Files: []string{"api/README", "api/cache_test.go", "api/store.go", "web/ui.js"}, Why: "The files the proposal left out."},
 	}}
-	if rec.Code != http.StatusOK || !reflect.DeepEqual(got, want) {
-		t.Fatalf("proposal: %d\n%+v\nwant\n%+v", rec.Code, got, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("proposal\n%+v\nwant\n%+v", got, want)
 	}
-	prompt := testkit.ReadText(t, log)
-	for _, s := range []string{"Mode: separate", "Pieces asked for: 3", "<instructions>\ncache first\n</instructions>", "A api/store.go +3 -0", "D web/README +0 -1", "+// store", "--tools\x1f\x1f"} {
-		if !strings.Contains(prompt, s) {
-			t.Errorf("the call lacks %q:\n%s", s, prompt)
+	call := lastCall(t, log)
+	for _, s := range []string{"Mode: separate", "Pieces asked for: 3", "<instructions>\ncache first\n</instructions>", "A api/store.go +3 -0", "D web/README +0 -1", "+// store",
+		"<hunks>\napi/README\n#1 @@ -1,0 +2,2 @@ x\n", "/<repo>/<path>.patch; the workspace's repos are " + e.space + "/<repo>."} {
+		if !strings.Contains(call.stdin, s) {
+			t.Errorf("the prompt lacks %q:\n%s", s, call.stdin)
 		}
 	}
+	if want := "./api/README.patch ./api/cache.go.patch ./api/cache_test.go.patch ./api/store.go.patch ./web/README.patch ./web/ui.js.patch "; call.patches != want {
+		t.Errorf("the patches Claude may read: %q, want %q", call.patches, want)
+	}
+	if want := "--- a/README\n+++ b/README\n#1 @@ -1,0 +2,2 @@ x\n+y\n+z"; !strings.HasSuffix(call.readme, want) {
+		t.Errorf("api/README.patch, numbered as the prompt's hunks:\n%s\nwant it to end\n%s", call.readme, want)
+	}
+	if testkit.Exists(call.cwd) {
+		t.Errorf("the scratch folder %s stays after the job", call.cwd)
+	}
 	a.Env = append(a.Env, "BK_STREAM=error")
-	if rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", map[string]any{"ws": e.space, "mode": "stacked"}); rec.Code != http.StatusBadGateway {
-		t.Errorf("error stream: %d %s", rec.Code, rec.Body.String())
+	failed := e.events(t, e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"}))
+	if done := failed[len(failed)-1]; done.OK == nil || *done.OK || done.Error != "no pieces were proposed: claude failed: API Error: 529 overloaded" {
+		t.Errorf("error stream: %+v", done)
+	}
+	if call := lastCall(t, log); call.cwd == "" || testkit.Exists(call.cwd) {
+		t.Errorf("the scratch folder %q stays after a failure", call.cwd)
+	}
+}
+
+// claudeCall is one call of the fake claude: its directory, arguments, stdin, and the patches its
+// directory held.
+type claudeCall struct {
+	cwd, stdin, patches, readme string
+	args                        []string
+}
+
+// lastCall reads the fake claude's last call from its log.
+func lastCall(t *testing.T, log string) claudeCall {
+	t.Helper()
+	calls := strings.Split(strings.TrimSuffix(testkit.ReadText(t, log), "\x1e"), "\x1e")
+	var c claudeCall
+	for _, f := range strings.Split(strings.TrimSuffix(calls[len(calls)-1], "\x1f"), "\x1f") {
+		switch {
+		case strings.HasPrefix(f, "cwd="):
+			c.cwd = strings.TrimPrefix(f, "cwd=")
+		case strings.HasPrefix(f, "stdin="):
+			c.stdin = strings.TrimPrefix(f, "stdin=")
+		case strings.HasPrefix(f, "patches="):
+			c.patches = strings.TrimPrefix(f, "patches=")
+		case strings.HasPrefix(f, "readme="):
+			c.readme = strings.TrimPrefix(f, "readme=")
+		default:
+			c.args = append(c.args, f)
+		}
+	}
+	return c
+}
+
+// Claude runs read-only: its directory the scratch folder of patches, the workspace's repos added, the
+// read and search tools alone, everything else refused, no settings or MCP servers of the user's, the
+// prompt on stdin; what it reads and searches streams in plain words.
+func TestBreakupProposeTools(t *testing.T) {
+	t.Parallel()
+	e, a, log := proposeEnv(t)
+	a.Env = append(a.Env, "BK_STREAM=tools")
+	events := e.events(t, e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"}))
+	got := steps(events)
+	at := slices.Index(got, "ask: Asking Claude")
+	if at < 0 || len(got) < at+9 {
+		t.Fatalf("steps %q", got)
+	}
+	want := []string{"status: Starting Claude", "status: Waiting for its answer", "tool: Reading the diff of api/cache.go", "tool: Reading api/store.go",
+		"tool: Searching for TokenCache in api", "tool: Looking for **/*.go", "tool: Searching for cache in the diffs of web", "text",
+		"ask: Asking Claude: answered in Ns after 2 reads and 3 searches"}
+	if !reflect.DeepEqual(got[at+1:at+10], want) {
+		t.Errorf("Claude at work\n%q\nwant\n%q", got[at+1:at+10], want)
+	}
+	call := lastCall(t, log)
+	scratch := call.cwd
+	if !strings.Contains(filepath.Base(scratch), "workbench-breakup-") {
+		t.Fatalf("claude ran in %s, not a scratch folder", scratch)
+	}
+	args := strings.Join(call.args[slices.Index(call.args, "-p"):], " ")
+	wantArgs := "-p --include-partial-messages --output-format stream-json --verbose --no-session-persistence --restricted --strict-mcp-config --permission-mode dontAsk " +
+		"--tools Read,Grep,Glob --effort medium --settings {\"env\":{\"CLAUDE_CODE_EFFORT_LEVEL\":\"medium\"}} --allowedTools Read Grep Glob --disallowedTools Edit Write NotebookEdit WebFetch WebSearch Bash Task Agent " +
+		"--add-dir " + filepath.Join(e.space, "api") + " " + filepath.Join(e.space, "web") + " --system-prompt " + breakupRules
+	if args != wantArgs {
+		t.Errorf("claude's arguments\n%s\nwant\n%s", args, wantArgs)
+	}
+	if !strings.Contains(call.stdin, "Workspace: ACME-12") || slices.Contains(call.args, "--") {
+		t.Errorf("the prompt is not on stdin alone: stdin %q", call.stdin[:min(len(call.stdin), 40)])
+	}
+	if testkit.Exists(scratch) {
+		t.Errorf("the scratch folder %s stays after the job", scratch)
+	}
+}
+
+// What propose refuses before a job starts, and what a job finds when it reads the workspace.
+func TestBreakupProposeRefused(t *testing.T) {
+	t.Parallel()
+	e, _, _ := proposeEnv(t)
+	for _, c := range []struct {
+		name string
+		body map[string]any
+		code int
+		err  string
+	}{
+		{"a mode it lacks", map[string]any{"ws": e.space, "mode": "sideways"}, http.StatusBadRequest, `mode must be "stacked" or "separate"`},
+		{"too many pieces", map[string]any{"ws": e.space, "mode": "stacked", "count": breakupMaxPieces + 1}, http.StatusBadRequest, "count must be 0 (Claude decides) to 20"},
+		{"a relative path", map[string]any{"ws": "ACME-12", "mode": "stacked"}, http.StatusBadRequest, "ws must be a workspace's absolute path"},
+	} {
+		rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", c.body)
+		if got := testkit.Decode[breakupRefused](t, rec); rec.Code != c.code || got.Error != c.err {
+			t.Errorf("%s: %d %q, want %d %q", c.name, rec.Code, got.Error, c.code, c.err)
+		}
+	}
+	events := e.events(t, e.propose(t, map[string]any{"ws": filepath.Join(e.Spaces, "ACME-99"), "mode": "stacked"}))
+	if got, want := steps(events), []string{"read: Reading the changes"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("steps of a workspace that is not there %q, want %q", got, want)
+	}
+	if done := events[len(events)-1]; done.Error != filepath.Join(e.Spaces, "ACME-99")+" is no workspace in "+e.Spaces {
+		t.Errorf("done of a workspace that is not there: %+v", done)
+	}
+	for _, path := range []string{"/api/stacks/breakup/events?job=nope", "/api/stacks/breakup/cancel"} {
+		method := map[bool]string{true: "GET", false: "POST"}[strings.Contains(path, "events")]
+		if rec := testkit.Call(t, e.Mux, method, path, map[string]any{"job": "nope"}); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s of an unknown job: %d", method, path, rec.Code)
+		}
+	}
+}
+
+// Claude's text streams while it writes; a second proposal for the workspace names the running one;
+// cancel stops the run, which ends cancelled.
+func TestBreakupProposeStop(t *testing.T) {
+	t.Parallel()
+	e, a, log := proposeEnv(t)
+	a.Env = append(a.Env, "BK_STREAM=hold")
+	job := e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"})
+
+	srv := httptest.NewServer(e.Mux)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/stacks/breakup/events?job=" + job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	var body strings.Builder
+	for !strings.Contains(body.String(), `"delta":"the split:"`) && sc.Scan() {
+		body.WriteString(sc.Text() + "\n")
+	}
+	if texts := agentrun.EventsOf(agentrun.ParseSSE(t, body.String()), "text"); len(texts) != 2 || texts[0].Delta+texts[1].Delta != "Here is the split:" {
+		t.Fatalf("no streamed text while claude writes:\n%s", body.String())
+	}
+
+	rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/propose", map[string]any{"ws": e.space + "/", "mode": "separate"})
+	if got := testkit.Decode[breakupRefused](t, rec); rec.Code != http.StatusConflict || got.Job != job {
+		t.Errorf("a second proposal: %d %+v, want 409 naming %s", rec.Code, got, job)
+	}
+	if rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/cancel", map[string]any{"job": job}); rec.Code != http.StatusOK {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
+	}
+	for sc.Scan() {
+		body.WriteString(sc.Text() + "\n")
+	}
+	events := agentrun.ParseSSE(t, body.String())
+	if done := events[len(events)-1].Ev; done.Type != "done" || done.OK == nil || *done.OK || done.Error != "cancelled" || done.Data != nil {
+		t.Errorf("done after cancel: %+v", done)
+	}
+	next := e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"})
+	if next == job {
+		t.Error("a proposal after the stop got the stopped one's job")
+	}
+	if rec := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup/cancel", map[string]any{"job": next}); rec.Code != http.StatusOK {
+		t.Fatalf("cancel the next: %d", rec.Code)
+	}
+	if done := e.events(t, next); done[len(done)-1].Error != "cancelled" {
+		t.Errorf("the next one's done: %+v", done[len(done)-1])
+	}
+	if call := lastCall(t, log); call.cwd == "" || testkit.Exists(call.cwd) {
+		t.Errorf("the scratch folder %q stays after a stop", call.cwd)
+	}
+}
+
+// The step lines: the changes read, what Claude gets, and what checking its answer found.
+func TestBreakupStepLines(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1,000", 12034: "12,034", 1234567: "1,234,567"} {
+		if got := thousands(n); got != want {
+			t.Errorf("thousands(%d) = %q, want %q", n, got, want)
+		}
+	}
+	for _, c := range []struct {
+		fit  breakupFit
+		want string
+	}{
+		{breakupFit{Files: 5, Hunked: 5, Hunks: 9, Patched: 5}, "What Claude gets: the diffs of all 5 files"},
+		{breakupFit{Files: 278, Hunked: 278, Hunks: 1325, Patched: 31}, "What Claude gets: where each of the 278 files changes (1,325 hunks), and the whole diffs of the 31 smallest; it reads the rest as it needs"},
+		{breakupFit{Files: 3, Hunked: 1, Hunks: 1, Binary: 2, HunksCut: true}, "What Claude gets: where the 1 file changes (1 hunk, the longest lists cut); it reads the diffs as it needs; 2 binary"},
+		{breakupFit{Files: 7, Hunked: 5, Hunks: 6, Patched: 5, Binary: 2}, "What Claude gets: the diffs of all 5 files; 2 binary"},
+	} {
+		if got := c.fit.line(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.fit, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		found breakupChecked
+		want  string
+	}{
+		{breakupChecked{Pieces: 3}, "Checking the answer: 3 groups proposed; every file placed once"},
+		{breakupChecked{Pieces: 1}, "Checking the answer: 1 group proposed; every file placed once"},
+		{breakupChecked{Pieces: 16, Left: 1, Dropped: 2}, "Checking the answer: 15 groups proposed; 1 file left out went into Remaining changes; 2 made up or doubled, dropped"},
+		{breakupChecked{Pieces: 20, Left: 3, Folded: 4}, "Checking the answer: 20 groups proposed; 3 files left out went into Remaining changes; 4 past 20 folded into the last"},
+	} {
+		if got := c.found.line(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.found, got, c.want)
+		}
 	}
 }
 
 func TestBreakupSlug(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"Add the token cache":  "add-the-token-cache",
 		"  Fix: API/v2 (beta)": "fix-api-v2-beta",
@@ -283,6 +580,7 @@ func TestBreakupSlug(t *testing.T) {
 }
 
 func TestBreakupIDs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, d := range []string{"G2", "G10", "logs", "G11x"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
@@ -298,14 +596,16 @@ func TestBreakupIDs(t *testing.T) {
 }
 
 func TestBreakupPatchChunks(t *testing.T) {
+	t.Parallel()
 	diff := "diff --git a/x.go b/x.go\nindex 1..2\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/d i r/y z b/d i r/y z\nnew file\n"
 	got := breakupPatchChunks("api", diff)
-	if len(got) != 2 || !strings.HasPrefix(got["api/x.go"], "diff --git a/x.go") || !strings.HasSuffix(got["api/x.go"], "+b\n") || got["api/d i r/y z"] == "" {
+	if len(got) != 2 || !strings.HasPrefix(got["api/x.go"], "diff --git a/x.go") || !strings.HasSuffix(got["api/x.go"], "+b\n") || got["api/d i r/y z"] != "diff --git a/d i r/y z b/d i r/y z\nnew file\n" {
 		t.Errorf("chunks %q", got)
 	}
 }
 
 func TestBreakupProposalCheckCaps(t *testing.T) {
+	t.Parallel()
 	var p breakupProposal
 	var files []string
 	for i := range breakupMaxPieces + 3 {
@@ -313,8 +613,112 @@ func TestBreakupProposalCheckCaps(t *testing.T) {
 		files = append(files, f)
 		p.Pieces = append(p.Pieces, breakupProposed{Title: "T", Files: []string{f}})
 	}
-	got := p.check(files)
-	if len(got.Pieces) != breakupMaxPieces || len(got.Pieces[breakupMaxPieces-1].Files) != 4 {
-		t.Errorf("pieces %d, last %q", len(got.Pieces), got.Pieces[len(got.Pieces)-1].Files)
+	got, found := p.check(files)
+	if len(got.Pieces) != breakupMaxPieces || len(got.Pieces[breakupMaxPieces-1].Files) != 4 || found != (breakupChecked{Pieces: breakupMaxPieces, Folded: 3}) {
+		t.Errorf("pieces %d, last %q, found %+v", len(got.Pieces), got.Pieces[len(got.Pieces)-1].Files, found)
+	}
+}
+
+// The prompt lists every file and where each changes, its hunks cut to fit the budget, then whole
+// patches, the smallest first, while they fit; and where the rest can be read.
+func TestBreakupPromptShape(t *testing.T) {
+	t.Parallel()
+	patch := func(path string, hunks, body int) breakupFileDiff {
+		var b strings.Builder
+		fmt.Fprintf(&b, "diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n", path)
+		for i := range hunks {
+			fmt.Fprintf(&b, "@@ -%d,0 +%d,%d @@ func f%d()\n%s", i*10+1, i*10+2, body, i, strings.Repeat("+x\n", body))
+		}
+		return breakupParseFile(path, b.String())
+	}
+	diffs := map[string]breakupFileDiff{"api/big.go": patch("big.go", 3, 40), "api/small.go": patch("small.go", 1, 1), "web/mid.js": patch("mid.js", 2, 5)}
+	sp := &breakupSpace{key: "ACME-12", ws: "/ws/ACME-12", sources: []*breakupSource{
+		{repo: "api", files: []breakupFile{{Path: "api/big.go", Status: "M", Add: 120}, {Path: "api/logo.png", Status: "A", Binary: true}, {Path: "api/small.go", Status: "A", Add: 1}}},
+		{repo: "web", files: []breakupFile{{Path: "web/mid.js", Status: "M", Add: 10}}},
+	}}
+	allHunks := "api/big.go\n#1 @@ -1,0 +2,40 @@ func f0()\n#2 @@ -11,0 +12,40 @@ func f1()\n#3 @@ -21,0 +22,40 @@ func f2()\n" +
+		"api/small.go\n#1 @@ -1,0 +2 @@ func f0()\n" +
+		"web/mid.js\n#1 @@ -1,0 +2,5 @@ func f0()\n#2 @@ -11,0 +12,5 @@ func f1()\n"
+	small, mid, big := diffs["api/small.go"].numbered(), diffs["web/mid.js"].numbered(), diffs["api/big.go"].numbered()
+	for _, c := range []struct {
+		name    string
+		budget  int
+		hunks   string
+		patched []string
+		fit     breakupFit
+	}{
+		{"room for all: every patch whole, the smallest first", 100 << 10, allHunks, []string{"small.go", "mid.js", "big.go"},
+			breakupFit{Files: 4, Hunked: 3, Hunks: 6, Patched: 3, Binary: 1, PatchBytes: len(allHunks) + len(small+mid+big)}},
+		{"room for two: the two smallest", len(allHunks) + len(small+mid), allHunks, []string{"small.go", "mid.js"},
+			breakupFit{Files: 4, Hunked: 3, Hunks: 6, Patched: 2, Binary: 1, PatchBytes: len(allHunks) + len(small+mid)}},
+		{"room for hunks alone", len(allHunks), allHunks, nil, breakupFit{Files: 4, Hunked: 3, Hunks: 6, Binary: 1, PatchBytes: len(allHunks)}},
+		{"too little for every hunk: each file's list cut, every file still there", 80,
+			"api/big.go\n#1 @@ -1,0 +2,40 @@ func f0()\n… 2 more\napi/small.go\n#1 @@ -1,0 +2 @@ func f0()\nweb/mid.js\n#1 @@ -1,0 +2,5 @@ func f0()\n… 1 more\n", nil,
+			breakupFit{Files: 4, Hunked: 3, Hunks: 3, Binary: 1, HunksCut: true, PatchBytes: 143}},
+	} {
+		prompt, fit, err := breakupPrompt(sp, "stacked", 0, "", diffs, "/tmp/scratch", c.budget)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		files := "<files>\nM api/big.go +120 -0\nA api/logo.png binary\nA api/small.go +1 -0\nM web/mid.js +10 -0\n</files>\n"
+		hunks := "<hunks>\n" + c.hunks + "</hunks>\n"
+		_, inPatch, _ := strings.Cut(prompt, "<patch>\n")
+		inPatch, _, _ = strings.Cut(inPatch, "</patch>")
+		var patched []string
+		for _, m := range regexp.MustCompile(`(?m)^diff --git a/(\S+)`).FindAllStringSubmatch(inPatch, -1) {
+			patched = append(patched, m[1])
+		}
+		if !strings.Contains(prompt, files) || !strings.Contains(prompt, hunks) || !reflect.DeepEqual(patched, c.patched) || fit != c.fit {
+			t.Errorf("%s:\n%s\npatched %q, want %q\nfit %+v, want %+v", c.name, prompt, patched, c.patched, fit, c.fit)
+		}
+		if len(c.patched) > 0 && !strings.Contains(inPatch, "+++ b/small.go\n#1 @@ -1,0 +2 @@ func f0()\n+x\n") {
+			t.Errorf("%s: the whole patches are not numbered as the hunks:\n%s", c.name, inPatch)
+		}
+		if !strings.Contains(prompt, "Every file's whole patch is /tmp/scratch/<repo>/<path>.patch; the workspace's repos are /ws/ACME-12/<repo>.") {
+			t.Errorf("%s: the prompt does not say where the rest is", c.name)
+		}
+	}
+}
+
+// Claude's reads and searches in plain words, wherever the paths point.
+func TestBreakupToolWords(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scratch, ws := filepath.Join(root, "scratch"), filepath.Join(root, "ws", "ACME-12")
+	for _, d := range []string{scratch, ws} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(scratch, alias); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n breakupToolCount
+	words := breakupToolWords(alias, ws, &n)
+	for _, c := range []struct{ ev, want agentrun.WalkEvent }{
+		{agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: "api/x.go.patch"}, agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: "api/x.go.patch", Text: "Reading the diff of api/x.go"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: filepath.Join(real, "web/y.js.patch")}, agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: filepath.Join(real, "web/y.js.patch"), Text: "Reading the diff of web/y.js"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: filepath.Join(ws, "api/x.go")}, agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: filepath.Join(ws, "api/x.go"), Text: "Reading api/x.go"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: "/etc/hosts"}, agentrun.WalkEvent{Type: "tool", Name: "Read", Detail: "/etc/hosts", Text: "Reading /etc/hosts"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Grep", Detail: "TokenCache", Path: filepath.Join(ws, "api")}, agentrun.WalkEvent{Type: "tool", Name: "Grep", Detail: "TokenCache", Path: filepath.Join(ws, "api"), Text: "Searching for TokenCache in api"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Grep", Detail: "cache", Path: "web"}, agentrun.WalkEvent{Type: "tool", Name: "Grep", Detail: "cache", Path: "web", Text: "Searching for cache in the diffs of web"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Glob", Detail: "**/*.go"}, agentrun.WalkEvent{Type: "tool", Name: "Glob", Detail: "**/*.go", Text: "Looking for **/*.go"}},
+		{agentrun.WalkEvent{Type: "tool", Name: "Bash", Detail: "ls"}, agentrun.WalkEvent{Type: "tool", Name: "Bash", Detail: "ls", Text: "Using Bash"}},
+		{agentrun.WalkEvent{Type: "status", Text: "Waiting"}, agentrun.WalkEvent{Type: "status", Text: "Waiting"}},
+	} {
+		if got := words(c.ev); got != c.want {
+			t.Errorf("%+v: %+v, want %+v", c.ev, got, c.want)
+		}
+	}
+	if r, s := n.reads.Load(), n.searches.Load(); r != 4 || s != 3 {
+		t.Errorf("counted %d reads and %d searches, want 4 and 3", r, s)
+	}
+	if got := n.line(52 * time.Second); got != "Asking Claude: answered in 52s after 4 reads and 3 searches" {
+		t.Errorf("line %q", got)
 	}
 }

@@ -141,13 +141,15 @@ test('the ledger search: every word in the key or title, a key named whole first
   assert.strictEqual(u.ticketMatches(Array.from({ length: 20 }, (_, i) => ({ key: `ACME-${100 + i}`, title: 'x' })), 'x').length, u.MATCHES_MAX);
 });
 
-test('the plan says where the worktrees go', () => {
+test('the plan says where the group\'s repos go', () => {
   const g = group('G4', { repos: [repo('api'), repo('web')] });
   const p = u.splitPlan(g, `${SPACES}/ACME-12`, 'nt-acme12-g4');
   assert.strictEqual(p.target, `${SPACES}/nt-acme12-g4`);
   assert.deepStrictEqual(p.repos, ['api', 'web']);
-  assert.strictEqual(p.text, `Moves 2 worktrees (api and web) to ${SPACES}/nt-acme12-g4, with its go.work, and records them in the ledger under nt-acme12-g4. Branches, commits and PRs stay as they are.`);
-  assert.match(u.splitPlan(g, `${SPACES}/ACME-12`, '').text, /<the new issue's key>.*under the new issue/);
+  assert.strictEqual(p.text, 'Moves its 2 repos (api and web) into nt-acme12-g4\'s own workspace. Branches, commits and PRs stay as they are.');
+  assert.strictEqual(u.splitPlan(g, `${SPACES}/ACME-12`, '').text, 'Moves its 2 repos (api and web) into the new issue\'s own workspace. Branches, commits and PRs stay as they are.');
+  assert.strictEqual(u.splitPlan(group('G2', { repos: [repo('api')] }), `${SPACES}/ACME-12`, 'KEY-2').text, 'Moves its repo (api) into KEY-2\'s own workspace. Branches, commits and PRs stay as they are.');
+  assert.match(u.splitPlan(g, `${SPACES}/ACME-12`, '').target, /<the new issue's key>$/);
 });
 
 test('the request: a key to link or a no-ticket key, or a Jira issue the server creates first', () => {
@@ -188,4 +190,93 @@ test('how a split went: the new space, sessions in the way that force gets past,
   assert.strictEqual(u.splitOutcome({ ok: false, status: 503, json: { error: 'Jira is off: set twg_cli in the config' } }).jiraOff, true, 'Jira off rules out a new issue');
   assert.strictEqual(u.splitOutcome({ ok: false, status: 503, json: { error: 'splitting a stack runs git with the ticket routes, which this server lacks' } }).jiraOff, false, 'no ticket routes: no split at all');
   assert.deepStrictEqual([u.splitOutcome({ ok: false, status: 0, json: null, text: 'Failed to fetch' }).error, u.splitOutcome(null).error], ['Failed to fetch', 'the request failed']);
+});
+
+// ---- the pane's rows, bar and head
+
+test('rowState: a group as its row shows it, an attention state first, then its checks, then its review', () => {
+  const g = (prs, extra = {}) => group('G1', { prs, repos: [repo('api')], ...extra }), pr = PR('api', 1);
+  const of = (grp, row) => u.rowState(grp, row ? details([[pr.url, row]]) : undefined);
+  assert.deepStrictEqual(of(g([])), { st: 'open', kind: 'open', word: 'no PR' });
+  assert.deepStrictEqual(of(g([PR('api', 1, { state: 'MERGED' })])), { st: 'ok', kind: 'ok', word: 'merged' });
+  assert.deepStrictEqual(of(g([PR('api', 1, { state: 'CLOSED' })])), { st: 'skip', kind: 'open', word: 'closed' });
+  assert.deepStrictEqual(of(g([pr]), { state: 'OPEN', checks: 'red' }), { st: 'fail', kind: 'fail', word: 'CI failing' });
+  assert.deepStrictEqual(of(g([pr], { onMerged: true }), { state: 'OPEN', checks: 'running' }), { st: 'you', kind: 'wait', word: 'needs retarget' });
+  assert.deepStrictEqual(of(g([pr]), { state: 'OPEN', reviewDecision: 'CHANGES_REQUESTED', checks: 'green' }), { st: 'you', kind: 'wait', word: 'changes requested' });
+  assert.deepStrictEqual(of(g([pr]), { state: 'OPEN', draft: true, checks: 'running' }), { st: 'run', kind: 'run', word: 'CI running' });
+  assert.deepStrictEqual(of(g([pr]), { state: 'OPEN', checks: 'green', reviewDecision: 'APPROVED' }), { st: 'ok', kind: 'ok', word: 'approved' });
+  assert.deepStrictEqual(of(g([pr]), { state: 'OPEN', checks: 'green', reviewDecision: 'REVIEW_REQUIRED' }), { st: 'ok', kind: 'ok', word: 'CI passing' });
+  assert.deepStrictEqual(of(g([pr])), { st: 'wait', kind: 'wait', word: 'in review' });
+  assert.deepStrictEqual(of(g([PR('api', 1, { draft: true })])), { st: 'wait', kind: 'wait', word: 'draft' });
+});
+
+test('tallyParts: one part per state that has groups, in the bar\'s order, in words', () => {
+  const rs = [{ kind: 'open', word: 'no PR' }, { kind: 'run', word: 'CI running' }, { kind: 'ok', word: 'CI passing' }, { kind: 'ok', word: 'merged' }, { kind: 'open', word: 'no PR' }];
+  assert.deepStrictEqual(u.tallyParts(rs), [['ok', 1, 'merged'], ['ok', 1, 'PR passing'], ['run', 1, 'CI running'], ['open', 2, 'no PR']]);
+  assert.deepStrictEqual(u.tallyParts([]), []);
+});
+
+test('headState: the PRs open, red while a CI fails, blue while one runs, green once all merged', () => {
+  const a = PR('api', 1), b = PR('web', 2), gs = [group('G1', { prs: [a] }), group('G2', { prs: [b] }), group('G3')];
+  assert.deepStrictEqual(u.headState(gs, details([[a.url, { state: 'OPEN', checks: 'green' }], [b.url, { state: 'OPEN', checks: 'running' }]])), { status: '2 PRs open', tone: 'prog' });
+  assert.deepStrictEqual(u.headState(gs, details([[a.url, { state: 'OPEN', checks: 'red' }], [b.url, { state: 'OPEN', checks: 'running' }]])), { status: '2 PRs open', tone: 'fail' });
+  assert.deepStrictEqual(u.headState(gs.slice(0, 1), details([[a.url, { state: 'MERGED' }]])), { status: 'All merged', tone: 'done' });
+  assert.deepStrictEqual(u.headState([group('G1')]), { status: 'No PRs yet', tone: '' });
+  assert.deepStrictEqual(u.headState(gs.slice(0, 1)), { status: '1 PR open', tone: '' });
+});
+
+test('titleOf: the PR\'s title, else the last commit\'s subject (the title typed), else the branch\'s slug', () => {
+  assert.strictEqual(u.titleOf({ id: 'G1', name: 'api-export-route', repos: [{ repo: 'api', subject: 'API: export route' }] }), 'API: export route');
+  assert.strictEqual(u.titleOf({ id: 'G1', name: 'api-export-route', repos: [{ repo: 'api', subject: 'fix lint' }], prs: [{ title: 'Export route' }] }), 'Export route');
+  assert.strictEqual(u.titleOf({ id: 'G1', name: 'api-export-route', repos: [{ repo: 'api' }] }), 'api-export-route');
+  assert.strictEqual(u.titleOf({ id: 'G1' }), 'G1');
+});
+
+test('evText: "here" first on the group shown, the PR and its state, or how far behind', () => {
+  const a = PR('web', 58), d = details([[a.url, { state: 'OPEN', checks: 'running' }]]);
+  assert.strictEqual(u.evText(group('G2', { prs: [a] }), d, { here: true }), 'here · web#58 · CI running');
+  assert.strictEqual(u.evText(group('G2', { prs: [a, PR('api', 41)] }), d), 'web#58 +1 · CI running');
+  assert.strictEqual(u.evText(group('G3', { repos: [repo('api'), repo('web', { behind: 3 })] })), '3 behind', 'no PR is said once, by the head');
+  assert.strictEqual(u.evText(group('G3', { repos: [repo('api')] }), null, { here: true }), 'here');
+  assert.strictEqual(u.evText(group('G3', { repos: [repo('api')] })), '');
+});
+
+test('localWords: the star in words, a repo each, a clean repo left out', () => {
+  assert.strictEqual(u.localWords(group('G2', { repos: [repo('web', { dirty: true, ahead: 1 }), repo('api')] })), 'web · not committed · 1 ahead');
+  assert.strictEqual(u.localWords(group('G2', { repos: [repo('web', { behind: 3, upstream: false }), repo('api', { ahead: 2 })] })), 'web · 3 behind · not pushed, api · 2 ahead');
+  assert.strictEqual(u.localWords(group('G2', { repos: [repo('api')] })), 'Nothing to commit or push');
+  assert.strictEqual(u.localWords(group('G2', { repos: [], dirty: true })), 'Changes not committed');
+});
+
+test('prWords, basedOn and sizeOf: the open row\'s facts', () => {
+  const a = PR('web', 58, { draft: true }), m = PR('api', 41, { state: 'MERGED' });
+  const d = details([[a.url, { state: 'OPEN', draft: true, reviewDecision: 'REVIEW_REQUIRED', checks: 'red', additions: 41, deletions: 2 }]]);
+  assert.deepStrictEqual(u.prWords(group('G2', { prs: [a, m] }), d), [{ url: a.url, text: 'web#58 · Draft · review required · CI failing' }, { url: m.url, text: 'api#41 · Merged' }]);
+  const gs = [group('G1', { name: 'export-endpoint' }), group('G2', { on: 'G1' })];
+  assert.strictEqual(u.basedOn(gs[1], { on: 'G1' }, gs), 'G1 · export-endpoint');
+  assert.strictEqual(u.basedOn({ ...gs[1], onMerged: true }, { on: 'G1' }, gs), 'G1 · export-endpoint (merged)');
+  assert.strictEqual(u.basedOn(group('G3', { onBranch: 'me/ACME-9-x' }), { on: '' }, gs), 'me/ACME-9-x');
+  assert.strictEqual(u.basedOn(group('G3', { prs: [PR('api', 1, { base: 'develop' })] }), { on: '' }, gs), 'develop');
+  assert.strictEqual(u.basedOn(group('G3'), { on: '' }, gs), 'main');
+  assert.deepStrictEqual(u.sizeOf(group('G2', { prs: [a, m] }), d), { added: 41, removed: 2, known: true });
+  assert.deepStrictEqual(u.sizeOf(group('G2', { prs: [a] })), { added: 0, removed: 0, known: false });
+});
+
+test('summaryLine: the collapsed line of the pane', () => {
+  const U = require('../web/stackstatus.js');
+  const S = U.stackstatus || U;
+  const pr = (n, state = 'OPEN') => ({ url: `https://github.com/acme/api/pull/${n}`, repo: 'api', number: n, state });
+  const groups = [{ id: 'G1', prs: [pr(1)] }, { id: 'G2', prs: [pr(2)] }, { id: 'G3', prs: [] }];
+  assert.strictEqual(S.summaryLine(groups, new Map()), `3 groups · ${S.headState(groups, new Map()).status}`);
+  assert.match(S.summaryLine(groups, new Map()), /^3 groups · 2 PRs open$/);
+  assert.strictEqual(S.summaryLine([], new Map()), '');
+});
+
+test('splitToast: the news, then the steps that did not finish in plain words as an error, the raw text its tooltip', () => {
+  const o = notes => u.splitOutcome({ ok: true, status: 200, json: { key: 'ACME-9', notes } });
+  assert.deepStrictEqual(u.splitToast(o([]), 'G1'), { text: 'G1 split off to ACME-9', error: false, title: '' });
+  assert.deepStrictEqual(u.splitToast(o(['ended the terminals ACME-12-sh']), 'G1'), { text: 'G1 split off to ACME-9', error: false, title: '' }, 'news of what it did is no failure');
+  const bad = u.splitToast(o(['ended the terminals ACME-12-sh', 'tix set ACME-9 notes x failed: tix: bad field', 'go.work: no such file']), 'G1');
+  assert.deepStrictEqual(bad, { text: 'G1 split off to ACME-9, but a ticket tool command failed and the Go workspace file was not updated. Hover for what it said.', error: true,
+    title: 'tix set ACME-9 notes x failed: tix: bad field\ngo.work: no such file' });
 });

@@ -1,17 +1,17 @@
 'use strict';
-// todayutil.js: pure helpers of the Dashboard's Today page (today.js): the logical day and its
-// windows, what needs you now as actions grouped by ticket and the badge, the tickets in progress
-// that move without you, today's list (suggestions, deadlines, the sentence a task reads as, typed
-// text parsed into a task, what a tidy changes), the PR inbox by ticket and its reasons, the recap
-// and the standup, the stats, the layout's columns, the briefing's excerpt and the day as the
-// overseer reads it; and the models of the page's cards: the day line's agents and the dev env's lock,
-// the plan the overseer's band follows, who waits on you, what you can wrap up, what is getting old,
-// what you did yesterday (and Copy detailed) and how you are doing. No DOM or app.js state, so the
-// node tests load it; the browser sees it as the global todayutil. What the user's profile names
-// (wbprofile: the lanes, the dev env) is read when a helper runs, never as the script loads.
+// todayutil.js: pure helpers of the day's data (today.js, CB.today): the logical day and its
+// windows; what needs you now as actions grouped by ticket (Home's asks, through inventory.js);
+// today's list (suggestions, deadlines, typed text parsed into a task, the order of its rows); the
+// PR inbox's reasons and how far a PR of yours is from merging (Home's merge ladder); the recap,
+// Copy standup and Copy detailed; the stats (Stats, the anvil's card); and the day as the agent
+// reads it (agentContext: the agents, the dev env's lock, the plan of the day's briefing, who waits
+// on you, what you can wrap up, what is getting old). No DOM or app.js state, so the node tests
+// load it; the browser sees it as the global todayutil. What the user's profile names (wbprofile:
+// the lanes, the dev env) is read when a helper runs, never as the script loads.
 
 const todayutil = (() => {
   const du = typeof dashutil !== 'undefined' ? dashutil : require('./dashutil.js');
+  const ST = typeof steputil !== 'undefined' ? steputil : require('./steputil.js');
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
   const { laneOf, isFinished, sameStatus, displayState, stateLabel, sessionName, ownsTicket, canReview, rowAction, parseTicketKey, isNoTicketKey, isNoTicket, relTime, hasLive,
     sessionPlace, SESSION_IMPLEMENTING } = du;
@@ -25,11 +25,7 @@ const todayutil = (() => {
   const STALE_DAYS = 5;           // days without activity after which a ticket nobody works on is stale
   const OLD_DAYS = STALE_DAYS;    // days since it started after which open work is getting old: the user's "past 5 days"
   const STUCK_MS = 15 * MINUTE;   // how long a working session writes nothing to its transcript before it counts as stuck
-  const WAIT_SPAN = 36 * HOUR;    // the span of Who's waiting on me?'s bars, ending now
-  const WAIT_ROWS = 5;            // the blocked rows Who's waiting on me? shows; past them its last row says how many more
-  const HOURS_SHOWN = 48;         // an age under this many hours reads in hours: 31h, not 1d
   const SUGGESTIONS_MAX = 8;      // suggestions offered at once
-  const SEED_MAX = 4;             // suggestions the seeding card checks
   const CONTEXT_MAX = 12288;      // bytes of the day the page sends the overseer
   const CLIP_LEVEL = 4;           // the cut of the overseer's day from which its lists are clipped
   const CLIP_ITEMS = 3;           // the items a clipped list keeps, then says how many more
@@ -37,8 +33,6 @@ const todayutil = (() => {
   const NEXT_CUT = 40;            // characters of a ticket's next step once the context runs long
   const TEXT_MAX = 500;           // characters of a task, as tasks.go takes it
   const TITLE_MAX = 60;           // characters of a session's title on its row
-  const NOTE_MAX = 4000;          // characters of a note on a task
-  const RESOURCES_MAX = 30;       // resources a task holds
   const RECENT_DAYS = 6;          // days back a past deadline is named by its weekday alone
   const GATE = /^gate\b/i;
   const JIRA_KEY = /^[A-Z][A-Z0-9]+-[0-9]+$/;
@@ -52,8 +46,6 @@ const todayutil = (() => {
   const NT_IN_TEXT = /(^|[^A-Za-z0-9-])(nt-[a-z0-9]+(?:-[a-z0-9]+)*)(?![A-Za-z0-9-])/;
   const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
   const DUE = /^(\d{4})-(\d{2})-(\d{2})(?:T([01]\d|2[0-3]):([0-5]\d))?$/;
-  const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/; // a time of day as the server writes day_start, HH:MM
-  const UTC_OFFSET = /^([+-])(\d{2}):(\d{2})$/;
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
@@ -102,19 +94,15 @@ const todayutil = (() => {
   const NO_SPACE = 'no workspace on disk';
   // The ticket check's first finding: 'path/file.go:12 [rule; .claude/rules/x.md] what it found'.
   const FINDING = /^(\S+?:\d+)\s+\[([^\]]+)\]\s*(.*)$/;
-  const REF_CHAR = /[A-Za-z0-9#]/; // what a repo#N ref in a sentence never touches
-  const GITHUB = /^https:\/\/github\.com\//;
-  const ENDED = ['merged', 'closed'];
-  // The checks of a pull request as its pill's mark: [mark, tone, tip].
-  const CHECK_MARKS = { green: ['✓', 'ok', 'checks pass'], red: ['✗', 'bad', 'checks failing'], running: ['◷', 'info', 'checks running'], pending: ['◷', 'info', 'checks pending'] };
-  // In progress orders its tickets by who moves them, you first when it lists those waiting on you.
-  const WHO_RANK = { you: 0, agent: 1, check: 2, ci: 3, reviewers: 4, nobody: 5 };
 
   const str = v => (v == null ? '' : String(v));
   const list = v => (Array.isArray(v) ? v : []);
   const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const oneLine = s => str(s).split(/\s+/).filter(Boolean).join(' ');
+  // reasonWords is a server reason for reading: its words without the code in front of them
+  // ("no-session: the agent's session is gone"), as reviewutil.queuedWhy says it.
+  const reasonWords = s => oneLine(s).replace(/^[a-z]+(-[a-z]+)+:\s*/, '');
   const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
   const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
   const lower = s => (s ? s[0].toLowerCase() + s.slice(1) : s);
@@ -154,16 +142,6 @@ const todayutil = (() => {
     return d ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).getTime() : 0;
   }
 
-  // calendarDay is the calendar date of an instant in the zone utcOffset names ('-04:00', as GET
-  // /api/today gives the server's), else in the browser's. Unlike the logical day it never goes back
-  // a day before day_start, so the two differ exactly while the day has not started.
-  function calendarDay(now = Date.now(), utcOffset = '') {
-    const m = UTC_OFFSET.exec(str(utcOffset));
-    if (!m) return ymd(new Date(now));
-    const shift = (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +m[3]) * 60000;
-    return new Date(now + shift).toISOString().slice(0, 10);
-  }
-
   const hhmm = t => { const d = new Date(ms(t)); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
   const weekdayOf = t => WEEKDAYS[(typeof t === 'string' && DATE.test(t) ? dateOf(t) : new Date(ms(t))).getDay()].slice(0, 3);
   const monthDay = d => `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
@@ -174,24 +152,21 @@ const todayutil = (() => {
   // dayStamp is a time as the overseer reads it: 'Sun 20:52'.
   const dayStamp = t => `${weekdayOf(t)} ${hhmm(t)}`;
 
-  // waitAge is how long ago t was as every age on Today reads: 'now' under 5 s, then seconds,
-  // minutes, hours under HOURS_SHOWN, then days; '' for no time.
+  // waitAge is how long ago t was as every age on Today reads: 'now' under 5 s, then the one
+  // duration clock, paneutil.took (seconds, minutes, hours under 48, then days); '' for no time.
   function waitAge(t, now = Date.now()) {
     const at = ms(t);
     if (!at) return '';
     const s = Math.max(0, Math.round((now - at) / 1000));
-    if (s < 5) return 'now';
-    if (s < 60) return s + 's';
-    if (s < 3600) return Math.floor(s / 60) + 'm';
-    if (s < HOURS_SHOWN * 3600) return Math.floor(s / 3600) + 'h';
-    return Math.floor(s / 86400) + 'd';
+    return s < 5 ? 'now' : clock().took(s * 1000);
   }
 
-  // waitAgo says how long ago t was in words: 'just now' under 5 s, else waitAge's age with ago,
-  // '11m ago'; '' for no time.
+  // waitAgo says when t was in the one clock (paneutil.when): 'now', '11m ago', 'Thu 23:20'; a
+  // clock ahead is now; '' for no time.
+  const clock = () => (typeof paneutil !== 'undefined' ? paneutil : require('./paneutil.js'));
   function waitAgo(t, now = Date.now()) {
-    const age = waitAge(t, now);
-    return age === 'now' ? 'just now' : age ? `${age} ago` : '';
+    const at = typeof t === 'number' ? t : Date.parse(t || '');
+    return t && Number.isFinite(at) ? clock().when(Math.min(at, now), now) : '';
   }
 
   // spanWords says how long something lasted (ms): '4h 09m', '30m'.
@@ -206,14 +181,6 @@ const todayutil = (() => {
     if (!w) return '';
     const extra = list(w.extra), skipped = list(w.skipped).filter(d => dateOf(d));
     return str(w.label) + (extra.length ? ` + ${extra.join(', ')}` : '') + (skipped.length ? ` · ${skipped.map(weekdayOf).join(', ')} quiet` : '');
-  }
-
-  // windowTip is a window's exact bounds in local time, and the quiet weekdays it skipped.
-  function windowTip(w) {
-    if (!w || !ms(w.from)) return '';
-    const skipped = list(w.skipped).filter(d => dateOf(d)).map(d => `${WEEKDAYS[dateOf(d).getDay()]} ${monthDay(dateOf(d))}`);
-    return `${stamp(w.from)} – ${stamp(w.to)}` + (skipped.length ? `\nSkipped as quiet: ${skipped.join(', ')}` : '') +
-      (w.basis === 'calendar' ? '\nNothing was active in the last 14 days: the last weekday stands in' : '');
   }
 
   // ---- what needs you now
@@ -318,11 +285,11 @@ const todayutil = (() => {
       const mine = dedupeSessions([...list(t.sessions), ...sessions.filter(s => s.ticket === t.key)]);
       const own = mine.find(s => live(s) && displayState(s) === 'turn' && ownsTicket(s, t.key));
       if (own) folded.add(sidOf(own));
-      const space = canReview(t), since = obj(statusSince[t.key]).since || t.lastActivity || '';
+      const space = canReview(t), since = obj(statusSince[t.key]).since || t.updated || t.lastActivity || '';
       const detail = [commentWords(obj(t.review)), own ? `${sessionName(own)} your turn` : '', space ? '' : NO_SPACE].filter(Boolean).join(' · ');
       const ownAct = own && sessionAct(own);
       groups.handoff.push({ id: 'handoff:' + t.key, kind: 'handoff', key: t.key, sid: own ? sidOf(own) : '', name: own ? sessionName(own) : '', title: 'hand-off ready', detail, since,
-        acts: space ? [{ act: 'review', label: 'Review', path: obj(t.space).path }, ownAct || detailsAct(t.key)] : [detailsAct(t.key), ownAct],
+        acts: space ? [{ act: 'review', label: ST.REVIEW_HANDOFF.label, path: obj(t.space).path }, ownAct || detailsAct(t.key)] : [detailsAct(t.key), ownAct],
         add: { text: handoffText(t.key), ref: { ticket: t.key, pr: '' }, suggestion: space ? 'handoff:' + t.key : '' } });
     }
     for (const s of sessions) {
@@ -339,7 +306,7 @@ const todayutil = (() => {
     for (const t of tickets) {
       const r = obj(t.review);
       if (r.queueError) {
-        groups['round-error'].push({ id: 'round-error:' + t.key, kind: 'round-error', key: t.key, name: '', title: 'round stuck', detail: `round could not reach the agent: ${oneLine(r.queueError)}`,
+        groups['round-error'].push({ id: 'round-error:' + t.key, kind: 'round-error', key: t.key, name: '', title: 'round stuck', detail: `round could not reach the agent: ${reasonWords(r.queueError)}`,
           since: r.submitted || t.lastActivity || '', acts: [{ act: 'review', label: 'Review', path: (t.space && t.space.path) || '' }, { act: 'details', label: 'Details', key: t.key }],
           add: { text: `Send the ${t.key} review round again`, ref: { ticket: t.key, pr: '' }, suggestion: '' } });
       }
@@ -375,23 +342,6 @@ const todayutil = (() => {
   // lastWords is the head of what an agent said last: its first line, emphasis and code marks
   // dropped, PR addresses as repo#N, no closing period, clipped.
   const lastWords = text => clip(oneLine(shortenPRs((str(text).split('\n').map(l => l.trim()).find(Boolean) || '').replace(/\*\*|__|`/g, ''))).replace(/\.$/, ''), LAST_WORDS_MAX);
-
-  // verbParts cuts a sentence at the refs of its PRs (prs: [{ref}]), each matched whole, never
-  // inside a longer one: [{text} | {pr}].
-  function verbParts(verb, prs) {
-    const s = str(verb), refs = list(prs).filter(p => p && p.ref).sort((a, b) => b.ref.length - a.ref.length), out = [];
-    let from = 0;
-    for (let i = 0; i < s.length; i++) {
-      const p = !REF_CHAR.test(s[i - 1] || '') && refs.find(x => s.startsWith(x.ref, i) && !REF_CHAR.test(s[i + x.ref.length] || ''));
-      if (!p) continue;
-      if (i > from) out.push({ text: s.slice(from, i) });
-      out.push({ pr: p });
-      from = i + p.ref.length;
-      i = from - 1;
-    }
-    if (from < s.length) out.push({ text: s.slice(from) });
-    return out;
-  }
 
   // ticketLabels names each ticket as its rows show it: a Jira key itself, a no-ticket item by its
   // title, numbered by its key's end ('Fix login copy (2)') while two unfinished items
@@ -430,21 +380,9 @@ const todayutil = (() => {
     return at < dayFrom ? 'warn' : '';
   }
 
-  // flightTip says what waits in flight and on whom: 'While PROJ-12-9 works: fix CI on api#42 ·
-  // session claude-6 at its turn since Mon Oct 19 21:52; While the ticket check runs again: …'.
-  function flightTip(actions) {
-    const by = new Map();
-    for (const a of list(actions)) by.set(a.by, [...(by.get(a.by) || []), a]);
-    return [...by].map(([who, held]) => `${who === CHECK ? 'While the ticket check runs again' : `While ${who} works`}: ${held.map(flightWords).join(' · ')}`).join('; ');
-  }
-  const flightWords = a => (a.kind === 'turn' ? `${a.who} at its turn${ms(a.since) ? ' since ' + stamp(a.since) : ''}` : lower(a.verb) + (a.checking && a.by !== CHECK ? ' (checking again)' : ''));
-
   const fromSession = a => SESSION_KINDS.has(a.kind) && !!a.sid;
   // subjectOf names what an action is about: its session, its PRs (joined with sep) or its ticket.
   const subjectOf = (a, sep = ', ') => (list(a.prs).length ? a.prs.map(p => p.ref).join(sep) : fromSession(a) ? a.name : a.key);
-
-  // quietNames names what Gone quiet holds: 'jobs-7 · api#101'.
-  const quietNames = actions => [...new Set(list(actions).map(a => subjectOf(a)))].join(' · ');
 
   // bareTitle is a PR's title without the key it leads with: 'KEY: ', 'KEY ', '[KEY] ' or '[No ticket] '.
   const bareTitle = t => oneLine(t).replace(/^\[(?:[A-Za-z][A-Za-z0-9]+-\d+|no ticket)\]\s*/i, '').replace(/^[A-Za-z][A-Za-z0-9]+-\d+:?\s+/, '');
@@ -507,7 +445,9 @@ const todayutil = (() => {
     const say = n => (gate ? `Answer ${n}'s gate questions` : r.kind === 'turn' ? `Reply to ${n}` : perm ? `Approve ${n}'s permission request` : ask ? `Answer ${n}'s question` : `Answer ${n}`);
     const detail = gate ? gateTopics(t.next) : r.kind === 'turn' ? title || lastWords(tr.lastText) || r.detail : title || (ask || perm ? '' : words.replace(/^waiting\b:?\s*/i, ''));
     const who = sessionWho(r.name, r.key, claudes), text = sentenceText(say(r.name), r.key), said = [title, lastWords(tr.lastText)].filter((w, i, all) => w && w !== detail && all.indexOf(w) === i);
-    return action({ id: r.id, kind: gate ? 'gate' : r.kind, key: r.key, sid: r.sid, name: r.name, who, verb: say(who), text, detail,
+    // message is what the session said last, whole: detail is its first line cut for a row, and the
+    // header picks the question out of the whole (N-T11)
+    return action({ id: r.id, kind: gate ? 'gate' : r.kind, key: r.key, sid: r.sid, name: r.name, who, verb: say(who), text, detail, message: r.kind === 'turn' && !gate ? str(tr.lastMessage || tr.lastText) : '',
       ctx: r.kind === 'turn' && !gate ? title : detail, lines: [`${r.name} · ${stateLabel(displayState(s))} · ${whereRuns(s)}`, ...said], since: r.since, primary: r.acts[0] || null, more: r.acts.slice(1),
       add: r.kind === 'turn' && !gate ? r.add : { text, ref: { ticket: refKey(r.key), pr: '' }, suggestion: gate ? 'gate:' + r.key : '' } });
   }
@@ -517,14 +457,14 @@ const todayutil = (() => {
   function handoffAction(r, t, claudes) {
     const space = canReview(t), say = who => [commentWords(obj(t.review)), r.name ? `${who} at its turn` : '', space ? '' : NO_SPACE].filter(Boolean).join(' · ');
     const detail = say(sessionWho(r.name, r.key, claudes));
-    return action({ id: r.id, kind: 'handoff', key: r.key, sid: r.sid, name: r.name, verb: 'Review the hand-off', text: handoffText(r.key), detail, ctx: say(r.name), lines: [detail],
+    return action({ id: r.id, kind: 'handoff', key: r.key, sid: r.sid, name: r.name, verb: ST.REVIEW_HANDOFF.label, text: handoffText(r.key), detail, ctx: say(r.name), lines: [detail],
       since: r.since, primary: r.acts[0] || null, more: r.acts.slice(1), add: r.add });
   }
 
   // roundAction words a needsYou row of a review round that could not reach its agent.
   function roundAction(r, t) {
     const review = obj(t.review), n = list(review.queued)[0], verb = n ? `Send review round ${n} again` : 'Send the review round again';
-    const detail = `it could not reach the agent: ${oneLine(review.queueError)}`;
+    const detail = `it could not reach the agent: ${reasonWords(review.queueError)}`;
     return action({ id: r.id, kind: 'round-error', key: r.key, verb, text: sentenceText(verb, r.key), detail, ctx: detail, lines: [detail], since: r.since,
       primary: r.acts[0] || null, more: r.acts.slice(1), add: r.add });
   }
@@ -542,7 +482,7 @@ const todayutil = (() => {
   // act (among sessions) first, else Details.
   function gateAction(t, sessions, statusSince) {
     const own = sessions.find(s => ownsTicket(s, t.key)), topics = gateTopics(t.next), verb = 'Decide the gate', text = sentenceText(verb, t.key);
-    return action({ id: 'gate:' + t.key, kind: 'gate', key: t.key, verb, text, detail: topics, ctx: topics, lines: [`next: ${oneLine(t.next)}`], since: obj(statusSince[t.key]).since || t.lastActivity || '',
+    return action({ id: 'gate:' + t.key, kind: 'gate', key: t.key, verb, text, detail: topics, ctx: topics, lines: [`next: ${oneLine(t.next)}`], since: obj(statusSince[t.key]).since || t.updated || t.lastActivity || '',
       primary: (own && sessionAct(own)) || detailsAct(t.key), add: { text, ref: { ticket: refKey(t.key), pr: '' }, suggestion: 'gate:' + t.key } });
   }
 
@@ -762,18 +702,7 @@ const todayutil = (() => {
       now: groups.reduce((n, g) => n + g.rows.length, 0), flight: all.reduce((n, g) => n + g.flight.length, 0) };
   }
 
-  // badgeCount is the Today tab's badge: how many actions of Needs you now (actionQueue) are now.
-  const badgeCount = queue => +obj(queue).now || 0;
-
   const waitWords = n => `${n} ${n === 1 ? 'waits' : 'wait'} on your agents`;
-
-  // badgeTip is the badge's tooltip: the first actions now, then how many wait on your agents and
-  // went quiet, and whether GitHub was read.
-  function badgeTip(queue, { inboxRead = true } = {}) {
-    const q = obj(queue), n = badgeCount(q), texts = list(q.groups).flatMap(g => g.rows).map(a => a.text), quiet = list(q.quiet).length, flight = +q.flight || 0;
-    const head = n ? `${n === 1 ? '1 thing needs' : `${n} things need`} you: ${texts.slice(0, 5).join('; ')}${n > 5 ? '; …' : ''}` : 'Nothing needs you right now';
-    return head + (flight ? ` · ${waitWords(flight)}` : '') + (quiet ? ` · ${quiet} gone quiet` : '') + (inboxRead ? '' : ' (GitHub not read yet)');
-  }
 
   // ---- the day line: the agents and the dev env's lock
 
@@ -788,8 +717,8 @@ const todayutil = (() => {
     const silent = s => { const wrote = ms(obj(s.transcript).mtime) || ms(s.lastActive); return !!wrote && now - wrote >= STUCK_MS; };
     const atWork = sessions.filter(s => AT_WORK.includes(displayState(s))).sort(byStart);
     const q = obj(queue), acts = list(q.groups).flatMap(g => g.rows).filter(a => a.sid).sort(byStart);
-    const waiting = acts.filter(a => a.kind === 'waiting' || a.kind === 'gate'), turns = acts.filter(a => a.kind === 'turn');
-    const sessionsOf = actions => actions.map(a => bySid.get(a.sid)).filter(Boolean);
+    const waiting = acts.filter(atPrompt), turns = acts.filter(a => a.kind === 'turn' && !asksYou(a));
+    const sessionsOf = actions => [...new Set(actions.map(a => bySid.get(a.sid)).filter(Boolean))];
     return { working: atWork.filter(s => !silent(s)), stuck: atWork.filter(silent), waiting: sessionsOf(waiting), turn: sessionsOf(turns),
       quiet: sessionsOf(list(q.quiet).filter(fromSession).sort(byStart)), oldest: { waiting: waiting.length ? waiting[0].since : '', turn: turns.length ? turns[0].since : '' } };
   }
@@ -919,73 +848,11 @@ const todayutil = (() => {
 
   // ---- Who's waiting on me?
 
-  // The kinds of action Who's waiting on me? reads: the agents and the people blocked on you (its
-  // bars; the turns are its ticks), and the upkeep of your PRs it leaves to What can I wrap up?.
-  const AGENT_WAITS = new Set(['devenv', 'waiting', 'gate', 'handoff', 'round-error', 'blocked']);
-  const PEOPLE_WAITS = new Set(['answer', 'changes', 'comment', 'review', 'rereview']);
-  const UPKEEP = new Set(['ci', 'conflict', 'rebase', 'reapprove', 'merge']);
-
-  // waitLabel is what a blocked action's row says, {who (bold), what (dim)}: the session, the ticket
-  // (by labels, ticketLabels') or the person waiting, and for what (the lock's, as devEnvAction words
-  // it).
-  function waitLabel(a, labels = new Map()) {
-    const prs = list(a.prs), on = prs.length > 1 ? `${prs.length} PRs` : prs.length ? prs[0].ref : '', ticket = labels.get(a.key) || a.key;
-    switch (a.kind) {
-      case 'devenv': return { who: a.key, what: a.what || `holds ${envName()}, at your turn` };
-      case 'gate': return { who: a.name || ticket, what: 'gate questions' };
-      case 'waiting': return { who: a.name || ticket, what: a.detail || 'waiting for you' };
-      case 'handoff': return { who: ticket, what: 'hand-off ready' };
-      case 'round-error': return { who: ticket, what: 'review round stuck' };
-      case 'blocked': return { who: ticket, what: 'ticket check blocked it' };
-      case 'answer': return { who: a.who, what: `${+a.threads > 1 ? `${a.threads} threads` : 'a thread'} on ${on}` };
-      case 'comment': return { who: a.who, what: `comments on ${on}` };
-      case 'changes': return { who: a.who, what: `changes asked on ${on}` };
-      case 'review': return { who: a.who, what: `review asked on ${on}` };
-      case 'rereview': return { who: a.who, what: `answered you on ${on}` };
-      default: return { who: a.name || ticket, what: lower(a.verb) };
-    }
-  }
-
-  // waitAxis are the times Who's waiting on me? rules on its span ending now, left to right, each
-  // {at (0–1), label, kind, optional}: yesterday 12:00 and the last midnight (optional: narrow cards
-  // leave them out; a midnight within an hour of the day's start is left out), the day's start.
-  function waitAxis(now, dayFrom, span) {
-    const x = t => 1 - (now - t) / span, inSpan = t => t > now - span && t <= now, out = [];
-    const midnight = new Date(now), noon = new Date(now);
-    midnight.setHours(0, 0, 0, 0);
-    noon.setDate(noon.getDate() - 1);
-    noon.setHours(12, 0, 0, 0);
-    if (inSpan(+noon)) out.push({ at: x(+noon), label: `${weekdayOf(+noon)} 12:00`, kind: 'noon', optional: true });
-    if (inSpan(+midnight) && Math.abs(+midnight - dayFrom) > HOUR) out.push({ at: x(+midnight), label: 'midnight', kind: 'midnight', optional: true });
-    if (dayFrom && inSpan(dayFrom)) out.push({ at: x(dayFrom), label: hhmm(dayFrom), kind: 'day', optional: false });
-    return out.sort((a, b) => a.at - b.at);
-  }
-
-  // waitView is Who's waiting on me?, read off actionQueue's queue: the agents and the people
-  // blocked on you (blocked, agents, people), most urgent first, as rows of bars on a linear span
-  // ending now ({action, who, what (waitLabel), from: where its bar starts (0–1), cut: it began
-  // before the span, age, tone}), up to WAIT_ROWS, the last saying how many more (more); the
-  // sessions at their turn as ticks on the same span ({n, oldest, age, tone, ticks: [{action, at,
-  // cut}], keys: their tickets' labels}); the upkeep What can I wrap up? takes; the actions in
-  // flight and gone quiet and how many are now; the axis (waitAxis); the longest wait (longest);
-  // and how many reviews are asked of you and replies wait for a re-review (reviews, read: GitHub
-  // answered), those whose turn is yours as their people's rows count them: a draft's is not.
-  function waitView(queue, { inbox = null, labels = new Map(), now = Date.now(), dayFrom = 0, span = WAIT_SPAN } = {}) {
-    const q = obj(queue), acts = list(q.groups).flatMap(g => g.rows), ib = obj(inbox);
-    const x = t => Math.min(1, Math.max(0, 1 - (now - ms(t)) / span)), cut = t => now - ms(t) > span;
-    const blocked = acts.filter(a => AGENT_WAITS.has(a.kind) || PEOPLE_WAITS.has(a.kind)).sort(byUrgency), shown = blocked.length > WAIT_ROWS ? WAIT_ROWS - 1 : WAIT_ROWS;
-    const turns = acts.filter(a => a.kind === 'turn').sort((a, b) => (b.holdsDevEnv > 0) - (a.holdsDevEnv > 0) || byStart(a, b)), oldest = turns.slice().sort(byStart)[0];
-    const prs = name => list(ib[name]).filter(r => r && isPR(r.url) && r.turn === 'you').length;
-    return {
-      rows: blocked.slice(0, shown).map(a => ({ action: a, ...waitLabel(a, labels), from: x(a.since), cut: cut(a.since), age: waitAge(a.since, now), tone: a.tone || '' })),
-      more: Math.max(0, blocked.length - shown), blocked, agents: blocked.filter(a => AGENT_WAITS.has(a.kind)), people: blocked.filter(a => PEOPLE_WAITS.has(a.kind)),
-      turns: { n: turns.length, oldest: oldest ? oldest.since : '', age: oldest ? waitAge(oldest.since, now) : '', tone: oldest ? oldest.tone || '' : '',
-        ticks: turns.map(a => ({ action: a, at: x(a.since), cut: cut(a.since) })), keys: [...new Set(turns.map(a => labels.get(a.key) || a.name || a.key))] },
-      upkeep: acts.filter(a => UPKEEP.has(a.kind)).sort(byUrgency), flight: [...list(q.groups), ...list(q.flightOnly)].flatMap(g => g.flight), quiet: list(q.quiet), now: +q.now || 0,
-      axis: waitAxis(now, dayFrom, span), longest: blocked.slice().sort(byStart)[0] || null,
-      reviews: { asked: prs('requested'), replied: prs('replied'), read: inboxAnswered(inbox) },
-    };
-  }
+  // asksYou is a turn whose last message asks you something (steputil.questionOf, Home's rule): it
+  // waits on your answer like a session at its prompt, so it is a bar, not a tick at its turn.
+  const asksYou = a => a.kind === 'turn' && !!ST.questionOf(a.message);
+  // atPrompt is an agent's session waiting on you at its prompt: what the day line's chip counts as waiting
+  const atPrompt = a => !!a.sid && (a.kind === 'waiting' || a.kind === 'gate' || asksYou(a));
 
   // ---- in progress
 
@@ -1083,45 +950,19 @@ const todayutil = (() => {
     return { rows, footer };
   }
 
-  // blockedTag is the tag of a ticket in progress still blocked with nothing in the queue on it: why.
-  function blockedTag(t) {
-    const flags = list(t.flags), short = finding(obj(t.hook).blockedSummary).short;
-    const why = [flags.includes('hook-blocked') ? 'The ticket check blocked it' + (short ? ': ' + short : '') : '', flags.includes('ci-red') ? 'Its CI is red' : ''];
-    return { text: 'blocked', tone: 'bad', tip: why.filter(Boolean).join('\n') };
-  }
-
-  // progressView is In progress beside Needs you now (queue, actionQueue's): the tickets in progress
-  // (progressRows) that are no group of the queue (every: all of them, those of the queue waiting on
-  // you), each a progressRows row with {id, label, title ('' for a no-ticket item, its label being its
-  // title), agent (agentOf), who moves it (you, while an action of it waits on you now; agent, check:
-  // the ticket check runs again, ci: its CI runs, reviewers, or nobody), flight (its actions waiting
-  // in flight), quiet (how many of its actions went quiet), health (without blocked when an action in
-  // flight or gone quiet is on it), tags}, ordered by who moves it, then the latest activity; with
-  // progressRows' footer, total (every ticket in progress) and inQueue (those in Needs you now).
-  function progressView(data, queue, { inbox = null, statusSince = {}, journalSince = '', now = Date.now(), every = false } = {}) {
-    const { rows, footer } = progressRows(data, { inbox, statusSince, journalSince, now });
-    const q = obj(queue), inQueue = new Set(list(q.groups).map(g => g.key)), flight = new Map([...list(q.groups), ...list(q.flightOnly)].map(g => [g.key, g.flight]));
-    const tickets = new Map(list(data && data.tickets).filter(t => t && t.key).map(t => [t.key, t]));
-    const labels = ticketLabels([...tickets.values()]), sessions = implementingSessions(data);
-    const out = rows.filter(r => every || !inQueue.has(r.key)).map(r => {
-      const t = tickets.get(r.key), agent = agentOf(sessions.filter(s => str(s.ticket) === r.key), r.key);
-      const held = list(flight.get(r.key)), gone = list(q.quiet).filter(a => a.key === r.key);
-      const covered = [...held, ...gone].some(a => a.kind === 'blocked' || a.kind === 'ci'), health = covered ? r.health.filter(h => h !== 'blocked') : r.health;
-      const who = inQueue.has(r.key) ? 'you' : agent ? 'agent' : list(t.flags).includes('hook-blocked') && obj(t.hook).checking ? 'check' : r.prs.some(p => p.ci === 'running') ? 'ci'
-        : ['pr-open', 'in-review'].includes(r.status) ? 'reviewers' : 'nobody';
-      const tags = [...ticketTags(t, health, now, data && data.devEnv), ...(health.includes('blocked') ? [blockedTag(t)] : []),
-        ...(gone.length ? [{ text: `${gone.length} gone quiet`, tone: 'dim', tip: quietNames(gone) }] : [])];
-      return { ...r, id: 'tk:' + r.key, label: labels.get(r.key) || r.key, title: isNoTicket(t) ? '' : r.title, agent, who, flight: held, quiet: gone.length, health, tags };
-    });
-    out.sort((a, b) => WHO_RANK[a.who] - WHO_RANK[b.who] || ms(b.lastActivity) - ms(a.lastActivity) || a.key.localeCompare(b.key));
-    return { rows: out, footer, total: rows.length, inQueue: rows.filter(r => inQueue.has(r.key)).length };
-  }
-
   // ---- What's getting old?
 
   // agingCols are the columns of What's getting old?: the to-do lane's issues, the lanes in progress,
   // then Parked apart.
   const agingCols = () => ['todo', ...ACTIVE_LANES, 'parked'].map(id => ({ id, name: P.statusLabel(id) }));
+  // BUILD_STAGES are a workspace's build stages, as Home's fleet and the header's stepper name them;
+  // LANE_STAGE is the stage a ticket with no workspace is taken to be at, from its lane. stageCols are
+  // the chart's columns when it reads the stages (agingView's stages): where the work is, which a
+  // tracker status can trail.
+  const BUILD_STAGES = [['research', 'Research'], ['plan', 'Plan'], ['implement', 'Implement'], ['qa', 'QA'], ['review', 'Review'], ['ship', 'Ship']];
+  const LANE_STAGE = { research: 'research', implementing: 'implement', verifying: 'qa', 'awaiting-review': 'review', 'in-review': 'ship' };
+  const stageCols = () => [{ id: 'todo', name: P.statusLabel('todo') }, ...BUILD_STAGES.map(([id, name]) => ({ id, name })), { id: 'parked', name: P.statusLabel('parked') }];
+  const stageName = id => (BUILD_STAGES.find(([s]) => s === id) || [])[1] || '';
   const WHOLE_DAYS = 10;          // a range of days reaching this many reads in whole days
   const EPIC = 'Epic';            // the Jira type of an epic, which ages as no work of its own
 
@@ -1146,7 +987,10 @@ const todayutil = (() => {
   // the day started (dayFrom); groups: each old one in flight, then the old parked and the old to-do
   // issues as one each, {kind: flight, parked or todo, items, age, idleWords, tone}; labelled: the
   // oldest of the to-do lane, in flight and parked, which the chart names.
-  function agingView(data, { inbox = null, statusSince = {}, journalSince = '', startedAt = {}, now = Date.now(), dayStart = DAY_START, dayFrom = 0 } = {}) {
+  function agingView(data, { inbox = null, statusSince = {}, journalSince = '', startedAt = {}, now = Date.now(), dayStart = DAY_START, dayFrom = 0, stages = null } = {}) {
+    // stages ({key: stage id}, the workspaces' current build stages) puts each ticket at its
+    // workspace's stage, as Home does, in place of its lane; one with no workspace goes by its lane
+    const stageOf = (t, lane) => { const id = str(obj(stages)[t.key]); return stageName(id) ? id : LANE_STAGE[lane] || 'research'; };
     const tickets = list(data && data.tickets).filter(t => t && t.key), labels = ticketLabels(tickets);
     const waits = new Map(progressRows(data, { inbox, statusSince, journalSince, now }).rows.map(r => [r.key, r.waits.who]));
     const since = at => Math.max(0, now - at), items = [];
@@ -1155,7 +999,7 @@ const todayutil = (() => {
       if (!parked && !ACTIVE_LANES.includes(lane)) continue;
       const day = str(t.started).slice(0, 10), seen = ms(obj(startedAt)[t.key]), exact = seen && !(dateOf(day) && dayKey(seen, dayStart) > day) ? seen : 0;
       const began = exact || dayStartAt(day, dayStart) || now;
-      items.push({ key: t.key, label: labels.get(t.key) || t.key, col: parked ? 'parked' : lane, status: str(t.status), age: since(began), approx: !exact, idle: since(idleSince(t) || began),
+      items.push({ key: t.key, label: labels.get(t.key) || t.key, col: parked ? 'parked' : stages ? stageOf(t, lane) : lane, stage: stages && !parked ? stageName(stageOf(t, lane)) : '', status: str(t.status), at: began, age: since(began), approx: !exact, idle: since(idleSince(t) || began),
         who: parked ? 'parked' : waits.get(t.key) || 'nobody', next: oneLine(t.next), flags: list(t.flags), title: str(t.title) });
     }
     for (const i of list(data && data.todo && data.todo.issues)) {
@@ -1171,7 +1015,7 @@ const todayutil = (() => {
     const group = (kind, xs) => ({ kind, items: xs, age: rangeWords(xs.map(i => i.age)), tone: xs.some(i => i.tone === 'bad') ? 'bad' : 'warn',
       idleWords: kind === 'flight' && xs[0].idle < DAY ? `moved ${waitAgo(now - xs[0].idle, now)}` : `${kind === 'todo' ? 'untouched' : 'idle'} ${rangeWords(xs.map(i => i.idle))}` });
     const inFlight = items.filter(i => kindOf(i) === 'flight');
-    return { items, old, inFlight, movedToday: inFlight.filter(i => now - i.idle >= dayFrom).length, cols: agingCols(),
+    return { items, old, inFlight, movedToday: inFlight.filter(i => now - i.idle >= dayFrom).length, cols: stages ? stageCols() : agingCols(),
       groups: [...oldOf('flight').map(i => group('flight', [i])), ...['parked', 'todo'].filter(kind => oldOf(kind).length).map(kind => group(kind, oldOf(kind)))],
       labelled: ['todo', 'flight', 'parked'].map(kind => oldOf(kind)[0]).filter(Boolean) };
   }
@@ -1233,121 +1077,7 @@ const todayutil = (() => {
 
   const seenKey = r => `${r.url}@${r.since}`;
 
-  // seenRows adds the rows shown to today.seen, keeping the newest max.
-  function seenRows(seen, inbox, max = 500) {
-    const keys = Object.keys(obj(seen)), have = new Set(keys);
-    for (const name of ['mine', 'requested', 'replied', 'quiet']) for (const r of list(inbox && inbox[name])) if (r && r.url && !have.has(seenKey(r))) { keys.push(seenKey(r)); have.add(seenKey(r)); }
-    return Object.fromEntries(keys.slice(-max).map(k => [k, 1]));
-  }
-
-  // pillMarks are the marks of a PR's pill (an inbox row, or a board PR's {checks, state}), {text,
-  // tone, tip}, in this order: its checks, conflict, changes requested, threads unanswered, a new
-  // comment, an approval on an older commit, ready to merge or else approved, a review asked again or
-  // asked, the author's replies, comment or dismissal of your approval, new commits, merged or closed.
-  // Behind, draft and waiting on reviewers make none: the PR line's words, the pill's style and its
-  // block's summary say them.
-  function pillMarks(r) {
-    const row = obj(r), reasons = list(row.reasons).filter(Boolean), out = [];
-    const reason = code => reasons.find(x => x.code === code), words = x => (reasonChip(x, row) || { text: x.code }).text;
-    const mark = (text, tone, tip) => out.push({ text, tone, tip });
-    const checks = CHECK_MARKS[str(row.checks).toLowerCase()] || (reason('checks-red') ? CHECK_MARKS.red : null);
-    if (checks) mark(...checks);
-    for (const [code, text, tone] of [['conflict', 'conflict', 'bad'], ['changes-requested', 'changes', 'bad'], ['unanswered', '', 'warn'], ['new-comment', 'comment', 'warn'], ['stale-approval', 'stale approval', 'warn']]) {
-      const x = reason(code);
-      if (x) mark(text || `@${+x.n || 1}`, tone, words(x));
-    }
-    if (reason('ready-to-merge')) mark('ready', 'ok', words(reason('ready-to-merge')));
-    else if (isApproved(row)) mark('approved', 'ok', 'approved');
-    const asked = reason('re-requested') || reason('requested'), replied = reason('author-replied');
-    if (asked) mark(asked.code, 'warn', words(asked));
-    if (replied) mark(plural(+replied.n || 1, 'reply', 'replies'), 'warn', words(replied));
-    for (const [code, text, tone] of [['author-commented', 'commented', 'warn'], ['approval-dismissed', 'dismissed', 'warn'], ['new-commits', 'new commits', 'dim']]) if (reason(code)) mark(text, tone, words(reason(code)));
-    const state = str(row.state).toLowerCase();
-    if (ENDED.includes(state)) mark(state, 'dim', state);
-    return out;
-  }
-
   const byRef = (a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true });
-  const pillTip = (title, why, since) => [oneLine(title), why, since ? `In your court since ${stamp(since)}` : ''].filter(Boolean).join('\n');
-
-  // inboxPill is the pill of a row of GET /api/inbox.
-  function inboxPill(r, seen) {
-    const why = reasonText(r), since = rowSince(r);
-    return { id: r.url, url: r.url, ref: prShort(r), title: str(r.title), marks: pillMarks(r), draft: !!r.draft, isNew: !obj(seen)[seenKey(r)], turn: str(r.turn),
-      waiting: hasReason(r, 'waiting-review'), since, state: str(r.state).toLowerCase() || 'open', author: login(r.author), why, tip: pillTip(r.title, why, since), board: false };
-  }
-
-  // boardPill is the pill of a PR the board records (pr, of t) and GitHub did not list: its state
-  // and CI, a draft while the ticket is pr-open (dashutil.prSummary's rule), never new.
-  function boardPill(pr, t) {
-    const state = str(pr.state).toLowerCase(), ci = str(pr.ci).toLowerCase(), why = [state, ci && ci !== 'none' ? 'CI ' + ci : ''].filter(Boolean).join(' · ');
-    return { id: pr.url, url: pr.url, ref: prShort(pr.url), title: '', marks: pillMarks({ checks: ci, state }), draft: state === 'open' && t.status === 'pr-open', isNew: false, turn: '',
-      waiting: false, since: '', state, author: '', why, tip: why, board: true };
-  }
-
-  // commonTitle is the most common title of pills, the key it leads with left out; the first by ref
-  // on a tie.
-  function commonTitle(pills) {
-    const count = new Map();
-    for (const t of pills.map(p => bareTitle(p.title)).filter(Boolean)) count.set(t, (count.get(t) || 0) + 1);
-    return [...count].reduce((best, [t, n]) => (n > best[1] ? [t, n] : best), ['', 0])[0];
-  }
-
-  // blockSummary says what your PRs of a block are at: '5 drafts' ('draft', '2 of 3 drafts'),
-  // 'waiting on reviewers' when every open one GitHub listed waits on them, and how many of the
-  // board's are merged or closed.
-  function blockSummary(pills) {
-    const open = pills.filter(p => p.state === 'open'), drafts = open.filter(p => p.draft).length, listed = open.filter(p => !p.board);
-    return [drafts ? (drafts < open.length ? `${drafts} of ${open.length} drafts` : drafts === 1 ? 'draft' : `${drafts} drafts`) : '',
-      listed.length && listed.every(p => p.waiting) ? 'waiting on reviewers' : '',
-      ...ENDED.map(state => { const n = pills.filter(p => p.state === state).length; return n ? `${n} ${state}` : ''; })].filter(Boolean).join(' · ');
-  }
-
-  // prBoard is the PR inbox by ticket: {mine: your blocks, others: the blocks of other people's PRs
-  // you review, by the key in their titles or by author, quiet: the pills of the PRs with new commits
-  // since your review, by ref, more: links to the rest on GitHub ({id, url, n}), counts: {mine: your
-  // pills, reviewing: the PRs you review}}. Your PRs are GET /api/inbox's and the board's of the
-  // tickets in progress it did not list (merged or closed ones; all of them while it is unread). A
-  // block: {id ('p:KEY', 'p:~', 'r:KEY' or 'r:~:author'), key, kind (ticket, off-board, others, none
-  // or author), label, title, onBoard, summary (blockSummary, of yours), author (its PRs' when they
-  // share one), since (the oldest of those whose turn is yours, else of all), tier (0 with a bad mark,
-  // 1 with a PR whose turn is yours, else 2), prs: pills by ref}, by tier, then the oldest. A pill:
-  // {id, url, ref, title, marks (pillMarks), draft, isNew (url@since not in seen), turn, waiting (on
-  // reviewers), since, state, author, why (its reasons in words), tip, board (only the board has it)}.
-  function prBoard(inbox, data, { seen = {} } = {}) {
-    const ib = obj(inbox), ok = r => r && isPR(r.url);
-    const tickets = new Map(list(data && data.tickets).filter(t => t && t.key).map(t => [t.key, t])), labels = ticketLabels([...tickets.values()]);
-    const blocks = (entries, theirs) => {
-      const byId = new Map();
-      for (const [id, key, pill] of entries) {
-        if (!byId.has(id)) byId.set(id, { id, key, prs: [] });
-        byId.get(id).prs.push(pill);
-      }
-      return [...byId.values()].map(({ id, key, prs }) => {
-        const t = tickets.get(key), kind = t ? 'ticket' : key ? (theirs ? 'others' : 'off-board') : theirs ? 'author' : 'none';
-        const pills = prs.sort(byRef), turns = pills.filter(p => p.turn === 'you'), authors = [...new Set(pills.map(p => p.author).filter(Boolean))];
-        const label = kind === 'ticket' ? labels.get(key) || key : kind === 'none' ? 'No ticket' : kind === 'author' ? authors[0] || '' : key;
-        return { id, key, kind, label, title: kind === 'ticket' ? (isNoTicket(t) ? '' : str(t.title)) : kind === 'others' || kind === 'off-board' ? commonTitle(pills) : '',
-          onBoard: !!t, summary: theirs ? '' : blockSummary(pills), author: authors.length === 1 ? authors[0] : '',
-          since: (turns.length ? turns : pills).map(p => p.since).filter(ms).sort((a, b) => ms(a) - ms(b))[0] || '',
-          tier: pills.some(p => p.marks.some(m => m.tone === 'bad')) ? 0 : turns.length ? 1 : 2, prs: pills };
-      }).sort((a, b) => a.tier - b.tier || (ms(a.since) || Infinity) - (ms(b.since) || Infinity) || a.id.localeCompare(b.id));
-    };
-    const mine = list(ib.mine).filter(ok), listed = new Set(mine.map(r => r.url.toLowerCase())), yours = [];
-    for (const r of mine) { const key = refKey(r.ticket) || refKey(r.titleKey); yours.push(['p:' + (key || '~'), key, inboxPill(r, seen)]); }
-    for (const t of tickets.values()) {
-      if (!ACTIVE_LANES.includes(laneOf(t.status))) continue;
-      for (const pr of list(t.repos).map(repo => obj(repo && repo.pr)).filter(pr => isPR(pr.url) && !listed.has(pr.url.toLowerCase()))) {
-        listed.add(pr.url.toLowerCase());
-        yours.push(['p:' + t.key, t.key, boardPill(pr, t)]);
-      }
-    }
-    const reviewing = [...list(ib.requested), ...list(ib.replied)].filter(ok).map(r => { const key = refKey(r.ticket) || refKey(r.titleKey); return [key ? 'r:' + key : 'r:~:' + login(r.author), key, inboxPill(r, seen)]; });
-    const quiet = list(ib.quiet).filter(ok).map(r => inboxPill(r, seen)).sort(byRef), mineBlocks = blocks(yours, false);
-    const shown = { mine: mine.length, requested: list(ib.requested).filter(ok).length, reviewing: list(ib.replied).filter(ok).length + quiet.length };
-    const more = Object.keys(shown).filter(name => GITHUB.test(str(obj(ib.more)[name]))).map(name => ({ id: 'more:' + name, url: ib.more[name], n: Math.max(0, (+obj(ib.total)[name] || 0) - shown[name]) }));
-    return { mine: mineBlocks, others: blocks(reviewing, true), quiet, more, counts: { mine: mineBlocks.reduce((n, b) => n + b.prs.length, 0), reviewing: reviewing.length + quiet.length } };
-  }
 
   // ---- What can I wrap up?
 
@@ -1477,12 +1207,6 @@ const todayutil = (() => {
     return list(all).filter(s => !used.has(s.id) && !hidden.has(s.id)).slice(0, max);
   }
 
-  // hiddenSuggestions are the suggestions dismissed for the day that still apply, to bring back.
-  const hiddenSuggestions = (all, tasks) => { const hidden = new Set(list(tasks && tasks.hidden)); return list(all).filter(s => hidden.has(s.id)); };
-
-  // seedPicks are the suggestions the seeding card offers checked.
-  const seedPicks = open => list(open).slice(0, SEED_MAX);
-
   // looksDone reports whether an open task came from a suggestion that no longer applies: what it
   // asked for may be done. all is suggestions' whole list.
   const looksDone = (item, all) => !!item && !item.done && !!item.suggestion && !list(all).some(s => s.id === item.suggestion);
@@ -1527,10 +1251,6 @@ const todayutil = (() => {
   // may name in lower case.
   const projectsOf = data => [...new Set([...list(data && data.tickets), ...list(data && data.todo && data.todo.issues)]
     .map(t => str(t && t.key)).filter(k => JIRA_KEY.test(k)).map(k => k.slice(0, k.indexOf('-'))))];
-
-  // parseTask reads what was typed into Add a task, the text as typed (on one line) with the refs it
-  // names: {text, ref: {ticket, pr}}. opts: {prs, projects} as refsOf takes them.
-  const parseTask = (text, opts) => ({ text: clip(oneLine(text), TEXT_MAX), ref: refsOf(text, opts) });
 
   const WEEKDAY_WORD = 'mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?';
   const FULL_WEEKDAY = 'monday|tuesday|wednesday|thursday|friday|saturday|sunday';
@@ -1642,9 +1362,6 @@ const todayutil = (() => {
     return { text: tidyText(s), due: date ? date + (time ? 'T' + time : '') : '', cleared };
   }
 
-  // clearsDue reports whether typed text asks for no deadline: 'no deadline', 'clear the due date'.
-  const clearsDue = text => CLEAR_RE.test(str(text));
-
   // shortenPRs writes the PR addresses in a text as repo#N.
   const shortenPRs = s => str(s).replace(PR_IN_TEXT, (_, o, r, n) => `${r}#${n}`);
 
@@ -1667,7 +1384,6 @@ const todayutil = (() => {
     if (!m || !dateOf(`${m[1]}-${m[2]}-${m[3]}`)) return null;
     return { date: `${m[1]}-${m[2]}-${m[3]}`, time: m[4] ? `${m[4]}:${m[5]}` : '' };
   }
-  const validDue = due => !!parseDueValue(due);
 
   // dueAt is when a deadline passes, in ms: its time, or the end of its day.
   function dueAt(due) {
@@ -1711,181 +1427,6 @@ const todayutil = (() => {
     open.sort((a, b) => tier(a) - tier(b) || (tier(a) < 2 ? a.due.at - b.due.at : 0) || a.i - b.i);
     return open.map(x => x.item);
   }
-
-  // ---- the sentence a task reads as, and what an edit or a tidy changes
-
-  const resourcesOf = (item, kind) => list(item && item.resources).filter(r => r && r.kind === kind);
-  const hasKey = (text, key) => !!key && new RegExp(`(^|[^A-Za-z0-9-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9-])`, 'i').test(text);
-
-  // taskPhrase is a task as one sentence for its edit bar: the text, ' by <due in words>' when it has
-  // a deadline, then its ticket and PR refs the text does not name, its links' addresses and its
-  // notes in quotes, joined with ' · '. A deadline before day reads with its year, which parsePhrase
-  // takes back as it was: a month and day already past would read as next year's.
-  function taskPhrase(task, { day = '' } = {}) {
-    const t = obj(task), ref = obj(t.ref), text = oneLine(t.text);
-    const past = validDue(t.due) && !!dateOf(day) && parseDueValue(t.due).date < day;
-    const parts = [text + (validDue(t.due) ? ` by ${dueWords(t.due, day, { year: past })}` : '')];
-    if (ref.ticket && !hasKey(text, ref.ticket)) parts.push(ref.ticket);
-    if (isPR(ref.pr) && !text.includes(prShort(ref.pr))) parts.push(prShort(ref.pr));
-    for (const r of resourcesOf(t, 'link')) if (r.url) parts.push(r.url);
-    for (const r of resourcesOf(t, 'note')) if (oneLine(r.text)) parts.push(`“${oneLine(r.text)}”`);
-    return parts.join(' · ');
-  }
-
-  // parsePhrase reads an edit bar's sentence back into a task, before the agent re-tidies it: the
-  // segments after the first ' · ' are refs, links, quoted notes or a deadline, the rest of the
-  // text; the deadline, links and notes are what the sentence says, so leaving one out removes it.
-  // {text ('' when nothing is left of it), due ('' for none), ref, links: [{url}], notes: [{text}]}.
-  // ctx: {day, prs, projects, current} (the task as it stands, whose PR a repo#N names).
-  function parsePhrase(text, { day = '', prs = [], projects = [], current = null } = {}) {
-    const known = [...list(prs), obj(obj(current).ref).pr].filter(isPR);
-    const [head, ...segs] = phraseParts(text);
-    const links = [], notes = [], rest = [];
-    let ticket = '', pr = '', due = '';
-    const link = u => { if (!links.some(l => l.url === u)) links.push({ url: u }); };
-    for (const raw of segs) {
-      const seg = raw.trim(), quoted = /^[“"](.*)[”"]$/s.exec(seg);
-      if (!seg) continue;
-      if (quoted) { if (oneLine(quoted[1])) notes.push({ text: oneLine(quoted[1]) }); continue; }
-      if (/^https?:\/\/\S+$/i.test(seg)) { if (!pr && isPR(seg)) pr = seg; else link(seg); continue; }
-      const r = /^([A-Za-z0-9._-]+)#(\d+)$/.exec(seg);
-      if (r && !pr) { const u = prAddress(r[1], r[2], known); if (u) { pr = u; continue; } }
-      if (!ticket && (JIRA_KEY.test(seg.toUpperCase()) || isNoTicketKey(seg))) { ticket = isNoTicketKey(seg) ? seg : seg.toUpperCase(); continue; }
-      const d = parseDue(seg, day);
-      if (!due && d.due && !d.text) { due = d.due; continue; }
-      if (d.cleared && !d.text) continue;
-      rest.push(seg);
-    }
-    let title = [head, ...rest].join(' · ');
-    for (const u of title.match(URL_IN_TEXT) || []) {
-      if (PR_AT_START.test(u)) continue;
-      link(u);
-      const at = title.indexOf(u), lead = LINK_LEAD.exec(title.slice(0, at));
-      title = title.slice(0, lead ? lead.index : at) + ' ' + title.slice(at + u.length);
-    }
-    const refs = refsOf(title, { prs: known, projects });
-    const d = parseDue(oneLine(title), day);
-    return { text: clip(tidyText(shortenPRs(d.text)), TEXT_MAX), due: d.cleared ? '' : due || d.due, ref: { ticket: ticket || refs.ticket, pr: pr || refs.pr }, links, notes };
-  }
-  const PR_AT_START = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+(?:[/?#]|$)/;
-  // LINK_LEAD is what says to add the link written after it: ', add the confluence page', 'and
-  // attach the spec', which go with the link out of the title.
-  const LINK_LEAD = /(?:[,;]\s*|\s+and\s+|^|\s+)(?:add|attach|include|link)\s+(?:(?:the|a|an|this|that)\s+)?(?:[^\s,;]+\s+)?(?:link|page|doc|docs|document|url|spec|wiki|sheet|deck|file)\s*$/i;
-
-  // phraseParts splits an edit bar's sentence at its ' · ', but those inside “quotes”, which a note
-  // keeps.
-  function phraseParts(text) {
-    const s = str(text), parts = [];
-    let open = 0, straight = false, from = 0;
-    for (let i = 0; i < s.length; i++) {
-      const ch = s[i];
-      if (ch === '“') open++;
-      else if (ch === '”') open = Math.max(0, open - 1);
-      else if (ch === '"') straight = !straight;
-      else if (ch === '·' && !open && !straight && /\s/.test(s[i - 1] || '') && /\s/.test(s[i + 1] || '')) {
-        parts.push(s.slice(from, i).trim());
-        from = i + 1;
-      }
-    }
-    parts.push(s.slice(from).trim());
-    return parts;
-  }
-
-  // INSTRUCTION_PART is a clause that only says what to do with a task, which is what is left of an
-  // edit bar's sentence once its deadline, links and refs were taken out: 'push it back to', 'move
-  // the deadline to', 'make it', 'add'.
-  const INSTRUCTION_PART = new RegExp('^(?:(?:please|just|also|then|and)\\s+)*' +
-    '(?:(?:push|move|postpone|delay|bump|reschedule|shift|change|set|make|put|update|extend|add|attach|include|link)' +
-    '(?:\\s+(?:it|this|that|the\\s+(?:task|deadline|due\\s+date|date)))?(?:\\s+(?:back|out|forward|later))?(?:\\s+(?:due|to|until|till|for|by|on))*)?$', 'i');
-
-  // isInstruction reports whether what is left of an edit bar's sentence (parsePhrase's text) only
-  // says what to do with the task, in clauses joined by commas, 'and' or 'then': none of it is words
-  // for its title. Nothing left is one.
-  const isInstruction = text => tidyText(text).split(/\s*(?:[,;]|\band\b|\bthen\b)\s*/i).every(part => INSTRUCTION_PART.test(part));
-
-  // sameTask reports whether a retyped title still reads as the task's: half its words or more are
-  // the old title's.
-  function sameTask(old, next) {
-    const words = s => str(s).toLowerCase().split(/[^a-z0-9#-]+/).filter(w => w.length > 2);
-    const had = new Set(words(old)), now = words(next);
-    return now.length > 0 && now.filter(w => had.has(w)).length >= Math.ceil(now.length / 2);
-  }
-
-  // editTarget is what an edit bar's sentence (text, read by parsePhrase as parsed) changes at once,
-  // target and replace as tidyPlan takes them, and fallback, what it changes (replacing) if the agent
-  // does not answer, null for nothing more. The whole sentence applies when its words still read as
-  // the task's, or are a new title that no agent will read (agent false); words that only say what to
-  // do never become the title. Otherwise the deadline and the new links apply, and the words wait for
-  // the agent, which makes the title of an instruction ("push it to Friday") or of new words: new
-  // words fall back to the whole sentence.
-  function editTarget(item, text, parsed, { agent = true } = {}) {
-    const it = obj(item), p = obj(parsed), instruction = isInstruction(p.text);
-    if (!instruction && (sameTask(it.text, p.text) || !agent)) return { target: p, replace: true, fallback: null };
-    const due = p.due || (clearsDue(text) ? '' : validDue(it.due) ? it.due : '');
-    return { target: { text: '', due, links: list(p.links) }, replace: false, fallback: instruction ? null : p };
-  }
-
-  // checkAnswer keeps what the task agent's answer (POST /api/today/tasks/parse) may set, as the
-  // server checked it: a title of 1 to 500 characters, a well-formed deadline, a ticket key, a PR
-  // address, links (http or https) and notes; null for an answer with no usable title.
-  function checkAnswer(a) {
-    const x = obj(a), title = clip(oneLine(x.title), TEXT_MAX);
-    if (!title) return null;
-    const ref = obj(x.ref), out = { text: title, due: validDue(x.due) ? x.due : '', ref: { ticket: refKey(str(ref.ticket)), pr: isPR(ref.pr) ? ref.pr : '' },
-      kind: ['code', 'research', 'other'].includes(x.kind) ? x.kind : '', note: oneLine(x.note) };
-    if (Array.isArray(x.resources)) {
-      out.links = x.resources.filter(r => r && r.kind === 'link' && /^https?:\/\/\S+$/i.test(str(r.url))).map(r => ({ url: r.url, title: oneLine(r.title) }));
-      out.notes = x.resources.filter(r => r && r.kind === 'note' && oneLine(r.text)).map(r => ({ text: str(r.text).slice(0, NOTE_MAX), title: oneLine(r.title) }));
-    }
-    return out;
-  }
-
-  const sameRef = (a, b) => str(obj(a).ticket) === str(obj(b).ticket) && str(obj(a).pr) === str(obj(b).pr);
-  const noteKey = s => oneLine(s).toLowerCase();
-
-  // tidyPlan is what turns a task into a target ({text, due, ref, links?, notes?}, as parsePhrase,
-  // checkAnswer or a snapshot give it): update, the fields of an update op that change (null for
-  // none); dueOp, a deadline to clear through the due op; add, the resources to add; remove, the ids
-  // of those to remove. Links and notes change only where the target lists them (links and notes
-  // become exactly the target's with replace, else only the missing ones are added); files never do.
-  // With keepDue a target without a deadline leaves the task's (a first tidy keeps what was typed).
-  function tidyPlan(item, target, { replace = false, keepDue = false } = {}) {
-    const t = obj(target), it = obj(item), update = {};
-    if (t.text && t.text !== it.text) update.text = t.text;
-    let dueOp = null;
-    const have = validDue(it.due) ? it.due : '', want = keepDue && !str(t.due) ? have : str(t.due);
-    if (want !== have) { if (want) update.due = want; else dueOp = ''; }
-    if (t.ref && !sameRef(t.ref, it.ref)) update.ref = { ticket: str(t.ref.ticket), pr: str(t.ref.pr) };
-    const add = [], remove = [];
-    if (Array.isArray(t.links)) {
-      const links = resourcesOf(it, 'link'), urls = new Set(t.links.map(l => l.url));
-      for (const l of t.links) if (!links.some(r => r.url === l.url)) add.push({ kind: 'link', url: l.url, ...(l.title ? { title: l.title } : {}) });
-      if (replace) for (const r of links) if (!urls.has(r.url)) remove.push(r.id);
-    }
-    if (Array.isArray(t.notes)) {
-      const notes = resourcesOf(it, 'note'), keys = new Set(t.notes.map(n => noteKey(n.text)));
-      for (const n of t.notes) if (!notes.some(r => noteKey(r.text) === noteKey(n.text))) add.push({ kind: 'note', text: n.text, ...(n.title ? { title: n.title } : {}) });
-      if (replace) for (const r of notes) if (!keys.has(noteKey(r.text))) remove.push(r.id);
-    }
-    const room = Math.max(0, RESOURCES_MAX - list(it.resources).length + remove.length);
-    return { update: Object.keys(update).length ? update : null, dueOp, add: add.slice(0, room), remove, changed: Object.keys(update).length > 0 || dueOp !== null || add.length > 0 || remove.length > 0 };
-  }
-
-  // snapshot is what a task's Undo after a tidy or an edit brings back: its text, deadline, refs,
-  // links and notes.
-  const snapshot = item => ({ text: str(item && item.text), due: validDue(item && item.due) ? item.due : '', ref: { ticket: str(obj(item && item.ref).ticket), pr: str(obj(item && item.ref).pr) },
-    links: resourcesOf(item, 'link').map(r => ({ url: r.url, title: str(r.title) })), notes: resourcesOf(item, 'note').map(r => ({ text: str(r.text), title: str(r.title) })) });
-
-  // resourceTitle names a resource: its title, else a link's host and path or a note's first line.
-  function resourceTitle(r) {
-    if (r && oneLine(r.title)) return oneLine(r.title);
-    if (r && r.kind === 'link') { try { const u = new URL(r.url); return (u.host + u.pathname).replace(/\/$/, ''); } catch { return str(r.url); } }
-    if (r && r.kind === 'file') return str(r.file && r.file.name);
-    return oneLine(str(r && r.text).split('\n')[0]);
-  }
-
-  // fileSize words a size in bytes: '820 B', '12 KB', '3.4 MB'.
-  const fileSize = n => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${Math.round(n / 1024)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 
   // ---- the recap, the standup
 
@@ -2009,7 +1550,7 @@ const todayutil = (() => {
     for (const r of list(inbox && inbox.mine).filter(r => r && isPR(r.url) && r.turn === 'you')) { next.prs.add(r.url); plan.push(`Work on ${prShort(r)}: ${prWords(r)}`); }
     const review = (rows, why) => { const ok = rows.filter(r => r && isPR(r.url)); if (!ok.length) return; ok.forEach(r => next.prs.add(r.url)); plan.push(`Review ${sayList(ok.map(prShort))} (${why})`); };
     review(list(inbox && inbox.requested), 'review requested');
-    review(list(inbox && inbox.replied), 'the author replied');
+    review(list(inbox && inbox.replied), 'the author answered');
     for (const i of list(tasks && tasks.items)) if (i && !i.done && !covers(i, next)) plan.push(oneLine(i.text));
     return { yesterday: yesterday.filter((b, i, all) => all.indexOf(b) === i), today: plan.filter((b, i, all) => all.indexOf(b) === i) };
   }
@@ -2102,6 +1643,9 @@ const todayutil = (() => {
 
   // ---- the stats
 
+  // cycleLine is the line under Cycle time: what the median is of, or why there is none yet.
+  const cycleLine = c => { const n = +c.n || 0, w = +c.windowDays || 28; return n >= 3 ? `median of ${n} tickets, last ${w} days` : `${n ? `only ${n}` : 'none'} finished in ${w} days; shown from 3`; };
+
   // statTiles are the Last 7 days tiles: {id, label, value, delta, tip, spark?, days?}, Needs you the
   // actions of Needs you now (needs; waiting on your agents and gone quiet in its tip), the overseer's
   // spend only while the agent runs (spend not null).
@@ -2120,7 +1664,7 @@ const todayutil = (() => {
         tip: `Tickets merged or done with a completed date in the last 7 days, archive included (n = ${n}; ${prev} the 7 days before)${list(shipped.keys).length ? '\n' + list(shipped.keys).join(', ') : ''}` },
       { id: 'merged', label: 'PRs merged', value: inbox ? String(merged) : '—', delta: '', tip: `Your pull requests merged since ${days[0] || 'a week ago'} (n = ${merged}), from GitHub` },
       { id: 'reviews', label: 'Reviews given', value: inbox ? String(reviews) : '—', delta: '', tip: `Pull requests you reviewed since ${days[0] || 'a week ago'} (n = ${reviews}; only your latest review of each counts)` },
-      { id: 'cycle', label: 'Cycle time', value: (+cyc.n || 0) >= 3 ? `${cyc.median}d` : '—', delta: '',
+      { id: 'cycle', label: 'Cycle time', value: (+cyc.n || 0) >= 3 ? `${cyc.median}d` : '—', delta: cycleLine(cyc),
         tip: `Median days from started to completed of the tickets completed in the last ${cyc.windowDays || 28} days (n = ${+cyc.n || 0}; shown from 3)` },
       { id: 'progress', label: 'In progress', value: String(progress.length), delta: '', tip: oldest ? `Tickets in progress now (n = ${progress.length}); idle longest: ${oldest.key}, last active ${relTime(oldest.lastActivity, now) || 'never'}` : 'No ticket in progress' },
       { id: 'needs', label: 'Needs you', value: String(needs), delta: '',
@@ -2178,57 +1722,7 @@ const todayutil = (() => {
   // says nothing: '—'), else N.
   const countWords = (v, cover) => (v == null || cover === COVER.none ? '—' : cover === COVER.part ? (v ? `≥${v}` : '—') : String(v));
 
-  // ---- Today settings
-
-  // dayStartInForce is the day start Today settings show as the one in force: kept, the one the
-  // browser keeps, which every tab of it writes as the server answers a read of the day or a save,
-  // so it is never older than the page's own digest; else the digest's (dayStart of GET /api/today);
-  // else DAY_START.
-  function dayStartInForce(kept, digest) {
-    return [kept, digest].map(str).find(v => CLOCK.test(v)) || DAY_START;
-  }
-
-  // dayStartChange is what Save sends of the day start typed into Today settings (POST
-  // /api/today/settings): {send} for a time other than current, the server's day_start, '' asking
-  // for the default; null for the time in force; {error} for a time typed only in part (partial),
-  // which the field reads as ''.
-  function dayStartChange(value, current, partial = false) {
-    if (partial) return { error: 'Type a whole time, such as 07:30' };
-    const v = str(value).trim();
-    return (v || DAY_START) === (str(current) || DAY_START) ? null : { send: v };
-  }
-
-  // tabTrap is where Tab (Shift+Tab when back) takes the keyboard among a dialog's count controls from
-  // the one at index (-1 for none of them), so that it goes round inside: past the last to the
-  // first, back past the first to the last; -1 where the browser's own step stays inside.
-  function tabTrap(index, count, back) {
-    if (!count) return -1;
-    if (index < 0) return back ? count - 1 : 0;
-    if (back ? index === 0 : index === count - 1) return back ? count - 1 : 0;
-    return -1;
-  }
-
   // ---- the briefing
-
-  // AUTO is what the automatic briefing does about a look at Today: wait (for what the page does not
-  // know yet), drop the look (taken before its day started, or with the agent off), pass (nothing to
-  // brief) or brief.
-  const AUTO = { wait: 'wait', drop: 'drop', pass: 'pass', brief: 'brief' };
-
-  // autoBrief decides what the automatic briefing does about a look at Today taken at armedAt (ms, 0
-  // for none), at now. It waits until the page knows the day of today's date (today, GET /api/today:
-  // before day_start the logical day is the day before, which it never briefs) and what the briefing
-  // reads: that day's briefing (brief, GET /api/agent/briefing, null with the agent off), today's list
-  // and the PR inbox (listRead, inboxRead). A look taken before that day started drops, so a page
-  // left open never briefs on a timer. Then it briefs, but when the setting is off (on), the day has a
-  // briefing or this browser briefed it already (briefedDay, today.autoBriefed's day).
-  function autoBrief({ armedAt = 0, now = Date.now(), today = null, brief, listRead = false, inboxRead = false, on = true, briefedDay = '' } = {}) {
-    const d = str(today && today.day);
-    if (!armedAt || !d || calendarDay(now, today.utcOffset) !== d) return AUTO.wait;
-    if (armedAt < ms(obj(obj(today.windows).today).from) || brief === null) return AUTO.drop;
-    if (!brief || brief.day !== d || !listRead || !inboxRead) return AUTO.wait;
-    return !on || brief.briefing || briefedDay === d ? AUTO.pass : AUTO.brief;
-  }
 
   // inboxAnswered reports whether GET /api/inbox answered with what it holds or why it cannot: one
   // still fetching for the first time, with nothing held, has not.
@@ -2505,7 +1999,7 @@ const todayutil = (() => {
     const req = list(ib.requested).filter(r => r && isPR(r.url));
     if (!req.length) out.push('- review requests: none');
     for (const r of req) out.push(`- review request: ${prFull(r)} ${quote(r.title)} by ${login(r.author)}: ${reasonText(r)}${r.since ? ` (${ageOf(r.since, now)})` : ''}`);
-    for (const r of list(ib.replied).filter(r => r && isPR(r.url))) out.push(`- replied: ${prFull(r)} ${quote(r.title)} by ${login(r.author)}: ${reasonText(r)}${r.since ? ` (${ageOf(r.since, now)})` : ''}`);
+    for (const r of list(ib.replied).filter(r => r && isPR(r.url))) out.push(`- answered: ${prFull(r)} ${quote(r.title)} by ${login(r.author)}: ${reasonText(r)}${r.since ? ` (${ageOf(r.since, now)})` : ''}`);
     const quiet = list(ib.quiet).filter(r => r && isPR(r.url));
     if (quiet.length && level < 1) out.push(`- quiet (new commits after your review): ${quiet.map(prFull).join(', ')}`);
     return out;
@@ -2678,26 +2172,18 @@ const todayutil = (() => {
     return [`shipped ${+shipped.n || 0} (${+shipped.prev || 0} ${PERIOD_WORDS.week[1]})`, `PRs merged ${tiles.get('merged')}`, `reviews given ${tiles.get('reviews')}`];
   }
 
-  // QUICK_ASKS are the overseer band's quick questions about the day; quickAsks those it offers, Which
-  // PRs need me? while GitHub is on, the PR inbox being GitHub's.
-  const QUICK_ASKS = ['Plan my day', 'What did I do yesterday?', 'Which PRs need me?'];
-  const quickAsks = () => QUICK_ASKS.filter(q => q !== QUICK_ASKS[2] || P.feature('github'));
-
   return {
-    QUICK_ASKS, quickAsks,
-    DAY_START, ACTIVE_LANES, SUGGESTIONS_MAX, CONTEXT_MAX, TEXT_MAX, NOTE_MAX, RESOURCES_MAX, TIER, QUIET_DAYS, OLD_DAYS, STUCK_MS, WAIT_SPAN, WAIT_ROWS,
-    dayStartInForce, dayStartChange, tabTrap,
-    dayKey, dayStartAt, calendarDay, addDays, windowLabel, windowTip, hhmm, stamp, dayTime, weekdayOf, waitAge, waitAgo, spanWords,
+    DAY_START, ACTIVE_LANES, SUGGESTIONS_MAX, CONTEXT_MAX, TEXT_MAX, TIER, QUIET_DAYS, OLD_DAYS, STUCK_MS,
+    dayKey, dayStartAt, addDays, windowLabel, hhmm, stamp, dayTime, weekdayOf, waitAge, waitAgo, spanWords,
     needsYou, sessionAct, dedupeSessions, implementingSessions, sessionWho, agentAtWork,
-    actionQueue, gateTopics, finding, lastWords, verbParts, ticketLabels, ticketTags, ageTone, flightTip, quietNames, badgeCount, badgeTip,
-    agentStrip, devEnvView, waitView, waitLabel,
-    waitsOn, health, isMismatch, progressRows, progressView, agingView, rangeWords, dayWords,
-    prShort, isPR, login, bareTitle, reasonChips, reasonText, pillMarks, prBoard, seenRows, seenKey, prSteps, wrapUp,
-    suggestions, openSuggestions, hiddenSuggestions, seedPicks, looksDone, prActions,
-    refsOf, projectsOf, parseTask, parseDue, clearsDue, parseTaskText, parseDueValue, validDue, dueWords, dueInfo, orderTasks,
-    taskPhrase, parsePhrase, isInstruction, sameTask, editTarget, checkAnswer, tidyPlan, snapshot, resourceTitle, fileSize,
+    actionQueue, gateTopics, finding, lastWords, ticketLabels, ticketTags, ageTone,
+    agentStrip, devEnvView,
+    waitsOn, health, isMismatch, progressRows, agingView, rangeWords, dayWords,
+    prShort, isPR, login, bareTitle, reasonChips, reasonText, seenKey, prSteps, wrapUp,
+    suggestions, openSuggestions, looksDone, prActions,
+    refsOf, projectsOf, parseDue, parseTaskText, parseDueValue, dueWords, dueInfo, orderTasks,
     recapView, shortKeys, prTitle, workedOn, standupView, standupText, yesterdayView, detailText,
-    statTiles, throughput, countWords, PERIODS, AUTO, autoBrief, inboxAnswered, planView, agentContext, quote,
+    statTiles, throughput, countWords, PERIODS, inboxAnswered, planView, agentContext, quote,
   };
 })();
 

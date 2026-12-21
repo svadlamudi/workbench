@@ -88,8 +88,10 @@ func (e *dashEnv) ws(key string) string { return filepath.Join(e.spaces, key) }
 // dev, whose files (dev.json, dev.lock) the ledger has, and its Jira workflow.
 func (e *dashEnv) profiled(t *testing.T) *dashEnv {
 	t.Helper()
-	configpkg.WithExampleProfile(t, e.Srv.Cfg)
-	e.Srv.Cfg.TicketCLI = filepath.Join(e.root, "bin", "tix")
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) {
+		configpkg.WithExampleProfile(t, c)
+		c.TicketCLI = filepath.Join(e.root, "bin", "tix")
+	})
 	return e
 }
 

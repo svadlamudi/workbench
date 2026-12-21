@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a reload on a top view, in a browser</title>
+<!-- The browser test of a reload of a page left on a top view (run.mjs runs it in headless Chrome):
+     web/index.html's own head, markup and scripts as the app ships them, on shellstub.js's stand-in
+     server and workspaces, with the browser state such a reload starts from: the Dashboard shown
+     last, on the Board, after ACME-12 and web. shellreloadcases.js writes its findings as JSON into
+     #out. -->
+<base href="../../web/">
+<script src="../test/browser/shellstub.js"></script>
+<script>
+localStorage.setItem('cb.ws.active', JSON.stringify('#dashboard'));
+localStorage.setItem('cb.ws.recent', JSON.stringify(['#dashboard', OV.P.a12, OV.P.web]));
+localStorage.setItem('cb.shell.lastTab', JSON.stringify('board'));
+</script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/shellreloadcases.js"></script>
+</body></html>

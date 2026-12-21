@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the browser tests' frames</title>
+<!-- The harness's own test: what run.mjs and frameshim.js give a page for frames and animations under
+     the virtual time budget. framescases.js writes its findings as JSON into #out. -->
+<style>
+  .tr { width: 10px; transition: width 120ms linear; }
+  .tr.on { width: 100px; }
+  @keyframes grow { from { width: 10px; } to { width: 100px; } }
+  .an { animation: grow 120ms linear; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  .spin { animation: spin 1s linear infinite; }
+</style>
+</head><body>
+<pre id="out">pending</pre>
+<script src="framescases.js"></script>
+</body></html>

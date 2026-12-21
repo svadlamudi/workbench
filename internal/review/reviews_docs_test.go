@@ -216,13 +216,13 @@ func TestDocCommentRefused(t *testing.T) {
 		{"another ticket's key", e.docBody(map[string]any{"key": "DEMO-8", "name": "DEMO-8-plan.md"}, 5, 5, "x"), http.StatusBadRequest,
 			"DEMO-8's documents cannot be commented on in DEMO-7's review"},
 		{"a feedback file", e.docBody(map[string]any{"name": "DEMO-7-feedback-1.md"}, 1, 1, "x"), http.StatusBadRequest,
-			"DEMO-7-feedback-1.md is none of DEMO-7's plans, QA reports or hand-off"},
+			"DEMO-7-feedback-1.md is none of DEMO-7's research, plans, QA reports or hand-off"},
 		{"an approval file", e.docBody(map[string]any{"name": "DEMO-7-approval-2.md"}, 1, 1, "x"), http.StatusBadRequest,
-			"DEMO-7-approval-2.md is none of DEMO-7's plans, QA reports or hand-off"},
+			"DEMO-7-approval-2.md is none of DEMO-7's research, plans, QA reports or hand-off"},
 		{"a name with a slash", e.docBody(map[string]any{"name": "DEMO-7-a/b.md"}, 1, 1, "x"), http.StatusBadRequest,
-			"DEMO-7-a/b.md is none of DEMO-7's plans, QA reports or hand-off"},
+			"DEMO-7-a/b.md is none of DEMO-7's research, plans, QA reports or hand-off"},
 		{"another key's name", e.docBody(map[string]any{"name": "DEMO-8-plan.md"}, 1, 1, "x"), http.StatusBadRequest,
-			"DEMO-8-plan.md is none of DEMO-7's plans, QA reports or hand-off"},
+			"DEMO-8-plan.md is none of DEMO-7's research, plans, QA reports or hand-off"},
 		{"a name too long", e.docBody(map[string]any{"name": "DEMO-7-" + strings.Repeat("x", 250) + ".md"}, 1, 1, "x"), http.StatusBadRequest, "DEMO-7-xxx"},
 		{"a name that is no doc", e.docBody(map[string]any{"name": "DEMO-7-nothing-plan.md"}, 1, 1, "x"), http.StatusNotFound,
 			"DEMO-7 has no document DEMO-7-nothing-plan.md"},
@@ -594,8 +594,8 @@ func TestDocWords(t *testing.T) {
 			t.Errorf("%q\nwant %q", got, want)
 		}
 	}
-	if !reflect.DeepEqual(docLabels, map[string]string{jira.DocPlan: "Plan", jira.DocBrief: "Brief", jira.DocQA: "QA report", jira.DocHandoff: "Hand-off"}) ||
-		!reflect.DeepEqual(docWords, map[string]string{jira.DocPlan: "The plan", jira.DocBrief: "The brief", jira.DocQA: "The QA report", jira.DocHandoff: "The hand-off"}) {
+	if !reflect.DeepEqual(docLabels, map[string]string{jira.DocPlan: "Plan", jira.DocBrief: "Brief", jira.DocQA: "QA report", jira.DocHandoff: "Hand-off", jira.DocResearch: "Research"}) ||
+		!reflect.DeepEqual(docWords, map[string]string{jira.DocPlan: "The plan", jira.DocBrief: "The brief", jira.DocQA: "The QA report", jira.DocHandoff: "The hand-off", jira.DocResearch: "The research"}) {
 		t.Errorf("docLabels %q, docWords %q", docLabels, docWords)
 	}
 }

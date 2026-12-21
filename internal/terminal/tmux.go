@@ -112,14 +112,15 @@ func commandSize(args []string) int {
 }
 
 // tmuxError wraps the failure of a tmux command, marking a missing session or server, a taken
-// session name and a respawn of a pane whose program still runs.
+// session name and a respawn of a pane whose program still runs. A server exits once its last
+// session ends, and a command that reaches it as it goes finds it exited unexpectedly: no session.
 func tmuxError(cmd, stderr string, err error) error {
 	if stderr == "" {
 		stderr = err.Error()
 	}
 	switch {
 	case strings.Contains(stderr, "can't find session"), strings.Contains(stderr, "no server running"),
-		strings.Contains(stderr, "error connecting to"):
+		strings.Contains(stderr, "error connecting to"), strings.Contains(stderr, "server exited unexpectedly"):
 		return fmt.Errorf("tmux %s: %w (%s)", cmd, ErrNoSession, stderr)
 	case strings.Contains(stderr, "duplicate session"):
 		return fmt.Errorf("tmux %s: %w (%s)", cmd, errSessionExists, stderr)

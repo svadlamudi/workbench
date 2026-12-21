@@ -123,7 +123,7 @@ test('sends a choice\'s kinds and code part as the scope POST /api/reviews/submi
 
 test('opens on Request changes before the hand-off, which an approval waits for', () => {
   const quiet = { comments: [], rounds: [] }, choice = r.scopeStart(r.scopeChoices(quiet, GROUPS)), plan = r.submitPlan(quiet, { scope: r.scopeOf(choice), repoAt });
-  assert.deepStrictEqual([plan.verdict, r.startVerdict(plan, choice), r.startVerdict(plan, choice, { early: true })], ['approve', 'approve', 'changes']);
+  assert.deepStrictEqual([plan.verdict, r.startVerdict(plan, choice), r.startVerdict(plan, choice, { early: true })], ['approve', '', 'changes']);
 });
 
 test('words what a round of kinds covers, as the feedback file does', () => {
@@ -157,7 +157,7 @@ test('plans a round with the docs\' comments, plans first, an outdated comment n
 
 test('says what an approval of everything resolves by kind, and warns of a queued round of the plan before a repo\'s', () => {
   assert.strictEqual(r.approvalLines(STATE, { groups: GROUPS, repoAt })[0].text,
-    '8 comments are still open, 3 on the plan, 3 on the QA reports and the hand-off and 1 on captures: approving resolves them.');
+    '7 comments are still open and 1 outdated, 3 on the plan, 3 on the QA reports and the hand-off and 1 on captures: approving resolves them.');
   const queued = { ...only('p1'), rounds: [...ROUNDS, { n: 3, verdict: 'changes', queuedAt: at(9), scope: { plan: true } }] };
   const lines = r.approvalLines(queued, { scope: { repos: ['web'] }, groups: GROUPS, repoAt }).map(x => x.text);
   assert.ok(lines.includes('Round 3 asks for changes here and is queued: the agent makes them first, then commits them with this approval, unreviewed.'), lines.join(' / '));
@@ -210,14 +210,14 @@ test('hands a session waiting for an answer every round queued, oldest first, in
     `DEMO-7-claude waits for your answer, and Send Now cannot type into it: answer it with "${answer}" to hand it rounds 3 and 4 now; else rounds 3 and 4 go once it is idle.`);
 });
 
-test('titles the review bars\' buttons: Submit Review… with the new comments by kind, Send Now at the gate', () => {
+test('titles the review bars\' buttons: Send round… with the new comments by kind, Send Now at the gate', () => {
   const three = { ...STATE, comments: [byId('p1'), { ...byId('l1') }, { ...byId('l1'), id: 'l2' }] };
   assert.deepStrictEqual(r.submitButton(three, 'PROJ-1024'), { badge: 3, primary: true,
-    title: 'Send your 3 draft comments in round 3 of PROJ-1024\'s review: 1 on the plan, 2 on code (Submit Review… opens on them)' });
-  assert.deepStrictEqual(r.submitButton(only('p2', 'h1'), 'PROJ-1024'), { badge: 0, primary: false, title: '2 comments sent with round 2 are still open: Submit Review… sends them again as round 3' });
-  assert.deepStrictEqual(r.submitButton({ round: 1, comments: [] }), { badge: 0, primary: false, title: 'Submit Review…: request changes, or approve' });
+    title: 'Send your 3 draft comments in round 3 of PROJ-1024\'s review: 1 on the plan, 2 on code (Send round… opens on them)' });
+  assert.deepStrictEqual(r.submitButton(only('p2', 'h1'), 'PROJ-1024'), { badge: 0, primary: false, title: '2 comments sent with round 2 are still open: Send round… sends them again as round 3' });
+  assert.deepStrictEqual(r.submitButton({ round: 1, comments: [] }), { badge: 0, primary: false, title: 'Send round…: request changes, or approve' });
   assert.strictEqual(r.submitButton(STATE, 'PROJ-1024').title, 'Send your 5 draft comments in round 3 of PROJ-1024\'s review: 2 on the plan, 1 on code, 1 on screenshots and videos, '
-    + '1 on the QA reports and the hand-off (Submit Review… opens on them); 2 comments sent with round 2 are still open and go again with them');
+    + '1 on the QA reports and the hand-off (Send round… opens on them); 2 comments sent with round 2 are still open and go again with them');
   const queued = { ...STATE, rounds: [...ROUNDS, { n: 3, verdict: 'changes', queuedAt: at(9), feedback: FEEDBACK }] };
   assert.strictEqual(r.sendNowTitle(queued, 'DEMO-7'), 'Send round 3 to the agent now, without waiting for its terminal to be idle and quiet');
   assert.strictEqual(r.sendNowTitle(queued, 'DEMO-7', 'DEMO-7-claude'),

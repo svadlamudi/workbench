@@ -21,8 +21,10 @@
 (async () => {
   const OUT = { cases: [] };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 8000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(20); } return true; }
+  async function until(fn, ms = 8000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(20); } return true; }
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
+  // views draw once a frame (CB.draws, perf r33); a look right after an action comes after its frame
+  const settleDraws = () => { if (window.CB && CB.draws) CB.draws.flush(); };
 
   const card = key => $(`.bcard[data-id="t:${key}"]`);
   const dialog = () => $('.modal.dash-clean');
@@ -56,21 +58,51 @@
     return label;
   }
 
-  // moveItem is the item of a ticket's Move to ▸ submenu whose label starts with name.
-  function moveItem(key, name) {
+  // moveTo is the Move to… item of a ticket's menu, which opens the Move ticket dialog.
+  function moveTo(key) {
     MENUS.length = 0;
     card(key).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
-    const to = MENUS.at(-1).find(i => i !== 'sep' && itemText(i).startsWith('Move to'));
-    to.action();
-    return MENUS.at(-1).find(i => i !== 'sep' && itemText(i).startsWith(name));
+    return MENUS.at(-1).find(i => i !== 'sep' && itemText(i).startsWith('Move to'));
+  }
+  // moveItem is the lane of Move to whose label starts with name, as the palette lists them.
+  const moveItem = (key, name) => moveTo(key).items().find(i => i !== 'sep' && itemText(i).startsWith(name));
+
+  // ---- Move to…: one dialog of the lanes
+  async function laneDialog() {
+    moveTo('SBX-44').action();
+    await until(() => $('.modal.dash-move'));
+    const m = $('.modal.dash-move'), rows = [...m.querySelectorAll('.wm-ck')];
+    const lanes = rows.map(r => [text($('.wm-ckt', r)).replace(text($('small', r) || { textContent: '' }), ''), $('input', r).disabled, !!$('.wm-pill', r)]);
+    check('Move to… opens one dialog of the lanes, the ticket\'s own marked Current and off', [text($('h2', m)), text($('.wm-sub', m)), lanes.filter(l => l[2]).map(l => [l[1], l[2]]), lanes.length > 3],
+      ['Move ticket', 'SBX-44 · now in In Review', [[true, true]], true]);
+    check('only the lanes with a consequence explain themselves: To Do says why it refuses the ticket, Ready to Ship that Clean up opens first', rows.filter(r => $('small', r)).map(r => text($('small', r))),
+      ['Close its open PRs first', 'Clean up opens first, to clean its workspace or keep it']);
+    check('it has the one anatomy, S wide: icon tile, ✕, Cancel with esc, and its action off, without its key, until a lane is picked, the footer saying why', [wmAnatomy(m), text($('.wm-fl', m))],
+      [{ tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Move', 'action', '']], coloured: 1, width: 380, inside: true, centred: true }, 'Pick a lane']);
+    const merged = rows.find(r => text($('.wm-ckt', r)).startsWith('Ready to Ship'));
+    $('input', merged).click();
+    check('picking a lane names it on the action, white not orange on the radio', [text($('.btn.ok', m)), $('.btn.ok', m).disabled, getComputedStyle($('input', merged)).backgroundColor], ['Move to Ready to Ship…', false, 'rgb(230, 230, 230)']);
+    $('input', merged).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    await until(() => dialog() && !$('.modal.dash-move'));
+    check('⌘↵ takes it: the move to Ready to Ship opens Clean up first, as its menu item does', text($('h2', dialog())), 'Move to Ready to Ship & clean up');
+    $('.btn.cancel', dialog()).click();
+    await until(() => !dialog());
+    moveTo('SBX-44').action();
+    await until(() => $('.modal.dash-move'));
+    $('.modal.dash-move input:not(:disabled)').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    settleDraws();
+    check('Esc closes it, moving nothing', [!!$('.modal.dash-move'), $('#modalBack').classList.contains('hidden')], [false, true]);
   }
 
   async function board() {
     CB.dash.show();
     CB.dash.setView('board');
     CB.dash.refresh();
+    await until(() => card('SBX-41'));
+    // In Review holds more than a cell shows before "+N more": every card of it shown
+    for (const more of document.querySelectorAll('.lane-more[data-act="lane-more"]')) if (more.textContent.startsWith('+')) more.click();
     await until(() => card('SBX-41') && card('SBX-42'));
-    check('the Board shows the tickets in In Review', ['SBX-41', 'SBX-42'].map(k => card(k).closest('.ep-col').dataset.lane), ['in-review', 'in-review']);
+    check('the Board shows the tickets in In Review, every one once "+N more" shows them', ['SBX-41', 'SBX-42'].map(k => card(k).closest('.ep-col').dataset.lane), ['in-review', 'in-review']);
   }
 
   // ---- a drop on Ready to Ship: the dialog, then Move & Clean Up, the move first
@@ -80,26 +112,26 @@
     check('dragged, a ticket in In Review says what a drop on Ready to Ship does', label, 'Move & clean up');
     await until(() => dialog());
     const d = dialog();
-    check('the drop opens Clean Up as Move to Ready to Ship & Clean Up, saying the move goes first and why', {
-      title: text($('h2', d)), first: text($('.dc-first', d)), what: text($('label', d)),
+    check('the drop opens Clean up as Move to Ready to Ship & clean up, saying the move goes first and why', {
+      title: text($('h2', d)), first: text($('.dc-first', d)), what: text($('.dc-details .wm-disc-r', d)),
     }, {
-      title: 'Move to Ready to Ship & Clean Up SBX-41',
-      first: 'Move & Clean Up moves SBX-41 to Ready to Ship first, in Jira too, as tix clean cleans only merged tickets, then cleans it up; Just Move only moves it, keeping its workspace.',
-      what: 'What tix clean SBX-41 removes',
+      title: 'Move to Ready to Ship & clean up',
+      first: 'Move & clean up moves SBX-41 to Ready to Ship first, in Jira too, as Clean up only works on merged or done tickets, then cleans it up; Just move only moves it, keeping its workspace.',
+      what: 'what Clean up removes',
     });
     check('it offers Kill its terminal session, checked, and neither Mark done nor Archive', {
       kill: [text($('.kill', d).closest('label')), $('.kill', d).checked], done: !!$('.done', d), archive: !!$('.arch', d),
     }, { kill: ['End sessions: kill 1 terminal session for SBX-41', true], done: false, archive: false });
-    check('while the dry run runs, Just Move works and Move & Clean Up waits for it', buttons(), [['Cancel', false], ['Just Move', false], ['Move & Clean Up', true]]);
-    check('Move & Clean Up is the danger button, as Clean Up is', $('.btn.ok', d).classList.contains('danger'), true);
+    check('while the dry run runs, Just move works and Move & clean up waits for it', buttons(), [['Cancel', false], ['Just move', false], ['Move & clean up', true]]);
+    check('Move & clean up is the danger button, as Clean up is', $('.btn.ok', d).classList.contains('danger'), true);
     DRY.go();
     await until(() => !$('.btn.ok', d).disabled);
-    check('once the dry run answered it shows its plan, and Move & Clean Up is on', [text($('.dc-out', d)), buttons()],
+    check('once the dry run answered it shows its plan, and Move & clean up is on', [text($('.dc-out', d)), buttons()],
       ['SBX-41 clean would: web: remove /ws/SBX-41/web (wtg delete) web: keep branch me/SBX-41 (PR OPEN) space: remove /ws/SBX-41/ticket-docs: 2 docs',
-        [['Cancel', false], ['Just Move', false], ['Move & Clean Up', false]]]);
+        [['Cancel', false], ['Just move', false], ['Move & clean up', false]]]);
     $('.btn.ok', d).click();
     await until(() => $('.btn.cancel', d).textContent === 'Close');
-    check('Move & Clean Up moves the ticket first, then cleans it, its terminal killed', posts(),
+    check('Move & clean up moves the ticket first, then cleans it, its terminal killed', posts(),
       [['tickets/clean', 'SBX-41', 'dry run'], ['tickets/status', 'SBX-41', 'merged'], ['tickets/clean', 'SBX-41', 'clean']]);
     check('the clean goes with the choices made: kill sessions, no mark done, no archive, no force', POSTS[2].body,
       { key: 'SBX-41', dryRun: false, killSessions: true, markDone: false, archive: false, force: false });
@@ -128,7 +160,7 @@
       if (key === 'SBX-43') {
         await until(() => CB.confirm.showing());
         const over = $('.cf-dialog'), back = $('.cf-back');
-        check('the confirm shows over Clean Up, on a backdrop of its own, Clean Up and its backdrop as they were',
+        check('the confirm shows over Clean up, on a backdrop of its own, Clean up and its backdrop as they were',
           [+getComputedStyle(over).zIndex > +getComputedStyle(d).zIndex, +getComputedStyle(back).zIndex > +getComputedStyle(d).zIndex, !!dialog(),
             $('#modalBack').classList.contains('hidden'), document.elementFromPoint(d.getBoundingClientRect().left + 4, d.getBoundingClientRect().top + 4) === back],
           [true, true, true, false, true]);
@@ -138,7 +170,7 @@
       await until(() => text($('.err', d)).startsWith('Nothing was cleaned'));
       check(`${label} cleans nothing`, posts(), [['tickets/clean', key, 'dry run'], ['tickets/status', key, 'merged']]);
       check(`${label} says so in the dialog, its plan and buttons back`, [text($('.err', d)), text($('.dc-out', d)).startsWith(`${key} clean would:`), buttons()],
-        [said, true, [['Cancel', false], ['Just Move', false], ['Move & Clean Up', false]]]);
+        [said, true, [['Cancel', false], ['Just move', false], ['Move & clean up', false]]]);
       check(`${label} leaves the card where it was`, card(key).closest('.ep-col').dataset.lane, 'in-review');
       $('.btn.cancel', d).click();
       check(`Cancel closes it, ${label} changing nothing more`, [!!dialog(), posts().length], [false, 2]);
@@ -150,15 +182,15 @@
     POSTS.length = 0;
     const item = moveItem('SBX-44', 'Ready to Ship');
     check('Move to ▸ Ready to Ship… opens a dialog for a ticket that keeps something here, and says so', [itemText(item), item.title],
-      ['Ready to Ship…', 'Move SBX-44 to Ready to Ship in Jira, then tix set SBX-44 status merged; Clean Up opens first, to clean up its workspace after the move, or keep it']);
+      ['Ready to Ship…', 'Move SBX-44 to Ready to Ship in Jira, then move it to Ready to Ship on the board; Clean up opens first, to clean up its workspace after the move, or keep it']);
     item.action();
     await until(() => dialog());
-    check('Move to ▸ Ready to Ship… opens Move to Ready to Ship & Clean Up', text($('h2', dialog())), 'Move to Ready to Ship & Clean Up SBX-44');
+    check('Move to ▸ Ready to Ship… opens Move to Ready to Ship & clean up', [text($('h2', dialog())), text($('.wm-sub', dialog())).split(' · ')[0]], ['Move to Ready to Ship & clean up', 'SBX-44']);
     $('.btn.move', dialog()).click();
     await until(() => posts().length === 2);
     DRY.go();
     await sleep(100);
-    check('Just Move, clicked while the dry run runs, closes the dialog and only moves', [!!dialog(), posts()],
+    check('Just move, clicked while the dry run runs, closes the dialog and only moves', [!!dialog(), posts()],
       [false, [['tickets/clean', 'SBX-44', 'dry run'], ['tickets/status', 'SBX-44', 'merged']]]);
   }
 
@@ -197,13 +229,13 @@
       await until(() => TOASTS.some(m => / clean/.test(m)));
       await sleep(100);
       check(`${how} while the move runs: the move goes through and nothing is cleaned`, [posts(), TOASTS.at(-1)],
-        [[['tickets/clean', key, 'dry run'], ['tickets/status', key, 'merged']], `${key} moved to Ready to Ship · Jira: In Review → Ready to Ship; nothing was cleaned, as Clean Up was closed`]);
+        [[['tickets/clean', key, 'dry run'], ['tickets/status', key, 'merged']], `${key} moved to Ready to Ship · Jira: In Review → Ready to Ship; nothing was cleaned, as Clean up was closed`]);
     }
   }
 
   // ---- a dialog left open while the refresh closed its ticket out: Done stays Done
   async function finishedMeanwhile() {
-    for (const [key, button] of [['SBX-49', 'Move & Clean Up'], ['SBX-52', 'Just Move']]) {
+    for (const [key, button] of [['SBX-49', 'Move & clean up'], ['SBX-52', 'Just move']]) {
       POSTS.length = 0;
       TOASTS.length = 0;
       await drag(key, 'merged');
@@ -216,13 +248,13 @@
       await until(() => CB.dash.data().tickets.find(t => t.key === key).status === 'done');
       [...d.querySelectorAll('.row-btns .btn')].find(b => b.textContent === button).click();
       await sleep(200);
-      if (button === 'Just Move') {
-        check('Just Move of a ticket done since the dialog opened leaves it in Done', [!!dialog(), posts(), TOASTS.at(-1)],
+      if (button === 'Just move') {
+        check('Just move of a ticket done since the dialog opened leaves it in Done', [!!dialog(), posts(), TOASTS.at(-1)],
           [false, [['tickets/clean', key, 'dry run']], `${key} is in Done already`]);
         continue;
       }
       await until(() => $('.btn.cancel', d).textContent === 'Close');
-      check('Move & Clean Up of a ticket done since the dialog opened leaves it in Done, and cleans', [posts(), text($('.dc-step .dc-cmd', d))],
+      check('Move & clean up of a ticket done since the dialog opened leaves it in Done, and cleans', [posts(), text($('.dc-step .dc-cmd', d))],
         [[['tickets/clean', key, 'dry run'], ['tickets/clean', key, 'clean']], `${key} is in Done already`]);
       $('.btn.cancel', d).click();
     }
@@ -233,7 +265,7 @@
     POSTS.length = 0;
     const item = moveItem('SBX-42', 'Ready to Ship');
     check('Move to ▸ Ready to Ship of a ticket that keeps nothing here just moves, and says so', [itemText(item), item.title],
-      ['Ready to Ship', 'Move SBX-42 to Ready to Ship in Jira, then tix set SBX-42 status merged']);
+      ['Ready to Ship', 'Move SBX-42 to Ready to Ship in Jira, then move it to Ready to Ship on the board']);
     item.action();
     await until(() => posts().length);
     await sleep(100);
@@ -245,14 +277,74 @@
     POSTS.length = 0;
     const label = await drag('SBX-46', 'done');
     await until(() => dialog());
-    check('a drop on Done still opens Mark Done & Clean Up, its Mark done and Archive with it', [label, text($('h2', dialog())), !!$('.done', dialog()), !!$('.arch', dialog()), !!$('.btn.move', dialog())],
-      ['Mark done & clean up', 'Mark Done & Clean Up SBX-46', true, true, false]);
+    check('a drop on Done still opens Mark done & clean up, its Mark done and Archive with it', [label, text($('h2', dialog())), text($('.btn.ok', dialog())).replace(/\s*⌘.*$/, ''), !!$('.done', dialog()), !!$('.arch', dialog()), !!$('.btn.move', dialog())],
+      ['Mark done & clean up', 'Clean up SBX-46', 'Mark done & clean up', false, true, false]);
+    DRY.go();
+    await until(() => !$('.btn.ok', dialog()).disabled);
+    const boxes = [...dialog().querySelectorAll('.arch, .force')].map(b => b.checked);
+    check('for a ticket not merged or done it opens with its one action on, named for all it does, no box to tick first and the destructive ones unticked',
+      [text($('h2', dialog())), text($('.btn.ok', dialog())).replace(/\s*⌘.*$/, ''), $('.btn.ok', dialog()).disabled, !!$('.done', dialog()), boxes, /cleaning up marks the ticket done and removes its workspace/.test(text($('.dc-done-note', dialog()))), /tix|Tick /.test(text(dialog()))],
+      ['Clean up SBX-46', 'Mark done & clean up', false, false, [false, false], true, false]);
     $('.btn.cancel', dialog()).click();
     DRY.go();
+    await park();
+  }
+
+  // ---- Park is taken back from its toast (A1-60): Undo moves the ticket to the lane it left
+  async function park() {
+    await sleep(100);
+    POSTS.length = 0;
+    const was = CB.dash.data().tickets.find(x => x.key === 'SBX-46').status;
+    await CB.dash.move('SBX-46', 'parked');
+    const undo = TOAST_ACTS[TOAST_ACTS.length - 1] || {};
+    check('Park toasts what it did, with Undo saying what it restores', [/^Parked SBX-46 · Undo moves it back to /.test(undo.text || ''), undo.label, posts()], [true, 'Undo', [['tickets/status', 'SBX-46', 'parked']]]);
+    if (undo.run) undo.run();
+    await until(() => posts().length === 2);
+    check('Undo moves it back to the lane it left', posts()[1], ['tickets/status', 'SBX-46', was]);
+    await sleep(100);
+    POSTS.length = 0;
+  }
+
+  // ---- blockers (FX06): what blocks the clean up, each with its fix, Clean up off until settled
+  async function blockers() {
+    POSTS.length = 0;
+    BLOCKED['SBX-46'] = '  web: 2 commit(s) in /ws/SBX-46/web that no origin branch has\n  api: uncommitted changes in /ws/SBX-46/api\n';
+    CB.dash.clean('SBX-46');
+    await until(() => dialog());
+    DRY.go();
+    await until(() => $('.dc-blocker', dialog()));
+    const rows = [...dialog().querySelectorAll('.dc-blocker')].map(r => [r.dataset.kind, text($('span:nth-child(2)', r)), text($('.dc-fix', r))]);
+    check('the blockers list each with its fix', rows, [['unpushed', 'web: 2 commits not pushed', 'Push to GitHub…'], ['unpushed', 'api: uncommitted changes', 'Commit…']]);
+    check('the note says Clean up waits for them', text($('.dc-blockers-note', dialog())), 'Clean up enables when both are settled · Force clean up (⋯) discards both');
+    check('Clean up is off while they block it, the Force box shown unticked, Details open and the footer saying how to unblock',
+      [$('.btn.ok', dialog()).disabled, shown($('.dc-force', dialog())), $('.force', dialog()).checked, $('.dc-details', dialog()).open, text($('.wm-fl', dialog()))],
+      [true, true, false, true, 'Fix what blocks it, or tick Force']);
+    $('.force', dialog()).click();
+    check('ticking Force turns the button to Mark done & force clean up, on', [$('.force', dialog()).checked, text($('.btn.ok', dialog()))], [true, 'Mark done & force clean up']);
+    delete BLOCKED['SBX-46'];
+    $('.btn.cancel', dialog()).click();
+    await until(() => !dialog());
+  }
+
+  // backBlocked: Back to To Do, blocked by uncommitted changes, shows the Force box unticked; ticking it
+  // turns the action on, and the button says Force
+  async function backBlocked() {
+    BLOCKED['SBX-54'] = '  web: uncommitted changes in /ws/SBX-54/web\n';
+    CB.dash.move('SBX-54', 'todo');
+    await until(() => dialog() && dialog().classList.contains('dash-todo') && !$('.btn.ok', dialog()).textContent.includes('Force') && shown($('.dc-force', dialog())));
+    const back = text($('.btn.ok', dialog()));
+    check('a blocked Back to To Do shows the Force box unticked, its action off and Details open', [$('.btn.ok', dialog()).disabled, $('.force', dialog()).checked, $('.dc-details', dialog()).open], [true, false, true]);
+    $('.force', dialog()).click();
+    check('ticking Force turns the action on, and the button says Force', [$('.force', dialog()).checked, text($('.btn.ok', dialog())), $('.btn.ok', dialog()).disabled], [true, `Force ${back}`, false]);
+    check('Back to To Do has the one anatomy, M wide: a red-tinted tile, ✕, Cancel with esc and the one red-tinted action with ⌘↵', wmAnatomy(dialog()),
+      { tile: true, title: true, x: true, red: true, buttons: [['Cancel', 'cancel', 'Esc'], [`Force ${back}`, 'danger', '⌘↵']], coloured: 1, width: 480, inside: true, centred: true });
+    delete BLOCKED['SBX-54'];
+    $('.btn.cancel', dialog()).click();
+    await until(() => !dialog());
   }
 
   // ---- without a ticket tool (the features of profile-off.json): a card's menu has no Move to, Clean
-  // Up, Back to To Do, Archive or Commit & Open Draft PRs, its details neither of the last two, no lane
+  // Up, Back to To Do, Archive or Commit & open draft PRs, its details neither of the last two, no lane
   // takes its drop, and New Ticket Session has its Jira ticket side alone
   async function noTicketTool() {
     const on = wbprofile.get(), off = JSON.parse(read('../fixtures/profile-off.json'));
@@ -260,16 +352,16 @@
     setStatus('SBX-47', 'awaiting-review');
     CB.dash.refresh();
     await until(() => card('SBX-47') && card('SBX-47').closest('.ep-col').dataset.lane === 'awaiting-review');
-    check('without a ticket tool no workspace offers Clean Up', CB.dash.cleanable('/ws/SBX-53'), '');
+    check('without a ticket tool no workspace offers Clean up', CB.dash.cleanable('/ws/SBX-53'), '');
     const menuOf = key => {
       MENUS.length = 0;
       card(key).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
       return MENUS.at(-1).filter(i => i !== 'sep').map(itemText);
     };
-    const writes = ['Move to', 'Clean Up…', 'Back to To Do…', 'Archive…', 'Commit & Open Draft PRs…'];
+    const writes = ['Move to', 'Clean up…', 'Back to To Do…', 'Archive…', 'Commit & open draft PRs…'];
     const awaiting = menuOf('SBX-47'), merged = menuOf('SBX-41');
     check('a card\'s menu offers none of the ticket tool\'s writes', [awaiting.filter(t => writes.some(w => t.startsWith(w))), merged.filter(t => writes.some(w => t.startsWith(w)))], [[], []]);
-    check('it keeps what needs no ticket tool', ['Details…', 'Start Session…'].map(t => awaiting.some(i => i.startsWith(t))), [true, true]);
+    check('it keeps what needs no ticket tool', ['Details…', 'Start session…'].map(t => awaiting.some(i => i.startsWith(t))), [true, true]);
     POSTS.length = 0;
     const label = await drag('SBX-47', 'in-review');
     await sleep(100);
@@ -277,18 +369,19 @@
     const acts = () => [...$('.dd-acts').querySelectorAll('button')].map(b => [text(b), b.title]);
     CB.dash.details('SBX-47');
     await until(() => $('.dd-acts [data-id="t:SBX-47"]'));
-    check('its details offer no Commit & Open Draft PRs, and More names no Move to', [acts().some(([t]) => t.startsWith('Commit')), acts().find(([t]) => t === 'More ▾')],
+    check('its details offer no Commit & open draft PRs, and More names no Move to', [acts().some(([t]) => t.startsWith('Commit')), acts().find(([t]) => t === 'More ▾')],
       [false, ['More ▾', 'Sessions and more']]);
     CB.dash.details('SBX-41');
     await until(() => $('.dd-acts [data-id="t:SBX-41"]'));
-    check('a merged ticket\'s details offer no Clean Up', acts().map(([t]) => t).filter(t => t.startsWith('Clean Up')), []);
+    check('a merged ticket\'s details offer no Clean up', acts().map(([t]) => t).filter(t => t.startsWith('Clean up')), []);
     CB.dash.newTicketSession('', { mode: 'local' });
     await until(() => $('.modal.dash-new'));
     const m = $('.modal.dash-new');
     const hidden = part => [...m.querySelectorAll(`.dn-part[data-part="${part}"]`)].map(p => p.classList.contains('hidden'));
-    check('New Ticket Session shows its Jira ticket side alone, though asked for No ticket', [$('.dn-mode', m).classList.contains('hidden'), !!$('[data-mode="local"]', m),
+    check('New ticket workspace shows its Jira ticket side alone, though asked for No ticket', [$('.dn-mode', m).classList.contains('hidden'), !!$('[data-mode="local"]', m),
       hidden('jira'), hidden('local')], [true, false, [false, false], [true, true]]);
     $('.btn.cancel', m).click();
+    settleDraws();
     check('Refresh says it only reads the board again, with neither a ticket tool nor Jira', $('.bd-refresh').title.split('\n')[0], 'Read the board again');
     wbprofile.set({ ...on, features: { ...off.features, jira: true }, tool: off.tool });
     window.DASHBOARD.epics = null;
@@ -316,9 +409,9 @@
       active: () => ({ path: '/ws/SBX-53', key: 'SBX-53' }),
     };
     CB.dash.hide();
-    check('a ticket\'s own workspace offers its Clean Up, another none', [CB.dash.cleanable('/ws/SBX-53'), CB.dash.cleanable('/ws/elsewhere'), CB.dash.cleanable('')], ['SBX-53', '', '']);
+    check('a ticket\'s own workspace offers its Clean up, another none', [CB.dash.cleanable('/ws/SBX-53'), CB.dash.cleanable('/ws/elsewhere'), CB.dash.cleanable('')], ['SBX-53', '', '']);
     const button = document.createElement('button');
-    button.textContent = 'Clean Up…';
+    button.textContent = 'Clean up…';
     document.body.appendChild(button);
     button.focus();
     CB.dash.cleanWorkspace('/ws/SBX-53');
@@ -365,9 +458,63 @@
     delete CB.ws;
   }
 
+  // Clean Up of a workspace that is no ticket's on the Board (D37): offered for a folder of the
+  // spaces dir only; its dialog lists the worktrees with their state; unsaved work shows Force, which
+  // lets it go; removed, its tab closes and the list of workspaces is read again, with no reload.
+  async function localWorkspace() {
+    const SP = '/Users/me/code/spaces/', calls = [];
+    CB.ws = { askSpace: p => (p === SP + 'pr-web-7' ? { kind: 'pr' } : null), stackOf: () => null, closeRemoved: p => calls.push(['closeRemoved', p]), active: () => null };
+    window.loadProjects = async () => { calls.push(['loadProjects']); };
+    check('a folder of the spaces dir offers Clean up; an ask space, a project, a worktree inside one and a Board ticket\'s name do not',
+      [SP + 'nt-tidy', SP + 'pr-web-7', '/Users/me/src/web', SP + 'nt-tidy/web', SP + 'SBX-41', ''].map(p => CB.dash.localCleanable(p)), [true, false, false, false, false, false]);
+    check('cleanOffered covers both kinds', [CB.dash.cleanOffered(SP + 'nt-tidy'), CB.dash.cleanOffered('/ws/SBX-41'), CB.dash.cleanOffered('/Users/me/src/web')], [true, true, false]);
+    TOASTS.length = 0;
+    CB.dash.cleanWorkspace('/Users/me/src/web');
+    check('a project is told it has nothing to clean up, and no dialog opens', [TOASTS.length, !!dialog()], [1, false]);
+
+    const rows = () => [...dialog().querySelectorAll('.wc-rows .dc-end')].map(e => [text(e), e.classList.contains('busy')]);
+    const ok = () => $('.btn.ok', dialog()), forceRow = () => $('.dc-force', dialog());
+    POSTS.length = 0;
+    CB.dash.cleanWorkspace(SP + 'nt-tidy');
+    await until(() => dialog() && !ok().disabled);
+    const a = wmAnatomy(dialog());
+    check('the dialog is the modal system\'s: a red icon tile, the title, the workspace as its context line, centred and inside the window',
+      [a.tile, a.red, a.x, text($('.wm-hd h2', dialog())), text($('.wm-sub', dialog())), a.centred, a.inside], [true, true, true, 'Clean up workspace', 'nt-tidy · ~/code/spaces/nt-tidy', true, true]);
+    check('it lists the worktree with its state and the terminal that ends', rows(), [['•web nt-tidy nothing unsaved', false], ['•Ends 1 terminal nt-tidy-claude', false]]);
+    check('with nothing unsaved there is no Force, and the action names the worktrees', [shown(forceRow()), a.buttons.map(b => b.slice(0, 2)), text($('.dc-goes', dialog()))],
+      [false, [['Cancel', 'cancel'], ['Remove 1 worktree', 'danger']], 'Removes 1 worktree and the folder. Branches stay in the clones.']);
+    ok().click();
+    await until(() => !dialog());
+    await until(() => calls.length === 2);
+    check('removed: a preview, then the run unforced; its tab closes and the workspaces are read again', [POSTS.map(p => [p.path, p.body.path, !!p.body.dryRun, !!p.body.force]), calls, TOASTS.slice(-1)],
+      [[['workspaces/cleanup', SP + 'nt-tidy', true, false], ['workspaces/cleanup', SP + 'nt-tidy', false, false]], [['closeRemoved', SP + 'nt-tidy'], ['loadProjects']], ['Removed nt-tidy; ended nt-tidy-claude']]);
+
+    POSTS.length = 0;
+    calls.length = 0;
+    CB.dash.cleanWorkspace(SP + 'nt-dirty');
+    await until(() => dialog() && shown(forceRow()));
+    check('unsaved work blocks it: the context line says what, the worktree is marked, Force shows unticked and the action is off',
+      [text($('.dc-goes', dialog())), $('.dc-goes', dialog()).classList.contains('wm-warn'), rows(), $('.force', dialog()).checked, ok().disabled, ok().textContent], [
+        'web has 2 uncommitted files and 1 commit no remote branch holds', true,
+        [['•web nt-dirty 2 uncommitted files · 1 commit no remote branch holds', true], ['•api nt-dirty nothing unsaved', false]], false, true, 'Remove 2 worktrees']);
+    $('.force', dialog()).click();
+    check('Force ticked, the action is on', ok().disabled, false);
+    ok().click();
+    await until(() => !dialog() && calls.length === 2);
+    check('forced, it goes', [POSTS.filter(p => !p.body.dryRun).map(p => [p.body.path, p.body.force]), calls[0], TOASTS.slice(-1)], [[[SP + 'nt-dirty', true]], ['closeRemoved', SP + 'nt-dirty'], ['Removed nt-dirty']]);
+
+    CB.dash.cleanWorkspace(SP + 'nt-gone');
+    await until(() => dialog() && /Could not check it/.test(text(dialog())));
+    check('a folder the server refuses says why, and the action stays off', [text($('.dc-goes', dialog())), ok().disabled], [`Could not check it: ${SP}nt-gone is no workspace of the spaces folder`, true]);
+    dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => !dialog());
+    delete CB.ws;
+    delete window.loadProjects;
+  }
+
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [board, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, fromWorkspace, noTicketTool]) {
+    for (const phase of [board, laneDialog, moveAndClean, notMoved, justMove, cancel, closedWhileMoving, finishedMeanwhile, bare, done, blockers, backBlocked, fromWorkspace, localWorkspace, noTicketTool]) {
       OUT.phase = phase.name;
       await phase();
       write();

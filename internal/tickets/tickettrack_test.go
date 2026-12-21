@@ -19,6 +19,7 @@ import (
 	"github.com/svadlamudi/workbench/internal/jira"
 	journalpkg "github.com/svadlamudi/workbench/internal/journal"
 	"github.com/svadlamudi/workbench/internal/keys"
+	"github.com/svadlamudi/workbench/internal/terminal"
 	"github.com/svadlamudi/workbench/internal/testkit"
 	"github.com/svadlamudi/workbench/internal/textx"
 	"github.com/svadlamudi/workbench/internal/timex"
@@ -75,7 +76,7 @@ func newTrackEnv(t *testing.T) *trackEnv {
 	textx.WriteScript(t, e.Srv.Cfg.TicketCLI, standInTrack, "@DIR@", e.Tickets, "@LOG@", e.CLILog)
 	clock := func() time.Time { return trackNow }
 	e.O.Now, jira.JiraOpsOf(e.Srv).Now = clock, clock
-	e.Srv.Cfg.Path = filepath.Join(e.Root, "cfg", "config.json")
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.Path = filepath.Join(e.Root, "cfg", "config.json") })
 	gh := &testkit.InboxFake{Answers: map[string]testkit.InboxAnswer{}}
 	github.PROpsOf(e.Srv).Run = gh.Run
 	ib, _ := github.InboxBySrv.Load(e.Srv)
@@ -189,6 +190,7 @@ func recordedStep(key, repo, n, branch string) writes.CLIStep {
 // issue as read is forgotten, and the next poll shows its card while neither Open nor the
 // untracked work lists it.
 func TestTicketsTrackFromInbox(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	if todo, untracked := ticketEnvLanes(e.TicketEnv, t); !slices.Contains(jira.TodoKeys(todo), "DEMO-12") || !slices.Equal(untrackedKeys(untracked), []string{"DEMO-12", "DEMO-10"}) {
 		t.Fatalf("before: todo %v, untracked %v", jira.TodoKeys(todo), untrackedKeys(untracked))
@@ -244,6 +246,7 @@ func TestTicketsTrackFromInbox(t *testing.T) {
 // head branch names the key count, a search finding a key in a body or comment too. A draft puts
 // the ticket in pr-open, as `ticket board --refresh` does, though another is ready for review.
 func TestTicketsTrackSearchesGitHub(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.Root, "review-DEMO-11"), "")
 	web50 := `{"url": "` + pull("web", "50") + `", "title": "Add the widget", "isDraft": true, "headRefName": "me/demo-11", "repository": {"name": "web"}}`
@@ -296,6 +299,7 @@ func TestTicketsTrackSearchesGitHub(t *testing.T) {
 // ticket's branch outranks one that names it in its title only, though that one was updated later.
 // The search on GitHub goes by the same rules.
 func TestTicketsTrackLeavesOtherTicketsPRs(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	followUp := `{"key": "DEMO-13", "status": "in-review", "repos": {"web": {"pr": "` + pull("web", "77") + `", "branch": "me/DEMO-13"}}}`
 	testkit.WriteFile(t, filepath.Join(e.Tickets, "DEMO-13.json"), followUp)
@@ -336,6 +340,7 @@ func TestTicketsTrackLeavesOtherTicketsPRs(t *testing.T) {
 // dropped on, else in implementing. With open PRs the status they give wins over the one asked for,
 // as `ticket board --refresh` would move it there: in-review once every one is ready for review.
 func TestTicketsTrackStatus(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	e.inbox(time.Minute, 1, github.InboxRow{URL: pull("web", "41"), Repo: "acme/web", Title: "Fix the button", Branch: "me/DEMO-12"})
 	e.search("DEMO-11", `[]`)
@@ -366,6 +371,7 @@ func TestTicketsTrackStatus(t *testing.T) {
 // a worktree or a space (409 tracked), an issue Jira has done or in the workflow's merged status (409
 // done), an issue twg cannot read or PRs gh cannot look up (502).
 func TestTicketsTrackRefusals(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.Tickets, "DEMO-13.json"), `{"key": "DEMO-13", "status": "implementing"}`)
 	testkit.WriteFile(t, filepath.Join(e.Tickets, "DEMO-15.json"), `{"key": "DEMO-15", "status": "research", "sessions": {"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {}}}`)
@@ -428,6 +434,7 @@ func TestTicketsTrackRefusals(t *testing.T) {
 // in the merged status since the To Do lane was fetched is refused too, and leaves the lane and the
 // untracked work at once, the issue as read forgotten and the lane fetched again soon.
 func TestTicketsTrackRefusesEpicsAndFinishedWork(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	testkit.WriteFile(t, filepath.Join(e.Root, "epic-DEMO-12"), "")
 	rec := e.postTrack(t, map[string]any{"key": "DEMO-12"})
@@ -463,6 +470,7 @@ func TestTicketsTrackRefusesEpicsAndFinishedWork(t *testing.T) {
 // all as it was. Tracking it again takes up where the run stopped: no start, the PRs the ledger
 // records left as they are, then the status.
 func TestTicketsTrackStopsAtTheStepThatFails(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	e.inbox(time.Minute, 2,
 		github.InboxRow{URL: pull("web", "41"), Repo: "acme/web", Title: "Fix the button", Branch: "me/DEMO-12"},
@@ -524,6 +532,7 @@ func TestTicketsTrackStopsAtTheStepThatFails(t *testing.T) {
 // A run holds the ticket's submit slot: it is refused while another holds it, as a conversation of
 // the ticket moving into its workspace does, having changed nothing.
 func TestTicketsTrackHoldsTheSubmitSlot(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	e.search("DEMO-12", `[]`)
 	e.inbox(github.InboxTTL, 0)
@@ -546,6 +555,7 @@ func TestTicketsTrackHoldsTheSubmitSlot(t *testing.T) {
 
 // A PR's title or head branch names a key as a whole token, in any case.
 func TestKeyToken(t *testing.T) {
+	t.Parallel()
 	names := github.KeyToken("PROJ-90")
 	for s, want := range map[string]bool{
 		"PROJ-90: fix the chip": true,
@@ -568,6 +578,7 @@ func TestKeyToken(t *testing.T) {
 // A PR of yours is a ticket's by its head branch, else by its title while its branch names no
 // ticket and its title no other key first, never while the ledger records it for another ticket.
 func TestTrackMatcher(t *testing.T) {
+	t.Parallel()
 	match := trackMatcher("PROJ-1031", map[string]string{strings.ToLower(pull("web", "77")): "PROJ-1036", pull("web", "41"): "PROJ-1031"})
 	for _, tc := range []struct {
 		url, title, branch string
@@ -592,6 +603,7 @@ func TestTrackMatcher(t *testing.T) {
 // With GitHub off, Track looks for no PR, in the inbox or on GitHub: the ticket takes the status asked
 // for.
 func TestTicketsTrackWithoutGitHub(t *testing.T) {
+	t.Parallel()
 	e := newTrackEnv(t)
 	e.Srv.Cfg.Tools = &config.ToolsFound{Twg: true}
 	e.inbox(time.Minute, 1, github.InboxRow{URL: pull("web", "41"), Repo: "acme/web", Title: "Fix the button", Branch: "me/DEMO-12"})

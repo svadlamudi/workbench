@@ -139,7 +139,7 @@ test('holds back a proposal still streaming, and takes a last one left open once
 
 test('words each action for its card', () => {
   const cases = [
-    [{ action: 'start_ticket', key: 'PROJ-1', lane: 'implementing', model: 'opus', extra: 'be\nquick' }, 'Start a session for PROJ-1 and move it to Implementing', 'Start Session',
+    [{ action: 'start_ticket', key: 'PROJ-1', lane: 'implementing', model: 'opus', extra: 'be\nquick' }, 'Start a session for PROJ-1 and move it to Implementing', 'Start session',
       [['Runs', '/ticket:ticket PROJ-1 in a new tmux session, PROJ-1-<n>'], ['Lane', 'Implementing'], ['Model', 'opus'], ['Instructions', 'be quick']]],
     [{ action: 'start_no_ticket', title: 'Fix login', acs: ['works', 'fast'], start: false }, 'Create the no-ticket item “Fix login” and put it in To Do', 'Add to To Do',
       [['Session', 'none yet: it waits in To Do'], ['Criteria', ['R-01 works', 'R-02 fast']]]],
@@ -149,15 +149,15 @@ test('words each action for its card', () => {
       [['Runs', 'tix set AB-1 status merged'], ['Jira', 'first moves AB-1 to Ready to Ship; if Jira cannot, you are asked before the card moves']]],
     [{ action: 'set_status', key: 'nt-fix-login', status: 'merged' }, 'Move nt-fix-login to Ready to Ship', 'Move', [['Runs', 'tix set nt-fix-login status merged']]],
     [{ action: 'set_status', key: 'AB-1', status: 'todo' }, 'Move AB-1 to To Do', 'Back to To Do…',
-      [['Opens', 'Back to To Do, which previews tix clean AB-1 --reset before anything goes']]],
+      [['Opens', 'Back to To Do, which shows what goes before anything does']]],
     [{ action: 'refresh' }, 'Refresh the board', 'Refresh', [['Does', 'Pulls To Do, PRs, CI and Jira status, then moves the issues of the merged tickets on to Ready to Ship in Jira, and those of the tickets it moves into review on to In Review, and closes out those Done in Jira']]],
-    [{ action: 'clean_up', key: 'AB-1' }, 'Clean up AB-1', 'Clean Up…', [['Opens', 'The Clean Up dialog, which previews tix clean AB-1 before anything goes']]],
+    [{ action: 'clean_up', key: 'AB-1' }, 'Clean up AB-1', 'Clean up…', [['Opens', 'The Clean up dialog, which shows what goes before anything does']]],
     [{ action: 'archive', key: 'AB-1' }, 'Archive AB-1', 'Archive', [['Runs', 'tix archive AB-1']]],
-    [{ action: 'open_ticket', key: 'AB-1' }, "Show AB-1's details", 'Show Details', []],
+    [{ action: 'open_ticket', key: 'AB-1' }, "Show AB-1's details", 'Show details', []],
     [{ action: 'attach', key: 'AB-1' }, 'Open AB-1 and its terminal', 'Attach', []],
     [{ action: 'prefill_new_session', mode: 'local', title: 'Fix login', guidance: 'x'.repeat(300) }, 'New no-ticket item “Fix login”', 'Open Dialog…',
-      [['Opens', 'The New Ticket Session dialog, filled in, for you to finish'], ['Guidance', 'x'.repeat(239) + '…']]],
-    [{ action: 'prefill_new_session', mode: 'jira' }, 'New ticket session', 'Open Dialog…', [['Opens', 'The New Ticket Session dialog, filled in, for you to finish']]],
+      [['Opens', 'The New ticket workspace dialog, filled in, for you to finish'], ['Guidance', 'x'.repeat(239) + '…']]],
+    [{ action: 'prefill_new_session', mode: 'jira' }, 'New ticket session', 'Open Dialog…', [['Opens', 'The New ticket workspace dialog, filled in, for you to finish']]],
   ];
   for (const [action, title, apply, details] of cases) {
     assert.strictEqual(a.actionTitle(action), title);
@@ -173,13 +173,13 @@ test('words each action for its card without a ticket tool, Jira or GitHub, the 
   P.set(OFF);
   const board = { scope: 'board', jiraMove: true };
   const cases = [
-    [{ action: 'start_ticket', key: 'PROJ-1', model: 'opus' }, 'Start Session', [['Runs', 'the built-in ticket prompt for PROJ-1 in a new tmux session, PROJ-1-<n>'], ['Model', 'opus']]],
+    [{ action: 'start_ticket', key: 'PROJ-1', model: 'opus' }, 'Start session', [['Runs', 'the built-in ticket prompt for PROJ-1 in a new tmux session, PROJ-1-<n>'], ['Model', 'opus']]],
     [{ action: 'start_no_ticket', title: 'Fix login' }, 'Create & Start', [['Session', 'the built-in ticket prompt on its new nt- key']]],
     [{ action: 'start_no_ticket', title: 'Fix login', start: false }, 'Add to To Do', [['Session', 'none yet: it waits in To Do']]],
     [{ action: 'set_status', key: 'AB-1', status: 'merged' }, 'Move', []],
     [{ action: 'set_status', key: 'AB-1', status: 'todo' }, 'Back to To Do…', [['Opens', 'Back to To Do']]],
     [{ action: 'refresh' }, 'Refresh', [['Does', 'Reads the board again']]],
-    [{ action: 'clean_up', key: 'AB-1' }, 'Clean Up…', [['Opens', 'The Clean Up dialog']]],
+    [{ action: 'clean_up', key: 'AB-1' }, 'Clean up…', [['Opens', 'The Clean up dialog']]],
     [{ action: 'archive', key: 'AB-1' }, 'Archive', []],
     [{ action: 'gh_pr_ready', repo: 'acme/web', number: 255 }, 'Mark Ready', []],
   ];
@@ -198,7 +198,7 @@ test('words the to-do lane and the start status as the profile names them, not a
   assert.deepStrictEqual([a.actionTitle(item), a.applyLabel(item), a.actionDetails(item)],
     ['Create the no-ticket item “Fix login” and put it in Backlog', 'Add to Backlog', [['Session', 'none yet: it waits in Backlog']]]);
   assert.deepStrictEqual([a.actionTitle(back), a.applyLabel(back), a.actionDetails(back)],
-    ['Move AB-1 to Backlog', 'Back to Backlog…', [['Opens', 'Back to Backlog, which previews tix clean AB-1 --reset before anything goes']]]);
+    ['Move AB-1 to Backlog', 'Back to Backlog…', [['Opens', 'Back to Backlog, which shows what goes before anything does']]]);
   const start = a.actionDetails({ action: 'start_ticket', key: 'PROJ-1031' }, { scope: 'board', jiraMove: true });
   assert.ok(start.some(([k, v]) => k === 'Jira' && /from Backlog to Doing/.test(v)), JSON.stringify(start));
 });
@@ -218,9 +218,9 @@ test('offers none of the ticket tool\'s writes without one, saying so; a session
 });
 
 test('the chat menu offers a no-ticket item only while a ticket tool keeps the ledger it goes in', () => {
-  assert.deepStrictEqual(a.sessionItems(), [{ dialog: 'jira', label: 'New Ticket Session…' }, { dialog: 'local', label: 'New No-Ticket Item…' }]);
+  assert.deepStrictEqual(a.sessionItems(), [{ dialog: 'jira', label: 'New ticket workspace…' }, { dialog: 'local', label: 'New no-ticket item…' }]);
   P.set(OFF);
-  assert.deepStrictEqual(a.sessionItems(), [{ dialog: 'jira', label: 'New Ticket Session…' }]);
+  assert.deepStrictEqual(a.sessionItems(), [{ dialog: 'jira', label: 'New ticket workspace…' }]);
 });
 
 test('offers no write to Jira or GitHub while Workbench has it off, saying so', () => {
@@ -369,14 +369,14 @@ test('says what a new chat\'s agent reads beside the board, Today and a workspac
   assert.strictEqual(a.emptyText('board', 'Claude'),
     'Claude reads the board, the ledger and the plans behind it, Jira and GitHub, and proposes changes as cards, there too. Nothing changes until you apply one.');
   assert.strictEqual(a.emptyText('today', 'Codex'),
-    'Codex reads the Today page as you see it, the board, Jira and GitHub, tells you how your day stands and proposes what to do as cards. Nothing changes until you apply one.');
+    'Codex reads your day, the board, Jira and GitHub, tells you how your day stands and proposes what to do as cards. Nothing changes until you apply one.');
   P.set(OFF);
   assert.strictEqual(a.emptyText('board', 'Claude'), 'Claude reads the board, the ledger and the plans behind it, and proposes changes as cards, there too. Nothing changes until you apply one.');
   assert.strictEqual(a.emptyText('today', 'Claude'),
-    'Claude reads the Today page as you see it and the board, tells you how your day stands and proposes what to do as cards. Nothing changes until you apply one.');
+    'Claude reads your day and the board, tells you how your day stands and proposes what to do as cards. Nothing changes until you apply one.');
   P.set({ ...ON, features: { ...ON.features, github: false } });
   assert.strictEqual(a.emptyText('board', 'Claude'), 'Claude reads the board, the ledger, the plans behind it and Jira, and proposes changes as cards, there too. Nothing changes until you apply one.');
-  assert.ok(a.emptyText('today', 'Claude').startsWith('Claude reads the Today page as you see it, the board and Jira, tells you'));
+  assert.ok(a.emptyText('today', 'Claude').startsWith('Claude reads your day, the board and Jira, tells you'));
   P.set({ ...ON, features: { ...ON.features, jira: false } });
   assert.strictEqual(a.emptyText('board', 'Claude'), 'Claude reads the board, the ledger, the plans behind it and GitHub, and proposes changes as cards, there too. Nothing changes until you apply one.');
   assert.strictEqual(a.emptyText('proj-12', 'Claude'),
@@ -388,11 +388,11 @@ test('says what a new chat\'s agent reads beside the board, Today and a workspac
 test('says a new chat with full access does what it is asked, and Read-only keeps it to answers', () => {
   P.set(ON);
   assert.strictEqual(a.emptyText('proj-12', 'Claude', { full: true }),
-    "Claude sees the workspace's changes, its ticket, the file you have open, Jira and GitHub, and does what you ask, as Claude Code does in a terminal: " +
-    'it edits files and runs commands, and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.');
+    "Claude sees the workspace's changes, its ticket, the file you have open, Jira and GitHub, and does what you ask: " +
+    'it edits files and runs commands here, and asks before anything others would see. Make the chat Read-only to keep it to answers and cards.');
   assert.ok(a.emptyText('task-rfc', 'Codex', { full: true, taskSpace: true }).startsWith("Codex sees the workspace's changes, its ticket and the file you have open, and does what you ask"));
   assert.ok(a.emptyText('board', 'Claude', { full: true }).startsWith('Claude sees the board, the ledger, the plans behind it, Jira and GitHub, and does what you ask'));
-  assert.ok(a.emptyText('today', 'Claude', { full: true }).startsWith('Claude sees the Today page as you see it, the board, Jira and GitHub, and does what you ask'));
+  assert.ok(a.emptyText('today', 'Claude', { full: true }).startsWith('Claude sees your day, the board, Jira and GitHub, and does what you ask'));
   P.set(OFF);
   assert.ok(a.emptyText('board', 'Claude', { full: true }).startsWith('Claude sees the board, the ledger and the plans behind it, and does what you ask'));
 });
@@ -579,6 +579,7 @@ test('checks the overseer\'s own actions beside Today, and refuses archive there
     { action: { action: 'nudge_session', key: 'nt-fix-login', text: 'Rebase onto main,\nthen run the tests.' } });
   assert.strictEqual(a.checkAction({ action: 'nudge_session', key: 'AB-1', text: 'x'.repeat(16384) }, today).action.text.length, 16384);
   assert.deepStrictEqual(a.checkAction({ action: 'show_on_board', filter: 'working' }, today), { action: { action: 'show_on_board', filter: 'working' } });
+  assert.deepStrictEqual(a.checkAction({ action: 'show_on_board', filter: 'turn' }, today), { action: { action: 'show_on_board', filter: 'turn' } }, 'the older name of what needs you is still taken');
   assert.deepStrictEqual(a.checkAction({ action: 'show_on_board', key: 'proj-1003' }, today), { action: { action: 'show_on_board', key: 'PROJ-1003' } });
   assert.deepStrictEqual(a.checkAction({ action: 'start_ticket', key: 'PROJ-1031', lane: 'research' }, today).action, { action: 'start_ticket', key: 'PROJ-1031', lane: 'research' });
   for (const action of ['set_status', 'refresh', 'clean_up', 'open_ticket', 'attach', 'prefill_new_session', 'start_no_ticket']) {
@@ -699,14 +700,19 @@ test('checks a task space\'s actions: its files, today\'s list and its task chec
 });
 
 test('words what an answer cost and how long it took', () => {
-  assert.strictEqual(a.costLine({ costUSD: 0.14, durationMs: 31000, turns: 3 }), '$0.14 · 31 s');
-  assert.strictEqual(a.costLine({ costUSD: 1.2, durationMs: 125400 }), '$1.20 · 2 m 5 s');
-  assert.strictEqual(a.costLine({ costUSD: 0.004, durationMs: 400 }), '<$0.01 · <1 s');
-  assert.strictEqual(a.costLine({ durationMs: 120000 }), '2 m', 'Codex reports no cost');
+  assert.strictEqual(a.costLine({ costUSD: 0.14, durationMs: 31000, turns: 3 }), '$0.14 · took 31s');
+  assert.strictEqual(a.costLine({ costUSD: 1.2, durationMs: 125400 }), '$1.20 · took 2m');
+  assert.strictEqual(a.costLine({ costUSD: 0.004, durationMs: 400 }), '<$0.01 · took <1s');
+  assert.strictEqual(a.costLine({ durationMs: 120000 }), 'took 2m', 'Codex reports no cost');
   assert.strictEqual(a.costLine({ costUSD: 0.29 }), '$0.29');
   assert.strictEqual(a.costLine({ costUSD: 0, durationMs: 0 }), '');
   assert.strictEqual(a.costLine({ role: 'assistant', text: 'hi' }), '');
   assert.strictEqual(a.costLine(null), '');
+  assert.deepStrictEqual([null, {}, { running: true }, { running: true, asking: { text: 'q' } }].map(a.chatState), ['', '', 'answering', 'asking you']);
+  assert.deepStrictEqual(a.captureItems({ artifacts: [{ name: 'a.png', kind: 'image', url: '/f?a', modified: '2026-01-01' }, { name: 'b.mp4', kind: 'video', url: '/f?b' }, { name: 'c.png', kind: 'image', url: '/f?c', modified: '2026-01-02' }, { name: 'd.png', kind: 'image' }] }),
+    [{ name: 'c.png', url: '/f?c' }, { name: 'a.png', url: '/f?a' }]);
+  assert.deepStrictEqual([a.captureItems(null), a.captureItems({ artifacts: [{ name: 'a.png', kind: 'image', url: '/f' }, { name: 'b.png', kind: 'image', url: '/g' }] }, 1).length], [[], 1]);
+  assert.deepStrictEqual(['api/export.go:12-14', 'api/export.go:1', 'README.md'].map(a.refPath), ['api/export.go', 'api/export.go', 'README.md']);
   assert.strictEqual(a.costLine({ costUSD: 'lots', durationMs: -5 }), '');
 });
 
@@ -755,12 +761,12 @@ test('says how a message to a ticket\'s session went', () => {
     [r(200, { ok: true, name: 'PROJ-1-1', mode: 'typed', working: false }), { ok: true, text: 'Sent to PROJ-1-1' }],
     [r(200, { ok: true, name: 'PROJ-1-1', mode: 'typed', working: true }), { ok: true, text: 'Sent to PROJ-1-1, which runs it once its turn ends' }],
     [r(200, { ok: true, name: 'PROJ-1-2', mode: 'resumed', working: false }), { ok: true, text: "Resumed PROJ-1's conversation in PROJ-1-2 on the message" }],
-    [r(409, { error: 'waiting', detail: 'permission prompt', name: 'PROJ-1-1' }), { ok: false, text: 'PROJ-1-1 waits for an answer (permission prompt): answer it, then Retry' }],
+    [r(409, { error: 'waiting', detail: 'permission prompt', name: 'PROJ-1-1' }), { ok: false, text: 'PROJ-1-1 waits for an answer (permission prompt): answer it, then try again' }],
     [r(409, { error: 'busy', detail: 'claude in PROJ-1-1 has not registered yet', name: 'PROJ-1-1' }), { ok: false, text: 'Claude in PROJ-1-1 has not registered yet' }],
     [r(409, { error: 'external', detail: "claude (pid 12) runs PROJ-1 outside Workbench's terminals, in ~/w" }),
       { ok: false, text: "Claude (pid 12) runs PROJ-1 outside Workbench's terminals, in ~/w: paste the message there yourself" }],
     [r(409, { error: 'no-session', detail: 'no conversation of PROJ-1 to resume' }), { ok: false, text: 'PROJ-1 has no Claude session or conversation to send it to' }],
-    [r(409, { error: 'submitting', detail: 'a submit of PROJ-1 is running' }), { ok: false, text: 'A submit of PROJ-1 is running: Retry in a moment' }],
+    [r(409, { error: 'submitting', detail: 'a submit of PROJ-1 is running' }), { ok: false, text: 'A submit of PROJ-1 is running: try again in a moment' }],
     [r(409, { error: 'not-entered', name: 'PROJ-1-1' }), { ok: true, text: 'Typed into PROJ-1-1, but its Enter failed: press Enter in its terminal' }],
     [r(404, null), { ok: false, text: 'PROJ-1 is not in the ledger: nothing was sent' }],
     [{ ok: false, status: 0, json: null, text: 'Failed to fetch' }, { ok: false, text: 'Not sent: Failed to fetch' }],
@@ -1171,4 +1177,75 @@ test('applies a write once: never again once done, nor retried once failed, nor 
   assert.deepStrictEqual(states.map(s => a.canApply(s, view)), [true, false, false, true, true, false, false, false]);
   assert.deepStrictEqual(states.map(s => a.canApply(s, move)), [true, false, false, false, true, false, false, false]);
   assert.match(a.NO_ANSWER, /may still be applying it: reload to see how it went/);
+});
+
+// ---- b4panes round 3 (D-01, D-04, D-05, D-06)
+
+test('a message typed while the agent answers queues, joins an earlier one, and goes when the answer ends whole', () => {
+  const U = require('../web/agentutil.js');
+  assert.deepStrictEqual(U.queueAdd(null, ' and the tests? ', []), { text: 'and the tests?', images: [] });
+  assert.deepStrictEqual(U.queueAdd({ text: 'a', images: ['x'] }, 'b', ['y']), { text: 'a\n\nb', images: ['x', 'y'] });
+  assert.strictEqual(U.queueAdd(null, '  ', []), null);
+  const q = { text: 'next', images: [] }, user = { role: 'user', text: 'q' };
+  assert.deepStrictEqual([
+    { queued: null, running: true },
+    { queued: q, running: true },
+    { queued: q, asking: { text: 'x' } },
+    { queued: q, messages: [user, { role: 'assistant', text: 'done' }] },
+    { queued: q, messages: [user, { role: 'assistant', text: '', error: 'stopped' }] },
+    { queued: q, messages: [user, { role: 'assistant', text: '', error: 'boom' }] },
+    { queued: q, messages: [user] },
+  ].map(U.queueNext), ['', 'wait', 'wait', 'send', 'hold', 'hold', 'hold']);
+});
+
+test('a turn that ended short: stopped is quiet, a failure one sentence with the raw text for Details', () => {
+  const U = require('../web/agentutil.js');
+  assert.deepStrictEqual(U.turnError('stopped'), { quiet: true, text: 'Stopped by you', details: '' });
+  const raw = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}';
+  assert.deepStrictEqual(U.turnError(raw), { quiet: false, text: 'The model is overloaded. Try again in a moment.', details: raw });
+  assert.deepStrictEqual(U.turnError('{"type":"error","error":{"type":"weird"}}'), { quiet: false, text: 'The answer failed.', details: '{"type":"error","error":{"type":"weird"}}' });
+  assert.deepStrictEqual(U.turnError('The agent is not installed'), { quiet: false, text: 'The agent is not installed', details: '' });
+  assert.deepStrictEqual(U.turnError(''), { quiet: false, text: '', details: '' });
+});
+
+test('a relative link without a line opens the file at line 1; web links, anchors and climbing paths are not files', () => {
+  const U = require('../web/agentutil.js');
+  assert.deepStrictEqual(['web/src/api.ts', './main.go', 'api/export.go#L12', 'api/export.go#L12-L20', 'a%20b/c.md', 'https://example.test/x', '#top', '/etc/passwd', '../secret', 'dir/', ''].map(U.fileTarget),
+    ['web/src/api.ts:1', 'main.go:1', 'api/export.go:12', 'api/export.go:12-20', '', '', '', '', '', '', '']);
+});
+
+test('the intro of a chat names its own agent and compares it with no other tool', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  for (const f of ['agentutil.js', 'agent.js']) assert.ok(!/as Claude Code does/.test(fs.readFileSync(path.join(__dirname, '..', 'web', f), 'utf8')), f);
+});
+
+test('imageTarget: a picture of the workspace an answer shows inline, nothing else', () => {
+  assert.deepStrictEqual(['shots/before.png', './a/b.JPG?raw=1', 'docs/flow.svg#x', 'api/export.go', 'https://example.test/x.png', '/abs/x.png', '../x.png', ''].map(a.imageTarget),
+    ['shots/before.png', 'a/b.JPG', 'docs/flow.svg', '', '', '', '', '']);
+  assert.ok(a.SHORT_PANE > 250 && a.SHORT_PANE < 420);
+});
+
+test('the Agent tab applies a card only on a press of its Apply button, no key of its own', () => {
+  const src = read('web', 'agent.js');
+  const calls = [...src.matchAll(/\bcardAct\(/g)].map(m => src.slice(src.lastIndexOf('\n', m.index) + 1, src.indexOf('\n', m.index)).trim());
+  assert.strictEqual(calls.length, 2, 'cardAct is defined once and called once');
+  assert.match(calls[1], /^default: if \(card && c && \(b\.dataset\.ag === 'apply' \|\| b\.dataset\.ag === 'dismiss'\)\) cardAct\(/);
+  const handler = src.lastIndexOf("addEventListener('", src.indexOf(calls[1]));
+  assert.strictEqual(src.slice(handler, handler + 24), "addEventListener('click'", 'from the click listener');
+  assert.strictEqual([...src.matchAll(/(?<!function )\bapply\(c, ref, /g)].length, 1, 'apply runs from cardAct alone');
+});
+
+test("a start card says it moves its Jira issue wherever the board's start does: every scope but Today's", () => {
+  const src = read('web', 'agent.js');
+  assert.match(src, /const openTodo = c\.scope === TODAY \? new Set\(\) : openIssues\(\);/);
+  const start = { action: 'start_ticket', key: 'PROJ-12' };
+  assert.deepStrictEqual(a.actionDetails(start, { scope: '/ws/PROJ-12', jiraMove: true }).find(([k]) => k === 'Jira'), ['Jira', 'also moves PROJ-12 from To Do to In Progress']);
+  assert.deepStrictEqual(a.actionDetails(start, { scope: 'today', jiraMove: true }).find(([k]) => k === 'Jira'), ['Jira', 'stays as it is']);
+});
+
+test('Ask the agent never overwrites what the composer holds (Z7-01)', () => {
+  assert.strictEqual(a.composerWith('', 'Explain this change', false), 'Explain this change');
+  assert.strictEqual(a.composerWith('  \n', 'Why retry here?', true), 'Why retry here?');
+  assert.strictEqual(a.composerWith('my own half-typed question', 'Explain this change', false), 'my own half-typed question', 'the default ask: the chip says it');
+  assert.strictEqual(a.composerWith('my own half-typed question \n', 'Why retry here?', true), 'my own half-typed question\n\nWhy retry here?');
 });

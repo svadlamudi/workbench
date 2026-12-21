@@ -47,7 +47,7 @@ func NewEndEnv(t *testing.T) *EndEnv {
 	script = strings.Replace(script, `*) echo "ticket: unknown command $1" >&2; exit 1 ;;`, testkit.StandInEndCases, 1)
 	textx.WriteScript(t, e.Srv.Cfg.TicketCLI, script, "@DIR@", e.Tickets, "@LOG@", e.CLILog, "@SPACES@", e.Spaces)
 	cfg := filepath.Join(e.Root, "cfg")
-	e.Srv.Cfg.Path = filepath.Join(cfg, "config.json")
+	terminal.SetConfig(t, e.Srv, func(c *config.Config) { c.Path = filepath.Join(cfg, "config.json") })
 	e.Srv.Cfg.DevEnv = &config.DevEnvConfig{Name: "dev"}
 	x := &EndEnv{TicketEnv: e, Tc: tc, Cfg: cfg}
 	rv, _ := review.ReviewsBySrv.Load(e.Srv)

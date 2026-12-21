@@ -14,7 +14,7 @@
   const PICK = 'taskWork.pick'; // the agent, model and effort picked last, as wtutil.walkSettings keeps them
   const WARN_AT = 0.85;         // of the instructions' limit, from where the dialog counts their bytes
   const KIND_TIPS = {
-    code: 'Work on code: a no-ticket item and its ticket session, as New Ticket Session makes them',
+    code: 'Work on code: a no-ticket item and its ticket session, as New ticket workspace makes them',
     research: 'Find things out: a task space with TASK.md, whose agent searches the web and writes its notes there',
     other: 'Anything else: a task space with TASK.md and its agent, as for research',
   };
@@ -90,14 +90,14 @@
       <textarea id="twIns" class="tw-ins" rows="8" spellcheck="false"></textarea>
       <div class="dn-hint tw-ins-hint"></div>
       <div class="dn-part" data-part="${CODE}"><label id="twReposHead">Repos <span class="dn-sub">noted in the item's brief, optional</span></label>
-        <div class="cw-repos tw-repos" role="group" aria-labelledby="twReposHead"><div class="dn-hint"><span class="spin"></span>Looking for the clones${esc(taskworkutil.clonesUnder())}…</div></div></div>
+        <div class="cw-repos tw-repos" role="group" aria-labelledby="twReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(taskworkutil.clonesUnder())}…</div></div></div>
       <label id="twAgentHead">Agent</label>
       <div class="dn-mode tw-agent" role="radiogroup" aria-labelledby="twAgentHead">${radios(wtutil.AGENTS.map(a => [a, wtutil.agentLabel(a)]), 'agent')}</div>
       <div class="dn-row">
         <div class="dn-field"><label for="twModel">Model</label><input id="twModel" class="model" spellcheck="false" autocomplete="off" placeholder="default" list="twModels"></div>
         <div class="dn-field"><label for="twEffort">Effort</label><select id="twEffort" class="effort"></select></div>
       </div>
-      <div class="tw-status hidden" aria-live="polite"><span class="spin"></span><span class="tw-status-text"></span></div>
+      <div class="tw-status hidden" aria-live="polite"><span class="ld-spin"></span><span class="tw-status-text"></span></div>
       <div class="err" role="alert"></div>
       <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok">Start</button></div></div>
       <datalist id="twModels"></datalist>`;
@@ -126,7 +126,7 @@
       if (busy || asking) return;
       if (dirty()) {
         asking = true;
-        const yes = await CB.confirm({ title: 'Discard this?', text: 'What you changed is lost.', ok: 'Discard', danger: true });
+        const yes = await CB.confirm({ title: 'Discard this?', text: 'What you changed is lost.', ok: 'Discard changes', danger: true });
         asking = false;
         if (!yes || busy || !m.isConnected) return;
       }
@@ -177,7 +177,7 @@
       if (kind === CODE) {
         const n = taskworkutil.criteria(ins.value).length;
         const key = t && table && typeof dashutil.noTicketKey === 'function' && typeof dashutil.boardKeys === 'function' ? dashutil.noTicketKey(t, dashutil.boardKeys(data), table) : '';
-        plan.innerHTML = `Makes a no-ticket item${key ? ` <code>${esc(key)}</code>` : ''} and starts its ticket session, as New Ticket Session does: `
+        plan.innerHTML = `Makes a no-ticket item${key ? ` <code>${esc(key)}</code>` : ''} and starts its ticket session, as New ticket workspace does: `
           + `the instructions are its guidance${n ? `, their ${n} list item${n === 1 ? '' : 's'} its acceptance criteria` : ''}.`;
       } else {
         const dir = taskworkutil.spacesDir(data), name = taskworkutil.spaceName(t, task.id, table || {});
@@ -337,5 +337,58 @@
     if (typeof work.path === 'string' && CB.ws) CB.ws.open(work.path);
   }
 
-  window.CB.taskWork = { open, openWork };
+  const oneLine = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  // askTitle asks what a scratch space is for, in a small dialog of the one modal system: its first
+  // line, '' when cancelled.
+  function askTitle() {
+    return new Promise(resolve => {
+      const back = $('#modalBack'), opener = document.activeElement;
+      const m = document.createElement('div');
+      m.className = 'modal tw-scratch';
+      m.setAttribute('data-own-keys', '');
+      m.innerHTML = '<div class="form"><h2>New scratch space</h2>'
+        + '<label for="twScratchTitle">What is it for?</label>'
+        + '<input id="twScratchTitle" class="tw-scratch-title" spellcheck="false" placeholder="e.g. try the new CSV parser" maxlength="200">'
+        + '<div class="row-btns"><button type="button" class="btn cancel" data-sc="cancel">Cancel</button><button type="button" class="btn primary" data-sc="ok" title="Adds it to today\'s list, then sets up its space" disabled>Create space</button></div></div>';
+      let dressed = null;
+      const done = v => {
+        if (!m.isConnected) return;
+        if (dressed) dressed.release();
+        m.remove();
+        if (back && !document.querySelector('body > .modal')) { back.classList.add('hidden'); back.onclick = null; }
+        if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+        resolve(v);
+      };
+      const input = m.querySelector('input'), ok = m.querySelector('[data-sc="ok"]');
+      input.addEventListener('input', () => { ok.disabled = !input.value.trim(); });
+      m.addEventListener('click', e => { const b = e.target.closest('[data-sc]'); if (b && !b.disabled) done(b.dataset.sc === 'ok' ? input.value.trim() : ''); });
+      m.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(''); return; }
+        if (e.key === 'Enter' && !e.isComposing && !e.metaKey && !e.ctrlKey && input.value.trim()) { e.preventDefault(); done(input.value.trim()); }
+        e.stopPropagation();
+      });
+      document.body.appendChild(m);
+      if (back) { back.classList.remove('hidden'); back.onclick = () => done(''); }
+      if (window.CB.modal) dressed = window.CB.modal.adopt(m, { size: 's', icon: 'plus', sub: 'An agent and a folder; no ticket flow, no PR', action: '[data-sc="ok"]', cancel: '[data-sc="cancel"]', close: () => done(''), reason: () => 'Say what it is for' });
+      input.focus();
+    });
+  }
+
+  // scratch makes a scratch space: a task on today's list (POST /api/today/tasks) whose Work on Task
+  // dialog opens as an Other task, a task space with its agent.
+  async function scratch() {
+    const title = await askTitle();
+    if (!title) return;
+    const day = CB.today && typeof CB.today.day === 'function' ? CB.today.day() || localDay() : localDay();
+    const r = await post('today/tasks', { day, op: 'add', text: title, ref: { ticket: '', pr: '' }, source: 'typed' });
+    const items = list(r.json && r.json.items);
+    const task = items.find(t => t.id === (r.json && r.json.duplicate)) || [...items].reverse().find(t => oneLine(t.text) === oneLine(title));
+    if (!r.ok || !task) { toast(`Cannot make the scratch space: ${r.text}`, 6000); return; }
+    changed(day);
+    open(task, day, { kind: 'other' });
+  }
+
+  window.CB.taskWork = { open, openWork, scratch };
 })();

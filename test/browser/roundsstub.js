@@ -4,7 +4,7 @@
 // 1, sent before snapshots, whose comment is resolved since; round 2, by the reviewer agent, with
 // snapshots, queued after a failed try, its comments open and outdated; a draft. GET
 // /api/reviews/rounds/changes answers two files of api changed (store.go and backoff.go) for any
-// rounds; GET /api/reviews/rounds/file api/store.go as round 2 and the base hold it (FILES); GET
+// rounds (a batch, rounds=, one such answer per round), the commits between them once a case sets ROUNDS.commits (none recorded before), and the base that came in between once it sets ROUNDS.merged; GET /api/reviews/rounds/file api/store.go as round 2 and the base hold it (FILES); GET
 // /api/file the working file. GET /api/profile answers with test/fixtures/profile.json, read from
 // disk; an unknown route 404s. CALLS logs the requests.
 (() => {
@@ -51,6 +51,12 @@
     ],
   };
   const STORE = SPACE + '/api/store.go';
+  // roundChange is the changes from round from to round to ('base', 'now' or a number, as asked); a
+  // batch (rounds=) answers one each, up to the next round with a snapshot
+  const roundChange = (from, to) => ({ from: from === 'base' ? 0 : +from, to: to === 'now' ? 0 : +to, repos: [{ repo: 'api', from: 'a'.repeat(40), to: '', ...(ROUNDS.commits ? { commits: ROUNDS.commits } : {}), ...(ROUNDS.merged ? { merged: ROUNDS.merged } : {}), files: ROUNDS.none === `${from}-${to}` ? [] : [
+    { path: 'store.go', rel: 'api/store.go', status: 'M', adds: 2, dels: 1 },
+    { path: 'backoff.go', rel: 'api/backoff.go', status: 'A', adds: 1, dels: 0 },
+  ] }] });
   window.FILES = {
     base: 'package api\n\nfunc retry() {\n\tsend()\n}\n',
     2: 'package api\n\nfunc retry() {\n\tfor {\n\t\tsend()\n\t}\n}\n',
@@ -64,10 +70,10 @@
     'GET /api/status': () => ({ version: 1, index: 'ready', gopls: 'stopped', branch: 'main', dirty: false }),
     'GET /api/changes': () => ({ files: [], deleted: [] }),
     'GET /api/reviews': q => (q.get('workspace') === SPACE ? REVIEW : [400, { error: 'no such workspace' }]),
-    'GET /api/reviews/rounds/changes': q => ({ from: q.get('from') === 'base' ? 0 : +q.get('from'), to: q.get('to') === 'now' ? 0 : +q.get('to'), repos: [{ repo: 'api', from: 'a'.repeat(40), to: '', files: [
-      { path: 'store.go', rel: 'api/store.go', status: 'M', adds: 2, dels: 1 },
-      { path: 'backoff.go', rel: 'api/backoff.go', status: 'A', adds: 1, dels: 0 },
-    ] }] }),
+    'GET /api/reviews/rounds/changes': q => (q.get('rounds') ? { changes: q.get('rounds').split(',').map(n => {
+      const next = REVIEW.rounds.filter(r => r.n > +n && r.snapshots && Object.keys(r.snapshots).length).map(r => r.n).sort((a, b) => a - b)[0];
+      return roundChange(n, next ? String(next) : 'now');
+    }) } : roundChange(q.get('from'), q.get('to'))),
     'GET /api/reviews/rounds/file': q => {
       const r = q.get('round'), content = q.get('path') === STORE ? FILES[r] : undefined;
       return { path: q.get('path'), rel: q.get('path').slice(SPACE.length + 1), repo: 'api', exists: content !== undefined, content: content || '', commit: (r === 'base' ? 'b' : 'c').repeat(40),
@@ -93,6 +99,17 @@
     const route = ROUTES[key];
     if (!route) return new Response('404 page not found', { status: 404 });
     const r = route(u.searchParams);
+    if (key === 'GET /api/reviews' && !Array.isArray(r)) {
+      // under an ETag naming the answer, and 304 with no body to a read naming that tag, as the server
+      // answers; REVIEW_ANSWERS lists the statuses
+      const text = JSON.stringify(r);
+      let sum = 0;
+      for (let i = 0; i < text.length; i++) sum = (sum * 31 + text.charCodeAt(i)) >>> 0;
+      const tag = `"${sum.toString(16)}"`, named = new Headers(opts.headers || {}).get('If-None-Match') === tag;
+      REVIEW_ANSWERS.push(named ? 304 : 200);
+      return named ? new Response(null, { status: 304, headers: { ETag: tag } }) : new Response(text, { status: 200, headers: { 'Content-Type': 'application/json', ETag: tag } });
+    }
     return Array.isArray(r) && typeof r[0] === 'number' ? answer(r[1], r[0]) : answer(r);
   };
+  window.REVIEW_ANSWERS = [];
 })();

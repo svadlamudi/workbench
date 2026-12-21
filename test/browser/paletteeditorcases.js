@@ -1,7 +1,8 @@
 'use strict';
 // paletteeditorcases.js: the ⌘K palette on the real Monaco, run in paletteeditor.html (run.mjs). F1
-// in an editor opens the palette on its commands, the editor's actions first, each with its key,
-// Monaco's own among them as its F1 list showed them (Toggle Line Comment ⌘/, Ctrl+/ off the Mac). In
+// in an editor opens the palette on its commands, Workbench's first; typed text brings the editor's
+// actions, each with its key, Monaco's own among them as its F1 list showed them (Toggle Line Comment
+// ⌘/, Ctrl+/ off the Mac). In
 // the Compare dialog, which lies over the dialogs, F1 opens Monaco's own list, over the dialog with
 // the keyboard in it, and never the palette, which would open under it. It writes {cases: [{label,
 // ok, got, want}], error} into #out.
@@ -9,7 +10,7 @@
   const OUT = { cases: [] };
   const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function until(fn, ms = 20000) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(50); } return true; }
+  async function until(fn, ms = 20000, label) { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) { if (label !== false) check(`a wait timed out after ${ms}ms: ${label || String(fn).replace(/\s+/g, ' ').slice(0, 140)}`, 'timed out', 'true'); return false; } await sleep(50); } return true; }
   // onTop reports whether the centre of el is el's own on screen, nothing drawn over it
   const onTop = el => { if (!el) return false; const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && (hit === el || el.contains(hit)); };
   // f1 presses F1 where the keyboard is
@@ -37,9 +38,14 @@
       ed.focus();
       await sleep(100);
       const pressed = f1();
-      await until(() => CB.palette.isOpen() && keyOf('editor.action.commentLine') !== 'no row', 5000);
+      await until(() => CB.palette.isOpen(), 5000);
       check('F1 in an editor opens the palette on its commands', { taken: pressed.defaultPrevented, open: CB.palette.isOpen(), scope: CB.palette.state().scope },
         { taken: true, open: true, scope: '>' });
+      check('nothing typed, the list is Workbench\'s: no editor action', document.querySelectorAll('.modal.pal [role="option"][data-id^="ed:"]').length, 0);
+      const input = document.querySelector('.modal.pal input');
+      input.value = 'comment';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await until(() => keyOf('editor.action.commentLine') !== 'no row', 5000);
       check('Monaco\'s own actions show the keys Monaco binds them to, as its F1 list did', { commentLine: keyOf('editor.action.commentLine'), addCommentLine: keyOf('editor.action.addCommentLine') },
         { commentLine: MAC ? '⌘/' : 'Ctrl+/', addCommentLine: MAC ? '⌘K ⌘C' : 'Ctrl+K Ctrl+C' });
       check('Toggle Block Comment shows its key too', !['', 'no row'].includes(keyOf('editor.action.blockComment')), true);

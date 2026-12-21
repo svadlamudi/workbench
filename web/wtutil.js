@@ -516,7 +516,97 @@ const wtutil = (() => {
     return out;
   }
 
+  // ---- the Walkthrough pane (D39): its steps are rows that open in place
+
+  const baseName = p => str(p).split('/').pop();
+  // stepLoc is a step's place as its row says it: "api.ts:23"; '' for a step without a file.
+  const stepLoc = st => (st && (st.rel || st.file) ? `${baseName(st.rel || st.file)}${st.lines ? ':' + st.lines : ''}` : '');
+  // stepState is the tone of a step's numbered pin: on (the step the editor shows), ok (seen), ''.
+  function stepState(tour, i) {
+    if (!tour) return '';
+    if (i === tour.step) return 'on';
+    return tour.visited && tour.visited.has(i) ? 'ok' : '';
+  }
+  // headModel is the pane head of a walkthrough: its title, "2 of 4", and whether ‹ and › have a step.
+  function headModel(tour) {
+    const n = tour && Array.isArray(tour.steps) ? tour.steps.length : 0;
+    if (!n) return { title: 'Walkthrough', pos: '', prev: false, next: false, prevTip: '', nextTip: '', label: '' };
+    const at = Math.max(0, Math.min(n - 1, +tour.step || 0));
+    // the head shows no count (the list's selected row says it): its chevrons name the step they go to
+    return { title: str(tour.title).trim() || 'Walkthrough', pos: `${at + 1} of ${n}`, prev: at > 0, next: at < n - 1,
+      prevTip: at > 0 ? `Previous step · ${at} of ${n} (K, Shift+F8)` : 'First step', nextTip: at < n - 1 ? `Next step · ${at + 2} of ${n} (J, F8)` : 'Last step', label: `Step ${at + 1} of ${n}` };
+  }
+  // summaryLine is the pane's collapsed line (pa-scale, D43): "Step 2 of 4"; '' with no walkthrough.
+  const summaryLine = tour => { const m = headModel(tour); return m.pos ? `Step ${m.pos}` : ''; };
+  // noteModel is the step's note in the editor: its place once ("2 of 4"; the title carries no number,
+  // the pane's list numbers the steps) and its buttons, Back and Next always there (off at the ends, so
+  // they never move under the pointer) and Ask only when the walkthrough has a conversation to ask.
+  function noteModel(tour, { ask = false } = {}) {
+    const m = headModel(tour);
+    const buttons = [{ id: 'back', label: 'Back', key: 'K', tip: 'The step before (Shift+F8)', on: m.prev }, { id: 'next', label: 'Next', key: 'J', tip: 'The next step (F8)', on: m.next }];
+    if (ask) buttons.push({ id: 'ask', label: 'Ask', key: 'C', tip: 'Ask about this step', on: true, quiet: true });
+    return { pos: m.pos, ask: !!ask, buttons };
+  }
+  // stepAct is what a gesture does to the steps (D44: the steps are the list, the editor is where a
+  // step is read), {step, n} being the step the editor shows and the count: a click or Enter on row i
+  // moves the editor there ({go}; Enter hands it the keyboard too), next and prev move it one step on
+  // or back, close leaves for the editor ({leave}).
+  function stepAct({ step = 0, n = 0 } = {}, how, i = -1) {
+    if (how === 'click' || how === 'enter') return i < 0 || i >= n ? {} : { go: i, ...(how === 'enter' ? { focus: true } : {}) };
+    if (how === 'next' || how === 'prev') {
+      if (!n) return {};
+      const to = Math.max(0, Math.min(n - 1, step + (how === 'next' ? 1 : -1)));
+      return to === step ? {} : { go: to };
+    }
+    return how === 'close' ? { leave: true } : {};
+  }
+  // shortNote is the one short line of a step's note the pane keeps (the whole note is read in the
+  // editor, at its line): its first sentence as plain text, on one line, cut with … past max (the
+  // pane passes Infinity: its column does the cutting, so a wide pane shows it whole).
+  function shortNote(note, max = 110) {
+    const plain = String(note == null ? '' : note).replace(/```[\s\S]*?(```|$)/g, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '').replace(/(\*\*|__|`|~~)/g, '').replace(/(^|\s)[*_]([^*_\n]+)[*_](?=\s|[.,;:!?]|$)/g, '$1$2');
+    const para = plain.split(/\n\s*\n/).map(x => x.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+    const m = /^.*?[.!?](?=\s|$)/.exec(para), line = m && m[0].length >= 12 ? m[0] : para;
+    return line.length > max ? line.slice(0, max - 1).replace(/[\s,;:.]+$/, '') + '…' : line;
+  }
+  // stepRepo names where a step's file lives, for the steps table: the first folder of its relative
+  // path (a workspace's repo); '' for a file at the root or an absolute path.
+  function stepRepo(st) {
+    const rel = String((st && st.rel) || '').replace(/^\.\//, '');
+    return rel.startsWith('/') || !rel.includes('/') ? '' : rel.split('/')[0];
+  }
+  // noteLine is the editor line (from 1) a step's note goes under: the line before the first of the
+  // step's ranges ([[a, b]] from 0), so the note stands over the code it is about and both are in
+  // view however long the range is; 0, the file's top, with none or a range that starts there.
+  function noteLine(ranges) {
+    const all = (Array.isArray(ranges) ? ranges : []).filter(r => Array.isArray(r) && r.length >= 2);
+    return all.length ? Math.max(0, Math.min(...all.map(r => +r[0] || 0))) : 0;
+  }
+  // noteScroll is where an editor scrolls to so a step's note and the start of its code both show:
+  // null while they do. noteTop is the note's top and codeBottom the bottom of the range's first line,
+  // in the editor's scroll space; scrollTop and height are the editor's.
+  function noteScroll({ noteTop = 0, codeBottom = 0, scrollTop = 0, height = 0, pad = 8 } = {}) {
+    if (noteTop >= scrollTop + pad && codeBottom <= scrollTop + height) return null;
+    return Math.max(0, noteTop - pad);
+  }
+  // paneKey is what a key of the pane's own does beyond the shared row's: C asks about the step, O
+  // shows it in the editor; '' in a field and with a modifier.
+  function paneKey(e, { field = false } = {}) {
+    if (field || e.ctrlKey || e.metaKey || e.altKey) return '';
+    return { c: 'ask', C: 'ask', o: 'show', O: 'show' }[e.key] || '';
+  }
+  // otherTours are the saved walkthroughs but the one shown (raw), those of the project pid first. One
+  // saved twice (the same steps: the same encoding) is listed once, its newest save (the list comes
+  // newest first).
+  function otherTours(tours, raw, pid) {
+    const seen = new Set();
+    const all = (Array.isArray(tours) ? tours : []).filter(t => isObj(t) && t.encoded && t.encoded !== raw && !seen.has(t.encoded) && !!seen.add(t.encoded));
+    return [...all.filter(t => t.project === pid), ...all.filter(t => t.project !== pid)];
+  }
+
   return {
+    stepLoc, stepState, headModel, noteModel, summaryLine, stepAct, shortNote, stepRepo, noteLine, noteScroll, paneKey, otherTours,
     LOG_MAX, AGENTS, CODE, sseParser, parseEvent, replayFilter, newRun, fold, toolDetail, mcpTool, mcpDetail, gateRead, toolLine, toolSummary, narration, closeFence, elapsed,
     findRefs, normPath, resolveRefs, resolveRef, codeTarget, walkTarget, walkAbout, walkQuery, sameWalk, talksOf, belongs, stepContext, jobId, runningOf, currentOf, errorText,
     keepChat, sameConversation,

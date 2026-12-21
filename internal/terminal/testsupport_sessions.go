@@ -35,3 +35,11 @@ func NewTestTerminals(t *testing.T, cfg *configpkg.Config) (*Terminals, *http.Se
 	tm.Routes(mux)
 	return tm, mux
 }
+
+// KeepPick records conversation id's explicit permission mode, as a start that names one does.
+func KeepPick(t *testing.T, tm *Terminals, id, mode string) {
+	t.Helper()
+	if err := tm.keepPick(id, mode); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -20,6 +20,7 @@
   localStorage.setItem('cb.ws.open', JSON.stringify([{ path: P.a12 }, { path: P.web }, { path: P.nt }, { path: P.a14 }]));
   localStorage.setItem('cb.ws.active', JSON.stringify(P.a12));
   localStorage.setItem('cb.project', JSON.stringify('acme-12'));
+  localStorage.setItem('cb.ws.navShut', 'false'); // the cases test the unfolded Tree; the rail is the default without it
   document.documentElement.dataset.profile = 'fixture';
 
   window.ERRORS = [];

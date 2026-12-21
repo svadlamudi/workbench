@@ -56,6 +56,7 @@ The tool keeps its own settings, which name the folders Workbench reads too. Whi
 | `space_local_files` | `space.local_files` |
 | `granular_repos` | the repos whose `granular` is true |
 | `dev_env.name` | `dev_env.name` |
+| `checks` | each repo's `build`, repo by repo |
 
 A value Workbench's config or profile sets wins. Workbench runs `ticket config` as it runs the tool's commands, through the login shell from the home folder, and runs it again in the background when a file it came from changes: those `ticket config --files --json` lists, else the user's config, `installed_plugins.json` (which a team pack's install or update changes) and the team's `team.json`. A value it would refuse in its own files (a relative folder, a reserved dev env name) is left out, and a `-check-config` problem. When `ticket config` fails (a team it cannot find, a value of the wrong type), Workbench keeps its own settings and built-in defaults for those keys, runs on, and tries again a minute later; `-check-config` counts it as a problem in the tool's words and exits 1, and `-print-config` gives each such key the source `plugin (failed: <the message's first line>)`; `-print-config` gives each value it took the source `plugin`, and `-check-config` lists them ([configuration.md › From the ticket plugin](configuration.md#from-the-ticket-plugin)). Workbench finds the plugin in `claude_config_dir`, `~/.claude` by default: set it when your Claude Code folder is elsewhere.
 
@@ -121,7 +122,7 @@ The layer is where a key belongs: the user's, the team's, or either.
 | `space.captures` | `qa` | team | the QA captures' folder, in the docs folder |
 | `space.local_files` | `["ticket-docs/"]` | team | paths a workspace holds that are never counted as changes or committed: one ending in `/` a folder, any other a file |
 | `space.links` | `{}` | team | links `space` makes in a workspace, `{"<path in the space>": "<target>"}`, where the folder is there and the link is not |
-| `repos.<name>` | none | team | each repo's `checks` and `rules` ([Checks](#checks)), `granular` (small commits that each build), and `deploy` (how to deploy it, in words for the skill) |
+| `repos.<name>` | none | team | each repo's `checks` and `rules` ([Checks](#checks)), `granular` (small commits that each build), `deploy` (how to deploy it, in words for the skill), and `build` (the one command Workbench's build check runs after Break up changes, or `"off"`: [configuration.md › `checks`](configuration.md#checks)) |
 | `order` | `[]` | team | the repos in dependency order, for implementing and deploying: `["api", "worker", "web"]` |
 | `go.common_repo` | none | team | a shared Go module: `ticket gowork` builds a repo with it when the ticket changes both |
 | `dev_env` | `{"name": "dev"}` | either | the shared dev env; `null` in the last layer to set it means the team has none: `lock`, `unlock`, `queue`, `devenv` and `deploy` stop, saying so, `board` leaves it out and `ticket config dev_env` prints `null` |

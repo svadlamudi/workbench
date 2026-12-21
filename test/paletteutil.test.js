@@ -38,8 +38,8 @@ test('match scores by how the query matches, ignoring case and accents, with the
   assert.deepStrictEqual(u.match('boa', 'Refresh the Board'), { score: 820, hits: [[12, 15]] }, 'a word\'s start');
   assert.deepStrictEqual(u.match('upl', 'api/upload.go'), { score: 820, hits: [[4, 7]] }, 'after a /');
   assert.deepStrictEqual(u.match('ticket', 'newTicketSession'), { score: 850, hits: [[3, 9]] }, 'a camelCase hump');
-  assert.deepStrictEqual(u.match('sel proj', 'Select in Project View'), { score: 760, hits: [[0, 3], [10, 14]] }, 'words in order');
-  assert.deepStrictEqual(u.match('nts', 'New Ticket Session'), { score: 700, hits: [[0, 1], [4, 5], [11, 12]] }, 'initials');
+  assert.deepStrictEqual(u.match('sel proj', 'Select in Project view'), { score: 760, hits: [[0, 3], [10, 14]] }, 'words in order');
+  assert.deepStrictEqual(u.match('ntw', 'New ticket workspace'), { score: 700, hits: [[0, 1], [4, 5], [11, 12]] }, 'initials');
   assert.deepStrictEqual(u.match('fresh', 'Refresh the Board'), { score: 500, hits: [[2, 7]] }, 'anywhere');
   assert.strictEqual(u.match('rtb', 'Refresh the Board').score, 700, 'its initials');
   const sub = u.match('rfb', 'Refresh the Board');
@@ -67,7 +67,7 @@ test('the keywords and the subtitle match by words or the text itself, so a long
   assert.ok(u.match('retrycountx', refresh.subtitle), 'its letters are there in order');
   assert.strictEqual(u.matchRow('retrycountx', refresh), null, 'which is no match');
   assert.strictEqual(u.matchRow('rtb', row('a', 'Alpha', { subtitle: 'Retry the Board' })), null, 'nor are the initials of the subtitle\'s words');
-  assert.deepStrictEqual(u.matchRow('idle term', refresh), { score: 704, hits: [], exact: false, other: true }, 'its words are');
+  assert.deepStrictEqual(u.matchRow('idle term', refresh), { score: 704, hits: [], exact: false, other: true, partial: true }, 'its words are, "term" begun (partial: it goes beside a title\'s hit)');
   assert.strictEqual(u.matchRow('merged', refresh).score, 680);
   assert.strictEqual(u.topHit(u.rank([cand(refresh), cand(row('ask', 'Ask the agent: “retrycountx”', { section: 'Ask' }), { fallback: true })], 'retrycountx')), '', 'no top hit for nonsense');
   const deep = row('x', 'Export', { section: 'Places', subtitle: 'the ledger of the uploads' });
@@ -128,7 +128,7 @@ test('sections come in a fixed order, capped, the top hit above them and not aga
   const scoped = u.sections(u.rank(mk('Tickets', 60), 'item'), { top: 'Tickets:0', scope: '#' });
   assert.deepStrictEqual(scoped.map(s => [s.name, s.rows.length]), [['Tickets', 50]], 'a scope: no top hit, 50 rows');
   const commands = u.sections(u.rank([...mk('Commands', 40), ...mk('Editor', 260), ...mk('Places', 10)], ''), { scope: '>' });
-  assert.deepStrictEqual(commands.map(s => [s.name, s.rows.length]), [['Editor', 260], ['Commands', 40], ['Places', 10]], 'the > scope: every command, the editor\'s actions first');
+  assert.deepStrictEqual(commands.map(s => [s.name, s.rows.length]), [['Commands', 40], ['Places', 10], ['Editor', 260]], 'the > scope: every command, Workbench\'s first, the editor\'s actions after');
   const at = name => u.SECTION_ORDER.indexOf(name);
   assert.ok(at('Recent Files') < at('Files') && at('Structure') < at('Symbols') && at('Text') > 0, 'each scope\'s own sections in a fixed order too');
   const files = u.rank([cand(row('f:b', 'b.go', { section: 'Files' }), { ranked: true }), cand(row('f:a', 'a.go', { section: 'Files' }), { ranked: true })], 'a.go');
@@ -153,10 +153,84 @@ test('the @ scope lists the file\'s outline whole, as File Structure did, and ca
 
 test('the empty state orders its sections and keeps to 16 rows', () => {
   const rows = n => Array.from({ length: n }, (_, i) => ({ id: 'r' + i + n, title: 'R' }));
-  const out = u.emptySections([{ name: 'Suggested', rows: rows(9) }, { name: 'Waiting for you', rows: rows(5) }, { name: 'Recent', rows: rows(9) }, { name: 'This ticket', rows: rows(4) }, { name: 'Other', rows: [] }]);
-  assert.deepStrictEqual(out.map(s => [s.name, s.rows.length]), [['Recent', 5], ['This ticket', 4], ['Waiting for you', 3], ['Suggested', 4]]);
-  const many = u.emptySections([{ name: 'Recent', rows: rows(5) }, { name: 'This ticket', rows: rows(6) }, { name: 'Waiting for you', rows: rows(3) }, { name: 'Suggested', rows: rows(4) }]);
+  const out = u.emptySections([{ name: 'Suggested', rows: rows(9) }, { name: 'Needs you', rows: rows(5) }, { name: 'Recent', rows: rows(9) }, { name: 'This ticket', rows: rows(4) }, { name: 'Other', rows: [] }]);
+  assert.deepStrictEqual(out.map(s => [s.name, s.rows.length]), [['Recent', 5], ['This ticket', 4], ['Needs you', 5], ['Suggested', 2]]);
+  const many = u.emptySections([{ name: 'Recent', rows: rows(5) }, { name: 'This ticket', rows: rows(6) }, { name: 'Needs you', rows: rows(9) }, { name: 'Suggested', rows: rows(4) }]);
+  assert.deepStrictEqual(many.map(s => [s.name, s.rows.length]), [['Recent', 5], ['This ticket', 6], ['Needs you', 5]], 'Needs you lists up to six asks, as far as the 16 rows go');
   assert.strictEqual(many.reduce((n, s) => n + s.rows.length, 0), 16);
+});
+
+test('a layout reset, as a write, is never recalled: no Recent row, no lift from its picks', () => {
+  const now = Date.UTC(2026, 11, 18);
+  const recents = { 'cmd:dock.sizes': { id: 'cmd:dock.sizes', s: 8, at: now }, 'cmd:theme': { id: 'cmd:theme', s: 8, at: now } };
+  const reset = row('cmd:dock.sizes', 'Reset Pane Sizes', { recent: null }), theme = row('cmd:theme', 'Theme', { recent: { kind: 'command', ref: 'theme' } });
+  assert.strictEqual(u.recallable(reset), false);
+  assert.strictEqual(u.recallable(row('w', 'Clean up', { effect: 'write', recent: null })), false, 'as a write');
+  assert.strictEqual(u.recallable(theme), true);
+  assert.strictEqual(u.recallable(row('f', 'main.go')), true, 'a row that says nothing is');
+  const ranked = u.rank([cand(reset), cand(theme)], '', { recents, now });
+  assert.deepStrictEqual(ranked.map(r => [r.row.id, r.score]), [['cmd:theme', 250], ['cmd:dock.sizes', 0]], 'its picks lift it no more: Enter on an empty palette never resets the panes');
+  assert.strictEqual(u.remember([], { ...reset, effect: 'read' }, now).length, 0, 'and a pick of it is not kept');
+});
+
+test('a match inside a word of a subtitle or keywords alone drops beside better hits', () => {
+  assert.strictEqual(u.wholeWords('Yesterday and today as bullets, to the clipboard', [[42, 47]]), false, '"board" in clipboard');
+  assert.strictEqual(u.wholeWords("Pull the Board's tickets", [[9, 14]]), true, '"board" in Board\'s');
+  assert.strictEqual(u.wholeWords('PROJ-12-qa-1.md', [[0, 6]]), false, '"proj-1" ends inside 12');
+  assert.strictEqual(u.wholeWords('PROJ-12-qa-1.md', [[0, 7]]), true, '"proj-12" does not');
+  const board = u.tidy(u.rank([
+    cand(row('board', 'Board', { section: 'Places' })),
+    cand(row('standup', 'Copy standup', { subtitle: 'Yesterday and today as bullets, to the clipboard' })),
+    cand(row('setup', 'Run Setup Again', { keywords: 'wizard keyboard theme' })),
+    cand(row('keys', 'Keyboard Shortcuts')),
+    cand(row('refresh', 'Refresh', { subtitle: "Pull the Board's tickets" })),
+  ], 'board'));
+  assert.deepStrictEqual(board.map(r => r.row.id).sort(), ['board', 'keys', 'refresh'], 'clipboard and keyboard go; a title inside a word, and a whole word of a subtitle, stay');
+  const proj = u.tidy(u.rank([cand(row('t:PROJ-12', 'PROJ-12  Export invoices as CSV', { section: 'Tickets' })), cand(row('save', 'Save', { subtitle: 'PROJ-12-qa-1.md' })), cand(row('close', 'Close tab', { subtitle: 'PROJ-12-qa-1.md' }))], 'proj-1'));
+  assert.deepStrictEqual(proj.map(r => r.row.id), ['t:PROJ-12'], '"proj-1": the ticket, not Save and Close Tab by their file\'s name');
+  const alone = u.tidy(u.rank([cand(row('standup', 'Copy standup', { subtitle: 'to the clipboard' }))], 'board'));
+  assert.deepStrictEqual(alone.map(r => r.row.id), ['standup'], 'with nothing better it still shows');
+});
+
+test('~ with nothing typed: the workspaces that need you, then the others in their provider\'s order, then the other places', () => {
+  const r = (id, i, o = {}) => ({ i, row: { id, title: id, ...o } });
+  const ranked = [r('Board', 9), r('ws:b', 2, { kind: 'workspace' }), r('Home', 8), r('ws:a', 1, { kind: 'workspace' }), r('ws:c', 3, { kind: 'workspace', you: true }), r('ws:d', 4, { kind: 'workspace' })];
+  assert.deepStrictEqual(u.placesOrder(ranked).map(x => x.row.id), ['ws:c', 'ws:a', 'ws:b', 'ws:d', 'Board', 'Home']);
+  assert.deepStrictEqual(u.placesOrder([]), []);
+  const here = [r('ws:a', 1, { kind: 'workspace', you: true, here: true }), r('ws:b', 2, { kind: 'workspace' }), r('ws:c', 3, { kind: 'workspace', you: true })];
+  assert.deepStrictEqual(u.placesOrder(here).map(x => x.row.id), ['ws:c', 'ws:a', 'ws:b'], 'the one you are in does not lead: you are there');
+  const home = [r('ws:a', 1, { kind: 'workspace', you: 2 }), r('ws:b', 2, { kind: 'workspace' }), r('ws:c', 3, { kind: 'workspace', you: 0 }), r('ws:d', 4, { kind: 'workspace', you: 1 })];
+  assert.deepStrictEqual(u.placesOrder(home).map(x => x.row.id), ['ws:c', 'ws:d', 'ws:a', 'ws:b'], 'in Home\'s order where it gives one: its stopped agent first, not ninth');
+});
+
+test('a large screen lists more: 10 rows a section in the All scope, Ask still 3; the empty state 24, 8 of them recent', () => {
+  const mk = (section, n) => Array.from({ length: n }, (_, i) => cand(row(`${section}:${i}`, `${section} item ${i}`, { section })));
+  const ranked = u.rank([...mk('Files', 14), ...mk('Commands', 3), ...mk('Ask', 5)], 'item');
+  const count = o => u.sections(ranked, { prefixes: { Files: '/' }, ...o }).map(s => [s.name, s.rows.length]);
+  assert.deepStrictEqual(count({}), [['Commands', 3], ['Files', 6], ['Ask', 3]]);
+  assert.deepStrictEqual(count({ roomy: true }), [['Commands', 3], ['Files', 10], ['Ask', 3]]);
+  const rows = n => Array.from({ length: n }, (_, i) => ({ id: 'r' + i + n, title: 'R' }));
+  const secs = [{ name: 'Recent', rows: rows(12) }, { name: 'This ticket', rows: rows(6) }, { name: 'Needs you', rows: rows(9) }, { name: 'Suggested', rows: rows(4) }];
+  assert.deepStrictEqual(u.emptySections(secs, { roomy: true }).map(s => [s.name, s.rows.length]), [['Recent', 8], ['This ticket', 6], ['Needs you', 6], ['Suggested', 4]]);
+  assert.deepStrictEqual(u.emptySections(secs).map(s => [s.name, s.rows.length]), [['Recent', 5], ['This ticket', 6], ['Needs you', 5]]);
+});
+
+test('tidy: letters merely scattered through a title do not list it beside real hits, and an item two providers offer shows once', () => {
+  const cmd = (id, title, o = {}) => ({ row: { id, title, section: 'Commands', ...o } });
+  const cands = [
+    cmd('clean.this', 'Clean up this ticket…'), cmd('clean.done', 'Clean up finished tickets…'), cmd('term.clear', 'Clear terminal history'),
+    { row: { id: 'ws:/s/PROJ-13', title: 'PROJ-13  Call them customers in the API, not clients', section: 'Places', same: 'ticket:PROJ-13' } },
+    { row: { id: 't:PROJ-13', key: 'PROJ-13', title: 'PROJ-13  Call them customers in the API, not clients', section: 'Tickets', same: 'ticket:PROJ-13' } },
+    { row: { id: 'ask:agent', title: 'Ask the agent: “clean”', section: 'Ask' }, fallback: true },
+    { row: { id: 'f:1', title: 'zeta.go', section: 'Files' }, ranked: true },
+  ];
+  assert.ok(u.match('clean', 'PROJ-13  Call them customers in the API, not clients').scattered, 'c-l-e-a-n in order, in no word');
+  assert.ok(!u.match('clean', 'Clean up this ticket…').scattered);
+  const ids = q => u.tidy(u.rank(cands, q)).map(r => r.row.id);
+  assert.deepStrictEqual(ids('clean'), ['clean.this', 'clean.done', 'f:1', 'ask:agent'], 'the two commands; a fallback and a provider\'s own ranking stay');
+  assert.deepStrictEqual(ids('PROJ-13'), ['t:PROJ-13', 'f:1', 'ask:agent'], 'the ticket and its workspace are one item: the better ranked shows');
+  assert.deepStrictEqual(ids('cltrm'), ['term.clear', 'f:1', 'ask:agent'], 'with no real hit, the scattered one is what there is');
+  assert.deepStrictEqual(u.tidy(u.rank(cands, '')).filter(r => r.row.same).map(r => r.row.id).length, 1, 'once with nothing typed too');
 });
 
 test('pick keeps the active row by id, and makes a write active only when typed for', () => {
@@ -223,16 +297,16 @@ test('menuRows turns the Board\'s menu items into rows, effects and submenus inc
   const mi = (icon, label, sub = '') => `<span class="mcheck">${icon}</span><span>${h(label)}</span>${sub ? `<span class="msub">${h(sub)}</span>` : ''}`;
   let called = 0;
   const items = [
-    { html: mi('', 'Open Workspace', '~/code/spaces/PROJ-1'), action: () => { called++; } },
+    { html: mi('', 'Open workspace', '~/code/spaces/PROJ-1'), action: () => { called++; } },
     'sep',
-    { html: mi('', 'Clean Up…'), title: 'Removes the workspace', action: () => {} },
+    { html: mi('', 'Clean up…'), title: 'Removes the workspace', action: () => {} },
     { html: mi('↗', 'Move to'), items: () => [{ html: mi('✓', 'In Progress'), title: 'Where it is', action: () => {}, write: ['ledger', 'Jira'] }, { html: mi('', 'In Review'), title: 'Moves it', action: () => {}, write: ['ledger', 'Jira'] }], action: () => { called += 100; } },
     { html: '<span class="mcheck"></span><span class="bm-off">Archive…</span>', title: 'Only a finished ticket', action: () => true },
     { html: mi('', 'Copy <Key> & Link'), action: () => {} },
   ];
   const rows = u.menuRows(items);
   assert.deepStrictEqual(rows.map(r => [r.title, r.subtitle, r.effect, r.off]), [
-    ['Open Workspace', '~/code/spaces/PROJ-1', 'read', ''], ['Clean Up…', 'Removes the workspace', 'dialog', ''], ['Move to', '', 'read', ''],
+    ['Open workspace', '~/code/spaces/PROJ-1', 'read', ''], ['Clean up…', 'Removes the workspace', 'dialog', ''], ['Move to', '', 'read', ''],
     ['Archive…', 'Only a finished ticket', 'dialog', 'Only a finished ticket'], ['Copy <Key> & Link', '', 'read', '']]);
   rows[0].run();
   assert.strictEqual(called, 1);
@@ -322,4 +396,14 @@ test('a write says what it writes', () => {
   assert.strictEqual(u.writesText(['terminal']), 'writes the terminal');
   assert.strictEqual(u.writesText(['ledger', 'Jira', 'GitHub']), 'writes the ledger, Jira and GitHub');
   assert.strictEqual(u.writesText([]), '');
+});
+
+test('goplsMissing: a symbol search without gopls is one plain line with the fix', () => {
+  const U = require('../web/paletteutil.js');
+  const fix = 'Workspace symbols need gopls, which is not installed: run go install golang.org/x/tools/gopls@latest';
+  assert.strictEqual(U.goplsMissing('fork/exec /home/me/go/bin/gopls: no such file or directory'), fix);
+  assert.strictEqual(U.goplsMissing('exec: "gopls": executable file not found in $PATH'), fix);
+  assert.strictEqual(U.goplsMissing('gopls: context deadline exceeded'), '');
+  assert.strictEqual(U.goplsMissing('open /x: no such file or directory'), '');
+  assert.strictEqual(U.goplsMissing(null), '');
 });

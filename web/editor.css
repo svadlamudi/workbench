@@ -21,7 +21,7 @@
 .monaco-editor .line-numbers.cb-mark-no { color: var(--mark) !important; background: var(--mark-gutter-bg); box-shadow: inset -2px 0 0 var(--mark); }
 
 /* Walkthrough step badges in the glyph margin; the number comes from a generated .cb-step-n<k> rule */
-.monaco-editor .cb-step::before { position: absolute; right: 1px; top: 2px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--mark); color: var(--on-bright); font: 600 10px/16px var(--ui-font); text-align: center; box-sizing: border-box; }
+.monaco-editor .cb-step::before { position: absolute; right: 1px; top: 2px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--mark); color: var(--on-bright); font: 600 var(--fs-2xs, 11px)/calc(16px * var(--k, 1)) var(--ui-font); text-align: center; box-sizing: border-box; }
 .monaco-editor .cb-step.cb-step-other::before { background: var(--border-strong); color: var(--text); }
 
 /* The target of a jump, outlined for a moment */
@@ -31,15 +31,15 @@
 .monaco-editor .inlayHintParameter, .monaco-editor .inlayHint { border-radius: 3px; }
 
 /* The old code of a change, below its run */
-.cb-old { background: var(--popup-bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 50%, transparent); max-width: min(720px, calc(100vw - 32px)); max-height: 420px; overflow: auto; font: 13px var(--ui-font); color: var(--text); z-index: 40; }
-.cb-old-head { padding: 6px 12px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--border); white-space: nowrap; }
-.cb-old-code { font: 12.5px/1.6 var(--code-font); color: var(--code); padding: 4px 0; background: var(--old-code-bg); tab-size: 4; font-variant-ligatures: none; }
+.cb-old { background: var(--popup-bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 50%, transparent); max-width: min(720px, calc(100vw - 32px)); max-height: 420px; overflow: auto; font: var(--fs-base, 13px) var(--ui-font); color: var(--text); z-index: 40; }
+.cb-old-head { padding: 6px 12px; font-size: var(--fs-sm, 12px); color: var(--text-dim); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.cb-old-code { font: var(--fs-md, 12.5px)/1.6 var(--code-font); color: var(--code); padding: 4px 0; background: var(--old-code-bg); tab-size: 4; font-variant-ligatures: none; }
 .cb-orow { display: flex; white-space: pre; min-height: 1.6em; padding-right: 14px; }
 .cb-ono { flex: none; min-width: 4ch; padding: 0 12px 0 8px; text-align: right; color: var(--old-code-num); user-select: none; }
-.cb-old-more { padding: 2px 12px; color: var(--text-dim); font: 12px var(--ui-font); }
+.cb-old-more { padding: 2px 12px; color: var(--text-dim); font: var(--fs-sm, 12px) var(--ui-font); }
 
 /* Banners above an editor (conflictBanner): the file changed or went away on disk */
-.cb-banner { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font: 13px var(--ui-font); border-bottom: 1px solid var(--border); }
+.cb-banner { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font: var(--fs-base, 13px) var(--ui-font); border-bottom: 1px solid var(--border); }
 .cb-banner-warn { background: var(--warn-bg); color: var(--warn); border-bottom-color: var(--warn-border); }
 .cb-banner-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cb-banner-actions { display: flex; gap: 6px; flex: none; }
@@ -49,7 +49,7 @@
 /* The built-in Compare of a conflict: the disk version beside the editor's text */
 .cb-compare { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--shadow) 45%, transparent); display: grid; place-items: center; }
 .cb-compare-box { width: min(1400px, calc(100vw - 48px)); height: min(900px, calc(100vh - 48px)); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow) 60%, transparent); overflow: hidden; }
-.cb-compare-head { height: 34px; flex: none; display: grid; grid-template-columns: 1fr 1fr 34px; align-items: center; padding-left: 12px; gap: 12px; color: var(--text-dim); font: 12px var(--ui-font); background: var(--panel); border-bottom: 1px solid var(--border); }
+.cb-compare-head { height: 34px; flex: none; display: grid; grid-template-columns: 1fr 1fr 34px; align-items: center; padding-left: 12px; gap: 12px; color: var(--text-dim); font: var(--fs-sm, 12px) var(--ui-font); background: var(--panel); border-bottom: 1px solid var(--border); }
 .cb-compare-close { width: 34px; height: 34px; color: var(--text-dim); }
 .cb-compare-close:hover { color: var(--text); background: var(--hover); }
 .cb-compare-body { flex: 1; min-height: 0; position: relative; }

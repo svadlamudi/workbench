@@ -796,8 +796,9 @@ type agentRequest struct {
 	Effort       *string                `json:"effort"`   // likewise
 	ReadOnly     *bool                  `json:"readOnly"` // likewise
 	Context      *agentrun.AgentContext `json:"context"`
-	Today        string                 `json:"today"`  // what the Today page shows, beside it only
-	Images       []string               `json:"images"` // a question's, as the paths POST /api/attachments answered
+	Today        string                 `json:"today"`      // what the Today page shows, beside it only
+	Images       []string               `json:"images"`     // a question's, as the paths POST /api/attachments answered
+	ImageNames   map[string]string      `json:"imageNames"` // the name each was attached with, by its path
 	Applied      []agentOutcome         `json:"applied"`
 	agentOutcome                        // POST /api/agent/applied
 }
@@ -1089,6 +1090,7 @@ func (a *agents) handleAsk(w http.ResponseWriter, r *http.Request) {
 			httpx.HTTPErr(w, http.StatusBadRequest, err)
 			return
 		}
+		images = agentrun.NameAgentImages(images, req.ImageNames)
 	}
 	text := strings.TrimSpace(req.Text)
 	if !req.Retry && (text == "" && len(images) == 0 || len(text) > agentMaxText || !utf8.ValidString(text) || strings.ContainsRune(text, 0)) {

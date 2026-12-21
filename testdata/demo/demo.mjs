@@ -101,7 +101,8 @@ function script(path, body) {
 }
 
 // tools puts the ticket tool and the agent's stand-in in the world's bin, run by the node running
-// this, and gives the login shell the world's PATH, and a prompt that names no user or machine.
+// this, and gives the login shell the world's PATH, and a prompt that names no user or machine, and
+// git the demo's author, whom Workbench's own commits (Break Up Changes') name too.
 function tools(w) {
   mkdirSync(w.bin, { recursive: true });
   for (const f of ['tix.mjs', 'agent.mjs']) copyFileSync(join(here, f), join(w.bin, f));
@@ -109,6 +110,7 @@ function tools(w) {
   script(join(w.bin, 'tix'), `${vars} exec ${q(process.execPath)} ${q(join(w.bin, 'tix.mjs'))} "$@"`);
   script(join(w.bin, 'agent'), `DEMO_AGENT_LOG=${q(w.env.DEMO_AGENT_LOG)} exec ${q(process.execPath)} ${q(join(w.bin, 'agent.mjs'))} "$@"`);
   writeFileSync(join(w.home, '.profile'), `PATH=${q(w.env.PATH)}\nexport PATH\nPS1='\\W $ '\nexport PS1\n`);
+  writeFileSync(join(w.home, '.gitconfig'), `[user]\n\tname = ${AUTHOR.name}\n\temail = ${AUTHOR.email}\n`);
 }
 
 // configure writes Workbench's config, its machine keys as examples/profile/config-additions.json
@@ -324,14 +326,47 @@ const review = (w, srv) => api(srv, 'GET', '/api/reviews?' + new URLSearchParams
 // the session's answer (revise), and leaves round 2's first drafts.
 async function rounds(w, srv, spots) {
   const plan = JSON.parse(readFileSync(join(here, 'comments.json'), 'utf8'));
-  for (const c of plan.round1.comments) await comment(w, srv, spots, c);
+  const made = [];
+  for (const c of plan.round1.comments) made.push([await comment(w, srv, spots, c), c.did]);
   const sent = await api(srv, 'POST', '/api/reviews/submit', { workspace: w.space, verdict: 'changes', summary: plan.round1.summary, cols: 160, rows: 48 });
   if (!sent.ok || !sent.delivered || sent.delivered === 'none') throw new Error(`round 1 did not reach the ticket session: ${JSON.stringify(sent)}`);
   revise(w);
+  // the agent records what came of round 1: an entry a comment, each led by the comment's id
+  const outcome = `## Round 1\n\n${made.filter(([, did]) => did).map(([m, did]) => `- ${m.id} ${did}`).join('\n')}\n`;
+  await api(srv, 'POST', '/api/reviews/rounds/outcome', { workspace: w.space, round: 1, outcome });
   const after = await review(w, srv);
   const outdated = after.comments.filter(c => c.status === 'outdated').length;
   if (outdated !== 3) throw new Error(`round 1 left ${outdated} comments outdated, not 3: ${JSON.stringify(after.comments.map(c => [c.status, c.body]))}`);
+  const answered = after.comments.filter(c => c.resolution && c.resolution.did && c.resolution.round === 1).length;
+  if (answered !== made.length) throw new Error(`round 1's outcome answered ${answered} comments, not ${made.length}`);
   for (const c of plan.round2) await comment(w, srv, spots, c);
+}
+
+// STACK is PROJ-14's stack, as Break Up Changes makes one: its space's change, a commit per repo of
+// repos/<repo>/stack, broken up into a group per repo, stacked.
+const STACK = { key: 'PROJ-14', pieces: [
+  { repo: 'api', title: 'Tax per line in the API', slug: 'tax-api' },
+  { repo: 'web', title: 'Tax column on the invoice', slug: 'tax-column' },
+] };
+
+// stack gives PROJ-14 of the board its space, a worktree of each repo on me/PROJ-14 with the change
+// committed, its ledger entry's time kept as board.json has it, then breaks the space up through
+// Break Up Changes' own route (POST /api/stacks/breakup) into PROJ-14-stack/G1 and G2.
+async function stack(w, srv) {
+  const { key, pieces } = STACK, space = join(w.spaces, key), entry = join(w.tickets, key + '.json');
+  const was = JSON.parse(readFileSync(entry, 'utf8'));
+  tix(w, 'space', key, ...pieces.map(p => p.repo));
+  writeFileSync(entry, JSON.stringify({ ...JSON.parse(readFileSync(entry, 'utf8')), updated: was.updated }, null, 2) + '\n');
+  for (const { repo } of pieces) {
+    cpSync(join(here, 'repos', repo, 'stack'), join(space, repo), { recursive: true });
+    git(w, join(space, repo), 'add', '-A');
+    git(w, join(space, repo), 'commit', '-q', '-m', `${key}: ${was.title}`);
+  }
+  const changes = await api(srv, 'GET', '/api/stacks/breakup?' + new URLSearchParams({ ws: space }));
+  const body = { ws: space, mode: 'stacked', pieces: pieces.map(p => ({ title: p.title, slug: p.slug, files: changes.files.filter(f => f.repo === p.repo).map(f => f.path) })) };
+  const made = await api(srv, 'POST', '/api/stacks/breakup', body);
+  const got = made.groups.map(g => [g.id, g.branch]), want = pieces.map((p, i) => [`G${i + 1}`, `me/${key}-${p.slug}`]);
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${key}'s stack is ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
 }
 
 // remote makes the answers remote.json's made-up Jira issue and pull requests give, as Workbench's
@@ -759,10 +794,10 @@ async function shots(w, o, srv) {
     for (const c of later) if (!left.includes(c.body)) await comment(w, srv, {}, c);
     await page.eval(`document.querySelector('#toolstrip [data-view="changes"]').click()`);
     await page.eval(`CB.rp.show('artifacts')`);
-    await page.waitFor(`[...document.querySelectorAll('#rpArtifacts button')].some(b => /^Submit Review/.test(b.textContent))`, 'the Artifacts tab');
+    await page.waitFor(`!!document.querySelector('#rpArtifacts') && !!CB.reviewMode`, 'the Artifacts tab');
     await page.eval(`CB.reviews && CB.reviews.load(${JSON.stringify(w.space)}, { maxAge: 0 })`);
     await sleep(1500);
-    await page.eval(`[...document.querySelectorAll('#rpArtifacts button')].find(b => /^Submit Review/.test(b.textContent)).click()`);
+    await page.eval(`(CB.reviewMode.submit(${JSON.stringify(w.space)}), true)`);
     await page.waitFor(`!!document.querySelector('.modal.rv-submit .rs-k[data-k="code"] input')`, 'the Submit Review dialog');
     await page.eval(`document.querySelector('.modal.rv-submit .rs-k[data-k="code"] input').click()`);
     await page.eval(`(() => { const s = document.querySelector('.modal.rv-submit .rs-summary'); s.focus(); return true; })()`);
@@ -777,7 +812,7 @@ async function shots(w, o, srv) {
 
     const snap = async (file, clip) => { await sleep(600); await checkShown(page, w, clip, file); await page.shot(join(out, file), clip); taken.push([file, clip]); };
     await page.eval(`CB.rp.show('rounds')`);
-    await page.waitFor(`document.querySelectorAll('#rpRounds .rd-card').length > 0`, 'the Rounds tab');
+    await page.waitFor(`document.querySelectorAll('#rpRounds .rd-rb').length > 0`, 'the Rounds tab');
     await snap('rounds.png', WHOLE);
 
     await page.eval(`CB.palette.open({ query: 'export' })`);
@@ -884,9 +919,6 @@ async function shots(w, o, srv) {
     await page.eval(`CB.dash.show(); CB.dash.setView('board')`);
     await page.waitFor(`document.querySelectorAll('article.bcard').length >= 11`, 'the Board');
     await snap('board.png', await below(page, 'body', '.lane'));
-    await page.eval(`CB.dash.setView('today')`);
-    await sleep(1500);
-    await snap('today.png', await below(page, 'body', '.td-page > *'));
     await page.eval(`CB.dash.setView('board'); CB.dash.details('${KEY}')`);
     await page.waitFor(`!!document.querySelector('aside.dd:not(.hidden)') && document.querySelector('aside.dd').textContent.includes('${TITLE}')`, 'the ticket\'s details');
     await page.eval(`[...document.querySelectorAll('aside.dd button, aside.dd [role="tab"]')].find(b => b.textContent.trim().startsWith('Hand-off')).click()`);
@@ -929,7 +961,10 @@ async function buildWorld(w, o) {
   let spots;
   try { spots = await captures(w, chrome); } finally { await chrome.close(); }
   const srv = await serve(w, o);
-  try { await rounds(w, srv, spots); } finally { await srv.stop(); }
+  try {
+    await rounds(w, srv, spots);
+    await stack(w, srv);
+  } finally { await srv.stop(); }
   console.log(`demo: the world of ${KEY} is in ${w.dir}`);
 }
 

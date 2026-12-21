@@ -1,16 +1,20 @@
 'use strict';
-// changes.js: the left tool strip's views (#viewProject, #viewChanges) and the Changes view, the
-// workspace's changed files grouped by repo like IntelliJ's Commit window, with the review loop on
-// top: the review bar (the round, the open comments, the rounds queued with Send Now, and Submit
-// Review…, which hands the review, or a part of it, to the workspace's agent through POST
-// /api/reviews/submit: in a ticket's workspace any mix of the comments on the plan, on code, on
-// captures and on the QA reports and the hand-off, each kind one the reviewer can leave out), each
-// repo's drafts, review progress and Submit…, each file's comment count and, unfolded, its comments
-// (review.js's CB.reviews), and the Comments chip, which shows the files with comments alone, a
-// click on one opening it at its first comment. CB.reviewMode starts reviewing a workspace, and opens Submit Review… and
-// Send Now for the review bars of the Plan tab and the Artifacts tab. In a review space, others' PRs
-// a worktree each, the bar's button is Submit to GitHub…, which posts the drafts picked as one GitHub
-// review per PR (POST /api/reviews/github) instead of sending a round to an agent.
+// changes.js: the left tool strip's views (#viewProject, #viewChanges) and the Changes pane, on the
+// shared pane anatomy (paneutil.js, pane.js, pane.css; its own rules in changespane.css, its pure
+// parts in changesutil.js): the pane head names the branch against its base (its menu picks the
+// base, or a diff of two review rounds) with the review's progress and its bar; the tabs All | Not
+// committed; the filter chips Every file | To review | Commented beside the change arrows (a workspace
+// behind origin/main is the top bar's Pull, not a notice here); then the changed files under a label per repo,
+// each one row: the glyph of its review, its status letter, its name, its comments' count and its
+// size. The pane is a list (D44): a click, Enter or O opens a row's diff in the editor's preview tab
+// (a double click takes the keyboard there), J / K move with the diff following, Space ticks reviewed, Esc goes back
+// to the editor; a right click is the row's menu. Docked bottom the repos are columns, maximized the
+// list is a table, and opening a diff from there puts the pane back in its slot. Refresh and the pane's other
+// actions are in its slot head's ⋯ (dock.js). The review's round is sent from the workspace
+// header, not from here: CB.reviewMode starts reviewing a workspace, and opens Submit Review… (POST
+// /api/reviews/submit) and Send Now for the header and the other panes. In a review space, others'
+// PRs a worktree each, the publish page (reviewflow.js) is the one way the drafts post, as one
+// GitHub review per PR (POST /api/reviews/github).
 
 (() => {
   const VIEWS = ['project', 'changes'];
@@ -18,14 +22,7 @@
   const R = reviewutil;
   const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
   const START_WAIT = 15000; // ms reviewMode.start waits for a workspace's changes to load
-  const ICON_REFRESH = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M13 8a5 5 0 11-1.5-3.6M13 2.8v2.6h-2.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const ICON_EXPAND = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4.5 6L8 2.5 11.5 6M4.5 10L8 13.5l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const ICON_COLLAPSE = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M5 2.5L8 5.5l3-3M5 13.5L8 10.5l3 3M3 8h10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const ICON_MORE = '<svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="3.5" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="12.5" r="1.2" fill="currentColor"/></svg>';
-  const ICON_BRANCH = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="4.5" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 5.8V9a3 3 0 003 3h2.2M11.5 10.2V7a3 3 0 00-3-3H6.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
-  const ICON_REPO = '<svg class="ic" viewBox="0 0 16 16"><path d="M1.5 3.5h4.3l1.5 1.5h7.2v8.5h-13z" fill="none" stroke="#AFB1B3" stroke-width="1.1" stroke-linejoin="round"/><circle cx="11.3" cy="10.3" r="2.3" fill="#E0834F"/></svg>';
-  const ICON_CMT = '<svg viewBox="0 0 14 12" width="12" height="11"><path d="M1.5 1h11a.5.5 0 01.5.5v6.5a.5.5 0 01-.5.5H6L3.5 11V8.5h-2A.5.5 0 011 8V1.5a.5.5 0 01.5-.5z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
-  const ICON_PULL = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.5v7M5 6.8L8 9.8l3-3M3.5 13h9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICON_BRANCH = '<svg class="cvp-bi" viewBox="0 0 16 16" width="14" height="14"><circle cx="4.5" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 5.8V9a3 3 0 003 3h2.2M11.5 10.2V7a3 3 0 00-3-3H6.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
   const LAG_EVERY = 60000;   // ms between two reads of how far a workspace's repos are behind origin/main, for the badge
   const QUEUED_EVERY = 5000; // the same while its pull is queued, until it leaves the queue
 
@@ -40,27 +37,44 @@
   let lagTimer = 0;              // reads the shown workspace's status again while its pull is queued
   const collapsedBy = new Map(); // pid → keys of collapsed headers
   const allBase = new Map();     // pid → the base All returns to from Uncommitted
-  const unfoldedBy = new Map();  // pid → keys of the file rows whose comments show under them
-  const commentsOnlyBy = new Map(); // pid → whether the Comments chip shows the files with comments alone
+  const chipBy = new Map();      // pid → the filter chip picked: all, review or commented
+  const tabCounts = new Map();   // pid → {all, local}: the files each tab lists, as last read
+  const TAB_COUNT_EVERY = 30000; // ms before the tab not shown counts its files again
+  const PAINT_MS = 100; // ms the other tab's count waits for a paint at most
+  let noteArgs = [null, null, null]; // what the notices were last drawn from: the diff of rounds, its files, the list's state
+  let inEditor = '';             // the path of the file the editor's review tab shows, '' when it shows none
   let filtering = false;         // the list as last drawn shows the files with comments alone
 
   const side = $('#sidebar'), split = $('#splitSide'), pv = $('#viewProject'), cv = $('#viewChanges');
-  cv.innerHTML = `<div class="panel-head cv-head">
-      <span class="cv-title">Changes</span>
-      <span class="cv-seg"><button data-scope="all" title="Changes against the base branch">All</button><button data-scope="local" title="Uncommitted changes only, against HEAD">Uncommitted</button></span>
-      <span class="spacer"></span>
-      <div class="panel-actions">
-        <button class="icon-btn" data-act="refresh" title="Refresh">${ICON_REFRESH}</button>
-        <button class="icon-btn" data-act="expand" title="Expand All">${ICON_EXPAND}</button>
-        <button class="icon-btn" data-act="collapse" title="Collapse All">${ICON_COLLAPSE}</button>
-        <button class="icon-btn cv-more" data-act="more" data-menu title="More Actions">${ICON_MORE}</button>
+  const P = paneutil, U = changesutil;
+  // The pane on the shared anatomy (pane.css): in the left slot the head row names it once, beside
+  // the slot's ⋯, maximize and hide; then the pane head, one row of the tabs and the toolbar (its
+  // chips drawn anew, folding into the Filter menu where the row is short; .cv-bar the home of the
+  // change arrows, wsheader.js), the progress as a line, the notices and the list. Docked bottom
+  // (short) the head and that row are one line (changespane.css).
+  cv.innerHTML = `<div class="panel-head cv-head"><span class="cv-title">Changes</span><span class="spacer"></span></div>
+    <div class="tp pa cvp" id="cvPane">
+      <div class="cvp-hd">
+        <div class="cvp-top"></div>
+        <div class="cvp-row"><div class="cvp-tabs"></div><div class="pa-bar cvp-bar"><span class="tp-sp"></span><span class="cv-bar"></span></div></div>
       </div>
-    </div>
-    <div class="cv-rd hidden"></div>
-    <div class="cv-rv hidden"><span class="cv-rv-text"></span><button class="tbtn hidden" data-act="sendnow">Send Now</button><button class="tbtn" data-act="submit" title="Hand the review to the workspace's agent: request changes, or approve">Submit Review… <span class="n hidden"></span></button></div>
-    <div class="cv-bar"><button class="cv-base" data-act="base" data-menu title="Branch to compare with">${ICON_BRANCH}<span class="cv-branchname"></span><span class="cv-dim">vs</span><span class="cv-basename"></span><span class="chev-d"></span></button><button class="cv-pull hidden" data-act="pull" aria-haspopup="dialog">${ICON_PULL}<span class="cv-pull-label">Pull in latest main</span><span class="cv-pull-n hidden"></span></button><button class="cv-chip hidden" data-act="comments" aria-pressed="false">${ICON_CMT}<span class="cv-chip-text"></span></button><span class="cv-sum"></span></div>
-    <div class="cv-list" id="cvList" tabindex="0"></div>`;
-  const list = $('#cvList'), rvBar = $('.cv-rv', cv), rdBar = $('.cv-rd', cv);
+      <div class="pa-body"><div class="pa-scale">
+        <div class="pa-vis cvp-vis"></div>
+        <div class="pa-list cvp-lcol">
+          <div class="cvp-notes"></div>
+          <div class="tp-body cv-list" id="cvList" tabindex="-1"></div>
+        </div>
+      </div></div>
+      <div class="cvp-foot"></div>
+    </div>`;
+  const list = $('#cvList'), paneEl = $('#cvPane'), topEl = $('.cvp-top', cv), barEl = $('.cvp-bar', cv), notesEl = $('.cvp-notes', cv);
+  const visEl = $('.cvp-vis', cv), tabsEl = $('.cvp-tabs', cv), footEl = $('.cvp-foot', cv);
+  // pa-scale (D43) and D44: the pane is a list at every tier, its detail the diff viewer in the editor.
+  // Its tier, from its own size, only gives the list more room: short (docked bottom) a column per
+  // repo, wide (maximized) a table with the size of each change, its comments and its review.
+  const scaler = CB.pane.scale(paneEl, () => Promise.resolve().then(() => render()));
+  if (CB.pane.counts) CB.pane.counts(paneEl);
+  const tierNow = () => scaler.tier();
 
   // ---- a diff of two rounds (roundsutil): the review's rounds kept a snapshot of the code each; the
   // picker shows what changed from one round (or the base) to another (or now) in the list, as files
@@ -68,6 +82,7 @@
   // picked are kept by workspace, also across a reload; the files are read as they are picked, those
   // up to now again as the changes are.
   const RU = roundsutil;
+  const LEFTOVER_WAIT = 600;   // ms a leftover diff tab of an empty diff of rounds gets to settle before it closes
   const ROUND_FRESH = 15000;   // ms the files changed up to now show without asking again
   const picked = new Map();    // workspace → {from, to}, or null for the working changes
   const roundReads = new Map(); // `${workspace}#${from}-${to}` → {data, err, at, ask}
@@ -105,21 +120,41 @@
     const r = roundRead(ws, s2);
     if (r.ask) return r.ask;
     if (!force && r.at && !r.err && (s2.to || Date.now() - r.at < ROUND_FRESH)) return Promise.resolve(r.data);
-    const q = new URLSearchParams({ workspace: ws, from: s2.from ? String(s2.from) : 'base', to: s2.to ? String(s2.to) : 'now' });
-    r.ask = fetch('/api/reviews/rounds/changes?' + q).then(async res => {
-      if (res.status === 401) { location.href = '/login.html' + location.hash; return; }
-      const text = await res.text();
-      let j = null;
-      try { j = JSON.parse(text); } catch { /* a plain message */ }
-      if (res.ok && j) { r.data = j; r.err = ''; } else r.err = (j && j.error) || text.trim() || res.statusText;
-    }, err => { r.err = err.message || String(err); }).then(() => {
+    r.ask = CB.reviews.roundChanges(ws, s2.from || 'base', s2.to || 'now').then(res => {
+      if (res.status === 401) return;
+      if (res.ok && res.json) { r.data = res.json; r.err = ''; } else r.err = (res.json && res.json.error) || res.text;
+    }).then(() => {
       r.at = Date.now();
       r.ask = null;
       if (curWs() === ws) render();
+      closeLeftover(ws, s2, r);
       CB.emit('round-files', { workspace: ws });
       return r.data;
     });
     return r.ask;
+  }
+
+  // closeLeftover closes the preview diff tabs of a workspace once the diff of rounds picked turns
+  // out to have changed no file (a3-49): the tab left from the scope before would only say its two
+  // sides are identical. A tab the user kept, or one with edits, stays.
+  function closeLeftover(ws, s2, r) {
+    const now = roundSel(ws);
+    if (r.err || !r.data || !now || now.from !== s2.from || now.to !== s2.to || RU.changesTotals(r.data).files || !CB.groups || !CB.groups.list) return;
+    // the tab reloads for the new scope as this lands: it closes once its diff settled, not under it
+    let done = false;
+    const close = () => {
+      if (done) return;
+      done = true;
+      off();
+      const still = roundSel(ws);
+      if (!still || still.from !== s2.from || still.to !== s2.to) return;
+      for (const g of CB.groups.list()) {
+        const keys = g.tabs.filter(t => t.kind === 'review' && t.preview && !t.dirty && (t.path === ws || t.path.startsWith(ws + '/'))).map(t => t.key);
+        if (keys.length) CB.groups.closeTabs(g.id, keys, { confirm: false, focus: false });
+      }
+    };
+    const off = CB.on('review-diff', () => setTimeout(close, 0));
+    setTimeout(close, LEFTOVER_WAIT);
   }
 
   // roundShown is the diff of rounds the list shows: {ws, sel, read}, or null for the working changes.
@@ -138,82 +173,75 @@
     return r && r.data && !r.data.none ? RU.asChanges(r.data, ws) : null;
   }
 
-  // renderRoundBar shows the picker while the review has rounds with snapshots: what the list shows
-  // (the working changes, a round, or now) and, for a round, what it is compared with.
-  function renderRoundBar() {
-    const ws = curWs(), st = ws && !reviewSpace(ws) ? CB.reviews.state(ws) : null, items = st ? RU.toItems(st) : [];
-    rdBar.classList.toggle('hidden', !items.length);
-    const s2 = items.length ? roundSel(ws) : null;
-    cv.classList.toggle('cv-rdmode', !!s2);
-    if (!items.length) return;
-    const html = `<span class="cv-rd-lbl">Showing</span><button class="cv-rd-btn${s2 ? ' on' : ''}" data-act="rdto" data-menu title="Pick a review round to see what changed in it">${esc(s2 ? RU.sideName(s2.to, 'to') : 'Working changes')}<span class="chev-d"></span></button>`
-      + (s2 ? `<span class="cv-dim">vs</span><button class="cv-rd-btn" data-act="rdfrom" data-menu title="Pick what the round is compared with">${esc(RU.sideName(s2.from, 'from'))}<span class="chev-d"></span></button>`
-        + '<span class="spacer"></span><button class="tbtn cv-rd-back" data-act="rdclear" title="Back to the working changes">Working changes</button>' : '');
-    if (rdBar._html !== html) { rdBar._html = html; rdBar.innerHTML = html; }
-  }
-
-  // openRoundMenu picks the newer side (which 'to': the working changes, now or a round) or the older
-  // one ('from': an earlier round or the base).
-  function openRoundMenu(anchor, which) {
-    const ws = curWs(), st = ws ? CB.reviews.state(ws) : null, s2 = roundSel(ws);
-    if (!st) return;
+  // roundItems are the head menu's items of the diff of rounds: the newer side (the working changes,
+  // now or a round) and, with a round picked, the older one it is compared with (a round or the base).
+  function roundItems() {
+    const ws = curWs(), st = ws && !reviewSpace(ws) ? CB.reviews.state(ws) : null, to = st ? RU.toItems(st) : [], s2 = to.length ? roundSel(ws) : null;
+    if (!to.length) return [];
     const item = (label, sub, on, action) => ({ html: `<span class="mcheck">${on ? '✓' : ''}</span><span>${esc(label)}</span>${sub ? `<span class="msub">${esc(sub)}</span>` : ''}`, action });
-    const items = which === 'to'
-      ? [item('Working changes', `against ${(S.changes && S.changes.base) || 'the base'}`, !s2, () => setRound(ws, null)), 'sep',
-        ...RU.toItems(st).map(i => item(i.label, i.sub, !!s2 && s2.to === i.to, () => setRound(ws, { to: i.to, from: RU.defaultFrom(st, i.to) })))]
-      : RU.fromItems(st, s2 ? s2.to : 0).map(i => item(i.label, '', !!s2 && s2.from === i.from, () => setRound(ws, { to: s2.to, from: i.from })));
-    showMenu(anchor, items);
+    return ['sep', item('Working changes', `against ${(S.changes && S.changes.base) || 'the base'}`, !s2, () => setRound(ws, null)),
+      ...to.map(i => item(i.label, i.sub, !!s2 && s2.to === i.to, () => setRound(ws, { to: i.to, from: RU.defaultFrom(st, i.to) }))),
+      ...(s2 ? ['sep', ...RU.fromItems(st, s2.to).map(i => item(`Against ${i.label}`, '', s2.from === i.from, () => setRound(ws, { to: s2.to, from: i.from })))] : [])];
   }
-
-  rdBar.addEventListener('click', e => {
-    const b = e.target.closest('button[data-act]');
-    if (!b) return;
-    if (b.dataset.act === 'rdto') openRoundMenu(b, 'to');
-    else if (b.dataset.act === 'rdfrom') openRoundMenu(b, 'from');
-    else if (b.dataset.act === 'rdclear') setRound(curWs(), null);
-  });
 
   // CB.roundView is the diff of rounds picked, for the review tab and the Rounds tab: get(ws) the
   // rounds picked there ({from, to}, null for the working changes), set(ws, sel) picks them, and
   // changes(ws) their files as GET /api/changes answers (null while not read), and
   // show(ws, sel) shows the Changes view on that diff.
   CB.roundView = { get: roundSel, set: setRound, changes: roundChanges, load: (ws, s2) => loadRound(ws, s2),
-    show: (ws, s2) => { if (view !== 'changes') showView('changes'); setRound(ws, s2); } };
+    show: (ws, s2) => { if (!changesOn()) showView('changes'); setRound(ws, s2); } };
 
   // ---- views
 
-  // showView shows a sidebar view ('' hides the sidebar), optionally focusing it.
+  // focusList gives the keyboard to the list: its picked row, else its first.
+  function focusList() {
+    const el = (sel && rowEl(sel) && rowEl(sel).querySelector('.tp-cr')) || list.querySelector('.pa-row .tp-cr') || list;
+    el.focus({ preventScroll: true });
+  }
+
+  // Each view docks on its own (dock.js): at home in the sidebar, which shows one of them at a time
+  // (view), or away in a slot of its own choosing, where it shows whenever that slot shows it.
+  const viewEl = v => (v === 'project' ? pv : cv);
+  const home = v => viewEl(v).parentElement === side;
+  const viewOn = v => (home(v) ? view === v : !viewEl(v).closest('.hidden'));
+  const changesOn = () => viewOn('changes');
+  const focusView = v => { if (v === 'project') $('#tree').focus(); else focusList(); };
+  const slots = () => (CB.rp && CB.rp.slots) || null;
+
+  // showView shows a sidebar view ('' hides the sidebar), optionally focusing it; a view docked away
+  // shows in its slot.
   function showView(v, { focus = false } = {}) {
+    if (v && !home(v)) {
+      if (slots()) slots().show(slots().slotOf(v), v, 'api');
+      if (focus && viewOn(v)) focusView(v);
+      return;
+    }
     view = v;
     store.set('leftTool', v);
     CB.emit('sideview', { view: v });
     side.classList.toggle('hidden', !v);
     split.classList.toggle('hidden', !v);
-    pv.classList.toggle('hidden', v !== 'project');
-    cv.classList.toggle('hidden', v !== 'changes');
+    for (const x of VIEWS) if (home(x)) viewEl(x).classList.toggle('hidden', v !== x);
     for (const b of document.querySelectorAll('#toolstrip [data-view]')) b.classList.toggle('active', b.dataset.view === v);
-    if (v === 'changes') { render(); refresh(); }
-    if (focus && v) (v === 'project' ? $('#tree') : list).focus();
+    if (v === 'changes') { render(); refresh({ fresh: false }); }
+    if (focus && v) focusView(v);
   }
 
   // toggleView is Alt+1 and Alt+0, as in IntelliJ: show and focus the view, or hide it when it has
-  // the focus already.
+  // the focus already (a view docked away: its slot).
   function toggleView(v) {
-    if (view === v && (v === 'project' ? pv : cv).contains(document.activeElement)) { showView(''); focusEditor(); }
-    else showView(v, { focus: true });
+    if (!viewOn(v) || !viewEl(v).contains(document.activeElement)) { showView(v, { focus: true }); return; }
+    if (home(v)) showView(''); else if (slots()) slots().hide(slots().slotOf(v));
+    focusEditor();
   }
+  // docked away, the Changes view reads its changes as its slot shows it
+  CB.rpTabs.changes = { show: () => { render(); refresh({ fresh: false }); } };
 
   // ---- the Changes list
 
   const collapsed = () => {
     let set = collapsedBy.get(S.pid);
     if (!set) collapsedBy.set(S.pid, set = new Set());
-    return set;
-  };
-
-  const unfolded = () => {
-    let set = unfoldedBy.get(S.pid);
-    if (!set) unfoldedBy.set(S.pid, set = new Set());
     return set;
   };
 
@@ -252,114 +280,37 @@
   // hasComments reports whether a changed file has comments the list counts (fileComments').
   const hasComments = (found, f) => found.byFile.has(f.rel) || found.github.has(f.path);
 
-  // withComments gives each file row its comments (found, fileComments' or roundComments'): their
-  // count, of drafts and outdated ones, its GitHub threads' and the first of either, which the
-  // Comments filter opens it at; and puts the rows of the review comments of the files unfolded
-  // under them.
-  function withComments(base, found) {
-    if (!found.byFile.size && !found.github.size) return base;
-    const out = [], open = unfolded(), round = found.round;
-    for (const r of base) {
-      const mine = r.kind === 'file' ? found.byFile.get(r.file.rel) : null, gh = r.kind === 'file' ? found.github.get(r.file.path) : null;
-      if (!mine && !gh) { out.push(r); continue; }
-      const row = {
-        ...r, comments: mine ? mine.length : 0, github: gh ? gh.length : 0, round, open: !!mine && open.has(r.key),
-        drafts: mine && !round ? mine.filter(c => c.status === 'draft').length : 0, outdated: mine && !round ? mine.filter(c => c.status === 'outdated').length : 0,
-        first: mine ? { id: mine[0].id } : { github: gh[0] },
-      };
-      out.push(row);
-      if (row.open) for (const c of mine) out.push({ kind: 'comment', key: 'c:' + c.id, depth: r.depth + 1, comment: c, file: r.file, parent: r.key, round });
+  // chipOf is the filter chip picked in the project shown (all, review, commented), as it was left
+  // there, also across a reload (`changesChip.<project>`; the Comments chip of before: commentsOnly).
+  function chipOf() {
+    if (!S.pid) return 'all';
+    if (!chipBy.has(S.pid)) {
+      const kept = store.get('changesChip.' + S.pid, store.get('commentsOnly.' + S.pid, false) ? 'commented' : 'all');
+      chipBy.set(S.pid, U.CHIPS.includes(kept) ? kept : 'all');
     }
-    return out;
+    return chipBy.get(S.pid);
   }
 
-  // commentsOnly reports whether the Comments chip is on in the project shown, as it was left there,
-  // also across a reload (`commentsOnly.<project>`).
-  function commentsOnly() {
-    if (!S.pid) return false;
-    if (!commentsOnlyBy.has(S.pid)) commentsOnlyBy.set(S.pid, !!store.get('commentsOnly.' + S.pid, false));
-    return commentsOnlyBy.get(S.pid);
-  }
-
-  // setCommentsOnly shows the files with comments alone (on), or every file again.
-  function setCommentsOnly(on) {
-    if (!S.pid || commentsOnly() === on) return;
-    commentsOnlyBy.set(S.pid, on);
-    store.set('commentsOnly.' + S.pid, on);
+  // setChip picks a filter chip. To review also has the change arrows step through the changes not
+  // reviewed yet (app.js's filter), and leaving it gives them every change again.
+  function setChip(id) {
+    const chip = U.CHIPS.includes(id) ? id : 'all';
+    if (!S.pid || chipOf() === chip) return;
+    const was = chipOf();
+    chipBy.set(S.pid, chip);
+    store.set('changesChip.' + S.pid, chip);
+    if (typeof setChangeFilter === 'function') {
+      if (chip === 'review' && S.chgFilter !== 'pending') setChangeFilter('pending');
+      else if (was === 'review' && S.chgFilter === 'pending') setChangeFilter('all');
+    }
     list.scrollTop = 0;
     render();
-  }
-
-  // renderChip shows the Comments chip while some changed file has comments (files, of found:
-  // fileComments' or roundComments'), pressed while it filters the list.
-  function renderChip(files, found) {
-    const chip = $('.cv-chip', cv), c = wbutil.commentsChip(files, { on: filtering, round: found.round, github: found.github.size > 0 });
-    chip.classList.toggle('hidden', c.hidden);
-    chip.classList.toggle('on', filtering);
-    chip.setAttribute('aria-pressed', String(filtering));
-    chip.title = c.title;
-    $('.cv-chip-text', chip).textContent = c.text;
-  }
-
-  // toggleComments unfolds or folds a file row's comments; a comment selected goes up to its file.
-  function toggleComments(key) {
-    const set = unfolded();
-    if (set.has(key)) {
-      set.delete(key);
-      if (rows.some(r => r.key === sel && r.parent === key)) sel = key;
-    } else set.add(key);
-    render();
-  }
-
-  // renderReviewBar shows the review's round, its open comments (those on captures and documents too,
-  // which its tooltip names by kind; a click on them opens the Rounds tab, rounds.js), the rounds queued to reach the agent with Send Now (its title
-  // the answer that hands the round to a session waiting at its gate), and Submit Review…, badged with
-  // the new comments of every kind, where the server has the review routes: the parts the Plan tab's
-  // and the Artifacts tab's bars draw too (CB.docComments.bar).
-  function renderReviewBar() {
-    renderRoundBar();
-    const on = !!(CB.reviews && CB.reviews.available() && S.pid);
-    rvBar.classList.toggle('hidden', !on);
-    if (!on) return;
-    const space = reviewSpace(CB.reviews.workspace()), label = $('[data-act="submit"]', rvBar).firstChild;
-    label.nodeValue = space ? 'Submit to GitHub… ' : 'Submit Review… ';
-    if (space) { renderGitHubBar(space); return; }
-    const st = CB.reviews.state(), text = $('.cv-rv-text', rvBar), queued = st ? R.queuedRounds(st) : [];
-    const next = st && (queued.length ? { n: Math.max(1, st.round || 1), again: false } : R.nextRound(st)), n = st ? R.commentCounts(st.comments) : null;
-    text.textContent = st ? R.barText(next.n, n, next.again, queued.map(r => r.n)) : 'Review';
-    const rounds = !!(CB.rounds && CB.rounds.offered());
-    text.title = st ? [R.roundsTip(st, repoLabel), R.kindsText(n), rounds ? 'Click to see every round, its comments and what changed after it' : ''].filter(Boolean).join('\n') : '';
-    text.classList.toggle('rd-opens', rounds);
-    const send = $('[data-act="sendnow"]', rvBar), key = (st && st.key) || '';
-    send.classList.toggle('hidden', !queued.length);
-    send.title = queued.length ? R.sendNowTitle(st, key, CB.docComments ? CB.docComments.waiting(CB.reviews.workspace()) : '') : '';
-    const submit = $('[data-act="submit"]', rvBar), sb = R.submitButton(st, key), badge = $('.n', submit);
-    submit.classList.toggle('primary', sb.primary);
-    submit.title = sb.title;
-    badge.textContent = sb.badge ? sb.badge.toLocaleString() : '';
-    badge.classList.toggle('hidden', !sb.badge);
   }
 
   // reviewSpace is a review space's mark (CB.ws.askSpace) where the workspace at path is one, else null.
   function reviewSpace(path) {
     const mark = path && CB.ws && typeof CB.ws.askSpace === 'function' ? CB.ws.askSpace(path) : null;
     return mark && mark.kind === 'review' ? mark : null;
-  }
-
-  // renderGitHubBar is the review bar of a review space: its drafts and those posted, and Submit to
-  // GitHub… (reviewutil.githubButton), with no rounds to send.
-  function renderGitHubBar(space) {
-    const st = CB.reviews.state(), text = $('.cv-rv-text', rvBar), b = R.githubButton(st, space.prs);
-    const posted = st ? st.comments.filter(c => c && c.github).length : 0;
-    text.textContent = `${b.badge ? plural(b.badge, 'draft') : 'No drafts'}${posted ? ` · ${posted.toLocaleString()} on GitHub` : ''}`;
-    text.title = 'Your comments here are drafts of a review on GitHub: Submit to GitHub… posts them, one review per pull request';
-    text.classList.remove('rd-opens');
-    $('[data-act="sendnow"]', rvBar).classList.add('hidden');
-    const submit = $('[data-act="submit"]', rvBar), badge = $('.n', submit);
-    submit.classList.toggle('primary', b.primary);
-    submit.title = b.title;
-    badge.textContent = b.badge ? b.badge.toLocaleString() : '';
-    badge.classList.toggle('hidden', !b.badge);
   }
 
   // repoLabel names a repo of the Changes view: its directory, or for the root the project's name.
@@ -377,8 +328,60 @@
     const r = await RV.sendNow(root, { round });
     const o = R.sendNowOutcome(r.json, r.status, { key: (RV.state(root) || {}).key || '', error: r.error, queued });
     if (o.answer) copyAnswer(o.answer, R.answerCopied(o.rounds, (r.json.conflict && r.json.conflict.name) || `${st.key}'s Claude session`));
-    else toast(o.text, o.ok ? 4000 : 8000);
+    else if (o.ok) await sentToast(root, o, r.json);
+    // a round that stays queued is waiting, not failed: said plainly (Z7-09)
+    else toast(o.text, 8000, { tone: o.queued ? 'info' : 'error' });
     return o;
+  }
+
+  // queuedToast says a round went to the queue, with Send now (off with its reason while the agent
+  // starts) and Undo, which takes it back with its summary (Z7-04).
+  function queuedToast(root, text, round) {
+    const why = R.sendNowWhy(((CB.reviews.state(root) || {}).rounds || []).find(x => x.n === round));
+    CB.toast(text, { tag: 'round-queued', ms: QUEUED_UNDO_MS, actions: [
+      ...(why ? [] : [{ label: 'Send now', run: () => sendNow(root, round) }]),
+      { label: 'Undo', run: () => unqueueRound(root, round) },
+    ] });
+  }
+
+  // keptSummary is the summary of a round taken back off the queue (Edit, Undo), by workspace: the next
+  // Send round dialog starts with it (Z7-02).
+  const keptSummary = new Map();
+  function tookBack(root, n) {
+    const r = (((CB.reviews && CB.reviews.state(root)) || {}).rounds || []).find(x => x && x.n === n);
+    if (r && String(r.summary || '').trim()) keptSummary.set(root, r.summary);
+  }
+
+  // approvedToast says an approval went to the agent and what it does next, with Show agent for its
+  // session's terminal; nothing moves.
+  function approvedToast(o, scope, ticket) {
+    const repos = scope && scope.repo ? 1 : S.changes && Array.isArray(S.changes.repos) ? S.changes.repos.filter(r => r.base).length : 0;
+    const prs = !!ticket && (ticket.repos || []).some(r => r && r.pr && r.pr.url);
+    const show = o.session && CB.term && typeof CB.term.show === 'function' ? [{ label: 'Show agent', run: () => CB.term.show(o.session) }] : [];
+    CB.toast(R.approvedToast(repos, prs), { tone: 'success', ms: 8000, tag: 'approved', actions: show });
+  }
+
+  // wsName names a workspace as the rail does: its ticket key, else its name, else its folder.
+  const wsName = root => { const it = CB.inventory && typeof CB.inventory.get === 'function' ? CB.inventory.get(root) : null; return (it && (it.key || it.name)) || String(root).split('/').pop(); };
+
+  // sentToast says a round went out in plain words (reviewutil.sentToast), counting the comments it
+  // carries from the review read after it; a round only queued offers Undo, which takes it back.
+  async function sentToast(root, o, json, shown = 0) {
+    const RV = CB.reviews, st = await RV.load(root).catch(() => RV.state(root)), round = ((st && st.rounds) || []).find(x => json && x.n === json.round);
+    const t = R.sentToast(o, json, round ? (round.comments || []).length : 0, shown);
+    if (t.undo && typeof toastAction === 'function') toastAction(t.text, 'Undo', () => unqueueRound(root, t.undo), 8000);
+    else if (json && json.delivered === 'started' && o.session && CB.term && typeof CB.term.show === 'function') {
+      CB.toast(`${t.text} · ${R.startedFor(wsName(root))}`, { tone: 'success', ms: 8000, actions: [{ label: 'Show agent', run: () => CB.term.show(o.session) }] });
+    }
+    else toast(t.text, o.ok && !o.warn ? 4000 : 8000);
+  }
+  async function unqueueRound(root, n) {
+    try {
+      const res = await fetch('/api/reviews/rounds/unqueue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace: root, round: n }) });
+      if (!res.ok) throw new Error(res.status === 409 ? 'it already went to the agent' : `the server answered ${res.status}`);
+      toast(`Round ${n} taken back: its comments are drafts again`, 4000);
+    } catch (err) { toast(`Cannot take round ${n} back: ${err.message || err}`, 6000); }
+    CB.reviews.load(root).catch(() => {});
   }
 
   // copyAnswer puts the answer that hands a round to a session waiting at its gate on the clipboard,
@@ -399,151 +402,348 @@
     return hints;
   }
 
-  // renderHead fills the header and the bar: the branch all repos share, the base, and the counts
-  // (deleted files count as changed files, though they have no changes to review).
-  function renderHead() {
-    const c = S.changes;
-    for (const b of cv.querySelectorAll('.cv-seg button')) b.classList.toggle('on', (b.dataset.scope === 'local') === (S.base === 'HEAD'));
-    const base = c && c.base ? c.base : S.base || 'default';
-    $('.cv-basename', cv).textContent = base;
-    $('.cv-branchname', cv).textContent = shared;
-    $('.cv-base', cv).title = shared ? `${shared}, changes against ${base}: pick the branch to compare with` : 'Branch to compare with';
-    const n = c ? c.files.length + (Array.isArray(c.deleted) ? c.deleted.length : 0) : 0, total = S.chgStops.length;
-    const done = n ? S.chgStops.filter(st => S.reviewed.has(st.key)).length : 0;
-    const rd = S.pid ? roundShown() : null, t = rd && rd.read.data && !rd.read.data.none ? RU.changesTotals(rd.read.data) : null;
-    $('.cv-sum', cv).textContent = rd ? (t && t.files ? `${t.files.toLocaleString()} file${t.files === 1 ? '' : 's'} · +${t.adds.toLocaleString()} −${t.dels.toLocaleString()}` : '') : n ? wbutil.changesSummary(n, total, done) : '';
-    cv.classList.toggle('cv-off', !S.pid);
-    renderReviewBar();
-    renderPull();
-  }
-
   // noProjectText says why there is no project, as the workspace tab tells it (its ticket workspace
   // is still being created, its ticket session exited, its directory is gone), or that there is none.
   function noProjectText() {
     const ws = CB.ws && CB.ws.active();
     const t = ws && CB.ws.list().find(x => x.path === ws.path);
-    if (t && t.note) return esc(t.note);
-    if (t && t.state === 'pending') return `Waiting for the workspace of ${esc(t.key || t.name)}`;
-    if (t && t.state === 'gone') return `${esc(t.name)} is no longer a project`;
+    if (t && t.note) return t.note;
+    if (t && t.state === 'pending') return `Waiting for the workspace of ${t.key || t.name}`;
+    if (t && t.state === 'gone') return `${t.name} is no longer a project`;
     return 'No project';
   }
 
   // listed is what the list has to show: the diff of rounds picked (rd, its files rdata) or the
-  // working changes, else a message in their place (msg); the groups of the changed files (all), the
-  // comments counted on them (found) and the groups of the files with comments (commented, files of
-  // them), which the Comments chip filters to.
+  // working changes, else a state in their place (state: none, loading, error or text); the groups of
+  // the changed files (all), the comments counted on them (found) and how many files have some (files).
   function listed() {
     const rd = S.pid ? roundShown() : null, rdata = rd && rd.read.data && !rd.read.data.none ? rd.read.data : null;
-    let msg = '';
-    if (!S.pid) msg = noProjectText();
-    else if (rd) msg = rd.read.err ? esc(`Cannot read ${RU.selText(rd.sel)}: ${rd.read.err}`) : !rd.read.data ? '<span class="spin"></span>Loading the round\'s changes…' : rd.read.data.none ? esc(rd.read.data.none) : '';
-    else if (!S.changes || S.changes.indexing) msg = '<span class="spin"></span>Loading changes…';
-    const all = msg ? [] : wbutil.groupChanges(rdata ? RU.asChanges(rdata, rd.ws) : S.changes, repoHints());
-    const found = rd ? roundComments(rd) : fileComments(), commented = wbutil.onlyFiles(all, f => hasComments(found, f));
-    return { rd, rdata, msg, all, found, commented, files: commented.reduce((n, g) => n + g.count, 0) };
+    let state = null;
+    if (!S.pid) state = { kind: 'none', text: noProjectText() };
+    else if (rd) state = rd.read.err ? { kind: 'error', title: `Cannot read ${RU.selText(rd.sel)}`, why: rd.read.err } : !rd.read.data ? { kind: 'loading' } : rd.read.data.none ? { kind: 'text', text: rd.read.data.none } : null;
+    else if (!S.changes || S.changes.indexing) state = { kind: 'loading' };
+    const all = state ? [] : wbutil.groupChanges(rdata ? RU.asChanges(rdata, rd.ws) : S.changes, repoHints());
+    const found = rd ? roundComments(rd) : fileComments();
+    return { rd, rdata, state, all, found, files: U.countFiles(U.only(all, f => hasComments(found, f))) };
+  }
+
+  // tabCount keeps the files each tab lists in a project: the scope shown from its changes, the
+  // other read once in a while (GET /api/changes against the other base), so both tabs carry a count.
+  function tabCount() {
+    const pid = S.pid, c = S.changes;
+    if (!pid || !c || c.indexing) return tabCounts.get(pid) || {};
+    const t = tabCounts.get(pid) || {}, local = S.base === 'HEAD', other = local ? 'all' : 'local';
+    tabCounts.set(pid, t);
+    t[local ? 'local' : 'all'] = c.files.length + (Array.isArray(c.deleted) ? c.deleted.length : 0);
+    // the other tab's count is asked for after the list is drawn and painted, and not while the list's
+    // own read is out (perf-r19 fix 6): it never competes with the read the switch waits on
+    if (!t.ask && !(t[other + 'At'] && Date.now() - t[other + 'At'] < TAB_COUNT_EVERY)) {
+      t[other + 'At'] = Date.now();
+      // after the next paint: a frame, or PAINT_MS where none comes (a hidden tab, a headless run)
+      t.ask = new Promise(painted => { const late = setTimeout(painted, PAINT_MS); requestAnimationFrame(() => setTimeout(() => { clearTimeout(late); painted(); }, 0)); })
+        .then(() => (changesOut() ? loadChanges({ fresh: false }) : null))
+        .then(() => (S.pid === pid ? api('changes', { project: pid, base: local ? allBase.get(pid) || '' : 'HEAD' }) : null))
+        .then(res => { if (res) t[other] = Array.isArray(res.files) ? res.files.length + (Array.isArray(res.deleted) ? res.deleted.length : 0) : null; }, () => {})
+        .finally(() => { t.ask = null; if (S.pid === pid && changesOn()) render(); });
+    }
+    return t;
+  }
+
+  const setHTML = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
+
+  // renderTop draws the pane head (the branch all repos share against the base, or the diff of rounds
+  // picked, with the menu that picks either; at the right the review's progress, or a round's size),
+  // the progress bar (a segment per change, green once reviewed) and the tabs All | Not committed.
+  // filesPg is the review's progress in files, the pane's one unit (the stops step by change: the tooltip says so)
+  // measureIn measures text in a font (a canvas), for the cuts that keep a name's or a branch's end
+  let inkOf = null;
+  const FIT_TRIES = 5, DIR_MIN = 28, DIR_GAP = 8; // DIR_MIN: a folder narrower than this is a sliver ("…"), not a name
+  const measureIn = font => { inkOf = inkOf || document.createElement('canvas').getContext('2d'); inkOf.font = font; return text => inkOf.measureText(text).width; };
+  const filesPg = () => U.fileProgress(S.chgStops, S.reviewed, tabCount()[S.base === 'HEAD' ? 'local' : 'all'] || 0);
+  function renderTop(rd, rdata) {
+    if (!S.pid) { setHTML(topEl, ''); setHTML(visEl, ''); setHTML(tabsEl, ''); return; }
+    const c = S.changes, base = c && c.base ? c.base : S.base || 'default';
+    const pg = rd ? null : filesPg(), t = rdata ? RU.changesTotals(rdata) : null;
+    const key = rd ? `${RU.sideName(rd.sel.to, 'to')}\u0001${RU.sideName(rd.sel.from, 'from')}` : `${shared || 'Changes'}\u0001${base}`;
+    const right = rd ? (t && t.files ? `${t.files.toLocaleString()} file${t.files === 1 ? '' : 's'} · +${t.adds.toLocaleString()} −${t.dels.toLocaleString()}` : '') : pg.text;
+    const head = P.head({ key, menu: true, act: 'cv-head', tip: rd ? `${RU.selText(rd.sel)}: pick what the list shows` : `${shared ? shared + ', c' : 'C'}hanges against ${base}: pick the branch to compare with, or a review round`,
+      right: right ? `<span class="pa-q cv-sum${rd ? '' : ' cv-rev'}">${esc(right)}</span>` : '' })
+      .replace('<span class="pa-keyt">', `${ICON_BRANCH}<span class="pa-keyt">`).replace(/<span class="pa-keyt">([^\u0001<]*)\u0001([^<]*)<\/span>/, '<span class="pa-keyt cvp-key"><span class="cvp-bn">$1</span> <span class="cvp-vs">vs</span> <span class="cvp-base">$2</span></span>');
+    const meta = pg && pg.total ? `<div class="pa-meta" title="${esc(`${pg.text} · ${plural(pg.changes, 'change')}`)}">${P.seg(U.segs(S.chgStops, S.reviewed))}<span class="cvp-visl">${esc(pg.text)}</span></div>` : '';
+    // a tab's name is its own part, so it gives way before its count, which never shrinks
+    const tabs = rd ? '' : P.tabs(U.tabs(S.base === 'HEAD', tabCount()), { attr: 'data-cv-tab', label: 'Which changes' }).replace(/(<button class="tp-tab"[^>]*>)([^<]+)(<span class="tp-c">)/g, '$1<span class="cvp-tl">$2</span>$3')
+      // too narrow for its name, Uncommitted is its icon and count, its name in its tooltip (Z6-28)
+      .replace(/(data-cv-tab="local"[^>]*><span class="cvp-tl">[^<]*<\/span>)/, `$1<span class="cvp-ti" aria-hidden="true">${P.ic('commit', 12)}</span>`);
+    setHTML(topEl, head);
+    setHTML(visEl, meta);
+    setHTML(tabsEl, tabs);
+    fitBranch();
+  }
+
+  // fitBranch cuts the head's branch to its room keeping the ticket key, its last part
+  // (changesutil.cutBranch), measured in its own font; " vs <base>" is never cut, and the whole
+  // branch stays in the head's tooltip. It runs as the head is drawn and as its width changes.
+  function fitBranch() {
+    const bn = topEl.querySelector('.cvp-bn');
+    if (!bn) return;
+    const whole = bn.dataset.whole || bn.textContent;
+    bn.dataset.whole = whole;
+    if (bn.textContent !== whole) bn.textContent = whole;
+    if (!bn.clientWidth || bn.scrollWidth <= bn.clientWidth) return;
+    const cs = getComputedStyle(bn), ink = measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+    for (let i = 0, room = bn.clientWidth; i < FIT_TRIES; i++) {
+      bn.textContent = U.cutBranch(whole, room, ink);
+      const over = bn.scrollWidth - bn.clientWidth;
+      if (over <= 0) break;
+      room -= over + 1;
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitBranch()).observe(topEl);
+
+  // renderBar draws the toolbar's filter chips (Every file, To review, Commented), which fold into
+  // one Filter menu when the pane is narrow; the change arrows keep their place at its right.
+  function renderBar(all, chip, opts) {
+    barEl.classList.toggle('hidden', !S.pid);
+    const html = P.bar({ chips: U.chips(all, chip, opts), attr: 'data-cv-fc' });
+    if (barEl._html === html) return;
+    barEl._html = html;
+    for (const el of barEl.querySelectorAll(':scope > .pa-fc')) el.remove();
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    // the fold chip's words are their own box: that box cuts them when the row is tight, so the
+    // chip itself hides nothing and keeps its click area (.pa-fc's 24px square)
+    const fold = t.content.querySelector('.pa-fc.pa-fcm'), words = fold && fold.firstChild;
+    if (words && words.nodeType === Node.TEXT_NODE) { const sp = document.createElement('span'); sp.className = 'cvp-fl'; fold.replaceChild(sp, words); sp.appendChild(words); }
+    // the folded chip always leads with its funnel, so cut to its least it is never a bare caret
+    // (Z7-25); with nothing filtered it is its icon alone (Z6-32): the row's room goes to the tabs, and
+    // the words are in its tooltip; a filter picked is said in words after the funnel
+    if (fold) fold.insertAdjacentHTML('afterbegin', P.ic('filter', 13));
+    if (fold && chip === 'all') {
+      fold.classList.add('cvp-fall');
+      fold.title = 'Filter: every file';
+      fold.setAttribute('aria-label', 'Filter: every file');
+    }
+    barEl.prepend(...t.content.querySelectorAll('.pa-fc'));
+    fitFold();
+  }
+
+  // fitFold shows a picked filter's words on the folded chip only whole: cut ("To…"), the chip is its
+  // funnel and caret, the words in its tooltip (Z7-25). The row's width, not the chip's, says when to
+  // look again, so hiding the words never makes room that brings them back.
+  function fitFold() {
+    const fold = barEl.querySelector(':scope > .pa-fc.pa-fcm'), fl = fold && fold.querySelector('.cvp-fl');
+    if (!fl || fold.classList.contains('cvp-fall')) return;
+    fold.classList.remove('cvp-cut');
+    const cut = fl.getClientRects().length > 0 && fl.scrollWidth > fl.clientWidth + 1;
+    fold.classList.toggle('cvp-cut', cut);
+    if (cut) fold.setAttribute('aria-label', `Filter: ${fl.textContent.trim()}`); else fold.removeAttribute('aria-label');
+    fold.title = cut ? `Filter: ${fl.textContent.trim()}` : 'Filter';
+  }
+  // the row's width and the pane's tier (narrow, the row stops wrapping) both lay the chip out
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => fitFold()).observe(barEl.parentElement);
+  if (barEl.closest('.cvp')) new MutationObserver(() => fitFold()).observe(barEl.closest('.cvp'), { attributes: true, attributeFilter: ['data-tier'] });
+
+  // renderNotes draws what stands between the toolbar and the list: the diff of rounds shown with the
+  // way back and what could not be read (the list under it stays). A workspace behind origin/main is
+  // the top bar's Pull (#tbPull), its one place.
+  function renderNotes(rd, rdata, state) {
+    let html = '';
+    // the head names the diff of rounds once; this line is only the way back
+    if (rd) html += `<div class="cvp-back">${P.btn('‹ Back to working changes', { act: 'cv-rdclear', quiet: true, tip: `Leaves ${RU.selText(rd.sel)} for the working changes` })}</div>`;
+    // the base branch that came in between the rounds, said above the list as Rounds says it
+    const merged = rd && rdata ? RU.mergedText(RU.changesTotals(rdata)) : '';
+    if (merged) html += `<p class="tp-none cvp-merged">${esc(merged)}</p>`;
+    // Workbench not reached: one sentence and Try again, the same in every pane (paneutil.unreachable)
+    const failed = (title, why) => (P.unreached({ message: why }) ? P.unreachable({ stale: !!S.changes }).replace('data-pa="retry"', 'data-pa="cv-retry"') : P.err({ title, why, actions: P.btn('Try again', { act: 'cv-retry' }) }));
+    if (state && state.kind === 'error') html += failed(state.title, state.why);
+    for (const r of rdata ? rdata.repos.filter(x => x.error) : []) html += failed(`Cannot read ${repoLabel(r.repo)}`, r.error);
+    setHTML(notesEl, html);
+  }
+
+  const EMPTY_ROWS = [{ icon: 'bot', text: 'The agent\'s edits list here as they land' }, { key: '↵', text: 'Opens a file here, then its diff in the editor' }, { key: 'Space', text: 'Ticks a file as reviewed' }];
+
+  // stateHTML is the list's place while there is no list: no project (said only once Workbench has
+  // booted), the first load on the one loading contract, nothing to show.
+  const reading = state => !!state && (state.kind === 'loading' || (state.kind === 'none' && !!CB.boot && !CB.boot.done));
+  function stateHTML(state, rd, chip) {
+    if (reading(state)) return P.loading({ rows: 6, waited: CB.pane.waiting('changes', render).waited() });
+    if (state && state.kind === 'none') return P.empty({ title: state.text, rows: [{ icon: 'arrow', text: 'Pick a workspace to see its changes' }] });
+    if (state && state.kind === 'error') return '';
+    if (state && state.kind === 'text') return P.empty({ title: state.text });
+    if (chip !== 'all') return P.empty({ title: chip === 'review' ? 'Every change is reviewed' : 'No file has comments', rows: [{ key: 'Esc', text: 'Shows every file again' }], action: P.btn('Every file', { act: 'cv-all' }) });
+    if (rd) return P.empty({ title: U.roundEmptyText(rd.sel) });
+    return P.empty({ title: wbutil.noChangesText(S.changes.base), rows: EMPTY_ROWS, foot: 'Files group by repo, each with its status letter, comments and size.' });
   }
 
   function render() {
-    if (view !== 'changes') return;
-    const { rd, rdata, msg: why, all, found, commented, files } = listed();
-    let msg = why;
+    if (!changesOn()) return;
+    paintFoot();
+    const { rd, rdata, state, all, found, files } = listed();
     shared = wbutil.sharedBranch(all);
-    filtering = files > 0 && commentsOnly();
-    groups = filtering ? commented : all;
-    renderHead();
-    renderChip(files, found);
-    if (!msg && !groups.length) msg = rd ? esc(`No changes: ${RU.selText(rd.sel)}`) : esc(wbutil.noChangesText(S.changes.base));
-    rows = msg ? [] : withComments(wbutil.changeRows(groups, collapsed()), found);
-    if (msg) { list.innerHTML = `<div class="cv-msg">${msg}</div>`; return; }
-    if (rd) {
-      const errs = rdata.repos.filter(r => r.error).map(r => `${repoLabel(r.repo)}: ${r.error}`);
-      list.innerHTML = rows.map(r => rowHTML(r, new Map(), new Map(), true)).join('') + errs.map(t => `<div class="cv-msg cv-rd-err">${esc(t)}</div>`).join('');
-      return;
+    const counts = rd ? new Map() : U.fileCounts(S.chgStops, S.reviewed), opts = { counts, commented: f => hasComments(found, f) };
+    let chip = chipOf();
+    if ((chip === 'commented' && !files) || (chip === 'review' && rd)) chip = 'all';
+    filtering = chip === 'commented';
+    groups = U.filtered(all, chip, opts);
+    rows = state ? [] : U.rows(groups, collapsed());
+    for (const r of rows) if (r.kind === 'file') { r.mine = found.byFile.get(r.file.rel) || []; r.gh = found.github.get(r.file.path) || []; r.first = r.mine.length ? { id: r.mine[0].id } : r.gh.length ? { github: r.gh[0] } : null; }
+    renderTop(rd, rdata);
+    renderBar(all, chip, opts);
+    noteArgs = [rd, rdata, state];
+    renderPull();
+    CB.pane.busy(paneEl, busy > 0 && !!S.changes);
+    let html;
+    const tier = tierNow(), wide = tier === 'wide';
+    paneEl.dataset.cols = tier === 'short' ? 'repos' : wide ? 'table' : '';
+    paneEl.toggleAttribute('data-round', !!rd);
+    if (!reading(state)) CB.pane.answered('changes');
+    if (!rows.length) html = stateHTML(state, rd, chip);
+    else {
+      const progress = rd ? new Map() : R.repoProgress(all, (reviewState() || { comments: [] }).comments, S.chgStops, S.reviewed);
+      const sized = new Map(rdata ? rdata.repos.flatMap(x => (x.files || []).map(f => [f.rel, f])) : []), withSize = f => (sized.has(f.rel) ? { ...f, adds: sized.get(f.rel).adds, dels: sized.get(f.rel).dels } : f);
+      const models = new Map(rows.filter(r => r.kind === 'file').map(r => [r.key, U.fileModel(withSize(r.file), r.repo, r.deleted)])), of = U.most([...models.values()]);
+      // two files of a repo with one name keep their folder at every width
+      const files = rows.filter(r => r.kind === 'file'), twinOf = new Map([...new Set(files.map(r => r.repo))].map(repo => [repo, U.twins(files.filter(r => r.repo === repo).map(r => r.file.path))]));
+      // each repo's label and files are one group: a column of its own when docked bottom (short)
+      html = (wide ? TABLE_HEAD : '') + rows.map((r, i) => (r.kind === 'repo' ? `${i ? '</div>' : ''}<div class="cvp-grp">${repoHTML(r, progress, counts, rows.filter(x => x.kind === 'file' && x.repo === r.group.repo).map(x => x.file.path))}` : fileHTML(r, models.get(r.key), counts, { round: !!rd, of, wide, shown: !!inEditor && r.file.path === inEditor, twin: twinOf.get(r.repo).has(r.file.path.split('/').pop()) }))).join('') + '</div>';
+      if (wide && !rd) setHTML(visEl, bandHTML(rows, models));
     }
-    const counts = wbutil.reviewCounts(S.chgStops, S.reviewed), st = reviewState();
-    const progress = R.repoProgress(all, st ? st.comments : [], S.chgStops, S.reviewed);
-    list.innerHTML = rows.map(r => rowHTML(r, counts, progress)).join('');
+    if (list._html === html) return;
+    const had = list.contains(document.activeElement), at = had && document.activeElement.closest('.pa-row'), key = at ? at.dataset.k : '';
+    list._html = html;
+    // files of the same list drawn again move to their new places, new ones come in and gone ones
+    // leave; another workspace, round or tier, or rows after a state, draw at once
+    const drawnFor = `${curWs()}\n${rd ? RU.selText(rd.sel) : ''}\n${tier}`, same = list._for === drawnFor && list._rows && rows.length > 0;
+    list._for = drawnFor;
+    list._rows = rows.length > 0;
+    if (same) CB.motion.move(list, () => { list.innerHTML = html; }, el => el.dataset.k || '', { selector: '.pa-row[data-k]' });
+    else { list.innerHTML = html; if (rows.length) list.setAttribute('data-mo', ''); }
+    sizeTable(wide && !!rows.length);
+    fitNames();
+    const back = key && rowEl(key) && rowEl(key).querySelector('.tp-cr');
+    if (back) back.focus({ preventScroll: true }); else if (had) focusList();
   }
 
-  function rowHTML(r, counts, progress, round = false) {
-    const cls = ['trow'];
-    if (r.key === sel) cls.push('sel');
-    const start = `data-k="${esc(r.key)}" style="padding-left:${6 + r.depth * 18}px"`;
-    if (r.kind === 'repo') {
-      const g = r.group, pr = progress.get(g.repo) || {};
-      cls.push('cv-repo');
-      if (r.open) cls.push('open');
-      const name = repoLabel(g.repo);
-      const tip = `${g.repo || 'Project root'}${g.branch ? ' on ' + g.branch : ''}${g.base ? ', changes against ' + g.base : ''}`;
-      // a repo's drafts and changes reviewed of all, and Submit… for a round of its files alone
-      const drafts = pr.drafts ? `<span class="cv-cmt draft" title="${pr.drafts} draft${pr.drafts === 1 ? '' : 's'} not sent yet">${ICON_CMT}${pr.drafts}</span>` : '';
-      const done = pr.total ? `<span class="cv-rprog${pr.done === pr.total ? ' all' : ''}" title="${pr.done} of ${pr.total} change${pr.total === 1 ? '' : 's'} reviewed">${pr.done}/${pr.total}</span>` : '';
-      const submit = !round && CB.reviews && CB.reviews.available() ? `<button class="tbtn cv-rsub${pr.drafts ? ' on' : ''}" data-repo="${esc(g.repo)}" title="${esc(`Submit ${name}…: send the review of ${name}'s files to the agent`)}" aria-label="${esc(`Submit ${name}…`)}">Submit…</button>` : '';
-      // The bar names the branch all repos share and the base: a row shows only what differs
-      return `<div class="${cls.join(' ')}" ${start} title="${esc(tip)}"><span class="tw">${ICON.chev}</span>${ICON_REPO}<span class="tn">${esc(name)}</span>`
-        + (g.branch && g.branch !== shared ? `<span class="cv-branch">${esc(g.branch)}</span>` : '')
-        + (g.dirty ? '<span class="tdirty" title="Uncommitted changes">★</span>' : '')
-        + (g.base && g.base !== S.changes.base ? `<span class="cv-vs">vs ${esc(g.base)}</span>` : '')
-        + `<span class="cv-rmeta">${drafts}${done}<span class="cv-n">${g.count.toLocaleString()}</span></span>${submit}</div>`;
-    }
-    if (r.kind === 'section') {
-      cls.push('cv-sec', 'cv-sec-' + r.section);
-      if (r.open) cls.push('open');
-      return `<div class="${cls.join(' ')}" ${start}><span class="tw">${ICON.chev}</span><span class="tn">${SECTION_NAMES[r.section]}</span>`
-        + `<span class="cv-n">${r.count.toLocaleString()} file${r.count === 1 ? '' : 's'}</span></div>`;
-    }
-    if (r.kind === 'comment') {
-      // in a diff of rounds, a comment's lines are those of its round's version: the row names the round
-      const c = r.comment, where = r.round ? `Round ${c.round}` : R.lineLabel(c.start, c.end) + (R.commentSide(c.side) === 'old' ? ' (base)' : '');
-      cls.push('cv-cm', 'cv-cm-' + c.status);
-      const by = R.authorLabel(c);
-      return `<div class="${cls.join(' ')}" ${start} data-cid="${esc(String(c.id))}" data-cpath="${esc(r.file.path)}" title="${esc(`${R.statusLabel(c.status)}${by ? ` · ${by}` : ''} · ${where}\n${c.body || ''}`)}">`
-        + `<span class="tw"></span><span class="cv-cm-dot"></span><span class="cv-cm-where">${esc(r.round ? `R${c.round}` : R.lineLabel(c.start, c.end))}</span>${by ? `<span class="cb-cm-author">${esc(by)}</span>` : ''}<span class="tn">${esc(String(c.body || '').trim().split('\n')[0])}</span></div>`;
-    }
-    const f = r.file, rel = wbutil.inRepo(f.rel, r.repo), name = basename(rel), dir = dirname(rel);
-    if (r.open) cls.push('open');
-    // a file with comments unfolds them under it, its twisty showing
-    const tw = `<span class="tw">${r.comments ? ICON.chev : ''}</span>`;
-    const live = r.comments - (r.outdated || 0), cmtTip = [live && `${live} open comment${live === 1 ? '' : 's'}`, r.drafts && `${r.drafts} not sent yet`, r.outdated && `${r.outdated} outdated`].filter(Boolean).join(', ');
-    const cmts = (!r.comments ? '' : r.round ? `<span class="cv-cmt" title="${r.comments} comment${r.comments === 1 ? '' : 's'} sent with these rounds">${ICON_CMT}${r.comments}</span>`
-      : `<span class="cv-cmt${r.drafts ? ' draft' : ''}" title="${cmtTip}">${ICON_CMT}${r.comments}</span>`)
-      + (r.github ? `<span class="cv-cmt gh" title="${r.github} unresolved comment${r.github === 1 ? '' : 's'} on GitHub">${ICON_CMT}${r.github}</span>` : '');
-    if (r.deleted) {
-      cls.push('cv-file', 'cv-D');
-      return `<div class="${cls.join(' ')}" ${start} data-gone="${esc(f.path)}" title="${esc(`${f.rel} (deleted)`)}">${tw}${fileIcon(name)}<span class="tn">${esc(name)}</span>`
-        + (dir ? `<span class="tpath">${esc(dir)}</span>` : '') + cmts + '</div>';
-    }
-    const rc = counts.get(f.path);
-    cls.push('cv-file', f.untracked ? 'cv-U' : f.status === 'A' ? 'cv-A' : 'cv-M');
-    if (rc && rc.done === rc.total) cls.push('cv-done');
-    const tip = `${f.rel} (${f.untracked ? 'unversioned' : f.status === 'A' ? 'added' : 'modified'})${rc ? `\n${rc.done}/${rc.total} change${rc.total === 1 ? '' : 's'} reviewed` : ''}${round ? `\n${RU.selText(roundSel())}` : ''}`;
-    return `<div class="${cls.join(' ')}" ${start} data-path="${esc(f.path)}" title="${esc(tip)}">${tw}${fileIcon(name)}<span class="tn">${esc(name)}</span>`
-      + (dir ? `<span class="tpath">${esc(dir)}</span>` : '') + cmts + '</div>';
+  // repoHTML is a repo's label: its name, its files reviewed of all (its files alone where it has none to
+  // review; the changes are in its tooltip), what differs from the head (its branch, its base) and its drafts. A click folds it.
+  function repoHTML(r, progress, counts, paths) {
+    const g = r.group, pr = progress.get(g.repo) || {};
+    // its tooltip counts files, as its label does (Z6-15)
+    const files = pr.total && paths && paths.length === g.count ? U.repoFiles(counts, paths) : '';
+    const tip = `${g.repo || 'Project root'}${g.branch ? ' on ' + g.branch : ''}${g.base ? ', changes against ' + g.base : ''}${files ? `\n${files} file${g.count === 1 ? '' : 's'} reviewed` : ''}${g.dirty ? '\nHas changes not committed' : ''}\nClick to ${r.open ? 'fold' : 'unfold'}`;
+    return `<div class="tp-h pa-h cvp-repo" role="button" tabindex="0" data-k="${esc(r.key)}" aria-expanded="${r.open}" title="${esc(tip)}"><span class="cvp-rn">${esc(repoLabel(g.repo))}</span><span class="n">${esc(r.open && paths && paths.length === g.count ? U.repoFiles(counts, paths) : String(g.count || ''))}</span>`
+      + (g.branch && g.branch !== shared ? `<span class="cvp-br">${esc(g.branch)}</span>` : '')
+      + (g.base && S.changes && g.base !== S.changes.base ? `<span class="cvp-br">vs ${esc(g.base)}</span>` : '')
+      + (pr.drafts ? `<span class="cvp-dr" title="${pr.drafts} draft${pr.drafts === 1 ? '' : 's'} not sent yet">${P.cmt(pr.drafts)} draft${pr.drafts === 1 ? '' : 's'}</span>` : '')
+      + (r.open ? '' : `<span class="cvp-folded">${plural(g.count, 'file')} folded</span>`) + '</div>';
   }
 
+  // TABLE_HEAD names the table's columns when the pane is maximized (wide), left to right: File,
+  // Change, comments (no word), Reviewed (while a row has a word for it), Folder.
+  const TABLE_HEAD = '<div class="cvp-th" aria-hidden="true"><span class="cvp-tf">File</span><span class="cvp-tc">Change</span><span class="cvp-tm"></span><span class="cvp-tr">Reviewed</span><span class="cvp-tfd">Folder</span></div>';
+  const NAME_MIN = 200, NAME_MAX = 480;
+
+  // sizeTable sets the table's File column to its longest name drawn, 200px to 480px (--cv-name),
+  // and shows the Reviewed column only while a row has a word for it (data-reviewed).
+  function sizeTable(wide) {
+    const names = wide ? [...list.querySelectorAll('.cvp-file .cvp-n')] : [];
+    const most = names.reduce((w, el) => Math.max(w, el.getBoundingClientRect().width), 0);
+    paneEl.style.setProperty('--cv-name', `${Math.ceil(Math.min(NAME_MAX, Math.max(NAME_MIN, most)))}px`);
+    paneEl.toggleAttribute('data-reviewed', wide && [...list.querySelectorAll('.cvp-file .cvp-tr')].some(el => el.textContent.trim()));
+  }
+
+  // bandHTML is the visual band of the maximized pane (Rule 0.8): the changes reviewed of all as an
+  // outcome bar with its label line, and the size of the change by repo on one scale.
+  function bandHTML(rows, models) {
+    const pg = filesPg(), by = new Map();
+    for (const r of rows) if (r.kind === 'file') { const m = models.get(r.key), x = by.get(r.repo) || { adds: 0, dels: 0 }; x.adds += m.adds || 0; x.dels += m.dels || 0; by.set(r.repo, x); }
+    const of = Math.max(0, ...[...by.values()].map(x => x.adds + x.dels));
+    const parts = [['ok', pg.done, 'files reviewed'], ['open', pg.total - pg.done, 'to review']];
+    return `<div class="cvp-band"><div class="cvp-vb"><div class="tp-h pa-h">Reviewed</div>${P.tally(parts) || '<div class="tp-none">No changes to review</div>'}</div>`
+      + `<div class="cvp-vb"><div class="tp-h pa-h">Size by repo</div>${[...by].map(([repo, x]) => `<div class="cvp-vr"><span class="cvp-vn">${esc(repoLabel(repo))}</span>${P.diff(x.adds, x.dels, { of, width: 140 })}</div>`).join('')}</div></div>`;
+  }
+
+  // fileHTML is a file's row: the glyph of its review (ok once every change is reviewed), its status
+  // letter, its name in the one neutral colour with its folder dim after it, its comments' count and
+  // its size. Maximized (wide) the row is a table's line: the file, its change-size bar on the list's
+  // one scale, its comments, and its review in words ("reviewed", "2 of 5", "in the editor" for the
+  // one the diff viewer shows). No code, diff or comment text shows in the pane (D44).
+  function fileHTML(r, m, counts, { round, of, wide = false, shown = false, twin = false }) {
+    const f = r.file, st = r.deleted || round ? 'none' : U.fileState(counts, f), rc = counts.get(f.path);
+    const n = r.mine.length + r.gh.length, drafts = round ? 0 : r.mine.filter(c => c.status === 'draft').length, outdated = round ? 0 : r.mine.filter(c => c.status === 'outdated').length, live = r.mine.length - outdated;
+    const cmtTip = round ? (r.mine.length ? `${plural(r.mine.length, 'comment')} sent with these rounds` : '')
+      : [live && `${plural(live, 'open comment')}`, drafts && `${drafts} not sent yet`, outdated && `${outdated} outdated`, r.gh.length && `${r.gh.length} unresolved on GitHub`].filter(Boolean).join(', ');
+    const tip = `${f.rel} (${m.word}${m.stat ? ', ' + m.stat : ''})${rc ? `\n${rc.done} of ${rc.total} change${rc.total === 1 ? '' : 's'} reviewed` : ''}${cmtTip ? '\n' + cmtTip : ''}${round ? `\n${RU.selText(roundSel())}` : ''}`;
+    // a file reviewed whole says so by its tick alone; the column words a part reviewed (Z6-15)
+    const word = shown ? 'in the editor' : st !== 'ok' && rc && rc.done ? `${rc.done} of ${rc.total} changes` : '';
+    // wide, the folder is the row's last cell, cut at its start so the file's end of the path stays
+    const ev = wide ? `<span class="cvp-tc">${m.adds + m.dels ? P.diff(m.adds, m.dels, { of, width: 120 }).replace(/<span class="pa-stat">[^<]*<\/span>$/, `<span class="pa-stat">${esc(m.stat)}</span>`) : ''}</span><span class="cvp-tm">${P.cmt(n)}</span><span class="cvp-tr">${esc(word)}</span>`
+        + `<span class="cvp-tfd">${m.dir ? `<bdi dir="ltr">${esc(m.dir)}</bdi>` : ''}</span>`
+      : `${P.cmt(n)}${m.stat ? `<span class="pa-stat pa-meta-x">${esc(m.stat)}</span>` : ''}`;
+    const nameHTML = name => `<span class="cvp-n">${esc(name)}</span>`; // fitNames cuts the ones the column cannot hold
+    return P.row({ id: r.key, st, tip, cls: `cvp-file${r.key === sel ? ' sel' : ''}`, data: { k: r.key, path: r.deleted ? null : f.path, gone: r.deleted ? f.path : null, letter: m.letter },
+      glyph: `${P.glyph(st, st === 'ok' ? 'Reviewed' : st === 'open' ? 'Not reviewed yet' : '')}<span class="cvp-l" title="${esc(m.word)}">${m.letter}</span>`,
+      html: `${nameHTML(m.name)}${m.dir && !wide ? `<span class="cvp-d pa-meta-x${twin ? ' cvp-twin' : ''}">${esc(m.dir)}</span>` : ''}`, ev });
+  }
+
+  // fitNames cuts each name its column cannot hold in the middle (changesutil.cutName), measured in
+  // the name's own font so the "…" sits on the head's last letter and the tail starts on a word. The
+  // whole name stays the element's text (the part left out is there, not drawn). It runs as the list
+  // is drawn and as its width changes.
+  function fitNames() {
+    for (const el of list.querySelectorAll('.cvp-n')) {
+      const name = el.textContent, tx = el.closest('.tp-tx');
+      if (el.classList.contains('cut')) { el.classList.remove('cut'); el.textContent = name; }
+      if (!tx || !tx.clientWidth) continue;
+      // the name comes before its folder: the folder gives way first, and is not drawn at all once
+      // it would be a sliver. Only a twin's folder (two files of one name) keeps room, up to a third.
+      const dir = el.nextElementSibling;
+      if (dir) dir.style.display = '';
+      const twin = dir && dir.classList.contains('cvp-twin') ? Math.min(dir.scrollWidth + DIR_GAP, tx.clientWidth / 3) : 0;
+      const room = tx.clientWidth - (el.getBoundingClientRect().left - tx.getBoundingClientRect().left) - twin - 2;
+      const dirW = dir ? dir.getBoundingClientRect().width : 0; // 0: the tier already keeps it out
+      if (dirW && !twin && dirW < DIR_MIN) dir.style.display = 'none';
+      if (el.getBoundingClientRect().width <= room + 2) continue;
+      if (dirW && !twin) dir.style.display = 'none';
+      const cs = getComputedStyle(el), ink = measureIn(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+      // cut, then hold the cut to what was drawn: where the canvas measured narrower than the page
+      // draws, cut again for less, so the cell never cuts the tail a second time
+      for (let i = 0, want = room; i < FIT_TRIES; i++) {
+        const [head, mid, tail] = U.cutName(name, want, ink);
+        if (!mid) break;
+        el.classList.add('cut');
+        el.innerHTML = `<span class="h">${esc(head)}</span><span class="m">${esc(mid)}</span><span class="t">${esc(tail)}</span>`;
+        const over = el.getBoundingClientRect().width - room;
+        if (over <= 0.5) break;
+        want -= over + 1;
+      }
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fitNames()).observe(list);
+  window.addEventListener('resize', () => fitNames());
+
+  const rowEl = key => list.querySelector(`.pa-row[data-k="${CSS.escape(key)}"]`);
+  const rowOf = el => (el ? rows.find(x => x.key === el.dataset.k) : null);
+
+  // select picks a row without opening it (the review tab moving to its file, J / K).
   function select(key, scroll) {
     sel = key;
-    for (const el of list.querySelectorAll('.trow')) el.classList.toggle('sel', el.dataset.k === key);
-    if (scroll) reveal(list.querySelector('.trow.sel'), list);
+    for (const el of list.querySelectorAll('.pa-row')) el.classList.toggle('sel', el.dataset.k === key);
+    if (scroll) reveal(rowEl(key), list);
   }
 
-  // toggle folds or unfolds a header; a selection inside a folded header moves up to it.
+  // toggle folds or unfolds a repo; a selection inside a folded repo is dropped.
   function toggle(key) {
     const set = collapsed();
     if (set.has(key)) set.delete(key);
-    else {
-      set.add(key);
-      const i = rows.findIndex(r => r.key === key);
-      for (let j = i + 1; i >= 0 && j < rows.length && rows[j].depth > rows[i].depth; j++) if (rows[j].key === sel) sel = key;
-    }
+    else { set.add(key); if (rows.some(r => r.key === sel && r.parent === key)) sel = null; }
     render();
   }
 
   function collapseAll() {
     const set = collapsed();
     for (const g of groups) set.add('r:' + g.repo);
-    const i = rows.findIndex(r => r.key === sel);
-    for (let j = i; j >= 0; j--) if (rows[j].depth === 0) { sel = rows[j].key; break; }
+    sel = null;
     render();
   }
 
@@ -551,60 +751,90 @@
   // IntelliJ's Commit window: in the one reusable review preview tab (groups.js, review.js), which
   // shows a deleted file's base version beside an empty side.
   function openChange(path, focus, push = true) {
-    CB.groups.open(path, { kind: 'review', preview: true, focus, push }).catch(() => {});
+    return CB.groups.open(path, { kind: 'review', preview: true, focus, push }).catch(() => {});
   }
 
-  // openFile opens a file row: while the Comments chip filters the list, at its first comment, a
-  // review comment in its review tab or a GitHub thread as the PRs tab goes to it; else its diff.
+  // openFile goes to a file row's place in the editor: while the Commented chip filters the list, its
+  // first comment, a review comment in its review tab or a GitHub thread as the PRs tab goes to it;
+  // else its diff.
   function openFile(r, focus, push = true) {
     if (filtering && r.first && r.first.id) openComment(r.file.path, r.first.id, focus);
     else if (filtering && r.first && r.first.github) CB.prs.open(r.first.github);
     else openChange(r.file.path, focus, push);
   }
 
-  // openMoreMenu holds the header's actions its width has no room for, Pull In Latest Main… and, while
-  // agents left drafts in the review, Reword Reviewer Drafts… (review.js).
-  function openMoreMenu(anchor) {
-    const item = (label, action, check = '') => ({ html: `<span class="mcheck">${check}</span><span>${label}</span>`, action });
-    const items = [];
-    if (!$('.cv-seg', cv).offsetWidth) {
-      const local = S.base === 'HEAD';
-      items.push(item('All Changes', () => setScope(false), local ? '' : '✓'), item('Uncommitted Changes', () => setScope(true), local ? '✓' : ''), 'sep');
-    }
-    items.push(item('Refresh', () => { refresh(); }), item('Expand All', () => { collapsed().clear(); render(); }), item('Collapse All', () => collapseAll()));
-    const ws = pullSpace();
-    if (ws && pullable(ws.path)) items.push('sep', item('Pull In Latest Main…', () => { pullDialog(ws.path); }));
-    if (CB.breakup && CB.breakup.offered()) items.push('sep', item('Break Up Changes…', () => { CB.breakup.open(); }));
-    if (CB.reviews && CB.reviews.available() && CB.reviews.rewordCount()) items.push('sep', item('Reword Reviewer Drafts…', () => { CB.reviews.rewordDrafts(); }));
-    showMenu(anchor, items);
+  // openRow is a click or Enter on a file row (D44): its diff in the editor's preview tab, the pane
+  // back in its slot when it was maximized. The row picked is the file the diff viewer shows.
+  function openRow(r, focus) {
+    if (!r || r.kind !== 'file') return;
+    select(r.key);
+    CB.pane.reveal(() => openFile(r, focus));
   }
 
-  // toggleReviewedSel marks the selected file, or every file under the selected header, as
-  // reviewed, or clears the marks when all are reviewed already.
-  function toggleReviewedSel() {
-    const paths = new Set(wbutil.filesUnder(groups, sel));
+  // setFileReviewed marks every change of a row's file as reviewed, or clears them when all are.
+  function toggleReviewedOf(key) {
+    const paths = new Set(wbutil.filesUnder(groups, key));
     const keys = S.chgStops.filter(st => paths.has(st.path)).map(st => st.key);
     if (keys.length) setReviewed(keys, keys.some(k => !S.reviewed.has(k)));
   }
+  const toggleReviewedSel = () => { const at = list.querySelector('.pa-row:focus-within') || (sel && rowEl(sel)); if (at) toggleReviewedOf(at.dataset.k); };
 
-  // setScope switches between All (against the base branch) and Uncommitted (against HEAD). Both
+  // rowMenu are a file row's actions: its right click.
+  function rowMenu(r) {
+    if (!r || r.kind !== 'file') return null;
+    const item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
+    const rc = U.fileCounts(S.chgStops, S.reviewed).get(r.file.path), items = [item(r.deleted ? 'Open base' : 'Open diff', () => openChange(r.file.path, true))];
+    if (!r.deleted) items.push(item('Open file', () => { CB.groups.open(r.file.path, { focus: true }).catch(() => {}); }));
+    if (rc && !roundShown()) items.push(item(rc.done === rc.total ? 'Mark as not reviewed' : 'Mark as reviewed', () => toggleReviewedOf(r.key)));
+    if (r.first) items.push(item('Go to its first comment', () => { if (r.first.id) openComment(r.file.path, r.first.id, true); else CB.prs.open(r.first.github); }));
+    items.push('sep', item('Copy path', () => { copyText(r.file.rel, 'the path'); }));
+    return items;
+  }
+
+  // headMenu is the menu of the pane head's name: the branch to compare with, the diff of rounds.
+  function openHeadMenu(anchor) {
+    if (!S.pid) return;
+    const item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
+    showMenu(anchor, [item('Compare with Another Branch…', () => { setTimeout(() => openBaseMenu(anchor), 0); }), ...roundItems()]);
+  }
+
+  // slotMenu are the pane's actions in its slot head's ⋯ (dock.js), above the layout's: Refresh,
+  // folding, Pull in latest main…, Break up changes…, Reword reviewer drafts… and the review marks.
+  function slotMenu() {
+    const item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
+    const items = [item('Refresh', () => { refresh(); }), item('Expand All', () => { collapsed().clear(); render(); }), item('Collapse All', () => collapseAll())];
+    const ws = pullSpace();
+    if (ws && pullable(ws.path)) items.push('sep', item('Pull In Latest Main…', () => { pullDialog(ws.path); }));
+    if (CB.breakup && CB.breakup.offered()) items.push('sep', item('Break up changes…', () => { CB.breakup.open(); }));
+    if (CB.reviews && CB.reviews.available() && CB.reviews.rewordCount()) items.push('sep', item('Reword reviewer drafts…', () => { CB.reviews.rewordDrafts(); }));
+    const mine = new Set(S.chgStops.map(st => st.key));
+    if (S.reviewList.some(k => mine.has(k))) items.push('sep', item('Clear All Review Marks', () => setReviewed([...mine], false)));
+    return items;
+  }
+  if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('changes', (at, layout) => {
+    if (!changesOn() || !S.pid) return false;
+    showMenu(at, [...slotMenu(), 'sep', ...layout]);
+    return true;
+  });
+
+  // setScope switches between All (against the base branch) and Not committed (against HEAD). Both
   // live in the base the top bar's menu picks; All returns to the base picked before.
   function setScope(local) {
     if (!S.pid || (S.base === 'HEAD') === local) return;
     if (local) { allBase.set(S.pid, S.base); S.base = 'HEAD'; }
     else S.base = allBase.get(S.pid) || '';
     store.set('base.' + S.pid, S.base);
-    renderHead();
+    render();
     refresh();
   }
 
-  async function refresh() {
+  // refresh reads the changes again; fresh false (the pane shown) joins a read already out
+  async function refresh({ fresh = true } = {}) {
     if (!S.pid) return;
     const rd = roundShown();
     if (rd) loadRound(rd.ws, rd.sel, true);
-    const b = $('[data-act="refresh"]', cv);
-    busy++; b.classList.add('busy');
-    try { await loadChanges(); } finally { if (--busy === 0) b.classList.remove('busy'); }
+    busy++; CB.pane.busy(paneEl, !!S.changes);
+    try { await loadChanges({ fresh }); } finally { if (--busy === 0) CB.pane.busy(paneEl, false); }
   }
 
   // ---- events
@@ -615,93 +845,203 @@
     if (b.dataset.view) showView(view === b.dataset.view ? '' : b.dataset.view, { focus: view !== b.dataset.view });
   });
 
-  cv.querySelector('.cv-head').addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.scope) setScope(b.dataset.scope === 'local');
-    else if (b.dataset.act === 'refresh') refresh();
-    else if (b.dataset.act === 'expand') { collapsed().clear(); render(); }
-    else if (b.dataset.act === 'collapse') collapseAll();
-    else if (b.dataset.act === 'more') openMoreMenu(b);
+  for (const el of [topEl, tabsEl]) el.addEventListener('click', e => {
+    const head = e.target.closest('[data-pa="cv-head"]'), tab = e.target.closest('[data-cv-tab]');
+    if (head) openHeadMenu(head);
+    else if (tab) setScope(tab.dataset.cvTab === 'local');
   });
-  $('.cv-base', cv).addEventListener('click', e => { if (S.pid) openBaseMenu(e.currentTarget); });
-  $('.cv-chip', cv).addEventListener('click', () => setCommentsOnly(!filtering));
-  for (const b of pullButtons()) b.addEventListener('click', () => { const ws = pullSpace(); if (ws) pullDialog(ws.path); });
-  rvBar.addEventListener('click', e => {
-    if (e.target.closest('[data-act="submit"]')) submitDialog();
-    else if (e.target.closest('[data-act="sendnow"]')) sendNow();
-    else if (e.target.closest('.cv-rv-text.rd-opens')) CB.rounds.show();
+  // ---- the foot (r28): in a ticket's own workspace while its work is under review, one button that
+  // opens Send round here, worded for what it would do (reviewutil.reviewFoot): send the drafts,
+  // approve and have the agent open draft PRs, or submit once PRs are open; off, with the reason
+  // beside it, while it cannot go. It never leaves the workspace.
+  function footOf(root) {
+    const RV = CB.reviews, st = root && RV && RV.available() ? RV.state(root) : null;
+    if (!st || !st.key || reviewSpace(root)) return null;
+    const data = CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null;
+    const t = data ? (data.tickets || []).find(x => x && x.key === st.key) : null;
+    const C = typeof commentsutil !== 'undefined' ? commentsutil : null, drafts = C ? C.counts(st.comments).in : 0;
+    const writing = CB.docComments && typeof CB.docComments.writing === 'function' ? CB.docComments.writing(st.key).length : 0;
+    return R.reviewFoot({
+      ticket: true, status: String((t && t.status) || ''), shipped: R.shippedOf(t), prs: t ? (t.repos || []).filter(r => r && r.pr && r.pr.url).length : 0,
+      going: drafts && C ? C.going(st.comments, st).all : 0, next: R.nextRound(st).n, rounds: st.rounds,
+      now: CB.inventory && typeof steputil !== 'undefined' ? steputil.roundNow(CB.inventory.get(root)) : null, queued: R.queuedRounds(st).map(r => r.n),
+      sending: ((RV.sending && RV.sending(root)) || {}).round || 0, stranded: R.stranded(st), early: !!st.beforeHandoff, earlyWhy: st.beforeHandoff ? R.approveWait(st.key, t && t.status) : '', writing,
+    });
+  }
+  let footShown = '';
+  // footLabel is the foot button's label as it fits the foot (Z7-25): whole, else without what it
+  // adds after its " · " (changesutil.shortFoot), the whole label in its tooltip.
+  let footCanvas = null;
+  function footLabel(label) {
+    const btn = footEl.querySelector('.cm-submit-btn'), room = footEl.clientWidth;
+    if (!btn || !room) return label;
+    const cs = getComputedStyle(btn), ctx = (footCanvas = footCanvas || document.createElement('canvas')).getContext('2d');
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+    const wrap = footEl.querySelector('.cm-submit'), ws = wrap ? getComputedStyle(wrap) : null, inset = ws ? parseFloat(ws.paddingLeft) + parseFloat(ws.paddingRight) : 0;
+    return ctx.measureText(label).width + pad <= room - inset ? label : U.shortFoot(label);
+  }
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (footShown) paintFoot(); }).observe(footEl);
+  function paintFoot() {
+    const root = CB.reviews && CB.reviews.workspace(), f0 = changesOn() && root ? footOf(root) : null;
+    const short = f0 ? footLabel(f0.label) : '', f = f0 && { ...f0, label: short, tip: short === f0.label ? f0.tip : `${f0.label}\n${f0.tip}` };
+    const html = f ? `<div class="cm-submit" title="${esc(f.tip)}"><button class="cm-submit-btn" data-act="cv-submit" data-verdict="${esc(f.verdict)}"${f.act === 'start' ? ` data-start="${f.round}"` : ''}${f.why ? ' disabled' : ''} title="${esc(f.tip)}">${esc(f.label)}</button>`
+      + `${f.why ? `<span class="cm-submit-why">${esc(f.why)}</span>` : ''}</div>` : '';
+    if (html === footShown) return;
+    footShown = html;
+    const M = CB.motion, btn = footEl.querySelector('.cm-submit-btn');
+    if (!f || !btn || !M) {
+      footEl.innerHTML = html;
+      footEl.classList.toggle('hidden', !html);
+      return;
+    }
+    // MO-flows-5: the button stays (Send round → Sending → sent → Approve): its label cross-fades
+    // while its width eases to the new one, and the reason beside it comes or goes
+    const wrap = btn.parentElement;
+    wrap.title = f.tip;
+    btn.title = f.tip;
+    btn.dataset.verdict = f.verdict;
+    if (f.act === 'start') btn.dataset.start = f.round; else delete btn.dataset.start;
+    btn.disabled = !!f.why;
+    M.text(btn, f.label, { was: btn.textContent });
+    const why = wrap.querySelector('.cm-submit-why:not(.mo-ghost)');
+    if (f.why && why) M.text(why, f.why, { box: null, was: why.textContent });
+    else if (f.why) M.enter(wrap.appendChild(Object.assign(document.createElement('span'), { className: 'cm-submit-why', textContent: f.why })), { axis: 'x', dy: 0 });
+    else if (why) M.leave(why, null, { axis: 'x', dy: 0 });
+  }
+  footEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-act="cv-submit"]');
+    if (!b || b.disabled) return;
+    if (b.dataset.start) { b.disabled = true; sendNow(CB.reviews.workspace(), +b.dataset.start).finally(() => { footShown = ''; paintFoot(); }); return; }
+    submitDialog(CB.reviews.workspace(), { verdict: b.dataset.verdict || '' });
   });
+  for (const ev of ['reviews', 'dashboard', 'round-sent', 'primary', 'workspace']) CB.on(ev, () => queueMicrotask(paintFoot));
+  // a comment box opened, saved or dropped moves the focus: the foot's "being written" follows it,
+  // and the header's primary, told by cb:primary when the count of comments being written changes
+  let footFrame = 0, writingWas = 0;
+  const writingNow = () => {
+    const RV = CB.reviews, ws = RV && RV.available() ? RV.workspace() : '', st = ws ? RV.state(ws) : null;
+    return st && st.key && CB.docComments && typeof CB.docComments.writing === 'function' ? CB.docComments.writing(st.key).length : 0;
+  };
+  const footDraw = () => {
+    paintFoot();
+    const n = writingNow();
+    if (n !== writingWas) { writingWas = n; CB.emit('primary', { id: 'writing' }); }
+  };
+  const foot = CB.draws ? CB.draws.surface('changes-foot', footDraw) : null;
+  const footSoon = () => {
+    if (foot) { foot.mark(); return; }
+    if (!footFrame) footFrame = requestAnimationFrame(() => { footFrame = 0; footDraw(); });
+  };
+  document.addEventListener('focusin', footSoon);
+  document.addEventListener('focusout', footSoon);
 
+  notesEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-pa]');
+    if (!b) return;
+    if (b.dataset.pa === 'cv-rdclear') setRound(curWs(), null);
+    else if (b.dataset.pa === 'cv-retry' || b.dataset.pa === 'retry') refresh();
+  });
+  for (const b of pullButtons()) b.addEventListener('click', () => { const ws = pullSpace(); if (ws) pullDialog(ws.path); });
+  CB.pane.bar(paneEl, { attr: 'data-cv-fc', filter: setChip });
+
+  // The open row's own buttons, its comments, and a repo's label, which folds it.
   list.addEventListener('click', e => {
-    const sub = e.target.closest('.cv-rsub');
-    if (sub) { submitDialog(undefined, { repo: sub.dataset.repo }); return; }
-    const row = e.target.closest('.trow');
-    if (!row) return;
-    select(row.dataset.k);
-    if (row.dataset.cid) { openComment(row.dataset.cpath, row.dataset.cid, false); return; }
-    const r = rows.find(x => x.key === row.dataset.k);
-    if (r && r.kind === 'file' && e.target.closest('.tw') && r.comments) { toggleComments(r.key); return; }
-    if (r && r.kind === 'file') openFile(r, false);
-    else toggle(row.dataset.k);
+    if (e.target.closest('.pa-still [data-pa="retry"]')) { refresh(); return; }
+    const repo = e.target.closest('.cvp-repo');
+    if (repo) { toggle(repo.dataset.k); return; }
+    if (e.target.closest('[data-pa="cv-all"]')) { setChip('all'); return; }
+    const r = rowOf(e.target.closest('.pa-row'));
+    if (!r) return;
   });
   list.addEventListener('dblclick', e => {
-    if (e.target.closest('.cv-rsub')) return;
-    const row = e.target.closest('.trow[data-path], .trow[data-gone], .trow[data-cid]');
-    const r = row && rows.find(x => x.key === row.dataset.k);
-    if (row && row.dataset.cid) openComment(row.dataset.cpath, row.dataset.cid, true);
-    else if (r && !e.target.closest('.tw')) openFile(r, true, false);
+    const r = rowOf(e.target.closest('.pa-row'));
+    // a double click keeps the diff's tab open, as on the tab itself: the next row gets a new preview
+    if (r && r.kind === 'file' && e.target.closest('[data-pa="row"]')) CB.pane.reveal(() => (filtering && r.first ? openFile(r, true, false) : openChange(r.file.path, true, false).then(() => CB.groups.keepActive())));
   });
+  // Space ticks the row as reviewed and O shows it in the editor, before the shared row's keys.
   list.addEventListener('keydown', e => {
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
-    const page = Math.max(1, Math.floor(list.clientHeight / 22) - 1);
-    let k = null;
-    switch (e.key) {
-      case 'ArrowDown': k = wbutil.stepRow(rows, sel, 1); break;
-      case 'ArrowUp': k = wbutil.stepRow(rows, sel, -1); break;
-      case 'PageDown': k = wbutil.stepRow(rows, sel, page); break;
-      case 'PageUp': k = wbutil.stepRow(rows, sel, -page); break;
-      case 'Home': k = rows.length ? rows[0].key : null; break;
-      case 'End': k = rows.length ? rows[rows.length - 1].key : null; break;
-      case 'ArrowRight':
-      case 'ArrowLeft': {
-        const i = rows.findIndex(x => x.key === sel), r = rows[i], right = e.key === 'ArrowRight';
-        // a file's comments unfold like a header's rows; a comment steps out to its file
-        if (r && r.kind === 'comment') { if (!right) k = r.parent; break; }
-        if (r && r.comments && right) { if (!r.open) toggleComments(r.key); else k = rows[i + 1] ? rows[i + 1].key : null; break; }
-        if (r && r.comments && r.open) { toggleComments(r.key); break; }
-        const step = wbutil.sideStep(rows, sel, right ? 1 : -1);
-        if (step.toggle) toggle(step.toggle);
-        k = step.select || null;
-        break;
-      }
-      case 'Enter': {
-        const r = rows.find(x => x.key === sel);
-        if (r && r.kind === 'comment') openComment(r.file.path, r.comment.id, true);
-        else if (r && r.kind === 'file') openFile(r, true);
-        else if (r) toggle(r.key);
-        break;
-      }
-      default: return;
-    }
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest('input, textarea')) return;
+    const el = e.target.closest('.pa-row'), r = rowOf(el);
+    if (!r || r.kind !== 'file') return;
+    if (e.key === ' ' && !e.target.closest('button:not([data-pa="row"])')) { e.preventDefault(); toggleReviewedOf(r.key); }
+    else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); openRow(r, true); }
+  });
+  // The shared row (pane.js): a click or Enter opens a file's diff in the editor; J / K move and the
+  // diff follows; Esc shows every file again, then leaves the key to the app, which takes the
+  // keyboard to the editor; [ ] step the tabs; a right click is the row's menu.
+  // a repo's label is a button to the keyboard too: the arrows reach it, Enter or Space folds it, and
+  // the focus stays on it through the redraw
+  list.addEventListener('keydown', e => {
+    const repo = e.target.matches && e.target.matches('.cvp-repo') ? e.target : null;
+    if (!repo || (e.key !== 'Enter' && e.key !== ' ') || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    if (k) select(k, true);
+    e.stopPropagation();
+    const k = repo.dataset.k;
+    toggle(k);
+    const again = list.querySelector(`.cvp-repo[data-k="${CSS.escape(k)}"]`);
+    if (again) again.focus({ preventScroll: true });
+  });
+  // The list is one Tab stop, on its files (J / K step file to file, the diff following). A repo's
+  // label is beside them: ← from a file goes to its repo's label, ↓ or → from a label to its first
+  // file (the next label where it is folded), ↑ to the file or label before it. With every repo
+  // folded the first label is the stop.
+  const labels = () => [...list.querySelectorAll('.cvp-repo')];
+  const lines = () => [...list.querySelectorAll('.pa-row > .tp-cr, .cvp-repo')].filter(el => el.offsetParent !== null && !el.closest('.mo-ghost'));
+  const repoStops = () => { const files = !!list.querySelector('.pa-row'); labels().forEach((l, i) => { const t = !files && i === 0 ? 0 : -1; if (l.tabIndex !== t) l.tabIndex = t; }); };
+  new MutationObserver(repoStops).observe(list, { childList: true, subtree: true });
+  repoStops();
+  list.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const label = e.target.matches && e.target.matches('.cvp-repo') ? e.target : null, file = !label && e.target.closest ? e.target.closest('.pa-row > .tp-cr') : null;
+    const all = lines(), at = all.indexOf(label || file);
+    const to = file && e.key === 'ArrowLeft' ? all.slice(0, at).reverse().find(el => el.matches('.cvp-repo'))
+      : label && (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'j') ? all[at + 1]
+        : label && (e.key === 'ArrowUp' || e.key === 'k') ? all[at - 1] : null;
+    if (!to) return;
+    e.preventDefault();
+    e.stopPropagation();
+    to.focus({ preventScroll: true });
+    to.scrollIntoView({ block: 'nearest' });
+  });
+  CB.pane.rows(list, {
+    row: '.pa-row',
+    open: (el, e) => openRow(rowOf(el), e.type === 'keydown'),
+    select: el => {
+      const r = rowOf(el);
+      select(el.dataset.k);
+      if (r && r.kind === 'file') openFile(r, false, false); // the diff viewer follows J / K
+    },
+    close: () => {
+      if (!$('#menu').classList.contains('hidden')) return false;
+      if (chipOf() !== 'all') { setChip('all'); return true; }
+      return false;
+    },
+    menu: el => rowMenu(rowOf(el)),
+    tab: () => setScope(S.base !== 'HEAD'),
   });
 
-  CB.on('changes', () => { const rd = S.pid ? roundShown() : null; if (rd && !rd.sel.to && rd.read.at) loadRound(rd.ws, rd.sel, true); render(); });
-  CB.on('project', () => { sel = null; render(); });
+  // the collapsed line (pa-scale): "2 of 10 reviewed"
+  CB.pane.summary('changes', () => (S.pid && S.changes ? U.summaryLine(filesPg()) : ''));
+
+  // the working changes read again (a save, a commit, a switch's read landing) read a diff of rounds up
+  // to now again; the kept list a switch draws while its read is out does not
+  // events mark the list, drawn once a frame (CB.draws, perf r33)
+  const drawn = CB.draws ? CB.draws.surface('changes', () => render()) : { mark: () => render() };
+  CB.on('changes', () => { const rd = S.pid ? roundShown() : null; if (rd && !rd.sel.to && rd.read.at && !changesOut()) loadRound(rd.ws, rd.sel, true); drawn.mark(); });
+  CB.on('project', () => { sel = null; drawn.mark(); });
   // The list follows the review tab: a review tab moving to another file (its own arrows, F7 into the
   // next file) or brought to the front selects that file's row, without taking the focus
   const followReview = path => {
-    if (!path || view !== 'changes') return;
+    if (!path || !changesOn()) return;
     const r = rows.find(x => x.kind === 'file' && x.file && x.file.path === path);
     if (r && r.key !== sel) select(r.key, true);
   };
-  CB.on('review', d => followReview(d && d.path));
-  CB.on('active', d => { if (d && d.kind === 'review') followReview(d.path); });
+  const editorShows = path => { if (path === inEditor) return; inEditor = path; if (tierNow() === 'wide') render(); };
+  CB.on('review', d => { if (d && d.path) editorShows(d.path); followReview(d && d.path); });
+  CB.on('active', d => { editorShows(d && d.kind === 'review' && d.path ? d.path : ''); if (d && d.kind === 'review') followReview(d.path); });
   CB.on('workspace', render);
   CB.on('reviews', d => { if (d && (d.off || !CB.reviews || d.workspace === CB.reviews.workspace())) render(); });
-  CB.on('askspaces', () => renderReviewBar()); // a review space known now has Submit to GitHub…
   CB.on('pr-feedback', d => { if (d && CB.ws && CB.ws.active() && d.workspace === CB.ws.active().path) render(); }); // the GitHub threads on its files
   // The root repo's branch arrives with the status; it names the root group on an older backend
   CB.on('status', () => {
@@ -725,30 +1065,30 @@
       CB.reviews.load(p.path, { maxAge: 2000 }).catch(() => {});
     }
   });
-  addEventListener('focus', () => { if (view === 'changes') refresh(); });
+  addEventListener('focus', () => { if (changesOn()) refresh(); });
 
   const alt = (e, code) => e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === code && !document.querySelector('.modal');
   CB.chords.push(
     { match: e => alt(e, 'Digit1'), run: () => toggleView('project') },
     { match: e => alt(e, 'Digit0'), run: () => toggleView('changes') },
     // The project tree has to show before it can reveal the open file
-    { match: e => alt(e, 'F1'), run: () => { if (view !== 'project') showView('project'); locateInTree(); } },
-    { match: e => document.activeElement === list && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && /^[xy]$/i.test(e.key), run: toggleReviewedSel },
-    // Esc in the list shows every file again, before the app's Esc takes the keyboard to the editor
-    { match: e => document.activeElement === list && filtering && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && $('#menu').classList.contains('hidden'), run: () => setCommentsOnly(false) },
+    { match: e => alt(e, 'F1'), run: () => { if (!viewOn('project')) showView('project'); locateInTree(); } },
+    { match: e => list.contains(document.activeElement) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && /^[xy]$/i.test(e.key), run: toggleReviewedSel },
   );
-  CB.help.push(['Alt+0', 'Changes view: the changed files by repo (again: hide the sidebar)'], ['X or Y in the Changes view', 'Mark the selected file, or all files under the selected header, as reviewed (again to clear)'],
-    ['Esc in the Changes view', 'Show every file again while the Comments chip shows the files with comments alone']);
-  // CB.views: the sidebar's views, for the palette: show(view, {focus}) ('' hides the sidebar),
-  // toggle(view) as Alt+1 and Alt+0 do, current() the one shown.
-  CB.views = { show: showView, toggle: toggleView, current: () => view };
-  // CB.commentsFilter: the Comments chip, for the palette: offered() while a changed file of the
+  CB.help.push(['Alt+0', 'Changes view: the changed files by repo (again: hide the sidebar)'], ['Enter or a click in the Changes view', 'Open the file\'s diff in the editor (O too; J / K move and the diff follows)'],
+    ['Space, X or Y in the Changes view', 'Mark the picked file as reviewed (again to clear)'],
+    ['Esc in the Changes view', 'Show every file again, then back to the editor']);
+  // CB.views: the sidebar's views, for the palette: show(view, {focus}) ('' hides the sidebar; a view
+  // docked away shows in its slot), toggle(view) as Alt+1 and Alt+0 do, current() the one the
+  // sidebar shows, shown(view) whether a view shows, wherever it is docked.
+  CB.views = { show: showView, toggle: toggleView, current: () => view, shown: viewOn };
+  // CB.commentsFilter: the Commented chip, for the palette: offered() while a changed file of the
   // project shown has comments, on() whether the list shows those files alone, toggle() as a click on
   // the chip does, showing the Changes view first.
   CB.commentsFilter = {
     offered: () => !!S.pid && listed().files > 0,
     on: () => filtering,
-    toggle: () => { if (view !== 'changes') showView('changes'); setCommentsOnly(!filtering); },
+    toggle: () => { if (!changesOn()) showView('changes'); setChip(filtering ? 'all' : 'commented'); },
   };
 
   // ---- the review loop: Submit Review… and CB.reviewMode
@@ -775,12 +1115,11 @@
   // reached the agent asks first, then goes with force. While a comment on the ticket's documents or
   // captures is being written (CB.docComments.writing), it does not open: that box takes the keyboard,
   // to be saved or cancelled first.
-  async function submitDialog(root, { repo = null } = {}) {
+  async function submitDialog(root, { repo = null, verdict: asked = '' } = {}) {
     const RV = CB.reviews;
     root = root || (RV && RV.workspace());
     if (!RV || !RV.available() || !root) { toast('Reviews are not available here'); return; }
-    const space = reviewSpace(root);
-    if (space) { await githubDialog(root, space); return; }
+    if (reviewSpace(root)) { await openPublish(root); return; }
     let st = RV.state(root);
     try { st = await RV.load(root, { maxAge: 3000 }); } catch (err) { if (!st) { toast('Cannot load the review: ' + err.message, 5000); return; } }
     // a comment still being written on the ticket's documents or captures would not go with the round:
@@ -810,28 +1149,35 @@
     const m = document.createElement('div');
     m.className = 'modal rv-submit';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
-    m.innerHTML = `<div class="form"><h2>Submit Review</h2><div class="dc-title"></div>
-      <label>Summary</label>
-      <textarea class="rs-summary" rows="3" spellcheck="true" placeholder="Overall feedback for the agent (Markdown, optional)"></textarea>
-      <div class="rs-verdicts">
-        <label class="rs-v"><input type="radio" name="rs-verdict" value="${R.VERDICT_CHANGES}"><span><b>Request changes</b><span class="rs-note">The agent gets the comments, researches, implements and verifies again, then asks for another review</span></span></label>
-        <label class="rs-v"><input type="radio" name="rs-verdict" value="${R.VERDICT_APPROVE}"><span><b>Approve</b><span class="rs-note">${plan.key ? 'The agent commits and opens draft PRs (or updates them)' : 'Resolves the comments it covers; outside a ticket no agent is told'}</span></span></label>
+    m.innerHTML = `<div class="form"><h2>Send round</h2><div class="dc-title hidden"></div><div class="wm-hint rs-merged hidden"></div>
+      <div class="rs-verdicts" role="radiogroup" aria-label="Verdict">
+        <label class="rs-v"><input type="radio" name="rs-verdict" value="${R.VERDICT_CHANGES}"><span><b>Request changes</b><span class="rs-note">The agent reworks, verifies and asks for another review.</span></span></label>
+        <label class="rs-v"><input type="radio" name="rs-verdict" value="${R.VERDICT_APPROVE}"><span><b>Approve</b><span class="rs-note">${plan.key ? 'The agent commits and opens draft PRs, or updates them.' : 'Resolves the comments it covers; outside a ticket no agent is told.'}</span></span></label>
       </div>
-      <div class="rs-scope"><label>Covers</label><div class="rs-kinds hidden"></div><div class="rs-code"><div class="rs-scopes"></div><div class="rs-files hidden"></div></div></div>
-      <div class="rs-update hidden"><label>Commits already on the branch</label><div class="rs-urows"></div>
-        <div class="rs-unote">Amend folds the changes into the existing commit and force-pushes with --force-with-lease; Follow-up adds a commit and pushes normally.</div></div>
-      <div class="rs-plan"></div>
+      <div class="wm-hint rs-vhint"></div>
+      <div class="wm-lbl" id="rsSummaryLabel">Summary<span class="wm-r">optional · Markdown</span></div>
+      <textarea class="rs-summary" rows="3" spellcheck="true" aria-labelledby="rsSummaryLabel" placeholder="Overall feedback for the agent"></textarea>
+      <div class="rs-scope"><div class="wm-lbl">Covers</div><div class="rs-kinds hidden"></div><div class="rs-code"><div class="rs-scopes"></div><div class="rs-files hidden"></div></div></div>
+      <div class="rs-update hidden"><div class="wm-lbl" title="Amend folds the changes into the existing commit and force-pushes with --force-with-lease; Follow-up adds a commit and pushes normally.">Commits already on the branch</div><div class="rs-urows"></div></div>
+      <details class="wm-disc rs-details"><summary>${CB.icon ? CB.icon('chevron-right', 12) : ''}<span>Details</span><span class="wm-disc-r"></span></summary><div class="wm-disc-in"><div class="rs-plan"></div></div></details>
       <div class="rs-out"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok">Submit</button></div></div>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok">Send round</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [title, summary, scopeEl, kindsEl, codeEl, scopesEl, filesEl, updateEl, urowsEl, planEl, out, ok, alt, cancel] =
       ['.dc-title', '.rs-summary', '.rs-scope', '.rs-kinds', '.rs-code', '.rs-scopes', '.rs-files', '.rs-update', '.rs-urows', '.rs-plan', '.rs-out', '.ok', '.alt', '.cancel'].map(s => $(s, m));
     CB.attach?.textarea(summary, { kind: 'summary' });
+    if (keptSummary.has(root)) summary.value = keptSummary.get(root);
     const radios = [...m.querySelectorAll('input[name="rs-verdict"]')];
     let busy = false, sent = false;
-    const start = R.startVerdict(plan, choice, { early });
+    // shipped: the ticket's work is merged or done, so there is nothing for an approval to commit
+    const shipped = kinded && R.shippedOf(ticket);
+    const mergedLine = $('.rs-merged', m), merged = kinded ? R.mergedNote(ticket) : '';
+    mergedLine.textContent = merged;
+    mergedLine.classList.toggle('hidden', !merged);
+    const start = R.startVerdict(plan, choice, { early, asked, shipped });
     for (const r of radios) r.checked = r.value === start;
+    if (asked && start === asked) Object.assign(choice, R.scopeOnVerdict(choice, start));
     const approveRadio = radios.find(r => r.value === R.VERDICT_APPROVE);
     if (early) {
       const label = approveRadio.closest('label');
@@ -840,7 +1186,27 @@
       label.classList.add('off');
       $('.rs-note', label).textContent = earlyWhy;
     }
-    const verdict = () => (radios.find(r => r.checked) || {}).value || start;
+    if (shipped && !early) {
+      const label = approveRadio.closest('label');
+      approveRadio.disabled = true;
+      label.title = R.SHIPPED_WHY;
+      label.classList.add('off');
+      $('.rs-note', label).textContent = R.SHIPPED_WHY;
+    }
+    // verdict is the one picked; '' until the reviewer picks, when the dialog opened on none
+    const verdict = () => (radios.find(r => r.checked) || {}).value || '';
+    // the one hint under the verdicts is the picked verdict's; Details carries a summary of what goes,
+    // and opens itself when something there warns
+    const paintHint = () => { const on = radios.find(r => r.checked); $('.rs-vhint', m).textContent = on ? $('.rs-note', on.closest('label')).textContent : shipped && !early ? R.SHIPPED_WHY : ''; };
+    // Details stays as the reviewer left it (Z7-18); folded, its summary line names the first of what it
+    // holds, open it names nothing, so no line is said twice (Z7-08)
+    const paintDetails = () => {
+      const d = $('.rs-details', m), lines = [...planEl.children], places = planEl.querySelectorAll('li').length;
+      d.classList.toggle('hidden', !lines.length);
+      $('.wm-disc-r', d).textContent = lines.length && !d.open ? lines[0].textContent.replace(/[:.]\s*$/, '').slice(0, 80) + (places ? ` · ${plural(places, 'place')}` : '') : '';
+    };
+    $('.rs-details', m).addEventListener('toggle', () => paintDetails());
+    const dressed = CB.modal?.adopt(m, { size: 'l', icon: 'send', sub: () => title.textContent, reason: () => ok.title, close: () => dismiss() });
     // scopeNow is what the round covers as POST /api/reviews/submit takes it (reviewutil.scopeOf)
     const scopeNow = () => R.scopeOf(choice, { verdict: verdict(), avail });
     // under = the code's part shows under Code, a row of the kinds, for a ticket's round asking for changes
@@ -890,9 +1256,11 @@
     const renderScopes = () => {
       const approve = verdict() === R.VERDICT_APPROVE, choices = choicesFor(approve, choice.code === R.COVERS_REPO ? choice.repo : opened), top = filesEl.scrollTop;
       nFiles = choices.files.reduce((n, g) => n + g.files.length, 0);
+      // with no comment anywhere a round has no repo to narrow to: the empty repos are not offered
+      const anyOpen = choices.repos.some(r => r.open);
       scopeEl.classList.toggle('hidden', !gs.length && !under());
       scopesEl.innerHTML = [scopeRadio(R.COVERS_ALL, under() ? 'All code' : 'Everything', counted(under() ? choices.kinds.code : choices.all)),
-        ...(gs.length ? [...choices.repos.map(r => scopeRadio(repoValue(r.repo), repoLabel(r.repo), counted(r))), scopeRadio(R.COVERS_FILES, 'Picked files', '')] : [])].join('');
+        ...(gs.length ? [...choices.repos.filter(r => approve || anyOpen || r.open || (choice.code === R.COVERS_REPO && choice.repo === r.repo)).map(r => scopeRadio(repoValue(r.repo), repoLabel(r.repo), counted(r))), scopeRadio(R.COVERS_FILES, 'Picked files', '')] : [])].join('');
       filesEl.innerHTML = choices.files.map(g => `<div class="rs-frepo">${esc(repoLabel(g.repo))}</div>` + g.files.map(f =>
         `<label class="rs-f"><input type="checkbox" value="${esc(f.rel)}"${choice.files.has(f.rel) ? ' checked' : ''}><span class="rs-fname">${esc(wbutil.inRepo(f.rel, g.repo))}</span>`
         + (f.open ? `<span class="rs-n">${esc(R.planText(f))}</span>` : '') + (f.reviewed ? '<span class="rs-ok" title="All its changes are marked reviewed">✓</span>' : '') + '</label>').join('')).join('');
@@ -940,20 +1308,41 @@
       renderUpdates(scope);
       title.textContent = [plan.key || basename(root), 'Round ' + (changes && !unchecked ? next.n : p.round), ...(unchecked ? ['nothing checked'] : scope ? [R.scopeText(scope, repoLabel)] : [])].join(' · ')
         + (again ? ', not sent yet' : '');
+      // no verdict picked yet: the primary is neutral and off, so neither a click nor ⌘↵ sends anything
+      ok.classList.toggle('primary', !!v || sent);
+      ok.classList.toggle('rs-unpicked', !v && !sent);
+      // nothing to narrow before a verdict is picked: Covers shows with the verdict
+      if (!v && !sent) scopeEl.classList.add('hidden');
+      if (!v && !sent) {
+        planEl.innerHTML = '';
+        ok.disabled = true;
+        ok.title = R.PICK_VERDICT;
+        ok.textContent = 'Send round';
+        paintHint();
+        paintDetails();
+        dressed?.refresh();
+        return;
+      }
       if (unchecked) {
-        planEl.innerHTML = '<div>Check what this round sends.</div>';
+        planEl.innerHTML = '';
         ok.disabled = !sent;
         ok.title = sent ? '' : 'Check what this round sends';
+        paintHint();
+        paintDetails();
+        dressed?.refresh();
         return;
       }
       if (again) parts.push(`<div>${esc(R.againText(st, next.n))}</div>`);
       const row = (name, f) => `<li><span>${esc(name)}</span><span>${esc(R.planText(f))}</span></li>`;
       if (changes && p.open && !again) {
         const docs = roles => p.docs.filter(d => roles.includes(d.role)).map(d => row(d.name, d)).join('');
-        parts.push(`<div>${p.open} comment${p.open === 1 ? '' : 's'} go${p.open === 1 ? 'es' : ''} with it${p.drafts && p.drafts < p.open ? ` (${p.drafts} new)` : ''}:</div>`
+        parts.push(`<div>${esc(R.goesText(p.open, p.drafts))}</div>`
           + `<ul>${docs(['plan', 'brief'])}${p.files.map(f => row(f.file, f)).join('')}${p.media.map(m => row(m.name, m)).join('')}${docs(['qa', 'handoff'])}</ul>`);
       } else if (changes && !again) parts.push(`<div>No comments are open${scope ? ' in what this round covers' : ''}${p.outdated ? ', and outdated ones ask for nothing alone' : ''}: the summary goes alone.</div>`);
-      if (changes && p.outdated && !again) parts.push(`<div>${p.outdated} outdated comment${p.outdated === 1 ? ' goes' : 's go'} along in a section of ${p.outdated === 1 ? 'its' : 'their'} own.</div>`);
+      const drafted = typeof commentsutil !== 'undefined' ? commentsutil.counts(st.comments).in : 0;
+      const why = changes && !again && !scope ? R.countNote(p.open, drafted, p.outdated) : '';
+      if (why) parts.push(`<div>${esc(why)}</div>`);
+      else if (changes && p.outdated && !again) parts.push(`<div>${p.outdated} outdated comment${p.outdated === 1 ? ' goes' : 's go'} along in a section of ${p.outdated === 1 ? 'its' : 'their'} own.</div>`);
       if (changes && !again && kinded) {
         const left = R.leftOutText(every.kinds, choice, avail), code = every.kinds.code;
         if (left) parts.push(`<div>${esc(left)}</div>`);
@@ -975,26 +1364,33 @@
       const none = choice.code === R.COVERS_FILES && !choice.files.size && (!changes || !kinded || choice.kinds.has(R.KIND_CODE));
       ok.disabled = !sent && (none || changes && !p.open && !again && !summary.value.trim());
       ok.title = !ok.disabled ? '' : none ? `Pick the files this ${changes ? 'round' : 'approval'} covers` : 'Write a summary, or leave comments, to request changes';
+      if (!sent && ok.textContent !== 'Try again') ok.textContent = changes ? `${R.sendTitle(next.n)}${p.open ? ` · ${p.open}` : ''}` : 'Approve';
+      // the title names what the primary does, so it follows the verdict
+      const head = m.querySelector('h2');
+      if (head && !sent) head.textContent = changes ? R.sendTitle(unchecked ? p.round : next.n) : R.approveTitle(plan.key);
+      paintHint();
+      paintDetails();
+      dressed?.refresh();
     };
 
     const offer = (label, fn) => { alt.textContent = label; alt.onclick = fn; alt.classList.remove('hidden'); };
-    const showTerminal = session => { if (session && CB.term && typeof CB.term.show === 'function') offer('Show Terminal', () => { close(); CB.term.show(session); }); };
 
     async function send(force = false) {
       busy = true;
       ok.disabled = alt.disabled = true;
       out.className = 'rs-out';
-      out.innerHTML = '<span class="spin"></span>Submitting…';
       const v = verdict(), scope = scopeNow(), next = R.nextRound(st, summary.value, scope, repoAt), round = v === R.VERDICT_CHANGES && next.again ? next.n : 0;
+      out.innerHTML = `<span class="ld-spin"></span>${v === R.VERDICT_APPROVE ? 'Approving…' : `Sending round ${next.n}…`}`;
       const r = await RV.submit(root, R.submitBody({ verdict: v, summary: summary.value, scope, updates: updateRows, force }));
       const o = R.submitOutcome(r.json, r.status, { key: plan.key, error: r.error, verdict: v, scope, repoName: repoLabel, round,
         waiting: CB.docComments ? CB.docComments.waiting(root) : '', queued: R.queuedRounds(st) });
       // an approval held back asks first, the dialog busy until it is answered
-      if (o.confirm && await CB.confirm({ title: o.text, ok: 'Approve Anyway' })) return send(true);
+      if (o.confirm && await CB.confirm({ title: o.text, ok: 'Approve anyway' })) return send(true);
       busy = false;
       ok.disabled = alt.disabled = false;
-      out.textContent = o.text;
-      out.classList.add(o.warn ? 'warn' : o.ok ? 'ok' : 'bad');
+      const made = +(r.json && r.json.round) || 0;
+      out.textContent = o.ok && v === R.VERDICT_CHANGES ? R.sentLine(o.text, next.n, made) : o.text;
+      out.classList.add(o.queued ? 'wait' : o.warn ? 'warn' : o.ok ? 'ok' : 'bad');
       alt.classList.add('hidden');
       if (o.ok) {
         sent = true;
@@ -1002,30 +1398,46 @@
         for (const x of m.querySelectorAll('.rs-verdicts input, .rs-scope input, .rs-update input')) x.disabled = true;
         ok.textContent = 'Close';
         ok.onclick = close;
-        if (o.sendNow) offer('Send Now', () => sendQueued(r.json && r.json.round));
-        else if (o.answer) offer('Copy Answer', () => copyText(o.answer, 'the answer: paste it as your answer to the question'));
-        else if (o.copy) offer('Copy Prompt', () => copyText(o.prompt, 'the prompt: paste it there'));
-        else showTerminal(o.session);
+        // queued: the dialog closes to a toast with Send now and Undo (Z7-04); with no session to go to,
+        // the send starts one with the round at once (Z7-03, r29)
+        if (o.sendNow) {
+          close();
+          keptSummary.delete(root);
+          if (o.start || R.stranded(RV.state(root))) await sendNow(root, made);
+          else queuedToast(root, o.text, made);
+          return;
+        }
+        if (o.answer) offer('Copy answer', () => copyText(o.answer, 'the answer: paste it as your answer to the question'));
+        else if (o.copy) offer('Copy prompt', () => copyText(o.prompt, 'the prompt: paste it there'));
+        else {
+          // it went: the dialog closes where it opened and a toast says what happens next (r28)
+          close();
+          keptSummary.delete(root);
+          if (v === R.VERDICT_APPROVE) approvedToast(o, scope, ticket);
+          else await sentToast(root, o, r.json, next.n);
+          return;
+        }
         ok.focus();
         return;
       }
-      if (o.copy) offer('Copy Prompt', () => copyText(o.prompt, 'the prompt: paste it into the session'));
-      ok.textContent = o.retry ? 'Retry' : 'Submit';
+      if (o.copy) offer('Copy prompt', () => copyText(o.prompt, 'the prompt: paste it into the session'));
+      ok.textContent = o.retry ? 'Try again' : $('h2', m).textContent;
     }
 
     // sendQueued is Send Now for the round this dialog queued: the oldest queued round goes at once.
     async function sendQueued(round) {
       alt.disabled = true;
       out.className = 'rs-out';
-      out.innerHTML = '<span class="spin"></span>Sending…';
+      out.innerHTML = '<span class="ld-spin"></span>Sending…';
       const queued = R.queuedRounds(RV.state(root) || st), r = await RV.sendNow(root, { round });
       alt.disabled = false;
       const o = R.sendNowOutcome(r.json, r.status, { key: plan.key, error: r.error, queued });
       out.textContent = o.text;
-      out.classList.add(o.ok ? 'ok' : 'bad');
-      if (o.queued) { if (o.answer) offer('Copy Answer', () => copyText(o.answer, 'the answer: paste it as your answer to the question')); return; }
+      out.classList.add(o.ok ? 'ok' : o.queued ? 'wait' : 'bad');
+      if (o.queued) { if (o.answer) offer('Copy answer', () => copyText(o.answer, 'the answer: paste it as your answer to the question')); return; }
       alt.classList.add('hidden');
-      if (o.ok) showTerminal(o.session);
+      // it went, a session started for it if none ran: the dialog closes to a toast, nothing moves (r29)
+      if (o.ok) { close(); await sentToast(root, o, r.json); }
     }
 
     // a click outside or Esc asks before throwing away a summary typed and not sent
@@ -1034,9 +1446,11 @@
       if (busy || asking) return;
       if (!sent && summary.value.trim()) {
         asking = true;
-        const yes = await CB.confirm({ title: 'Discard this review?', text: 'The summary you typed is lost.', ok: 'Discard', danger: true });
+        const drafts = +plan.drafts || 0;
+        const yes = await CB.confirm({ title: 'Discard this review?', context: title.textContent, text: `The summary you typed is lost.${drafts ? ` Your ${drafts} draft comment${drafts === 1 ? '' : 's'} stay${drafts === 1 ? 's' : ''}.` : ''}`, ok: 'Discard summary', danger: true });
         asking = false;
         if (!yes) { summary.focus(); return; }
+        keptSummary.delete(root);
         if (busy || !m.isConnected) return;
       }
       close();
@@ -1077,169 +1491,13 @@
     summary.focus();
   }
 
-  // githubDialog is Submit to GitHub… of a review space (its directory root, its mark space): its
-  // drafts on code grouped by pull request (reviewutil.githubGroups), each with a tick (all ticked),
-  // and per PR the review's event, Comment, Approve or Request changes (those two off on your own PR,
-  // which GitHub refuses), and its words. What GitHub has of each PR (GET /api/reviews/github) tells
-  // which drafts go inline and which, on lines outside its diff, fold into the review's body, and keeps
-  // a PR whose head moved or that is closed from going, saying why. Submit posts a review per PR going
-  // (POST /api/reviews/github), toasts how each went, tells the board and the PRs tab they changed
-  // (cb:github-changed), and closes once all went; else it says which did not and why.
-  async function githubDialog(root, space) {
-    const RV = CB.reviews;
-    let st = RV.state(root);
-    try { st = await RV.load(root, { maxAge: 3000 }); } catch (err) { if (!st) { toast('Cannot load the review: ' + err.message, 5000); return; } }
-    const { groups, other } = R.githubGroups(st && st.comments, space.prs);
-    if (!groups.length) { toast('This review space names no pull requests', 4000); return; }
-    const choice = R.githubStart(groups), plans = new Map(), refs = new Map(groups.map(g => [g.url, g.ref]));
-    let planState = 'reading', planErr = '', busy = false, done = false;
-    document.querySelector('.modal.rv-submit')?.remove();
-    const back = $('#modalBack'), opener = document.activeElement;
-    const m = document.createElement('div');
-    m.className = 'modal rv-submit rv-github';
-    m.setAttribute('data-own-keys', '');
-    m.setAttribute('role', 'dialog');
-    m.setAttribute('aria-modal', 'true');
-    m.setAttribute('aria-labelledby', 'rvGitHubHead');
-    m.innerHTML = `<div class="form"><h2 id="rvGitHubHead">Submit to GitHub</h2><div class="dc-title"></div>
-      <div class="rg-prs"></div><div class="rs-plan rg-note"></div><div class="rs-out"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Submit</button></div></div>`;
-    document.body.appendChild(m);
-    back.classList.remove('hidden');
-    const [title, prsEl, note, out, ok, cancel] = ['.dc-title', '.rg-prs', '.rg-note', '.rs-out', '.ok', '.cancel'].map(sel => $(sel, m));
-    const nDrafts = groups.reduce((n, g) => n + g.drafts.length, 0);
-    title.textContent = [space.key || basename(root), plural(groups.length, 'pull request'), plural(nDrafts, 'draft')].join(' · ');
-    const close = () => {
-      m.remove();
-      if (!document.querySelector('.modal')) back.classList.add('hidden');
-      back.onclick = null;
-      if (opener && document.contains(opener)) opener.focus();
-    };
-
-    // draftHTML is a draft's row: its tick, its file in its repo and lines, where it goes once GitHub
-    // was read (inline, or folded into the body), its words
-    const draftHTML = (g, c) => {
-      const plan = plans.get(g.url), where = plan ? (plan.folded || []).includes(c.id) ? 'folded' : 'inline' : '';
-      const tip = where === 'folded' ? 'Its lines are outside the pull request\'s diff on GitHub: it goes into the review\'s body, quoted' : where ? 'Goes on its lines in the diff' : '';
-      return `<label class="rs-f rg-draft"><input type="checkbox" value="${esc(c.id)}"${choice.picked.has(c.id) ? ' checked' : ''}${done ? ' disabled' : ''}>`
-        + `<span class="rs-fname">${esc(wbutil.inRepo(c.file, g.dir))}:${esc(R.lineLabel(c.start, c.end).slice(1))}${R.commentSide(c.side) === 'old' ? ' (base)' : ''}</span>`
-        + (where ? `<span class="rg-where" data-where="${where}" title="${esc(tip)}">${where}</span>` : '')
-        + `<span class="rs-n rg-words">${esc(String(c.body || '').split('\n')[0].slice(0, 80))}</span></label>`;
-    };
-    // prHTML is a PR's part: its ref and title (yours, when it is), its drafts, its event and words,
-    // and what its review carries or why it does not go (countHTML)
-    const prHTML = g => {
-      const plan = plans.get(g.url), own = !!(plan && plan.own), ev = choice.events.get(g.url);
-      const events = R.githubEvents(own).map(e => `<option value="${e.value}"${e.value === ev ? ' selected' : ''}${e.disabled ? ' disabled' : ''}${e.title ? ` title="${esc(e.title)}"` : ''}>${esc(e.label)}</option>`).join('');
-      return `<section class="rg-pr" data-url="${esc(g.url)}"><div class="rg-head"><a class="rg-ref" href="${esc(g.url)}" target="_blank" rel="noopener noreferrer">${esc(g.ref)}</a>`
-        + `<span class="rg-title" title="${esc(g.title)}">${esc(g.title)}</span>${own ? '<span class="rg-own" title="You opened it: GitHub takes a comment from you on it, no approval">yours</span>' : ''}</div>`
-        + (g.drafts.length ? `<div class="rg-drafts">${g.drafts.map(c => draftHTML(g, c)).join('')}</div>` : '<div class="rs-n">No drafts on it: its review goes alone, if you pick an event or write a few words</div>')
-        + `<div class="rg-ev"><select class="rg-event" aria-label="${esc(`${g.ref}'s review`)}"${done ? ' disabled' : ''}>${events}</select>`
-        + `<textarea class="rg-body" rows="2" spellcheck="true" placeholder="The review's words (Markdown, optional for an approval or with drafts)"${done ? ' disabled' : ''}></textarea></div>`
-        + '<div class="rg-count"></div></section>';
-    };
-    const renderAll = () => {
-      prsEl.innerHTML = groups.map(prHTML).join('');
-      for (const sec of prsEl.querySelectorAll('.rg-pr')) $('.rg-body', sec).value = choice.bodies.get(sec.dataset.url) || '';
-      renderCounts();
-    };
-    // renderCounts says what each PR's review carries, or why it does not go, and what Submit posts
-    const renderCounts = () => {
-      for (const sec of prsEl.querySelectorAll('.rg-pr')) {
-        const g = groups.find(x => x.url === sec.dataset.url), p = R.githubPRPlan(g, choice, plans.get(g.url) || null), el = $('.rg-count', sec);
-        el.textContent = p.why || R.githubCountText(p);
-        el.className = 'rg-count' + (p.why ? ' warn' : p.going ? '' : ' dim');
-      }
-      const body = R.githubBody(groups, choice, plans), n = body.reviews.length;
-      const notes = [];
-      if (planState === 'reading') notes.push('<div><span class="spin"></span>Reading the pull requests\' diffs on GitHub…</div>');
-      if (planErr) notes.push(`<div class="warn">Cannot read the pull requests on GitHub (${esc(planErr)}): GitHub checks each review as it goes</div>`);
-      if (other.length) notes.push(`<div>${esc(plural(other.length, 'draft'))} on captures, documents or files of no pull request stay${other.length === 1 ? 's' : ''} here.</div>`);
-      notes.push('<div>Each pull request gets one review, posted as you on GitHub, where its author is notified. A draft posted leaves the drafts here, linking to its review.</div>');
-      note.innerHTML = notes.join('');
-      if (done) return;
-      ok.textContent = n ? `Submit ${plural(n, 'review')}` : 'Submit';
-      ok.disabled = busy || !n || planState === 'reading';
-      ok.title = !n ? 'Nothing goes: tick drafts, pick an event or write a few words' : planState === 'reading' ? 'Reading the pull requests on GitHub first' : '';
-    };
-
-    async function send() {
-      const body = R.githubBody(groups, choice, plans);
-      if (!body.reviews.length || busy) return;
-      busy = true;
-      ok.disabled = true;
-      out.className = 'rs-out';
-      out.innerHTML = '<span class="spin"></span>Posting to GitHub…';
-      const r = await RV.postToGitHub(root, body);
-      busy = false;
-      const outcomes = R.githubOutcomes(r.json, r.status, { error: r.error, refs });
-      for (const o of outcomes) toast(o.text, o.ok ? 4000 : 8000);
-      const changed = outcomes.some(o => o.unknown) ? body.reviews.map(x => x.url) : outcomes.filter(o => o.ok).map(o => o.url);
-      for (const url of changed) {
-        const { owner, repo } = dashutil.prRef(url);
-        CB.emit('github-changed', { url, repo: `${owner}/${repo}` });
-      }
-      if (outcomes.length && outcomes.every(o => o.ok)) { close(); return; }
-      done = changed.length > 0 || r.status === 200;
-      out.innerHTML = outcomes.map(o => `<div class="${o.ok ? 'ok' : 'bad'}">${esc(o.text)}</div>`).join('');
-      if (done) {
-        ok.textContent = 'Close';
-        ok.disabled = false;
-        ok.onclick = close;
-        renderAll();
-      } else renderCounts();
-      ok.focus();
-    }
-
-    // a click outside or Esc asks before throwing away words typed and not posted
-    let asking = false;
-    const dismiss = async () => {
-      if (busy || asking) return;
-      if (!done && [...choice.bodies.values()].some(b => b.trim())) {
-        asking = true;
-        const yes = await CB.confirm({ title: 'Discard these reviews?', text: 'The words you typed are lost; your drafts stay.', ok: 'Discard', danger: true });
-        asking = false;
-        if (!yes || busy || !m.isConnected) return;
-      }
-      close();
-    };
-    back.onclick = dismiss;
-    cancel.onclick = () => { if (!busy) dismiss(); };
-    ok.onclick = send;
-    prsEl.addEventListener('change', e => {
-      const sec = e.target.closest('.rg-pr');
-      if (!sec) return;
-      if (e.target.matches('.rg-draft input')) { if (e.target.checked) choice.picked.add(e.target.value); else choice.picked.delete(e.target.value); }
-      else if (e.target.matches('.rg-event')) choice.events.set(sec.dataset.url, e.target.value);
-      renderCounts();
-    });
-    prsEl.addEventListener('input', e => {
-      const sec = e.target.closest('.rg-pr');
-      if (sec && e.target.matches('.rg-body')) { choice.bodies.set(sec.dataset.url, e.target.value); renderCounts(); }
-    });
-    m.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { e.stopPropagation(); dismiss(); } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !ok.disabled && !busy) { e.preventDefault(); ok.click(); }
-    });
-    renderAll();
-    ($('.rg-draft input', m) || $('.rg-event', m)).focus();
-    try {
-      const view = await RV.githubPlan(root);
-      for (const p of (view && view.prs) || []) plans.set(p.url, p);
-      planState = 'read';
-    } catch (err) {
-      planState = 'failed';
-      planErr = err.message || String(err);
-    }
-    if (!m.isConnected) return;
-    // what GitHub says of a PR may turn its event off: yours, approving it is not offered
-    for (const g of groups) { const p = plans.get(g.url); if (p && p.own && choice.events.get(g.url) !== R.GH_COMMENT) choice.events.set(g.url, R.GH_COMMENT); }
-    const focused = m.contains(document.activeElement) ? document.activeElement : null, key = focused && focused.closest('.rg-pr') ? [focused.closest('.rg-pr').dataset.url, focused.className, focused.value] : null;
-    renderAll();
-    if (key) {
-      const sec = [...prsEl.querySelectorAll('.rg-pr')].find(x => x.dataset.url === key[0]);
-      const again = sec && ([...sec.querySelectorAll('input, select, textarea')].find(x => x.className === key[1] && (x.value === key[2] || x.tagName !== 'INPUT')));
-      if (again) again.focus();
-    }
+  // A review space has one way to GitHub: the publish page (reviewflow.js), in its PRs pane, which
+  // keeps every check the old Submit to GitHub dialog made (what GitHub has of each PR, heads that
+  // moved, your own PRs, outdated drafts) and posts only from the header's Publish.
+  function openPublish(root) {
+    if (CB.reviewFlow && typeof CB.reviewFlow.openPublish === 'function') return CB.reviewFlow.openPublish(root);
+    toast('The publish page is not available here', 5000);
+    return Promise.resolve(false);
   }
 
   // changesOf waits until the project pid shows its changes (S.changes), START_WAIT at most. A
@@ -1309,7 +1567,7 @@
   // pullButtons are Pull in latest main's buttons: the Changes view's, beside its branch and base, and
   // the top bar's, beside its base, which shows whatever the sidebar does.
   function pullButtons() {
-    return [$('.cv-pull', cv), $('#tbPull')].filter(Boolean);
+    return [$('#tbPull')].filter(Boolean);
   }
 
   // request calls the API, a body as JSON: {ok, status, json, error}, also when the network fails; a
@@ -1342,7 +1600,7 @@
     if (r.ok) {
       const queued = wbutil.mainQueued(r.json), left = wbutil.queueLeft(l && l.queued, queued, wbutil.mainLast(r.json));
       lags.set(ws.path, { at: Date.now(), repos: wbutil.mainRepos(r.json), queued, none: false, pending: false });
-      if (left) toast(wbutil.leftText(left, ws.key), 8000);
+      if (left) toast(wbutil.leftText(left, ws.key), 8000, { title: left.prompt ? `Typed ${wbutil.pullText(ws.key, left.prompt)}` : '' });
     } else {
       lags.set(ws.path, { at: Date.now(), repos: (l && l.repos) || [], queued: (l && l.queued) || null, none: r.status === 400, pending: false });
     }
@@ -1369,25 +1627,28 @@
       b.classList.toggle('hidden', !on);
       if (!on) continue;
       const n = $('.cv-pull-n', b);
-      n.textContent = badge.text;
+      n.textContent = badge.commits ? badge.commits.toLocaleString() : '';
       n.classList.toggle('hidden', !badge.n);
-      $('.cv-pull-label', b).textContent = q ? 'Pull queued' : 'Pull in latest main';
+      $('.cv-pull-label', b).textContent = changesutil.pullLabel(!!q);
       b.classList.toggle('queued', !!q);
       b.title = (q ? wbutil.queuedText(q, ws.key) + '\n' : '') + (badge.tip ? badge.tip + '\n' : '')
         + `Pull in latest main: fetch origin main in each repo, choose what to do with each, then have ${ws.key}'s Claude session do it (${wbprofile.opLabel('pullMain', ws.key)} …)`;
       b.setAttribute('aria-label', `Pull in latest main${q ? ', queued' : ''}${badge.n ? `, ${badge.label}` : ''}`);
     }
     watchQueue();
+    if (changesOn()) renderNotes(...noteArgs);
   }
 
   // pullDialog is Pull in latest main for a ticket's workspace (path). It fetches origin main in each
-  // of its repos (GET /api/workspace/main-status: read-only, with a timeout) and shows a row per repo:
-  // its branch, its commits ahead and behind, its uncommitted files, whether it was pushed and its PR,
+  // of its repos (GET /api/workspace/main-status: read-only, with a timeout) and shows a card per repo
+  // with something to pull in, those up to date in one line after them (wbutil.freshLine): its branch,
+  // once in the subtitle where every repo shares it, its commits ahead and behind, its uncommitted files, whether it was pushed and its PR,
   // merged once it is (wbutil.repoFacts); the strategies offered it, its choice starting on the queued
   // pull's, else the one remembered for the workspace while what the repo is offered and starts on has
   // not changed, else its default, Skip where its PR is merged (wbutil.pullChoices); Push when done
   // where the branch was pushed before, off for update and skip; and what will happen
-  // (wbutil.choiceLine). Pull In, naming how many repos its choices do something to and how many are
+  // (wbutil.choiceLine), then in plain words what Pull In does, its command in the tooltip
+  // (wbutil.pullNote). Pull In, naming how many repos its choices do something to and how many are
   // force-pushed (wbutil.pullButton), off while they do nothing, sends the choices (POST
   // /api/workspace/pull-main), which the server checks against the repos, and the ticket's Claude
   // session gets the command naming them (wbutil.pullCommand) as Send to agent reaches it: typed,
@@ -1414,8 +1675,9 @@
     back.classList.remove('hidden');
     const [titleEl, reposEl, noteEl, out, ok, alt, cancel] = ['.dc-title', '.pm-repos', '.pm-note', '.rs-out', '.ok', '.alt', '.cancel'].map(s => $(s, m));
     // the repos as the last look read them, each one's choice by name, the pull queued, the ticket's
-    // session; sent once the command went, which locks the rows
-    let sending = false, closed = false, sent = false, repos = [], choices = {}, queued = null, session = '';
+    // session, the branch every repo is on ('' where they differ); sent once the command went, which
+    // locks the rows
+    let sending = false, closed = false, sent = false, repos = [], choices = {}, queued = null, session = '', branch = '';
     const close = () => {
       closed = true;
       m.remove();
@@ -1424,7 +1686,7 @@
       if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
     };
     const offer = (label, fn) => { alt.textContent = label; alt.onclick = fn; alt.classList.remove('hidden'); };
-    const say = (text, tone) => { out.className = 'rs-out' + (tone ? ' ' + tone : ''); out.textContent = text; };
+    const say = (text, tone, tip = '') => { out.className = 'rs-out' + (tone ? ' ' + tone : ''); out.textContent = text; out.title = tip; };
     const showTerminal = s => { if (s && CB.term && typeof CB.term.show === 'function') offer('Show Terminal', () => { close(); CB.term.show(s); }); };
     // primary labels the primary button and has it do fn; a Close takes Cancel's place.
     const primary = (label, fn, title = '') => {
@@ -1444,12 +1706,13 @@
       const choice = x.offers.length < 2 ? '' : `<div class="pm-choice"><span class="pm-seg" role="radiogroup" aria-label="${esc(`What Pull In does with ${x.repo}`)}">`
         + x.offers.map(o => `<label title="${esc(wbutil.STRATEGIES[o.strategy][1])}"><input type="radio" name="pm-s-${i}" value="${o.strategy}"><span>${esc(wbutil.STRATEGIES[o.strategy][0])}</span></label>`).join('')
         + '</span>' + (x.offers.some(o => o.push) ? '<label class="pm-push"><input type="checkbox"><span class="pm-push-label"></span></label>' : '') + '</div>';
-      return `<li class="pm-row${x.note ? ' pm-skip' : ''}" data-i="${i}"><div class="pm-head"><span class="pm-name">${esc(x.repo)}</span>${x.branch ? `<span class="pm-branch">${esc(x.branch)}</span>` : ''}`
+      return `<li class="pm-row${x.note ? ' pm-skip' : ''}" data-i="${i}"><div class="pm-head"><span class="pm-name">${esc(x.repo)}</span>${x.branch && !branch ? `<span class="pm-branch">${esc(x.branch)}</span>` : ''}`
         + (facts ? `<span class="pm-facts"${files ? ` title="${esc(files)}"` : ''}>${esc(facts)}</span>` : '')
         + (x.fetchError ? `<span class="pm-warn">origin main not fetched (${esc(x.fetchError)}): as the last fetch left it</span>` : '')
         + `</div>${choice}<div class="pm-line"></div><div class="pm-why hidden"></div></li>`;
     };
     const rowOf = i => reposEl.querySelector(`.pm-row[data-i="${i}"]`);
+    const carded = i => !wbutil.upToDate(repos[i]);
 
     // renderRow sets a row's controls to its choice, off while sending or once sent, and says what
     // will happen.
@@ -1476,7 +1739,7 @@
         el.replaceChildren(line.slice(0, cut), mark, line.slice(cut + wbutil.FORCE.length));
       }
     };
-    const renderRows = () => repos.forEach((_, i) => renderRow(i));
+    const renderRows = () => repos.forEach((_, i) => { if (carded(i)) renderRow(i); });
 
     // renderTotals words Pull In for the rows' choices, off while they do nothing, and, with note, says
     // under the rows what it types and where: while a pull is queued, Send Now stands in for Pull In as
@@ -1484,10 +1747,11 @@
     const renderTotals = (note = true) => {
       const v = wbutil.pullView(repos), b = wbutil.pullButton(repos, choices), cmd = wbutil.pullCommand(key, repos, choices), again = !!queued && queued.prompt === cmd;
       const picked = wbutil.pullRepos(repos, choices);
-      noteEl.textContent = queued ? wbutil.queuedText(queued, key, b.can ? cmd : '', picked) : b.can ? wbutil.pullNote(key, session, cmd, picked)
+      noteEl.textContent = queued ? wbutil.queuedText(queued, key, b.can ? cmd : '', picked) : b.can ? wbutil.pullNote(key, repos, choices)
         : v.can ? 'Every repo behind origin/main is skipped: choose what to do with one.' : v.note;
+      noteEl.title = queued ? `Queued: ${wbutil.pullText(key, queued.prompt, queued.repos)}` : b.can ? wbutil.pullNoteTip(key, session, cmd, picked) : '';
       noteEl.classList.toggle('hidden', !note);
-      if (again) primary('Send Now', () => pull(true), queued.error === 'waiting' ? `${queued.session || 'Its claude'} is waiting for you: answer it, and the pull goes once it is idle` : SEND_NOW);
+      if (again) primary('Send now', () => pull(true), queued.error === 'waiting' ? `${queued.session || 'Its claude'} is waiting for you: answer it, and the pull goes once it is idle` : SEND_NOW);
       else primary(b.label, () => pull(false), b.can ? b.title : v.can ? 'Every repo behind origin/main is skipped' : v.note);
       ok.disabled = !b.can || (again && queued.error === 'waiting');
     };
@@ -1518,7 +1782,7 @@
       alt.classList.add('hidden');
       say('');
       noteEl.classList.add('hidden');
-      reposEl.innerHTML = '<span class="spin"></span>Fetching origin main in each repo…';
+      reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
       const r = await request('workspace/main-status', { workspace: path });
       if (closed) return;
       if (!r.ok) {
@@ -1527,7 +1791,7 @@
         if (r.status === 400) {
           lags.set(path, { at: Date.now(), repos: [], queued: null, none: true, pending: false });
           renderPull();
-        } else offer('Try Again', look);
+        } else offer('Try again', look);
         cancel.focus({ preventScroll: true });
         return;
       }
@@ -1535,11 +1799,13 @@
       repos = wbutil.mainRepos(j);
       queued = wbutil.mainQueued(j);
       session = String(j.session || '');
+      branch = wbutil.sharedBranch(repos);
       choices = wbutil.pullChoices(repos, { remembered: store.get(kept, null), queued: queued && queued.repos });
       lags.set(path, { at: Date.now(), repos, queued, pending: false });
       renderPull();
-      if (j.title) titleEl.textContent = `${key} · ${j.title}`;
-      reposEl.innerHTML = repos.length ? `<ul class="pm-list">${repos.map(rowHTML).join('')}</ul>` : '';
+      titleEl.textContent = [key, branch, j.title || tildePath(path)].filter(Boolean).join(' · ');
+      const fresh = wbutil.freshLine(repos), cards = repos.map((x, i) => (carded(i) ? rowHTML(x, i) : '')).join('');
+      reposEl.innerHTML = (cards ? `<ul class="pm-list">${cards}</ul>` : '') + (fresh.text ? `<div class="pm-fresh" title="${esc(fresh.tip)}">${esc(fresh.text)}</div>` : '');
       renderRows();
       renderTotals();
       if (queued) showTerminal(queued.session);
@@ -1554,7 +1820,7 @@
       renderRows();
       ok.disabled = alt.disabled = true;
       out.className = 'rs-out';
-      out.innerHTML = `<span class="spin"></span>${now ? 'Sending now…' : 'Sending…'}`;
+      out.innerHTML = `<span class="ld-spin"></span>${now ? 'Sending now…' : 'Sending…'}`;
       const { cols, rows } = CB.term && typeof CB.term.size === 'function' ? CB.term.size() : { cols: 120, rows: 32 };
       const picked = wbutil.pullRepos(repos, choices);
       const r = await request('workspace/pull-main', null, { workspace: path, repos: picked, cols, rows, ...(now ? { now: true } : {}) });
@@ -1569,7 +1835,7 @@
         renderPull();
         renderRows();
         renderTotals(false);
-        say(o.text, o.warn ? 'warn' : 'ok');
+        say(o.text, o.warn ? 'warn' : 'ok', `Typed ${wbutil.pullText(key, o.prompt, picked)}`);
         cancel.textContent = 'Close';
         if (!o.queued) primary('Close', close);
         else if (!o.sendNow) ok.disabled = true;
@@ -1585,13 +1851,13 @@
         $('.pm-why', row).textContent = `Refused: ${why}`;
         $('.pm-why', row).classList.remove('hidden');
       }
-      if (o.retry) primary('Retry', () => pull(now));
+      if (o.retry) primary('Try again', () => pull(now));
       else {
         renderTotals(false);
         ok.disabled = true;
       }
-      say(o.text, 'bad');
-      if (o.copy) offer('Copy Prompt', () => copyText(o.prompt, 'the prompt: paste it into the session'));
+      say(o.text, 'bad', o.copy ? `The prompt: ${wbutil.pullText(key, o.prompt, picked)}` : '');
+      if (o.copy) offer('Copy prompt', () => copyText(o.prompt, 'the prompt: paste it into the session'));
       else if (o.look || !o.retry) offer('Look Again', look);
       (o.retry ? ok : alt).focus({ preventScroll: true });
     }
@@ -1607,12 +1873,91 @@
   // tildePath shortens a home directory to ~.
   const tildePath = p => String(p).replace(/^\/(Users|home)\/[^/]+/, '~');
 
+  // sendRound sends the drafts of a workspace (the current one by default) as one round asking for
+  // changes, as Submit Review… does with no summary and every file, and a toast says how it went.
+  // It holds the send for an Undo window first (sendHold.ms): the toast's Undo sends nothing and the
+  // drafts stay drafts. A round the agent cannot take now is queued, and its toast's Undo takes it
+  // back (unqueueRound) for as long as it is not delivered. A second send while one is held is the
+  // same send. From the click until the agent's tab shows, a Terminals pane with no tab says so
+  // (CB.term.starting): "Sending round N…" with its own Undo, then "Starting the agent…", never the
+  // first-run "No terminal" in between; while that note is in sight, the toast says nothing (Z7-22).
+  const sendHold = { ms: 5000 }, QUEUED_UNDO_MS = 12000, held = new Map();
+  const term = () => (CB.term && typeof CB.term.starting === 'function' ? CB.term : null);
+  function sendRound(root = CB.reviews && CB.reviews.workspace()) {
+    const RV = CB.reviews;
+    if (!RV || !root) return Promise.resolve(null);
+    if (held.has(root)) return held.get(root);
+    const st = RV.state(root) || {}, n = R.nextRound(st).n, hold = typeof RV.hold === 'function' ? RV.hold : () => {};
+    // every surface reads the round as sending from the click on, Undo taking the mark back
+    hold(root, n);
+    const sending = new Promise(resolve => {
+      const timer = setTimeout(() => resolve(true), sendHold.ms);
+      const undo = () => { clearTimeout(timer); resolve(false); };
+      let said = null;
+      const inSight = term() ? term().starting(root, R.sendingText(n), { undo: () => { if (said && said.close) said.close(); undo(); } }) : false;
+      if (!inSight) said = toastAction(R.holdText(n, st.key || ''), 'Undo', undo, sendHold.ms);
+    }).then(go => {
+      held.delete(root);
+      if (go) return deliverRound(root);
+      if (term()) term().starting(root, '');
+      hold(root, 0);
+      toast(R.undoneText(n), 4000);
+      return null;
+    });
+    held.set(root, sending);
+    return sending;
+  }
+
+  async function deliverRound(root) {
+    const RV = CB.reviews, st = RV.state(root) || {}, waiting = CB.docComments ? CB.docComments.waiting(root) : '';
+    CB.emit('round-sent', { workspace: root });
+    const r = await RV.submit(root, R.submitBody({ verdict: R.VERDICT_CHANGES }));
+    const o = R.submitOutcome(r.json, r.status, { key: st.key || '', error: r.error, verdict: R.VERDICT_CHANGES, repoName: repoLabel, waiting, queued: R.queuedRounds(st) });
+    const round = +(r.json && r.json.round) || 0;
+    // no agent is on its way when the round only queued, was copied as an answer or failed
+    if (term() && !(o.ok && !o.queued && !o.answer)) term().starting(root, '');
+    if (o.answer) copyAnswer(o.answer, R.answerCopied(o.rounds || [], waiting || `${st.key}'s Claude session`));
+    else if (o.queued && round && o.start) return (await sendNow(root, round)) || o; // no session: start one with the round, one action (Z7-03)
+    else if (o.queued && round) queuedToast(root, `${o.text}${R.renumbered(+st.round || 0, round)}`, round);
+    else if (o.ok) await sentToast(root, o, r.json, +st.round || 0);
+    else toast(o.text, 8000);
+    readBoard();
+    return o;
+  }
+
+  // unqueueRound takes a queued round back, its comments drafts again; a round delivered meanwhile
+  // says so.
+  async function unqueueRound(root, round) {
+    const res = await fetch('/api/reviews/rounds/unqueue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspace: root, round }) }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) tookBack(root, round); // Z7-02: its summary waits in Send round
+    toast(res && res.ok ? R.undoneText(round) : data.error === 'not-queued' ? `Round ${round} already reached the agent` : `Round ${round} could not be taken back: ${data.error || 'no answer'}`, 5000);
+    await CB.reviews.load(root).catch(() => {});
+    readBoard();
+  }
+
+  // readBoard reads the board again, so the header chip words the round as the queue has it.
+  const readBoard = () => { if (CB.dash && typeof CB.dash.refresh === 'function') CB.dash.refresh(); };
+
+  // CB.changes: the review's dialogs and sends, for the Comments and Rounds panes (comments.js,
+  // rounds.js) and the reviewer's pages (reviewflow.js).
+  CB.changes = {
+    submitDialog, sendRound, sendHold, sendNow, reviewSpace, tookBack,
+    // footOf is the Changes pane's foot for the workspace at path (reviewutil.reviewFoot), null with none
+    footOf,
+    githubDialog: (root = CB.reviews && CB.reviews.workspace()) => (reviewSpace(root) ? openPublish(root) : Promise.resolve()),
+  };
+
   // CB.pullMain opens Pull in latest main for a ticket's workspace (open(path)), as the workspace
   // tab's menu does.
   CB.pullMain = { open: pullDialog, applies: pullable };
 
-  CB.on('changes', () => { readLag(); });
-  CB.on('workspace', () => { renderPull(); readLag(); });
+  // the badge is read once the changes landed: not beside a switch's read, nor on the kept list it
+  // draws first; a workspace shown with no read to wait for (the first one, a project's own) reads it
+  // at once
+  const lagSettled = () => !changesOut() && !S.leaving;
+  CB.on('changes', () => { if (lagSettled()) readLag(); });
+  CB.on('workspace', () => { renderPull(); if (lagSettled()) readLag(); });
 
   showView(view);
 })();

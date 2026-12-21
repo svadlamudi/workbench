@@ -1,4 +1,4 @@
-// Tests for web/dashutil.js's Copy Ticket: a ticket as the details' header copies it, Markdown to
+// Tests for web/dashutil.js's Copy ticket: a ticket as the details' header copies it, Markdown to
 // paste into a chat, a doc or an agent, and the rich text beside it. Run with: node --test test/
 const test = require('node:test');
 const assert = require('node:assert');
@@ -15,7 +15,7 @@ const at = day => `2026-10-${day}T12:00:00Z`;
 
 // ISSUE is PROJ-1040 as GET /api/jira/issue answers it.
 const ISSUE = {
-  key: 'PROJ-1040', url: URL, summary: 'Copy Ticket beside Open in Jira', status: 'In Progress', category: 'indeterminate', type: 'Story',
+  key: 'PROJ-1040', url: URL, summary: 'Copy ticket beside Open in Jira', status: 'In Progress', category: 'indeterminate', type: 'Story',
   priority: 'High', assignee: 'Jo Example', mine: true, reporter: 'Pat Doe', labels: ['ui', 'workbench'],
   parent: { key: 'PROJ-1022', summary: 'Workbench', status: 'In Progress' }, links: [], created: at(19), updated: at(21),
   description: 'Copy the ticket as **Markdown**.\n\n- the key\n- the link',
@@ -25,7 +25,7 @@ const ISSUE = {
 test('copies a ticket Jira read as Markdown: the key linked, its fields, description and comments', () => {
   const c = ticketCopy({ key: 'PROJ-1040', url: URL, issue: ISSUE, epic: true });
   assert.strictEqual(c.markdown, [
-    `# [PROJ-1040](${URL}) Copy Ticket beside Open in Jira`,
+    `# [PROJ-1040](${URL}) Copy ticket beside Open in Jira`,
     '',
     'Type: Story · Status: In Progress · Priority: High · Assignee: Jo Example · Epic: PROJ-1022 Workbench · Labels: ui, workbench',
     '',
@@ -93,9 +93,9 @@ test('an issue Jira read with no assignee is Unassigned; what the board knows na
 });
 
 test('copies what Workbench has of a ticket Jira could not read, or has not yet', () => {
-  const known = { summary: 'Copy Ticket beside Open in Jira', type: 'Story', status: 'In Progress', parent: { key: 'PROJ-1022', summary: 'Workbench' } };
+  const known = { summary: 'Copy ticket beside Open in Jira', type: 'Story', status: 'In Progress', parent: { key: 'PROJ-1022', summary: 'Workbench' } };
   const c = ticketCopy({ key: 'PROJ-1040', url: URL, known, epic: true, missing: 'error' });
-  assert.strictEqual(c.markdown, `# [PROJ-1040](${URL}) Copy Ticket beside Open in Jira\n\nType: Story · Status: In Progress · Epic: PROJ-1022 Workbench\n`);
+  assert.strictEqual(c.markdown, `# [PROJ-1040](${URL}) Copy ticket beside Open in Jira\n\nType: Story · Status: In Progress · Epic: PROJ-1022 Workbench\n`);
   assert.strictEqual(c.what, 'what Workbench has of PROJ-1040: Jira could not read it');
   assert.strictEqual(ticketCopy({ key: 'PROJ-1040', url: URL, known, missing: 'loading' }).what, 'what Workbench has of PROJ-1040: its Jira details are still loading');
   assert.strictEqual(ticketCopy({ key: 'PROJ-1040', known: {}, missing: 'error' }).markdown, '# PROJ-1040\n', 'no link, no title: the key alone');
@@ -127,7 +127,7 @@ test('keeps a link the heading cannot hold whole working, and a summary its own'
   assert.strictEqual(c.markdown.split('\n')[0], '# [PROJ-1040](https://example.atlassian.net/browse/PROJ-1040?x=%28a%29%20b) [UI] Copy *it*');
 });
 
-test('Copy Link puts the key linked as its rich text, escaped', () => {
+test('Copy link puts the key linked as its rich text, escaped', () => {
   assert.strictEqual(keyLinkHTML('PROJ-1040', URL), `<a href="${URL}">PROJ-1040</a>`);
   assert.strictEqual(keyLinkHTML('PROJ-1040', 'https://x/browse/PROJ-1040?a=1&b="2"'), '<a href="https://x/browse/PROJ-1040?a=1&amp;b=&quot;2&quot;">PROJ-1040</a>');
   assert.strictEqual(keyLinkHTML('PROJ-1040', ''), '');
@@ -135,7 +135,7 @@ test('Copy Link puts the key linked as its rich text, escaped', () => {
 
 test("its rich text keeps the link: rendered, the heading links the key to the issue's page", () => {
   const html = renderMarkdownDoc(ticketCopy({ key: 'PROJ-1040', url: URL, issue: ISSUE, epic: true }).markdown);
-  assert.match(html, new RegExp(`<h1[^>]*><a href="${URL.replace(/[.?]/g, '\\$&')}">PROJ-1040</a> Copy Ticket beside Open in Jira</h1>`));
+  assert.match(html, new RegExp(`<h1[^>]*><a href="${URL.replace(/[.?]/g, '\\$&')}">PROJ-1040</a> Copy ticket beside Open in Jira</h1>`));
   assert.match(html, /<h3[^>]*>Pat Doe · 2026-10-20<\/h3>/);
   assert.match(html, /<li[^>]*>the key<\/li>/);
 });

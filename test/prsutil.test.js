@@ -117,8 +117,9 @@ test('an item\'s row: an excerpt of its words in plain text, where it is, its ch
   assert.strictEqual(u.excerpt('keep snake_case_names and 2*3*4'), 'keep snake_case_names and 2*3*4');
   const html = u.excerpt('<img src=x onerror=alert(1)><script>alert(1)</script>hi <details><summary>More</summary>text</details>');
   assert.ok(!html.includes('<') && !html.includes('>'), html);
-  assert.strictEqual(u.excerpt('x'.repeat(200)).length, 140, 'cut at 140 characters');
-  assert.ok(u.excerpt('word '.repeat(60)).endsWith('…'));
+  assert.strictEqual(u.excerpt('x'.repeat(500)).length, 360, 'cut at 360 characters: the row cuts it to its own width before that');
+  assert.ok(u.excerpt('word '.repeat(90)).endsWith('…'));
+  assert.strictEqual(u.excerpt('has to mean *all*. Not _none_, and keep issued_at.'), 'has to mean all. Not none, and keep issued_at.');
   assert.strictEqual(u.excerpt(''), '');
 
   assert.strictEqual(u.placeOf(worker.items[0]), 'api.go:2–3', 'a thread\'s file and lines');
@@ -246,14 +247,7 @@ test('how Send to agent went, as Submit Review… words a round: typed, queued, 
   assert.strictEqual(u.sendOutcome(null, 502, { error: 'gh could not read the feedback of example/worker#7: gh is not logged in' }).text, 'gh could not read the feedback of example/worker#7: gh is not logged in');
 });
 
-test('times and GitHub\'s budget in words', () => {
-  const now = Date.parse('2026-10-20T15:00:00Z');
-  assert.strictEqual(u.ago('2026-10-20T14:59:30Z', now), 'just now');
-  assert.strictEqual(u.ago('2026-10-20T14:55:00Z', now), '5 min ago');
-  assert.strictEqual(u.ago('2026-10-20T12:00:00Z', now), '3 h ago');
-  assert.strictEqual(u.ago('2026-10-18T15:00:00Z', now), '2 d ago');
-  assert.strictEqual(u.ago('', now), '');
-  assert.strictEqual(u.ago('2026-10-21T15:00:00Z', now), '', 'a time to come');
+test('GitHub\'s budget in words', () => {
   assert.strictEqual(u.budgetText({ remaining: 420, resetAt: '2026-10-20T16:00:00Z', low: true }, () => '16:00'),
     "GitHub's budget for gh's account is nearly spent (420 points left): feedback is read again after 16:00");
   assert.strictEqual(u.budgetText({ remaining: 4800, resetAt: '2026-10-20T16:00:00Z', low: false }), '');
@@ -434,4 +428,438 @@ test('pickAll and togglePicks select and deselect a PR\'s comments, or every PR\
   assert.deepStrictEqual([...u.togglePicks([a, b], new Set(['a1', 'b1']))], [], 'and once all are, unticks them');
   assert.deepStrictEqual(u.pickAll([{ url: WEB, items: [{ id: 'x', mine: true }] }]), { ids: [], all: false, n: 0, clear: ['x'] }, 'nothing of others: nothing to tick');
   assert.strictEqual(u.pickAll(null).n, 0);
+});
+
+// ---- the ship stages: merge order chain, rows, triage and the merge runner
+
+const SHIP = { lib: 'https://github.com/acme/lib/pull/4', api: 'https://github.com/acme/api/pull/12', web: 'https://github.com/acme/web/pull/30' };
+const row = (url, { state = 'OPEN', draft = false, checks = 'green', decision = 'APPROVED', title = 'PROJ-12: change' } = {}) =>
+  u.shipRow(url, { url, state, draft, checks, reviewDecision: decision, title, failing: [] });
+const rowsOf = spec => Object.entries(spec).map(([name, o]) => row(SHIP[name], o));
+
+test('chainOf orders the PRs as the profile\'s announcement does and numbers them', () => {
+  P.set(ON);
+  const c = u.chainOf([SHIP.web, SHIP.api, SHIP.lib]);
+  assert.deepStrictEqual(c.steps.map(s => s.ref), ['lib#4', 'api#12', 'web#30']);
+  assert.strictEqual(c.text, '1. lib → 2. api → 3. web');
+});
+
+test('ledgerRow: a PR\'s state and CI as the ledger records them, while GitHub is off', () => {
+  const ticket = { key: 'PROJ-12', repos: [{ name: 'api', pr: { url: 'https://github.com/acme/api/pull/41', state: 'OPEN', ci: 'red' } }, { name: 'web' }] };
+  const row = u.ledgerRow(ticket, 'https://github.com/acme/api/pull/41');
+  const ship = u.shipRow(row.url, row);
+  assert.deepStrictEqual([ship.state.key, ship.ci.key, ship.ci.mark, ship.read, ship.approved], ['open', 'red', '✕', true, false]);
+  assert.strictEqual(u.ledgerRow(ticket, 'https://github.com/acme/web/pull/88'), null);
+  assert.strictEqual(u.ledgerRow(null, 'https://github.com/acme/api/pull/41'), null);
+});
+
+test('shipRow: CI mark, Draft / Open state, approved; readyBatch and mergeable', () => {
+  const d = row(SHIP.api, { draft: true, checks: 'red', decision: 'REVIEW_REQUIRED' });
+  assert.deepStrictEqual([d.ci.mark, d.state.label, d.approved, d.draft], ['✕', 'Draft', false, true]);
+  assert.deepStrictEqual([row(SHIP.web, { checks: 'running' }).ci.mark, row(SHIP.web, { checks: '' }).ci.mark], ['◌', '–']);
+  assert.deepStrictEqual(u.readyBatch(rowsOf({ lib: {}, api: { draft: true }, web: { draft: true } })), [SHIP.api, SHIP.web]);
+  assert.match(u.readyBatchText([SHIP.api]).text, /notifies the reviewers of api#12/);
+  assert.ok(u.mergeable(rowsOf({ lib: {}, api: {}, web: { state: 'MERGED' } })));
+  assert.ok(!u.mergeable(rowsOf({ lib: {}, api: { checks: 'running' } })));
+  assert.ok(!u.mergeable(rowsOf({ lib: { decision: 'REVIEW_REQUIRED' } })));
+  assert.ok(!u.mergeable([]));
+});
+
+test('triageOf: a question is a decision, a change asked for is the agent\'s, praise is FYI; overrides win', () => {
+  const cases = [
+    ['Should an expired state with admin_consent=True still read approved? Feels like it should re-ask.', 'decision'],
+    ['Nit: extract the Approved phase copy into en.ts like the others.', 'agent'],
+    ['lint: no-unused-vars', 'agent'],
+    ['Nice test table on the error codes.', 'fyi'],
+  ];
+  for (const [body, want] of cases) assert.strictEqual(u.triageOf({ body, url: 'x' }), want, body);
+  assert.strictEqual(u.triageOf({ body: 'Rename it', state: 'CHANGES_REQUESTED' }), 'agent');
+  assert.strictEqual(u.triageOf({ body: 'Should we?', url: 'https://x/1' }, { 'https://x/1': 'fyi' }), 'fyi');
+  const prs = [{ url: SHIP.api, items: [
+    { id: 'a', body: 'Nice work.', at: '2026-12-01T10:00:00Z', url: 'u1' },
+    { id: 'b', body: 'Please rename this.', at: '2026-12-01T09:00:00Z', url: 'u2' },
+    { id: 'c', body: 'Do we want this?', at: '2026-12-01T11:00:00Z', url: 'u3' },
+    { id: 'd', body: 'Mine', mine: true }, { id: 'e', body: 'Done', resolved: true },
+  ] }];
+  assert.deepStrictEqual(u.triaged(prs).map(it => [it.id, it.triage, it.ref]), [['c', 'decision', 'api#12'], ['b', 'agent', 'api#12'], ['a', 'fyi', 'api#12']]);
+});
+
+// serverRun is a run as GET /api/tickets/merge answers it, its steps by url → [state, detail].
+const serverRun = (steps, extra = {}) => ({ key: 'PROJ-12', steps: Object.entries(steps).map(([url, [state, detail]]) => ({ url, state, ...(detail ? { detail } : {}) })), ...extra });
+
+test('the server merge run: status, each row\'s text and the summary line', () => {
+  const run = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['waiting-ci', 'CI running'], [SHIP.web]: ['pending'] });
+  assert.deepStrictEqual([u.runStatus(null), u.runStatus(run), u.runSummary(run)], ['', 'running', 'Merging 2 of 3']);
+  assert.deepStrictEqual([SHIP.lib, SHIP.api, SHIP.web, 'https://x/9'].map(url => u.runRow(run, url)),
+    [{ state: 'merged', text: 'merged' }, { state: 'waiting-ci', text: 'CI running' }, { state: 'pending', text: 'queued' }, null]);
+  const failed = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['failed', 'CI failed on acme/api#12 (test)'] }, { failed: { url: SHIP.api, reason: 'CI failed on acme/api#12 (test)' } });
+  assert.deepStrictEqual([u.runStatus(failed), u.runSummary(failed), u.runRow(failed, SHIP.api).text], ['failed', 'Stopped at 2 of 2', 'CI failed on acme/api#12 (test)']);
+  const paused = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['pending', 'paused'] }, { paused: true });
+  assert.deepStrictEqual([u.runStatus(paused), u.runSummary(paused), u.runRow(paused, SHIP.api).text], ['paused', 'Paused at 2 of 2', 'paused']);
+  const cutOff = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['pending'] }, { paused: true, pausedBy: 'restart' });
+  assert.deepStrictEqual([u.runStatus(cutOff), u.runSummary(cutOff)], ['paused', 'Paused at 2 of 2 when Workbench restarted'], 'A-02: a run a restart cut off says so');
+  const done = serverRun({ [SHIP.lib]: ['merged'], [SHIP.api]: ['merged'] }, { done: true });
+  assert.deepStrictEqual([u.runStatus(done), u.runSummary(done)], ['done', 'Merged all 2']);
+});
+
+test('cycleOf: days from started to completed, rounds, PRs merged', () => {
+  const t = { started: '2026-12-10', completed: '2026-12-17', review: { round: 10 }, repos: [{ pr: { state: 'MERGED' } }, { pr: { state: 'OPEN' } }, {}] };
+  assert.deepStrictEqual(u.cycleOf(t).chips, ['Cycle: 7 days', '10 rounds', '1 of 2 PRs merged']);
+  assert.deepStrictEqual(u.cycleOf({}).chips, []);
+  assert.deepStrictEqual(u.cycleOf({ review: { round: 2, drafts: 7 } }).chips, ['1 round'], 'the round being drafted is not sent');
+  assert.strictEqual(u.cycleOf(t).allMerged, false);
+});
+
+test('triageOf: an open thread on a line is the agent\'s unless it is only praise; never every thread FYI', () => {
+  const thread = body => ({ kind: 'thread', body, url: 'x' });
+  assert.strictEqual(u.triageOf(thread('This loop reads the whole export into memory.')), 'agent');
+  assert.strictEqual(u.triageOf(thread('The header row is written twice here.')), 'agent');
+  assert.strictEqual(u.triageOf(thread('Nice test table on the error codes.')), 'fyi');
+  assert.strictEqual(u.triageOf(thread('LGTM')), 'fyi');
+  assert.strictEqual(u.triageOf(thread('Is the limit meant to be per account?')), 'decision');
+  assert.strictEqual(u.triageOf({ kind: 'review', body: 'Two things before this can merge.', state: 'changes_requested' }), 'agent');
+  assert.strictEqual(u.triageOf({ kind: 'review', body: 'Read through it.' }), 'fyi');
+  assert.strictEqual(u.triageOf({ ...thread('This loop reads the whole export into memory.'), resolved: true }), 'fyi');
+});
+
+// ---- the pane's rows and words (D39, D42)
+
+const factsOf = row => u.prFacts({ state: 'OPEN', checks: 'green', ...row });
+
+test('rowWord: the one word of a PR\'s row, what most needs saying first', () => {
+  const cases = [
+    [{ checks: 'red', failing: [{ name: 'lint', url: '' }, { name: 'unit', url: '' }] }, { text: '2 checks failing', tone: 'fail' }],
+    [{ checks: 'red' }, { text: 'CI failing', tone: 'fail' }],
+    [{ mergeable: 'CONFLICTING' }, { text: 'Conflicts', tone: 'fail' }],
+    [{ checks: 'running', reviewDecision: 'REVIEW_REQUIRED' }, { text: 'CI running', tone: 'run' }],
+    [{ reviewDecision: 'REVIEW_REQUIRED' }, { text: 'Not approved yet', tone: '' }],
+    [{ reviewDecision: 'APPROVED' }, { text: 'Approved', tone: '' }],
+    [{ mergeState: 'BEHIND' }, { text: 'Behind', tone: '' }],
+    [{}, { text: 'CI passing', tone: '' }],
+    [{ state: 'MERGED', checks: 'red' }, { text: 'Merged', tone: '' }],
+  ];
+  for (const [row, want] of cases) assert.deepStrictEqual(u.rowWord(factsOf(row)), want, JSON.stringify(row));
+  assert.deepStrictEqual(u.rowWord(null), { text: '', tone: '' });
+  assert.deepStrictEqual(['green', 'red', 'running', 'none', 'odd'].map(u.ciGlyph), ['ok', 'fail', 'run', 'open', 'open']);
+});
+
+test('headWord: one state word over the PRs read', () => {
+  const cases = [
+    [[], { text: '', tone: '' }],
+    [[null, null], { text: '', tone: '' }],
+    [[{ checks: 'red' }, { checks: 'running' }], { text: 'CI failing on 1', tone: 'fail' }],
+    [[{ checks: 'running' }, {}, null], { text: 'CI running on 1', tone: 'prog' }],
+    [[{ reviewDecision: 'CHANGES_REQUESTED' }, {}], { text: 'Changes requested on 1', tone: 'wait' }],
+    [[{ reviewDecision: 'REVIEW_REQUIRED' }, { reviewDecision: 'REVIEW_REQUIRED' }], { text: 'Not approved yet', tone: '' }],
+    [[{ reviewDecision: 'REVIEW_REQUIRED' }, {}], { text: 'Not approved yet on 1', tone: '' }],
+    [[{ reviewDecision: 'REVIEW_REQUIRED' }, { reviewDecision: 'REVIEW_REQUIRED' }, { reviewDecision: 'REVIEW_REQUIRED' }], { text: 'Not approved yet', tone: '' }],
+    [[{}, { state: 'MERGED' }], { text: 'All passing', tone: 'done' }],
+    [[{ checks: 'none' }], { text: '', tone: '' }],
+    [[{ state: 'MERGED' }, { state: 'MERGED' }], { text: 'All merged', tone: 'done' }],
+    [[{ state: 'MERGED' }, { state: 'CLOSED' }], { text: 'None open', tone: 'done' }],
+  ];
+  for (const [rows, want] of cases) assert.deepStrictEqual(u.headWord(rows.map(r => r && factsOf(r))), want, JSON.stringify(rows));
+});
+
+test('rowState: the glyph and the word agree', () => {
+  const url = 'https://github.com/acme/web/pull/88';
+  const st = raw => { const r = { url, state: 'OPEN', checks: 'green', failing: [], ...raw }; return u.rowState(u.prFacts(r), u.shipRow(url, r)); };
+  const cases = [
+    [{ state: 'MERGED', checks: 'red' }, { st: 'ok', text: 'Merged', tone: '' }],
+    [{ state: 'CLOSED' }, { st: 'none', text: 'Closed', tone: '' }],
+    [{ checks: 'red', failing: [{ name: 'lint', url: '' }, { name: 'unit', url: '' }] }, { st: 'fail', text: '2 checks failing', tone: 'fail' }],
+    [{ checks: 'red' }, { st: 'fail', text: 'CI failing', tone: 'fail' }],
+    [{ mergeable: 'CONFLICTING', reviewDecision: 'APPROVED' }, { st: 'fail', text: 'Conflicts', tone: 'fail' }],
+    [{ checks: 'running', reviewDecision: 'APPROVED' }, { st: 'run', text: 'CI running', tone: 'run' }],
+    [{ reviewDecision: 'REVIEW_REQUIRED' }, { st: 'wait', text: 'Not approved yet', tone: '' }],
+    [{ checks: 'none' }, { st: 'wait', text: 'Not approved yet', tone: '' }],
+    [{ reviewDecision: 'APPROVED' }, { st: 'ok', text: 'Approved', tone: '' }],
+    [{ reviewDecision: 'CHANGES_REQUESTED' }, { st: 'you', text: 'Changes requested', tone: 'you' }],
+    [{ draft: true, isDraft: true, reviewDecision: 'APPROVED' }, { st: 'draft', text: 'Draft', tone: '' }],
+    [{ reviewDecision: 'APPROVED', mergeState: 'BEHIND' }, { st: 'wait', text: 'Behind its base', tone: '' }],
+  ];
+  for (const [raw, want] of cases) assert.deepStrictEqual(st(raw), want, JSON.stringify(raw));
+  assert.deepStrictEqual(u.rowState(null), { st: 'open', text: '', tone: '' });
+  // the server's reason where the inbox lists the PR: its word, and a green tick only where it can merge
+  const r = { url, state: 'OPEN', checks: 'green', failing: [], reviewDecision: 'APPROVED' };
+  assert.deepStrictEqual(u.rowState(u.prFacts(r), u.shipRow(url, r, { inbox: { url, reasons: [{ code: 'waiting-review' }] }, words: () => [{ code: 'waiting-review', text: 'waiting on rev' }] })), { st: 'wait', text: 'Waiting on rev', tone: '' });
+  // Z6-18: a reviewer's threads waiting on an answer are yours (orange); failing checks still rank first
+  const unanswered = { url, reasons: [{ code: 'unanswered' }, { code: 'checks-red' }] }, words = () => [{ code: 'unanswered', text: '2 unanswered (lin)' }, { code: 'checks-red', text: 'checks failing' }];
+  assert.deepStrictEqual(u.rowState(u.prFacts({ ...r, reviewDecision: '' }), u.shipRow(url, { ...r, reviewDecision: '' }, { inbox: unanswered, words })), { st: 'you', text: '2 unanswered (lin)', tone: 'you' });
+  const red = { ...r, checks: 'red', failing: [{ name: 'a', url: '' }, { name: 'b', url: '' }, { name: 'c', url: '' }] };
+  assert.deepStrictEqual(u.rowState(u.prFacts(red), u.shipRow(url, red, { inbox: unanswered, words })), { st: 'fail', text: '3 checks failing', tone: 'fail' });
+});
+
+test('stages: a mark on the first stage not done, ticks on those done, not yet on the rest, the counts the tabs say', () => {
+  const urls = n => Array.from({ length: n }, (_, i) => `https://github.com/acme/r${i}/pull/${i + 1}`);
+  const ship = (url, o = {}) => u.shipRow(url, { url, state: 'OPEN', checks: 'green', failing: [], reviewDecision: 'APPROVED', ...o });
+  const flat = xs => xs.map(x => [x.id, x.st, x.count]);
+  const cases = [
+    ['two drafts', urls(2).map(x => ship(x, { draft: true, isDraft: true })), 0, [['prs', 'you', 2], ['feedback', 'open', ''], ['merge', 'open', '0 of 2']]],
+    ['two open, not approved, 3 open threads', urls(2).map(x => ship(x, { reviewDecision: 'REVIEW_REQUIRED' })), 3, [['prs', 'ok', 2], ['feedback', 'you', 3], ['merge', 'open', '0 of 2']]],
+    ['two approved and green, no threads', urls(2).map(x => ship(x)), 0, [['prs', 'ok', 2], ['feedback', 'ok', ''], ['merge', 'you', '0 of 2']]],
+    ['7 of 8 merged, the last not approved', urls(8).map((x, i) => ship(x, i < 7 ? { state: 'MERGED' } : { reviewDecision: 'REVIEW_REQUIRED' })), 0, [['prs', 'ok', 8], ['feedback', 'wait', ''], ['merge', 'open', '7 of 8']]],
+    ['all merged', urls(2).map(x => ship(x, { state: 'MERGED' })), 0, [['prs', 'ok', 2], ['feedback', 'ok', ''], ['merge', 'ok', '']]],
+    ['no PRs', [], null, [['prs', 'open', 0], ['feedback', 'open', ''], ['merge', 'open', '']]],
+    ['3 of 5 failing CI, all approved: no stage is done, Pull requests fails', urls(5).map((x, i) => ship(x, i < 3 ? { checks: 'red', failing: [{ name: 'unit', url: '' }] } : {})), 0, [['prs', 'fail', 5], ['feedback', 'open', ''], ['merge', 'open', '0 of 5']]],
+    ['one failing, one a draft: failing comes first', [ship(urls(2)[0], { checks: 'red', failing: [{ name: 'lint', url: '' }] }), ship(urls(2)[1], { draft: true, isDraft: true })], 0, [['prs', 'fail', 2], ['feedback', 'open', ''], ['merge', 'open', '0 of 2']]],
+    ['the failing PR merged, the other green: done again', [ship(urls(2)[0], { state: 'MERGED', checks: 'red', failing: [{ name: 'lint', url: '' }] }), ship(urls(2)[1])], 0, [['prs', 'ok', 2], ['feedback', 'ok', ''], ['merge', 'you', '1 of 2']]],
+  ];
+  for (const [name, rows, open, want] of cases) assert.deepStrictEqual(flat(u.stages({ rows, open })), want, name);
+  assert.deepStrictEqual(['ok', 'you', 'wait', ''].map(u.stageTip), ['Done', 'Yours to do', 'Waits on a reviewer or CI', '']);
+  assert.deepStrictEqual([u.openThreads([null, null]), u.openThreads([{ threads: { unresolved: 2 } }, null, { threads: { unresolved: 1 } }, {}])], [null, 3]);
+});
+
+test('threadWords, checkRows and mergedLine', () => {
+  assert.deepStrictEqual([{}, { threads: { unresolved: 2, total: 2 } }, { threads: { unresolved: 0, total: 3 } }].map(u.threadWords), ['No review threads', '2 open of 2', '3 resolved']);
+  const rows = [{ url: WORKER, f: factsOf({ checks: 'red', failing: [{ name: 'e2e', url: 'https://ci.example/run/1' }, { name: 'lint', url: 'javascript:alert(1)' }] }) },
+    { url: WEB, f: factsOf({}) }, { url: WEB, f: null }, { url: WEB, f: factsOf({ state: 'MERGED', checks: 'red', failing: [{ name: 'old', url: '' }] }) }];
+  assert.deepStrictEqual(u.checkRows(rows), [{ id: `${WORKER} e2e`, url: WORKER, ref: 'worker#7', name: 'e2e', run: 'https://ci.example/run/1' }, { id: `${WORKER} lint`, url: WORKER, ref: 'worker#7', name: 'lint', run: '' }]);
+  assert.strictEqual(u.mergedLine([{ url: WORKER, title: 'Serve the export' }, { url: WEB, title: 'x' }]), `2 · ${u.refOf(WORKER).replace(/#\d+$/, '')}, ${u.refOf(WEB).replace(/#\d+$/, '')}`);
+  assert.match(u.mergedLine(['a', 'b', 'c', 'd', 'e', 'f'].map(r => ({ url: `https://github.com/acme/${r}/pull/1` }))), /^6 · a, b, c, d …$/);
+  assert.strictEqual(u.mergedLine([]), '');
+});
+
+test('the Feedback tab: chips, counts, the rows under a chip and their glyphs', () => {
+  const t = (id, f = {}) => ({ id, kind: 'thread', author: 'dave', body: 'x', resolved: false, outdated: false, ...f });
+  const prs = [{ url: WORKER, items: [t('a'), t('b', { resolved: true }), t('c', { mine: true }), { id: 'r', kind: 'review', author: 'erin', body: 'LGTM', resolved: false }] },
+    { url: WEB, items: [t('d', { outdated: true })] }, { url: 'https://github.com/example/api/pull/3', error: 'not found', items: [] }];
+  assert.deepStrictEqual(u.fbCounts(prs), { open: 3, resolved: 1, reviews: 1, forYou: 3 });
+  assert.deepStrictEqual(u.fbCounts(prs, WEB), { open: 1, resolved: 0, reviews: 0, forYou: 1 });
+  assert.deepStrictEqual(u.fbCounts(null), { open: 0, resolved: 0, reviews: 0, forYou: 0 });
+  assert.deepStrictEqual([u.fbFilter('', { open: 2, reviews: 1 }), u.fbFilter('', { open: 0, reviews: 1 }), u.fbFilter('', { open: 0, reviews: 0 }), u.fbFilter('resolved', { open: 0, reviews: 4 }), u.fbFilter('odd', { open: 1, reviews: 0 })],
+    ['open', 'reviews', 'open', 'resolved', 'open']);
+  const ids = (filter, url) => u.fbList(prs, filter, url).map(g => [g.ref, g.items.map(i => i.id), g.error]);
+  assert.deepStrictEqual(ids('open'), [['worker#7', ['a', 'c'], ''], ['web#12', ['d'], ''], ['api#3', [], 'not found']]);
+  assert.deepStrictEqual(ids('resolved'), [['worker#7', ['b'], ''], ['api#3', [], 'not found']]);
+  assert.deepStrictEqual(ids('reviews', WORKER), [['worker#7', ['r'], '']]);
+  assert.deepStrictEqual(ids('open', WEB), [['web#12', ['d'], '']]);
+  assert.deepStrictEqual([t('a'), t('b', { resolved: true }), t('d', { outdated: true }), t('c', { mine: true }), t('e', { resolved: true, outdated: true })].map(u.fbGlyph), ['open', 'ok', 'old', 'none', 'ok']);
+});
+
+test('draftOf: Send to agent leaves a thread as a draft on its lines; what has no line there has none', () => {
+  const it = { id: 't', kind: 'thread', author: 'dave', body: 'Return the error here.\n\nNot nil.', rel: 'worker/api.go', line: 3, startLine: 2, side: 'new' };
+  const body = 'PR feedback on worker#7 from dave:\n\n> Return the error here.\n>\n> Not nil.';
+  assert.deepStrictEqual(u.draftOf(it, 'worker#7'), { file: 'worker/api.go', side: 'new', start: 2, end: 3, body });
+  assert.deepStrictEqual(u.draftOf({ ...it, startLine: 0, side: 'old' }, 'worker#7'), { file: 'worker/api.go', side: 'old', start: 3, end: 3, body });
+  assert.strictEqual(u.draftOf({ ...it, startLine: 9 }, 'worker#7').start, 3);
+  for (const none of [null, { ...it, kind: 'review' }, { ...it, kind: 'comment' }, { ...it, missing: true }, { ...it, rel: '' }, { ...it, line: 0 }]) assert.strictEqual(u.draftOf(none, 'worker#7'), null);
+  assert.strictEqual(u.draftBody({ body: '  one  ' }, 'web#12'), 'PR feedback on web#12:\n\n> one');
+});
+
+test('summaryLine: the collapsed line counts the PRs and those whose checks pass', () => {
+  const U = require('../web/prsutil.js');
+  const f = key => ({ ci: { key } });
+  assert.strictEqual(U.summaryLine(2, [f('green'), f('running')]), '2 PRs · CI 1/2');
+  assert.strictEqual(U.summaryLine(4, [f('green'), f('green'), f('green'), f('red')]), '4 PRs · CI 3/4');
+  assert.strictEqual(U.summaryLine(2, [null, null]), '2 PRs');
+  assert.strictEqual(U.summaryLine(1, [f('none')]), '1 PR');
+  assert.strictEqual(U.summaryLine(0, []), '');
+});
+
+test('waitsOn: one rule for ready to merge, Home\'s ladder\'s: approved with checks green or none; else why not', () => {
+  const row = (o = {}) => ({ url: 'https://github.com/acme/web/pull/88', ref: 'web#88', merged: false, read: true, draft: false, approved: true, base: '', state: { key: 'open', label: 'Open' }, ci: { key: 'green' }, ...o });
+  const merged = row({ ref: 'api#1', merged: true, state: { key: 'merged' } });
+  assert.deepStrictEqual([row({ ci: { key: 'none' } }), row(), row({ ci: { key: 'red' } }), row({ ci: { key: 'running' } }), row({ approved: false }), row({ draft: true, state: { key: 'draft', label: 'Draft' } }),
+    row({ base: 'conflict' }), row({ base: 'behind' }), row({ read: false }), row({ state: { key: 'closed', label: 'Closed' } }), merged].map(u.waitsOn),
+  ['', '', 'checks failing', 'checks still running', 'not approved yet', 'a draft', 'conflicts with its base', 'behind its base', 'not read from GitHub yet', 'closed', '']);
+  const none = u.mergeState([merged, row({ ci: { key: 'none' } })]);
+  assert.deepStrictEqual([none.key, none.lead, u.mergeActs('', [merged, row({ ci: { key: 'none' } })]).map(a => a.id)], ['ready', '1 of 2 merged · web#88 is left · approved, no checks: Merge in order is yours to press', ['merge-start']]);
+  assert.deepStrictEqual([u.mergeState([merged, row({ approved: false })]).lead, u.mergeActs('', [merged, row({ approved: false })])], ['1 of 2 merged · web#88 is left: not approved yet', []]);
+  assert.strictEqual(u.mergeState([row({ ref: 'api#2', ci: { key: 'red' } }), row({ approved: false }), row({ ref: 'lib#3' })]).lead, 'Merge in order waits on api#2: checks failing, and 1 more');
+  const facts = { state: 'OPEN', checks: '', failing: [], mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: '', reviewers: [{ login: 'rev', state: 'APPROVED' }], reviewRequested: [], threads: { unresolved: 0, total: 0, authors: [] } };
+  const ship = u.shipRow('https://github.com/acme/web/pull/88', facts);
+  assert.deepStrictEqual([ship.approved, ship.base, u.waitsOn(ship), u.shipRow(ship.url, { ...facts, mergeable: 'CONFLICTING' }).base, u.shipRow(ship.url, { ...facts, mergeState: 'BEHIND' }).base], [true, '', '', 'conflict', 'behind']);
+});
+
+test('mergeState: the Merge tab says where the merge stands from the PR states', () => {
+  const row = (ref, o = {}) => ({ url: `https://github.com/acme/${ref}/pull/1`, ref: `${ref}#1`, merged: false, read: true, draft: false, approved: false, state: { key: 'open' }, ci: { key: 'green' }, ...o });
+  const merged = ref => row(ref, { merged: true, state: { key: 'merged' } }), ok = ref => row(ref, { approved: true });
+  assert.deepStrictEqual(u.mergeState([merged('api'), merged('web')]), { key: 'done', merged: 2, total: 2, lead: 'All 2 merged' });
+  assert.strictEqual(u.mergeState([merged('api')]).lead, 'Merged');
+  const part = u.mergeState([...['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(merged), row('web')]);
+  assert.deepStrictEqual([part.key, part.lead], ['part', '7 of 8 merged · web#1 is left: not approved yet']);
+  assert.match(u.mergeState([merged('api'), ok('web')]).lead, /^1 of 2 merged · web#1 is left · approved, CI green: Merge in order is yours to press$/);
+  assert.deepStrictEqual([u.mergeState([ok('api'), ok('web')]).key, u.mergeState([ok('api'), ok('web')]).lead], ['ready', 'all 2 approved · CI green · Merge 2 in order is yours to press']);
+  assert.deepStrictEqual([u.mergeState([ok('api'), row('web')]).key, u.mergeState([]).key], ['wait', 'wait']);
+  for (const rows of [[merged('api'), merged('web')], [merged('api'), row('web')]]) assert.ok(!/yours to press/.test(u.mergeState(rows).lead), 'nothing to press once merged or while one waits');
+});
+
+test('sharedTitle: a title every PR carries is said once', () => {
+  assert.strictEqual(u.sharedTitle(['PROJ-1: Rename', 'proj-1: rename ', 'PROJ-1: Rename']), 'PROJ-1: Rename');
+  assert.deepStrictEqual([u.sharedTitle(['a', 'b']), u.sharedTitle(['a']), u.sharedTitle([]), u.sharedTitle(['', ''])], ['', '', '', '']);
+});
+
+test('botReports: a report a tool generated folds by its body shape, whoever posted it (r15fable-3)', () => {
+  const table = '| Table | Change |\n|---|---|\n| items | none |';
+  const cases = [
+    // name, item, folded, line
+    ['a person posting a status-icon report with a table', { body: `:white_check_mark: **Database no change**\n\n${table}` }, true, 'Database no change · bot report, no action'],
+    ['a person posting a heading and a hidden marker', { body: '<!-- report:schema -->\n## Schema check passed\nNothing to migrate.' }, true, 'Schema check passed · bot report, no action'],
+    ['a heading and a details block', { body: '### Bundle size\n<details><summary>files</summary>\n\nsame\n</details>' }, true, 'Bundle size · bot report, no action'],
+    ['a generated report that says something failed asks the agent', { body: `:x: **Migration check failed**\n\n${table}` }, false, ''],
+    ['one mark alone is a person writing: a table', { body: `Here is what I measured:\n\n${table}` }, false, ''],
+    ['one mark alone is a person writing: a heading', { body: '## Thoughts\nLooks good to me.' }, false, ''],
+    ['a thread on a line never folds, whatever its shape', { kind: 'thread', body: `:white_check_mark: **Database no change**\n\n${table}` }, false, ''],
+    ['your own report stays a row', { mine: true, body: `:white_check_mark: **Database no change**\n\n${table}` }, false, ''],
+  ];
+  for (const [name, o, folded, line] of cases) {
+    const split = u.botReports([{ id: 1, url: 'u1', kind: 'comment', bot: false, mine: false, resolved: false, ...o }]);
+    assert.deepStrictEqual([split.bots.length === 1, split.line], [folded, line], name);
+  }
+  assert.strictEqual(u.botReports([{ id: 1, url: 'u1', kind: 'comment', bot: true, body: `:white_check_mark: ${'Long headline words '.repeat(5)}` }]).line, `${'Long headline words '.repeat(5).slice(0, 59)}… · bot report, no action`, 'a long headline is cut at 60');
+});
+
+test('botReports: what bots left that asks nothing folds into one line; emoji codes and tables read as text', () => {
+  const it = (id, o = {}) => ({ id, url: `u${id}`, kind: 'comment', body: 'Coverage report: 81%', bot: true, mine: false, resolved: false, ...o });
+  const items = [it(1), it(2), it(3, { bot: false, body: 'Should we stream this?' }), it(4, { resolved: true }), it(5)];
+  const split = u.botReports(items);
+  assert.deepStrictEqual([split.bots.map(x => x.id), split.rest.map(x => x.id), split.line], [[1, 2, 5], [3, 4], '3 bot reports, no action']);
+  assert.strictEqual(u.botReports([it(1)]).line, 'Coverage report: 81% · bot report, no action', 'one report folds into its headline');
+  assert.deepStrictEqual([u.botReports([it(1)]).head, u.botReports([it(1)]).tail], ['Coverage report: 81%', '· bot report, no action'], 'the headline gives way, the tail stays');
+  assert.deepStrictEqual([split.head, split.tail], ['3 bot reports, no action', ''], 'a count line is one part');
+  assert.strictEqual(u.botReports([it(1)], { u1: 'decision' }).bots.length, 0, 'a mark set by hand wins');
+  // r23: Send to agent sends what the list leaves to act on: the folded no-action reports are not
+  // counted or sent; a ticked one is, and one marked by hand as needing a decision is
+  const prs = [{ url: 'https://github.com/acme/web/pull/7', items }];
+  const plans = [
+    [u.sendPlan(prs), [[3], 1]],
+    [u.sendPlan(prs, new Set(), new Map(), { u1: 'decision' }), [[1, 3], 2]],
+    [u.sendPlan(prs, new Set([2])), [[2], 1]],
+    [u.sendPlan([{ url: 'https://github.com/acme/web/pull/7', items: [it(1), it(2), it(5)] }]), [[], 0]],
+  ];
+  for (const [plan, want] of plans) assert.deepStrictEqual([plan.ids, plan.n], want);
+  assert.strictEqual(u.sendAllLabel(u.sendPlan([{ url: 'https://github.com/acme/web/pull/7', items: [it(1), it(2), it(5)] }]).n), '', 'nine reports folded, no action: no Send N to agent');
+  assert.strictEqual(u.emojiText(':white_check_mark: ok :not_a_code_we_know: std::string::npos 10:30:15'), '✅ ok  std::string::npos 10:30:15');
+  assert.strictEqual(u.excerpt(':warning: Perf\n\n| Metric | Before | After |\n|---|---:|:--|\n| p95 | 12ms | 14ms |'), '⚠️ Perf');
+});
+
+test('Send to agent… of one thread: with a note it is typed to the session with the thread; without one it is a round', () => {
+  const it = { ref: 'api#12', rel: 'api/x.go', line: 72, author: 'alex', body: 'Should we re-ask?\n\nMore words.' };
+  const msg = u.agentNote(it, '  Yes, re-ask once.  ');
+  assert.ok(msg.startsWith('PR feedback on api#12 api/x.go:72 from alex: "Should we re-ask?'));
+  assert.ok(msg.includes('\nMy note: Yes, re-ask once.\n'));
+  assert.ok(msg.endsWith('Do not reply on GitHub or push: I review and push.'));
+  assert.ok(u.agentNote({ ref: 'web#3', body: 'Overall fine.' }, 'ok').startsWith('PR feedback on web#3 from a reviewer: "Overall fine."'));
+  assert.deepStrictEqual(['', '  ', 'do it', null].map(u.noteSend), ['round', 'round', 'message', 'round']);
+  const kept = u.noted(u.noted(null, 'T1', 1000), 'T2', 2000);
+  assert.deepStrictEqual([kept, u.notedAt(kept, 'T1'), u.notedAt(kept, 'T9'), u.notedAt(null, 'T1'), u.notedLine('5m ago'), u.notedLine('')],
+    [{ T2: 2000, T1: 1000 }, 1000, 0, 0, 'sent with a note · 5m ago', 'sent with a note']);
+});
+
+test('the Merge tab: its action beside the sentence by run state, and the Jira move and Clean up as last steps', () => {
+  const r = (merged, ok = true) => ({ ref: 'a#1', merged, approved: ok, ci: { key: ok ? 'ok' : 'bad' }, state: { key: merged ? 'merged' : 'open' } });
+  const ids = (...a) => u.mergeActs(...a).map(x => x.id);
+  assert.strictEqual(u.mergeConsequence([{ ref: 'api#1', merged: true }, { ref: 'web#2', merged: false }, { ref: 'docs#3' }]), "Merges web#2, docs#3 one at a time on GitHub, waiting for each next PR's CI; stops on a failure", 'the tooltip names the PRs still to merge, as many as the label counts (N-U9)');
+  assert.deepStrictEqual([u.mergeLabel([{ merged: true }, { merged: true }, { merged: false }]), u.mergeLabel([{}, {}]), u.mergeLabel(null)], ['Merge 1 in order', 'Merge 2 in order', 'Merge 0 in order']);
+  assert.deepStrictEqual(ids('running', [r(false)]), ['merge-pause']);
+  assert.deepStrictEqual(u.mergeActs('paused', [r(false)]).map(x => x.label), ['Resume']);
+  assert.deepStrictEqual(u.mergeActs('failed', [r(false)]).map(x => x.label), ['Try again', 'Send to the agent']);
+  assert.deepStrictEqual(ids('done', [r(true)]), []);
+  assert.deepStrictEqual(ids('', [r(true), r(true)]), [], 'all merged: nothing to merge');
+  assert.deepStrictEqual(ids('', [r(false)], { github: false }), []);
+  const wait = u.tailSteps({ done: false, key: 'K-1', status: 'Done', worktrees: 2, sandbox: 'sb1' });
+  assert.deepStrictEqual(wait.map(x => [x.id, x.state, x.act]), [['jira', 'wait', ''], ['clean', 'wait', '']]);
+  assert.strictEqual(wait[0].text, 'K-1 → Done when the last PR merges');
+  assert.strictEqual(wait[1].text, 'removes 2 worktrees, sandbox sb1 and the session; keeps branches, PRs, Jira and the transcript');
+  assert.deepStrictEqual(u.tailSteps({ done: true, key: 'K-1', moved: true }).map(x => [x.state, x.act]), [['done', ''], ['next', 'Clean up…']]);
+  assert.deepStrictEqual([0, 1, 4].map(u.sendAllLabel), ['', 'Send 1 to agent…', 'Send 4 to agent…']);
+});
+
+test('excerpt drops an emoji code it has no character for; cycleOf takes the rounds sent where the caller has them', () => {
+  const u = require('../web/prsutil.js');
+  assert.equal(u.excerpt(':yellow_circle: Database no change :made_up_code:\n\n| Level | Impact |\n|---|---|\n| low | none |'), '🟡 Database no change');
+  assert.equal(u.excerpt('at 10:30: done'), 'at 10:30: done');
+  const t = { started: '2026-12-01T00:00:00Z', review: { round: 42, drafts: 0 }, repos: [] };
+  assert.equal(u.cycleOf(t, Date.parse('2026-12-02T00:00:00Z')).rounds, 42);
+  assert.equal(u.cycleOf(t, Date.parse('2026-12-02T00:00:00Z'), 41).rounds, 41);
+  assert.ok(u.cycleOf(t, Date.parse('2026-12-02T00:00:00Z'), 41).chips.includes('41 rounds'));
+});
+
+test('the Merge tab reads the server\'s ready-to-merge where the inbox lists the PR; its own rule only where it does not', () => {
+  const url = 'https://github.com/acme/web/pull/88';
+  const facts = { url, state: 'OPEN', checks: 'SUCCESS', reviewDecision: 'APPROVED', failing: [] };
+  const words = row => row.reasons.map(x => ({ code: x.code, text: { 'changes-requested': 'changes requested (dee)', 'checks-red': 'checks failing', conflict: 'conflict', behind: 'behind its base', 'waiting-review': 'waiting for a review', draft: 'draft' }[x.code] }));
+  const held = (reasons, more = {}, row = facts) => u.waitsOn(u.shipRow(url, row, { inbox: { url, reasons: reasons.map(code => ({ code })), ...more }, words }));
+  assert.strictEqual(held(['ready-to-merge']), '');
+  assert.deepStrictEqual([['changes-requested'], ['checks-red'], ['conflict'], ['behind'], ['waiting-review']].map(r => held(r)),
+    ['changes requested (dee)', 'checks failing', 'conflict', 'behind its base', 'waiting for a review']);
+  assert.strictEqual(held(['waiting-review', 'draft'], { draft: true }), 'draft');
+  // the server wins where the two disagree, either way
+  assert.strictEqual(held(['ready-to-merge'], {}, { ...facts, reviewDecision: 'REVIEW_REQUIRED' }), '');
+  assert.strictEqual(held(['checks-red']), 'checks failing');
+  assert.strictEqual(u.waitsOn(u.shipRow(url, facts)), '');
+  // no inbox, or a PR it does not list: the pane's own rule
+  assert.strictEqual(u.waitsOn(u.shipRow(url, { ...facts, reviewDecision: 'REVIEW_REQUIRED' }, { inbox: null, words })), 'not approved yet');
+  assert.strictEqual(u.waitsOn(u.shipRow(url, { ...facts, reviewDecision: 'CHANGES_REQUESTED' })), 'changes requested');
+  assert.strictEqual(u.serverHeld({ url, reasons: [] }, words), null);
+  assert.strictEqual(u.serverHeld({ url, reasons: [{ code: 'stale-approval' }] }, null), 'stale approval');
+  // merged is merged whatever the inbox last said
+  assert.strictEqual(u.waitsOn(u.shipRow(url, { ...facts, state: 'MERGED' }, { inbox: { url, reasons: [{ code: 'checks-red' }] }, words })), '');
+});
+
+test('a PR\'s one word in the Merge tab says what holds it, never a bare Open', () => {
+  const url = 'https://github.com/acme/web/pull/88', facts = { url, state: 'OPEN', checks: 'SUCCESS', failing: [] };
+  const chip = (row, opts) => u.mergeChip(u.shipRow(url, row), opts);
+  assert.deepStrictEqual([chip({ ...facts, reviewDecision: 'APPROVED' }), chip({ ...facts, reviewDecision: 'CHANGES_REQUESTED' }), chip({ ...facts, reviewDecision: 'REVIEW_REQUIRED' }),
+    chip({ ...facts, state: 'MERGED' }), chip({ ...facts, reviewDecision: 'REVIEW_REQUIRED' }, { merged: true })],
+  [{ label: 'Approved', tone: 'approved' }, { label: 'Changes requested', tone: 'bad' }, { label: 'Not approved yet', tone: 'held' }, { label: 'Merged', tone: 'merged' }, { label: 'Merged', tone: 'merged' }]);
+  assert.deepStrictEqual(u.mergeChip(u.shipRow(url, { ...facts, draft: true, isDraft: true, reviewDecision: 'APPROVED' })).tone === 'approved', false);
+});
+
+test('emojiText: common GitHub codes become their character, an unknown code goes, code spans, times and addresses stay', () => {
+  assert.strictEqual(u.emojiText(':heavy_minus_sign: No change :white_circle: none :arrow_right: next'), '➖ No change ⚪ none ➡️ next');
+  assert.strictEqual(u.emojiText('ok :some_unknown_code: then `:kept_in_code:` at 12:30:45 see https://example.test:8080/a:b:c'), 'ok  then `:kept_in_code:` at 12:30:45 see https://example.test:8080/a:b:c');
+  assert.strictEqual(u.emojiText('```\n:heavy_minus_sign:\n```\nafter :x:'), '```\n:heavy_minus_sign:\n```\nafter ❌');
+});
+
+test('excerpt: a table never stands in for the first sentence; a comment that is only a table names its header', () => {
+  const table = '| Level | Impact | Risk |\n|---|---|---|\n| Database | :heavy_minus_sign: No change | :white_circle: none |';
+  assert.strictEqual(u.excerpt(`## Review\n\n${table}\n\nThe migration is safe to run twice.`), 'Review The migration is safe to run twice.');
+  assert.strictEqual(u.excerpt(table), 'table: Level · Impact · Risk');
+  assert.strictEqual(u.excerpt('---\n<!-- bot -->\nPlain words.'), 'Plain words.');
+});
+
+test('readOf: feedback read of some PRs says so and offers the rest; unreadWaiting are the unread a reviewer waits on', () => {
+  const all = ['u1', 'u2', 'u3', 'u4', 'u5'];
+  assert.deepStrictEqual(u.readOf(['u2'], all), { of: 1, all: 5, partial: true, unread: ['u1', 'u3', 'u4', 'u5'], text: '1 of 5 PRs read', action: 'Read all 5' });
+  assert.deepStrictEqual([u.readOf(all, all).partial, u.readOf([], all).partial, u.readOf(['gone'], all).of, u.readOf(all, all).text], [false, false, 0, '']);
+  const rows = { u1: { reasons: [{ code: 'new-comment' }] }, u3: { reasons: [{ code: 'ready-to-merge' }] }, u4: { reasons: [{ code: 'draft' }, { code: 'unanswered', n: 2 }] } };
+  assert.deepStrictEqual([u.unreadWaiting(['u1', 'u3', 'u4', 'u5'], x => rows[x] || null), u.unreadWaiting(['u1'], null)], [['u1', 'u4'], []]);
+});
+
+test('a bot\'s report asks nothing unless it fails', () => {
+  const bot = body => ({ bot: true, kind: 'review', body });
+  assert.deepStrictEqual(['Coverage 81% (+0.2). Please add tests if you can', '| Level | Impact |\n|---|---|\n| Database | No change |', 'Tests: 120 passed, 0 failed', 'Should we worry?', 'Lint failed on 2 files', ':x: build broken'].map(b => u.triageOf(bot(b))),
+    ['fyi', 'fyi', 'fyi', 'fyi', 'agent', 'agent']);
+  assert.deepStrictEqual([u.triageOf({ bot: true, kind: 'review', state: 'CHANGES_REQUESTED', body: 'ok' }), u.triageOf({ bot: true, kind: 'thread', body: 'Please rename this' })], ['agent', 'agent']);
+});
+
+test('botReports puts people first', () => {
+  const items = [{ id: 'b1', bot: true, kind: 'review', body: 'Coverage 81%' }, { id: 'h1', kind: 'comment', body: 'Looks fine to me' }, { id: 'b2', bot: true, kind: 'comment', body: 'Tests: 12 passed' }, { id: 'h2', kind: 'review', state: 'CHANGES_REQUESTED', body: 'Not yet' }];
+  const r = u.botReports(items);
+  assert.deepStrictEqual([r.rest.map(i => i.id), r.bots.length, r.line], [['h2', 'h1'], 2, '2 bot reports, no action']);
+});
+
+test('decisionWord: a review decision as the pane says it', () => {
+  for (const [text, want] of [['Review required', 'Not approved yet'], ['Approved', 'Approved'], ['Changes requested', 'Changes requested'], ['', '']]) assert.strictEqual(u.decisionWord(text), want, text);
+});
+
+test('stripTip: the strip button says the count once (Z6-31)', () => {
+  assert.deepStrictEqual([u.stripTip('PRs: 2', '2 PRs'), u.stripTip('PRs: 2', '2 PRs · CI 1/2'), u.stripTip('PRs: 1', '1 PR · CI 1/1'), u.stripTip('PRs: 0', '')], ['PRs: 2', 'PRs: 2 · CI 1/2', 'PRs: 1 · CI 1/1', 'PRs: 0']);
+});
+
+test('pushing asks first, each repo with the commits it sends, five then the rest counted', () => {
+  const c = (sha, subject) => ({ sha, subject });
+  const five = [c('a1b2c3d', 'Name the cap'), c('b2c3d4e', 'Retry the read'), c('c3d4e5f', 'Drop the aside'), c('d4e5f6a', 'Rename the file'), c('e5f6a7b', 'Lint')];
+  const cases = [
+    ['one repo, one commit', [{ name: 'api', ahead: 1, commits: [c('a1b2c3d', 'Name the cap')] }],
+      { title: 'Push api to GitHub?', text: 'api · 1 commit\na1b2c3d Name the cap\n\nCI runs again; the reviewers see the new commits.', ok: 'Push' }],
+    ['two repos, one past five', [{ name: 'api', ahead: 7, commits: five }, { name: 'web', ahead: 2, commits: [c('f6a7b8c', 'Show it'), c('a7b8c9d', 'Test it')] }],
+      { title: 'Push api, web to GitHub?', text: 'api · 7 commits\na1b2c3d Name the cap\nb2c3d4e Retry the read\nc3d4e5f Drop the aside\nd4e5f6a Rename the file\ne5f6a7b Lint\n+2 more\n\n'
+        + 'web · 2 commits\nf6a7b8c Show it\na7b8c9d Test it\n\nCI runs again; the reviewers see the new commits.', ok: 'Push' }],
+    ['commits not listed yet', [{ name: 'api', ahead: 3 }],
+      { title: 'Push api to GitHub?', text: 'api · 3 commits\n\nCI runs again; the reviewers see the new commits.', ok: 'Push' }],
+  ];
+  for (const [name, rows, want] of cases) assert.deepStrictEqual(u.pushConfirm(rows), want, name);
 });

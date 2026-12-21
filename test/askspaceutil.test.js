@@ -126,11 +126,13 @@ test('words an ask space\'s tooltip and what cleaning it up removes', () => {
   assert.strictEqual(u.tip(main), 'Ask space: the latest main of worker, api and web');
   assert.strictEqual(u.tip({ kind: 'main', path: '/w/main' }), 'Ask space: the latest main of the repos picked');
   P.set(ON);
-  assert.strictEqual(u.cleanupText(prAnswer(false, {})), 'Removes the worktree of api with git worktree remove, the ref of the PR\'s head Workbench fetched, then the folder. '
+  assert.strictEqual(u.cleanupText(prAnswer(false, {})), 'Removes this PR space from your machine. Your clones under ~/code and their branches stay.');
+  assert.strictEqual(u.cleanupDetail(prAnswer(false, {})), 'Removes the worktree of api with git worktree remove, the ref of the PR\'s head Workbench fetched, then the folder. '
     + 'The clones under ~/code, their branches and origin\'s refs stay.');
-  assert.strictEqual(u.cleanupText(main), 'Removes the worktrees of worker, api and web with git worktree remove, then the folder. The clones under ~/code, their branches and the refs fetched for the space stay.');
+  assert.strictEqual(u.cleanupText(main), 'Removes this ask space from your machine. Your clones under ~/code and their branches stay.');
+  assert.strictEqual(u.cleanupDetail(main), 'Removes the worktrees of worker, api and web with git worktree remove, then the folder. The clones under ~/code, their branches and the refs fetched for the space stay.');
   P.set(OFF);
-  assert.strictEqual(u.cleanupText(main), 'Removes the worktrees of worker, api and web with git worktree remove, then the folder. The clones, their branches and the refs fetched for the space stay.',
+  assert.strictEqual(u.cleanupDetail(main), 'Removes the worktrees of worker, api and web with git worktree remove, then the folder. The clones, their branches and the refs fetched for the space stay.',
     'no clones_dir');
   assert.deepStrictEqual(u.spaceOf(prAnswer(false, {})), { kind: 'pr', path: '/Users/me/code/spaces/pr-api-175', name: 'pr-api-175', ref: 'api#175', url: LINK, title: 'Bound the token refresh',
     base: 'origin/main', fork: FORK, state: 'open', repos: ['api'] });
@@ -142,10 +144,10 @@ test('says what a PR space\'s Default base is, and nothing of another workspace\
   assert.strictEqual(u.defaultNote(null), '');
 });
 
-test('askspace.css names no colour but the theme tokens, and only tokens app.css defines', () => {
+test('askspace.css names no colour but the theme tokens, and only tokens app.css and shell.css define', () => {
   const css = read('web', 'askspace.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.deepStrictEqual(css.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi), null);
-  const defined = new Set([...read('web', 'app.css').matchAll(/(--[\w-]+)\s*:/g), ...css.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
+  const defined = new Set([...read('web', 'app.css').matchAll(/(--[\w-]+)\s*:/g), ...read('web', 'shell.css').matchAll(/(--[\w-]+)\s*:/g), ...css.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
   for (const [, name] of css.matchAll(/var\((--[\w-]+)/g)) assert.ok(defined.has(name), `askspace.css uses ${name}, which nothing defines`);
 });
 
@@ -304,7 +306,11 @@ test('reads a review space\'s links out of what was pasted, and its request as r
     [{ key: 'ABC-12', urls: `${LINK} https://github.com/acme/api/issues/3` }, /Not a pull request's link: https:\/\/github.com\/acme\/api\/issues\/3/],
     [{ key: 'ABC-12', urls: many }, /41 pull requests, at most 40/],
     [{ key: 'ABC-12', urls: [LINK, 'https://github.com/other/api/pull/175'] }, /would share the folder api-175/],
+    [{ key: 'ABC-12', urls: [LINK], guidance: 'é'.repeat(1001) }, /The guidance for the reviewer is too long: at most 2000 bytes/],
   ]) assert.match(u.reviewRequest(req).message || '', want, JSON.stringify(req).slice(0, 60));
+  for (const [guidance, want] of [['', undefined], [' \n ', undefined], ['  focus on the migration\nskip vendor/ ', 'focus on the migration\nskip vendor/'], ['x'.repeat(2000), 'x'.repeat(2000)]]) {
+    assert.strictEqual(u.reviewRequest({ key: 'ABC-12', urls: [LINK], guidance }).body.guidance, want, JSON.stringify(guidance).slice(0, 30));
+  }
   assert.match(u.reviewPlan(u.reviewRequest({ key: 'ABC-12', urls: [LINK, WEB] }), false), /^Start makes review-abc-12: 2 worktrees \(api-175, web-12\) at the PRs' heads/);
   assert.match(u.reviewPlan(u.reviewRequest({ key: 'ABC-12', urls: [LINK] }), true), /^review-abc-12 is there: Start adds the PRs it lacks/);
   assert.match(u.reviewPlan(null), /A worktree of each pull request/);
@@ -327,6 +333,31 @@ test('names a review space by its ticket and PRs: its tab\'s tooltip, its Defaul
     { name: 'db-3', outcome: 'created', head: HEAD }, { name: 'ui-4', outcome: 'failed', note: 'cannot fetch' }])),
   'review-abc-12: db-3 added, api-175 brought to their PRs\' latest heads; web-12 has uncommitted changes, so it stays at 5d6e7f8; ui-4 failed: cannot fetch');
   assert.strictEqual(u.outcomeText(reviewAnswer(false, [{ name: 'api-175', head: HEAD, outcome: 'current' }])), 'review-abc-12 is up to date');
-  assert.match(u.cleanupText(a), /^Removes the worktrees of api-175 and web-12 with git worktree remove, the refs of the PRs' heads Workbench fetched \(but one another space holds still\), then the folder\. /);
+  assert.match(u.cleanupText(a), /^Removes this review space from your machine\. /);
+  assert.match(u.cleanupDetail(a), /^Removes the worktrees of api-175 and web-12 with git worktree remove, the refs of the PRs' heads Workbench fetched \(but one another space holds still\), then the folder\. /);
   assert.strictEqual(u.whereOf(a.path, a, ''), 'ABC-12\'s PRs');
+});
+
+test('words a clean up\'s preflight: terminals, the one at work and the drafts that go', () => {
+  const idle = u.removalPlan({ sessions: ['review-proj-13-1'], belongings: [{ kind: 'terminals', what: '1 terminal', goes: true }] });
+  assert.deepStrictEqual(idle, { lines: [{ tone: '', text: 'Ends its session review-proj-13-1.' }], refused: false, needsForce: false,
+    force: 'Force: remove uncommitted changes, commits no branch holds and other files of the folder too', remove: 'Clean up' });
+  const waiting = u.removalPlan({ sessions: ['review-proj-13-1'], atWork: 'review-proj-13-1 is waiting for you: needs input', waiting: true });
+  assert.deepStrictEqual([waiting.lines, waiting.needsForce], [[{ tone: '', text: 'Ends its session review-proj-13-1, which waits for you.' }], false], 'a session that only waits is said once and needs no Force');
+  const busy = u.removalPlan({ sessions: ['review-proj-13-1', 'review-proj-13-sh-1'], atWork: 'review-proj-13-sh-1 runs sleep',
+    belongings: [{ kind: 'review', what: 'a review of 4 comments (1 draft)', goes: true }] }, ['api/auth.go:12']);
+  assert.deepStrictEqual(busy.lines, [
+    { tone: 'fail', text: '✕ At work: review-proj-13-sh-1 runs sleep. Cleaning up ends it.' },
+    { tone: '', text: 'Ends its sessions review-proj-13-1 and review-proj-13-sh-1.' },
+    { tone: 'warn', text: '1 unpublished draft goes with it: api/auth.go:12. Not on the PR; a copy is set aside in the backups.' }]);
+  assert.strictEqual(busy.needsForce, true);
+  assert.strictEqual(busy.force, 'Force: end the sessions at work');
+  assert.strictEqual(busy.remove, 'Clean up and discard 1 draft');
+  const counted = u.removalPlan({ sessions: [], belongings: [{ kind: 'review', what: 'a review of 3 comments (2 drafts)', goes: true }], blocked: 'api has uncommitted changes: Force removes them too' });
+  assert.strictEqual(counted.remove, 'Clean up and discard 2 drafts', 'the plan\'s own count stands in for a review not read');
+  assert.strictEqual(counted.needsForce, true);
+  const refused = u.removalPlan({ sessions: [], refused: 'sh-1 also works in ~/code/api' });
+  assert.strictEqual(refused.refused, true);
+  assert.strictEqual(refused.lines[0].tone, 'fail');
+  assert.strictEqual(u.removalPlan(null).remove, 'Clean up');
 });

@@ -1,0 +1,123 @@
+/* planpane.css: the Plan pane (plan.js) on the shared pane anatomy (pane.css, D39): the pane head
+   (the plan's name, which picks another of several, one grey chip, when it was edited), the tabs
+   Document | Outline | Comments in one column and the three as columns where the tier has them, the
+   outline's rows going to their heading and the comment rows to their passage, the headings' gutter
+   counts, and the greys the comments under their passages take here.
+   The document itself is plan.css's. */
+
+.pl { min-width: 0; min-height: 0; }
+.pl-head, .pl-banner, .pl-tabs { flex: none; min-width: 0; }
+.pl-head .pl-meta { grid-column: 5; padding-right: 6px; white-space: nowrap; }
+.pl-head .pl-meta.held { color: var(--g-bd); }
+.pl-head .pl-meta.held + .tp-btn { grid-column: 6; margin-right: 2px; }
+/* narrow: the name and its chip keep the head; when it was edited is in the name's tooltip */
+@container pane (max-width: 420px) { .pl-head .pl-meta:not(.held) { display: none; } }
+
+/* pa-scale (D43): the outline is the list, the plan the detail, the comments the context. plan.js
+   says how many columns (data-cols, planutil.colsOf, on paneutil.tierOf, so the script and the sheet
+   cannot disagree): 1 (narrow, medium) the one its tab picks; 2 (docked bottom under 1100) the
+   outline or the comments, by the tabs, beside the plan; 3 (maximized, docked bottom from 1100)
+   pane.css's columns: outline | plan | comments, the comments under the plan until 1100. */
+.pl-wrap { flex: 1; min-height: 0; }
+.pl-cols { border-top: 1px solid var(--pa-line); }
+.pl .pa-scale > .pl-col { flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.pl .pa-scale > .pl-dcol { overflow: hidden; }
+/* the outline never scrolls sideways: its rows cut their titles, and a question opened in it wraps */
+.pl .pa-scale > .pl-ocol { overflow-x: hidden; }
+.pl-ocol, .pl-ccol { padding: 2px 0 10px; }
+.pl .pl-colh { display: none; }
+.pl[data-cols="1"] .pa-scale, .pl[data-cols="2"] .pa-scale { grid-template-rows: minmax(0, 1fr); }
+.pl[data-cols="1"] .pa-scale { grid-template-columns: minmax(0, 1fr); }
+.pl[data-cols="2"] .pa-scale { grid-template-columns: var(--pa-list-w) minmax(0, 1fr); }
+.pl[data-cols="1"] .pa-scale > .pl-col, .pl[data-cols="2"] .pa-scale > .pl-col { display: none; grid-column: 1; grid-row: 1; max-height: none; border: 0; }
+.pl[data-cols="1"][data-tab="document"] .pa-scale > .pl-dcol, .pl[data-cols="1"][data-tab="outline"] .pa-scale > .pl-ocol, .pl[data-cols="1"][data-tab="comments"] .pa-scale > .pl-ccol { display: flex; }
+.pl[data-cols="2"] .pa-scale > .pl-dcol { display: flex; grid-column: 2; border-left: 1px solid var(--pa-line); }
+.pl[data-cols="2"][data-tab="outline"] .pa-scale > .pl-ocol, .pl[data-cols="2"][data-tab="comments"] .pa-scale > .pl-ccol { display: flex; }
+.pl[data-cols="3"] .pl-tabs { display: none; }
+.pl[data-cols="3"] .pa-scale > .pl-col { display: flex; }
+.pl[data-cols="3"] .pl-colh { display: flex; }
+/* the column head's dim split: how many of the open comments are outdated (TA5) */
+.pl-colh .pl-colold { margin-left: auto; color: var(--text-dim); font-weight: 400; letter-spacing: 0; text-transform: none; }
+/* three side by side: the plan keeps its reading width, the outline is as wide as its headings ask
+   (they wrap past a fifth of the pane) and the comments, whose rows are sentences, take the rest */
+@container pane (min-width: 1100px) {
+  .pl[data-cols="3"] .pa-scale { grid-template-columns: fit-content(22%) minmax(0, 944px) minmax(320px, 1fr); }
+  .pl[data-cols="3"] .pa-scale > .pl-ocol { min-width: var(--pa-list-w); }
+}
+.pl .px-ol { overflow: visible; white-space: normal; text-overflow: clip; }
+/* docked bottom with two columns the tabs stay a row: stacked at the left they would take a third column */
+#bpanel .pl[data-cols="2"] .pl-wrap { flex-direction: column; }
+#bpanel .pl[data-cols="2"] .pl-tabs .tp-tabs { flex-direction: row; align-items: center; width: auto; height: var(--h-tab, 30px); padding: 0 8px; border-right: 0; overflow: hidden; }
+#bpanel .pl-wrap { border-top: 0; }
+#bpanel .pl-cols { border-top: 0; }
+#bpanel .pl-cols.pa-body { border-left: 0; }
+
+/* the outline's rows: a section's depth, the one being read; a heading with comments or a question
+   carries a chip at its right, which opens them in place (the row itself goes to the heading) */
+.pl-o { position: relative; }
+.pl-o.pl-om > .tp-cr { padding-right: 84px; }
+.pl .pl-oc { position: absolute; right: 8px; top: 2px; display: inline-flex; align-items: center; gap: 3px; height: var(--h-row, 22px); padding: 0 6px; border-radius: 6px; color: var(--g-9e); font-size: var(--fs-2xs, 11px); white-space: nowrap; }
+.pl .pl-oc:hover, .pl .pl-oc[aria-expanded="true"] { background: var(--g-35); color: var(--g-ff); }
+.pl .pl-oc[data-st="you"] { color: var(--g-ed); font-weight: 600; }
+.pl .pl-oc:focus-visible { outline: 1px solid color-mix(in srgb, var(--overlay) 55%, transparent); outline-offset: -1px; }
+/* the heading a click in the outline went to flashes once */
+.pl-body :is(h1, h2, h3, h4, h5, h6) { transition: background-color var(--motion-page) var(--motion-ease), box-shadow var(--motion-page) var(--motion-ease); }
+/* a heading jumped to is lit while plan.js holds the class (FLASH_MS), then fades back on the tokens */
+.pl-body .pl-flash { border-radius: 4px; background: color-mix(in srgb, var(--overlay) 16%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--overlay) 16%, transparent); }
+@media (prefers-reduced-motion: reduce) { .pl-body .pl-flash { background: transparent; box-shadow: none; outline: 1px solid color-mix(in srgb, var(--overlay) 40%, transparent); outline-offset: 3px; } }
+.pl-o[data-depth="1"] > .tp-cr { padding-left: 26px; }
+.pl-o[data-depth="2"] > .tp-cr { padding-left: 40px; }
+.pl-o.cur > .tp-cr .tp-tx { color: var(--g-f0); font-weight: 600; }
+.pl-onone { padding: 4px 12px; }
+.pl .tp-crx .tp-ask { margin: 2px 0 8px; }
+.pl .pl-mini { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--h-ctl, 24px); min-width: 0; white-space: nowrap; border-radius: 4px; }
+.pl .pl-mini:hover { background: color-mix(in srgb, var(--overlay) 4%, transparent); }
+.pl .pl-mini .tp-tx { color: var(--g-bd); }
+.pl-quote { margin: 2px 0 4px; padding-left: 8px; border-left: 2px solid var(--g-44); color: var(--text-dim); font-size: var(--fs-xs, 11.5px); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pl-by { font-size: var(--fs-2xs, 11px); }
+.pl .pa-row .tp-ev .pa-cmt + :not(:empty) { margin-left: 0; }
+
+/* a heading with comments shows their count in its gutter: the comment icon and a dim number */
+.pl-body :is(h1, h2, h3, h4, h5, h6)[data-pl-n]::after { content: attr(data-pl-n); display: inline-block; margin-left: 10px; padding-left: 14px; color: var(--text-dim); font: 400 var(--fs-2xs, 11px) var(--code-font); vertical-align: middle;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238A8A8A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E") left center / 11px no-repeat; }
+/* the Plan shows only its own threads: the comments on the ticket's other documents are in Comments */
+#rpPlan .dc-strip .dc-row-other { display: none; }
+#rpPlan .dc-strip:not(:has(.dc-row:not(.dc-row-other), .dc-box)) { display: none; }
+
+/* loading, nothing to show, too large to read, a failure */
+.pl-state { flex: 1; min-height: 0; overflow: auto; }
+
+/* the comments under their passages and the strip take the pane's greys: no coloured pill, no yellow
+   for what is only outdated, actions as quiet buttons (Rule 0.7: one meaning per colour) */
+#rpPlan .dc-thread .cb-cm { border-color: var(--g-2e); border-left: 2px solid var(--g-4a); border-radius: 6px; background: var(--g-26); }
+#rpPlan .dc-thread .cb-cm-draft { border-left-style: dashed; border-left-color: var(--g-99); }
+#rpPlan .cb-cm .cb-cm-chip { padding: 0 6px; border: 1px solid var(--g-38); border-radius: 4px; background: none; color: var(--g-9e); font-size: var(--fs-2xs, 11px); font-weight: 500; line-height: calc(16px * var(--k, 1)); }
+#rpPlan .cb-cm .cb-cm-act { height: 22px; padding: 0 6px; border-radius: 6px; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); font-weight: 500; }
+#rpPlan .cb-cm .cb-cm-act:hover { background: var(--g-35); color: var(--g-ff); }
+#rpPlan .dc-strip { border-color: var(--g-2c); background: var(--g-1b); color: var(--g-bd); }
+#rpPlan .dc-row-gone .dc-row-text { color: var(--g-9e); }
+
+/* a comment under its passage is the shared comment row (docCard), not a card: one line, opening in place */
+#rpPlan .dc-thread:has(.pl-th) { gap: 0; margin: 4px 0 12px; }
+#rpPlan .dc-thread .cb-cm.pl-th { margin: 0 -12px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+#rpPlan .dc-thread .cb-cm.pl-th.dc-cur > .pa-row > .tp-cr { background: var(--g-2a); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--overlay) 14%, transparent); }
+#rpPlan .pl-th .tp-cr { cursor: pointer; }
+/* Show resolved is in the slot head's menu: the strip keeps no checkbox of its own */
+#rpPlan .dc-strip .dc-check { display: none; }
+/* a draft's bar in the gutter is dashed grey, as its glyph is: yellow is only "waits on someone else" */
+#rpPlan .dc-bar { background: var(--g-6b); }
+#rpPlan .dc-bar-draft { background: repeating-linear-gradient(180deg, var(--g-99) 0 3px, transparent 3px 6px); }
+#rpPlan .dc-bar-cur { background: var(--g-ed); }
+
+/* b4panes round 2 (A2-L13, A2-L34). The plan page (decisions) and the document share one left edge
+   and one measure; answered, the decisions are one line that unfolds. A run of like headings in the
+   outline is one fold, its rows the tails that tell them apart. */
+.pl .pl-doc > .px-stage { max-width: 880px; margin: 0 auto; padding: 18px 32px 6px; }
+@container plan (max-width: 480px) { .pl .pl-doc > .px-stage { padding-left: 16px; padding-right: 16px; } }
+.px-dfold > summary { display: flex; align-items: center; gap: 7px; height: var(--h-btn, 28px); margin-top: 8px; cursor: pointer; list-style: none; color: var(--g-bd); font-size: var(--fs-sm, 12px); }
+.px-dfold > summary::-webkit-details-marker { display: none; }
+.px-dfold > summary b { color: var(--g-e0); font-weight: 600; }
+.px-dfold > summary .m { color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+.px-dfold[open] > summary .tp-ic { transform: rotate(90deg); }
+.pl-outline .pl-og > summary { padding-left: 8px; }
+.pl-outline .pl-og .pl-o > .tp-cr { padding-left: 30px; }

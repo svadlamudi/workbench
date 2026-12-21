@@ -91,7 +91,13 @@ func (s *Server) Discover() {
 // discoverable reports whether a found path can be a project: a directory, not a hidden one.
 func discoverable(path string) bool {
 	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir() && !strings.HasPrefix(filepath.Base(path), ".")
+	return err == nil && fi.IsDir() && !shelved(filepath.Base(path))
+}
+
+// shelved names a folder that holds no workspace of its own: a hidden one, or one set aside the way
+// archive and _archive folders keep finished workspaces.
+func shelved(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || strings.EqualFold(name, "archive")
 }
 
 // uniqueID must be called with s.mu held.
