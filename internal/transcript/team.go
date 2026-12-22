@@ -1,12 +1,17 @@
 package transcript
 
 import (
+	"bufio"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/svadlamudi/workbench/internal/board"
+	"github.com/svadlamudi/workbench/internal/timex"
 )
 
 // A session that leads a team keeps its teammates' transcripts, and those of the agents it or they
@@ -31,6 +36,7 @@ const TeamStale = 20 * time.Minute
 // subagentMeta is the part of an agent-<id>.meta.json the team reads.
 type subagentMeta struct {
 	Name         string `json:"name"`
+	Description  string `json:"description"`  // what an agent was started for, its name on the board where it has no name
 	TaskKind     string `json:"taskKind"`     // "in_process_teammate" for a teammate
 	RequestShape string `json:"requestShape"` // "background" or "foreground" for an agent
 	Finished     bool   `json:"finished"`     // an agent's, once it returned
@@ -51,6 +57,7 @@ type Team struct {
 	Teammates []string
 	Agents    int
 	Asking    bool
+	Helpers   []board.Helper // the teammates and agents above, by name, with since when each runs
 }
 
 // team reads the team of the session whose transcript is path, at now.
@@ -101,17 +108,117 @@ func (c *Transcripts) team(path string, now time.Time) Team {
 		}
 		switch turn {
 		case TurnResponding, TurnTool:
+			h := board.Helper{Name: cmpName(cmp.Or(m.meta.Name, m.meta.Description), m.path), Kind: board.HelperAgent, Started: c.startedAt(m.path), Wrote: m.mtime}
 			if teammate {
-				t.Teammates = append(t.Teammates, cmpName(m.meta.Name, m.path))
+				h.Name, h.Kind = cmpName(m.meta.Name, m.path), board.HelperTeammate
+				t.Teammates = append(t.Teammates, h.Name)
 			} else {
 				t.Agents++
 			}
+			t.Helpers = append(t.Helpers, h)
 		case TurnAsking:
 			t.Asking = t.Asking || teammate
 		}
 	}
 	slices.Sort(t.Teammates)
+	slices.SortFunc(t.Helpers, func(a, b board.Helper) int {
+		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.Name, b.Name))
+	})
 	return t
+}
+
+// startedAt is when a team member began: the time of its transcript's first line that has one, read
+// once per file (a member's start never changes); zero when none says.
+func (c *Transcripts) startedAt(path string) time.Time {
+	if t, ok := c.started[path]; ok {
+		return t
+	}
+	var at time.Time
+	if f, err := os.Open(path); err == nil {
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for i := 0; i < 20 && sc.Scan() && at.IsZero(); i++ {
+			var line struct {
+				Timestamp time.Time `json:"timestamp"`
+			}
+			if json.Unmarshal(sc.Bytes(), &line) == nil {
+				at = line.Timestamp
+			}
+		}
+		f.Close()
+	}
+	if c.started == nil {
+		c.started = map[string]time.Time{}
+	}
+	c.started[path] = at
+	return at
+}
+
+// Running lists what a turn that ended left running (ti, Info's): its teammates and background agents
+// by name where the team names them, the rest of the agents and the workflows by kind alone; none for
+// a turn that did not end. It counts what the dashboard's background detail counts, from the same
+// fields; a background shell is none of it.
+func Running(ti *board.TranscriptInfo) []board.Helper {
+	if ti == nil || ti.Turn != TurnEnded {
+		return nil
+	}
+	var out []board.Helper
+	named := map[string]board.Helper{}
+	agents := 0
+	for _, h := range ti.Helpers {
+		named[h.Kind+"\x00"+h.Name] = h
+		if h.Kind == board.HelperAgent && agents < ti.PendingAgents {
+			out = append(out, h)
+			agents++
+		}
+	}
+	teammates := make([]board.Helper, 0, ti.PendingTeammates)
+	for i := 0; i < ti.PendingTeammates; i++ {
+		h := board.Helper{Kind: board.HelperTeammate}
+		if i < len(ti.Teammates) {
+			h = cmp.Or(named[board.HelperTeammate+"\x00"+ti.Teammates[i]], board.Helper{Name: ti.Teammates[i], Kind: board.HelperTeammate})
+		}
+		teammates = append(teammates, h)
+	}
+	out = append(teammates, out...)
+	for ; agents < ti.PendingAgents; agents++ {
+		out = append(out, board.Helper{Kind: board.HelperAgent})
+	}
+	for range ti.PendingWorkflows {
+		out = append(out, board.Helper{Kind: board.HelperWorkflow})
+	}
+	return out
+}
+
+// Since is the summary of a conversation as the claude process started at since runs it. A turn
+// that ended before since ended in another process, and what it left running stopped with that one
+// (a crash, a restart); so did a helper whose transcript was last written before since. A zero since
+// changes nothing.
+func Since(ti *board.TranscriptInfo, since time.Time) *board.TranscriptInfo {
+	if ti == nil || since.IsZero() || ti.Turn != TurnEnded || ti.PendingAgents+ti.PendingWorkflows+ti.PendingTeammates == 0 {
+		return ti
+	}
+	cp := *ti
+	if at := timex.ParseRFC3339(ti.TurnAt); !at.IsZero() && at.Before(since) {
+		cp.PendingAgents, cp.PendingWorkflows, cp.PendingTeammates, cp.Teammates, cp.Helpers = 0, 0, 0, nil, nil
+		return &cp
+	}
+	cp.Helpers, cp.Teammates = nil, nil
+	gone := 0
+	for _, h := range ti.Helpers {
+		if !h.Wrote.IsZero() && h.Wrote.Before(since) {
+			if h.Kind == board.HelperAgent {
+				gone++
+			}
+			continue
+		}
+		cp.Helpers = append(cp.Helpers, h)
+		if h.Kind == board.HelperTeammate {
+			cp.Teammates = append(cp.Teammates, h.Name)
+		}
+	}
+	cp.PendingTeammates, cp.PendingAgents = len(cp.Teammates), max(0, ti.PendingAgents-gone)
+	return &cp
 }
 
 // cmpName is a teammate's name, else its agent id from the file name.

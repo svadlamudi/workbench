@@ -1,10 +1,8 @@
 'use strict';
 // busyfitcases.js: the browser test of the buttons at work (busy-fit), run in busyfit.html on the app as
-// it ships. Add PRs' Add & start review, on a Slack link and on PR links, keeps its box while it starts
-// the reviews (the owner's screenshot: it shrank, its words cut at its right edge and its spinner half
-// out of it), its words and key inside it, and shows no spinner of its own: the dialog's line says what
-// runs, one wait one mark; a button already showing its spinner gives it up when its dialog shows a
-// wait of its own. Then busyguard.js puts every button of every dialog here (Add PRs, Pull in
+// it ships. Add PRs' Add & start review, on a Slack link and on PR links, closes its dialog at once and
+// hands the work to the server (add-bg: no button left busy, so none to shrink as the owner's screenshot
+// had it); a button already showing its spinner gives it up when its dialog shows a wait of its own. Then busyguard.js puts every button of every dialog here (Add PRs, Pull in
 // latest main, Workspace settings, New ticket workspace, Clean up finished tickets), of each Settings
 // section, of the Board in both its modes and of the window's panes through the busy state, at their
 // width and at their narrowest (a dialog 380px wide, as a 412px window draws all three sizes; the
@@ -44,19 +42,15 @@
   const unfold = async m => { for (const d of $all('details:not([open])', m)) d.open = true; await sleep(100); frame(); };
   const narrowDialog = m => NARROW_WIN ? null : async () => { m.style.width = NARROW + 'px'; await sleep(50); frame(); return async () => { m.style.width = ''; await sleep(50); }; };
 
-  // starting runs Add & start review in m with its writes held: what the action and the dialog show
-  // past the spinner's delay, and the action once they are answered
+  // starting runs Add & start review in m: the dialog stays, the add's from the server's answer on,
+  // nothing in it left busy; Esc then sends the add to the background
   async function starting(name, m) {
-    const ok = $1('.row-btns .ok', m), ft = ok.closest('.row-btns'), fit = () => { const o = ok.getBoundingClientRect(), f = ft.getBoundingClientRect(); return [o.width, o.height, f.right - o.right].map(n => Math.round(n * 10) / 10); };
-    const was = fit(), writes = WRITES.length;
+    const ok = $1('.row-btns .ok', m), writes = WRITES.length;
     ok.click();
-    await until(() => WRITES.slice(writes).includes('POST /api/askspaces'), 5000, `${name}: Add & start review asks for the review space`);
-    await sleep(CB.busy.SHOW + 100);
-    check(`${name}: Add & start review keeps its size and its place in the footer while it starts, busy, its words and key inside it, and shows no spinner: the dialog's line is the one mark`,
-      [fit(), ok.getAttribute('aria-busy'), ok.scrollWidth <= ok.clientWidth, marks(m), G().rest(m)], [was, 'true', true, [1, 0], []]);
-    for (const [, r] of HELD.splice(0)) r();
-    await until(() => ok.getAttribute('aria-busy') !== 'true', 5000, `${name}: the start is over, the action no longer busy`);
-    check(`${name}: once started it is no longer busy`, ok.getAttribute('aria-busy'), null);
+    await until(() => WRITES.slice(writes).includes('POST /api/reviews/adds') && !!m.dataset.add, 5000, `${name}: Add & start review hands the server the add`);
+    const now = $1('.row-btns .ok', m);
+    check(`${name}: Add & start review keeps the dialog, the add's now: no button left busy`, [!!$1('.modal.rb-paste:not(.mo-ghost)'), !!$1('.rb-job', m), now && now.getAttribute('aria-busy')], [true, true, null]);
+    m.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   }
 
   addEventListener('DOMContentLoaded', async () => {
@@ -127,10 +121,10 @@
         await guarded('the Board, Implementation', $1('#dash'));
         uncut('the Board, Implementation');
         if (NARROW_WIN) {
-          CB.toast(LONG);
+          CB.notify.result({ text: LONG });
           await sleep(400);
           uncut('the Board, a toast over the bar');
-          for (const x of $all('.toast-x')) x.click();
+          for (const x of $all('#toast .nb-x')) x.click();
           await sleep(300);
         }
         CB.dash.setBoardMode('review');
@@ -201,10 +195,10 @@
       // ---- in a narrow window: each bottom pane tab, each right pane, and a toast over the editor
       if (NARROW_WIN) await part(async () => {
         uncut('the workspace as it opens');
-        CB.toast(LONG);
+        CB.notify.result({ text: LONG });
         await sleep(400);
         uncut('the workspace, a toast over the bottom pane');
-        for (const x of $all('.toast-x')) x.click();
+        for (const x of $all('#toast .nb-x')) x.click();
         await sleep(300);
         for (const tab of $all('#bpTabs [data-bp]')) {
           tab.click();

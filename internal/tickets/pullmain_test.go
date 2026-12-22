@@ -1184,3 +1184,34 @@ func TestUncommittedFiles(t *testing.T) {
 		t.Errorf("a clean repo: %q, %d", files, more)
 	}
 }
+
+// A pull to a claude whose turn ended while its teammates still work waits in the queue for them, as
+// a review round does (bg-hold-approve), and goes once they end.
+func TestPullMainWaitsForHelpers(t *testing.T) {
+	m := newBehindEnv(t)
+	clock := m.Clock()
+	tc, _ := m.Terminals(t)
+	_, typed := m.Listener(t, tc, "PM-1-claude", "PM-1", m.space, terminal.ClaudeIdle)
+	conv := filepath.Join(m.Srv.Cfg.ClaudeProjectsDir, "-conv")
+	testkit.WriteFile(t, filepath.Join(conv, testkit.ReviewConv+".jsonl"), testkit.ReadText(t, testkit.FixtureTranscript("team.jsonl")))
+	src, sub := testkit.FixtureTranscript(filepath.Join("team", "subagents")), filepath.Join(conv, testkit.ReviewConv, "subagents")
+	const designer = "agent-adesigner-0123456789abcdef"
+	for _, ext := range []string{".jsonl", ".meta.json"} {
+		testkit.WriteFile(t, filepath.Join(sub, designer+ext), testkit.ReadText(t, filepath.Join(src, designer+ext)))
+	}
+	got := testkit.Decode[mainPullSent](t, m.pull(t, map[string]any{"workspace": m.space, "repos": rebaseWeb}))
+	if got.OK || !got.Queued || got.Conflict == nil || got.Conflict.Reason != tickettool.ReasonHelpers || got.Conflict.Detail != "1 helper still running: designer" {
+		t.Fatalf("pull while a teammate works: %+v %+v", got, got.Conflict)
+	}
+	testkit.NothingTyped(t, typed, "a pull while a teammate works")
+
+	testkit.AppendTranscript(t, filepath.Join(sub, designer+".jsonl"), `{"isSidechain":true,"type":"assistant","uuid":"end","timestamp":"2026-10-20T09:20:00.000Z","message":{"id":"msg_end","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}`+"\n")
+	clock.Add(time.Minute)
+	m.pm.dispatchOnce(context.Background())
+	if got := testkit.TypedLines(t, typed, 1); got[0] != "/pull-main PM-1 web=rebase" {
+		t.Errorf("claude got %q", got[0])
+	}
+	if q := m.pm.Queued(m.space); q != nil {
+		t.Errorf("still queued once typed: %+v", q)
+	}
+}

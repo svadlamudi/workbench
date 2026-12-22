@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: dialog widths, XL and two columns for long lists (modal-width), in a browser</title>
+<!-- The browser test of the dialog widths (modal-width; run.mjs runs it in headless Chrome): web/index.html's
+     own head, markup and scripts as the app ships them, on overviewstub.js's stand-in server with
+     setupstub.js's and modalwidthstub.js's routes, the long case of each list dialog. modalwidthcases.js
+     runs the page again in frames 1440 x 900, 1280 x 800 and 600 x 900 wide and writes their findings
+     as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/overviewstub.js"></script>
+<script>window.SETUP_DONE = true;</script>
+<script src="../test/browser/setupstub.js"></script>
+<script src="../test/browser/modalwidthstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/upon.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/modalwidthcases.js"></script>
+</body></html>

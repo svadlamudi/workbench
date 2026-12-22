@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the PRs button and GitHub threads in Comments, in a browser</title>
+<!-- The browser test of prs-back (run.mjs runs it in headless Chrome): the PRs button in a ticket's
+     space with no PRs yet, its empty state and its glance; the PR reviewers' threads in the Comments
+     pane, by round, with All | Ours | GitHub and their Reply (held 5s, Undo), Resolve and Unresolve.
+     web/index.html as the app ships it, on roundsstub.js's server with prsbackstub.js's routes over
+     it. prsbackcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/prsbackstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/prsbackcases.js"></script>
+</body></html>

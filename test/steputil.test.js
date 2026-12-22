@@ -628,3 +628,49 @@ test('a turn that ended with a background agent or teammates left running answer
     assert.deepStrictEqual([it.agentWorking, u.allowed('approve', it), u.reviewNote(it), why], want, name);
   }
 });
+
+test('a turn that ended with background work left answers the round as the board shows it, its card and step at work: Approve is on (bg-hold-approve)', () => {
+  const S = require('../web/sessutil.js'), sent = { n: 2, verdict: 'changes', delivered: 'typed' };
+  // the item as the inventory builds it: the card's status from the board (a background turn shows as
+  // working, dashutil.displayState), agentWorking, then the step lifted by its sessions (inventory.applyStep)
+  const at = (session, extra = {}) => {
+    const base = { ...item('awaiting-review', 'review', { ticket: { review: { round: 3, submitted: 'x' } } }), sessions: [{ agent: 'claude', id: 's1', name: 'PROJ-12-claude', ...session }], card: { status: 'working' }, ...extra };
+    const it = { ...base, agentWorking: u.agentWorkingOf(base) };
+    const st = u.stepOf(it, { candidates: [] }), lifted = S.lift(st, S.summary({ ...it, step: st }));
+    if (lifted !== st && lifted.tone === 'work' && !lifted.background) it.agentWorking = true;
+    return { ...it, step: lifted, state: u.stateOfStep(lifted, it) };
+  };
+  for (const [name, session, want] of [
+    ['two teammates at work', { state: 'idle', detail: 'background: 2 teammates' }, [true, 'round 2 answered']],
+    ['a background shell', { state: 'idle', detail: 'background shell' }, [true, 'round 2 answered']],
+    ['mid-turn', { state: 'working', detail: 'responding' }, [false, 'round 2 · agent working']],
+    // the header's Approve waits for the helpers the server lists, as the foot's does (W115)
+    ['two teammates the server lists', { state: 'idle', detail: 'background: 2 teammates', helpers: [{ name: 'a', kind: 'teammate' }, { name: 'b', kind: 'teammate' }] }, [false, 'round 2 answered']],
+  ]) {
+    const it = at(session);
+    assert.deepStrictEqual([u.allowed('approve', it), u.reviewNote(it)], want, name);
+  }
+});
+
+// W115: what blocks review is the ticket's own session while it works, named and timed from its
+// newest prompt, then its helpers; a shell is none, and nothing at work lists nothing.
+test('blockersOf lists the session at work and its helpers; agentIdleOf finds an idle agent to ask (W115)', () => {
+  const team = [{ name: 'fable-handoff', kind: 'teammate' }];
+  const it = sessions => ({ ...item('research', 'research'), sessions });
+  const me = { name: 'Agent (this session)', kind: 'session', started: '2026-01-01T10:00:00Z' };
+  assert.deepStrictEqual(u.blockersOf(it([{ agent: 'claude', state: 'working', transcript: { promptAt: '2026-01-01T10:00:00Z' } }])), [me]);
+  assert.deepStrictEqual(u.blockersOf(it([{ agent: 'claude', state: 'idle', detail: 'background: 1 teammate', helpers: team }])), team);
+  assert.deepStrictEqual(u.blockersOf(it([{ agent: 'claude', state: 'idle' }, { agent: 'shell', state: 'working' }])), []);
+  assert.deepStrictEqual(u.blockersOf(it([{ agent: 'claude', state: 'starting' }])), [{ ...me, started: '' }]);
+  assert.deepStrictEqual([u.agentIdleOf(it([{ agent: 'claude', state: 'idle' }])), u.agentIdleOf(it([{ agent: 'claude', state: 'working' }])), u.agentIdleOf(it([{ agent: 'shell', state: 'idle' }])), u.agentIdleOf(it([]))], [true, false, false, false]);
+});
+
+test('helpersOf lists what the sessions\' ended turns left running; the chip of a round held for them says how many (bg-hold-approve)', () => {
+  const team = [{ name: 'fable-handoff', kind: 'teammate' }, { name: 'fable-ops-skills', kind: 'teammate' }];
+  const it = (over = {}) => ({ ...item('awaiting-review', 'review', { ticket: { review: { round: 3, submitted: 'x', queued: [2], verdict: 'approved' } } }), sessions: [{ agent: 'claude', state: 'idle', detail: 'background: 2 teammates', helpers: team }], ...over });
+  assert.deepStrictEqual(u.helpersOf(it()), team);
+  assert.deepStrictEqual(u.helpersOf(it({ sessions: [{ agent: 'claude', state: 'idle', detail: 'background shell' }] })), []);
+  assert.strictEqual(u.reviewNote(it()), 'approved · goes once 2 helpers finish');
+  assert.strictEqual(u.reviewNote(it({ ticket: ticket('awaiting-review', { review: { round: 3, submitted: 'x', queued: [2] } }), sessions: [{ agent: 'claude', state: 'idle', detail: 'background: 1 teammate', helpers: team.slice(0, 1) }] })), 'round 2 queued · goes once 1 helper finishes');
+  assert.strictEqual(u.reviewNote(it({ sessions: [] })), 'round 2 queued');
+});

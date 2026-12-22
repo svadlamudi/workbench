@@ -47,11 +47,13 @@
       check('the page is ready, its three review spaces read', [ready, [R.p7, R.p9, R.a3].map(reviewRead)], [true, [true, true, true]]);
 
       // ---- All, by default
+      // under All the chips say Home's numbers (homeutil.placesOf, N-15): the review spaces, watching
+      // their authors and asking nothing, are under Reviews alone, as Home counts none of them
       check('All by default, nothing kept: one row of chips, Reviews among them, none pressed (G-28)', [CB.ws.nav(), CB.ws.scope(), localStorage.getItem('cb.ws.scope'), chips()],
-        ['tree', 'all', null, ['You3', 'Working1', 'Blocked3', 'Reviews3']]);
+        ['tree', 'all', null, ['You3', 'Working1', 'Reviews3']]);
       settleDraws();
-      check('the Tree\'s chips are the Map\'s, a chip a place; they and the Parked and Quiet folds add up to its All tab (7)',
-        [$all('#wsnav .wn-chip').filter(c => c.dataset.chip !== 'reviews').reduce((n, c) => n + +c.querySelector('span').textContent, 0)
+      check('the Tree\'s chips are the Map\'s, a chip a place; they, the Parked and Quiet folds and Reviews add up to its All tab (7)',
+        [$all('#wsnav .wn-chip').reduce((n, c) => n + +c.querySelector('span').textContent, 0)
           + $all('#wsnav .wn-sec.parked:not(.hidden-sec) .wn-sname').reduce((n, s) => n + +s.textContent.split(' ').pop(), 0),
         +$1('#wsnav .wn-scopes .ws-scope[data-scope="all"] .ws-scount').textContent, $all('#wsnav .wn-chip').every(c => c.dataset.chip === 'reviews' || overviewutil.MAP_CHIPS.some(x => x.id === c.dataset.chip))], [7, 7, true]);
       check('All: the work\'s sections, then a Reviews line and a section per author by name, Unknown author last', tree(), [
@@ -96,7 +98,7 @@
       CB.ws.setScope('work'); // the map's Work tab; the Tree has the Reviews chip alone
       await until(() => CB.ws.scope() === 'work');
       check('Work is the map\'s tab: the Tree reads it as All and hides nothing, the Reviews chip not pressed', [tree(), chips()],
-        [[['Ungrouped', false, ['ACME-12', 'web', 'ACME-14', 'nt-tidy-docs']], '— Reviews', ['Ana Lee', false, ['review-proj-7']], ['bo-dev', false, ['review-proj-9']], ['Unknown author', false, ['review-abc-3']]], ['You3', 'Working1', 'Blocked3', 'Reviews3']]);
+        [[['Ungrouped', false, ['ACME-12', 'web', 'ACME-14', 'nt-tidy-docs']], '— Reviews', ['Ana Lee', false, ['review-proj-7']], ['bo-dev', false, ['review-proj-9']], ['Unknown author', false, ['review-abc-3']]], ['You3', 'Working1', 'Reviews3']]);
       check('Ctrl+Alt+[ ] go through the rows the Tree shows', CB.wsTree.order().map(base), ['ACME-12', 'web', 'ACME-14', 'nt-tidy-docs', 'review-proj-7', 'review-proj-9', 'review-abc-3']);
       check('Alt+Tab goes through what the Tree shows, review spaces too', [CB.ws.recent().length, CB.ws.recent().map(base).filter(n => /^review-/.test(n)).length], [8, 3]);
       CB.ws.open(R.p9);

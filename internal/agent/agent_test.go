@@ -1971,8 +1971,10 @@ func TestAgentTodayArgs(t *testing.T) {
 		if slices.Contains(reads, rule) || slices.Contains(agentrun.AgentWebTools, rule) {
 			continue
 		}
+		// the test's own directory is no part of the rule's command: a path holding "gh" is no gh
+		cmd := strings.ReplaceAll(rule, e.dir, "")
 		for _, bad := range []string{"gh", "twg", "git", "--refresh", ":*", "Edit", "Write", "Web"} {
-			if strings.Contains(rule, bad) {
+			if strings.Contains(cmd, bad) {
 				t.Errorf("allowed %s, which holds %s", rule, bad)
 			}
 		}

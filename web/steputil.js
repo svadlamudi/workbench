@@ -138,10 +138,38 @@ const steputil = (() => {
   // agent's answer (bgagent-turn).
   const agentWorkingOf = it => (it.kind === 'review' && it.review && typeof it.review.working === 'boolean' ? it.review.working
     : it.state === 'work' || list(it.sessions).some(s => s && (s.state === 'working' || s.state === 'starting')));
+  // helpersOf are what the item's sessions' ended turns left running (the server's session helpers):
+  // teammates, background agents, workflows, never a background shell. While any runs, a round or an
+  // approval waits for them (bg-hold-approve).
+  const helpersOf = it => {
+    const seen = new Set();
+    return [...list(it && it.sessions), ...list(it && it.agents)].filter(s => s && typeof s === 'object' && !seen.has(s) && seen.add(s)).flatMap(s => list(s.helpers));
+  };
+  // blockersOf is what blocks review (W115): the ticket's own session while it works ("Agent (this
+  // session)", run from its newest prompt), then the helpers its turns left running. Approve waits
+  // for all of them, and the foot's spinner button lists them.
+  const AGENT_SELF = 'Agent (this session)';
+  const blockersOf = it => {
+    const own = list(it && it.sessions).filter(s => s && typeof s === 'object' && str(s.agent) !== 'shell' && (s.state === 'working' || s.state === 'starting'));
+    const at = own.map(s => ({ name: AGENT_SELF, kind: 'session', started: str(s.transcript && s.transcript.promptAt) }));
+    if (!at.length && it && it.kind !== 'review' && roundWorking(it)) at.push({ name: AGENT_SELF, kind: 'session', started: '' });
+    return [...at.slice(0, 1), ...helpersOf(it)];
+  };
+  // agentIdleOf says the ticket has a session of its agent alive and idle at its prompt: one Ask for
+  // hand-off can type into.
+  const agentIdleOf = it => list(it && it.sessions).some(s => s && typeof s === 'object' && str(s.agent) !== 'shell' && s.state === 'idle' && !(s.tmux && s.tmux.dead));
   const buildWorking = it => !!it.agentWorking || it.state === 'work' || ['working', 'starting'].includes(str(it.card && it.card.status));
   // A review space works only while its reviewer does (item.review.working, reviewflow's): a shell
   // you run there is not the review.
   const working = it => (it.kind === 'review' && it.review && typeof it.review.working === 'boolean' ? it.review.working : buildWorking(it));
+  // roundWorking is working for the rounds: an agent whose turn ended with background work left (a
+  // shell, teammates, agents), none of its sessions at work, has answered, its round with it, and
+  // Approve is on (bgagent-turn), though the board, its card and its step show that work as working.
+  const backgroundOnly = it => {
+    const ss = list(it.agents || it.sessions).filter(s => s && typeof s === 'object');
+    return ss.some(s => s.state === 'idle' && /^background[ :]/.test(str(s.detail))) && !ss.some(s => s.state === 'working' || s.state === 'starting');
+  };
+  const roundWorking = it => (it.kind !== 'review' && backgroundOnly(it) ? false : working(it));
 
   // roundsOf numbers a ticket's rounds from its review summary (the dashboard's): next the round a
   // send makes, sent the last one sent (0 before any), queued those still to reach the agent.
@@ -169,10 +197,10 @@ const steputil = (() => {
   // (the chip says "waits on you" and the foot why Approve waits, from this one reading).
   function roundNow(item) {
     const it = item || {}, r = roundsOf(it.ticket), status = statusOf(it);
-    const withAgent = working(it) || ['research', 'implementing', 'verifying'].includes(status);
+    const withAgent = roundWorking(it) || ['research', 'implementing', 'verifying'].includes(status);
     const stopped = it.state === 'fail' || (it.step && it.step.tone === 'fail');
     const now = RV.latestRound({ ...r, agent: stopped ? 'stopped' : withAgent ? 'work' : 'idle' });
-    return now ? { ...now, waits: !['done', 'answered', 'stopped'].includes(now.phase.id) && list(it.asks).some(isOpen) } : now;
+    return now ? { ...now, waits: !['done', 'answered', 'stopped'].includes(now.phase.id) && list(it.asks).some(isOpen), helpers: helpersOf(it) } : now;
   }
 
   // reviewNote is the stepper's note at Review: the round with the agent, the one you draft, or that
@@ -182,6 +210,8 @@ const steputil = (() => {
     const it = item || {}, r = roundsOf(it.ticket), now = roundNow(it);
     if (!now) return 'ready for you';
     const { n, phase } = now;
+    // a round held for the session's helpers says how many it waits for (bg-hold-approve)
+    if (phase.id === 'queued' && now.helpers.length) return `${r.verdict === RV.VERDICT_APPROVED ? 'approved' : `round ${n} queued`} · goes once ${plural(now.helpers.length, 'helper')} finish${now.helpers.length === 1 ? 'es' : ''}`;
     if (phase.id === 'queued' || r.verdict === RV.VERDICT_APPROVED) return `round ${n} ${phase.word}`;
     // a round with the agent whose workspace holds an ask of yours waits on you, not on the agent
     if (phase.id !== 'done' && phase.id !== 'answered') return `round ${n} · ${now.waits ? 'waits on you' : phase.word}`;
@@ -195,7 +225,7 @@ const steputil = (() => {
     if (isFinished(it)) return false;
     if (id === 'approve') {
       const r = roundsOf(it.ticket), status = statusOf(it);
-      return cur === 'review' && ['awaiting-review', 'in-review'].includes(status) && !working(it) && !(ctx && ctx.sending) && !r.queued.length && !r.drafts && !prsOf(it.ticket).length;
+      return cur === 'review' && ['awaiting-review', 'in-review'].includes(status) && !roundWorking(it) && !helpersOf(it).length && !(ctx && ctx.sending) && !r.queued.length && !r.drafts && !prsOf(it.ticket).length;
     }
     if (id === 'merge-run' || id === 'push-fix' || id === 'reply-pr') return cur === 'ship';
     if (id === 'handoff-decide') return cur === 'review' || cur === 'qa';
@@ -602,7 +632,7 @@ const steputil = (() => {
     return a.act && a.act.id && a.act.id !== 'open' && typeof a.act.run === 'function' ? 'act' : 'workspace';
   }
 
-  return { isShipped, endedTurn, lastQuestion, blocksOf, questionOf, askTier, askRests, askOrder, STATE_TABLE, bucketWord, restOf, REST_WORDS, restName, isParked, isQuiet, NO_AGENT, neverRan, sessionGone, REVIEW_HANDOFF, ASK_LABELS, askLabel, askSpot, atTerminal, askWords, askAsked, derivedTitle, WORDS, ACTORS, TONES, STEP_ASK, ANSWER_ASK, ASK_WORD, stepOf, roundsOf, stageCur, reviewNote, roundNow, allowed, agentWorkingOf, stateOfStep, nextOfStep, yielded, stepAsk, isStepAsk, fallback, stageWord, BUCKETS, bucketOf, placeOf, needsYou, buckets, bucketLine, dedupeAsks, needing, sentence, knows };
+  return { isShipped, endedTurn, lastQuestion, blocksOf, questionOf, askTier, askRests, askOrder, STATE_TABLE, bucketWord, restOf, REST_WORDS, restName, isParked, isQuiet, NO_AGENT, neverRan, sessionGone, REVIEW_HANDOFF, ASK_LABELS, askLabel, askSpot, atTerminal, askWords, askAsked, derivedTitle, WORDS, ACTORS, TONES, STEP_ASK, ANSWER_ASK, ASK_WORD, stepOf, roundsOf, stageCur, reviewNote, roundNow, allowed, agentWorkingOf, helpersOf, blockersOf, agentIdleOf, AGENT_SELF, stateOfStep, nextOfStep, yielded, stepAsk, isStepAsk, fallback, stageWord, BUCKETS, bucketOf, placeOf, needsYou, buckets, bucketLine, dedupeAsks, needing, sentence, knows };
 })();
 
 if (typeof module !== 'undefined') module.exports = steputil;

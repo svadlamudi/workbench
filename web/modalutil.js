@@ -1,13 +1,35 @@
 'use strict';
-// modalutil.js: the rules of the one modal system (modal.js, modal.css) that need no page: the three
-// widths, what a key means in a dialog, the footer rule (ghost Cancel, at most one secondary, one
+// modalutil.js: the rules of the one modal system (modal.js, modal.css) that need no page: the four
+// widths and when a list dialog steps up to XL in two columns, what a key means in a dialog, the footer rule (ghost Cancel, at most one secondary, one
 // action at the far right, at most one coloured), the keys shown inside the buttons, the icon a
 // question gets from the word on its action, the one-line context and where Tab goes next.
 
 const modalutil = (() => {
-  const SIZES = { s: 380, m: 480, l: 620 };
+  const SIZES = { s: 380, m: 480, l: 640, xl: 880 };
   const sizeOf = name => (Object.prototype.hasOwnProperty.call(SIZES, name) ? name : 'm');
   const widthOf = name => SIZES[sizeOf(name)];
+
+  // A list of like rows splits into two columns, its dialog at XL, past SPLIT rows; a list of blocks
+  // (a repo's card each) from BLOCKS. A list read in order (order: merge order, steps, progress rows)
+  // never splits.
+  const SPLIT = 6, BLOCKS = 4;
+  const splits = (n, { block = false, order = false } = {}) => !order && (block ? n >= BLOCKS : n > SPLIT);
+
+  // fitOf is the width a dialog at tier at takes for its list of n rows: XL when the list splits, else
+  // the one it has. It never steps back down while open.
+  const fitOf = (at, n, opts) => (splits(n, opts) ? 'xl' : sizeOf(at));
+
+  // linesOf is how many lines n rows take in two columns: the first column takes the extra row.
+  const linesOf = n => Math.ceil(n / 2);
+
+  // across is the row an arrow key goes to from the at-th of n rows in two columns, -1 for none: ← and
+  // → the one on the same line of the other column, ↑ and ↓ the one before or after in reading order
+  // (down the first column, then on into the second).
+  function across(at, n, key) {
+    const lines = linesOf(n), first = at < lines;
+    const to = { ArrowLeft: first ? -1 : at - lines, ArrowRight: first ? at + lines : -1, ArrowUp: at - 1, ArrowDown: at + 1 }[key];
+    return to === undefined || to < 0 || to >= n ? -1 : to;
+  }
 
   // keyOf is what a keydown means in a dialog: 'cancel' (Esc), 'action' (⌘↵ or Ctrl+↵), 'secondary'
   // (⇧⌘↵), 'next' and 'prev' (Tab, Shift+Tab), else ''. A key held down, or one that composes text,
@@ -84,7 +106,7 @@ const modalutil = (() => {
   const STEP_ICONS = { run: '', done: 'check', fail: 'x', wait: 'clock' };
   const stepState = s => (Object.prototype.hasOwnProperty.call(STEP_ICONS, s) ? s : 'wait');
 
-  return { SIZES, sizeOf, widthOf, keyOf, keyLabel, footerPlan, iconFor, contextLine, trapNext, plainEnter, STEP_ICONS, stepState };
+  return { SIZES, sizeOf, widthOf, SPLIT, BLOCKS, splits, fitOf, linesOf, across, keyOf, keyLabel, footerPlan, iconFor, contextLine, trapNext, plainEnter, STEP_ICONS, stepState };
 })();
 
 if (typeof module !== 'undefined') module.exports = modalutil;

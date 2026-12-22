@@ -131,7 +131,7 @@ func TestReviewSubmitChangesTyped(t *testing.T) {
 		}
 	}
 	if card == nil || card.Status != "implementing" || card.Review == nil ||
-		!reflect.DeepEqual(*card.Review, boardpkg.ReviewSummary{Round: 2, Sent: 1, Open: 1, LastOpen: 1, Verdict: journal.VerdictChanges, Submitted: timex.RFC3339(v.Rounds[0].Submitted)}) {
+		!reflect.DeepEqual(*card.Review, boardpkg.ReviewSummary{Round: 2, Sent: 1, Open: 1, Going: 1, LastOpen: 1, Verdict: journal.VerdictChanges, Submitted: timex.RFC3339(v.Rounds[0].Submitted)}) {
 		t.Errorf("the card: %+v, review %+v", card, card.Review)
 	}
 

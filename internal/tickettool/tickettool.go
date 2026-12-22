@@ -174,9 +174,44 @@ type CleanResult struct {
 
 // SubmitConflict is why POST /api/tickets/submit cannot reach the ticket's Claude session now.
 type SubmitConflict struct {
-	Reason string `json:"error"` // busy, waiting, external, no-session, no-directory or submitting
+	Reason string `json:"error"` // busy, waiting, helpers, external, no-session, no-directory or submitting
 	Detail string `json:"detail,omitempty"`
 	Name   string `json:"name,omitempty"` // the tmux session
+}
+
+// ReasonHelpers is a conflict of a claude whose turn ended while its teammates, background agents or
+// workflows still run: a prompt waits for them, as one to a claude at work does, since what it asks
+// (an approval's commit and push above all) could catch a helper's edits half done. A background
+// shell is none of them: a dev server or a watcher may run for good.
+const ReasonHelpers = "helpers"
+
+// Pass is which holds a prompt goes past: none; the helpers an idle claude's turn left running
+// (Approve anyway: it still waits for a claude at work); or also a claude at work, which Claude Code
+// runs once its turn ends (Send Now).
+type Pass uint8
+
+const (
+	PassNone Pass = iota
+	PassHelpers
+	PassBusy
+)
+
+// SendNow is the pass of Send Now when now, else none.
+func SendNow(now bool) Pass {
+	if now {
+		return PassBusy
+	}
+	return PassNone
+}
+
+// HelpersDetail words what a held prompt waits for: "2 helpers still running: fable-handoff,
+// fable-ops-skills", the unnamed by kind.
+func HelpersDetail(hs []board.Helper) string {
+	names := make([]string, 0, len(hs))
+	for _, h := range hs {
+		names = append(names, cmp.Or(h.Name, "a "+h.Kind))
+	}
+	return textx.CountNoun(len(hs), "helper") + " still running: " + strings.Join(names, ", ")
 }
 
 // MainClones are the repos `ticket space` takes: the main checkouts in the folder of the main clones,
@@ -370,9 +405,9 @@ func (o *TicketTool) ReleaseSubmit(key string) {
 
 // DeliverPrompt sends a prompt into the ticket's Claude session, the first way that applies: typed
 // into its live claude, resumed in its conversation, or a new conversation when fresh. Its live
-// claude takes the prompt idle, and with busyOK (Send Now) at work too, which working then says (see
+// claude takes the prompt idle, and with PassBusy (Send Now) at work too, which working then says (see
 // promptable); one that takes no paste of a prompt of more lines is busy.
-func (o *TicketTool) DeliverPrompt(ctx context.Context, t ledgerpkg.LedgerTicket, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *SubmitConflict, err error) {
+func (o *TicketTool) DeliverPrompt(ctx context.Context, t ledgerpkg.LedgerTicket, prompt string, fresh bool, pass Pass, cols, rows int) (name, mode string, working bool, conflict *SubmitConflict, err error) {
 	panes, err := o.Panes()
 	if err != nil {
 		return "", "", false, nil, err
@@ -381,7 +416,7 @@ func (o *TicketTool) DeliverPrompt(ctx context.Context, t ledgerpkg.LedgerTicket
 	procs := reg.Live(ctx, o.S.Cfg.EffectiveClaudeSessionsDir(), o.Now())
 	pane := TicketPane(panes, t.Key)
 	if pane != nil && !pane.Dead {
-		if working, conflict = o.Promptable(PaneProc(procs, pane, reg.Parent), pane, busyOK); conflict != nil {
+		if working, conflict = o.Promptable(PaneProc(procs, pane, reg.Parent), pane, pass); conflict != nil {
 			return "", "", false, conflict, nil
 		}
 		err := o.TypePrompt(pane.Session, prompt)
@@ -414,13 +449,13 @@ func (o *TicketTool) DeliverPrompt(ctx context.Context, t ledgerpkg.LedgerTicket
 // but in a conversation of its own when fresh_rounds asks for one (FreshRoundPrompt): the ticket's
 // pane respawned on a new conversation opened on the ticket operation's skill, so that no round runs
 // on the context the rounds before it grew. It keeps the conversation it has where a new one would
-// stop something: Send Now (busyOK) into a claude at work, or a claude idle with a background shell,
+// stop something: Send Now (PassBusy) into a claude at work, or a claude idle with a background shell,
 // agent or workflow running (roundStops). Without a pane of the ticket it starts a new conversation as
 // DeliverPrompt would resume one, or as it starts one when fresh.
-func (o *TicketTool) DeliverRound(ctx context.Context, t ledgerpkg.LedgerTicket, n int, prompt string, fresh, busyOK bool, cols, rows int) (name, mode string, working bool, conflict *SubmitConflict, err error) {
+func (o *TicketTool) DeliverRound(ctx context.Context, t ledgerpkg.LedgerTicket, n int, prompt string, fresh bool, pass Pass, cols, rows int) (name, mode string, working bool, conflict *SubmitConflict, err error) {
 	opening, ok := o.S.Cfg.FreshRoundPrompt(t.Key, n, prompt)
 	if !ok {
-		return o.DeliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
+		return o.DeliverPrompt(ctx, t, prompt, fresh, pass, cols, rows)
 	}
 	panes, err := o.Panes()
 	if err != nil {
@@ -433,17 +468,17 @@ func (o *TicketTool) DeliverRound(ctx context.Context, t ledgerpkg.LedgerTicket,
 	switch {
 	case pane != nil && !pane.Dead:
 		p := PaneProc(procs, pane, reg.Parent)
-		if working, conflict = o.Promptable(p, pane, busyOK); conflict != nil {
+		if working, conflict = o.Promptable(p, pane, pass); conflict != nil {
 			return "", "", false, conflict, nil
 		}
 		if working || o.roundStops(p) {
-			return o.DeliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
+			return o.DeliverPrompt(ctx, t, prompt, fresh, pass, cols, rows)
 		}
 		if fsx.IsDir(p.CWD) {
 			dir = p.CWD
 		}
 	case o.OutsideClaude(procs, panes, t, reg.Parent) != nil:
-		return o.DeliverPrompt(ctx, t, prompt, fresh, busyOK, cols, rows)
+		return o.DeliverPrompt(ctx, t, prompt, fresh, pass, cols, rows)
 	default:
 		id, transcript := o.resumable(t, pane)
 		if id == "" && !fresh {
@@ -500,7 +535,7 @@ func (o *TicketTool) roundStops(p *ledgerpkg.ClaudeProc) bool {
 	if p.Status == terminal.ClaudeShell {
 		return true
 	}
-	ti := o.transcriptOf(p.SessionID)
+	ti := transcriptpkg.Since(o.transcriptOf(p.SessionID), terminal.ProcStarted(p))
 	return ti != nil && ti.PendingAgents+ti.PendingWorkflows+ti.PendingTeammates > 0
 }
 
@@ -509,9 +544,11 @@ func (o *TicketTool) roundStops(p *ledgerpkg.ClaudeProc) bool {
 // read afresh first: keys typed into a permission prompt, a question or a dialog it shows would
 // answer it, whatever Claude's registry says. The claude's status is the registry's, or the screen's
 // where the registry's entry is stale by the transcript of its conversation (StaleStatus). With
-// busyOK (Send Now) a claude at work takes the prompt too, which Claude Code runs once its turn ends
-// (working), but only while its screen shows the turn or the prompt.
-func (o *TicketTool) Promptable(p *ledgerpkg.ClaudeProc, pane *board.TmuxPane, busyOK bool) (working bool, conflict *SubmitConflict) {
+// PassBusy (Send Now) a claude at work takes the prompt too, which Claude Code runs once its turn ends
+// (working), but only while its screen shows the turn or the prompt. An idle claude whose turn left
+// helpers running holds the prompt till they end, but with PassHelpers or PassBusy.
+func (o *TicketTool) Promptable(p *ledgerpkg.ClaudeProc, pane *board.TmuxPane, pass Pass) (working bool, conflict *SubmitConflict) {
+	busyOK := pass == PassBusy
 	if p == nil {
 		return false, &SubmitConflict{Reason: "busy", Detail: "claude in " + pane.Session + " has not registered yet", Name: pane.Session}
 	}
@@ -529,7 +566,14 @@ func (o *TicketTool) Promptable(p *ledgerpkg.ClaudeProc, pane *board.TmuxPane, b
 	switch {
 	case shown == terminal.ClaudeWaiting || status == terminal.ClaudeWaiting:
 		return false, waiting
+	}
+	switch {
 	case status == terminal.ClaudeIdle || status == terminal.ClaudeShell:
+		// a turn that ended with helpers still running holds the prompt till they end (bg-hold-approve);
+		// Send Now and Approve anyway do not wait, and helpers of a process gone hold nothing
+		if hs := transcriptpkg.Running(transcriptpkg.Since(o.transcriptOf(p.SessionID), terminal.ProcStarted(p))); pass == PassNone && len(hs) > 0 {
+			return false, &SubmitConflict{Reason: ReasonHelpers, Detail: HelpersDetail(hs), Name: pane.Session}
+		}
 		return false, nil
 	case !busyOK:
 		return false, busy

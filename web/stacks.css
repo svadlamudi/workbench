@@ -43,7 +43,6 @@
 @container pane (max-width: 300px) { .pa.sk .tp-crx { padding-left: 30px; } .pa.sk .pa-kv .k { width: 52px; } }
 
 /* Split Off: the tickets found, each a row to pick */
-.modal.sk-split { width: min(560px, calc(100vw - 32px)); }
 .sk-split .dn-mode button:disabled { opacity: .45; cursor: default; }
 .sk-split .dn-mode button:disabled:hover { color: var(--text-dim); }
 .sk-split .sk-jira-off { margin-top: -6px; }

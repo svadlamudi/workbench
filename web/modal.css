@@ -3,7 +3,9 @@
    context fill, four buttons, and colours that each mean one thing (orange: your action; red:
    destroys or failed; blue: working; green: done; yellow: blocked; white: selected, checked, focused). */
 :root {
-  --wm-s: 380px; --wm-m: 480px; --wm-l: 620px;
+  --wm-s: 380px; --wm-m: 480px; --wm-l: 640px; --wm-xl: 880px;
+  /* the room a dialog may take: the window less 24px a side, under 640px of window less 8px a side */
+  --wm-room: calc(100vw - 48px);
   --wm-sheet: var(--g-26); --wm-edge: var(--g-35); --wm-foot: var(--g-23); --wm-foot-line: var(--g-30);
   --wm-field: var(--g-1b); --wm-soft: color-mix(in srgb, var(--overlay) 4%, transparent);
   --wm-hair: color-mix(in srgb, var(--overlay) 8%, transparent); --wm-hair2: color-mix(in srgb, var(--overlay) 17%, transparent);
@@ -20,17 +22,20 @@
   :root { --wm-dim: var(--wm-ink); --wm-label: var(--wm-ink); --wm-faint: var(--wm-ink); --wm-hair: var(--wm-hair2); }
 }
 
-/* ---- the sheet: centred, one of three widths, on the scrim */
+@media (max-width: 639.98px) { :root { --wm-room: calc(100vw - 16px); } }
+
+/* ---- the sheet: centred, one of four widths, on the scrim */
 body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background: var(--wm-scrim); }
 :root .modal.wm.wm {
   left: 0; right: 0; top: 0; bottom: 8vh; margin: auto; transform: none; height: fit-content;
-  width: min(var(--wm-m), calc(100vw - 32px)); max-height: calc(92vh - 48px);
+  width: min(var(--wm-m), var(--wm-room)); max-height: calc(92vh - 48px);
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--wm-sheet); border: 1px solid var(--wm-edge); border-radius: var(--wm-r-sheet); box-shadow: var(--wm-shadow);
   color: var(--wm-ink); font-size: var(--fs-base, 13px); line-height: 1.45; text-align: left; outline: none;
 }
-:root .modal.wm.wm.wm-s { width: min(var(--wm-s), calc(100vw - 32px)); }
-:root .modal.wm.wm.wm-l { width: min(var(--wm-l), calc(100vw - 32px)); }
+:root .modal.wm.wm.wm-s { width: min(var(--wm-s), var(--wm-room)); }
+:root .modal.wm.wm.wm-l { width: min(var(--wm-l), var(--wm-room)); }
+:root .modal.wm.wm.wm-xl { width: min(var(--wm-xl), var(--wm-room)); }
 
 :root .modal.wm.wm > .form {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); align-content: start;
@@ -301,3 +306,9 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 .modal.sn-dialog { z-index: 4001; }
 .sn-dialog .sn-hint { color: var(--wm-dim); font-size: var(--fs-sm, 12px); }
 .sn-dialog .sn-hint code { font: var(--fs-xs, 11.5px) var(--code-font); }
+
+/* ---- two columns: a long list of like rows (CB.modal.fit), down the first column, then on into the
+   second, which the first leads by the odd row; rows on one line share its height. One column again
+   where two would be under 280px each: an XL dialog under 666px of window (280 + 24 + 280, and the gutters). */
+:root .modal.wm.wm .wm-cols.wm-cols { display: grid; grid-auto-flow: column; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(var(--wm-lines, 1), auto); column-gap: calc(2 * var(--wm-gap)); }
+@media (max-width: 665.98px) { :root .modal.wm.wm .wm-cols.wm-cols { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; } }

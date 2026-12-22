@@ -47,7 +47,7 @@
   }
 
   // dress puts the spinner in, btn keeping its box (its layout size, pinned): in an icon's place (the
-  // button's svg shown, hidden meanwhile) where it fits there; else before its words, in its key's room (.is-busy hides the key)
+  // button's svg shown, or a chip's mark, .ci, hidden meanwhile) where it fits there; else before its words, in its key's room (.is-busy hides the key)
   // and, while that is too little, its side padding's down to 4px; else in its words' place, centred
   // over them (.busy-over: the words kept, unseen, so that nothing moves; the spinner in the button's ink)
   function dress(btn, s) {
@@ -60,7 +60,7 @@
     const up = n => Math.round(n * 64) / 64 + 'px';
     Object.assign(btn.style, { boxSizing: 'border-box', width: up(w), minWidth: up(w), height: up(h) });
     btn.classList.add('is-busy');
-    const icon = [...btn.querySelectorAll(':scope > svg, :scope > .ic')].find(x => x.getClientRects().length > 0) || null;
+    const icon = [...btn.querySelectorAll(':scope > svg, :scope > .ic, :scope > .ci')].find(x => x.getClientRects().length > 0) || null;
     const el = document.createElement('span');
     el.className = 'ld-spin';
     el.setAttribute('aria-hidden', 'true');

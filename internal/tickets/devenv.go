@@ -610,7 +610,7 @@ func (q *devEnvOps) tell(n *ledgerpkg.DevEnvNotice, pane *board.TmuxPane, procs 
 		n.State, n.Detail = noticeQueued, fmt.Sprintf("queued, as it got input %s ago", max(o.Now().Sub(at), 0).Round(time.Second))
 		return
 	}
-	working, conflict := o.Promptable(tickettool.PaneProc(procs, pane, parent), pane, true)
+	working, conflict := o.Promptable(tickettool.PaneProc(procs, pane, parent), pane, tickettool.PassBusy)
 	switch {
 	case conflict != nil && conflict.Reason == "waiting":
 		n.State, n.Detail = noticeQueued, "queued while it waits for an answer ("+conflict.Detail+")"

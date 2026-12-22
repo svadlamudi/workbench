@@ -389,3 +389,9 @@ test('a pull by the built-in prompt, the profile setting none', () => {
     'Started PROJ-1040-2: it pulls in main for api, docs and web');
   assert.strictEqual(w.queuedText({ error: 'busy' }, 'nt-fix-x'), "Queued: the pull of main goes to nt-fix-x's Claude session once it is idle. Send Now types it now, and Claude Code runs it after this turn.");
 });
+
+test('a pull held for the session\'s helpers names them (bg-hold-approve)', () => {
+  const q = { error: 'helpers', detail: '2 helpers still running: designer, reviewer', session: 'PROJ-1040-1', lastError: '', prompt: `${CMD} web=rebase`, repos: { web: { strategy: 'rebase', push: false } } };
+  assert.strictEqual(w.queuedText(q, 'PROJ-1040'), 'Queued: the pull of main for web goes to PROJ-1040-1 once its 2 helpers finish (designer, reviewer). Send Now types it now, and Claude Code runs it after this turn.');
+  assert.strictEqual(w.queuedText({ ...q, detail: '1 helper still running: designer' }, 'PROJ-1040'), 'Queued: the pull of main for web goes to PROJ-1040-1 once its helper finishes (designer). Send Now types it now, and Claude Code runs it after this turn.');
+});

@@ -167,11 +167,20 @@
 
   const itemOf = x => (typeof x === 'string' ? (CB.inventory && CB.inventory.get(x)) || { path: x } : x || {});
   const currentPath = () => (CB.ws && CB.ws.current ? CB.ws.current() : null);
+  // DASH_ID is Home's id among the workspaces shown (CB.ws.shown, ⌥Tab's row)
+  const DASH_ID = '#dashboard';
 
-  // closeInRail hides a workspace from the rail, or lists it again; a Close is taken back from its toast.
+  // closeInRail hides a workspace from the rail, or lists it again; a Close is taken back from its
+  // toast. Closing the one shown goes to the one shown before it, else Home (wsswitchutil.afterClose),
+  // so the rail always marks where you are (AX-01); its Undo comes back to it.
   function closeInRail(it) {
+    const here = !it.hidden && !!CB.ws && CB.ws.shown() === it.path;
     CB.inventory.hide(it.path, !it.hidden);
-    if (!it.hidden && typeof toastAction === 'function') toastAction(`Closed ${it.key || it.name || String(it.path).split('/').pop()}`, 'Undo', () => CB.inventory.hide(it.path, false), 8000);
+    if (here) {
+      const to = wsswitchutil.afterClose(CB.ws.recentAll(), CB.inventory.all(), it.path, DASH_ID);
+      if (to === DASH_ID) CB.ws.showHome(); else CB.ws.open(to);
+    }
+    if (!it.hidden && typeof toastAction === 'function') toastAction(`Closed ${it.key || it.name || String(it.path).split('/').pop()}`, 'Undo', () => { CB.inventory.hide(it.path, false); if (here) CB.ws.open(it.path); }, 8000);
   }
 
   CB.shell.closeInRail = closeInRail;

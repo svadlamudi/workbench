@@ -226,6 +226,7 @@
   function render() {
     if (!open || !CB.ws) return;
     const all = gridCards(), at = scope(), { work, reviews } = U.byScope(all, at);
+    counted = countNow();
     // a render right after the Grid shows, or the other view, is a first paint: nothing moves
     const asMap = gridView() === 'map', still = fresh || (asMap ? mapEl : body).classList.contains('hidden');
     // a switch between the Map and the Cards cross-fades the two views; what is in the new one is a first paint
@@ -268,13 +269,18 @@
     if (focusPath != null) { const c = body.querySelector(`.ov-card[data-path="${CSS.escape(focusPath)}"]`); if (c) c.focus({ preventScroll: true }); }
   }
 
-  // The chips count the inventory's places (steputil.placeOf, overviewutil.MAP_CHIPS: each
-  // workspace under one), the same for the Cards and the map, so that both keep the same workspaces.
+  // The chips count by the one count of the workspaces by state (homeutil.placesOf), Home's,
+  // read once a render (overviewutil.countedChips, countedPlace: each workspace under one chip, or
+  // none where Home counts it nowhere), the same for the Cards and the map, so that both keep the
+  // same workspaces; a review space under the Reviews tab by its own place (steputil.placeOf).
+  let counted = null;
+  const countNow = () => (typeof homeutil !== 'undefined' ? homeutil.placesOf(CB.inventory ? CB.inventory.all() : [], CB.asks ? CB.asks.list() : []) : null);
   const itemOf = c => (CB.inventory && CB.inventory.get(c.path)) || null;
   const placeOf = c => { const it = itemOf(c); return it ? steputil.placeOf(it) : 'idle'; };
-  const keeps = c => U.match(c, text) && U.keepsMap(filter, placeOf(c));
+  const keeps = c => U.match(c, text) && U.keepsMap(filter, U.countedPlace(counted, c, scope(), placeOf));
   function chipsOf(cs) {
-    return U.mapChips(cs.filter(c => U.match(c, text)).map(placeOf), filter).map(f =>
+    const { counts, loose } = U.countedChips(counted, cs.filter(c => U.match(c, text)), { scope: scope(), narrowed: !!text, placeOf });
+    return U.treeChips(counts, filter, { withReviews: false, loose }).map(f =>
       `<button class="ov-chip${f.on ? ' on' : ''}" data-filter="${f.id}" title="${esc(f.tip)}${f.on ? ' (click again for every workspace)' : ''}" aria-pressed="${f.on}"${f.id === 'you' && f.n ? ' data-hot' : ''}>${esc(f.name)}<span>${f.n}</span></button>`).join('');
   }
 

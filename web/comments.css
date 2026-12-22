@@ -132,3 +132,13 @@
 .cm-sec-open:hover, .cm-sec-open:focus-visible { background: var(--g-35); color: var(--g-ff); }
 .cm-repo { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 10px 0 30px; color: var(--g-8a); font: 400 var(--fs-2xs, 11px) 'JetBrains Mono', ui-monospace, monospace; }
 .cm-repo .pa-q { font-family: Inter, sans-serif; }
+
+/* a GitHub thread's row: GitHub's mark and the reviewer, its replies under its words */
+.pa-av.pa-av-gh { width: auto; height: 16px; gap: 3px; padding: 0 5px 0 3px; border-radius: 8px; display: inline-flex; align-items: center; font-size: var(--fs-2xs, 11px); font-weight: 500; }
+.pa-av-gh .pa-gh { flex: none; }
+.pa-av-gh .pa-avn { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-ghw { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cm-ghr { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 0 10px; padding-left: 8px; border-left: 1px solid var(--border); }
+.cm-ghrb { flex: 1; min-width: 0; }
+.cm-ghrb > :first-child { margin-top: 0; }
+.cm-ghbusy { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }

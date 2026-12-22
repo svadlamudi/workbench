@@ -2,7 +2,8 @@
 // busyfitstub.js: what busyfit.html adds over overviewstub.js's, setupstub.js's, audflowsstub.js's
 // and segradiosstub.js's server: Add PRs' reads, a Slack message (SLINK) with one pull request and
 // GitHub's row for it, and the writes of Add & start review (the looking reaction, the review space)
-// held in HELD, [route, answer] each, until a case answers them; WRITES logs those routes.
+// held in HELD, [route, answer] each, until a case answers them; WRITES logs those routes, and the add
+// Add PRs hands the server (POST /api/reviews/adds), answered as begun.
 (() => {
   const inner = window.fetch;
   window.HELD = [];
@@ -18,6 +19,11 @@
     if (key === 'GET /api/prs/reviews/extra') return json({ prs: [row(PR, 5), row(PR2, 6)], error: '' });
     if (key === 'GET /api/prs/reviews') return json({ prs: [], error: '' });
     if (key === 'GET /api/askspaces') return json([]);
+    if (key === 'GET /api/reviews/adds') return json({ adds: [] });
+    if (key === 'POST /api/reviews/adds') {
+      WRITES.push(key);
+      return json({ id: 'add' + WRITES.length, at: new Date().toISOString(), start: true, run: true, cards: [], joined: [] });
+    }
     if (HOLD.has(key)) {
       WRITES.push(key);
       await new Promise(r => HELD.push([key, r]));

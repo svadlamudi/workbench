@@ -1,6 +1,9 @@
 'use strict';
-// prs.js: the PRs pane, beside a workspace with pull requests (CB.rpTabs.prs; its strip button, "PRs:
-// <n>", shows only there), drawn on the one pane anatomy (paneutil.js, pane.js, pane.css; D39, D42).
+// prs.js: the PRs pane, beside every ticket's and no-ticket item's space and any workspace with pull
+// requests (CB.rpTabs.prs): its strip button, "PRs: <n>", is always there for them, its dot the PRs
+// at a glance (prsutil.glanceOf: failing red, changes requested or your turn orange, all approved and
+// green green, else none) and "No PRs yet" with the one next step where there are none. Drawn on the
+// one pane anatomy (paneutil.js, pane.js, pane.css; D39, D42).
 // Its head says how many PRs, one state word and when GitHub was read; its tabs are Pull requests |
 // Feedback | Checks. Pull requests lists the workspace's PRs (GET /api/prs/workspace: its ticket's,
 // its no-ticket item's, a PR space's own), a row each that opens in place on its details from GitHub
@@ -16,7 +19,9 @@
 // open to agent… in the slot head's ⋯ does. Checks, while one fails, lists the failing checks. The
 // editors of the files mark each thread on its line with the GitHub mark (CB.decor.comments' GitHub
 // layer), whose card (review.js's cards and floating box) shows on a click or a hover; Alt+F9 and
-// Alt+Shift+F9 walk the unresolved comments, opening each at its line with its card. The PR
+// Alt+Shift+F9 walk the unresolved comments, opening each at its line with its card. A reply posts
+// to GitHub after a 5s hold with Undo, from here and from the Comments pane alike, which lists the
+// reviewers' threads beside the review's own through CB.prFeedback (the same reads and writes). The PR
 // announcement, in that ⋯ too, copies the ticket's PRs as its ledger records them, in the words the
 // profile gives it. 760px and wider, the picked PR's facts and threads show beside the rows.
 // Maximized for a ticket's space it is the ship stages. With GitHub off (the profile's github
@@ -126,7 +131,7 @@
     sp.findAsk = request('prs/workspace?' + new URLSearchParams({ ws: sp.path, find: '1' })).then(r => {
       sp.findAsk = null;
       sp.foundAt = Date.now();
-      if (!r.ok || !r.json) return;
+      if (!r.ok || !r.json) { sp.findErr = said(r); if (shown() && sp.path === wsPath()) render(); return; }
       const was = U.toolOf(sp.info).prs.join(' ');
       sp.info = r.json;
       sp.infoAt = Date.now();
@@ -207,12 +212,13 @@
   // ---- the strip, the tab and the markers
 
   // follow brings the strip's button, the tab and the markers in line with the workspace shown: the
-  // button, titled with its PRs, for one that has some; the tab hidden for one that has none.
+  // button, titled with its PRs and dotted with how they stand, for a ticket's space and any with
+  // PRs; the tab hidden for a workspace it is not offered in.
   function follow() {
     const sp = here(), tool = U.toolOf(sp && sp.info);
     stripTitle();
     if (CB.rp) CB.rp.refresh();
-    if (sp && sp.info && !tool.on && shown()) CB.rp.hide();
+    if (sp && sp.info && !tool.offered && shown()) CB.rp.hide();
     syncMarkers();
     if (shown()) render();
   }
@@ -247,7 +253,14 @@
   const SHORT_TABS = 132;
   const isWide = () => { const t = tierNow(); return P.colsAt(t) && (t !== 'short' || pane.clientWidth >= SHORT_TABS + P.TIER.low); };
   const summaryLine = () => { const sp = here(), tool = U.toolOf(sp && sp.info); return sp && sp.info && tool.on ? U.summaryLine(tool.n, tool.prs.map(u => { const pr = rowOf(sp, u); return pr ? U.prFacts(pr) : null; })) : ''; };
-  const stripTitle = () => { const tool = U.toolOf(here() && here().info), line = summaryLine(); strip.title = U.stripTip(tool.title, line); };
+  // glanceNow is the PRs at a glance (prsutil.glanceOf) from what is known without asking GitHub:
+  // their details as read, the inbox's rows of them, the ledger's.
+  const glanceNow = sp => { const tool = U.toolOf(sp && sp.info); return U.glanceOf(tool.prs.map(url => ({ row: rowOf(sp, url), inbox: github() ? inboxRow(url) : null }))); };
+  const stripTitle = () => {
+    const sp = here(), tool = U.toolOf(sp && sp.info), glance = sp && sp.info ? glanceNow(sp) : { tone: '', words: '' };
+    strip.title = U.glanceTip(tool, glance, summaryLine());
+    if (glance.tone) strip.dataset.prTone = glance.tone; else delete strip.dataset.prTone;
+  };
   const prRows = (sp, tool) => tool.prs.map(url => {
     const d = sp.details.get(url) || {}, pr = rowOf(sp, url), fpr = sp.feedback ? list(sp.feedback.prs).find(p => p.url === url) : null;
     return { url, ref: U.refOf(url), d, pr, f: pr ? U.prFacts(pr) : null, title: (pr && pr.title) || (fpr && fpr.title) || '' };
@@ -364,13 +377,20 @@
   // pushedPR is the PR whose facts and threads take the pane's place (one column: narrow, medium).
   const pushedPR = (sp, tab, rows) => (tab === TAB_PRS && !isWide() && sp.openPR ? rows.find(r => r.url === sp.openPR) || null : null);
 
+  // emptyHTML is a workspace with no PRs yet: what shows here once there are, and the one next step.
+  // With GitHub on, a ticket's space searches GitHub for its PRs as the pane shows (findPRs); Search
+  // GitHub asks again, for a PR opened elsewhere a moment ago. With GitHub off, the ledger's PRs show.
+  function emptyHTML(sp, tool, gh) {
+    const searching = !!sp.findAsk, find = gh && tool.ticket;
+    const foot = !gh ? 'GitHub is off in your profile, so only the PRs the ticket\'s ledger records show here'
+      : sp.findErr ? `GitHub could not be searched: ${sp.findErr}` : find && sp.foundAt ? `Searched GitHub ${P.when(sp.foundAt)}` : '';
+    return P.empty({ title: 'No PRs yet', rows: [{ icon: 'commit', text: 'Open a PR from this workspace\'s branch: it shows here with its checks, review and threads' }],
+      action: find ? P.btn(searching ? 'Searching GitHub…' : 'Search GitHub', { data: { pp: 'find' }, disabled: searching, tip: 'Look on GitHub for PRs of this workspace\'s branches' }) : '', foot });
+  }
+
   function paneHTML(sp) {
     const tool = U.toolOf(sp.info), gh = github();
-    if (!tool.on) {
-      return `<div class="tp pa pp"><div class="tp-body" tabindex="-1">${P.empty({ title: 'No pull requests yet', rows: [{ icon: 'commit', text: 'A pull request opened from this workspace\'s branches shows here by itself' },
-        { icon: 'check', text: 'Its checks, review and threads read from GitHub as the pane shows' }, { icon: 'bot', text: 'A reviewer\'s thread goes to the agent as a draft for the next round' }],
-      foot: 'Nothing to do here until a branch has a pull request.' })}</div></div>`;
-    }
+    if (!tool.on) return `<div class="tp pa pp" data-pp-empty><div class="tp-body" tabindex="-1">${emptyHTML(sp, tool, gh)}</div></div>`;
     const rows = prRows(sp, tool), checks = gh ? U.checkRows(rows) : [], tab = tabOf(sp, checks), wide = isWide();
     const counts = sp.feedback ? U.fbCounts(sp.feedback.prs) : null;
     const word = !gh ? { text: 'GitHub is off', tone: '' } : sp.detailsBusy && !rows.some(r => r.f) ? { text: 'Reading GitHub…', tone: 'prog' } : U.headWord(rows.map(r => r.f));
@@ -465,16 +485,19 @@
     queueMicrotask(() => loadFeedback(sp, [url]));
   }
 
-  // prRowHTML is a PR's row: its state's glyph (the checks' text its tooltip), its ref, its title with
-  // Draft, Merged or Closed in dim words where the word does not say it, then its one word
-  // (prsutil.rowState: the glyph and the word are one value); open, its facts under it.
+  // prRowHTML is a PR's row: its state's glyph (the checks' text its tooltip), its ref, Draft beside
+  // it on a draft (Z6-23: in that one place on every row, the right edge left to CI), its title with
+  // Merged or Closed in dim words where the word does not say it, then its one word (prsutil.rowState:
+  // the glyph and the word are one value); open, its facts under it.
   function prRowHTML(sp, r, { most = 0, wide = false, picked = false, ord = 0, of = 0, shared = false } = {}) {
-    const f = r.f, open = false;
+    const f = r.f, open = false, draft = !!f && f.state.key === 'draft';
     const rs = f ? U.rowState(f, U.shipRow(r.url, rowOf(sp, r.url), github() ? { inbox: inboxRow(r.url), words: reasonWords() } : {})) : null;
-    const word = rs ? rs : r.d.error ? { text: 'Cannot read it', tone: 'fail' } : { text: sp.detailsBusy ? 'Reading…' : '', tone: '' };
-    const dim = f && f.state.key && f.state.key !== 'open' && word.text !== f.state.label ? ` <span class="pp-d">${esc(f.state.label)}</span>` : '';
+    const said = rs ? rs : r.d.error ? { text: 'Cannot read it', tone: 'fail' } : { text: sp.detailsBusy ? 'Reading…' : '', tone: '' };
+    const word = draft && said.text === f.state.label ? { ...said, text: '' } : said;
+    const mark = draft ? `<span class="pp-d pp-dm">${esc(f.state.label)}</span> ` : '';
+    const dim = f && f.state.key && f.state.key !== 'open' && !draft && word.text !== f.state.label ? ` <span class="pp-d">${esc(f.state.label)}</span>` : '';
     return P.row({ id: r.url, st: rs ? rs.st : 'open', glyph: rs ? P.glyph(rs.st, rs.text || f.ci.text) : null,
-      label: r.ref, html: (ord ? `<i class="pp-ord" title="${esc(`Merges ${ord} of ${of}`)}">${ord}</i>` : '') + (shared ? '' : esc(r.title)) + dim, ev: esc(word.text), evTone: word.tone, open, detail: open ? prDetailHTML(sp, r, most) : '',
+      label: r.ref, html: (ord ? `<i class="pp-ord" title="${esc(`Merges ${ord} of ${of}`)}">${ord}</i>` : '') + mark + (shared ? '' : esc(r.title)) + dim, ev: esc(word.text), evTone: word.tone, open, detail: open ? prDetailHTML(sp, r, most) : '',
       data: { url: r.url, state: f ? f.state.key : '' }, cls: `pp-pr${picked ? ' sel' : ''}${ord ? ' pp-chained' : ''}${shared ? ' pp-noti' : ''}` });
   }
 
@@ -1051,15 +1074,33 @@
   // the composer goes, and that PR's feedback is read again here and its details on the board and
   // Today (cb:github-changed), as they are where the request got no answer and may have gone; a reply
   // refused says why in its composer, a resolve in a toast.
+  // A reply waits REPLY_HOLD.ms first, its toast's Undo keeping it here unsent, its words still in
+  // the box (the app's 5s holds: posting to GitHub is one click, and a slip is undone). It answers
+  // how it went (threadOutcome's), null when undone or not begun.
+  const REPLY_HOLD = { ms: 5000 };
+  const holdReply = ref => new Promise(resolve => {
+    const timer = setTimeout(() => resolve(true), REPLY_HOLD.ms);
+    toastAction(`Posting your reply on ${ref}…`, 'Undo', () => { clearTimeout(timer); resolve(false); }, REPLY_HOLD.ms);
+  });
+  const threadSaid = (sp, id) => CB.emit('pr-thread', { workspace: sp.path, id });
   async function threadWrite(sp, it, act, text = '') {
     const url = prOfItem(sp, it.id);
-    if (!url || sp.threadBusy.has(it.id)) return;
+    if (!url || sp.threadBusy.has(it.id)) return null;
     sp.threadBusy.add(it.id);
     const st = sp.replying.get(it.id);
     if (st) st.err = '';
     if (shown() && sp.path === wsPath()) render();
+    threadSaid(sp, it.id);
+    if (act === U.THREAD_REPLY && !await holdReply(U.refOf(url))) {
+      sp.threadBusy.delete(it.id);
+      toast('Reply not posted: it is still in the box', 3000);
+      if (shown() && sp.path === wsPath()) render();
+      threadSaid(sp, it.id);
+      return null;
+    }
     const r = await request(U.threadRoute(act), U.threadBody(sp.path, url, it, act, text));
     sp.threadBusy.delete(it.id);
+    threadSaid(sp, it.id);
     const o = U.threadOutcome(r.json, r.status, { act, url, error: said(r) });
     if (o.ok && act === U.THREAD_REPLY) sp.replying.delete(it.id);
     if (!o.ok && act === U.THREAD_REPLY && sp.replying.has(it.id)) sp.replying.get(it.id).err = o.text;
@@ -1070,6 +1111,7 @@
       loadFeedback(sp, [url]);
     }
     if (shown() && sp.path === wsPath()) render();
+    return o;
   }
 
   // ---- wiring
@@ -1084,6 +1126,7 @@
     if (b && b.tagName === 'BUTTON' && !b.disabled) {
       ({
         refresh: () => refresh(sp),
+        find: () => { findPRs(sp, true); render(); },
         feedback: () => loadFeedback(sp),
         prfeedback: () => { sp.feedbackErr = ''; loadFeedback(sp, [b.dataset.url]); },
         fbclear: () => { sp.fbPR = ''; render(); },
@@ -1306,7 +1349,9 @@
     const table = `${sharedHead}<div class="ps-table">${shown.map(r => {
       const res = U.runRow(run, r.url), merging = res && res.state === 'merging', held = !res && github() ? U.waitsOn(r) : '';
       const mc = !github() && !r.merged ? { label: r.state.label || '–', tone: r.state.key } : U.mergeChip(r, { merged: !!res && res.state === 'merged' }), chip = chipHTML(mc.label, mc.tone);
-      return `<div class="ps-row" data-url="${esc(r.url)}"${res ? ` data-res="${esc(res.state)}"` : ''}><b class="ps-ref">${esc(r.ref)}</b><span class="ps-title"${held ? ` title="Waits: ${esc(held)}"` : ''}>${esc((res && res.text) || (shared ? '' : r.title))}</span>` +
+      // the run's word for a PR where the chip does not say it already (Z6-23: never "merged … Merged")
+      const step = res && res.text.toLowerCase() !== mc.label.toLowerCase() ? res.text : '';
+      return `<div class="ps-row" data-url="${esc(r.url)}"${res ? ` data-res="${esc(res.state)}"` : ''}><b class="ps-ref">${esc(r.ref)}</b><span class="ps-title"${held ? ` title="Waits: ${esc(held)}"` : ''}>${esc(step || (shared ? '' : r.title))}</span>` +
         `${ciHTML(r.ci, mc.tone === 'merged')}${chip}${merging ? '<span class="ps-live"></span>' : ''}</div>`;
     }).join('')}${tail.map(x => `<div class="ps-row ps-step" data-step="${x.id}" data-state="${x.state}"><b class="ps-ref">${esc(x.label)}</b><span class="ps-title">${esc(x.text)}</span>` +
       `${x.act ? `<button class="btn" data-ps="${x.id}" title="Preview what clean up removes, then confirm">${esc(x.act)}</button>` : x.state === 'done' ? chipHTML('Done', 'merged') : ''}</div>`).join('')}</div>`;
@@ -1466,6 +1511,28 @@
     });
   }
 
+  // CB.prFeedback is what the Comments pane reads and does of a workspace's GitHub feedback, the
+  // very reads and writes of the Feedback tab: its feedback as read (GET /api/prs/feedback's answer,
+  // null before), load (read it where GitHub is on and the workspace has PRs, once), a thread's write
+  // in progress (busy), write (Reply after its hold, Resolve, Unresolve: threadWrite) and show (its
+  // line in the editor, goTo). pr-feedback says the feedback was read, pr-thread that a write began
+  // or ended.
+  CB.prFeedback = {
+    github: () => github(),
+    feedback: path => { const sp = spaces.get(path); return sp ? sp.feedback : null; },
+    reading: path => { const sp = spaces.get(path); return !!sp && (sp.feedbackBusy || sp.readingPR.size > 0); },
+    error: path => { const sp = spaces.get(path); return sp ? sp.feedbackErr : ''; },
+    load: path => {
+      if (!path || !github()) return Promise.resolve(null);
+      const sp = spaceOf(path);
+      return loadInfo(sp).then(() => (U.toolOf(sp.info).on && !sp.feedback && !sp.feedbackBusy ? loadFeedback(sp) : null)).then(() => sp.feedback);
+    },
+    busy: (path, id) => { const sp = spaces.get(path); return !!sp && sp.threadBusy.has(id); },
+    write: (path, id, act, text = '') => { const sp = spaces.get(path), it = sp ? itemOf(sp, id) : null; return it ? threadWrite(sp, it, act, text) : Promise.resolve(null); },
+    show: (path, id) => { const sp = spaces.get(path), it = sp ? itemOf(sp, id) : null; return it ? goTo(sp, it, { card: false }) : Promise.resolve(); },
+    replyHold: REPLY_HOLD,
+  };
+
   CB.rpTabs.prs = {
     show() {
       const sp = here();
@@ -1473,7 +1540,7 @@
       if (sp) loadInfo(sp).then(() => { if (shown() && here() === sp) { findPRs(sp); loadDetails(sp); if (sp.tab === TAB_FEEDBACK && github() && !sp.feedback) loadFeedback(sp); if (U.toolOf(sp.info).ticket) { loadAhead(sp); syncRun(sp); } } });
     },
     hide() {},
-    offered: () => { const sp = here(); return !!sp && U.toolOf(sp.info).on; },
+    offered: () => { const sp = here(); return !!sp && U.toolOf(sp.info).offered; },
   };
 
   // Another workspace shows: the panel moves to its place first (app.js, on the same event), then the
@@ -1497,6 +1564,8 @@
     if (!first && path) loadInfo(spaceOf(path), true);
   });
   CB.on('reviews', d => { if (d && d.workspace === wsPath() && shown()) render(); });
+  // the inbox read again: what it says of these PRs (their checks, whose turn) is the button's glance
+  CB.on('inbox', () => { if (here()) stripTitle(); });
   // The Agent tab or Ready for review changed a pull request on GitHub, the server forgetting what it
   // read of it, or Ready for review got no answer and may have: what was read here shows until it is
   // read again, at once where the workspace shown lists it, a read begun before keeping nothing of it

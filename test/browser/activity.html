@@ -1,0 +1,64 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: the activity list's client, in a browser</title>
+<!-- The browser tests of CB.activity (run.mjs runs it in headless Chrome): web/activityutil.js and
+     web/activity.js as they are, on a stand-in server (SERVER below: its records, its revision, and
+     every request the page sent, in SENT), with CB.net's leader flag the page's to set (LEADER).
+     activitycases.js writes its findings as JSON into #out. -->
+</head><body>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+// heard waits for fn in real time: a BroadcastChannel message crosses Chrome's processes, which
+// virtual time does not wait on (a loaded machine let 4 s of it pass first). A fetch to run.mjs's hold
+// (frameshim.js) holds virtual time still for 50 ms of real time; with no hold, a 50 ms timer.
+const nativeFetch = window.fetch.bind(window);
+window.heard = async (fn, max = 100) => {
+  for (let i = 0; i < max && !fn(); i++) {
+    if (window.__frameHold) await nativeFetch(window.__frameHold + '50', { cache: 'no-store' }).catch(() => {});
+    else await new Promise(r => setTimeout(r, 50));
+  }
+  return !!fn();
+};
+window.LEADER = true;
+window.CB = { net: { stats: () => ({ leader: LEADER }) } };
+// SERVER is the stand-in: GET /api/activity answers its list or 304 at its rev; every answer carries
+// X-WB-Activity; any other /api request answers {ok: true}.
+window.SERVER = { rev: 7, now: 1800000000000, records: [] };
+window.SENT = [];
+window.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, 'http://wb.test');
+  const method = (init.method || 'GET').toUpperCase();
+  SENT.push(`${method} ${url.pathname}${url.search}${init.body ? ' ' + init.body : ''}`);
+  const headers = { 'Content-Type': 'application/json', 'X-WB-Activity': String(SERVER.rev) };
+  if (url.pathname === '/api/activity') {
+    if (url.searchParams.get('rev') === String(SERVER.rev)) return new Response(null, { status: 304, headers });
+    return new Response(JSON.stringify({ rev: SERVER.rev, now: SERVER.now, records: SERVER.records }), { status: 200, headers });
+  }
+  return new Response('{"ok":true}', { status: 200, headers });
+};
+</script>
+<!-- The profile, as every page of the browser tests sets it (web/profile.js and the example's) -->
+<script src="../../web/profile.js"></script>
+<script>
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+window.EVENTS = [];
+document.addEventListener('cb:activity', e => EVENTS.push(e.detail));
+SERVER.records = [
+  { id: 'a2', kind: 'fail', state: 'failed', key: 'PROJ-8', text: 'Not cleaned: a terminal is at work in PROJ-8', at: 2, changed: 2, ended: 2, until: 0, seen: false, can: { undo: false, stop: false, retry: false } },
+  { id: 'a1', kind: 'result', state: 'done', key: 'PROJ-3', text: 'Pushed edge', at: 1, changed: 1, ended: 1, until: 0, seen: true, can: { undo: false, stop: false, retry: false } },
+];
+</script>
+<script src="../../web/activityutil.js"></script>
+<script src="../../web/activity.js"></script>
+<script src="activitycases.js"></script>
+</body></html>

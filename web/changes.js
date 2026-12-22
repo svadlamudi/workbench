@@ -851,10 +851,11 @@
     if (head) openHeadMenu(head);
     else if (tab) setScope(tab.dataset.cvTab === 'local');
   });
-  // ---- the foot (r28): in a ticket's own workspace while its work is under review, one button that
-  // opens Send round here, worded for what it would do (reviewutil.reviewFoot): send the drafts,
-  // approve and have the agent open draft PRs, or submit once PRs are open; off, with the reason
-  // beside it, while it cannot go. It never leaves the workspace.
+  // ---- the foot (r28, W115): in a ticket's own workspace till its work ships, one button that opens
+  // Send round here, worded for what it would do (reviewutil.reviewFoot): send the drafts, approve and
+  // have the agent open draft PRs, or submit once PRs are open; off, with the reason beside it, while
+  // it cannot go: before the hand-off (with Ask for hand-off when the agent is idle), and while the
+  // agent or its helpers work, which the spinner button beside it lists. It never leaves the workspace.
   function footOf(root) {
     const RV = CB.reviews, st = root && RV && RV.available() ? RV.state(root) : null;
     if (!st || !st.key || reviewSpace(root)) return null;
@@ -862,10 +863,11 @@
     const t = data ? (data.tickets || []).find(x => x && x.key === st.key) : null;
     const C = typeof commentsutil !== 'undefined' ? commentsutil : null, drafts = C ? C.counts(st.comments).in : 0;
     const writing = CB.docComments && typeof CB.docComments.writing === 'function' ? CB.docComments.writing(st.key).length : 0;
+    const item = CB.inventory && typeof steputil !== 'undefined' ? CB.inventory.get(root) : null;
     return R.reviewFoot({
       ticket: true, status: String((t && t.status) || ''), shipped: R.shippedOf(t), prs: t ? (t.repos || []).filter(r => r && r.pr && r.pr.url).length : 0,
       going: drafts && C ? C.going(st.comments, st).all : 0, next: R.nextRound(st).n, rounds: st.rounds,
-      now: CB.inventory && typeof steputil !== 'undefined' ? steputil.roundNow(CB.inventory.get(root)) : null, queued: R.queuedRounds(st).map(r => r.n),
+      now: item ? steputil.roundNow(item) : null, queued: R.queuedRounds(st).map(r => r.n), helpers: item ? steputil.blockersOf(item) : [], idle: !!item && steputil.agentIdleOf(item),
       sending: ((RV.sending && RV.sending(root)) || {}).round || 0, stranded: R.stranded(st), early: !!st.beforeHandoff, earlyWhy: st.beforeHandoff ? R.approveWait(st.key, t && t.status) : '', writing,
     });
   }
@@ -883,17 +885,34 @@
     return ctx.measureText(label).width + pad <= room - inset ? label : U.shortFoot(label);
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (footShown) paintFoot(); }).observe(footEl);
+  // helpersBtn is the foot's helper button (bg-hold-approve): beside Approve while the session's
+  // helpers would hold a round, a neutral spinner named for them; a click lists them (helpersPop).
+  const helpersBtn = hs => {
+    const label = R.helpersLabel(hs);
+    return `<button type="button" class="cm-helpers" data-act="cv-helpers" data-spins aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(label)}" title="${esc(label)}"><span class="ld-spin" aria-hidden="true"></span></button>`;
+  };
+  // sendNowBtn is the foot's Send now while a round waits for the session's helpers: it goes now, the
+  // way out when a helper hangs
+  const sendNowBtn = n => `<button type="button" class="cm-sendnow" data-act="cv-sendnow" data-round="${n}" title="Sends round ${n} to the agent now, without waiting for its helpers">Send now</button>`;
+  // ASK_BTN is the foot's Ask for hand-off, by why Approve is off while the agent, idle, has handed
+  // nothing off for review yet (askHandoff)
+  const ASK_BTN = '<button type="button" class="cm-ask" data-act="cv-ask-handoff" title="Sends the agent one line asking it to hand off for review (5 s to undo)">Ask for hand-off</button>';
+  let footHelpers = [], footAnyway = '';
   function paintFoot() {
     const root = CB.reviews && CB.reviews.workspace(), f0 = changesOn() && root ? footOf(root) : null;
     const short = f0 ? footLabel(f0.label) : '', f = f0 && { ...f0, label: short, tip: short === f0.label ? f0.tip : `${f0.label}\n${f0.tip}` };
+    const hs = (f && f.helpers) || [];
+    footHelpers = hs;
+    footAnyway = (f && f.anyway) || '';
     const html = f ? `<div class="cm-submit" title="${esc(f.tip)}"><button class="cm-submit-btn" data-act="cv-submit" data-verdict="${esc(f.verdict)}"${f.act === 'start' ? ` data-start="${f.round}"` : ''}${f.why ? ' disabled' : ''} title="${esc(f.tip)}">${esc(f.label)}</button>`
-      + `${f.why ? `<span class="cm-submit-why">${esc(f.why)}</span>` : ''}</div>` : '';
+      + `${hs.length ? helpersBtn(hs) : ''}${f.sendNow ? sendNowBtn(f.sendNow) : ''}${f.why ? `<span class="cm-submit-why">${esc(f.why)}</span>` : ''}${f.ask ? ASK_BTN : ''}</div>` : '';
     if (html === footShown) return;
     footShown = html;
     const M = CB.motion, btn = footEl.querySelector('.cm-submit-btn');
     if (!f || !btn || !M) {
       footEl.innerHTML = html;
       footEl.classList.toggle('hidden', !html);
+      helpersPopSync();
       return;
     }
     // MO-flows-5: the button stays (Send round → Sending → sent → Approve): its label cross-fades
@@ -905,12 +924,106 @@
     if (f.act === 'start') btn.dataset.start = f.round; else delete btn.dataset.start;
     btn.disabled = !!f.why;
     M.text(btn, f.label, { was: btn.textContent });
+    // the helper button comes with the first helper and fades out once the last ends (no fade under
+    // reduced motion, motion.js), taking no room while none runs
+    const hb = wrap.querySelector('.cm-helpers:not(.mo-ghost)');
+    if (hs.length && hb) { const label = R.helpersLabel(hs); hb.setAttribute('aria-label', label); hb.title = label; }
+    else if (hs.length) M.enter(btn.insertAdjacentElement('afterend', Object.assign(document.createElement('template'), { innerHTML: helpersBtn(hs) }).content.firstElementChild), { axis: 'x', dy: 0 });
+    else if (hb) M.leave(hb, null, { axis: 'x', dy: 0 });
+    const sn = wrap.querySelector('.cm-sendnow:not(.mo-ghost)');
+    if (f.sendNow && sn) Object.assign(sn, { title: `Sends round ${f.sendNow} to the agent now, without waiting for its helpers` }).dataset.round = f.sendNow;
+    else if (f.sendNow) M.enter((wrap.querySelector('.cm-helpers:not(.mo-ghost)') || btn).insertAdjacentElement('afterend', Object.assign(document.createElement('template'), { innerHTML: sendNowBtn(f.sendNow) }).content.firstElementChild), { axis: 'x', dy: 0 });
+    else if (sn) M.leave(sn, null, { axis: 'x', dy: 0 });
     const why = wrap.querySelector('.cm-submit-why:not(.mo-ghost)');
     if (f.why && why) M.text(why, f.why, { box: null, was: why.textContent });
     else if (f.why) M.enter(wrap.appendChild(Object.assign(document.createElement('span'), { className: 'cm-submit-why', textContent: f.why })), { axis: 'x', dy: 0 });
     else if (why) M.leave(why, null, { axis: 'x', dy: 0 });
+    const ask = wrap.querySelector('.cm-ask:not(.mo-ghost)');
+    if (f.ask && !ask) M.enter(wrap.appendChild(Object.assign(document.createElement('template'), { innerHTML: ASK_BTN }).content.firstElementChild), { axis: 'x', dy: 0 });
+    else if (!f.ask && ask) M.leave(ask, null, { axis: 'x', dy: 0 });
+    helpersPopSync();
+  }
+  // helpersPop lists the helpers the foot's helper button stands for: each one's name, kind and how
+  // long it has run, where known, and how long it has been quiet once that is a while (a stuck one
+  // shows). It is a dialog by the button; Esc or a click outside closes it, the keyboard going back
+  // to the button; it follows the list as it changes and closes with the last, and stays by the
+  // button the foot shows, drawn anew or moved by a resize. While helpers hold Approve, its Approve
+  // anyway… (Submit anyway… on a ticket with PRs) opens the Approve dialog, which is the confirm
+  // (bghold-escape).
+  let helpPop = null;
+  function helpersRowsHTML(hs) {
+    return `<div class="cv-help-title">${esc(R.helpersLabel(hs))}</div><ul class="cv-help-list">` + R.helperRows(hs).map(h =>
+      `<li class="cv-help-row"><span class="cv-help-name">${esc(h.name)}</span><span class="cv-help-kind">${esc(h.kind)}</span>${h.ran ? `<span class="cv-help-ran">${esc(h.ran)}</span>` : ''}${h.quiet ? `<span class="cv-help-quiet">${esc(h.quiet)}</span>` : ''}</li>`).join('') + '</ul>'
+      + (footAnyway ? `<div class="cv-help-foot"><button type="button" class="btn cv-help-anyway" data-act="cv-anyway">${esc(footAnyway)}</button></div>` : '');
+  }
+  // approveAnyway opens the Approve dialog from the helper list, past the helpers still working
+  function approveAnyway() {
+    const hs = footHelpers.filter(h => h && h.kind !== 'session'), b = footEl.querySelector('.cm-submit-btn');
+    closeHelpersPop();
+    submitDialog(CB.reviews.workspace(), { verdict: (b && b.dataset.verdict) || '', anyway: hs });
+  }
+  function helpersPop(from) {
+    if (helpPop) { closeHelpersPop(); return; }
+    const pop = document.createElement('div');
+    pop.className = 'cv-help-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', R.helpersLabel(footHelpers));
+    pop.tabIndex = -1;
+    pop.innerHTML = helpersRowsHTML(footHelpers);
+    pop.addEventListener('click', e => { if (e.target.closest('[data-act="cv-anyway"]')) approveAnyway(); });
+    document.body.appendChild(pop);
+    const onDown = e => { if (helpPop && !pop.contains(e.target) && !helpPop.from.contains(e.target)) closeHelpersPop(); };
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeHelpersPop(true); } };
+    const onResize = () => placeHelpersPop();
+    addEventListener('mousedown', onDown, true);
+    addEventListener('keydown', onKey, true);
+    addEventListener('resize', onResize);
+    helpPop = { el: pop, from, onDown, onKey, onResize };
+    placeHelpersPop();
+    from.setAttribute('aria-expanded', 'true');
+    if (CB.motion) CB.motion.enter(pop, { grow: false, dy: 4 });
+    pop.focus({ preventScroll: true });
+  }
+  // placeHelpersPop puts the open list above its button, or below it where there is no room above,
+  // inside the window
+  function placeHelpersPop() {
+    if (!helpPop) return;
+    const pop = helpPop.el, r = helpPop.from.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const top = r.top - 6 - h >= 8 ? r.top - 6 - h : r.bottom + 6;
+    pop.style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - w - 8))) + 'px';
+    pop.style.top = Math.round(Math.max(8, Math.min(top, innerHeight - h - 8))) + 'px';
+  }
+  function closeHelpersPop(back = false) {
+    const p = helpPop;
+    if (!p) return;
+    helpPop = null;
+    removeEventListener('mousedown', p.onDown, true);
+    removeEventListener('keydown', p.onKey, true);
+    removeEventListener('resize', p.onResize);
+    if (CB.motion) CB.motion.dismiss(p.el, { dy: 4, drop: ['cv-help-pop'] });
+    p.el.remove();
+    const btn = footEl.querySelector('.cm-helpers:not(.mo-ghost)') || p.from;
+    if (btn && btn.isConnected) { btn.setAttribute('aria-expanded', 'false'); if (back) btn.focus({ preventScroll: true }); }
+  }
+  // helpersPopSync keeps an open list as the helpers change, by the button the foot now shows (one
+  // drawn anew says it is expanded), and closes it once none is left.
+  function helpersPopSync() {
+    if (!helpPop) return;
+    const b = footEl.querySelector('.cm-helpers:not(.mo-ghost)');
+    if (!footHelpers.length || !b) { closeHelpersPop(); return; }
+    helpPop.el.setAttribute('aria-label', R.helpersLabel(footHelpers));
+    helpPop.el.innerHTML = helpersRowsHTML(footHelpers);
+    helpPop.from = b;
+    b.setAttribute('aria-expanded', 'true');
+    placeHelpersPop();
   }
   footEl.addEventListener('click', e => {
+    const h = e.target.closest('[data-act="cv-helpers"]');
+    if (h) { helpersPop(h); return; }
+    const ak = e.target.closest('[data-act="cv-ask-handoff"]');
+    if (ak) { askHandoff(CB.reviews.workspace()); return; }
+    const sn = e.target.closest('[data-act="cv-sendnow"]');
+    if (sn) { if (!sn.disabled) sendNow(CB.reviews.workspace(), +sn.dataset.round); return; }
     const b = e.target.closest('[data-act="cv-submit"]');
     if (!b || b.disabled) return;
     if (b.dataset.start) { b.disabled = true; sendNow(CB.reviews.workspace(), +b.dataset.start).finally(() => { footShown = ''; paintFoot(); }); return; }
@@ -1115,8 +1228,10 @@
   // gate), or why not with Retry and Copy Prompt. An approval of everything while rounds have not
   // reached the agent asks first, then goes with force. While a comment on the ticket's documents or
   // captures is being written (CB.docComments.writing), it does not open: that box takes the keyboard,
-  // to be saved or cancelled first.
-  async function submitDialog(root, { repo = null, verdict: asked = '' } = {}) {
+  // to be saved or cancelled first. Opened by Approve anyway (anyway: the helpers still working), it
+  // says who still works on top, and the round goes past them (pastHelpers), though not past a turn
+  // at work (bghold-escape).
+  async function submitDialog(root, { repo = null, verdict: asked = '', anyway = null } = {}) {
     const RV = CB.reviews;
     root = root || (RV && RV.workspace());
     if (!RV || !RV.available() || !root) { toast('Reviews are not available here'); return; }
@@ -1150,7 +1265,8 @@
     const m = document.createElement('div');
     m.className = 'modal rv-submit';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
-    m.innerHTML = `<div class="form"><h2>Send round</h2><div class="dc-title hidden"></div><div class="wm-hint rs-merged hidden"></div>
+    const anywayText = anyway ? R.anywayLine(anyway) : '';
+    m.innerHTML = `<div class="form"><h2>Send round</h2>${anywayText ? `<div class="wm-hint rs-anyway" role="note">${esc(anywayText)}</div>` : ''}<div class="dc-title hidden"></div><div class="wm-hint rs-merged hidden"></div>
       <div class="rs-verdicts" role="radiogroup" aria-label="Verdict">
         <label class="rs-v"><input class="seg-in" type="radio" name="rs-verdict" value="${R.VERDICT_CHANGES}"><span><b>Request changes</b><span class="rs-note">The agent reworks, verifies and asks for another review.</span></span></label>
         <label class="rs-v"><input class="seg-in" type="radio" name="rs-verdict" value="${R.VERDICT_APPROVE}"><span><b>Approve</b><span class="rs-note">${plan.key ? 'The agent commits and opens draft PRs, or updates them.' : 'Resolves the comments it covers; outside a ticket no agent is told.'}</span></span></label>
@@ -1382,7 +1498,7 @@
       out.className = 'rs-out';
       const v = verdict(), scope = scopeNow(), next = R.nextRound(st, summary.value, scope, repoAt), round = v === R.VERDICT_CHANGES && next.again ? next.n : 0;
       out.innerHTML = `<span class="ld-spin"></span>${v === R.VERDICT_APPROVE ? 'Approving…' : `Sending round ${next.n}…`}`;
-      const r = await RV.submit(root, R.submitBody({ verdict: v, summary: summary.value, scope, updates: updateRows, force }));
+      const r = await RV.submit(root, R.submitBody({ verdict: v, summary: summary.value, scope, updates: updateRows, force, pastHelpers: !!anywayText }));
       const o = R.submitOutcome(r.json, r.status, { key: plan.key, error: r.error, verdict: v, scope, repoName: repoLabel, round,
         waiting: CB.docComments ? CB.docComments.waiting(root) : '', queued: R.queuedRounds(st) });
       // an approval held back asks first, the dialog busy until it is answered
@@ -1781,7 +1897,7 @@
       choices = wbutil.pullChoices(repos, { remembered: store.get(kept, null), queued: queued && queued.repos });
       titleEl.textContent = [key, branch, j.title || tildePath(path)].filter(Boolean).join(' · ');
       const fresh = wbutil.freshLine(repos), cards = repos.map((x, i) => (carded(i) ? rowHTML(x, i) : '')).join('');
-      reposEl.innerHTML = (cards ? `<ul class="pm-list">${cards}</ul>` : '') + (fresh.text ? `<div class="pm-fresh" title="${esc(fresh.tip)}">${esc(fresh.text)}</div>` : '');
+      reposEl.innerHTML = (cards ? `<ul class="pm-list" data-wm-fit="block">${cards}</ul>` : '') + (fresh.text ? `<div class="pm-fresh" title="${esc(fresh.tip)}">${esc(fresh.text)}</div>` : '');
       renderRows();
       renderTotals();
     }
@@ -1900,6 +2016,28 @@
   // (CB.term.starting): "Sending round N…" with its own Undo, then "Starting the agent…", never the
   // first-run "No terminal" in between; while that note is in sight, the toast says nothing (Z7-22).
   const sendHold = { ms: 5000 }, QUEUED_UNDO_MS = 12000, held = new Map();
+  // askHandoff types one line into the ticket's idle session asking it to hand its work off for
+  // review (POST /api/tickets/message), after a 5 s hold whose Undo sends nothing. A second click
+  // while one is held is the same ask.
+  const asking = new Map();
+  function askHandoff(root) {
+    const st = root && CB.reviews ? CB.reviews.state(root) || {} : {}, key = st.key || '';
+    if (!key) return Promise.resolve(false);
+    if (asking.has(root)) return asking.get(root);
+    const p = new Promise(resolve => {
+      const timer = setTimeout(() => resolve(true), sendHold.ms);
+      toastAction(`Asking ${key}'s agent to hand off for review…`, 'Undo', () => { clearTimeout(timer); resolve(false); }, sendHold.ms);
+    }).then(async go => {
+      asking.delete(root);
+      if (!go) { toast('Not asked: nothing was sent', 4000); return false; }
+      const r = await fetch('/api/tickets/message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, text: R.handoffAsk(key) }) }).catch(() => null);
+      if (r && r.ok) { toast(`Asked ${key}'s agent to hand off for review`, 4000); return true; }
+      toast(`Could not ask ${key}'s agent: ${r ? (await r.text().catch(() => '')).trim() || r.status : 'the server did not answer'}`, 6000, { tone: 'error' });
+      return false;
+    });
+    asking.set(root, p);
+    return p;
+  }
   const term = () => (CB.term && typeof CB.term.starting === 'function' ? CB.term : null);
   function sendRound(root = CB.reviews && CB.reviews.workspace()) {
     const RV = CB.reviews;

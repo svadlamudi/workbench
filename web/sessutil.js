@@ -157,6 +157,7 @@ const sessutil = (() => {
       const text = textOf(s, state, mine, activity), label = labelOf(s), age = C.age(dead || when(s), now);
       const title = str(s.transcript && s.transcript.title);
       return { key: keyOf(s), name: nameOf(s), label, short: shortOf(s, str(c.ws)), kind: kindOf(s), state, tone: TONE[state], glyph: GLYPH[state] || 'dot', pulse: state === 'work', text, age, asks: mine, at: Date.parse(str(when(s))) || +when(s) || 0,
+        background: state === 'work' && s.state === 'idle' && /^background[ :]/.test(str(s.detail)),
         tip: `${label}${title && title !== label ? ` (${title})` : ''}: ${WORD[state]}, ${text}${age && age !== 'now' ? `, ${age}` : ''}. Click opens its terminal` };
     });
     return rows.sort((a, b) => PRECEDENCE.indexOf(a.state) - PRECEDENCE.indexOf(b.state) || b.at - a.at || a.label.localeCompare(b.label));
@@ -208,7 +209,9 @@ const sessutil = (() => {
   // lift raises a step to what its sessions say when they outrank it: a session waiting at its
   // prompt that no ask speaks for makes the step yours (Reply, at that session's terminal), and a
   // session at work in a workspace whose step rests (idle, watching, blocked, done) makes it
-  // Working. A stop is the step's own to say (steputil.stepOf reads the sessions' flags).
+  // Working. A stop is the step's own to say (steputil.stepOf reads the sessions' flags). Lifted only by
+  // sessions whose turn ended with background work left (a shell, teammates, agents), the step says
+  // so (background): the agent answered, and its round with it (steputil.roundNow, bgagent-turn).
   function lift(step, sum) {
     const s = step || {}, m = sum || {};
     if (m.state === 'need' && s.actor !== 'you' && s.tone !== 'fail') {
@@ -216,8 +219,9 @@ const sessutil = (() => {
       return row ? { ...s, word: 'Reply', actor: 'you', tone: 'you', count: 1, primary: '', next: `${row.label}: ${row.text}`, lifted: 'need', session: row.name } : s;
     }
     if (m.state !== 'work' || s.tone === 'work') return s;
-    const row = list(m.rows).find(r => r.state === 'work');
-    return { ...s, word: 'Working', actor: 'agent', tone: 'work', count: 0, next: `${row ? row.label : 'A session'} is working`, lifted: 'work' };
+    const working = list(m.rows).filter(r => r.state === 'work'), row = working.find(r => !r.background) || working[0];
+    const background = working.length > 0 && working.every(r => r.background);
+    return { ...s, word: 'Working', actor: 'agent', tone: 'work', count: 0, next: `${row ? row.label : 'A session'} is working`, lifted: 'work', ...(background ? { background } : {}) };
   }
 
   // LIVE are the states a session gets a row of its own for: asking (or blocked on an ask), stopped

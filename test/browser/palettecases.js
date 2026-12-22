@@ -334,6 +334,24 @@
     check('the live region says what was found once typing stops', document.querySelector('.pal [role="status"]').textContent, 'No results. Ask the agent: “zzqx”');
     key('Escape');
 
+    // the loading row's timer running before Date.now reads LOADING_AFTER (Date.now is not the timer's
+    // clock: here it steps 2ms back meanwhile) still draws the loading row, the rest waited out
+    reset();
+    JIRA.asks.length = 0;
+    cmdK(document.body);
+    const wall = Date.now;
+    let lag = 0;
+    Date.now = () => wall.call(Date) - lag;
+    type('proj-77');
+    await sleep(150);
+    lag = 2;
+    await sleep(320);
+    Date.now = wall;
+    check('a loading row\'s timer that runs before Date.now reads LOADING_AFTER still draws the loading row', state().rows.includes('loading:test.jira'), true);
+    JIRA.asks[JIRA.asks.length - 1].resolve([]);
+    await sleep(20);
+    key('Escape');
+
     // W65 (b8deep r23): a key while a search runs moves nothing until it answers. The rows the search had
     // stay where they are, stale (no key picks or runs one), with no loading row; an answer of as many
     // rows takes their place with the box's height the same and no resize running

@@ -97,6 +97,19 @@ func TestTranscriptMetadata(t *testing.T) {
 	}
 }
 
+// A turn starts at its prompt: a tool result written later in the turn is no prompt, so a working
+// session's run time counts from the prompt (bg-hold-approve, the foot's list of what blocks review).
+func TestTranscriptPromptAt(t *testing.T) {
+	lines := strings.SplitAfter(testkit.ReadText(t, testkit.FixtureTranscript("ended.jsonl")), "\n")
+	for n, want := range map[int]string{0: "", 1: "2026-10-15T11:50:00Z", 4: "2026-10-15T11:50:00Z", 7: "2026-10-15T11:50:00Z"} {
+		path := filepath.Join(t.TempDir(), "ended.jsonl")
+		testkit.WriteFile(t, path, strings.Join(lines[:n], ""))
+		if ti := newTranscripts(t).Info(path); ti != nil && ti.PromptAt != want || ti == nil && want != "" {
+			t.Errorf("its first %d lines: promptAt %+v, want %q", n, ti, want)
+		}
+	}
+}
+
 func TestTranscriptLongTexts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "long.jsonl")
 	long := strings.Repeat("é", textx.SnippetLen+50)

@@ -1,0 +1,216 @@
+{
+  "about": "Messages announcing PRs, the cards reviewboardutil.pastesOf reads of them, and each card's no-ticket key (ntKeyOf). internal/askspace/reviewaddparse.go reads them alike (reviewaddparse_test.go), and test/reviewboardutil.test.js holds the page to them.",
+  "cases": [
+    {
+      "text": "[PROJ-123]: Speed up the export\nApi: https://github.com/acme/api/pull/12\nWeb: https://github.com/acme/web/pull/7/files\n",
+      "groups": [
+        {
+          "key": "PROJ-123",
+          "title": "Speed up the export",
+          "urls": [
+            "https://github.com/acme/api/pull/12",
+            "https://github.com/acme/web/pull/7"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-speed-up-the-export"
+      ]
+    },
+    {
+      "text": ":pr: PROJ-9 please <https://github.com/acme/api/pull/3|acme/api#3> and <https://github.com/acme/web/pull/4>",
+      "groups": [
+        {
+          "key": "PROJ-9",
+          "title": "",
+          "urls": [
+            "https://github.com/acme/api/pull/3",
+            "https://github.com/acme/web/pull/4"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-proj-9"
+      ]
+    },
+    {
+      "text": "*PROJ-77* — Fix things\n• https://github.com/a/b/pull/1\n• https://github.com/a/b/pull/1#discussion_r1\n• https://github.com/A/B/pull/1",
+      "groups": [
+        {
+          "key": "PROJ-77",
+          "title": "Fix things",
+          "urls": [
+            "https://github.com/a/b/pull/1"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-fix-things"
+      ]
+    },
+    {
+      "text": "Review please\nhttps://github.com/acme/feature-ABC-12/pull/2",
+      "groups": [
+        {
+          "key": "",
+          "title": "Review please",
+          "urls": [
+            "https://github.com/acme/feature-ABC-12/pull/2"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-review-please"
+      ]
+    },
+    {
+      "text": "[PROJ-42] Store the widget\n• github.com/acme/api/pull/42\n• www.github.com/acme/feature-ABC-12/pull/2",
+      "groups": [
+        {
+          "key": "PROJ-42",
+          "title": "Store the widget",
+          "urls": [
+            "https://github.com/acme/api/pull/42",
+            "https://github.com/acme/feature-ABC-12/pull/2"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-store-the-widget"
+      ]
+    },
+    {
+      "text": "see notgithub.com/x/y/pull/1 and https://example.com/github.com/x/y/pull/2",
+      "groups": [],
+      "ntKeys": []
+    },
+    {
+      "text": "PROJ-1 has no PR yet\nPROJ-2 neither",
+      "groups": [],
+      "ntKeys": []
+    },
+    {
+      "text": "Still need approvals on these:\n[PROJ-1]: Handle restores:\n• github.com/acme/api/pull/1\n• github.com/acme/api/pull/2\n*PROJ-2* — Update docs\n• github.com/acme/api/pull/3",
+      "groups": [
+        {
+          "key": "PROJ-1",
+          "title": "Handle restores",
+          "urls": [
+            "https://github.com/acme/api/pull/1",
+            "https://github.com/acme/api/pull/2"
+          ]
+        },
+        {
+          "key": "PROJ-2",
+          "title": "Update docs",
+          "urls": [
+            "https://github.com/acme/api/pull/3"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-handle-restores",
+        "nt-update-docs"
+      ]
+    },
+    {
+      "text": "Please look: https://github.com/acme/api/pull/9\n:pr: PROJ-1 one\n• https://github.com/acme/api/pull/1\nPROJ-2 two\n• https://github.com/acme/api/pull/1\n• https://github.com/acme/api/pull/2\nPROJ-1 again\n• https://github.com/acme/api/pull/3",
+      "groups": [
+        {
+          "key": "",
+          "title": "",
+          "urls": [
+            "https://github.com/acme/api/pull/9"
+          ]
+        },
+        {
+          "key": "PROJ-1",
+          "title": "one",
+          "urls": [
+            "https://github.com/acme/api/pull/1",
+            "https://github.com/acme/api/pull/3"
+          ]
+        },
+        {
+          "key": "PROJ-2",
+          "title": "two",
+          "urls": [
+            "https://github.com/acme/api/pull/2"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-review-api-9",
+        "nt-one",
+        "nt-two"
+      ]
+    },
+    {
+      "text": "[PROJ-5] Fix it, after PROJ-4\nNote: needs PROJ-3 first\n• https://github.com/acme/api/pull/5",
+      "groups": [
+        {
+          "key": "PROJ-5",
+          "title": "Fix it, after PROJ-4",
+          "urls": [
+            "https://github.com/acme/api/pull/5"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-fix-it-after-proj-4"
+      ]
+    },
+    {
+      "text": "Hey team, two up for review :eyes:\r\n<https://github.com/acme/web/pull/88|web#88> and https://github.com/acme/api/pull/301/files",
+      "groups": [
+        {
+          "key": "",
+          "title": "Hey team, two up for review",
+          "urls": [
+            "https://github.com/acme/web/pull/88",
+            "https://github.com/acme/api/pull/301"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-hey-team-two-up-for-review"
+      ]
+    },
+    {
+      "text": ":rocket: *ACME-7*: _Ship the widget_ (<https://github.com/acme/lib/pull/5|lib#5>)\n> quoted github.com/acme/lib/pull/6",
+      "groups": [
+        {
+          "key": "ACME-7",
+          "title": "",
+          "urls": [
+            "https://github.com/acme/lib/pull/5",
+            "https://github.com/acme/lib/pull/6"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-acme-7"
+      ]
+    },
+    {
+      "text": "123\nhttps://github.com/acme/web-app/pull/40",
+      "groups": [
+        {
+          "key": "",
+          "title": "123",
+          "urls": [
+            "https://github.com/acme/web-app/pull/40"
+          ]
+        }
+      ],
+      "ntKeys": [
+        "nt-review-web-app-40"
+      ]
+    },
+    {
+      "text": "",
+      "groups": [],
+      "ntKeys": []
+    }
+  ]
+}

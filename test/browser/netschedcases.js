@@ -3,8 +3,10 @@
 // (run.mjs). With six slow reads held by the server, a switch's read still goes at once; identical
 // reads make one request; a switch stops the reads of the workspace left, freeing their slots, and
 // sends them again once it shows again; a caller's own abort leaves the others theirs; and of two
-// tabs only the leader polls, the other taking its answers, hidden or not, and taking the lead once
-// the leader hides. Writes {cases: [{label, ok, got, want}], error} into #out.
+// tabs only the leader polls, the other taking its answers, hidden or not (one hidden while it waits
+// on the leader holds when the wait runs out), and taking the lead once the leader hides. The tabs'
+// windows are paced (netsched.html): a message between tabs lands in about the time it takes in a
+// browser, not after run.mjs's clock has run on. Writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   if (TAB) return; // a tab of the two-tab case: netsched.html polls
   const OUT = { cases: [] };
@@ -186,20 +188,20 @@
     TICK();
     // this page leads no more once hidden: the two tabs below take it between them
     setHidden(true);
-    await sleep(1200);
+    await paced(1200);
     const frame = name => new Promise(r => { const f = document.createElement('iframe'); f.style.cssText = pin(); f.src = 'netsched.html?tab=' + name; f.onload = () => r(f.contentWindow); document.body.appendChild(f); FRAMES.push(f); });
     const [a, b] = [await frame('a'), await frame('b')];
     // each check reads a window after the tabs settled: here a message between tabs takes real time
     // while run.mjs's virtual clock runs on, so how many polls slip by while one is on its way is not
     // what is checked, only what the tabs do once it landed
-    await sleep(4000);
+    await paced(4000);
     // a window of 4s with one leader: a tab whose timers a loaded machine held back past its lease hands
     // the lead over inside one now and then (both ask, once), so a window with a handover is read again
     const lately = (r, r0) => r.got.slice(r0.got.length);
     let lead, lead0, follow, follow0;
     for (let n = 0; n < 3; n++) {
       const a0 = a.report(), b0 = b.report();
-      await sleep(4000);
+      await paced(4000);
       const ra = a.report(), rb = b.report();
       [lead, lead0, follow, follow0] = ra.sent - a0.sent >= rb.sent - b0.sent ? [ra, a0, rb, b0] : [rb, b0, ra, a0];
       if (follow.sent === follow0.sent && lately(follow, follow0).every(t => t === lead.tab)) break;
@@ -207,16 +209,33 @@
     check('of two tabs polling the dashboard, only the leader asks the server; the other gets the leader\'s answers',
       [lead.sent - lead0.sent > 4, follow.sent - follow0.sent, lately(follow, follow0).length > 4, lately(follow, follow0).every(t => t === lead.tab)], [true, 0, true, true]);
     const [lw, fw] = lead.tab === 'a' ? [a, b] : [b, a];
+    // a follower that hides while its poll waits on the leader's next answer holds it once the wait
+    // runs out (FOLLOW_MS), as a hidden tab's poll does, rather than asking for itself: the leader
+    // stops answering, the last answer goes stale, the follower's next poll waits, and it hides
+    lw.NET.auto.delete('/api/dashboard');
+    await paced(netschedutil.FRESH_MS + 1000);
+    const w0 = fw.report();
     fw.setHidden(true);
-    await sleep(1000);
+    await paced(netschedutil.FOLLOW_MS + 1500);
+    const w1 = fw.report();
+    lw.NET.auto.add('/api/dashboard');
+    lw.NET.out().filter(r => r.path === '/api/dashboard').forEach(r => lw.NET.answer(r, { n: ++lw.NET.seq, from: lead.tab }));
+    await paced(1500);
+    check('a follower hidden while its poll waits on the leader asks nothing when the wait runs out, and takes the leader\'s next answer',
+      [w1.sent - w0.sent, fw.report().got.length > w1.got.length], [0, true]);
+    fw.setHidden(false);
+    await paced(1500);
+    fw.setHidden(true);
+    await paced(1000);
     const f1 = fw.report();
-    await sleep(3000);
-    check('a hidden follower still asks nothing, and still gets the answers', [fw.report().sent - f1.sent, fw.report().got.length > f1.got.length], [0, true]);
+    await paced(3000);
+    // what it asked, and of that what it asked as the leader (a lease it took), and whether answers came
+    check('a hidden follower still asks nothing, and still gets the answers', [fw.report().sent - f1.sent, fw.report().led - f1.led, fw.report().got.length > f1.got.length], [0, 0, true]);
     fw.setHidden(false);
     lw.setHidden(true);
-    await sleep(2000);
+    await paced(2000);
     const l2 = lw.report(), f2 = fw.report();
-    await sleep(4000);
+    await paced(4000);
     check('once the leader hides the shown tab leads: it asks, and the hidden one stops asking and gets its answers',
       [fw.report().sent > f2.sent, lw.report().sent - l2.sent, lately(lw.report(), l2).length > 2 && lately(lw.report(), l2).every(t => t === fw.report().tab)], [true, 0, true]);
     // a read that is no shared poll is the tab's own: a shown follower sends it at once, and a hidden
@@ -228,7 +247,7 @@
     check('a shown follower\'s own background read (not a shared poll) goes at once, not waiting on the leader', [!!fr, fr && fr.at - f0 < 200], [true, true]);
     if (fr) fw.NET.answer(fr);
     const own = lw.fetch(url).then(r => r.json());
-    await sleep(1500);
+    await paced(1500);
     const held = lw.NET.sent.filter(r => r.url === url).length;
     lw.setHidden(false);
     await waitFor(() => lw.NET.sent.some(r => r.url === url), 2000);

@@ -9,6 +9,12 @@
 #rpAgent .af-state[data-st="work"] { color: var(--work); }
 #rpAgent .af-state[data-st="fail"] { color: var(--fail); }
 #rpAgent .af-switch { display: inline-flex; gap: 2px; }
+/* a narrow pane (a bottom pane beside the left one in a narrow window): the head keeps to its room,
+   the title giving way to its icon and the switch scrolling across, as the terminal's tabs do */
+#rpAgent .af-head { min-width: 0; container: afhead / inline-size; }
+#rpAgent .af-title { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+#rpAgent .af-switch { flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+@container afhead (max-width: 300px) { #rpAgent .af-title > b, #rpAgent .af-title > .af-state { display: none; } }
 #rpAgent .af-tab { height: var(--h-ctl, 24px); padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--g-9e); font-size: var(--fs-xs, 11.5px); cursor: pointer; white-space: nowrap; }
 #rpAgent .af-tab[aria-selected="true"] { background: var(--g-2e); color: var(--g-ff); }
 #rpAgent .af-tab:disabled { opacity: .45; cursor: default; }

@@ -1,0 +1,164 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Workbench: Add PRs in the background, in a browser</title>
+<!-- The browser tests of Add PRs… in the background (reviewboard.js submitAdd, askspace's
+     reviewadd.go): reviewboard.html's page and stubs, the adds answered by reviewaddstub.js (ADDSRV),
+     which holds each of their steps until a case answers it. The page is a tab of Workbench; a tab
+     opened after it, or in its stead (a reload), is the same page in an iframe (?tab), whose fetch
+     and store are the top page's: the server's adds and the browser's localStorage live on when a tab
+     goes. reviewaddcases.js writes its findings as JSON into #out. -->
+<link rel="stylesheet" href="../../web/app.css">
+<link rel="stylesheet" href="../../web/shell.css">
+<link rel="stylesheet" href="../../web/dashboard.css">
+<link rel="stylesheet" href="../../web/reviewboard.css">
+<link rel="stylesheet" href="../../web/modal.css">
+<link rel="stylesheet" href="../../web/pane.css">
+<style>
+  #host { width: 1400px; height: 760px; display: flex; flex-direction: column; }
+  #host > #dash { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head><body>
+<div id="host"><div id="dash" class="hidden"></div></div>
+<div id="menu" class="hidden"></div><div id="toast" class="hidden"></div><div id="modalBack" class="modal-back hidden"></div>
+<pre id="out">pending</pre>
+<script>
+'use strict';
+// ERRORS are the page's uncaught errors, which reviewboardcases.js reports as a failure
+window.ERRORS = [];
+addEventListener('error', e => ERRORS.push(String(e.error && e.error.stack || e.message)));
+addEventListener('unhandledrejection', e => ERRORS.push(String(e.reason && e.reason.stack || e.reason)));
+window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+window.cancelAnimationFrame = id => clearTimeout(id);
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+// Stubs of what app.js gives the scripts.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// the store is the browser's: every tab's (iframe's) the top page's
+const mem = window.top === window ? (window.ADD_MEM = new Map()) : window.top.ADD_MEM;
+const store = { get(k, d) { return mem.has(k) ? mem.get(k) : d; }, set(k, v) { mem.set(k, JSON.parse(JSON.stringify(v))); } };
+const S = { projects: [] };
+window.TOASTS = [];
+function toast(m) { TOASTS.push(m); }
+// a toast with an action (app.js's toastAction): its words in TOASTS, its action in TOAST_ACTS
+window.TOAST_ACTS = [];
+function toastAction(m, label, run) { TOASTS.push(m); TOAST_ACTS.push({ label, run }); }
+function showMenu() {}
+function hideMenu() {}
+const ownsKeys = el => !!(el && el.closest && el.closest('[data-own-keys]'));
+const inRightPanel = () => false;
+function read(rel) {
+  const x = new XMLHttpRequest();
+  x.open('GET', new URL(rel, location.href).href, false);
+  x.send();
+  return x.responseText;
+}
+const ago = min => new Date(Date.now() - min * 60000).toISOString();
+const REVIEW_SPACE = '/home/you/code/spaces/review-abc-14';
+window.LIST = { ...JSON.parse(read('../../testdata/reviews/list.json')), merged: [{
+  url: 'https://github.com/acme/web/pull/30', repo: 'acme/web', number: 30, title: 'PROJ-200: Cache the totals', author: 'erin', created: ago(9000), updated: ago(1440),
+  additions: 14, deletions: 2, files: 2, key: 'PROJ-200', ticket: { summary: 'Cache the totals' }, team: { id: 'team-red', name: 'Team Red' }, mine: false, section: 'merged', merged: ago(1440),
+}] };
+window.MARKS = window.top === window ? [{ kind: 'review', key: 'ABC-14', path: REVIEW_SPACE, prs: [{ url: 'https://github.com/acme/api/pull/180' }], trees: [] }] : window.top.MARKS;
+Object.assign(window, { ADD_READS: 0, READS: 0, FRESH: 0, SPACE_READS: 0, POSTS: [], OPENED: [], MARKED: [], FOLLOWED: [], RUNS: [], MENUS: [], COPIES: [], EXTRA: [], EXTRA_ASKS: [], REVIEW_DIALOGS: [], STARTED: [],
+  SLACK: { read: [503, { error: 'no answer set' }], react: [503, { error: 'no answer set' }], held: null }, EXTRA_HELD: null, EXTRA_DOWN: '', CLEANUP: { preview: {}, run: {} }, CLOSED: [] });
+// others' reviews: api#175 approved by carol and changes asked by dave; api#180 approved on GitHub, a row
+// from before the reviews were listed; worker#9 approved by you alone, none listed
+Object.assign(LIST.prs.find(p => p.number === 175), { reviews: [{ login: 'carol', state: 'APPROVED', at: ago(600) }, { login: 'dave', state: 'CHANGES_REQUESTED', at: ago(300) }] });
+Object.assign(LIST.prs.find(p => p.number === 180), { decision: 'APPROVED' });
+Object.assign(LIST.prs.find(p => p.number === 9), { decision: 'APPROVED', reviews: [] });
+window.DASHBOARD = { generatedAt: ago(0), refreshEvery: 0, epics: [], tickets: [], sessions: [], todo: { ok: true, checked: ago(2), issues: [] } };
+// HELD, while an array, holds each GET /api/prs/reviews in it until a case answers it: ok() with LIST,
+// fail(text) as the server's error says it
+window.HELD = null;
+const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+// GET /api/prs/reviews answers under an ETag naming LIST, api.SAME (304) to a read naming that tag
+// (opts.tagged), as app.js's api does; TAGGED lists the tags the reads named
+async function api(path, params = {}, opts = {}) {
+  if (path === 'dashboard') return JSON.parse(JSON.stringify(DASHBOARD));
+  if (path === 'prs/reviews') {
+    READS++;
+    if (params.fresh) FRESH++;
+    if (HELD) await new Promise((ok, no) => HELD.push({ ok, fail: text => no(new Error(text)) }));
+    const text = JSON.stringify(LIST);
+    if (opts.tagged) {
+      let sum = 0;
+      for (let i = 0; i < text.length; i++) sum = (sum * 31 + text.charCodeAt(i)) >>> 0;
+      const tag = `"${sum.toString(16)}"`;
+      TAGGED.push(opts.tagged.tag);
+      if (opts.tagged.tag === tag) return api.SAME;
+      opts.tagged.tag = tag;
+    }
+    return JSON.parse(text);
+  }
+  if (path === 'prs/reviews/extra') {
+    EXTRA_ASKS.push({ keys: String(params.keys || '').split(',').filter(Boolean), urls: String(params.urls || '').split(',').filter(Boolean) });
+    if (EXTRA_HELD) await new Promise(ok => EXTRA_HELD.push(ok));
+    if (EXTRA_DOWN) throw new Error(EXTRA_DOWN);
+    return JSON.parse(JSON.stringify({ prs: EXTRA, error: '' }));
+  }
+  throw new Error('no route ' + path);
+}
+api.SAME = Object.freeze({ same: true });
+window.TAGGED = [];
+window.fetch = async (url, opts = {}) => {
+  const path = String(url);
+  if (path.startsWith('/api/reviews/adds')) { if (opts.method) POSTS.push({ path, body: JSON.parse(opts.body || '{}') }); else ADD_READS++; return window.top.ADDSRV.handle(path, opts); }
+  if (path === '/api/askspaces' && !opts.method) { SPACE_READS++; if (window.top.SPACES_GATE) await window.top.SPACES_GATE; return json(MARKS); }
+  if (!opts.method) return json({}); // what else the scripts read (dashutil's translit.json)
+  const body = JSON.parse(opts.body || '{}');
+  POSTS.push({ path, body });
+  if (path === '/api/askspaces/cleanup') {
+    const lines = body.paths.map(p => ({ path: p, ...(CLEANUP[body.dryRun ? 'preview' : 'run'][p] || { ok: false, reason: 'no answer set' }) }));
+    return new Response(lines.map(l => JSON.stringify(l)).join('\n') + '\n', { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } });
+  }
+  if (path === '/api/reviews/slack' && SLACK.held) await new Promise(ok => SLACK.held.push(ok));
+  if (path === '/api/reviews/slack' || path === '/api/reviews/slack/react') { const [status, v] = path.endsWith('/react') ? SLACK.react : SLACK.read; return json(v, status); }
+  return json({ kind: body.kind, key: body.key, path: '/home/you/code/spaces/review-' + String(body.key || 'x').toLowerCase(), project: '', new: true, results: [], prs: (body.urls || []).map(url => ({ url })) });
+};
+window.CB = {
+  emit(n, d) { document.dispatchEvent(new CustomEvent('cb:' + n, { detail: d })); },
+  on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
+  chords: [], help: [],
+  ws: { showDashboard: () => { window.DASH_SHOWN = (window.DASH_SHOWN || 0) + 1; }, open: p => OPENED.push(p), close: p => CLOSED.push(p), markAsk: (p, m) => MARKED.push([p, m.kind]), isAsk: () => false, askSpace: () => null, active: () => null },
+  askSpace: { follow: async a => { FOLLOWED.push(a.path); }, runReviewer: async p => { RUNS.push(p); return 'review-run'; }, openReview: r => { REVIEW_DIALOGS.push(r); },
+    startReview: async r => { STARTED.push(r); return { path: `/rs/${r.key}` }; } },
+  menu: { openAt: (anchor, items) => MENUS.push(items) },
+  actions: { copyText: async (text, what) => { COPIES.push([text, what]); } },
+};
+</script>
+<!-- The profile the scripts read (web/profile.js): the example's, GitHub on -->
+<script src="../../web/profile.js"></script>
+<script>
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+<script src="../../web/wbutil.js"></script>
+<script src="../../web/motionutil.js"></script>
+<script src="../../web/motion.js"></script>
+<script src="../../web/connutil.js"></script>
+<script src="../../web/paneutil.js"></script>
+<script src="../../web/load.js"></script>
+<script src="../../web/pane.js"></script>
+<script src="../../web/dashutil.js"></script>
+<script src="../../web/reviewutil.js"></script>
+<script src="../../web/steputil.js"></script>
+<!-- the one state word every surface says (wsjumputil.stateWord, N-15), as the app loads it -->
+<script src="../../web/chiputil.js"></script>
+<script src="../../web/wsjumputil.js"></script>
+<script src="../../web/icons.js"></script>
+<script src="../../web/modalutil.js"></script>
+<script src="../../web/modal.js"></script>
+<script src="modalanatomy.js"></script>
+<script src="../../web/dashboard.js"></script>
+<script src="../../web/reviewsutil.js"></script>
+<script src="../../web/reviewboardutil.js"></script>
+<script src="../../web/reviewboard.js"></script>
+<script src="upon.js"></script>
+<script>
+// the top page runs the cases with the adds' server; a tab (?tab) shows the review board, as a page
+// opened on it does
+if (window.top === window) document.write('<script src="reviewaddstub.js"><\/script><script src="reviewaddcases.js"><\/script>');
+else { CB.dash.show(); CB.dash.setView('board'); CB.dash.setBoardMode('review'); }
+</script>
+</body></html>

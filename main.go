@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/activity"
 	_ "github.com/svadlamudi/workbench/internal/agent"
 	"github.com/svadlamudi/workbench/internal/agentrun"
 	_ "github.com/svadlamudi/workbench/internal/asks"
@@ -71,6 +73,7 @@ func main() {
 	cfg.SettleTmuxSocket(terminal.TmuxServerAnswers)
 	serverpkg.ProbeTools(cfg, cfg.CLIEnvironment(os.Getenv), serverpkg.ProbeWait)
 	goroot, modcache := goEnv()
+	activity.File = filepath.Join(configpkg.DataDir(), "activity.json")
 	s := &serverpkg.Server{Cfg: cfg, Projects: map[string]*serverpkg.Project{}, ReadRoots: []string{goroot, modcache}}
 	for _, p := range cfg.Projects {
 		s.Projects[p.ID] = serverpkg.NewProject(p, s)

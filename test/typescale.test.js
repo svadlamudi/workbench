@@ -15,6 +15,9 @@ const WEB = path.join(__dirname, '..', 'web');
 // its whole selector.
 const FIXED = [
   ['app.css', '.pbadge', 'a letter in a fixed 18px project badge'],
+  ['app.css', '.nb .dg', 'the second inside the fixed 20px countdown ring of a hold'],
+  ['app.css', '.nb .mk', 'a mark glyph in the fixed 20px box the ring takes on a pill'],
+  ['app.css', '.nb .mk.fail i', 'the cross in the fixed 13px red square of a failure'],
   ['app.css', '.mi .pbadge', 'a letter in a fixed 16px project badge'],
   ['artifacts.css', '.af-dot', 'a digit in a fixed 14px comment pin over a capture'],
   ['artifacts.css', '.af-fig.small .af-tag', 'a tag laid over a fixed-size thumbnail'],

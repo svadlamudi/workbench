@@ -408,3 +408,75 @@ test('r21 A2: under its head a row says the passage only; code keeps file:line, 
   for (const [c, short] of keyed) assert.strictEqual(u.shortPlace(c, { key: 'PROJ-12' }), short);
   assert.deepStrictEqual(cases.map(([c]) => u.sectionOf(c).name), ['QA 17 report', 'QA 17 report', 'Plan', 'Code', 'Media']);
 });
+
+test('sendOf: Send round\'s round and counts from the review once read, else from the ticket\'s summary, the same either way (Z4-22)', () => {
+  const c = (status, round, out = false) => ({ id: `${status}${round}${Math.random()}`, file: 'api/store.go', side: 'new', start: 7, end: 7, body: 'x', status, round, ...(out ? { out: true } : {}) });
+  const times = (n, f) => Array.from({ length: n }, f);
+  // each row's summary is what the server counts of the same comments (internal/review sending_test.go's rows)
+  const cases = [
+    ['drafts go', [c('draft', 0), c('draft', 0)], { round: 2, going: 2, in: 2 }, { n: 2, all: 2, again: 0, out: 0, in: 2 }],
+    ['a draft left out stays', [c('draft', 0), c('draft', 0, true)], { round: 1, going: 1, in: 1, out: 1 }, { n: 1, all: 1, again: 0, out: 1, in: 1 }],
+    ['open comments of a round sent go again', [c('draft', 0), c('submitted', 1), c('submitted', 1)], { round: 2, going: 3, in: 1 }, { n: 2, all: 3, again: 2, out: 0, in: 1 }],
+    ['the demo\'s PROJ-12', [...times(7, () => c('draft', 0)), ...times(3, () => c('outdated', 1)), ...times(5, () => c('submitted', 1))], { round: 2, going: 12, in: 7 }, { n: 2, all: 12, again: 5, out: 0, in: 7 }],
+  ];
+  for (const [name, comments, summary, want] of cases) {
+    const state = { round: summary.round, comments, rounds: [{ n: summary.round - 1, verdict: 'changes', delivered: 'x' }] };
+    assert.deepStrictEqual(u.sendOf(state, summary), want, `${name}: the review read`);
+    assert.deepStrictEqual(u.sendOf(null, summary), want, `${name}: the summary before it is read`);
+  }
+  assert.strictEqual(u.sendOf(null, null), null, 'neither: no Send round');
+});
+
+// ---- the PR reviewers' threads on GitHub beside the review's own (prs-back)
+
+const pu = require('../web/prsutil.js');
+const PR = 'https://github.com/acme/api/pull/41';
+const FEEDBACK = { prs: [{ url: PR, items: [
+  { id: 'T1', kind: 'thread', url: PR + '#discussion_r1', author: 'dana', at: '2026-12-01T10:00:00Z', body: 'Close the file here', resolved: false, rel: 'api/export.go', path: 'export.go', line: 14, startLine: 12, side: 'new', replies: [{ author: 'jo', mine: true, at: '2026-12-01T11:00:00Z', body: 'Will do' }] },
+  { id: 'T2', kind: 'thread', url: PR + '#discussion_r2', author: 'sam', at: '2026-12-01T10:05:00Z', body: 'Name it rows', resolved: true, rel: 'api/export.go', line: 30 },
+  { id: 'T3', kind: 'thread', url: PR + '#discussion_r3', author: 'dana', at: '2026-12-01T10:06:00Z', body: 'Stream it', resolved: false, rel: 'api/csv.go', line: 5 },
+  { id: 'R1', kind: 'review', url: PR + '#pullrequestreview-1', author: 'dana', at: '2026-12-01T10:07:00Z', body: 'A few things', state: 'CHANGES_REQUESTED', resolved: false },
+  { id: 'M1', kind: 'thread', author: 'jo', mine: true, at: '2026-12-01T10:08:00Z', body: 'mine', rel: 'api/export.go', line: 3 },
+  { id: 'B1', kind: 'comment', author: 'ci-bot', bot: true, at: '2026-12-01T10:09:00Z', body: 'Coverage 80%' },
+] }] };
+const OPTS = { refOf: pu.refOf, draftBody: pu.draftBody };
+
+test('the reviewers\' threads on GitHub are rows of the pane, in the round that sent them', () => {
+  const t3 = FEEDBACK.prs[0].items[2];
+  const st = { round: 3, comments: [draft('ours', { status: 'submitted', round: 1 }), draft('copy', { body: pu.draftBody(t3, 'api#41'), status: 'submitted', round: 2, file: 'api/csv.go', start: 5 })],
+    rounds: [{ n: 1, comments: ['ours'] }, { n: 2, comments: ['copy'], prFeedback: ['T1'] }] };
+  const gh = u.ghComments(FEEDBACK, st, OPTS);
+  assert.deepStrictEqual(gh.map(c => [c.id, c.status, c.round, c.file, c.start, c.end, c.gh.author]), [
+    ['gh:T1', 'open', 2, 'api/export.go', 12, 14, 'dana'], ['gh:T2', 'resolved', 0, 'api/export.go', 30, 30, 'sam'], ['gh:T3', 'open', 2, 'api/csv.go', 5, 5, 'dana'], ['gh:R1', 'open', 0, '', 0, 0, 'dana']],
+  'mine and a bot\'s not sent are left out; T1 a round of PR feedback sent, T3 by the draft Include in round made of it');
+  assert.deepStrictEqual([gh[0].gh.ref, gh[0].gh.url, gh[0].gh.replies.length, u.placeOf(gh[3]), u.whoOf(gh[0]), u.linkOf(gh[1])], ['api#41', PR + '#discussion_r1', 1, 'api#41', 'gh:dana', PR + '#discussion_r2']);
+  const m = u.tabsModel(st, { github: gh });
+  const folds = tab => m.folds[tab].map(f => [f.label, f.items.map(c => c.id)]);
+  assert.deepStrictEqual(folds('open'), [['On GitHub', ['gh:R1']], ['Round 2', ['copy', 'gh:T3', 'gh:T1']], ['Round 1', ['ours']]], 'open: those no round sent at the top, the rest in their round');
+  assert.deepStrictEqual(folds('resolved'), [['On GitHub', ['gh:T2']]]);
+  assert.deepStrictEqual(m.sources.map(x => [x.id, x.count, x.on]), [['all', 6, true], ['ours', 2, false], ['github', 4, false]]);
+  assert.deepStrictEqual(u.tabsModel(st, { github: gh, source: 'github' }).folds.open.map(f => [f.label, f.items.map(c => c.id)]), [['On GitHub', ['gh:R1']], ['Round 2', ['gh:T3', 'gh:T1']]], 'GitHub alone');
+  assert.deepStrictEqual(u.tabsModel(st, { github: gh, source: 'ours' }).folds.open.map(f => f.items.map(c => c.id)), [['copy'], ['ours']], 'ours alone');
+  assert.deepStrictEqual(u.tabsModel(st, {}).sources, [], 'no threads read: no filter');
+  assert.deepStrictEqual([m.life(gh[0]), m.life(gh[1]).tab], [{ tab: 'open', st: 'open', word: '', tone: '' }, 'resolved']);
+});
+
+test('a thread included in the next round says so until the round goes', () => {
+  const t3 = FEEDBACK.prs[0].items[2];
+  const st = { round: 1, comments: [draft('copy', { body: pu.draftBody(t3, 'api#41') })], rounds: [] };
+  const c = u.ghComments(FEEDBACK, st, OPTS).find(x => x.id === 'gh:T3');
+  assert.deepStrictEqual([c.round, c.gh.drafted, u.ghLife(c).word], [0, true, 'in next round']);
+  const bot = u.ghComments(FEEDBACK, { comments: [], rounds: [{ n: 1, prFeedback: ['B1'] }] }, OPTS).find(x => x.id === 'gh:B1');
+  assert.strictEqual(bot.round, 1, 'a bot\'s report a round sent shows in it');
+});
+
+test('a GitHub thread\'s actions are the Feedback tab\'s: Reply on GitHub, Resolve or Unresolve, Open on GitHub', () => {
+  const gh = u.ghComments(FEEDBACK, { comments: [], rounds: [] }, OPTS), [open, resolved, , review] = gh;
+  const ids = (c, f = u.rowActs) => f(c, u.ghLife(c)).map(x => (x === '-' ? '-' : `${x.id}:${x.label}`));
+  assert.deepStrictEqual(ids(open), ['reply:Reply on GitHub', 'resolve:Resolve', 'github:Open on GitHub']);
+  assert.deepStrictEqual(ids(resolved), ['reply:Reply on GitHub', 'reopen:Unresolve', 'github:Open on GitHub']);
+  assert.deepStrictEqual(ids(review), ['reply:Reply on GitHub', 'github:Open on GitHub'], 'a review summary has no thread to resolve');
+  assert.deepStrictEqual(ids(open, u.rowMenu), ['show:Show in editor', 'reply:Reply on GitHub', 'resolve:Resolve', 'github:Open on GitHub', '-', 'copy:Copy link']);
+  assert.deepStrictEqual(['r', 'x', 'o', 'e', ' ', 'backspace'].map(k => u.keyAct(k, open, u.ghLife(open))), ['reply', 'resolve', 'show', '', '', ''], 'no edit, leave out or discard: it is the reviewer\'s');
+  assert.deepStrictEqual(u.keyAct('x', resolved, u.ghLife(resolved)), '', 'X resolves only what is open');
+});

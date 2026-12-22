@@ -127,23 +127,23 @@
       const undoBefore = [undoSubmits(), draftsNow()], undoHold = CB.changes.sendHold.ms;
       CB.changes.sendHold.ms = 60000;
       const undoSending = CB.changes.sendRound(SPACE);
-      await until(() => !!q('#toast .toast-act') && !q('#toast').classList.contains('hidden'), 3000);
-      check('clicking the chip\'s send shows one toast with Undo, and sends nothing yet', [words(q('#toast span')), words(q('#toast .toast-act')), undoSubmits() - undoBefore[0]], ['Sending round 2 to ACME-12\'s agent…', 'Undo', 0]);
+      await until(() => !!q('#toast [data-nb="ta"]') && !q('#toast').classList.contains('hidden'), 3000);
+      check('clicking the chip\'s send shows one toast with Undo, and sends nothing yet', [words(q('#toast .nb-t')), words(q('#toast [data-nb="ta"]')), undoSubmits() - undoBefore[0]], ['Sending round 2 to ACME-12\'s agent…', 'Undo', 0]);
       check('a second click while it is held is the same send', CB.changes.sendRound(SPACE) === undoSending, true);
       const heldStep = () => { const st = CB.inventory.stepFor({ ...CB.inventory.get(SPACE), agentWorking: false, state: 'idle', crew: {} }, CB.shell.primary.candidatesFor(CB.inventory.get(SPACE))); return [st.word, st.next, st.primary || '']; };
       check('held for Undo: every surface already reads sending, and the header offers no send', [CB.reviews.sending(SPACE), heldStep()], [{ round: 2 }, ['Working', 'Sending round 2', '']]);
       for (let i = 0; i < 5; i++) await CB.dash.refresh();
       check('held for Undo: five board reads leave the click\'s mark', [CB.reviews.sending(SPACE), heldStep()], [{ round: 2 }, ['Working', 'Sending round 2', '']]);
-      q('#toast .toast-act').click();
-      check('Undo leaves the drafts as drafts and nothing is sent', [await undoSending, undoSubmits() - undoBefore[0], draftsNow() === undoBefore[1], words(q('#toast')), CB.reviews.sending(SPACE)], [null, 0, true, 'Round 2 not sent: its comments are drafts again', null]);
+      q('#toast [data-nb="ta"]').click();
+      check('Undo leaves the drafts as drafts and nothing is sent', [await undoSending, undoSubmits() - undoBefore[0], draftsNow() === undoBefore[1], words(qa('#toast > .nb:not(.mo-ghost) .nb-t').at(-1)), CB.reviews.sending(SPACE)], [null, 0, true, 'Round 2 not sent: its comments are drafts again', null]);
 
       // Z7-22: with the Terminals pane's note in sight, its Undo is the one: no toast says it twice
       const startingWas = CB.term.starting, notes = [];
       CB.term.starting = (path, text, opts) => { notes.push([path, text]); if (text) notes.undo = opts && opts.undo; return !!text; };
-      const toastWas = q('#toast span') ? words(q('#toast span')) : '';
+      const toastWas = q('#toast .nb-t') ? words(q('#toast .nb-t')) : '';
       const inPane = CB.changes.sendRound(SPACE);
       await sleep(100);
-      check('Z7-22: the pane says Sending round 2… and the toast stays silent', [notes[0], q('#toast span') ? words(q('#toast span')) : '', !!q('#toast:not(.hidden) .toast-act')], [[SPACE, 'Sending round 2…'], toastWas, false]);
+      check('Z7-22: the pane says Sending round 2… and the toast stays silent', [notes[0], q('#toast .nb-t') ? words(q('#toast .nb-t')) : '', !!q('#toast:not(.hidden) [data-nb="ta"]')], [[SPACE, 'Sending round 2…'], toastWas, false]);
       notes.undo();
       check('Z7-22: the pane\'s Undo sends nothing', [await inPane, undoSubmits() - undoBefore[0]], [null, 0]);
       CB.term.starting = startingWas;
@@ -301,8 +301,8 @@
       row(fresh).querySelector('.tp-cr').focus();
       key('Backspace');
       await until(() => tabs()[0][0] === 'Drafts5');
-      check('⌫ discards the draft with no question, the toast offering Undo', [posted('POST /api/reviews/comments/delete').slice(-1)[0], !!q('.modal'), words(q('#toast .toast-act'))], [{ workspace: SPACE, id: fresh }, false, 'Undo']);
-      q('#toast .toast-act').click();
+      check('⌫ discards the draft with no question, the toast offering Undo', [posted('POST /api/reviews/comments/delete').slice(-1)[0], !!q('.modal'), words(q('#toast [data-nb="ta"]'))], [{ workspace: SPACE, id: fresh }, false, 'Undo']);
+      q('#toast [data-nb="ta"]').click();
       await until(() => tabs()[0][0] === 'Drafts6');
       check('Undo writes it again', tabs()[0][0], 'Drafts6');
 

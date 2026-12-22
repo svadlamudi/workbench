@@ -7,7 +7,9 @@
 // must keep its box (left, top, width, height), hold its spinner inside it and in ink, let nothing of its words or
 // its key overflow (scrollWidth past clientWidth, or its contents past its edges) and stay inside its
 // dialog's footer, its dialog and the nearest box that clips it, where it was inside them at rest; once
-// the work is over it must be as it was. One its page draws anew meanwhile is left. It answers what
+// the work is over it must be as it was. At rest no button holds a spinner but one that says it
+// spins (data-spins, the helper button's, bg-hold-approve), whose spinners are drawn in ink and are
+// as many once the work is over. One its page draws anew meanwhile is left. It answers what
 // fell short, a line each, and the buttons' names; BUSYGUARD.rest(root) answers the buttons that
 // already lie outside their footer, dialog or the box that clips them, of those in view.
 (() => {
@@ -45,7 +47,20 @@
     const c = range.getBoundingClientRect();
     return { scroll: b.scrollWidth > b.clientWidth ? `${b.scrollWidth} > ${b.clientWidth}` : '', left: c.width && c.left < r.l - 0.5 ? r.l - c.left : 0, right: c.width && c.right > r.r + 0.5 ? c.right - r.r : 0 };
   }
-  const atRest = b => ({ box: boxOf(b), spill: spill(b), inside: holders(b).filter(([, h]) => within(boxOf(b), boxOf(h))) });
+  const atRest = b => ({ box: boxOf(b), spill: spill(b), inside: holders(b).filter(([, h]) => within(boxOf(b), boxOf(h))), spins: b.querySelectorAll('.ld-spin').length });
+  // inInk says a spinner is drawn: shown, not see-through (its own opacity or a box it lies in), and
+  // its colour not transparent
+  const inInk = sp => sp.getClientRects().length > 0 && sp.getBoundingClientRect().width > 0
+    && (!sp.checkVisibility || sp.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+    && !/rgba\(.*,\s*0\)$|transparent/.test(getComputedStyle(sp).color);
+  // idle is what a button shows at rest that it must not: a spinner it does not say it spins with
+  // (data-spins), or one of a button that says so not drawn in ink
+  function idle(b, was, out) {
+    const name = `at rest: ${named(b)}`;
+    if (!b.hasAttribute('data-spins')) { if (was.spins) out.push(`${name}: a spinner at rest`); return; }
+    if (!was.spins) out.push(`${name}: it says it spins (data-spins), but holds no spinner`);
+    if ([...b.querySelectorAll('.ld-spin')].some(sp => !inInk(sp))) out.push(`${name}: its resting spinner is drawn in no ink (hidden, see-through or transparent)`);
+  }
 
   function busyNow(b, was, how, out) {
     const now = boxOf(b), name = `${how}: ${named(b)}`;
@@ -61,11 +76,12 @@
   function restNow(b, was, how, out) {
     const now = boxOf(b), name = `${how}, then over: ${named(b)}`;
     if (!['l', 't', 'w', 'h'].every(k => near(now[k], was.box[k]))) out.push(`${name}: its box is ${fmt(now)}, not ${fmt(was.box)} as before`);
-    if (b.querySelector('.ld-spin') || b.classList.contains('is-busy') || b.getAttribute('aria-busy') || b.disabled) out.push(`${name}: it is not as it was (spinner, is-busy, aria-busy or off left)`);
+    if (b.querySelectorAll('.ld-spin').length !== was.spins || b.classList.contains('is-busy') || b.getAttribute('aria-busy') || b.disabled) out.push(`${name}: it is not as it was (spinner, is-busy, aria-busy or off left)`);
   }
 
   async function check(root) {
     const out = [], bs = candidates(root), was = new Map(bs.map(b => [b, atRest(b)]));
+    for (const b of bs) idle(b, was.get(b), out);
     for (const how of ['busy at once', 'busy and turned off by its page']) {
       const free = [], off = [];
       for (const b of bs) {

@@ -12,7 +12,7 @@ import (
 // framing, the Host check also covers the login page and form, and CrossOriginProtection runs
 // before auth so it also covers POST /login.
 func (s *Server) Handler(mux *http.ServeMux) http.Handler {
-	return noFraming(s.hostGuard(http.NewCrossOriginProtection().Handler(s.Auth(writes.SampleGuard(s.SampleNames, mux)))))
+	return noFraming(s.hostGuard(http.NewCrossOriginProtection().Handler(s.Auth(stampAnswers(s, AnswerHeaders, writes.SampleGuard(s.SampleNames, mux))))))
 }
 
 // noFraming forbids other pages to frame Workbench's. The session cookie goes along with requests

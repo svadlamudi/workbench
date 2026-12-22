@@ -162,9 +162,9 @@
       const posted = lastPost('/api/reviews/github');
       check('Submit posts the drafts left and a review per PR, as the dialog shows', posted && [posted.ids, posted.reviews],
         [['d3'], [{ url: WEB, event: 'comment', body: 'Copy reads well.' }]]);
-      const toasts = qa('#toast .toast-item').filter(x => x.querySelector('.toast-act'));
+      const toasts = qa('#toast > .nb:not(.mo-ghost)').filter(x => x.querySelector('[data-nb="ta"]'));
       check('once all went it closes, a toast per PR with View on GitHub; the pane and the editor stay put',
-        [!!dlg(), toasts.map(x => [words(x.querySelector('.toast-w')), words(x.querySelector('.toast-act'))]).filter(x => x[0]), CB.panes.active('right'), CB.panes.maximized('right')],
+        [!!dlg(), toasts.map(x => [words(x.querySelector('.nb-t')), words(x.querySelector('[data-nb="ta"]'))]).filter(x => x[0]), CB.panes.active('right'), CB.panes.maximized('right')],
         [false, [['Reviewed acme/web#44: 1 comment inline', 'View on GitHub']], ...paneWas]);
       for (const c of REVIEW.comments) if (c.status !== 'resolved') { c.status = 'resolved'; c.github = c.file.startsWith('web') ? WEB : API; }
 

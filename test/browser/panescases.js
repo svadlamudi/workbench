@@ -113,8 +113,8 @@
       drag('#splitBot', 0, -60);
       const dragged = [panes().sideW, panes().bottomH];
       CB.palette.commands().find(c => c.id === 'dock.sizes').run({});
-      check('Reset pane sizes gives the defaults back and says so, with Undo', [panes().sideW, panes().bottomH, $1('#toast span').textContent, $1('#toast .toast-act').textContent], [340, 280, 'Pane sizes reset', 'Undo']);
-      $1('#toast .toast-act').click();
+      check('Reset pane sizes gives the defaults back and says so, with Undo', [panes().sideW, panes().bottomH, $1('#toast .nb-t').textContent, $1('#toast [data-nb="ta"]').textContent], [340, 280, 'Pane sizes reset', 'Undo']);
+      $1('#toast [data-nb="ta"]').click();
       check('Undo puts back the sizes it had', [panes().sideW, panes().bottomH], dragged);
       CB.rp.slots.resetSizes();
       CB.panes.show('walkthrough');

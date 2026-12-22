@@ -1,7 +1,9 @@
 'use strict';
 // commentsutil.js: pure helpers of the Comments pane (comments.js): a review's drafts triaged into
 // Needs you / Straightforward / FYI, their counts and the footer's words, the keys' order, a Slack
-// copy, and the round controls' words. No DOM, so the node tests load it; the browser sees it as the
+// copy, and the round controls' words; and the PR reviewers' threads on GitHub as rows of the pane
+// beside the review's own (ghComments), in the round that sent them, with the All | Ours | GitHub
+// filter (SOURCES). No DOM, so the node tests load it; the browser sees it as the
 // global commentsutil.
 
 const commentsutil = (() => {
@@ -43,9 +45,11 @@ const commentsutil = (() => {
 
   const base = p => String(p || '').slice(String(p || '').lastIndexOf('/') + 1);
 
-  // placeOf is where a draft is, short: "store.go:7", "plan § Approach", "approved.png".
+  // placeOf is where a draft is, short: "store.go:7", "plan § Approach", "approved.png"; a GitHub
+  // review or conversation comment, on no line, its PR ("api#41").
   function placeOf(c) {
     if (!c) return '';
+    if (c.gh && !c.file) return c.gh.ref;
     if (c.kind === 'media') return base(c.media && c.media.name);
     if (c.kind === 'doc') {
       const d = c.doc || {}, heading = d.heading || '';
@@ -194,6 +198,7 @@ const commentsutil = (() => {
   // open it says "answered" (the answer sits under it, and the next move is yours), declined it is skipped, moved off its lines it is outdated, on GitHub it waits
   // on the author.
   function lifeOf(c, { reviewer = false, queued = [], live = 0 } = {}) {
+    if (c && c.gh) return ghLife(c);
     if (pending(c)) return { tab: 'drafts', st: isOutdatedDraft(c) ? 'old' : 'draft', word: isOutdatedDraft(c) ? 'outdated' : '', tone: '' };
     const r = (c && c.resolution) || {};
     if (c.status === 'resolved') return { tab: 'resolved', st: r.declined ? 'skip' : 'ok', word: r.declined ? (reviewer ? 'declined' : 'skipped') : reviewer || c.github ? 'resolved' : 'fixed', tone: '' };
@@ -205,16 +210,63 @@ const commentsutil = (() => {
     return { tab: 'open', st: 'open', word: '', tone: '' };
   }
 
-  // whoOf is whose a comment is, for its avatar: the bot for an agent's, none for yours.
-  const whoOf = c => (c && c.author ? 'bot' : '');
+  // whoOf is whose a comment is, for its avatar: the GitHub mark and its reviewer for a thread on
+  // GitHub (paneutil.avatar's gh:), the bot for an agent's, none for yours.
+  const whoOf = c => (c && c.gh ? `gh:${c.gh.author}` : c && c.author ? 'bot' : '');
+
+  // ---- the reviewers' threads on GitHub (GET /api/prs/feedback, the PRs pane's read: CB.prFeedback)
+
+  // SOURCES are the list's filter: All, Ours (the review's comments), GitHub (the reviewers' threads).
+  const SOURCES = [{ id: 'all', label: 'All' }, { id: 'ours', label: 'Ours' }, { id: 'github', label: 'GitHub' }];
+  const GH_ID = 'gh:';
+  const ghIdOf = id => (String(id || '').startsWith(GH_ID) ? String(id).slice(GH_ID.length) : '');
+  // ghComments are a workspace's PR feedback as rows of the pane: each thread, review summary and
+  // conversation comment of someone else on its PRs (a bot's only once a round sent it), {id: "gh:"
+  // and GitHub's id, gh: {id, kind, url (on GitHub), pr, ref, author, bot, replies, outdated, drafted},
+  // file, start, end, body, status (open or resolved, GitHub's), round, created, updated}. round is
+  // the round that sent it: a round of PR feedback names its ids (prFeedback), and Include in round
+  // makes a draft of it whose words are draftBody's (then the draft's round, drafted while the draft
+  // waits); 0 for none. refOf and draftBody are prsutil's.
+  function ghComments(feedback, st, { refOf = u => u, draftBody = null } = {}) {
+    const sentIn = new Map(), ours = list(st && st.comments);
+    for (const r of list(st && st.rounds)) for (const id of list(r && r.prFeedback)) sentIn.set(String(id), r.n);
+    const out = [];
+    for (const pr of list(feedback && feedback.prs)) {
+      const ref = refOf(pr.url);
+      for (const it of list(pr && pr.items)) {
+        if (!it || !it.id || it.mine) continue;
+        const copy = typeof draftBody === 'function' ? ours.find(c => c && c.body === draftBody(it, ref)) : null;
+        const round = sentIn.get(String(it.id)) || (copy && copy.round) || 0, drafted = !round && !!copy && pending(copy);
+        if (it.bot && !round) continue;
+        const replies = list(it.replies), last = replies.length ? replies[replies.length - 1].at : '';
+        const end = +it.line || 0, start = +it.startLine > 0 && +it.startLine <= end ? +it.startLine : end;
+        out.push({ id: GH_ID + it.id, gh: { id: String(it.id), kind: it.kind, url: String(it.url || pr.url), pr: pr.url, ref, author: String(it.author || ''), bot: !!it.bot, replies, outdated: !!it.outdated, drafted, missing: !!it.missing },
+          file: String(it.rel || ''), side: it.side === 'old' ? 'old' : 'new', start, end, body: String(it.body || ''), status: it.resolved ? 'resolved' : 'open', round,
+          created: String(it.at || ''), updated: String(last || it.at || '') });
+      }
+    }
+    return out;
+  }
+  // ghLife is a GitHub thread's life in the pane: open or resolved as GitHub has it; open, it is
+  // outdated where its lines changed since, and "in next round" while a draft of it waits.
+  function ghLife(c) {
+    if (c.status === 'resolved') return { tab: 'resolved', st: 'ok', word: 'resolved', tone: '' };
+    return { tab: 'open', st: c.gh.outdated ? 'old' : 'open', word: c.gh.drafted ? 'in next round' : c.gh.outdated ? 'outdated' : '', tone: '' };
+  }
+  // ghFoldMeta is the words of the fold of GitHub threads no round sent.
+  const ghFoldMeta = (items, tab) => (tab === 'resolved' ? `${plural(list(items).length, 'thread')} resolved on GitHub` : `${list(items).length} not sent to the agent`);
 
   // tabsModel is the pane's content: per tab its count and its folds, each a round line and its
   // comments. Drafts hold the round being written (and, in a review space, the drafts kept out of
   // the last publish); Open and Resolved a fold per round sent, newest first, and per review posted
   // to GitHub. The newest fold of a tab starts open, the older ones folded and dim. moved is how
   // many comments of a round are in Resolved by now: the Open tab says so under that round's fold.
-  function tabsModel(st, { reviewer = false } = {}) {
-    const comments = list(st && st.comments), rounds = list(st && st.rounds);
+  // github are the reviewers' threads (ghComments): Open and Resolved show them by the round that
+  // sent them, those no round sent in an "On GitHub" fold at the top; source keeps the list to ours
+  // or to GitHub's (SOURCES), sources counting each.
+  function tabsModel(st, { reviewer = false, github = [], source = 'all' } = {}) {
+    const all = list(st && st.comments), gh = list(github);
+    const comments = source === 'github' ? [] : all, rounds = list(st && st.rounds);
     const queued = queuedRounds(st).map(r => r.n);
     const newest = rounds[rounds.length - 1], live = newest && newest.delivered && !newest.outcome ? newest.n : 0;
     // life is worked out once per comment per model: the folds, counts and words all read it (perf #7)
@@ -225,17 +277,18 @@ const commentsutil = (() => {
     if (drafting.length) drafts.push({ id: 'd', kind: 'drafting', st: 'draft', label: reviewer ? 'Your review' : `Round ${next}`,
       meta: draftingMeta(drafting, { reviewer, bots, again: reviewer ? 0 : going(comments, st).again }), hint: reviewer ? 'to GitHub' : 'to the agent', items: drafting });
     if (kept.length) drafts.push({ id: 'kept', kind: 'kept', st: 'none', label: KEPT.label, meta: KEPT.note, items: kept.slice().sort(byPlace), dim: true });
-    const sent = comments.filter(c => !pending(c));
+    const sent = [...comments.filter(c => !pending(c)), ...(source === 'ours' ? [] : gh)];
     const reviews = [...new Set(sent.filter(c => c.github && !c.round).sort((a, b) => String(a.created || '').localeCompare(String(b.created || ''))).map(c => c.github))];
     // each sent comment's fold is worked out once, and each fold's comments kept by it (perf #7: a
     // filter of every comment per fold was quadratic, 42k calls a draw at 500 comments)
     const reviewAt = new Map(reviews.map((g, i) => [g, i + 1])), byGroup = new Map();
-    const groupOf = c => (c.round ? `r${c.round}` : c.github ? `g${reviewAt.get(c.github)}` : 'r0');
+    const groupOf = c => (c.round ? `r${c.round}` : c.gh ? 'gh' : c.github ? `g${reviewAt.get(c.github)}` : 'r0');
     for (const c of sent) { const g = groupOf(c); if (!byGroup.has(g)) byGroup.set(g, []); byGroup.get(g).push(c); }
     const groups = [...new Set([...rounds.map(r => `r${r.n}`), ...byGroup.keys()])];
-    const rank = id => (id[0] === 'g' ? 1e6 : 0) + (+id.slice(1) || 0);
+    const rank = id => (id === 'gh' ? 2e6 : id[0] === 'g' ? 1e6 : 0) + (+id.slice(1) || 0);
     const foldsOf = tab => groups.sort((a, b) => rank(b) - rank(a)).map(id => {
       const mine = byGroup.get(id) || [], items = mine.filter(c => life(c).tab === tab).sort(byPlace), n = +id.slice(1) || 0;
+      if (id === 'gh') return { id, kind: 'github', n: 0, label: 'On GitHub', meta: ghFoldMeta(items, tab), items, total: mine.length, queued: false, moved: 0 };
       return { id, kind: id[0] === 'g' ? 'review' : 'round', n, label: id[0] === 'g' ? `Review ${n}` : n ? `Round ${n}` : 'Outside a round', items, total: mine.length,
         queued: id[0] === 'r' && queued.includes(n), moved: tab === 'open' ? mine.filter(c => life(c).tab === 'resolved').length : 0 };
     }).filter(f => f.items.length || (tab === 'open' && f.queued)).map((f, i) => ({ ...f, dim: i > 0 }));
@@ -243,7 +296,8 @@ const commentsutil = (() => {
     // Open holds two sets the Board's card counts apart (board.ReviewSummary): the comments on the
     // code as it is, and the outdated ones, whose lines changed since
     const outdated = open.reduce((n, f) => n + f.items.filter(c => c.status === 'outdated').length, 0), parts = { current: count(open) - outdated, outdated };
-    return { reviewer, tabs: TABS.map(t => ({ ...t, count: count({ drafts, open, resolved }[t.id]), ...(t.id === 'open' && outdated ? { tip: openLine(parts) } : {}) })), folds: { drafts, open, resolved }, life, empty: !comments.length, open: parts };
+    return { reviewer, tabs: TABS.map(t => ({ ...t, count: count({ drafts, open, resolved }[t.id]), ...(t.id === 'open' && outdated ? { tip: openLine(parts) } : {}) })), folds: { drafts, open, resolved }, life, empty: !all.length && !gh.length, open: parts,
+      source, sources: gh.length ? SOURCES.map(x => ({ ...x, count: x.id === 'all' ? all.length + gh.length : x.id === 'ours' ? all.length : gh.length, on: x.id === source })) : [] };
   }
 
   // openLine says what Open counts when some of it is outdated: "7 on current lines · 18 outdated".
@@ -280,6 +334,17 @@ const commentsutil = (() => {
     const n = counts(comments), p = !from ? null : ('open' in from && 'drafts' in from) ? from : R.submitPlan(from);
     const again = p ? Math.max(0, (+p.open || 0) - (+p.drafts || 0)) : 0;
     return { all: n.in + again, again, out: n.out - (n.kept || 0) };
+  }
+
+  // sendOf is what Send round of a workspace carries, {n: the round, all, again, out (as going), in:
+  // the drafts that go}: from its review's state (state, its comments) once read, else from the
+  // summary the server sends with its ticket (ticket.review: round, going, in, out), so a workspace
+  // not opened yet offers the Send round it will once opened (Z4-22); null with neither.
+  function sendOf(state, summary) {
+    if (state) { const g = going(state.comments, state); return { n: R.nextRound(state).n, ...g, in: counts(state.comments).in }; }
+    if (!summary) return null;
+    const all = Math.max(0, +summary.going || 0), inN = Math.max(0, +summary.in || 0);
+    return { n: Math.max(1, +summary.round || 1), all, again: Math.max(0, all - inN), out: Math.max(0, +summary.out || 0), in: inN };
   }
 
   // foldGlyph is a round line's glyph in a tab: the tab's meaning, not the round's state. Resolved
@@ -337,9 +402,11 @@ const commentsutil = (() => {
   // LABELS is the one name of each action, on a row's buttons and in its menu alike (Rule 0.7).
   // labelOf picks the word for a row: a skipped comment is accepted or asked again, a draft left out
   // is put back in.
-  const LABELS = { show: 'Show in editor', edit: 'Edit', reply: 'Reply', resolve: 'Resolve', reopen: 'Reopen', out: 'Leave out', discard: 'Discard', move: 'Move to new line', copy: 'Copy link' };
+  const LABELS = { show: 'Show in editor', edit: 'Edit', reply: 'Reply', resolve: 'Resolve', reopen: 'Reopen', out: 'Leave out', discard: 'Discard', move: 'Move to new line', copy: 'Copy link', github: 'Open on GitHub' };
   const KEYS = { show: 'O', edit: 'E', reply: 'R', resolve: 'X', out: 'Space', discard: '⌫', move: 'M' };
   function labelOf(id, c, life) {
+    if (c && c.gh && id === 'reopen') return 'Unresolve';
+    if (c && c.gh && id === 'reply') return 'Reply on GitHub';
     if (id === 'out' && !included(c)) return 'Put back in';
     if (life && life.st === 'skip' && life.tab === 'open') return { resolve: 'Accept', reply: 'Ask again' }[id] || LABELS[id];
     return LABELS[id] || id;
@@ -350,6 +417,9 @@ const commentsutil = (() => {
   // None shows it in the editor: the click that opened the row went there (Rule 0.6).
   function rowActs(c, life) {
     const a = (id, quiet) => actOf(id, c, life, quiet);
+    // a GitHub thread: Reply and Resolve or Unresolve, the Feedback tab's own; a review summary or a
+    // conversation comment has no thread to resolve
+    if (c && c.gh) return [a('reply'), ...(c.gh.kind !== 'thread' ? [] : [a(life.tab === 'resolved' ? 'reopen' : 'resolve', true)]), a('github', true)];
     if (life.tab === 'drafts') return life.st === 'old' ? [a('move'), a('edit', true), a('discard', true)] : [a('edit'), a('out'), a('discard', true)];
     if (life.tab === 'resolved') return c.github ? [a('reply', true)] : [a('reopen'), a('reply', true)];
     if (life.st === 'you') return [a('resolve')];
@@ -362,7 +432,9 @@ const commentsutil = (() => {
   // buttons, then Copy link (Discard last for a draft); '-' parts them. An answer that asks you has
   // its reply box open, so its menu lists Reply too.
   function rowMenu(c, life) {
-    const draft = life.tab === 'drafts', a = id => actOf(id, c, life), items = [a('show')];
+    const draft = life.tab === 'drafts', a = id => actOf(id, c, life);
+    if (c && c.gh) return [...(c.file && !c.gh.missing ? [a('show')] : []), ...rowActs(c, life).map(x => ({ ...x, quiet: undefined })), '-', a('copy')];
+    const items = [a('show')];
     if (draft) items.push(...(life.st === 'old' ? [a('move'), a('edit')] : [a('edit'), a('out')]));
     else {
       items.push(a('reply'));
@@ -385,7 +457,7 @@ const commentsutil = (() => {
   }
 
   // linkOf is what Copy link copies: where the comment is, from the workspace.
-  const linkOf = c => (c.kind === 'media' ? String((c.media && c.media.name) || '') : c.kind === 'doc' ? `${(c.doc && c.doc.name) || ''}${c.start ? ':' + c.start : ''}` : `${c.file}:${c.start || 1}`);
+  const linkOf = c => (c.gh ? c.gh.url : c.kind === 'media' ? String((c.media && c.media.name) || '') : c.kind === 'doc' ? `${(c.doc && c.doc.name) || ''}${c.start ? ':' + c.start : ''}` : `${c.file}:${c.start || 1}`);
 
   // draftFields are what a discarded draft is written again from (Undo), and what a reply starts as:
   // the same place, new words.
@@ -460,9 +532,9 @@ const commentsutil = (() => {
     return f;
   };
 
-  return { ANSWERED,
+  return { sendOf, ANSWERED,
     roundSaid,
-    TABS, openLine, lifeOf, whoOf, tabsModel, firstTab, collapsedLine, foldOpen, foldGlyph, commonWord, bandOf, draftingMeta, outsideMeta, going, LABELS, labelOf, rowActs, rowMenu, keyAct, linkOf, draftFields, draftMeta, openShape,
+    TABS, SOURCES, ghComments, ghIdOf, ghLife, ghFoldMeta, openLine, lifeOf, whoOf, tabsModel, firstTab, collapsedLine, foldOpen, foldGlyph, commonWord, bandOf, draftingMeta, outsideMeta, going, LABELS, labelOf, rowActs, rowMenu, keyAct, linkOf, draftFields, draftMeta, openShape,
     GROUPS, OUTDATED, KEPT, keptOf, tickTip, triageWord, triageChip, moveTargets, TRIAGE_OF, SEVERITY_MARK, isDraft, pending, severityOf, triageOf, included, editedByYou, placeOf, tagOf, plainLine, sentenceOf, summaryOf, groups, order, positionOf, step,
     sectionOf, sectionsOf, heads, shortPlace,
     counts, going, groupTitle, footer, badge, sendLabel, sendConsequence, startConsequence, publishLabel, publishConsequence, queuedRounds, queuedDrafts, queuedTitle, clock, chatText,

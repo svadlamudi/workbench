@@ -891,12 +891,51 @@ test('labels what a drop does', () => {
   assert.strictEqual(dropLabel(null, 'Done'), '');
 });
 
-test('edgeState: Home\'s state colours the card', () => {
+test('edgeState: Home\'s state colours the card, yours full where it asks you (asksYou)', () => {
   const { edgeState } = require('../web/dashutil.js');
   assert.deepStrictEqual([
     edgeState('stopped', 'working', true), edgeState('you', 'working', true), edgeState('you', 'turn', false), edgeState('you', 'waiting', false),
     edgeState('agent', 'turn', false), edgeState('', 'turn', false), edgeState('idle', '', false),
-  ], ['stopped', 'waiting', 'turn', 'waiting', 'working', 'turn', '']);
+  ], ['stopped', 'waiting', 'turn', 'turn', 'working', 'turn', '']);
+});
+
+test('asksYou: an ask open whose state word is not Your turn; with none, a session waiting on you (N-15)', () => {
+  const { asksYou } = require('../web/dashutil.js');
+  const you = { word: 'Reply', actor: 'you', tone: 'you', count: 1 }, open = kind => ({ id: kind, kind, source: 'derived', state: 'open' });
+  for (const [why, item, lead, want] of [
+    ['a turn that ended', { step: you, asks: [open('turn')] }, 'turn', false],
+    ['a session waiting at its prompt', { step: you, asks: [open('waiting')] }, 'waiting', false],
+    ['a question', { step: you, asks: [open('question')] }, 'turn', true],
+    ['a decision before an ended turn', { step: { ...you, word: 'Decide' }, asks: [open('decision'), open('turn')] }, 'turn', true],
+    ['an answered ask', { step: you, asks: [{ ...open('question'), state: 'answered' }] }, 'turn', false],
+    ['no ask, a session waiting on you', { step: you, asks: [] }, 'waiting', true],
+    ['no ask, a turn', { step: you, asks: [] }, 'turn', false],
+    ['nothing', null, '', false],
+    // a workspace the inventory has no item of (the Board's edgeOf hands it {asks}): no step, its word guessed from its asks
+    ['no step, a turn that ended', { asks: [open('turn')] }, 'turn', false],
+    ['no step, a session waiting at its prompt', { asks: [open('waiting')] }, 'waiting', false],
+    ['no step, a question', { asks: [open('question')] }, 'turn', true],
+    ['no step, a decision', { asks: [open('decision')] }, '', true],
+  ]) assert.strictEqual(asksYou(item, lead), want, why);
+});
+
+test('N-15: a page without wsjumputil.js (the one state word) fails loudly at the Board\'s words, never reading a turn that ended as a question', () => {
+  // dashutil as a browser page loads it: no require, wsjumputil not loaded before it
+  const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
+  const page = vm.createContext({ wbprofile: require('../web/profile.js') });
+  vm.runInContext(`${fs.readFileSync(path.join(__dirname, '..', 'web', 'dashutil.js'), 'utf8')};this.D = dashutil;`, page);
+  const turn = { asks: [{ kind: 'turn', state: 'open' }] };
+  assert.throws(() => page.D.asksYou(turn, 'turn'), /dashutil needs wsjumputil\.js/);
+  assert.throws(() => page.D.dockWord('turn'), /dashutil needs wsjumputil\.js/);
+  assert.strictEqual(page.D.asksYou({ asks: [] }, 'waiting'), true, 'with no ask open it needs no word');
+});
+
+test('N-15: the ask a turn that ended raises leaves the card at Your turn; a question asks you', () => {
+  const { asksYou, edgeState, dockState } = require('../web/dashutil.js');
+  const turn = { asks: [{ kind: 'turn', state: 'open' }] };
+  const edge = edgeState('you', 'turn', asksYou(turn, 'turn'));
+  assert.deepStrictEqual([edge, dockState({ edge, mark: 'turn' }).word], ['turn', 'Your turn']);
+  assert.strictEqual(asksYou({ asks: [] }, 'turn'), false);
 });
 
 test('a refusal\'s lane label fits a lane', () => {
@@ -2281,6 +2320,8 @@ test('a card\'s dock shows one state, by priority: Stopped, Asks you or Your tur
     [{ edge: '', mark: 'exited' }, chip('Stopped', 'stop'), 'a session mark stopped'],
     [{ edge: 'waiting', mark: 'working', cleanBlocked: true }, chip('Asks you', 'you'), 'an ask open over a blocked clean-up'],
     [{ edge: 'turn', mark: 'turn', checkBlocked: true }, chip('Your turn', 'you'), 'your turn over a blocked check'],
+    [{ edge: 'turn', mark: 'waiting' }, chip('Your turn', 'you'), 'a session at its prompt where the edge says your turn, as the Tree words it (N-15)'],
+    [{ edge: '', mark: 'waiting' }, chip('Asks you', 'you'), 'a session waiting on you with no workspace to word it'],
     [{ edge: 'turn', mark: 'turn', review: true, cleanBlocked: true }, chip('Review', 'you', '', 'review'), 'a hand-off waiting on you over your turn'],
     [{ edge: 'waiting', mark: 'waiting', review: true }, chip('Asks you', 'you'), 'an ask open over the hand-off'],
     [{ edge: 'stopped', mark: 'exited', review: true }, chip('Stopped', 'stop'), 'stopped over the hand-off'],

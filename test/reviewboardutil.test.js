@@ -537,3 +537,106 @@ test('prFacts says a pull request as Add PRs lists it, from its row of GitHub', 
   ];
   for (const [name, r, want] of cases) assert.deepStrictEqual(u.prFacts(r), want, name);
 });
+
+// ---- adds in the background (askspace's reviewadd.go): GET /api/reviews/adds as the board reads it
+
+test('pastesOf and ntKeyOf read the messages of testdata/reviewpastes.json as reviewaddparse.go does', () => {
+  const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'testdata', 'reviewpastes.json'), 'utf8'));
+  const card = p => ({ key: p.key, name: p.key, summary: p.title, prs: p.urls.map(url => { const m = url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/); return { url, repo: m[1], number: +m[2] }; }) });
+  assert.ok(cases.length >= 10);
+  for (const c of cases) {
+    assert.deepStrictEqual(u.pastesOf(c.text), c.groups, c.text);
+    assert.deepStrictEqual(u.pastesOf(c.text).map(p => u.ntKeyOf(card(p))), c.ntKeys, c.text);
+  }
+});
+
+const ADD_ROW = n => ({ url: `${GH}web/pull/${n}`, repo: 'acme/web', number: n, title: `Web ${n}`, author: 'sam', additions: 1, deletions: 1 });
+const adds = (...a) => ({ adds: a });
+const addJob = (id, cards, more = {}) => ({ id, at: '2026-10-20T14:00:00Z', start: false, cards, ...more });
+const addCard = (key, state, prs, more = {}) => ({ key, title: '', state, prs: prs.map(([n, s, row]) => ({ url: `${GH}web/pull/${n}`, state: s, ...(row ? { row: ADD_ROW(n) } : {}) })), ...more });
+
+test('addRows and addStubs: a live add\'s PRs show at once, barred until read; a PR GitHub has none at stays as a link while its add is kept', () => {
+  const a = adds(addJob('a1', [addCard('NEW-1', 'reading', [[1, 'read', true], [2, 'reading'], [3, 'missing']])]),
+    addJob('a2', [addCard('NEW-2', 'read', [[4, 'read', true], [5, 'missing']]), addCard('NEW-3', 'gone', [])]));
+  assert.deepStrictEqual(u.addRows(a).map(r => r.number), [1, 4]);
+  const have = new Set(u.addRows(a).map(r => u.normURL(r.url)));
+  assert.deepStrictEqual(u.addStubs(a, have).map(r => [r.number, r.key, r.adding, r.repo, r.title]),
+    [[2, 'NEW-1', 'reading', 'acme/web', ''], [3, 'NEW-1', 'missing', 'acme/web', ''], [5, 'NEW-2', 'missing', 'acme/web', '']]);
+  assert.deepStrictEqual(u.addStubs(adds(addJob('a3', [addCard('NEW-4', 'started', [[6, 'read', true]])])), new Set()), [], 'a card done has no stand-ins for PRs read');
+});
+
+test('addOf is how a card stands in its live add; addHolding the links live adds hold; addBusy while a step runs', () => {
+  const a = adds(addJob('a1', [addCard('NEW-1', 'read', [[1, 'read', true]]), addCard('NEW-2', 'failed', [[2, 'failed']], { step: 'read', error: 'GitHub did not answer for web#2: 502' })]),
+    addJob('a2', [addCard('NEW-3', 'starting', [[3, 'read', true]])], { start: true }));
+  assert.strictEqual(u.addOf(a, [`${GH}web/pull/1`]), null, 'a card read, with no start, is the board\'s');
+  assert.deepStrictEqual(u.addOf(a, [`${GH.toUpperCase()}WEB/PULL/2/`]), { id: 'a1', index: 1, state: 'failed', step: 'read', error: 'GitHub did not answer for web#2: 502', key: 'NEW-2', title: '', path: '',
+    start: false, prs: { [`${GH}web/pull/2`]: 'failed' } });
+  assert.deepStrictEqual([...u.addHolding(a)], [`${GH}web/pull/2`, `${GH}web/pull/3`]);
+  assert.strictEqual(u.addBusy(a), true);
+  assert.strictEqual(u.addBusy(adds(addJob('a1', [addCard('NEW-2', 'failed', [[2, 'failed']])]))), false, 'a failure waits for Retry, read no more');
+  assert.strictEqual(u.addBusy(adds(addJob('s', [], { slack: { link: 'https://x.slack.com/archives/C1/p1', state: 'reading' } }))), true);
+});
+
+test('addSlacks are the threads still read or whose read failed; addFolds a thread read, once', () => {
+  const link = 'https://example-team.slack.com/archives/C0EXAMPLE1/p1797877508410399';
+  const a = adds(addJob('s1', [], { slack: { link, state: 'reading' } }), addJob('s2', [], { slack: { link, state: 'failed', error: 'signed out', mcp: { server: 'x', status: 'needs-auth' } } }),
+    addJob('s3', [addCard('NEW-5', 'reading', [[5, 'reading']]), addCard('NEW-6', 'gone', [])], { slack: { link, state: 'read' } }),
+    addJob('s4', [addCard('NEW-7', 'reading', [[7, 'reading']])], { slack: { link, state: 'read' }, folded: true }));
+  assert.deepStrictEqual(u.addSlacks(a).map(x => [x.id, x.state, x.error, !!x.mcp]), [['s1', 'reading', '', false], ['s2', 'failed', 'signed out', true]]);
+  assert.deepStrictEqual(u.addFolds(a), [{ id: 's3', groups: [{ key: 'NEW-5', title: '', urls: [`${GH}web/pull/5`], slack: link }] }]);
+});
+
+test('addEnd: an add ends once no step runs, in one notice; its key renewed by a retry, so each end is told once', () => {
+  const failing = addJob('a1', [addCard('NEW-1', 'failed', [[1, 'failed']], { step: 'start', error: 'the origin of ~/code/web is no GitHub repo' }),
+    addCard('', 'started', [[2, 'read', true]], { title: 'Fix it', path: '/ws/review-x', terminal: 'r' })], { start: true });
+  assert.deepStrictEqual(u.addEnd(failing), { key: 'a1:end:0', id: 'a1', kind: 'failed', start: true,
+    text: 'NEW-1: The review could not start: your clone ~/code/web does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again.',
+    started: [{ index: 1, name: 'Fix it', path: '/ws/review-x', run: true }],
+    failed: [{ index: 0, name: 'NEW-1', text: 'The review could not start: your clone ~/code/web does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again.' }] });
+  assert.strictEqual(u.addEnd({ ...failing, tries: 2 }).key, 'a1:end:2', 'a retry renews the key');
+  assert.strictEqual(u.addEnd({ ...failing, busy: true }), null, 'its worker still runs');
+  assert.strictEqual(u.addEnd(addJob('a2', [addCard('NEW-2', 'started', [[3, 'read', true]]), addCard('NEW-3', 'starting', [[4, 'read', true]])], { start: true })), null, 'a card still starts');
+  const two = addJob('a3', [addCard('NEW-2', 'started', [[3, 'read', true]], { path: '/ws/2' }), addCard('NEW-3', 'started', [[4, 'read', true]], { path: '/ws/3', terminal: 't' }), addCard('NEW-4', 'gone', [])], { start: true });
+  assert.deepStrictEqual([u.addEnd(two).kind, u.addEnd(two).text], ['done', 'Started 2 reviews: NEW-2, NEW-3']);
+  assert.strictEqual(u.addEnd(addJob('a4', [addCard('NEW-5', 'started', [[5, 'read', true]], { path: '/ws/5', terminal: 't' })], { start: true })).text, "Started NEW-5's review, its reviewer running");
+  assert.strictEqual(u.addEnd(addJob('a5', [addCard('NEW-6', 'read', [[6, 'read', true], [7, 'missing']])])).text, 'Added 2 PRs to the review board');
+  assert.deepStrictEqual(u.addEnd(addJob('s1', [], { slack: { link: 'https://x.slack.com/archives/C1/p1', state: 'empty' } })), { key: 's1:end:0', id: 's1', kind: 'empty', text: 'No PRs in that thread', started: [], failed: [] });
+  const slackFailed = u.addEnd(addJob('s2', [], { slack: { link: 'https://x.slack.com/archives/C1/p2', state: 'failed', error: 'signed out', mcp: { server: 'plugin:acme-ctx:ctx', status: 'needs-auth' } } }));
+  assert.deepStrictEqual([slackFailed.kind, slackFailed.failed.map(f => [f.index, f.name])], ['failed', [[null, 'The Slack thread']]]);
+});
+
+test('addNews says each add\'s end and each refused reaction once: what was said is left out', () => {
+  const a = adds(addJob('a1', [addCard('NEW-1', 'failed', [[1, 'failed']], { step: 'run', error: 'Cannot run the reviewer: tmux is gone' })], { start: true }),
+    addJob('a2', [addCard('NEW-2', 'reading', [[2, 'reading']])]),
+    addJob('s2', [addCard('NEW-3', 'read', [[3, 'read', true]])], { slack: { link: 'https://x.slack.com/archives/C1/p2', state: 'read', react: 'missing_scope' } }));
+  const news = u.addNews(a, new Set());
+  assert.deepStrictEqual(news.map(n => [n.kind, n.end || '', n.text]), [['end', 'failed', 'NEW-1: Cannot run the reviewer: tmux is gone'],
+    ['react', '', 'The cards are on the board, but missing_scope'], ['end', 'done', 'Added 1 PR to the review board']]);
+  const said = new Set(news.map(n => n.key));
+  assert.deepStrictEqual(u.addNews(a, said), [], 'said once, never again, the keys kept in a Set');
+  a.adds[0] = { ...a.adds[0], tries: 1 };
+  assert.deepStrictEqual(u.addNews(a, said).map(n => n.key), ['a1:end:1'], 'retried, its next end is news');
+});
+
+test('addParts and addLine: the add\'s dialog lists its cards, each landing as it ends, under its job line', () => {
+  const a = addJob('a1', [addCard('NEW-1', 'started', [[1, 'read', true]], { terminal: 'r' }), addCard('NEW-2', 'reading', [[2, 'read', true], [3, 'reading'], [4, 'reading']]),
+    addCard('NEW-3', 'gone', []), addCard('', 'failed', [[5, 'failed']], { step: 'read', error: 'GitHub did not answer for web#5: 502' })], { start: true });
+  assert.deepStrictEqual(u.addParts(a).map(p => [p.index, p.name, p.state, p.words]), [[0, 'NEW-1', 'started', 'Review started, its reviewer running'], [1, 'NEW-2', 'reading', 'Reading 2 PRs…'],
+    [3, 'web#5', 'failed', 'GitHub did not answer for web#5: 502']]);
+  assert.deepStrictEqual(u.addLine(a), { what: 'Adding and starting 5 PRs', step: 'reading NEW-2 from GitHub', n: 2, of: 3 });
+  assert.deepStrictEqual(u.addLine(addJob('a2', [addCard('NEW-4', 'starting', [[6, 'read', true]])], { start: true })), { what: 'Adding and starting 1 PR', step: "starting NEW-4's review", n: null, of: null });
+  assert.deepStrictEqual(u.addLine(addJob('s', [], { slack: { link: 'https://x.slack.com/archives/C1/p1', state: 'reading' } })), { what: "Adding the Slack thread's PRs", step: 'reading the thread', n: null, of: null });
+});
+
+test('addAsk: a link a live add holds is left out, one on a pasted card joins it, whose review a start starts; the rest are fresh', () => {
+  const onCard = { id: 'NEW-9', key: 'NEW-9', summary: 'Nine', prs: [{ url: `${GH}web/pull/9` }, { url: `${GH}web/pull/10` }], space: null };
+  const onBoard = new Map([[`${GH}web/pull/9`, onCard]]), holding = new Set([`${GH}web/pull/8`]);
+  const request = (g, isCard) => ({ key: g.key, urls: isCard ? g.prs.map(p => p.url) : g.urls });
+  const groups = [{ key: 'new-1', title: 'One', urls: [`${GH}web/pull/7`, `${GH}web/pull/8`] }, { key: 'NEW-2', title: 'Two', urls: [`${GH}web/pull/9`] }];
+  assert.deepStrictEqual(u.addAsk(groups, { onBoard, holding, request }), { fresh: [{ key: 'NEW-1', title: 'One', urls: [`${GH}web/pull/7`], request: null }], join: [onCard], held: [`${GH}web/pull/8`],
+    groups: [{ key: 'NEW-1', title: 'One', urls: [`${GH}web/pull/7`], request: null }] });
+  assert.deepStrictEqual(u.addAsk(groups, { onBoard, holding, request, start: true }).groups, [
+    { key: 'NEW-1', title: 'One', urls: [`${GH}web/pull/7`], request: { key: 'new-1', urls: [`${GH}web/pull/7`] } },
+    { key: 'NEW-9', title: 'Nine', urls: [`${GH}web/pull/9`, `${GH}web/pull/10`], request: { key: 'NEW-9', urls: [`${GH}web/pull/9`, `${GH}web/pull/10`] } }]);
+  assert.deepStrictEqual(u.addAsk(groups.slice(1), { onBoard: new Map([[`${GH}web/pull/9`, { ...onCard, space: { path: '/ws/r' } }]]), request, start: true }).groups, [], 'a card whose review is open already is not started again');
+});

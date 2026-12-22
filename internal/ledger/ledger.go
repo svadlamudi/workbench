@@ -535,6 +535,7 @@ type ClaudeProc struct {
 	SessionID       string `json:"sessionId"` // the transcript's id; a new one after /clear
 	CWD             string `json:"cwd"`
 	ProcStart       string `json:"procStart"` // `LC_ALL=C TZ=UTC ps -o lstart=` of the process
+	StartedAt       int64  `json:"startedAt"` // when the process started, in ms
 	Version         string `json:"version"`
 	Kind            string `json:"kind"` // interactive, bg, daemon or daemon-worker
 	Name            string `json:"name"`

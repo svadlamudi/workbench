@@ -260,7 +260,7 @@ func sendToTicketAgent(ctx context.Context, o *TicketOps, key, text string) erro
 	if err := o.Term.Ready(); err != nil {
 		return err
 	}
-	_, _, _, conflict, err := o.DeliverPrompt(ctx, t, text, false, true, 0, 0)
+	_, _, _, conflict, err := o.DeliverPrompt(ctx, t, text, false, tickettool.PassBusy, 0, 0)
 	switch {
 	case errors.Is(err, tickettool.ErrNotEntered):
 		return errors.New("typed, but its Enter failed: press Enter in its terminal")

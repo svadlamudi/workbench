@@ -1244,7 +1244,7 @@
         (note ? `<span class="tc-note">${esc(note)}</span>` : '') + '</span></label>';
     }).join('');
     const { m, close } = modal('term-end', `<h2>End terminals in ${esc(basename(current))}</h2>
-      <div class="tc-list">${rows}</div>
+      <div class="tc-list" data-wm-fit="rows">${rows}</div>
       <div class="tc-sel"><button class="all">Select all</button> · <button class="none">Select none</button></div>
       <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End selected</button></div>`);

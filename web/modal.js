@@ -3,12 +3,12 @@
 // Every dialog of the page has one anatomy: a header (an icon tile, red-tinted when the dialog
 // destroys, the title, one line of context and ✕), an optional context block, a one-column body and a
 // footer (ghost Cancel with esc, at most one secondary, one action at the far right with ⌘↵, and on the
-// left one quiet line that says why the action is off). It opens centred at one of three widths
-// (S 380, M 480, L 620) on the scrim.
+// left one quiet line that says why the action is off). It opens centred at one of four widths
+// (S 380, M 480, L 640, XL 880) on the scrim.
 //
 // CB.modal.adopt(el, spec) gives a dialog built the page's old way (.modal > .form with an h2 first
 // and .row-btns last) that anatomy and its keys, and keeps it through the dialog's own repaints:
-//   size      's' | 'm' | 'l' (m)
+//   size      's' | 'm' | 'l' | 'xl' (m)
 //   icon      the header tile's icon (icons.js); danger tints it red and starts the keyboard on Cancel
 //   sub       the context line: a string, or a function of the dialog read again at every repaint;
 //             without one, the dialog's own line under its title (.dc-title), which then shows there only
@@ -28,6 +28,14 @@
 // CB.modal.context(lines) is the context block's HTML ([{icon, html, warn}], at most three);
 // CB.modal.steps(rows) the in-dialog progress rows' ([{state: run | done | fail | wait, text}]);
 // CB.modal.details(summary, html, open) the one Details or Options fold.
+// A list dialog asks for its step up by marking its list data-wm-fit: "rows" (like rows), "block" (a
+// block per repo), "grid" (ticks laid in a row already, the repos to include: they stay so, the
+// dialog's width giving them more to a line) or "order" (read in order: progress rows, a merge order).
+// Each time the dialog is drawn, CB.modal.fit(dialog, list, {block, grid, order}) reads the list's rows
+// (modalutil.splits): past 6 rows (block: from 4) the dialog goes to XL and a list of rows or blocks
+// into two columns (.wm-cols), down the first and on into the second; ← and → move across a line, ↑
+// and ↓ in reading order. The dialog never steps back down while open; a list read in order stays one
+// column, and so does one of 6 or fewer.
 (() => {
   const u = modalutil;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -201,6 +209,7 @@
         const form = m.querySelector(':scope > .form') || m;
         header(form);
         footer(form);
+        for (const l of m.querySelectorAll('[data-wm-fit]')) { const k = l.dataset.wmFit; fit(m, l, { block: k === 'block', order: k === 'order', grid: k === 'grid' }); }
       } finally { writing = false; seen.observe(m, WATCHED); }
       if (missed.length) { keep(missed); grow(missed); }
     }
@@ -220,6 +229,9 @@
         e.preventDefault();
         e.stopPropagation();
         if (b && !b.disabled && !b.classList.contains('hidden')) b.click();
+      } else if (!what && across(e)) {
+        e.preventDefault();
+        e.stopPropagation();
       } else if (what === 'next' || what === 'prev') {
         if (e.defaultPrevented) return;
         const stops = [...m.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length && !el.closest('[inert]'));
@@ -239,6 +251,46 @@
     return { refresh, release() { seen.disconnect(); delete m.remove; m.removeEventListener('keydown', onKey, true); m.removeEventListener('focusin', onFocus); } };
   }
   adopt.seq = 0;
+
+  // fit steps dialog m up to XL once its list (list's rows: its children) splits, and sets the list in
+  // two columns, or back in one when it no longer splits; the width it reached stays. A step up while
+  // the dialog shows eases there over --motion-size. Answers the size it has.
+  const TIERS = Object.keys(u.SIZES);
+  const rowsOf = list => [...list.children].filter(r => !r.classList.contains('mo-ghost'));
+  function fit(m, list, opts = {}) {
+    if (!m || !m.classList.contains('wm')) return '';
+    const at = TIERS.find(t => m.classList.contains('wm-' + t)) || 'm', n = list ? rowsOf(list).length : 0, to = u.fitOf(at, n, opts);
+    if (to !== at) {
+      const swap = () => { m.classList.remove('wm-' + at); m.classList.add('wm-' + to); };
+      if (window.CB.motion && m.isConnected) window.CB.motion.resize(m, swap); else swap();
+    }
+    if (list) {
+      const two = u.splits(n, opts) && !opts.grid;
+      list.classList.toggle('wm-cols', two);
+      if (two) list.style.setProperty('--wm-lines', String(u.linesOf(n))); else list.style.removeProperty('--wm-lines');
+    }
+    return to;
+  }
+
+  // across moves the keyboard by an arrow key from a row of a list in two columns (modalutil.across) to
+  // the same control of the row it lands on, and says whether it did: from a tick or a button of a row,
+  // not from a field, a choice or a list box whose arrows are their own, and not where the list is in one
+  // column (a narrow window).
+  const OWN_ARROWS = 'input:not([type="checkbox"]), textarea, select, [role="radio"], [role="listbox"], [aria-haspopup], [contenteditable]';
+  function across(e) {
+    if (!/^Arrow(Left|Right|Up|Down)$/.test(e.key) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !e.target.closest) return false;
+    const list = e.target.closest('.wm-cols');
+    if (!list || e.target.matches(OWN_ARROWS) || getComputedStyle(list).gridAutoFlow.indexOf('column') < 0) return false;
+    const rows = rowsOf(list), at = rows.findIndex(r => r.contains(e.target));
+    if (at < 0) return false;
+    const to = u.across(at, rows.length, e.key);
+    if (to < 0) return true;
+    const stops = r => [...r.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length && !el.closest('[inert]'));
+    const mine = stops(rows[at]).indexOf(e.target), there = stops(rows[to]);
+    const land = there[Math.max(0, Math.min(mine, there.length - 1))];
+    if (land) land.focus({ preventScroll: false });
+    return true;
+  }
 
   // context is the context block: only what the decision needs, at most three lines, each with a
   // 14px icon; a blocker leads it with the yellow alert.
@@ -290,5 +342,5 @@
   const watch = () => new MutationObserver(recs => adoptNew(recs.flatMap(r => [...r.addedNodes]))).observe(document.body, { childList: true });
   if (document.body) watch(); else document.addEventListener('DOMContentLoaded', watch);
 
-  window.CB.modal = { adopt, context, steps, details, sizes: u.SIZES, kindOf };
+  window.CB.modal = { adopt, fit, context, steps, details, sizes: u.SIZES, kindOf };
 })();

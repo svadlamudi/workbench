@@ -270,9 +270,15 @@
     check('a paste of a message linking PRs on the board is taken, fills Add PRs and is read at once: a row each, GitHub\'s title and facts where it answered, the card\'s name where not; Add & Start Review ready', [
       pasteTook, q('.modal.rb-paste textarea').value.split('\n')[0], q('.modal.rb-paste .rb-paste-read').innerText.split('\n'), words(document.activeElement)],
     [true, '[NEW-7]: Ship the widget', ['Found', '2 pull requests · 1 card', 'web#20', 'NEW-7 Ship the widget', 'Not found on GitHub · added as a link', 'lib#5', 'Widget lib', 'carol · open · +1 −1 · No CI'], 'Add & start review']);
+    TOASTS.length = 0;
     q('.modal.rb-paste .add').click();
-    check('Add keeps it in the store as a card of its PRs, and starts no review', [store.get('reviews.pasted').map(g => [g.key, g.title, g.urls]), TOASTS.pop(), REVIEW_DIALOGS.length, !!q('.modal.rb-paste')],
-      [[['NEW-7', 'Ship the widget', ['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5']]], 'Added NEW-7 to the review board: 2 PRs, 1 of them read from GitHub', 0, false]);
+    await until(() => !!q('.modal.rb-paste') && q('.modal.rb-paste').dataset.state === 'done' && !!card('NEW-7') && !card('NEW-7').dataset.add && card('NEW-7').querySelectorAll('.rb-pr').length === 2);
+    check('Add keeps the dialog, the add\'s now, which says it added them; it starts no review', [words(q('.modal.rb-paste .rb-jt')), REVIEW_DIALOGS.length], ['Added 2 PRs to the review board', 0]);
+    key(q('.modal.rb-paste'), 'Escape');
+    const addPost = POSTS.filter(x => x.path === '/api/reviews/adds').pop();
+    check('Add keeps it in the store as a card of its PRs, which the server reads in the background, no toast; a PR GitHub has none at is added as a link',
+      [store.get('reviews.pasted').map(g => [g.key, g.title, g.urls]), addPost.body.groups.map(g => g.urls), addPost.body.start, TOASTS, [...card('NEW-7').querySelectorAll('.rb-ref')].map(words)],
+      [[['NEW-7', 'Ship the widget', ['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5']]], [['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5']], false, [], ['web#20', 'lib#5']]);
     await until(() => EXTRA_ASKS.length > asks && !!card('NEW-7') && card('NEW-7').querySelectorAll('.rb-pr').length === 2);
     check('the board asks after its link and key, and its card holds another team\'s PR and the one read by its link',
       [EXTRA_ASKS[EXTRA_ASKS.length - 1].urls.includes('https://github.com/acme/lib/pull/5'), EXTRA_ASKS[EXTRA_ASKS.length - 1].keys.includes('NEW-7'),
@@ -296,20 +302,27 @@
     check('it says what it reads of it, a line each, and offers Run the reviewer, ticked', [dlg.querySelector('.rb-paste-read').innerText.split('\n'), dlg.querySelector('.ok').disabled, dlg.querySelector('.rb-run-row').classList.contains('hidden'), dlg.querySelector('.rb-run').checked],
       [['Found', '1 pull request · 1 card', 'worker#11', 'Review please', 'Not found on GitHub · added as a link'], false, false, true]);
     // a3-54: Add & start review starts at once: no second dialog. a3-55: a failure comes back here, in plain words
-    const startWas = CB.askSpace.startReview, dialogsWas = REVIEW_DIALOGS.length, startedWas = STARTED.length, runsWas = RUNS.length;
-    CB.askSpace.startReview = async r => { r.onError('the origin of ~/code/worker is no GitHub repo, so it has no worker#11'); return null; };
-    dlg.querySelector('.ok').click();
-    await until(() => !!dlg.querySelector('.rb-paste-read .wm-hint[data-tone="bad"]'));
-    check('a start that failed is said in the dialog, which stays, in plain words with what to do', [words(dlg.querySelector('.rb-paste-read .wm-hint')), !!q('.modal.rb-paste'), REVIEW_DIALOGS.length - dialogsWas, dlg.querySelector('.ok').disabled],
-      ['The review could not start: your clone ~/code/worker does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again. Its card is on the board.', true, 0, false]);
+    const dialogsWas = REVIEW_DIALOGS.length, startedWas = STARTED.length, runsWas = RUNS.length;
+    START_FAIL = 'the origin of ~/code/worker is no GitHub repo, so it has no worker#11';
     TOASTS.length = 0;
-    CB.askSpace.startReview = startWas;
+    TOAST_ACTS.length = 0;
     dlg.querySelector('.rb-run').click();
     dlg.querySelector('.ok').click();
-    await until(() => !q('.modal.rb-paste'));
-    check('Add & start review adds its card, named by its PR as it has no key, and starts its review under a no-ticket key at once: no second dialog, no reviewer while unticked', [q('#modalBack').classList.contains('hidden'),
-      words(card('paste:https://github.com/acme/worker/pull/11').querySelector('.bc-title')), STARTED.slice(startedWas).map(r => [r.key, r.urls]), REVIEW_DIALOGS.length - dialogsWas, RUNS.length - runsWas],
-    [true, 'Review please', [['nt-review-please', ['https://github.com/acme/worker/pull/11']]], 0, 0]);
+    const wcard = () => card('paste:https://github.com/acme/worker/pull/11');
+    await until(() => !!wcard() && wcard().dataset.add === 'failed' && dlg.dataset.state === 'failed');
+    const startWhy = 'The review could not start: your clone ~/code/worker does not point at GitHub, so its pull request cannot be fetched. Point its origin at the GitHub repo, then start again.';
+    check('a start that failed, watched, is said in the dialog with Close and Try again, no second dialog and no toast; on its card in plain words with what to do, Retry and Remove',
+      [words(dlg.querySelector('.rb-jt')), [...dlg.querySelectorAll('.row-btns .btn')].map(words), REVIEW_DIALOGS.length - dialogsWas, words(wcard().querySelector('.rb-addwhy')), [...wcard().querySelectorAll('.rb-addacts .tbtn')].map(words), TOASTS, TOAST_ACTS.map(x => x.label)],
+      [`Review please: ${startWhy}`, ['Close', 'Try again'], 0, startWhy, ['Retry', 'Remove'], [], []]);
+    key(dlg, 'Escape');
+    check('Esc is Close', [!!q('.modal.rb-paste'), q('#modalBack').classList.contains('hidden')], [false, true]);
+    START_FAIL = '';
+    wcard().querySelector('[data-rb="add-retry"]').click();
+    await until(() => STARTED.length === startedWas + 2 && !!wcard() && !wcard().dataset.add);
+    check('its Retry starts it: the card named by its PR as it has no key, its review under a no-ticket key, no reviewer while unticked', [
+      words(wcard().querySelector('.bc-title')), STARTED.slice(startedWas).map(r => [r.key, r.urls]), REVIEW_DIALOGS.length - dialogsWas, RUNS.length - runsWas],
+    ['Review please', [['nt-review-please', ['https://github.com/acme/worker/pull/11']], ['nt-review-please', ['https://github.com/acme/worker/pull/11']]], 0, 0]);
+    await until(() => TOASTS.some(t => /^Started/.test(t)));
     STARTED.length = startedWas;
     TOASTS.length = 0;
     menuOf('NEW-7').find(i => i.label === 'Remove from Review board').action();
@@ -329,14 +342,16 @@
     [true, SLINK, 'slack', ['Found', '1 pull request · 1 card', 'lib#5', 'Widget lib', 'carol · open · +1 −1 · No CI'], 'Add & start review', 1]);
     check('the Add PRs dialog has the one anatomy, M wide and centred: icon tile, ✕, ghost Cancel with esc, Add only with ⇧⌘↵, the one orange action with ⌘↵', wmAnatomy(q('.modal.rb-paste')),
       { tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Add only', 'secondary', '⇧⌘↵'], ['Add & start review', 'action', '⌘↵']], coloured: 1, width: 480, inside: true, centred: true });
+    const slackToasts = TOASTS.length;
     q('.modal.rb-paste .add').click();
-    await until(() => !!card('NEW-9') && POSTS.length >= posts + 2 && TOASTS.some(t => /missing_scope/.test(t)));
-    check('Add reads the message, starts its card keeping the link, then reacts to it; a reaction refused is a toast, the card stays', [
-      POSTS.slice(posts).map(x => [x.path, x.body.link]), !!q('.modal.rb-paste'), store.get('reviews.pasted').find(g => g.key === 'NEW-9'),
-      card('NEW-9').querySelector('.rb-slack').getAttribute('href'), TOASTS.slice(-2), REVIEW_DIALOGS.length],
-    [[['/api/reviews/slack', SLINK], ['/api/reviews/slack/react', SLINK]], false,
+    await until(() => !!card('NEW-9') && !!q('.modal.rb-paste .rb-jreact'));
+    check('Add hands the server the message read, its cards keeping the link, and the reaction it asked for; a reaction refused is said in the dialog watching it, the card stays', [
+      POSTS.slice(posts).map(x => [x.path, x.body.link || x.body.slack]), POSTS.slice(posts).pop().body.react, words(q('.modal.rb-paste .rb-jreact')), store.get('reviews.pasted').find(g => g.key === 'NEW-9'),
+      card('NEW-9').querySelector('.rb-slack').getAttribute('href'), TOASTS.slice(slackToasts), REVIEW_DIALOGS.length],
+    [[['/api/reviews/slack', SLINK], ['/api/reviews/adds', SLINK]], true, 'The cards are on the board, but cannot add :eyes: to the Slack message: missing_scope',
       { key: 'NEW-9', title: 'From chat', urls: ['https://github.com/acme/lib/pull/5'], at: store.get('reviews.pasted').find(g => g.key === 'NEW-9').at, slack: SLINK },
-      SLINK, ['Added NEW-9 to the review board: 1 PR, 1 of them read from GitHub', 'The card is on the board, but cannot add :eyes: to the Slack message: missing_scope'], 0]);
+      SLINK, [], 0]);
+    key(q('.modal.rb-paste'), 'Escape');
     items = menuOf('NEW-9');
     check('its menu opens the Slack message', labels(items).includes('Open Slack message'), true);
     items.find(i => i.label === 'Remove from Review board').action();
@@ -353,18 +368,18 @@
     link.value = SLINK;
     link.dispatchEvent(new Event('input', { bubbles: true }));
     SLACK.read = [502, { error: 'the message could not be read: not_in_channel' }];
-    sd.querySelector('.ok').click();
     await until(() => sd.dataset.read === 'failed');
-    check('a read that failed says why in the dialog, with Try again, which stays, and starts nothing', [words(sd.querySelector('.rb-paste-read .wm-hint')), words(sd.querySelector('.rb-paste-read [data-pa="retry"]')), !!q('.modal.rb-paste'), REVIEW_DIALOGS.length, !!card('NEW-9')],
-      ['Cannot read the message: the message could not be read: not_in_channel', 'Try again', true, 0, false]);
+    check('a read that failed says why in the dialog, with Try again; both actions stay on, as the add reads it itself', [words(sd.querySelector('.rb-paste-read .wm-hint')), words(sd.querySelector('.rb-paste-read [data-pa="retry"]')), !!q('.modal.rb-paste'),
+      sd.querySelector('.ok').disabled, sd.querySelector('.add').disabled, REVIEW_DIALOGS.length, !!card('NEW-9')],
+      ['Cannot read the message: the message could not be read: not_in_channel', 'Try again', true, false, false, 0, false]);
     SLACK.read = [424, { error: 'the MCP server plugin:acme-ctx:ctx needs you to sign in: run /mcp in a Claude Code terminal, sign in to it, then try again',
       mcp: { server: 'plugin:acme-ctx:ctx', status: 'needs-auth' } }];
     const signInPosts = POSTS.length, signInToasts = TOASTS.length;
-    sd.querySelector('.ok').click();
+    sd.querySelector('.rb-paste-read [data-pa="retry"]').click();
     await until(() => sd.dataset.read === 'failed' && /Sign in to/.test(words(sd.querySelector('.rb-paste-read'))));
     check('a read whose MCP server needs sign-in says so once, names /mcp, and leaves both actions ready', [words(sd.querySelector('.rb-paste-read .wm-hint')), !!q('.modal.rb-paste'),
-      sd.querySelector('.ok').disabled, sd.querySelector('.add').disabled, document.activeElement === link, POSTS.length - signInPosts, TOASTS.slice(signInToasts)],
-    ['Sign in to plugin:acme-ctx:ctx to read Slack. Run /mcp in a Claude Code terminal, sign in, then try again.', true, false, false, true, 1, []]);
+      sd.querySelector('.ok').disabled, sd.querySelector('.add').disabled, POSTS.length - signInPosts, TOASTS.slice(signInToasts)],
+    ['Sign in to plugin:acme-ctx:ctx to read Slack. Run /mcp in a Claude Code terminal, sign in, then try again.', true, false, false, 1, []]);
     const signIn = sd.querySelector('.rb-paste-read .wm-hint'), signInRead = sd.querySelector('.rb-paste-read');
     check('in the 480px dialog the sign-in line takes two lines and nothing spills', [Math.round(sd.getBoundingClientRect().width),
       Math.round(signIn.getBoundingClientRect().height / parseFloat(getComputedStyle(signIn).lineHeight)), signInRead.scrollWidth <= signInRead.clientWidth], [480, 2, true]);
@@ -381,13 +396,14 @@
     q('.modal.rb-paste .rb-paste-text').dispatchEvent(new Event('input', { bubbles: true }));
     await until(() => q('.modal.rb-paste').dataset.read === 'read');
     q('.modal.rb-paste .ok').click();
-    await until(() => STARTED.length >= 2 && RUNS.length >= runs + 2 && EXTRA_ASKS.length > extraAsks && !!card('NEW-11') && !!card('NEW-12'));
-    check('a message announcing two tickets is a card each, both keeping the link, and Add & Start Review starts each one\'s review space and reviewer without the dialog', [
-      store.get('reviews.pasted').filter(g => /^NEW-1[12]$/.test(g.key)).map(g => [g.key, g.title, g.urls, g.slack]), TOASTS.at(-1),
-      STARTED.map(r => [r.key, r.urls]), RUNS.slice(runs), REVIEW_DIALOGS.length],
+    await until(() => STARTED.length >= 2 && RUNS.length >= runs + 2 && !!card('NEW-11') && !!card('NEW-12') && !card('NEW-11').dataset.add && !card('NEW-12').dataset.add && q('.modal.rb-paste').dataset.state === 'done');
+    check('a message announcing two tickets is a card each, both keeping the link, and Add & Start Review starts each one\'s review space and reviewer without the dialog; web#12, on ABC-12\'s card by the list, moves to NEW-12\'s as the dialog showed it', [
+      store.get('reviews.pasted').filter(g => /^NEW-1[12]$/.test(g.key)).map(g => [g.key, g.title, g.urls, g.slack]), words(q('.modal.rb-paste .rb-jt')) === 'Started 2 reviews: NEW-11, NEW-12',
+      STARTED.map(r => [r.key, r.urls]), RUNS.slice(runs), REVIEW_DIALOGS.length, extraAsks <= EXTRA_ASKS.length],
     [[['NEW-11', 'First thing', ['https://github.com/acme/lib/pull/11'], SLINK], ['NEW-12', 'Second thing', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12'], SLINK]],
-      'Added 2 cards (NEW-11, NEW-12) to the review board: 3 PRs, 2 of them read from GitHub',
-      [['NEW-11', ['https://github.com/acme/lib/pull/11']], ['NEW-12', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12']]], ['/rs/NEW-11', '/rs/NEW-12'], 0]);
+      true, [['NEW-11', ['https://github.com/acme/lib/pull/11']], ['NEW-12', ['https://github.com/acme/lib/pull/12', 'https://github.com/acme/web/pull/12']]],
+      ['/home/you/code/spaces/review-new-11', '/home/you/code/spaces/review-new-12'], 0, true]);
+    key(q('.modal.rb-paste'), 'Escape');
     menuOf('NEW-11').find(i => i.label === 'Remove from Review board').action();
     check('removing one ticket\'s card leaves the other\'s', [!!card('NEW-11'), qa('.rb-card').map(c => c.dataset.id).filter(x => /NEW-1[12]|lib\/pull\/12|web\/pull\/12/.test(x))], [false, ['rb:NEW-12']]);
     menuOf('NEW-12').find(i => i.label === 'Remove from Review board').action();
@@ -402,7 +418,8 @@
       box.dispatchEvent(new Event('input', { bubbles: true }));
       await until(() => q('.modal.rb-paste').dataset.read === 'read');
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, shiftKey: shift, bubbles: true, cancelable: true }));
-      await until(() => !q('.modal.rb-paste') && !!card(`NEW-${n}`));
+      await until(() => !!q('.modal.rb-paste') && q('.modal.rb-paste').dataset.state === 'done' && !!card(`NEW-${n}`) && !card(`NEW-${n}`).dataset.add);
+      key(q('.modal.rb-paste'), 'Escape');
     };
     const started = STARTED.length;
     await slackKey(13, false);
@@ -455,7 +472,7 @@
         [at0, !!readTimer && timers.indexOf(readTimer) >= fromType && readTimer.due - typedAt >= 300 && readTimer.before.reads === slackReads0, slackReads() - slackReads0,
           [!!readingTimer, !!readingTimer && readingTimer.due - typedAt >= 300, !!readingTimer && readingTimer.before.still], words(gd.querySelector('[data-k="reading"] .wm-lbl')), gd.dataset.read],
         [[0, 'all', 'hidden'], true, 1, [true, true, false], 'Reading the thread…', 'reading']);
-      check('r19 while the message is read both Add buttons wait, the footer saying Reading…', [gd.querySelector('.add').disabled, gd.querySelector('.ok').disabled, words(gd.querySelector('.wm-fl'))], [true, true, 'Reading…']);
+      check('add-bg: while the message is read both Add buttons are on, as the add reads it in the background; the footer warns of nothing', [gd.querySelector('.add').disabled, gd.querySelector('.ok').disabled, words(gd.querySelector('.wm-fl'))], [false, false, '']);
       await until(() => !!gd.querySelector('.rb-still'), 8000);
       const stillTimer = firedTo('still');
       check('r14 at 3s the section says Still reading…, the skeleton kept', [words(gd.querySelector('.rb-still')), !!stillTimer && stillTimer.due - typedAt >= 3000, !!gd.querySelector('[data-k="reading"] .pa-sks')], ['Still reading…', true, true]);
@@ -476,7 +493,8 @@
     gd.querySelector(`.rb-found[data-url="${WEB91}"] input`).click();
     const st0 = STARTED.length;
     gd.querySelector('.ok').click();
-    await until(() => !q('.modal.rb-paste') && STARTED.length > st0);
+    await until(() => STARTED.length > st0 && q('.modal.rb-paste').dataset.state === 'done');
+    key(q('.modal.rb-paste'), 'Escape');
     check('r14 Add & start review starts the ticked pull requests\' review with the guidance', STARTED.slice(st0).map(r => [r.key, r.urls, r.guidance]),
       [['NEW-20', [API90], 'Focus on the migration; skip the generated code.\nThe ledger table is new.']]);
     menuOf('NEW-20').find(i => i.label === 'Remove from Review board').action();
@@ -614,8 +632,12 @@
     check('Add PRs opens away from the review board, which stays hidden: no view switches', [!!q('.modal.rb-paste'), q('#modalBack').classList.contains('hidden'), away()], [true, false, ['implementation', 0]]);
     await until(() => q('.modal.rb-paste').dataset.read === 'read');
     q('.modal.rb-paste .add').click();
-    check('Add keeps its card, stays where it was, and its toast offers Show on Board', [!!q('.modal.rb-paste'), store.get('reviews.pasted').some(g => g.key === 'NEW-8'), TOASTS.pop(), TOAST_ACTS.map(a => a.label), away()],
-      [false, true, 'Added NEW-8 to the review board: 1 PR, 1 of them read from GitHub', ['Show on Board'], ['implementation', 0]]);
+    await until(() => q('.modal.rb-paste').dataset.state === 'done');
+    check('Add keeps its card and stays where it was; ended, the dialog says so, offering Show on Board as the board is out of view, no toast',
+      [store.get('reviews.pasted').some(g => g.key === 'NEW-8'), words(q('.modal.rb-paste .rb-jt')), qa('.modal.rb-paste .row-btns .btn').map(words), TOASTS, away()],
+      [true, 'Added 1 PR to the review board', ['Show on Board', 'Done'], [], ['implementation', 0]]);
+    key(q('.modal.rb-paste'), 'Escape');
+    check('Esc is Done: it leaves you where you were', [!!q('.modal.rb-paste'), away()], [false, ['implementation', 0]]);
     CB.reviewBoard.addFromSlack();
     check('Add Slack PRs opens away from it too', [!!q('.modal.rb-paste'), away()], [true, ['implementation', 0]]);
     q('.modal.rb-paste .cancel').click();
@@ -624,7 +646,7 @@
     q('.rb-clean .btn.cancel').click();
     const fresh = FRESH;
     CB.reviewBoard.refresh({ say: true });
-    check('Refresh from elsewhere fetches again where you are, its toast offering Show on Board', [FRESH - fresh, TOASTS.pop(), TOAST_ACTS.length, away()], [1, 'Reading the pull requests to review from GitHub again', 2, ['implementation', 0]]);
+    check('Refresh from elsewhere fetches again where you are, its toast offering Show on Board', [FRESH - fresh, TOASTS.pop(), TOAST_ACTS.map(a => a.label), away()], [1, 'Reading the pull requests to review from GitHub again', ['Show on Board'], ['implementation', 0]]);
     TOAST_ACTS.pop().run();
     check('Show on Board goes to the review board', [CB.dash.boardMode(), window.DASH_SHOWN], ['review', 1]);
 
@@ -648,7 +670,7 @@
       if (!top || !state) return 'no two lines';
       const kids = el => [...el.children].filter(k => k.getClientRects().length), oneLine = el => kids(el).every(k => Math.abs(box(k).top + box(k).height / 2 - (box(el).top + box(el).height / 2)) <= 2);
       return [oneLine(top), !kids(state).length || oneLine(state), !kids(state).length || Math.abs(box(kids(state)[0]).left - box(ref).left) <= 1, box(state).top >= box(top).bottom - 0.5].every(Boolean) || [oneLine(top), oneLine(state)]; });
-    const between = prRows.slice(1).filter((r, i) => r.parentElement === prRows[i].parentElement).map((r, i) => box(r).top - box(prRows[i]).bottom);
+    const between = prRows.slice(1).map((r, i) => [r, prRows[i]]).filter(([r, p]) => r.parentElement === p.parentElement).map(([r, p]) => box(r).top - box(p).bottom);
     check('Z5-05: every PR row is two lines, each on one line, the state under the ref from its left edge; PRs further apart than their lines',
       [prRows.length > 3, lines.filter(x => x !== true), between.length > 0 && Math.min(...between) > 2], [true, [], true]);
     // Z5-06: with the keyboard on a card its buttons stand beside the key and age, never over them
@@ -712,7 +734,8 @@
     await settle();
     // a card of one PR no review space holds and no other read brings back, with cards under it
     const prOf = c => LIST.prs.find(p => c.querySelector(`a[href="${p.url}"]`));
-    const held = new Set([...MARKS.flatMap(mk => (mk.prs || []).map(p => p.url)), ...EXTRA.map(p => p && p.url)]);
+    // (an add's link row for a PR GitHub has none at brings it back too)
+    const held = new Set([...MARKS.flatMap(mk => (mk.prs || []).map(p => p.url)), ...EXTRA.map(p => p && p.url), ...ADDSRV.adds.flatMap(a => a.cards.flatMap(c => c.prs.map(p => p.url)))]);
     const lone = c => c.querySelectorAll('.rb-pr').length === 1 && prOf(c) && !held.has(prOf(c).url);
     const lane = qa('.rb-lane').find(l => [...l.querySelectorAll('.rb-card')].slice(0, -1).some(lone)), cards = [...lane.querySelectorAll('.rb-card')];
     const gone = cards.slice(0, -1).find(lone), goneId = gone.dataset.id, under = cards.slice(cards.indexOf(gone) + 1).map(c => c.dataset.id);
@@ -806,8 +829,8 @@
     okAt = top('.modal.rb-paste .ok');
     SLACK.read = [502, { error: 'the message could not be read: not_in_channel' }];
     const reading = md.querySelector('[data-k="reading"]');
-    check('MO-flows-6: a Slack link typed: its reading section is there at once, holding its room through the quiet start; Add waits for the read',
-      [!!reading, reading ? words(reading.querySelector('.wm-lbl')) : 'none', reading && reading.dataset.wait, md.querySelector('.add').disabled], [true, 'Reading the thread…', 'all', true]);
+    check('MO-flows-6: a Slack link typed: its reading section is there at once, holding its room through the quiet start; Add waits for no read (add-bg)',
+      [!!reading, reading ? words(reading.querySelector('.wm-lbl')) : 'none', reading && reading.dataset.wait, md.querySelector('.add').disabled], [true, 'Reading the thread…', 'all', false]);
     await settle();
     await upon(() => !!md.querySelector('[data-k="failed"]'));
     const failedLine = md.querySelector('[data-k="failed"]');
@@ -889,9 +912,9 @@
     EXTRA_HELD.shift()();
     EXTRA_HELD = null;
     await until(() => gd2.dataset.read === 'read');
-    check('r19 a pull request more: both Add buttons wait while it is read, saying Reading…; GitHub failing, they are on, saying Add without details, the rows as the message has them',
+    check('r19 a pull request more: both Add buttons stay on while it is read (add-bg); GitHub failing, they say Add without details, the rows as the message has them',
       [typedBtns, askedBtns, btns(), foundRows().map(r => r[0]), !!gd2.querySelector('[data-k="missed"]')],
-      [[true, true, 'Reading…'], [true, true, 'Reading…'], [false, false, 'Add without details'], ['lib#5 Widget lib', 'api#90 The card takes its name'], true]);
+      [[false, false, ''], [false, false, ''], [false, false, 'Add without details'], ['lib#5 Widget lib', 'api#90 The card takes its name'], true]);
     EXTRA_DOWN = '';
     gd2.querySelector('.cancel').click();
     await until(() => !q('.modal.rb-paste'));

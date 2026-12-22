@@ -27,7 +27,13 @@
   let models = 0;
   const real = commentsutil.tabsModel;
   commentsutil.tabsModel = (...a) => { models++; return real(...a); };
-  const idle = async () => { for (let i = 0; i < 8; i++) { CB.inventory.refresh(); await frames(2); } };
+  // idle is 8 inventory builds that change nothing, the clock held for them: the pane draws again when
+  // the minute turns (its rows' "5m ago", readSig), and on a loaded machine the builds can span one
+  const idle = async () => {
+    const real = Date.now, at = real();
+    Date.now = () => at;
+    try { for (let i = 0; i < 8; i++) { CB.inventory.refresh(); await frames(2); } } finally { Date.now = real; }
+  };
   addEventListener('DOMContentLoaded', async () => {
     try {
       const { SPACE } = ROUNDS;

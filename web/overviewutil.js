@@ -64,11 +64,29 @@ const overviewutil = (() => {
   // mapChipOf is the chip a workspace of place p is under; keepsMap whether chip (none: '' or 'all')
   // keeps it
   const mapChipOf = b => (MAP_CHIPS.find(c => c.bucket === b) || MAP_CHIPS.find(c => c.id === 'idle')).id;
-  const keepsMap = (chip, b) => chipId(chip) === 'all' || mapChipOf(b) === chipId(chip);
+  const keepsMap = (chip, b) => chipId(chip) === 'all' || (!!b && mapChipOf(b) === chipId(chip));
   // mapChips are the chips over the workspaces' places, each {id, name, tip, n, on}: a chip for
   // each place that has workspaces, as the Tree's row, the one on staying at none too
   const chipCounts = places => { const n = {}; for (const p of list(places)) { const id = mapChipOf(p); n[id] = (n[id] || 0) + 1; } return n; };
   const mapChips = (places, on) => treeChips(chipCounts(places), on, { withReviews: false });
+
+  // countedPlace is the place card c counts under by the one count of the workspaces by state
+  // (homeutil.placesOf: at), '' where it counts nowhere (the main folder, a review space nothing asks
+  // of), so no chip keeps it; under the Reviews tab, where Home counts none, a review space's own
+  // place (placeOf(c)).
+  const countedPlace = (at, c, scope, placeOf) => (scopeOf(scope) === 'reviews' ? placeOf(c) : (at && at.of && at.of.get(c.path)) || '');
+  // countedChips are a chip row's counts by chip id, {counts, loose}, from that one count, so the
+  // Tree's and the Map's agree with Home's bar: under All with nothing narrowed, Home's own numbers
+  // (at.n), the asks of no workspace apart (loose, which treeChips adds to You); else each card
+  // listed under the place it counts under (countedPlace).
+  function countedChips(at, cards, { scope = SCOPE_DEFAULT, narrowed = false, placeOf = () => 'idle' } = {}) {
+    if (scopeOf(scope) === 'all' && !narrowed) {
+      const counts = {};
+      for (const [place, k] of Object.entries((at && at.n) || {})) { const id = mapChipOf(place); counts[id] = (counts[id] || 0) + k - (place === 'you' ? +at.loose || 0 : 0); }
+      return { counts, loose: +(at && at.loose) || 0 };
+    }
+    return { counts: chipCounts(list(cards).map(c => countedPlace(at, c, scope, placeOf)).filter(Boolean)), loose: 0 };
+  }
 
   const LANES = { todo: 'To Do', 'in-progress': 'In Progress', 'awaiting-review': 'Awaiting Review', 'in-review': 'In Review', parked: 'Parked', staging: 'Staging', done: 'Done' };
   function laneName(col) {
@@ -643,7 +661,7 @@ const overviewutil = (() => {
     return said.some(w => n === w || n.startsWith(w + ' ') || w.startsWith(n + ' ')) ? '' : str(next).trim();
   }
 
-  return { MAP_CHIPS, mapChipOf, keepsMap, mapChips, WORDS, REVIEWS_CHIP, treeChips, chipCounts, chipId, KINDS, cardOfItem, navCards, listedCards, railGroups, treeOrder, REVIEWS_SEC, UNGROUPED, numberOf, shortTitle, railLabel, twoLineLabel, spineColor, SPINES, SCOPES, SCOPE_DEFAULT, laneName, askOf, cards, sort, match, summary, sections, epicSections, rankAfterMove,
+  return { MAP_CHIPS, mapChipOf, keepsMap, mapChips, WORDS, REVIEWS_CHIP, treeChips, chipCounts, countedPlace, countedChips, chipId, KINDS, cardOfItem, navCards, listedCards, railGroups, treeOrder, REVIEWS_SEC, UNGROUPED, numberOf, shortTitle, railLabel, twoLineLabel, spineColor, SPINES, SCOPES, SCOPE_DEFAULT, laneName, askOf, cards, sort, match, summary, sections, epicSections, rankAfterMove,
     scopeOf, byScope, scopeCounts, reviewAuthor, authorSections, NO_EPIC, OTHER, NO_AUTHOR, MAP, mapPerRow, mapAreaSize, mapLayout, mapTileCenter, mapFits, stageBar, nextLine };
 })();
 

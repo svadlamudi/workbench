@@ -31,32 +31,46 @@ func (e *dashEnv) team(t *testing.T, id string, ago time.Duration) {
 // A lead's registry entry goes idle as its turn ends, its teammates in process uncounted: the turn's
 // end is its answer (bgagent-turn), so it is idle while they work, its detail naming them as
 // background work on every surface that reads the session's state; once they are done, or silent
-// past the transcript package's TeamStale (20 minutes), the detail is the user's turn.
+// past the transcript package's TeamStale (20 minutes), the detail is the user's turn. A claude
+// started after its conversation's last turn ended (a crash or a restart: the process that ran the
+// team is gone) holds none of them either (bghold-escape); one started before keeps them.
 func TestDashboardLeadOfAWorkingTeam(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		ago           time.Duration // since the members' last write
+		started       time.Time     // when the claude process started (its registry's startedAt), zero for unknown
 		state, detail string
+		helpers       int
 	}{
-		{"teammates working", time.Minute, keyspkg.DashIdle, "background: 3 teammates, 1 agent"},
-		{"teammates silent for TeamStale", 20 * time.Minute, keyspkg.DashIdle, "background: 3 teammates, 1 agent"},
-		{"teammates silent past TeamStale", 21 * time.Minute, keyspkg.DashIdle, "your turn"},
+		{"teammates working", time.Minute, time.Time{}, keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4},
+		{"teammates silent for TeamStale", 20 * time.Minute, time.Time{}, keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4},
+		{"teammates silent past TeamStale", 21 * time.Minute, time.Time{}, keyspkg.DashIdle, "your turn", 0},
+		{"a claude that ran the team since its start", time.Minute, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), keyspkg.DashIdle, "background: 3 teammates, 1 agent", 4},
+		{"a claude restarted after the turn ended", time.Minute, time.Now(), keyspkg.DashIdle, "your turn", 0},
 	} {
 		e := newDashEnv(t)
 		pid, start := testkit.StartSleeper(t)
-		ledger.WriteProc(t, e.sessions, pid, ledger.ClaudeProc{PID: pid, SessionID: testkit.SidE, ProcStart: start, Kind: "interactive", Status: terminal.ClaudeIdle})
+		ledger.WriteProc(t, e.sessions, pid, ledger.ClaudeProc{PID: pid, SessionID: testkit.SidE, ProcStart: start, StartedAt: msOf(tc.started), Kind: "interactive", Status: terminal.ClaudeIdle})
 		e.transcript(t, "team.jsonl", testkit.SidE, testkit.DashNow.Add(-time.Minute))
 		e.team(t, testkit.SidE, tc.ago)
 		e.panes = []board.TmuxPane{{Socket: "cbt-test", Session: "DEMO-3-claude", PaneID: "%1", PanePID: pid, Kind: "claude", ClaudeSession: testkit.SidE, Active: true}}
 		got := e.Build(dashDays)
 		s := findSession(got.Sessions, testkit.SidE)
-		if s == nil || s.State != tc.state || s.Detail != tc.detail {
-			t.Errorf("%s: %+v, want %s %q", tc.name, s, tc.state, tc.detail)
+		if s == nil || s.State != tc.state || s.Detail != tc.detail || len(s.Helpers) != tc.helpers {
+			t.Errorf("%s: %+v, want %s %q with %d helpers", tc.name, s, tc.state, tc.detail, tc.helpers)
 			continue
 		}
 		if d3 := findTicket(got.Tickets, "DEMO-3"); d3 == nil || len(d3.Sessions) != 1 || d3.Sessions[0].State != tc.state {
 			t.Errorf("%s: the ticket's card shows %+v", tc.name, d3)
 		}
 	}
+}
+
+// msOf is t in ms as Claude's registry keeps a time, 0 for the zero time.
+func msOf(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
 }

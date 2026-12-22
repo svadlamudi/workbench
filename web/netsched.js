@@ -235,7 +235,12 @@
       const list = waiting.get(url) || [];
       waiting.set(url, [...list, got]);
       if (how === 'hold') holds.add(again);
-      else timer = setTimeout(() => finish(() => { own.set(url, Date.now()); resolve(go()); }), U.FOLLOW_MS);
+      // the leader's answer not come in FOLLOW_MS, the tab asks for itself; one hidden meanwhile holds
+      // instead, as a hidden tab's poll does, until it shows or leads
+      else timer = setTimeout(() => {
+        if (hidden() && !leader) { holds.add(again); return; }
+        finish(() => { own.set(url, Date.now()); resolve(go()); });
+      }, U.FOLLOW_MS);
       if (signal) signal.addEventListener('abort', aborted, { once: true });
       function off() {
         waiting.set(url, (waiting.get(url) || []).filter(f => f !== got));

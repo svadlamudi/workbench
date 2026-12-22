@@ -96,6 +96,7 @@ type transcriptState struct {
 	seen           int         // conversational entries read
 	title, summary string
 	lastPrompt     string
+	promptAt       string // when the newest prompt was written: the start of the turn it opened
 	permissionMode string
 	runtimeID      string
 	Cwd            string `json:"-"`
@@ -112,6 +113,7 @@ type Transcripts struct {
 	used     map[string]bool
 	metas    map[string]metaEntry // team members' meta files (team.go)
 	usedMeta map[string]bool
+	started  map[string]time.Time // team members' start (team.go startedAt), kept: it never changes
 	index    TranscriptIndex
 	Now      func() time.Time // the clock a team's staleness is read by; nil is time.Now
 }
@@ -156,11 +158,11 @@ func (c *Transcripts) Info(path string) *board.TranscriptInfo {
 		now = c.Now
 	}
 	team := c.team(path, now())
-	if team.Asking || len(team.Teammates) == 0 && team.Agents <= ti.PendingAgents {
+	if team.Asking || len(team.Helpers) == 0 {
 		return ti
 	}
 	cp := *ti
-	cp.PendingTeammates, cp.Teammates, cp.PendingAgents = len(team.Teammates), team.Teammates, max(ti.PendingAgents, team.Agents)
+	cp.PendingTeammates, cp.Teammates, cp.PendingAgents, cp.Helpers = len(team.Teammates), team.Teammates, max(ti.PendingAgents, team.Agents), team.Helpers
 	return &cp
 }
 
@@ -282,7 +284,11 @@ func (st *transcriptState) add(line []byte) {
 			st.prs = append(st.prs, l.PRURL)
 		}
 	case "user", "assistant":
-		st.push(entryOf(l))
+		e := entryOf(l)
+		if e.kind == "user" && len(e.results) == 0 && e.text != "" {
+			st.promptAt = l.Timestamp
+		}
+		st.push(e)
 	case "system":
 		switch l.Subtype {
 		case "turn_duration", "stop_hook_summary", "local_command":
@@ -343,6 +349,7 @@ func (st *transcriptState) summarize(path string, mtime time.Time) *board.Transc
 		Path: path, MTime: timex.RFC3339(mtime), TranscriptID: strings.TrimSuffix(filepath.Base(path), ".jsonl"),
 		RuntimeID: st.runtimeID, CWD: st.Cwd, Title: cmp.Or(st.title, st.summary), LastPrompt: st.lastPrompt,
 		PermissionMode: st.permissionMode, PRs: slices.Clone(st.prs), Turn: t.turn, TurnAt: cmp.Or(timex.RFC3339(timex.ParseRFC3339(t.at)), t.at),
+		PromptAt:    cmp.Or(timex.RFC3339(timex.ParseRFC3339(st.promptAt)), st.promptAt),
 		PendingTool: t.tool, PendingWorkflows: t.workflows, PendingAgents: t.agents, LastText: t.text, LastMessage: t.body,
 		Mtime: mtime, Closed: t.closed,
 	}

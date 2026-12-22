@@ -24,7 +24,7 @@
 // Reviewer Drafts… (reword.html and rewordcases.js), a ticket's space switched between the groups of
 // its stack (stacks.html, stackstub.js and stackscases.js) and a reload left on one of the groups
 // (stacksboot.html and stacksbootcases.js), and Break Up Changes: where it is offered, its dialog's
-// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js) and a file's changes split across them (breakuphunks.html on breakupstub.js, and breakuphunkscases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), each page in a Chrome of its own, with its
+// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js) and a file's changes split across them (breakuphunks.html on breakupstub.js, and breakuphunkscases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), and a warm reload, Monaco ready before the editor groups (bootwarm.html on bootstub.js, and bootwarmcases.js), and the activity list's client (activity.html and activitycases.js), each page in a Chrome of its own, with its
 // own profile in a temporary folder, removed after, and no debugging port; Chrome dumps the page
 // once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
@@ -100,7 +100,9 @@ function framed(page, w) {
 // writes the DOM into a file, not a pipe: it does not wait on a full pipe, so a page's DOM larger than
 // the pipe's 64 KiB came back cut short whenever this process read it late (a loaded machine). Chrome
 // leads its own process group, so a page past CAP is stopped with its helpers by Chrome's own PID
-// (hung), and the last of what Chrome wrote (tail) says where it was.
+// (hung), and the last of what Chrome wrote (tail) says where it was. A page ends when Chrome exits,
+// not when its stderr closes: what Chrome wakes (its crash handler, the system's GoogleUpdater, in a
+// session of its own) keeps that stderr open for minutes after Chrome is gone.
 function run(bin, page, size = '1280,900') {
   const profile = mkdtempSync(join(tmpdir(), 'workbench-web-'));
   const dump = join(profile, 'dom.html');
@@ -119,15 +121,24 @@ function run(bin, page, size = '1280,900') {
       ended = true;
       clearTimeout(timer); clearTimeout(killer);
       if (hung) stop('SIGKILL');
+      child.stderr.destroy();
       closeSync(fd);
       let dom = '';
       try { dom = readFileSync(dump, 'utf8'); } catch { /* no dump */ }
-      rmSync(profile, { recursive: true, force: true });
+      litter(profile);
       resolve({ dom, status, signal, hung, error, pid: child.pid, tail });
     };
     child.on('error', e => end(null, null, e));
-    child.on('close', (status, signal) => end(status, signal));
+    child.on('exit', (status, signal) => end(status, signal));
   });
+}
+
+// litter removes a page's Chrome profile. Chrome's helpers can still be writing in it as Chrome
+// exits; one not removed yet is removed again once every page has run, and a temp folder left then
+// fails nothing.
+const LEFT = [];
+function litter(dir, last = false) {
+  try { rmSync(dir, { recursive: true, force: true }); } catch { if (!last) LEFT.push(dir); }
 }
 
 // lastLines is the end of what a page that never came back wrote: its console's last lines
@@ -195,4 +206,5 @@ for (const [file, mode] of RUNS) {
   bad = bad || out.error || out.cases.some(c => !c.ok);
 }
 hold.close();
+LEFT.forEach(dir => litter(dir, true));
 process.exit(bad ? 1 : 0);

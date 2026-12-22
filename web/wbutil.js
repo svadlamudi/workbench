@@ -904,7 +904,10 @@ const wbutil = (() => {
     const queued = `the pull of main${pullFor(q.repos)}`, who = q.session || `${key}'s Claude session`, why = q.detail ? ` (${q.detail})` : '';
     const then = cmd != null && cmd !== (q.prompt || pullText(key, q.prompt, q.repos)) ? (cmd ? ` Pull in sends the pull of main${pullFor(picked)} in its place.` : '')
       : q.error === 'waiting' ? '' : ' Send Now types it now, and Claude Code runs it after this turn.';
+    // a pull held for the session's helpers (bg-hold-approve) names them: "2 helpers still running: a, b"
+    const held = q.error === 'helpers' && /^(\d+) helpers? still running: (.+)$/.exec(q.detail);
     const text = q.error === 'waiting' ? `Queued: ${queued} goes to ${who} once it is idle. It is waiting for you${why}: answer it first.${then}`
+      : held ? `Queued: ${queued} goes to ${who} once its ${+held[1] === 1 ? 'helper finishes' : `${held[1]} helpers finish`} (${held[2]}).${then}`
       : `Queued: ${queued} goes to ${who} once it is idle${why}.${then}`;
     return text + (q.lastError ? ` Its last try failed: ${q.lastError}.` : '');
   }

@@ -383,7 +383,9 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 .step-word[data-tone="wait"] { color: var(--wait); }
 .step-word[data-tone="done"] { color: var(--done-text); }
 .step-word[data-tone="fail"] { color: var(--fail); }
-/* a row's ✕ shows over its right end while the row is hovered or focused; the name and step keep the row */
+/* a row's ✕ shows at its right end while the row is hovered or focused, in room the row keeps for it
+   then, so the step moves left of it and is never drawn under it (AX-02) */
+#wsnav .wn-row:is(:hover, :focus-visible, :focus-within) { padding-right: 28px; }
 #wsnav .wn-row .wn-close { grid-area: auto; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 5px; background: var(--nav-close-bg); box-shadow: -6px 0 6px var(--nav-close-bg); }
 #wsnav .wn-row .wn-close svg.ic { width: 12px; height: 12px; }
 #wsnav .wn-row.active:not(:hover, :focus-visible, :focus-within) .wn-close { display: none; }

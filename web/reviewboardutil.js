@@ -696,12 +696,175 @@ const reviewboardutil = (() => {
     return text ? text[0].toUpperCase() + text.slice(1) : 'Nothing was cleaned up';
   }
 
+  // ---- adds in the background (GET /api/reviews/adds)
+
+  // An add is what Add PRs… hands the server (askspace's reviewadd.go): its Slack read, then each
+  // card's pull requests read from GitHub, then, started, its review space and reviewer. The board
+  // draws its cards from it while it runs, where they will land.
+  const ADD_LIVE = ['reading', 'starting', 'failed'];
+  const addsOf = answer => list(answer && answer.adds).filter(a => a && a.id);
+  const liveCards = a => list(a.cards).map((c, i) => ({ c, i })).filter(({ c }) => c && ADD_LIVE.includes(c.state));
+
+  // addRows are the rows the adds read of their PRs, as GET /api/prs/reviews/extra answers them: the
+  // board takes them in beside its own, so a card fills in as each PR is read.
+  function addRows(answer) {
+    const out = new Map();
+    for (const a of addsOf(answer)) for (const c of list(a.cards)) for (const p of list(c.prs)) if (p && p.row && p.row.url) out.set(normURL(p.row.url), p.row);
+    return [...out.values()];
+  }
+
+  // addStubs are rows for the PRs a live add holds that nothing read yet (rows, the board's rows by
+  // link, normalized): the link's repo and number and when the add began, adding saying how it stands,
+  // so that the card shows where it will land, its rows' details to come; and, while its add is kept,
+  // for a PR GitHub has none at the link (missing), which is added as a link.
+  function addStubs(answer, rows) {
+    const out = [], seen = new Set(rows);
+    for (const a of addsOf(answer)) {
+      const live = new Set(liveCards(a).map(x => x.c));
+      for (const c of list(a.cards)) {
+        if (!c || c.state === 'gone') continue;
+        for (const p of list(c.prs)) {
+          const n = normURL(p && p.url), m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i.exec(str(p && p.url));
+          if (!m || seen.has(n) || (!live.has(c) && p.state !== 'missing')) continue;
+          seen.add(n);
+          out.push({ url: p.url, repo: m[1], number: +m[2], title: '', author: '', created: str(a.at), updated: str(a.at), additions: 0, deletions: 0, files: 0,
+            draft: false, ci: '', labels: [], key: upper(c.key), reviews: [], adding: str(p.state) || 'reading' });
+        }
+      }
+    }
+    return out;
+  }
+
+  // addOf is how a card of the board stands in a live add, by its PRs' links: {id, index, state, step,
+  // error, key, title, path, prs: link → state}, the first live card holding one of them; null for none.
+  function addOf(answer, urls) {
+    const mine = new Set(list(urls).map(normURL));
+    for (const a of addsOf(answer)) {
+      for (const { c, i } of liveCards(a)) {
+        if (!list(c.prs).some(p => mine.has(normURL(p && p.url)))) continue;
+        return { id: a.id, index: i, state: c.state, step: str(c.step), error: str(c.error), key: str(c.key), title: str(c.title), path: str(c.path),
+          start: !!a.start, prs: Object.fromEntries(list(c.prs).map(p => [normURL(p.url), str(p.state)])) };
+      }
+    }
+    return null;
+  }
+
+  // addSlacks are the adds whose Slack thread is still to be read, or whose read failed: a card each
+  // until its thread is read, {id, link, state, error, mcp, at}.
+  const addSlacks = answer => addsOf(answer).filter(a => a.slack && (a.slack.state === 'reading' || a.slack.state === 'failed'))
+    .map(a => ({ id: a.id, link: str(a.slack.link), state: a.slack.state, error: str(a.slack.error), mcp: a.slack.mcp || null, at: str(a.at), start: !!a.start }));
+
+  // addFolds are the adds whose Slack thread was read and that no page took onto the board yet: their
+  // cards, as the pasted messages keep them, the Slack link with each.
+  const addFolds = answer => addsOf(answer).filter(a => a.slack && a.slack.state === 'read' && !a.folded)
+    .map(a => ({ id: a.id, groups: list(a.cards).filter(c => c && list(c.prs).length).map(c => ({ key: upper(c.key), title: str(c.title), urls: list(c.prs).map(p => p.url), slack: str(a.slack.link) })) }));
+
+  // addHolding are the links the live adds hold, normalized: a page adds none of them again.
+  const addHolding = answer => new Set(addsOf(answer).flatMap(a => liveCards(a).flatMap(({ c }) => list(c.prs).map(p => normURL(p && p.url)))));
+
+  // addRuns reports whether an add still has a step to run: its worker, its Slack read, a card read
+  // or started. addBusy is whether any does, so that the board reads them again soon.
+  const addRuns = a => !!a && (!!a.busy || (!!a.slack && a.slack.state === 'reading') || list(a.cards).some(c => c && (c.state === 'reading' || c.state === 'starting')));
+  const addBusy = answer => addsOf(answer).some(addRuns);
+
+  const plural = (n, word) => `${n} ${n === 1 ? word : word + 's'}`;
+  const cardName = c => upper(c.key) || str(c.title) || prNameOf(list(c.prs)[0] && c.prs[0].url);
+  const cardsOf = a => list(a && a.cards).map((c, index) => ({ c, index })).filter(({ c }) => c && c.state !== 'gone');
+  const prsOf = a => new Set(cardsOf(a).flatMap(({ c }) => list(c.prs).map(p => normURL(p && p.url)))).size;
+
+  // addParts are an add's cards as its dialog lists them, each landing as it ends: {index, name,
+  // title, state (reading, starting, read, started, failed), words}.
+  function addParts(a) {
+    return cardsOf(a).map(({ c, index }) => {
+      const reading = list(c.prs).filter(p => p && p.state === 'reading').length;
+      const words = c.state === 'reading' ? `Reading ${plural(reading || list(c.prs).length, 'PR')}…` : c.state === 'starting' ? 'Starting the review…'
+        : c.state === 'started' ? (c.terminal ? 'Review started, its reviewer running' : 'Review started') : c.state === 'failed' ? addError(c) : 'On the review board';
+      return { index, name: cardName(c), title: str(c.title), state: str(c.state), words };
+    });
+  }
+
+  // addLine is an add's job line while it runs (CB.load.job): what (its bold words), step (what it is
+  // at), and n of of its cards ended, the meter counting only for two cards or more.
+  function addLine(a) {
+    const parts = addParts(a), prs = prsOf(a);
+    const what = a.slack && a.slack.state === 'reading' ? 'Adding the Slack thread\'s PRs' : `${a.start ? 'Adding and starting' : 'Adding'} ${plural(prs, 'PR')}`;
+    const starting = parts.find(p => p.state === 'starting'), reading = parts.filter(p => p.state === 'reading');
+    const step = a.slack && a.slack.state === 'reading' ? 'reading the thread' : starting ? `starting ${starting.name}'s review`
+      : reading.length ? `reading ${reading.length === 1 ? reading[0].name : plural(reading.length, 'card')} from GitHub` : '';
+    const of = parts.length > 1 ? parts.length : null;
+    return { what, step, n: of ? parts.filter(p => !['reading', 'starting'].includes(p.state)).length : null, of };
+  }
+
+  // addEnd is how an add ended, null while a step runs: kind done, failed (a card, or its Slack read,
+  // stopped), or empty (its thread named no PR); the words that say it, the reviews it started
+  // ({index, name, path, run}), what stopped ({index (null for the Slack read), name, text}), and its
+  // key, which a retry (tries) renews, so that each end it comes to is told once, in any tab.
+  function addEnd(a) {
+    if (!a || !a.id || addRuns(a)) return null;
+    const key = `${a.id}:end:${+a.tries || 0}`, parts = cardsOf(a), sl = a.slack;
+    if (sl && sl.state === 'empty') return { key, id: a.id, kind: 'empty', text: str(sl.error) || 'No PRs in that thread', started: [], failed: [] };
+    const failed = sl && sl.state === 'failed'
+      ? [{ index: null, name: 'The Slack thread', text: slackFailure({ ok: false, json: { error: sl.error, mcp: sl.mcp }, text: sl.error }) }]
+      : parts.filter(({ c }) => c.state === 'failed').map(({ c, index }) => ({ index, name: cardName(c), text: addError(c) }));
+    const started = parts.filter(({ c }) => c.state === 'started').map(({ c, index }) => ({ index, name: cardName(c), path: str(c.path), run: !!c.terminal }));
+    let text;
+    if (failed.length) text = `${failed.length === 1 ? '' : `${failed.length} of ${parts.length} cards stopped. `}${failed[0].name}: ${failed[0].text}`;
+    else if (!a.start) text = `Added ${plural(prsOf(a), 'PR')} to the review board`;
+    else if (started.length === 1) text = `Started ${started[0].name}'s review${started[0].run ? ', its reviewer running' : ''}`;
+    else text = `Started ${plural(started.length, 'review')}: ${started.map(s => s.name).join(', ')}`;
+    return { key, id: a.id, kind: failed.length ? 'failed' : 'done', text, start: !!a.start, started, failed };
+  }
+
+  // addNews are what the page has not said yet of the adds (said, the keys it said): each add that
+  // ended (addEnd, kind end), and each Slack thread whose looking reaction could not go on (react).
+  function addNews(answer, said) {
+    const out = [], had = new Set(said || []);
+    for (const a of addsOf(answer)) {
+      const sl = a.slack, end = addEnd(a);
+      if (sl && sl.react && sl.react !== 'added') out.push({ key: `${a.id}:react`, kind: 'react', id: a.id, text: `The cards are on the board, but ${sl.react}` });
+      if (end) out.push({ ...end, end: end.kind, kind: 'end' });
+    }
+    return out.filter(n => !had.has(n.key));
+  }
+
+  // addError words why an add's card stopped, plainly: a start's failure as startError says it.
+  function addError(c) {
+    const e = str(c && c.error);
+    return c && c.step === 'start' ? startError(e) : e || 'It stopped with no reason given.';
+  }
+
+  // prNameOf is a PR's short name, repo#n, of its link.
+  const prNameOf = url => { const m = /github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/i.exec(str(url)); return m ? `${m[1]}#${m[2]}` : str(url); };
+
+  // addAsk is what a page asks POST /api/reviews/adds for, of the groups picked from a message
+  // (pastesOf), the board as it stands (onBoard, the links its cards hold now: link → card) and the
+  // links a live add holds (holding): the groups of links new to the board, each with the review space
+  // startRequest asks for (request(group)), and the cards a link already on the board is on, which the
+  // add joins: started, their review starts with the add's; only added, they stay as they are.
+  function addAsk(groups, { onBoard = new Map(), holding = new Set(), start = false, request = () => null } = {}) {
+    const fresh = [], joined = new Map(), held = [];
+    for (const g of list(groups)) {
+      const urls = [];
+      for (const url of list(g.urls)) {
+        const n = normURL(url), c = onBoard.get(n);
+        if (holding.has(n)) held.push(url);
+        else if (c) joined.set(c.id, c);
+        else urls.push(url);
+      }
+      if (urls.length) fresh.push({ key: upper(g.key), title: str(g.title), urls, request: start ? request({ ...g, urls }) : null });
+    }
+    const join = [...joined.values()];
+    const startCards = start ? join.filter(c => !c.space) : [];
+    return { fresh, join, held, groups: [...fresh, ...startCards.map(c => ({ key: upper(c.key), title: str(c.summary), urls: c.prs.map(p => p.url), request: request(c, true) }))] };
+  }
+
   return { filtersText, laneFolded,
     IMPLEMENTATION, REVIEW, MODES, MERGED_DAYS, LANES, PRECEDENCE, SECTIONS,
     modeOf, normURL, spacesOf, heldBy, holderOf, prLane, shownBy, onBoard, mergedShown, extraOf, extraAsk, boardOf, rowsOf, cardCount, allCards, narrowed, chipCounts, hiddenCount,
     trackedOf, track, untrack, trackState, removal, restore, pruneTracked, mergedText, openRequest, spaceTip, linksText,
     reviewed, pasteOf, pastesOf, pastedOf, addPaste, unpaste, prunePasted, pasteMark, slackLinkOf,
     MERGED_REFUSAL, dropRule, place, unplace, placedOf, placedLane, prunePlaced, startRequest, startError, slackFailure, prFacts, ntKeyOf,
+    addRows, addStubs, addOf, addSlacks, addFolds, addHolding, addRuns, addBusy, addParts, addLine, addEnd, addNews, addError, addAsk, prNameOf,
     doneWhy, cleanupCandidates, cleanupLabel, CLEANUP_WHAT, CLEANUP_GOES, CLEANUP_KEEPS, cleanupWhy, cleanupPlan, cleanupOutcome, CLEANUP_LOST, cleanupSummary,
   };
 })();

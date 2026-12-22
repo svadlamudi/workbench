@@ -420,12 +420,14 @@
   // waitRows is what a provider shows while its search runs. An answer within LOADING_AFTER never
   // flashes the loading row and never moves the box: until then the rows it had for the last query
   // stay where they are, stale (no key picks or runs one), with nothing if it had none, and a quiet
-  // loading row that only tells the view a search is out; after that, its loading row.
+  // loading row that only tells the view a search is out; after that, its loading row. The timer that
+  // draws it is spent once it runs: Date.now is not the timer's clock, so where it reads a hair short
+  // of LOADING_AFTER the draw arms it again for the rest.
   const LOADING_AFTER = (window.paneutil && paneutil.LOADING_AFTER) || 300;
   function waitRows(p, entry) {
     const waited = Date.now() - entry.at;
     if (waited >= LOADING_AFTER) return [loadingRow(p)];
-    if (!entry.later) entry.later = setTimeout(() => { if (asks.get(p.id) === entry && !entry.done && st.shown) render({ keep: true }); }, LOADING_AFTER - waited);
+    if (!entry.later) entry.later = setTimeout(() => { entry.later = 0; if (asks.get(p.id) === entry && !entry.done && st.shown) render({ keep: true }); }, LOADING_AFTER - waited);
     return [...entry.prev.map(r => ({ ...r, stale: true })), { ...loadingRow(p), quiet: true }];
   }
 

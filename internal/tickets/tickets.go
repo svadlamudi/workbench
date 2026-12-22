@@ -658,7 +658,7 @@ func (o *TicketOps) paneWork(ctx context.Context, own []boardpkg.TmuxPane, procs
 			transcripts = &transcript.Transcripts{Now: func() time.Time { return now }}
 			transcripts.Begin(o.S.Cfg.EffectiveClaudeProjectsDir())
 		}
-		return transcripts.Info(transcripts.Path(p.SessionID))
+		return transcript.Since(transcripts.Info(transcripts.Path(p.SessionID)), terminal.ProcStarted(p))
 	}
 	work := make([]string, len(own))
 	for i := range own {
@@ -1379,7 +1379,7 @@ func (o *TicketOps) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	cols, rows := terminal.TermSize(v.Get("cols"), v.Get("rows"))
 	ctx := context.WithoutCancel(r.Context()) // a prompt sent goes with its status change
-	name, mode, _, conflict, err := o.DeliverPrompt(ctx, t, prompt, fresh, false, cols, rows)
+	name, mode, _, conflict, err := o.DeliverPrompt(ctx, t, prompt, fresh, tickettool.PassNone, cols, rows)
 	switch {
 	case err != nil:
 		httpx.HTTPErr(w, http.StatusInternalServerError, err)
@@ -1443,7 +1443,7 @@ func (o *TicketOps) handleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cols, rows := terminal.TermSize(v.Get("cols"), v.Get("rows"))
-	name, mode, working, conflict, err := o.DeliverPrompt(context.WithoutCancel(r.Context()), t, text, fresh, true, cols, rows)
+	name, mode, working, conflict, err := o.DeliverPrompt(context.WithoutCancel(r.Context()), t, text, fresh, tickettool.PassBusy, cols, rows)
 	switch {
 	case errors.Is(err, tickettool.ErrNotEntered):
 		httpx.WriteJSONCode(w, http.StatusConflict, tickettool.SubmitConflict{Reason: "not-entered", Detail: "typed, but its Enter failed: press Enter in its terminal", Name: name})

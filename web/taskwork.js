@@ -90,7 +90,7 @@
       <textarea id="twIns" class="tw-ins" rows="8" spellcheck="false"></textarea>
       <div class="dn-hint tw-ins-hint"></div>
       <div class="dn-part" data-part="${CODE}"><label id="twReposHead">Repos <span class="dn-sub">noted in the item's brief, optional</span></label>
-        <div class="cw-repos tw-repos" role="group" aria-labelledby="twReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(taskworkutil.clonesUnder())}…</div></div></div>
+        <div class="cw-repos tw-repos" data-wm-fit="grid" role="group" aria-labelledby="twReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(taskworkutil.clonesUnder())}…</div></div></div>
       <label id="twAgentHead">Agent</label>
       <div class="dn-mode tw-agent" role="radiogroup" aria-labelledby="twAgentHead">${radios(wtutil.AGENTS.map(a => [a, wtutil.agentLabel(a)]), 'agent')}</div>
       <div class="dn-row">

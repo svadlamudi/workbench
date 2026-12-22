@@ -104,6 +104,7 @@ type DashSession struct {
 	WaitingFor string          `json:"waitingFor,omitempty"`
 	Version    string          `json:"version,omitempty"`
 	Transcript *TranscriptInfo `json:"transcript,omitempty"`
+	Helpers    []Helper        `json:"helpers,omitempty"` // what its ended turn left running, beside its "background: …" detail (transcript.Running); a background shell is none
 	Tmux       *TmuxPane       `json:"tmux,omitempty"`
 	Host       *SessionHost    `json:"host,omitempty"`   // where a live claude outside the terminals runs
 	Resume     string          `json:"resume,omitempty"` // the command resuming an exited Claude session
@@ -259,15 +260,23 @@ type JiraMergeNote struct {
 }
 
 // ReviewSummary sums up a workspace's review (reviews.go) for its ticket's card: the round being
-// drafted, its open comments (drafts and those sent, unresolved), drafts and outdated ones, the
-// verdict of the last round sent and when, whether it approved part of the work, how many of that
-// round's own comments are still open, and the rounds queued to reach the agent.
+// drafted, its open comments (drafts and those sent, unresolved), drafts and outdated ones, what
+// Send round carries, the verdict of the last round sent and when, whether it approved part of the
+// work, how many of that round's own comments are still open, and the rounds queued to reach the
+// agent.
 type ReviewSummary struct {
-	Round      int    `json:"round"`
-	Sent       int    `json:"sent,omitempty"` // the last round sent: not always round-1, a round file on disk pushes round on
-	Open       int    `json:"open"`
-	Drafts     int    `json:"drafts"`
-	Outdated   int    `json:"outdated"`
+	Round    int `json:"round"`
+	Sent     int `json:"sent,omitempty"` // the last round sent: not always round-1, a round file on disk pushes round on
+	Open     int `json:"open"`
+	Drafts   int `json:"drafts"`
+	Outdated int `json:"outdated"`
+	// What Send round carries, as the workspace counts it once its review is read (commentsutil.going):
+	// the comments never sent that go (In: drafts and outdated ones, less those left out, Out), and
+	// with them the open comments of rounds sent, not queued, which go again (Going is both), so a
+	// workspace not opened yet offers the Send round it will offer once opened.
+	Going      int    `json:"going,omitempty"`
+	In         int    `json:"in,omitempty"`
+	Out        int    `json:"out,omitempty"`
 	Verdict    string `json:"verdict"`              // changes or approved; "" before a round was sent
 	Submitted  string `json:"submitted"`            // when the last round was sent
 	Partial    bool   `json:"partial,omitempty"`    // the last round approved part of the work, its scope
@@ -355,16 +364,33 @@ type TranscriptInfo struct {
 	PRs              []string `json:"prs,omitempty"`
 	Turn             string   `json:"turn,omitempty"`
 	TurnAt           string   `json:"turnAt,omitempty"`
+	PromptAt         string   `json:"promptAt,omitempty"` // when the newest prompt was written, the start of the turn it opened: how long a working session has run
 	PendingTool      string   `json:"pendingTool,omitempty"`
 	PendingWorkflows int      `json:"pendingWorkflows,omitempty"` // still running when the turn ended
 	PendingAgents    int      `json:"pendingAgents,omitempty"`    // background agents still running then
 	PendingTeammates int      `json:"pendingTeammates,omitempty"` // teammates whose turn has not ended (transcript.Team)
 	Teammates        []string `json:"teammates,omitempty"`        // their names
+	Helpers          []Helper `json:"-"`                          // the team's teammates and background agents still running, named (transcript.Team); sessions carry them whole (DashSession.Helpers)
 	LastText         string   `json:"lastText,omitempty"`
 	LastMessage      string   `json:"lastMessage,omitempty"` // the last assistant message whole (textx.BodyLen), for the row that opens it
 
 	Mtime  time.Time `json:"-"`
 	Closed bool      `json:"-"` // the last turn ended for good: Claude wrote its turn_duration, after its Stop hooks ran
 }
+
+// Helper is a teammate, background agent or workflow that a turn left running: its name where the
+// transcript gives one, its kind and since when it runs, where known (transcript.Running).
+type Helper struct {
+	Name    string    `json:"name,omitempty"`
+	Kind    string    `json:"kind"` // HelperTeammate, HelperAgent or HelperWorkflow
+	Started time.Time `json:"started,omitzero"`
+	Wrote   time.Time `json:"wrote,omitzero"` // its transcript's last write: one quiet a while may be stuck
+}
+
+const (
+	HelperTeammate = "teammate"
+	HelperAgent    = "agent"
+	HelperWorkflow = "workflow"
+)
 
 const HostTmux = "tmux"

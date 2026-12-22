@@ -111,3 +111,15 @@ test('needsYou is the one bucketing: an ask or a step of yours, never a stopped 
   assert.deepStrictEqual([you, yours, stopped, { step: { actor: 'agent', tone: 'work' } }, null].map(u.needsYou), [true, true, false, false, false]);
   assert.deepStrictEqual(u.scope([], [ws('/a'), ws('/s', stopped), ws('/y', you)], { current: '/a', order: 'needs' }), ['/a', '/y', '/s']);
 });
+
+test('afterClose: closing the workspace shown goes to the one shown before it, else Home (AX-01)', () => {
+  const D = '#dashboard', w = (path, over = {}) => ({ path, ...over });
+  for (const [why, recent, items, want] of [
+    ['the one shown before', ['/a', '/b', D], [w('/a'), w('/b')], '/b'],
+    ['Home, shown before it', ['/a', D, '/b'], [w('/a'), w('/b')], D],
+    ['past a hidden one', ['/a', '/h', '/b'], [w('/a'), w('/h', { hidden: true }), w('/b')], '/b'],
+    ['past a parked one', ['/a', '/p', '/b'], [w('/a'), w('/p', { parked: true }), w('/b')], '/b'],
+    ['Home when there is no other', ['/a'], [w('/a')], D],
+    ['the one closed is hidden by now', ['/a', '/b'], [w('/a', { hidden: true }), w('/b')], '/b'],
+  ]) assert.strictEqual(u.afterClose(recent, items, '/a', D), want, why);
+});

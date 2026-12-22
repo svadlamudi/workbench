@@ -137,7 +137,7 @@ func answer(ctx context.Context, s *serverpkg.Server, in AnswerIn) AnswerOut {
 				return AnswerOut{Status: Queued, Error: held}
 			}
 			defer o.ReleaseSubmit(t.Key)
-			name, mode, _, conflict, err := o.DeliverPrompt(ctx, t, msg, false, true, 0, 0)
+			name, mode, _, conflict, err := o.DeliverPrompt(ctx, t, msg, false, tickettool.PassBusy, 0, 0)
 			switch {
 			case err != nil:
 				return AnswerOut{Status: Failed, Name: name, Mode: mode, Error: err.Error()}

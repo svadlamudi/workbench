@@ -1,12 +1,15 @@
 package transcript
 
 import (
+	"cmp"
+	"github.com/svadlamudi/workbench/internal/timex"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/svadlamudi/workbench/internal/board"
 	"github.com/svadlamudi/workbench/internal/testkit"
 )
 
@@ -151,5 +154,95 @@ func TestTeamFollowsMembers(t *testing.T) {
 	}
 	if _, ok := c.files[path]; !ok {
 		t.Error("a member read this build was forgotten")
+	}
+}
+
+// The team names what it still runs, with since when each began and when it last wrote (a helper
+// quiet a while may be stuck): its teammates by name, a background agent by what it was started for
+// (bg-hold-approve, bghold-escape).
+func TestTeamHelpers(t *testing.T) {
+	ti := teamReader(t).Info(teamCopy(t, map[string]int{reviewer: 15}))
+	began, wrote := time.Date(2026, 10, 20, 9, 1, 0, 0, time.UTC), teamNow.Add(-time.Minute)
+	want := []board.Helper{
+		{Name: "Watch the build", Kind: board.HelperAgent, Started: began, Wrote: wrote},
+		{Name: "designer", Kind: board.HelperTeammate, Started: began, Wrote: wrote},
+		{Name: "helper", Kind: board.HelperTeammate, Started: began, Wrote: wrote},
+		{Name: "reviewer", Kind: board.HelperTeammate, Started: began, Wrote: teamNow.Add(-15 * time.Minute)},
+	}
+	if !slices.EqualFunc(ti.Helpers, want, func(a, b board.Helper) bool {
+		return a.Name == b.Name && a.Kind == b.Kind && a.Started.Equal(b.Started) && a.Wrote.Equal(b.Wrote)
+	}) {
+		t.Errorf("helpers %+v\nwant %+v", ti.Helpers, want)
+	}
+}
+
+// A conversation as the claude process started at since runs it (bghold-escape): a turn that ended
+// before since left nothing running in it, its process gone (a crash, a restart); a helper that last
+// wrote before since is gone with that process too; a zero since, and a process started before them
+// all, change nothing.
+func TestSince(t *testing.T) {
+	ti := teamReader(t).Info(teamCopy(t, map[string]int{reviewer: 15}))
+	turnAt := timex.ParseRFC3339(ti.TurnAt)
+	names := func(ti *board.TranscriptInfo) []string {
+		out := []string{}
+		for _, h := range Running(ti) {
+			out = append(out, h.Kind+":"+cmp.Or(h.Name, "?"))
+		}
+		return out
+	}
+	all := []string{"teammate:designer", "teammate:helper", "teammate:reviewer", "agent:Watch the build"}
+	for _, c := range []struct {
+		name  string
+		since time.Time
+		want  []string
+		mates int
+	}{
+		{"no process start", time.Time{}, all, 3},
+		{"a process older than the turn", turnAt.Add(-time.Hour), all, 3},
+		{"restarted after the turn ended", turnAt.Add(time.Second), []string{}, 0},
+	} {
+		got := Since(ti, c.since)
+		if n := names(got); !slices.Equal(n, c.want) || got.PendingTeammates != c.mates {
+			t.Errorf("%s: running %q (%d teammates), want %q (%d)", c.name, n, got.PendingTeammates, c.want, c.mates)
+		}
+	}
+	// a turn of this process (ended after it started) with a teammate quiet since before it started:
+	// that teammate was the dead process's
+	cur := *ti
+	cur.TurnAt = timex.RFC3339(teamNow)
+	got := Since(&cur, teamNow.Add(-10*time.Minute))
+	if n := names(got); !slices.Equal(n, []string{"teammate:designer", "teammate:helper", "agent:Watch the build"}) || got.PendingTeammates != 2 || !slices.Equal(got.Teammates, []string{"designer", "helper"}) {
+		t.Errorf("a helper quiet since before the process: running %q, teammates %v (%d)", n, got.Teammates, got.PendingTeammates)
+	}
+	if ti.PendingTeammates != 3 || len(ti.Helpers) != 4 {
+		t.Errorf("Since changed the summary it was given: %+v", ti)
+	}
+}
+
+// Running lists what an ended turn left running, as the dashboard's background detail counts it: the
+// team's helpers by name, the agents and workflows it cannot name by kind; a turn not ended, or one
+// that left nothing, none.
+func TestRunning(t *testing.T) {
+	started := time.Date(2026, 10, 20, 9, 1, 0, 0, time.UTC)
+	designer := board.Helper{Name: "designer", Kind: board.HelperTeammate, Started: started}
+	watch := board.Helper{Name: "Watch the build", Kind: board.HelperAgent, Started: started}
+	for _, tc := range []struct {
+		name string
+		ti   *board.TranscriptInfo
+		want []board.Helper
+	}{
+		{name: "no transcript"},
+		{name: "mid-turn", ti: &board.TranscriptInfo{Turn: TurnTool, PendingTeammates: 1, Teammates: []string{"designer"}}},
+		{name: "nothing left", ti: &board.TranscriptInfo{Turn: TurnEnded}},
+		{name: "the team's, named", ti: &board.TranscriptInfo{Turn: TurnEnded, PendingTeammates: 1, Teammates: []string{"designer"}, PendingAgents: 1, Helpers: []board.Helper{watch, designer}},
+			want: []board.Helper{designer, watch}},
+		{name: "more agents than the team names, and workflows", ti: &board.TranscriptInfo{Turn: TurnEnded, PendingAgents: 2, PendingWorkflows: 1, Helpers: []board.Helper{watch}},
+			want: []board.Helper{watch, {Kind: board.HelperAgent}, {Kind: board.HelperWorkflow}}},
+		{name: "teammates with no helper list", ti: &board.TranscriptInfo{Turn: TurnEnded, PendingTeammates: 2, Teammates: []string{"a", "b"}},
+			want: []board.Helper{{Name: "a", Kind: board.HelperTeammate}, {Name: "b", Kind: board.HelperTeammate}}},
+	} {
+		if got := Running(tc.ti); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }

@@ -1200,3 +1200,19 @@ func TestSandboxOf(t *testing.T) {
 		})
 	}
 }
+
+// A session's helpers go beside its background detail, named where its transcript names them; a
+// background shell, or any other detail, has none (bg-hold-approve).
+func TestSessionHelpers(t *testing.T) {
+	ti := &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingTeammates: 2, Teammates: []string{"fable-handoff", "fable-ops-skills"}, PendingWorkflows: 1}
+	want := []board.Helper{{Name: "fable-handoff", Kind: board.HelperTeammate}, {Name: "fable-ops-skills", Kind: board.HelperTeammate}, {Kind: board.HelperWorkflow}}
+	_, detail := claudeState(&ledger.ClaudeProc{Status: terminal.ClaudeIdle}, ti, false)
+	if got := helpersOf(detail, ti); detail != "background: 2 teammates, 1 workflow" || !slices.Equal(got, want) {
+		t.Errorf("%q: %+v", detail, got)
+	}
+	for _, detail := range []string{"background shell", "", "running Bash"} {
+		if got := helpersOf(detail, ti); got != nil {
+			t.Errorf("%q: %+v", detail, got)
+		}
+	}
+}

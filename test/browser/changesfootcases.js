@@ -246,7 +246,7 @@
       await CB.reviews.load(SPACE, { maxAge: 0 });
       await until(() => !!foot() && foot()[1], 3000);
       check('and the foot takes the next state: off, approved', foot(), ['Approve & open draft PRs…', true, 'Approved in round 2 · the agent is committing and opening the draft PRs']);
-      for (const b of qa('#toast .toast-x, #toast [title="Dismiss"]')) b.click();
+      for (const b of qa('#toast .nb-x')) b.click();
 
       // a round sent from the foot: the toast says so
       await to('drafts');
@@ -374,14 +374,14 @@
         q('.modal.rv-submit textarea').value = 'Look at the retry cap.';
         q('.modal.rv-submit textarea').dispatchEvent(new Event('input', { bubbles: true }));
         q('.modal.rv-submit .ok').click();
-        const queuedToast = () => qa('#toast .toast-item, #toast > *').find(t => /^Queued/.test(words(t)));
+        const queuedToast = () => qa('#toast > .nb').find(t => /^Queued/.test(words(t.querySelector('.nb-t'))));
         await until(() => !dlg() && !!queuedToast(), 5000);
         const t = queuedToast();
         check('Z7-04: a round that queues closes Send round to a toast with Send now and Undo, no Close left behind',
-          [!!dlg(), !!t && /^Queued: sends when ACME-12-claude is idle/.test(words(t)), t ? qa('#toast button').map(words).filter(w => ['Send now', 'Undo'].includes(w)) : []],
+          [!!dlg(), !!t && /^Queued: sends when ACME-12-claude is idle/.test(words(t.querySelector('.nb-t'))), t ? [...t.querySelectorAll('button')].map(b => words(b.firstChild)).filter(w => ['Send now', 'Undo'].includes(w)) : []],
           [false, true, ['Send now', 'Undo']]);
         await CB.reviews.load(SPACE, { maxAge: 0 });
-        qa('#toast button').find(b => words(b) === 'Undo').click();
+        qa('#toast button').find(b => words(b.firstChild) === 'Undo').click();
         await until(() => UNQUEUES.length === 1, 5000);
         await sleep(100);
         CB.changes.submitDialog(SPACE);
@@ -394,8 +394,8 @@
         await to('queued');
         DELIVER_ANSWER = { ok: false, conflict: { error: 'busy', detail: 'claude in ACME-12-claude has not registered yet', name: 'ACME-12-claude' } };
         await CB.changes.sendNow(SPACE, 2);
-        const t = qa('#toast > *').find(x => /stays queued/.test(words(x)));
-        check('Z7-09: a refused Send now is a plain note, the round still queued', [!!t, t ? t.dataset.tone || '' : '', t ? t.classList.contains('err') : null], [true, 'info', false]);
+        const t = qa('#toast > .nb').find(x => /stays queued/.test(words(x)));
+        check('Z7-09: a refused Send now is a plain note, the round still queued', [!!t, t ? t.dataset.kind : ''], [true, 'say']);
         const why = reviewutil.sendNowWhy({ n: 2, lastError: 'busy: claude in ACME-12-claude has not registered yet' });
         check('Z7-09: while the agent registers, Send now says why it waits', /still starting/.test(why), true);
       }

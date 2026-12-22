@@ -85,10 +85,10 @@
       const opened = [], openTerminal = CB.crew.openTerminal;
       CB.crew.openTerminal = path => opened.push(path);
       $1('#wshead [data-wh="primary"]').click();
-      const failed = () => [...document.querySelectorAll('#toast .toast-item.err')].find(t => /did not reach the agent/.test(t.textContent));
+      const failed = () => [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(t => !!t.querySelector('.mk.fail') && /did not reach the agent/.test(t.textContent));
       await until(() => !!failed());
-      check('answers that did not get through say so in the app\'s failure toast, with the way to answer by hand', [failed().querySelector('.toast-w').textContent, failed().querySelector('.toast-act').textContent, !!failed().querySelector('.toast-copy')], ['3 answers did not reach the agent', 'Open agent terminal', true]);
-      failed().querySelector('.toast-act').click();
+      check('answers that did not get through say so in the app\'s failure toast, with the way to answer by hand', [failed().querySelector('.nb-t').textContent, failed().querySelector('[data-nb="ta"]').textContent, !!failed().querySelector('[data-nb="copy"]')], ['3 answers did not reach the agent', 'Open agent terminal', true]);
+      failed().querySelector('[data-nb="ta"]').click();
       await sleep(0);
       for (const a of document.getAnimations()) if (a.effect.getTiming().iterations !== Infinity) a.finish();
       await sleep(0);

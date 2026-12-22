@@ -76,6 +76,71 @@ const reviewutil = (() => {
   const andList = ws => (ws.length < 2 ? ws.join('') : `${ws.slice(0, -1).join(', ')} and ${ws[ws.length - 1]}`);
   const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
 
+  // ---- helpers: the teammates, background agents and workflows a turn left running (the server's
+  // session helpers, transcript.Running). A round sent to the agent waits for them (bg-hold-approve);
+  // a background shell is none of them. With the ticket's own session while it works (kind session,
+  // steputil.blockersOf) they are what blocks review: Approve is off until they end.
+  const HELPER_KINDS = { session: 'the agent', teammate: 'a teammate', agent: 'an agent', workflow: 'a workflow' };
+  const helperName = h => String((h && h.name) || '') || HELPER_KINDS[h && h.kind] || 'a helper';
+  const isSession = h => !!h && h.kind === 'session';
+  // helpersLabel is the helper button's name, and its popover's: "2 helpers still working", "The agent
+  // is still working", "The agent and 2 helpers still working".
+  function helpersLabel(hs) {
+    const l = list(hs), n = l.filter(h => !isSession(h)).length, agent = l.some(isSession);
+    return agent ? (n ? `The agent and ${plural(n, 'helper')} still working` : 'The agent is still working') : `${plural(n, 'helper')} still working`;
+  }
+  // blockedWhy says why Approve (or Submit review…, verb submit) is off while the agent or its helpers
+  // work: "The agent is working · you can approve once it finishes", "Its 2 helpers are still
+  // working (a, b) · you can approve once they finish".
+  function blockedWhy(hs, verb = 'approve') {
+    const l = list(hs), others = l.filter(h => !isSession(h)), agent = l.some(isSession), names = others.length ? ` (${others.map(helperName).join(', ')})` : '';
+    if (agent && !others.length) return `The agent is working · you can ${verb} once it finishes`;
+    if (agent) return `The agent and its ${plural(others.length, 'helper')} are working${names} · you can ${verb} once they finish`;
+    return others.length === 1 ? `Its helper is still working${names} · you can ${verb} once it finishes` : `Its ${others.length} helpers are still working${names} · you can ${verb} once they finish`;
+  }
+  // NOT_HANDED_OFF is why the foot's Approve is off on a ticket whose agent has sent nothing for
+  // review yet (research, planning or implementing, no round); handoffAsk the one line Ask for
+  // hand-off sends its idle session.
+  const NOT_HANDED_OFF = "The agent hasn't handed this off for review yet";
+  const handoffAsk = key => `Please hand ${key || 'this ticket'} off for review now: write the hand-off and set its status to awaiting-review.`;
+  // helpersWait says what a held round waits for: "its 2 helpers finish (fable-handoff, fable-ops-skills)";
+  // with no list, the conflict's detail ("2 helpers still running: a, b") names them.
+  function helpersWait(hs, detail = '') {
+    const l = list(hs);
+    if (l.length) return `${l.length === 1 ? 'its helper finishes' : `its ${l.length} helpers finish`} (${l.map(helperName).join(', ')})`;
+    const m = /^(\d+) helpers? still running: (.+)$/.exec(String(detail || ''));
+    return m ? `${+m[1] === 1 ? 'its helper finishes' : `its ${m[1]} helpers finish`} (${m[2]})` : 'its helpers finish';
+  }
+  // heldText is the foot's and the outcome's words for a round held for helpers: an approval's
+  // "Approved · goes to the agent once its 2 helpers finish (…)", another round's "Round 3 queued · …".
+  const heldText = (n, verdict, hs, detail = '') => `${verdict === VERDICT_APPROVE || verdict === 'approved' ? 'Approved' : `Round ${n} queued`} · goes to the agent once ${helpersWait(hs, detail)}`;
+  // helperRan is how long a helper has run, from its start, "" when unknown: "4 min", "1 h 5 min".
+  function helperRan(h, now = Date.now()) {
+    const at = Date.parse((h && h.started) || '');
+    if (!Number.isFinite(at)) return '';
+    const min = Math.max(0, Math.floor((now - at) / 60000));
+    return min < 1 ? 'under a minute' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+  }
+  // helperQuiet is how long a helper has written nothing, once that is QUIET_MIN minutes or more, so
+  // a stuck one shows: "quiet 25 min"; "" while it writes, or when unknown (bghold-escape).
+  const QUIET_MIN = 10;
+  function helperQuiet(h, now = Date.now()) {
+    const at = Date.parse((h && h.wrote) || '');
+    if (!Number.isFinite(at) || now - at < QUIET_MIN * 60000) return '';
+    return `quiet ${helperRan({ started: h.wrote }, now)}`;
+  }
+  // helperRows are the popover's rows: name, kind, how long it ran, how long it has been quiet.
+  const helperRows = (hs, now = Date.now()) => list(hs).map(h => ({ name: helperName(h), kind: HELPER_KINDS[h && h.kind] ? h.kind : 'helper', ran: helperRan(h, now), quiet: helperQuiet(h, now) }));
+  // anywayLine heads the Approve dialog opened by Approve anyway: who still works, and what that means
+  // ("2 helpers still working (a, b): they may still change files after this").
+  const anywayLine = hs => {
+    const l = list(hs).filter(h => !isSession(h));
+    return l.length ? `${helpersLabel(l)} (${l.map(helperName).join(', ')}): ${l.length === 1 ? 'it' : 'they'} may still change files after this` : '';
+  };
+  // ANYWAY_HELD is what a round approved anyway waits for while the agent's turn is at work: the turn
+  // alone, not the helpers.
+  const anywayHeld = (n, verdict) => `${verdict === VERDICT_APPROVE || verdict === 'approved' ? 'Approved' : `Round ${n} queued`} · goes to the agent once its turn ends, without waiting for its helpers`;
+
   // ---- spans: Monaco's line changes
 
   // spanOf turns a Monaco ILineChange (1-based; an end of 0 marks an empty side, its start being the
@@ -940,15 +1005,18 @@ const reviewutil = (() => {
     ? `Approve commits the work and opens draft PRs: ${key} is still being planned. To approve the plan, answer its session's gate in the terminal.`
     : `Approve commits the work and opens draft PRs: ${key} has no hand-off yet; it is offered once the work is handed off for review.`;
 
-  // reviewFoot is the Changes pane's foot in a ticket's own workspace while its work is under review
-  // (r28): one button that opens Send round in place, worded for what it would do, or off with the
-  // reason beside it. null where it has no place: no ticket, a review space, the work shipped, or the
-  // ticket not in review (no round yet, not awaiting or in review). In: ticket (the review is a
+  // reviewFoot is the Changes pane's foot in a ticket's own workspace (r28, W115): one button that
+  // opens Send round in place, worded for what it would do, or off with the reason beside it; there in
+  // every status till the work ships, off before the hand-off and while the agent or its helpers work
+  // (helpers: steputil.blockersOf, listed by the spinner button beside it). null where it has no
+  // place: no ticket, a review space, the work shipped, merged, done or parked, or its status not
+  // known yet. idle: the agent idle at its prompt, which an ask for the hand-off can go to. In: ticket (the review is a
   // ticket's, in its own workspace), status (the ledger's), shipped, prs (PRs open), going (drafts the
   // next round carries), next (its number), rounds (the review's), ev (roundsutil.evidenceOf), queued
   // (rounds not reached the agent), sending (a round on its way, 0 for none), early and earlyWhy (the
   // work not handed off, approveWait), writing (comments being written on the ticket's documents).
-  // Out: {label, verdict ('' for none picked), why ('' when it can go), tip}.
+  // Out: {label, verdict ('' for none picked), why ('' when it can go), tip, helpers, sendNow (a round
+  // held for helpers, which Send now sends), ask (offer Ask for hand-off)}.
   // stranded is the first queued round the dispatcher could not send because its ticket has no Claude
   // session and no conversation to resume (its lastError no-session): it never goes by itself, as the
   // dispatcher only resumes; Send Now starts a session on it. 0 for none.
@@ -965,9 +1033,14 @@ const reviewutil = (() => {
   const FOOT_REVIEWING = new Set(['awaiting-review', 'in-review', 'pr-open']), FOOT_OFF = new Set(['merged', 'done', 'parked']);
   // now is the ticket's newest round and its state (latestRound, as the chip reads it): Approve and
   // Submit review… wait while that round is with the agent, and say so in the chip's words.
-  function reviewFoot({ ticket = false, status = '', shipped = false, prs = 0, going = 0, next = 1, rounds = [], now = null, queued = [], sending = 0, early = false, earlyWhy = '', writing = 0, stranded: lost = 0 } = {}) {
-    const rs = list(rounds);
-    if (!ticket || shipped || FOOT_OFF.has(status) || !(FOOT_REVIEWING.has(status) || rs.length)) return null;
+  // helpers are what the session's ended turn left running: while any runs a round or an approval waits
+  // for them (bg-hold-approve), which the foot says, and its helper button shows them (foot.helpers).
+  function reviewFoot({ ticket = false, status = '', shipped = false, prs = 0, going = 0, next = 1, rounds = [], now = null, queued = [], sending = 0, early = false, earlyWhy = '', writing = 0, stranded: lost = 0, helpers = [], idle = false } = {}) {
+    const rs = list(rounds), hs = list(helpers), hh = hs.filter(h => !isSession(h));
+    // the foot stays on a ticket's workspace till its work ships (Approve off with why while it
+    // cannot go); not while its status is unknown yet
+    if (!ticket || shipped || FOOT_OFF.has(status) || !(status || rs.length)) return null;
+    const handedOff = FOOT_REVIEWING.has(status) || rs.length > 0;
     const last = rs[rs.length - 1], q = list(queued);
     const send = going > 0;
     // a round queued with no session to go to: the foot starts one on it (Send Now), as nothing else will
@@ -977,19 +1050,33 @@ const reviewutil = (() => {
     }
     const label = send ? roundOpener(next, going) : prs ? 'Submit review…' : 'Approve & open draft PRs…';
     const verdict = send ? VERDICT_CHANGES : prs ? '' : VERDICT_APPROVE;
-    let why = '';
+    let why = '', anyway = '';
+    const held = q.length ? rs.find(r => r && r.n === q[0]) || {} : {};
     if (writing) why = `Save or cancel the comment${writing === 1 ? '' : 's'} being written first`;
     else if (sending) why = `Round ${sending} is on its way to the agent`;
+    else if (!send && q.length && held.pastHelpers) why = anywayHeld(q[0], held.verdict);
+    else if (!send && q.length && hh.length) why = heldText(q[0], held.verdict, hh);
     else if (!send && q.length) why = `Round ${q[0]} has not reached the agent yet · it goes when the agent is idle`;
     else if (!send && last && last.verdict === VERDICT_APPROVE && !prs) why = `Approved in round ${last.n} · the agent is committing and opening the draft PRs`;
     // the chip's reading of the round (steputil.roundNow): one with an open ask of yours waits on you
     else if (!send && now && now.phase.id === 'working') why = now.waits ? `Round ${now.n} waits on you · answer the open ask, then ${prs ? 'submit' : 'approve'} once the agent answers`
       : `The agent is still on round ${now.n} · you can ${prs ? 'submit' : 'approve'} when it answers`;
     else if (!send && now && now.phase.id === 'stopped') why = `The agent stopped before it answered round ${now.n} · resume it, then ${prs ? 'submit' : 'approve'} once it answers`;
+    else if (!send && !handedOff) why = NOT_HANDED_OFF;
+    // while the agent or its helpers work, Approve is off, not queued (W115): it says what it waits for
+    else if (!send && hs.length) {
+      why = blockedWhy(hs, prs ? 'submit' : 'approve');
+      // a helper that hangs or crashed must not lock Approve for good: it can go anyway (bghold-escape)
+      if (hh.length) anyway = prs ? 'Submit anyway…' : 'Approve anyway…';
+    }
     else if (!send && !prs && early) why = earlyWhy;
+    // a round held for the helpers can go now (Send now): the way out when one hangs
+    const heldFor = !send && !writing && !sending && q.length && (hh.length || held.pastHelpers) ? q[0] : 0;
     const tip = why || (send ? 'Pick what the round covers, then it goes to the agent' : prs ? 'Send a round, or approve to have the agent update the open PRs'
       : 'The agent commits each repo, pushes the branch and opens draft PRs; drafts notify no one');
-    return { label, verdict, why, tip, act: 'dialog', round: 0 };
+    // an idle agent not handed off yet can be asked to (Ask for hand-off)
+    const ask = !send && !handedOff && idle && !hs.length;
+    return { label, verdict, why, tip, act: 'dialog', round: 0, helpers: hs, sendNow: heldFor, ask, anyway };
   }
   // approvedToast is what a toast says once an approval went to the agent: repos, the repos it covers.
   const approvedToast = (repos, prs) => (prs ? `Approved · the agent is updating ${repos ? plural(repos, 'PR') : 'the PRs'}`
@@ -1175,6 +1262,8 @@ const reviewutil = (() => {
   // Why a round did not reach the agent (a submit's or Send Now's conflict) that the outcomes word
   // apart: its claude runs outside Workbench, or the try to send it failed, the round staying queued.
   const CONFLICT_EXTERNAL = 'external', CONFLICT_FAILED = 'failed';
+  // CONFLICT_HELPERS is a round held while the session's helpers run (tickettool.ReasonHelpers).
+  const CONFLICT_HELPERS = 'helpers';
 
   // conflictText says why a submitted review did not reach the ticket's session.
   function conflictText(c, key) {
@@ -1258,9 +1347,11 @@ const reviewutil = (() => {
   // the review's rounds queued before it) by the answer it is offered (answer, rounds), Copy Answer
   // standing in for Send Now, which cannot type into it; but an approval, or a round behind one, is
   // not.
-  function queuedOutcome(r, key, prompt, { waiting = '', queued = [] } = {}) {
+  // A round held for the session's helpers (bg-hold-approve) says what it waits for, by name.
+  function queuedOutcome(r, key, prompt, { waiting = '', queued = [], verdict = '', helpers = [] } = {}) {
     const c = r.conflict || {}, who = r.session || c.name || (key ? `${key}'s Claude session` : "the workspace's claude terminal");
     const res = { ok: true, queued: true, session: r.session || c.name || '', prompt, retry: false, copy: false, sendNow: true, confirm: false, warn: false, answer: '', rounds: [] };
+    if (c.error === CONFLICT_HELPERS && !list(r.ahead).length) return { ...res, text: heldText(r.round || '?', verdict, helpers, c.detail) };
     if (c.error === CONFLICT_EXTERNAL) return { ...res, text: `Queued: ${conflictText(c, key)}`, copy: !!prompt, sendNow: false };
     if (c.error === NO_SESSION) return { ...res, start: true, text: `Queued: ${key || 'this workspace'} has no Claude session to send it to, and no conversation to resume` };
     if (c.error === CONFLICT_FAILED) return { ...res, warn: true, text: `Queued: sending it failed${c.detail ? ` (${c.detail})` : ''}, and it is tried again shortly` };
@@ -1288,10 +1379,10 @@ const reviewutil = (() => {
   // naming a repo. round is the round asking for changes the dialog sent; a round queued ahead of it,
   // which went first instead, is named. waiting and queued are queuedOutcome's: the ticket's session
   // the board shows waiting for an answer, and the review's rounds queued before this one.
-  function submitOutcome(j, status = 200, { key = '', error = '', verdict = '', scope = null, repoName = r => r, round = 0, waiting = '', queued = [] } = {}) {
+  function submitOutcome(j, status = 200, { key = '', error = '', verdict = '', scope = null, repoName = r => r, round = 0, waiting = '', queued = [], helpers = [] } = {}) {
     const r = j || {}, prompt = typeof r.prompt === 'string' ? r.prompt : '';
     const none = { queued: false, sendNow: false, confirm: false, warn: false };
-    if (r.queued) return queuedOutcome(r, key, prompt, { waiting, queued });
+    if (r.queued) return queuedOutcome(r, key, prompt, { waiting, queued, verdict, helpers });
     const c = r.conflict || (status === 409 && r.error ? r : null);
     if (c && c.error === 'undelivered') {
       const ns = list(r.pending), t = roundsText(ns);
@@ -1412,9 +1503,9 @@ const reviewutil = (() => {
   // submitBody is what a Submit Review… dialog sends (CB.reviews.submit's fields): the verdict, the
   // summary trimmed, the scope (null for everything), force, and for an approval the updates of the
   // rows it shows (updates, pickedUpdates's), repo → mode, null when it shows none.
-  function submitBody({ verdict, summary = '', scope = null, updates = [], force = false } = {}) {
+  function submitBody({ verdict, summary = '', scope = null, updates = [], force = false, pastHelpers = false } = {}) {
     const rows = verdict === VERDICT_APPROVE ? list(updates) : [];
-    return { verdict, summary: String(summary || '').trim(), scope, updates: rows.length ? Object.fromEntries(rows.map(u => [u.repo, u.mode])) : null, force: !!force };
+    return { verdict, summary: String(summary || '').trim(), scope, updates: rows.length ? Object.fromEntries(rows.map(u => [u.repo, u.mode])) : null, force: !!force, ...(pastHelpers ? { pastHelpers: true } : {}) };
   }
 
   // unapproved counts the changed files of groups an approval of scope leaves not approved: those it
@@ -1779,7 +1870,7 @@ const reviewutil = (() => {
   // kbd is an action's key as the menu and the tooltips show it, in the tab's mode.
   const kbd = (action, mac, mode = 'review') => { const k = (mode === 'edit' && KBD_EDIT[action]) || KBD[action]; return k ? k[mac ? 0 : 1] : ''; };
 
-  return {
+  return { helpersLabel, helpersWait, heldText, helperRan, helperQuiet, QUIET_MIN, anywayLine, anywayHeld, helperRows, CONFLICT_HELPERS, blockedWhy, NOT_HANDED_OFF, handoffAsk,
     spanOf, kindOf, anchorLine, spanAt, stepSpan, firstSpan, mapLine, anchors, revertedLines, runSpans, touches, mapRuns, spanStates, counts,
     countText, countShort, changeSet, fileText, stepFile, pendingFile, viewOf, eolName, sizeText, banners, baseHeader, reviewKey, modeKey, editRefusal, kbd,
     commentSide, diffSide, spanLines, changeTarget, changeRef, selectionLines, lineLabel, spanHeader, hunkText, unifiedDiff, runSpan, runAt, runDiff,

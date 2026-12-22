@@ -87,9 +87,9 @@ var mainOps = []struct{ file, op string }{
 	{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"}, {"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"},
 }
 
-// mainWaits are the conflicts a pull waits out in the queue: its claude finishes its turn, gets its
+// mainWaits are the conflicts a pull waits out in the queue: its claude finishes its turn (and its helpers end), gets its
 // answer, registers, or its terminal goes quiet.
-var mainWaits = []string{"busy", "waiting"}
+var mainWaits = []string{"busy", "waiting", tickettool.ReasonHelpers}
 
 func init() { serverpkg.RouteRegistrars = append(serverpkg.RouteRegistrars, registerPullMain) }
 
@@ -411,7 +411,7 @@ func (pm *pullMain) send(ctx context.Context, rv *review.Reviews, o *TicketOps, 
 		conflict, err = rv.TypedLately(o.TicketTool, t.Key)
 	}
 	if conflict == nil && err == nil {
-		res.Session, res.Delivered, res.Working, conflict, err = o.DeliverPrompt(ctx, t, res.Prompt, true, !wait, cols, rows)
+		res.Session, res.Delivered, res.Working, conflict, err = o.DeliverPrompt(ctx, t, res.Prompt, true, tickettool.SendNow(!wait), cols, rows)
 	}
 	switch {
 	case conflict != nil && slices.Contains(mainWaits, conflict.Reason):

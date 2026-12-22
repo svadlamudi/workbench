@@ -128,56 +128,59 @@
 
       // Close says what it did, with Undo (A1-60)
       CB.shell.menus.items('workspace', P.nt).find(i => i && i.label === 'Close').run();
-      const closeToast = $1('#toast'), closeUndo = $1('#toast .toast-act');
-      check('Close hides the workspace from the rail and toasts it with Undo', [CB.inventory.get(P.nt).hidden, /^Closed /.test(closeToast.textContent), closeUndo && closeUndo.textContent, closeToast.classList.contains('hidden')], [true, true, 'Undo', false]);
+      const closeToast = $1('#toast'), closePill = [...document.querySelectorAll('#toast > .nb:not(.mo-ghost)')].find(p => /^Closed /.test(p.querySelector('.nb-t').textContent)), closeUndo = closePill && closePill.querySelector('[data-nb="ta"]');
+      check('Close hides the workspace from the rail and says so with Undo', [CB.inventory.get(P.nt).hidden, !!closePill, closeUndo && closeUndo.textContent, closeToast.classList.contains('hidden')], [true, true, 'Undo', false]);
       closeUndo.click();
-      check('Undo lists it in the rail again', [!!CB.inventory.get(P.nt).hidden, closeToast.classList.contains('hidden')], [false, true]);
+      check('Undo lists it in the rail again', [!!CB.inventory.get(P.nt).hidden, closePill.isConnected && !closePill.classList.contains('mo-ghost')], [false, false]);
 
       CB.prefs.set('ui.density', 'compact');
       CB.prefs.set('ui.density', 'comfortable', { workspace: P.a12 });
       check('prefs keep a per-workspace override', [CB.prefs.get('ui.density'), CB.prefs.get('ui.density', null, { workspace: P.a12 })], ['compact', 'comfortable']);
 
-      // ---- toasts: one stack at the bottom centre, over the status bar; a failure stays with Copy and a close (G-27)
-      const toastBox = () => $1('#toast'), toastTexts = () => [...toastBox().querySelectorAll('.toast-item')].map(e => e.textContent.replace(/(Copy|Copied)$/, '').trim());
+      // ---- the passing alerts (CB.notify): one stack at the bottom centre, over the status bar; a
+      // failure stays with Copy and a close, read at once (G-27)
+      const toastBox = () => $1('#toast'), pillsNow = () => [...toastBox().querySelectorAll(':scope > .nb:not(.mo-ghost)')];
+      const toastTexts = () => pillsNow().map(e => e.querySelector('.nb-t').textContent);
       // floorOf is what the stack stands 8px over: the pane under the editor while one shows (G-27), else the status bar
       const floorOf = () => { const bp = document.getElementById('bpanel'); return (bp && !bp.classList.contains('hidden') && bp.offsetHeight ? bp : document.getElementById('statusbar')).getBoundingClientRect(); };
       let copied = null;
       const realWrite = navigator.clipboard && navigator.clipboard.writeText;
       if (navigator.clipboard) navigator.clipboard.writeText = async t => { copied = t; };
-      toast('Cannot open x: path must be absolute', 300, { title: 'open x: ENOENT' });
+      CB.notify.fail({ text: 'Cannot open x: path must be absolute', also: 'open x: ENOENT' });
       await sleep(600);
-      const fail = toastBox().querySelector('.toast-item.err'), bar = floorOf(), work = $1('#center').getBoundingClientRect(), tb = toastBox().getBoundingClientRect();
-      check('a failure toast stays, 8px over the status bar (or the pane under the editor) at the centre of the editor column, with Copy and a close',
-        [!!fail && fail.isConnected, fail && fail.getAttribute('role'), !!fail && !!fail.querySelector('button.toast-copy'), !!fail && !!fail.querySelector('[aria-label="Dismiss"]'), Math.abs((tb.left + tb.right) / 2 - (work.left + work.right) / 2) <= 1 && Math.abs(bar.top - tb.bottom - 8) <= 1, !!fail && [...fail.querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 24)],
-        [true, 'alert', true, true, true, true]);
-      fail.querySelector('.toast-copy').click();
+      const fail = toastBox().querySelector(':scope > .nb[data-kind="fail"]'), bar = floorOf(), work = $1('#center').getBoundingClientRect(), tb = toastBox().getBoundingClientRect();
+      check('a failure stays, 8px over the status bar (or the pane under the editor) at the centre of the editor column, with Copy and a close, read at once',
+        [!!fail && fail.isConnected, !!fail && !!fail.querySelector('.mk.fail'), !!fail && !!fail.querySelector('[data-nb="copy"]'), !!fail && !!fail.querySelector('[aria-label="Dismiss"]'), Math.abs((tb.left + tb.right) / 2 - (work.left + work.right) / 2) <= 1 && Math.round(bar.top - tb.bottom) === 8, $1('#notifyAssertive').getAttribute('aria-live')],
+        [true, true, true, true, true, 'assertive']);
+      fail.querySelector('[data-nb="copy"]').click();
       await sleep(30);
-      check('Copy copies its words and the raw failure, and says Copied', [copied, fail.querySelector('.toast-copy').textContent], ['Cannot open x: path must be absolute\nopen x: ENOENT', 'Copied']);
-      toast('Pane sizes reset', 300);
-      check('a plain toast is no failure', toastBox().querySelector('.toast-item:not(.err)').getAttribute('role'), 'status');
-      await sleep(600);
-      check('a plain toast still leaves, the failure stays', toastTexts(), ['Cannot open x: path must be absolute']);
-      toast('one', 5000); toast('two', 5000); toast('three', 5000);
-      check('a fourth toast drops the oldest plain one, not the failure', toastTexts(), ['three', 'two', 'Cannot open x: path must be absolute']);
-      fail.querySelector('[aria-label="Dismiss"]').click();
-      check('its close dismisses it', toastTexts(), ['three', 'two']);
-      for (const t of [...toastBox().querySelectorAll('.toast-item')]) t.remove();
+      check('Copy copies its words and the raw failure, and says Copied', [copied, fail.querySelector('[data-nb="copy"]').textContent], ['Cannot open x: path must be absolute\nopen x: ENOENT', 'Copied']);
+      toast('Pane sizes reset');
+      check('a passing word is no failure: a pill with no mark and no button', [toastBox().querySelector(':scope > .nb[data-kind="say"] .mk'), toastBox().querySelectorAll(':scope > .nb[data-kind="say"] button').length], [null, 0]);
+      await sleep(2800);
+      check('a passing word leaves, the failure stays', toastTexts(), ['Cannot open x: path must be absolute']);
+      for (const t of ['one', 'two', 'three']) CB.notify.result({ text: t });
+      await sleep(0);
+      check('three at most, newest lowest; the rest "1 more", above them', [toastTexts(), (toastBox().querySelector(':scope > .nb-more') || {}).textContent, toastBox().firstElementChild.classList.contains('nb-more')], [['one', 'two', 'three'], '1 more', true]);
+      for (const x of pillsNow().map(e => e.querySelector('[aria-label="Dismiss"]'))) x.click();
+      check('its close dismisses it', toastTexts(), ['Cannot open x: path must be absolute']);
+      toastBox().querySelector('[aria-label="Dismiss"]').click();
       if (navigator.clipboard) navigator.clipboard.writeText = realWrite;
 
       // ---- one toast for every page (r12): one host, centred over the status bar at every width, 8px
       // over it, the newest lowest, none wider than 560; no other toast's rule or box left
       const settle = async () => { await sleep(0); for (const a of document.getAnimations()) if (a.effect && a.effect.getTiming().iterations !== Infinity) a.finish(); await sleep(0); };
-      const clearToasts = async () => { for (const x of [...toastBox().querySelectorAll('.toast-item:not(.mo-ghost) [aria-label="Dismiss"]')]) x.click(); await settle(); };
+      const clearToasts = async () => { for (const x of [...toastBox().querySelectorAll(':scope > .nb:not(.mo-ghost) [aria-label="Dismiss"]')]) x.click(); await settle(); };
       await clearToasts();
       const appEl = $1('#app'), appWidth = appEl.style.width, placed = [];
       for (const w of [1280, 1440, 2560]) {
         appEl.style.width = w + 'px';
-        toast('Pane sizes reset', 5000);
-        toast('Could not reach the server, '.repeat(12), 5000, { tone: 'error' });
+        CB.notify.result({ text: 'Pane sizes reset' });
+        CB.notify.fail({ text: 'Could not reach the server, '.repeat(12) });
         await settle();
-        const bar = $1('#statusbar').getBoundingClientRect(), work = $1('#center').getBoundingClientRect(), tb = toastBox().getBoundingClientRect(), items = [...toastBox().querySelectorAll('.toast-item')];
+        const bar = $1('#statusbar').getBoundingClientRect(), work = $1('#center').getBoundingClientRect(), tb = toastBox().getBoundingClientRect(), items = pillsNow();
         placed.push([w, Math.round(bar.width), Math.abs((tb.left + tb.right) / 2 - (work.left + work.right) / 2) <= 1, Math.round(floorOf().top - tb.bottom), Math.max(...items.map(e => e.getBoundingClientRect().width)) <= Math.min(560, work.width - 32) + 0.5,
-          items.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map(e => e.querySelector('.toast-w').textContent.slice(0, 16))]);
+          items.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map(e => e.querySelector('.nb-t').textContent.slice(0, 16))]);
         await clearToasts();
       }
       appEl.style.width = appWidth;
@@ -190,7 +193,7 @@
         CB.panes.show('probe');
         await until(() => CB.rp.active() === 'probe' && CB.rp.visible());
         const pane = $1('#rpanel'), paneWas = pane.style.width, docked = !pane.classList.contains('hidden') && pane.offsetWidth > 0;
-        toast('Could not reach the server, '.repeat(12), 5000, { tone: 'error' });
+        CB.notify.fail({ text: 'Could not reach the server, '.repeat(12) });
         await settle();
         const keeps = [];
         for (const pw of [420, 547, 600]) {
@@ -202,16 +205,16 @@
         pane.style.width = paneWas;
         // maximized, the pane covers the editor column: the stack goes on the whole bar, as over a
         // top view, and back on the column as the pane is restored; the same toast, moved
-        const one = toastBox().querySelector('.toast-item');
+        const one = toastBox().querySelector(':scope > .nb');
         CB.panes.maximize('probe');
         await until(() => /pane-max-right/.test($1('#app').className));
         await sleep(0);
         const centredOn = el => { const tb = toastBox().getBoundingClientRect(), r = el.getBoundingClientRect(); return Math.abs((tb.left + tb.right) / 2 - (r.left + r.right) / 2) <= 1; };
-        const maxed = [toastBox().classList.contains('on-bar'), centredOn($1('#statusbar')), toastBox().querySelector('.toast-item') === one];
+        const maxed = [toastBox().classList.contains('on-bar'), centredOn($1('#statusbar')), toastBox().querySelector(':scope > .nb') === one];
         CB.panes.maximize('right', false);
         await until(() => !/pane-max-/.test($1('#app').className));
         await sleep(0);
-        const back = [toastBox().classList.contains('on-bar'), centredOn($1('#center')), toastBox().querySelector('.toast-item') === one];
+        const back = [toastBox().classList.contains('on-bar'), centredOn($1('#center')), toastBox().querySelector(':scope > .nb') === one];
         check('with the pane maximized over the editor column the stack is centred on the whole bar, the same toast; restored, it is back on the column',
           [maxed, back], [[true, true, true], [false, true, true]]);
         if (shownWas) CB.panes.show(shownWas); else CB.panes.hide('right');
@@ -235,23 +238,27 @@
       check('one toast system: one host, no .td-toast, .ask-undo or .px-fail rule or box, and the host set from the centre, not the right',
         [document.querySelectorAll('#toast, .toast').length, readable > 0, rules.filter(r => /\.(td-toast|ask-undo|px-fail)\b/.test(r.selectorText)).map(r => r.selectorText), !!hostRule && hostRule.style.right, !!hostRule && hostRule.style.left, !!$1('.td-toast, .ask-undo, .px-fail')],
         [1, true, [], '', '50%', false]);
-      const one = await CB.toast('Saved the layout', { tone: 'success', actions: [{ label: 'Open', run: () => {} }] });
-      check('every toast has the one anatomy: its words, its actions, Copy for a failure only, and ✕ (an icon, no words)',
-        [[...one.el.children].map(e => e.className), one.el.dataset.tone, one.el.querySelector('.toast-x').textContent, !!one.el.querySelector('.toast-x svg')],
-        [['toast-w', 'toast-act', 'toast-x'], 'success', '', true]);
-      one.el.querySelector('.toast-act').click();
-      check('its action closes it and says so', await one.closed, 'action');
+      let opened = 0;
+      CB.notify.result({ text: 'Saved the layout', go: { label: 'Open', run: () => { opened++; } } });
+      const one = toastBox().querySelector(':scope > .nb[data-kind="result"]');
+      check('every pill has the one anatomy: its mark, its words, its actions, and ✕ (an icon, no words); neutral, no band',
+        [[...one.children].map(e => e.className), one.querySelector('.nb-x').textContent, !!one.querySelector('.nb-x svg'), getComputedStyle(one).boxShadow.includes('inset')],
+        [['mk done', 'nb-w', 'nb-act', 'nb-x'], '', true, false]);
+      one.querySelector('[data-nb="go"]').click();
+      check('its action runs and it leaves', [opened, !one.isConnected || one.classList.contains('mo-ghost')], [1, true]);
       await clearToasts();
       CB.motion.reduced(false);
-      const moving = CB.toast('It moves in', { ms: 5000 });
-      const enters = moving.el.getAnimations().length > 0;
-      moving.close();
-      const leaves = moving.el.isConnected && moving.el.getAnimations().length > 0;
+      CB.notify.result({ text: 'It moves in' });
+      const moving = toastBox().querySelector(':scope > .nb[data-kind="result"]:not(.mo-ghost)');
+      const enters = moving.getAnimations().length > 0;
+      moving.querySelector('[aria-label="Dismiss"]').click();
+      const leaves = moving.isConnected && moving.getAnimations().length > 0;
       CB.motion.reduced(null);
       await settle();
-      const still = CB.toast('It lands at once', { ms: 5000 }), stillAnims = still.el.getAnimations().length;
-      still.close();
-      check('a toast comes and goes by CB.motion where motion is allowed, and at once under reduced motion', [enters, leaves, stillAnims, still.el.isConnected], [true, true, 0, false]);
+      CB.notify.result({ text: 'It lands at once' });
+      const still = toastBox().querySelector(':scope > .nb[data-kind="result"]:not(.mo-ghost)'), stillAnims = still.getAnimations().length;
+      still.querySelector('[aria-label="Dismiss"]').click();
+      check('a pill comes and goes by CB.motion where motion is allowed, and at once under reduced motion', [enters, leaves, stillAnims, still.isConnected], [true, true, 0, false]);
       await clearToasts();
 
       // ---- a button at work (CB.busy, r12): it takes no second click, then shows a spinner where its
@@ -353,14 +360,14 @@
       // over its composer or prompt; the host is a polite live region, a failure an assertive alert (G-27)
       {
         await clearToasts();
-        toast('Pane sizes reset', 5000);
-        toast('Could not reach the server', 5000, { tone: 'error' });
+        CB.notify.result({ text: 'Pane sizes reset' });
+        CB.notify.fail({ text: 'Could not reach the server' });
         await settle();
         const bp = $1('#bpanel').getBoundingClientRect(), tb = toastBox().getBoundingClientRect();
-        const err = toastBox().querySelector('.toast-item.err');
-        check('a pane under the editor: the toasts stand 8px over it, centred on the editor column, the host a polite status, a failure assertive (G-27)',
+        const polite = $1('#notifyPolite'), assertive = $1('#notifyAssertive');
+        check('a pane under the editor: the pills stand 8px over it, centred on the editor column; the words read by a polite status, a failure by an assertive alert (G-27)',
           [!$1('#bpanel').classList.contains('hidden'), Math.round(bp.top - tb.bottom), Math.abs((tb.left + tb.right) / 2 - ($1('#center').getBoundingClientRect().left + $1('#center').getBoundingClientRect().right) / 2) <= 1,
-            toastBox().getAttribute('role'), toastBox().getAttribute('aria-live'), err && err.getAttribute('role'), err && err.getAttribute('aria-live')],
+            polite.getAttribute('role'), polite.getAttribute('aria-live'), assertive.getAttribute('role'), assertive.getAttribute('aria-live')],
           [true, 8, true, 'status', 'polite', 'alert', 'assertive']);
         await clearToasts();
       }

@@ -205,7 +205,7 @@
     m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } else e.stopPropagation(); });
     document.body.appendChild(m);
     if (back) { back.classList.remove('hidden'); back.onclick = done; }
-    if (CB.modal) dressed = CB.modal.adopt(m, { size: 'l', icon: 'clock', sub: 'Read only', done: true, cancel: '.sp-close', close: done });
+    if (CB.modal) dressed = CB.modal.adopt(m, { size: 'xl', icon: 'clock', sub: 'Read only', done: true, cancel: '.sp-close', close: done });
     m.querySelector('.sp-close').focus();
     return m;
   }

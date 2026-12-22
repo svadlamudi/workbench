@@ -56,14 +56,14 @@
   // inside the window
   function toasts() {
     const out = [];
-    for (const t of document.querySelectorAll('.toast-item')) {
+    for (const t of document.querySelectorAll('#toast > .nb:not(.mo-ghost)')) {
       if (!shown(t)) continue;
       const r = boxOf(t), stack = t.parentElement, was = stack.style.maxWidth;
       stack.style.maxWidth = 'none';
       const words = boxOf(t).w;
       stack.style.maxWidth = was;
       const floor = Math.min(TOAST(), words);
-      const name = named(t.querySelector('.toast-w') || t);
+      const name = named(t.querySelector('.nb-t') || t);
       if (r.w < floor - 0.5) out.push(`${name}: ${r.w.toFixed(1)}px wide, under ${floor.toFixed(1)}`);
       if (r.l < -0.5 || r.r > window.innerWidth + 0.5) out.push(`${name}: past the window (${r.l.toFixed(1)} to ${r.r.toFixed(1)} of ${window.innerWidth})`);
     }

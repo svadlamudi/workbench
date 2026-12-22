@@ -106,7 +106,7 @@
     });
 
     let sub = '';
-    const dressed = CB.modal && CB.modal.adopt ? CB.modal.adopt(m, { size: 'l', icon: 'layers', sub: () => sub, reason: () => (changes ? U.check(plan) : ''), close: () => dismiss() }) : null;
+    const dressed = CB.modal && CB.modal.adopt ? CB.modal.adopt(m, { size: 'xl', icon: 'layers', sub: () => sub, reason: () => (changes ? U.check(plan) : ''), close: () => dismiss() }) : null;
 
     const res = await request('stacks/breakup?' + new URLSearchParams({ ws })), r = U.outcome(res);
     if (!m.isConnected) return;

@@ -2207,6 +2207,14 @@ Object.assign(dashutil, (() => {
   const chipState = st => (st === 'turn' ? 'waiting' : st);
   // ST is steputil, looked up when a chip is worded: it loads after this file in the page.
   const ST = () => (typeof steputil !== 'undefined' ? steputil : typeof require === 'function' ? require('./steputil.js') : null);
+  // J is wsjumputil, whose stateWord is the one word every surface says (N-15). The app loads it
+  // before this file; a page that runs the Board without it fails here, loudly, rather than reading
+  // a turn that ended as a question.
+  const J = () => {
+    if (typeof wsjumputil !== 'undefined') return wsjumputil;
+    if (typeof require === 'function') return require('./wsjumputil.js');
+    throw new Error('dashutil needs wsjumputil.js, the one state word (N-15): load it, and chiputil.js, before dashboard.js');
+  };
   // The bucket (steputil.BUCKETS) each chip counts, whose word it says.
   const CHIP_BUCKETS = { waiting: 'you', stopped: 'stopped', working: 'working' };
   // bucketWord is the one table's word for a bucket, in lower case.
@@ -2293,14 +2301,25 @@ Object.assign(dashutil, (() => {
   const homeStates = state => ({ stopped: ['stopped'], you: ['waiting'], agent: ['working'] })[state] || [];
 
   // edgeState is the state a card's left edge shows: its workspace's, by the state Home gives it
-  // (home, homeutil.stateOf) when it has one: stopped red, yours orange (full when an ask is open,
-  // hasAsk, or a session asks you, lead 'waiting'; the lighter turn else), an agent at work blue;
-  // else the state its sessions lead with (lead, leadState).
-  function edgeState(home, lead, hasAsk) {
+  // (home, homeutil.stateOf) when it has one: stopped red, yours orange (full when it asks you
+  // something, asking: asksYou; the lighter turn else), an agent at work blue; else the state its
+  // sessions lead with (lead, leadState).
+  function edgeState(home, lead, asking) {
     if (home === 'stopped') return 'stopped';
-    if (home === 'you') return hasAsk || lead === 'waiting' ? 'waiting' : 'turn';
+    if (home === 'you') return asking ? 'waiting' : 'turn';
     if (home === 'agent') return 'working';
     return lead || '';
+  }
+
+  // asksYou says a workspace that is yours asks you something, rather than waiting at your turn: by
+  // its state word (wsjumputil.stateWord, the one the Tree, the header, ⌘J and Home say), an ask of
+  // it open that the word is not Your turn for (a turn that ended, or a session waiting at its
+  // prompt); with no ask open, a session of it waiting on you (lead 'waiting'). item is the
+  // workspace with its open asks.
+  function asksYou(item, lead) {
+    const it = item || {};
+    if (!list(it.asks).some(a => a && (a.state == null || a.state === 'open'))) return lead === 'waiting';
+    return J().stateWord(it).word !== J().TURN_WORD;
   }
 
   function inventoryStates(item, asks) {
@@ -2481,7 +2500,7 @@ Object.assign(dashutil, (() => {
   }
 
   return {
-    dashViews, FILTER_STATES, chipState, chipLabel, drawerNext, stages, DAY_START, cardStates, inventoryStates, homeStates, edgeState, inventoryCounts, stageSections, stageCounts, filterSections, filterCounts, filterLabel, filterTip, dayKey, initialView,
+    dashViews, FILTER_STATES, chipState, chipLabel, drawerNext, stages, DAY_START, cardStates, inventoryStates, homeStates, edgeState, asksYou, inventoryCounts, stageSections, stageCounts, filterSections, filterCounts, filterLabel, filterTip, dayKey, initialView,
     searchKey, searchSections, noMatchText, shownTip, clearedNote,
   };
 })());
@@ -2965,6 +2984,14 @@ Object.assign(dashutil, (() => {
 Object.assign(dashutil, (() => {
   const { ago, displayState } = dashutil;
   const P = typeof wbprofile !== 'undefined' ? wbprofile : require('./profile.js');
+  // J is wsjumputil, whose stateWord is the one word every surface says (N-15). The app loads it
+  // before this file; a page that runs the Board without it fails here, loudly, rather than reading
+  // a turn that ended as a question.
+  const J = () => {
+    if (typeof wsjumputil !== 'undefined') return wsjumputil;
+    if (typeof require === 'function') return require('./wsjumputil.js');
+    throw new Error('dashutil needs wsjumputil.js, the one state word (N-15): load it, and chiputil.js, before dashboard.js');
+  };
   const list = v => (Array.isArray(v) ? v : []);
   const str = v => (typeof v === 'string' ? v : '');
   const firstUp = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -3103,17 +3130,18 @@ Object.assign(dashutil, (() => {
   // that is not stopped 'ended', and a red edge's mark stopped whatever its sessions show.
   const markState = (state, edge) => (edge === 'stopped' ? 'exited' : state === 'exited' ? 'ended' : state);
 
-  // dockWord is the words of each state a card's dock shows (dockState's keys), all in this one place:
-  // the shared state words of the Tree, the header and ⌘J take its place once they exist.
+  // dockWord is the words of each state a card's dock shows (dockState's keys), all in this one place,
+  // Your turn the shared state word of the Tree, the header and ⌘J (wsjumputil.TURN_WORD).
   function dockWord(key) {
     return {
-      stopped: 'Stopped', asks: 'Asks you', review: 'Review', turn: 'Your turn', clean: 'Clean-up blocked', check: 'Check blocked',
+      stopped: 'Stopped', asks: 'Asks you', review: 'Review', turn: J().TURN_WORD, clean: 'Clean-up blocked', check: 'Check blocked',
       blocked: 'Blocked', working: 'working', ended: 'ended',
     }[key] || '';
   }
 
   // dockState is the one state a card's dock shows at its right end, by priority: Stopped (a red edge,
-  // or a session mark stopped) › Asks you › Review (its hand-off waits on you: canReview, act 'review')
+  // or a session mark stopped) › Asks you (an edge that asks you, or a session mark waiting where the
+  // edge does not say it is your turn: asksYou words a session at its prompt Your turn) › Review (its hand-off waits on you: canReview, act 'review')
   // › Your turn › Clean-up blocked, Check blocked, each a chip {kind: 'chip', key, word, tone}; else,
   // while nothing needs you, quiet words {kind: 'quiet'}: working while an agent works, ended once its
   // sessions are done; null with no session and nothing blocked. Review is over Your turn: an agent
@@ -3124,7 +3152,7 @@ Object.assign(dashutil, (() => {
   function dockState({ edge = '', mark = '', review = false, cleanBlocked = false, checkBlocked = false, finished = false } = {}) {
     const chip = (key, tone, more) => ({ kind: 'chip', key, word: dockWord(key), ...more, tone });
     if (edge === 'stopped' || mark === 'exited') return chip('stopped', 'stop');
-    if (edge === 'waiting' || mark === 'waiting') return chip('asks', 'you');
+    if (edge === 'waiting' || (mark === 'waiting' && edge !== 'turn')) return chip('asks', 'you');
     if (review) return chip('review', 'you', { act: 'review' });
     if (!finished && (edge === 'turn' || mark === 'turn')) return chip('turn', 'you');
     if (cleanBlocked) return chip('clean', 'block', { short: dockWord('blocked') });

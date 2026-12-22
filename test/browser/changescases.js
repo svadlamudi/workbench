@@ -505,6 +505,8 @@
       await loadChanges();
       await until(() => !!q('#cvList .pa-empty'));
       check('with no changes the list teaches what comes here', [words(q('#cvList .pa-empty .eh')), qa('#cvList .pa-empty .tr').length, segs().length, head()[1]], ['No changes against origin/main', 3, 0, '']);
+      // a read still out from the last step would land inside the hold and draw the list, not the skeleton
+      await until(() => !changesOut());
       CHG.mode = 'ok';
       CHG.hold = true;
       setChanges(null);

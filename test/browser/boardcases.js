@@ -1312,7 +1312,8 @@
       tk('SBX-43', [session('s43', 'working', 'responding')]), tk('SBX-44', [session('s44', 'working', 'responding')])];
     const items = { 'SBX-41': { step: { tone: 'fail', word: 'Stopped' } }, 'SBX-42': { step: { actor: 'you', tone: 'you', word: 'Review' } },
       'SBX-43': { agentWorking: true, step: { actor: 'agent', tone: 'work', word: 'Implementing' } }, 'SBX-44': { agentWorking: true, step: { actor: 'agent', tone: 'work', word: 'Implementing' } } };
-    const asks = [{ id: 'a41', kind: 'question', workspace: ws('SBX-41') }, { id: 'a43', kind: 'decision', workspace: ws('SBX-43') }];
+    // a42: the ask a turn that ended raises, which is your turn, not a question (N-15)
+    const asks = [{ id: 'a41', kind: 'question', workspace: ws('SBX-41') }, { id: 'a42', kind: 'turn', workspace: ws('SBX-42') }, { id: 'a43', kind: 'decision', workspace: ws('SBX-43') }];
     const inv = () => Object.entries(items).filter(([key]) => DASHBOARD.tickets.some(t => t.key === key)).map(([key, it]) => ({ path: ws(key), key, ticket: true, ...it }));
     CB.inventory = { get: p => inv().find(i => i.path === p) || null, all: inv, asks: () => asks };
     CB.asks = { list: () => asks };
@@ -1347,7 +1348,7 @@
       check('Z5-16: the Stopped chip and a card\'s status pill read at 4.5:1 at least', [!!stopMark && contrast(stopMark) >= 4.5, contrast(pill) >= 4.5], [true, true]);
       pill.remove();
     }
-    check('r21: each card\'s dock says its one state: Stopped, Your turn, Asks you for the ask open while its agent works, working in quiet words',
+    check('r21: each card\'s dock says its one state: Stopped, Your turn (its turn\'s ask open too, N-15), Asks you for the ask open while its agent works, working in quiet words',
       ['SBX-41', 'SBX-42', 'SBX-43', 'SBX-44'].map(dockSays), [['chip', 'Stopped'], ['chip', 'Your turn'], ['chip', 'Asks you'], ['quiet', 'working']]);
     const stopChip = $('#host .bd-chip[data-state="stopped"]');
     check('the stopped chip\'s tooltip says what stopped means and what a click does', stopChip.title, '1 stopped: the agent stopped, nothing moves until you resume it. Click shows only these.');

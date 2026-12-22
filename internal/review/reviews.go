@@ -355,14 +355,15 @@ type ReviewRound struct {
 	Ask         *configpkg.FeedbackAsk `json:"ask,omitempty"`       // what its prompt says beyond its file, as recorded: send words the prompt again from it
 	Delivered   string                 `json:"delivered,omitempty"` // typed, resumed or started; "" while the prompt has not reached the agent
 	DeliveredAt time.Time              `json:"deliveredAt,omitzero"`
-	QueuedAt    time.Time              `json:"queuedAt,omitzero"`    // when it was queued, to go out once the agent can take it
-	Attempts    int                    `json:"attempts,omitempty"`   // tries to send it that failed
-	LastError   string                 `json:"lastError,omitempty"`  // why the last one did
-	PRFeedback  []string               `json:"prFeedback,omitempty"` // a round of PR feedback's: the ids of the GitHub threads, reviews and comments it sent
-	Auto        bool                   `json:"auto,omitempty"`       // the PR feedback watch queued it, not the user: it reads "sent automatically" (A-04)
-	Snapshots   map[string]string      `json:"snapshots,omitempty"`  // repo -> the commit of its work tree as the round went out (roundsnap.go)
-	SnapRefs    []snapRef              `json:"snapRefs,omitempty"`   // the refs keeping them, which a clean deletes
-	Outcome     *RoundOutcome          `json:"outcome,omitempty"`    // what came of it, as the agent that took it records it (roundoutcome.go)
+	QueuedAt    time.Time              `json:"queuedAt,omitzero"`     // when it was queued, to go out once the agent can take it
+	Attempts    int                    `json:"attempts,omitempty"`    // tries to send it that failed
+	LastError   string                 `json:"lastError,omitempty"`   // why the last one did
+	PRFeedback  []string               `json:"prFeedback,omitempty"`  // a round of PR feedback's: the ids of the GitHub threads, reviews and comments it sent
+	Auto        bool                   `json:"auto,omitempty"`        // the PR feedback watch queued it, not the user: it reads "sent automatically" (A-04)
+	Snapshots   map[string]string      `json:"snapshots,omitempty"`   // repo -> the commit of its work tree as the round went out (roundsnap.go)
+	SnapRefs    []snapRef              `json:"snapRefs,omitempty"`    // the refs keeping them, which a clean deletes
+	Outcome     *RoundOutcome          `json:"outcome,omitempty"`     // what came of it, as the agent that took it records it (roundoutcome.go)
+	PastHelpers bool                   `json:"pastHelpers,omitempty"` // Approve anyway: it does not wait for the helpers the agent's turn left running, only for a turn at work
 }
 
 // Queued reports whether a round waits for the dispatcher, or Send Now, to send it.
@@ -1388,6 +1389,9 @@ type ReviewRequest struct {
 	Repos map[string]MainChoice `json:"repos"`
 	Now   bool                  `json:"now"`
 
+	// Submit's: Approve (or Submit) anyway, past the helpers still running (ReviewRound.PastHelpers)
+	PastHelpers bool `json:"pastHelpers"`
+
 	draftFields
 }
 
@@ -1832,7 +1836,7 @@ const conflictFailed = "failed"
 
 // transientConflicts are the reasons a round cannot reach the agent that pass by themselves: claude
 // finishes its turn, gets its answer or registers, the rounds before it go out.
-var transientConflicts = []string{"busy", "waiting", "queued"}
+var transientConflicts = []string{"busy", "waiting", "queued", tickettool.ReasonHelpers}
 
 // handleSubmit is POST /api/reviews/submit: a round asking for changes, or approving the work or a
 // part of it (see sendChanges and approve). A round that cannot reach the agent now, as its claude
@@ -1900,9 +1904,9 @@ func (rv *Reviews) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	cols, rows := terminal.TermSize(strconv.Itoa(req.Cols), strconv.Itoa(req.Rows))
 	var res github.ReviewSent
 	if req.Verdict == verdictApprove {
-		res, code, err = rv.approve(ctx, o, ws, t, ticket, summary, scope, updates, req.Force, req.Base, cols, rows)
+		res, code, err = rv.approve(ctx, o, ws, t, ticket, summary, scope, updates, req.Force, req.PastHelpers, req.Base, cols, rows)
 	} else {
-		res, code, err = rv.sendChanges(ctx, o, ws, t, ticket, req.Author, summary, scope, req.Base, cols, rows)
+		res, code, err = rv.sendChanges(ctx, o, ws, t, ticket, req.Author, summary, scope, req.PastHelpers, req.Base, cols, rows)
 	}
 	if err != nil {
 		httpx.HTTPErr(w, code, err)
@@ -2012,7 +2016,7 @@ func (rv *Reviews) release(ws string) {
 // round submitted while others are queued joins them. The change set is read for a scope naming files,
 // and for one leaving the code out, whose file says the code is still being reviewed while it has
 // changes.
-func (rv *Reviews) sendChanges(ctx context.Context, o *tickettool.TicketTool, ws string, t ledgerpkg.LedgerTicket, ticket bool, author, summary string, scope *reviewScope, base string, cols, rows int) (github.ReviewSent, int, error) {
+func (rv *Reviews) sendChanges(ctx context.Context, o *tickettool.TicketTool, ws string, t ledgerpkg.LedgerTicket, ticket bool, author, summary string, scope *reviewScope, pastHelpers bool, base string, cols, rows int) (github.ReviewSent, int, error) {
 	var set *changeSet
 	if scope.namesFiles() || scope.leavesCode() {
 		set = rv.changesOf(ctx, ws, base)
@@ -2023,6 +2027,9 @@ func (rv *Reviews) sendChanges(ctx context.Context, o *tickettool.TicketTool, ws
 	}
 	if !again {
 		rv.snapRound(ctx, ws, round.N)
+	}
+	if pastHelpers {
+		round = rv.passHelpers(ws, round)
 	}
 	switch first, ahead := rv.firstQueued(ws); {
 	case len(ahead) > 0 && again:
@@ -2258,10 +2265,10 @@ func (rv *Reviews) send(ctx context.Context, o *tickettool.TicketTool, ws string
 			conflict, err = rv.TypedLately(o, t.Key)
 		}
 		if conflict == nil && err == nil {
-			name, mode, working, conflict, err = o.DeliverRound(ctx, t, round.N, res.Prompt, fresh, !wait, cols, rows)
+			name, mode, working, conflict, err = o.DeliverRound(ctx, t, round.N, res.Prompt, fresh, passOf(wait, round), cols, rows)
 		}
 	default:
-		if name, working, conflict, err = rv.typeIntoIdleClaude(ctx, o, ws, res.Prompt, wait); name != "" {
+		if name, working, conflict, err = rv.typeIntoIdleClaude(ctx, o, ws, res.Prompt, wait, passOf(wait, round)); name != "" {
 			mode = tickettool.SubmitTyped
 		}
 	}
@@ -2304,6 +2311,37 @@ func (rv *Reviews) unworded(ws string, round ReviewRound, err error) (github.Rev
 
 // setPrompt keeps the prompt round n of ws's review was worded with as it went out, which the queue
 // and Copy Prompt show.
+// passHelpers marks round as Approve anyway (PastHelpers), kept so that the dispatcher sending it
+// later does not wait for the helpers either, and answers it so marked.
+func (rv *Reviews) passHelpers(ws string, round ReviewRound) ReviewRound {
+	round.PastHelpers = true
+	rv.Mu.Lock()
+	defer rv.Mu.Unlock()
+	cur := rv.load(ws)
+	if cur == nil {
+		return round
+	}
+	i := cur.roundAt(round.N)
+	if i < 0 || cur.Rounds[i].PastHelpers {
+		return round
+	}
+	next := cur.clone()
+	next.Rounds[i].PastHelpers = true
+	if err := rv.Put(next); err != nil {
+		slog.Warn("cannot keep that a review round goes past its helpers", "workspace", ws, "round", round.N, "error", err)
+	}
+	return round
+}
+
+// passOf is the holds a round's prompt goes past: Send Now (not wait) past a claude at work and its
+// helpers; Approve anyway past the helpers alone.
+func passOf(wait bool, round ReviewRound) tickettool.Pass {
+	if pass := tickettool.SendNow(!wait); pass != tickettool.PassNone || !round.PastHelpers {
+		return pass
+	}
+	return tickettool.PassHelpers
+}
+
 func (rv *Reviews) setPrompt(ws string, n int, prompt string) {
 	rv.Mu.Lock()
 	defer rv.Mu.Unlock()
@@ -2553,7 +2591,7 @@ func approveTooEarly(t ledgerpkg.LedgerTicket) error {
 // which takes every queued round off the queue. Outside a ticket it is only recorded, telling no
 // agent.
 func (rv *Reviews) approve(ctx context.Context, o *tickettool.TicketTool, ws string, t ledgerpkg.LedgerTicket, ticket bool, summary string, scope *reviewScope,
-	updates map[string]string, force bool, base string, cols, rows int) (github.ReviewSent, int, error) {
+	updates map[string]string, force, pastHelpers bool, base string, cols, rows int) (github.ReviewSent, int, error) {
 	if scope == nil && !force {
 		if pending, round := rv.undelivered(ws); len(pending) > 0 {
 			have := " have"
@@ -2575,6 +2613,9 @@ func (rv *Reviews) approve(ctx context.Context, o *tickettool.TicketTool, ws str
 	rv.snapRound(ctx, ws, round.N)
 	if !ticket {
 		return github.ReviewSent{OK: true, Round: round.N, Delivered: deliveredNone}, http.StatusOK, nil
+	}
+	if pastHelpers {
+		round = rv.passHelpers(ws, round)
 	}
 	if _, ahead := rv.firstQueued(ws); len(ahead) > 0 {
 		return rv.queueBehind(o, ws, t, ticket, round, ahead), http.StatusOK, nil
@@ -2683,7 +2724,7 @@ func approvalPrompt(cfg *configpkg.Config, key string, n int, path string, scope
 // and without it (Send Now) a claude at work takes the prompt when none is idle (working; see
 // promptable). When none takes it a conflict names one that does not; "" and no conflict when the
 // workspace has no claude terminal, or there are no terminals.
-func (rv *Reviews) typeIntoIdleClaude(ctx context.Context, o *tickettool.TicketTool, ws, prompt string, wait bool) (name string, working bool, conflict *tickettool.SubmitConflict, err error) {
+func (rv *Reviews) typeIntoIdleClaude(ctx context.Context, o *tickettool.TicketTool, ws, prompt string, wait bool, pass tickettool.Pass) (name string, working bool, conflict *tickettool.SubmitConflict, err error) {
 	if o.Term.Ready() != nil {
 		return "", false, nil, nil
 	}
@@ -2698,7 +2739,7 @@ func (rv *Reviews) typeIntoIdleClaude(ctx context.Context, o *tickettool.TicketT
 		if p.Workspace != ws || p.Dead || terminal.PaneAgent(p) != keys.SessionClaude {
 			continue
 		}
-		works, not := o.Promptable(tickettool.PaneProc(procs, p, reg.Parent), p, !wait)
+		works, not := o.Promptable(tickettool.PaneProc(procs, p, reg.Parent), p, pass)
 		if not == nil && wait {
 			not = rv.inputConflict(p.Session)
 		}
@@ -3130,7 +3171,26 @@ func (rv *Reviews) Summary(ws string) *board.ReviewSummary {
 	if s.Queued = r.queuedRounds(); len(s.Queued) > 0 {
 		s.QueueError = r.Rounds[r.roundAt(s.Queued[0])].LastError
 	}
+	s.Going, s.In, s.Out = r.sending(s.Queued)
 	return s
+}
+
+// sending counts what Send round carries as the workspace counts it once it reads the review
+// (commentsutil.going): in, the comments never sent (drafts, and outdated ones never sent) that are
+// not left out (out); going, those and the open comments of rounds sent, but not of a round still
+// queued (queued), which the server sends again.
+func (r *Review) sending(queued []int) (going, in, out int) {
+	for _, c := range r.Comments {
+		switch {
+		case (c.Status == ReviewDraft || c.Status == ReviewOutdated) && c.Round == 0 && c.Out:
+			out++
+		case (c.Status == ReviewDraft || c.Status == ReviewOutdated) && c.Round == 0:
+			in++
+		case c.Status == ReviewSubmitted && !slices.Contains(queued, c.Round):
+			going++
+		}
+	}
+	return going + in, in, out
 }
 
 // Edited records that the reviewer saved path, a file of the project at root, in the review of root

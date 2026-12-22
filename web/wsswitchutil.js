@@ -62,6 +62,11 @@ const wsswitchutil = (() => {
   // takes, so the tap stays a reflex; '' when there is none.
   const flip = (recent, items, opts = {}) => scope(recent, items, { ...opts, order: ORDERS[0] }).find(id => id !== opts.current) || '';
 
+  // afterClose is where closing the workspace shown (path) from the rail goes, so the rail still
+  // marks where you are (AX-01): the one shown before it, as a quick ⌥Tab goes (flip); Home (dash)
+  // when that is Home or there is none.
+  const afterClose = (recent, items, path, dash) => flip(recent, items, { current: path, dash }) || dash;
+
   // digit is the tile a digit key selects among n: '1' the first to '9' the ninth, -1 for any other
   // key or a tile that is not there.
   function digit(key, n) {
@@ -83,7 +88,7 @@ const wsswitchutil = (() => {
     return { id: p.id, label: String(a.label) };
   }
 
-  return { MAX, ORDERS, ACTIONS, clean, remember, order, orderOf, needsYou, scope, flip, digit, actOf, start, step };
+  return { MAX, ORDERS, ACTIONS, clean, remember, order, orderOf, needsYou, scope, flip, afterClose, digit, actOf, start, step };
 })();
 
 if (typeof module !== 'undefined') module.exports = wsswitchutil;

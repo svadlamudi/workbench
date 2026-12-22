@@ -32,7 +32,6 @@
 .term-empty-btns { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 
 /* Closing a tab (askClose) and ending sessions (askEnd) */
-.modal.term-close, .modal.term-end { width: min(480px, calc(100vw - 32px)); }
 .term-close .form .tc-check, .term-end .form .tc-check { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: var(--fs-base, 13px); cursor: pointer; }
 .term-close .form .tc-check input, .term-end .form .tc-check input { flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
 .tc-note { display: block; color: var(--text-dimmer); font-size: var(--fs-sm, 12px); }

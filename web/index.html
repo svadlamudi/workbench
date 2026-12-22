@@ -246,10 +246,14 @@
 <script src="sessutil.js"></script>
 <script src="backutil.js"></script>
 <script src="connutil.js"></script>
-<script src="toast.js"></script>
+<script src="notifyutil.js"></script>
 <script src="busy.js"></script>
 <script src="app.js"></script>
+<script src="activityutil.js"></script>
+<script src="activity.js"></script>
 <script src="motion.js"></script>
+<script src="notifylocal.js"></script>
+<script src="notify.js"></script>
 <!-- The shell: its icons and sprite (CB.icon), its registries (CB.prefs, CB.shell, CB.panes) -->
 <script src="icons.js"></script>
 <script src="shell.js"></script>
@@ -265,6 +269,10 @@
 <script src="modal.js"></script>
 <script src="confirm.js"></script>
 <script src="attach.js"></script>
+<!-- The loading marks (CB.load), before the editor: its groups draw their first one as soon as
+     Monaco is ready, which a warm reload can have before the scripts after them have run -->
+<script src="paneutil.js"></script>
+<script src="load.js"></script>
 <!-- The editor: Monaco's AMD loader, the core (CB.monaco, CB.editor, CB.files, CB.decor), the review
      diff tab, editor groups, menus and the editor's actions, Find in Files, git and Claude Code -->
 <script src="vendor/monaco-0.57.0/vs/loader.js"></script>
@@ -274,8 +282,6 @@
 <script src="grouputil.js"></script>
 <script src="groups.js"></script>
 <script src="ctxmenu.js"></script>
-<script src="paneutil.js"></script>
-<script src="load.js"></script>
 <script src="pane.js"></script>
 <script src="editoractions.js"></script>
 <script src="findutil.js"></script>

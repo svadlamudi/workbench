@@ -149,6 +149,7 @@ func registerAskspaces(s *serverpkg.Server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/askspaces/review/run", a.Handle(a.handleRunReviewer))
 	mux.HandleFunc("POST /api/askspaces/watch", a.Handle(a.handleWatch))
 	mux.HandleFunc("GET /api/askspaces/watch", a.Handle(a.handleWatchList))
+	newReviewAdds(a).register(mux)
 	if every := s.Cfg.EffectiveWatchPRFeedback(); every > 0 {
 		stop := make(chan struct{})
 		go a.watchLoop(every, stop)
@@ -1291,15 +1292,24 @@ func (a *Askspaces) handleRunReviewer(w http.ResponseWriter, r *http.Request) {
 		askspaceFail(w, http.StatusBadRequest, err)
 		return
 	}
+	name, code, err := a.runReviewer(in)
+	if err != nil {
+		askspaceFail(w, code, err)
+		return
+	}
+	httpx.WriteJSON(w, map[string]string{"name": name})
+}
+
+// runReviewer starts the reviewer handleRunReviewer starts: the terminal session's name, else the
+// status that says why it could not, and why.
+func (a *Askspaces) runReviewer(in askspaceRun) (string, int, error) {
 	root := filepath.Clean(in.Path)
 	mark, ok := spacespkg.AskspaceRoot(a.S.Cfg.EffectiveSpacesDir(), root)
 	if !filepath.IsAbs(in.Path) || !ok || mark.Kind != spacespkg.AskspaceKindReview {
-		askspaceFail(w, http.StatusBadRequest, fmt.Errorf("%s is no review space", in.Path))
-		return
+		return "", http.StatusBadRequest, fmt.Errorf("%s is no review space", in.Path)
 	}
 	if len(mark.PRs) == 0 {
-		askspaceFail(w, http.StatusConflict, fmt.Errorf("%s holds no pull request to review yet", filepath.Base(root)))
-		return
+		return "", http.StatusConflict, fmt.Errorf("%s holds no pull request to review yet", filepath.Base(root))
 	}
 	msg, err := a.S.Cfg.ReviewPRsMessage(mark.Key, root, mark.Title, mark.PRs)
 	switch in.Mode {
@@ -1307,27 +1317,22 @@ func (a *Askspaces) handleRunReviewer(w http.ResponseWriter, r *http.Request) {
 	case "recheck":
 		msg, err = recheckMessage(root, mark)
 	default:
-		err = fmt.Errorf("mode %q is not first or recheck", in.Mode)
-		askspaceFail(w, http.StatusBadRequest, err)
-		return
+		return "", http.StatusBadRequest, fmt.Errorf("mode %q is not first or recheck", in.Mode)
 	}
 	if err != nil {
-		askspaceFail(w, http.StatusInternalServerError, err)
-		return
+		return "", http.StatusInternalServerError, err
 	}
 	msg = reviewerGuidance(msg, mark.Guidance)
 	o := a.Ops()
 	if o == nil || o.Term == nil {
-		askspaceFail(w, http.StatusServiceUnavailable, errors.New("the reviewer runs in a terminal, and this server has none"))
-		return
+		return "", http.StatusServiceUnavailable, errors.New("the reviewer runs in a terminal, and this server has none")
 	}
 	name, err := o.Term.StartClaude(root, msg, in.Cols, in.Rows)
 	if err != nil {
-		askspaceFail(w, http.StatusInternalServerError, err)
-		return
+		return "", http.StatusInternalServerError, err
 	}
 	a.noteReviewer(root, name)
-	httpx.WriteJSON(w, map[string]string{"name": name})
+	return name, 0, nil
 }
 
 // openReview makes or refreshes the review space of ticket key with the pull requests urls: those it

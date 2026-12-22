@@ -62,15 +62,32 @@ func TestFreshRoundRespawnsAnIdleClaude(t *testing.T) {
 	}
 }
 
-// A round never stops what an idle claude still runs: with a background workflow or shell going, it
-// goes to the conversation the ticket has, as without fresh_rounds.
+// A round never stops what an idle claude still runs: with a background shell going, it goes to the
+// conversation the ticket has, as without fresh_rounds; with a background workflow going, it waits
+// for the workflow (bg-hold-approve) and starts no claude of its own.
 func TestFreshRoundKeepsAConversationWithBackgroundWork(t *testing.T) {
+	t.Run("workflow", func(t *testing.T) {
+		e := NewReviewEnv(t)
+		freshRoundsOn(e)
+		term, record := e.partialTerminals(t)
+		_, typed := e.Listener(t, term, "DEMO-7-claude", "DEMO-7", e.WS, terminal.ClaudeIdle)
+		e.turn(t, time.Now(), "", 1)
+		e.Comment(t, map[string]any{"workspace": e.WS, "file": "web/main.go", "side": "new", "start": 6, "end": 6, "body": "Hmm."})
+
+		res := e.Submit(t, map[string]any{"workspace": e.WS, "verdict": "changes"})
+		if !res.Queued || res.Conflict == nil || res.Conflict.Reason != tickettool.ReasonHelpers {
+			t.Fatalf("submit: %+v", res)
+		}
+		testkit.NothingTyped(t, typed, "a round held for the workflow")
+		if _, err := os.Stat(record); !os.IsNotExist(err) {
+			t.Errorf("a new claude started: %v", err)
+		}
+	})
 	for _, tc := range []struct {
 		name      string
 		status    string
 		workflows int
 	}{
-		{"workflow", terminal.ClaudeIdle, 1},
 		{"shell", terminal.ClaudeShell, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -249,16 +249,17 @@
       // a3-42: Reset order's toast has Undo, which puts the kept orders back; with none kept it says so
       {
         const orderKeys = () => Object.keys(localStorage).filter(k => k.startsWith('cb.ui.order.')).sort();
-        const toastNow = () => [$1('#toast').classList.contains('hidden'), ($1('#toast span') || $1('#toast')).textContent, ($1('#toast .toast-act') || {}).textContent || ''];
+        const lastSaid = () => { const p = $all('#toast > .nb:not(.mo-ghost)').at(-1); return p ? p.querySelector('.nb-t').textContent : ''; };
+        const toastNow = () => [$1('#toast').classList.contains('hidden'), lastSaid(), ($1('#toast [data-nb="ta"]') || {}).textContent || ''];
         CB.prefs.set('ui.order.settings-case', ['b', 'a']);
         const kept = orderKeys(), resetBtn = () => $1('#settingsView [data-act="reset-order"], .set-page [data-act="reset-order"], [data-act="reset-order"]');
         resetBtn().click();
         check('Reset order clears the kept orders and its toast offers Undo', [kept.length > 0, orderKeys(), toastNow()], [true, [], [false, 'Every list is back in its own order', 'Undo']]);
-        $1('#toast .toast-act').click();
-        check('Undo puts them back and says so', [orderKeys(), CB.prefs.get('ui.order.settings-case', null), $1('#toast').textContent], [kept, ['b', 'a'], 'Your order is back']);
+        $1('#toast [data-nb="ta"]').click();
+        check('Undo puts them back and says so', [orderKeys(), CB.prefs.get('ui.order.settings-case', null), lastSaid()], [kept, ['b', 'a'], 'Your order is back']);
         CB.reorder.reset();
         resetBtn().click();
-        check('with no order kept, Reset order changes nothing and says so', [orderKeys(), $1('#toast .toast-item').textContent], [[], 'Nothing to reset: every list is in its own order']);
+        check('with no order kept, Reset order changes nothing and says so', [orderKeys(), lastSaid()], [[], 'Nothing to reset: every list is in its own order']);
       }
       const m2 = CB.settings.openWorkspace(P.a12);
       $1('.set-wsmodal [data-key="ui.stripHover"] [data-v="tooltip"]').click();

@@ -109,6 +109,7 @@ window.TAGGED = [];
 window.fetch = async (url, opts = {}) => {
   const path = String(url);
   if (path === '/api/askspaces' && !opts.method) { SPACE_READS++; return json(MARKS); }
+  if (path.startsWith('/api/reviews/adds')) { if (opts.method) POSTS.push({ path, body: JSON.parse(opts.body || '{}') }); return ADDSRV.handle(path, opts); }
   if (!opts.method) return json({}); // what else the scripts read (dashutil's translit.json)
   const body = JSON.parse(opts.body || '{}');
   POSTS.push({ path, body });
@@ -147,6 +148,9 @@ document.documentElement.dataset.profile = 'fixture';
 <script src="../../web/dashutil.js"></script>
 <script src="../../web/reviewutil.js"></script>
 <script src="../../web/steputil.js"></script>
+<!-- the one state word every surface says (wsjumputil.stateWord, N-15), as the app loads it -->
+<script src="../../web/chiputil.js"></script>
+<script src="../../web/wsjumputil.js"></script>
 <script src="../../web/icons.js"></script>
 <script src="../../web/modalutil.js"></script>
 <script src="../../web/modal.js"></script>
@@ -156,5 +160,19 @@ document.documentElement.dataset.profile = 'fixture';
 <script src="../../web/reviewboardutil.js"></script>
 <script src="../../web/reviewboard.js"></script>
 <script src="upon.js"></script>
+<script src="reviewaddstub.js"></script>
+<script>
+// the adds' steps answered as they come, as the server would of these stubs: a PR GitHub has as
+// EXTRA has it, Slack as SLACK says, a review space opened as startReview opens one (STARTED), its
+// reviewer run (RUNS)
+ADDSRV.auto = (kind, arg, info) => {
+  if (kind === 'pr') { const row = EXTRA.find(p => p.url === arg); return row ? { row: JSON.parse(JSON.stringify(row)) } : {}; }
+  if (kind === 'slack') { const [status, v] = SLACK.read; return status === 200 ? { text: v.text } : { error: v.error, mcp: v.mcp }; }
+  if (kind === 'react') { const [status, v] = SLACK.react; return status === 200 ? {} : { error: v.error }; }
+  if (kind === 'open') { STARTED.push({ key: arg, urls: info.urls, guidance: info.guidance }); return START_FAIL ? { error: START_FAIL } : { path: '/home/you/code/spaces/review-' + arg.toLowerCase() }; }
+  if (kind === 'run') { RUNS.push(arg); return { name: 'review-run' }; }
+};
+window.START_FAIL = '';
+</script>
 <script src="reviewboardcases.js"></script>
 </body></html>

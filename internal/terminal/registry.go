@@ -43,6 +43,14 @@ type procInfo struct {
 // LstartLayout parses a normalized `LC_ALL=C TZ=UTC ps -o lstart=`, e.g. "Thu Oct 15 20:50:12 2026".
 const LstartLayout = "Mon Jan 2 15:04:05 2006"
 
+// ProcStarted is when a registered claude's process started (its startedAt), zero when unknown.
+func ProcStarted(p *ledger.ClaudeProc) time.Time {
+	if p == nil || p.StartedAt <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(p.StartedAt)
+}
+
 // ClaudeRegistry reads the registry, keeping parsed files and ps results between polls: those of
 // the registered pids, and the start times StartTimes was asked for.
 type ClaudeRegistry struct {

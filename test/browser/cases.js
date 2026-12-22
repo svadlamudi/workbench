@@ -798,7 +798,8 @@
     PRS.prs = [];
     CB.prs.refresh();
     await until(() => $('.pp .pa-empty', pane));
-    check('no pull request: the empty state teaches, no rows, no tabs', [$('.pa-empty .eh', pane).textContent, pane.querySelectorAll('.pa-empty .tr').length, pane.querySelectorAll('.pp-pr, [data-pp-tab]').length], ['No pull requests yet', 3, 0]);
+    check('no pull request: the empty state says what shows there and its one next step, no rows, no tabs', [$('.pa-empty .eh', pane).textContent, pane.querySelectorAll('.pa-empty .tr').length, [...pane.querySelectorAll('.pa-empty .tp-btns button')].map(b => b.textContent.trim()), pane.querySelectorAll('.pp-pr, [data-pp-tab]').length],
+      ['No PRs yet', 1, ['Search GitHub'], 0]);
     PRS.prs = prs;
     CB.prs.refresh();
     await prsDrawn(PRS.prs.length);
@@ -876,14 +877,15 @@
     showPane('prs');
     const pane = prsPane(), A = PRS.prs[0];
     const marks = () => [...pane.querySelectorAll('[data-pp-tab]')].map(t => { const g = t.querySelector('.pa-g'); return [t.dataset.ppTab, g ? g.dataset.st : '']; });
-    const rows = () => [...pane.querySelectorAll('.pp-pr')].map(r => [$('.pa-g', r).dataset.st, $('.tp-ev', r).textContent]);
+    // a draft's row says Draft beside its number and no word at its right edge (Z6-23)
+    const rows = () => [...pane.querySelectorAll('.pp-pr')].map(r => [$('.pa-g', r).dataset.st, ($('.tp-ev', r) || { textContent: '' }).textContent]);
     PR_ROWS[A] = { draft: true };
     CB.prs.refresh();
     await until(() => !CB.prs.busy() && prsEntry(A) && prsEntry(A).dataset.state === 'draft');
     check('the tabs say the stage: a draft makes Pull requests yours to do, the later ones not yet; every tab has a glyph', marks(), [['prs', 'you'], ['feedback', 'open'], ['merge', 'open']]);
     check('the mark sits before the tab\'s label, its tooltip says whose it is', [pane.querySelector('[data-pp-tab="prs"] .tp-tl').firstElementChild.matches('.pa-g'), pane.querySelector('[data-pp-tab="prs"] .pa-g').title], [true, 'Yours to do']);
     check('a PR that waits on review has the wait glyph and the words Not approved yet; none has a green tick beside it',
-      [rows()[1], rows().filter(([st, w]) => st === 'ok' && !['Approved', 'Ready', 'Merged'].includes(w)).length, rows().filter(([, w]) => !w).length], [['wait', 'Not approved yet'], 0, 0]);
+      [rows()[1], rows().filter(([st, w]) => st === 'ok' && !['Approved', 'Ready', 'Merged'].includes(w)).length, rows().filter(([st, w]) => !w && st !== 'draft').length, $('.pp-d', prsEntry(A)).textContent.trim()], [['wait', 'Not approved yet'], 0, 0, 'Draft']);
     for (const url of PRS.prs) PR_ROWS[url] = { reviewDecision: 'APPROVED' };
     CB.motion.reduced(false);
     CB.prs.refresh();

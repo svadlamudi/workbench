@@ -38,7 +38,7 @@ function reveal(el, container, center) {
   else if (er.bottom > cr.bottom) container.scrollTop += er.bottom - cr.bottom;
 }
 
-// Toasts are toast.js's (CB.toast, and toast() and toastAction() for short).
+// Passing alerts are notify.js's (CB.notify: hold, undo, result, fail and say; toast() is say, and CB.toast and toastAction stay until their callers move to a kind).
 
 // ---------------------------------------------------------------- workbench hooks
 // The editor (editor.js, groups.js, review.js and the menus) and the workbench scripts

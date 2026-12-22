@@ -1,4 +1,4 @@
-// Tests for web/modalutil.js, the rules of the one modal system: the three widths, what a key means
+// Tests for web/modalutil.js, the rules of the one modal system: the four widths and the two-column step up, what a key means
 // in a dialog, the footer rule, the keys shown in the buttons, the icon a question gets from its
 // action's verb, the context line and where Tab goes. test/browser/confirmcases.js and the dialogs'
 // own pages test the dialogs themselves. Run with: node --test test/
@@ -11,15 +11,57 @@ const u = require('../web/modalutil.js');
 const web = f => fs.readFileSync(path.join(__dirname, '..', 'web', f), 'utf8');
 const key = (k, o = {}) => ({ key: k, ...o });
 
-test('there are three widths, M the one a dialog gets unasked', () => {
-  assert.deepStrictEqual(u.SIZES, { s: 380, m: 480, l: 620 });
-  assert.deepStrictEqual(['s', 'm', 'l', 'xl', undefined].map(u.sizeOf), ['s', 'm', 'l', 'm', 'm']);
-  assert.strictEqual(u.widthOf('l'), 620);
+test('there are four widths, M the one a dialog gets unasked', () => {
+  assert.deepStrictEqual(u.SIZES, { s: 380, m: 480, l: 640, xl: 880 });
+  assert.deepStrictEqual(['s', 'm', 'l', 'xl', 'xxl', undefined].map(u.sizeOf), ['s', 'm', 'l', 'xl', 'm', 'm']);
+  assert.deepStrictEqual(['l', 'xl'].map(u.widthOf), [640, 880]);
 });
 
-test('the stylesheet holds the same widths as tokens', () => {
+test('a list splits in two past 6 rows, a list of blocks from 4, a list read in order never', () => {
+  const cases = [
+    // [rows, opts, splits]
+    [0, {}, false], [6, {}, false], [7, {}, true], [12, {}, true], [40, {}, true],
+    [3, { block: true }, false], [4, { block: true }, true], [6, { block: true }, true],
+    [12, { order: true }, false], [6, { block: true, order: true }, false], [6, { grid: true }, false], [7, { grid: true }, true],
+  ];
+  for (const [n, opts, want] of cases) assert.strictEqual(u.splits(n, opts), want, `${n} ${JSON.stringify(opts)}`);
+});
+
+test('a dialog steps up to XL when its list splits, and never back down', () => {
+  const cases = [
+    // [tier it has, rows, opts, tier it takes]
+    ['m', 12, {}, 'xl'], ['m', 6, {}, 'm'], ['l', 7, {}, 'xl'], ['l', 3, { block: true }, 'l'], ['l', 4, { block: true }, 'xl'],
+    ['s', 2, {}, 's'], ['xl', 2, {}, 'xl'], ['xl', 0, {}, 'xl'], ['m', 12, { order: true }, 'm'], ['xl', 12, { order: true }, 'xl'], ['l', 8, { grid: true }, 'xl'],
+  ];
+  for (const [at, n, opts, want] of cases) assert.strictEqual(u.fitOf(at, n, opts), want, `${at} ${n} ${JSON.stringify(opts)}`);
+});
+
+test('two columns: the first takes the extra row; ← → go across a line, ↑ ↓ in reading order', () => {
+  assert.deepStrictEqual([7, 8, 12, 13].map(u.linesOf), [4, 4, 6, 7]);
+  // 7 rows: 0 1 2 3 down the first column, 4 5 6 down the second; row 3 has no neighbour across
+  const cases = [
+    [0, 7, 'ArrowRight', 4], [4, 7, 'ArrowLeft', 0], [2, 7, 'ArrowRight', 6], [3, 7, 'ArrowRight', -1], [6, 7, 'ArrowLeft', 2],
+    [0, 7, 'ArrowLeft', -1], [5, 7, 'ArrowRight', -1], [3, 7, 'ArrowDown', 4], [4, 7, 'ArrowUp', 3], [0, 7, 'ArrowUp', -1], [6, 7, 'ArrowDown', -1],
+    [5, 12, 'ArrowRight', 11], [11, 12, 'ArrowLeft', 5], [0, 7, 'Tab', -1],
+  ];
+  for (const [at, n, key, want] of cases) assert.strictEqual(u.across(at, n, key), want, `${at} of ${n}, ${key}`);
+});
+
+test('the stylesheet holds the same widths as tokens, each capped at the window less 48px, less 16px under 640px', () => {
   const css = web('modal.css');
   for (const [name, px] of Object.entries(u.SIZES)) assert.match(css, new RegExp(`--wm-${name}: ${px}px;`));
+  for (const name of ['s', 'l', 'xl']) assert.match(css, new RegExp(`\\.wm-${name} \\{ width: min\\(var\\(--wm-${name}\\), var\\(--wm-room\\)\\); \\}`));
+  assert.match(css, /--wm-room: calc\(100vw - 48px\);/);
+  assert.match(css, /@media \(max-width: 639\.98px\) \{ :root \{ --wm-room: calc\(100vw - 16px\); \} \}/);
+});
+
+test('two columns are one class of modal.css, down then across, one column again in a narrow window; no dialog keeps a width of its own', () => {
+  const css = web('modal.css');
+  assert.match(css, /\.wm-cols\.wm-cols \{ display: grid; grid-auto-flow: column; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); grid-template-rows: repeat\(var\(--wm-lines, 1\), auto\);/);
+  assert.match(css, /@media \(max-width: 665\.98px\) \{ :root \.modal\.wm\.wm \.wm-cols\.wm-cols \{ grid-auto-flow: row; grid-template-columns: minmax\(0, 1fr\); grid-template-rows: none; \} \}/);
+  const leftovers = [['stacks.css', /\.sk-split \{ width/], ['terminal.css', /\.term-(close|end)[^{]*\{ width/], ['breakup.css', /860px/]];
+  for (const [file, re] of leftovers) assert.doesNotMatch(web(file), re, file);
+  for (const [file, re] of [['breakup.js', /adopt\(m, \{ size: 'xl'/], ['switchperf.js', /adopt\(m, \{ size: 'xl'/]]) assert.match(web(file), re, `${file} is XL always`);
 });
 
 test('⌘↵ is the action, ⇧⌘↵ the secondary, Esc cancels, Tab goes round', () => {

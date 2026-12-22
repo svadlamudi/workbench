@@ -43,14 +43,43 @@ const prsutil = (() => {
   // ---- the tool and a PR's details
 
   // toolOf is a workspace's PRs tool, from GET /api/prs/workspace's answer (null before it came):
-  // {on, n, title, prs, ticket, key, session}: on while the workspace has pull requests, its strip
-  // button titled "PRs: <n>"; ticket for a ticket's or a no-ticket item's space, whose Claude session
-  // Send to agent reaches, session its name ('' while it has none: a send resumes the ticket's
-  // conversation, or starts one).
+  // {on, offered, n, title, prs, ticket, key, session}: on while the workspace has pull requests;
+  // offered, its strip button there, for a workspace with pull requests and for every ticket's or
+  // no-ticket item's space, which has none yet until a branch of it opens one (the button is where
+  // they will show, so the tool never seems lost); titled "PRs: <n>", "PRs: none yet" with none;
+  // ticket for a ticket's or a no-ticket item's space, whose Claude session Send to agent reaches,
+  // session its name ('' while it has none: a send resumes the ticket's conversation, or starts one).
   function toolOf(ws) {
-    const prs = list(ws && ws.prs).filter(du.isPRURL);
-    return { on: prs.length > 0, n: prs.length, title: `PRs: ${prs.length}`, prs, ticket: !!ws && ws.kind === WS_TICKET, key: str(ws && ws.key), session: str(ws && ws.session) };
+    const prs = list(ws && ws.prs).filter(du.isPRURL), ticket = !!ws && ws.kind === WS_TICKET;
+    return { on: prs.length > 0, offered: prs.length > 0 || ticket, n: prs.length, title: prs.length ? `PRs: ${prs.length}` : 'PRs: none yet', prs, ticket, key: str(ws && ws.key), session: str(ws && ws.session) };
   }
+
+  // glanceOf is a workspace's PRs at a glance, the strip button's dot and the words its tooltip adds
+  // to the count: {tone, words}. Each PR is what is known of it without asking GitHub: its details as
+  // the pane read them (row), else the inbox's row of it (inbox: its checks, review decision and
+  // whose turn it is), else the ledger's (state and CI). Colour only where it asks for attention, in
+  // the app's fixed meanings: fail where a PR's checks fail, you where changes are requested or the
+  // inbox says the next move is yours, done where every open PR is approved with its checks green
+  // (or none) and no draft; neutral otherwise, and for a PR nothing is known of yet.
+  const GLANCE = { fail: 'fail', you: 'you', done: 'done' };
+  function glanceOf(prs) {
+    const rows = list(prs).map(p => {
+      const r = { ...((p && p.inbox) || {}), ...((p && p.row) || {}) }, decision = str(r.reviewDecision);
+      return { known: !!(p && (p.row || p.inbox)), state: str(r.state).toUpperCase() || 'OPEN', checks: str(r.checks), draft: !!r.draft,
+        changes: decision === CHANGES_REQUESTED, approved: decision === 'APPROVED' || r.approved === true, you: !!(p && p.inbox && p.inbox.turn === 'you') };
+    });
+    const open = rows.filter(r => r.state === 'OPEN'), failing = open.filter(r => r.checks === 'red').length;
+    const needs = open.filter(r => r.checks !== 'red' && (r.changes || r.you)).length;
+    const ready = open.length > 0 && open.every(r => r.known && r.approved && !r.draft && r.checks !== 'red' && r.checks !== 'running');
+    const merged = rows.length > 0 && rows.every(r => r.state === 'MERGED');
+    const words = [failing ? `${failing} failing` : '', needs ? `${needs} need${needs === 1 ? 's' : ''} you` : '',
+      !failing && !needs && ready ? (open.length === 1 ? 'ready to merge' : 'all ready to merge') : '', merged ? (rows.length === 1 ? 'merged' : 'all merged') : ''].filter(Boolean).join(' · ');
+    return { tone: failing ? GLANCE.fail : needs ? GLANCE.you : ready ? GLANCE.done : '', words };
+  }
+
+  // glanceTip is the strip button's tooltip: "PRs: 2 · 1 failing", what the glance says after the
+  // count, else what the summary line adds to it ("PRs: 2 · CI 1/2"); "PRs: none yet" with none.
+  const glanceTip = (tool, glance, line) => (tool.n && glance && glance.words ? `${tool.title} · ${glance.words}` : stripTip(tool.title, line));
 
   // groupsOf groups a workspace's PRs (toolOf's prs, in the server's order) by head branch, as GET
   // /api/prs/workspace's heads name them: [{branch, bases, prs}], bases the branches they merge into,
@@ -648,6 +677,8 @@ const prsutil = (() => {
     if (merged || (r && r.merged)) return { label: 'Merged', tone: 'merged' };
     const held = waitsOn(r);
     if (!held) return { label: r && r.approved === false ? 'Ready' : 'Approved', tone: 'approved' };
+    // a draft is "Draft" as on its row in Pull requests (Z6-23), not "A draft"
+    if (held === 'a draft') return { label: 'Draft', tone: 'draft' };
     return { label: held[0].toUpperCase() + held.slice(1), tone: HELD_BAD.test(held) ? 'bad' : /draft/i.test(held) ? 'draft' : 'held' };
   }
   // mergeable says every PR can merge or is merged already: "Merge N in order".
@@ -1045,7 +1076,7 @@ const prsutil = (() => {
 
   return {
     FOLLOWUPS_ASK,
-    summaryLine, stripTip, ciGlyph, rowWord, rowState, openThreads, stages, stageTip, headWord, threadWords, FB_OPEN, FB_RESOLVED, FB_REVIEWS, fbKind, fbCounts, fbFilter, fbList, fbGlyph, draftBody, draftOf, checkRows, mergedLine, sharedTitle, mergeState, botReports, peopleFirst, BOT_FAIL, emojiText, isOpen: open,
+    summaryLine, stripTip, glanceOf, glanceTip, GLANCE, ciGlyph, rowWord, rowState, openThreads, stages, stageTip, headWord, threadWords, FB_OPEN, FB_RESOLVED, FB_REVIEWS, fbKind, fbCounts, fbFilter, fbList, fbGlyph, draftBody, draftOf, checkRows, mergedLine, sharedTitle, mergeState, botReports, peopleFirst, BOT_FAIL, emojiText, isOpen: open,
     THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, decisionWord, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
     waitsOn, waitLine, mergeChip, serverHeld, readOf, unreadWaiting, prose, tableHead, agentNote, noteSend, mergeLabel, mergeConsequence, noted, notedAt, notedLine, mergeActs, tailSteps, sendAllLabel, excerpt, placeOf, chipsOf, walkList, fileThreads, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, budgetText, webURL,
     announcePRs, announceText, announcementButton, announcementToast, nameOf, readyOf, readyText, readyOutcome,

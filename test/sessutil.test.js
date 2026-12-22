@@ -278,3 +278,13 @@ test('closing a terminal asks only while something runs in it', () => {
   for (const [sess, want] of cases) assert.strictEqual(u.endsAtOnce(sess, LOGIN), want, JSON.stringify(sess));
   assert.strictEqual(u.endsAtOnce({ kind: 'shell', command: 'nu' }, '/opt/bin/nu'), true, 'the login shell of the profile counts');
 });
+
+test('lift: a step raised by background work alone (a turn that left a shell or helpers running) says so, one raised by a session at work does not (bg-hold-approve)', () => {
+  const it = (st, sessions) => ({ path: '/w/t', key: 'PROJ-1', kind: 'ticket', agents: sessions, asks: [], step: st });
+  const lifted = sessions => { const st = step('Idle', 'none', 'idle'), out = u.lift(st, u.summary(it(st, sessions), { now: NOW })); return [out.word, out.tone, !!out.background]; };
+  const bg = detail => ({ ...claude('PROJ-1-claude', 'idle'), detail });
+  assert.deepStrictEqual(lifted([bg('background: 2 teammates')]), ['Working', 'work', true]);
+  assert.deepStrictEqual(lifted([bg('background shell')]), ['Working', 'work', true]);
+  assert.deepStrictEqual(lifted([bg('background: 2 teammates'), claude('PROJ-1-2', 'working')]), ['Working', 'work', false]);
+  assert.deepStrictEqual(lifted([claude('PROJ-1-2', 'working')]), ['Working', 'work', false]);
+});

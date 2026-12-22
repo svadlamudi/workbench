@@ -550,9 +550,10 @@ func (b *DashBuild) launchTimes(panes []*boardpkg.TmuxPane) map[int]time.Time {
 
 // liveSession is a live Claude process, in its pane of the terminals or elsewhere. Its state is the
 // registry's, or its screen's where the registry's entry is stale (shown), since its transcript's
-// last turn then.
+// last turn then. Its transcript is read as its own process runs it (transcript.Since): helpers a
+// process before it left (a crash, a restart) hold nothing.
 func (b *DashBuild) liveSession(p *ledgerpkg.ClaudeProc, pane *boardpkg.TmuxPane) *boardpkg.DashSession {
-	ti := b.transcripts.Info(b.transcripts.Path(p.SessionID))
+	ti := transcript.Since(b.transcripts.Info(b.transcripts.Path(p.SessionID)), terminal.ProcStarted(p))
 	shown := b.shown(p, pane, ti)
 	s := &boardpkg.DashSession{ID: p.SessionID, RuntimeID: runtimeOf(ti, p.SessionID), Agent: "claude", PID: p.PID,
 		Name: p.Name, CWD: p.CWD, Kind: p.Kind, Status: p.Status, Version: p.Version, Transcript: ti, Tmux: pane}
@@ -561,6 +562,7 @@ func (b *DashBuild) liveSession(p *ledgerpkg.ClaudeProc, pane *boardpkg.TmuxPane
 	}
 	b.assign(s)
 	s.State, s.Detail = claudeState(shown, ti, b.hook(s.Ticket).Checking)
+	s.Helpers = helpersOf(s.Detail, ti)
 	since := timex.MsTime(cmp.Or(p.StatusUpdatedAt, p.UpdatedAt))
 	if shown.Status != p.Status && ti != nil && ti.TurnAt != "" {
 		since = timex.ParseRFC3339(ti.TurnAt)
@@ -618,6 +620,7 @@ func (b *DashBuild) paneSession(pane *boardpkg.TmuxPane) *boardpkg.DashSession {
 		launched = SecTime(pane.Created)
 	}
 	s.State, s.Detail = paneState(pane, ti, b.now, launched)
+	s.Helpers = helpersOf(s.Detail, ti)
 	since := SecTime(pane.Activity)
 	switch {
 	case pane.Dead:
@@ -758,6 +761,15 @@ func backgroundDetail(left string) string {
 }
 
 const bgDetailPrefix = "background: "
+
+// helpersOf lists the helpers a session's background detail counts (backgroundDetail), by name where
+// its transcript has them; none for any other detail.
+func helpersOf(detail string, ti *boardpkg.TranscriptInfo) []boardpkg.Helper {
+	if !strings.HasPrefix(detail, bgDetailPrefix) {
+		return nil
+	}
+	return transcript.Running(ti)
+}
 
 // backgroundWork describes the work a turn left running, e.g. "2 workflows, 1 agent".
 func backgroundWork(workflows, agents int) string {

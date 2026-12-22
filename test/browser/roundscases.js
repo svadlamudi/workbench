@@ -49,8 +49,11 @@
       const { SPACE } = ROUNDS;
       // every diff of rounds goes through the one shared read (perf-r21 item 1): the asks it saw, from
       // the boot on (the chip's count reads round 2's change as the inventory lands, answerFiles)
-      const shared = [], sharedRead = CB.reviews.roundChanges;
-      CB.reviews.roundChanges = (ws, from, to, o) => { shared.push(`${from}-${to}`); return sharedRead(ws, from, to, o); };
+      // reads are those of them still out: a check of what a read brings waits for its answer, not for
+      // a timer, as virtual time runs far ahead of a read held up under load (prs-back)
+      const shared = [], sharedRead = CB.reviews.roundChanges, reads = new Set();
+      CB.reviews.roundChanges = (ws, from, to, o) => { shared.push(`${from}-${to}`); const p = sharedRead(ws, from, to, o); reads.add(p); p.finally(() => reads.delete(p)); return p; };
+      const answered = async () => { while (reads.size) await Promise.all([...reads]); };
       await until(() => READY && S.pid === 'acme-12' && !!CB.reviews.state(SPACE));
       await until(() => !strip().classList.contains('hidden'));
       check('the strip offers the tab, titled with the rounds', [strip().classList.contains('hidden'), strip().title], [false, wbutil.keyTip('Rounds: 2 (Alt+6)')]);
@@ -116,6 +119,7 @@
         [rb(2).dataset.st, stackOf(rb(2).querySelector('.rd-bar')), words(rb(2).querySelector('.pa-lbl')), rb(2).querySelectorAll('.rd-dbar, .pa-ck').length, /Changes requested/.test(rb(2).textContent), words(rb(2).querySelector('.rd-queued')), words(rb(2).querySelector('.rd-rh .pa-q'))],
         ['open', [['wait', '2']], '2 queued', 0, false, 'Queued · last try: claude is busy', '']);
       check('a queued round offers Send now beside what it waits for', [words(rb(2).querySelector('.rd-qrow [data-rd="sendnow"]')), rb(2).querySelector('.rd-qrow [data-rd="sendnow"]').dataset.n], ['Send now', '2']);
+      await answered();
       check('the changes after it were read up to now, through the shared read', [CALLS.filter(c => c.startsWith('GET /api/reviews/rounds/changes?') && c.includes('from=2&to=now')).length > 0, shared.includes('2-now')], [true, true]);
       check('round 1, answered: fixed and the time it took, and nothing that says only "not recorded"',
         [rb(1).dataset.st, stackOf(rb(1).querySelector('.rd-bar')), words(rb(1).querySelector('.pa-lbl')), words(rb(1).querySelector('.rd-rh .pa-q')), rb(1).querySelectorAll('.rd-dbar, .rd-ckrow').length],
@@ -178,6 +182,8 @@
 
       key(view(), 'ArrowRight');
       await until(() => words(crumb().querySelector('.nm')) === 'Round 2');
+      await answered();
+      await until(() => qa('#rpRounds .rd-fr[data-rd="file"]').length > 0, 3000, 'round 2\'s changes drawn once read');
       check('→ goes to the round after, keeping the view chip', [words(crumb().querySelector('.pa-q')), chips().find(c => c[1] === 'true')[0], [...crumb().querySelectorAll('[data-pa-drill="prev"], [data-pa-drill="next"]')].map(b => b.disabled)], ['2 of 2', 'Changes2', [false, true]]);
       check('its changes: the files with their counts, the diff of the round, and commits not recorded',
         [qa('#rpRounds .rd-fr[data-rd="file"]').map(f => words(f)), qa('#rpRounds .pa-drill .rd-dsec .tp-btn').map(words), words(qa('#rpRounds .pa-drill .rd-dsec')[1])],

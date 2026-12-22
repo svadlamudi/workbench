@@ -21,7 +21,7 @@ var ErrSample = errors.New("the sample workspace never pushes, opens PRs or writ
 
 // sampleWriteRoutes are the routes that reach someone outside the machine: GitHub, Jira, Slack and
 // the ticket tool's commits, pushes and PRs.
-var sampleWriteRoutes = []string{"/api/github/", "/api/jira/", "/api/prs/", "/api/reviews/github", "/api/reviews/slack", "/api/reviews/pr-feedback",
+var sampleWriteRoutes = []string{"/api/github/", "/api/jira/", "/api/prs/", "/api/reviews/github", "/api/reviews/slack", "/api/reviews/adds", "/api/reviews/pr-feedback",
 	"/api/tickets/submit", "/api/tickets/push", "/api/tickets/merge", "/api/tickets/jira-merged", "/api/tickets/track", "/api/tickets/message", "/api/agent/write"}
 
 // IsSample reports whether root, or a folder above it, is the sample workspace.

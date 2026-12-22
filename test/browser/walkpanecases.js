@@ -321,12 +321,12 @@
       WSRV.end();
       // A2-69: over a walkthrough that is open the failure is the app's error toast, with Try again and
       // Copy and the raw failure its tooltip; nothing stands above the steps
-      const failToast = () => $all('#toast .toast-item').find(t => /not written/.test(t.textContent));
+      const failToast = () => $all('#toast > .nb:not(.mo-ghost)').find(t => /not written/.test(t.textContent));
       await until(() => !!failToast() || /not written/.test(text('#wtStatus') || ''));
       const ft = failToast() || document.createElement('div');
-      check('A2-69: over a walkthrough that is open the failure is an error toast with Try again and Copy, its tooltip the failure; nothing above the steps',
-        [(ft.querySelector('.toast-w') || {}).textContent || null, ft.getAttribute('role'), [...ft.querySelectorAll('.toast-act, .toast-copy')].map(b => b.textContent), ft.title, text('#wtStatus'), rows().length],
-        ['A new walkthrough was not written', 'alert', ['Try again', 'Copy'], 'claude ended without an answer', '', 4]);
+      check('A2-69: over a walkthrough that is open the failure is a failure pill with Try again and Copy, its tooltip the failure; nothing above the steps',
+        [(ft.querySelector('.nb-t') || {}).textContent || null, !!ft.querySelector('.mk.fail'), [...ft.querySelectorAll('[data-nb="ta"], [data-nb="copy"]')].map(b => b.textContent), ft.title, text('#wtStatus'), rows().length],
+        ['A new walkthrough was not written', true, ['Try again', 'Copy'], 'claude ended without an answer', '', 4]);
       check('nothing past the edge at 380, the error over the steps', spill(), []);
       // a3-43: the error belongs to the walkthrough it failed over; another one rendering clears it
       const other = title => { $1('#tSteps .pa-fold').open = true; return $all('#tSteps .pa-fold .pa-row').find(r => r.textContent.includes(title)).querySelector('.tp-cr'); };

@@ -51,14 +51,39 @@ const webPR = {
 const PRS = [worker, webPR];
 const ids = xs => xs.map(x => x.id);
 
-test('the tool shows for a workspace with pull requests, titled with how many, Send to agent in a ticket\'s space only', () => {
+test('the tool is offered in every ticket\'s and no-ticket item\'s space and wherever there are PRs, titled with how many, Send to agent in a ticket\'s space only', () => {
   const ticket = u.toolOf({ workspace: WS, kind: 'ticket', key: 'DEMO-7', session: 'DEMO-7-1', prs: [WORKER, WEB, 'https://github.com/example/worker'] });
-  assert.deepStrictEqual(ticket, { on: true, n: 2, title: 'PRs: 2', prs: [WORKER, WEB], ticket: true, key: 'DEMO-7', session: 'DEMO-7-1' }, 'a link that names no PR is none');
+  assert.deepStrictEqual(ticket, { on: true, offered: true, n: 2, title: 'PRs: 2', prs: [WORKER, WEB], ticket: true, key: 'DEMO-7', session: 'DEMO-7-1' }, 'a link that names no PR is none');
   const pr = u.toolOf({ workspace: '/home/me/code/spaces/pr-worker-7', kind: 'pr', key: '', session: '', prs: [WORKER] });
-  assert.deepStrictEqual([pr.on, pr.title, pr.ticket], [true, 'PRs: 1', false], 'a PR space has its PR, and no ticket session');
-  assert.strictEqual(u.toolOf({ workspace: '/home/me/src/project', kind: '', prs: [] }).on, false, 'another workspace: no button');
-  assert.strictEqual(u.toolOf(null).on, false, 'before the server answered');
-  assert.strictEqual(u.toolOf({ kind: 'ticket', key: 'nt-fix', prs: [] }).on, false, 'a no-ticket item before its PRs');
+  assert.deepStrictEqual([pr.on, pr.offered, pr.title, pr.ticket], [true, true, 'PRs: 1', false], 'a PR space has its PR, and no ticket session');
+  const other = u.toolOf({ workspace: '/home/me/src/project', kind: '', prs: [] });
+  assert.deepStrictEqual([other.on, other.offered], [false, false], 'another workspace with none: no button');
+  assert.deepStrictEqual([u.toolOf(null).on, u.toolOf(null).offered], [false, false], 'before the server answered');
+  const none = u.toolOf({ kind: 'ticket', key: 'nt-fix', prs: [] });
+  assert.deepStrictEqual([none.on, none.offered, none.title], [false, true, 'PRs: none yet'], 'a no-ticket item before its PRs: the button is there, saying none yet');
+  assert.deepStrictEqual([u.toolOf({ kind: 'ticket', key: 'DEMO-9', prs: [] }).offered], [true], 'a ticket\'s space before its PRs');
+});
+
+test('the PRs at a glance: failing red, changes requested or your turn orange, all approved and green green, else none', () => {
+  const g = rows => u.glanceOf(rows);
+  const open = (o = {}) => ({ row: { state: 'OPEN', checks: 'green', reviewDecision: 'REVIEW_REQUIRED', draft: false, ...o } });
+  assert.deepStrictEqual(g([open({ checks: 'red' }), open({ reviewDecision: 'APPROVED' })]), { tone: 'fail', words: '1 failing' }, 'a check failing is the worst');
+  assert.deepStrictEqual(g([open({ checks: 'red' }), open({ reviewDecision: 'CHANGES_REQUESTED' })]), { tone: 'fail', words: '1 failing · 1 needs you' }, 'both said, red wins');
+  assert.deepStrictEqual(g([open({ reviewDecision: 'CHANGES_REQUESTED' }), open({ reviewDecision: 'CHANGES_REQUESTED' })]), { tone: 'you', words: '2 need you' });
+  assert.deepStrictEqual(g([{ row: null, inbox: { state: 'OPEN', checks: 'green', reviewDecision: '', turn: 'you' } }]), { tone: 'you', words: '1 needs you' }, 'the inbox says whose turn it is, unread by the pane');
+  assert.deepStrictEqual(g([open({ reviewDecision: 'APPROVED' }), { inbox: { state: 'OPEN', checks: '', approved: true } }]), { tone: 'done', words: 'all ready to merge' }, 'approved, green or no checks');
+  assert.deepStrictEqual(g([open({ reviewDecision: 'APPROVED' })]), { tone: 'done', words: 'ready to merge' });
+  assert.deepStrictEqual(g([open({ reviewDecision: 'APPROVED', draft: true })]).tone, '', 'a draft is not ready');
+  assert.deepStrictEqual(g([open({ reviewDecision: 'APPROVED', checks: 'running' })]).tone, '', 'checks still running');
+  assert.deepStrictEqual(g([open({ reviewDecision: 'APPROVED' }), {}]).tone, '', 'a PR nothing is known of yet keeps it neutral');
+  assert.deepStrictEqual(g([open()]), { tone: '', words: '' }, 'waiting on a review: neutral');
+  assert.deepStrictEqual(g([{ row: { state: 'MERGED', checks: 'red' } }, { row: { state: 'MERGED' } }]), { tone: '', words: 'all merged' }, 'merged PRs ask nothing');
+  assert.deepStrictEqual(g([{ row: { url: WEB, state: 'open', checks: 'red', ledger: true } }]).tone, 'fail', 'the ledger\'s row, GitHub off');
+  assert.deepStrictEqual(g([]), { tone: '', words: '' });
+  const tool = u.toolOf({ kind: 'ticket', prs: [WORKER, WEB] });
+  assert.strictEqual(u.glanceTip(tool, { tone: 'fail', words: '1 failing' }, '2 PRs · CI 1/2'), 'PRs: 2 · 1 failing');
+  assert.strictEqual(u.glanceTip(tool, { tone: '', words: '' }, '2 PRs · CI 1/2'), 'PRs: 2 · CI 1/2', 'nothing to say: the CI count as before');
+  assert.strictEqual(u.glanceTip(u.toolOf({ kind: 'ticket', prs: [] }), { tone: '', words: '' }, ''), 'PRs: none yet');
 });
 
 test('a PR\'s details: its state, CI and the checks failing with their runs, its review and each reviewer\'s latest, conflicts, threads', () => {
@@ -804,7 +829,8 @@ test('a PR\'s one word in the Merge tab says what holds it, never a bare Open', 
   assert.deepStrictEqual([chip({ ...facts, reviewDecision: 'APPROVED' }), chip({ ...facts, reviewDecision: 'CHANGES_REQUESTED' }), chip({ ...facts, reviewDecision: 'REVIEW_REQUIRED' }),
     chip({ ...facts, state: 'MERGED' }), chip({ ...facts, reviewDecision: 'REVIEW_REQUIRED' }, { merged: true })],
   [{ label: 'Approved', tone: 'approved' }, { label: 'Changes requested', tone: 'bad' }, { label: 'Not approved yet', tone: 'held' }, { label: 'Merged', tone: 'merged' }, { label: 'Merged', tone: 'merged' }]);
-  assert.deepStrictEqual(u.mergeChip(u.shipRow(url, { ...facts, draft: true, isDraft: true, reviewDecision: 'APPROVED' })).tone === 'approved', false);
+  // a draft is "Draft", the word its row in Pull requests has (Z6-23), not "A draft"
+  assert.deepStrictEqual(u.mergeChip(u.shipRow(url, { ...facts, draft: true, isDraft: true, reviewDecision: 'APPROVED' })), { label: 'Draft', tone: 'draft' });
 });
 
 test('emojiText: common GitHub codes become their character, an unknown code goes, code spans, times and addresses stay', () => {

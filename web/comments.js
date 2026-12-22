@@ -15,7 +15,12 @@
 // comments of its file stand beside the list. J / K move over rows and round lines alike, [ ] step the
 // tabs, Esc closes the open row. There is no refresh key: Refresh, Round options… and Copy Drafts as
 // Text are in the slot head's ⋯. It registers the header's Send round N (builder) and Review &
-// publish N… (reviewer), which own the orange.
+// publish N… (reviewer), which own the orange. Beside the review's own comments it lists the PR
+// reviewers' threads on GitHub (commentsutil.ghComments of the PRs pane's read, CB.prFeedback), marked with
+// GitHub's mark and the reviewer, each in the round that sent it to the agent (a round of PR feedback,
+// or Include in round) or under "On GitHub" at the top, open or resolved as GitHub has them; All |
+// Ours | GitHub keeps the list to some. Their Reply on GitHub (after its 5s hold with Undo), Resolve
+// and Unresolve are the PRs pane's own (CB.prFeedback.write), and Open on GitHub opens the thread there.
 (() => {
   const CB = window.CB, U = commentsutil, R = reviewutil, P = paneutil, RU = roundsutil;
   const host = document.createElement('div');
@@ -25,6 +30,8 @@
   host.setAttribute('role', 'region');
   host.setAttribute('aria-label', 'Comments');
   let selected = '', openId = '', replying = '', shownHTML = '';
+  // ghKept holds a GitHub reply's words from its send until it went, for the box drawn again meanwhile
+  const ghKept = new Map();
   const tabs = new Map(), foldsSeen = new Map(); // workspace → the tab picked; workspace + tab → {fold id: open}
   const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -32,7 +39,27 @@
   const stateOf = path => (path && CB.reviews && CB.reviews.available() ? CB.reviews.state(path) : null);
   const commentsOf = path => { const st = stateOf(path); return st ? st.comments : []; };
   const reviewerAt = path => !!(path && CB.changes && CB.changes.reviewSpace(path));
-  const find = id => commentsOf(ws()).find(c => c.id === id) || null;
+  // ghOf are the reviewers' threads of a workspace's PRs as rows (commentsutil.ghComments), worked out
+  // once per read of the feedback and of the review; none while GitHub is off or nothing was read.
+  let ghMemo = { fb: null, st: null, out: [] };
+  function ghOf(path) {
+    const fb = CB.prFeedback && CB.prFeedback.github() ? CB.prFeedback.feedback(path) : null, st = stateOf(path);
+    if (!fb) return [];
+    if (ghMemo.fb !== fb || ghMemo.st !== st) ghMemo = { fb, st, out: U.ghComments(fb, st, { refOf: prsutil.refOf, draftBody: prsutil.draftBody }) };
+    return ghMemo.out;
+  }
+  // feedbackFor reads the feedback of a workspace's PRs once, as the pane first shows for it; the
+  // PRs pane reads it again as its own reads and writes go (pr-feedback draws the list again).
+  const askedGH = new Set();
+  function feedbackFor(path) {
+    if (!path || !CB.prFeedback || !CB.prFeedback.github() || askedGH.has(path) || CB.prFeedback.feedback(path) || CB.prFeedback.reading(path)) return;
+    askedGH.add(path);
+    CB.prFeedback.load(path).catch(() => {});
+  }
+  const sources = new Map(); // workspace → the filter picked: all, ours or github
+  const sourceOf = path => sources.get(path) || 'all';
+  const modelOf = (path, st) => U.tabsModel(st, { reviewer: reviewerAt(path), github: ghOf(path), source: sourceOf(path) });
+  const find = id => commentsOf(ws()).find(c => c.id === id) || ghOf(ws()).find(c => c.id === id) || null;
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const list = v => (Array.isArray(v) ? v : []);
 
@@ -113,6 +140,7 @@
   // Compact, while the editor beside draws the comment inline (commentsutil.openShape): all but the
   // line and the words, which the editor shows.
   function detailHTML(c, life, reviewer, shape = 'full') {
+    if (c.gh) return ghDetailHTML(c, life);
     const r = c.resolution || {}, code = codeOf(c), draft = life.tab === 'drafts';
     const out = r.did ? `<div class="cm-out" data-st="${life.st}">${P.avatar('bot')}${wordsHTML(r.did)}</div>` : '';
     const proof = list(r.evidence).map(x => `<div class="cm-evd">${P.ic('file', 12)}<span>${escHtml(x)}</span></div>`).join('') + (r.verified ? `<div class="cm-evd">${P.ic('check', 12)}<span>checked by the agent</span></div>` : '');
@@ -121,6 +149,19 @@
       + (draft && !c.kind ? P.btn('Ask the agent', { quiet: true, data: { cm: 'ask' }, tip: 'Puts this comment in the Agent pane\'s composer as a question; nothing sends until you do' }) : '');
     const rest = `${draft ? metaHTML(c, reviewer) : ''}${out}${proof}${box}${acts ? `<div class="tp-btns">${acts}</div>` : ''}`;
     return shape === 'compact' ? rest : `${P.codeLine(lineOf(c), code.trim())}${wordsHTML(c.body)}${rest}`;
+  }
+
+  // ghDetailHTML is a GitHub thread's open row: where it is on its PR, its words, the replies under
+  // it, a write on its way, the reply box (Reply on GitHub posts after a 5s hold with Undo) and its
+  // actions: Reply on GitHub, Resolve or Unresolve, Open on GitHub.
+  function ghDetailHTML(c, life) {
+    const g = c.gh, busy = CB.prFeedback && CB.prFeedback.busy(ws(), g.id);
+    const where = `<div class="cm-ghw">${P.avatar('gh:' + g.author)}<span class="pa-q">${escHtml(`${g.ref}${c.file ? ` · ${c.file}${c.end ? `:${lineOf(c)}` : ''}` : ''} · ${P.when(c.created)}`)}</span></div>`;
+    const replies = list(g.replies).map(x => `<div class="cm-ghr">${P.avatar('gh:' + x.author)}<div class="cm-ghrb">${wordsHTML(x.body)}</div></div>`).join('');
+    const box = replying === c.id ? P.replyBox({ placeholder: 'Reply on GitHub…', editing: true }).replace('adds it', 'posts it') : '';
+    const acts = U.rowActs(c, life).map(a => (a.id === 'github' ? `<a class="tp-btn tp-quiet" href="${escHtml(g.url)}" target="_blank" rel="noopener noreferrer" data-cm-gh="open">${escHtml(a.label)}${P.ic('ext', 11)}</a>`
+      : P.btn(a.label, { key: a.key, quiet: a.quiet, data: { cm: a.id }, disabled: !!busy }))).join('');
+    return `${where}${wordsHTML(c.body)}${replies}${busy ? `<div class="cm-ghbusy" role="status">${P.glyph('run', '')}<span>Writing to GitHub…</span></div>` : ''}${box}<div class="tp-btns">${acts}</div>`;
   }
 
   // The editor is the detail (D44) where it draws the comment: inline holds the ids of the comments
@@ -246,7 +287,8 @@
     const reached = round && (round.delivered || round.deliveredAt) ? (s && s.when ? new Date(s.when).toISOString() : round.deliveredAt || round.submitted) : '';
     const at = t => (t ? `<span class="pa-q" title="${escHtml(P.whenTip(t))}">${escHtml(P.when(t))}</span>` : '');
     const ev = (who, text, meta) => `<div class="cm-ev">${P.avatar(who)}<span>${escHtml(text)}</span><span class="pa-sp"></span>${meta}</div>`;
-    const events = [ev(c.author ? 'bot' : 'you', `${c.author ? sentence(c.author) : 'You'} commented${c.round ? ` in round ${c.round}` : ''}`, at(c.created)),
+    const events = c.gh ? [ev('gh:' + c.gh.author, `${c.gh.author} commented on ${c.gh.ref}`, at(c.created)), ...list(c.gh.replies).map(x => ev('gh:' + x.author, `${x.author} answered`, at(x.at))),
+      c.round ? ev('you', `Sent to the agent in round ${c.round}`, round ? at(round.submitted) : '') : '', c.status === 'resolved' ? ev('gh:' + c.gh.author, 'Resolved on GitHub', '') : ''].join('') : [ev(c.author ? 'bot' : 'you', `${c.author ? sentence(c.author) : 'You'} commented${c.round ? ` in round ${c.round}` : ''}`, at(c.created)),
       round && R.roundPhase(round).id === 'queued' ? ev('you', 'Queued for the agent', at(round.queuedAt)) : '',
       reached ? ev('bot', 'Agent picked it up', at(reached)) : '',
       c.status === 'resolved' ? ev(r.did ? 'bot' : 'you', r.declined ? 'Skipped' : 'Resolved', at(c.updated)) : ''].join('');
@@ -275,6 +317,7 @@
         + '<button class="tp-btn" data-act="unqueue" title="Takes the round back: its comments are drafts again">Edit</button>'
         + '<button class="tp-btn tp-quiet" data-act="cancel" title="Drops the round: its comments are resolved, and can be reopened">Cancel round</button></div>';
     } else if (f.kind === 'review') { glyph = tab === 'resolved' ? 'ok' : 'wait'; meta = `on GitHub · ${f.total} published`; }
+    else if (f.kind === 'github') { glyph = tab === 'resolved' ? 'ok' : 'open'; }
     else if (f.kind === 'round' && !f.n) { glyph = U.foldGlyph(tab, f.items, m.life); meta = U.outsideMeta(f.items, tab, P.when); }
     const moved = f.moved ? `<div class="cm-moved">${P.glyph('ok', '')}${f.moved} ${m.reviewer || f.kind === 'review' ? 'resolved' : 'fixed'} in ${escHtml(f.label.toLowerCase())} moved to Resolved</div>` : '';
     const common = U.commonWord(f.items, m.life);
@@ -310,6 +353,11 @@
   // openSection is a head's Open: Code is the Changes pane, the rest where its first row's place goes
   const openSection = (id, first) => { if (id === 'code') { if (CB.panes) CB.panes.show('changes', 'comments'); return; } goTo(first); };
 
+  // srcBarHTML is All | Ours | GitHub with their counts, while the workspace's PRs have threads of
+  // reviewers; a pick holds for the workspace.
+  const srcBarHTML = m => (m.sources.length ? P.bar({ chips: m.sources.map(x => ({ id: x.id, label: x.label, count: x.count, on: x.on, tip: x.id === 'github' ? 'The PR reviewers\' threads on GitHub' : x.id === 'ours' ? 'This review\'s comments' : '' })), attr: 'data-cm-src' }) : '');
+  CB.pane.bar(host, { attr: 'data-cm-src', filter: id => { const path = ws(); if (!path) return; sources.set(path, id); openId = ''; replying = ''; render(); } });
+
   const TEACH = [{ key: 'C', text: 'on the lines selected in a diff, or the gutter\'s +' }, { key: 'C', text: 'on a passage of the plan or the report' }, { icon: 'image', text: 'drag a box on a capture or a recording' }];
   const NONE = { drafts: 'No drafts. Comment on a changed line, a plan passage or a capture; your drafts and the reviewer\'s collect here.', open: 'Nothing open: every comment sent is resolved.', resolved: 'Nothing resolved yet.' };
   function emptyHTML(m, tab) {
@@ -320,7 +368,7 @@
 
   const tabOf = (path, m) => { const t = tabs.get(path); return t && m.tabs.some(x => x.id === t) ? t : U.firstTab(m); };
   const seenOf = (path, tab) => { const k = path + '#' + tab; if (!foldsSeen.has(k)) foldsSeen.set(k, {}); return foldsSeen.get(k); };
-  const modelNow = () => { const path = ws(), st = stateOf(path); return st ? U.tabsModel(st, { reviewer: reviewerAt(path) }) : null; };
+  const modelNow = () => { const path = ws(), st = stateOf(path); return st ? modelOf(path, st) : null; };
 
   // keepFolds notes how the folds drawn stand, before the pane draws again: a fold stays as it was left, per tab.
   let drawnFor = '';
@@ -379,7 +427,8 @@
     let html = '', inner = '';
     if (!st) html = `<div class="tp-main"><div class="tp-body cm-body">${down ? P.unreachable() : path || (CB.boot && !CB.boot.done) ? loadingHTML(path || 'boot') : P.empty({ title: 'No comments yet', rows: TEACH })}</div></div>`;
     else {
-      const m = U.tabsModel(st, { reviewer }), tab = tabOf(path, m), folds = m.folds[tab], all = Object.values(m.folds).flat().flatMap(f => f.items);
+      feedbackFor(path);
+      const m = modelOf(path, st), tab = tabOf(path, m), folds = m.folds[tab], all = Object.values(m.folds).flat().flatMap(f => f.items);
       if (openId && !folds.some(f => f.items.some(c => c.id === openId))) { openId = ''; replying = ''; }
       if (selected && !all.some(c => c.id === selected)) selected = '';
       const stats = statsOf(st), sn = seenOf(path, tab);
@@ -394,7 +443,7 @@
       try { list_ = folds.map(f => foldHTML(f, m, st, stats, tab, U.foldOpen(f, sn))).join('') || emptyHTML(m, tab); } finally { if (cut) units = cut.u; lastCut = cut; cut = null; }
       const cur = openId ? all.find(c => c.id === openId) : null;
       const tabsHTML = P.tabs(m.tabs.map(t => ({ ...t, on: t.id === tab })), { attr: 'data-cm-tab', label: 'Comments by state' });
-      inner = `${pushHTML(path, reviewer)}${tab === 'open' && U.openLine(m.open) ? `<div class="cm-parts" title="The Board's card counts the comments on current lines with your drafts as open, and names the outdated apart">${escHtml(U.openLine(m.open))}</div>` : ''}${list_}`;
+      inner = `${pushHTML(path, reviewer)}${srcBarHTML(m)}${tab === 'open' && U.openLine(m.open) ? `<div class="cm-parts" title="The Board's card counts the comments on current lines with your drafts as open, and names the outdated apart">${escHtml(U.openLine(m.open))}</div>` : ''}${list_}`;
       const body = `<div class="tp-body cm-body" role="list" style="--pa-pl:${P.placeCols(folds.flatMap(f => f.items).map(U.placeOf))}">${inner}</div>`, line = lineHTML(stats);
       // narrow, medium: tabs, the visual as a line, the list. short (docked bottom, 480 and wider):
       // tabs stacked at the left | the line over the list. wide (maximized): the tabs as one bar
@@ -425,6 +474,7 @@
       if (sel) sel.classList.add('sel');
       const field = host.querySelector('[data-pa="reply-field"]');
       if (field && key && key[2] != null) field.value = key[2];
+      else if (field && ghKept.has(replying)) field.value = ghKept.get(replying);
       if (field) field.focus({ preventScroll: true });
       else if (had) {
         // gone (a round sent leaves the Drafts tab): the picked tab, never the bare list (walkthrough #6)
@@ -497,10 +547,10 @@
     selected = id;
     replying = '';
     const there = opening && !!c && !maxed();
-    if (there && !c.kind && editorRoom()) inline.add(id); else if (c) inline.delete(id);
+    if (there && !c.kind && !c.gh && editorRoom()) inline.add(id); else if (c) inline.delete(id);
     render();
     focusRow(id);
-    if (there && !c.kind) seeInline(id);
+    if (there && !c.kind && !c.gh) seeInline(id);
   }
   // show is a code comment's way to its diff (a document's or a capture's is goTo)
   const show = id => { const c = find(id); return c ? CB.pane.reveal(() => openDraft(c)) : Promise.resolve(false); };
@@ -517,6 +567,7 @@
     const c = find(id);
     if (!c) return Promise.resolve(false);
     selected = id;
+    if (c.gh) { if (c.file && !c.gh.missing && CB.prFeedback) return Promise.resolve(CB.prFeedback.show(ws(), c.gh.id)).then(() => true); window.open(c.gh.url, '_blank', 'noopener,noreferrer'); return Promise.resolve(true); }
     if (!c.kind) return seeInline(id);
     const target = targetOf(c), d = c.doc || {}, lines = { start: c.start || 1, end: c.end || c.start || 1 };
     if (!maxed() && c.kind === 'doc') {
@@ -631,6 +682,7 @@
     const c = find(id);
     if (!c || !what) return;
     selected = id;
+    if (c.gh) { ghAct(what, c); return; }
     if (what === 'show') goTo(id);
     else if (what === 'ask') CB.reviews.askAgent({ workspace: ws(), file: c.file || '', from: c.start || 0, to: c.end || 0, side: c.side || 'new', question: c.body });
     else if (what === 'edit') openDraft(c, { edit: true });
@@ -641,6 +693,28 @@
     else if (what === 'discard') discard(id);
     else if (what === 'move') outdatedAct('move', id, 0);
     else if (what === 'copy') { const t = U.linkOf(c); navigator.clipboard.writeText(t).then(() => toast(`Copied ${t}`, 3000), () => toast(t, 9000)); }
+  }
+
+  // ghAct is an action of a GitHub thread's row: the PRs pane's own writes (CB.prFeedback.write: Reply on
+  // GitHub after its hold, Resolve, Unresolve), its place in the editor, the thread on GitHub.
+  function ghAct(what, c) {
+    const path = ws(), id = c.gh.id;
+    if (what === 'show') goTo(c.id);
+    else if (what === 'github') window.open(c.gh.url, '_blank', 'noopener,noreferrer');
+    else if (what === 'reply') { openId = c.id; replying = c.id; shownHTML = ''; render(); }
+    else if (what === 'resolve' || what === 'reopen') CB.prFeedback.write(path, id, what === 'resolve' ? prsutil.THREAD_RESOLVE : prsutil.THREAD_UNRESOLVE);
+    else if (what === 'copy') navigator.clipboard.writeText(c.gh.url).then(() => toast(`Copied ${c.gh.url}`, 3000), () => toast(c.gh.url, 9000));
+  }
+  // ghReply posts a reply on GitHub from the row's box: after its hold, the box closes once it went;
+  // undone or refused, the words stay.
+  async function ghReply(c, text) {
+    const body = String(text || '').trim();
+    if (!body) return;
+    ghKept.set(c.id, String(text));
+    const o = await CB.prFeedback.write(ws(), c.gh.id, prsutil.THREAD_REPLY, body);
+    if (!o || !o.ok) return;
+    ghKept.delete(c.id);
+    if (replying === c.id) { replying = ''; shownHTML = ''; render(); focusRow(c.id); }
   }
 
   // menuOf is a row's ⋯ and its right click (the same items, each with its key), and a round line's.
@@ -743,7 +817,11 @@
   // ⌘↵ in the reply box adds the reply; Enter alone is a new line.
   host.addEventListener('keydown', e => {
     if (e.target.matches('[data-pa="reply-field"]')) {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); sendReply(e.target.closest('.pa-row').dataset.id, e.target.value); }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault(); e.stopPropagation();
+        const id = e.target.closest('.pa-row').dataset.id, c = find(id);
+        if (c && c.gh) ghReply(c, e.target.value); else sendReply(id, e.target.value);
+      }
       return;
     }
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, select, a[href], summary, button:not([data-pa="row"])')) return;
@@ -793,22 +871,24 @@
   });
   CB.rpTabs.comments = { ...(CB.rpTabs.comments || {}), show: () => { if (stale) render(); } };
 
-  const draftsIn = path => U.counts(commentsOf(path)).in;
-  // goingIn counts what Send round carries: the drafts going, and with them the open comments of
-  // earlier rounds, which the server sends again (reviewutil.submitPlan's open).
-  const goingIn = path => U.going(commentsOf(path), stateOf(path));
+  // sendIn is what Send round of a workspace carries (commentsutil.sendOf): the drafts going, and
+  // with them the open comments of earlier rounds, which the server sends again (reviewutil.
+  // submitPlan's open); before its review is read, as its ticket's summary counts them, so the
+  // header, the hover card and ⌘J offer the one Send round whether or not it was opened (Z4-22).
+  const summaryOf = path => { const it = path && CB.inventory ? CB.inventory.get(path) : null; return (it && it.ticket && it.ticket.review) || null; };
+  const sendIn = path => U.sendOf(stateOf(path), summaryOf(path));
   // the header chip counts what Send round carries (chiputil reads item.draftsGoing)
-  if (CB.inventory && CB.inventory.addEnricher) CB.inventory.addEnricher('drafts-going', it => { if (it && it.path && stateOf(it.path) && !reviewerAt(it.path)) it.draftsGoing = goingIn(it.path); });
+  if (CB.inventory && CB.inventory.addEnricher) CB.inventory.addEnricher('drafts-going', it => { const g = it && it.path && !reviewerAt(it.path) ? sendIn(it.path) : null; if (g) it.draftsGoing = { all: g.all, again: g.again, out: g.out }; });
   const publishable = path => U.counts(commentsOf(path)).publishable;
   const pathOf = (item, ctx) => (item && item.path) || (ctx && ctx.path) || '';
 
   CB.shell.primary.register({
     id: 'send-round', order: 40,
-    applies: (item, ctx) => { const p = pathOf(item, ctx); return !reviewerAt(p) && !!stateOf(p) && draftsIn(p) > 0; },
+    applies: (item, ctx) => { const p = pathOf(item, ctx), g = p && !reviewerAt(p) ? sendIn(p) : null; return !!g && g.in > 0; },
     // with no session running, the send starts or resumes one with the round (Z7-03)
-    label: item => { const g = goingIn(item.path), n = R.nextRound(stateOf(item.path)).n; return steputil.sessionGone(item) ? `${R.START_LABEL} round ${n} · ${g.all}` : U.sendLabel(n, g.all, g.again); },
-    consequence: item => { const g = goingIn(item.path), n = R.nextRound(stateOf(item.path)).n; return steputil.sessionGone(item) ? U.startConsequence(n, g.all) : U.sendConsequence(n, g.all, g.again); },
-    next: item => `You: send round ${R.nextRound(stateOf(item.path)).n}`,
+    label: item => { const g = sendIn(item.path); return steputil.sessionGone(item) ? `${R.START_LABEL} round ${g.n} · ${g.all}` : U.sendLabel(g.n, g.all, g.again); },
+    consequence: item => { const g = sendIn(item.path); return steputil.sessionGone(item) ? U.startConsequence(g.n, g.all) : U.sendConsequence(g.n, g.all, g.again); },
+    next: item => `You: send round ${sendIn(item.path).n}`,
     run: item => CB.changes.sendRound(item.path),
   });
   CB.shell.primary.register({
@@ -844,6 +924,9 @@
     if (sig !== shownSig) { shownSig = sig; CB.emit('primary', { id: 'send-round' }); if (CB.inventory && CB.inventory.refresh) CB.inventory.refresh(); }
   });
   CB.on('project', () => { selected = ''; shownHTML = ''; soon(); });
+  // the reviewers' threads read again, or a write to one began or ended: the list follows
+  CB.on('pr-feedback', e => { if (!e || !e.workspace || e.workspace === ws()) soon(); });
+  CB.on('pr-thread', e => { if (!e || !e.workspace || e.workspace === ws()) { shownHTML = ''; soon(); } });
   // a pane maximized or restored covers the editor or gives it back: the open row's shape follows
   CB.on('pane-max', () => soon());
 

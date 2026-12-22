@@ -941,11 +941,14 @@
   // the box its last fit left (fitted: by the time the header's new width is seen, the line has
   // squeezed it already), where a redraw eases it itself (easeChip). Its room is what its text needs
   // as drawn, measured with nothing squeezing it, so that the same line and text always fit the same.
+  // A chip at work (CB.busy has pinned its box, or its segment's, and put its spinner in) is not
+  // measured: the fit waits until the work is over (busyWait), and the chip keeps its box meanwhile.
   function fitChip({ ease = false } = {}) {
     const right = head.querySelector('.wh-right'), sc = head.querySelector('.wh-right > .sc'), cd = sc && sc.querySelector('.cd'), cw = sc && sc.querySelector('.cw'), title = head.querySelector('.wh-title');
     if (!sc || !chip) return;
     // while the chip eases to its new box, a fit waits for the end (the box it measures is moving)
     if (easing) { refit = true; return; }
+    if (sc.matches('.is-busy') || sc.querySelector('.is-busy')) { busyWait(sc); return; }
     const cl = sc.querySelector('.cl'), tsep = right.querySelector('.wh-tsep');
     const was = ease && drawn ? (fitted && fitted.path === drawn.path && fitted.sc === sc ? fitted.box : boxOf(sc)) : null;
     // least is the lead that leaves the chip CLEAR after the left group (the line's own gap counts)
@@ -977,6 +980,20 @@
     if (chip.why || chip.tail || part || gone || cut(cd) || cut(cw) || (!cd && !!chip.detail)) sc.title = chip.tip; else sc.removeAttribute('title');
     fitted = { path: drawn && drawn.path, sc, box: boxOf(sc) };
     if (was) easeChip(was);
+  }
+  // busyWait fits the chip once it, and its segment, are no longer at work (busy.js takes is-busy off).
+  let busyWatch = null;
+  function busyWait(sc) {
+    if (busyWatch && busyWatch.sc === sc) return;
+    if (busyWatch) busyWatch.mo.disconnect();
+    const mo = new MutationObserver(() => {
+      if (sc.isConnected && (sc.matches('.is-busy') || sc.querySelector('.is-busy'))) return;
+      mo.disconnect();
+      busyWatch = null;
+      if (sc.isConnected) fitChip();
+    });
+    mo.observe(sc, { attributes: true, attributeFilter: ['class'], subtree: true });
+    busyWatch = { sc, mo };
   }
   // easeChip grows or shrinks the chip from the width and place it had (was: its box before the
   // redraw) to the ones its new text takes, so a change of words is no jump (CB.motion.resize, its

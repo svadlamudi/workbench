@@ -67,10 +67,11 @@ const homeutil = (() => {
   const PLACE_STATE = { you: 'you', stopped: 'stopped', working: 'agent', waiting: 'others', idle: 'idle', done: 'done', parked: 'parked', quiet: 'parked' };
   const stateOf = (item, now) => PLACE_STATE[ST.placeOf(item || {}, now)] || 'parked';
 
-  // glance groups the workspaces shown by state: {stopped, you, agent, others, idle, done, parked}.
-  function glance(items, { now = Date.now() } = {}) {
-    const out = Object.fromEntries(STATES.map(s => [s, []]));
-    for (const it of list(items).filter(inFleet)) out[stateOf(it, now)].push(it);
+  // glance groups the workspaces shown by state: {stopped, you, agent, others, idle, done, parked},
+  // each by the place the one count (placesOf) gives it.
+  function glance(items, opts) {
+    const out = Object.fromEntries(STATES.map(s => [s, []])), { of } = placesOf(items, [], opts);
+    for (const it of list(items).filter(inFleet)) out[PLACE_STATE[of.get(it.path)] || 'parked'].push(it);
     return out;
   }
 
@@ -123,13 +124,31 @@ const homeutil = (() => {
     return [...places];
   }
 
+  // placesOf is the one count of the workspaces by state, for every surface that counts them: Home's
+  // bar and the ⌥Tab Home tile (glance, segments, summary), the Tree's chips and the Map's
+  // (overviewutil.countedChips). {of: path → the place it counts under (steputil.placeOf: you,
+  // stopped, working, waiting, idle, done, parked or quiet), n: each place's count, You with the open
+  // asks of no workspace, loose: those asks, outside: every Needs you place off the fleet}. The fleet
+  // (inFleet) counts by its place; a workspace off it (a review space, the main folder, a project:
+  // offFleet) only under You while an ask of it waits (outsideOf), and nowhere else.
+  const PLACES = ['you', 'stopped', 'working', 'waiting', 'idle', 'done', 'parked', 'quiet'];
+  function placesOf(items, asks, { now = Date.now() } = {}) {
+    const of = new Map(), outside = outsideOf(asks, items);
+    for (const it of list(items).filter(inFleet)) of.set(it.path, ST.placeOf(it, now));
+    for (const p of outside) if (!p.startsWith('loose:')) of.set(p, 'you');
+    const loose = outside.filter(p => p.startsWith('loose:')).length, n = Object.fromEntries(PLACES.map(p => [p, 0]));
+    for (const p of of.values()) n[p]++;
+    n.you += loose;
+    return { of, n, loose, outside: outside.length };
+  }
+
   // summary is the workspaces by state as a row of numbers, for every surface that prints one (Home's
   // bar, the ⌥Tab Home tile and its title): {segments, line, off, total}. The fleet by Home's states,
   // You with every Needs you place outside the fleet, the line that says what matters
-  // ("3 need you · 2 stopped · 2 working") and what the bar leaves out, in words (offFleet).
+  // ("3 need you · 2 stopped · 2 working") and what the bar leaves out, in words (offFleet): all of
+  // it the one count's (placesOf).
   function summary(items, asks, opts) {
-    const outside = outsideOf(asks, items).length;
-    const segs = segments(items, { ...opts, loose: outside });
+    const segs = segments(items, { ...opts, loose: placesOf(items, asks, opts).outside });
     const n = Object.fromEntries(segs.map(x => [x.id, x.n]));
     const line = ST.bucketLine({ you: n.you, stopped: n.stopped, working: n.agent, waiting: n.others, idle: n.idle, parked: n.done + n.parked });
     return { segments: segs, line, off: offFleet(items), total: segs.reduce((sum, x) => sum + x.n, 0) };
@@ -697,7 +716,7 @@ const homeutil = (() => {
 
   return {
     morph, morphKey,
-    summary, outsideOf, restWords, STATES, STATE_WORDS, STATE_TONE, STATE_TIPS, GLYPHS, PARK_DAYS, WAIT_CAP, VERBS, ALLOW, TIERS, LANES, RUNGS, RESUME, START,
+    summary, outsideOf, placesOf, PLACES, restWords, STATES, STATE_WORDS, STATE_TONE, STATE_TIPS, GLYPHS, PARK_DAYS, WAIT_CAP, VERBS, ALLOW, TIERS, LANES, RUNGS, RESUME, START,
     isOpen, isFailed, shownItem, stateOf, glance, counts, segments, ageWords, waitBar,
     contextOf, topicsOf, sessionOf, targetOf, canStart, startOf, clip, stoppedVerb, firstStep, agentWords, replyTo, composerHTML,
     pipOf, prPips, askPips, prRef, verbOf, tierOf, dedupe, questionIn, sessionSentence, sentenceOf, nameOf, destOf, stoppedRow, stoppedWords, detailOf, plainText, fold, nextRows, SPARSE_DAYS, offFleet, inFleet, rows, flat,

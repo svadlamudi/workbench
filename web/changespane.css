@@ -216,3 +216,35 @@
 .cvp .cvp-merged { margin: 0; padding: 4px 12px; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
 /* a diff of rounds: the one line back to the working changes (the head names the diff) */
 .cvp .cvp-back { display: flex; align-items: center; min-height: var(--h-btn, 28px); padding: 0 8px; border-top: 1px solid var(--pa-line); }
+
+/* the foot's helper button (bg-hold-approve): beside Approve while the session's helpers would hold a
+   round, a neutral spinner (ld-spin, still under reduced motion), its list a popover above it */
+.cvp .cm-submit .cm-helpers { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-dim); cursor: pointer; }
+.cvp .cm-submit .cm-helpers:hover { background: var(--g-2a); border-color: var(--g-3a); }
+.cvp .cm-submit .cm-helpers:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
+.cvp .cm-submit .cm-helpers > .ld-spin { margin: 0; }
+/* the foot's Ask for hand-off: a small link after why Approve is off, the agent idle, nothing handed off */
+.cvp .cm-submit .cm-ask { flex: none; align-self: center; padding: 0 2px; border: 0; background: transparent; color: var(--g-f0); font-size: var(--fs-xs, 11.5px); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
+.cvp .cm-submit .cm-ask:hover { color: var(--text); }
+.cvp .cm-submit .cm-ask:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; border-radius: 3px; }
+@container pane (max-width: 759.98px) { .cvp .cm-submit .cm-ask { align-self: flex-start; } }
+/* the foot's Send now, while a round waits for those helpers: a neutral button by the helper button,
+   leading the row under Approve's where a narrow pane has no room beside it */
+.cvp .cm-submit .cm-sendnow { flex: none; display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid var(--g-3a); border-radius: 6px; background: transparent; color: var(--g-f0); font-size: var(--fs-sm, 12px); white-space: nowrap; cursor: pointer; }
+.cvp .cm-submit .cm-sendnow:hover:not(:disabled) { background: var(--g-2a); }
+.cvp .cm-submit .cm-sendnow:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; }
+.cv-help-pop { position: fixed; z-index: 2600; display: flex; flex-direction: column; gap: 6px; width: max-content; max-width: min(360px, calc(100vw - 16px)); padding: 8px 10px; background: var(--popup-bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px color-mix(in srgb, var(--shadow) 55%, transparent); font: var(--fs-sm, 12px) var(--ui-font); color: var(--text); outline: none; }
+.cv-help-title { color: var(--text-dim); font-weight: 600; }
+.cv-help-list { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 12px; row-gap: 4px; margin: 0; padding: 0; list-style: none; }
+.cv-help-row { display: contents; }
+.cv-help-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-help-kind, .cv-help-ran { color: var(--text-dim); white-space: nowrap; }
+.cv-help-ran { grid-column: 3; }
+.cv-help-quiet { grid-column: 4; color: var(--text); white-space: nowrap; }
+.cv-help-foot { display: flex; justify-content: flex-end; padding-top: 6px; border-top: 1px solid var(--border); }
+/* in a narrow pane the foot stacks (comments.css), but the helper button stays on Approve's row */
+@container pane (max-width: 759.98px) {
+  .cvp .cm-submit:has(> .cm-helpers) { flex-direction: row; flex-wrap: wrap; }
+  .cvp .cm-submit > .cm-submit-btn:has(~ .cm-helpers) { flex: 1 1 0; width: auto; }
+  .cvp .cm-submit > .cm-helpers ~ .cm-submit-why { flex: 1 0 100%; }
+}

@@ -107,6 +107,7 @@
     byBtn.title = `Grouped by ${BY[by].name.toLowerCase()}: pick how to group the workspaces`;
     newGroupBtn.classList.toggle('hidden', by !== 'groups' || scope() === 'reviews');
     const listed = rowCards(), every = U.listedCards(CB.inventory ? CB.inventory.all() : []);
+    counted = countNow();
     // the tabs count every workspace the Tree lists, its Parked and Quiet folds too, as the Map's do
     const tabs = scopesHTML(U.scopeCounts(every), scope());
     const MM = CB.mapMotion, still = stale || !MM;
@@ -177,21 +178,22 @@
   const rests = path => { const it = invItem(path); return !!it && !it.hidden && (steputil.isParked(it) || steputil.isQuiet(it)); };
   const isHidden = path => { const it = invItem(path); return !!it && it.hidden; };
 
-  // placeOf is the place card c's chip counts it by, as the Map's (steputil.placeOf); keeps says
-  // chip id keeps it.
+  // counted is the one count of the workspaces by state (homeutil.placesOf), Home's, read once a
+  // render: the chips count by it and keep what it counts under them, so they say Home's numbers.
+  let counted = null;
+  const countNow = () => (typeof homeutil !== 'undefined' ? homeutil.placesOf(CB.inventory ? CB.inventory.all() : [], CB.asks ? CB.asks.list() : []) : null);
+  // placeOf is a review space's own place under the Reviews tab (steputil.placeOf); keeps says chip
+  // id keeps card c, by the place it counts under (overviewutil.countedPlace).
   const placeOf = c => { const it = invItem(c.path); return it ? steputil.placeOf(it) : 'idle'; };
-  const keeps = (id, c) => U.keepsMap(id, placeOf(c));
+  const keeps = (id, c) => U.keepsMap(id, U.countedPlace(counted, c, scope(), placeOf));
 
   // chipsOf is the one filter row (overviewutil.treeChips): a chip a bucket, as the Map's, each
-  // counting the workspaces shown it keeps, so they add up to them, and Reviews; One tree has its
-  // tabs in the head instead.
-  // looseAsks counts the open asks of no workspace (homeutil.outsideOf), so You says Home's number
-  const looseAsks = () => (typeof homeutil !== 'undefined' && CB.asks && CB.asks.list
-    ? homeutil.outsideOf(CB.asks.list(), CB.inventory ? CB.inventory.all() : []).filter(p => p.startsWith('loose:')).length : 0);
+  // counting what Home's bar counts under it (overviewutil.countedChips), You with the asks of no
+  // workspace, and Reviews; One tree has its tabs in the head instead.
   function chipsOf(all) {
-    const at = scope(), { work, reviews } = U.byScope(all, at), cs = [...work, ...reviews];
-    const counts = U.chipCounts(cs.map(placeOf));
-    return U.treeChips(counts, chip, { reviews: U.scopeCounts(all).reviews, scope: at, withReviews: !one(), loose: at === 'all' ? looseAsks() : 0 }).map(f =>
+    const at = scope(), { work, reviews } = U.byScope(all, at);
+    const { counts, loose } = U.countedChips(counted, [...work, ...reviews], { scope: at, placeOf });
+    return U.treeChips(counts, chip, { reviews: U.scopeCounts(all).reviews, scope: at, withReviews: !one(), loose }).map(f =>
       `<button class="wn-chip${f.on ? ' on' : ''}" data-act="chip" data-chip="${f.id}" aria-pressed="${f.on}" title="${esc(f.tip)}">${esc(f.name)}<span>${f.n}</span></button>`).join('');
   }
 

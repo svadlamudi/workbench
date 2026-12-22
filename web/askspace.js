@@ -170,7 +170,7 @@
     const d = dialog('as-main', 'asMainHead', `<h2 id="asMainHead">Open main workspace</h2>
       <div class="dn-hint">A worktree of each repo at its freshly fetched origin/main in <code>${esc(u.mainFolder())}</code>, beside an agent that answers how the code works. Those there already are brought up to date while clean.</div>
       <label id="asReposHead">Repos <span class="dn-sub"><button type="button" class="as-pick" data-pick="all">All</button> · <button type="button" class="as-pick" data-pick="none">None</button></span></label>
-      <div class="cw-repos as-repos" role="group" aria-labelledby="asReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div>
+      <div class="cw-repos as-repos" data-wm-fit="grid" role="group" aria-labelledby="asReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div>
       <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok" disabled>Start</button></div>`, () => busy);
     const [box, ok] = ['.as-repos', '.ok'].map(s => $(s, d.m));
     const picked = () => [...box.querySelectorAll('input:checked')].map(b => b.value);
@@ -381,7 +381,7 @@
         <button type="button" role="radio" data-where="${u.TICKET}" title="A ticket's workspace as it is: its branches, with what they hold now">A ticket's workspace</button>
         ${wheres.includes(u.PR) ? `<button type="button" role="radio" data-where="${u.PR}" title="A pull request's space, at the PR's head">A pull request</button>` : ''}</div>
       <div class="dn-part" data-part="${u.MAIN}"><label id="aqReposHead">Repos <span class="dn-sub">the main clones${esc(u.clonesUnder())}</span></label>
-        <div class="cw-repos aq-repos" role="group" aria-labelledby="aqReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div></div>
+        <div class="cw-repos aq-repos" data-wm-fit="grid" role="group" aria-labelledby="aqReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div></div>
       <div class="dn-part" data-part="${u.TICKET}"><label for="aqTicket">Ticket <span class="dn-sub">its workspace's branches, read as they are</span></label><select id="aqTicket" class="aq-ticket"></select></div>
       <div class="dn-part" data-part="${u.PR}"><label for="aqPR">Pull request <span class="dn-sub">read at its head, in its PR space</span></label>
         <input id="aqPR" class="aq-pr" spellcheck="false" autocomplete="off" placeholder="https://github.com/OWNER/REPO/pull/N"></div>

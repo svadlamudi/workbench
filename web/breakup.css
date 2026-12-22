@@ -3,8 +3,6 @@
    each a list of file rows, and the footer. Colours are app.css tokens. */
 
 .modal.bk-dialog { top: 6vh; max-height: 88vh; }
-/* a board of files: wider than the modal system's L, its one own size */
-:root .modal.bk-dialog.wm.wm.wm-l { width: min(860px, calc(100vw - 32px)); }
 .bk-dialog .form.bk-form { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; }
 .bk-form > * { flex: none; }
 .bk-loading { padding: 18px 0; color: var(--text-dim); }

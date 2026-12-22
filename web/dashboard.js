@@ -683,10 +683,12 @@
   }
 
   // homeOf is the state Home gives a card's workspace (homeutil.stateOf): 'you', 'stopped', 'agent',
-  // 'others', …; '' without an inventory item of it, or before CB.asks loads.
+  // 'others', …; '' without an inventory item of it, or before CB.asks loads. itemOf is that
+  // workspace as Home reads it, with its step and its open asks.
+  const itemOf = ws => ({ ...ws.inv, step: stepOfItem(ws.inv), asks: [...list(ws.inv.asks), ...ws.asks] });
   function homeOf(it, ws = wsOf(it)) {
     if (!ws || !ws.inv || typeof homeutil === 'undefined') return '';
-    return homeutil.stateOf({ ...ws.inv, step: stepOfItem(ws.inv), asks: [...list(ws.inv.asks), ...ws.asks] });
+    return homeutil.stateOf(itemOf(ws));
   }
 
   function boardStates(it) {
@@ -700,10 +702,11 @@
   }
 
   // edgeOf is the state a ticket's card's left edge shows (dashutil.edgeState): its workspace's as
-  // Home has it, else what its sessions lead with, as before CB.asks loads, so a card keeps its colour.
+  // Home has it, asking you or at your turn as its state word says (dashutil.asksYou), else what its
+  // sessions lead with, as before CB.asks loads, so a card keeps its colour.
   function edgeOf(t) {
     const ws = wsOf(t), lead = dashutil.leadState(dashutil.cardStates(t), dashutil.yourStep(stepOfTicket(t)));
-    return dashutil.edgeState(homeOf(t, ws), lead, !!ws && ws.asks.length > 0);
+    return dashutil.edgeState(homeOf(t, ws), lead, !!ws && dashutil.asksYou(ws.inv ? itemOf(ws) : { asks: ws.asks }, lead));
   }
 
   // asksSig is what of the asks and the inventory the chips read (boardStates), for signature.
@@ -3374,7 +3377,7 @@
       `<span class="cu-main"><span class="cu-head"><span class="cu-key">${h(t.key)}</span><span class="cu-title" title="${h(t.title || '')}">${h(t.title || '')}</span>` +
       `<span class="cu-lane">${h(dashutil.cleanupLane(t))}</span></span><span class="cu-plan"><span class="ld-spin"></span>Checking…</span></span></label>`;
     m.innerHTML = `<div class="form"><h2>Clean up finished tickets</h2><div class="dsub-note cu-what">${h(dashutil.cleanupWhat())}</div>
-      <div class="cu-rows" tabindex="-1">${cands.map(rowHTML).join('')}</div>
+      <div class="cu-rows" tabindex="-1" data-wm-fit="rows">${cands.map(rowHTML).join('')}</div>
       ${cleanupGoesHTML(dashutil.cleanupGoes(), dashutil.CLEANUP_KEEPS)}
       <div class="cu-job hidden"></div>
       <div class="err"></div>
@@ -3436,6 +3439,7 @@
       if (!go.length) return;
       running = true;
       cleaning = { done: 0, total: go.length };
+      $('.cu-rows', m).dataset.wmFit = 'order'; // its rows are the run's progress now: one column, read in order
       for (const r of rows.values()) box(r).disabled = true;
       ok.classList.add('hidden');
       cancel.textContent = 'Close';
@@ -5445,7 +5449,7 @@
     body.innerHTML = `<div class="dn-mode" role="radiogroup" aria-label="What the workspace is for">${CREATE_MODES.map(([k, label, tip]) => `<button type="button" role="radio" data-mode="${k}" title="${h(tip)}">${label}</button>`).join('')}</div>
       <div class="dn-part" data-part="jira"><label>Ticket</label><input class="tk" spellcheck="false" autocomplete="off" placeholder="${h(P.get().examples.issueKey)} or a Jira link" aria-label="Ticket"><div class="dn-hint tk-hint"></div></div>
       <div class="dn-part" data-part="local"><label>Title</label><input class="nt-title" maxlength="${dashutil.NO_TICKET_LIMITS.title}" autocomplete="off" placeholder="What the work is" aria-label="Title"><div class="dn-hint nt-hint"></div></div>
-      <label>Repos</label>${repos.length ? `<div class="cw-repos">${repos.map(r => `<label class="ds-check"><input type="checkbox" value="${h(r)}"${r === facts.repo ? ' checked' : ''}><span>${h(r)}</span></label>`).join('')}</div>`
+      <label>Repos</label>${repos.length ? `<div class="cw-repos" data-wm-fit="grid">${repos.map(r => `<label class="ds-check"><input type="checkbox" value="${h(r)}"${r === facts.repo ? ' checked' : ''}><span>${h(r)}</span></label>`).join('')}</div>`
         : `<div class="dn-hint dn-warn">${P.get().dirs.clones ? `No clones under ${h(P.get().dirs.clones)} to make a workspace of` : 'Set clones_dir to pick repos'}</div>`}
       <label>Base</label><input class="cw-base" spellcheck="false" autocomplete="off" list="cwBases" value="origin/main" aria-label="Base">
       <datalist id="cwBases">${dashutil.baseChoices(facts.branch).map(b => `<option value="${h(b)}">`).join('')}</datalist>

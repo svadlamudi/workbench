@@ -47,7 +47,7 @@
   const shot = (name, el) => {
     if (location.hash !== '#shots') return null;
     if (el) el.scrollIntoView({ block: 'center' });
-    for (const t of document.querySelectorAll('#toast .toast-item')) t.remove();
+    for (const t of document.querySelectorAll('#toast > .nb')) t.remove();
     return new Promise(r => { window.SHOT = { name, go: r }; });
   };
   const codeOf = el => [...el.querySelectorAll('.bk-ln')].map(l => `${l.querySelector('.bk-lno').textContent}${l.querySelector('.bk-sg').textContent}|${l.querySelector('.bk-lt').textContent}`);

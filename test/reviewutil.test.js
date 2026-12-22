@@ -333,6 +333,31 @@ test('no user-facing string says Submit Review', () => {
   }
 });
 
+// W115 (the owner's ruling): the foot stays on a ticket's workspace in every status till it ships;
+// Approve is off while anything blocks it, the why saying what, never queued behind the agent or its
+// helpers; an idle agent not handed off yet can be asked to.
+test('reviewFoot: always there, off while the agent or its helpers work (W115)', () => {
+  const me = { name: 'Agent (this session)', kind: 'session', started: '2026-01-01T10:00:00Z' };
+  const team = [{ name: 'fable-handoff', kind: 'teammate' }, { name: 'fable-ops-skills', kind: 'teammate' }];
+  const foot = o => { const f = r.reviewFoot({ ticket: true, status: 'awaiting-review', next: 2, rounds: [{ n: 1, verdict: 'changes', delivered: 'typed' }], ...o }); return f && [f.label, f.why, f.helpers.length, f.ask]; };
+  const NH = "The agent hasn't handed this off for review yet";
+  for (const [name, o, want] of [
+    ['research, no round, the agent at work', { status: 'research', rounds: [], helpers: [me] }, ['Approve & open draft PRs…', NH, 1, false]],
+    ['research, no round, the agent idle: Ask for hand-off', { status: 'research', rounds: [], idle: true }, ['Approve & open draft PRs…', NH, 0, true]],
+    ['planning, no round, no session: nothing to ask', { status: 'planning', rounds: [] }, ['Approve & open draft PRs…', NH, 0, false]],
+    ['implementing, no round, idle but a helper works: not asked', { status: 'implementing', rounds: [], idle: true, helpers: [team[0]] }, ['Approve & open draft PRs…', NH, 1, false]],
+    ['awaiting review, the agent at work', { helpers: [me] }, ['Approve & open draft PRs…', 'The agent is working · you can approve once it finishes', 1, false]],
+    ['awaiting review, its helpers at work', { helpers: team }, ['Approve & open draft PRs…', 'Its 2 helpers are still working (fable-handoff, fable-ops-skills) · you can approve once they finish', 2, false]],
+    ['awaiting review, one helper', { helpers: [team[0]] }, ['Approve & open draft PRs…', 'Its helper is still working (fable-handoff) · you can approve once it finishes', 1, false]],
+    ['the agent and its helpers, PRs open', { prs: 1, helpers: [me, ...team] }, ['Submit review…', 'The agent and its 2 helpers are working (fable-handoff, fable-ops-skills) · you can submit once they finish', 3, false]],
+    ['awaiting review, nothing at work: Approve on', { idle: true }, ['Approve & open draft PRs…', '', 0, false]],
+    ['drafts still go as a round while helpers work', { going: 2, helpers: team }, ['Send round 2 · 2 comments…', '', 2, false]],
+  ]) assert.deepStrictEqual(foot(o), want, name);
+  assert.deepStrictEqual([r.helpersLabel([me]), r.helpersLabel([me, ...team]), r.helpersLabel(team)], ['The agent is still working', 'The agent and 2 helpers still working', '2 helpers still working']);
+  assert.deepStrictEqual(r.helperRows([me], Date.parse('2026-01-01T10:07:00Z')), [{ name: 'Agent (this session)', kind: 'session', ran: '7 min', quiet: '' }]);
+  assert.strictEqual(r.handoffAsk('ACME-12'), 'Please hand ACME-12 off for review now: write the hand-off and set its status to awaiting-review.');
+});
+
 test('reviewFoot: the Changes pane foot of a ticket under review (r28)', () => {
   const sent = { n: 1, verdict: 'changes', delivered: 'typed' };
   const foot = o => { const f = r.reviewFoot({ ticket: true, status: 'awaiting-review', next: 2, rounds: [sent], ...o }); return f && [f.label, f.verdict, f.why]; };
@@ -352,7 +377,9 @@ test('reviewFoot: the Changes pane foot of a ticket under review (r28)', () => {
     ['approved, PRs not open yet', { rounds: [sent, { n: 2, verdict: 'approve' }] }, ['Approve & open draft PRs…', 'approve', 'Approved in round 2 · the agent is committing and opening the draft PRs']],
     ['not handed off yet', { early: true, earlyWhy: 'no hand-off yet' }, ['Approve & open draft PRs…', 'approve', 'no hand-off yet']],
     ['implementing with a round out', { status: 'implementing', now: { n: 1, phase: r.roundPhase({ delivered: 'typed' }, { latest: true, open: 1, agent: 'work' }) } }, ['Approve & open draft PRs…', 'approve', 'The agent is still on round 1 · you can approve when it answers']],
-    ['implementing, no round yet', { status: 'implementing', rounds: [] }, null],
+    ['implementing, no round yet: there, off till the agent hands off (W115)', { status: 'implementing', rounds: [] }, ['Approve & open draft PRs…', 'approve', "The agent hasn't handed this off for review yet"]],
+    ['its status not known yet', { status: '', rounds: [] }, null],
+    ['done', { status: 'done' }, null],
     ['awaiting review, no round yet', { rounds: [] }, ['Approve & open draft PRs…', 'approve', '']],
     ['merged', { status: 'merged' }, null],
     ['parked', { status: 'parked' }, null],
@@ -415,4 +442,52 @@ test('a round queued with no session to go to offers to start one (r29)', () => 
   assert.deepStrictEqual([o.ok, o.queued, o.sendNow, o.start, o.text], [true, true, true, true, 'Queued: KEY-1 has no Claude session to send it to, and no conversation to resume']);
   const busy = r.submitOutcome({ round: 2, queued: true, conflict: { error: 'busy' } }, 200, { key: 'KEY-1', verdict: 'changes' });
   assert.strictEqual(!!busy.start, false, 'a busy agent takes it once idle: Send Now');
+});
+
+test('helpers: the foot, the outcome and the helper button word what a held round waits for (bg-hold-approve)', () => {
+  const team = [{ name: 'fable-handoff', kind: 'teammate', started: new Date(Date.now() - 12 * 60e3).toISOString() }, { name: 'fable-ops-skills', kind: 'teammate' }];
+  assert.strictEqual(r.helpersLabel(team), '2 helpers still working');
+  assert.strictEqual(r.helpersLabel(team.slice(1)), '1 helper still working');
+  assert.strictEqual(r.heldText(2, 'approved', team), 'Approved · goes to the agent once its 2 helpers finish (fable-handoff, fable-ops-skills)');
+  assert.strictEqual(r.heldText(3, 'changes', [{ kind: 'workflow' }]), 'Round 3 queued · goes to the agent once its helper finishes (a workflow)');
+  assert.strictEqual(r.helpersWait([], '2 helpers still running: designer, reviewer'), 'its 2 helpers finish (designer, reviewer)');
+  assert.deepStrictEqual(r.helperRows(team), [{ name: 'fable-handoff', kind: 'teammate', ran: '12 min', quiet: '' }, { name: 'fable-ops-skills', kind: 'teammate', ran: '', quiet: '' }]);
+  assert.strictEqual(r.helperRan({ started: '2026-01-01T10:00:00Z' }, Date.parse('2026-01-01T11:05:30Z')), '1 h 5 min');
+  const foot = over => r.reviewFoot({ ticket: true, status: 'awaiting-review', rounds: [{ n: 1, verdict: 'changes' }], ...over });
+  const free = foot({ helpers: team });
+  // nothing held yet: Approve is off while they work, not queued behind them (W115)
+  assert.deepStrictEqual([free.label, free.why, free.helpers.length], ['Approve & open draft PRs…', 'Its 2 helpers are still working (fable-handoff, fable-ops-skills) · you can approve once they finish', 2]);
+  const held = foot({ rounds: [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approved' }], queued: [2], helpers: team });
+  assert.strictEqual(held.why, 'Approved · goes to the agent once its 2 helpers finish (fable-handoff, fable-ops-skills)');
+  // the held round can go now from the foot (Send now); nothing held, or held for a busy agent, offers none here
+  assert.deepStrictEqual([held.sendNow, free.sendNow, foot({ queued: [2] }).sendNow, foot({ queued: [2], helpers: team, writing: 1 }).sendNow], [2, 0, 0, 0]);
+  assert.deepStrictEqual(foot({}).helpers, []);
+  const out = r.submitOutcome({ queued: true, round: 2, conflict: { error: 'helpers', detail: '2 helpers still running: designer, reviewer', name: 'PROJ-1' } }, 200, { key: 'PROJ-1', verdict: 'approve' });
+  assert.deepStrictEqual([out.ok, out.queued, out.sendNow, out.text], [true, true, true, 'Approved · goes to the agent once its 2 helpers finish (designer, reviewer)']);
+});
+
+test('Approve anyway: a helper that hangs cannot lock Approve, a quiet one shows, and a round approved anyway waits only for a turn (bghold-escape)', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z'), ago = min => new Date(now - min * 60e3).toISOString();
+  const team = [{ name: 'fable-handoff', kind: 'teammate', started: ago(40), wrote: ago(25) }, { name: 'fable-ops-skills', kind: 'teammate', started: ago(30), wrote: ago(2) }];
+  // a helper quiet 10 min or more says so; one writing, or with no write known, says nothing
+  assert.deepStrictEqual(r.helperRows(team, now).map(h => [h.name, h.ran, h.quiet]), [['fable-handoff', '40 min', 'quiet 25 min'], ['fable-ops-skills', '30 min', '']]);
+  assert.deepStrictEqual([r.helperQuiet({ wrote: ago(10) }, now), r.helperQuiet({ wrote: ago(9) }, now), r.helperQuiet({}, now), r.helperQuiet({ wrote: ago(65) }, now)], ['quiet 10 min', '', '', 'quiet 1 h 5 min']);
+  // the dialog's line on top names who still works
+  assert.strictEqual(r.anywayLine(team), '2 helpers still working (fable-handoff, fable-ops-skills): they may still change files after this');
+  assert.strictEqual(r.anywayLine([{ name: 'Agent (this session)', kind: 'session' }, team[0]]), '1 helper still working (fable-handoff): it may still change files after this');
+  const foot = over => r.reviewFoot({ ticket: true, status: 'awaiting-review', rounds: [{ n: 1, verdict: 'changes' }], ...over });
+  // offered while helpers hold Approve; Submit anyway… on a ticket with PRs
+  assert.deepStrictEqual([foot({ helpers: team }).anyway, foot({ helpers: team, prs: 2 }).anyway], ['Approve anyway…', 'Submit anyway…']);
+  // not for the agent's own turn alone, nor while Approve is off for another reason
+  const self = { name: 'Agent (this session)', kind: 'session' };
+  assert.deepStrictEqual([foot({ helpers: [self] }).anyway, foot({ helpers: team, writing: 1 }).anyway, foot({ helpers: team, status: 'implementing', rounds: [] }).anyway, foot({}).anyway], ['', '', '', '']);
+  assert.strictEqual(foot({ helpers: [self, ...team] }).anyway, 'Approve anyway…');
+  // approved anyway and held for a turn at work: it says it waits for the turn alone, and can go now
+  const held = foot({ rounds: [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approved', pastHelpers: true }], queued: [2], helpers: [self, ...team] });
+  assert.deepStrictEqual([held.why, held.sendNow], ['Approved · goes to the agent once its turn ends, without waiting for its helpers', 2]);
+  const heldNoHelpers = foot({ rounds: [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approved', pastHelpers: true }], queued: [2], helpers: [self] });
+  assert.deepStrictEqual([heldNoHelpers.why, heldNoHelpers.sendNow], ['Approved · goes to the agent once its turn ends, without waiting for its helpers', 2]);
+  // the request says so only when anyway
+  assert.strictEqual(r.submitBody({ verdict: 'approve', pastHelpers: true }).pastHelpers, true);
+  assert.strictEqual('pastHelpers' in r.submitBody({ verdict: 'approve' }), false);
 });

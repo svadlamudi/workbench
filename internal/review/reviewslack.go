@@ -320,49 +320,125 @@ func (sl *reviewSlack) end() {
 
 // ---- the routes
 
-// slackAnswer is POST /api/reviews/slack's answer.
-type slackAnswer struct {
+// SlackFailure is why a read of a Slack message, or a reaction to one, failed: Code the status POST
+// /api/reviews/slack answers it with, Plain for one said as plain text, the MCP server that blocked it
+// (424), and the message's text for one that links no PR (422).
+type SlackFailure struct {
+	Code      int
+	Plain     bool
+	Err       error
+	MCPServer string
+	MCPStatus string
+	Text      string
+}
+
+func (f *SlackFailure) Error() string { return f.Err.Error() }
+func (f *SlackFailure) Unwrap() error { return f.Err }
+
+// write answers f as the Slack routes do.
+func (f *SlackFailure) write(w http.ResponseWriter) {
+	switch {
+	case f.Plain:
+		httpx.HTTPErr(w, f.Code, f.Err)
+	case f.MCPServer != "":
+		httpx.WriteJSONCode(w, f.Code, map[string]any{"error": f.Err.Error(), "mcp": map[string]string{"server": f.MCPServer, "status": f.MCPStatus}})
+	case f.Text != "":
+		httpx.WriteJSONCode(w, f.Code, map[string]string{"error": f.Err.Error(), "text": f.Text})
+	default:
+		httpx.WriteJSONCode(w, f.Code, map[string]string{"error": f.Err.Error()})
+	}
+}
+
+// SlackRead is a Slack message the review board read: its link, its text, the PRs it links, and
+// whether a reaction tool is set (React: the looking reaction can go on it).
+type SlackRead struct {
 	slackLink
 	Text  string   `json:"text"`
 	PRs   []string `json:"prs"`
-	React bool     `json:"react"` // a reaction tool is set: the page asks POST /api/reviews/slack/react
+	React bool     `json:"react"`
 }
 
-// ready checks what both routes need, answering when it fails: slack's read tools, the agents, a link
-// of a message, and a turn free.
-func (sl *reviewSlack) ready(w http.ResponseWriter, r *http.Request) (*config.SlackConfig, agentrun.AgentHost, slackLink, bool) {
+// slackOff is a server without the Slack routes, as a read or a reaction of it fails.
+var slackOff = &SlackFailure{Code: http.StatusServiceUnavailable, Plain: true, Err: errors.New("Add Slack PRs is off: the profile's slack.read_tools names no tool that reads Slack (docs/configuration.md › slack)")}
+
+// ReadSlack reads the Slack message of link as POST /api/reviews/slack does, for a job of the server
+// s: the error a *SlackFailure.
+func ReadSlack(ctx context.Context, s *serverpkg.Server, link string) (SlackRead, error) {
+	sl := slackOf(s)
+	if sl == nil {
+		return SlackRead{}, slackOff
+	}
+	got, f := sl.read(ctx, link, nil)
+	if f != nil {
+		return got, f
+	}
+	return got, nil
+}
+
+// ReactSlackLooking adds slack.looking to the Slack message of link, read before, as POST
+// /api/reviews/slack/react does: the error a *SlackFailure.
+func ReactSlackLooking(ctx context.Context, s *serverpkg.Server, link string) error {
+	sl := slackOf(s)
+	if sl == nil {
+		return slackOff
+	}
+	if _, f := sl.reactLooking(ctx, link, nil); f != nil {
+		return f
+	}
+	return nil
+}
+
+// prepare checks what both routes need: slack's read tools, the agents, a link of a message (bad, a
+// request that could not be read, failing as a bad link), and a turn free, which the caller ends
+// (end) once it is done.
+func (sl *reviewSlack) prepare(link string, bad error) (*config.SlackConfig, agentrun.AgentHost, slackLink, *SlackFailure) {
 	cfg := sl.s.Cfg.EffectiveSlack()
 	a := agentrun.AgentHostOf(sl.s)
+	var l slackLink
+	err := bad
+	if err == nil {
+		l, err = slackLinkOf(link)
+	}
+	switch {
+	case cfg == nil:
+		return nil, nil, l, slackOff
+	case a == nil:
+		return nil, nil, l, &SlackFailure{Code: http.StatusServiceUnavailable, Plain: true, Err: errors.New("the agent routes are off: no Claude to reach Slack with")}
+	case err != nil:
+		return nil, nil, l, &SlackFailure{Code: http.StatusBadRequest, Plain: true, Err: err}
+	case !sl.start():
+		return nil, nil, l, &SlackFailure{Code: http.StatusTooManyRequests, Err: fmt.Errorf("%d turns reach Slack already; try again once one is done", slackMaxRunning)}
+	}
+	return cfg, a, l, nil
+}
+
+// linkOf reads a route's {link}, and why it could not.
+func linkOf(r *http.Request) (string, error) {
 	var req struct {
 		Link string `json:"link"`
 	}
 	err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
-	var l slackLink
-	if err == nil {
-		l, err = slackLinkOf(req.Link)
-	}
-	switch {
-	case cfg == nil:
-		httpx.HTTPErr(w, http.StatusServiceUnavailable, errors.New("Add Slack PRs is off: the profile's slack.read_tools names no tool that reads Slack (docs/configuration.md › slack)"))
-	case a == nil:
-		httpx.HTTPErr(w, http.StatusServiceUnavailable, errors.New("the agent routes are off: no Claude to reach Slack with"))
-	case err != nil:
-		httpx.HTTPErr(w, http.StatusBadRequest, err)
-	case !sl.start():
-		httpx.WriteJSONCode(w, http.StatusTooManyRequests, map[string]string{"error": fmt.Sprintf("%d turns reach Slack already; try again once one is done", slackMaxRunning)})
-	default:
-		return cfg, a, l, true
-	}
-	return nil, nil, slackLink{}, false
+	return req.Link, err
 }
 
 // handleRead reads a Slack message, keeps it with its PRs, and answers its text. A read whose MCP
 // server is signed out or failed stops on claude's init line, is not asked again, and answers 424
 // with the server ({error, mcp: {server, status}}): not 401, which the page takes for its own login.
 func (sl *reviewSlack) handleRead(w http.ResponseWriter, r *http.Request) {
-	cfg, a, l, ok := sl.ready(w, r)
-	if !ok {
+	link, bad := linkOf(r)
+	got, f := sl.read(r.Context(), link, bad)
+	if f != nil {
+		f.write(w)
 		return
+	}
+	httpx.WriteJSON(w, got)
+}
+
+// read reads the Slack message of link and keeps it with its PRs (handleRead).
+func (sl *reviewSlack) read(ctx context.Context, link string, bad error) (SlackRead, *SlackFailure) {
+	cfg, a, l, f := sl.prepare(link, bad)
+	if f != nil {
+		return SlackRead{}, f
 	}
 	defer sl.end()
 	where := fmt.Sprintf("channel %s, timestamp %s", l.Channel, l.TS)
@@ -370,10 +446,10 @@ func (sl *reviewSlack) handleRead(w http.ResponseWriter, r *http.Request) {
 		where += ", a reply in the thread of " + l.Thread
 	}
 	prompt := "Read this Slack message: " + l.Link + "\n(" + where + ")"
-	answer, tooled, err := sl.run(r.Context(), a, "slack-read", "Reading the Slack message", slackReadRules, prompt, cfg.ReadTools)
+	answer, tooled, err := sl.run(ctx, a, "slack-read", "Reading the Slack message", slackReadRules, prompt, cfg.ReadTools)
 	if err == nil && tooled == 0 && !strings.Contains(answer, "<message>") {
 		slog.Info("slack message read without a tool; asking again", "link", l.Link)
-		answer, _, err = sl.run(r.Context(), a, "slack-read", "Reading the Slack message again", slackReadRules, prompt, cfg.ReadTools)
+		answer, _, err = sl.run(ctx, a, "slack-read", "Reading the Slack message again", slackReadRules, prompt, cfg.ReadTools)
 	}
 	var text string
 	if err == nil {
@@ -383,28 +459,36 @@ func (sl *reviewSlack) handleRead(w http.ResponseWriter, r *http.Request) {
 	var blocked agentrun.MCPBlocked
 	switch {
 	case errors.As(err, &blocked):
-		httpx.WriteJSONCode(w, http.StatusFailedDependency, map[string]any{"error": err.Error(), "mcp": map[string]string{"server": blocked.Server, "status": blocked.Status}})
-		return
+		return SlackRead{}, &SlackFailure{Code: http.StatusFailedDependency, Err: err, MCPServer: blocked.Server, MCPStatus: blocked.Status}
 	case err != nil:
-		httpx.WriteJSONCode(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
+		return SlackRead{}, &SlackFailure{Code: http.StatusBadGateway, Err: err}
 	}
 	prs := slackLinkedPRs(text)
 	if len(prs) == 0 {
-		httpx.WriteJSONCode(w, http.StatusUnprocessableEntity, map[string]string{"error": "the message links no pull request on GitHub", "text": text})
-		return
+		return SlackRead{}, &SlackFailure{Code: http.StatusUnprocessableEntity, Err: errors.New("the message links no pull request on GitHub"), Text: text}
 	}
 	sl.mu.Lock()
 	sl.keep(l, prs)
 	sl.mu.Unlock()
-	httpx.WriteJSON(w, slackAnswer{slackLink: l, Text: text, PRs: prs, React: cfg.ReactTool != ""})
+	return SlackRead{slackLink: l, Text: text, PRs: prs, React: cfg.ReactTool != ""}, nil
 }
 
 // handleReact adds slack.looking to a message the board read, once.
 func (sl *reviewSlack) handleReact(w http.ResponseWriter, r *http.Request) {
-	cfg, a, l, ok := sl.ready(w, r)
-	if !ok {
+	link, bad := linkOf(r)
+	already, f := sl.reactLooking(r.Context(), link, bad)
+	if f != nil {
+		f.write(w)
 		return
+	}
+	httpx.WriteJSON(w, map[string]bool{"added": true, "already": already})
+}
+
+// reactLooking adds slack.looking to the message of link, read before: true when it had it already.
+func (sl *reviewSlack) reactLooking(ctx context.Context, link string, bad error) (bool, *SlackFailure) {
+	cfg, a, l, f := sl.prepare(link, bad)
+	if f != nil {
+		return false, f
 	}
 	defer sl.end()
 	sl.mu.Lock()
@@ -412,20 +496,16 @@ func (sl *reviewSlack) handleReact(w http.ResponseWriter, r *http.Request) {
 	sl.mu.Unlock()
 	switch {
 	case cfg.ReactTool == "":
-		httpx.HTTPErr(w, http.StatusServiceUnavailable, errors.New("the profile's slack.react_tool is not set: Workbench adds no reaction"))
-		return
+		return false, &SlackFailure{Code: http.StatusServiceUnavailable, Plain: true, Err: errors.New("the profile's slack.react_tool is not set: Workbench adds no reaction")}
 	case !known:
-		httpx.HTTPErr(w, http.StatusNotFound, errors.New("the review board has not read this message: Add Slack PRs reads it first"))
-		return
+		return false, &SlackFailure{Code: http.StatusNotFound, Plain: true, Err: errors.New("the review board has not read this message: Add Slack PRs reads it first")}
 	case !m.Looking.IsZero():
-		httpx.WriteJSON(w, map[string]bool{"added": true, "already": true})
-		return
+		return true, nil
 	}
-	if err := sl.react(r.Context(), a, cfg, m, cfg.Looking); err != nil {
-		httpx.WriteJSONCode(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("cannot add :%s: to the Slack message: %s", cfg.Looking, err)})
-		return
+	if err := sl.react(ctx, a, cfg, m, cfg.Looking); err != nil {
+		return false, &SlackFailure{Code: http.StatusBadGateway, Err: fmt.Errorf("cannot add :%s: to the Slack message: %s", cfg.Looking, err)}
 	}
-	httpx.WriteJSON(w, map[string]bool{"added": true, "already": false})
+	return false, nil
 }
 
 // react adds the reaction name to a kept message, unless it is on its way already, and records when

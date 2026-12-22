@@ -179,13 +179,14 @@
   // submitReview sends a round of a workspace's review (POST /api/reviews/submit): scope, null for
   // everything, keeps it to some repos or files, of either verdict; updates, an approval's alone, say
   // how each repo's commits already on its branch take the changes (repo → reviewutil's UPDATE_AMEND
-  // or UPDATE_FOLLOW_UP); force approves while rounds have not reached the agent. sendQueued is Send
+  // or UPDATE_FOLLOW_UP); force approves while rounds have not reached the agent; pastHelpers (Approve
+  // anyway) goes past the helpers still at work, though not past a turn at work. sendQueued is Send
   // Now (POST /api/reviews/deliver), the oldest queued round going out now. Both answer {status,
   // json, error} whatever came back, for reviewutil's submitOutcome and sendNowOutcome; the comments
   // are asked for again after.
-  async function submitReview(ws, { verdict, summary, scope = null, updates = null, force = false }) {
+  async function submitReview(ws, { verdict, summary, scope = null, updates = null, force = false, pastHelpers = false }) {
     const updating = verdict === R.VERDICT_APPROVE && updates && Object.keys(updates).length > 0;
-    return roundCall(ws, 'submit', { verdict, summary, ...(scope ? { scope } : {}), ...(updating ? { updates } : {}), ...(force ? { force } : {}) });
+    return roundCall(ws, 'submit', { verdict, summary, ...(scope ? { scope } : {}), ...(updating ? { updates } : {}), ...(force ? { force } : {}), ...(pastHelpers ? { pastHelpers } : {}) });
   }
 
   async function sendQueued(ws, { round = 0 } = {}) {
@@ -427,7 +428,7 @@
       + '<div class="rs-scopes rw-presets" role="radiogroup" aria-label="How to reword them">' + R.REWORD_PRESETS.map((p, i) => `<label class="rs-s" title="${escHtml(p.instruction)}"><input class="seg-in" type="radio" name="rwPreset" value="${escHtml(p.id)}"${i === R.REWORD_PRESETS.length - 1 ? ' checked' : ''}>${escHtml(p.label)}</label>`).join('')
       + '<label class="rs-s"><input class="seg-in" type="radio" name="rwPreset" value="">Only my words</label></div>'
       + '<textarea class="rw-how" rows="2" spellcheck="true" aria-label="How to reword them" placeholder="And say how, if you like: e.g. no &quot;consider&quot;, name the function"></textarea>'
-      + '<div class="rs-files rw-list"></div><div class="rs-out"></div>'
+      + '<div class="rs-files rw-list" data-wm-fit="rows"></div><div class="rs-out"></div>'
       + '<div class="row-btns"><button class="btn" data-rw="discard">Discard all</button><span class="spacer"></span><button class="btn cancel" data-rw="close">Close</button><button class="btn" data-rw="accept">Accept all</button><button class="btn primary" data-rw="go">Reword</button></div></div>';
     document.body.appendChild(m);
     back.classList.remove('hidden');

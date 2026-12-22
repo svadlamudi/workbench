@@ -12,6 +12,7 @@
 .pp .pa-bar { border-bottom: 1px solid var(--pp-line); }
 .pp-d { margin-left: 4px; color: var(--text-dimmer); font-size: var(--fs-2xs, 11px); }
 .pp .tp-ev .pp-d { margin-left: 0; }
+.pp-d.pp-dm { margin-left: 0; }
 .pp .tp-ev { min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 /* a feedback row's end gives way before its point (r16fable-1): the chips and who are cut first,
    down to the date alone, which stays whole; the point keeps its floor (pane.css) */
@@ -176,3 +177,10 @@
 .ps-step .btn { margin-left: auto; }
 .pp-tri { margin-left: auto; height: 22px; font: inherit; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 .pp-tri:focus-visible { border-color: var(--border-strong); outline: none; }
+
+/* the strip button's dot: the PRs at a glance (prsutil.glanceOf), in the app's fixed meanings:
+   checks failing, changes requested or your turn, every PR approved and green; none otherwise */
+.vstrip button[data-rtool="prs"][data-pr-tone]::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--panel); }
+.vstrip button[data-rtool="prs"][data-pr-tone="fail"]::after { background: var(--fail); }
+.vstrip button[data-rtool="prs"][data-pr-tone="you"]::after { background: var(--you); }
+.vstrip button[data-rtool="prs"][data-pr-tone="done"]::after { background: var(--done); }

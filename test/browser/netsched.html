@@ -28,6 +28,20 @@ Object.defineProperty(document, 'visibilityState', { get: () => (HIDDEN ? 'hidde
 Object.defineProperty(document, 'hidden', { get: () => HIDDEN, configurable: true });
 window.setHidden = on => { HIDDEN = on; document.dispatchEvent(new Event('visibilitychange')); };
 
+// paced(ms) waits ms of the page's clock as a browser would: a step of it, then as long in real time
+// with the clock held still (a fetch to run.mjs's hold, frameshim.js), so a message between tabs,
+// which crosses Chrome's processes and is on no clock, lands within about the time it takes on a
+// real one. Under --virtual-time-budget alone the page's clock runs flat out while one is on its way.
+{
+  const nativeFetch = window.fetch.bind(window);
+  window.paced = async ms => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      if (window.__frameHold) await nativeFetch(window.__frameHold + '50', { cache: 'no-store' }).catch(() => {});
+      await new Promise(r => setTimeout(r, Math.min(50, Math.max(1, end - performance.now()))));
+    }
+  };
+}
 // NET: every request sent, {method, url, path, at, done, aborted}, answered by answer(r, body)
 window.NET = { sent: [], auto: new Set(), seq: 0 };
 NET.out = () => NET.sent.filter(r => !r.done && !r.aborted);
@@ -36,7 +50,9 @@ window.fetch = (input, init = {}) => new Promise((resolve, reject) => {
   // as Chrome's: fetch's own priority is high, low or auto, and anything else throws
   if (init.priority != null && !['high', 'low', 'auto'].includes(init.priority)) throw new TypeError(`priority: ${init.priority}`);
   const u = new URL(String(input), location.href);
-  const r = { method: String(init.method || 'GET').toUpperCase(), url: u.pathname + u.search, path: u.pathname, at: performance.now(), done: false, aborted: false, resolve };
+  // led: whether this tab held the poll lead as the request went out (CB.net, once netsched.js is in)
+  const led = !!(window.CB && window.CB.net && window.CB.net.stats().leader);
+  const r = { method: String(init.method || 'GET').toUpperCase(), url: u.pathname + u.search, path: u.pathname, at: performance.now(), done: false, aborted: false, led, resolve };
   NET.sent.push(r);
   if (init.signal) init.signal.addEventListener('abort', () => { if (!r.done) { r.aborted = true; reject(new DOMException('aborted', 'AbortError')); } });
   if (NET.auto.has(u.pathname)) setTimeout(() => NET.answer(r, { n: ++NET.seq, from: TAB }), 5);
@@ -54,6 +70,11 @@ function read(rel) {
 wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
 document.documentElement.dataset.profile = 'fixture';
 </script>
+<script>
+// a tab's CB, for netsched.js to put CB.net on (what a request's led reads); the page's own is
+// netschedcases.js's
+if (TAB) window.CB = window.CB || {};
+</script>
 <script src="../../web/netschedutil.js"></script>
 <script src="../../web/netsched.js"></script>
 <script>
@@ -70,7 +91,7 @@ if (TAB) {
     setTimeout(poll, 500);
   };
   setTimeout(poll, 2000); // past the page load's own input moment
-  window.report = () => ({ tab: TAB, sent: NET.sent.filter(r => r.path === '/api/dashboard').length, got: GOT.slice() });
+  window.report = () => ({ tab: TAB, sent: NET.sent.filter(r => r.path === '/api/dashboard').length, led: NET.sent.filter(r => r.path === '/api/dashboard' && r.led).length, got: GOT.slice() });
 }
 </script>
 <script src="netschedcases.js"></script>

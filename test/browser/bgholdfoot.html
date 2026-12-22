@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the helper button beside Approve, and an approval held for the helpers (bg-hold-approve), in a browser</title>
+<!-- The browser test of the Changes foot's helper button (bg-hold-approve; changes.js paintFoot and
+     helpersPop, reviewutil.reviewFoot, steputil.helpersOf) on changes.html's stand-in server
+     (roundsstub.js, commentsstub.js, changesstub.js), the dashboard's session and its helpers answered
+     by bgholdfootcases.js; run again 412 and 380 wide (narrow.js), with the busy guard (busyguard.js).
+     It writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/commentsstub.js"></script>
+<script src="../test/browser/changesstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/busyguard.js"></script>
+<script src="../test/browser/narrow.js"></script>
+<script src="../test/browser/bgholdfootcases.js"></script>
+</body></html>

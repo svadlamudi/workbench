@@ -705,6 +705,16 @@
           [seen.slice(0, 2), ['background-color', 'color'].every(k => cs.transitionProperty.includes(k))], [[[true, [100]], [false, [100]]], true]);
         check('W65-6 r26 frames: the chip\'s background changes over several frames, pressed and let go (one frame before r23)', counted.slice(0, 2).map(n => n >= 5), [true, true]);
       }
+      { // AX-02: a row focused, as after a dialog opened from its menu closes, shows its ✕ in room the
+        // row keeps for it: its step left of the ✕ and whole, never drawn under it
+        const r = $all('#wsnav .wn-row:not(.mo-ghost)').find(x => x.querySelector('.wn-step') && x.querySelector('.wn-step').textContent.trim());
+        r.focus();
+        frame();
+        const step = r.querySelector('.wn-step'), x = r.querySelector('.wn-close'), s = step.getBoundingClientRect(), b = x.getBoundingClientRect();
+        check('AX-02: a focused Tree row shows its ✕ beside its step, the step whole, not under the ✕',
+          [document.activeElement === r, getComputedStyle(x).display, getComputedStyle(step).visibility, s.right <= b.left + 0.5, step.scrollWidth <= step.clientWidth + 1], [true, 'grid', 'visible', true, true]);
+        r.blur();
+      }
       $1('#wsnav .wn-sec.parked .wn-shead').click();
       await until(() => rows().includes('ACME-14'));
       check('a click on Parked unfolds its rows', rows().includes('ACME-14'), true);
@@ -823,9 +833,10 @@
         await until(() => !!area(CB.mapView.QUIET));
         const chipN = id => { const c = $1(`#overview .ov-chip[data-filter="${id}"] > span`); return c ? +c.textContent : 0; };
         const areaOf = p => $1(`#overview .mv-tile[data-path="${CSS.escape(p)}"]`).closest('.mv-area').dataset.area;
-        check('an area\'s count is its chip\'s: Parked the one parked by hand, Quiet the one resting on its own; one as old but blocked on others, and a finished one, stay in their groups under Blocked and Done (M1)',
+        // web is a plain project folder: Home counts it nowhere (homeutil.placesOf), so no chip does (N-15)
+        check('an area\'s count is its chip\'s: Parked the one parked by hand, Quiet the one resting on its own; one as old but blocked on others stays in its group under Blocked, and the finished project in its group under no chip (M1, N-15)',
           [$all('#overview .ov-chip').map(c => c.textContent), area(CB.mapView.PARKED).querySelector('.mv-n').textContent, area(CB.mapView.QUIET).querySelector('.mv-n').textContent, areaOf(P.a14), areaOf(P.nt), areaOf(P.a12), areaOf(P.web)],
-          [['Blocked1', 'Done1', 'Parked1', 'Quiet1'], '1', '1', CB.mapView.PARKED, CB.mapView.QUIET, ...[P.a12, P.web].map(p => CB.ws.groups.list().find(g => g.paths.includes(p)).id)]);
+          [['Blocked1', 'Parked1', 'Quiet1'], '1', '1', CB.mapView.PARKED, CB.mapView.QUIET, ...[P.a12, P.web].map(p => CB.ws.groups.list().find(g => g.paths.includes(p)).id)]);
         $1('#overview .ov-chip[data-filter="parked"]').click();
         await until(() => $all('#overview .mv-tile').length === 1);
         check('pressing Parked leaves the one parked by hand', $all('#overview .mv-tile').map(t => name(t.dataset.path)), ['ACME-14']);
@@ -835,10 +846,10 @@
         if (CB.wsTree.folded()) CB.wsTree.toggle();
         await until(() => !!$1('#wsnav .wn-sec[data-sec="~quiet"]'));
         const treeRows = () => $all('#wsnav .wn-row').map(r => name(r.dataset.path));
-        check('the Tree: Parked and Quiet folds of one each; the blocked and the finished ones are rows; its chips are the Map\'s and add up to All (M1, W57-3)',
+        check('the Tree: Parked and Quiet folds of one each; the blocked and the finished ones are rows; its chips are the Map\'s and Home\'s, adding up to All but the project Home counts nowhere (M1, W57-3, N-15)',
           [$all('#wsnav .wn-sec.parked .wn-sname').map(n => n.textContent), treeRows().filter(r => r === 'ACME-12' || r === 'web').sort(), $all('#wsnav .wn-chip').filter(c => c.dataset.chip !== 'reviews').map(c => c.textContent),
-            $all('#wsnav .wn-chip').filter(c => c.dataset.chip !== 'reviews').reduce((n, c) => n + +c.querySelector('span').textContent, 0) === treeAll()],
-          [['Parked 1', 'Quiet 1'], ['ACME-12', 'web'], ['Blocked1', 'Done1', 'Parked1', 'Quiet1'], true]);
+            $all('#wsnav .wn-chip').filter(c => c.dataset.chip !== 'reviews').reduce((n, c) => n + +c.querySelector('span').textContent, 0) + 1 === treeAll()],
+          [['Parked 1', 'Quiet 1'], ['ACME-12', 'web'], ['Blocked1', 'Parked1', 'Quiet1'], true]);
         $1('#wsnav .wn-chip[data-chip="quiet"]').click();
         await until(() => CB.wsTree.chip() === 'quiet' && treeRows().includes('nt-tidy-docs'));
         check('the Quiet chip shows the Quiet fold alone, open', [$all('#wsnav .wn-sec.parked .wn-sname').map(n => n.textContent), treeRows(), $1('#wsnav .wn-sec[data-sec="~quiet"] .wn-shead').getAttribute('aria-expanded')], [['Quiet 1'], ['nt-tidy-docs'], 'true']);
@@ -1380,8 +1391,8 @@
         const del = $all(MI).find(m => m.textContent === 'Delete group');
         if (del) del.click();
         const gone = !CB.ws.groups.list().some(g => g.id === gid);
-        const told = $all('.toast-item').reverse().find(x => /Deleted group/.test(x.textContent));
-        const undo = told && told.querySelector('.toast-act'), said = told ? told.querySelector('.toast-w').textContent : '';
+        const told = $all('#toast > .nb:not(.mo-ghost)').reverse().find(x => /Deleted group/.test(x.textContent));
+        const undo = told && told.querySelector('[data-nb="ta"]'), said = told ? told.querySelector('.nb-t').textContent : '';
         if (undo) undo.click();
         check('a right-click on a group\'s rail label opens the group\'s menu; Delete Group deletes it with an Undo that puts it back as it was (Z4-12)',
           [['Rename…', 'Colour', 'Open all', 'Close all', 'Delete group'].filter(l => !gRows.includes(l)), gone, said.includes(`Deleted group ${gname}`), !!undo, JSON.stringify(CB.ws.groups.list()) === before], [[], true, true, true, true]);

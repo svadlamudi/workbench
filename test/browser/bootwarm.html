@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a warm reload, Monaco ready before the editor groups, in a browser</title>
+<!-- The browser test of a warm reload (run.mjs runs it in headless Chrome): web/index.html's own head,
+     markup and scripts, as the app ships them, on boot.html's stand-in server (bootstub.js), with one
+     change: before groups.js the page waits until Monaco is loaded (CB.monaco settled), as a reload
+     from the cache can have it, each wait a script from run.mjs's hold (50 to 500 ms of real time,
+     which holds the page's virtual time still while Monaco's own scripts load). So groups.js finds
+     Monaco ready and starts its first group at once, before the scripts after it have run.
+     bootwarmcases.js writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/bootstub.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+// WARM waits, before groups.js, for Monaco: a script from the hold at a time, up to 40, until it is in
+window.__waitMonaco = n => {
+  if (window.__mready || n <= 0 || !window.__frameHold) return;
+  document.write(`<script src="${window.__frameHold}500"><\/script><script>__waitMonaco(${n - 1})<\/script>`);
+};
+const WARM = '<script>CB.monaco.then(() => { window.__mready = true; }, () => {}); __waitMonaco(40);<\/script>\n'
+  + '<script>window.__readyAtGroups = !!window.__mready;<\/script>\n';
+document.write(part('head'));
+</script>
+</head><body>
+<script>
+const body = part('body'), at = body.indexOf('<script src="groups.js"><\/script>');
+document.write(at < 0 ? body : body.slice(0, at) + WARM + body.slice(at));
+</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/bootwarmcases.js"></script>
+</body></html>

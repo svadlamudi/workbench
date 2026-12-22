@@ -151,7 +151,9 @@
     if (WIDE) { await wideRun(); return; }
     check('maximized for a ticket, it is the same pane: its tabs, Pull requests shown, no other screen', [[...pane.querySelectorAll('[data-pp-tab]')].map(words), tab(), pane.querySelectorAll('.ps-page, .ps-seg').length, CB.rp.maximized()],
       [['Pull requests3', 'Feedback', 'Checks1', 'Merge0 of 3'], 'prs', 0, true]);
-    check('the rows are in merge order, numbered, each with its CI glyph and its one word', rows(), [['lib#4', '1', 'ok', 'Approved'], ['api#12', '2', 'fail', '1 check failing'], ['web#30', '3', 'draft', 'Draft']]);
+    check('the rows are in merge order, numbered, each with its CI glyph and its one word; a draft\'s is no second Draft', rows(), [['lib#4', '1', 'ok', 'Approved'], ['api#12', '2', 'fail', '1 check failing'], ['web#30', '3', 'draft', '']]);
+    check('Z6-23: a draft says Draft once, beside the number, whatever its right edge says', [...pane.querySelectorAll('.pa-list .pp-pr')].map(r => [r.dataset.state, [...r.querySelectorAll('.pp-d')].map(e => [words(e), !!e.closest('.tp-ev')]), words($('.tp-ev', r))]),
+      [['open', [], 'Approved'], ['draft', [['Draft', false]], '1 check failing'], ['draft', [['Draft', false]], '']]);
     check('the commits not pushed show, and Push fix is the primary', [words($('.pa-list .pa-note', pane)), primary(), PRIMARIES['push-fix'].label(item)],
       ['api · 1 local commit on PROJ-12, not pushed', 'push-fix', 'Push fix to api#12']);
     await until(() => !!$('.pa-scale.pp-two', pane));
@@ -311,7 +313,7 @@
     await until(() => !!$('.ps-note.ps-bad', pane));
     check('the server run merges lib, then stops on api\'s CI failure', [posts('/api/tickets/merge'), posts('/run/merged'), words($('.ps-note.ps-bad', pane)), tab()],
       [[{ key: KEY, order: [URLS.lib, URLS.api, URLS.web], method: 'squash' }], ['acme/lib#4'], 'Stopped: CI failed on acme/api#12 (test). Try again merges from that PR on.', 'merge']);
-    check('the rows say what the run did', [...pane.querySelectorAll('.ps-row:not(.ps-step) .ps-title')].map(words), ['merged', 'CI failed on acme/api#12 (test)', 'queued']);
+    check('the rows say what the run did; merged is the chip\'s alone (Z6-23: never "merged … Merged")', [[...pane.querySelectorAll('.ps-row:not(.ps-step) .ps-title')].map(words), mrows()[0][2]], [['', 'CI failed on acme/api#12 (test)', 'queued'], 'Merged']);
     check('stopped, Retry and Send to the agent sit beside the sentence; the Jira move and Clean up are the last steps of the list, greyed, Clean up not offered yet',
       [acts(), steps(), !!$('[data-ps="clean"]', pane)], [['Try again', 'Send to the agent'], [['Jira', 'wait'], ['Clean up', 'wait']], false]);
     check('the primary turns to Merge again', PRIMARIES['merge-run'].label(item), 'Merge again');
@@ -326,7 +328,7 @@
     await until(() => posts('/api/tickets/merge/retry').length === 1 && acts()[0] === 'Pause after this PR');
     check('Retry beside the sentence asks the server to merge again from that PR: the stop note goes, the row is merging again, Pause is back',
       [posts('/api/tickets/merge/retry'), !!$('.ps-note.ps-bad', pane), [...pane.querySelectorAll('.ps-row:not(.ps-step) .ps-title')].map(words), acts(), PRIMARIES['merge-run'].label(item)],
-      [[{ key: KEY }], false, ['merged', 'merging…', 'queued'], ['Pause after this PR'], 'Pause after this PR']);
+      [[{ key: KEY }], false, ['', 'merging…', 'queued'], ['Pause after this PR'], 'Pause after this PR']);
     // its CI fails again: stopped again, Retry offered again
     $('[data-ps="merge-pause"]', pane).click();
     await until(() => acts()[0] === 'Resume');
@@ -362,7 +364,7 @@
       const apiDot = $('.ps-live[inert]', row(URLS.api)), webDot = $('.ps-live:not([inert])', row(URLS.web));
       check('MO-flows-9: resumed: api merged and web merging; their words are the new ones at once and cross-fade over --motion-fade',
         [[...pane.querySelectorAll('.ps-row:not(.ps-step) .ps-title')].map(e => e.textContent), ms($('.ps-title', row(URLS.api))), ms($('.ps-title', row(URLS.web))), ms($('.ps-title', row(URLS.lib)))],
-        [['merged', 'merged', 'merging…'], [100], [100], []]);
+        [['', '', 'merging…'], [100], [100], []]);
       check('MO-flows-9: api\'s live dot leaves as a ghost by its width, web\'s comes in by its width',
         [!!apiDot && apiDot.getAttribute('aria-hidden'), ms(apiDot), apiDot && apiDot.getAnimations().map(a => a.effect.getKeyframes()[1].width).filter(Boolean), ms(webDot).filter(t => t < 1000), webDot && webDot.getAnimations().map(a => a.effect.getKeyframes()[0].width).filter(Boolean)],
         ['true', [120, 170], ['0px'], [120, 170], ['0px']]);

@@ -219,7 +219,8 @@
     const acts = CB.crew && CB.crew.sessionActivities ? CB.crew.sessionActivities(it.path) : null;
     const held = step.word === 'Paused' || step.tone === 'fail';
     const lifted = sessutil.lift(step, sessutil.summary({ ...it, step, asks: held ? real.filter(a => a.kind !== 'waiting' && a.kind !== 'turn') : real }, { activities: acts }));
-    if (lifted !== step) { step = lifted; if (step.tone === 'work') it.agentWorking = true; }
+    // a step lifted by background work alone (sessutil.lift's background) leaves the agent's answer in
+    if (lifted !== step) { step = lifted; if (step.tone === 'work' && !step.background) it.agentWorking = true; }
     if (step.word === 'Paused' || step.tone === 'fail') {
       for (const a of real) if (a.kind === 'waiting' || a.kind === 'turn') drop.add(a.id);
       it.asks = real.filter(a => !drop.has(a.id));

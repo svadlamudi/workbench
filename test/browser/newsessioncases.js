@@ -100,7 +100,7 @@
     key('End');
     check('the focus ring shows on the stop the keys reached, white', /rgba\(255, 255, 255, 0\.45\)/.test(getComputedStyle(document.activeElement).boxShadow.replace(/color\(srgb 1 1 1 \/ ([\d.]+)\)/g, 'rgba(255, 255, 255, $1)')), true);
     check('New session has the one anatomy, L wide and centred: icon tile, ✕, Cancel with esc, Research only and the one orange action with ⌘↵', wmAnatomy(dialog()),
-      { tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Research only', 'secondary', ''], ['Start', 'action', '⌘↵']], coloured: 1, width: 620, inside: true, centred: true });
+      { tile: true, title: true, x: true, red: false, buttons: [['Cancel', 'cancel', 'Esc'], ['Research only', 'secondary', ''], ['Start', 'action', '⌘↵']], coloured: 1, width: 640, inside: true, centred: true });
     check('the menu item, the title and the button are one name: New ticket workspace… opens New ticket workspace, whose action is Start',
       [wbutil.newMenuItems()[0].label, dialog().querySelector('h2').textContent, dialog().querySelector('.btn.ok').textContent.replace(/\s*⌘.*$/, '')], ['New ticket workspace…', 'New ticket workspace', 'Start']);
     stops()[2].click();
