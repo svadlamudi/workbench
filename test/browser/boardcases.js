@@ -1565,6 +1565,49 @@
   // notModified: a poll names the ETag of the data shown (tagged), and one the server answers 304
   // (api.SAME) tells no cb:dashboard and draws nothing anew, but cb:dashboard-same; a poll after it
   // names the same tag, and one after a changed answer names that answer's.
+  // warn-dedupe: the refresh banner says each warning once with its count, its heading counts the
+  // distinct ones, and past 3 lines the rest fold behind Show all N
+  async function warnBanner() {
+    const JQ = 'jq: parse error: Unfinished JSON term at EOF at line 36, column 5452';
+    const show = async warnings => {
+      DASHBOARD.refresh = { running: false, finishedAt: ago(1), trigger: 'manual', warnings };
+      CB.dash.refresh();
+      await until(() => { const b = $('#host .bb'); return b && !b.closest('.hidden') && b.textContent.includes(warnings[0].slice(0, 20)); }, 3000);
+    };
+    const read = () => {
+      const b = $('#host .bb'), more = b.querySelector('.bb-more');
+      return { title: b.querySelector('.bb-text b').textContent, lines: [...b.querySelectorAll('li')].filter(li => li.getClientRects().length).map(li => li.textContent),
+        more: more ? [more.textContent, more.getAttribute('aria-expanded')] : null };
+    };
+    // 12 raw lines, as a server before the fold sent them (4 then 8 of one jq error)
+    await show(Array(12).fill(JQ));
+    check('warn-dedupe: 12 identical raw warnings show as one line with ×12 under "a warning"', read(), { title: 'Refresh finished with a warning', lines: [JQ + '×12'], more: null });
+    // the server's folded lines, more than 3 of them, and a raw repeat of one
+    await show([JQ + ' ×12', 'Jira is slow', 'gh: not logged in', 'twg failed', 'Jira is slow']);
+    const folded = read();
+    const more = $('#host .bb .bb-more');
+    let reach = null, opened = null, closed = null;
+    if (more) {
+      more.scrollIntoView({ block: 'center' });
+      const r = more.getBoundingClientRect(), x = r.left + r.width / 2, lands = y => { const t = document.elementFromPoint(x, y); return !!t && (t === more || more.contains(t)); };
+      reach = [lands(r.top + r.height / 2 - 12 + 0.5), lands(r.top + r.height / 2 + 12 - 0.5)];
+      more.click();
+      await until(() => $('#host .bb .bb-more') && $('#host .bb .bb-more').getAttribute('aria-expanded') === 'true', 2000);
+      opened = read();
+      $('#host .bb .bb-more').click();
+      await until(() => $('#host .bb .bb-more') && $('#host .bb .bb-more').getAttribute('aria-expanded') === 'false', 2000);
+      closed = read();
+    }
+    check('warn-dedupe: 4 distinct warnings: the heading counts 4, 3 show and Show all 4 opens the rest; Show less folds them; the button takes 24px of clicks',
+      [folded, reach, opened, closed],
+      [{ title: 'Refresh finished with 4 warnings', lines: [JQ + '×12', 'Jira is slow×2', 'gh: not logged in'], more: ['Show all 4', 'false'] }, [true, true],
+        { title: 'Refresh finished with 4 warnings', lines: [JQ + '×12', 'Jira is slow×2', 'gh: not logged in', 'twg failed'], more: ['Show less', 'true'] },
+        { title: 'Refresh finished with 4 warnings', lines: [JQ + '×12', 'Jira is slow×2', 'gh: not logged in'], more: ['Show all 4', 'false'] }]);
+    delete DASHBOARD.refresh;
+    CB.dash.refresh();
+    await until(() => !$('#host .bb') || !!$('#host .bb').closest('.hidden'), 3000);
+  }
+
   async function notModified() {
     const real = window.api, asked = [], SAME = Object.freeze({ same: true });
     let reply = 'data', given = '', emits = 0, sames = 0;
@@ -1598,7 +1641,7 @@
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [beforeTheProfile, board, laptop, twoRows, oneRow, modes, today, devEnvLine, drawerModes, fitting, dragStart, swimlanes, dockCards, targets, dragTargets, stoppedApart, homeAgrees, motion, notModified]) {
+    for (const phase of [beforeTheProfile, board, laptop, twoRows, oneRow, modes, today, devEnvLine, drawerModes, fitting, dragStart, swimlanes, dockCards, targets, dragTargets, stoppedApart, homeAgrees, motion, warnBanner, notModified]) {
       OUT.phase = phase.name;
       await phase();
       write();

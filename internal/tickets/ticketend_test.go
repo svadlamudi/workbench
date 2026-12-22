@@ -250,7 +250,7 @@ func TestTodoGivesUpTheLockTheResetLeft(t *testing.T) {
 	t.Parallel()
 	for _, refused := range []bool{false, true} {
 		e := review.NewTodoEnv(t)
-		e.Srv.Cfg.DevEnv = &configpkg.DevEnvConfig{Name: "dev"}
+		terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.DevEnv = &configpkg.DevEnvConfig{Name: "dev"} })
 		script := strings.Replace(testkit.StandInTodo, `	printf '%s cleaned:\n%s\n' "$2" "$plan"`, `	printf '%s cleaned:\n%s\n' "$2" "$plan"
 	echo "dev: the lock stayed busy, so run ticket unlock $2 and ticket queue remove $2"`, 1)
 		script = strings.Replace(script, `*) echo "ticket: unknown command $1" >&2; exit 1 ;;`, `lock)

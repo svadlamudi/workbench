@@ -58,7 +58,7 @@ const ui = { tabs: [], active: null, dash: false, activePath: HOME + '/api/worke
 const ACTIONS = [
   ['editor.action.addCommentLine', 'Add Line Comment'], ['editor.foldAll', 'Fold All'], ['editor.action.formatDocument', 'Format Document'],
   ['cb.findUsages', 'Find usages'], ['cb.save', 'Save file'], ['cb.closeTab', 'Close tab'], ['cb.sendToClaude', 'Send to Claude Code'],
-  ['cb.reviewComment', 'Add review comment…'], ['editor.action.gotoLine', 'Go to Line/Column...'], ['cb.nextChange', 'Next change'],
+  ['cb.reviewComment', 'Add review comment…'], ['editor.action.gotoLine', 'Go to line/Column...'], ['cb.nextChange', 'Next change'],
   ['editor.action.quickCommand', 'Command Palette'],
 ];
 const ED = {
@@ -234,7 +234,7 @@ test('the changes and the review loop: keys in an editor and outside it, each ca
   assert.ok(applies('review.sendNow', SP));
   assert.deepStrictEqual(pal.row('review.sendNow', SP).writes, ['terminal']);
   ui.active = API.path;
-  assert.ok(!applies('workspace.pullMain', ctx('workspace')), 'Pull In Latest Main only where it applies');
+  assert.ok(!applies('workspace.pullMain', ctx('workspace')), 'Pull in latest main only where it applies');
   ui.active = SPACE.path;
   for (const id of ['review.start', 'review.submit', 'review.sendNow', 'workspace.pullMain']) cmd(id).run(SP);
   assert.deepStrictEqual(calls, [['reviewMode.start', SPACE.path], ['reviewMode.submit', SPACE.path], ['reviewMode.sendNow', SPACE.path], ['pullMain.open', SPACE.path]]);
@@ -289,7 +289,7 @@ test('the workspaces\' commands: Open workspace lists the projects without a tab
   assert.ok(applies('ws.cleanUp', ctx('workspace')));
 });
 
-test('a ticket\'s stack: a row per group, back to the ticket\'s space, Next and Previous Stack, the tabs cycling from the space\'s', () => {
+test('a ticket\'s stack: a row per group, back to the ticket\'s space, Next and Previous stack, the tabs cycling from the space\'s', () => {
   const STACK = HOME + '/spaces/PROJ-123-stack';
   const groups = [{ id: 'G2', key: 'PROJ-123', path: STACK + '/G2', pid: 'g2', name: 'token-cache', branch: 'me/PROJ-123-token-cache' }, { id: 'G10', key: 'PROJ-123', path: STACK + '/G10', pid: 'g10', name: '', branch: '' }];
   Object.assign(CB.ws, { stacks: p => (p === SPACE.path ? groups : []), setStack: call('ws.setStack'), stepStack: call('ws.stepStack') });
@@ -297,9 +297,9 @@ test('a ticket\'s stack: a row per group, back to the ticket\'s space, Next and 
   try {
     const onSpace = ctx('workspace', { workspace: { path: SPACE.path, pid: 'proj-123', key: 'PROJ-123' } });
     const onGroup = ctx('workspace', { workspace: { path: STACK + '/G2', pid: 'g2', key: 'PROJ-123', stack: { key: 'PROJ-123', parent: SPACE.path, parentPid: 'proj-123', group: 'G2' } } });
-    assert.deepStrictEqual(rows('stacks', '>', onSpace).map(r => [r.title, !!r.checked]), [['Switch Stack: G2 token-cache', false], ['Switch Stack: G10', false]]);
+    assert.deepStrictEqual(rows('stacks', '>', onSpace).map(r => [r.title, !!r.checked]), [['Switch stack: G2 token-cache', false], ['Switch stack: G10', false]]);
     const there = rows('stacks', '>', onGroup);
-    assert.deepStrictEqual(there.map(r => [r.title, !!r.checked]), [['Switch Stack: PROJ-123 (ticket)', false], ['Switch Stack: G2 token-cache', true], ['Switch Stack: G10', false]]);
+    assert.deepStrictEqual(there.map(r => [r.title, !!r.checked]), [['Switch stack: PROJ-123 (ticket)', false], ['Switch stack: G2 token-cache', true], ['Switch stack: G10', false]]);
     assert.match(there[1].subtitle, /^Shown now · me\/PROJ-123-token-cache · /);
     const p = provider('stacks');
     assert.deepStrictEqual([p.section, p.ranked], ['Stack', true], 'in a section of its own, in the stack\'s order');
@@ -340,7 +340,7 @@ test('over the Dashboard, the commands of the workspace hidden under it do not a
   assert.ok(applies('workspace.pullMain', ctx('workspace')));
 });
 
-test('a review space\'s commands: Open Review Workspace… anywhere while GitHub is on, Run Reviewer beside a review space', () => {
+test('a review space\'s commands: Open review workspace… anywhere while GitHub is on, Run Reviewer beside a review space', () => {
   const REVIEW = HOME + '/spaces/review-abc-12';
   ASKS[REVIEW] = { kind: 'review', path: REVIEW, key: 'ABC-12', prs: [{ url: 'https://github.com/acme/api/pull/175', dir: 'api-175' }] };
   try {
@@ -467,7 +467,7 @@ test('the files: the recent ones with nothing typed, GET /api/find\'s once typin
   assert.deepStrictEqual(recent.map(r => r.id), ['file:' + HOME + '/api/main.go', 'file:' + HOME + '/api/upload/handler.go'], 'the file in front left out');
   assert.ok(recent.every(r => r.section === 'Recent Files'), 'under Recent Files, Ctrl+E\'s list');
   const [line] = rows('files', '/:42', W);
-  assert.deepStrictEqual([line.id, line.title, line.key], ['line:go', 'Go to Line 42', ':42'], ':line alone is a line of the file in front');
+  assert.deepStrictEqual([line.id, line.title, line.key], ['line:go', 'Go to line 42', ':42'], ':line alone is a line of the file in front');
   assert.deepStrictEqual(rows('files', 'h', W), [], 'one character in the All scope asks nothing');
   ui.found = [{ rel: 'upload/handler.go' }, { rel: 'worker/handler_test.go' }];
   const found = await rows('files', 'handler', W);
@@ -516,10 +516,10 @@ test('the files: the recent ones with nothing typed, GET /api/find\'s once typin
 test('a line of the file in front, and the symbols of the file and of the workspace', async () => {
   const W = ctx('workspace');
   const [go] = rows('line', ':42:7', W);
-  assert.deepStrictEqual([go.title, go.subtitle, go.key], ['Go to Line 42, Column 7', 'retry.go · 120 lines', '42:7']);
+  assert.deepStrictEqual([go.title, go.subtitle, go.key], ['Go to line 42, column 7', 'retry.go · 120 lines', '42:7']);
   go.run();
   assert.deepStrictEqual(calls.filter(c => c[0] === 'openFile'), [['openFile', HOME + '/api/worker/retry.go', { line: 41, col: 6, center: true, focus: true }]]);
-  assert.strictEqual(rows('line', ':500', W)[0].title, 'Go to Line 120', 'past the end: the last line');
+  assert.strictEqual(rows('line', ':500', W)[0].title, 'Go to line 120', 'past the end: the last line');
   assert.strictEqual(rows('line', ':x', W)[0].off, 'Type a line number, or line:column');
   ui.activePath = null;
   assert.strictEqual(rows('line', ':4', ctx('workspace'))[0].off, 'No file is open');
@@ -577,7 +577,7 @@ test('the text of the files: GET /api/findinfiles once typing paused, its lines 
   ui.grep = { matches: [{ path: HOME + '/api/worker/retry.go', rel: 'worker/retry.go', line: 41, col: 6, text: '\tfor retry := 0; retry < max; retry++ {' }], files: 1, truncated: false };
   const got = await rows('text', '%retry <', W);
   assert.deepStrictEqual(named('api'), [['api', 'findinfiles', { project: 'api', q: 'retry <' }]]);
-  assert.deepStrictEqual(got.map(r => [r.title, r.subtitle]), [['for retry := 0; retry < max; retry++ {', 'worker/retry.go:42'], ['Find in Files: “retry <”', 'In the Find tab, with the search\'s options']]);
+  assert.deepStrictEqual(got.map(r => [r.title, r.subtitle]), [['for retry := 0; retry < max; retry++ {', 'worker/retry.go:42'], ['Find in files: “retry <”', 'In the Find tab, with the search\'s options']]);
   assert.deepStrictEqual(got[0].recent, { kind: 'file', ref: HOME + '/api/worker/retry.go', id: 'file:' + HOME + '/api/worker/retry.go', title: 'retry.go', subtitle: 'worker' }, 'picking a line keeps its file among the recents');
   got[0].run();
   got[1].run();
@@ -588,7 +588,7 @@ test('the text of the files: GET /api/findinfiles once typing paused, its lines 
   assert.match(many[50].subtitle, /^More than 50 lines hold it/);
   ui.grep = { matches: [], files: 0 };
   const none = await rows('text', '%zzqx', W);
-  assert.deepStrictEqual(none.map(r => [r.kind, r.title]), [['message', 'No line of api\'s files holds “zzqx”'], ['action', 'Find in Files: “zzqx”']]);
+  assert.deepStrictEqual(none.map(r => [r.kind, r.title]), [['message', 'No line of api\'s files holds “zzqx”'], ['action', 'Find in files: “zzqx”']]);
 });
 
 test('the workspaces: tabs then projects, each saying what it is; the one the palette opened in is here; their tools as actions', () => {
@@ -628,8 +628,8 @@ test('the workspaces: tabs then projects, each saying what it is; the one the pa
     assert.ok(rows('workspaces', 'p', W).every(r => !('you' in r)), 'typed, not: the rank alone orders them');
   } finally { CB.inventory = was; delete globalThis.homeutil; }
   const acts = space.actions();
-  assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Env', 'Walkthrough', 'Review Changes', 'Send round…', 'Pull In Latest Main…', 'Close tab', 'Copy path']);
-  assert.deepStrictEqual(by(PR.path).actions().map(a => a.title), ['Show', 'Terminal', 'Agent', 'PRs', 'Env', 'Walkthrough', 'Review Changes', 'Send round…', 'Clean up space…', 'Copy path']);
+  assert.deepStrictEqual(acts.map(a => a.title), ['Show', 'Terminal', 'Agent', 'Ticket', 'Plan', 'Artifacts', 'Rounds', 'PRs', 'Env', 'Walkthrough', 'Review changes', 'Send round…', 'Pull in latest main…', 'Close tab', 'Copy path']);
+  assert.deepStrictEqual(by(PR.path).actions().map(a => a.title), ['Show', 'Terminal', 'Agent', 'PRs', 'Env', 'Walkthrough', 'Review changes', 'Send round…', 'Clean up space…', 'Copy path']);
   assert.ok(!by(WEB.path).actions().some(a => a.title === 'Close tab'), 'no tab to close');
   CB.ws.stacks = p => (p === SPACE.path ? [{ id: 'G1' }, { id: 'G2' }] : []);
   try {
@@ -644,7 +644,7 @@ test('the workspaces: tabs then projects, each saying what it is; the one the pa
   assert.deepStrictEqual(calls, [['ws.open', SPACE.path], ['ws.open', SPACE.path], ['rp.show', 'plan', 'api'], ['ws.close', SPACE.path], ['ws.open', SPACE.path], ['term.open']]);
   const typed = rows('workspaces', 'https://github.com/acme/web/pull/7', W);
   const open = typed.find(r => r.id.startsWith('pr-open:'));
-  assert.deepStrictEqual([open.title, open.effect, open.key], ['Open PR Workspace for web#7…', 'dialog', 'https://github.com/acme/web/pull/7']);
+  assert.deepStrictEqual([open.title, open.effect, open.key], ['Open PR workspace for web#7…', 'dialog', 'https://github.com/acme/web/pull/7']);
   assert.ok(!rows('workspaces', 'https://github.com/acme/api/pull/12', W).some(r => r.id.startsWith('pr-open:')), 'a PR whose space is open is that space');
   const recall = r => provider('workspaces').recall({ kind: 'workspace', ref: r }, W);
   assert.strictEqual(recall(WEB.path).id, 'ws:' + WEB.path);
@@ -669,7 +669,7 @@ test('the terminals: read as the palette opens, the workspace\'s lifted, their t
   assert.ok(by('api-sh').here, 'the terminal the palette opened from is here');
   assert.strictEqual(by('PROJ-123-1').subtitle, 'Ticket session · exited · ~/code/spaces/PROJ-123');
   const acts = by('PROJ-123-1').actions();
-  assert.deepStrictEqual(acts.map(a => [a.title, a.effect || 'read']), [['Show', 'read'], ['Clear history', 'write'], ['Resume Claude', 'write'], ['Restart Claude', 'write'], ['Kill Session…', 'dialog'], ['Copy Name', 'read']]);
+  assert.deepStrictEqual(acts.map(a => [a.title, a.effect || 'read']), [['Show', 'read'], ['Clear history', 'write'], ['Resume Claude', 'write'], ['Restart Claude', 'write'], ['Kill session…', 'dialog'], ['Copy name', 'read']]);
   assert.strictEqual(acts[1].keys, 'Ctrl+L');
   assert.ok(acts.filter(a => a.effect === 'write').every(a => a.writes.includes('terminal') && a.subtitle));
   calls.length = 0;

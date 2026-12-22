@@ -24,7 +24,7 @@
 // Reviewer Drafts… (reword.html and rewordcases.js), a ticket's space switched between the groups of
 // its stack (stacks.html, stackstub.js and stackscases.js) and a reload left on one of the groups
 // (stacksboot.html and stacksbootcases.js), and Break Up Changes: where it is offered, its dialog's
-// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), each page in a Chrome of its own, with its
+// pieces proposed, moved and made (breakup.html, breakupstub.js and breakupcases.js) and a file's changes split across them (breakuphunks.html on breakupstub.js, and breakuphunkscases.js), and the Rounds tab: its rounds, comments and the changes after each (rounds.html, roundsstub.js and roundscases.js), and the workspace overview's Grid and Tree with the workspace groups in the strip (overview.html, overviewstub.js and overviewcases.js), and the Alt+Tab workspace switcher (wsswitch.html on overviewstub.js, and wsswitchcases.js), and the panes each workspace keeps around its editor (panes.html on overviewstub.js, and panescases.js), and the Changes view's Comments chip (comments.html on roundsstub.js and commentsstub.js, and commentscases.js), and the Env tab (env.html on roundsstub.js and envstub.js, and envcases.js), and the Tree's and the Grid's tabs Work, Reviews and All (wsscopes.html on overviewstub.js and wsscopesstub.js, and wsscopescases.js), each page in a Chrome of its own, with its
 // own profile in a temporary folder, removed after, and no debugging port; Chrome dumps the page
 // once its virtual time is spent.
 // Each page sets the example profile, test/fixtures/profile.json, on web/profile.js before the
@@ -86,19 +86,29 @@ function staged(page) {
   return copy;
 }
 
+// framed is the page to load for a narrow run: a copy-free frame of it `w` pixels wide in a page of
+// its own beside it (headless Chrome draws no window under 500 wide), which takes the page's
+// findings and its profile mark from narrow.js's message; removed once the page has run.
+function framed(page, w) {
+  const frame = `.narrow-${process.pid}-${w}-${page.replace(/\.html?$/, '.htm')}`;
+  writeFileSync(join(here, frame), `<!doctype html>\n<html><body style="margin:0">\n<iframe src="${page}" style="display:block;border:0;width:${w}px;height:900px"></iframe>\n<pre id="out">pending</pre>\n`
+    + `<script>addEventListener('message', e => { const d = e.data || {}; if (typeof d.narrowOut !== 'string') return; document.getElementById('out').textContent = d.narrowOut; if (d.profile) document.documentElement.dataset.profile = d.profile; });</script>\n</body></html>\n`);
+  return frame;
+}
+
 // run loads a page in headless Chrome and answers its DOM once its virtual time is spent. Chrome
 // writes the DOM into a file, not a pipe: it does not wait on a full pipe, so a page's DOM larger than
 // the pipe's 64 KiB came back cut short whenever this process read it late (a loaded machine). Chrome
 // leads its own process group, so a page past CAP is stopped with its helpers by Chrome's own PID
 // (hung), and the last of what Chrome wrote (tail) says where it was.
-function run(bin, page, wide = false) {
+function run(bin, page, size = '1280,900') {
   const profile = mkdtempSync(join(tmpdir(), 'workbench-web-'));
   const dump = join(profile, 'dom.html');
   const fd = openSync(dump, 'w');
   return new Promise(resolve => {
     let tail = '', hung = false, killer = 0, ended = false;
     const child = spawn(bin, ['--headless=new', '--use-mock-keychain', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
-      '--enable-logging=stderr', `--user-data-dir=${profile}`, `--window-size=${wide ? '2560,1300' : '1280,900'}`, '--force-prefers-reduced-motion', '--virtual-time-budget=120000',
+      '--enable-logging=stderr', `--user-data-dir=${profile}`, `--window-size=${size}`, '--force-prefers-reduced-motion', '--virtual-time-budget=120000',
       '--allow-file-access-from-files', '--dump-dom', pathToFileURL(join(here, page)).href], { stdio: ['ignore', fd, 'pipe'], detached: true });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', d => { tail = (tail + d).slice(-32768); });
@@ -134,12 +144,22 @@ if (!bin) {
 }
 let bad = false;
 // A page that loads wide.js runs twice: as it is, then in a 2560 x 1300 window, where its cases
-// hold the pane maximized to "no text cut beside free space" (wide.js).
-const RUNS = PAGES.flatMap(page => (readFileSync(join(here, page), 'utf8').includes('browser/wide.js"') ? [[page, false], [page, true]] : [[page, false]]));
-for (const [file, wide] of RUNS) {
-  const page = wide ? `${file} (2560 maximized)` : file;
-  const load = staged(file);
-  const { dom, status, signal, hung, error, pid, tail } = await run(bin, load, wide).finally(() => { if (load !== file) rmSync(join(here, load), { force: true }); });
+// hold the pane maximized to "no text cut beside free space" (wide.js). One that loads narrow.js
+// runs three times: as it is, then in a 412 x 900 and a 380 x 900 frame (framed: a window that
+// narrow), where its cases hold "no button cut off, no toast squeezed" (narrow.js).
+const RUNS = PAGES.flatMap(page => {
+  const html = readFileSync(join(here, page), 'utf8');
+  const runs = [[page, '']];
+  if (html.includes('browser/wide.js"')) runs.push([page, 'wide']);
+  if (html.includes('browser/narrow.js"')) runs.push([page, '412'], [page, '380']);
+  return runs;
+});
+const SIZES = { '': '1280,900', wide: '2560,1300', 412: '1280,900', 380: '1280,900' };
+for (const [file, mode] of RUNS) {
+  const wide = mode === 'wide', narrow = mode === '412' || mode === '380';
+  const page = wide ? `${file} (2560 maximized)` : narrow ? `${file} (${mode} wide)` : file;
+  const inner = staged(file), load = narrow ? framed(inner, mode) : inner;
+  const { dom, status, signal, hung, error, pid, tail } = await run(bin, load, SIZES[mode]).finally(() => { for (const f of new Set([inner, load])) if (f !== file) rmSync(join(here, f), { force: true }); });
   if (process.env.VT === '1') { const vt = /<html[^>]*\sdata-vt="(\d+)"/.exec(dom); console.log(`vt ${page} ${vt ? vt[1] : 'none'}`); }
   if (hung || error) {
     console.log(`FAIL ${page}: ${hung ? `harness timeout after ${Math.round(CAP / 1000)}s (Chrome ${pid} stopped)` : `Chrome did not start: ${error.message}`}\n${lastLines(tail)}`);
@@ -168,6 +188,7 @@ for (const [file, wide] of RUNS) {
     continue;
   }
   if (wide && !out.cases.length) { console.log(`test-web: ${page} checked nothing: its cases branch on WIDE and call wide.cut`); bad = true; }
+  if (narrow && !out.cases.length) { console.log(`test-web: ${page} checked nothing: its cases branch on NARROW`); bad = true; }
   for (const c of out.cases) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.label}${c.ok ? '' : `: got ${JSON.stringify(c.got)} want ${JSON.stringify(c.want)}`}`);
   if (out.error) console.log(`error: ${out.error}`);
   console.log(`test-web: ${page}: ${out.passed} passed`);

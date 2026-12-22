@@ -798,7 +798,7 @@
     const what = doc.kind === 'qa' ? 'The QA report' : 'The hand-off', said = held ? heldText(t, m, doc, $('.af-report', pane)) : '';
     const newer = !held && !t.pin && t.kept === doc.name && m.newest && m.newest.name !== doc.name ? m.newest : null;
     const show = (act, title) => `<button class="tbtn af-show" data-af="${act}" title="${esc(title)}">Show</button>`;
-    $('.af-src', pane).innerHTML = `<button class="af-menu" data-af="doc" title="Which report to show: the QA reports, newest first, and the hand-off" aria-haspopup="menu">Report <b>${esc(doc.label)}</b><span class="chev-d"></span></button>`
+    $('.af-src', pane).innerHTML = `<button class="af-menu" data-af="doc" title="Which report to show: the QA reports, newest first, and the hand-off" aria-haspopup="menu" aria-expanded="false">Report <b>${esc(doc.label)}</b><span class="chev-d"></span></button>`
       + `<span class="af-file" title="${esc(fullTime(doc.modified))}">${esc(doc.name)}</span>`
       + (said ? `<span class="af-held">${esc(said)}</span>` + show('show-held', said === 'changed on disk' ? `${what} changed on disk since it was drawn: show the new version`
         : `${capital(said)} since it was drawn: draw it again with them`) : '')
@@ -1427,7 +1427,7 @@
       v.addEventListener('play', () => this.lb.motionChanged(this));
       v.addEventListener('pause', () => this.lb.motionChanged(this));
       v.addEventListener('error', () => this.broke(`<div>This video's format does not play in this browser.</div><div>${esc(a.name)} · ${esc(R.sizeText(a.size))}</div>`
-        + '<div class="row"><button class="tbtn" data-lb="copy-path">Copy path</button><button class="tbtn" data-lb="original">Open Original</button></div>'));
+        + '<div class="row"><button class="tbtn" data-lb="copy-path">Copy path</button><button class="tbtn" data-lb="original">Open original</button></div>'));
       this.canvas.append(v);
       this.motion = { kind: 'video', v, speed: 1 };
     }
@@ -1456,7 +1456,7 @@
         ready({ w: cv.width, h: cv.height });
         this.lb.motionChanged(this);
       } catch {
-        if (this.motion === motion) this.broke('<div>This GIF does not decode in this browser.</div><div class="row"><button class="tbtn" data-lb="original">Open Original</button></div>');
+        if (this.motion === motion) this.broke('<div>This GIF does not decode in this browser.</div><div class="row"><button class="tbtn" data-lb="original">Open original</button></div>');
       }
     }
 
@@ -1561,7 +1561,7 @@
     }
 
     failed(a, status = 0) {
-      this.broke(`<div>Cannot show ${esc(a.name)}${status ? ` (${status})` : ''}.</div><div class="row"><button class="tbtn" data-lb="original">Open Original</button></div>`);
+      this.broke(`<div>Cannot show ${esc(a.name)}${status ? ` (${status})` : ''}.</div><div class="row"><button class="tbtn" data-lb="original">Open original</button></div>`);
       if (status === 404 || !status) statusOf(a.url).then(r => { if (r.status === 404) gone(this.lb.t, a.name); });
     }
 
@@ -1951,7 +1951,7 @@
       const tools = this.swipe ? '' : [['pan', 'Pan (V); Space and a drag pan with any tool', ICON.pan], ['box', 'Draw a box to comment on (B)', ICON.box], ['point', 'Drop a point to comment on (P)', ICON.point]].map(([id, tip, icon]) =>
         `<button class="pa-ib hit" data-lb="tool" data-tool="${id}" aria-pressed="${tool === id}" aria-label="${esc(TOOL_NAME[id])}" title="${esc(off && id !== 'pan' ? off : tip)}"${off && id !== 'pan' ? ' disabled' : ''}>${icon}</button>`).join('');
       this.top.innerHTML = `${crumb}<div class="pa-bar">${views}<span class="tp-sp"></span>${tools}<button class="pa-fc af-fitb" data-lb="fit" title="Fit (0); 1 is the actual size"><span class="pct"></span></button>`
-        + `<button class="pa-ib hit" data-lb="more" title="More: zoom, Open Original, Copy Path…" aria-label="More" aria-haspopup="menu">${P.ic('more', 14)}</button></div>`;
+        + `<button class="pa-ib hit" data-lb="more" title="More: zoom, Open original, Copy Path…" aria-label="More" aria-haspopup="menu" aria-expanded="false">${P.ic('more', 14)}</button></div>`;
       this.drawZoom();
       this.fitTools();
       this.refocus(mark);

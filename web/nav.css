@@ -310,8 +310,9 @@ button.wsj-fk:disabled { opacity: .5; cursor: default; }
 .jp-pr { font: 400 var(--fs-sm, 12px) var(--ui-font, Inter, sans-serif); }
 .jp-dm { color: var(--text-dim); }
 .jp-st { flex: none; color: var(--g-99); }
-.jp-st[data-st="A"] { color: var(--chg-add); }
-.jp-st[data-st="D"] { color: var(--chg-del); }
+.jp-st[data-st="A"] { color: var(--chg-add-text); }
+.jp-st[data-st="M"] { color: var(--chg-mod-text); }
+.jp-st[data-st="D"] { color: var(--chg-del-text); }
 .jp-ci[data-ci="ok"] { color: var(--done); }
 .jp-ci[data-ci="no"] { color: var(--fail); }
 .jp-ci[data-ci="run"] { color: var(--work); }

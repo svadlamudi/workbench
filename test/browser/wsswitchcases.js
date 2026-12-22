@@ -93,11 +93,22 @@
         // every grey word in the row and the quick look reads at 4.5:1 or more on what it lies on (L-11)
         const rgb = c => { const n = (c.match(/[\d.]+/g) || []).map(Number); return c.startsWith('color(') ? n.map((v, i) => (i < 3 ? v * 255 : v)) : n; };
         const lum = ([r, g, b]) => [r, g, b].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
-        const bgOf = el => { for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length === 3 || (c.length === 4 && c[3] > 0.9)) return c; } return [0, 0, 0]; };
+        // bgOf is what el's text lies on as drawn: its fills up to the first opaque one, the translucent
+        // ones (the picked tile's) laid over it
+        const bgOf = el => {
+          const layers = [];
+          for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor), a = c.length === 4 ? c[3] : 1; if (a > 0) { layers.push([c[0], c[1], c[2], a]); if (a >= 1) break; } }
+          return layers.reverse().reduce((under, [r, g, b, a]) => [r, g, b].map((v, i) => v * a + under[i] * (1 - a)), [0, 0, 0]);
+        };
         const ratio = el => { const a = lum(rgb(getComputedStyle(el).color)), b = lum(bgOf(el)); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
-        const low = $all('#wsswitch .sw-tt, #wsswitch .wp-lbl, #wsswitch .wp-quiet, #wsswitch .wp-dim, #wsswitch .wp-f svg').filter(el => el.getClientRects().length && ratio(el) < 4.5)
-          .map(el => `${el.className.baseVal != null ? 'svg' : el.className} ${ratio(el).toFixed(2)}`);
-        check('the switcher\'s grey words and file icons read at 4.5:1 or more (L-11)', low, []);
+        // every grey word drawn in the switcher, the picked tile's number and state too, and the file icons
+        const grey = el => { const [r, g, b] = rgb(getComputedStyle(el).color); return Math.abs(r - g) < 2 && Math.abs(g - b) < 2; };
+        const ownText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+        const words = $all('#wsswitch *').filter(el => el.getClientRects().length && ownText(el) && grey(el));
+        const low = [...words, ...$all('#wsswitch .wp-f svg')].filter(el => el.getClientRects().length && ratio(el) < 4.5)
+          .map(el => `${el.className.baseVal != null ? 'svg' : el.className}${el.closest('.sw-t.on') ? ' (picked)' : ''} ${ratio(el).toFixed(2)}`);
+        check('the switcher\'s grey words and file icons read at 4.5:1 or more on what they lie on, the picked tile\'s number and state too (L-11)',
+          [words.some(el => el.closest('.sw-t.on') && el.classList.contains('sw-num')), low], [true, []]);
       }
       altTab({ shiftKey: true });
       check('Shift+Tab steps back', picked(), 'web');

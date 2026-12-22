@@ -57,7 +57,7 @@ func TestProfileRoute(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/profile", nil)
 		req.Host = c.Listen
 		if cookie {
-			req.Header.Set("Cookie", CookieName+"="+s.SessionToken())
+			req.Header.Set("Cookie", s.cookieName()+"="+s.SessionToken())
 		}
 		rec := httptest.NewRecorder()
 		s.Handler(mux).ServeHTTP(rec, req)

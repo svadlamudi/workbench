@@ -749,43 +749,27 @@ func TestTicketsCloseOutNoteGoesWithTheTicket(t *testing.T) {
 	}
 }
 
-// Each command of a close-out times out on its own: a board refresh that took most of the refresh's
-// time leaves the cleanup its full time, and the refresh runs until its close-outs end.
+// Each command of a close-out times out on its own, not on the refresh's deadline: one passing while
+// the cleanup runs leaves it to finish, and the refresh runs until its close-outs end.
 func TestTicketsCloseOutOutlastsTheRefresh(t *testing.T) {
 	t.Parallel()
 	e, _ := jirapkg.NewCloseOutEnv(t)
 	e.Ticket(t, "CO-1", "merged", "Done", "done")
-	e.O.Timeout = 2 * time.Second
-	// the test sets how long each command runs, from the refresh's start, whatever the machine's
-	// speed: the board until 60% of a command's time is gone, the clean until the whole is, and
-	// more. Neither command reaches its own time from its own start; together they pass it.
-	let := testkit.HoldCLI(t, e.Tickets, "board --refresh", "clean CO-1")
-	called := func(c string) func() bool {
-		return func() bool { return slices.Contains(testkit.Joined(testkit.Invocations(t, e.CLILog)), c) }
-	}
-	start := time.Now()
+	pass := DeadlinesWhenTold(e)
+	let := testkit.HoldCLI(t, e.Tickets, "clean CO-1")
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
 	}
-	if !testkit.Eventually(30*time.Second, called("board --refresh")) {
-		t.Fatal("the board refresh never ran")
+	if !testkit.Eventually(30*time.Second, func() bool { return slices.Contains(testkit.Joined(testkit.Invocations(t, e.CLILog)), "clean CO-1") }) {
+		t.Fatalf("clean never ran: %+v", TicketOpsOf(e.Srv).refreshState())
 	}
-	time.Sleep(time.Until(start.Add(e.O.Timeout * 6 / 10)))
-	let("board --refresh")
-	if !testkit.Eventually(30*time.Second, called("clean CO-1")) {
-		t.Fatal("clean never ran")
-	}
+	pass()
 	if st := TicketOpsOf(e.Srv).refreshState(); !st.Running {
-		t.Errorf("the refresh ended before its close-out: %+v", st)
+		t.Errorf("the refresh ended at its deadline, before its close-out: %+v", st)
 	}
-	time.Sleep(time.Until(start.Add(e.O.Timeout + 100*time.Millisecond)))
 	let("clean CO-1")
-	got := ticketEnvWaitRefresh(e, t)
-	if !got.OK || !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
+	if got := ticketEnvWaitRefresh(e, t); !got.OK || !slices.Equal(got.Closed, []string{"CO-1"}) || len(got.Blocked) != 0 {
 		t.Errorf("refresh = %+v", got)
-	}
-	if took := time.Since(start); took < e.O.Timeout {
-		t.Errorf("the refresh took %s, not past its %s deadline", took, e.O.Timeout)
 	}
 }
 
@@ -1208,7 +1192,7 @@ func newSubmitEnv(t *testing.T) *submitEnv {
 // profiled gives the env the example profile's settings: an approval runs /commit, then /draft-pr.
 func (s *submitEnv) profiled(t *testing.T) *submitEnv {
 	t.Helper()
-	configpkg.WithExampleProfile(t, s.Srv.Cfg)
+	terminal.SetConfig(t, s.Srv, func(c *configpkg.Config) { configpkg.WithExampleProfile(t, c) })
 	return s
 }
 
@@ -2149,6 +2133,31 @@ func TestTicketsMessage(t *testing.T) {
 		if rec := testkit.Call(t, s.Mux, "POST", "/api/tickets/message", tc.body); rec.Code != tc.code {
 			t.Errorf("%.40v: %d %s, want %d", tc.body, rec.Code, rec.Body, tc.code)
 		}
+	}
+}
+
+// With fresh, a message to a ticket with no conversation to resume starts one on it (the composer's
+// Start a session and send), where without it the answer is no-session; fresh must be a bool.
+func TestTicketsMessageFresh(t *testing.T) {
+	t.Parallel()
+	s := newSubmitEnv(t).profiled(t)
+	send := func(body map[string]any) (int, map[string]any) {
+		t.Helper()
+		rec := testkit.Call(t, s.Mux, "POST", "/api/tickets/message", body)
+		return rec.Code, testkit.Decode[map[string]any](t, rec)
+	}
+	if code, got := send(map[string]any{"key": "DEMO-8", "text": "Run QA again"}); code != http.StatusConflict || got["error"] != "no-session" {
+		t.Fatalf("without fresh: %d %v", code, got)
+	}
+	if rec := testkit.Call(t, s.Mux, "POST", "/api/tickets/message", map[string]any{"key": "DEMO-8", "text": "Run QA again", "fresh": "maybe"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("fresh not a bool: %d %s", rec.Code, rec.Body)
+	}
+	code, got := send(map[string]any{"key": "DEMO-8", "text": "Run QA again", "fresh": true})
+	if code != http.StatusOK || got["ok"] != true || got["mode"] != tickettool.SubmitStarted || got["name"] != "DEMO-8-1" {
+		t.Fatalf("fresh: %d %v", code, got)
+	}
+	if args := s.claudeArgs(t); len(args) == 0 || args[len(args)-1] != "Run QA again" {
+		t.Errorf("claude ran with %q, want the message as its prompt", args)
 	}
 }
 

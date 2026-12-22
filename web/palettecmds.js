@@ -32,12 +32,12 @@
   });
   // The way to every workspace that Settings picked: the Grid, or the Tree's pane
   register({
-    id: 'ws.grid', title: 'Workspace Map', verb: 'Show', subtitle: 'Every workspace as a card: what it was asked and where it is at', section: 'Places', icon: 'view', keywords: ['workspaces', 'overview', 'cards', 'status', 'grid', 'mission control'],
+    id: 'ws.grid', title: 'Workspace map', verb: 'Show', subtitle: 'Every workspace as a card: what it was asked and where it is at', section: 'Places', icon: 'view', keywords: ['workspaces', 'overview', 'cards', 'status', 'grid', 'mission control'],
     when: () => has(CB.ws, 'nav') && CB.ws.nav() === 'grid' && has(CB.overview, 'show'),
     run: () => CB.overview.show(),
   });
   register({
-    id: 'ws.tree', title: 'Workspace Tree', verb: 'Show', subtitle: 'The workspaces in their groups, in the side pane', section: 'Places', icon: 'folder', keywords: ['workspaces', 'groups', 'hierarchy', 'sidebar', 'pane'],
+    id: 'ws.tree', title: 'Workspace tree', verb: 'Show', subtitle: 'The workspaces in their groups, in the side pane', section: 'Places', icon: 'folder', keywords: ['workspaces', 'groups', 'hierarchy', 'sidebar', 'pane'],
     when: () => has(CB.ws, 'nav') && CB.ws.nav() === 'tree' && has(CB.wsTree, 'toggle'),
     here: () => has(CB.wsTree, 'folded') && !CB.wsTree.folded(),
     run: () => { if (CB.wsTree.folded()) CB.wsTree.toggle(); },
@@ -88,19 +88,19 @@
   // Add Slack PRs… while the profile has it. None goes to the board: each acts or opens its dialog over
   // whatever shows, and away from the board its toast offers Show on Board
   register({
-    id: 'reviewboard.refresh', title: 'Refresh the Review Board', subtitle: 'Fetch the pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review', 'reviews'],
+    id: 'reviewboard.refresh', title: 'Refresh the Review board', subtitle: 'Fetch the pull requests to review from GitHub again', icon: 'refresh', keywords: ['pull requests', 'github', 'review', 'reviews'],
     when: () => has(CB.reviewBoard, 'refresh') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
     origins: ['board'],
     run: () => CB.reviewBoard.refresh({ say: true }),
   });
   register({
-    id: 'reviewboard.add', title: 'Add PRs to the Review Board…', subtitle: 'Start a card from a message announcing PRs, as the PR announcement (pr_announce) copies one, and its review', icon: 'pr', keywords: ['pull requests', 'github', 'review', 'slack', 'paste'],
+    id: 'reviewboard.add', title: 'Add PRs to the Review board…', subtitle: 'Start a card from a message announcing PRs, as the PR announcement (pr_announce) copies one, and its review', icon: 'pr', keywords: ['pull requests', 'github', 'review', 'slack', 'paste'],
     when: () => has(CB.reviewBoard, 'addPRs') && has(CB.dash, 'setBoardMode') && !!(typeof wbprofile !== 'undefined' && wbprofile.feature('github')),
     origins: ['board'],
     run: () => CB.reviewBoard.addPRs(),
   });
   register({
-    id: 'reviewboard.addslack', title: 'Add Slack PRs to the Review Board…', subtitle: 'Start a card from a Slack message announcing PRs, by its link, and its review; the message gets a reaction', icon: 'pr',
+    id: 'reviewboard.addslack', title: 'Add Slack PRs to the Review board…', subtitle: 'Start a card from a Slack message announcing PRs, by its link, and its review; the message gets a reaction', icon: 'pr',
     keywords: ['pull requests', 'github', 'review', 'slack', 'link', 'message'],
     when: () => has(CB.reviewBoard, 'addFromSlack') && has(CB.reviewBoard, 'slackOn') && CB.reviewBoard.slackOn() && has(CB.dash, 'setBoardMode'),
     origins: ['board'],
@@ -129,7 +129,7 @@
   // the Changes view's Comments chip: the changed files with comments alone, or every file again
   const commentsOn = () => has(CB.commentsFilter, 'on') && CB.commentsFilter.on();
   register({
-    id: 'changes.comments', title: () => (commentsOn() ? 'Show Every Changed File' : 'Show Only Files with Comments'),
+    id: 'changes.comments', title: () => (commentsOn() ? 'Show every changed file' : 'Show only files with comments'),
     subtitle: () => (commentsOn() ? 'Changes view: the Comments chip off' : 'Changes view: the files with open comments, each opening at its first'),
     icon: 'changes', keywords: ['comments', 'filter', 'chip', 'review', 'diff', 'threads', 'all files'],
     when: ctx => has(CB.commentsFilter, 'toggle') && beside(ctx) && CB.commentsFilter.offered(), origins: ['editor'],
@@ -174,10 +174,10 @@
       run: () => showTool(tab),
     });
   }
-  // Split Off Stack… splits the stack's group shown into a workspace and ticket of its own (stacks.js's
+  // Split off stack… splits the stack's group shown into a workspace and ticket of its own (stacks.js's
   // dialog, which asks where it goes)
   register({
-    id: 'stack.split', title: 'Split Off Stack…', subtitle: () => `Move ${CB.stacks.group()} into a workspace and ticket of its own`, icon: 'stack', effect: 'dialog', keywords: ['stack', 'group', 'split', 'ticket'],
+    id: 'stack.split', title: 'Split off stack…', subtitle: () => `Move ${CB.stacks.group()} into a workspace and ticket of its own`, icon: 'stack', effect: 'dialog', keywords: ['stack', 'group', 'split', 'ticket'],
     when: ctx => has(CB.stacks, 'split') && beside(ctx) && CB.stacks.offered() && !!CB.stacks.group(),
     run: () => CB.stacks.split(),
   });
@@ -204,13 +204,13 @@
   const paneName = slot => { const p = CB.panes.get(CB.panes.active(slot)); return p ? p.title : ''; };
   const slotMaxed = () => (CB.panes ? !!paneSlot() && CB.panes.maximized(paneSlot()) : CB.rp.maximized());
   register({
-    id: 'panel.maximize', title: () => (slotMaxed() ? 'Restore Pane' : 'Maximize Pane'),
+    id: 'panel.maximize', title: () => (slotMaxed() ? 'Restore pane' : 'Maximize pane'),
     subtitle: () => `${CB.panes && paneSlot() ? paneName(paneSlot()) + ': ' : ''}as ⤢ or a double click on its header`, icon: 'panel', keywords: ['zoom', 'full', 'tool window', 'expand', 'stage'],
     when: () => (CB.panes ? !!paneSlot() : has(CB.rp, 'visible') && CB.rp.visible()),
     run: () => (CB.panes ? CB.panes.maximize(paneSlot(), !CB.panes.maximized(paneSlot())) : CB.rp.maximize(!CB.rp.maximized())),
   });
   register({
-    id: 'panel.hide', title: 'Minimize Pane', subtitle: () => (CB.panes && paneSlot() ? `${paneName(paneSlot())}: fold it to its strip icon` : 'Fold it to its strip icon'), icon: 'panel', keywords: ['close', 'hide', 'tool window', 'fold'],
+    id: 'panel.hide', title: 'Minimize pane', subtitle: () => (CB.panes && paneSlot() ? `${paneName(paneSlot())}: fold it to its strip icon` : 'Fold it to its strip icon'), icon: 'panel', keywords: ['close', 'hide', 'tool window', 'fold'],
     when: () => (CB.panes ? !!paneSlot() : has(CB.rp, 'visible') && CB.rp.visible()),
     run: () => { if (CB.panes) CB.panes.minimize(paneSlot()); else CB.rp.hide(); if (typeof focusMain === 'function') focusMain(); },
   });
@@ -283,7 +283,7 @@
     run: () => CB.settings.open(),
   });
   register({
-    id: 'ws.nav', title: 'Workspace Navigation', subtitle: () => (has(CB.ws, 'nav') ? navName(CB.ws.nav()) : ''), icon: 'view', keywords: ['tabs', 'tree', 'grid', 'map', 'one tree', 'workspaces', 'sidebar', 'layout'],
+    id: 'ws.nav', title: 'Workspace navigation', subtitle: () => (has(CB.ws, 'nav') ? navName(CB.ws.nav()) : ''), icon: 'view', keywords: ['tabs', 'tree', 'grid', 'map', 'one tree', 'workspaces', 'sidebar', 'layout'],
     when: () => has(CB.ws, 'setNav'),
     choices: () => navChoices().map(c => ({ id: 'ws.nav:' + c.id, kind: 'action', title: c.name, subtitle: c.text, checked: CB.ws.nav() === c.id, run: () => CB.ws.setNav(c.id) })),
   });

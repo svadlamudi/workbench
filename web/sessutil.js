@@ -46,7 +46,7 @@ const sessutil = (() => {
 
   const display = s => {
     if (s.state !== 'idle' || kindOf(s) !== 'claude' || s.detail === 'interrupted') return str(s.state);
-    return s.detail === 'background shell' ? 'working' : 'turn';
+    return /^background[ :]/.test(String(s.detail || '')) ? 'working' : 'turn'; // a turn that left background work (dashutil.displayState)
   };
 
   // stateOf is one session's state. ctx: {asks (the open asks that are its own), activity, quiet (the

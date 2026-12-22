@@ -20,15 +20,20 @@ var breakupHunkArgs = []string{"diff", "--no-renames", "--no-color", "--no-ext-d
 
 // breakupHunk is one change of a file, as breakupHunkArgs finds it: N its place in the file from 1;
 // ID "h" and 10 hex of SHA-256 over the path, the old range and the removed and added lines, which
-// stays while other parts of the file change; Old and New the ranges (start, count); Head the
-// function or line git names it by; Body its lines.
+// stays while other parts of the file change; Old and New the ranges (start, count; a count of 0 is
+// the line before, as git writes them); Head the function or line git names it by; Lines how many
+// lines it can be cut into, a change that only adds or only removes two or more (0: it moves whole);
+// Body its lines as the diff has them.
 type breakupHunk struct {
-	ID       string
-	N        int
-	Old, New [2]int
-	Add, Del int
-	Head     string
-	Body     string
+	ID    string `json:"id"`
+	N     int    `json:"n"`
+	Old   [2]int `json:"old"`
+	New   [2]int `json:"new"`
+	Add   int    `json:"add"`
+	Del   int    `json:"del"`
+	Head  string `json:"head"`
+	Lines int    `json:"lines,omitempty"`
+	Body  string `json:"-"`
 }
 
 // breakupFileDiff is one file's diff: its header lines (diff --git to the first hunk) and its hunks.
@@ -84,6 +89,9 @@ func breakupParseFile(path, chunk string) breakupFileDiff {
 		}
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d,%d\x00%s\x00%s", path, h.Old[0], h.Old[1], del.String(), add.String())))
 		h.ID = "h" + hex.EncodeToString(sum[:])[:10]
+		if h.Add == 0 && h.Del >= 2 || h.Del == 0 && h.Add >= 2 {
+			h.Lines = h.Add + h.Del
+		}
 		fd.Hunks = append(fd.Hunks, *h)
 		body.Reset()
 	}
@@ -117,6 +125,7 @@ func breakupParseFile(path, chunk string) breakupFileDiff {
 }
 
 // line is the hunk's header as Claude reads it: its number, its ranges and what git names it by.
+// numbered adds its lines' counts and whether it can be cut.
 func (h breakupHunk) line() string {
 	r := func(sign string, x [2]int) string {
 		if x[1] == 1 {
@@ -127,12 +136,45 @@ func (h breakupHunk) line() string {
 	return strings.TrimRight(fmt.Sprintf("#%d @@ %s %s @@ %s", h.N, r("-", h.Old), r("+", h.New), h.Head), " ")
 }
 
-// numbered is the file's whole patch with each hunk's header numbered as line shows it.
+// counted is the hunk's header with its lines added and removed and, when it can be cut, so.
+func (h breakupHunk) counted() string {
+	var b strings.Builder
+	b.WriteString(h.line())
+	if h.Add > 0 {
+		fmt.Fprintf(&b, " +%d", h.Add)
+	}
+	if h.Del > 0 {
+		fmt.Fprintf(&b, " -%d", h.Del)
+	}
+	if h.Lines > 0 {
+		b.WriteString(" · can be cut")
+	}
+	return b.String()
+}
+
+// numbered is the file's whole patch with each hunk's header numbered as line shows it, and the lines
+// of a hunk that can be cut numbered from 1, the numbers a cut names.
 func (fd breakupFileDiff) numbered() string {
 	var b strings.Builder
 	b.WriteString(fd.Header)
 	for _, h := range fd.Hunks {
-		b.WriteString(h.line() + "\n" + h.Body)
+		if h.Lines == 0 {
+			b.WriteString(h.line() + "\n" + h.Body)
+			continue
+		}
+		b.WriteString(h.line() + " can be cut\n")
+		n := 0
+		for _, l := range strings.SplitAfter(h.Body, "\n") {
+			if l == "" {
+				continue
+			}
+			if strings.HasPrefix(l, "+") || strings.HasPrefix(l, "-") {
+				n++
+				fmt.Fprintf(&b, "%4d %s", n, l)
+			} else {
+				b.WriteString("     " + l)
+			}
+		}
 	}
 	return b.String()
 }

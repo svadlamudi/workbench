@@ -12,7 +12,7 @@ const apputil = (() => {
   // appKey is the action app.js's window key handler runs for a keydown outside terminals and the
   // dashboard (CB.chords and double Shift had their turn), '' for a key it leaves alone. scope is
   // CB.editor.keyScope of the target: in an editor ('edit') only the keys that open the palette on a
-  // scope are the app's (Go to File and Recent Files: 'files' and 'recent'; Go to Symbol: 'symbols'),
+  // scope are the app's (Go to file and Recent Files: 'files' and 'recent'; Go to symbol: 'symbols'),
   // Monaco and the editor actions take the rest; in the text of a read-only editor ('read') the
   // single-letter review keys work as well, as nothing types there. input: the target is a field
   // that types; modal: a dialog is open; tour: a walkthrough shows; preview: the focus is in a
@@ -377,8 +377,11 @@ const apputil = (() => {
   // editor EDITOR_MIN px, the width its toolbars, a diff and the bottom slot's tabs read at:
   // fitWidths shrinks what is over, first the slot not named by keep (the one being dragged or
   // opened keeps its width while the other can give). Only a window too narrow for both minimums
-  // takes the editor under it. room is the width the two slots and the editor share; a hidden slot
-  // is 0 wide. The widths asked are kept by the caller, so a wider window gives them back.
+  // takes the editor under it, and one too narrow for both minimums side by side (a phone's, a
+  // 412px window) folds the slot not kept (fold: 'left' or 'right', 0 wide; the caller hides it
+  // while it is folded), the one kept taking at most the room, under its minimum if it must: nothing
+  // passes the window. room is the width the two slots and the editor share; a hidden slot is 0
+  // wide. The widths asked are kept by the caller, so a wider window gives them back.
   const SIDE_MIN = 160, RIGHT_MIN = 280, EDITOR_MIN = 480, EDITOR_ROWS = 160, BOTTOM_MIN = 80;
   // Each slot gives down to the width its panes still read well at (SIDE_EASY) before either goes
   // to its minimum.
@@ -395,6 +398,11 @@ const apputil = (() => {
         w[slot] -= cut;
         over -= cut;
       }
+    }
+    if (w.left + w.right > room) {
+      const [give, hold] = order;
+      if (w[give] && w[hold]) { w[give] = 0; w.fold = give; }
+      for (const slot of ['left', 'right']) if (w[slot]) w[slot] = Math.max(0, Math.min(w[slot], Math.floor(room)));
     }
     return w;
   }

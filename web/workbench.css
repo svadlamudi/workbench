@@ -72,12 +72,12 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
 .mi .ws-mi-gone { text-decoration: line-through; color: var(--text-dim); }
 
 /* The editor area of a workspace without a project (yet): why, and what can be done */
-.ws-wait { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--text-dim); text-align: center; }
+.ws-wait { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px min(24px, 6%); background: var(--bg); color: var(--text-dim); text-align: center; }
 .ws-wait code, .tree-msg code { font: var(--fs-md, 12.5px) var(--code-font); color: var(--text); }
-.ws-wait-msg { display: grid; justify-items: center; gap: 8px; max-width: 600px; line-height: 1.5; }
+.ws-wait-msg { display: grid; justify-items: center; gap: 8px; min-width: 0; max-width: min(600px, 100%); line-height: 1.5; overflow-wrap: anywhere; }
 .ws-wait-msg b, .tree-msg b { color: var(--text); font-weight: 600; }
 .ws-wait-sub { color: var(--text-dimmer); font-size: var(--fs-md, 12.5px); }
-.ws-wait-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.ws-wait-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; max-width: 100%; }
 .ws-wait-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--you); vertical-align: 1px; }
 
 /* ---------- tool strip ---------- */
@@ -142,7 +142,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
    does. The body scrolls between the header and the footer, which stay in view; a force-push is
    marked in the warning colour. */
 .pm-dialog .btn:disabled { opacity: .5; cursor: default; }
-.pm-repos { color: var(--text-dim); font-size: var(--fs-md, 12.5px); }
+.pm-repos { position: relative; color: var(--text-dim); font-size: var(--fs-md, 12.5px); }
 .pm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .pm-row { display: grid; gap: 5px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; }
 .pm-row.pm-refused { border-color: var(--fail); }
@@ -156,8 +156,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; }
 .pm-dialog .form .pm-seg label:hover { color: var(--text); }
 .pm-dialog .form .pm-seg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
 .pm-dialog .form .pm-seg label:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--focus); }
-.pm-dialog .form .pm-seg label:has(input:disabled) { cursor: default; }
-.pm-dialog .form .pm-seg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
+.pm-dialog .form .pm-seg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; pointer-events: none; }
 .pm-dialog .form .pm-push { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: var(--fs-md, 12.5px); cursor: pointer; }
 .pm-dialog .form .pm-push:has(input:disabled) { color: var(--text-dimmer); cursor: default; }
 .pm-dialog .form .pm-push input { flex: none; width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); }

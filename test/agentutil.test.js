@@ -341,6 +341,8 @@ test('offers each agent its own efforts, its default aside', () => {
   assert.deepStrictEqual([a.agentOf('codex'), a.agentOf('Codex'), a.agentOf(undefined)], ['codex', 'claude', 'claude']);
   assert.deepStrictEqual([a.agentLabel('codex'), a.agentLabel('claude'), a.agentLabel('')], ['Codex', 'Claude', 'Claude']);
   assert.deepStrictEqual([a.effortOf('codex', 'ultra'), a.effortOf('claude', 'ultra'), a.effortOf('claude', 'max'), a.effortOf('codex', 'minimal')], ['ultra', '', 'max', '']);
+  // Z7-14: an effort's name in a menu, sentence case as New ticket session's Effort row; '' is Default
+  assert.deepStrictEqual(['', ...a.effortsOf('codex')].map(a.effortLabel), ['Default', 'Low', 'Medium', 'High', 'X-high', 'Max', 'Ultra']);
 });
 
 test('chips: the board\'s, and a workspace\'s by what it has', () => {
@@ -1206,6 +1208,10 @@ test('a turn that ended short: stopped is quiet, a failure one sentence with the
   assert.deepStrictEqual(U.turnError('{"type":"error","error":{"type":"weird"}}'), { quiet: false, text: 'The answer failed.', details: '{"type":"error","error":{"type":"weird"}}' });
   assert.deepStrictEqual(U.turnError('The agent is not installed'), { quiet: false, text: 'The agent is not installed', details: '' });
   assert.deepStrictEqual(U.turnError(''), { quiet: false, text: '', details: '' });
+  // CX-02: the server's words start in lower case, as Go's errors do; the chat's line is a sentence
+  assert.deepStrictEqual(U.turnError('claude ended without an answer'), { quiet: false, text: 'Claude ended without an answer', details: '' });
+  assert.deepStrictEqual(U.turnError('codex ended without an answer (exit status 2): error: unexpected argument'),
+    { quiet: false, text: 'Codex ended without an answer (exit status 2): error: unexpected argument', details: '' });
 });
 
 test('a relative link without a line opens the file at line 1; web links, anchors and climbing paths are not files', () => {

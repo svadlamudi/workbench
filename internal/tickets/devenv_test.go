@@ -54,8 +54,10 @@ func init() { devEnvNudges = false }
 // its lock's commands (standInLockTicket); the tests run its dispatcher themselves.
 func devEnvOn(t *testing.T, e *review.ReviewEnv) {
 	t.Helper()
-	configpkg.WithExampleProfile(t, e.Srv.Cfg)
-	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.TicketCLI = filepath.Join(e.Root, "bin", "tix") })
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) {
+		configpkg.WithExampleProfile(t, c)
+		c.TicketCLI = filepath.Join(e.Root, "bin", "tix")
+	})
 	textx.WriteScript(t, e.Srv.Cfg.TicketCLI, standInLockTicket, "@LOG@", e.CLILog)
 	TicketOpsOf(e.Srv).devEnv.StopDispatch()
 }
@@ -855,13 +857,49 @@ func TestDevEnvRevokeOfAHolderWhoseSessionIsGone(t *testing.T) {
 	}
 }
 
+// The dispatcher reads the config as the Settings page writes it, under the server's lock, so that
+// a save while it runs is no data race: go test -race fails this without the lock.
+func TestDevEnvDispatchReadsTheConfigUnderTheLock(t *testing.T) { // not parallel: NewReviewEnv sets a package variable
+	e := review.NewReviewEnv(t)
+	q := &devEnvOps{o: TicketOpsOf(e.Srv).devEnv.o, nudges: true} // nudging: it reads the config each time
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			q.dispatchOnce(t.Context())
+		}
+	}()
+	for range 20 {
+		terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.DevEnv = &configpkg.DevEnvConfig{} }) // no dev env: each look ends there
+	}
+	<-done
+}
+
+// Without a dev env the dispatcher looks at nothing else: not its notices, nor the clock a test moves
+// after the routes start (go test -race fails this when it does).
+func TestDevEnvDispatchWithoutADevEnvReadsNoClock(t *testing.T) { // not parallel: NewReviewEnv sets a package variable
+	e := review.NewReviewEnv(t)
+	q := &devEnvOps{o: TicketOpsOf(e.Srv).devEnv.o} // not nudging: it reads its notices' times only with a dev env
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			q.dispatchOnce(t.Context())
+		}
+	}()
+	for range 20 {
+		e.Clock()
+	}
+	<-done
+}
+
 // Without a dev env the routes answer 503 naming the setting, and run nothing: dev_env.name, or
 // ticket_cli without a ticket tool to take its lock with. The dispatcher reads and passes on nothing,
 // a lock run out with a ticket waiting for it left as it is.
 func TestDevEnvRoutesWithoutADevEnv(t *testing.T) {
 	e := review.NewReviewEnv(t)
 	devEnvOn(t, e)
-	e.Srv.Cfg.DevEnv = &configpkg.DevEnvConfig{}
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.DevEnv = &configpkg.DevEnvConfig{} })
 	routes := map[string]map[string]any{"/api/devenv/revoke": {"key": "DEMO-7"}, "/api/devenv/queue/move": {"key": "DEMO-8", "pos": 1},
 		"/api/devenv/queue/remove": {"key": "DEMO-8"}, "/api/devenv/queue/park": {"key": "DEMO-8"}, "/api/devenv/queue/resume": {"key": "DEMO-8"}}
 	for path, body := range routes {

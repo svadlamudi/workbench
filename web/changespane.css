@@ -59,6 +59,9 @@
 /* maximized, the band's Reviewed bar says the files reviewed: the head does not say it again (Z6-15) */
 .cvp[data-tier="wide"] .tp-head > .cv-rev { display: none; }
 .cvp[data-tier="narrow"] .cvp-row { flex-wrap: nowrap; }
+/* a pane under 14em (a narrow window's sidebar) cannot hold the tabs and the bar on one line, even
+   folded: the bar goes under the tabs rather than cut them */
+@container pane (max-width: 14em) { .cvp[data-tier="narrow"] .cvp-row { flex-wrap: wrap; } }
 .cvp[data-tier="narrow"] .cvp-row > .cvp-tabs { flex: 0 1 auto; }
 .cvp[data-tier="narrow"] .cvp-row > .cvp-bar { flex: 1 1000 auto; min-width: min-content; }
 .cvp[data-tier="narrow"] .cvp-bar > .pa-fc.pa-fcm { flex: 0 100 auto; display: inline-grid; grid-template-columns: max-content minmax(0, auto) max-content; min-width: 28px; white-space: nowrap; } /* its funnel, then its words a column that gives way, then its caret: the bar's least width is the funnel and caret (Z7-25) */
@@ -115,6 +118,10 @@
 .cvp-folded { margin-left: auto; }
 .cvp-dr + .cvp-folded { margin-left: 0; }
 .cvp-l { flex: none; width: 9px; color: var(--g-8e); font: 500 var(--fs-2xs, 11px) var(--code-font); text-align: center; }
+/* the status letter wears the tree's colour for its kind (--chg-*-text), as Break up and ⌘J's preview do */
+[data-letter="A"] .cvp-l { color: var(--chg-add-text); }
+[data-letter="M"] .cvp-l { color: var(--chg-mod-text); }
+[data-letter="D"] .cvp-l { color: var(--chg-del-text); }
 .cvp-file .tp-tx { color: var(--g-d6); }
 /* a long name is cut in its middle (changes.js fitNames): the "…" on the head's last letter, the
    end that tells it from the next whole and starting on a word; the part left out stays in the text */

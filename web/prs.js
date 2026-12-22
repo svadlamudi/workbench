@@ -71,7 +71,7 @@
     if (!spaces.has(path)) {
       spaces.set(path, { path, info: null, infoErr: '', infoAt: 0, infoAsk: null, findAsk: null, foundAt: 0, findErr: '', details: new Map(), detailsBusy: false, feedback: null, feedbackErr: '', feedbackBusy: false, readingPR: new Set(),
         readying: new Set(), readyErr: new Map(), picked: new Set(), cur: '', replying: new Map(), threadBusy: new Set(),
-        tab: '', openPR: '', openItem: '', openCheck: '', fbFilter: '', fbPR: '', goneOpen: false, botsOpen: {}, noting: null, readAt: 0 });
+        tab: '', openPR: '', openItem: '', openCheck: '', fbFilter: '', fbPR: '', goneOpen: false, botsOpen: {}, readAt: 0 });
     }
     return spaces.get(path);
   }
@@ -565,7 +565,7 @@
     // the end is who and the chips, cut first where the row is short, then the date, kept whole
     const ev = `<span class="pp-evl">${drafted ? '<span class="pp-d pp-drafted" title="A draft in Comments, for the next round">draft</span> · ' : ''}${chips ? chips + ' · ' : ''}<span title="${esc(it.author || 'ghost')}">${esc(it.author || 'ghost')}</span> ·&nbsp;</span><span class="pp-evd" title="${esc(P.whenTip(it.at))}">${esc(P.when(it.at))}</span>`;
     return P.row({ id: it.id, st: U.fbGlyph(it), text: U.excerpt(it.body), ev, open, detail: open ? fbDetailHTML(sp, g, it, drafted) : '', cls: `pa-cr pp-fb-row${it.id === sp.cur ? ' sel' : ''}`, data: { url: g.url } })
-      .replace('</button>', `</button><button class="pa-ib pa-more hit" data-pa="more" tabindex="-1" aria-haspopup="menu" title="More (or right-click)" aria-label="More">${P.ic('more', 14)}</button>`);
+      .replace('</button>', `</button><button class="pa-ib pa-more hit" data-pa="more" tabindex="-1" aria-haspopup="menu" aria-expanded="false" title="More (or right-click)" aria-label="More">${P.ic('more', 14)}</button>`);
   }
 
   function fbDetailHTML(sp, g, it, drafted) {
@@ -576,17 +576,15 @@
     const replies = list(it.replies).map((r, i) => `<div class="pp-rp"><div class="pp-rp-who"><b>${esc(r.author + (r.bot ? ' (bot)' : '') + (r.mine ? ' (you)' : ''))}</b><span class="pa-q" title="${esc(P.whenTip(r.at))}">${esc(P.when(r.at))}</span></div><div class="pp-md" data-md="${esc(it.id)}" data-reply="${i}"></div></div>`).join('');
     const box = sp.replying.has(it.id) ? replyHTML(sp, it) : reply ? `<button class="pp-rbox" data-pp="thread" data-act="${esc(reply.c)}" data-id="${esc(it.id)}" title="${esc(reply.title)}"${busy ? ' disabled' : ''}><span>Reply on GitHub…</span>${P.kbd('R')}</button>` : '';
     // Space includes a thread in the next round or leaves it out again, as on a draft in Comments; S
-    // is Send to agent…, which opens the note box: the thread goes now, with the user's own note
+    // is Send to agent…, which opens the agent's composer: the thread goes now, with the user's own note
     const round = U.isOpen(it) && (inFile || drafted)
       ? P.btn(drafted ? 'Leave out' : 'Include in round', { key: 'Space', data: { pp: 'toagent', id: it.id }, tip: drafted ? 'Take its draft out of the next round' : 'Leave it in Comments as a draft for the next round, which the header sends' }) : '';
-    const noting = sp.noting && sp.noting.id === it.id;
-    const send = !U.isOpen(it) ? '' : round + (noting ? '' : P.btn('Send to agent…', { key: 'S', data: { pp: 'note', id: it.id }, tip: 'Hand it to the ticket\'s agent now, with a note of yours if you like (your answer, or what to do about it)' }));
-    const note = noting ? noteHTML(sp, it) : '';
+    const send = !U.isOpen(it) ? '' : round + (P.btn('Send to agent…', { key: 'S', data: { pp: 'note', id: it.id }, tip: 'Hand it to the ticket\'s agent now, with a note of yours if you like (your answer, or what to do about it)' }));
     // the thread's mark, stated once, as the control that changes it
     const mark = it.url && U.isOpen(it) && !it.mine ? U.triageOf(it, { [it.url]: store.get(triageKey(it.url), '') }) : '';
     const tri = mark ? `<select class="pp-tri" data-pp-tri="${esc(it.id)}" aria-label="What this comment needs" title="What this comment needs: yours to change">${Object.entries(U.TRIAGE).map(([k, v]) => `<option value="${k}"${k === mark ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select>` : '';
     const settleBtn = settle ? P.btn(settle.label, { key: 'X', data: { pp: 'thread', act: settle.c, id: it.id }, tip: settle.title, disabled: busy }) : '';
-    return `${place}${code}<div class="pp-md" data-md="${esc(it.id)}"></div>${replies}${box}${note}<div class="tp-btns">${busy ? SPIN : ''}${send}${settleBtn}${tri}</div>`;
+    return `${place}${code}<div class="pp-md" data-md="${esc(it.id)}"></div>${replies}${box}<div class="tp-btns">${busy ? SPIN : ''}${send}${settleBtn}${tri}</div>`;
   }
 
   // notedHTML says a thread went to the agent with a note of the user's, and when.
@@ -595,54 +593,35 @@
     return at ? ` · <span class="pp-noted" title="${esc(P.whenTip(at))}">${esc(U.notedLine(P.when(at)))}</span>` : '';
   }
 
-  // noteHTML is Send to agent…'s box, open under a thread: an optional note for the agent, ⌘↵ sends,
-  // Esc cancels. With a note the thread and the note are typed to the ticket's session now; without
-  // one the thread goes as a review round of its own (which asks first).
-  function noteHTML(sp, it) {
-    const st = sp.noting, tool = U.toolOf(sp.info);
-    return `<div class="pp-reply pp-note" data-id="${esc(it.id)}"><textarea rows="2" spellcheck="true" aria-label="A note for the agent" placeholder="A note for the agent: your answer, or what to do (optional)"${st.busy ? ' disabled' : ''}>${esc(st.text)}</textarea>`
-      + `<div class="pp-reply-btns"><span class="pa-q">${esc(tool.key ? `to ${tool.key}'s agent` : '')} · ${P.kbd('⌘↵')} sends · ${P.kbd('Esc')}</span><span class="pa-sp"></span>${P.btn('Cancel', { quiet: true, data: { pp: 'notecancel', id: it.id } })}`
-      + `${P.btn(st.busy ? 'Sending…' : 'Send to agent', { data: { pp: 'notesend', id: it.id }, disabled: !!st.busy })}</div></div>`;
-  }
+  // startNote is Send to agent… of a thread (id): the agent's one composer (CB.wsHeader.message),
+  // where a note of the user's is optional (Z6-13); sendNote sends what it holds.
   function startNote(sp, id) {
-    const it = itemOf(sp, id);
+    const it = itemOf(sp, id), tool = U.toolOf(sp.info);
     if (!it || !U.isOpen(it)) return;
-    if (!U.toolOf(sp.info).ticket) { toast("Send to agent goes to a ticket's Claude session: this workspace is no ticket's", 4000); return; }
-    sp.noting = { id, text: sp.noting && sp.noting.id === id ? sp.noting.text : '', busy: false };
+    if (!tool.ticket) { toast("Send to agent goes to a ticket's Claude session: this workspace is no ticket's", 4000); return; }
     sp.openItem = id;
-    render();
-    const ta = pane.querySelector(`.pp-note[data-id="${CSS.escape(id)}"] textarea`);
-    if (ta) ta.focus({ preventScroll: true });
-  }
-  function endNote(sp) {
-    const id = sp.noting && sp.noting.id;
-    sp.noting = null;
-    render();
-    const row = id && pane.querySelector(`.pp-fb-row[data-id="${CSS.escape(id)}"] [data-pa="row"]`);
-    if (row) row.focus({ preventScroll: true });
+    const words = { to: `Send ${it.author ? it.author + "'s" : 'this'} thread to ${tool.key}'s agent`, placeholder: 'A note for the agent: your answer, or what to do (optional)',
+      consequence: 'goes now with your note; with none, as a round of its own, which asks first', send: 'Send to agent' };
+    if (!CB.wsHeader || !CB.wsHeader.message || !CB.wsHeader.message(sp.path, '', { words, empty: true, send: (text, { start }) => sendNote(sp, id, text, start) })) toast(`Send to agent needs ${tool.key}'s workspace open here`, 4000);
   }
   const notedKey = sp => `prs.noted.${sp.path}`;
-  // sendNote sends the thread of the open note box: with a note, typed to the session (prsutil.agentNote);
-  // without one, as a round of its own (sendOne).
-  async function sendNote(sp) {
-    const st = sp.noting, it = st && itemOf(sp, st.id);
-    if (!it || st.busy) return;
-    if (U.noteSend(st.text) === 'round') { sp.noting = null; render(); sendOne(sp, it); return; }
-    st.busy = true;
-    render();
+  // sendNote sends thread id with the user's note (text): typed to the session (prsutil.agentNote),
+  // starting one where none runs (start); with no note, as a round of its own (sendOne). True once
+  // it went, or the round's own dialog took it.
+  async function sendNote(sp, id, text, start = false) {
+    const it = itemOf(sp, id);
+    if (!it) return false;
+    if (U.noteSend(text) === 'round') { sendOne(sp, it); return true; }
     // the ledger first: the thread goes as a round of its own, so Rounds lists it as sent; then the
     // note is typed to the session. A send the ledger refused types nothing.
     const pr = prOfItem(sp, it.id), key = U.toolOf(sp.info).key;
     const r = CB.reviews && pr ? await CB.reviews.sendPRFeedback(sp.path, [it.id], [pr.url]) : { status: 0, error: 'Sending needs the review routes, which are off here' };
     const o = U.sendOutcome(r.json, r.status, { key, error: r.error });
-    let ok = !!o.ok;
-    if (!ok) toast(o.text, 6000);
-    else {
-      ok = await message(key, U.agentNote({ ...it, ref: U.refOf(pr) }, st.text));
-      store.set(notedKey(sp), U.noted(store.get(notedKey(sp), {}), it.id, Date.now()));
-    }
-    if (sp.noting === st) { if (ok) sp.noting = null; else st.busy = false; }
+    if (!o.ok) { toast(o.text, 6000); return false; }
+    const ok = await message(key, U.agentNote({ ...it, ref: U.refOf(pr) }, text), { fresh: start });
+    if (ok) store.set(notedKey(sp), U.noted(store.get(notedKey(sp), {}), it.id, Date.now()));
     if (shown() && sp.path === wsPath()) render();
+    return ok;
   }
 
   // fillBodies renders the Markdown of the comments shown whole into their rows.
@@ -893,7 +872,7 @@
   // confirmSend asks before Send to agent sends the workspace's feedback: how many comments go, on
   // which PRs and to which session (the ticket's, read again first), and those that went before;
   // then it sends them and says how it went, with Send Now for a round queued, Copy Prompt for one to
-  // paste and Show Terminal once it went, as Submit Review… does.
+  // paste and Show terminal once it went, as Submit Review… does.
   async function confirmSend(sp) {
     const info = await loadInfo(sp, true), tool = U.toolOf(info), fb = sp.feedback;
     const why = sp.infoErr ? `Cannot ask Workbench which session takes them: ${sp.infoErr}` : !tool.ticket ? "Send to agent goes to a ticket's Claude session: this workspace is no ticket's"
@@ -931,7 +910,7 @@
     };
     const offer = (label, fn) => { alt.textContent = label; alt.onclick = fn; alt.classList.remove('hidden'); };
     const say = (text, tone) => { out.className = 'rs-out' + (tone ? ' ' + tone : ''); out.textContent = text; };
-    const showTerminal = session => { if (session && CB.term && typeof CB.term.show === 'function') offer('Show Terminal', () => { close(); CB.term.show(session); }); };
+    const showTerminal = session => { if (session && CB.term && typeof CB.term.show === 'function') offer('Show terminal', () => { close(); CB.term.show(session); }); };
 
     async function send() {
       busy = true;
@@ -1112,8 +1091,6 @@
         toagent: () => { const it = itemOf(sp, b.dataset.id); if (it) toAgent(sp, it); },
         sendone: () => { const it = itemOf(sp, b.dataset.id); if (it) sendOne(sp, it); },
         note: () => startNote(sp, b.dataset.id),
-        notecancel: () => endNote(sp),
-        notesend: () => sendNote(sp),
         prev: () => step(-1),
         next: () => step(1),
         send: () => confirmSend(sp),
@@ -1142,7 +1119,6 @@
   // a reply being written keeps what is typed, its Reply on while there is text
   pane.addEventListener('input', e => {
     const box = e.target.closest('.pp-reply'), sp = here();
-    if (box && sp && box.matches('.pp-note') && sp.noting && sp.noting.id === box.dataset.id) { sp.noting.text = e.target.value; return; }
     if (!box || !sp || !sp.replying.has(box.dataset.id)) return;
     sp.replying.get(box.dataset.id).text = e.target.value;
     const send = box.querySelector('[data-pp="replysend"]');
@@ -1152,12 +1128,6 @@
   pane.addEventListener('keydown', e => {
     const box = e.target.closest && e.target.closest('.pp-reply');
     if (!box) return;
-    if (box.matches('.pp-note')) {
-      const sp = here();
-      if (U.sendKey(e)) { e.preventDefault(); e.stopPropagation(); if (sp) sendNote(sp); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (sp) endNote(sp); }
-      return;
-    }
     if (U.sendKey(e)) { e.preventDefault(); box.querySelector('[data-pp="replysend"]').click(); }
     else if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); }
   });
@@ -1357,8 +1327,8 @@
     for (const url of drafts) await markReady(sp, url);
   }
 
-  async function message(key, text) {
-    const r = await request('tickets/message', { key, text });
+  async function message(key, text, { fresh = false } = {}) {
+    const r = await request('tickets/message', { key, text, ...(fresh ? { fresh: true } : {}) });
     toast(r.ok ? `Sent to ${key}'s agent` : `Could not send to ${key}'s agent: ${said(r)}`, r.ok ? 3000 : 6000);
     return r.ok;
   }
@@ -1439,7 +1409,8 @@
       'merge-pause': () => pauseMerge(sp, true),
       'merge-resume': () => pauseMerge(sp, false),
       'merge-retry': () => retryMerge(sp),
-      'ask-followups': () => message(tool.key, 'File follow-up tickets from the review findings we declined, and list them here.'),
+      // the ask goes through the agent's one composer, written for the user to send (Z6-13)
+      'ask-followups': () => { if (!CB.wsHeader || !CB.wsHeader.message || !CB.wsHeader.message(sp.path, U.FOLLOWUPS_ASK)) message(tool.key, U.FOLLOWUPS_ASK); },
       stats: () => { if (CB.stats) CB.stats.show(tool.key); },
     }[b.dataset.ps] || (() => {}))();
   }

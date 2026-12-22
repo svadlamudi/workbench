@@ -334,7 +334,7 @@ const askspaceutil = (() => {
       : `Start makes ${name}: ${n === 1 ? 'a worktree' : `${n} worktrees`} (${req.body.urls.map(reviewDir).join(', ')}) at the PRs' heads, then opens it.`;
   }
 
-  // ---- Ask a Question (askspace.js's ask): where a question reads, the repos, the recent questions
+  // ---- Ask a question (askspace.js's ask): where a question reads, the repos, the recent questions
 
   // Where a question reads the code: the main space at origin/main, a ticket's workspace as it is, or
   // a pull request's space.
@@ -346,7 +346,7 @@ const askspaceutil = (() => {
   const RECENT = 6; // the questions the dialog lists to reopen, those asked last
   const time = v => Date.parse(v) || 0;
 
-  // repoPicks are the repos Ask a Question offers to read in the main space, from the clones
+  // repoPicks are the repos Ask a question offers to read in the main space, from the clones
   // (clonesUnder), the choice it kept (ask.repos: {all: true} or {repos}) and the repos the main
   // space holds (held): every clone checked for All, else those kept that are still clones, else those
   // the space holds, none at first. All is there (allowed) while the main space can take every clone,
@@ -360,7 +360,7 @@ const askspaceutil = (() => {
     return { all: allowed && choices.length > 0 && choices.every(c => c.on), allowed, choices };
   }
 
-  // keptRepos is what Ask a Question keeps of the repos picked, for next time: {all: true} when every
+  // keptRepos is what Ask a question keeps of the repos picked, for next time: {all: true} when every
   // clone is, which takes in the clones made since too, else {repos}.
   function keptRepos(picked, clones) {
     const p = [...new Set(list(picked).map(str).filter(Boolean))], names = list(clones).filter(c => typeof c === 'string' && c);
@@ -375,7 +375,7 @@ const askspaceutil = (() => {
       .map(t => ({ key: t.key, title: str(t.title), path: t.space.path }));
   }
 
-  // questionRequest checks what Ask a Question asks for ({text, images, where, repos, ticket, pr},
+  // questionRequest checks what Ask a question asks for ({text, images, where, repos, ticket, pr},
   // ticket a workspace's directory) as the routes would refuse it, before anything is made: {space,
   // scope}, space the body of POST /api/askspaces that makes or refreshes the space (null for a
   // ticket's workspace, which opens as it is), scope its directory when known now; or {message}.
@@ -401,7 +401,7 @@ const askspaceutil = (() => {
     return str(key) || base(root);
   }
 
-  // recentQuestions are the questions Ask a Question lists to reopen, of GET /api/agent/sessions?kind=
+  // recentQuestions are the questions Ask a question lists to reopen, of GET /api/agent/sessions?kind=
   // question: the RECENT asked last, each {id, title, root, where, updated, running, gone, toured},
   // gone for one whose workspace is no project any more, toured for one with an answer that came
   // whole, which a walkthrough of code can tour. projects are the projects' directories, markOf the

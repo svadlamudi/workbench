@@ -228,11 +228,11 @@
       { keybinding: K.CtrlCmd | C.KeyG, command: 'editor.action.nextMatchFindAction', when: 'editorFocus && findWidgetVisible' },
       free(K.CtrlCmd | C.KeyE),                       // Recent Files
       free(C.F8), free(K.Shift | C.F8),               // walkthrough steps
-      free(K.WinCtrl | C.KeyB),                       // Go to Declaration
-      free(C.F12), free(K.CtrlCmd | C.F12),           // Go to Declaration, File Structure
+      free(K.WinCtrl | C.KeyB),                       // Go to declaration
+      free(C.F12), free(K.CtrlCmd | C.F12),           // Go to declaration, File Structure
       free(C.F7), free(K.Shift | C.F7),               // next/previous change
       free(K.Alt | C.F1),                             // Select in Project View
-      // Go to Line moves to Cmd+L (IntelliJ), off Monaco's expand line selection
+      // Go to line moves to Cmd+L (IntelliJ), off Monaco's expand line selection
       drop(K.CtrlCmd | C.KeyL, 'expandLineSelection'),
       { keybinding: K.CtrlCmd | C.KeyL, command: 'editor.action.gotoLine', when: 'editorFocus' },
       // Alt+Up/Down step through the changes; moving lines goes to Alt+Shift+Up/Down (IntelliJ)
@@ -496,7 +496,7 @@
 
     // _restore puts a draft back into the model just loaded (from disk, or empty when the file is
     // gone): its text becomes unsaved edits, one undo step from the disk's. The disk changed since
-    // the draft's base: the conflict banner (Compare / Load Disk Version / Keep Mine); gone from
+    // the draft's base: the conflict banner (Compare / Load disk version / Keep mine); gone from
     // disk: Save / Close. The page answers for the draft from now on.
     _restore(draft, disk) {
       const how = U.draftRestore(draft, disk);
@@ -1177,7 +1177,7 @@
       openCodeEditor(source, resource, selection) {
         if (resource.scheme !== 'file') return false;
         const r = selection && ('startLineNumber' in selection ? selection : { startLineNumber: selection.lineNumber, startColumn: selection.column, endLineNumber: selection.lineNumber, endColumn: selection.column });
-        // IntelliJ: on a declaration, Go to Declaration shows its usages. alternativeDefinitionCommand
+        // IntelliJ: on a declaration, Go to declaration shows its usages. alternativeDefinitionCommand
         // '' makes Monaco "jump" to the declaration under the caret, which lands here.
         const model = source.getModel(), pos = source.getPosition(), w = model && pos && model.getWordAtPosition(pos);
         if (r && w && model.uri.toString() === resource.toString() && r.startLineNumber === pos.lineNumber && r.startColumn >= w.startColumn && r.startColumn <= w.endColumn) {
@@ -1790,7 +1790,7 @@
   // ---------------------------------------------------------------- conflicts on disk
 
   // conflictBanner builds IntelliJ's banner for a file whose disk content and editor disagree, for
-  // the host to put above the editor: Compare / Load Disk Version / Keep Mine, or for a deleted file
+  // the host to put above the editor: Compare / Load disk version / Keep mine, or for a deleted file
   // Save / Close. onCompare replaces the built-in diff, onClose closes the tab.
   function conflictBanner(f, { onCompare, onClose } = {}) {
     const c = f.conflict;
@@ -1800,7 +1800,7 @@
     const name = escHtml(fileName(f.path));
     el.innerHTML = c.kind === 'deleted'
       ? `<span class="cb-banner-msg">${name} was deleted on disk${f.dirty() ? '; the editor still has its text' : ''}.</span><span class="cb-banner-actions"><button data-a="save">Save</button>${onClose ? '<button data-a="close">Close</button>' : ''}</span>`
-      : `<span class="cb-banner-msg">${name} changed on disk${f.dirty() ? ' while it has unsaved changes here' : ''}.</span><span class="cb-banner-actions"><button data-a="compare">Compare</button><button data-a="disk">Load Disk Version</button><button data-a="mine">Keep Mine</button></span>`;
+      : `<span class="cb-banner-msg">${name} changed on disk${f.dirty() ? ' while it has unsaved changes here' : ''}.</span><span class="cb-banner-actions"><button data-a="compare">Compare</button><button data-a="disk">Load disk version</button><button data-a="mine">Keep mine</button></span>`;
     el.addEventListener('click', e => {
       const b = e.target.closest('button[data-a]');
       if (!b) return;

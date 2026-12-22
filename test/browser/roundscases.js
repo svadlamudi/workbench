@@ -411,7 +411,7 @@
       q('#viewChanges [data-pa="cv-head"]').click();
       const offered = qa('#menu > div:not(.msep)').map(words);
       hideMenu();
-      check('the head\'s menu offers the rounds with snapshots, the working changes ticked', [offered.some(t => t.includes('Compare with Another Branch')), offered.some(t => t.includes('Round 2')), offered.find(t => t.includes('Working changes')).startsWith('✓'), note()], [true, true, true, '']);
+      check('the head\'s menu offers the rounds with snapshots, the working changes ticked', [offered.some(t => t.includes('Compare with another branch')), offered.some(t => t.includes('Round 2')), offered.find(t => t.includes('Working changes')).startsWith('✓'), note()], [true, true, true, '']);
       CB.roundView.set(SPACE, { from: 0, to: 2 });
       await until(() => fileRows().length === 2);
       check('the Changes view reads a diff of rounds through the shared read', shared.includes('base-2'), true);

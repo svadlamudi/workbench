@@ -81,6 +81,33 @@ test('no file puts aria-selected or aria-checked on a role that does not carry i
   assert.deepStrictEqual(SOURCES.flatMap(f => misused(f, read(f))), []);
 });
 
+// A menu or listbox button says whether its popup shows from the start (Z8-14): aria-expanded is
+// written "false" with aria-haspopup, and ctxmenu.js flips it as the menu opens and shuts. A dialog's
+// opener (aria-haspopup="dialog") is not a disclosure and carries none.
+function unexpanded(f, src) {
+  const out = [];
+  for (const m of src.matchAll(ANY_TAG)) {
+    const pop = /\baria-haspopup=["'`]?(true|menu|listbox|tree|grid)\b/.exec(m[2]);
+    if (pop && !/\baria-expanded=/.test(m[2])) out.push(`${f}:${lineOf(src, m.index)} ${m[1]} (${(/\bclass=["'`]([\w-]+)/.exec(m[2]) || [])[1] || m[1]})`);
+  }
+  return out;
+}
+
+test('the popup lint finds a menu button without aria-expanded, and passes one with it and a dialog opener', () => {
+  const rows = [
+    ['<button class="rail-new" aria-haspopup="menu">', 1],
+    ['`<button class="pa-more" data-pa="more" aria-haspopup="menu" title="${t}">`', 1],
+    ['<button class="rail-new" aria-haspopup="menu" aria-expanded="false">', 0],
+    ['<button id="tbPull" aria-haspopup="dialog">', 0],
+    ['<button class="plain">', 0],
+  ];
+  for (const [src, n] of rows) assert.strictEqual(unexpanded('x.js', src).length, n, src);
+});
+
+test('no menu button in web/ is written without aria-expanded (Z8-14)', () => {
+  assert.deepStrictEqual(SOURCES.flatMap(f => unexpanded(f, read(f))), []);
+});
+
 test('the page loads the one key handler of tablists and radiogroups', () => {
   assert.match(read('index.html'), /<script src="seg\.js"><\/script>/);
   const segutil = require('../web/seg.js');

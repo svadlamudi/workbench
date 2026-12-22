@@ -140,7 +140,7 @@ func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.
 		return breakupFailed(err)
 	}
 	step(breakupStepRead, sp.readLine())
-	diffs := breakupDiffs(ctx, sp)
+	diffs := breakupDiffs(sp)
 	scratch, err := breakupScratch(sp, diffs)
 	if err != nil {
 		return breakupFailed(fmt.Errorf("cannot write the patches for Claude to read: %w", err))
@@ -171,7 +171,8 @@ func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.
 		return breakupFailed(fmt.Errorf("no pieces were proposed: %w", err))
 	}
 	step(breakupStepCheck, "Checking the answer")
-	out, found := prop.check(sp.allFiles())
+	out, found := prop.check(sp.known(), mode)
+	out.Warnings = b.dryWarnings(ctx, sp, mode, out)
 	step(breakupStepCheck, found.line())
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -179,6 +180,24 @@ func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.
 	}
 	ok, data := true, json.RawMessage(raw)
 	return agentrun.WalkEvent{Type: "done", OK: &ok, Data: &data}
+}
+
+// dryWarnings puts a checked proposal through the dry run a hand-made plan gets, for the warnings its
+// groups would meet; one that does not plan or build has none, and is logged.
+func (b *breakups) dryWarnings(ctx context.Context, sp *breakupSpace, mode string, prop breakupProposal) []breakupWarning {
+	var in []breakupPieceIn
+	for _, piece := range prop.Pieces {
+		in = append(in, breakupPieceIn{Title: piece.Title, Files: piece.Files, Hunks: piece.Hunks})
+	}
+	plan, err := sp.plan(mode, in)
+	if err == nil {
+		err = b.build(ctx, plan)
+	}
+	if err != nil {
+		slog.Warn("break-up proposal: its dry run failed", "workspace", sp.ws, "error", err)
+		return nil
+	}
+	return b.warnings(ctx, sp, plan)
 }
 
 func breakupFailed(err error) agentrun.WalkEvent {
@@ -253,8 +272,17 @@ func (c breakupChecked) line() string {
 	if c.Folded > 0 {
 		parts = append(parts, fmt.Sprintf("%d past %d folded into the last", c.Folded, breakupMaxPieces))
 	}
-	if len(parts) == 1 {
-		parts = append(parts, "every file placed once")
+	if c.Split > 0 {
+		parts = slices.Insert(parts, 1, textx.Counted(c.Split, "file")+" split across groups")
+	}
+	if c.Joined > 0 {
+		parts = append(parts, fmt.Sprintf("%s left out joined their file's last group", textx.Counted(c.Joined, "change")))
+	}
+	if c.Undone > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s undone: separate groups cannot share a block", c.Undone, textx.Plural(c.Undone, "cut", "cuts")))
+	}
+	if len(parts) == 1+min(c.Split, 1) {
+		parts = append(parts, map[bool]string{true: "every change placed once", false: "every file placed once"}[c.Split > 0])
 	}
 	return strings.Join(parts, "; ")
 }

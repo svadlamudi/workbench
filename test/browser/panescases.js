@@ -113,7 +113,7 @@
       drag('#splitBot', 0, -60);
       const dragged = [panes().sideW, panes().bottomH];
       CB.palette.commands().find(c => c.id === 'dock.sizes').run({});
-      check('Reset Pane Sizes gives the defaults back and says so, with Undo', [panes().sideW, panes().bottomH, $1('#toast span').textContent, $1('#toast .toast-act').textContent], [340, 280, 'Pane sizes reset', 'Undo']);
+      check('Reset pane sizes gives the defaults back and says so, with Undo', [panes().sideW, panes().bottomH, $1('#toast span').textContent, $1('#toast .toast-act').textContent], [340, 280, 'Pane sizes reset', 'Undo']);
       $1('#toast .toast-act').click();
       check('Undo puts back the sizes it had', [panes().sideW, panes().bottomH], dragged);
       CB.rp.slots.resetSizes();
@@ -210,7 +210,7 @@
       hideMenu();
       check('owner FA7: Files and Changes docked to the bottom: Project and Changes side by side after the bottom\'s own tabs, no title row, the root row shown, its actions in the head\'s ⋯',
         [btabs.slice(-2), btabs.slice(0, ownHome.length).join(), shownHead(), !!$1('#tree .trow.root') && $1('#tree .trow.root').offsetParent !== null, filesMenu.slice(0, 3)],
-        [['project', 'changes'], ownHome.join(), false, true, ['Select Opened File⌥F1', 'Collapse All', 'Switch Project…']]);
+        [['project', 'changes'], ownHome.join(), false, true, ['Select opened file⌥F1', 'Collapse all', 'Switch project…']]);
       CB.dock.reset();
       CB.panes.show('project');
       await sleep(60);
@@ -453,6 +453,20 @@
         await sleep(0); await sleep(0);
         check('r5 #2: a pane opened from its strip by the keyboard takes the keyboard (its first control); a pointer\'s click leaves it on the button',
           [btns.length >= 2, CB.panes.active('right'), inPane, document.activeElement === mouse], [true, mouse && mouse.dataset.rtool, true, true]);
+      }
+      {
+        // Z8-16: each pane shown is a section a screen reader can jump to: its head holds one level-2
+        // heading in the accessibility tree, naming the pane it shows, whether the head is the pane's
+        // lone title or a tablist of the slot's panes (then the heading names the selected one)
+        const exposed = el => el.getClientRects().length > 0 && !el.closest('[hidden], [aria-hidden="true"], .hidden');
+        const heads = [...document.querySelectorAll('.pane-head[data-slot]')].filter(exposed).map(head => {
+          const hs = [...head.querySelectorAll('h2, [role="heading"]')].filter(h => exposed(h) && (h.tagName === 'H2' || h.getAttribute('aria-level') === '2'));
+          const on = head.querySelector('[role="tab"][aria-selected="true"]') || head.querySelector('.pane-title');
+          return [head.dataset.slot, hs.map(h => h.textContent.trim()), on ? on.textContent.trim() : ''];
+        });
+        const tabbed = [...document.querySelectorAll('.pane-head [role="tablist"]')].filter(exposed).length;
+        check('Z8-16: each pane head shown has one level-2 heading naming its shown pane, a tablist\'s head too',
+          [heads.length >= 2, tabbed >= 1, heads.filter(([, hs, title]) => hs.length !== 1 || hs[0] !== title)], [true, true, []]);
       }
       check('no errors on the page', ERRORS, []);
     } catch (err) {

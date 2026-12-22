@@ -3,8 +3,8 @@
 // tickets, its To Do lane's issues and its epics' children, and the Jira issues found by key or by
 // words (GET /api/jira/search, as the Board's search box asks it), each with its actions: the Board's
 // own card menus (CB.dash.cardMenu, moveMenu, issueMenu, their writes tagged where the Board builds
-// them) and the palette's (its PRs, Pull In Latest Main…, Submit Review…, Copy key, and the agent's
-// asks); the Board's commands (Refresh, Clean Up, New Ticket Session, its chips, Ask a Question, the
+// them) and the palette's (its PRs, Pull in latest main…, Submit Review…, Copy key, and the agent's
+// asks); the Board's commands (Refresh, Clean Up, New Ticket Session, its chips, Ask a question, the
 // dev env's lock); a workspace's PR commands (Send to agent, Ready for review); and asking the agent:
 // "Ask the agent: …" in the scope the palette opened in, "Ask a question about the code: …", a new
 // chat. What the app writes to Jira or GitHub only through the agent's cards (a transition,
@@ -160,7 +160,7 @@
   function handoffRow(id, title, prompt, make, where, ctx, own = true) {
     return {
       id, kind: 'action', icon: 'agent', title, subtitle: 'via the agent', verb: 'Continue',
-      arg: { prompt, verb: 'Hand to the Agent', says: `Enter hands it to the agent beside ${handoffScope(ctx, own).words}: it drafts it as a card, which writes to ${where} only when you press its Apply.` },
+      arg: { prompt, verb: 'Hand to the agent', says: `Enter hands it to the agent beside ${handoffScope(ctx, own).words}: it drafts it as a card, which writes to ${where} only when you press its Apply.` },
       run: (c, text) => handoff(c, make(text), where, own),
     };
   }
@@ -178,13 +178,13 @@
     if (!jiraOn() || D.isNoTicketKey(key) || !has(CB.agent, 'ask')) return rows;
     rows.push(handoffRow(`comment:${key}`, 'Comment in Jira…', `The comment on ${key}`, text => HANDOFF.comment(key, text), 'Jira', ctx));
     const wf = D.jiraWorkflow(), statuses = [...new Set([...list(wf.path), ...list(wf.pastMerged)].filter(Boolean))];
-    const other = handoffRow(`move:${key}:other`, 'Another Status…', `The status to move ${key} to in Jira`, text => HANDOFF.transition(key, text), 'Jira', ctx);
+    const other = handoffRow(`move:${key}:other`, 'Another status…', `The status to move ${key} to in Jira`, text => HANDOFF.transition(key, text), 'Jira', ctx);
     // the issue's status as the Board last read it, ticked and refused: a move there moves nothing
     const t = ticketOf(key), now = String((t && t.jira && t.jira.status) || (todoOf(key) || childOf(key) || {}).status || '').toLowerCase();
     rows.push({
       id: `move:${key}`, kind: 'action', icon: 'agent', title: 'Transition in Jira', subtitle: 'via the agent', crumb: 'Transition',
       choices: () => [...statuses.map(s => (s.toLowerCase() === now ? { id: `move:${key}:${s}`, kind: 'action', icon: 'agent', title: s, checked: true, off: 'It is there now' }
-        : { id: `move:${key}:${s}`, kind: 'action', icon: 'agent', title: s, subtitle: 'via the agent', verb: 'Hand to the Agent', run: c => handoff(c, HANDOFF.transition(key, s)) })), other],
+        : { id: `move:${key}:${s}`, kind: 'action', icon: 'agent', title: s, subtitle: 'via the agent', verb: 'Hand to the agent', run: c => handoff(c, HANDOFF.transition(key, s)) })), other],
     });
     return rows;
   }
@@ -212,18 +212,18 @@
   }
 
   // prRow is a ticket's PR (dashutil.prChips: {repo, url, number, state, ci}): Enter its PR space when
-  // one is open, else Open on GitHub; ⌘Enter Open PR Workspace…; Tab its actions.
+  // one is open, else Open on GitHub; ⌘Enter Open PR workspace…; Tab its actions.
   function prRow(p, t, ctx) {
     const ref = prName(p.url), space = prSpace(p.url);
     const state = p.state === 'open' && t && t.status === 'pr-open' ? 'draft' : p.state;
     const row = {
       id: 'pr:' + p.url, kind: 'pr', icon: 'pr', title: ref, crumb: ref, keywords: [p.repo + '#' + p.number],
       subtitle: [state, p.ci && 'CI ' + p.ci, space && 'its space is open'].filter(Boolean).join(' · '),
-      verb: space ? 'Show Its Space' : 'Open on GitHub',
+      verb: space ? 'Show its space' : 'Open on GitHub',
       run: space ? () => CB.ws.open(space, { activate: true }) : () => openURL(p.url),
       actions: c => prActions(p.url, ref, inSpace(c, t, space), c),
     };
-    if (github() && has(CB.askSpace, 'openPR')) row.alt = { title: 'Open PR Workspace…', run: () => CB.askSpace.openPR(p.url) };
+    if (github() && has(CB.askSpace, 'openPR')) row.alt = { title: 'Open PR workspace…', run: () => CB.askSpace.openPR(p.url) };
     return row;
   }
 
@@ -231,20 +231,20 @@
   // PRs tab lists the PR.
   const inSpace = (ctx, t, space) => !!ctx && !ctx.dashboard && !!ctx.workspace && (ctx.workspace.path === ((t && t.space && t.space.path) || '') || ctx.workspace.path === space);
 
-  // prActions are a PR's actions: Open PR Workspace…, Open on GitHub, Copy link, the asks of the agent
-  // of the hand-off scope of ctx, and in its workspace the PRs tab's Get PR Feedback, Ready for
+  // prActions are a PR's actions: Open PR workspace…, Open on GitHub, Copy link, the asks of the agent
+  // of the hand-off scope of ctx, and in its workspace the PRs tab's Get PR feedback, Ready for
   // Review… and Send to Agent…. Its asks go to the agent of a workspace only in its own (here), whose
   // cards write to its repos; from another workspace, to the Board's.
   function prActions(url, ref, here, ctx) {
     const rows = [];
-    if (github() && has(CB.askSpace, 'openPR')) rows.push({ id: `pra:space:${url}`, kind: 'action', icon: 'pr', title: 'Open PR Workspace…', effect: 'dialog', subtitle: 'Its head in a worktree, beside an agent to ask about it', run: () => CB.askSpace.openPR(url) });
+    if (github() && has(CB.askSpace, 'openPR')) rows.push({ id: `pra:space:${url}`, kind: 'action', icon: 'pr', title: 'Open PR workspace…', effect: 'dialog', subtitle: 'Its head in a worktree, beside an agent to ask about it', run: () => CB.askSpace.openPR(url) });
     rows.push({ id: `pra:gh:${url}`, kind: 'action', icon: 'pr', title: 'Open on GitHub', subtitle: url, run: () => openURL(url) });
     rows.push({ id: `pra:copy:${url}`, kind: 'action', icon: 'pr', title: 'Copy link', subtitle: url, run: () => copyText(url, `the link to ${ref}`) });
     if (here && has(CB.prs, 'feedback')) {
-      rows.push({ id: `pra:fb:${url}`, kind: 'action', icon: 'pr', title: 'Get PR Feedback', subtitle: 'What its reviewers said, this PR alone, in the PRs tab and the editors', run: () => { showPRs(); CB.prs.feedback(url); } });
+      rows.push({ id: `pra:fb:${url}`, kind: 'action', icon: 'pr', title: 'Get PR feedback', subtitle: 'What its reviewers said, this PR alone, in the PRs tab and the editors', run: () => { showPRs(); CB.prs.feedback(url); } });
       const known = has(CB.prs, 'list') ? CB.prs.list().find(x => x.url === url) : null;
       if (github() && known && known.draft !== false && has(CB.prs, 'ready')) rows.push(readyRow(known));
-      if (has(CB.prs, 'send')) rows.push({ id: `pra:send:${url}`, kind: 'action', icon: 'agent', title: 'Send PR Feedback to the Agent…', effect: 'dialog', subtitle: 'To the ticket\'s Claude session, as a review round (asks first)', run: () => CB.prs.send() });
+      if (has(CB.prs, 'send')) rows.push({ id: `pra:send:${url}`, kind: 'action', icon: 'agent', title: 'Send PR feedback to the agent…', effect: 'dialog', subtitle: 'To the ticket\'s Claude session, as a review round (asks first)', run: () => CB.prs.send() });
     }
     const words = handoffScope(ctx, here).words;
     rows.push({
@@ -258,16 +258,16 @@
 
   // showPRs shows the PRs tab, where its flows say how they went.
   const showPRs = () => { if (has(CB.rp, 'show')) CB.rp.show('prs', 'api'); };
-  // readyRow is Ready for Review… of a PR of the workspace shown ({url, ref, draft}), its confirm the
+  // readyRow is Ready for review… of a PR of the workspace shown ({url, ref, draft}), its confirm the
   // PRs tab's.
   const readyRow = pr => ({
-    id: `pra:ready:${pr.url}`, kind: 'action', icon: 'pr', title: 'Ready for Review…', effect: 'dialog',
+    id: `pra:ready:${pr.url}`, kind: 'action', icon: 'pr', title: 'Ready for review…', effect: 'dialog',
     subtitle: `Mark ${pr.ref} ready${pr.draft ? '' : ', if it is a draft'}: its reviewers are notified (asks first)`, run: () => { showPRs(); CB.prs.ready(pr.url); },
   });
 
   // ---- tickets: the Board's, its To Do lane's, its epics' children
 
-  // ticketActions are a ticket's actions: its card's menu, then its PRs ›, Pull In Latest Main…,
+  // ticketActions are a ticket's actions: its card's menu, then its PRs ›, Pull in latest main…,
   // Submit Review…, Copy key and the agent's asks.
   function ticketActions(key, ctx) {
     const t = ticketOf(key);
@@ -275,7 +275,7 @@
     const rows = has(CB.dash, 'cardMenu') ? menu(CB.dash.cardMenu('t:' + key), 't:' + key) : [];
     const path = (t.space && t.space.path) || '', spaced = D.openAction(t) === 'open', prs = D.prChips(t);
     if (prs.length) rows.push({ id: `ta:${key}:prs`, kind: 'action', icon: 'pr', title: 'PRs', crumb: `${key}'s PRs`, subtitle: prs.map(p => prName(p.url)).join(', '), choices: c => prs.map(p => prRow(p, t, c)) });
-    if (spaced && has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: `ta:${key}:pull`, kind: 'action', icon: 'changes', title: 'Pull In Latest Main…', effect: 'dialog', subtitle: 'Merge or rebase origin/main into its branches, by its session (asks first)', run: () => CB.pullMain.open(path) });
+    if (spaced && has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: `ta:${key}:pull`, kind: 'action', icon: 'changes', title: 'Pull in latest main…', effect: 'dialog', subtitle: 'Merge or rebase origin/main into its branches, by its session (asks first)', run: () => CB.pullMain.open(path) });
     if (spaced && has(CB.reviewMode, 'submit') && has(CB.reviews, 'available') && CB.reviews.available()) rows.push({ id: `ta:${key}:submit`, kind: 'action', icon: 'changes', title: 'Send round…', effect: 'dialog', subtitle: 'Send the review\'s comments to its session as a round (asks first)', run: () => CB.reviewMode.submit(path) });
     if (!rows.some(r => r.title === 'Copy key')) rows.push({ id: `ta:${key}:key`, kind: 'action', icon: 'ticket', title: 'Copy key', subtitle: key, run: () => copyText(key, `the key ${key}`) });
     return [...rows, ...asksAbout(key, ctx)];
@@ -454,7 +454,7 @@
       if (has(CB.agent, 'ask')) {
         return [{
           id: 'ask:agent', kind: 'ask', icon: 'ask', title: `Ask the agent${about}: “${q}”`, subtitle: `here: ${here.words}`, verb: 'Ask',
-          run: () => askHere(q), alt: { title: 'In a New Chat', run: c => inNew(c, q) }, actions: c => askActions(c, q),
+          run: () => askHere(q), alt: { title: 'In a new chat', run: c => inNew(c, q) }, actions: c => askActions(c, q),
         }];
       }
       const rows = [];
@@ -466,15 +466,15 @@
   });
 
   // askActions are where Ask the agent: … can ask: the chat shown here, a new one, the Board's,
-  // Today's, this workspace's, or Ask a Question about the code.
+  // Today's, this workspace's, or Ask a question about the code.
   function askActions(ctx, q) {
     const rows = [
-      { id: 'askin:here', kind: 'action', icon: 'agent', title: `Ask in the Chat Shown: ${scopeOf(ctx).words}`, run: () => askHere(q) },
-      { id: 'askin:new', kind: 'action', icon: 'agent', title: 'Ask in a New Chat', subtitle: scopeOf(ctx).words, run: c => inNew(c, q) },
+      { id: 'askin:here', kind: 'action', icon: 'agent', title: `Ask in the chat shown: ${scopeOf(ctx).words}`, run: () => askHere(q) },
+      { id: 'askin:new', kind: 'action', icon: 'agent', title: 'Ask in a new chat', subtitle: scopeOf(ctx).words, run: c => inNew(c, q) },
     ];
     if (!(ctx.dashboard && ctx.view !== 'today')) rows.push({ id: 'askin:board', kind: 'action', icon: 'board', title: 'Ask in the Board', subtitle: 'The agent beside the Board, which proposes cards to apply', run: () => askIn('board', q) });
     if (!(ctx.dashboard && ctx.view === 'today')) rows.push({ id: 'askin:today', kind: 'action', icon: 'today', title: 'Ask in Home', subtitle: 'The agent of your day, beside Home', run: () => askIn('today', q) });
-    if (ctx.dashboard && ctx.workspace && has(CB.agent, 'newChat')) rows.push({ id: 'askin:ws', kind: 'action', icon: 'agent', title: 'Ask in This Workspace', subtitle: tilde(ctx.workspace.path), run: () => CB.agent.newChat({ scope: ctx.workspace.path, ask: q }) });
+    if (ctx.dashboard && ctx.workspace && has(CB.agent, 'newChat')) rows.push({ id: 'askin:ws', kind: 'action', icon: 'agent', title: 'Ask in this workspace', subtitle: tilde(ctx.workspace.path), run: () => CB.agent.newChat({ scope: ctx.workspace.path, ask: q }) });
     if (has(CB.askSpace, 'ask')) rows.push({ id: 'askin:code', kind: 'action', icon: 'ask', title: 'Ask about the code…', subtitle: 'An agent reads the code and answers, changing nothing', effect: 'dialog', run: () => CB.askSpace.ask({ question: q }) });
     return rows;
   }
@@ -555,7 +555,7 @@
     run: () => CB.dash.newTicketSession(''),
   });
   register({
-    id: 'board.ask', title: 'Ask a Question…', subtitle: 'An agent reads the code and answers with links to it, changing nothing',
+    id: 'board.ask', title: 'Ask a question…', subtitle: 'An agent reads the code and answers with links to it, changing nothing',
     icon: 'ask', keys: 'A', keywords: ['question', 'code', 'how', 'explain', 'learn'], effect: 'dialog',
     when: () => has(CB.askSpace, 'ask'), origins: ['board', 'today'], suggest: { board: 72, today: 71 },
     run: () => CB.askSpace.ask(),
@@ -563,7 +563,7 @@
 
   // the chips: a state's, or a stage's of the profile's (read as the palette asks, as the profile
   // loads after the scripts), each pressed or let go as a click on it does, the Board shown; checked
-  // while pressed; and Show Every Card while a chip or the search narrows the Board
+  // while pressed; and Show every card while a chip or the search narrows the Board
   // CHIPS name each state chip as the Board's chip does (dashutil.chipLabel: the one word table's,
   // steputil.BUCKETS), with the words its subtitle says of a card's session
   const CHIPS = { waiting: ['Need you', 'waiting for you'], stopped: ['Stopped', 'stopped'], turn: ['At your turn', 'at your turn'], working: ['Working', 'working'] };
@@ -583,7 +583,7 @@
         rows.push(chip('chip:stage:' + sg.id, `Filter the Board: ${sg.name}`, now ? 'On now: again shows every stage' : `Only the cards in ${list(sg.lanes).map(id => P.statusLabel(id)).join(', ')}, as its stage chip shows them`, now, () => CB.dash.stage(sg.id), ['stage', sg.short || '']));
       }
     }
-    if (has(CB.dash, 'showAll') && (on.states.length || on.stage || String(on.query || '').trim())) rows.push(chip('chip:all', 'Show Every Card', 'Clears the Board\'s search and its chips', false, () => CB.dash.showAll(), ['clear', 'search', 'all']));
+    if (has(CB.dash, 'showAll') && (on.states.length || on.stage || String(on.query || '').trim())) rows.push(chip('chip:all', 'Show every card', 'Clears the Board\'s search and its chips', false, () => CB.dash.showAll(), ['clear', 'search', 'all']));
     return rows;
   }
   provide({ id: 'work.chips', section: 'Commands', scope: '>', min: 0, rows: (text, ctx) => (has(CB.dash, 'filter') && board() ? chipRows(ctx) : []) });
@@ -591,7 +591,7 @@
     id: 'board.jiraIssue', title: 'Create a Jira Issue…', subtitle: ctx => `via the agent beside ${handoffScope(ctx).words}, as a card you apply`, icon: 'agent',
     keywords: ['new', 'issue', 'jira', 'story', 'bug', 'task'],
     // says names the agent of the palette open, whose context the row was drawn in
-    arg: { prompt: 'The issue: its summary, and what it is about', verb: 'Hand to the Agent',
+    arg: { prompt: 'The issue: its summary, and what it is about', verb: 'Hand to the agent',
       get says() { return `Enter hands it to the agent beside ${handoffScope(CB.palette.context() || {}).words}: it drafts the issue as a card, which writes to Jira only when you press its Apply.`; } },
     when: () => jiraOn() && has(CB.agent, 'ask') && dashOn(),
     run: (ctx, text) => handoff(ctx, HANDOFF.create(text)),
@@ -599,7 +599,7 @@
   // the dev env's lock, as the Queue's Release… takes it from its holder
   const lockHolder = () => { const d = board(), l = d && d.devEnv && d.devEnv.lock; return l && l.ticket ? l.ticket : ''; };
   register({
-    id: 'devenv.release', title: () => `Release the ${(P.get().devEnv || {}).name || 'dev env'} Lock…`, subtitle: () => `${lockHolder()} holds it: who waits gets it (asks first)`,
+    id: 'devenv.release', title: () => `Release the ${(P.get().devEnv || {}).name || 'dev env'} lock…`, subtitle: () => `${lockHolder()} holds it: who waits gets it (asks first)`,
     icon: 'queue', keywords: ['lock', 'dev env', 'queue', 'revoke', 'free'], effect: 'dialog',
     when: () => P.feature('devEnv') && has(CB.queue, 'release') && !!lockHolder(), origins: ['queue'], suggest: { queue: 70 },
     run: () => CB.queue.release(lockHolder()),
@@ -615,7 +615,7 @@
     run: (ctx, text) => askHere(text),
   });
   register({
-    id: 'agent.newChat', title: 'New Chat', subtitle: ctx => `The Agent tab's new chat, beside ${scopeOf(ctx).words === 'the agent beside you' ? 'you' : scopeOf(ctx).words}`,
+    id: 'agent.newChat', title: 'New chat', subtitle: ctx => `The Agent tab's new chat, beside ${scopeOf(ctx).words === 'the agent beside you' ? 'you' : scopeOf(ctx).words}`,
     icon: 'agent', keywords: ['agent', 'claude', 'codex', 'conversation', 'chat'],
     when: () => has(CB.agent, 'newChat'), origins: ['panel'],
     run: () => CB.agent.newChat(),
@@ -631,13 +631,13 @@
 
   const prsHere = ctx => !ctx.dashboard && !!ctx.workspace && has(CB.prs, 'list') && CB.prs.list().length > 0;
   register({
-    id: 'prs.send', title: 'Send PR Feedback to the Agent…', subtitle: 'The reviewers\' comments, to the ticket\'s Claude session as a review round (asks first)', icon: 'pr',
+    id: 'prs.send', title: 'Send PR feedback to the agent…', subtitle: 'The reviewers\' comments, to the ticket\'s Claude session as a review round (asks first)', icon: 'pr',
     keywords: ['pr', 'review', 'comments', 'github', 'feedback', 'send to agent'], effect: 'dialog',
     when: ctx => prsHere(ctx) && has(CB.prs, 'send'), origins: ['panel', 'editor'],
     run: () => CB.prs.send(),
   });
   register({
-    id: 'prs.ready', title: 'Ready for Review…', subtitle: 'Mark a draft PR of this workspace ready: its reviewers are notified (asks first)', icon: 'pr',
+    id: 'prs.ready', title: 'Ready for review…', subtitle: 'Mark a draft PR of this workspace ready: its reviewers are notified (asks first)', icon: 'pr',
     keywords: ['pr', 'draft', 'github', 'reviewers', 'publish'], effect: 'dialog',
     when: ctx => github() && prsHere(ctx) && has(CB.prs, 'ready') && CB.prs.list().some(p => p.draft !== false), origins: ['panel', 'editor'],
     choices: () => CB.prs.list().filter(p => p.draft !== false).map(pr => ({

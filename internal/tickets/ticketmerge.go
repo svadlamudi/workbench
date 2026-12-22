@@ -111,7 +111,7 @@ func (o *TicketOps) jiraMerge(ctx context.Context, changed []StatusChange) {
 	if !o.Jira.Enabled() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	ctx, cancel := o.deadline(ctx, o.Timeout)
 	defer cancel()
 	var l ledgerpkg.Ledger
 	tickets := l.Read(o.S.Cfg.EffectiveTicketsDir())

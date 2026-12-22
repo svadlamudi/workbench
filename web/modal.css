@@ -13,7 +13,6 @@
   --wm-r-sheet: 12px; --wm-r-block: 8px; --wm-r-field: 7px; --wm-r-btn: 6px; --wm-r-box: 4px;
   --wm-gut: 16px; --wm-gap: 12px; --wm-foot-h: 48px; --wm-btn-h: 28px;
   --wm-shadow: 0 24px 64px color-mix(in srgb, var(--shadow) 60%, transparent); --wm-scrim: color-mix(in srgb, var(--shadow) 45%, transparent);
-  --wm-in: 140ms; --wm-out: 90ms;
   --wm-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
 }
 /* More contrast asked for: the dialogs' greys read as their ink, their hairlines as the stronger one */
@@ -22,20 +21,16 @@
 }
 
 /* ---- the sheet: centred, one of three widths, on the scrim */
-body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background: var(--wm-scrim); animation: wm-fade var(--wm-in) ease-out; }
+body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background: var(--wm-scrim); }
 :root .modal.wm.wm {
   left: 0; right: 0; top: 0; bottom: 8vh; margin: auto; transform: none; height: fit-content;
   width: min(var(--wm-m), calc(100vw - 32px)); max-height: calc(92vh - 48px);
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--wm-sheet); border: 1px solid var(--wm-edge); border-radius: var(--wm-r-sheet); box-shadow: var(--wm-shadow);
   color: var(--wm-ink); font-size: var(--fs-base, 13px); line-height: 1.45; text-align: left; outline: none;
-  animation: wm-in var(--wm-in) cubic-bezier(.2, .8, .2, 1);
 }
 :root .modal.wm.wm.wm-s { width: min(var(--wm-s), calc(100vw - 32px)); }
 :root .modal.wm.wm.wm-l { width: min(var(--wm-l), calc(100vw - 32px)); }
-@keyframes wm-in { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
-@keyframes wm-fade { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { :root .modal.wm.wm, body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { animation: none; } }
 
 :root .modal.wm.wm > .form {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wm-gap); align-content: start;
@@ -54,9 +49,12 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 .wm .wm-x:hover { background: color-mix(in srgb, var(--overlay) 7%, transparent); color: var(--wm-ink-hi); }
 .wm .wm-x svg { width: 14px; height: 14px; }
 
-/* ---- footer: the quiet left line, ghost Cancel, at most one secondary, one action */
+/* ---- footer: the quiet left line, ghost Cancel, at most one secondary, one action; in a dialog too
+   narrow for its buttons in a row (a narrow window) they wrap, the action staying at the far right.
+   It takes the height of its rows (align-self: start): stretched, the grid's row, sized as if they
+   were one, cut the second off */
 :root .modal.wm.wm > .form > .row-btns.wm-ft.wm-ft {
-  position: sticky; bottom: calc(-1 * var(--wm-gut)); z-index: 3; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px;
+  position: sticky; bottom: calc(-1 * var(--wm-gut)); z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; align-self: start;
   min-height: var(--wm-foot-h); margin: 4px calc(-1 * var(--wm-gut)) calc(-1 * var(--wm-gut)); padding: 10px 12px 10px 16px;
   border-top: 1px solid var(--wm-foot-line); background: var(--wm-foot); box-shadow: none;
 }
@@ -90,6 +88,8 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 .wm .btn[data-wm="action"][data-key]::before { color: color-mix(in srgb, var(--shadow) 62%, transparent); background: color-mix(in srgb, var(--shadow) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--shadow) 20%, transparent); }
 .wm .btn[data-wm="danger"][data-key]::before { color: var(--fail-text); background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 32%, transparent); }
 .wm .btn[data-key]:disabled::before { display: none; }
+/* a busy one (busy.js) its dialog disables as it works keeps its key's room, so it does not shrink */
+.wm .btn[data-key][aria-busy="true"]:disabled::before { display: inline-flex; visibility: hidden; }
 
 /* ---- context block: a soft fill, no border, at most three lines */
 .wm .wm-cx { display: grid; gap: 5px; padding: 9px 11px; border-radius: var(--wm-r-block); background: var(--wm-soft); font-size: var(--fs-md, 12.5px); color: var(--g-b4); }
@@ -192,7 +192,7 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 :root .modal.wm .dc-opts { gap: 1px; margin: 0; }
 :root .modal.wm .dc-opts:not(:has(.dc-check:not(.off, .hidden))) { display: none; }
 :root .modal.wm .wm-lbl:has(+ .dc-opts:not(:has(.dc-check:not(.off, .hidden)))) { display: none; }
-:root .modal.wm .dc-note { display: block; color: var(--g-77); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+:root .modal.wm .dc-note { display: block; color: var(--wm-dim); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
 :root .modal.wm .dc-note.warn { color: var(--wm-block); }
 :root .modal.wm .dc-out { min-height: 0; max-height: 180px; overflow: auto; padding: 8px 11px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-soft); color: var(--g-b8); font: var(--fs-xs, 11.5px)/1.7 var(--wm-mono); white-space: pre-wrap; }
 :root .modal.wm .dc-out.bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fail) 32%, transparent); }
@@ -206,12 +206,17 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
    with its counts in pills; what goes is Details */
 :root .modal.wm .rs-verdicts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); }
 :root .modal.wm .form .rs-v { position: relative; display: grid; place-items: center; height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--g-99); font-size: var(--fs-md, 12.5px); font-weight: 500; cursor: pointer; }
-:root .modal.wm .form .rs-v input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+:root .modal.wm .form .rs-v input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 :root .modal.wm .form .rs-v:has(input:checked) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
 :root .modal.wm .form .rs-v:has(input:focus-visible) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
 :root .modal.wm .form .rs-v.off { opacity: .45; cursor: default; }
 :root .modal.wm .rs-v b { font-weight: 500; opacity: 1; }
 :root .modal.wm .rs-v .rs-note { display: none; }
+/* Pull in latest main's strategies are the same segmented control as Send round's verdict (Z6-27) */
+:root .modal.wm .pm-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); }
+:root .modal.wm .form .pm-seg label { height: var(--h-row-lg, 26px); padding: 0 11px; border-radius: var(--wm-r-btn); color: var(--g-99); font-size: var(--fs-md, 12.5px); font-weight: 500; }
+:root .modal.wm .form .pm-seg label:has(input:checked) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
+:root .modal.wm .form .pm-seg label:has(input:focus-visible) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
 :root .modal.wm .rs-vhint:empty { display: none; }
 :root .modal.wm .form .rs-summary { width: 100%; min-height: 62px; }
 :root .modal.wm .rs-scope { gap: var(--wm-gap); }
@@ -224,13 +229,13 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 :root .modal.wm .rs-code.rs-under { margin: 2px 0 6px 24px; }
 :root .modal.wm .rs-scopes { display: flex; flex-wrap: wrap; gap: 6px; }
 :root .modal.wm .form .rs-s { position: relative; display: inline-flex; align-items: center; gap: 6px; height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); box-shadow: inset 0 0 0 1px var(--wm-hair); background: none; color: var(--g-b0); font-size: var(--fs-md, 12.5px); font-weight: 500; }
-:root .modal.wm .form .rs-s input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+:root .modal.wm .form .rs-s input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 :root .modal.wm .form .rs-s:has(input:checked) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
 :root .modal.wm .form .rs-s:has(input:focus-visible) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--overlay) 45%, transparent); }
 /* the radios lie unseen over their segments; once the round is sent and they are off they stay unseen
    (the form's dimmed look of an off radio would draw each as an oval over its label) */
-:root .modal.wm .form :is(.rs-v, .rs-s) input:disabled { opacity: 0; cursor: default; }
-:root .modal.wm .rs-files { max-height: 150px; padding: 0; border: 0; border-radius: 0; margin-top: 8px; }
+/* Picked files grows with its list: the dialog's body is the one thing that scrolls (Z6-27) */
+:root .modal.wm .rs-files { max-height: none; overflow: visible; padding: 0; border: 0; border-radius: 0; margin-top: 8px; }
 :root .modal.wm .rs-plan { color: var(--g-b4); font-size: var(--fs-md, 12.5px); }
 /* a note to read, not a block: the approval goes either way (Z7-08) */
 :root .modal.wm .rs-plan .warn { color: var(--warn); }
@@ -253,7 +258,7 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
    it applies at once, so Done is a secondary and nothing is orange */
 :root .modal.wm .set-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 8px; margin: 0 -8px; border: 0; border-radius: var(--wm-r-btn); }
 :root .modal.wm .set-name { color: var(--wm-ink-row); font-size: var(--fs-base, 13px); }
-:root .modal.wm .set-sub { color: var(--g-77); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
+:root .modal.wm .set-sub { color: var(--wm-dim); font-size: var(--fs-xs, 11.5px); line-height: calc(16px * var(--k, 1)); }
 :root .modal.wm .set-seg { gap: 2px; padding: 2px; border: 0; border-radius: var(--wm-r-block); background: var(--wm-field); box-shadow: inset 0 0 0 1px var(--wm-hair); }
 :root .modal.wm .set-seg > * { height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; color: var(--g-99); font-size: var(--fs-md, 12.5px); font-weight: 500; }
 :root .modal.wm .set-seg > :is([aria-pressed="true"], [aria-checked="true"], .on, .active, .sel) { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
@@ -273,7 +278,9 @@ body > .modal-back:has(~ .modal.wm), body > .modal.wm ~ .modal-back { background
 :root .modal.wm :is(.dn-hint, .dn-modelwarn) { margin-top: -6px; color: var(--wm-dim); font-size: var(--fs-sm, 12px); }
 :root .modal.wm :is(.dn-hint, .dn-modelwarn):empty { display: none; }
 :root .modal.wm .dn-modelwarn, :root .modal.wm .dn-warn { color: var(--wm-block); }
-:root .modal.wm .dn-sub { margin: 0; font-weight: 400; color: var(--g-6b); }
+:root .modal.wm .dn-sub { margin: 0; font-weight: 400; color: var(--wm-dim); }
+/* a chips row is a chip tall while its chips are read (Listing the clones…): the dialog keeps its height (Z8-05) */
+:root .modal.wm .ns-chips { min-height: var(--h-row-lg, 26px); }
 :root .modal.wm .ns-chip { height: var(--h-row-lg, 26px); padding: 0 11px; border: 0; border-radius: var(--wm-r-btn); background: none; box-shadow: inset 0 0 0 1px var(--wm-hair); color: var(--g-b0); font-size: var(--fs-md, 12.5px); font-weight: 500; }
 :root .modal.wm .ns-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--overlay) 8%, transparent); box-shadow: inset 0 0 0 1px var(--wm-hair2); color: var(--wm-ink-hi); }
 :root .modal.wm .ns-consequence { padding: 9px 11px; border-radius: var(--wm-r-block); background: var(--wm-soft); color: var(--g-b4); font-size: var(--fs-md, 12.5px); }

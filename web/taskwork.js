@@ -1,5 +1,5 @@
 'use strict';
-// taskwork.js: Work on this ▸ for a task of today's list. The Work on Task dialog (CB.taskWork.open),
+// taskwork.js: Work on this ▸ for a task of today's list. The Work on task dialog (CB.taskWork.open),
 // styled as Start Ticket Session, starts the work through POST /api/taskspaces (taskspace.go): a
 // Code task becomes a no-ticket item whose ticket session starts, shown as the board shows a new
 // item's session; a Research or Other task becomes a task space, <spaces_dir>/task-<slug>/, which
@@ -61,7 +61,7 @@
     return list(json && json.repos).filter(x => typeof x === 'string');
   }
 
-  // open shows the Work on Task dialog for a task of day's list (the Today page's day when not given),
+  // open shows the Work on task dialog for a task of day's list (the Today page's day when not given),
   // an item as GET /api/today/tasks has it: its title, kind (opts.kind, the tidy agent's guess, else
   // the task's own kind, else research), instructions, the repos of a Code task, and the agent, model
   // and effort. A task with work shows its work instead.
@@ -81,7 +81,7 @@
     m.setAttribute('role', 'dialog');
     m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-labelledby', 'twHead');
-    m.innerHTML = `<div class="form"><h2 id="twHead">Work on Task</h2>
+    m.innerHTML = `<div class="form"><h2 id="twHead">Work on task</h2>
       <label for="twTitle">Title</label><input id="twTitle" class="tw-title" maxlength="${taskworkutil.LIMITS.title}" autocomplete="off">
       <label id="twKindHead">Kind</label>
       <div class="dn-mode tw-kind" role="radiogroup" aria-labelledby="twKindHead">${radios(taskworkutil.kinds().map(k => [k, taskworkutil.KIND_LABELS[k], KIND_TIPS[k]]), 'kind')}</div>
@@ -147,7 +147,7 @@
         if (off) b.title = CODEX_TIP; else b.removeAttribute('title');
       }
       models.innerHTML = wtutil.modelsOf(a).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join('');
-      effort.innerHTML = '<option value="">default</option>' + wtutil.effortsOf(a).map(x => `<option>${esc(x)}</option>`).join('');
+      effort.innerHTML = '<option value="">Default</option>' + wtutil.effortsOf(a).map(x => `<option value="${esc(x)}">${esc(wtutil.effortLabel(x))}</option>`).join('');
       model.value = picks[a].model;
       effort.value = picks[a].effort;
     }
@@ -376,7 +376,7 @@
     });
   }
 
-  // scratch makes a scratch space: a task on today's list (POST /api/today/tasks) whose Work on Task
+  // scratch makes a scratch space: a task on today's list (POST /api/today/tasks) whose Work on task
   // dialog opens as an Other task, a task space with its agent.
   async function scratch() {
     const title = await askTitle();

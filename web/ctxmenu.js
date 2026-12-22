@@ -537,7 +537,9 @@ if (typeof document !== 'undefined') (() => {
   const rectOf = a => (a && typeof a.getBoundingClientRect === 'function' ? a.getBoundingClientRect() : a);
   // typing is where the keyboard stays while a menu shows: a field, an editor or a terminal keeps its
   // caret and selection, so a menu opened from one is read out by its rows' own role alone
-  const typing = el => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .monaco-editor, .xterm, [data-own-keys]'));
+  // (a region marked data-own-keys, the Tree or a dialog, is no place of typing: a menu button in it
+  // is a menu button, Z8-14)
+  const typing = el => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .monaco-editor, .xterm'));
 
   // trigger marks the element a menu opened from as a menu button, expanded while its menu shows
   // (aria-haspopup, aria-expanded, aria-controls): every trigger, from the one opener.
@@ -547,6 +549,30 @@ if (typeof document !== 'undefined') (() => {
     anchor.setAttribute('aria-expanded', 'true');
     if (menuEl.id) anchor.setAttribute('aria-controls', menuEl.id);
     return anchor;
+  }
+
+  // follow keeps a menu button's state on the control that replaces it while its menu shows (the rail
+  // or a pane head redrawn, Z8-14): the one control of the same tag, first class, data-* attributes and
+  // aria-label is marked expanded, and Esc gives the keyboard back to it.
+  const signature = el => {
+    const cls = el.classList[0], attrs = [...el.attributes].filter(a => /^data-|^aria-label$/.test(a.name)).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+    return cls || attrs ? el.tagName.toLowerCase() + (cls ? '.' + CSS.escape(cls) : '') + attrs : '';
+  };
+  let watcher = null;
+  function follow(on) {
+    if (watcher) { watcher.disconnect(); watcher = null; }
+    if (!on || !M.trigger || typeof MutationObserver === 'undefined') return;
+    const sig = signature(M.trigger);
+    if (!sig) return;
+    watcher = new MutationObserver(() => {
+      if (!M.trigger || M.trigger.isConnected || !M.levels.length) return;
+      const same = document.querySelectorAll(sig);
+      if (same.length !== 1) return;
+      const was = M.trigger;
+      M.trigger = trigger(same[0], M.levels[0].el);
+      if (M.opener === was) M.opener = M.trigger;
+    });
+    watcher.observe(document.body, { childList: true, subtree: true });
   }
 
   // open shows a menu at the pointer (x, y), or below opts.anchor (an element or a rect). opts:
@@ -566,6 +592,7 @@ if (typeof document !== 'undefined') (() => {
     M.byPointer = viaPointer;
     M.opener = opts.anchor && typeof opts.anchor.focus === 'function' ? opts.anchor : M.from; // where Esc puts the keyboard back
     M.trigger = trigger(opts.anchor, level.el);
+    follow(true);
     if (host) host.classList.remove('hidden');
     const w = level.el.offsetWidth, h = level.el.offsetHeight;
     if (opts.anchor && opts.beside) show(level, U.placeSub(rectOf(opts.anchor), w, h, innerWidth, innerHeight, { overlap: -6 })); // a rail tile's: to its right, as a submenu sits
@@ -591,6 +618,7 @@ if (typeof document !== 'undefined') (() => {
     if (CB.motion) for (const l of M.levels) CB.motion.dismiss(l.el, { dy: -4, drop: ['menu', 'cb-menu'] });
     const had = M.levels.some(l => l.el.contains(document.activeElement));
     closeFrom(0);
+    follow(false);
     if (M.trigger) { M.trigger.setAttribute('aria-expanded', 'false'); M.trigger.removeAttribute('aria-controls'); M.trigger = null; }
     // the keyboard the menu took goes back where it was
     const back = [M.from, M.opener].find(x => x && x !== document.body && x.isConnected && typeof x.focus === 'function');

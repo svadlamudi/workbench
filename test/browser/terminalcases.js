@@ -152,7 +152,7 @@
     CB.emit('workspace', { path: WS });
     await waitFor(() => !!$('#bTerm .term-empty:not(.hidden) [data-agent]'));
     const btns = [...document.querySelectorAll('#bTerm .term-empty [data-agent], #bTerm .term-empty [data-kind]')].map(b => [b.textContent, b.classList.contains('primary')]);
-    check('a stopped agent: the pane says so, Resume first and primary, a fresh start second', [/stopped/.test($('#bTerm .term-empty').textContent), btns], [true, [['Resume', true], ['Start session…', false], ['New Shell', false]]]);
+    check('a stopped agent: the pane says so, Resume first and primary, a fresh start second', [/stopped/.test($('#bTerm .term-empty').textContent), btns], [true, [['Resume', true], ['Start session…', false], ['New shell', false]]]);
     $('#bTerm .term-empty [data-agent="resume"]').click();
     $('#bTerm .term-empty [data-agent="fresh"]').click();
     check('Resume is the header\'s own; Start session… the dialog', ACTS, [[WS, 'resume'], ['start', 'PROJ-5']]);
@@ -201,19 +201,56 @@
   // ---- End ends the session; Close tab only closes the tab alone
   async function closes() {
     let m = await ask('PROJ-5-1');
+    const asked = $('h2', m).textContent, toasts = TOASTS.length;
     $('.ok', m).click();
     await waitFor(() => !dialog());
     check('Close ends the session and its tab goes', [ENDED, tabs()], [['PROJ-5-1'], ['api-sh']]);
+    check('Z7-15: an End the dialog asked for says so as an idle shell\'s does: Ended and the name it asked about', [asked, TOASTS.slice(toasts)], ['End Agent?', ['Ended Agent']]);
     m = await ask('api-sh');
     $('.end', m).click();
     $('.ok', m).click();
     await waitFor(() => !dialog());
-    check('Close Tab Only closes the tab, the session left running', [ENDED, tabs()], [['PROJ-5-1'], []]);
+    check('Close Tab Only closes the tab, the session left running, and says nothing ended', [ENDED, tabs(), TOASTS.slice(toasts + 1)], [['PROJ-5-1'], [], []]);
+  }
+
+  // ---- End several… says what it ended, as an idle shell's End does (Z7-15): the one by its name, more by
+  // their number; nothing when it ended nothing
+  async function endsSeveral() {
+    const several = async () => {
+      const t = $('#bTermTabs .term-tab:not(.opening)');
+      t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      const it = (MENU_ITEMS.at(-1) || []).find(i => /End several/.test(String(i.html)));
+      if (it) it.action();
+      await waitFor(() => $('.modal.term-end'), 3000);
+      return $('.modal.term-end');
+    };
+    for (let n = tabs().length; n < 3; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    let m = await several();
+    const picked = [...m.querySelectorAll('input[data-name]')].filter(b => b.checked).map(b => b.dataset.name);
+    ENDED.length = 0;
+    TOASTS.length = 0;
+    $('.ok', m).click();
+    await waitFor(() => !$('.modal.term-end'), 3000);
+    check('Z7-15: End several… ends those checked and says how many', [picked.length > 1, [...ENDED], [...TOASTS]], [true, picked, [`Ended ${picked.length} terminals`]]);
+    for (let n = tabs().length; n < 2; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    m = await several();
+    $('.none', m).click();
+    const one = [...m.querySelectorAll('input[data-name]')].find(b => /^api-sh-\d+$/.test(b.dataset.name));
+    one.click();
+    ENDED.length = 0;
+    TOASTS.length = 0;
+    $('.ok', m).click();
+    await waitFor(() => !$('.modal.term-end'), 3000);
+    check('Z7-15: End several… with one checked says its name, as its tab reads', [[...ENDED], [...TOASTS]], [[one.dataset.name], [`Ended sh ${one.dataset.name.split('-').pop()}`]]);
+    for (let n = tabs().length; n < 2; n++) { const had = tabs().length; $('#bTermTabs .term-add[data-new]').click(); await waitFor(() => tabs().length > had); }
+    m = await several();
+    $('.cancel', m).click();
+    check('Z7-15: Cancel ends nothing and says nothing', [!!$('.modal.term-end'), TOASTS.length], [false, 1]);
   }
 
   const write = () => { document.getElementById('out').textContent = JSON.stringify({ ...OUT, passed: `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}` }, null, 1); };
   try {
-    for (const phase of [start, opens, plus, moves, closes, stopped, newClaude]) {
+    for (const phase of [start, opens, plus, moves, closes, stopped, newClaude, endsSeveral]) {
       OUT.phase = phase.name;
       await phase();
       write();

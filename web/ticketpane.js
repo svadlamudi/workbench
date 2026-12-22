@@ -77,7 +77,7 @@
     return `${keyEl}<span class="tp-chip" title="${ctx.noTicket ? 'A local item: its brief stands in for a Jira issue' : 'A Jira issue'}">${U.sourceOf(ctx.noTicket)}</span>` +
       `<span class="tp-status" data-tone="${st.tone}" title="${h(st.tip)}">${h(st.word)}</span>` +
       `<h2 class="tp-title" title="${h(ctx.title)}">${h(ctx.title)}</h2><span class="tp-sp"></span>${ctx.loading ? '<span class="ld-spin" title="Loading"></span>' : ''}` +
-      `<button class="tp-ib" data-act="tp-menu" data-key="${key}" data-menu aria-haspopup="menu" aria-label="Ticket actions" title="Copy, refresh and what else the ticket offers">${ic('more', 16)}</button>`;
+      `<button class="tp-ib" data-act="tp-menu" data-key="${key}" data-menu aria-haspopup="menu" aria-expanded="false" aria-label="Ticket actions" title="Copy, refresh and what else the ticket offers">${ic('more', 16)}</button>`;
   }
 
   function metaHTML(ctx) {

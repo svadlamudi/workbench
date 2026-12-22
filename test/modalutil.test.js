@@ -59,8 +59,8 @@ test('the footer rule: Cancel, at most one secondary, one action at the far righ
 
 test('a question gets the icon of its action\'s verb', () => {
   const table = [['Delete', true, 'trash'], ['Discard summary', true, 'trash'], ['Remove', true, 'trash'], ['Force clean up', true, 'trash'], ['Stop now', true, 'stop'], ['Kill session', true, 'stop'],
-    ['Cancel round', true, 'stop'], ['Restart', false, 'refresh'], ['Reopen comment', false, 'refresh'], ['Archive', false, 'inbox'], ['Move Anyway', false, 'route'], ['Take Over', false, 'route'],
-    ['Approve anyway', false, 'check'], ['Ready for review', false, 'check'], ['Start and Send', false, 'play'], ['Add & Index', false, 'plus'], ['Create Workspace', false, 'plus'], ['Commit & open draft PRs', false, 'pr'], ['OK', false, 'help'], ['OK', true, 'alert'], ['', false, 'help']];
+    ['Cancel round', true, 'stop'], ['Restart', false, 'refresh'], ['Reopen comment', false, 'refresh'], ['Archive', false, 'inbox'], ['Move anyway', false, 'route'], ['Take over', false, 'route'],
+    ['Approve anyway', false, 'check'], ['Ready for review', false, 'check'], ['Start and send', false, 'play'], ['Add & Index', false, 'plus'], ['Create workspace', false, 'plus'], ['Commit & open draft PRs', false, 'pr'], ['OK', false, 'help'], ['OK', true, 'alert'], ['', false, 'help']];
   for (const [ok, danger, want] of table) assert.strictEqual(u.iconFor(ok, danger), want, ok);
 });
 

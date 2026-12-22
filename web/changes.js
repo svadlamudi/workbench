@@ -639,12 +639,13 @@
   }
 
   // TABLE_HEAD names the table's columns when the pane is maximized (wide), left to right: File,
-  // Change, comments (no word), Reviewed (while a row has a word for it), Folder.
-  const TABLE_HEAD = '<div class="cvp-th" aria-hidden="true"><span class="cvp-tf">File</span><span class="cvp-tc">Change</span><span class="cvp-tm"></span><span class="cvp-tr">Reviewed</span><span class="cvp-tfd">Folder</span></div>';
+  // Change, comments (no word), Review (while a row has a word for it: a file part reviewed, "2 of 5
+  // changes", or the one the diff viewer shows, "in the editor"; BX-02), Folder.
+  const TABLE_HEAD = '<div class="cvp-th" aria-hidden="true"><span class="cvp-tf">File</span><span class="cvp-tc">Change</span><span class="cvp-tm"></span><span class="cvp-tr">Review</span><span class="cvp-tfd">Folder</span></div>';
   const NAME_MIN = 200, NAME_MAX = 480;
 
   // sizeTable sets the table's File column to its longest name drawn, 200px to 480px (--cv-name),
-  // and shows the Reviewed column only while a row has a word for it (data-reviewed).
+  // and shows the Review column only while a row has a word for it (data-reviewed).
   function sizeTable(wide) {
     const names = wide ? [...list.querySelectorAll('.cvp-file .cvp-n')] : [];
     const most = names.reduce((w, el) => Math.max(w, el.getBoundingClientRect().width), 0);
@@ -795,20 +796,20 @@
   function openHeadMenu(anchor) {
     if (!S.pid) return;
     const item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
-    showMenu(anchor, [item('Compare with Another Branch…', () => { setTimeout(() => openBaseMenu(anchor), 0); }), ...roundItems()]);
+    showMenu(anchor, [item('Compare with another branch…', () => { setTimeout(() => openBaseMenu(anchor), 0); }), ...roundItems()]);
   }
 
   // slotMenu are the pane's actions in its slot head's ⋯ (dock.js), above the layout's: Refresh,
   // folding, Pull in latest main…, Break up changes…, Reword reviewer drafts… and the review marks.
   function slotMenu() {
     const item = (label, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>`, action });
-    const items = [item('Refresh', () => { refresh(); }), item('Expand All', () => { collapsed().clear(); render(); }), item('Collapse All', () => collapseAll())];
+    const items = [item('Refresh', () => { refresh(); }), item('Expand all', () => { collapsed().clear(); render(); }), item('Collapse all', () => collapseAll())];
     const ws = pullSpace();
-    if (ws && pullable(ws.path)) items.push('sep', item('Pull In Latest Main…', () => { pullDialog(ws.path); }));
+    if (ws && pullable(ws.path)) items.push('sep', item('Pull in latest main…', () => { pullDialog(ws.path); }));
     if (CB.breakup && CB.breakup.offered()) items.push('sep', item('Break up changes…', () => { CB.breakup.open(); }));
     if (CB.reviews && CB.reviews.available() && CB.reviews.rewordCount()) items.push('sep', item('Reword reviewer drafts…', () => { CB.reviews.rewordDrafts(); }));
     const mine = new Set(S.chgStops.map(st => st.key));
-    if (S.reviewList.some(k => mine.has(k))) items.push('sep', item('Clear All Review Marks', () => setReviewed([...mine], false)));
+    if (S.reviewList.some(k => mine.has(k))) items.push('sep', item('Clear all review marks', () => setReviewed([...mine], false)));
     return items;
   }
   if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('changes', (at, layout) => {
@@ -1151,8 +1152,8 @@
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     m.innerHTML = `<div class="form"><h2>Send round</h2><div class="dc-title hidden"></div><div class="wm-hint rs-merged hidden"></div>
       <div class="rs-verdicts" role="radiogroup" aria-label="Verdict">
-        <label class="rs-v"><input type="radio" name="rs-verdict" value="${R.VERDICT_CHANGES}"><span><b>Request changes</b><span class="rs-note">The agent reworks, verifies and asks for another review.</span></span></label>
-        <label class="rs-v"><input type="radio" name="rs-verdict" value="${R.VERDICT_APPROVE}"><span><b>Approve</b><span class="rs-note">${plan.key ? 'The agent commits and opens draft PRs, or updates them.' : 'Resolves the comments it covers; outside a ticket no agent is told.'}</span></span></label>
+        <label class="rs-v"><input class="seg-in" type="radio" name="rs-verdict" value="${R.VERDICT_CHANGES}"><span><b>Request changes</b><span class="rs-note">The agent reworks, verifies and asks for another review.</span></span></label>
+        <label class="rs-v"><input class="seg-in" type="radio" name="rs-verdict" value="${R.VERDICT_APPROVE}"><span><b>Approve</b><span class="rs-note">${plan.key ? 'The agent commits and opens draft PRs, or updates them.' : 'Resolves the comments it covers; outside a ticket no agent is told.'}</span></span></label>
       </div>
       <div class="wm-hint rs-vhint"></div>
       <div class="wm-lbl" id="rsSummaryLabel">Summary<span class="wm-r">optional · Markdown</span></div>
@@ -1225,7 +1226,7 @@
     // review of a workspace the Changes view does not show has no repos or files to pick.
     let nFiles = 0;
     const counted = c => (c.open ? `${c.open} comment${c.open === 1 ? '' : 's'}${c.drafts && c.drafts < c.open ? ` (${c.drafts} new)` : ''}` : 'no comments');
-    const scopeRadio = (value, label, note) => `<label class="rs-s"><input type="radio" name="rs-scope" value="${esc(value)}"><span>${esc(label)}</span><span class="rs-n">${esc(note)}</span></label>`;
+    const scopeRadio = (value, label, note) => `<label class="rs-s"><input class="seg-in" type="radio" name="rs-scope" value="${esc(value)}"><span>${esc(label)}</span><span class="rs-n">${esc(note)}</span></label>`;
     const repoValue = repo => `${R.COVERS_REPO}:${repo}`;
     const pickedText = () => { const n = $(`input[value="${R.COVERS_FILES}"] ~ .rs-n`, scopesEl); if (n) n.textContent = `${choice.files.size} of ${nFiles} file${nFiles === 1 ? '' : 's'}`; };
     // kindNote is a kind's count: what goes of it, its outdated comments, for Code your edits or else
@@ -1287,7 +1288,7 @@
       rowsKey = key;
       urowsEl.innerHTML = updateRows.map((u, i) => `<div class="rs-u" data-repo="${esc(u.repo)}"><span class="rs-uname">${esc(u.label)}</span><span class="rs-n">${esc(R.aheadText(u))}</span>`
         + `<span class="rs-useg" role="radiogroup" aria-label="${esc(`How ${u.label}'s commits take the changes`)}">`
-        + UPDATE_MODES.map(([mode, label]) => `<label><input type="radio" name="rs-update-${i}" value="${mode}"${u.mode === mode ? ' checked' : ''}><span>${label}</span></label>`).join('')
+        + UPDATE_MODES.map(([mode, label]) => `<label><input class="seg-in" type="radio" name="rs-update-${i}" value="${mode}"${u.mode === mode ? ' checked' : ''}><span>${label}</span></label>`).join('')
         + '</span></div>').join('');
     };
 
@@ -1647,15 +1648,15 @@
   // pull's, else the one remembered for the workspace while what the repo is offered and starts on has
   // not changed, else its default, Skip where its PR is merged (wbutil.pullChoices); Push when done
   // where the branch was pushed before, off for update and skip; and what will happen
-  // (wbutil.choiceLine), then in plain words what Pull In does, its command in the tooltip
+  // (wbutil.choiceLine), then in plain words what Pull in does, its command in the tooltip
   // (wbutil.pullNote). Pull In, naming how many repos its choices do something to and how many are
   // force-pushed (wbutil.pullButton), off while they do nothing, sends the choices (POST
   // /api/workspace/pull-main), which the server checks against the repos, and the ticket's Claude
   // session gets the command naming them (wbutil.pullCommand) as Send to agent reaches it: typed,
   // resumed or started, or queued while its claude works or waits for an answer, with Send Now, which
-  // types it into a claude at work too. It says where it went, with Show Terminal. While a pull is
-  // queued, Send Now stands in for Pull In as long as the rows keep its choices. A choice refused, the
-  // repos having changed since, marks its row, with Look Again. With no repo behind it says so.
+  // types it into a claude at work too. It says where it went, with Show terminal. While a pull is
+  // queued, Send Now stands in for Pull in as long as the rows keep its choices. A choice refused, the
+  // repos having changed since, marks its row, with Look again. With no repo behind it says so.
   async function pullDialog(path) {
     const key = ticketSpace(path);
     if (!key) { toast('Pull in latest main is for a ticket\'s workspace'); return; }
@@ -1667,17 +1668,17 @@
     m.setAttribute('role', 'dialog');
     m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-labelledby', 'pmHead');
-    m.innerHTML = `<div class="form"><h2 id="pmHead">Pull In Latest Main</h2><div class="dc-title">${esc(key)} · ${esc(tildePath(path))}</div>
+    m.innerHTML = `<div class="form"><h2 id="pmHead">Pull in latest main</h2><div class="dc-title">${esc(key)} · ${esc(tildePath(path))}</div>
       <div class="pm-repos"></div><div class="pm-note hidden"></div>
       <div class="rs-out"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok" disabled>Pull In</button></div></div>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn alt hidden"></button><button class="btn primary ok" disabled>Pull in</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [titleEl, reposEl, noteEl, out, ok, alt, cancel] = ['.dc-title', '.pm-repos', '.pm-note', '.rs-out', '.ok', '.alt', '.cancel'].map(s => $(s, m));
     // the repos as the last look read them, each one's choice by name, the pull queued, the ticket's
     // session, the branch every repo is on ('' where they differ); sent once the command went, which
     // locks the rows
-    let sending = false, closed = false, sent = false, repos = [], choices = {}, queued = null, session = '', branch = '';
+    let sending = false, closed = false, sent = false, looking = false, repos = [], choices = {}, queued = null, session = '', branch = '';
     const close = () => {
       closed = true;
       m.remove();
@@ -1687,7 +1688,7 @@
     };
     const offer = (label, fn) => { alt.textContent = label; alt.onclick = fn; alt.classList.remove('hidden'); };
     const say = (text, tone, tip = '') => { out.className = 'rs-out' + (tone ? ' ' + tone : ''); out.textContent = text; out.title = tip; };
-    const showTerminal = s => { if (s && CB.term && typeof CB.term.show === 'function') offer('Show Terminal', () => { close(); CB.term.show(s); }); };
+    const showTerminal = s => { if (s && CB.term && typeof CB.term.show === 'function') offer('Show terminal', () => { close(); CB.term.show(s); }); };
     // primary labels the primary button and has it do fn; a Close takes Cancel's place.
     const primary = (label, fn, title = '') => {
       ok.textContent = label;
@@ -1703,8 +1704,8 @@
     // before; and what will happen, then why a choice was refused.
     const rowHTML = (x, i) => {
       const files = (x.uncommitted.join('\n') + (x.more ? `\n… and ${x.more.toLocaleString()} more` : '')).trim(), facts = wbutil.repoFacts(x);
-      const choice = x.offers.length < 2 ? '' : `<div class="pm-choice"><span class="pm-seg" role="radiogroup" aria-label="${esc(`What Pull In does with ${x.repo}`)}">`
-        + x.offers.map(o => `<label title="${esc(wbutil.STRATEGIES[o.strategy][1])}"><input type="radio" name="pm-s-${i}" value="${o.strategy}"><span>${esc(wbutil.STRATEGIES[o.strategy][0])}</span></label>`).join('')
+      const choice = x.offers.length < 2 ? '' : `<div class="pm-choice"><span class="pm-seg" role="radiogroup" aria-label="${esc(`What Pull in does with ${x.repo}`)}">`
+        + x.offers.map(o => `<label title="${esc(wbutil.STRATEGIES[o.strategy][1])}"><input class="seg-in" type="radio" name="pm-s-${i}" value="${o.strategy}"><span>${esc(wbutil.STRATEGIES[o.strategy][0])}</span></label>`).join('')
         + '</span>' + (x.offers.some(o => o.push) ? '<label class="pm-push"><input type="checkbox"><span class="pm-push-label"></span></label>' : '') + '</div>';
       return `<li class="pm-row${x.note ? ' pm-skip' : ''}" data-i="${i}"><div class="pm-head"><span class="pm-name">${esc(x.repo)}</span>${x.branch && !branch ? `<span class="pm-branch">${esc(x.branch)}</span>` : ''}`
         + (facts ? `<span class="pm-facts"${files ? ` title="${esc(files)}"` : ''}>${esc(facts)}</span>` : '')
@@ -1720,12 +1721,12 @@
       const x = repos[i], c = choices[x.repo], row = rowOf(i), o = x.offers.find(f => f.strategy === c.strategy), box = $('.pm-push input', row);
       for (const r of row.querySelectorAll('.pm-seg input')) {
         r.checked = r.value === c.strategy;
-        r.disabled = sending || sent;
+        r.disabled = sending || sent || looking;
       }
       if (box) {
         const label = box.closest('label'), force = !!(o && o.push === 'force');
         box.checked = !!(o && o.push && c.push);
-        box.disabled = !(o && o.push) || sending || sent;
+        box.disabled = !(o && o.push) || sending || sent || looking;
         label.title = wbutil.pushTip(x, c);
         label.classList.toggle('force', force && box.checked);
         $('.pm-push-label', label).textContent = wbutil.pushLabel(x, c);
@@ -1741,8 +1742,8 @@
     };
     const renderRows = () => repos.forEach((_, i) => { if (carded(i)) renderRow(i); });
 
-    // renderTotals words Pull In for the rows' choices, off while they do nothing, and, with note, says
-    // under the rows what it types and where: while a pull is queued, Send Now stands in for Pull In as
+    // renderTotals words Pull in for the rows' choices, off while they do nothing, and, with note, says
+    // under the rows what it types and where: while a pull is queued, Send Now stands in for Pull in as
     // long as the rows keep its choices.
     const renderTotals = (note = true) => {
       const v = wbutil.pullView(repos), b = wbutil.pullButton(repos, choices), cmd = wbutil.pullCommand(key, repos, choices), again = !!queued && queued.prompt === cmd;
@@ -1757,10 +1758,10 @@
     };
 
     // a row's strategy or Push when done changed: its choice, kept for the next time, what will happen
-    // and Pull In's words follow; a refusal it had is past.
+    // and Pull in's words follow; a refusal it had is past.
     reposEl.addEventListener('change', e => {
       const row = e.target.closest('.pm-row'), i = row ? +row.dataset.i : -1, x = repos[i];
-      if (!x || sending || sent) return;
+      if (!x || sending || sent || looking) return;
       if (e.target.type === 'radio') choices[x.repo].strategy = e.target.value;
       else if (e.target.type === 'checkbox') choices[x.repo].push = e.target.checked;
       store.set(kept, wbutil.rememberChoices(repos, choices));
@@ -1772,18 +1773,42 @@
       renderTotals();
     });
 
+    // drawRepos shows a row for each repo of list, on its choice, and the pull queued (j: what
+    // main-status answered, its title and session).
+    function drawRepos(list, j = {}) {
+      repos = list;
+      branch = wbutil.sharedBranch(repos);
+      choices = wbutil.pullChoices(repos, { remembered: store.get(kept, null), queued: queued && queued.repos });
+      titleEl.textContent = [key, branch, j.title || tildePath(path)].filter(Boolean).join(' · ');
+      const fresh = wbutil.freshLine(repos), cards = repos.map((x, i) => (carded(i) ? rowHTML(x, i) : '')).join('');
+      reposEl.innerHTML = (cards ? `<ul class="pm-list">${cards}</ul>` : '') + (fresh.text ? `<div class="pm-fresh" title="${esc(fresh.tip)}">${esc(fresh.text)}</div>` : '');
+      renderRows();
+      renderTotals();
+    }
+
     // look fetches origin main in each repo and shows a row for each, on its choice, and a pull
-    // already queued.
+    // already queued. While it fetches, the repos as the last look read them stand in its rows, held,
+    // so that the dialog opens at the height it keeps (Z8-05).
     async function look() {
       sent = false;
       ok.disabled = true;
-      primary('Pull In', () => pull(false));
+      primary('Pull in', () => pull(false));
       cancel.textContent = 'Cancel';
       alt.classList.add('hidden');
       say('');
       noteEl.classList.add('hidden');
-      reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
+      const last = lags.get(path);
+      if (last && last.repos && last.repos.length) {
+        looking = true;
+        queued = last.queued || null;
+        drawRepos(last.repos);
+        ok.disabled = true;
+        // the rows kept while their fetch runs wear the loading bar (CB.load.bar): nothing resizes
+        if (CB.load) CB.load.bar(reposEl, true);
+      } else reposEl.innerHTML = '<span class="ld-spin"></span>Fetching origin main in each repo…';
       const r = await request('workspace/main-status', { workspace: path });
+      looking = false;
+      if (CB.load) CB.load.bar(reposEl, false);
       if (closed) return;
       if (!r.ok) {
         reposEl.textContent = '';
@@ -1796,18 +1821,11 @@
         return;
       }
       const j = r.json || {};
-      repos = wbutil.mainRepos(j);
       queued = wbutil.mainQueued(j);
       session = String(j.session || '');
-      branch = wbutil.sharedBranch(repos);
-      choices = wbutil.pullChoices(repos, { remembered: store.get(kept, null), queued: queued && queued.repos });
+      drawRepos(wbutil.mainRepos(j), j);
       lags.set(path, { at: Date.now(), repos, queued, pending: false });
       renderPull();
-      titleEl.textContent = [key, branch, j.title || tildePath(path)].filter(Boolean).join(' · ');
-      const fresh = wbutil.freshLine(repos), cards = repos.map((x, i) => (carded(i) ? rowHTML(x, i) : '')).join('');
-      reposEl.innerHTML = (cards ? `<ul class="pm-list">${cards}</ul>` : '') + (fresh.text ? `<div class="pm-fresh" title="${esc(fresh.tip)}">${esc(fresh.text)}</div>` : '');
-      renderRows();
-      renderTotals();
       if (queued) showTerminal(queued.session);
       (ok.disabled ? cancel : ok).focus({ preventScroll: true });
     }
@@ -1858,7 +1876,7 @@
       }
       say(o.text, 'bad', o.copy ? `The prompt: ${wbutil.pullText(key, o.prompt, picked)}` : '');
       if (o.copy) offer('Copy prompt', () => copyText(o.prompt, 'the prompt: paste it into the session'));
-      else if (o.look || !o.retry) offer('Look Again', look);
+      else if (o.look || !o.retry) offer('Look again', look);
       (o.retry ? ok : alt).focus({ preventScroll: true });
     }
 

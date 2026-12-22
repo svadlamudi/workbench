@@ -484,9 +484,9 @@
       html: `<div class="ws-wait-msg"><div>${lead}${msg}</div>${sub ? `<div class="ws-wait-sub">${sub}</div>` : ''}${btns ? `<div class="ws-wait-btns">${btns}</div>` : ''}</div>`,
     });
     if (t.state === 'gone') return view('', `${where} is no longer a project`, 'Its directory was deleted, or it left the project list.', close, `${name} is no longer a project`);
-    // Show Terminal only while that terminal is not the one showing already
+    // Show terminal only while that terminal is not the one showing already
     const ph = phaseOf(t), s = ph.session, tname = s && s.tmux && s.tmux.session ? s.tmux.session : '';
-    const term = tname && !(CB.term && typeof CB.term.shown === 'function' && CB.term.shown() === tname) ? btn('terminal', 'Show Terminal') : '';
+    const term = tname && !(CB.term && typeof CB.term.shown === 'function' && CB.term.shown() === tname) ? btn('terminal', 'Show terminal') : '';
     // how long the wait has been, from the session's start
     const began = s && s.tmux && +s.tmux.created ? +s.tmux.created * 1000 : 0, mins = began ? Math.max(0, Math.floor((Date.now() - began) / 60000)) : 0;
     const age = began ? ` · <span class="ws-wait-age">${mins < 1 ? 'just started' : mins < 60 ? `${mins} min so far` : `${Math.floor(mins / 60)} h so far`}</span>` : '';
@@ -877,9 +877,9 @@
   function addMenuItems(anchor) {
     const items = {
       workspace: { html: mi(ICON_FOLDER, 'Open workspace') + subMark(), action: () => { openWorkspaceMenu(anchor); return true; } },
-      main: { html: mi(ICON_MAIN, 'Open Main Workspace…'), title: 'The latest main of the repos you pick, beside an agent that answers how the code works', action: () => callAsk('openMain') },
-      pr: { html: mi(ICON_PR, 'Open PR Workspace…'), title: 'A pull request at its head, compared with its base, beside an agent that answers questions about it', action: () => callAsk('openPR') },
-      review: { html: mi(ICON_PR, 'Open Review Workspace…'), title: 'A ticket\'s pull requests, a worktree each at its head compared with its own base, beside an agent that answers questions about them', action: () => callAsk('openReview') },
+      main: { html: mi(ICON_MAIN, 'Open main workspace…'), title: 'The latest main of the repos you pick, beside an agent that answers how the code works', action: () => callAsk('openMain') },
+      pr: { html: mi(ICON_PR, 'Open PR workspace…'), title: 'A pull request at its head, compared with its base, beside an agent that answers questions about it', action: () => callAsk('openPR') },
+      review: { html: mi(ICON_PR, 'Open review workspace…'), title: 'A ticket\'s pull requests, a worktree each at its head compared with its own base, beside an agent that answers questions about them', action: () => callAsk('openReview') },
       ticket: { html: mi(ICON_TICKET, 'New ticket workspace…'), title: wbutil.newTicketTitle(), action: () => callOut('dash', 'newTicketSession') },
       terminal: { html: mi(ICON_TERM, 'New terminal'), title: 'A shell in the current workspace', action: () => callOut('term', 'newSession', 'shell') },
       settings: { html: mi(ICON_GEAR, 'Settings…'), title: 'How to navigate the workspaces, and the theme', action: () => callOut('settings', 'open') },
@@ -928,14 +928,14 @@
   }
 
   // tabMenu is a workspace tab's right-click menu: Ticket details for a workspace that has a ticket,
-  // which shows it with its Ticket tab in the right panel (app.js), Pull In Latest Main… for a
+  // which shows it with its Ticket tab in the right panel (app.js), Pull in latest main… for a
   // ticket's space (changes.js) and Clean Up… for one on the Board (dashboard.js), then closing tabs.
   function tabMenu(el) {
     const path = el.dataset.ws, paths = open.map(t => t.path);
     const others = paths.filter(p => p !== path), right = paths.slice(paths.indexOf(path) + 1);
     const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
     const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
-    if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull In Latest Main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it (${wbprofile.opLabel('pullMain', key)} …)`, action: () => CB.pullMain.open(path) });
+    if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull in latest main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it (${wbprofile.opLabel('pullMain', key)} …)`, action: () => CB.pullMain.open(path) });
     if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) {
       items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
     }
@@ -956,7 +956,7 @@
   function workspaceItems(path, anchor) {
     const key = dashutil.workspaceTicket(dash, path, askSpaces.get(path) || null);
     const items = key ? [{ html: mi(ICON_TICKET, 'Ticket details', esc(key)), title: `Show ${key}'s details in the Ticket tab beside its code (${TICKET_SHORTCUT})`, action: () => ticketDetails(path) }] : [];
-    if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull In Latest Main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it`, action: () => CB.pullMain.open(path) });
+    if (key && (tab(path) || {}).state === 'open' && CB.pullMain && CB.pullMain.applies(path)) items.push({ html: mi(ICON_PULL, 'Pull in latest main…'), title: `Fetch origin main in each repo, choose what to do with each, then have ${key}'s Claude session do it`, action: () => CB.pullMain.open(path) });
     if (key && CB.dash && typeof CB.dash.cleanable === 'function' && CB.dash.cleanable(path) === key) items.push({ html: mi(ICON_BROOM, 'Clean up…'), title: `End ${key}'s sessions and jobs, then remove its workspace; shows what goes and asks first`, action: () => CB.dash.cleanWorkspace(path) });
     items.push(...localCleanItems(path));
     if (items.length) items.push('sep');

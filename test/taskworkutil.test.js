@@ -1,4 +1,4 @@
-// Tests for the Work on Task dialog's pure helpers (web/taskworkutil.js), held to taskspace.go's
+// Tests for the Work on task dialog's pure helpers (web/taskworkutil.js), held to taskspace.go's
 // folder names and acceptance criteria by the fixtures of testdata/taskspace, which go test reads
 // too, the clones' folder as the profile names it (test/fixtures/profile.json, and profile-off.json
 // without one), and for taskwork.css, whose colours are theme tokens as test/theme.test.js holds the

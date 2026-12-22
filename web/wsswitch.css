@@ -48,7 +48,9 @@
 .sw-a .cseg.sw-run { display: inline-flex; align-items: center; gap: 6px; }
 .sw-run .ld-spin { display: block; margin: 0; }
 .sw-num { position: absolute; left: 8px; top: 7px; font: 500 var(--fs-2xs, 11px) var(--code-font, ui-monospace, Menlo, monospace); color: var(--text-dimmer); }
-.sw-t.on .sw-num { color: var(--g-99); }
+/* on the picked tile's lighter fill #999 reads 4.22:1: its number and an idle state word take the
+   title's --g-a8 (L-11) */
+.sw-t.on .sw-num, .sw-t.on .sw-a .sc[data-tone="idle"] { color: var(--g-a8); }
 .sw-close { position: absolute; top: 5px; right: 5px; display: none; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
   background: var(--g-2c); color: var(--g-a8); box-shadow: 0 0 0 1px var(--g-44); cursor: pointer; }
 .sw-t:hover .sw-close { display: flex; }

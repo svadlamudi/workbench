@@ -170,13 +170,13 @@ test('Board: Implementation and Board: Review switch the Board\'s mode, Review o
   }
 });
 
-test('Add Slack PRs to the Review Board… applies while the review board says the profile has it, and shows Add Slack PRs…', () => {
+test('Add Slack PRs to the Review board… applies while the review board says the profile has it, and shows Add Slack PRs…', () => {
   let slack = true;
   CB.dash.setBoardMode = call('dash.setBoardMode');
   CB.reviewBoard = { addPRs: call('reviewBoard.addPRs'), addFromSlack: call('reviewBoard.addFromSlack'), slackOn: () => slack, refresh() {} };
   try {
     assert.ok(applies('reviewboard.addslack', BOARD) && applies('reviewboard.add', BOARD));
-    assert.strictEqual(pal.row('reviewboard.addslack', BOARD).title, 'Add Slack PRs to the Review Board…');
+    assert.strictEqual(pal.row('reviewboard.addslack', BOARD).title, 'Add Slack PRs to the Review board…');
     pal.commands().find(c => c.id === 'reviewboard.addslack').run(BOARD);
     assert.deepStrictEqual(calls, [['reviewBoard.addFromSlack']]);
     slack = false;
@@ -199,7 +199,7 @@ test('the sidebar views and the tools apply beside a workspace, each as its stri
   assert.ok(!applies('panel.hide', EDITOR) && !applies('panel.maximize', EDITOR), 'no panel shown');
   ui.rpShown = true;
   ui.rpMax = true;
-  assert.strictEqual(pal.row('panel.maximize', EDITOR).title, 'Restore Pane');
+  assert.strictEqual(pal.row('panel.maximize', EDITOR).title, 'Restore pane');
   ui.rpMax = false;
   const run = id => pal.commands().find(c => c.id === id).run(EDITOR);
   run('view.changes');
@@ -249,23 +249,23 @@ test('Workspaces: Work, Reviews and All pick the Tree\'s and the Grid\'s tab and
   }
 });
 
-test('Show Only Files with Comments toggles the Changes view\'s Comments chip, while a changed file has comments', () => {
+test('Show only files with comments toggles the Changes view\'s Comments chip, while a changed file has comments', () => {
   const chip = { offered: false, on: false };
   CB.commentsFilter = { offered: () => chip.offered, on: () => chip.on, toggle: () => { calls.push(['commentsFilter.toggle']); chip.on = !chip.on; } };
   try {
     assert.ok(!applies('changes.comments', EDITOR), 'no file with comments');
     chip.offered = true;
     assert.ok(applies('changes.comments', EDITOR) && !applies('changes.comments', BOARD), 'beside a workspace, not over the Dashboard');
-    assert.strictEqual(pal.row('changes.comments', EDITOR).title, 'Show Only Files with Comments');
+    assert.strictEqual(pal.row('changes.comments', EDITOR).title, 'Show only files with comments');
     const cmd = pal.commands().find(c => c.id === 'changes.comments');
     cmd.run(EDITOR);
-    assert.strictEqual(pal.row('changes.comments', EDITOR).title, 'Show Every Changed File', 'on: it turns the chip off');
+    assert.strictEqual(pal.row('changes.comments', EDITOR).title, 'Show every changed file', 'on: it turns the chip off');
     cmd.run(EDITOR);
     assert.deepStrictEqual(calls, [['commentsFilter.toggle'], ['commentsFilter.toggle']]);
   } finally { delete CB.commentsFilter; }
 });
 
-test('the Stacks tool beside a workspace with a stack (Alt+5), and Split Off Stack… for the group shown', () => {
+test('the Stacks tool beside a workspace with a stack (Alt+5), and Split off stack… for the group shown', () => {
   assert.ok(!applies('tool.stacks', EDITOR) && !applies('stack.split', EDITOR), 'no stack');
   ui.stacksOffered = true;
   try {
@@ -275,7 +275,7 @@ test('the Stacks tool beside a workspace with a stack (Alt+5), and Split Off Sta
     ui.stackGroup = 'G4';
     assert.ok(applies('stack.split', EDITOR) && !applies('stack.split', BOARD));
     const split = pal.row('stack.split', EDITOR);
-    assert.deepStrictEqual([split.title, split.effect, split.subtitle], ['Split Off Stack…', 'dialog', 'Move G4 into a workspace and ticket of its own']);
+    assert.deepStrictEqual([split.title, split.effect, split.subtitle], ['Split off stack…', 'dialog', 'Move G4 into a workspace and ticket of its own']);
     pal.commands().find(c => c.id === 'stack.split').run(EDITOR);
     pal.commands().find(c => c.id === 'tool.stacks').run(EDITOR);
     assert.deepStrictEqual(calls, [['stacks.split'], ['rp.show', 'stacks', 'api']]);

@@ -147,7 +147,7 @@ test('the @ scope lists the file\'s outline whole, as File Structure did, and ca
   assert.deepStrictEqual(secs[0].rows.map(r => r.row.id), Array.from({ length: 80 }, (_, i) => `Structure:${i}`), 'in the outline\'s order');
   const typed = u.sections(u.rank(mk('Structure', 80), 'step'), { scope: '@' });
   assert.strictEqual(typed[0].rows.length, 80, 'every symbol the query matches');
-  const lines = u.sections(u.rank([...mk('Text', 50), cand(row('text:all', 'Find in Files: “step”', { section: 'Text' }), { ranked: true })], 'step'), { scope: '%' });
+  const lines = u.sections(u.rank([...mk('Text', 50), cand(row('text:all', 'Find in files: “step”', { section: 'Text' }), { ranked: true })], 'step'), { scope: '%' });
   assert.deepStrictEqual([lines[0].rows.length, lines[0].rows[50].row.id], [51, 'text:all'], 'the % scope\'s 50 lines, then its last row, Find in Files on every one');
 });
 
@@ -163,7 +163,7 @@ test('the empty state orders its sections and keeps to 16 rows', () => {
 test('a layout reset, as a write, is never recalled: no Recent row, no lift from its picks', () => {
   const now = Date.UTC(2026, 11, 18);
   const recents = { 'cmd:dock.sizes': { id: 'cmd:dock.sizes', s: 8, at: now }, 'cmd:theme': { id: 'cmd:theme', s: 8, at: now } };
-  const reset = row('cmd:dock.sizes', 'Reset Pane Sizes', { recent: null }), theme = row('cmd:theme', 'Theme', { recent: { kind: 'command', ref: 'theme' } });
+  const reset = row('cmd:dock.sizes', 'Reset pane sizes', { recent: null }), theme = row('cmd:theme', 'Theme', { recent: { kind: 'command', ref: 'theme' } });
   assert.strictEqual(u.recallable(reset), false);
   assert.strictEqual(u.recallable(row('w', 'Clean up', { effect: 'write', recent: null })), false, 'as a write');
   assert.strictEqual(u.recallable(theme), true);
@@ -181,7 +181,7 @@ test('a match inside a word of a subtitle or keywords alone drops beside better 
   const board = u.tidy(u.rank([
     cand(row('board', 'Board', { section: 'Places' })),
     cand(row('standup', 'Copy standup', { subtitle: 'Yesterday and today as bullets, to the clipboard' })),
-    cand(row('setup', 'Run Setup Again', { keywords: 'wizard keyboard theme' })),
+    cand(row('setup', 'Run setup again', { keywords: 'wizard keyboard theme' })),
     cand(row('keys', 'Keyboard Shortcuts')),
     cand(row('refresh', 'Refresh', { subtitle: "Pull the Board's tickets" })),
   ], 'board'));
@@ -364,7 +364,7 @@ test('MONACO_CMDK holds the vendored Monaco\'s ⌘K chords but ⌘K ⌘K', () =>
   for (const id of new Set(Object.values(u.MONACO_CMDK))) assert.ok(all.includes(`"${id}"`) || /^editor\.foldLevel\d$/.test(id), id);
 });
 
-test('the keys that search set their scope: Go to File and Recent Files the files, Go to Symbol and File Structure the symbols', () => {
+test('the keys that search set their scope: Go to file and Recent Files the files, Go to symbol and File Structure the symbols', () => {
   const k = (key, mods = {}) => ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods });
   for (const mac of [true, false]) {
     const mod = mac ? { metaKey: true } : { ctrlKey: true };

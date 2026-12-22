@@ -45,7 +45,9 @@
 /* the header's stage steps open their pages; the Message agent composer sits under the header */
 #wshead .stepper .step[data-step] { cursor: pointer; }
 #wshead .stepper .step[data-step]:hover { color: var(--g-ff); }
-#wshead .crew-compose { margin: 4px 0 2px auto; width: min(560px, 100%); padding: 10px 12px; border: 1px solid var(--g-3a); border-radius: 8px; background: var(--g-1e); display: flex; flex-direction: column; gap: 8px; flex: none; }
+/* the composer is a popover under the header's right end, over the panes: nothing under it moves (Z6-11) */
+#wshead.wh-composing { z-index: 20; }
+#wshead .crew-compose { position: absolute; z-index: 30; top: calc(100% + 4px); right: 12px; width: min(560px, calc(100% - 24px)); box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--g-3a); border-radius: 8px; background: var(--g-1e); box-shadow: 0 12px 32px color-mix(in srgb, var(--shadow) 50%, transparent); display: flex; flex-direction: column; gap: 8px; }
 .crew-compose .ask-composer-to { font-size: var(--fs-sm, 12px); font-weight: 600; color: var(--g-e6); }
 .crew-compose .ask-composer-q { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--g-4a); color: var(--g-bd); font-size: var(--fs-sm, 12px); line-height: 1.45; max-height: 96px; overflow: auto; white-space: pre-wrap; }
 .crew-compose textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 58px; padding: 8px 10px; border: 1px solid var(--g-3a); border-radius: 6px; background: var(--g-16); color: var(--g-ed); font: inherit; font-size: var(--fs-md, 12.5px); line-height: 1.45; outline: none; }
@@ -127,6 +129,10 @@
 #wshead .wh-right > .wh-ib + .wh-ib { margin-left: clamp(4px, 0.6cqi, 12px); }
 @container wshead (max-width: 900px) { #wshead .sc :is(.cd, .ct), #wshead .wh-title:not(.wh-name) { display: none; } }
 @container wshead (max-width: 640px) { #wshead .wh-step { display: none; } }
+/* a narrow window: under 460px the stepper and its rule go; under 330px the chip's words go too, its
+   icon and its segment (the next action, whole) staying, so that nothing on the line is cut off */
+@container wshead (max-width: 460px) { #wshead .wh-line > .wh-vsep, #wshead .wh-lane { display: none; } }
+@container wshead (max-width: 330px) { #wshead .wh-right > .sc .cl { display: none; } }
 
 /* ---- the state chip (chiputil.js): one frame for every state, 24px high (26px as the header's ask
    bar and a card's row). Icon slot, the label (state word, a detail that truncates first, the age),

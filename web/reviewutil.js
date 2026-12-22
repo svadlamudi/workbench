@@ -957,6 +957,9 @@ const reviewutil = (() => {
     const r = queuedRounds(st || {}).find(x => String(x.lastError || '').startsWith(NO_SESSION + ':'));
     return r ? r.n : 0;
   }
+  // roundOpener is the one name of what opens Send round on round n carrying going comments: the
+  // Changes pane's foot and the Comments menu alike (Z6-27)
+  const roundOpener = (n, going) => `Send round ${n} · ${plural(going, 'comment')}…`;
   // START_LABEL is what starts the ticket's session on a round that has none to go to (r29)
   const START_LABEL = 'Start a session and send';
   const FOOT_REVIEWING = new Set(['awaiting-review', 'in-review', 'pr-open']), FOOT_OFF = new Set(['merged', 'done', 'parked']);
@@ -972,14 +975,16 @@ const reviewutil = (() => {
       return { label: `${START_LABEL} round ${lost}`, verdict: '', why: '', act: 'start', round: lost,
         tip: `No Claude session runs this ticket and none can be resumed: starts one, in Settings' permission mode, on round ${lost}` };
     }
-    const label = send ? `Send round ${next} · ${plural(going, 'comment')}…` : prs ? 'Submit review…' : 'Approve & open draft PRs…';
+    const label = send ? roundOpener(next, going) : prs ? 'Submit review…' : 'Approve & open draft PRs…';
     const verdict = send ? VERDICT_CHANGES : prs ? '' : VERDICT_APPROVE;
     let why = '';
     if (writing) why = `Save or cancel the comment${writing === 1 ? '' : 's'} being written first`;
     else if (sending) why = `Round ${sending} is on its way to the agent`;
     else if (!send && q.length) why = `Round ${q[0]} has not reached the agent yet · it goes when the agent is idle`;
     else if (!send && last && last.verdict === VERDICT_APPROVE && !prs) why = `Approved in round ${last.n} · the agent is committing and opening the draft PRs`;
-    else if (!send && now && now.phase.id === 'working') why = `The agent is still on round ${now.n} · you can ${prs ? 'submit' : 'approve'} when it answers`;
+    // the chip's reading of the round (steputil.roundNow): one with an open ask of yours waits on you
+    else if (!send && now && now.phase.id === 'working') why = now.waits ? `Round ${now.n} waits on you · answer the open ask, then ${prs ? 'submit' : 'approve'} once the agent answers`
+      : `The agent is still on round ${now.n} · you can ${prs ? 'submit' : 'approve'} when it answers`;
     else if (!send && now && now.phase.id === 'stopped') why = `The agent stopped before it answered round ${now.n} · resume it, then ${prs ? 'submit' : 'approve'} once it answers`;
     else if (!send && !prs && early) why = earlyWhy;
     const tip = why || (send ? 'Pick what the round covers, then it goes to the agent' : prs ? 'Send a round, or approve to have the agent update the open PRs'
@@ -1780,7 +1785,7 @@ const reviewutil = (() => {
     commentSide, diffSide, spanLines, changeTarget, changeRef, selectionLines, lineLabel, spanHeader, hunkText, unifiedDiff, runSpan, runAt, runDiff,
     editorTarget, statusLabel, AGENT_NAME, authorOf, authorLabel, isOpen, isDraft, isNew, fileComments, zoneAfter, commentCounts, kindsText, barText, pendingRound, nextRound, commentMarks, markerHover,
     reviewStart, mergeComment, dropComment, submitPlan, planText, filesText, conflictText, submitOutcome, sendNowOutcome, repoOf, inScope, covers, namesFiles, leavesCode,
-    reviewFoot, approvedToast, stranded, START_LABEL, sameScope, ROUND_PHASES, DELIVERED, roundPhase, latestRound, agentOf, sentToast, renumbered, sentLine, queuedRounds, queuedWhy, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, shippedOf, SHIPPED_WHY, mergedNote, PICK_VERDICT, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
+    reviewFoot, approvedToast, stranded, START_LABEL, roundOpener, sameScope, ROUND_PHASES, DELIVERED, roundPhase, latestRound, agentOf, sentToast, renumbered, sentLine, queuedRounds, queuedWhy, queuedText, roundsText, againText, roundsTip, scopeChoices, scopeStart, shippedOf, SHIPPED_WHY, mergedNote, PICK_VERDICT, startVerdict, approveWait, scopeOnVerdict, scopeOf, scopeText, leftOutText,
     CODE_LEFT_OUT, restAfter, restText, repoProgress, VERDICT_CHANGES, VERDICT_APPROVED, VERDICT_APPROVE, COVERS_ALL, COVERS_REPO, COVERS_FILES, UPDATE_AMEND,
     UPDATE_FOLLOW_UP, updateDefault, updateRepos, aheadText, updateText, pickedUpdates, submitBody, approvalLines, gateRounds, answerText, answerCopied, holdText, sendingText, startedFor, sendNowWhy, rewordFailText, undoneText, sendTitle, approveTitle, countNote, goesText,
     submitButton, sendNowTitle, MEDIA, MEDIA_WORDS, isMedia, spotPixels, clockText, spotLabel, frameLabel, mediaPlace, DOC, isDoc, isLines, KIND_PLAN, KIND_CODE,

@@ -24,7 +24,7 @@
   const TODAY = 'today', BOARD = 'board', QUEUE = 'queue'; // the Dashboard's views (dashutil.dashViews)
   const VIEW_KEYS = { t: TODAY, b: BOARD, q: QUEUE }; // the keys that show them
   const REVIEW_KEY = 'r';      // shows the Board in Review mode, with GitHub on
-  const ASK_KEY = 'a';         // opens Ask a Question, on any view
+  const ASK_KEY = 'a';         // opens Ask a question, on any view
   const ICON_REFRESH = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M13 8a5 5 0 11-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ICON_MORE = '<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg>';
   const ICON_FOLD = '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M9.5 4L5.5 8l4 4M13 4v8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -106,6 +106,7 @@
   let showOlder = store.get('board.showOlder', false) === true;
   let showDismissed = store.get('board.showDismissed', false) === true; // Done lists the sessions dismissed off the board
   let dismissed = store.get('board.dismissed', '');
+  let bannerOpen = ''; // the finishedAt of the refresh whose banner shows all its lines
   let secFolds = dashutil.foldsOf(store.get('board.collapsedEpics', [])); // the sections collapsed (dashutil.foldKey)
   let secOpened = dashutil.foldsOf(store.get('board.openedEpics', []));   // the backlog-only sections opened by hand
   const cellsOpen = new Set(); // the cells (dashutil.cellKey) that show every card, past CELL_CAP
@@ -258,7 +259,7 @@
   function signature() {
     const { generatedAt, ...rest } = data || {};
     if (rest.devEnv) rest.devEnv = { ...rest.devEnv, queue: list(rest.devEnv.queue).map(({ seen, ...w }) => w) };
-    const ui = [error, showOlder, showDismissed, dismissed, watch.posting, cleaning, [...secFolds].sort(), [...secOpened].sort(), [...cellsOpen].sort(), colFolds, colWidths, dr && dr.key, [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
+    const ui = [error, showOlder, showDismissed, dismissed, bannerOpen, watch.posting, cleaning, [...secFolds].sort(), [...secOpened].sort(), [...cellsOpen].sort(), colFolds, colWidths, dr && dr.key, [...moves].map(([k, m]) => k + '>' + m.status + (onItsWay(k) ? '…' : '')),
       [...parking], [...flashes.keys()].sort(), [...starting.keys()].sort(), [...tracking].sort(), [...startTitles], view, [...filters].sort(), stage, query, jira,
       [...assigning].sort(), [...following].sort(), mode(), asksSig()];
     return dashutil.hash(JSON.stringify(ui) + JSON.stringify(rest));
@@ -1097,15 +1098,29 @@
 
   // banner reports the warnings or the error of the last refresh until it is dismissed; a background
   // refresh's come back only when they differ from those dismissed.
+  // Each warning shows once with its count (dashutil.foldWarnings), the heading counting the distinct
+  // ones; past BANNER_LINES the rest fold behind Show all N, open for the refresh it was opened on.
   function banner() {
     const r = data && data.refresh;
     if (!r || r.running || !r.finishedAt || dashutil.bannerDismissed(r, dismissed)) return '';
-    const warns = list(r.warnings).filter(Boolean);
+    const warns = dashutil.foldWarnings(r.warnings);
     if (!r.error && !warns.length) return '';
     const title = r.error ? 'Refresh failed' : `Refresh finished with ${warns.length === 1 ? 'a warning' : warns.length + ' warnings'}`;
-    const lines = [...(r.error ? [r.error] : []), ...warns];
+    const lines = [...(r.error ? [{ text: r.error, n: 1 }] : []), ...warns];
+    const open = bannerOpen === r.finishedAt, shown = open ? lines : lines.slice(0, BANNER_LINES);
+    const more = lines.length > BANNER_LINES
+      ? `<button class="bb-more hit" data-act="warn-all" aria-expanded="${open}">${open ? 'Show less' : 'Show all ' + lines.length}</button>` : '';
     return `<div class="bb ${r.error ? 'err' : 'warn'}">${ICON_WARN}<div class="bb-text"><div><b>${title}</b> ${time(r.finishedAt, 'ago')}</div>` +
-      `<ul>${lines.map(w => `<li>${h(w)}</li>`).join('')}</ul></div><button class="icon-btn" data-act="dismiss" title="Dismiss">${ICON_X}</button></div>`;
+      `<ul>${shown.map(w => `<li>${h(w.text)}${w.n > 1 ? `<span class="bb-n">×${w.n}</span>` : ''}</li>`).join('')}</ul>${more}</div>` +
+      `<button class="icon-btn" data-act="dismiss" title="Dismiss">${ICON_X}</button></div>`;
+  }
+  const BANNER_LINES = 3;
+
+  // toggleBannerLines opens the banner's folded lines, or folds them again
+  function toggleBannerLines() {
+    const at = (data && data.refresh && data.refresh.finishedAt) || '';
+    bannerOpen = bannerOpen === at ? '' : at;
+    render();
   }
 
   // ---- cards: Jira's, the title first, then the parent pill, then a footer with the issue type, key
@@ -1582,7 +1597,7 @@
   // resumeOutsideItem resumes an exited session outside Workbench's tmux in a new terminal.
   function resumeOutsideItem(s, t) {
     const cwd = cwdOf(s, t);
-    return { html: mi('', 'Resume in Terminal', tilde(cwd)), title: `${dashutil.resumeTip(s, t)}:\n${dashutil.resumeLine(s, cwd)}`, write: ['terminal'], action: () => { resumeClaude(s, t && t.key); } };
+    return { html: mi('', 'Resume in terminal', tilde(cwd)), title: `${dashutil.resumeTip(s, t)}:\n${dashutil.resumeLine(s, cwd)}`, write: ['terminal'], action: () => { resumeClaude(s, t && t.key); } };
   }
 
   // moveItem moves a session's conversation into its ticket's workspace (moveSession).
@@ -1729,7 +1744,7 @@
     if (s.attach) items.push({ html: mi('', 'Copy attach command'), title: s.attach, action: () => { copy(s.attach); } });
     const place = placeItems(s);
     if (place.length) items.push('sep', ...place);
-    if (tm.session) items.push('sep', { html: mi('', 'End Session…', tm.session), title: END_TIP, action: () => { kill(tm.session); } });
+    if (tm.session) items.push('sep', { html: mi('', 'End session…', tm.session), title: END_TIP, action: () => { kill(tm.session); } });
     return [details, ...(items.length && items[0] !== 'sep' ? ['sep'] : []), ...items];
   }
 
@@ -1909,7 +1924,7 @@
       }
       const asked = { status, until: Infinity };
       askingMove.set(key, asked);
-      const anyway = await CB.confirm({ ...dashutil.mergeAnyway(key, out.refused, status), ok: 'Move Anyway' });
+      const anyway = await CB.confirm({ ...dashutil.mergeAnyway(key, out.refused, status), ok: 'Move anyway' });
       if (askingMove.get(key) === asked) askingMove.delete(key);
       if (anyway) return moveTo(key, status, { leaveJira: true });
       return { ok: false, text: out.text };
@@ -2517,7 +2532,7 @@
     assignChanged(key);
     if (out.theirs && !reassign) {
       takingOver.add(key);
-      const yes = await CB.confirm({ ...dashutil.takeOver(out.theirs), ok: 'Take Over' });
+      const yes = await CB.confirm({ ...dashutil.takeOver(out.theirs), ok: 'Take over' });
       takingOver.delete(key);
       if (yes) assignToMe(key, true);
       return;
@@ -2759,7 +2774,7 @@
   // typing reports whether keys typed at a node are text: a box, a list to pick from, or text being edited.
   const typing = n => !!n && (!!n.isContentEditable || !!(n.closest && n.closest('input, textarea, select')));
 
-  // askKey opens Ask a Question on A, typed anywhere on the Dashboard but in a box, the drawer, the
+  // askKey opens Ask a question on A, typed anywhere on the Dashboard but in a box, the drawer, the
   // session panel, a menu or a dialog, and never with Ctrl, Alt or Cmd.
   function askKey(e) {
     if (String(e.key).toLowerCase() !== ASK_KEY || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
@@ -2769,10 +2784,10 @@
     return true;
   }
 
-  // askQuestion opens Ask a Question (CB.askSpace.ask, askspace.js).
+  // askQuestion opens Ask a question (CB.askSpace.ask, askspace.js).
   function askQuestion() {
     if (CB.askSpace && typeof CB.askSpace.ask === 'function') CB.askSpace.ask();
-    else toast('Ask a Question is not available here');
+    else toast('Ask a question is not available here');
   }
 
   // viewKey shows Today on T, the Board on B, the Queue on Q and the Board in Review mode on R (with
@@ -2829,6 +2844,7 @@
     'col-fold': d => foldColumn(d.lane),
     older: () => toggleOlder(),
     'show-dismissed': () => toggleDismissed(),
+    'warn-all': () => toggleBannerLines(),
     dismiss: () => dismiss(),
     view: d => setView(d.view, d.filter ? { filter: d.filter.split(',') } : {}),
     'board-mode': d => setBoardMode(d.mode),
@@ -5348,9 +5364,9 @@
       }
       alt.classList.add('hidden');
       err.textContent = dashutil.submitProblem(key, r.status === 409 ? j : null, said(r));
-      if (r.status === 409 && j.error === 'no-session') offer('Start a New Session', () => send(true));
+      if (r.status === 409 && j.error === 'no-session') offer('Start a new session', () => send(true));
       else if (r.status === 409 && j.error === 'external') offer('Copy prompt', () => copy(prompt));
-      else if (r.status === 409 && j.name) offer('Show Session', () => { close(); showSession(j.name, (t.space && t.space.path) || ''); });
+      else if (r.status === 409 && j.name) offer('Show session', () => { close(); showSession(j.name, (t.space && t.space.path) || ''); });
       ok.textContent = 'Try again';
     }
   }
@@ -5371,7 +5387,7 @@
       : `${h(t.key)} has no Claude session to resume; you can start a new one with the request.`) + then;
   }
 
-  // ---- Create Workspace: a ticket and a workspace for a conversation of no ticket
+  // ---- Create workspace: a ticket and a workspace for a conversation of no ticket
 
   const CREATE_TIP = 'Give this conversation a ticket and a workspace of its own, and move it there';
   // The dialog's two sides, as New Ticket Session's: a Jira ticket, or a new no-ticket item.
@@ -5394,11 +5410,11 @@
     m.className = 'modal dash-new dash-cw';
     m.setAttribute('data-own-keys', ''); // keys typed here are the dialog's alone
     const name = dashutil.sessionName(s) || sid(s).slice(0, 8), title = (s.transcript && s.transcript.title) || '';
-    m.innerHTML = `<div class="form"><h2>Create Workspace</h2><div class="dc-title">${h(name)}${title ? ' · ' + h(title) : ''}</div>
+    m.innerHTML = `<div class="form"><h2>Create workspace</h2><div class="dc-title">${h(name)}${title ? ' · ' + h(title) : ''}</div>
       <div class="cw-body"><div class="dd-loading"><span class="ld-spin"></span>Looking at where it runs…</div></div>
       <div class="cw-status hidden"></div>
       <div class="err"></div>
-      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok" disabled>Create Workspace</button></div></div>`;
+      <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok" disabled>Create workspace</button></div></div>`;
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [body, status, err, ok] = ['.cw-body', '.cw-status', '.err', '.ok'].map(x => $(x, m));
@@ -5445,7 +5461,7 @@
         : `${h(key)} goes on the board${known ? ' as “' + h(known) + '”' : ''}${dashutil.isNoTicketKey(key) ? '; an nt- key needs its item on the board already' : ''}`;
       const ttl = ntTitle.value.trim();
       ntHint.innerHTML = ttl ? `Makes <code>${h(dashutil.noTicketKey(ttl, dashutil.boardKeys(data), translit))}</code> with its brief, as New ticket workspace does` : 'The no-ticket item\'s title, which its key and brief are made of';
-      ok.textContent = 'Create Workspace';
+      ok.textContent = 'Create workspace';
     };
     const setMode = (to, pick) => {
       mode = to;
@@ -5485,7 +5501,7 @@
       job.end();
       busy = false;
       ok.disabled = false;
-      ok.textContent = 'Create Workspace';
+      ok.textContent = 'Create workspace';
       status.classList.add('hidden');
       const j = r.json || {};
       poll();
@@ -5510,7 +5526,7 @@
     return stays;
   }
 
-  // created shows what Create Workspace made: the workspace and the conversation's terminal there
+  // created shows what Create workspace made: the workspace and the conversation's terminal there
   // once it moved; else the panel of a session running elsewhere, which says what to run in it, or
   // why it did not move.
   function created(s, j) {
@@ -5843,7 +5859,7 @@
     const tip = noTicketItem(key) ? `Copy ${key} as Markdown: its key, title and brief`
       : `Copy ${key} as Markdown, ready to paste into a chat, a doc or an agent: its fields, description and comments, with rich text that keeps the link`;
     return `<span class="dd-copy"><button class="tbtn" data-act="dd-copy" data-key="${h(key)}" title="${h(tip)}" aria-label="Copy ticket">${ICON_COPY}<span class="dd-label">Copy ticket</span></button><button class="tbtn dd-copy-more" data-act="dd-copy-menu" data-key="${h(key)}" data-menu ` +
-      `aria-haspopup="menu" aria-label="${h(`More ways to copy ${key}`)}" title="${h(`Copy ${key}'s ticket, key${noTicketItem(key) ? '' : ' or link'}`)}">▾</button></span>`;
+      `aria-haspopup="menu" aria-expanded="false" aria-label="${h(`More ways to copy ${key}`)}" title="${h(`Copy ${key}'s ticket, key${noTicketItem(key) ? '' : ' or link'}`)}">▾</button></span>`;
   }
 
   // copyMenu is Copy ticket's ▾: the ticket, its key, and for a Jira ticket the link to its issue.
@@ -6570,19 +6586,19 @@
       `${title ? `<span class="dd-sum">${h(title)}</span>` : ''}${ledgerChip(t)}</div>`;
   }
 
-  // panelActs are the panel's buttons: Show Terminal or Resume for a terminal of Workbench's, which
+  // panelActs are the panel's buttons: Show terminal or Resume for a terminal of Workbench's, which
   // open its workspace and show it there; Show in <app> for a session running in another app (Copy
-  // Attach Command in another tmux server); Resume Here for one that ended outside them; moving it
-  // into its ticket's workspace and Create Workspace for one of no ticket; then Copy resume command
+  // Attach Command in another tmux server); Resume here for one that ended outside them; moving it
+  // into its ticket's workspace and Create workspace for one of no ticket; then Copy resume command
   // and Open Workspace.
   function panelActs(s) {
     const tm = s.tmux || {}, b = [], live = s.state !== 'exited', cwd = cwdOf(s), host = s.host || {}, t = ticket(s.ticket);
-    if (tm.session && !tm.dead) b.push(button('attach', 'Show Terminal', { name: tm.session }, dashutil.attachTip(s, t), 'tbtn primary'));
+    if (tm.session && !tm.dead) b.push(button('attach', 'Show terminal', { name: tm.session }, dashutil.attachTip(s, t), 'tbtn primary'));
     else if (tm.session && dashutil.paneAction(s) === 'resume') b.push(button('resume', 'Resume', { name: tm.session }, dashutil.resumeTip(s, t), 'tbtn primary'));
     const show = !tm.session && live && !cdHere(s) ? dashutil.focusLabel(host) : '';
     if (show) b.push(button('sp-focus', show, {}, host.focus === 'exact' ? `Bring ${host.app} to the front, on this session's tab` : `Bring ${host.app} to the front`, 'tbtn primary'));
     if (!tm.session && live && host.attach) b.push(button('sp-attach-cmd', 'Copy attach command', {}, host.attach));
-    if (dashutil.resumableOutside(s) && cwd) b.push(button('sp-resume', 'Resume Here', {}, dashutil.resumeTip(s, t), 'tbtn primary'));
+    if (dashutil.resumableOutside(s) && cwd) b.push(button('sp-resume', 'Resume here', {}, dashutil.resumeTip(s, t), 'tbtn primary'));
     if (dashutil.moveOffer(s, t) && dashutil.moveKind(s) !== 'outside') b.push(button('sp-move', `Move into ${t.key}'s workspace`, {}, moveTip(s, t)));
     if (dashutil.createOffer(s)) b.push(button('sp-create', 'Create workspace…', {}, CREATE_TIP));
     const cmd = dashutil.resumeCommandOf(s, cwd);

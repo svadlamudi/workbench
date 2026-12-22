@@ -2,7 +2,10 @@ package tickets
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -23,24 +26,31 @@ func TestBreakupParseFile(t *testing.T) {
 		Old, New [2]int
 		Add, Del int
 		Head     string
+		Lines    int
 		Line     string
 	}
 	for _, c := range []struct {
 		name, chunk, header string
 		want                []hunk
+		numbered            string
 	}{
 		{"a count left out is one; no-newline markers are no lines", head + "@@ -3 +3 @@ func g()\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n", head,
-			[]hunk{{1, [2]int{3, 1}, [2]int{3, 1}, 1, 1, "func g()", "#1 @@ -3 +3 @@ func g()"}}},
-		{"a deletion and an insertion, numbered in order", head + "@@ -5,2 +4,0 @@\n-x\n-y\n@@ -9,0 +8,3 @@ type T\n+p\n+q\n+r\n", head,
-			[]hunk{{1, [2]int{5, 2}, [2]int{4, 0}, 0, 2, "", "#1 @@ -5,2 +4,0 @@"}, {2, [2]int{9, 0}, [2]int{8, 3}, 3, 0, "type T", "#2 @@ -9,0 +8,3 @@ type T"}}},
-		{"a binary file: its header alone", "diff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n", "diff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n", nil},
+			[]hunk{{1, [2]int{3, 1}, [2]int{3, 1}, 1, 1, "func g()", 0, "#1 @@ -3 +3 @@ func g()"}},
+			head + "#1 @@ -3 +3 @@ func g()\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n"},
+		{"a deletion and an insertion, numbered in order, their lines numbered to be cut", head + "@@ -5,2 +4,0 @@\n-x\n-y\n@@ -9,0 +8,3 @@ type T\n+p\n+q\n+r\n", head,
+			[]hunk{{1, [2]int{5, 2}, [2]int{4, 0}, 0, 2, "", 2, "#1 @@ -5,2 +4,0 @@"}, {2, [2]int{9, 0}, [2]int{8, 3}, 3, 0, "type T", 3, "#2 @@ -9,0 +8,3 @@ type T"}},
+			head + "#1 @@ -5,2 +4,0 @@ can be cut\n   1 -x\n   2 -y\n#2 @@ -9,0 +8,3 @@ type T can be cut\n   1 +p\n   2 +q\n   3 +r\n"},
+		{"one line added: not to be cut", head + "@@ -9,0 +10 @@\n+p\n", head,
+			[]hunk{{1, [2]int{9, 0}, [2]int{10, 1}, 1, 0, "", 0, "#1 @@ -9,0 +10 @@"}}, head + "#1 @@ -9,0 +10 @@\n+p\n"},
+		{"a binary file: its header alone", "diff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n", "diff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n", nil,
+			"diff --git a/b.png b/b.png\nBinary files a/b.png and b/b.png differ\n"},
 	} {
 		fd := breakupParseFile("api/f.go", c.chunk)
 		var got []hunk
 		for _, h := range fd.Hunks {
-			got = append(got, hunk{h.N, h.Old, h.New, h.Add, h.Del, h.Head, h.line()})
+			got = append(got, hunk{h.N, h.Old, h.New, h.Add, h.Del, h.Head, h.Lines, h.line()})
 		}
-		if fd.Header != c.header || !reflect.DeepEqual(got, c.want) || fd.numbered() != strings.Replace(strings.Replace(c.chunk, "\n@@", "\n#1 @@", 1), "\n@@ -9", "\n#2 @@ -9", 1) {
+		if fd.Header != c.header || !reflect.DeepEqual(got, c.want) || fd.numbered() != c.numbered {
 			t.Errorf("%s: header %q hunks %+v, want %q %+v\nnumbered %q", c.name, fd.Header, got, c.header, c.want, fd.numbered())
 		}
 	}
@@ -59,6 +69,32 @@ func TestBreakupParseFile(t *testing.T) {
 		if got := id(c.path, c.chunk); (got == base) != c.same || !regexp.MustCompile(`^h[0-9a-f]{10}$`).MatchString(got) {
 			t.Errorf("%s: id %s against %s, same %v", c.name, got, base, c.same)
 		}
+	}
+}
+
+// A commit in a test's repo starts no maintenance: detached, it could repack after the commit returns
+// and write into .git while the test's TempDir is removed.
+func TestTestRepoCommitStartsNoMaintenance(t *testing.T) {
+	dir := testkit.NewRepo(t, map[string]string{"a.txt": "hello\n"})
+	testkit.WriteFile(t, filepath.Join(dir, "a.txt"), "world\n")
+	trace := filepath.Join(t.TempDir(), "trace.json")
+	c := exec.Command("git", "-C", dir, "commit", "-qam", "change")
+	c.Env = append(os.Environ(), "GIT_TRACE2_EVENT="+trace)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v %s", err, out)
+	}
+	var started []string
+	for line := range strings.Lines(testkit.ReadText(t, trace)) {
+		var ev struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Event == "child_start" {
+			started = append(started, strings.Join(ev.Argv, " "))
+		}
+	}
+	if len(started) != 0 {
+		t.Errorf("the commit started %q", started)
 	}
 }
 

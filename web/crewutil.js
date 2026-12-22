@@ -155,14 +155,18 @@ const crewutil = (() => {
   }
 
   // composerWords are the composer's words (messageLabel's action: Message agent, or Reply while it waits): where the message goes and, when the agent
-  // waits on a question, the question it answers.
-  function composerWords(item, session, ask) {
-    const it = item || {}, who = it.key || it.name || '';
+  // waits on a question, the question it answers, and what its send button does. With no session to take it, a ticket's workspace
+  // (start) sends it by starting one, its conversation resumed where it has one (Z6-13); any other workspace has nowhere to send it.
+  function composerWords(item, session, ask, { start = false } = {}) {
+    const it = item || {}, who = it.key || it.name || '', starts = !session && !ask && start;
     return {
       to: `${ask ? 'Reply to' : 'Message'} ${who ? who + "'s" : 'the'} agent${session ? ` · ${session}` : ''}`,
       question: ask ? str(ask.detail) || str(ask.title) : '',
       placeholder: ask ? 'Your answer, in your words' : 'Tell the agent what to do next',
-      consequence: session || ask ? 'goes to the agent as a message; nothing commits or pushes' : 'no agent session runs here: start or resume one first',
+      consequence: session || ask ? 'goes to the agent as a message; nothing commits or pushes'
+        : starts ? 'no agent session runs here: this starts one on the message, its conversation resumed where it has one'
+          : 'no agent session runs here: start one from its card first',
+      send: starts ? 'Start a session and send' : 'Send',
     };
   }
 

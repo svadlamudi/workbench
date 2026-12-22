@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -78,7 +79,7 @@ func send(t *testing.T, ts *httptest.Server, method, path, body string, hdr map[
 }
 
 func loggedIn(s *Server) map[string]string {
-	return map[string]string{"Cookie": CookieName + "=" + s.SessionToken()}
+	return map[string]string{"Cookie": s.cookieName() + "=" + s.SessionToken()}
 }
 
 func TestHandler_RefusesForeignHosts(t *testing.T) {
@@ -193,7 +194,7 @@ func TestHandler_LegacySessionCookie(t *testing.T) {
 		if res.StatusCode == http.StatusFound || res.StatusCode == http.StatusUnauthorized || len(cookies) != 1 {
 			t.Fatalf("GET %s with the old cookie: code %d, cookies %v", path, res.StatusCode, cookies)
 		}
-		if c := cookies[0]; c.Name != CookieName || c.Value != s.SessionToken() || c.SameSite != http.SameSiteStrictMode || !c.HttpOnly || c.Path != "/" {
+		if c := cookies[0]; c.Name != s.cookieName() || c.Value != s.SessionToken() || c.SameSite != http.SameSiteStrictMode || !c.HttpOnly || c.Path != "/" {
 			t.Errorf("GET %s with the old cookie issued %+v", path, c)
 		}
 	}
@@ -217,7 +218,7 @@ func TestHandler_Session(t *testing.T) {
 		body string
 	}{
 		{nil, http.StatusOK, `{"signedIn":false}`},
-		{map[string]string{"Cookie": CookieName + "=" + strings.Repeat("0", 64)}, http.StatusOK, `{"signedIn":false}`},
+		{map[string]string{"Cookie": s.cookieName() + "=" + strings.Repeat("0", 64)}, http.StatusOK, `{"signedIn":false}`},
 		{loggedIn(s), http.StatusOK, `{"signedIn":true}`},
 		{map[string]string{"Cookie": legacyNameCookie + "=" + s.SessionToken()}, http.StatusOK, `{"signedIn":true}`},
 		{map[string]string{"Host": "rebind.example:" + port}, http.StatusMisdirectedRequest, ""},
@@ -320,7 +321,7 @@ func TestHandler_UpgradeTakesOverTheConnection(t *testing.T) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	fmt.Fprintf(conn, "GET /api/probe/upgrade HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: probe\r\nOrigin: %s\r\nCookie: %s=%s\r\n\r\n",
-		s.Cfg.Listen, ts.URL, CookieName, s.SessionToken())
+		s.Cfg.Listen, ts.URL, s.cookieName(), s.SessionToken())
 	br := bufio.NewReader(conn)
 	res, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -332,5 +333,74 @@ func TestHandler_UpgradeTakesOverTheConnection(t *testing.T) {
 	fmt.Fprint(conn, "hi\n")
 	if got, _ := br.ReadString('\n'); got != "echo hi\n" {
 		t.Fatalf("echo = %q", got)
+	}
+}
+
+// Z4-13: cookies are kept per host, not per port, so the session cookie is named for the port. Two
+// instances on one host, signed in to from one browser, each keep their own session.
+func TestHandler_TwoInstancesKeepTheirSessions(t *testing.T) {
+	sa, a := guardedServer(t)
+	sb, b := guardedServer(t)
+	sb.Cfg.Secret = "another secret"
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	do := func(ts *httptest.Server, method, path, body string) string {
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		res, err := browser.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got, _ := io.ReadAll(res.Body)
+		return strings.TrimSpace(string(got))
+	}
+	do(a, "POST", "/login", "password=pw")
+	do(b, "POST", "/login", "password=pw")
+	for _, tc := range []struct {
+		name string
+		ts   *httptest.Server
+	}{{"the first", a}, {"the second", b}} {
+		if got := do(tc.ts, "GET", "/api/session", ""); got != `{"signedIn":true}` {
+			t.Errorf("%s instance, after both logins: %s", tc.name, got)
+		}
+	}
+	_, pa, _ := net.SplitHostPort(sa.Cfg.Listen)
+	_, pb, _ := net.SplitHostPort(sb.Cfg.Listen)
+	u, _ := url.Parse(a.URL)
+	var names []string
+	for _, c := range jar.Cookies(u) {
+		names = append(names, c.Name)
+	}
+	want := []string{"workbench-" + pa, "workbench-" + pb}
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("cookies on the host: %v, want %v", names, want)
+	}
+}
+
+// Z4-13: the cookie every port shared before (workbench) still signs in, once, and is issued again
+// under the port's name, so the upgrade sends nobody to the login page.
+func TestHandler_SharedSessionCookieMoves(t *testing.T) {
+	s, ts := guardedServer(t)
+	_, port, _ := net.SplitHostPort(s.Cfg.Listen)
+	res := send(t, ts, "GET", "/api/probe", "", map[string]string{"Cookie": "workbench=" + s.SessionToken()})
+	cookies := res.Cookies()
+	if res.StatusCode != http.StatusOK || len(cookies) != 1 {
+		t.Fatalf("with the shared cookie: code %d, cookies %v", res.StatusCode, cookies)
+	}
+	if c := cookies[0]; c.Name != "workbench-"+port || c.Value != s.SessionToken() || c.SameSite != http.SameSiteStrictMode || !c.HttpOnly || c.Path != "/" {
+		t.Errorf("with the shared cookie, issued %+v", c)
 	}
 }

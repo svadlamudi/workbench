@@ -175,6 +175,7 @@ type stackChecks struct {
 	// the limits; tests shorten them: a command's (0 for check_timeout), a run's, and from SIGTERM
 	// to SIGKILL
 	timeout, runMax, grace time.Duration
+	within                 func(context.Context, time.Duration) (context.Context, context.CancelFunc) // a command's deadline; nil: the clock's
 
 	mu       sync.Mutex
 	jobs     map[string]*stackCheckJob
@@ -515,7 +516,7 @@ func (rn *stackCheckRun) check(ctx context.Context, u stackCheckUnit) stackCheck
 	res.State = checkRun
 	step()
 	before := stackCheckStatus(ctx, u.dir)
-	ran := stackCheckExec(ctx, rn.login, rn.env, u.dir, u.cmd, rn.timeout, rn.sc.grace)
+	ran := stackCheckExec(ctx, rn.login, rn.env, u.dir, u.cmd, rn.timeout, rn.sc.grace, rn.sc.within)
 	res.State, res.Code, res.Ms, res.Tail = ran.state, ran.code, ran.ms, stackCheckTail(ran.out)
 	res.Left = stackCheckLeft(before, stackCheckStatus(context.WithoutCancel(ctx), u.dir))
 	if res.State == checkFail && rn.forkFails(ctx, u) {
@@ -567,7 +568,7 @@ func (rn *stackCheckRun) forkFails(ctx context.Context, u stackCheckUnit) bool {
 		if cmd != u.cmd {
 			return
 		}
-		f.fails = stackCheckExec(ctx, rn.login, rn.env, wt, cmd, rn.timeout, rn.sc.grace).state == checkFail
+		f.fails = stackCheckExec(ctx, rn.login, rn.env, wt, cmd, rn.timeout, rn.sc.grace, rn.sc.within).state == checkFail
 	})
 	return f.fails
 }
@@ -639,9 +640,14 @@ type stackCheckRan struct {
 
 // stackCheckExec runs cmd with sh -c through the login shell, in dir, in a process group of its own,
 // for at most limit within ctx. Ended (its time, ctx's), the group gets SIGTERM, then SIGKILL grace
-// later; whatever of the group is left when it exits gets SIGKILL too.
-func stackCheckExec(ctx context.Context, login, env []string, dir, cmd string, limit, grace time.Duration) stackCheckRan {
-	cctx, cancel := context.WithTimeout(ctx, limit)
+// later; whatever of the group is left when it exits gets SIGKILL too. within, when not nil, gives
+// the deadline in place of the clock (tests).
+func stackCheckExec(ctx context.Context, login, env []string, dir, cmd string, limit, grace time.Duration,
+	within func(context.Context, time.Duration) (context.Context, context.CancelFunc)) stackCheckRan {
+	if within == nil {
+		within = context.WithTimeout
+	}
+	cctx, cancel := within(ctx, limit)
 	defer cancel()
 	argv := append(slices.Clone(login), "/bin/sh", "-c", cmd)
 	c := exec.Command(argv[0], argv[1:]...)

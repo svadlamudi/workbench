@@ -111,12 +111,16 @@ func TestBreakupStacked(t *testing.T) {
 	e := newBreakupEnv(t)
 	api := filepath.Join(e.space, "api")
 	before := testkit.GitOut(t, api, "status", "--porcelain")
-	code, got := e.breakup(t, map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{
+	made := testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{
 		piece("Add the token cache", "api/cache.go", "api/cache_test.go", "web/ui.js"),
 		piece("Add the store", "api/store.go", "api/README", "web/README"),
 	}})
+	code, got := made.Code, testkit.Decode[breakupAnswer](t, made)
 	if code != http.StatusOK || got.Key != "ACME-12" || got.Mode != "stacked" || len(got.Groups) != 2 || got.Error != "" {
 		t.Fatalf("breakup: %d %+v", code, got)
+	}
+	if !strings.Contains(made.Body.String(), `"notes":[]`) { // every file placed: no notes, as a list
+		t.Errorf("notes not an empty list: %s", made.Body)
 	}
 	g1, g2 := got.Groups[0], got.Groups[1]
 	if g1.ID != "G1" || g1.Branch != "me/ACME-12-add-the-token-cache" || !reflect.DeepEqual(g1.Repos, []string{"api", "web"}) || g1.Files != 3 || g1.Project == "" ||
@@ -349,15 +353,21 @@ func TestBreakupPropose(t *testing.T) {
 	}
 	call := lastCall(t, log)
 	for _, s := range []string{"Mode: separate", "Pieces asked for: 3", "<instructions>\ncache first\n</instructions>", "A api/store.go +3 -0", "D web/README +0 -1", "+// store",
-		"<hunks>\napi/README\n#1 @@ -1,0 +2,2 @@ x\n", "/<repo>/<path>.patch; the workspace's repos are " + e.space + "/<repo>."} {
+		"M api/README +2 -0 · 1 change, can be cut\n", "D web/README +0 -1 · whole only\n",
+		"<hunks>\napi/README\n#1 @@ -1,0 +2,2 @@ x +2 · can be cut\n", "/<repo>/<path>.patch; the workspace's repos are " + e.space + "/<repo>."} {
 		if !strings.Contains(call.stdin, s) {
 			t.Errorf("the prompt lacks %q:\n%s", s, call.stdin)
+		}
+	}
+	for _, rule := range []string{`"hunks": {"repo/path": [1, 2, "3:1-8"]}`, `In mode "separate" never cut`, `marked "can be cut"`, "Read a file's patch before you split it"} {
+		if !strings.Contains(call.args[len(call.args)-1], rule) {
+			t.Errorf("the rules lack %q", rule)
 		}
 	}
 	if want := "./api/README.patch ./api/cache.go.patch ./api/cache_test.go.patch ./api/store.go.patch ./web/README.patch ./web/ui.js.patch "; call.patches != want {
 		t.Errorf("the patches Claude may read: %q, want %q", call.patches, want)
 	}
-	if want := "--- a/README\n+++ b/README\n#1 @@ -1,0 +2,2 @@ x\n+y\n+z"; !strings.HasSuffix(call.readme, want) {
+	if want := "--- a/README\n+++ b/README\n#1 @@ -1,0 +2,2 @@ x can be cut\n   1 +y\n   2 +z"; !strings.HasSuffix(call.readme, want) {
 		t.Errorf("api/README.patch, numbered as the prompt's hunks:\n%s\nwant it to end\n%s", call.readme, want)
 	}
 	if testkit.Exists(call.cwd) {
@@ -557,6 +567,8 @@ func TestBreakupStepLines(t *testing.T) {
 		{breakupChecked{Pieces: 1}, "Checking the answer: 1 group proposed; every file placed once"},
 		{breakupChecked{Pieces: 16, Left: 1, Dropped: 2}, "Checking the answer: 15 groups proposed; 1 file left out went into Remaining changes; 2 made up or doubled, dropped"},
 		{breakupChecked{Pieces: 20, Left: 3, Folded: 4}, "Checking the answer: 20 groups proposed; 3 files left out went into Remaining changes; 4 past 20 folded into the last"},
+		{breakupChecked{Pieces: 3, Split: 2}, "Checking the answer: 3 groups proposed; 2 files split across groups; every change placed once"},
+		{breakupChecked{Pieces: 2, Split: 1, Joined: 2, Undone: 1}, "Checking the answer: 2 groups proposed; 1 file split across groups; 2 changes left out joined their file's last group; 1 cut undone: separate groups cannot share a block"},
 	} {
 		if got := c.found.line(); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.found, got, c.want)
@@ -613,14 +625,15 @@ func TestBreakupProposalCheckCaps(t *testing.T) {
 		files = append(files, f)
 		p.Pieces = append(p.Pieces, breakupProposed{Title: "T", Files: []string{f}})
 	}
-	got, found := p.check(files)
+	got, found := p.check(breakupKnown{files: files}, breakupStacked)
 	if len(got.Pieces) != breakupMaxPieces || len(got.Pieces[breakupMaxPieces-1].Files) != 4 || found != (breakupChecked{Pieces: breakupMaxPieces, Folded: 3}) {
 		t.Errorf("pieces %d, last %q, found %+v", len(got.Pieces), got.Pieces[len(got.Pieces)-1].Files, found)
 	}
 }
 
-// The prompt lists every file and where each changes, its hunks cut to fit the budget, then whole
-// patches, the smallest first, while they fit; and where the rest can be read.
+// The prompt lists every file, marked by how it can be split, and where each changes, its hunks
+// marked and cut to fit the budget, then whole patches, the smallest first, while they fit (a file
+// past the diffs read, gone.go, has none and stops nothing); and where the rest can be read.
 func TestBreakupPromptShape(t *testing.T) {
 	t.Parallel()
 	patch := func(path string, hunks, body int) breakupFileDiff {
@@ -633,12 +646,14 @@ func TestBreakupPromptShape(t *testing.T) {
 	}
 	diffs := map[string]breakupFileDiff{"api/big.go": patch("big.go", 3, 40), "api/small.go": patch("small.go", 1, 1), "web/mid.js": patch("mid.js", 2, 5)}
 	sp := &breakupSpace{key: "ACME-12", ws: "/ws/ACME-12", sources: []*breakupSource{
-		{repo: "api", files: []breakupFile{{Path: "api/big.go", Status: "M", Add: 120}, {Path: "api/logo.png", Status: "A", Binary: true}, {Path: "api/small.go", Status: "A", Add: 1}}},
-		{repo: "web", files: []breakupFile{{Path: "web/mid.js", Status: "M", Add: 10}}},
+		{repo: "api", files: []breakupFile{{Path: "api/big.go", Status: "M", Add: 120, Hunks: diffs["api/big.go"].Hunks}, {Path: "api/logo.png", Status: "A", Binary: true},
+			{Path: "api/small.go", Status: "A", Add: 1}, {Path: "api/gone.go", Status: "D", Del: 1, Whole: "deleted"}}},
+		{repo: "web", files: []breakupFile{{Path: "web/mid.js", Status: "M", Add: 10, Hunks: diffs["web/mid.js"].Hunks}}},
 	}}
-	allHunks := "api/big.go\n#1 @@ -1,0 +2,40 @@ func f0()\n#2 @@ -11,0 +12,40 @@ func f1()\n#3 @@ -21,0 +22,40 @@ func f2()\n" +
-		"api/small.go\n#1 @@ -1,0 +2 @@ func f0()\n" +
-		"web/mid.js\n#1 @@ -1,0 +2,5 @@ func f0()\n#2 @@ -11,0 +12,5 @@ func f1()\n"
+	allHunks := "api/big.go\n#1 @@ -1,0 +2,40 @@ func f0() +40 · can be cut\n#2 @@ -11,0 +12,40 @@ func f1() +40 · can be cut\n#3 @@ -21,0 +22,40 @@ func f2() +40 · can be cut\n" +
+		"api/small.go\n#1 @@ -1,0 +2 @@ func f0() +1\n" +
+		"api/gone.go\n" +
+		"web/mid.js\n#1 @@ -1,0 +2,5 @@ func f0() +5 · can be cut\n#2 @@ -11,0 +12,5 @@ func f1() +5 · can be cut\n"
 	small, mid, big := diffs["api/small.go"].numbered(), diffs["web/mid.js"].numbered(), diffs["api/big.go"].numbered()
 	for _, c := range []struct {
 		name    string
@@ -648,19 +663,19 @@ func TestBreakupPromptShape(t *testing.T) {
 		fit     breakupFit
 	}{
 		{"room for all: every patch whole, the smallest first", 100 << 10, allHunks, []string{"small.go", "mid.js", "big.go"},
-			breakupFit{Files: 4, Hunked: 3, Hunks: 6, Patched: 3, Binary: 1, PatchBytes: len(allHunks) + len(small+mid+big)}},
+			breakupFit{Files: 5, Hunked: 4, Hunks: 6, Patched: 3, Binary: 1, PatchBytes: len(allHunks) + len(small+mid+big)}},
 		{"room for two: the two smallest", len(allHunks) + len(small+mid), allHunks, []string{"small.go", "mid.js"},
-			breakupFit{Files: 4, Hunked: 3, Hunks: 6, Patched: 2, Binary: 1, PatchBytes: len(allHunks) + len(small+mid)}},
-		{"room for hunks alone", len(allHunks), allHunks, nil, breakupFit{Files: 4, Hunked: 3, Hunks: 6, Binary: 1, PatchBytes: len(allHunks)}},
+			breakupFit{Files: 5, Hunked: 4, Hunks: 6, Patched: 2, Binary: 1, PatchBytes: len(allHunks) + len(small+mid)}},
+		{"room for hunks alone", len(allHunks), allHunks, nil, breakupFit{Files: 5, Hunked: 4, Hunks: 6, Binary: 1, PatchBytes: len(allHunks)}},
 		{"too little for every hunk: each file's list cut, every file still there", 80,
-			"api/big.go\n#1 @@ -1,0 +2,40 @@ func f0()\n… 2 more\napi/small.go\n#1 @@ -1,0 +2 @@ func f0()\nweb/mid.js\n#1 @@ -1,0 +2,5 @@ func f0()\n… 1 more\n", nil,
-			breakupFit{Files: 4, Hunked: 3, Hunks: 3, Binary: 1, HunksCut: true, PatchBytes: 143}},
+			"api/big.go\n#1 @@ -1,0 +2,40 @@ func f0() +40 · can be cut\n… 2 more\napi/small.go\n#1 @@ -1,0 +2 @@ func f0() +1\napi/gone.go\nweb/mid.js\n#1 @@ -1,0 +2,5 @@ func f0() +5 · can be cut\n… 1 more\n", nil,
+			breakupFit{Files: 5, Hunked: 4, Hunks: 3, Binary: 1, HunksCut: true, PatchBytes: 193}},
 	} {
 		prompt, fit, err := breakupPrompt(sp, "stacked", 0, "", diffs, "/tmp/scratch", c.budget)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		files := "<files>\nM api/big.go +120 -0\nA api/logo.png binary\nA api/small.go +1 -0\nM web/mid.js +10 -0\n</files>\n"
+		files := "<files>\nM api/big.go +120 -0 · 3 changes\nA api/logo.png binary · whole only\nA api/small.go +1 -0 · whole only\nD api/gone.go +0 -1 · whole only\nM web/mid.js +10 -0 · 2 changes\n</files>\n"
 		hunks := "<hunks>\n" + c.hunks + "</hunks>\n"
 		_, inPatch, _ := strings.Cut(prompt, "<patch>\n")
 		inPatch, _, _ = strings.Cut(inPatch, "</patch>")

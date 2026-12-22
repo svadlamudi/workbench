@@ -5,8 +5,8 @@
 // before Monaco, xterm and app.js's shortcuts), the ⌘K button of the workspace strip, the context it
 // was opened in, the recents, the providers' runs (debounced, aborted when superseded, late answers
 // dropped) and the live region. The built-in commands are palettecmds.js's; the ranking, matching
-// and keys are paletteutil.js's. The keys that search open it on a scope: app.js's Go to File,
-// Recent Files, Go to Symbol, File Structure and double Shift, palette-ide-nav.js's F1 in an editor.
+// and keys are paletteutil.js's. The keys that search open it on a scope: app.js's Go to file,
+// Recent Files, Go to symbol, File Structure and double Shift, palette-ide-nav.js's F1 in an editor.
 //
 // A command is something to do; CB.palette.register(command) answers {dispose()}:
 //   id         unique and stable: recents and tests name it (its row's id is 'cmd:' + id)
@@ -25,7 +25,7 @@
 //   suggest    optional: the origins whose empty state suggests it, a list or {origin: priority}
 //              (lower first; the default 50, the built-in ones 80 and up)
 //   recent     optional false: never kept among the recents nor lifted by them, as a write is not
-//              (a layout reset: Reset Pane Sizes, Reset Pane Layout)
+//              (a layout reset: Reset pane sizes, Reset pane layout)
 //   effect     'read' (default), 'dialog' (opens the app's own dialog, which asks; its title ends in
 //              "…") or 'write' (writes at once, as its button does)
 //   writes     with 'write': what it writes, ['ledger', 'Jira', 'GitHub', 'terminal'], its mark
@@ -524,8 +524,8 @@
   }
 
   // scopeRows are the scopes as rows, for ? alone: Enter or a tap sets one.
-  const scopeRows = () => U.SCOPES.filter(s => s.prefix !== '?').map(s => ({ id: 'scope:' + s.prefix, kind: 'scope', icon: 'scope', title: s.name, subtitle: s.placeholder, keys: s.prefix, verb: 'Set Scope', scope: s.prefix }))
-    .concat({ id: 'scope:?', kind: 'scope', icon: 'ask', title: 'Ask', subtitle: 'Type a question after ? for the agent', keys: '?', verb: 'Set Scope', scope: '?' });
+  const scopeRows = () => U.SCOPES.filter(s => s.prefix !== '?').map(s => ({ id: 'scope:' + s.prefix, kind: 'scope', icon: 'scope', title: s.name, subtitle: s.placeholder, keys: s.prefix, verb: 'Set scope', scope: s.prefix }))
+    .concat({ id: 'scope:?', kind: 'scope', icon: 'ask', title: 'Ask', subtitle: 'Type a question after ? for the agent', keys: '?', verb: 'Set scope', scope: '?' });
 
   // recentRows are the recents as rows, newest first, but the place the palette was opened in and
   // what cannot run now; a recent whose thing is gone is dropped from the recents.
@@ -769,8 +769,8 @@
   function verbOf(r) {
     if (!r) return '';
     if (r.verb) return r.verb;
-    if (r.kind === 'more') return 'Show More';
-    if (r.kind === 'scope') return 'Set Scope';
+    if (r.kind === 'more') return 'Show more';
+    if (r.kind === 'scope') return 'Set scope';
     if (r.choices) return 'Choose';
     if (r.arg) return 'Continue';
     if (!r.run && r.actions) return 'Actions';
@@ -790,7 +790,7 @@
     }
     if (st.levels.length > 1) parts.push(k(keyText('Left'), 'Back'), k(keyText('Escape'), 'Back'));
     else parts.push(k(keyText('Escape'), 'Close'));
-    if (!MAC && L.kind === 'top' && !L.scope && !L.query && st.ctx && st.ctx.origin === 'terminal' && st.ctx.terminal) parts.push(k(keyText('Mod+K Mod+K'), 'Kill to End of Line'));
+    if (!MAC && L.kind === 'top' && !L.scope && !L.query && st.ctx && st.ctx.origin === 'terminal' && st.ctx.terminal) parts.push(k(keyText('Mod+K Mod+K'), 'Kill to end of line'));
     foot.querySelector('.pal-keys').innerHTML = parts.join('');
   }
 
@@ -955,7 +955,7 @@
       return;
     }
     const caretAt = n => input.selectionStart === n && input.selectionEnd === n;
-    // the keys that search (Go to File, Recent Files, Go to Symbol, File Structure) set their scope,
+    // the keys that search (Go to file, Recent Files, Go to symbol, File Structure) set their scope,
     // keeping what was typed; never the browser's (⌘P prints)
     const to = U.scopeKey(e, MAC);
     if (to !== null) {

@@ -420,7 +420,7 @@ test('a card moved by hand stays in its lane until a PR of it changes; moved bac
   assert.deepStrictEqual(u.prunePlaced(kept, { ...a, partial: true, error: 'x' }), kept, 'a failed answer lets none go');
 });
 
-test('Start review fills Open Review Workspace: the ticket\'s review space, else one under a no-ticket key', () => {
+test('Start review fills Open review workspace: the ticket\'s review space, else one under a no-ticket key', () => {
   const a = answer();
   assert.deepStrictEqual(u.startRequest(card(a, 'ABC-14'), a), { key: 'ABC-14', urls: [`${GH}api/pull/180`] });
   assert.deepStrictEqual(u.startRequest(card(a, 'worker#7'), a), { key: 'nt-bump-the-queue-client', urls: [`${GH}worker/pull/7`] }, 'a lone PR of no ticket gets a review space too');

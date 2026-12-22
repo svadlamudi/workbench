@@ -168,9 +168,9 @@
     modal.className = 'modal hp-modal';
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
-    modal.setAttribute('aria-label', 'Help');
+    modal.setAttribute('aria-labelledby', 'hpTitle');
     modal.setAttribute('data-own-keys', '');
-    modal.innerHTML = `<div class="hp-head"><b>Help</b><input class="hp-search" type="search" placeholder="Search shortcuts, colours, features…" aria-label="Search help" spellcheck="false"><span class="hp-esc">Esc closes</span></div>
+    modal.innerHTML = `<div class="hp-head"><h2 class="hp-title" id="hpTitle">Help</h2><input class="hp-search" type="search" placeholder="Search shortcuts, colours, features…" aria-label="Search help" spellcheck="false"><span class="hp-esc">Esc closes</span></div>
       <div class="hp-main"><nav class="hp-nav">${H().SECTIONS.map(s => `<button type="button" data-sec="${s.id}">${esc(s.name)}</button>`).join('')}
         <div class="hp-links"><a class="hp-guide" href="${esc(guide)}" target="_blank" rel="noopener"${guide ? '' : ' hidden'}>Guide ↗</a>${report ? `<a class="hp-report" href="${esc(report)}" target="_blank" rel="noopener">Report a problem</a>` : ''}</div></nav>
       <div class="hp-body" tabindex="0" aria-label="Help content"></div></div><div class="hp-foot"></div>`;

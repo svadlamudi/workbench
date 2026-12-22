@@ -9,7 +9,7 @@
 // cleanUp(path) removes a space's worktrees and folder (POST /api/askspaces/remove), Force asked for
 // what that would lose. A PR space's Changes view, review tabs and agent compare with its fork from
 // its base, the server's Default for it (askspace.go): opening the space drops a base picked for
-// its project before (base.<project>). ask() is Ask a Question, the dashboard header's: a question
+// its project before (base.<project>). ask() is Ask a question, the dashboard header's: a question
 // asked in the main space, a ticket's workspace or a PR space, in a new question's chat that reads
 // and explains only (agent.go's kind question), and the questions asked lately to open again or to
 // tour as a walkthrough of their code. openReview({key, urls}) opens a ticket's review space, a
@@ -21,11 +21,11 @@
 
 (() => {
   const u = askspaceutil;
-  // What Ask a Question keeps for next time: where it reads, the repos and the ticket picked, the
+  // What Ask a question keeps for next time: where it reads, the repos and the ticket picked, the
   // agent, model and effort, and the question not asked yet.
   const ASK_WHERE = 'ask.where', ASK_REPOS = 'ask.repos', ASK_TICKET = 'ask.ticket', ASK_RUN = 'ask.run', ASK_DRAFT = 'ask.draft';
   const DRAFT_DELAY = 300; // ms after typing that the question not asked yet is kept
-  // the images of the question Ask a Question asked last that no chat took, back in its tray when it
+  // the images of the question Ask a question asked last that no chat took, back in its tray when it
   // opens again, as its text is (ask.draft)
   let unasked = [];
   // the right strip's Walkthrough: a path between two stops
@@ -96,9 +96,9 @@
   // Start.
   function openPR(url = '') {
     let looked = null, busy = false, seq = 0; // busy while Start runs; a lookup only reads, and Esc drops it
-    const d = dialog('as-pr', 'asPRHead', `<h2 id="asPRHead">Open PR Workspace</h2>
+    const d = dialog('as-pr', 'asPRHead', `<h2 id="asPRHead">Open PR workspace</h2>
       <label for="asLink">Pull request</label>
-      <div class="as-link-row"><input id="asLink" class="as-link" spellcheck="false" autocomplete="off" placeholder="https://github.com/OWNER/REPO/pull/N"><button type="button" class="btn as-look">Look Up</button></div>
+      <div class="as-link-row"><input id="asLink" class="as-link" spellcheck="false" autocomplete="off" placeholder="https://github.com/OWNER/REPO/pull/N"><button type="button" class="btn as-look">Look up</button></div>
       <div class="as-facts hidden"></div>
       <div class="dn-hint as-plan">A worktree of your clone at the PR's head, compared with its base, so that the Changes view and a walkthrough show its diff, beside an agent that answers questions about it.</div>
       <div class="row-btns"><button type="button" class="btn cancel">Cancel</button><button type="button" class="btn primary ok" disabled>Start</button></div>`, () => busy);
@@ -167,7 +167,7 @@
   // those the space holds already said so.
   async function openMain() {
     let busy = false;
-    const d = dialog('as-main', 'asMainHead', `<h2 id="asMainHead">Open Main Workspace</h2>
+    const d = dialog('as-main', 'asMainHead', `<h2 id="asMainHead">Open main workspace</h2>
       <div class="dn-hint">A worktree of each repo at its freshly fetched origin/main in <code>${esc(u.mainFolder())}</code>, beside an agent that answers how the code works. Those there already are brought up to date while clean.</div>
       <label id="asReposHead">Repos <span class="dn-sub"><button type="button" class="as-pick" data-pick="all">All</button> · <button type="button" class="as-pick" data-pick="none">None</button></span></label>
       <div class="cw-repos as-repos" role="group" aria-labelledby="asReposHead"><div class="dn-hint"><span class="ld-spin"></span>Looking for the clones${esc(u.clonesUnder())}…</div></div>
@@ -214,7 +214,7 @@
   // Start, as startReview does, which with the box ticked starts the reviewer once the space shows.
   async function openReview({ key = '', urls = [] } = {}) {
     let busy = false, held = new Set();
-    const d = dialog('as-review', 'asReviewHead', `<h2 id="asReviewHead">Open Review Workspace</h2>
+    const d = dialog('as-review', 'asReviewHead', `<h2 id="asReviewHead">Open review workspace</h2>
       <div class="dn-hint">A worktree of each of a ticket's pull requests at its head, each compared with its own base, beside an agent that answers questions about them. Run Reviewer, here, in its tab's menu or on the Board's Review mode, has Claude review them.</div>
       <label for="asReviewKey">Ticket</label>
       <input id="asReviewKey" class="as-review-key" spellcheck="false" autocomplete="off" placeholder="ABC-12">
@@ -350,9 +350,9 @@
     if (typeof loadChanges === 'function') loadChanges();
   }
 
-  // ---- Ask a Question
+  // ---- Ask a question
 
-  // ask shows Ask a Question, the dialog of the dashboard header's Ask a question (A): the question,
+  // ask shows Ask a question, the dialog of the dashboard header's Ask a question (A): the question,
   // which takes images pasted or dropped as the Agent tab's composer does (CB.attach's tray), its
   // unsent text kept (ask.draft); where it reads the code (askspaceutil.wheres): origin/main in the
   // main space, with the repos picked, All or those kept (ask.repos), a ticket's workspace as it is
@@ -370,7 +370,7 @@
     const run = wtutil.runOf(store.get(ASK_RUN, null) || { agent: store.get('agent.agent', 'claude') });
     const board = CB.dash && typeof CB.dash.data === 'function' ? CB.dash.data() : null, tickets = u.ticketSpaces(board);
     let defaults = wtutil.modelDefaults(null);
-    const d = dialog('as-ask', 'aqHead', `<h2 id="aqHead">Ask a Question</h2>
+    const d = dialog('as-ask', 'aqHead', `<h2 id="aqHead">Ask a question</h2>
       <div class="dn-hint">Learn how code works: an agent reads the code and answers with links to it, changing nothing. An answer can become a walkthrough of its code.</div>
       <label for="aqText">Question</label>
       <div class="aq-box"><div class="aq-imgs" aria-label="Images that go with the question"></div>
@@ -428,7 +428,7 @@
       modelIn.placeholder = agentutil.modelLabel(run.agent, '', known);
       modelIn.value = run.model;
       modelList.innerHTML = agentutil.modelsOf(run.agent).map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
-      effortSel.innerHTML = '<option value="">Default</option>' + agentutil.effortsOf(run.agent).map(e => `<option${e === run.effort ? ' selected' : ''}>${esc(e)}</option>`).join('');
+      effortSel.innerHTML = '<option value="">Default</option>' + agentutil.effortsOf(run.agent).map(e => `<option value="${esc(e)}"${e === run.effort ? ' selected' : ''}>${esc(agentutil.effortLabel(e))}</option>`).join('');
       update();
     }
 
@@ -659,7 +659,7 @@
     openPR,
     // openMain shows the dialog that opens the main space with the repos picked.
     openMain,
-    // ask shows Ask a Question: a question to ask in the main space, a ticket's workspace or a PR's
+    // ask shows Ask a question: a question to ask in the main space, a ticket's workspace or a PR's
     // space, in a chat that reads and explains only, and the questions asked lately; {question}
     // fills its box (the palette's Ask a question about the code)
     ask,

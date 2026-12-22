@@ -140,8 +140,7 @@
     for (const it of all) {
       keepStage(it);
       for (const fn of enrichers.values()) safe(() => fn(it, c));
-      it.agentWorking = it.kind === 'review' && it.review && typeof it.review.working === 'boolean' ? it.review.working
-        : it.state === 'work' || (it.sessions || []).some(s => s && (s.state === 'working' || s.state === 'starting'));
+      it.agentWorking = steputil.agentWorkingOf(it);
       safe(() => applyStep(it, stepAsks, drop));
     }
     items = all;

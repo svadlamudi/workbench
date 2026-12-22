@@ -688,7 +688,10 @@ func (q *devEnvOps) dispatch(every time.Duration, stop <-chan struct{}) {
 // waiter just woken drops nobody: the machine was most likely asleep, the waiters suspended along with
 // the dispatcher and yet to poll, which the tool would take for dead.
 func (q *devEnvOps) dispatchOnce(ctx context.Context) {
-	cfg := q.o.S.Cfg.EffectiveDevEnv()
+	q.o.S.Mu.Lock()
+	view := q.o.S.Cfg.DevEnvView() // the Settings page writes the config under the server's lock
+	q.o.S.Mu.Unlock()
+	cfg := view.EffectiveDevEnv()
 	if cfg == nil || !q.nudges && !q.open() {
 		return
 	}

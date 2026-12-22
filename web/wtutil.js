@@ -439,6 +439,9 @@ const wtutil = (() => {
   const effortsOf = agent => AGENT_EFFORTS[agentOf(agent)];
   // effortOf is an effort agent takes, else '' for its default.
   const effortOf = (agent, e) => (effortsOf(agent).includes(e) ? e : '');
+  // effortLabel names an effort in a menu or a picker, in sentence case as New ticket session's Effort row
+  // does (X-high for xhigh), Default for '' (the agent's own); the effort itself stays as it is (Z7-14).
+  const effortLabel = e => (!e ? 'Default' : e === 'xhigh' ? 'X-high' : e.charAt(0).toUpperCase() + e.slice(1));
   // modelsOf are the models agent is offered by name, {id, label}.
   const modelsOf = agent => AGENT_MODELS[agentOf(agent)];
   // modelOf is a model id as a chat or a walkthrough keeps it, trimmed: one validModel takes that
@@ -610,7 +613,7 @@ const wtutil = (() => {
     LOG_MAX, AGENTS, CODE, sseParser, parseEvent, replayFilter, newRun, fold, toolDetail, mcpTool, mcpDetail, gateRead, toolLine, toolSummary, narration, closeFence, elapsed,
     findRefs, normPath, resolveRefs, resolveRef, codeTarget, walkTarget, walkAbout, walkQuery, sameWalk, talksOf, belongs, stepContext, jobId, runningOf, currentOf, errorText,
     keepChat, sameConversation,
-    agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel, modelChoices, runOf, runLabel, walkSettings, walkPick,
+    agentOf, agentLabel, effortsOf, effortOf, effortLabel, modelsOf, modelOf, modelName, modelLabel, modelChoices, runOf, runLabel, walkSettings, walkPick,
     pickWalk, modelDefaults,
   };
 })();

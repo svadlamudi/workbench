@@ -33,7 +33,7 @@ test('walkthrough steps, dialogs, fields and the preview zoom', () => {
   assert.strictEqual(u.appKey(key('F8', 'shift'), { tour: true }), 'prevStep');
   assert.strictEqual(u.appKey(key('x'), { modal: true }), '', 'letters stay out of a dialog');
   assert.strictEqual(u.appKey(key('x'), { input: true }), '', 'a field types its letters');
-  assert.strictEqual(u.appKey(key('p', 'meta'), { input: true }), '', 'Go to File is not taken from a field');
+  assert.strictEqual(u.appKey(key('p', 'meta'), { input: true }), '', 'Go to file is not taken from a field');
   assert.strictEqual(u.appKey(key('Escape'), { input: true }), '', 'a field handles its own Esc');
   assert.strictEqual(u.appKey(key('0', 'meta')), '', 'Cmd+0 zooms the page back elsewhere');
   assert.strictEqual(u.appKey(key('0', 'meta'), { preview: true }), 'zoomReset');
@@ -410,6 +410,13 @@ test('the side slots fit the window: the editor keeps its width and nothing pass
   assert.deepStrictEqual(u.fitWidths({ room: 1150, left: 340, right: 486, keep: 'right' }), { left: 240, right: 430 }, 'the slot that gives first stops where its pane still reads, then the other gives');
   const narrow = u.fitWidths({ room: 600, left: 340, right: 486 });
   assert.deepStrictEqual(narrow, { left: u.SIDE_MIN, right: u.RIGHT_MIN }, 'a window too narrow for all keeps the slots at their minimums');
+  // a window too narrow for both minimums side by side (412px: 260 between the strips, 380px: 228)
+  assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486 }), { left: u.SIDE_MIN, right: 0, fold: 'right' }, 'the slot not kept folds, the other at its minimum');
+  assert.deepStrictEqual(u.fitWidths({ room: 260, left: 340, right: 486, keep: 'right' }), { left: 0, right: 260, fold: 'left' }, 'the slot just opened stays, under its minimum to fit the room; the other folds');
+  assert.deepStrictEqual(u.fitWidths({ room: 228, left: 0, right: 486 }), { left: 0, right: 228 }, 'a slot alone takes the room, under its minimum, and folds nothing');
+  for (const room of [228, 260, 300, 439]) {
+    for (const keep of ['', 'left', 'right']) assert.ok(total(u.fitWidths({ room, left: 340, right: 486, keep })) <= room, `nothing passes a room of ${room} (keep ${keep || 'none'})`);
+  }
 });
 
 test('the Tree folds before the side slots lose more than a fifth of the width asked', () => {

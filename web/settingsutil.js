@@ -68,7 +68,7 @@ const settingsutil = (() => {
     { key: 'ticket_defaults.permission_mode', section: 'agents', kind: 'seg', label: 'Agent permissions', sub: 'Auto: edits, builds and runs tests in the workspace without asking; asks before anything leaves your machine. Remote Control follows it too, unless remote_control.args names a mode', store: 'ticket', def: 'auto', choices: PERMISSION_CHOICES },
     { key: 'ticket_defaults.max_passes', section: 'agents', kind: 'seg', label: 'Automatic review passes', sub: 'the agent reviews its own work up to this many times, then hands off to you', store: 'ticket', def: 9, choices: PASS_CHOICES },
     { key: 'notify.desktop', section: 'agents', kind: 'toggle', label: 'Desktop notification', sub: 'only for questions, approvals and failures, never for progress', store: 'pref', def: true },
-    { key: 'setup.again', section: 'connections', kind: 'action', label: 'First launch', sub: 'what Workbench found on this machine, and the defaults', store: 'none', action: 'Run Setup Again', act: 'setup-again' },
+    { key: 'setup.again', section: 'connections', kind: 'action', label: 'First launch', sub: 'what Workbench found on this machine, and the defaults', store: 'none', action: 'Run setup again', act: 'setup-again' },
     { key: 'remote.control', section: 'advanced', kind: 'action', label: 'Remote Control', sub: 'claude.ai/code and the Claude app reach this machine', store: 'none', action: 'Remote Control…', act: 'remote' },
   ];
 
@@ -245,6 +245,11 @@ const settingsutil = (() => {
     return { ...base, mark: 'todo', head: 'Codex is not installed', detail: bin ? `nothing runs at ${bin}` : 'no codex on your login PATH · optional second agent' };
   }
 
+  // checkedLine says when a Check again last answered (at, ms): just now within a minute, else at its
+  // time; '' before any.
+  const checkedLine = (at, now = Date.now()) => (!at ? '' : now - at < 60000 ? 'Checked just now'
+    : `Checked at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+
   // codexCmdValue is the codex_cmd a typed binary path saves: the path alone, null for none.
   const codexCmdValue = text => { const v = String(text == null ? '' : text).trim(); return v ? [v] : null; };
 
@@ -256,7 +261,7 @@ const settingsutil = (() => {
     return [parts.slice(0, -2).join('/'), '/' + parts.slice(-2).join('/')];
   }
 
-  return { pathEnds, HINTS, durationText, CODEX_KEYS, codexView, codexCmdValue, SECTIONS, ROWS, NAV_CHOICES, BY_CHOICES, PLAN_CHOICES, PERMISSION_CHOICES, PASS_CHOICES, AGENT_CHOICES, SELECTED_STYLES,
+  return { pathEnds, HINTS, durationText, CODEX_KEYS, codexView, checkedLine, codexCmdValue, SECTIONS, ROWS, NAV_CHOICES, BY_CHOICES, PLAN_CHOICES, PERMISSION_CHOICES, PASS_CHOICES, AGENT_CHOICES, SELECTED_STYLES,
     machineLabel, isRawKey, split, sourceShown, currentSection, qaChoicesFor, sectionOf, sourceTag, valueText, parseInput, serverRows, allRows, matches, search, isLong, resolve, overrideCount, overridesOf, navChoices, ticketValue };
 })();
 

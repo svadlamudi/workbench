@@ -44,7 +44,9 @@ const S = { projects: [] };
 window.TOASTS = [];
 function toast(m) { TOASTS.push(m); }
 window.MENUS = []; // the rows of each menu shown
-function showMenu(anchor, items) { MENUS.push(items.filter(i => i !== 'sep').map(i => String(i.html || '').replace(/<[^>]+>/g, ''))); }
+// MENU_ITEMS keeps each menu's items themselves, for a case that picks one
+window.MENU_ITEMS = [];
+function showMenu(anchor, items) { MENUS.push(items.filter(i => i !== 'sep').map(i => String(i.html || '').replace(/<[^>]+>/g, ''))); MENU_ITEMS.push(items.filter(i => i !== 'sep')); }
 window.themes = { current: () => 'dark', terminal: () => ({}), TEXT_BASE: 13 };
 function hideMenu() {}
 window.CB = {

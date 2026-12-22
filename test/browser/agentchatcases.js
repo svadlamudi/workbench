@@ -81,6 +81,19 @@
       check('a paperclip attaches images; a pasted file that is no image is refused in words', [shows(q('.ag-clip')), q('.ag-file').accept, TOASTS.splice(0)], [true, 'image/*', ['Only images can be attached']]);
       check('the composer\'s controls are 24px targets: attach, model, effort and access', ['.ag-clip', '.ag-model', '.ag-effort', '.ag-access'].map(sel => { const r = q(sel).getBoundingClientRect(); return [sel, Math.round(r.height) >= 24, Math.round(r.width) >= 24]; }),
         [['.ag-clip', true, true], ['.ag-model', true, true], ['.ag-effort', true, true], ['.ag-access', true, true]]);
+      // Z7-14: the effort menu and its chip are in sentence case, as New ticket session's Effort row is; the
+      // level a pick sets stays as it is
+      const effortOpen = async () => { document.querySelector('#menu').classList.add('hidden'); MENU = []; q('.ag-effort').click(); await waitFor(() => menuWords().length > 1, 3000); return menuWords(); };
+      const effortsShown = await effortOpen(), chipWas = text(q('.ag-effort'));
+      MENU.filter(m => m && m.html).at(-1).action();
+      await waitFor(() => text(q('.ag-effort')) !== chipWas, 3000);
+      const chipMax = [text(q('.ag-effort')), q('.ag-effort').title.replace(/^.*: /, ''), (await effortOpen()).at(-1)];
+      check('Z7-14: the effort menu reads Default, Low, Medium, High, X-high, Max, and so does its chip; Max picked sets max',
+        [effortsShown, chipWas, chipMax],
+        [['✓DefaultClaude\'s own', 'Low', 'Medium', 'High', 'X-high', 'Max'], 'EffortDefault', ['EffortMax', 'max', '✓Max']]);
+      MENU.find(m => m && m.html).action();
+      await waitFor(() => text(q('.ag-effort')) === chipWas, 3000);
+      document.querySelector('#menu').classList.add('hidden');
     }
 
     // a turn: a tool, then the answer written

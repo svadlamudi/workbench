@@ -104,6 +104,25 @@
         CB.inventory.refresh();
         await until(() => !!ini('web') && ini('web') !== '1204');
       }
+      // Z8-14: the rail's + is a menu button that says whether its menu shows: false before it ever
+      // opened, true while it shows (through a redraw of the rail), false again once it closes
+      {
+        const plus = () => $1('#wsnav .rail .rail-new'), menuShown = () => $all('.cb-menu').some(shown);
+        const shut = plus().getAttribute('aria-expanded');
+        plus().click();
+        await until(() => menuShown(), 3000);
+        const open = plus().getAttribute('aria-expanded'), was = plus();
+        CB.inventory.addEnricher('test-z814', it => { if (name(it.path) === 'web') it.initials = 'Z8'; });
+        CB.inventory.refresh();
+        await until(() => plus() !== was, 3000);
+        const redrawn = [menuShown(), plus().getAttribute('aria-expanded')];
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await until(() => !menuShown(), 3000);
+        check('Z8-14: the rail\'s + says its menu is shut, open, open still after the rail redraws, and shut again',
+          [shut, open, redrawn, plus().getAttribute('aria-expanded')], ['false', 'true', [true, 'true'], 'false']);
+        CB.inventory.addEnricher('test-z814', () => {});
+        CB.inventory.refresh();
+      }
       // a3-66: the rail keeps its order when a workspace's state or activity changes: state shows on
       // the badge and the ring, never by position
       {

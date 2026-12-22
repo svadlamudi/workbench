@@ -970,7 +970,7 @@
     // holds Next, Previous and Show Resolved.
     function chip() {
       if (!last.any) return '';
-      return `<button class="dc-chip${last.drafts ? ' draft' : ''}${last.open ? '' : ' none'}" data-dc-chip="${view}" title="${escHtml(last.title)}" aria-haspopup="menu">${ICON.talk}${last.open.toLocaleString()}</button>`;
+      return `<button class="dc-chip${last.drafts ? ' draft' : ''}${last.open ? '' : ' none'}" data-dc-chip="${view}" title="${escHtml(last.title)}" aria-haspopup="menu" aria-expanded="false">${ICON.talk}${last.open.toLocaleString()}</button>`;
     }
 
     function chipMenu(anchor) {

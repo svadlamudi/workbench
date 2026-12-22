@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,11 +43,25 @@ import (
 const (
 	maxRawSize     = 32 << 20
 	goplsIdleLimit = 45 * time.Minute
-	CookieName     = "workbench"
-	// legacyNameCookie is the session cookie's name before the rename to Workbench: auth still takes a
-	// valid one and issues it again as CookieName, so that the rename sends nobody to the login page.
+	// sharedCookie is the session cookie's name before it was named for the port (Z4-13): cookies are
+	// kept per host, not per port, so a second instance's login overwrote the first's. legacyNameCookie
+	// is its name before the rename to Workbench. Auth still takes a valid one of either and issues it
+	// again under CookieName, so neither change sends anybody to the login page.
+	sharedCookie     = "workbench"
 	legacyNameCookie = "codebrowse"
 )
+
+// CookieName is the session cookie's name for an instance listening on listen: workbench-<port>, so
+// instances on the ports of one host keep their own sessions; workbench for a listen with no port.
+func CookieName(listen string) string {
+	if _, port, err := net.SplitHostPort(listen); err == nil && port != "" {
+		return sharedCookie + "-" + port
+	}
+	return sharedCookie
+}
+
+// cookieName is this instance's session cookie name.
+func (s *Server) cookieName() string { return CookieName(s.Cfg.Listen) }
 
 // loginFailDelay is how long a wrong password holds up the login attempts after it.
 var loginFailDelay = time.Second
@@ -124,9 +139,14 @@ func (s *Server) SessionToken() string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// signedIn reports whether the request carries the session cookie, under its name or its old one.
+// signedIn reports whether the request carries the session cookie, under its name or an old one.
 func (s *Server) signedIn(r *http.Request) bool {
-	return s.hasSessionCookie(r, CookieName) || s.hasSessionCookie(r, legacyNameCookie)
+	return s.hasSessionCookie(r, s.cookieName()) || s.oldSessionCookie(r)
+}
+
+// oldSessionCookie reports whether the request carries the session under a name it had before.
+func (s *Server) oldSessionCookie(r *http.Request) bool {
+	return s.hasSessionCookie(r, sharedCookie) || s.hasSessionCookie(r, legacyNameCookie)
 }
 
 // hasSessionCookie reports whether the request's cookie of that name holds the session token.
@@ -142,8 +162,8 @@ func (s *Server) Auth(next http.Handler) http.Handler {
 			return
 		}
 		switch {
-		case s.hasSessionCookie(r, CookieName):
-		case s.hasSessionCookie(r, legacyNameCookie):
+		case s.hasSessionCookie(r, s.cookieName()):
+		case s.oldSessionCookie(r):
 			s.setSessionCookie(w)
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -160,7 +180,7 @@ func (s *Server) Auth(next http.Handler) http.Handler {
 // carries it, neither to Workbench nor to a listener on another port of this host, which gets it too.
 // A link from another site lands on login.html, which offers to go on when the session is still good.
 func (s *Server) setSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: s.SessionToken(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 90 * 24 * 3600})
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: s.SessionToken(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 90 * 24 * 3600})
 }
 
 // HandleLogin checks the password. Attempts take turns and a wrong one keeps the turn for

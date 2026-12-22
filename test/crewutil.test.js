@@ -178,9 +178,14 @@ test('askAction: the header button for a step no other primary acts on', () => {
 
 test('composerWords: where the message goes, the question it answers, and what sending does', () => {
   const it = item('implement');
-  assert.deepStrictEqual(u.composerWords(it, 'PROJ-12-1', null), { to: "Message PROJ-12's agent · PROJ-12-1", question: '', placeholder: 'Tell the agent what to do next', consequence: 'goes to the agent as a message; nothing commits or pushes' });
+  assert.deepStrictEqual(u.composerWords(it, 'PROJ-12-1', null), { to: "Message PROJ-12's agent · PROJ-12-1", question: '', placeholder: 'Tell the agent what to do next', consequence: 'goes to the agent as a message; nothing commits or pushes', send: 'Send' });
   assert.strictEqual(u.composerWords(it, 'PROJ-12-1', { title: 'Reply to the session', detail: 'Keep the cursor opaque?' }).question, 'Keep the cursor opaque?');
   assert.match(u.composerWords(it, '', null).consequence, /no agent session/);
+  // with no session, a ticket's workspace sends by starting one; any other has nowhere to send it
+  assert.deepStrictEqual([u.composerWords(it, '', null, { start: true }).send, u.composerWords(it, '', null, { start: true }).consequence],
+    ['Start a session and send', 'no agent session runs here: this starts one on the message, its conversation resumed where it has one']);
+  assert.deepStrictEqual([u.composerWords(it, '', null).send, u.composerWords(it, '', null).consequence], ['Send', 'no agent session runs here: start one from its card first']);
+  assert.strictEqual(u.composerWords(it, 'PROJ-12-1', null, { start: true }).send, 'Send', 'a live session takes it as it is');
   assert.strictEqual(u.composerWords({}, '', null).to, 'Message the agent');
 });
 

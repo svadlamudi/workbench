@@ -279,7 +279,7 @@
         words(card('NEW-7').querySelector('.bc-title')), [...card('NEW-7').querySelectorAll('.rb-ref')].map(words), names().toreview],
     [true, true, 'Ship the widget', ['web#20', 'lib#5'], ['NEW-7', 'worker#7']]);
     menuOf('NEW-7').find(i => i.label === 'Start review…').action();
-    check('Start Review… fills Open Review Workspace with its key and PRs', REVIEW_DIALOGS.pop(), { key: 'NEW-7', urls: ['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5'] });
+    check('Start Review… fills Open review workspace with its key and PRs', REVIEW_DIALOGS.pop(), { key: 'NEW-7', urls: ['https://github.com/acme/web/pull/20', 'https://github.com/acme/lib/pull/5'] });
     check('a paste into the search box, or without a PR link, is left be', [paste(q('.rb-search-in'), 'https://github.com/acme/web/pull/1'), paste(q('.rb-lanes'), 'PROJ-1 soon'),
       !!q('.modal.rb-paste')], [false, false, false]);
     q('[data-rb="add"]').click();

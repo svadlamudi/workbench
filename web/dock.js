@@ -166,10 +166,13 @@
   // items, so a pane with a menu of its own has one ⋯ and not two stacked (the Ticket pane).
   const headMenus = new Map();
 
-  function menu(anchor, id) {
+  // first are the head's own controls folded into it while it is too narrow for them (app.js
+  // foldedActs): {icon, text, title, action}, above the layout items
+  function menu(anchor, id, first = []) {
     const own = headMenus.get(id);
-    if (own && own(anchor, menuItems(id)) !== false) return;
-    showMenu(anchor, menuItems(id));
+    const items = [...first.map(f => ({ html: row(f.icon, f.text), title: f.title, action: f.action })), ...(first.length ? ['sep'] : []), ...menuItems(id)];
+    if (own && own(anchor, items) !== false) return;
+    showMenu(anchor, items);
   }
 
   // ---- dragging a strip icon or a pane tab to another slot
@@ -269,13 +272,13 @@
   };
 
   CB.help.push(['Drag a strip icon or a pane tab', 'Dock the pane in the left, right or bottom slot (also "Move to" in the pane head\'s menu, with Reset layout)']);
-  // layoutMoved says whether the layout docks any pane away from its own slot: Reset Pane Layout has
+  // layoutMoved says whether the layout docks any pane away from its own slot: Reset pane layout has
   // something to do.
   const layoutMoved = () => { const { key } = here(); return JSON.stringify(dockutil.layoutFor(state, key)) !== JSON.stringify(dockutil.layoutFor(dockutil.reset(state, key), key)); };
   const said = typeof toastAction === 'function' ? toastAction : null;
 
   // resetSizes gives the slots their default sizes, saying so with an Undo that puts back the ones
-  // they had (the pane menu's Reset pane sizes and the palette's Reset Pane Sizes).
+  // they had (the pane menu's Reset pane sizes and the palette's Reset pane sizes).
   function resetSizes() {
     const was = eng().sizes ? eng().sizes() : null;
     eng().resetSizes();
@@ -283,7 +286,7 @@
     else if (typeof toast === 'function') toast('Pane sizes reset');
   }
 
-  // moveChoices are Move Pane…'s choices: every pane, where it is docked now, and in each the slots
+  // moveChoices are Move pane…'s choices: every pane, where it is docked now, and in each the slots
   // it can go to (dockutil.targets), never the one it is in.
   function moveChoices() {
     const { place, key } = here();
@@ -299,16 +302,16 @@
   addEventListener('DOMContentLoaded', () => {
     if (!CB.palette || !CB.palette.register) return;
     CB.palette.register({
-      id: 'dock.reset', title: 'Reset Pane Layout', icon: 'panel', subtitle: 'Every pane back in its own slot', keywords: 'dock move panes layout default', recent: false,
+      id: 'dock.reset', title: 'Reset pane layout', icon: 'panel', subtitle: 'Every pane back in its own slot', keywords: 'dock move panes layout default', recent: false,
       when: () => here().place === 'editor' && layoutMoved(),
       run: () => { const was = state; reset(); if (said) said('Pane layout reset', 'Undo', () => change(was)); },
     });
     CB.palette.register({
-      id: 'dock.sizes', title: 'Reset Pane Sizes', icon: 'panel', subtitle: 'Left, right and bottom back to their default sizes', keywords: 'width height splitter', recent: false,
+      id: 'dock.sizes', title: 'Reset pane sizes', icon: 'panel', subtitle: 'Left, right and bottom back to their default sizes', keywords: 'width height splitter', recent: false,
       run: resetSizes,
     });
     CB.palette.register({
-      id: 'dock.move', title: 'Move Pane…', icon: 'panel', subtitle: 'Dock any pane in the left, right or bottom slot', keywords: 'dock pane slot left right bottom terminals agent',
+      id: 'dock.move', title: 'Move pane…', icon: 'panel', subtitle: 'Dock any pane in the left, right or bottom slot', keywords: 'dock pane slot left right bottom terminals agent',
       when: () => here().place === 'editor', choices: moveChoices,
     });
   });

@@ -22,7 +22,7 @@
 // proposal the page refuses shows as a card saying why, which the agent is told with the next
 // question. What applying did goes
 // back to the conversation (POST /api/agent/applied, but for a write's), which tells the agent on the
-// next turn. Each answer says what it cost. A question's chat (kind question, which Ask a Question starts, askspace.js) reads
+// next turn. Each answer says what it cost. A question's chat (kind question, which Ask a question starts, askspace.js) reads
 // and explains only: it proposes nothing, and each of its answers offers Walkthrough, a tour of the
 // code it is about (CB.walk.answer). Code an answer links, [name](path:42) as a walkthrough's answer
 // links it, or names, path:42, opens in the editor. A reload or a crash finds the chat shown in each
@@ -1673,7 +1673,7 @@
     modelEl.title = `Model of ${label}'s next turns: ${modelText(h)}`;
     setHTML(modelEl, `<span class="ag-pick-k">Model</span><span>${esc(modelText(h))}</span><span class="chev-d"></span>`);
     effortEl.title = `Effort of ${label}'s next turns: ${h.effort || 'its default'}`;
-    setHTML(effortEl, `<span class="ag-pick-k">Effort</span><span>${esc(h.effort || 'default')}</span><span class="chev-d"></span>`);
+    setHTML(effortEl, `<span class="ag-pick-k">Effort</span><span>${esc(agentutil.effortLabel(h.effort))}</span><span class="chev-d"></span>`);
   }
 
   function autosize() {
@@ -2024,7 +2024,7 @@
     menu(anchor, 'effort', () => [
       { html: `${check(!h.effort)}<span>Default</span><span class="msub">${esc(labelOf(h))}'s own</span>`, action: () => { pickEffort(''); } },
       'sep',
-      ...agentutil.effortsOf(h.agent).map(e => ({ html: `${check(h.effort === e)}<span>${esc(e)}</span>`, action: () => { pickEffort(e); } })),
+      ...agentutil.effortsOf(h.agent).map(e => ({ html: `${check(h.effort === e)}<span>${esc(agentutil.effortLabel(e))}</span>`, action: () => { pickEffort(e); } })),
     ]);
   }
 

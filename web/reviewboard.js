@@ -872,7 +872,7 @@
     render();
   }
 
-  // startReview shows Open Review Workspace (askspace.js) filled with a card's review space: its key,
+  // startReview shows Open review workspace (askspace.js) filled with a card's review space: its key,
   // a no-ticket key for a card of none, and its PRs; it starts the reviewer as it opens unless unticked.
   function startReview(c) {
     if (!CB.askSpace || typeof CB.askSpace.openReview !== 'function') { toast('Review spaces need the terminals, which are off here'); return; }
@@ -1262,12 +1262,16 @@
       if (start) await begin(go); else close();
     };
     // begin starts the reviews from this dialog, which stays until they did: a failure is said here,
-    // in plain words, the cards already added and the box as it was.
+    // in plain words, the cards already added and the box as it was. Add & start review is busy all
+    // the while (CB.busy, from before the dialog turns it off), so it keeps its box; the dialog's line
+    // is the wait's one mark.
     const begin = async go => {
       starting = true;
       failed = '';
+      let started;
+      if (window.CB.busy) CB.busy(ok, new Promise(r => { started = r; }), { quiet: true }).catch(() => {});
       show();
-      const why = await startPasted(go, { run: runTick.checked, guidance: guide.value });
+      const why = await startPasted(go, { run: runTick.checked, guidance: guide.value }).finally(() => { if (started) started(); });
       if (!m.isConnected) return;
       starting = false;
       if (!why) { close(); return; }

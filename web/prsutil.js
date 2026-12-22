@@ -955,6 +955,9 @@ const prsutil = (() => {
   // noteSend says which way a thread's Send to agent… goes: 'message' with a note (typed to the
   // session with the thread, agentNote), 'round' without one (a review round of its own, as before).
   const noteSend = note => (str(note).trim() ? 'message' : 'round');
+
+  // FOLLOWUPS_ASK is what Ask for follow-ups writes in the agent's composer for the user to send.
+  const FOLLOWUPS_ASK = 'File follow-up tickets from the review findings we declined, and list them here.';
   // noted keeps when each thread was sent with a note ({id: at}, the newest NOTED_MAX of them);
   // notedAt reads one; notedLine is what the thread then says.
   const NOTED_MAX = 200;
@@ -1041,6 +1044,7 @@ const prsutil = (() => {
   }
 
   return {
+    FOLLOWUPS_ASK,
     summaryLine, stripTip, ciGlyph, rowWord, rowState, openThreads, stages, stageTip, headWord, threadWords, FB_OPEN, FB_RESOLVED, FB_REVIEWS, fbKind, fbCounts, fbFilter, fbList, fbGlyph, draftBody, draftOf, checkRows, mergedLine, sharedTitle, mergeState, botReports, peopleFirst, BOT_FAIL, emojiText, isOpen: open,
     THREAD, REVIEW, COMMENT, LAYER, MARK, ANCHOR_REACH, toolOf, groupsOf, chunks, mergeFeedback, refOf, prFacts, reviewOf, decisionWord, ciOf, mergeOf, threadsOf, feedbackGroups, feedbackCount,
     waitsOn, waitLine, mergeChip, serverHeld, readOf, unreadWaiting, prose, tableHead, agentNote, noteSend, mergeLabel, mergeConsequence, noted, notedAt, notedLine, mergeActs, tailSteps, sendAllLabel, excerpt, placeOf, chipsOf, walkList, fileThreads, walkStep, walkText, anchorOf, lineOf, markersOf, sentRounds, sendPlan, pickAll, togglePicks, sendText, sendOutcome, budgetText, webURL,

@@ -49,9 +49,13 @@ type stackGH struct {
 	asked []string
 	prs   map[string][]stackPR
 	fail  map[string]bool
+	hold  chan struct{} // when set, each call waits for it to close
 }
 
 func (g *stackGH) run(_ context.Context, argv []string) ([]byte, []byte, error) {
+	if g.hold != nil {
+		<-g.hold
+	}
 	if len(argv) < 4 || !slices.Equal(argv[:3], []string{"gh", "api", "graphql"}) {
 		g.t.Errorf("gh called with %q", argv)
 	}
@@ -379,9 +383,18 @@ func TestStackRepoBases(t *testing.T) {
 	t.Parallel()
 	e := newStackEnv(t)
 	g1, g2 := e.group("G1"), e.group("G2")
-	if got := e.srv.WorkspaceRepoBases(g2); got != nil {
-		t.Errorf("before a search: %+v", got)
+	e.gh.hold = make(chan struct{}) // the search the first request starts cannot finish before it answers
+	first := make(chan map[string]serverpkg.NamedBase, 1)
+	go func() { first <- e.srv.WorkspaceRepoBases(g2) }()
+	select {
+	case got := <-first:
+		if got != nil {
+			t.Errorf("before a search: %+v", got)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first request waited for its search")
 	}
+	close(e.gh.hold)
 	st := stacksOf(e.srv)
 	for _, b := range []string{stkWidget, stkToken} {
 		st.searches().Get(context.Background(), b, false)

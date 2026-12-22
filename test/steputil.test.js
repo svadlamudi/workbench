@@ -150,6 +150,10 @@ test('the chip, Approve and Submit review… read one state of the newest round 
       ['round 2 approved', 'Approved in round 2 · the agent is committing and opening the draft PRs', '']],
     ['a round queued', 'awaiting-review', { round: 2, submitted: 'x', queued: [2] }, {}, [sent, { n: 2, verdict: 'changes', queuedAt: 'x' }],
       ['round 2 queued', 'Round 2 has not reached the agent yet · it goes when the agent is idle', 'Round 2 has not reached the agent yet · it goes when the agent is idle']],
+    // the chip said "waits on you" while the foot said the agent was still on the round (bgagent-turn):
+    // both read roundNow, its waits included
+    ['the agent at work on round 1, an ask of yours open', 'implementing', { round: 2, submitted: 'x' }, { asks: [{ id: 'q', state: 'open' }] }, [sent],
+      ['round 1 · waits on you', 'Round 1 waits on you · answer the open ask, then approve once the agent answers', 'Round 1 waits on you · answer the open ask, then submit once the agent answers']],
   ]) {
     const it = { ...item(status, 'review', { ticket: { review } }), ...over };
     const foot = prs => r.reviewFoot({ ticket: true, status, prs, next: (review.round || 1) + 1, rounds, now: u.roundNow(it), queued: review.queued || [] }).why;
@@ -454,6 +458,18 @@ test('a ticket no session was ever started for has no agent yet: Start, never a 
   assert.deepStrictEqual(brief(stepOf(item('research', 'research', { crew: { pending: 'exited' }, ticket: { sessions: [] } }), 'start', 'resume')), ['Stopped', 'none', 'fail', 'resume'], 'a start that exited is a stop');
 });
 
+test('Z4-04: a plain shell is no agent session: a ticket with only a shell has no agent yet, never a stop', () => {
+  const shell = { name: 'PROJ-14-sh-1', agent: 'shell' };
+  const shellOnly = item('research', 'research', { ticket: { sessions: [shell] } });
+  assert.deepStrictEqual(brief(stepOf(shellOnly, 'start', 'resume')), ['No agent yet', 'none', 'idle', 'start']);
+  const fresh = item('research', 'research', { ticket: { sessions: [] } });
+  assert.deepStrictEqual([u.neverRan(shellOnly), u.sessionGone(shellOnly)], [u.neverRan(fresh), u.sessionGone(fresh)], 'read as a ticket with no sessions');
+  assert.strictEqual(u.neverRan(shellOnly), true);
+  const withAgent = item('research', 'research', { crew: { gone: true }, ticket: { sessions: [shell, { name: 'PROJ-14-1', state: 'exited' }] } });
+  assert.deepStrictEqual(brief(stepOf(withAgent, 'start', 'resume')), ['Stopped', 'none', 'fail', 'resume'], 'an agent session beside the shell that ended is a stop');
+  assert.strictEqual(u.neverRan(withAgent), false);
+});
+
 test('Z7-03: a ticket at Review whose session is gone reads stopped, never "No agent yet"; drafts waiting make the send its one action', () => {
   const sessionGone = [
     // [what, item over, candidates, want brief, sessionGone]
@@ -592,4 +608,23 @@ test('restOf: Parked is the one you parked; a card quiet for over a week in any 
   assert.deepStrictEqual([u.isQuiet(quiet, NOW), u.isQuiet(parked, NOW), u.isQuiet({ key: 'P-5' }, NOW)], [true, false, false]);
   assert.deepStrictEqual([u.bucketOf({ ...parked, step: u.stepOf(parked) }), u.bucketOf({ ...quiet, step: u.stepOf(quiet, { now: NOW }) })], ['parked', 'parked'], 'one bucket holds both');
   assert.strictEqual(u.BUCKETS.find(([id]) => id === 'parked')[1], 'Parked & quiet');
+});
+
+test('a turn that ended with a background agent or teammates left running answers the round: Approve is on; mid-turn it waits (bgagent-turn)', () => {
+  const r = require('../web/reviewutil.js').reviewutil, sent = { n: 2, verdict: 'changes', delivered: 'typed' };
+  // the session as the server reports it (tickets.claudeState): idle with its background work named, or at work
+  const at = session => {
+    const it = { ...item('awaiting-review', 'review', { ticket: { review: { round: 3, submitted: 'x' } } }), sessions: [{ agent: 'claude', ...session }], asks: [{ id: 'R-01', state: 'open' }] };
+    return { ...it, agentWorking: u.agentWorkingOf(it) };
+  };
+  for (const [name, session, want] of [
+    ['its turn ended, a background agent alive', { state: 'idle', detail: 'background: 1 agent' }, [false, true, 'round 2 answered', '']],
+    ['its turn ended, two teammates at work', { state: 'idle', detail: 'background: 2 teammates' }, [false, true, 'round 2 answered', '']],
+    ['its turn ended, a background shell', { state: 'idle', detail: 'background shell' }, [false, true, 'round 2 answered', '']],
+    ['mid-turn', { state: 'working', detail: 'responding' }, [true, false, 'round 2 · waits on you', 'Round 2 waits on you · answer the open ask, then approve once the agent answers']],
+  ]) {
+    const it = at(session);
+    const why = r.reviewFoot({ ticket: true, status: 'awaiting-review', prs: 0, next: 3, rounds: [sent], now: u.roundNow(it), queued: [] }).why;
+    assert.deepStrictEqual([it.agentWorking, u.allowed('approve', it), u.reviewNote(it), why], want, name);
+  }
 });

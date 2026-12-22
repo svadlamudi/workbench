@@ -518,7 +518,7 @@ const paletteutil = (() => {
 
   // scopeKey is the scope a key that searches opens the palette on, null for any other key: Go to
   // File (Mod+P) and Recent Files (Mod+E) the files, whose list with nothing typed is the recent ones;
-  // Go to Symbol (Mod+Shift+N) and File Structure (Mod+F12) the symbols, the file's first. Mod
+  // Go to symbol (Mod+Shift+N) and File Structure (Mod+F12) the symbols, the file's first. Mod
   // is ⌘ on the Mac and Ctrl elsewhere, as in the palette's input, where the Mac's Ctrl+P and Ctrl+E
   // move the caret; app.js's window handler takes Ctrl and ⌘ alike outside it (apputil.appKey).
   function scopeKey(e, mac) {

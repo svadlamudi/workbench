@@ -184,7 +184,7 @@ func TestTerminalE2E(t *testing.T) {
 	srv.Config.Handler = tm.S.Auth(mux)
 	srv.Start()
 	t.Cleanup(srv.Close)
-	cookie := (&http.Cookie{Name: server.CookieName, Value: tm.S.SessionToken()}).String()
+	cookie := (&http.Cookie{Name: server.CookieName(tm.S.Cfg.Listen), Value: tm.S.SessionToken()}).String()
 	header := http.Header{"Origin": {"http://" + addr}, "Cookie": {cookie}}
 	api := func(method, path string, body any) map[string]any {
 		t.Helper()
@@ -293,7 +293,7 @@ func TestTerminalExitCopyMode(t *testing.T) {
 	if err := tm.Tmux.NewSession(NewSessionCmd{Name: "cm", Dir: ws, Cols: 80, Rows: 24, Argv: tm.Shell}); err != nil {
 		t.Fatal(err)
 	}
-	header := http.Header{"Origin": {"http://" + addr}, "Cookie": {(&http.Cookie{Name: server.CookieName, Value: tm.S.SessionToken()}).String()}}
+	header := http.Header{"Origin": {"http://" + addr}, "Cookie": {(&http.Cookie{Name: server.CookieName(tm.S.Cfg.Listen), Value: tm.S.SessionToken()}).String()}}
 	c, resp := server.DialWSTest(t, addr, "/api/terminal/ws?name=cm&cols=80&rows=24", header)
 	if c == nil {
 		t.Fatalf("handshake: %s", resp.Status)

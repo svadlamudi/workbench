@@ -6,7 +6,7 @@
      at its turn and a PR, PROJ-124 with none, PROJ-125 at its turn in a terminal app of its own with
      its own pane dead, PROJ-127 working in its own pane and at its turn in a second, and a To Do issue;
      GET /api/jira/search answered from JIRA, the board's POSTs recorded in POSTS and answered ok, a
-     request aborted before it went never sent, as fetch does; the Agent tab, Ask a Question, the
+     request aborted before it went never sent, as fetch does; the Agent tab, Ask a question, the
      terminals and the workspace strip recording what they are asked in CALLS. paletteworkcases.js drives the palette
      with its keys and writes its findings as JSON into #out. -->
 <link rel="stylesheet" href="../../web/app.css">
@@ -58,7 +58,7 @@ window.CB = {
   on(n, fn) { const h = e => fn(e.detail); document.addEventListener('cb:' + n, h); return () => document.removeEventListener('cb:' + n, h); },
   chords: [], help: [], rpTabs: {},
 };
-// the workspace strip, the right panel, the Agent tab, Ask a Question and the clipboard, recording
+// the workspace strip, the right panel, the Agent tab, Ask a question and the clipboard, recording
 // WORKSPACE is the workspace below the Dashboard, null for none
 window.WORKSPACE = null;
 CB.ws = { showDashboard: () => { CALLS.push(['ws.showDashboard']); CB.dash.show(); }, open: rec('ws.open'), openTicket: rec('ws.openTicket'), active: () => WORKSPACE, list: () => [], askSpace: () => null,

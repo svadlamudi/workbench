@@ -410,8 +410,8 @@
 
   // rewordDialog is Reword Reviewer Drafts…: the drafts the agents left in the workspace, each ticked,
   // a preset (In my voice first) and words to say how. Reword runs them REWORD_AT_ONCE at a time, each
-  // staged on its card as it ends (stagedEl), its row saying how it stands; Accept All saves those
-  // ready that still fit their drafts, Discard All drops them all, those running cancelled. Closing it
+  // staged on its card as it ends (stagedEl), its row saying how it stands; Accept all saves those
+  // ready that still fit their drafts, Discard all drops them all, those running cancelled. Closing it
   // (Close, Esc, a click outside) leaves the rewordings going and staged: opened again, it lists them.
   function rewordDialog(ws = currentRoot()) {
     if (!ws) return;
@@ -424,11 +424,11 @@
     m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-labelledby', 'rvRewordHead');
     m.innerHTML = '<div class="form"><h2 id="rvRewordHead">Reword reviewer drafts</h2><div class="dc-title"></div>'
-      + '<div class="rs-scopes rw-presets" role="radiogroup" aria-label="How to reword them">' + R.REWORD_PRESETS.map((p, i) => `<label class="rs-s" title="${escHtml(p.instruction)}"><input type="radio" name="rwPreset" value="${escHtml(p.id)}"${i === R.REWORD_PRESETS.length - 1 ? ' checked' : ''}>${escHtml(p.label)}</label>`).join('')
-      + '<label class="rs-s"><input type="radio" name="rwPreset" value="">Only my words</label></div>'
+      + '<div class="rs-scopes rw-presets" role="radiogroup" aria-label="How to reword them">' + R.REWORD_PRESETS.map((p, i) => `<label class="rs-s" title="${escHtml(p.instruction)}"><input class="seg-in" type="radio" name="rwPreset" value="${escHtml(p.id)}"${i === R.REWORD_PRESETS.length - 1 ? ' checked' : ''}>${escHtml(p.label)}</label>`).join('')
+      + '<label class="rs-s"><input class="seg-in" type="radio" name="rwPreset" value="">Only my words</label></div>'
       + '<textarea class="rw-how" rows="2" spellcheck="true" aria-label="How to reword them" placeholder="And say how, if you like: e.g. no &quot;consider&quot;, name the function"></textarea>'
       + '<div class="rs-files rw-list"></div><div class="rs-out"></div>'
-      + '<div class="row-btns"><button class="btn" data-rw="discard">Discard All</button><span class="spacer"></span><button class="btn cancel" data-rw="close">Close</button><button class="btn" data-rw="accept">Accept All</button><button class="btn primary" data-rw="go">Reword</button></div></div>';
+      + '<div class="row-btns"><button class="btn" data-rw="discard">Discard all</button><span class="spacer"></span><button class="btn cancel" data-rw="close">Close</button><button class="btn" data-rw="accept">Accept all</button><button class="btn primary" data-rw="go">Reword</button></div></div>';
     document.body.appendChild(m);
     back.classList.remove('hidden');
     const [title, how, listEl, out, discard, accept, ok] = ['.dc-title', '.rw-how', '.rw-list', '.rs-out', '[data-rw="discard"]', '[data-rw="accept"]', '[data-rw="go"]'].map(sel => m.querySelector(sel));
@@ -482,7 +482,7 @@
       const ready = done.filter(Boolean).length, failed = cs.length - ready;
       if (m.isConnected) {
         out.className = 'rs-out' + (failed ? ' warn' : ' ok');
-        out.textContent = `Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()}${failed ? `; ${failed.toLocaleString()} failed or were cancelled` : ''}. Accept All saves them, or look at each on its card.`;
+        out.textContent = `Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()}${failed ? `; ${failed.toLocaleString()} failed or were cancelled` : ''}. Accept all saves them, or look at each on its card.`;
         render();
         if (!accept.disabled) accept.focus();
       } else notify(`Reworded ${ready.toLocaleString()} of ${cs.length.toLocaleString()} drafts: accept or discard each on its card`, 5000);
@@ -932,22 +932,22 @@
           <button class="cb-rv-mode" data-a="mode" aria-pressed="false">${ICON.edit}<span class="cb-rv-mode-text">Reviewing</span></button>
           <button class="cb-rv-btn hidden" data-a="undoRevert" title="Undo Revert: put the last reverted change back and save">${ICON.undo}</button>
           <span class="cb-rv-sep"></span>
-          <button class="cb-rv-btn" data-a="prev" title="Previous Difference (${kbd('prev')})">${ICON.up}</button>
-          <button class="cb-rv-btn" data-a="next" title="Next Difference (${kbd('next')})">${ICON.down}</button>
+          <button class="cb-rv-btn" data-a="prev" title="Previous difference (${kbd('prev')})">${ICON.up}</button>
+          <button class="cb-rv-btn" data-a="next" title="Next difference (${kbd('next')})">${ICON.down}</button>
           <span class="cb-rv-sep"></span>
-          <button class="cb-rv-btn" data-a="jump" title="Jump to Source (${kbd('jump')})">${ICON.jump}</button>
+          <button class="cb-rv-btn" data-a="jump" title="Jump to source (${kbd('jump')})">${ICON.jump}</button>
           <button class="cb-rv-btn" data-a="ask" title="Ask the agent about this change">${ICON.ask}</button>
           <span class="cb-rv-sep"></span>
-          <button class="cb-rv-btn" data-a="prevFile" title="Previous File">${ICON.left}</button>
+          <button class="cb-rv-btn" data-a="prevFile" title="Previous file">${ICON.left}</button>
           <span class="cb-rv-files"></span>
-          <button class="cb-rv-btn" data-a="nextFile" title="Next File">${ICON.right}</button>
+          <button class="cb-rv-btn" data-a="nextFile" title="Next file">${ICON.right}</button>
           <span class="cb-rv-sep"></span>
           <span class="cb-rv-seg" role="radiogroup" aria-label="Viewer"><button data-a="side" role="radio" aria-checked="false" title="Side-by-side viewer" aria-label="Side-by-side viewer">${ICON.viewSide}<span class="cb-rv-seg-t">Side-by-side</span></button><button data-a="unified" role="radio" aria-checked="false" title="Unified viewer" aria-label="Unified viewer">${ICON.viewUnified}<span class="cb-rv-seg-t">Unified</span></button></span>
           <button class="cb-rv-btn" data-a="collapse" title="Collapse unchanged fragments">${ICON.collapse}</button>
           <span class="spacer"></span>
           <button class="cb-rv-chip hidden" data-a="filter" title="F7 steps through unreviewed changes only (U)">Unreviewed only</button>
           <span class="cb-rv-count"></span>
-          <button class="cb-rv-btn cb-rv-more" data-a="more" title="More: the files, the viewer, the count" aria-label="More" aria-haspopup="menu">${ICON.more}</button>
+          <button class="cb-rv-btn cb-rv-more" data-a="more" title="More: the files, the viewer, the count" aria-label="More" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>
         </div>
         <div class="cb-rv-banners"></div>
         <div class="cb-rv-outdated hidden"></div>
@@ -1078,21 +1078,21 @@
     actions() {
       const a = (id, label, run, group, order) => ({ id: 'cb.review.' + id, label: 'Review: ' + label, run: () => run(), ...(group ? { contextMenuGroupId: group, contextMenuOrder: order } : {}) });
       return [
-        a('mode', `Edit Here / Back to Reviewing (${kbd('edit')} / ${kbd('review')})`, () => this.toggleMode(), '1_review', 0),
-        a('toggle', `Toggle Reviewed (${kbd('toggle')})`, () => this.toggle(), '1_review', 1),
-        a('toggleFile', `Toggle File Reviewed (${kbd('toggleFile')})`, () => this.toggleFile(), '1_review', 2),
-        a('revert', `Revert Change (${kbd('revert')})`, () => this.revert(), '1_review', 3),
-        a('undoRevert', `Undo Revert (${kbd('undo')})`, () => this.undoRevert()),
+        a('mode', `Edit here / back to reviewing (${kbd('edit')} / ${kbd('review')})`, () => this.toggleMode(), '1_review', 0),
+        a('toggle', `Toggle reviewed (${kbd('toggle')})`, () => this.toggle(), '1_review', 1),
+        a('toggleFile', `Toggle file reviewed (${kbd('toggleFile')})`, () => this.toggleFile(), '1_review', 2),
+        a('revert', `Revert change (${kbd('revert')})`, () => this.revert(), '1_review', 3),
+        a('undoRevert', `Undo revert (${kbd('undo')})`, () => this.undoRevert()),
         a('comment', `Comment… (${kbd('comment')})`, () => this.commentHere(), '1_review', 4),
-        a('ask', 'Ask the Agent about This Change', () => this.askAgent(), '1_review', 5),
-        a('send', 'Send This Change to Claude Code', () => this.sendClaude(), '1_review', 6),
-        a('next', `Next Difference (${kbd('next')})`, () => this.step(1), '2_nav', 1),
-        a('prev', `Previous Difference (${kbd('prev')})`, () => this.step(-1), '2_nav', 2),
-        a('jump', `Jump to Source (${kbd('jump')})`, () => this.jumpToSource(), '2_nav', 3),
-        a('nextFile', 'Next File', () => this.stepFile(1)),
-        a('prevFile', 'Previous File', () => this.stepFile(-1)),
-        a('layout', 'Toggle Side-by-side / Unified Viewer', () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side')),
-        a('collapse', 'Toggle Collapse Unchanged Fragments', () => this.setCollapse(!this.collapse)),
+        a('ask', 'Ask the agent about this change', () => this.askAgent(), '1_review', 5),
+        a('send', 'Send this change to Claude Code', () => this.sendClaude(), '1_review', 6),
+        a('next', `Next difference (${kbd('next')})`, () => this.step(1), '2_nav', 1),
+        a('prev', `Previous difference (${kbd('prev')})`, () => this.step(-1), '2_nav', 2),
+        a('jump', `Jump to source (${kbd('jump')})`, () => this.jumpToSource(), '2_nav', 3),
+        a('nextFile', 'Next file', () => this.stepFile(1)),
+        a('prevFile', 'Previous file', () => this.stepFile(-1)),
+        a('layout', 'Toggle side-by-side / unified viewer', () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side')),
+        a('collapse', 'Toggle collapse unchanged fragments', () => this.setCollapse(!this.collapse)),
       ];
     }
 
@@ -1411,7 +1411,7 @@
 
     // readOnlyText is what typing where the tab takes no text says.
     readOnlyText() {
-      return this.mode === 'edit' ? 'The base version is read-only' : `Read-only while reviewing: press ${kbd('edit')} to edit the current version here, or Jump to Source (${kbd('jump')})`;
+      return this.mode === 'edit' ? 'The base version is read-only' : `Read-only while reviewing: press ${kbd('edit')} to edit the current version here, or Jump to source (${kbd('jump')})`;
     }
 
     // focusEdit gives the text being edited the keyboard: the caret at at, else where it is, or at
@@ -2319,14 +2319,17 @@
       const own = [
         { label: edit ? 'Back to reviewing' : 'Edit here', kbd: k(edit ? 'review' : 'edit'), disabled: !!noEdit, title: noEdit, action: () => this.toggleMode() },
         '-',
-        { label: st === 'all' ? 'Mark as Not Reviewed' : 'Mark as Reviewed', kbd: k('toggle'), disabled: !st, action: () => this.toggleSpans([i]) },
-        { label: fileState === 'all' ? 'Mark File as Not Reviewed' : 'Mark file as reviewed', kbd: k('toggleFile'), disabled: !fileState, action: () => this.toggleFile({ advance: false }) },
+        { label: st === 'all' ? 'Mark as not reviewed' : 'Mark as reviewed', kbd: k('toggle'), disabled: !st, action: () => this.toggleSpans([i]) },
+        { label: fileState === 'all' ? 'Mark file as not reviewed' : 'Mark file as reviewed', kbd: k('toggleFile'), disabled: !fileState, action: () => this.toggleFile({ advance: false }) },
         { label: 'Revert change', kbd: k('revert'), disabled: i < 0 || !!this.whyNoRevert(), action: () => this.revert(i) },
         { label: 'Undo revert', kbd: k('undo'), hidden: !(stack && stack.length), action: () => this.undoRevert() },
         '-',
         { label: 'Comment…', kbd: k('comment'), hidden: RV.off, disabled: !this.commentable() || (i < 0 && (!sel || sel.isEmpty())), title: this.commentable() ? '' : this.whyNoComment(), action: () => this.commentHere(ed) },
-        { label: 'Ask the agent', disabled: i < 0 || !agent, title: agent ? 'Ask about this change in the Agent tab' : 'The Agent tab is not loaded', action: () => this.askAgent(i) },
-        { label: 'Send to Claude Code', disabled: i < 0 || !claude, title: "Paste this change's diff into the workspace's Claude Code prompt", action: () => this.sendClaude(i) },
+        // the one agent row, as a file's menu has (a3-50): the Agent tab, else the workspace's Claude Code
+        // prompt, gets the change (Review: Send This Change to Claude Code stays in the F1 palette)
+        { label: i < 0 ? 'Ask the agent…' : 'Ask the agent about this change', disabled: i < 0 || !(agent || claude),
+          title: i < 0 ? 'Put the caret in a change to ask about it' : agent ? 'Ask about this change in the Agent tab' : claude ? "Paste this change's diff into the workspace's Claude Code prompt" : 'The Agent tab is not loaded',
+          action: () => (agent ? this.askAgent(i) : this.sendClaude(i)) },
         { label: 'Send round…', hidden: RV.off || !CB.reviewMode, action: () => CB.reviewMode.submit(this.ws()) },
         { label: 'Reword reviewer drafts…', hidden: RV.off || !rewordCount(this.ws()), action: () => rewordDialog(this.ws()) },
         '-',
@@ -2336,7 +2339,7 @@
         '-',
         { label: 'Copy', kbd: MAC ? '⌘C' : 'Ctrl+C', hidden: !!editorItems, disabled: !sel || sel.isEmpty(), action: () => { ed.focus(); ed.trigger('menu', 'editor.action.clipboardCopyAction', null); } },
         '-',
-        { label: this.layoutMode === 'side' ? 'Unified Viewer' : 'Side-by-side Viewer', action: () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side') },
+        { label: this.layoutMode === 'side' ? 'Unified viewer' : 'Side-by-side viewer', action: () => this.setLayout(this.layoutMode === 'side' ? 'unified' : 'side') },
         { label: this.collapse ? 'Expand unchanged fragments' : 'Collapse unchanged fragments', action: () => this.setCollapse(!this.collapse) },
       ];
       return editorItems ? [...own, '-', ...editorItems] : own;
@@ -2499,7 +2502,7 @@
         const el = CB.files.conflictBanner(f, this.opts.onClose ? { onClose: () => this.opts.onClose() } : {});
         if (el) box.appendChild(el);
       }
-      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Try again', review: 'Mark as Reviewed', unreview: 'Mark as Not Reviewed', save: 'Save', discard: 'Discard…' };
+      const LABEL = { hide: 'Hide', close: 'Close', retry: 'Try again', review: 'Mark as reviewed', unreview: 'Mark as not reviewed', save: 'Save', discard: 'Discard…' };
       for (const b of list) {
         const el = document.createElement('div');
         el.className = `cb-banner cb-rv-ban cb-banner-${b.tone}`;

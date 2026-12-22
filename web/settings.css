@@ -29,7 +29,10 @@
 .set-crumb { color: var(--g-ff); }
 .set-cap { display: flex; align-items: center; gap: 8px; margin: 10px 0 8px; font-size: var(--fs-2xs, 11px); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
 .set-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--border-soft); }
-.set-lbl { flex: 1; min-width: 0; }
+.set-lbl { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+.set-lbl > :not(.set-name, .set-saved) { grid-column: 1 / -1; }
+/* Saved sits on the name's line, a box of no height so the row keeps its own (Z4-07) */
+.set-lbl > .set-saved { grid-row: 1; grid-column: 2; justify-self: start; align-self: center; height: 0; }
 .set-name { color: var(--text); font-size: var(--fs-md, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set-sub { color: var(--text-dim); font-size: var(--fs-2xs, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set-ctl { flex: none; display: flex; align-items: center; gap: 6px; }
@@ -114,7 +117,7 @@
 .hp-modal { --hp-h: min(max(640px, 62vh), calc(100vh - 48px)); top: calc((100vh - var(--hp-h)) / 2); width: min(max(1040px, 66vw), 1760px, calc(100vw - 32px)); height: var(--hp-h); max-height: none; }
 @media (prefers-reduced-motion: reduce) { .hp-modal { animation: none; } }
 .hp-head { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
-.hp-head b { font-size: var(--fs-xl, 15px); color: var(--g-ff); }
+.hp-head .hp-title { margin: 0; font-size: var(--fs-xl, 15px); font-weight: 700; color: var(--g-ff); }
 .hp-search { width: 260px; height: var(--h-row-lg, 26px); padding: 0 10px; background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text); font: inherit; outline: none; }
 .hp-search:focus { border-color: var(--focus-ring); }
 .hp-esc { margin-left: auto; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
@@ -158,7 +161,7 @@
 .hp-bars { display: inline-flex; gap: 2px; }
 .hp-bars i { width: 4px; height: 16px; border-radius: 1px; }
 .hp-pass { background: color-mix(in srgb, var(--done) 25%, transparent); color: var(--done); }
-.hp-fail { display: inline-flex; align-items: center; gap: 2px; color: var(--fail); }
+.hp-fail { display: inline-flex; align-items: center; gap: 2px; color: var(--fail-text); }
 .hp-note { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px; font-size: var(--fs-sm, 12px); color: var(--text); }
 /* Where things live: the shell drawn small with its regions numbered, beside one row per region */
 .hp-where { display: grid; grid-template-columns: clamp(260px, 26%, 440px) minmax(0, 1fr); gap: 28px; align-items: start; }
@@ -203,7 +206,9 @@ button.hp-place[aria-disabled="true"] .hp-n:not(:empty) { background: none; box-
 /* ---------------------------------------------------------------- first launch */
 #setupWiz { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
 .sw-top { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--border); }
-.sw-logo { width: 18px; height: 18px; border-radius: 3px; background: var(--logo-bg); margin-right: 8px; }
+.sw-logo { display: grid; flex: none; margin-right: 8px; }
+.sw-logo .anvil-mark { width: 18px; height: 18px; border-radius: 4px; }
+.sw-logo .anvil-mark svg { width: 12px; height: 12px; }
 .sw-top b { color: var(--g-ff); font-size: var(--fs-lg, 14px); }
 .sw-dim { color: var(--text-dim); font-size: var(--fs-sm, 12px); }
 .sw-step-n { margin-left: auto; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
@@ -319,3 +324,13 @@ html.setup-on body > #modalBack:has(~ .modal.sj-dialog), html.setup-on body > .m
 /* a change kept: a short tick at its row */
 .set-saved { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; color: var(--done); font-size: var(--fs-2xs, 11px); font-weight: 500; vertical-align: middle; }
 @media (prefers-reduced-motion: reduce) { .set-saved { animation: none; } }
+
+/* One secondary button on the Settings page, bordered and as tall as its inputs (26px); a segmented
+   control is that tall outside too, and a Check again says when it answered (Z4-16) */
+.set-page :is(.btn-ghost, .sw-btn) { display: inline-flex; align-items: center; gap: 5px; height: var(--h-row-lg, 26px); padding: 0 8px; border: 1px solid var(--border-strong); white-space: nowrap; }
+.set-page .set-cap .sw-recheck { height: var(--h-row-lg, 26px); }
+/* its 24px options sit on the border, so the control is 26px outside, an input's height */
+:root .set-page .set-seg { padding: 0; }
+.set-checked { color: var(--text-dim); font-size: var(--fs-xs, 11.5px); font-weight: 400; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.set-cap .set-checked { margin-left: auto; }
+.set-cap .set-checked + .sw-recheck { margin-left: 0; }

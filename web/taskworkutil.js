@@ -1,5 +1,5 @@
 'use strict';
-// taskworkutil.js: pure helpers of the Work on Task dialog (taskwork.js): the kind of work a task
+// taskworkutil.js: pure helpers of the Work on task dialog (taskwork.js): the kind of work a task
 // gets, the title and instructions the dialog starts with, the acceptance criteria a Code task's
 // item takes from the instructions and the folder a task space gets (both as taskspace.go makes
 // them), the repos to pick from the clones (under the profile's clones_dir), and the body of POST

@@ -100,7 +100,7 @@
     const chips = FU.scopeChips(F.opts, F.base), on = chips.find(c => c.on);
     for (const el of optsEl.querySelectorAll('.pa-fc')) el.remove();
     optsEl.insertAdjacentHTML('beforeend', chips.map(c => `<button class="pa-fc" type="button" data-fi-scope="${c.id}" aria-pressed="${c.on}" title="${escHtml(c.tip)}"${c.disabled ? ' disabled' : ''}>${escHtml(c.label)}</button>`).join('')
-      + `<button class="pa-fc pa-fcm" type="button" data-pa="filters" aria-haspopup="menu" title="Scope">${escHtml(on.label)}${P.ic('caret', 12)}</button>`);
+      + `<button class="pa-fc pa-fcm" type="button" data-pa="filters" aria-haspopup="menu" aria-expanded="false" title="Scope">${escHtml(on.label)}${P.ic('caret', 12)}</button>`);
     const shown = FU.optionsShown({ ...F.opts, scope: on.id }, F.optsOpen);
     optsEl.hidden = !shown;
     optsBtn.setAttribute('aria-pressed', String(shown));

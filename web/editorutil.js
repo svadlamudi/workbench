@@ -655,7 +655,7 @@ const editorutil = (() => {
   const draftDelay = (since, now) => clamp(since + DRAFT_WAIT - now, 0, DRAFT_PAUSE);
 
   // draftBase is what a file's edits are based on, as a save names it: the hash the file was loaded
-  // or saved with, the disk's once Keep Mine answered a conflict, 'new' while the file is gone.
+  // or saved with, the disk's once Keep mine answered a conflict, 'new' while the file is gone.
   function draftBase(f) {
     const c = f.conflict;
     if (c && c.kind === 'deleted') return 'new';

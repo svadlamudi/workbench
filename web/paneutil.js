@@ -139,7 +139,7 @@ const paneutil = (() => {
   // menu puts the small filled caret after the name, which then is a button (act).
   function head({ key = '', ui = false, icon = '', menu = false, act = '', chip = '', status = '', tone = '', right = '', tip = '' } = {}) {
     const inner = `${icon ? ic(icon, 13) : ''}<span class="pa-keyt">${esc(key)}</span>${menu ? ic('caret', 12) : ''}`;
-    const k = menu || act ? `<button class="tp-key${ui ? ' ui' : ''}" data-pa="${esc(act || 'menu')}" aria-haspopup="menu"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</button>` : `<span class="tp-key${ui ? ' ui' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
+    const k = menu || act ? `<button class="tp-key${ui ? ' ui' : ''}" data-pa="${esc(act || 'menu')}" aria-haspopup="menu" aria-expanded="false"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</button>` : `<span class="tp-key${ui ? ' ui' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
     return `<div class="tp-head">${k}${chip ? `<span class="tp-chip" title="${esc(chip)}">${esc(chip)}</span>` : ''}${status ? `<span class="tp-status" data-tone="${esc(tone)}">${esc(status)}</span>` : ''}<span class="tp-sp"></span>${right}</div>`;
   }
 
@@ -160,7 +160,7 @@ const paneutil = (() => {
   // chips fold into one Filter menu (pane.css, pane.js); search is an icon that opens a field.
   function bar({ chips = [], search = null, right = '', attr = 'data-pa-fc' } = {}) {
     const cs = list(chips), on = cs.find(c => c.on);
-    const fold = cs.length > 1 ? `<button class="pa-fc pa-fcm" data-pa="filters" aria-haspopup="menu" title="Filter">${esc(on ? on.label : 'Filter')}${ic('caret', 12)}</button>` : '';
+    const fold = cs.length > 1 ? `<button class="pa-fc pa-fcm" data-pa="filters" aria-haspopup="menu" aria-expanded="false" title="Filter">${esc(on ? on.label : 'Filter')}${ic('caret', 12)}</button>` : '';
     const field = search ? `<span class="pa-in"><span class="pa-ic-w">${ic('search', 13)}</span><input type="search" data-pa="search-field" placeholder="${esc(search.placeholder || 'Filter')}" aria-label="${esc(search.label || search.placeholder || 'Filter')}" value="${esc(search.value || '')}" spellcheck="false" autocomplete="off"></span>`
       + `<button class="pa-ib hit" data-pa="search" title="${esc(search.placeholder || 'Filter')} (/)" aria-label="${esc(search.label || 'Filter')}">${ic('search', 13)}</button>` : '';
     return `<div class="pa-bar"${search && search.value ? ' data-search' : ''}>` + cs.map(c => `<button class="pa-fc" ${attr}="${esc(c.id)}" aria-pressed="${!!c.on}"${c.tip ? ` title="${esc(c.tip)}"` : ''}>${esc(c.label)}${c.count != null && c.count !== '' ? `<em>${esc(c.count)}</em>` : ''}</button>`).join('')
@@ -500,7 +500,7 @@ const paneutil = (() => {
     const d = Object.fromEntries(Object.entries(data).map(([k, v]) => [`data-${k}`, v]));
     return `<div class="pa-row pa-cr${out ? ' out' : ''}" data-st="${stateOf(st)}"${attrs({ 'data-id': id || null, ...d, 'data-open': open })}>`
       + `<button class="tp-cr" data-pa="row" aria-expanded="${!!open}"${tip ? ` title="${esc(tip)}"` : ''}>${g == null ? glyph(st) : g}${placeCell(place, shared)}<span class="tp-tx">${esc(text)}</span>${tagChip(tag)}${avatar(who)}${word ? `<span class="tp-ev"${tone ? ` data-st="${esc(tone)}"` : ''}>${esc(word)}</span>` : ''}</button>`
-      + `${menu ? `<button class="pa-ib pa-more hit" data-pa="more" tabindex="-1" aria-haspopup="menu" title="More (or right-click)" aria-label="More">${ic('more', 14)}</button>` : ''}`
+      + `${menu ? `<button class="pa-ib pa-more hit" data-pa="more" tabindex="-1" aria-haspopup="menu" aria-expanded="false" title="More (or right-click)" aria-label="More">${ic('more', 14)}</button>` : ''}`
       + `${open && detail ? `<div class="tp-crx">${detail}</div>` : ''}</div>`;
   }
   // codeLine is the line a comment is on: its number and one mono line.

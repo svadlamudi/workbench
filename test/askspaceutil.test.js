@@ -158,7 +158,7 @@ test('index.html loads the ask spaces after the scripts they call, the helpers f
   assert.ok(at('src="askspace.js"') > at('src="askspaceutil.js"'));
 });
 
-// ---- Ask a Question
+// ---- Ask a question
 
 test('offers the main space\'s repos to read: those picked last, else those the space holds, every clone for All', () => {
   const clones = ['api', 'worker', 'web'];

@@ -7,7 +7,7 @@
 // an error toast with Try again, nothing inline; words proposed while the card did not show staged on it with Accept,
 // Edit and Discard, Accept saving them, and a draft edited meanwhile not taking them; the words typed
 // sent with Enter; and Reword Reviewer Drafts…: the agents' drafts listed and ticked, In my voice
-// picked, each run staged on its card, Accept All saving them, Discard All cancelling those running.
+// picked, each run staged on its card, Accept all saving them, Discard all cancelling those running.
 // It writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
   const OUT = { cases: [] };
@@ -154,14 +154,14 @@
     await until(() => $$('.rw-st[data-st="ready"]', m).length === 2);
     check('each is reworded with In my voice, and staged on its card', [rewordCalls().slice(before).map(c => [c.body.id, c.body.instruction === R.REWORD_PRESETS[4].instruction]), $$('.rw-st', m).map(words),
       words($('.cb-rw-ready .cb-cm-body', card('r1')))], [[['r1', true], ['r2', true]], ['reworded', 'reworded'], 'This retries with no cap.']);
-    check('Accept All is the action now', [$('[data-rw="accept"]', m).disabled, $('[data-rw="accept"]', m).classList.contains('primary')], [false, true]);
+    check('Accept all is the action now', [$('[data-rw="accept"]', m).disabled, $('[data-rw="accept"]', m).classList.contains('primary')], [false, true]);
     $('[data-rw="accept"]', m).click();
     await until(() => !$$('.rw-st', m).length);
-    check('the keyboard stays in the dialog when Accept All turns off', [m.contains(document.activeElement), !!document.activeElement.disabled], [true, false]);
-    check('Accept All saves them', [REVIEW.comments.filter(c => c.author).map(c => c.body), words($('.rs-out', m))],
+    check('the keyboard stays in the dialog when Accept all turns off', [m.contains(document.activeElement), !!document.activeElement.disabled], [true, false]);
+    check('Accept all saves them', [REVIEW.comments.filter(c => c.author).map(c => c.body), words($('.rs-out', m))],
       [['This retries with no cap.', 'Name it `retryAll`.'], 'Saved 2 reworded drafts.']);
 
-    // Discard All cancels those running
+    // Discard all cancels those running
     for (const id of ['r1', 'r2']) { const i = $(`.rw-row input[value="${id}"]`, m); if (!i.checked) i.click(); }
     REWORDS.push('wait', 'wait');
     $('[data-rw="go"]', m).click();
@@ -170,8 +170,8 @@
     $('[data-rw="discard"]', m).focus();
     $('[data-rw="discard"]', m).click();
     await until(() => !$$('.rw-st', m).length);
-    check('the keyboard stays in the dialog when Discard All turns off', [$('[data-rw="discard"]', m).disabled, m.contains(document.activeElement), !!document.activeElement.disabled], [true, true, false]);
-    check('Discard All cancels those running', [running.map(c => c.signal.aborted), CB.reviews.rewordCount(WS)], [[true, true], 2]);
+    check('the keyboard stays in the dialog when Discard all turns off', [$('[data-rw="discard"]', m).disabled, m.contains(document.activeElement), !!document.activeElement.disabled], [true, true, false]);
+    check('Discard all cancels those running', [running.map(c => c.signal.aborted), CB.reviews.rewordCount(WS)], [[true, true], 2]);
     WAITING.length = 0;
     key('Escape');
     await until(() => !$('.modal.rv-reword'), 3000);

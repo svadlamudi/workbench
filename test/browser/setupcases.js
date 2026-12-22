@@ -94,21 +94,21 @@
         [{ ticket_defaults: { agent: 'claude', plan: 'max', qa_env: 'sandbox', permission_mode: 'default', max_passes: 6 }, ui: { 'ui.density': 'compact', 'ui.textSize': 14, 'notify.desktop': true, theme: other } }, false, 'home']);
       check('the browser keeps the picks', [localStorage.getItem('cb.ui.density'), localStorage.getItem('cb.ui.textSize')], ['"compact"', '14']);
 
-      // ---- Run Setup Again, then Skip
+      // ---- Run setup again, then Skip
       CB.setup.open(null);
       await until(() => wiz() && $1('#setupWiz .sw-found[data-id="git"]'));
-      check('Run Setup Again opens the wizard on Connect', step(), 'connect');
+      check('Run setup again opens the wizard on Connect', step(), 'connect');
       $1('#setupWiz .sw-skip').click();
       await until(() => !wiz());
       const skipped = POSTS['POST /api/setup/finish'][1];
       check('Skip the rest finishes with the defaults', [skipped.ticket_defaults.agent, skipped.ticket_defaults.max_passes, !!wiz()], ['claude', 9, false]);
 
-      // ---- Run Setup Again from the palette: on the saved choices, any step a click away, Esc cancels
+      // ---- Run setup again from the palette: on the saved choices, any step a click away, Esc cancels
       const posts = () => (POSTS['POST /api/setup/finish'] || []).length;
       const sent = posts(), themeWas = CB.theme.current(), densityWas = CB.prefs.get('ui.density');
       CB.palette.commands().find(c => c.id === 'setup.again').run({});
       await until(() => wiz() && $1('#setupWiz .sw-found[data-id="git"]'));
-      check('Run Setup Again is Setup: its ✕ and Cancel, no Skip, every step a click away', [$1('#setupWiz .sw-dim').textContent, !!$1('#setupWiz .sw-x'), !!$1('#setupWiz .sw-cancel'), $1('#setupWiz .sw-skipbox').hidden, $all('#setupWiz .sw-stepbtn').filter(b => b.disabled).length],
+      check('Run setup again is Setup: its ✕ and Cancel, no Skip, every step a click away', [$1('#setupWiz .sw-dim').textContent, !!$1('#setupWiz .sw-x'), !!$1('#setupWiz .sw-cancel'), $1('#setupWiz .sw-skipbox').hidden, $all('#setupWiz .sw-stepbtn').filter(b => b.disabled).length],
         ['· setup', true, true, true, 0]);
       $1('#setupWiz .sw-stepbtn[data-step="3"]').click();
       check('it starts from the look the browser keeps', [step(), $1('#setupWiz [data-pick="density"] [aria-checked="true"]').dataset.v], ['look', densityWas]);

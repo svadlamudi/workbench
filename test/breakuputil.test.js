@@ -141,3 +141,128 @@ test('the groups are read out of the answer as it streams, cut short anywhere', 
     ['a key that is no string', '{"pieces": [{title: "x"}]}', null],
   ]) assert.deepStrictEqual(u.forming(CHANGES, text), want, label);
 });
+
+// a file split across groups: api/b.go has three changes, web/y.js one (it moves whole, as a file of
+// one change does), the rest move whole for their reasons
+const hunk = (id, n, nw, add, del, old = [nw[0], del]) => ({ id, n, old, new: nw, add, del, head: '', cut: false });
+const SPLIT = { ...CHANGES, files: CHANGES.files.map(f => (f.path === 'api/b.go' ? { ...f, add: 3, del: 2, hunks: [hunk('h1', 1, [4, 1], 1, 0), hunk('h2', 2, [20, 3], 2, 1), hunk('h3', 3, [40, 0], 0, 1)] }
+  : f.path === 'web/y.js' ? { ...f, hunks: [hunk('h9', 1, [2, 1], 1, 1)] } : f)) };
+const B = id => `api/b.go#${id}`;
+
+test('a file that can be split is a unit per change; the rest are their paths', () => {
+  assert.deepStrictEqual(u.unitsOf(SPLIT), ['api/a.go', B('h1'), B('h2'), B('h3'), 'api/c.go', 'web/x.js', 'web/y.js']);
+  assert.deepStrictEqual([u.splittable(SPLIT.files[1]), u.splittable(SPLIT.files[4]), u.splittable(SPLIT.files[0])], [true, false, false]);
+  assert.deepStrictEqual([u.pathOf(SPLIT, B('h2')), u.hunkOf(SPLIT, B('h2')).n, u.hunkOf(SPLIT, 'api/a.go')], ['api/b.go', 2, null]);
+  assert.deepStrictEqual(u.fresh(SPLIT).left, u.unitsOf(SPLIT));
+});
+
+test('moving changes: a file held in part shows its share; all of it back in one place folds back to a whole row', () => {
+  let plan = u.addPiece(SPLIT, u.fresh(SPLIT), 'One', ['api/a.go', B('h2')]);
+  const one = u.rows(SPLIT, plan.pieces[0].files);
+  assert.deepStrictEqual(one.map(r => [r.path, r.whole, r.held.map(x => x.ref), r.of]), [['api/a.go', true, [], 0], ['api/b.go', false, ['h2'], 3]]);
+  assert.deepStrictEqual(u.totals(SPLIT, plan.pieces[0].files), { files: 2, add: 12, del: 1 }, 'a group adds up its share');
+  assert.deepStrictEqual(u.totals(SPLIT, plan.left), { files: 4, add: 6, del: 9 });
+  assert.deepStrictEqual(u.whereElse(SPLIT, plan, 'api/b.go', 0), [{ at: -1, id: 'Not in a group' }]);
+  assert.deepStrictEqual(u.whereElse(SPLIT, plan, 'api/b.go', -1), [{ at: 0, id: 'G4' }]);
+  plan = u.move(SPLIT, plan, [B('h1'), B('h3')], 0);
+  assert.deepStrictEqual(plan.pieces[0].files, ['api/a.go', B('h1'), B('h2'), B('h3')], 'in the changes\' order');
+  assert.deepStrictEqual(u.rows(SPLIT, plan.pieces[0].files).map(r => [r.path, r.whole]), [['api/a.go', true], ['api/b.go', true]]);
+  assert.deepStrictEqual(u.whereElse(SPLIT, plan, 'api/b.go', 0), []);
+});
+
+test('the request names a file held whole under files and one held in part under hunks, by id', () => {
+  const plan = { pieces: [{ title: ' One ', files: ['api/a.go', B('h1'), B('h3')] }, { title: 'Two', files: [B('h2'), 'web/y.js'] }, { title: 'All', files: ['web/x.js'] }], left: ['api/c.go'] };
+  assert.deepStrictEqual(u.body('/w', 'separate', plan, SPLIT), { ws: '/w', mode: 'separate', pieces: [
+    { title: 'One', files: ['api/a.go'], hunks: { 'api/b.go': ['h1', 'h3'] } }, { title: 'Two', files: ['web/y.js'], hunks: { 'api/b.go': ['h2'] } }, { title: 'All', files: ['web/x.js'] }] });
+  assert.deepStrictEqual(u.body('/w', 'stacked', { pieces: [{ title: 'A', files: [B('h1'), B('h2'), B('h3')] }], left: [] }, SPLIT, true),
+    { ws: '/w', mode: 'stacked', dry: true, pieces: [{ title: 'A', files: ['api/b.go'] }] }, 'every change of a file is the file');
+  assert.deepStrictEqual([u.splits(SPLIT, plan), u.splits(SPLIT, u.fresh(SPLIT))], [true, false]);
+});
+
+test('a proposal names changes by id; a file named whole takes what is left of it', () => {
+  const plan = u.fromProposal(SPLIT, { pieces: [
+    { title: 'One', files: ['api/a.go'], hunks: { 'api/b.go': ['h2', 'nope'], 'web/y.js': ['h9'], 'gone.go': ['h1'] } },
+    { title: 'Two', files: ['api/b.go'] },
+  ] });
+  assert.deepStrictEqual(plan.pieces.map(p => p.files), [['api/a.go', B('h2'), 'web/y.js'], [B('h1'), B('h3')]]);
+  assert.deepStrictEqual(plan.left, ['api/c.go', 'web/x.js']);
+});
+
+test('the words: what is selected, where a change is, its name read out', () => {
+  assert.deepStrictEqual([u.unitWords(SPLIT, ['api/a.go', 'web/x.js', B('h1'), B('h2')]), u.unitWords(SPLIT, [B('h1'), B('h2'), B('h3')]), u.unitWords(SPLIT, [B('h3')])],
+    ['2 files and 2 changes', '1 file', '1 change']);
+  assert.deepStrictEqual([u.linesOf(hunk('a', 1, [13, 1], 1, 0)), u.linesOf(hunk('a', 1, [42, 9], 9, 0)), u.linesOf(hunk('a', 1, [40, 0], 0, 3, [40, 3]))], ['line 13', 'lines 42–50', 'removes lines 40–42']);
+  assert.strictEqual(u.unitLabel(SPLIT, B('h2'), 'G11'), 'Change 2 of 3 in b.go, lines 20 to 22, in G11');
+  const plan = { pieces: [{ title: 'A', files: [B('h1')] }], left: [B('h2'), B('h3')] };
+  assert.match(u.planText(SPLIT, plan, u.STACKED), / 2 changes in no group stay in the workspace alone\./);
+});
+
+test('read again under a plan: known changes stay put, gone ones go, new ones are left', () => {
+  const plan = { pieces: [{ title: 'A', files: ['api/a.go', B('h1')] }, { title: 'B', files: [B('h2'), 'web/x.js'] }, { title: 'C', files: ['web/y.js'] }], left: [B('h3'), 'api/c.go'] };
+  const files = SPLIT.files.map(f => (f.path === 'api/b.go' ? { ...f, hunks: [f.hunks[0], { ...f.hunks[1], id: 'h2b' }, f.hunks[2], hunk('h4', 4, [60, 1], 1, 0)] }
+    : f.path === 'web/y.js' ? { ...f, hunks: [hunk('h9', 1, [2, 1], 1, 1), hunk('h8', 2, [9, 1], 1, 0)] } : f));
+  const got = u.rebase({ ...SPLIT, files }, plan);
+  assert.deepStrictEqual(got.plan, { pieces: [{ title: 'A', files: ['api/a.go', B('h1')] }, { title: 'B', files: ['web/x.js'] }, { title: 'C', files: ['web/y.js#h9', 'web/y.js#h8'] }],
+    left: [B('h2b'), B('h3'), B('h4'), 'api/c.go'] });
+  assert.deepStrictEqual(got.added, [B('h2b'), B('h4')], 'a file once whole stays whole where it was');
+});
+
+// cuts: api/b.go's second change adds 4 lines and its third removes 3, both can be cut; web/x.js is a
+// new file, one added block of 4 lines
+const cut = (x, lines) => ({ ...x, lines });
+const CUT = { ...CHANGES, files: CHANGES.files.map(f => (f.path === 'api/b.go' ? { ...f, add: 5, del: 3, hunks: [hunk('h1', 1, [4, 1], 1, 0), cut(hunk('h2', 2, [20, 4], 4, 0, [19, 0]), 4), cut(hunk('h3', 3, [40, 0], 0, 3, [36, 3]), 3)] }
+  : f.path === 'web/x.js' ? { ...f, hunks: [cut(hunk('hx', 1, [1, 4], 4, 0, [0, 0]), 4)] } : f)) };
+const L = (id, k) => `api/b.go#${id}:${k}`;
+
+test('a change that can be cut is a unit per line; a new file of one block can be split', () => {
+  assert.deepStrictEqual(u.unitsOf(CUT), ['api/a.go', B('h1'), L('h2', 1), L('h2', 2), L('h2', 3), L('h2', 4), L('h3', 1), L('h3', 2), L('h3', 3), 'api/c.go',
+    'web/x.js#hx:1', 'web/x.js#hx:2', 'web/x.js#hx:3', 'web/x.js#hx:4', 'web/y.js']);
+  assert.deepStrictEqual([u.splittable(CUT.files[3]), u.cuttable(CUT.files[1].hunks[0]), u.lineOf(CUT, L('h3', 2)), u.fileLine(CUT.files[1].hunks[2], 2)], [true, false, 2, 37]);
+});
+
+test('lines to parts and back: runs in one place are a part, lettered; touching parts fold; all of them is the change', () => {
+  let plan = u.addPiece(CUT, u.fresh(CUT), 'One', [L('h2', 2), L('h2', 3)]);
+  const item = r => r.held.map(x => [x.ref, x.n, x.part]);
+  assert.deepStrictEqual(u.rows(CUT, plan.pieces[0].files, plan).map(r => [r.path, r.of, item(r)]), [['api/b.go', 5, [['h2:2-3', '2b', true]]]]);
+  assert.deepStrictEqual(item(u.rows(CUT, plan.left, plan)[1]), [['h1', '1', false], ['h2:1-1', '2a', true], ['h2:4-4', '2c', true], ['h3', '3', false]]);
+  assert.deepStrictEqual(u.cellsOf(CUT, plan, 'api/b.go').map(c => [c.ref, c.at]), [['h1', -1], ['h2:1-1', -1], ['h2:2-3', 0], ['h2:4-4', -1], ['h3', -1]]);
+  assert.deepStrictEqual(u.body('/w', 'stacked', plan, CUT).pieces, [{ title: 'One', files: [], hunks: { 'api/b.go': ['h2:2-3'] } }]);
+  assert.deepStrictEqual(u.totals(CUT, plan.pieces[0].files), { files: 1, add: 2, del: 0 });
+  plan = u.move(CUT, plan, [L('h2', 4)], 0);
+  assert.deepStrictEqual(item(u.rows(CUT, plan.pieces[0].files, plan)[0]), [['h2:2-4', '2b', true]], 'parts that touch are one');
+  plan = u.move(CUT, plan, [L('h2', 1)], 0);
+  assert.deepStrictEqual(item(u.rows(CUT, plan.pieces[0].files, plan)[0]), [['h2', '2', false]], 'every line is the change again');
+  assert.deepStrictEqual(u.body('/w', 'stacked', plan, CUT).pieces[0].hunks, { 'api/b.go': ['h2'] });
+  plan = u.move(CUT, plan, [L('h3', 1), L('h3', 3)], 0);
+  assert.deepStrictEqual(u.body('/w', 'stacked', plan, CUT).pieces[0].hunks, { 'api/b.go': ['h2', 'h3:1-1', 'h3:3-3'] }, 'apart in one place, two parts');
+  assert.deepStrictEqual([u.linesOf(CUT.files[1].hunks[1], 2, 3), u.linesOf(CUT.files[1].hunks[2], 1, 2), u.linesOf(CUT.files[1].hunks[2], 3, 3)], ['lines 21–22', 'removes lines 36–37', 'removes line 38']);
+  assert.deepStrictEqual(u.totals(CUT, [L('h2', 2), L('h3', 1)]), { files: 1, add: 1, del: 1 });
+});
+
+test('the words for lines: one run named by its file lines; a whole part counts as a change', () => {
+  const plan = u.addPiece(CUT, u.fresh(CUT), 'One', [L('h2', 2), L('h2', 3)]);
+  assert.deepStrictEqual([u.unitWords(CUT, [L('h2', 2), L('h2', 3)], u.fresh(CUT)), u.unitWords(CUT, [L('h2', 3)], plan), u.unitWords(CUT, [L('h2', 2), L('h2', 3)], plan)],
+    ['Lines 21–22 of change 2', 'Line 22 of change 2', '1 change']);
+  assert.deepStrictEqual([u.unitWords(CUT, ['api/a.go', L('h2', 2)], u.fresh(CUT)), u.unitWords(CUT, ['web/x.js#hx:1', 'web/x.js#hx:2', 'web/x.js#hx:3', 'web/x.js#hx:4'])], ['1 file and 1 line', '1 file']);
+  assert.strictEqual(u.unitLabel(CUT, L('h2', 3), 'G11'), 'Line 22 of change 2 in b.go, in G11');
+  const it = u.rows(CUT, plan.pieces[0].files, plan)[0].held[0];
+  assert.strictEqual(u.itemLabel('api/b.go', it, 5, 'G4'), 'Change 2b of 5 in b.go, lines 21 to 22, in G4');
+});
+
+test('a proposal names lines as id:from-to; lines no piece took join the last piece that has part of the change', () => {
+  const plan = u.fromProposal(CUT, { pieces: [
+    { title: 'A', hunks: { 'api/b.go': ['h2:1-2', 'h1:1-5'], 'web/x.js': ['hx:3-9'] } },
+    { title: 'B', hunks: { 'api/b.go': ['h2:3-3', 'nope:1-2'] } },
+  ] });
+  assert.deepStrictEqual(plan.pieces.map(p => p.files), [[B('h1'), L('h2', 1), L('h2', 2), 'web/x.js#hx:1', 'web/x.js#hx:2', 'web/x.js#hx:3', 'web/x.js#hx:4'], [L('h2', 3), L('h2', 4)]]);
+  assert.deepStrictEqual(plan.left, ['api/a.go', L('h3', 1), L('h3', 2), L('h3', 3), 'api/c.go', 'web/y.js']);
+});
+
+test('read again: lines of a change kept stay put; a change that can no longer be cut goes where its first line was', () => {
+  const plan = { pieces: [{ title: 'A', files: [L('h2', 1), L('h2', 2), L('h3', 2)] }], left: u.unitsOf(CUT).filter(x => ![L('h2', 1), L('h2', 2), L('h3', 2)].includes(x)) };
+  const files = CUT.files.map(f => (f.path === 'api/b.go' ? { ...f, hunks: [f.hunks[0], cut(f.hunks[1], 5), hunk('h3', 3, [40, 0], 0, 3, [36, 3])] } : f));
+  const got = u.rebase({ ...CUT, files }, plan);
+  assert.deepStrictEqual(got.plan.pieces[0].files, [L('h2', 1), L('h2', 2)]);
+  assert.deepStrictEqual(got.added, [L('h2', 5)]);
+  assert.ok(got.plan.left.includes(B('h3')) && !got.plan.left.some(x => x.startsWith(B('h3:'))), 'h3 whole, where its first line was');
+});

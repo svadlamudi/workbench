@@ -33,7 +33,7 @@ test('editing, the text being edited types the letters, Enter and Cmd+Z; the rev
   ]);
 });
 
-test('editing, the differences, Jump to Source, the zoom and the menu keep their keys', () => {
+test('editing, the differences, Jump to source, the zoom and the menu keep their keys', () => {
   expect({ mode: 'edit', typing: true, mac: true }, [
     [key('F7'), 'next'], [key('F7', 'shift'), 'prev'], [key('ArrowDown', 'alt'), 'next'], [key('ArrowUp', 'alt'), 'prev'],
     [key('ArrowDown', 'meta'), 'jump'], [key('F4'), 'jump'], [key('0', 'meta'), 'zoomReset'], [key('F10', 'shift'), 'menu'],

@@ -292,8 +292,8 @@
       q('#lpHead [data-act="menu"]').click();
       const slotMenu = menu();
       closeMenus();
-      check('the head\'s menu picks the base; the slot head\'s ⋯ holds Refresh, the folds and Pull above the layout\'s items', [headMenu, ['Refresh', 'Expand All', 'Collapse All', 'Pull In Latest Main…'].map(t => slotMenu.includes(t)), slotMenu.some(t => /^Move to/.test(t))],
-        [['Compare with Another Branch…'], [true, true, true, true], true]);
+      check('the head\'s menu picks the base; the slot head\'s ⋯ holds Refresh, the folds and Pull above the layout\'s items', [headMenu, ['Refresh', 'Expand all', 'Collapse all', 'Pull in latest main…'].map(t => slotMenu.includes(t)), slotMenu.some(t => /^Move to/.test(t))],
+        [['Compare with another branch…'], [true, true, true, true], true]);
 
       // Pull
       q('#tbPull').click();
@@ -310,7 +310,7 @@
           [q('#cvPane').dataset.tier, y('#cvPane .cvp-row'), y('#cvList .cvp-grp') <= 76, y('#cvList .cvp-file') - y('#cvList .cvp-grp')], ['narrow', 32, true, 26]);
       }
 
-      // the Pull In Latest Main dialog of eight repos, four behind and four up to date: the one dialog
+      // the Pull in latest main dialog of eight repos, four behind and four up to date: the one dialog
       // layout, its footer as Send round's with nothing under the buttons; a card per repo behind, its
       // line a sentence; the repos up to date in one dim line; the branch once, in the subtitle; the
       // note in plain words, the command in its tooltip
@@ -328,15 +328,15 @@
         CB.pullMain.open(SPACE);
         await until(() => qa('.pm-dialog .pm-row').length > 0 && !!q('.pm-dialog.wm .row-btns [data-wm="action"]'), 5000);
         const pm = foot('.pm-dialog'), note = q('.pm-dialog .pm-note'), fresh = q('.pm-dialog .pm-fresh');
-        check('Pull In Latest Main: its footer measures as Send round\'s within 1px, with nothing under the buttons',
+        check('Pull in latest main: its footer measures as Send round\'s within 1px, with nothing under the buttons',
           [Math.abs(pm.h - ref.h) <= 1, Math.abs(pm.below - ref.below) <= 1, pm.below <= 1, Math.abs(pm.btnBelow - ref.btnBelow) <= 1], [true, true, true, true]);
-        check('Pull In Latest Main: a card per repo behind, its line a sentence; the four up to date in one dim line with no toggles, each one\'s uncommitted files in its tooltip',
+        check('Pull in latest main: a card per repo behind, its line a sentence; the four up to date in one dim line with no toggles, each one\'s uncommitted files in its tooltip',
           [qa('.pm-dialog .pm-row .pm-name').map(words), words(qa('.pm-dialog .pm-line')[0]), qa('.pm-dialog .pm-seg').length, words(fresh), fresh.title],
           [['api', 'cli', 'docs', 'infra'], 'Moves the branch to origin/main (10 behind), keeps 6 uncommitted files, resolves any conflicts and commits nothing.', 4,
             'sdk, site, web and worker are up to date', 'sdk: 2 uncommitted files\nsite: nothing uncommitted\nweb: 5 uncommitted files\nworker: 1 uncommitted file']);
-        check('Pull In Latest Main: the branch every repo shares shows once, in the subtitle, and on no card',
+        check('Pull in latest main: the branch every repo shares shows once, in the subtitle, and on no card',
           [words(q('.pm-dialog .wm-sub')), qa('.pm-dialog .pm-branch').length], ['ACME-12 · me/ACME-12 · Export invoices as CSV', 0]);
-        check('Pull In Latest Main: the note says in plain words what happens; the command is only in its tooltip',
+        check('Pull in latest main: the note says in plain words what happens; the command is only in its tooltip',
           [words(note), /^Types \/\S+ ACME-12 api=update cli=update docs=update infra=update sdk=skip site=skip web=skip worker=skip into /.test(note.title)],
           ["ACME-12's agent pulls in main for api, cli, docs and infra, resolves any conflicts by the plan and hand-off, and runs the quick checks before any push.", true]);
         q('.pm-dialog .btn.cancel').click();
@@ -344,7 +344,7 @@
         CHG.pull = { repos: [rep('api', 10, 6), rep('web', 2, 0, 'me/ACME-12-web')] };
         CB.pullMain.open(SPACE);
         await until(() => qa('.pm-dialog .pm-row').length === 2, 5000);
-        check('Pull In Latest Main: repos on different branches name each card\'s, and the subtitle none',
+        check('Pull in latest main: repos on different branches name each card\'s, and the subtitle none',
           [qa('.pm-dialog .pm-branch').map(words), words(q('.pm-dialog .wm-sub')).includes('me/ACME-12'), !!q('.pm-dialog .pm-fresh')], [['me/ACME-12', 'me/ACME-12-web'], false, false]);
         q('.pm-dialog .btn.cancel').click();
         await until(() => !q('.modal'), 3000);
@@ -408,7 +408,7 @@
       const lined = th().slice(1).map((h, i) => Math.abs(h.getBoundingClientRect().left - cellsOf('store.go')[i].getBoundingClientRect().left) < 1.5);
       check('wide (maximized): the list is a table across the whole pane under a header line, no detail or context column, nothing off the edge',
         [tierIs(), paneEl.dataset.cols, inPane(), Math.round(lr.width) === Math.round(pr0.width), th().map(words), lined, maxed.slice(1)],
-        [['wide', 'wide'], 'table', 0, true, ['File', 'Change', '', 'Reviewed', 'Folder'], [true, true, true, true], [[], []]]);
+        [['wide', 'wide'], 'table', 0, true, ['File', 'Change', '', 'Review', 'Folder'], [true, true, true, true], [[], []]]);
       {
         // TB4: left to right, the change bar beside the File column, which is as wide as its longest
         // name (200px at least); the folder last, dim, its start cut and the file's end of it kept
@@ -442,15 +442,19 @@
       await until(() => words(row('app.js').querySelector('.cvp-tr')) === 'in the editor', 5000);
       check('wide, J and K move the picked row and the diff follows behind the pane, which stays maximized', [picked(), shownPath(), words(row('app.js').querySelector('.cvp-tr')), words(row('ExportButton.tsx').querySelector('.cvp-tr')), CB.panes.maximized('right'), words(document.activeElement.closest('.pa-row').querySelector('.cvp-n'))],
         [['app.js'], 'app.js', 'in the editor', '', true, 'app.js']);
+      // BX-02: the column's words are the review of a file part reviewed (2 of 5 changes) or the file the diff
+      // viewer shows (in the editor): its head says Review, not Reviewed, which no row says
+      check('BX-02: with only "in the editor" in it, the column is headed Review, and no row says reviewed',
+        [words(q('#cvList .cvp-th .cvp-tr')), qa('#cvList .cvp-file .cvp-tr').map(words).filter(Boolean), paneEl.hasAttribute('data-reviewed')], ['Review', ['in the editor'], true]);
       {
-        // TB4: no Reviewed column while no row has a word for it
+        // TB4: no Review column while no row has a word for it
         const appPath = row('app.js').dataset.path, reviewedShown = () => qa('#cvList .cvp-th .cvp-tr, #cvList .cvp-file .cvp-tr').filter(el => getComputedStyle(el).display !== 'none').length;
         CB.emit('active', { kind: 'terminal' });
         await until(() => !paneEl.hasAttribute('data-reviewed'), 3000);
         const before = reviewedShown();
         key(btn('notes.txt'), ' ');
         await until(() => row('notes.txt').dataset.st === 'ok', 3000);
-        check('no Reviewed column while no row has a word for it: a file reviewed whole says so by its tick alone (Z6-15)', [before, reviewedShown(), words(row('notes.txt').querySelector('.cvp-tr')), row('notes.txt').dataset.st], [0, 0, '', 'ok']);
+        check('no Review column while no row has a word for it: a file reviewed whole says so by its tick alone (Z6-15)', [before, reviewedShown(), words(row('notes.txt').querySelector('.cvp-tr')), row('notes.txt').dataset.st], [0, 0, '', 'ok']);
         key(btn('notes.txt'), ' ');
         CB.emit('active', { kind: 'review', path: appPath });
         await until(() => words(row('app.js').querySelector('.cvp-tr')) === 'in the editor', 5000);

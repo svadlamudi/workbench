@@ -160,11 +160,12 @@ func registerTickets(s *serverpkg.Server, mux *http.ServeMux) {
 // keeps of each merged ticket's issue.
 type TicketOps struct {
 	*tickettool.TicketTool
-	Jira    *jirapkg.JiraOps   `json:"-"` // the To Do lane, Jira issues and starts
-	prs     *github.PROps      // the state of PRs on GitHub
-	Merges  *github.MergeNotes `json:"-"` // what the refresh keeps of the merged tickets' issues (ticketmerge.go)
-	reviews *github.MergeNotes // likewise of the issues of the tickets in review (ticketreview.go)
-	devEnv  *devEnvOps         // the dev env's lock and its queue, and the notices about it
+	Jira    *jirapkg.JiraOps                                                           `json:"-"` // the To Do lane, Jira issues and starts
+	prs     *github.PROps                                                              // the state of PRs on GitHub
+	Merges  *github.MergeNotes                                                         `json:"-"` // what the refresh keeps of the merged tickets' issues (ticketmerge.go)
+	reviews *github.MergeNotes                                                         // likewise of the issues of the tickets in review (ticketreview.go)
+	devEnv  *devEnvOps                                                                 // the dev env's lock and its queue, and the notices about it
+	within  func(context.Context, time.Duration) (context.Context, context.CancelFunc) // a refresh's deadlines (deadline); nil: the clock's
 
 	refresh  *TicketRefresh
 	done     chan struct{}           // closed when the running refresh ends
@@ -266,14 +267,44 @@ func (o *TicketOps) update(f func(r *TicketRefresh)) {
 	f(o.refresh)
 }
 
+// warn adds lines to the refresh's warnings, up to maxWarnings of them: a line said before folds into
+// its first, which counts them ("… ×8"), so a tool repeating itself shows once.
 func (o *TicketOps) warn(lines ...string) {
+	seenAt := func(warnings []string, line string) (int, int) {
+		for i, w := range warnings {
+			if w == line {
+				return i, 1
+			}
+			if rest, ok := strings.CutPrefix(w, line+" ×"); ok {
+				if n, err := strconv.Atoi(rest); err == nil && n > 1 {
+					return i, n
+				}
+			}
+		}
+		return -1, 0
+	}
 	o.update(func(r *TicketRefresh) {
 		for _, line := range lines {
-			if line = strings.TrimSpace(line); line != "" && len(r.Warnings) < maxWarnings {
-				r.Warnings = append(r.Warnings, textx.TextSnippet(line))
+			if line = strings.TrimSpace(line); line == "" {
+				continue
+			}
+			line = textx.TextSnippet(line)
+			if i, n := seenAt(r.Warnings, line); i >= 0 {
+				r.Warnings[i] = fmt.Sprintf("%s ×%d", line, n+1)
+			} else if len(r.Warnings) < maxWarnings {
+				r.Warnings = append(r.Warnings, line)
 			}
 		}
 	})
+}
+
+// deadline is ctx with d left to run, as context.WithTimeout gives it, unless a test passes it itself
+// (within).
+func (o *TicketOps) deadline(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if o.within != nil {
+		return o.within(ctx, d)
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 // runRefresh refreshes the ledger within o.timeout, then, when that went well, takes the issues of
@@ -283,7 +314,7 @@ func (o *TicketOps) warn(lines ...string) {
 // the notes of the tickets no longer to be closed out, whether or not the close-outs ran.
 func (o *TicketOps) runRefresh(done chan struct{}, trigger string, started time.Time) {
 	defer close(done)
-	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
+	ctx, cancel := o.deadline(context.Background(), o.Timeout)
 	defer cancel()
 	changed, err := o.refreshLedger(ctx, started)
 	if ctx.Err() != nil {
@@ -707,6 +738,14 @@ func paneBusy(pane *boardpkg.TmuxPane, p *ledgerpkg.ClaudeProc, ti *boardpkg.Tra
 	case p != nil:
 		state, detail = claudeState(p, ti, false)
 		agent = keyspkg.SessionClaude
+		// a turn that ended left these running in its process: no longer the agent at work, but
+		// killing it stops them
+		if left, ok := strings.CutPrefix(detail, bgDetailPrefix); ok {
+			if p.Status == terminal.ClaudeIdle {
+				return "claude in " + pane.Session + " is busy: " + left + " still running"
+			}
+			return "claude in " + pane.Session + " is busy"
+		}
 	default:
 		state, detail = paneState(pane, nil, now, launched)
 	}
@@ -719,8 +758,6 @@ func paneBusy(pane *boardpkg.TmuxPane, p *ledgerpkg.ClaudeProc, ti *boardpkg.Tra
 		return pane.Session + waitingForYou + detail
 	case state == keyspkg.DashStarting:
 		return "claude in " + pane.Session + " is starting"
-	case p != nil && p.Status == terminal.ClaudeIdle: // working: its turn left these running
-		return "claude in " + pane.Session + " is busy: " + strings.TrimPrefix(detail, "background: ") + " still running"
 	case agent == keyspkg.SessionClaude:
 		return "claude in " + pane.Session + " is busy"
 	case agent == keyspkg.SessionCodex:
@@ -1364,14 +1401,20 @@ func (o *TicketOps) handleSubmit(w http.ResponseWriter, r *http.Request) {
 // ticketMessageMax bounds the text POST /api/tickets/message sends a ticket's Claude session.
 const ticketMessageMax = 16 << 10
 
-// handleMessage is POST /api/tickets/message {key, text, cols?, rows?}, an Agent tab's card sending a
-// message to the ticket's Claude session, as Send Now sends a round: typed into its live claude with
-// Enter, at work too, which Claude Code runs once its turn ends; when its claude exited, or Workbench
-// runs none for the ticket, its conversation is resumed on the message. It answers {ok, name, mode,
-// working}, or 409 {error, detail, name} as POST /api/tickets/submit does, but for no-session, which
-// it never starts a conversation to escape.
+// handleMessage is POST /api/tickets/message {key, text, fresh?, cols?, rows?}, an Agent tab's card
+// sending a message to the ticket's Claude session, as Send Now sends a round: typed into its live
+// claude with Enter, at work too, which Claude Code runs once its turn ends; when its claude exited, or
+// Workbench runs none for the ticket, its conversation is resumed on the message. It answers {ok, name,
+// mode, working}, or 409 {error, detail, name} as POST /api/tickets/submit does. With no conversation
+// to resume it is no-session, unless fresh asks for a new one (the composer's Start a session and
+// send), which then starts on the message.
 func (o *TicketOps) handleMessage(w http.ResponseWriter, r *http.Request) {
 	v, err := httpx.RequestValues(r)
+	if err != nil {
+		httpx.HTTPErr(w, http.StatusBadRequest, err)
+		return
+	}
+	fresh, err := textx.BoolValue(v, "fresh")
 	if err != nil {
 		httpx.HTTPErr(w, http.StatusBadRequest, err)
 		return
@@ -1400,7 +1443,7 @@ func (o *TicketOps) handleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cols, rows := terminal.TermSize(v.Get("cols"), v.Get("rows"))
-	name, mode, working, conflict, err := o.DeliverPrompt(context.WithoutCancel(r.Context()), t, text, false, true, cols, rows)
+	name, mode, working, conflict, err := o.DeliverPrompt(context.WithoutCancel(r.Context()), t, text, fresh, true, cols, rows)
 	switch {
 	case errors.Is(err, tickettool.ErrNotEntered):
 		httpx.WriteJSONCode(w, http.StatusConflict, tickettool.SubmitConflict{Reason: "not-entered", Detail: "typed, but its Enter failed: press Enter in its terminal", Name: name})

@@ -21,9 +21,12 @@ func NewRepo(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// gitEnv isolates git from the user's config and gives commits an author.
+// gitEnv isolates git from the user's config and gives commits an author. It turns off the
+// maintenance a commit starts: detached, it can repack after the commit returns and write into .git
+// while the test's TempDir is removed.
 var gitEnv = [][2]string{{"GIT_CONFIG_GLOBAL", os.DevNull}, {"GIT_CONFIG_NOSYSTEM", "1"}, {"GIT_AUTHOR_NAME", "t"},
-	{"GIT_AUTHOR_EMAIL", "t@example.com"}, {"GIT_COMMITTER_NAME", "t"}, {"GIT_COMMITTER_EMAIL", "t@example.com"}}
+	{"GIT_AUTHOR_EMAIL", "t@example.com"}, {"GIT_COMMITTER_NAME", "t"}, {"GIT_COMMITTER_EMAIL", "t@example.com"},
+	{"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "maintenance.auto"}, {"GIT_CONFIG_VALUE_0", "false"}}
 
 // GitEnv gives the test gitEnv. Main gives it the whole test binary, so that a test that runs git can
 // run beside others (a parallel test cannot set the environment): GitEnv then sets nothing.

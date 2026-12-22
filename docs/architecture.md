@@ -389,7 +389,7 @@ sequenceDiagram
   UI->>S: GET /
   S-->>UI: 302 /login.html (no valid cookie)
   UI->>S: POST /login password=...
-  S-->>UI: Set-Cookie workbench=HMAC(secret, "session:"+password), 90 days
+  S-->>UI: Set-Cookie workbench-<port>=HMAC(secret, "session:"+password), 90 days
   UI->>S: GET /api/file (cookie)
   S->>S: constant-time cookie check
   S->>S: allowed(path): resolve symlinks, must be inside a project, GOROOT or GOMODCACHE, or a Markdown file right in docs_dir or a ticket space's docs folder
@@ -398,7 +398,7 @@ sequenceDiagram
 
 - `main.go` serves `s.handler(mux)` = noFraming → hostGuard → CrossOriginProtection → auth → routes (`internal/server/guard.go`); every response carries `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`. The cookie is `SameSite=Strict`. Logging in keeps the URL fragment: login.html posts to `/login` + `location.hash`, and the redirect to `/` names no fragment, so the browser keeps it. A link from another site arrives without the cookie and lands on login.html, which asks `GET /api/session` and, when the session is good, turns the button into Continue to the link. Wrong passwords take turns, each holding the next attempt for a second.
 - The session token is derived from the password, so changing the password logs everyone out.
-- The session cookie of before the rename ([Installing › Renamed from codebrowse](guide/install.md#renamed-from-codebrowse)) still signs in: auth takes a valid one and issues it again under the new name, so that the rename logs nobody out.
+- The session cookie is named for the listen port (`workbench-7878`): browsers keep cookies per host, not per port, so two instances on one host each keep their own session. The names it had before, `workbench` (every port) and `codebrowse` ([Installing › Renamed from codebrowse](guide/install.md#renamed-from-codebrowse)), still sign in: auth takes a valid one and issues it again under the port's name, so neither change logs anybody out.
 - Every file path from the client must be absolute and is checked by `allowed` after resolving symlinks.
 - Files are written only inside a project, or as a Markdown file right in `docs_dir` or in a ticket space's docs folder (a ticket's plan, hand-off or brief, which every workspace opens, edits and keeps drafts of: `sharedDoc`, its symlinks resolved, the file's folder the same as `docs_dir`, or as the docs folder of the space it is in, a folder of the space's own, `isSpaceDocs`), never in `.git`, `GOROOT` or the module cache, and only where terminals are allowed (a loopback `listen`, or `allow_remote_terminals`): saving a Makefile or a git hook is as good as running code. Elsewhere `GET /api/file` answers `writable: false` with the reason. Drafts of unsaved edits are taken only for files a save may write, and kept in Workbench's config directory.
 - `/api/raw` (images for the Markdown preview) additionally only serves image types, with `Content-Security-Policy: sandbox` and `nosniff`, so an SVG or HTML file in a repo can't run script in Workbench's origin.

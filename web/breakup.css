@@ -91,9 +91,9 @@
 .bk-file.sel { background: var(--sel); }
 .bk-file input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); pointer-events: none; }
 .bk-st { flex: none; width: 1.1em; font: 600 var(--fs-2xs, 11px) var(--code-font); text-align: center; color: var(--text-dim); }
-.bk-st[data-st="A"] { color: var(--chg-add); }
-.bk-st[data-st="M"] { color: var(--chg-mod, var(--chg-mod)); }
-.bk-st[data-st="D"] { color: var(--chg-del); }
+.bk-st[data-st="A"] { color: var(--chg-add-text); }
+.bk-st[data-st="M"] { color: var(--chg-mod-text); }
+.bk-st[data-st="D"] { color: var(--chg-del-text); }
 .bk-path { flex: 1; display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
 .bk-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .bk-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); }
@@ -106,3 +106,83 @@
 .bk-bucket.bk-need { border-color: var(--you); }
 .bk-nobranch { font-family: var(--ui-font, inherit); font-style: italic; color: var(--text-dimmer); }
 .bk-dialog .wm-ft .wm-fl { cursor: pointer; }
+
+/* the list is one tab stop (breakuplist.js): the row the arrows are on shows the ring */
+.bk-file:focus-visible, .bk-hunk:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.bk-file[data-mixed] { background: color-mix(in srgb, var(--sel) 50%, transparent); }
+
+/* a file's disclosure: an arrow on files that can be split; the rest keep its space */
+.bk-tw { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; margin: 0 -3px 0 -2px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--text-dimmer); cursor: pointer; }
+.bk-tw:hover { color: var(--text); }
+.bk-tw svg { transition: transform var(--motion-fast) var(--motion-ease); }
+.bk-file[aria-expanded="true"] .bk-tw svg { transform: rotate(90deg); }
+.bk-tw-none { cursor: default; }
+
+/* a file held in part: a cell per change, filled for the ones here, and where the rest is */
+.bk-strip { flex: none; display: inline-flex; gap: 2px; align-self: center; }
+.bk-strip i { width: 6px; height: 8px; border-radius: 1.5px; box-shadow: inset 0 0 0 1px var(--text-dimmer); transition: background-color var(--motion-size) var(--motion-ease); }
+.bk-strip i.on { background: var(--text-dim); box-shadow: none; }
+.bk-count-of { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); font-variant-numeric: tabular-nums; }
+.bk-rest { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; text-decoration: underline; text-decoration-color: var(--text-dimmer); text-underline-offset: 2px; cursor: pointer; }
+.bk-rest:hover { color: var(--text); }
+.bk-warned { flex: none; color: var(--you-text); font-size: var(--fs-xs, 11.5px); }
+.bk-warned::before { content: '●'; margin-right: 4px; font-size: var(--fs-2xs, 11px); color: var(--you); }
+@keyframes bk-flash { from { background: var(--sel); } to { background: transparent; } }
+.bk-file.bk-flash { animation: bk-flash var(--motion-page) var(--motion-ease) 3 alternate; }
+
+/* an open file's changes, this group's, each with its code */
+.bk-hunks { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 4px 34px; }
+.bk-hunk { border: 1px solid var(--border); border-radius: 4px; outline-offset: -1px; transition: outline-color var(--motion-page) var(--motion-ease), border-color var(--motion-page) var(--motion-ease); outline: 1px solid transparent; }
+.bk-hunk.sel { background: var(--sel); }
+.bk-hunk.bk-landed { outline: 2px solid var(--accent); }
+.bk-hhead { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 3px 6px; font-size: var(--fs-sm, 12px); cursor: pointer; user-select: none; }
+.bk-hhead:hover { background: var(--row-hover); }
+.bk-hunk input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: 0; accent-color: var(--accent); pointer-events: none; }
+.bk-hn { flex: none; min-width: 1.2em; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.bk-hfn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: var(--fs-xs, 11.5px) var(--code-font); }
+.bk-hat { flex: none; margin-left: auto; color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bk-code { border-top: 1px solid var(--border); tab-size: 4; font: var(--fs-xs, 11.5px)/1.5 var(--code-font); overflow-x: auto; cursor: pointer; }
+.bk-ln { display: flex; min-width: max-content; }
+.bk-ln[data-k="add"] { background: var(--diff-add-bg); }
+.bk-ln[data-k="del"] { background: var(--diff-del-bg); }
+.bk-lno { flex: none; width: 3.5em; padding-right: 6px; text-align: right; color: var(--text-dimmer); font-variant-numeric: tabular-nums; user-select: none; }
+.bk-sg { flex: none; width: 1.2em; color: var(--text-dimmer); user-select: none; }
+.bk-ln[data-k="add"] .bk-sg { color: var(--chg-add-text); }
+.bk-ln[data-k="del"] .bk-sg { color: var(--chg-del-text); }
+.bk-lt { white-space: pre; color: var(--text); padding-right: 8px; }
+.bk-code-wait, .bk-code-err, .bk-code-cut { padding: 4px 8px; font-family: var(--ui-font, inherit); color: var(--text-dimmer); }
+.bk-code-err { color: var(--fail-text, var(--fail)); }
+.bk-more { display: block; width: 100%; padding: 2px 8px 3px calc(3.5em + 1.2em + 6px); border: 0; border-top: 1px dashed var(--border); background: none; color: var(--text-dim); font: var(--fs-xs, 11.5px) var(--ui-font, inherit); text-align: left; cursor: pointer; }
+.bk-more:hover { color: var(--text); }
+
+/* a change that will conflict: an orange edge and words, the one thing on the list asking for attention, with its fixes;
+   no orange fill (colourguard: a surface is never filled with a meaning) */
+.bk-hunk.bk-warn { border-color: var(--you); }
+.bk-warnbox { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 8px; border-top: 1px solid color-mix(in srgb, var(--you) 40%, var(--border)); color: var(--you-text); font-size: var(--fs-sm, 12px); cursor: default; }
+.bk-warntext { flex: 1 1 260px; min-width: 0; }
+.bk-fix { flex: none; height: var(--h-pill, 20px); padding: 0 8px; border: 1px solid color-mix(in srgb, var(--you) 55%, transparent); border-radius: 4px; background: none; color: var(--you-text); font: inherit; cursor: pointer; }
+.bk-fix:hover { background: var(--row-hover); }
+
+/* the line a Create refused for a file that changed under it leaves: orange, the plan kept */
+.bk-stale { padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--you) 45%, var(--border)); border-radius: 6px; color: var(--you-text); font-size: var(--fs-sm, 12px); }
+
+/* the bar's keys, quiet beside the words */
+.bk-selcount { display: inline-flex; align-items: baseline; gap: 12px; }
+.bk-keys { color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); }
+.bk-keys kbd { font: inherit; color: var(--text-dim); }
+.bk-plan-warn { color: var(--you-text); }
+/* the file's box when some of its changes here are selected: a dash, as the modal system draws a tick */
+:root .modal.wm .form .bk-file input[type="checkbox"]:indeterminate { background: var(--wm-on); box-shadow: none; }
+:root .modal.wm .form .bk-file input[type="checkbox"]:indeterminate::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--wm-on-ink); }
+
+/* lines of a change that can be cut: their numbers select them (a click, Shift+click, a drag down
+   them, a double-click for the block); a selected line is marked in the gutter and on its row */
+.bk-lno-cut { cursor: pointer; }
+.bk-lno-cut:hover { color: var(--text); }
+.bk-ln.on .bk-lno { color: var(--text); box-shadow: inset -2px 0 0 var(--accent); }
+.bk-ln.on { background-image: linear-gradient(var(--sel), var(--sel)); }
+.bk-ln[data-u]:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.bk-code[title] .bk-lno { cursor: default; }
+.bk-hunk[data-mixed] > .bk-hhead { background: color-mix(in srgb, var(--sel) 50%, transparent); }
+:root .modal.wm .form .bk-hunk input[type="checkbox"]:indeterminate { background: var(--wm-on); box-shadow: none; }
+:root .modal.wm .form .bk-hunk input[type="checkbox"]:indeterminate::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--wm-on-ink); }

@@ -8,7 +8,7 @@ const {
   tmuxStates, chunkText, backoff, EFFORTS, REVIEW_EFFORTS, PLAN_EFFORTS, PLANNERS, PLANNER_EFFORTS, CODEX_EFFORTS, MODELS, modelNote,
   plannerValue, plannerEffort, optionLines, planFields, previewVars,
   TICKET_STATUSES, lanes, isFinished, laneOf, recentDone, boardLanes, cardSessions, prChips, prSummary, localOf, localSummary,
-  killable, busyKillable, resumeCommand, refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, autoCleanText, autoCleanTip,
+  killable, busyKillable, resumeCommand, refreshSummary, foldWarnings, refreshToasts, refreshNotice, bannerDismissed, everyText, autoCleanText, autoCleanTip,
   lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
   displayState, stateLabel, bestDisplayState, ticketStatus, untracked, openAction, paneAction, resumableOutside, projectSlug,
   sessionCwd, shellQuote, resumeLine, deadPane, sessionName, ownsTicket, withTicketSessions,
@@ -520,6 +520,25 @@ test("a refresh's one line reads like the owner's example: what moved in Jira, t
   const moved = key => ({ key, goal: 'Ready to Ship', statuses: ['In Review', 'Ready to Ship'] });
   assert.strictEqual(refreshSummary({ ok: true, jira: [moved('PROJ-1'), moved('PROJ-2'), moved('PROJ-3')], changed: [{ key: 'PROJ-9', from: 'merged', to: 'done' }], closed: ['PROJ-9'] }),
     'Moved 3 in Jira to Ready to Ship · closed out PROJ-9');
+});
+
+test('foldWarnings: a warning said again shows once with its count, the server\'s "×N" read back, in first-come order', () => {
+  const JQ = 'jq: parse error: Unfinished JSON term at EOF at line 36, column 5452';
+  for (const [warnings, want] of [
+    [[], []],
+    [null, []],
+    [['', '  ', null, 'a'], [{ text: 'a', n: 1 }]],
+    [Array(12).fill(JQ), [{ text: JQ, n: 12 }]],
+    [[JQ + ' ×12', 'b', JQ, ' b '], [{ text: JQ, n: 13 }, { text: 'b', n: 2 }]],
+    [['a ×1', 'a'], [{ text: 'a ×1', n: 1 }, { text: 'a', n: 1 }]],
+    [['times ×2 ×3'], [{ text: 'times ×2', n: 3 }]],
+  ]) assert.deepStrictEqual(foldWarnings(warnings), want, JSON.stringify(warnings));
+});
+
+test('a refresh counts its distinct warnings', () => {
+  const JQ = 'jq: parse error: Unfinished JSON term at EOF at line 36, column 5452';
+  assert.strictEqual(refreshSummary({ ok: true, changed: [], discovered: [], closed: [], warnings: Array(12).fill(JQ) }), 'Up to date (1 warning)');
+  assert.strictEqual(refreshSummary({ ok: true, changed: [], discovered: [], closed: [], warnings: [JQ + ' ×8', 'b'] }), 'Up to date (2 warnings)');
 });
 
 test('a refresh that changed nothing says Up to date, counting warnings only while their banner may show', () => {
@@ -1524,7 +1543,7 @@ test('leaves the To Do lane alone and puts no-ticket items in their status lanes
   assert.deepStrictEqual(lanes.research, ['nt-2026']);
 });
 
-// ---- what a session offers: Attach and Resume, Details, moving into a workspace, Create Workspace
+// ---- what a session offers: Attach and Resume, Details, moving into a workspace, Create workspace
 
 const { rowAction, sessionActs, sessionBadge, sessionMenu, placeOf, attachTip, resumeTip, moveKind, moveOffer, createOffer, busyNote, cdCommand, moveProblem,
   workspaceTitle, baseChoices, workspaceRequest, submitOutside, repoRow, REPO_ROW } = require('../web/dashutil.js');
@@ -1627,7 +1646,7 @@ test('moves a conversation into its ticket\'s workspace the way its kind allows'
   assert.strictEqual(moveProblem(null, 'Bad Request'), 'Bad Request');
 });
 
-test('offers Create Workspace for a conversation of no ticket', () => {
+test('offers Create workspace for a conversation of no ticket', () => {
   const none = s => ({ ...s, ticket: '', tmux: s.tmux && { ...s.tmux, ticket: '' } });
   for (const k of ['live', 'dead', 'ended', 'outside']) {
     assert.ok(createOffer(none(kinds[k])), k);

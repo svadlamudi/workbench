@@ -2933,11 +2933,13 @@ func agentSessionText(s *boardpkg.DashSession, where bool) string {
 	if name == "" {
 		name = s.Agent + " " + s.ID[:min(8, len(s.ID))]
 	}
-	state := s.State
-	if state == keyspkg.DashIdle && s.Agent == "claude" && s.Detail != "interrupted" && s.Detail != "background shell" {
+	// a turn that ended with work left in the background (a shell, agents, teammates) says it works,
+	// with what runs in its detail
+	state, background := s.State, s.Detail == "background shell" || strings.HasPrefix(s.Detail, "background: ")
+	if state == keyspkg.DashIdle && s.Agent == "claude" && s.Detail != "interrupted" && !background {
 		state = "your turn"
 	}
-	if state == keyspkg.DashIdle && s.Detail == "background shell" {
+	if state == keyspkg.DashIdle && background {
 		state = keyspkg.DashWorking
 	}
 	text := name + " " + state

@@ -54,7 +54,7 @@
 .pal-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 4px 20px; min-height: 30px; padding: 7px 12px 8px; border-top: 1px solid var(--border); color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
 .pal-keys, .pal-scopes { display: flex; gap: 4px 14px; white-space: nowrap; min-width: 0; }
 .pal-keys { flex: none; }
-.pal-scopes { overflow: hidden; }
+.pal-scopes { flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; }
 .pal-foot kbd { font-size: var(--fs-xs, 11.5px); color: var(--text); }
 .pal-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

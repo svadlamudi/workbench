@@ -571,7 +571,7 @@ const reviewboardutil = (() => {
     return { title: str(row.title), author: str(row.author), state, add: Math.max(0, +row.additions || 0), del: Math.max(0, +row.deletions || 0), ci, ciTone };
   }
 
-  // startRequest is what Start review fills Open Review Workspace with (askspace.js openReview): the
+  // startRequest is what Start review fills Open review workspace with (askspace.js openReview): the
   // review space openRequest names, a lone PR of no ticket's too, under ntKeyOf.
   function startRequest(card, answer, by = 'ticket') {
     const r = openRequest(card, answer, by);

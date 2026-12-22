@@ -310,7 +310,8 @@ func TestStackCheckSeparateTwoAtOnce(t *testing.T) {
 func TestStackCheckTimeout(t *testing.T) {
 	t.Parallel()
 	e := newCheckEnv(t)
-	e.sc.timeout, e.sc.grace = 300*time.Millisecond, 200*time.Millisecond
+	within, pass := toldDeadlines() // the command's time runs out once both its processes run, however slow the machine
+	e.sc.within, e.sc.grace = within, 200*time.Millisecond
 	stubborn := filepath.Join(e.Root, "stubborn.sh")
 	never := filepath.Join(e.Root, "never")
 	if err := syscall.Mkfifo(never, 0o600); err != nil {
@@ -333,7 +334,19 @@ read x <"$HOME/never"
 			}
 		}
 	})
-	steps := e.wait(t, e.create(t, "separate", piece("Add the token cache", "api/cache.go")))
+	job := e.create(t, "separate", piece("Add the token cache", "api/cache.go"))
+	for _, name := range []string{"leader", "child"} {
+		written := func() bool { // the redirect makes the file before echo writes the pid
+			b, err := os.ReadFile(filepath.Join(e.Root, name))
+			_, aerr := strconv.Atoi(strings.TrimSpace(string(b)))
+			return err == nil && aerr == nil
+		}
+		if !testkit.Eventually(30*time.Second, written) {
+			t.Fatalf("the %s never wrote its pid", name)
+		}
+	}
+	pass()
+	steps := e.wait(t, job)
 	if len(steps) != 1 || steps[0].State != checkTimeout {
 		t.Fatalf("steps %+v, want one timed out", steps)
 	}

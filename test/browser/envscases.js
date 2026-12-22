@@ -424,6 +424,20 @@
       await until(() => /this week/.test(words(q('#tabview .sx-period .sx-l'))), 4000);
       check('Z5-25: the period is one Tab stop; Right picks Month and keeps the keyboard on it, Left goes back to Week',
         [moved, seg().map(b => b.tabIndex), document.activeElement.dataset.p], [[[-1, -1, 0], 'month'], [-1, 0, -1], 'week']);
+      // BX-01: the board's data changing (a 'dashboard' event, each poll that brings news) repaints Stats with
+      // the keyboard left where it was on the period, and the arrows still move it
+      const periodHad = document.activeElement;
+      CB.emit('dashboard', { data: CB.dash.data() });
+      CB.emit('dashboard', { data: CB.dash.data() });
+      const periodKept = [document.activeElement === periodHad, periodHad.isConnected, document.activeElement.dataset.p];
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      await until(() => /these 30 days/.test(words(q('#tabview .sx-period .sx-l'))), 4000);
+      const periodAfter = document.activeElement.dataset && document.activeElement.dataset.p;
+      CB.emit('dashboard', { data: CB.dash.data() });
+      check('BX-01: a repaint of Stats by new board data keeps the keyboard on the period, and Right still moves it, kept through the next repaint',
+        [periodKept, periodAfter, document.activeElement.dataset && document.activeElement.dataset.p], [[true, true, 'week'], 'month', 'month']);
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+      await until(() => /this week/.test(words(q('#tabview .sx-period .sx-l'))), 4000);
       // Z5-26: History and Now each under a head of their own, the period in History's
       check('Z5-26: History and Now each have a head, the period control in History\'s; Now says no more than Now',
         [qa('#tabview .sx-page h2').map(words), !!q('#tabview .sx-hist .sx-head .sx-seg'), words(q('#tabview .sx-nowhead'))], [['History', 'Now'], true, 'Now']);

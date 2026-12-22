@@ -166,13 +166,15 @@
     return { findings: Object.values(out).sort((a, b) => b.secs - a.secs), running };
   }
 
-  // targets: things you click under 24x24 whose 24px circle reaches another target (WCAG 2.5.8),
+  // targets: things you click under 24x24 whose 24px circle reaches another target (WCAG 2.5.8), and
+  // (small) every one under 24x24,
   // inline links in a sentence left out. A target's size is what takes its clicks: its box, grown by
   // the larger area its ::after draws around it (.hit, app.css).
   const areaOf = e => {
-    // a box or a radio in a label takes the label's clicks too (WCAG 2.5.8 counts the label)
+    // a box or a radio in a label takes the label's clicks too (WCAG 2.5.8 counts the label), its
+    // larger area included
     const lab = e.matches('input[type=checkbox], input[type=radio]') ? e.closest('label') : null;
-    if (lab) { const r = e.getBoundingClientRect(), l = lab.getBoundingClientRect(), left = Math.min(r.left, l.left), top = Math.min(r.top, l.top), right = Math.max(r.right, l.right), bottom = Math.max(r.bottom, l.bottom); return { left, top, right, bottom, width: right - left, height: bottom - top }; }
+    if (lab) { const r = e.getBoundingClientRect(), l = areaOf(lab), left = Math.min(r.left, l.left), top = Math.min(r.top, l.top), right = Math.max(r.right, l.right), bottom = Math.max(r.bottom, l.bottom); return { left, top, right, bottom, width: right - left, height: bottom - top }; }
     const r = e.getBoundingClientRect(), a = getComputedStyle(e, '::after');
     if (a.content === 'none' || a.position !== 'absolute') return r;
     const out = v => Math.max(0, -(parseFloat(v) || 0)), [l, t, rt, b] = [a.left, a.top, a.right, a.bottom].map(out);
@@ -183,10 +185,11 @@
     const all = [...root.querySelectorAll(CLICK)].filter(e => !e.closest(SKIP) && vis(e) && !e.disabled && getComputedStyle(e).pointerEvents !== 'none' && !(/^(div|section|main|aside|ul|ol|nav)$/i.test(e.tagName) && e.getBoundingClientRect().width > 120));
     const inline = e => e.tagName === 'A' && e.parentElement && getComputedStyle(e).display === 'inline' && [...e.parentElement.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 2);
     const box = all.map(e => ({ e, r: areaOf(e) }));
-    const out = {};
+    const out = {}, small = {};
     const distToRect = (x, y, r) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
     for (const a of box) {
       const { r } = a; if ((r.width >= 23.95 && r.height >= 23.95) || inline(a.e)) continue; // 23.95: a sub-pixel short of 24 is 24
+      { const k = desc(a.e) + '|' + Math.round(r.width) + 'x' + Math.round(r.height); if (!small[k]) small[k] = { w: Math.round(r.width), h: Math.round(r.height), el: desc(a.e), n: 0 }; small[k].n++; }
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       const hit = box.find(b => b !== a && !b.e.contains(a.e) && !a.e.contains(b.e) && ((b.r.width < 24 || b.r.height < 24) ? Math.hypot(cx - (b.r.left + b.r.width / 2), cy - (b.r.top + b.r.height / 2)) < 24 : distToRect(cx, cy, b.r) < 12));
       if (!hit) continue;
@@ -195,7 +198,8 @@
       if (!out[k]) out[k] = { w: Math.round(r.width), h: Math.round(r.height), rule: o, el: desc(a.e), name: (a.e.getAttribute('aria-label') || a.e.getAttribute('title') || a.e.innerText || '').trim().slice(0, 30), near: desc(hit.e), icon: !!a.e.querySelector('svg') && !(a.e.innerText || '').trim(), n: 0 };
       out[k].n++;
     }
-    return { targets: all.length, findings: Object.values(out).sort((a, b) => a.w * a.h - b.w * b.h) };
+    // small: every target under 24x24, near another or not: the app's own rule is 24px for all (G-34)
+    return { targets: all.length, findings: Object.values(out).sort((a, b) => a.w * a.h - b.w * b.h), small: Object.values(small).sort((a, b) => a.w * a.h - b.w * b.h) };
   }
   // names: every control on screen that a screen reader cannot name (WCAG 4.1.2): no aria-label, no
   // aria-labelledby with text, no <label>, no text of its own, no title (a field's placeholder, a

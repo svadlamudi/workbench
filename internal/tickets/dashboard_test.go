@@ -72,9 +72,9 @@ func TestDashboardSessions(t *testing.T) {
 	want := []string{
 		sessionRow(testkit.SidB, "claude", keyspkg.DashWaiting, "permission prompt", "DEMO-1", "tmux", e.ws("DEMO-1")),
 		sessionRow("tmux:demo-1-codex-1", "codex", keyspkg.DashWorking, "output", "DEMO-1", "inferred", e.ws("DEMO-1")),
-		sessionRow(testkit.SidA, "claude", keyspkg.DashWorking, "background: 2 workflows", "DEMO-1", "ledger", e.ws("DEMO-1")),
 		sessionRow(testkit.SidF, "claude", keyspkg.DashStarting, "launching", "NEW-9", "tmux", e.ws("NEW-9")),
 		sessionRow(testkit.SidC, "claude", keyspkg.DashIdle, "background shell", "", "", filepath.Join(e.root, "proj")),
+		sessionRow(testkit.SidA, "claude", keyspkg.DashIdle, "background: 2 workflows", "DEMO-1", "ledger", e.ws("DEMO-1")),
 		sessionRow("tmux:demo-1-sh-1", "shell", keyspkg.DashIdle, "shell", "DEMO-1", "inferred", e.ws("DEMO-1")),
 		sessionRow(testkit.SidD, "claude", keyspkg.DashIdle, "interrupted", "", "", ""),
 		sessionRow(testkit.SidE, "claude", keyspkg.DashExited, "exit 1", "DEMO-3", "ledger", e.ws("DEMO-3")),
@@ -394,7 +394,7 @@ func TestDashboardStaleRegistry(t *testing.T) {
 	if d := findSession(got.Sessions, testkit.SidD); d == nil || d.State != keyspkg.DashWorking || d.WaitingFor != "" || d.Since != closedAt {
 		t.Errorf("a stale waiting entry over a busy screen: %+v", d)
 	}
-	if s := findSession(got.Sessions, testkit.SidE); s == nil || s.State != keyspkg.DashWorking || s.Detail != "background: 2 workflows" || s.Since != timex.RFC3339(testkit.DashNow.Add(-21*time.Hour)) {
+	if s := findSession(got.Sessions, testkit.SidE); s == nil || s.State != keyspkg.DashIdle || s.Detail != "background: 2 workflows" || s.Since != timex.RFC3339(testkit.DashNow.Add(-21*time.Hour)) {
 		t.Errorf("a busy entry whose turn left workflows running: %+v", s)
 	}
 	if s := findSession(got.Sessions, testkit.SidF); s == nil || s.State != keyspkg.DashWorking || s.Detail != "running Bash" {
@@ -682,18 +682,20 @@ func TestClaudeState(t *testing.T) {
 		{terminal.ClaudeIdle, "", turn(transcriptpkg.TurnInterrupted, "", 0, 0), false, keyspkg.DashIdle, "interrupted"},
 		{terminal.ClaudeIdle, "", turn(transcriptpkg.TurnEnded, "", 0, 0), false, keyspkg.DashIdle, "your turn"},
 		{terminal.ClaudeIdle, "", nil, false, keyspkg.DashIdle, "your turn"},
-		// a lead whose turn ended while its teammates (in process: the registry does not count them) work
-		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 3, 0), false, keyspkg.DashWorking, "3 teammates"},
-		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 1, 2), false, keyspkg.DashWorking, "1 teammate, 2 agents"},
-		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 0, 1), false, keyspkg.DashWorking, "background: 1 agent"},
+		// a lead whose turn ended while its teammates (in process: the registry does not count them) or
+		// background agents work: the turn's end is its answer, idle, what runs named as background work
+		// (bgagent-turn; a session mid-turn below stays working)
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 3, 0), false, keyspkg.DashIdle, "background: 3 teammates"},
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 1, 2), false, keyspkg.DashIdle, "background: 1 teammate, 2 agents"},
+		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnEnded, 0, 1), false, keyspkg.DashIdle, "background: 1 agent"},
 		{terminal.ClaudeIdle, "", team(transcriptpkg.TurnInterrupted, 2, 0), false, keyspkg.DashIdle, "interrupted"},
 		{terminal.ClaudeWaiting, "permission prompt", team(transcriptpkg.TurnEnded, 2, 0), false, keyspkg.DashWaiting, "permission prompt"},
-		{terminal.ClaudeBusy, "", team(transcriptpkg.TurnEnded, 2, 0), true, keyspkg.DashWorking, "2 teammates"},
+		{terminal.ClaudeBusy, "", team(transcriptpkg.TurnEnded, 2, 0), true, keyspkg.DashIdle, "background: 2 teammates"},
 		{terminal.ClaudeBusy, "", team(transcriptpkg.TurnTool, 2, 0), false, keyspkg.DashWorking, "running a tool"},
 		{terminal.ClaudeBusy, "", nil, false, keyspkg.DashWorking, ""},
-		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 2, 0), true, keyspkg.DashWorking, "background: 2 workflows"},
-		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 1, 1), false, keyspkg.DashWorking, "background: 1 workflow, 1 agent"},
-		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 0, 3), false, keyspkg.DashWorking, "background: 3 agents"},
+		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 2, 0), true, keyspkg.DashIdle, "background: 2 workflows"},
+		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 1, 1), false, keyspkg.DashIdle, "background: 1 workflow, 1 agent"},
+		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 0, 3), false, keyspkg.DashIdle, "background: 3 agents"},
 		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 0, 0), true, keyspkg.DashWorking, "ticket check running"},
 		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnEnded, "", 0, 0), false, keyspkg.DashWorking, "stop hook or background task"},
 		{terminal.ClaudeBusy, "", turn(transcriptpkg.TurnTool, "Bash", 0, 0), false, keyspkg.DashWorking, "running Bash"},
@@ -729,8 +731,8 @@ func TestPaneState(t *testing.T) {
 		{board.TmuxPane{Kind: "ticket"}, nil, fresh, keyspkg.DashStarting, "launching"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnAsking, PendingTool: "AskUserQuestion"}, fresh, keyspkg.DashWaiting, "input needed"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded}, fresh, keyspkg.DashIdle, "your turn"},
-		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingAgents: 2}, fresh, keyspkg.DashWorking, "background: 2 agents"},
-		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingTeammates: 2, PendingWorkflows: 1}, fresh, keyspkg.DashWorking, "2 teammates, 1 workflow"},
+		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingAgents: 2}, fresh, keyspkg.DashIdle, "background: 2 agents"},
+		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnEnded, PendingTeammates: 2, PendingWorkflows: 1}, fresh, keyspkg.DashIdle, "background: 2 teammates, 1 workflow"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnTool, PendingTool: "Bash"}, fresh, keyspkg.DashWorking, "running Bash"},
 		{board.TmuxPane{Kind: "claude"}, &board.TranscriptInfo{Turn: transcriptpkg.TurnTool, PendingTool: "Bash"}, stuck, keyspkg.DashWaiting, "check the terminal"}, // resumed, at the trust dialog
 		{board.TmuxPane{Kind: "codex", Activity: now.Add(-time.Second).Unix()}, nil, old, keyspkg.DashWorking, "output"},
@@ -1166,7 +1168,7 @@ func TestDashboardStagingColumn(t *testing.T) {
 func TestDashboardWithoutADevEnv(t *testing.T) {
 	t.Parallel()
 	e := DemoEnv(t)
-	e.Srv.Cfg.DevEnv = &configpkg.DevEnvConfig{}
+	terminal.SetConfig(t, e.Srv, func(c *configpkg.Config) { c.DevEnv = &configpkg.DevEnvConfig{} })
 	got := e.Build(dashDays)
 	if d1 := findTicket(got.Tickets, "DEMO-1"); got.DevEnv != nil || d1.Deploy != nil || d1.DevEnvLock != "" || d1.DevEnvQueue != 0 {
 		t.Errorf("dev env %+v, DEMO-1 deploy %+v, lock %q", got.DevEnv, d1.Deploy, d1.DevEnvLock)

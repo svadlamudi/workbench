@@ -2684,6 +2684,7 @@ func TestAgentSessionTextBackgroundShell(t *testing.T) {
 		{keys.DashIdle, "your turn", "PROJ-7-1 your turn"},
 		{keys.DashIdle, "interrupted", "PROJ-7-1 idle (interrupted)"},
 		{keys.DashIdle, "background shell", "PROJ-7-1 working (background shell)"},
+		{keys.DashIdle, "background: 2 teammates", "PROJ-7-1 working (background: 2 teammates)"},
 	} {
 		if got := agentSessionText(session(c.state, c.detail), false); got != c.want {
 			t.Errorf("%s/%s: got %q, want %q", c.state, c.detail, got, c.want)

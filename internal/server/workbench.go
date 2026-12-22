@@ -222,7 +222,8 @@ type ToolProbe struct {
 }
 
 // SetupProbe is what GET /api/setup found on the login PATH, as ProbeTools looks: git, gh, Claude
-// Code, Codex, twg and the ticket tool. Failed says why the probe could not look.
+// Code, Codex, twg and the ticket tool, Claude Code and Codex at their configured paths first
+// (agent_cmd, codex_cmd), as Settings' Agents section looks. Failed says why the probe could not look.
 type SetupProbe struct {
 	Git    ToolProbe `json:"git"`
 	GH     ToolProbe `json:"gh"`
@@ -233,11 +234,11 @@ type SetupProbe struct {
 	Failed string    `json:"failed,omitempty"`
 }
 
-const setupProbeScript = `t() { command -v "$1" >/dev/null 2>&1; }
+const setupProbeScript = `t() { [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; }
 t git && printf 'git\t%s\n' "$(git --version 2>/dev/null | sed 's/^git version //')"
 t gh && printf 'gh\t%s\n' "$(gh config get -h github.com user 2>/dev/null)"
-t claude && { if [ -f "$HOME/.claude.json" ]; then printf 'claude\tsigned in\n'; else printf 'claude\t\n'; fi; }
-t codex && printf 'codex\t\n'
+{ t "$2" || t claude; } && { if [ -f "$HOME/.claude.json" ]; then printf 'claude\tsigned in\n'; else printf 'claude\t\n'; fi; }
+{ t "$3" || t codex; } && printf 'codex\t\n'
 t twg && printf 'twg\t\n'
 [ -n "$1" ] && t "$1" && printf 'ticket\t%s\n' "$1"
 exit 0`
@@ -247,7 +248,7 @@ exit 0`
 func ProbeSetup(c *configpkg.Config, env []string, wait time.Duration) SetupProbe {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.EffectiveLoginShell(), "-lc", setupProbeScript, c.ShellName(), c.EffectiveTicketCLI())
+	cmd := exec.CommandContext(ctx, c.EffectiveLoginShell(), "-lc", setupProbeScript, c.ShellName(), c.EffectiveTicketCLI(), c.EffectiveAgentCmd()[0], c.EffectiveCodexCmd()[0])
 	cmd.Env, cmd.Dir = env, textx.EnvValue(env, "HOME")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

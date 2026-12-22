@@ -244,14 +244,18 @@ const dashutil = (() => {
   const bestState = states => states.reduce((best, st) => (stateRank(st) < stateRank(best) ? st : best), '');
 
   const isClaude = s => s.agent === 'claude' || (!s.agent && !!s.tmux && s.tmux.kind === 'claude');
-  const BACKGROUND_SHELL = 'background shell'; // the detail of an idle claude whose background shell runs
+  // background is the detail of an idle claude whose turn ended with work left running: a background
+  // shell, or "background: 2 teammates, 1 agent" (its teammates, agents or workflows, bgagent-turn)
+  const background = s => /^background[ :]/.test(String((s && s.detail) || ''));
 
   // displayState is the state a session shows as: 'turn' for a claude session whose turn ended (an
-  // interrupted one excepted: the user stopped it), 'working' for one whose turn ended on a background
-  // shell still running (it carries on by itself when the shell ends), else its state.
+  // interrupted one excepted: the user stopped it), 'working' for one whose turn ended with background
+  // work still running (a shell, its teammates or agents: it carries on by itself), else its state.
+  // The turn's end is the agent's answer all the same: the session is idle, and Approve waits on none
+  // of it (steputil.working reads the session's own state).
   const displayState = s => {
     if (!s || s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return (s && s.state) || '';
-    return s.detail === BACKGROUND_SHELL ? 'working' : 'turn';
+    return background(s) ? 'working' : 'turn';
   };
   const stateLabel = st => (st === 'turn' ? 'your turn' : st === 'waiting' ? 'asks you' : st || 'unknown');
   // leadState is the state most worth a look among sessions', '' for none: what a card, a tab's dot,
@@ -708,6 +712,21 @@ const dashutil = (() => {
     return { moved: changed.filter(x => !x.error), stuck: all.filter(x => x.error), changed };
   }
 
+  // foldWarnings folds a refresh's warnings that say the same into [{ text, n }], each where it first
+  // came, n counting them: the server's own count ("… ×8") is read back, and lines it sent apart add up.
+  function foldWarnings(warnings) {
+    const out = [], at = new Map();
+    for (const w of list(warnings)) {
+      const line = typeof w === 'string' ? w.trim() : '';
+      if (!line) continue;
+      const m = /^([\s\S]*?) ×(\d+)$/.exec(line), counted = !!m && +m[2] > 1;
+      const text = counted ? m[1] : line, n = counted ? +m[2] : 1;
+      if (at.has(text)) out[at.get(text)].n += n;
+      else { at.set(text, out.length); out.push({ text, n }); }
+    }
+    return out;
+  }
+
   // refreshSummary is the one line a finished refresh ends with, its parts joined by " · ": the tickets
   // it moved on the Board, the issues it moved in Jira toward their goal (the merged status unless it
   // names another) and those it could not, with why, the tickets it closed out (merged and Done in
@@ -723,7 +742,7 @@ const dashutil = (() => {
     const { moved, stuck } = jiraMoves(r);
     const goal = x => x.goal || jiraWorkflow().mergedStatus || '';
     const goalOf = xs => { const goals = new Set(xs.map(goal)); return goals.size === 1 && goal(xs[0]) ? ` to ${goal(xs[0])}` : ''; };
-    const found = list(r.discovered).length, warned = warnings ? list(r.warnings).length : 0;
+    const found = list(r.discovered).length, warned = warnings ? foldWarnings(r.warnings).length : 0;
     const parts = [];
     const named = xs => (xs.length <= 2 ? xs.map(x => x.key || x).join(', ') : String(xs.length));
     if (changed.length && changed.length <= 2) parts.push(...changed.map(c => `${c.key} ${P.statusLabel(c.from)} → ${P.statusLabel(c.to)}`));
@@ -826,7 +845,7 @@ const dashutil = (() => {
     TODO, STAGING, TICKET_STATUSES, jiraWorkflow, lanes, isFinished, sameStatus, staged, laneOf, ticketLane, recentDone, needsYou, boardLanes, withTicketSessions, cardSessions, hasLive, hasSpace,
     ticketStatus, openAction, paneAction, resumableOutside, projectSlug, sessionCwd, shellQuote, resumeLine, deadPane,
     prChips, openPRs, endedPRs, prSummary, laneTip, boardEmpty, localOf, localSummary, killable, busyKillable, resumeSession, resumeCommand, jiraMoves,
-    refreshSummary, refreshToasts, refreshNotice, bannerDismissed, everyText, AUTO_CLEAN_WORD, autoCleanText, autoCleanTip, lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
+    refreshSummary, foldWarnings, refreshToasts, refreshNotice, bannerDismissed, everyText, AUTO_CLEAN_WORD, autoCleanText, autoCleanTip, lastRefreshed, summaryCounts, menuLeft, splitTimes, hash,
   };
 })();
 
@@ -1561,7 +1580,7 @@ Object.assign(dashutil, (() => {
 // What a session offers, by where its conversation runs: Attach and Resume, which open its
 // workspace and show its terminal there; Details for a claude running outside Workbench's
 // terminals; moving a conversation into its ticket's workspace with Claude Code's /cd (POST
-// /api/sessions/move); and Create Workspace for one of no ticket (POST /api/sessions/workspace). A
+// /api/sessions/move); and Create workspace for one of no ticket (POST /api/sessions/workspace). A
 // ticket card's session mark lists its sessions with what each offers.
 Object.assign(dashutil, (() => {
   const { paneAction, resumableOutside, hasConversation, outsideTerminals, displayState, leadState, leadRank, yourStep, sessionName, parseTicketKey, cardSessions } = dashutil;
@@ -1644,7 +1663,7 @@ Object.assign(dashutil, (() => {
     return !!space && !!moveKind(s) && !!s.cwd && !within(space, s.cwd);
   }
 
-  // createOffer reports whether a session offers Create Workspace: a conversation of no ticket that
+  // createOffer reports whether a session offers Create workspace: a conversation of no ticket that
   // can move into the workspace made for it, while a ticket tool makes its ticket and workspace.
   const createOffer = s => P.feature('ticketTool') && !!s && !s.ticket && !!moveKind(s);
 
@@ -1665,7 +1684,7 @@ Object.assign(dashutil, (() => {
   const cdCommand = path => `/cd ${path}`;
 
   // moveProblem words why a move did not happen: POST /api/sessions/move's 409 {error, detail,
-  // command} (or Create Workspace's conflict), else text.
+  // command} (or Create workspace's conflict), else text.
   function moveProblem(j, text = '') {
     const why = j && j.detail ? `: ${j.detail}` : '';
     switch (j && j.error) {
@@ -1697,11 +1716,11 @@ Object.assign(dashutil, (() => {
     return { shown, more: all.length - shown.length };
   }
 
-  // baseChoices are the bases Create Workspace offers: origin/main, then the branch the
+  // baseChoices are the bases Create workspace offers: origin/main, then the branch the
   // conversation's directory is on.
   const baseChoices = branch => [DEFAULT_BASE, ...(branch && branch !== DEFAULT_BASE ? [branch] : [])];
 
-  // workspaceRequest checks Create Workspace's fields ({id, mode: 'jira' | 'local', ticket, title,
+  // workspaceRequest checks Create workspace's fields ({id, mode: 'jira' | 'local', ticket, title,
   // repos, base}) as the server does and makes its body: {body}, or {field, message} of the first
   // problem. origin/main, the ticket tool's own base, goes without --base.
   function workspaceRequest({ id, mode = 'jira', ticket = '', title = '', repos = [], base = '' }) {

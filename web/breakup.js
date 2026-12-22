@@ -8,8 +8,8 @@
 // SSE helpers), its progress a one-line strip under the row that opens on its steps and the tail of
 // what Claude writes, with Stop (POST /api/stacks/breakup/cancel).
 // The pieces it proposes, or the ones made by hand, are edited in place: titles (each piece's commit
-// subject and branch), files moved by selection (click, Shift+click for a range) or by dragging, pieces
-// added, removed and reordered. Create makes them (POST /api/stacks/breakup); the workspace itself stays
+// subject and branch), files and the changes of a file moved by selection (click, Shift+click for a
+// range, the keyboard) or by dragging, pieces added, removed and reordered: the list is breakuplist's. Create makes them (POST /api/stacks/breakup); the workspace itself stays
 // as it is, and once made the Stacks tab shows the new groups. CB.breakup opens it for the palette,
 // the Changes view's More menu, the stack chip's menu and the Stacks tab. The pure helpers are
 // breakuputil's.
@@ -82,7 +82,11 @@
     document.body.appendChild(m);
     back.classList.remove('hidden');
 
-    let changes = null, plan = null, mode = U.STACKED, sel = new Set(), anchor = '', busy = '', note = '', instructions = '', count = 0;
+    let changes = null, plan = null, mode = U.STACKED, busy = '', note = '', instructions = '', count = 0;
+    // sel are the units selected (files whole and single changes): one Set, the list's too
+    const sel = new Set();
+    const L = breakuplist.create({ m, ws, sel, changes: () => changes, plan: () => plan, mode: () => mode, busy: () => busy, request, moveMenu, newGroup,
+      setPlan: next => setPlan(next), setChanges: next => { changes = next; }, setMode: next => { mode = next; draw(); }, draw: () => draw() });
     // prog is the last suggestion: its job, its steps so far, Claude's text, how it ended, and whether
     // the strip shows its steps; null before the first
     let prog = null;
@@ -132,7 +136,7 @@
           <div class="bk-prog-body" id="bkProgBody" hidden><ol class="bk-prog-steps"></ol><ol class="bk-prog-reads hidden" aria-label="What Claude read"></ol><ol class="bk-prog-groups hidden" aria-label="The groups Claude is writing"></ol><pre class="bk-prog-tail hidden" aria-label="What Claude is writing"></pre></div></div>
         <div class="dn-hint bk-note hidden"></div>
         <div class="bk-bar"><span class="bk-selcount"></span>
-          <button type="button" class="tbtn bk-moveto" data-act="moveto" aria-haspopup="menu" title="Move the selected files to a group">Move to<span class="bk-caret" aria-hidden="true">▾</span></button>
+          <button type="button" class="tbtn bk-moveto" data-act="moveto" aria-haspopup="menu" aria-expanded="false" title="Move the selected files to a group">Move to<span class="bk-caret" aria-hidden="true">▾</span></button>
           <button type="button" class="tbtn" data-act="newpiece">New group</button>
           <button type="button" class="tbtn" data-act="clearsel">Clear selection</button></div>
         <div class="bk-buckets" role="list"></div>
@@ -166,6 +170,11 @@
       list.addEventListener('dragover', onDragOver);
       list.addEventListener('dragleave', e => { const b = e.target.closest('.bk-bucket'); if (b && !b.contains(e.relatedTarget)) b.classList.remove('drop'); });
       list.addEventListener('drop', onDrop);
+      list.addEventListener('keydown', L.key);
+      list.addEventListener('dblclick', L.dblclick);
+      list.addEventListener('mousedown', L.mousedown);
+      list.addEventListener('mouseover', L.mouseover);
+      m.addEventListener('mouseup', L.mouseup);
       draw();
       words.focus();
     }
@@ -187,23 +196,27 @@
       noteEl.textContent = note;
       noteEl.classList.toggle('hidden', !note);
       const list = $('.bk-buckets', m), top = list.scrollTop;
+      // a title being typed in keeps the keyboard and its caret through a redraw (code read, a dry run)
+      const act = document.activeElement, typing = act && act.classList.contains('bk-title') && list.contains(act) ? { to: act.closest('.bk-bucket').dataset.to, a: act.selectionStart, b: act.selectionEnd } : null;
       const pv = U.preview(changes, plan, mode);
+      L.before();
       list.innerHTML = bucketHTML(-1, null, plan.left) + plan.pieces.map((p, i) => bucketHTML(i, pv[i], p.files)).join('');
       list.scrollTop = top;
+      const back = typing && $(`.bk-bucket[data-to="${typing.to}"] .bk-title`, m);
+      if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typing.a, typing.b); }
       drawBar();
       drawFoot();
+      L.drawn();
     }
-
-    function fileOf(path) { return (changes.files || []).find(f => f.path === path) || { path, status: '?', add: 0, del: 0 }; }
 
     // bucketHTML is the files in no piece (i -1) or piece i with its head: group, title, branch, what
     // each repo starts on, totals and its buttons.
     function bucketHTML(i, pv, files) {
       const t = U.totals(changes, files), lines = `<span class="bk-n">${t.files} ${t.files === 1 ? 'file' : 'files'} · <span class="bk-add">+${t.add}</span> <span class="bk-del">−${t.del}</span></span>`;
-      const rows = files.map(fileHTML).join('') || `<div class="bk-empty">${i < 0 ? 'Every file is in a group.' : 'Drop files here, or select some and pick this group in Move to.'}</div>`;
+      const rows = L.rowsHTML(i, files) || `<div class="bk-empty">${i < 0 ? 'Every file is in a group.' : 'Drop files here, or select some and pick this group in Move to.'}</div>`;
       if (i < 0) {
         return `<div class="bk-bucket bk-left" role="listitem" data-to="-1"><div class="bk-head"><span class="bk-btitle">Not in a group</span>${lines}` +
-          (files.length ? `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="Select every file here">Select all</button>` : '') + `</div><div class="bk-files">${rows}</div></div>`;
+          (files.length ? `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="Select every file here">Select all</button>` : '') + `</div><div class="bk-files" role="tree" aria-multiselectable="true" aria-label="Not in a group">${rows}</div></div>`;
       }
       const p = plan.pieces[i], need = U.blocker(plan), bad = need.at === i ? need.field : '', bases = pv.repos.map(r => `<span class="bk-on" title="${h(r.repo)}'s branch starts on ${h(r.base)}">${h(r.repo)} ← ${h(r.base)}</span>`).join('');
       return `<div class="bk-bucket${bad === 'files' ? ' bk-need' : ''}" role="listitem" data-to="${i}"><div class="bk-head"><span class="bk-id">${h(pv.id)}</span>` +
@@ -213,24 +226,16 @@
         `<button type="button" class="icon-btn" data-act="remove" title="Remove the group; its files go back to Not in a group">${ICON.close}</button></span></div>` +
         `<div class="bk-meta">${branchHTML(pv)}${bases}${lines}` +
         `<button type="button" class="tbtn bk-mini" data-act="selbucket" title="Select every file of the group"${files.length ? '' : ' disabled'}>Select all</button></div>` +
-        (p.why ? `<div class="bk-why">${h(p.why)}</div>` : '') + `<div class="bk-files">${rows}</div></div>`;
+        (p.why ? `<div class="bk-why">${h(p.why)}</div>` : '') + `<div class="bk-files" role="tree" aria-multiselectable="true" aria-label="${h(pv.id)}">${rows}</div></div>`;
     }
 
     // branchHTML is the branch a group gets, as the server will name it; until it has a title, that it
     // is named after it.
     const branchHTML = pv => (pv.branch ? `<code class="bk-branch" title="Its branch">${h(pv.branch)}</code>` : '<span class="bk-branch bk-nobranch">branch named after the title</span>');
 
-    function fileHTML(path) {
-      const f = fileOf(path), at = path.lastIndexOf('/'), dir = path.slice(0, at + 1), name = path.slice(at + 1), on = sel.has(path);
-      const n = f.binary ? '<span class="bk-n">binary</span>' : `<span class="bk-n"><span class="bk-add">+${f.add}</span> <span class="bk-del">−${f.del}</span></span>`;
-      return `<div class="bk-file${on ? ' sel' : ''}" data-path="${h(path)}" draggable="true" title="${h(path)}: ${h(U.STATUS_WORDS[f.status] || f.status)}">` +
-        `<input type="checkbox" tabindex="-1"${on ? ' checked' : ''} aria-label="Select ${h(path)}"><span class="bk-st" data-st="${h(f.status)}">${h(f.status)}</span>` +
-        `<span class="bk-path"><span class="bk-name">${h(name)}</span><span class="bk-dir">${h(dir.replace(/\/$/, ''))}</span></span>${n}</div>`;
-    }
-
     function drawBar() {
-      const n = sel.size, to = $('.bk-moveto', m);
-      $('.bk-selcount', m).textContent = n ? `${n} selected` : 'Select files to move them';
+      const n = sel.size, to = $('.bk-moveto', m), count = $('.bk-selcount', m);
+      count.innerHTML = `<span class="bk-selwords">${h(L.selWords())}</span>` + (n ? `<span class="bk-keys" aria-hidden="true"><kbd>M</kbd> move · <kbd>N</kbd> new group · <kbd>1</kbd>–<kbd>9</kbd> to that group</span>` : '');
       to.disabled = !n || !!busy;
       $('[data-act="newpiece"]', m).textContent = n ? 'New group from selected' : 'New group';
       $('[data-act="newpiece"]', m).disabled = !!busy || plan.pieces.length >= U.MAX_PIECES;
@@ -239,7 +244,9 @@
 
     function drawFoot() {
       const why = U.check(plan), ok = $('.ok', m), propose = $('.bk-propose', m);
-      $('.bk-plan', m).textContent = U.planText(changes, plan, mode);
+      const foot = $('.bk-plan', m), warn = L.footText();
+      foot.textContent = U.planText(changes, plan, mode);
+      if (warn) foot.insertAdjacentHTML('beforeend', ` <span class="bk-plan-warn">${h(warn)}</span>`);
       ok.disabled = !!busy || !!why;
       ok.title = why || 'Create the groups';
       ok.textContent = plan.pieces.length ? `Create ${plan.pieces.length === 1 ? '1 group' : `${plan.pieces.length} groups`}` : 'Create groups';
@@ -260,53 +267,49 @@
       if (el.matches('input, button')) el.focus({ preventScroll: true });
     }
 
-    // moveMenu lists where the selected files can go: the one menu (showMenu), not a native select.
+    // moveMenu lists where the selected files and changes can go, each with its number key: the one
+    // menu (showMenu), not a native select.
     function moveMenu(anchor) {
-      const pv = U.preview(changes, plan, mode), item = (label, to) => ({ html: `<span class="mcheck"></span><span>${h(label)}</span>`, action: () => moveSel(to) });
-      showMenu(anchor, [...plan.pieces.map((p, i) => item(`${pv[i].id} · ${p.title || 'untitled'}`, i)), ...(plan.pieces.length ? ['sep'] : []), item('Not in a group', -1)]);
+      const pv = U.preview(changes, plan, mode), item = (label, to, kbd) => ({ label, kbd, action: () => moveSel(to) });
+      showMenu(anchor, [...plan.pieces.map((p, i) => item(`${pv[i].id} · ${p.title || 'untitled'}`, i, i < 9 ? String(i + 1) : '')), ...(plan.pieces.length ? ['sep'] : []), item('Not in a group', -1, '0')]);
+    }
+
+    // newGroup makes a group of units (none for an empty one) and takes the keyboard to its title.
+    function newGroup(units) {
+      setPlan(U.addPiece(changes, plan, '', units));
+      sel.clear();
+      draw();
+      const t = m.querySelectorAll('.bk-title');
+      if (t.length) t[t.length - 1].focus();
     }
 
     function say(text) { const s = $('.as-status', m); s.classList.toggle('hidden', !text); $('.bk-status-text', s).textContent = text || ''; }
     function fail(text) { $('.err', m).textContent = text || ''; }
-    function order() { return [...m.querySelectorAll('.bk-file')].map(el => el.dataset.path); }
 
     function setPlan(next) {
       plan = next;
       const known = new Set([...plan.left, ...plan.pieces.flatMap(p => p.files)]);
-      sel = new Set([...sel].filter(p => known.has(p)));
+      for (const u of [...sel]) if (!known.has(u)) sel.delete(u);
       fail('');
       draw();
     }
 
-    function moveSel(to) {
-      if (!sel.size) return;
-      setPlan(U.move(changes, plan, [...sel], to));
-      sel.clear();
-      draw();
-    }
+    function moveSel(to) { if (sel.size) L.move([...sel], to); }
 
     function onClick(e) {
       if (busy) return;
+      if (L.click(e)) return;
       const b = e.target.closest('[data-act]'), bucket = e.target.closest('.bk-bucket'), i = bucket ? Number(bucket.dataset.to) : -1;
       if (b) {
         const act = b.dataset.act;
         if (act === 'propose') propose();
         else if (act === 'moveto') moveMenu(b);
-        else if (act === 'newpiece') { setPlan(U.addPiece(changes, plan, '', [...sel])); sel.clear(); draw(); const t = m.querySelectorAll('.bk-title'); if (t.length) t[t.length - 1].focus(); }
+        else if (act === 'newpiece') newGroup([...sel]);
         else if (act === 'clearsel') { sel.clear(); draw(); }
         else if (act === 'up' || act === 'down') setPlan(U.shiftPiece(plan, i, act === 'up' ? -1 : 1));
         else if (act === 'remove') setPlan(U.removePiece(changes, plan, i));
         else if (act === 'selbucket') { for (const p of i < 0 ? plan.left : plan.pieces[i].files) sel.add(p); draw(); }
-        return;
       }
-      const row = e.target.closest('.bk-file');
-      if (!row) return;
-      const path = row.dataset.path;
-      if (e.shiftKey && anchor) { for (const p of U.rangeOf(order(), anchor, path)) sel.add(p); }
-      else if (sel.has(path)) sel.delete(path);
-      else sel.add(path);
-      anchor = path;
-      draw();
     }
 
     // onTitle keeps a piece's title as it is typed, redrawing only its branch and what depends on it.
@@ -327,10 +330,9 @@
     }
 
     function onDragStart(e) {
-      const row = e.target.closest('.bk-file');
+      const row = e.target.closest('.bk-hunk, .bk-file');
       if (!row || busy) { e.preventDefault(); return; }
-      const paths = sel.has(row.dataset.path) ? [...sel] : [row.dataset.path];
-      e.dataTransfer.setData('application/x-workbench-breakup', JSON.stringify(paths));
+      e.dataTransfer.setData('application/x-workbench-breakup', JSON.stringify(L.dragUnits(row)));
       e.dataTransfer.effectAllowed = 'move';
     }
     function onDragOver(e) {
@@ -349,9 +351,7 @@
       let paths = [];
       try { paths = JSON.parse(e.dataTransfer.getData('application/x-workbench-breakup') || '[]'); } catch { return; }
       if (!Array.isArray(paths) || !paths.length) return;
-      setPlan(U.move(changes, plan, paths, Number(b.dataset.to)));
-      for (const p of paths) sel.delete(p);
-      draw();
+      L.move(paths.map(String), Number(b.dataset.to));
     }
 
     // propose asks Claude for pieces, a job it follows (follow): they replace the plan's once it is
@@ -555,9 +555,11 @@
       say(`Creating ${plan.pieces.length === 1 ? 'the group' : `${plan.pieces.length} groups`}: a worktree, a branch and a commit each…`);
       draw();
       const made = plan.pieces.map(p => String(p.title).trim());
-      const o = U.outcome(await request('stacks/breakup', U.body(ws, mode, plan)));
+      const o = U.outcome(await request('stacks/breakup', U.body(ws, mode, plan, changes)));
       busy = '';
       say('');
+      // a file changed under the plan: nothing was made; the plan stays, over the changes read again
+      if (o.status === 409 && o.stale.length && await L.reread(o.stale)) return;
       if (!o.ok) {
         fail(o.error + (o.notes.length ? ` (${o.notes.join('; ')})` : ''));
         draw();

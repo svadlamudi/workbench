@@ -115,7 +115,7 @@
       const navCmd = CB.palette.commands().find(c => c.id === 'ws.nav');
       check('the palette names the ways to navigate as Settings does (G-17)', [navCmd.choices().map(c => c.title), navCmd.subtitle()],
         [$all('.set-page .st-nav .set-card-head b').map(b => b.textContent), 'Rail + Tree']);
-      check('and the map is the Workspace Map there too', CB.palette.commands().find(c => c.id === 'ws.grid').title, 'Workspace Map');
+      check('and the map is the Workspace map there too', CB.palette.commands().find(c => c.id === 'ws.grid').title, 'Workspace map');
       // the scratch space box is a dialog of the modal system (G-05)
       const made = CB.taskWork.scratch();
       const sc = $1('.modal.tw-scratch');
@@ -281,7 +281,7 @@
       { const reaches = el => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [...(r.height < 24 ? [[cx, r.top - 1], [cx, r.bottom + 1]] : []), ...(r.width < 24 ? [[r.left - 1, cy], [r.right + 1, cy]] : [])]; return pts.every(([x, y]) => { const h = document.elementFromPoint(x, y); return !!h && (h === el || el.contains(h)); }); };
         check('drawn under 24px high, it still takes a click 1px above and below it (lens)', reaches(file), true); }
 
-      // ---- Run Setup Again can be left: ✕, Cancel and Esc close it with nothing saved (r12c-2)
+      // ---- Run setup again can be left: ✕, Cancel and Esc close it with nothing saved (r12c-2)
       {
         CB.settings.close();
         CB.settings.open('connections');
@@ -291,18 +291,18 @@
         again.click();
         await until(() => $1('#setupWiz .sw-next'));
         const wiz = $1('#setupWiz'), skip = $1('#setupWiz .sw-skipbox');
-        check('Run Setup Again opens Setup with a way out: ✕, Cancel, no Skip, "· setup" on top',
+        check('Run setup again opens Setup with a way out: ✕, Cancel, no Skip, "· setup" on top',
           [$all('#setupWiz .sw-x').length, $all('#setupWiz .sw-cancel').length, !skip || skip.offsetParent === null || getComputedStyle(skip).display === 'none', $1('#setupWiz .sw-top').textContent.includes('· setup'), $1('#setupWiz .sw-top').textContent.includes('first launch')],
           [1, 1, true, true, false]);
         (document.activeElement || wiz).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         await until(() => !$1('#setupWiz'));
-        check('Esc closes it, nothing saved, back on Settings › Connections with the focus on Run Setup Again',
+        check('Esc closes it, nothing saved, back on Settings › Connections with the focus on Run setup again',
           [$all('#setupWiz').length, document.activeElement === $1('.set-page [data-act="setup-again"]'), finishes() - posted, CB.theme.current() === themeWas, !!page() && !!$1('.set-page [data-sec="connections"]')], [0, true, 0, true, true]);
         $1('.set-page [data-act="setup-again"]').click();
         await until(() => $1('#setupWiz .sw-x'));
         $1('#setupWiz .sw-x').click();
         await until(() => !$1('#setupWiz'));
-        check('✕ closes it the same way, the focus on Run Setup Again', [$all('#setupWiz').length, document.activeElement === $1('.set-page [data-act="setup-again"]'), finishes() - posted], [0, true, 0]);
+        check('✕ closes it the same way, the focus on Run setup again', [$all('#setupWiz').length, document.activeElement === $1('.set-page [data-act="setup-again"]'), finishes() - posted], [0, true, 0]);
       }
       esc(page());
       await until(() => !page());

@@ -22,6 +22,8 @@
     grid: '<span class="sk-map"><b style="background:var(--g-33)"></b><b style="background:var(--g-2a)"></b><b style="background:var(--g-2a)"></b><b></b></span>',
   };
 
+  // checkedAt is when each Check again (Codex's, the machine's) last answered, for its result line
+  const checkedAt = { codex: 0, found: 0 };
   let page = null, data = null, found = null, codex = null, prevTab = '', prevWs = '', query = '', wanted = '', reading = '', drawnFor = null;
 
   const wsPath = () => (CB.ws && CB.ws.current ? CB.ws.current() : '') || '';
@@ -236,7 +238,7 @@
   function projectsHTML() {
     const list = (typeof S !== 'undefined' && S.projects) || [];
     const row = p => `<div class="set-row" data-project="${esc(p.id)}"><div class="set-lbl"><div class="set-name">${esc(p.name)}</div><div class="set-sub" title="${esc(p.path)}">${esc(setuputil.homePath(p.path))}</div></div>`
-      + `<label class="set-chk"><input type="checkbox" data-ignored="${esc(p.id)}"${p.show_ignored ? ' checked' : ''}> show ignored files</label>`
+      + `<span class="set-chk">${toggleHTML({ label: `Show ignored files of ${p.name}` }, p.show_ignored).replace('class="set-toggle hit"', `class="set-toggle hit" data-ignored="${esc(p.id)}"`)}<span aria-hidden="true">show ignored files</span></span>`
       + (p.stack ? '' : `<button type="button" class="btn-ghost" data-remove="${esc(p.id)}" title="Takes it off the list; files on disk are not touched">${p.auto ? 'Hide' : 'Remove'}</button>`) + '</div>';
     const own = list.filter(p => !p.auto), found = list.filter(p => p.auto);
     const add = `<div class="set-row"><button type="button" class="btn-ghost" data-add-project>${ic('plus')} Add project folder…</button></div>`;
@@ -257,9 +259,12 @@
   // its one fix (the command to copy, Connect Jira…), and Check again over them.
   function foundHTML() {
     if (!found || !found.probe || !CB.setup) return '';
-    return `<div class="set-found"><div class="set-cap">On this machine <button type="button" class="btn-ghost sw-btn sw-recheck" data-act="recheck" title="Looks for git, gh and the agents again">${ic('refresh')} Check again</button></div>`
+    return `<div class="set-found"><div class="set-cap">On this machine ${checkedHTML('found')}<button type="button" class="btn-ghost sw-btn sw-recheck" data-act="recheck" title="Looks for git, gh and the agents again">${ic('refresh')} Check again</button></div>`
       + `${setuputil.connectRows(found, { mac: CB.setup.mac }).map(CB.setup.foundRowHTML).join('')}</div>`;
   }
+
+  // checkedHTML is a Check again's result once it answered (Checked just now), beside its button.
+  const checkedHTML = which => (checkedAt[which] ? `<span class="set-checked" role="status">${esc(U().checkedLine(checkedAt[which]))}</span>` : '');
 
   // codexHTML is Agents' Codex block: whether codex is found (its path and version), Install in a
   // terminal the user sees, and the binary and default model config.json keeps.
@@ -269,13 +274,14 @@
     return `<div class="set-codex" data-codex="${v.found ? 'found' : codex ? 'missing' : 'loading'}"><div class="set-cap">Codex <small>the optional second agent</small></div>`
       + `<div class="set-row set-codex-status"><div class="set-lbl"><div class="set-name"><span class="sw-mark" data-mark="${v.mark}">${mark}</span> ${esc(v.head)}</div><div class="set-sub set-codex-detail" title="${esc(v.detail)}">${esc(v.detail)}</div>`
       + (install ? `<div class="set-sub">Install types <code>${esc(v.install)}</code> into a new shell; you press Enter.</div>` : '') + '</div>'
-      + `<div class="set-ctl">${install}<button type="button" class="btn-ghost" data-act="codex-check" title="Looks for codex again">Check again</button></div></div>`
+      + `<div class="set-ctl">${checkedHTML('codex')}${install}<button type="button" class="btn-ghost sw-btn" data-act="codex-check" title="Looks for codex again">${ic('refresh')} Check again</button></div></div>`
       + `<div class="set-row" data-key="codex_cmd"><div class="set-lbl"><div class="set-name">Codex binary</div><div class="set-sub">the path Workbench runs; empty finds <code>codex</code> on your login PATH</div></div><div class="set-ctl"><input class="set-input set-codex-bin" value="${esc(v.bin)}" placeholder="codex" spellcheck="false" aria-label="Codex binary"></div></div>`
       + `<div class="set-row" data-key="codex_model"><div class="set-lbl"><div class="set-name">Codex default model</div><div class="set-sub">what a Codex chat asks for; empty leaves it to Codex</div></div><div class="set-ctl"><input class="set-input set-codex-model" value="${esc(v.model)}" placeholder="Codex's default" spellcheck="false" aria-label="Codex default model"></div></div></div>`;
   }
 
-  async function loadCodex() {
+  async function loadCodex(checked = false) {
     codex = CB.codex ? await CB.codex.refresh() : await api('agents/codex').catch(() => null);
+    if (checked) checkedAt.codex = Date.now();
     if (page) render();
   }
 
@@ -416,14 +422,15 @@
     const copy = t.closest('.set-file');
     if (copy) { copyPath(copy); return; }
     if (t.dataset.go) { goSection(t.dataset.go); return; }
+    if (t.dataset.ignored) { showIgnored(t); return; }
     if (t.dataset.resetAll) { resetAll(t.dataset.resetAll); return; }
     if (t.dataset.remove) { removeProject(t.dataset.remove); return; }
     if (t.hasAttribute('data-add-project')) { if (typeof addProjectDialog === 'function') addProjectDialog(); return; }
     if (t.dataset.act === 'codex-install') { installCodex(); return; }
-    if (t.dataset.act === 'codex-check') { codex = null; render(); loadCodex(); return; }
+    if (t.dataset.act === 'codex-check') { codex = null; render(); loadCodex(true); return; }
     if (t.dataset.act === 'connect-jira' || t.dataset.act === 'jira') { if (CB.setup) CB.setup.jiraForm(); return; }
     if (t.dataset.act === 'copy') { if (CB.setup) CB.setup.copy(t.dataset.cmd); return; }
-    if (t.dataset.act === 'recheck') { t.disabled = true; loadFound().then(render); return; }
+    if (t.dataset.act === 'recheck') { t.disabled = true; loadFound().then(() => { checkedAt.found = Date.now(); render(); }); return; }
     if (t.dataset.act === 'reset-order') { resetOrder(); return; }
     if (t.dataset.act === 'setup-again') { if (CB.setup) CB.setup.open(null, { again: true }); return; }
     if (t.dataset.act === 'remote') { const sb = document.getElementById('sbRemote'); if (sb) sb.click(); return; }
@@ -439,16 +446,21 @@
 
   function onChange(e) {
     const t = e.target;
-    if (t.classList.contains('set-codex-bin')) writeServer({ codex_cmd: U().codexCmdValue(t.value) }).then(loadCodex);
-    else if (t.classList.contains('set-codex-model')) writeServer({ codex_model: t.value.trim() || null }).then(loadCodex);
+    if (t.classList.contains('set-codex-bin')) writeServer({ codex_cmd: U().codexCmdValue(t.value) }).then(() => loadCodex());
+    else if (t.classList.contains('set-codex-model')) writeServer({ codex_model: t.value.trim() || null }).then(() => loadCodex());
     else if (t.classList.contains('set-input')) {
       const row = serverRow(t.dataset.key);
       writeServer({ [t.dataset.key]: U().parseInput(t.value, row && row.value) }).then(ok => { render(); if (ok) saved(t.dataset.key); });
-    } else if (t.dataset.ignored) {
-      api('projects/settings', { project: t.dataset.ignored, show_ignored: t.checked ? '1' : '0' }, { method: 'POST' })
-        .then(r => { const p = S.projects.find(x => x.id === t.dataset.ignored); if (p) p.show_ignored = r.show_ignored; if (p && p.id === S.pid) { S.tree.clear(); refreshTree(true); } })
-        .catch(err => toast(err.message));
     }
+  }
+
+  // showIgnored turns a project's show ignored files toggle (t) over: the tree reads it again where
+  // that project shows.
+  function showIgnored(t) {
+    const id = t.dataset.ignored, on = t.getAttribute('aria-checked') !== 'true';
+    api('projects/settings', { project: id, show_ignored: on ? '1' : '0' }, { method: 'POST' })
+      .then(r => { const p = S.projects.find(x => x.id === id); if (p) p.show_ignored = r.show_ignored; if (page) render(); if (p && p.id === S.pid) { S.tree.clear(); refreshTree(true); } })
+      .catch(err => toast(err.message));
   }
 
   function onKey(e) {

@@ -22,7 +22,7 @@
       await until(() => LOG.some(e => e.what === 'cb:ready'));
       const monaco = await CB.monaco;
       CB.dash.hide();
-      // a page of no project asks for one first (Add Project): cancel it, as a page with a project has none
+      // a page of no project asks for one first (Add project): cancel it, as a page with a project has none
       const cancel = document.querySelector('.modal .btn.cancel');
       if (cancel) cancel.click();
       await sleep(50);

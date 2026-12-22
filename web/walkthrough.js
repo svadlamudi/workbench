@@ -1154,7 +1154,7 @@
       const p = wtutil.walkPick(settings);
       agentEl.innerHTML = wtutil.AGENTS.map(x => opt(x, wtutil.agentLabel(x), x === p.agent)).join('');
       modelEl.innerHTML = wtutil.modelChoices(p.agent, p.model, defaults[p.agent].own).map(c => opt(c.id, c.label + (c.sub ? ` (${c.sub})` : ''), c.on && !custom)).join('') + opt('+', 'Custom model…', custom);
-      effortEl.innerHTML = opt('', 'Default', !p.effort) + wtutil.effortsOf(p.agent).map(x => opt(x, x, p.effort === x)).join('');
+      effortEl.innerHTML = opt('', 'Default', !p.effort) + wtutil.effortsOf(p.agent).map(x => opt(x, wtutil.effortLabel(x), p.effort === x)).join('');
       idEl.classList.toggle('hidden', !custom);
       ok.disabled = custom && !wtutil.modelOf(idEl.value);
     };

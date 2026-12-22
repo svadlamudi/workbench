@@ -469,7 +469,7 @@
       check('and so does the status bar\'s ⌘K', CB.palette.isOpen(), true);
       CB.palette.close();
       const ids = CB.palette.commands().map(c => c.id);
-      check('the palette has each top tab once as a place, each pane once by its head\'s name, Maximize/Minimize Pane and Help',
+      check('the palette has each top tab once as a place, each pane once by its head\'s name, Maximize/Minimize pane and Help',
         ['dash.show', 'place.tab.board', 'place.tab.envs', 'tool.plan', 'tool.terminal', 'pane.find', 'panel.maximize', 'panel.hide', 'help.overlay'].map(id => ids.includes(id)), Array(9).fill(true));
       check('no "Go to" or "Pane:" twin of a tab or a pane that has its own command', ids.filter(id => /^tab\.|^pane\.(plan|terminal|agent|ticket|artifacts|project|changes)$/.test(id)), []);
       check('the panes are named as their heads name them', [CB.palette.row('tool.artifacts', {}).title, CB.palette.row('tool.terminal', {}).title], ['QA', 'Terminals']);

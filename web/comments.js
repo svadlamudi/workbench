@@ -781,8 +781,8 @@
     if (!path || typeof showMenu !== 'function') return false;
     const n = U.counts(commentsOf(path)), reviewer = reviewerAt(path), item = (label, action, title) => ({ html: `<span class="mcheck"></span><span>${escHtml(label)}</span>`, title, action });
     showMenu(at, [item('Refresh', () => load(path).catch(err => toast(`Cannot read the comments: ${err.message || err}`, 5000)), 'Read the comments again'),
-      ...(reviewer || !n.total ? [] : [item(`Round options… ${plural(repoCount() || 1, 'repo')}`, () => CB.changes.submitDialog(path), 'The round\'s verdict, scope (which repos and kinds) and summary, before it goes')]),
-      ...(n.in ? [item('Copy Drafts as Text', copyForChat, 'Copies the drafts going, one line each')] : []), 'sep', ...layout]);
+      ...(reviewer || !n.total ? [] : [item(R.roundOpener(R.nextRound(stateOf(path)).n, goingIn(path).all), () => CB.changes.submitDialog(path), `The round's verdict, scope (${plural(repoCount() || 1, 'repo')} and kinds) and summary, before it goes`)]),
+      ...(n.in ? [item('Copy drafts as text', copyForChat, 'Copies the drafts going, one line each')] : []), 'sep', ...layout]);
     return true;
   });
 
@@ -850,7 +850,7 @@
   const showPane = () => { CB.panes.show('comments', 'palette'); host.focus({ preventScroll: true }); };
   if (CB.palette) {
     CB.palette.register({
-      id: 'comments.slack', title: 'Copy Drafts as Text', subtitle: 'The drafts going, one line each', icon: 'changes',
+      id: 'comments.slack', title: 'Copy drafts as text', subtitle: 'The drafts going, one line each', icon: 'changes',
       keywords: ['comments', 'drafts', 'slack', 'copy'], when: () => U.counts(commentsOf(ws())).in > 0, run: copyForChat,
     });
   }

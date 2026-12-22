@@ -120,9 +120,17 @@
     const per = period();
     const empty = !!st.history && !st.err && SU.isEmpty(st.history);
     const tiles = st.history && !empty ? T.throughput(st.history, { period: per }) : [];
-    host.querySelector('.sx-seg').hidden = empty;
-    // a radio group: one Tab stop, the period picked, and the arrows move it
-    host.querySelector('.sx-seg').innerHTML = PERIODS.map(([id, label]) => `<button role="radio" data-p="${id}" aria-checked="${id === per}" tabindex="${id === per ? 0 : -1}"${id === per ? ' class="on"' : ''}>${label}</button>`).join('');
+    const seg = host.querySelector('.sx-seg');
+    seg.hidden = empty;
+    // a radio group: one Tab stop, the period picked, and the arrows move it. Its buttons are made once
+    // and only marked at each paint, so a repaint (each poll that brings news) leaves the keyboard on them.
+    if (seg.children.length !== PERIODS.length) seg.innerHTML = PERIODS.map(([id, label]) => `<button role="radio" data-p="${id}">${label}</button>`).join('');
+    for (const b of seg.children) {
+      const on = b.dataset.p === per;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+      b.classList.toggle('on', on);
+    }
     host.querySelector('.sx-spin').classList.toggle('hidden', !st.loading || !st.history);
     host.querySelector('.sx-ticketslot').innerHTML = st.key ? ticketHTML(st.key) : '';
     // with nothing in the history yet, one line says so: no tiles of dashes, no period to pick. Once

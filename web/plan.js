@@ -1046,7 +1046,7 @@
     askBtn.className = 'tbtn px-ask hidden';
     askBtn.dataset.px = 'ask';
     askBtn.textContent = 'Ask about this part';
-    askBtn.title = 'Ask a question about this section, quoted (Ask a Question)';
+    askBtn.title = 'Ask a question about this section, quoted (Ask a question)';
     pane.addEventListener('mouseover', e => {
       const doc = $('.pl-doc', pane), h = e.target.closest && e.target.closest('.pl-body h2, .pl-body h3');
       if (!info || !info.research || !h || !doc) return;

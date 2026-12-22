@@ -511,7 +511,7 @@
     term.focus();
     cmdK(term);
     check('⌘K opens from a terminal, the terminal never seeing the key', { shown: state().shown, origin: pal.context().origin, keys: calls('term.key') }, { shown: true, origin: 'terminal', keys: [] });
-    check('the footer names Ctrl+K Ctrl+K off the Mac, and no second ⌘K on it', document.querySelector('.pal-keys').textContent.includes('Kill to End of Line'), !pal.mac);
+    check('the footer names Ctrl+K Ctrl+K off the Mac, and no second ⌘K on it', document.querySelector('.pal-keys').textContent.includes('Kill to end of line'), !pal.mac);
     now = 1599;
     cmdK(q());
     check(pal.mac ? '⌘K ⌘K at once only closes, the terminal getting the keyboard back: no scrollback is lost' : 'Ctrl+K Ctrl+K within 600 ms sends the terminal its Ctrl+K, which gets the keyboard back',

@@ -18,7 +18,7 @@
   const q = s => dlg() && dlg().querySelector(s);
   const qa = s => (dlg() ? [...dlg().querySelectorAll(s)] : []);
   const buckets = () => qa('.bk-bucket').map(b => [b.dataset.to, [...b.querySelectorAll('.bk-file')].map(f => f.dataset.path)]);
-  const menuRows = () => [...document.querySelectorAll('#menu:not(.hidden) .mi')].map(m => m.textContent);
+  const menuRows = () => [...document.querySelectorAll('#menu:not(.hidden) .mi')].map(m => (m.querySelector('.cb-mlabel') || m).textContent);
   // the progress strip as it reads: its state, its line, open or not, Stop shown, and open, each step's
   // state and words
   const strip = () => {
@@ -93,7 +93,7 @@
       check('closed again', [strip().open, strip().body], [false, false]);
 
       q('.bk-file[data-path="api/store.go"]').click();
-      check('a click selects a file', [q('.bk-selcount').textContent, q('.bk-file[data-path="api/store.go"]').classList.contains('sel')], ['1 selected', true]);
+      check('a click selects a file', [q('.bk-selwords').textContent, q('.bk-file[data-path="api/store.go"]').classList.contains('sel')], ['1 file selected', true]);
       q('.bk-moveto').click();
       check('Move to opens the one menu: the groups by title, then Not in a group', menuRows(), ['G11 · Add the token cache', 'G12 · Use the cache in the UI', 'Not in a group']);
       [...document.querySelectorAll('#menu .mi')][1].click();

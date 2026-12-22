@@ -364,7 +364,7 @@ const wbutil = (() => {
   // for the board and the terminal's tabs).
   const dotState = s => {
     if (s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return s.state;
-    return s.detail === 'background shell' ? 'working' : 'turn';
+    return /^background[ :]/.test(String(s.detail || '')) ? 'working' : 'turn'; // a turn that left background work (dashutil.displayState)
   };
 
   // inWorkspace reports whether a dashboard session belongs to a workspace ({path, key}): by its
@@ -724,7 +724,7 @@ const wbutil = (() => {
     return out;
   }
 
-  // choiceLine says in a sentence what Pull In does with a repo on its row's choice (c, pullChoices';
+  // choiceLine says in a sentence what Pull in does with a repo on its row's choice (c, pullChoices';
   // its default without), for example "Rebases 3 commits onto origin/main (7 behind), folds conflict
   // fixes into them and force-pushes (lease) to me/PROJ-123, updating PR #42." Of a repo up to date
   // only a squash moves the branch, and a push goes when origin's branch differs; a repo left alone
@@ -765,7 +765,7 @@ const wbutil = (() => {
     const offer = c && offerOf(r, c.strategy);
     if (offer && offer.push === 'force') return 'Force-push with the lease (--force-with-lease --force-if-includes) once the checks pass';
     if (offer && offer.push) return 'Push once the checks pass';
-    return c && c.strategy === 'update' ? 'Update to main pushes nothing' : c && c.strategy === 'skip' ? 'Skip leaves the repo as it is' : 'The branch was never pushed: Pull In makes no branch on origin';
+    return c && c.strategy === 'update' ? 'Update to main pushes nothing' : c && c.strategy === 'skip' ? 'Skip leaves the repo as it is' : 'The branch was never pushed: Pull in makes no branch on origin';
   }
 
   // pullButton is the dialog's Pull In: {label, title, can, repos, forced}, naming how many repos its
@@ -774,7 +774,7 @@ const wbutil = (() => {
   function pullButton(repos, choices) {
     const acting = list(repos).filter(r => acts(r, choices && choices[r.repo]));
     const forced = acting.filter(r => pushes(r, choices[r.repo]) && offerOf(r, choices[r.repo].strategy).push === 'force').map(r => r.repo);
-    const label = !acting.length ? 'Pull In' : `Pull In ${acting.length === 1 ? '1 Repo' : `${acting.length.toLocaleString()} Repos`}${forced.length ? ` (${forced.length.toLocaleString()} Force-Pushed)` : ''}`;
+    const label = !acting.length ? 'Pull in' : `Pull in ${acting.length === 1 ? '1 repo' : `${acting.length.toLocaleString()} repos`}${forced.length ? ` (${forced.length.toLocaleString()} force-pushed)` : ''}`;
     const title = forced.length ? `Force-pushes ${andList(forced)} with the lease, rewriting ${forced.length === 1 ? 'its branch' : 'their branches'} on origin` : '';
     return { label, title, can: acting.length > 0, repos: acting.length, forced: forced.length };
   }
@@ -782,7 +782,7 @@ const wbutil = (() => {
   // andList names things in a sentence: a, b and c.
   const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
-  // choiceWords are the choices Pull In sends (pullRepos') as the pull's prompt names them: each
+  // choiceWords are the choices Pull in sends (pullRepos') as the pull's prompt names them: each
   // repo's by name, <repo>=<strategy>, ",push" after it for Push when done, a name they cannot carry
   // left out.
   function choiceWords(picked) {
@@ -790,11 +790,11 @@ const wbutil = (() => {
     return Object.keys(c).filter(n => REPO_WORD.test(n) && c[n]).sort().map(n => `${n}=${c[n].strategy}${c[n].push ? ',push' : ''}`).join(' ');
   }
 
-  // pullCommand is what Pull In types (pullmain.go's pullMainPrompt): the pull operation's preview,
+  // pullCommand is what Pull in types (pullmain.go's pullMainPrompt): the pull operation's preview,
   // its key and the rows' choices (choiceWords) filled in.
   const pullCommand = (key, repos, choices) => P.preview('pullMain', { key, key_lower: key.toLowerCase(), choices: choiceWords(pullRepos(repos, choices)) });
 
-  // pullText names in a line what Pull In types for key: a skill's command as it was typed (prompt,
+  // pullText names in a line what Pull in types for key: a skill's command as it was typed (prompt,
   // else the skill on key), else the pull's prompt by its name, with the choices it sends (picked,
   // pullRepos'), so that a long prompt never fills a toast.
   function pullText(key, prompt, picked = null) {
@@ -813,7 +813,7 @@ const wbutil = (() => {
       r.pushed ? 'pushed' : 'never pushed', merged ? `${merged} merged` : prLabel(r.pr)].filter(Boolean).join(' · ');
   }
 
-  // pullNote says in plain words what Pull In does with the rows' choices (choices, pullChoices'):
+  // pullNote says in plain words what Pull in does with the rows' choices (choices, pullChoices'):
   // key's agent pulls main in for the repos they do something to. pullNoteTip is its tooltip, what it
   // types (cmd, which sends picked, pullRepos') and into which session (session, its name, while one
   // runs in the terminals).
@@ -902,7 +902,7 @@ const wbutil = (() => {
   // are the choices' (pullFor), the command only in a tooltip (pullText).
   function queuedText(q, key, cmd = null, picked = null) {
     const queued = `the pull of main${pullFor(q.repos)}`, who = q.session || `${key}'s Claude session`, why = q.detail ? ` (${q.detail})` : '';
-    const then = cmd != null && cmd !== (q.prompt || pullText(key, q.prompt, q.repos)) ? (cmd ? ` Pull In sends the pull of main${pullFor(picked)} in its place.` : '')
+    const then = cmd != null && cmd !== (q.prompt || pullText(key, q.prompt, q.repos)) ? (cmd ? ` Pull in sends the pull of main${pullFor(picked)} in its place.` : '')
       : q.error === 'waiting' ? '' : ' Send Now types it now, and Claude Code runs it after this turn.';
     const text = q.error === 'waiting' ? `Queued: ${queued} goes to ${who} once it is idle. It is waiting for you${why}: answer it first.${then}`
       : `Queued: ${queued} goes to ${who} once it is idle${why}.${then}`;
@@ -916,7 +916,7 @@ const wbutil = (() => {
   // queued until the session can take it (sendNow while Send Now can type it), else why it went
   // nowhere (a 409's reason: a choice refused, the repos having changed since the dialog read them,
   // with why by repo in refused; nothing behind; the session outside Workbench; something of the
-  // ticket being sent), retry, copy (prompt, the command to paste) and look (Look Again, reading the
+  // ticket being sent), retry, copy (prompt, the command to paste) and look (Look again, reading the
   // repos anew) being what to offer. The words are plain, naming the repos the pull sent picked
   // (pullRepos') does something to (pullFor); what it typed is the caller's tooltip (pullText).
   function pullOutcome(j, status = 200, { key = '', error = '', picked = null } = {}) {
@@ -934,18 +934,18 @@ const wbutil = (() => {
         case 'refused': {
           const refused = {};
           for (const [name, v] of Object.entries(c.repos && typeof c.repos === 'object' ? c.repos : {})) refused[name] = str(v);
-          return out(false, `Not sent: the repos changed since this dialog read them (${c.detail || 'a choice no longer fits its repo'}). Look Again to see what each repo offers now.`, { look: true, refused });
+          return out(false, `Not sent: the repos changed since this dialog read them (${c.detail || 'a choice no longer fits its repo'}). Look again to see what each repo offers now.`, { look: true, refused });
         }
         case 'up-to-date': return out(false, `Nothing to pull in: ${c.detail || 'no repo is behind origin/main'}`, { look: true });
         case 'all-skipped': return out(false, `Nothing to pull in: ${c.detail || 'every repo is skipped'}`);
-        case 'waiting': return out(false, `${who} is waiting for you${why}: answer it, then Pull In again`, { session, retry: true, copy: true });
+        case 'waiting': return out(false, `${who} is waiting for you${why}: answer it, then Pull in again`, { session, retry: true, copy: true });
         case 'external': return out(false, `${who} runs outside Workbench${why}: copy the pull's prompt and paste it there yourself`, { session, copy: true });
-        case 'busy': return out(false, `${who} is busy${why}: Pull In again in a moment`, { session, retry: true });
-        case 'submitting': return out(false, `${c.detail || `Something of ${key || 'the ticket'} is being sent`}: Pull In again once it went`, { retry: true });
+        case 'busy': return out(false, `${who} is busy${why}: Pull in again in a moment`, { session, retry: true });
+        case 'submitting': return out(false, `${c.detail || `Something of ${key || 'the ticket'} is being sent`}: Pull in again once it went`, { retry: true });
       }
       return out(false, `${who} did not take it: ${c.detail || c.error}`, { session, retry: true, copy: true });
     }
-    if (status >= 400) return out(false, str(r.error) || error || 'Pull In failed', { retry: status >= 500 });
+    if (status >= 400) return out(false, str(r.error) || error || 'Pull in failed', { retry: status >= 500 });
     const s = str(r.session), said = {
       typed: () => (r.working ? `Sent to ${s} while it works: it pulls in ${what} after this turn` : `Sent to ${s}: it pulls in ${what}`),
       resumed: () => `Resumed ${key ? `${key}'s` : 'the'} conversation in ${s}: it pulls in ${what}`,

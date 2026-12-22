@@ -489,43 +489,73 @@
     openComposer(it, ask, text);
   }
 
-  let composer = null;
+  // composer is the open composer, opener what had the keyboard before it, which gets it back
+  let composer = null, opener = null;
   function closeComposer() {
     if (!composer) return;
+    const had = composer.contains(document.activeElement);
     composer.remove();
     composer = null;
+    head.classList.remove('wh-composing');
     render();
+    if (had && opener && opener.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
   }
 
-  function openComposer(it, ask = null, text = '') {
+  // openComposer is the one composer of a message to the agent (Z6-13): Message agent's, Run QA
+  // again's, Ask for follow-ups' and Feedback's Send to agent…. It opens as a popover under the
+  // header's right end, over the panes, so nothing under it moves (Z6-11). It sends to the
+  // workspace's live session, or answers ask; with no session, a ticket's workspace sends by starting
+  // one on the message (POST /api/tickets/message with fresh), its conversation resumed where it has
+  // one, and any other says it has nowhere to send it, the keyboard on Cancel. Esc closes it from
+  // anywhere in it (Z6-02). opts.words overrides its words; opts.send(text, {start}) sends in its
+  // place (true once it went); opts.empty lets it send with nothing typed.
+  function openComposer(it, ask = null, text = '', opts = {}) {
     closeComposer();
-    const s = sessionOf(it), name = nameOf(s), live = !!name && !(s.tmux && s.tmux.dead);
-    const w = C().composerWords(it, live ? name : '', ask);
+    opener = document.activeElement;
+    const s = sessionOf(it), name = nameOf(s), live = !!name && !(s.tmux && s.tmux.dead), start = !live && !ask && !!it.key;
+    const w = { ...C().composerWords(it, live ? name : '', ask, { start }), ...(opts.words || {}) }, open = live || !!ask || start;
     composer = document.createElement('div');
     composer.className = 'crew-compose ask-composer';
     composer.dataset.path = it.path;
-    composer.setAttribute('role', 'group');
+    composer.setAttribute('role', 'dialog');
     composer.setAttribute('aria-label', w.to);
     composer.innerHTML = `<div class="ask-composer-to">${esc(w.to)}</div>${w.question ? `<blockquote class="ask-composer-q">${esc(w.question)}</blockquote>` : ''}`
-      + `<textarea class="crew-compose-in" rows="3" placeholder="${esc(w.placeholder)}" aria-label="Message to the agent"${live || ask ? '' : ' disabled'}></textarea>`
-      + `<div class="ask-composer-acts"><button class="btn crew-compose-send" data-cc="send" disabled title="Send it to the agent (⌘↵)">Send <span class="kd">⌘↵</span></button>`
+      + `<textarea class="crew-compose-in" rows="3" placeholder="${esc(w.placeholder)}" aria-label="Message to the agent"${open ? '' : ' disabled'}></textarea>`
+      + `<div class="ask-composer-acts"><button class="btn crew-compose-send" data-cc="send" disabled title="${esc(start ? 'Starts a session with this message (⌘↵)' : 'Send it to the agent (⌘↵)')}">${esc(w.send)} <span class="kd">⌘↵</span></button>`
       + `<button class="btn-ghost" data-cc="cancel" title="Close without sending (Esc)">Cancel <span class="kd">Esc</span></button>`
       + (live ? `<button class="btn-ghost" data-cc="terminal" title="Shows the agent's terminal, for pickers and permission prompts">Open its terminal</button>` : '')
       + `<span class="ask-composer-cons">${esc(w.consequence)}</span></div>`;
     head.append(composer);
+    head.classList.add('wh-composing');
     render();
+    if (CB.motion) CB.motion.enter(composer, { grow: false, dy: -4 });
     const box = composer.querySelector('textarea'), sendBtn = composer.querySelector('[data-cc="send"]');
+    const can = () => open && (!!opts.empty || !!box.value.trim());
+    const deliver = async text => {
+      if (opts.send) return !!(await opts.send(text, { start }));
+      if (ask && CB.asks) return ['delivered', 'queued'].includes(((await CB.asks.answer(ask, { text })) || {}).status);
+      if (live) return postJSON('sessions/paste', { name, text: text + '\r' }).then(() => true, () => false);
+      return postJSON('tickets/message', { key: it.key, text, fresh: true }).then(() => true, err => { toast(`Could not start ${it.key}'s agent: ${err.message}`, 6000); return false; });
+    };
     const send = async () => {
       const text = box.value.trim();
-      if (!text || sendBtn.disabled) return;
+      if (!can() || sendBtn.disabled) return;
       sendBtn.disabled = true;
-      const ok = ask && CB.asks ? ['delivered', 'queued'].includes(((await CB.asks.answer(ask, { text })) || {}).status)
-        : await postJSON('sessions/paste', { name, text: text + '\r' }).then(() => true, () => false);
-      if (ok) { toast(`Sent to ${it.key || it.name}'s agent`); closeComposer(); CB.inventory.refresh(); } else { sendBtn.disabled = false; box.focus(); toast('Not delivered: open its terminal', 6000); }
+      if (await deliver(text)) {
+        if (!opts.send) toast(start ? `Starting ${it.key}'s agent on your message` : `Sent to ${it.key || it.name}'s agent`);
+        closeComposer();
+        CB.inventory.refresh();
+      } else {
+        sendBtn.disabled = false;
+        box.focus();
+        if (!opts.send && (live || ask)) toast('Not delivered: open its terminal', 6000);
+      }
     };
     // the words asked for show even where no session can take them yet: what to send once one runs
-    if (text) { box.value = text; sendBtn.disabled = box.disabled; }
-    box.addEventListener('input', () => { sendBtn.disabled = !box.value.trim(); });
+    if (text) box.value = text;
+    sendBtn.disabled = !can();
+    box.addEventListener('input', () => { sendBtn.disabled = !can(); });
     composer.addEventListener('keydown', e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer(); }
       else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); send(); }
@@ -537,7 +567,8 @@
       if (b.dataset.cc === 'send') send();
       else if (b.dataset.cc === 'terminal') { closeComposer(); openTerminal(it); } else closeComposer();
     });
-    if (!box.disabled) box.focus();
+    (box.disabled ? composer.querySelector('[data-cc="cancel"]') : box).focus({ preventScroll: true });
+    if (!box.disabled && text) box.setSelectionRange(box.value.length, box.value.length);
   }
 
   async function stop(it, twice = true) {
@@ -978,7 +1009,14 @@
   CB.inventory.addEnricher('crew', enrich);
   // message opens the message box of a workspace's agent, holding text for the user to send; fit is
   // what the header does as its width changes (its ResizeObserver): the chip fitted again, eased there.
-  CB.wsHeader = { render, hasLane, ahead: aheadTo, fit: () => fitChip({ ease: true }), message: (path, text = '') => { const it = CB.inventory && CB.inventory.get(path); if (it) message(it, null, text); return !!it; } };
+  CB.wsHeader = { render, hasLane, ahead: aheadTo, fit: () => fitChip({ ease: true }), message: (path, text = '', opts = {}) => {
+    // a pane's ask (Run QA again, Ask for follow-ups, Send to agent…) opens the one composer with
+    // its words; Message agent with nothing written lands on the terminal as before
+    const it = CB.inventory && CB.inventory.get(path);
+    if (!it) return false;
+    if (text || opts.send) openComposer(it, null, text, opts); else message(it, null);
+    return true;
+  } };
   // events mark the header, drawn once a frame (CB.draws, perf r33)
   const view = CB.draws ? CB.draws.surface('wsheader', render) : { mark: render };
   CB.on('workspace', aheadDone);

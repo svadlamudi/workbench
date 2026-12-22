@@ -1,6 +1,6 @@
 'use strict';
 // lenscases.js: the accessibility lens as a gate (D50), run in lens.html (run.mjs) on the whole app as
-// boot.html boots it, with lens.js's lenses. The runner asks for reduced motion, so on the Add Project
+// boot.html boots it, with lens.js's lenses. The runner asks for reduced motion, so on the Add project
 // dialog a boot with no project opens, Home, the Board, Environments, Stats, Settings, Help, ⌘K and
 // ⌘J, in both themes: nothing has a transition or an animation that lasts, nothing is still running,
 // and no text or icon drawn in a theme's colour token on a theme's surface token reads under its WCAG
@@ -26,7 +26,7 @@
   const levelOf = h => h.getAttribute('aria-level') || (/^H[1-6]$/.test(h.tagName) ? h.tagName[1] : '2');
   const page = () => ({ mains: document.querySelectorAll('[role="main"], main').length, h1: [...document.querySelectorAll('h1, h2, [role="heading"]')].filter(h => levelOf(h) === '1' && h.getClientRects().length && !h.closest('.modal, [role="dialog"], #setupWiz')).length });
   const SCREENS = [
-    ['Add Project', () => { if (!document.querySelector('.modal .cancel')) addProjectDialog(); }, () => { const b = document.querySelector('.modal .cancel'); if (b) b.click(); }],
+    ['Add project', () => { if (!document.querySelector('.modal .cancel')) addProjectDialog(); }, () => { const b = document.querySelector('.modal .cancel'); if (b) b.click(); }],
     ['Home', () => CB.shell.tabs.show('home', 'lens')],
     ['the Board', () => CB.shell.tabs.show('board', 'lens')],
     ['Environments', () => CB.shell.tabs.show('envs', 'lens')],
@@ -40,6 +40,18 @@
     ['Push', () => { CB.confirm({ ...prsutil.pushConfirm([{ name: 'web', ahead: 7, commits: [{ sha: 'a1b2c3d', subject: 'Tidy the pane heads' }, { sha: 'e4f5a6b', subject: 'Name the strip buttons' }] }, { name: 'api', ahead: 1, commits: [{ sha: 'c7d8e9f', subject: 'Read the day digest once' }] }]), icon: 'pr', start: 'cancel' }); },
       () => { const c = [...document.querySelectorAll('.modal button')].find(b => b.textContent.trim() === 'Cancel'); if (c) c.click(); }],
   ];
+  // headingSkips lists the headings shown that skip a level (Z8-16): a dialog's first is an h2 at
+  // most, the page's an h1, and each is at most one level under the one before it in its dialog or page
+  const headingSkips = () => {
+    const out = [], last = new Map();
+    for (const h of document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')) {
+      if (!h.getClientRects().length || h.closest('[hidden], [aria-hidden="true"], .hidden')) continue;
+      const scope = h.closest('[role="dialog"], .modal') || document.body, n = +levelOf(h), was = last.has(scope) ? last.get(scope) : scope === document.body ? 0 : 1;
+      if (n > was + 1) out.push(`h${n} after h${was}: ${(h.className || h.tagName.toLowerCase())} "${h.textContent.trim().slice(0, 30)}"`);
+      last.set(scope, n);
+    }
+    return out;
+  };
   const tokenised = rule => /var\(--/.test(rule.value) || rule.sel === '(page)';
   // tokenText is the contrast findings of a theme's colour token on its surface token, the token pair
   // itself under the threshold (raw: before a component's own opacity)
@@ -128,7 +140,7 @@
       await until(() => LOG.some(e => e.what === 'cb:ready'));
       const L = window.__lens;
       check('the runner asks for reduced motion', matchMedia('(prefers-reduced-motion: reduce)').matches, true);
-      check('a boot with no project opens Add Project', !!document.querySelector('.modal .cancel'), true);
+      check('a boot with no project opens Add project', !!document.querySelector('.modal .cancel'), true);
       for (const [theme, name] of Object.entries(THEMES)) {
         CB.theme.set(theme);
         for (const [screen, open, close] of SCREENS) {
@@ -143,6 +155,7 @@
           if (theme === 'material-darker') {
             if (screen === 'Settings') check('Settings opens with the keyboard on its search box, at the top (r5 #4)', [document.activeElement.classList.contains('set-search'), document.activeElement.getBoundingClientRect().bottom <= innerHeight], [true, true]);
             check(`${screen}: one main region, one heading`, page(), { mains: 1, h1: 1 });
+            check(`${screen}: no heading skips a level, in a dialog or on the page (Z8-16)`, headingSkips(), []);
             if (TITLES[screen]) check(`${screen}: the window's title names it`, document.title, TITLES[screen]);
             if (SHOWS[screen]) check(`${screen}: shows ${SHOWS[screen]}`, [...document.querySelectorAll(SHOWS[screen])].some(e => e.getClientRects().length), true);
             check(`${screen}: every control has a name`, L.names().findings.map(f => `${f.el} ×${f.n}`), []);
@@ -153,6 +166,7 @@
             check(`${screen}: each tablist and radiogroup is one tab stop (r5)`, stops(), []);
             check(`${screen}: the top-level views' tabs activate by hand, every other tablist and radiogroup on the arrow (r4)`, await activation(), []);
             check(`${screen}: nothing to click under 24px reaches another target`, L.targets().findings.map(f => `${f.el} ${f.w}x${f.h} near ${f.near}`), []);
+            check(`${screen}: everything to click takes clicks over 24x24 at least, near another target or not (G-34)`, L.targets().small.map(f => `${f.el} ${f.w}x${f.h}`), []);
           }
           if (close) close();
           await sleep(100);
@@ -332,6 +346,24 @@
         L.reset();
         check('Z8-17: none is under 24 by the lens, a box in its label counted with its label', L.targets(small).findings.map(f => `${f.el} ${f.w}x${f.h}`), []);
         small.remove();
+      }
+      {
+        // Z8-17, Z7-13, G-34: as they are drawn where they live, each of these takes 24x24 of clicks by
+        // the lens's own rule (every target, near another or not): New ticket's Start a session now in
+        // its form, a comment card's Ask the agent, End terminals' Select all · none, a card's
+        // walkthrough mark (drawn 18) and the status bar's git widgets
+        const live = document.createElement('div');
+        live.style.cssText = 'padding:12px;display:flex;flex-direction:column;gap:30px;align-items:flex-start';
+        live.innerHTML = '<div class="dash-new"><div class="form"><label class="ds-check"><input type="checkbox" class="nt-start"><span>Start a session now</span></label></div></div>'
+          + '<div class="cb-cm"><div class="cb-cm-draftacts"><button class="cb-cm-btn">Ask the agent</button></div></div>'
+          + '<div class="tc-sel"><button class="all">Select all</button> · <button class="none">Select none</button></div>'
+          + '<div><button class="bf-walk hit" data-state="ready" aria-label="Walkthrough"></button></div>'
+          + '<div id="statusbar" style="position:static"><div class="sb-git"><button class="tb-widget"><span>Compare with origin/main</span></button><button class="tb-widget"><span>Pull main…</span></button></div></div>';
+        fix.appendChild(live);
+        L.reset();
+        const t = L.targets(live);
+        check('Z8-17, Z7-13, G-34: Start a session now, Ask the agent, Select all · none, the walkthrough mark and the status bar\'s git widgets each take 24x24 of clicks', [t.targets >= 7, t.small.map(f => `${f.el} ${f.w}x${f.h}`)], [true, []]);
+        live.remove();
       }
       // the last text under 3:1 (T6, G-22): a parked avatar's digits and the stepper's separators, both themes
       for (const [theme, name] of Object.entries(THEMES)) {

@@ -222,7 +222,7 @@ const overviewutil = (() => {
   const isClaude = s => s.agent === 'claude' || (!s.agent && !!s.tmux && s.tmux.kind === 'claude');
   const dotState = s => {
     if (s.state !== 'idle' || !isClaude(s) || s.detail === 'interrupted') return s.state || '';
-    return s.detail === 'background shell' ? 'working' : 'turn';
+    return /^background[ :]/.test(String(s.detail || '')) ? 'working' : 'turn'; // a turn that left background work (dashutil.displayState)
   };
 
   // sort orders cards by place (placeOf, a card's steputil.placeOf: the chips' order, You first), then

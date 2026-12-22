@@ -382,7 +382,7 @@
       // the agent's terminal is gone mid-work: the same conversation first, a fresh start second
       head = `<span class="term-stopped">${CB.icon ? CB.icon('x', 13) : ''}The agent of ${name} stopped</span><span class="term-empty-sub">Its terminal ended. Resume goes on with the same conversation; the worktrees and the plan stay.</span>`;
       btns = `<button class="tbtn primary" data-agent="resume" title="${esc(crewutil.RESUME.consequence)}">${esc(crewutil.RESUME.label)}</button>`
-        + `<button class="tbtn" data-agent="fresh" title="${esc(crewutil.FRESH.consequence)}">${esc(crewutil.FRESH.label)}</button><button class="tbtn" data-kind="shell">New Shell</button>`;
+        + `<button class="tbtn" data-agent="fresh" title="${esc(crewutil.FRESH.consequence)}">${esc(crewutil.FRESH.label)}</button><button class="tbtn" data-kind="shell">New shell</button>`;
     } else if (t.cleaned) {
       head = esc(t.note);
       btns = '';
@@ -849,7 +849,7 @@
   // The session tabs scroll sideways in their own strip, so the + after them stays in reach.
   const tabsBar = $('#bTermTabs');
   tabsBar.innerHTML = '<span class="term-tabs"></span><button class="term-add" data-new title="New shell" aria-label="New shell">+</button>'
-    + `<button class="term-add term-more" data-menu title="New Claude or Codex, and the terminals whose tab was closed" aria-label="More terminals" aria-haspopup="menu">${CB.icon ? CB.icon('chevron-down', 11) : '▾'}</button>`;
+    + `<button class="term-add term-more" data-menu title="New Claude or Codex, and the terminals whose tab was closed" aria-label="More terminals" aria-haspopup="menu" aria-expanded="false">${CB.icon ? CB.icon('chevron-down', 11) : '▾'}</button>`;
   const tabStrip = tabsBar.firstElementChild;
   tabStrip.setAttribute('data-mo', ''); // its first draw for a workspace only changes (renderTabs); later ones move
   let revealedTab = ''; // the workspace, its active session and its tabs, when that tab was last scrolled into view
@@ -1096,7 +1096,7 @@
   // tabs, the workspace's tab).
   async function show(name, { workspace = null, keepDashboard = false } = {}) {
     let info = infoOf(name);
-    // a session moved into another workspace (Move, Create Workspace) is listed under the one it left
+    // a session moved into another workspace (Move, Create workspace) is listed under the one it left
     // until that lists its sessions again: the server knows where it is now
     if (!info || (workspace && info.workspace && info.workspace !== workspace)) {
       try { info = (await sessions()).find(s => s.name === name) || info; } catch { /* reported below */ }
@@ -1207,8 +1207,8 @@
     const state = stateOf(info);
     const note = (info.kind === 'claude' ? 'Its conversation can be resumed later.' : 'Programs running in it stop.') +
       (busyStates.includes(state) ? ` It is ${state} now: ending it stops that.` : '');
-    const hh = current && hosts.get(current);
-    const { m, close } = modal('term-close', `<h2>End ${esc(hh ? labelOf(hh, info) : info.name)}?</h2>
+    const hh = current && hosts.get(current), label = hh ? labelOf(hh, info) : info.name;
+    const { m, close } = modal('term-close', `<h2>End ${esc(label)}?</h2>
       <label class="tc-check"><input type="checkbox" class="end" checked><span>End what runs in it <span class="tc-note">${esc(note)}</span></span></label>
       <div class="err"></div>
       <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn danger ok">End</button></div>`);
@@ -1224,6 +1224,7 @@
       const failed = await endSessions([name]);
       if (failed.length) { $('.err', m).textContent = failed[0]; ok.disabled = false; return; }
       close();
+      toast(`Ended ${label}`, 3000); // as an idle shell's End says (Z7-15)
     };
     m.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.target.closest('button')) { e.preventDefault(); ok.click(); } });
     $('.cancel', m).focus(); // on Cancel, as every question before a destructive action starts (CB.confirm)
@@ -1255,8 +1256,9 @@
     ok.onclick = async () => {
       ok.disabled = true;
       err.textContent = '';
-      const failed = await endSessions(boxes.filter(b => b.checked).map(b => b.dataset.name));
-      if (!failed.length) { close(); return; }
+      const picked = boxes.filter(b => b.checked).map(b => b.dataset.name), labels = new Map(list.map(s => [s.name, labelOf(h, s)]));
+      const failed = await endSessions(picked);
+      if (!failed.length) { close(); toast(picked.length === 1 ? `Ended ${labels.get(picked[0])}` : `Ended ${picked.length} terminals`, 3000); return; }
       err.textContent = failed.join('\n');
       for (const b of boxes) if (!infoOf(b.dataset.name)) b.closest('label').remove();
       boxes.splice(0, boxes.length, ...m.querySelectorAll('input[data-name]'));

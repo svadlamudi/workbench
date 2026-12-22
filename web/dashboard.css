@@ -141,6 +141,9 @@
 .bb-text .dash-time { margin-left: 4px; }
 .bb-text ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-dim); }
 .bb-text li { font: var(--fs-sm, 12px)/1.5 var(--code-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-text .bb-n { margin-left: 8px; font-family: var(--ui-font, Inter, sans-serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bb-more { margin: 2px 0 0 18px; padding: 2px 0; color: var(--link); font-size: var(--fs-sm, 12px); }
+.bb-more:hover { text-decoration: underline; }
 .bb .icon-btn { flex: none; width: 22px; height: 22px; }
 .bd-msg { flex: none; padding: 10px 16px 0; color: var(--text-dim); }
 .bd-msg .err { color: var(--fail); }
@@ -906,7 +909,7 @@ button.bf-flag[aria-disabled="true"], button.bf-flag[aria-disabled="true"]:hover
 /* its Plan and Review rows: an effort, the .dn-mode switch read left to right like a slider, the
    levels up to the one picked tinted as its track; Auto, no level, set apart by a rule. Its Planner
    row's switch looks the same, with no level to tint or set apart */
-.dn-levels { justify-self: start; display: inline-flex; gap: 1px; max-width: 100%; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.dn-levels { justify-self: start; display: inline-flex; flex-wrap: wrap; gap: 1px; max-width: 100%; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
 .dn-levels button { flex: 0 1 auto; min-width: 0; height: var(--h-ctl, 24px); padding: 0 11px; border-radius: 4px; color: var(--text-dim); font-size: var(--fs-md, 12.5px); white-space: nowrap; }
 .dn-levels button:hover { color: var(--text); }
 .dn-levels button[aria-checked="true"] { background: var(--active-bg); color: var(--text); }

@@ -26,7 +26,7 @@ const agentutil = (() => {
   // overseer of the day.
   const BOARD = 'board', TODAY = 'today';
   const FIXED = [BOARD, TODAY];
-  // The kind of a question's chats, Ask a Question's (agent.go's agentKindQuestion), which read and
+  // The kind of a question's chats, Ask a question's (agent.go's agentKindQuestion), which read and
   // explain only: they propose nothing, and each answer offers a walkthrough of its code.
   const QUESTION = 'question';
   // The lanes a started session may move its ticket to.
@@ -53,7 +53,7 @@ const agentutil = (() => {
   // What the board shows for each filter show_on_board names.
   const FILTER_TITLES = { waiting: 'sessions waiting for you', turn: 'sessions at your turn', working: 'working sessions' };
   // The agents a chat talks to, and what each takes, as agent.go checks them (wtutil).
-  const { AGENTS, agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel, modelChoices } = wu;
+  const { AGENTS, agentOf, agentLabel, effortsOf, effortOf, effortLabel, modelsOf, modelOf, modelName, modelLabel, modelChoices } = wu;
   // The writes to Jira and GitHub, each by the route of Workbench's that makes it (POST /api/…).
   const WRITE_ROUTES = {
     jira_create: 'jira/create', jira_update: 'jira/update', jira_transition: 'jira/transition', jira_comment: 'jira/comment', jira_link: 'jira/link',
@@ -1413,7 +1413,8 @@ const agentutil = (() => {
 
   // turnError words an answer's error for the chat: {quiet, text, details}. Stopped is no failure: a
   // quiet line. A failure is one plain sentence for the cases known, with what the server said kept
-  // for the Details fold; an error that is plain words already stays as it is.
+  // for the Details fold; an error that is plain words already stays as it is, but for its first letter,
+  // which a server's lower-case error ("claude ended without an answer") gets in capital (CX-02).
   const TURN_ERRORS = [
     [/overloaded|\b529\b/i, 'The model is overloaded. Try again in a moment.'],
     [/rate.?limit|\b429\b|too many requests/i, 'The rate limit was reached. Try again in a moment.'],
@@ -1430,7 +1431,7 @@ const agentutil = (() => {
     const known = TURN_ERRORS.find(([re]) => re.test(raw));
     const machine = /[{}\[\]]|"\w+":/.test(raw) || raw.length > 160;
     if (known) return { quiet: false, text: known[1], details: machine || raw !== known[1] ? raw : '' };
-    return machine ? { quiet: false, text: 'The answer failed.', details: raw } : { quiet: false, text: raw, details: '' };
+    return machine ? { quiet: false, text: 'The answer failed.', details: raw } : { quiet: false, text: raw.charAt(0).toUpperCase() + raw.slice(1), details: '' };
   }
 
   // chatState is what a chat is doing, for the pane's head ("Chat · answering"): answering while a
@@ -1474,7 +1475,7 @@ const agentutil = (() => {
   }
 
   return { queueAdd, queueNext, turnError, fileTarget, refPath, captureItems, chatState, imageTarget, SHORT_PANE,
-    FIXED, QUESTION, START_LANES, AGENTS, SELECTION_MAX, TODAY_MAX, questionProblem, agentOf, agentLabel, effortsOf, effortOf, modelsOf, modelOf, modelName, modelLabel,
+    FIXED, QUESTION, START_LANES, AGENTS, SELECTION_MAX, TODAY_MAX, questionProblem, agentOf, agentLabel, effortsOf, effortOf, effortLabel, modelsOf, modelOf, modelName, modelLabel,
     modelChoices, inWorkspace, chips, sessionItems, emptyText, checkAction, workspacePath, parseAnswer, sentOutcome, actionAt, actionTitle, actionDetails, applyLabel, isView, costLine, prName,
     WRITES, isWrite, writeTarget, canApply, actionPreview, writeRequest, NO_ANSWER, compactAction, linkSpans, outcomeParts, createdKey, actionKeys, prOfAction,
     cardRefusal, namesQuery, refusedTitle, refusedOutcome,

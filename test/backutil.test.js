@@ -67,7 +67,7 @@ test('tidyWorkspace drops repeats and groups by what the user is after, with no 
   assert.ok(labels(m.tidyWorkspace(more)).join().includes('Review hand-off'));
   assert.ok(!labels(m.tidyWorkspace(more, { primary: 'Review hand-off' })).join().includes('Review hand-off'), 'the row the header chip already offers is left out');
   assert.deepStrictEqual(labels(m.tidyWorkspace([{ label: 'Details…' }, { label: 'Reveal in Finder' }])), ['Details…', '-', 'Reveal in Finder']);
-  assert.strictEqual(m.labelOf({ html: '<span class="mcheck">✓</span><span>Pull In Latest Main…</span><span class="msub">⌘P</span>' }), 'Pull In Latest Main…');
+  assert.strictEqual(m.labelOf({ html: '<span class="mcheck">✓</span><span>Pull in latest main…</span><span class="msub">⌘P</span>' }), 'Pull in latest main…');
 });
 
 test('gutter: a menu keeps its check column only when a row can be checked, its icon column only when two rows have icons', () => {

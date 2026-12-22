@@ -633,9 +633,12 @@ func (b *DashBuild) paneSession(pane *boardpkg.TmuxPane) *boardpkg.DashSession {
 
 // claudeState folds a live process's registry entry (on the board, with the status its screen shows
 // where the entry is stale: DashBuild.shown) and transcript into a state. The entry's status is
-// authoritative, but for a lead whose turn ended while its teammates (in process, which the registry
-// does not count) or background agents still work: it works on until they are done, and it is not
-// the user's turn yet. The transcript and the ticket hook say why a busy session is busy.
+// authoritative, but for a turn that ended: its end is the agent's answer, so a session whose turn
+// ended is idle even while its teammates (in process, which the registry does not count),
+// background agents or workflows still run, as one with a background shell is (BGTURN); the
+// detail names what runs (backgroundDetail), which the board shows as background work and never
+// as the agent at work (bgagent-turn: Approve waited on a background subagent). The transcript and
+// the ticket hook say why a busy session is busy.
 func claudeState(p *ledgerpkg.ClaudeProc, ti *boardpkg.TranscriptInfo, checking bool) (state, detail string) {
 	switch p.Status {
 	case terminal.ClaudeWaiting:
@@ -647,10 +650,13 @@ func claudeState(p *ledgerpkg.ClaudeProc, ti *boardpkg.TranscriptInfo, checking 
 			return keys.DashIdle, "interrupted"
 		}
 		if left := leftRunning(ti); left != "" {
-			return keys.DashWorking, left
+			return keys.DashIdle, backgroundDetail(left)
 		}
 		return keys.DashIdle, "your turn"
 	case terminal.ClaudeBusy:
+		if left := leftRunning(ti); left != "" {
+			return keys.DashIdle, backgroundDetail(left)
+		}
 		return keys.DashWorking, busyDetail(ti, checking)
 	}
 	return keys.DashWorking, p.Status
@@ -664,9 +670,6 @@ func busyDetail(ti *boardpkg.TranscriptInfo, checking bool) string {
 	}
 	switch ti.Turn {
 	case transcript.TurnEnded:
-		if left := leftRunning(ti); left != "" {
-			return left
-		}
 		if checking {
 			return "ticket check running"
 		}
@@ -709,7 +712,7 @@ func transcriptOnlyState(ti *boardpkg.TranscriptInfo) (state, detail string) {
 		return keys.DashWaiting, "input needed"
 	case transcript.TurnEnded:
 		if left := leftRunning(ti); left != "" {
-			return keys.DashWorking, left
+			return keys.DashIdle, backgroundDetail(left)
 		}
 		return keys.DashIdle, "your turn"
 	case transcript.TurnInterrupted:
@@ -746,6 +749,15 @@ func leftRunning(ti *boardpkg.TranscriptInfo) string {
 	}
 	return ""
 }
+
+// backgroundDetail is the detail of a session whose turn ended with work left running (leftRunning):
+// "background: 3 teammates", "background: 2 teammates, 1 agent", "background: 2 workflows". The web
+// reads a detail starting "background" (this one, or "background shell") as background work.
+func backgroundDetail(left string) string {
+	return bgDetailPrefix + strings.TrimPrefix(left, bgDetailPrefix)
+}
+
+const bgDetailPrefix = "background: "
 
 // backgroundWork describes the work a turn left running, e.g. "2 workflows, 1 agent".
 func backgroundWork(workflows, agents int) string {

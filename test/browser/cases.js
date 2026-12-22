@@ -1281,28 +1281,29 @@
     rowBtn(row('R1')).click();
     check('a review has no line to hang a draft on: no reply box, no Show in editor; Send to agent… alone', [[...row('R1').querySelectorAll('.tp-btns .tp-btn')].map(b => b.textContent), !!$('.pp-rbox', row('R1'))],
       [['Send to agent…S'], false]);
-    // Send to agent… opens a note box under the row: the thread goes with the user's own note
-    const realFetch = window.fetch, typed = [];
+    // Send to agent… opens the agent's one composer (CB.wsHeader.message, Z6-13), a note of the user's
+    // optional: with one the thread goes now with it, with none as a round of its own
+    const realFetch = window.fetch, typed = [], composed = [], headerWas = CB.wsHeader;
     window.fetch = async (url, opts = {}) => (String(url).includes('/api/tickets/message') ? (typed.push(JSON.parse(opts.body)), new Response('{}', { status: 200 })) : realFetch(url, opts));
-    const noteBox = () => $('.pp-note[data-id="R1"] textarea', pane);
+    CB.wsHeader = { message: (path, text, opts) => (composed.push({ path, text, opts }), true) };
     rowBtn(row('R1')).focus();
     key(rowBtn(row('R1')), 's');
-    check('S opens the note box in place under the row, the keyboard in it, nothing sent yet', [!!noteBox(), document.activeElement === noteBox(), !!$('[data-pp="note"]', row('R1')), typed.length, !!document.querySelector('.modal.pp-send')], [true, true, false, 0, false]);
-    key(noteBox(), 'Escape');
-    check('Esc cancels it: the box gone, the row still open, the keyboard back on the row', [!!noteBox(), row('R1').hasAttribute('data-open'), document.activeElement === rowBtn(row('R1')), typed.length], [false, true, true, 0]);
+    const asked = composed[0] || { opts: { words: {} } };
+    check('S opens the agent\'s composer for the thread, a note optional, nothing sent yet and no box in the row',
+      [composed.length, asked.path, asked.text, !!asked.opts.empty, /thread to \S+'s agent$/.test(asked.opts.words.to || ''), asked.opts.words.send, typed.length, !!$('.pp-note', pane)], [1, SPACE, '', true, true, 'Send to agent', 0, false]);
     $('[data-pp="note"]', row('R1')).click();
+    check('its button opens the same composer', composed.length, 2);
     const sendWas = CB.reviews.sendPRFeedback;
     CB.reviews.sendPRFeedback = async (ws, ids) => { ASKED.push({ route: 'pr-feedback', ids }); return { status: 200, json: { ok: true, round: 3, items: 1, delivered: 'typed', session: 'acme-12' } }; };
-    noteBox().value = 'Keep the old name; say why in the hand-off.';
-    noteBox().dispatchEvent(new Event('input', { bubbles: true }));
-    noteBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
-    await until(() => typed.length === 1 && !noteBox());
-    check('⌘↵ sends the thread through the ledger as a round of its own, then the note to the ticket\'s agent; the box closes and the thread says it went with a note', [typed[0].key, /^PR feedback on \S+#\d+ from /.test(typed[0].text), typed[0].text.includes('\nMy note: Keep the old name; say why in the hand-off.\n'), ASKED.some(a => a.route === 'pr-feedback'), ($('.pp-noted', row('R1')) || {}).textContent], [KEY, true, true, true, 'sent with a note · now']);
+    const went = await asked.opts.send('Keep the old name; say why in the hand-off.', { start: false });
+    await until(() => typed.length === 1 && $('.pp-noted', row('R1')));
+    check('its Send sends the thread through the ledger as a round of its own, then the note to the ticket\'s agent; the thread says it went with a note', [went, typed[0].key, /^PR feedback on \S+#\d+ from /.test(typed[0].text), typed[0].text.includes('\nMy note: Keep the old name; say why in the hand-off.\n'), ASKED.some(a => a.route === 'pr-feedback'), ($('.pp-noted', row('R1')) || {}).textContent], [true, KEY, true, true, true, 'sent with a note · now']);
+    await asked.opts.send('', { start: true });
+    typed.length = 0;
     CB.reviews.sendPRFeedback = sendWas;
-    $('[data-pp="note"]', row('R1')).click();
-    $('[data-pp="notesend"]', row('R1')).click();
     await until(() => document.querySelector('.modal.pp-send'));
-    check('sent with no note it is a round of its own, which asks first as before', [typed.length, !!noteBox(), /Send PR feedback/.test(document.querySelector('.modal.pp-send h2').textContent)], [1, false, true]);
+    check('sent with no note it is a round of its own, which asks first as before', [typed.length, /Send PR feedback/.test(document.querySelector('.modal.pp-send h2').textContent)], [0, true]);
+    CB.wsHeader = headerWas;
     document.querySelector('.modal.pp-send .cancel').click();
     window.fetch = realFetch;
     rowBtn(row('R1')).focus();

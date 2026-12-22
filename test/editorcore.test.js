@@ -322,10 +322,10 @@ test('a draft is written once typing pauses, and at the latest a few seconds aft
   assert.strictEqual(due, 5000);
 });
 
-test('a draft names the base a save would: the loaded hash, the disk after Keep Mine, new once gone', () => {
+test('a draft names the base a save would: the loaded hash, the disk after Keep mine, new once gone', () => {
   assert.strictEqual(u.draftBase({ hash: 'h1', conflict: null }), 'h1');
   assert.strictEqual(u.draftBase({ hash: 'h1', conflict: { kind: 'modified', hash: 'h2', kept: false } }), 'h1', 'an open conflict keeps the base the edits were made on');
-  assert.strictEqual(u.draftBase({ hash: 'h1', conflict: { kind: 'modified', hash: 'h2', kept: true } }), 'h2', 'Keep Mine makes the disk the base');
+  assert.strictEqual(u.draftBase({ hash: 'h1', conflict: { kind: 'modified', hash: 'h2', kept: true } }), 'h2', 'Keep mine makes the disk the base');
   assert.strictEqual(u.draftBase({ hash: 'h1', conflict: { kind: 'deleted', hash: '', kept: false } }), 'new');
   assert.strictEqual(u.draftBase({ hash: '', conflict: null }), 'new');
 });

@@ -3,7 +3,7 @@
 // /api/setup?probe=0 whether first launch is done (a config with projects or a ledger always is);
 // if not, the wizard covers the app (Connect, How it works, Agents, Look & keys, Ready) and its
 // finish writes setup_done, ticket_defaults and the ui seed (POST /api/setup/finish), then opens
-// Home. "Skip the rest" finishes with the defaults. The palette's Run Setup Again opens it as
+// Home. "Skip the rest" finishes with the defaults. The palette's Run setup again opens it as
 // Setup: on the choices saved, any step a click away, and Cancel (or Esc, or its ✕) closes it with
 // nothing saved and the look put back as it was.
 // CB.setup.openSample() makes the sample workspace Home's first step offers (POST
@@ -154,7 +154,7 @@
     const reopened = again;
     close();
     if (reopened) { toast('Setup saved'); CB.emit('setup', { done: true }); return true; }
-    for (const m of document.querySelectorAll('body > .modal')) if (/Add Project/.test((m.querySelector('h2') || {}).textContent || '')) m.remove();
+    for (const m of document.querySelectorAll('body > .modal')) if (/Add project/.test((m.querySelector('h2') || {}).textContent || '')) m.remove();
     if (!document.querySelector('body > .modal')) { const back = document.getElementById('modalBack'); if (back) { back.classList.add('hidden'); back.onclick = null; } }
     if (CB.shell && CB.shell.tabs) CB.shell.tabs.show('home', 'setup');
     CB.emit('setup', { done: true });
@@ -169,7 +169,7 @@
     again = false;
     before = null;
     document.documentElement.classList.remove('setup-on');
-    // Setup opened again gives the keyboard back to what opened it (Settings' Run Setup Again)
+    // Setup opened again gives the keyboard back to what opened it (Settings' Run setup again)
     const back = opener;
     opener = null;
     if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
@@ -258,7 +258,7 @@
     wiz.setAttribute('aria-modal', 'true');
     wiz.setAttribute('aria-label', again ? 'Workbench setup' : 'Workbench first launch');
     wiz.setAttribute('data-own-keys', '');
-    wiz.innerHTML = `<div class="sw-top"><span class="sw-logo"></span><b>Workbench</b><span class="sw-dim">· ${again ? 'setup' : 'first launch'}</span><span class="sw-step-n"></span>${again ? `<button type="button" class="sw-x" title="Close without saving (Esc)" aria-label="Close without saving">${ic('x', 16)}</button>` : ''}</div>
+    wiz.innerHTML = `<div class="sw-top"><span class="sw-logo">${anvilutil.markHTML()}</span><b>Workbench</b><span class="sw-dim">· ${again ? 'setup' : 'first launch'}</span><span class="sw-step-n"></span>${again ? `<button type="button" class="sw-x" title="Close without saving (Esc)" aria-label="Close without saving">${ic('x', 16)}</button>` : ''}</div>
       <div class="sw-mid"><aside class="sw-aside"><nav class="sw-steps"></nav><p class="sw-aside-note">Everything here is in Settings (the gear) later. Nothing is final.</p></aside>
       <div class="sw-content"><div class="sw-body"></div>
       <div class="sw-bar">${again ? '<button type="button" class="btn-ghost sw-cancel" title="Closes Setup; nothing is saved (Esc)">Cancel</button>' : ''}<span class="sw-skipbox"><button type="button" class="btn-ghost sw-skip" title="Saves the defaults and opens Home">Skip the rest: use the defaults</button><span class="sw-skipline"></span></span>
@@ -266,6 +266,7 @@
       <div class="sw-status"><span>Workbench</span><button type="button" class="sw-help" title="Help: shortcuts, colours, where things live" aria-label="Help">${ic('help', 16)}</button></div>`;
     document.body.appendChild(wiz);
     document.documentElement.classList.add('setup-on');
+    if (CB.motion) CB.motion.enter(wiz, { grow: false, dy: -6 });
     wiz.addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b || b.disabled) return;
@@ -345,7 +346,7 @@
   addEventListener('DOMContentLoaded', check);
 
   if (CB.palette && CB.palette.register) CB.palette.register({
-    id: 'setup.again', title: 'Run Setup Again', subtitle: 'Connections, agent defaults, look and keys: on what you saved, Esc to cancel', icon: 'settings', effect: 'dialog', keywords: ['first launch', 'wizard', 'onboarding', 'jira', 'connect'],
+    id: 'setup.again', title: 'Run setup again', subtitle: 'Connections, agent defaults, look and keys: on what you saved, Esc to cancel', icon: 'settings', effect: 'dialog', keywords: ['first launch', 'wizard', 'onboarding', 'jira', 'connect'],
     run: () => open(null, { again: true }),
   });
 

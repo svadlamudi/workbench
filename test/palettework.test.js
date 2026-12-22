@@ -1,6 +1,6 @@
 // Tests for the ⌘K palette's work (web/palette-work.js): the Board's tickets, its To Do lane's issues
 // and its epics' children as rows, what Enter, ⌘Enter and Tab do on each (the Board's card menus as
-// rows, their writes as the Board tags them, Move to's lanes, the PRs, Pull In Latest Main…, Submit
+// rows, their writes as the Board tags them, Move to's lanes, the PRs, Pull in latest main…, Submit
 // Review…, Copy key), the search of Jira (a key or words after a pause, a link at once, the All scope's rules,
 // its failures), the asks (here, in a new chat, about the code), the hand-offs to the agent where the
 // palette opened (the Board's, Today's, a workspace's) and their messages, the Board's commands and chips, the empty state's This ticket and Waiting for
@@ -189,33 +189,33 @@ test('Enter on a ticket shows its workspace, or a tab waiting for it, else its d
     ['window.open', 'https://example.atlassian.net/browse/PROJ-200', '_blank', 'noopener']]);
 });
 
-test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s lanes, its PRs, Pull In Latest Main…, Submit Review…, Copy key and the agent\'s asks', () => {
+test('a ticket\'s actions: its card\'s menu with the Board\'s writes, Move to\'s lanes, its PRs, Pull in latest main…, Submit Review…, Copy key and the agent\'s asks', () => {
   const acts = byId(rowsOf('work.tickets', '#', ''), 't:PROJ-123').actions(EDITOR);
   assert.deepStrictEqual(acts.map(r => [r.title, r.effect || 'read']), [['Details…', 'dialog'], ['Open workspace', 'read'], ['Move to', 'read'], ['Clean up…', 'dialog'], ['Open in Jira', 'read'], ['Copy ticket', 'read'],
-    ['PRs', 'read'], ['Pull In Latest Main…', 'dialog'], ['Send round…', 'dialog'], ['Copy key', 'read'], ['Ask the agent about PROJ-123…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
+    ['PRs', 'read'], ['Pull in latest main…', 'dialog'], ['Send round…', 'dialog'], ['Copy key', 'read'], ['Ask the agent about PROJ-123…', 'read'], ['Comment in Jira…', 'read'], ['Transition in Jira', 'read']]);
   const move = byTitle(acts, 'Move to');
   assert.strictEqual(move.subtitle, '', 'its ▸ is the row\'s ›');
   const lanes = move.choices(EDITOR);
   assert.deepStrictEqual(lanes.map(r => [r.title, r.effect || 'read', r.off || '', typeof r.run]), [['Implementing', 'read', 'It is there now', 'undefined'], ['In Review', 'write', '', 'function'], ['Ready to Ship…', 'dialog', '', 'function']]);
   assert.deepStrictEqual(lanes[1].writes, ['ledger', 'Jira']);
   lanes[1].run();
-  byTitle(acts, 'Pull In Latest Main…').run();
+  byTitle(acts, 'Pull in latest main…').run();
   byTitle(acts, 'Send round…').run();
   byTitle(acts, 'Copy key').run();
   assert.deepStrictEqual(calls, [['menu.move in-review'], ['pullMain.open', SPACE], ['reviewMode.submit', SPACE], ['copy', 'PROJ-123', 'the key PROJ-123']]);
   const prs = byTitle(acts, 'PRs').choices(EDITOR);
-  assert.deepStrictEqual(prs.map(r => [r.id, r.title, r.subtitle, r.verb, r.alt.title]), [['pr:' + PR, 'acme/api#12', 'open · CI green', 'Open on GitHub', 'Open PR Workspace…']]);
+  assert.deepStrictEqual(prs.map(r => [r.id, r.title, r.subtitle, r.verb, r.alt.title]), [['pr:' + PR, 'acme/api#12', 'open · CI green', 'Open on GitHub', 'Open PR workspace…']]);
   calls.length = 0;
   prs[0].run();
   prs[0].alt.run();
   assert.deepStrictEqual(calls, [['window.open', PR, '_blank', 'noopener'], ['askSpace.openPR', PR]]);
   const prActs = prs[0].actions(EDITOR);
-  assert.deepStrictEqual(prActs.map(r => r.title), ['Open PR Workspace…', 'Open on GitHub', 'Copy link', 'Get PR Feedback', 'Ready for Review…', 'Send PR Feedback to the Agent…', 'Ask the agent about acme/api#12…', 'Comment on the PR…'],
+  assert.deepStrictEqual(prActs.map(r => r.title), ['Open PR workspace…', 'Open on GitHub', 'Copy link', 'Get PR feedback', 'Ready for review…', 'Send PR feedback to the agent…', 'Ask the agent about acme/api#12…', 'Comment on the PR…'],
     'in its workspace, the PRs tab\'s own');
-  assert.deepStrictEqual(prs[0].actions(BOARD).map(r => r.title), ['Open PR Workspace…', 'Open on GitHub', 'Copy link', 'Ask the agent about acme/api#12…', 'Comment on the PR…'], 'over the Board, not');
+  assert.deepStrictEqual(prs[0].actions(BOARD).map(r => r.title), ['Open PR workspace…', 'Open on GitHub', 'Copy link', 'Ask the agent about acme/api#12…', 'Comment on the PR…'], 'over the Board, not');
   calls.length = 0;
-  byTitle(prActs, 'Ready for Review…').run();
-  byTitle(prActs, 'Send PR Feedback to the Agent…').run();
+  byTitle(prActs, 'Ready for review…').run();
+  byTitle(prActs, 'Send PR feedback to the agent…').run();
   assert.deepStrictEqual(calls, [['rp.show', 'prs', 'api'], ['prs.ready', PR], ['prs.send']]);
 });
 
@@ -224,7 +224,7 @@ test('the hand-offs go to the agent where the palette opened, which proposes car
   const acts = byId(rowsOf('work.tickets', '#', ''), 't:PROJ-123').actions(EDITOR);
   const comment = byTitle(acts, 'Comment in Jira…');
   assert.deepStrictEqual([comment.arg.verb, comment.arg.says, byTitle(acts, 'Ask the agent about PROJ-123…').subtitle],
-    ['Hand to the Agent', 'Enter hands it to the agent beside PROJ-123\'s workspace: it drafts it as a card, which writes to Jira only when you press its Apply.',
+    ['Hand to the agent', 'Enter hands it to the agent beside PROJ-123\'s workspace: it drafts it as a card, which writes to Jira only when you press its Apply.',
       'The agent beside PROJ-123\'s workspace, which reads Jira, the ledger and GitHub']);
   await comment.run(EDITOR, 'The retry backs off now');
   assert.deepStrictEqual(calls, [['agent.ask', 'Comment on PROJ-123 in Jira:\n\nThe retry backs off now', CARDS], ['toast', 'Asked the agent: its card writes to Jira once you press Apply', 5000]],
@@ -249,10 +249,10 @@ test('the hand-offs go to the agent where the palette opened, which proposes car
     ['the Board', 'Home', 'PROJ-123\'s workspace', 'the Board']);
   calls.length = 0;
   const statuses = byTitle(acts, 'Transition in Jira').choices(EDITOR);
-  assert.deepStrictEqual(statuses.map(r => r.title), ['To Do', 'In Progress', 'In Review', 'Ready to Ship', 'Released', 'Another Status…'], 'the workflow\'s statuses, then any');
+  assert.deepStrictEqual(statuses.map(r => r.title), ['To Do', 'In Progress', 'In Review', 'Ready to Ship', 'Released', 'Another status…'], 'the workflow\'s statuses, then any');
   assert.deepStrictEqual([statuses[1].checked, statuses[1].off, typeof statuses[1].run], [true, 'It is there now', 'undefined'], 'its status now refused');
   await statuses[2].run(EDITOR);
-  await byTitle(statuses, 'Another Status…').run(EDITOR, 'Blocked');
+  await byTitle(statuses, 'Another status…').run(EDITOR, 'Blocked');
   await byTitle(acts, 'Ask the agent about PROJ-123…').run(EDITOR, 'why did CI fail?');
   const prActs = byTitle(acts, 'PRs').choices(EDITOR)[0].actions(EDITOR);
   await byTitle(prActs, 'Comment on the PR…').run(EDITOR, 'Rebased on main');
@@ -454,7 +454,7 @@ test('the recents come back as rows: a ticket while the Board has it, an issue a
   assert.strictEqual(recall({ kind: 'ticket', ref: 'PROJ-123' }), undefined);
 });
 
-test('the workspace\'s PR commands: Send PR Feedback and Ready for Review… beside a workspace with PRs, the drafts its choices', () => {
+test('the workspace\'s PR commands: Send PR Feedback and Ready for review… beside a workspace with PRs, the drafts its choices', () => {
   assert.ok(command('prs.send').when(EDITOR) && !command('prs.send').when(BOARD));
   const drafts = pal.row('prs.ready', EDITOR).choices(EDITOR);
   assert.deepStrictEqual(drafts.map(r => [r.title, r.effect, r.subtitle]), [['api#12…', 'dialog', 'A draft']]);

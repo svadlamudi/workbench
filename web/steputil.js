@@ -132,6 +132,12 @@ const steputil = (() => {
   const isShipped = it => !!it && !isReview(it) && (isFinished(it) || stageWord(it) === 'Shipped');
   const endedTurn = (it, a) => !!a && a.kind === 'turn' && a.source !== 'asks' && isShipped(it);
   const curOf = it => str(it.stage && it.stage.cur);
+  // agentWorkingOf is an inventory item's agentWorking (inventory.js): a review space's reviewer, else
+  // a session of its at work or starting. A session whose turn ended with background work left (a
+  // shell, teammates, agents: the server's idle "background…" detail) is idle: the turn's end is the
+  // agent's answer (bgagent-turn).
+  const agentWorkingOf = it => (it.kind === 'review' && it.review && typeof it.review.working === 'boolean' ? it.review.working
+    : it.state === 'work' || list(it.sessions).some(s => s && (s.state === 'working' || s.state === 'starting')));
   const buildWorking = it => !!it.agentWorking || it.state === 'work' || ['working', 'starting'].includes(str(it.card && it.card.status));
   // A review space works only while its reviewer does (item.review.working, reviewflow's): a shell
   // you run there is not the review.
@@ -159,11 +165,14 @@ const steputil = (() => {
   // roundNow is the ticket's newest round and its state as the chip reads it (reviewutil.latestRound):
   // with the agent while it works, stopped when its session died, else answered. Approve and Submit
   // review… read the same (changes.js's foot).
+  // waits says the round is with the agent but waits on you: the workspace holds an open ask of yours
+  // (the chip says "waits on you" and the foot why Approve waits, from this one reading).
   function roundNow(item) {
     const it = item || {}, r = roundsOf(it.ticket), status = statusOf(it);
     const withAgent = working(it) || ['research', 'implementing', 'verifying'].includes(status);
     const stopped = it.state === 'fail' || (it.step && it.step.tone === 'fail');
-    return RV.latestRound({ ...r, agent: stopped ? 'stopped' : withAgent ? 'work' : 'idle' });
+    const now = RV.latestRound({ ...r, agent: stopped ? 'stopped' : withAgent ? 'work' : 'idle' });
+    return now ? { ...now, waits: !['done', 'answered', 'stopped'].includes(now.phase.id) && list(it.asks).some(isOpen) } : now;
   }
 
   // reviewNote is the stepper's note at Review: the round with the agent, the one you draft, or that
@@ -175,7 +184,7 @@ const steputil = (() => {
     const { n, phase } = now;
     if (phase.id === 'queued' || r.verdict === RV.VERDICT_APPROVED) return `round ${n} ${phase.word}`;
     // a round with the agent whose workspace holds an ask of yours waits on you, not on the agent
-    if (phase.id !== 'done' && phase.id !== 'answered') return `round ${n} · ${phase.id !== 'stopped' && list(it.asks).some(isOpen) ? 'waits on you' : phase.word}`;
+    if (phase.id !== 'done' && phase.id !== 'answered') return `round ${n} · ${now.waits ? 'waits on you' : phase.word}`;
     return `round ${n} ${RV.ROUND_PHASES.answered.word}${r.lastOpen ? ` · ${r.lastOpen} still open` : ''}`;
   }
 
@@ -245,7 +254,8 @@ const steputil = (() => {
   // It has no agent yet, which is no stop.
   // A ticket that has sent rounds has run, whatever its session list says now (Z7-03): with none
   // listed it has lost its session (lostSession), which is a stop, not "No agent yet".
-  const noSessions = item => { const t = item && item.ticket; return !!t && Array.isArray(t.sessions) && t.sessions.length === 0; };
+  // A plain shell (agent "shell") opened in the workspace is no agent session (Z4-04).
+  const noSessions = item => { const t = item && item.ticket; return !!t && Array.isArray(t.sessions) && !t.sessions.some(s => s && s.agent !== 'shell'); };
   const neverRan = item => noSessions(item) && !roundsOf(item.ticket).sent;
   const lostSession = item => noSessions(item) && !!roundsOf(item.ticket).sent;
   // sessionGone tells the workspace's agent session is not running: never started, exited or dead.
@@ -592,7 +602,7 @@ const steputil = (() => {
     return a.act && a.act.id && a.act.id !== 'open' && typeof a.act.run === 'function' ? 'act' : 'workspace';
   }
 
-  return { isShipped, endedTurn, lastQuestion, blocksOf, questionOf, askTier, askRests, askOrder, STATE_TABLE, bucketWord, restOf, REST_WORDS, restName, isParked, isQuiet, NO_AGENT, neverRan, sessionGone, REVIEW_HANDOFF, ASK_LABELS, askLabel, askSpot, atTerminal, askWords, askAsked, derivedTitle, WORDS, ACTORS, TONES, STEP_ASK, ANSWER_ASK, ASK_WORD, stepOf, roundsOf, stageCur, reviewNote, roundNow, allowed, stateOfStep, nextOfStep, yielded, stepAsk, isStepAsk, fallback, stageWord, BUCKETS, bucketOf, placeOf, needsYou, buckets, bucketLine, dedupeAsks, needing, sentence, knows };
+  return { isShipped, endedTurn, lastQuestion, blocksOf, questionOf, askTier, askRests, askOrder, STATE_TABLE, bucketWord, restOf, REST_WORDS, restName, isParked, isQuiet, NO_AGENT, neverRan, sessionGone, REVIEW_HANDOFF, ASK_LABELS, askLabel, askSpot, atTerminal, askWords, askAsked, derivedTitle, WORDS, ACTORS, TONES, STEP_ASK, ANSWER_ASK, ASK_WORD, stepOf, roundsOf, stageCur, reviewNote, roundNow, allowed, agentWorkingOf, stateOfStep, nextOfStep, yielded, stepAsk, isStepAsk, fallback, stageWord, BUCKETS, bucketOf, placeOf, needsYou, buckets, bucketLine, dedupeAsks, needing, sentence, knows };
 })();
 
 if (typeof module !== 'undefined') module.exports = steputil;

@@ -229,7 +229,7 @@
     const home = CB.shell.home, b = home.badge();
     return `<button class="rail-home ib" data-rail="home" data-anvil-home aria-expanded="false" aria-label="${esc(home.title())}"${hereMark(home.active())}>${anvilutil.markHTML()}${U.badgeHTML(b ? b.n : 0)}</button>`
       + `<button class="rail-search ib" data-rail="search" data-search data-tip="${wbutil.keyTip('Search and run anything (⌘K)')}" aria-label="Search and run commands">${CB.icon('search')}</button>`
-      + `<button class="rail-new" data-rail="new" data-tip="New: ticket, scratch space, review…" aria-label="New" aria-haspopup="menu">${CB.icon('plus')}</button>`;
+      + `<button class="rail-new" data-rail="new" data-tip="New: ticket, scratch space, review…" aria-label="New" aria-haspopup="menu" aria-expanded="false">${CB.icon('plus')}</button>`;
   }
 
   // labelHTML is a group's label: rotated beside the avatars (spine) or two lines over them. The

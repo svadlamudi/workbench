@@ -423,11 +423,18 @@ func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
 	e.InJira(t, "PROJ-1033", "Done")
 	hold := filepath.Join(e.Root, "hold-list")
 	testkit.WriteFile(t, hold, "")
-	e.O.Timeout = 2 * time.Second
+	pass := DeadlinesWhenTold(e) // the walk's time runs out while twg hangs on PROJ-1003, however slow the machine
 
-	got := TicketEnvRefresh(e, t)
+	if rec := testkit.Call(t, e.Mux, "POST", "/api/dashboard/refresh", nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("refresh: %d %s", rec.Code, rec.Body)
+	}
+	if !testkit.Eventually(30*time.Second, func() bool { return slices.Contains(jirapkg.WalkCalls(t, twgLog), testkit.MergeList("PROJ-1003")) }) {
+		t.Fatal("the walk never reached PROJ-1003")
+	}
+	pass()
+	got := ticketEnvWaitRefresh(e, t)
 	if !got.OK || len(got.Jira) != 1 || got.Jira[0].Key != "PROJ-1003" || got.Jira[0].Error == "" || !slices.Equal(got.Closed, []string{"PROJ-1033"}) ||
-		!slices.Equal(got.Warnings, []string{"Out of time in Jira after 2s: PROJ-1003, PROJ-1004 and PROJ-1005 left to the next refresh"}) {
+		!slices.Equal(got.Warnings, []string{"Out of time in Jira after 3m0s: PROJ-1003, PROJ-1004 and PROJ-1005 left to the next refresh"}) {
 		t.Errorf("refresh = %+v", got)
 	}
 	if calls := jirapkg.WalkCalls(t, twgLog); !slices.Equal(calls, []string{testkit.MergeList("PROJ-1003")}) {
@@ -442,7 +449,6 @@ func TestRefreshMovesJiraWithinATimeOfItsOwn(t *testing.T) {
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	e.O.Timeout = time.Minute
 	if got := TicketEnvRefresh(e, t); !got.OK || len(got.Jira) != len(keys) || len(got.Warnings) != 0 {
 		t.Errorf("the next refresh = %+v", got)
 	}

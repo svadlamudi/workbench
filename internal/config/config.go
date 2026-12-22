@@ -274,6 +274,18 @@ func (c *Config) TicketsDirView() *Config {
 		Builtin: c.Builtin, Sources: maps.Clone(c.Sources)}
 }
 
+// DevEnvView is the part of c that EffectiveDevEnv reads, TicketsDirView's and the dev env, copied,
+// for a goroutine to read away from c as TicketsDirView is; the caller holds the server's lock.
+func (c *Config) DevEnvView() *Config {
+	v := c.TicketsDirView()
+	if c.DevEnv != nil {
+		env := *c.DevEnv
+		env.Windows = slices.Clone(c.DevEnv.Windows)
+		v.DevEnv = &env
+	}
+	return v
+}
+
 func (c *Config) sets(key string) bool {
 	_, ok := c.Sources[key]
 	return ok

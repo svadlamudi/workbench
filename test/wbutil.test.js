@@ -537,7 +537,7 @@ test('the + menu offers a PR\'s workspace while GitHub is on, and work with no t
     assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'pr', 'review', 'sep', 'ticket', 'terminal', 'sep', 'settings']);
     assert.strictEqual(w.newTicketTitle(), 'Start Claude Code on /ticket:ticket for a Jira ticket, or for work with no ticket');
     P.set(OFF);
-    assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'sep', 'ticket', 'terminal', 'sep', 'settings'], 'GitHub off: no Open PR Workspace… nor Open Review Workspace…');
+    assert.deepStrictEqual(w.addMenuItems(), ['workspace', 'main', 'sep', 'ticket', 'terminal', 'sep', 'settings'], 'GitHub off: no Open PR workspace… nor Open review workspace…');
     assert.strictEqual(w.newTicketTitle(), 'Start Claude Code on the built-in ticket prompt for a Jira ticket', 'no ticket tool: no work with no ticket');
   } finally { P.reset(); }
 });

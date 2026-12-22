@@ -98,7 +98,7 @@ test('first launch offers the text sizes Settings does (D46)', () => {
   assert.deepStrictEqual(u.TEXT_SIZES, range);
 });
 
-test('Run Setup Again starts from what the browser keeps, not the defaults', () => {
+test('Run setup again starts from what the browser keeps, not the defaults', () => {
   const kept = { 'ui.density': 'compact', 'ui.textSize': 15, 'notify.desktop': false };
   const got = u.savedPicks(k => kept[k], 'new-ui-dark');
   assert.deepStrictEqual(got, { theme: 'new-ui-dark', density: 'compact', textSize: 15, notify: false });

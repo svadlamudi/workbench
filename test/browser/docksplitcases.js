@@ -54,7 +54,7 @@
         const moveTo = items.filter(m => /^Move to/.test(m.textContent.trim())).map(m => m.title);
         hideMenu();
         check('its head\'s ⋯: its own actions, then Move to for Changes alone', [words.slice(0, 3), moveTo],
-          [['Refresh', 'Expand All', 'Collapse All'], ['Docks Changes in the left slot; its strip icon moves with it', 'Docks Changes in the bottom slot; its strip icon moves with it']]);
+          [['Refresh', 'Expand all', 'Collapse all'], ['Docks Changes in the left slot; its strip icon moves with it', 'Docks Changes in the bottom slot; its strip icon moves with it']]);
       });
 
       // ---- the keyboard, Changes on the right: Alt+0 takes the keyboard there, the arrows move, Alt+0 again hides it

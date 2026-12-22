@@ -121,6 +121,21 @@
 /* an overlay's closing copy (motion.js dismiss) is a still picture: no entrance of its own or of its rows replays */
 .mo-copy, .mo-copy * { animation: none !important; transition: none !important; }
 
+/* .seg-in is the input under a segmented control's option (Pull in latest main's strategies, Send
+   round's verdict, scope and update mode, Reword's presets): the option is the control, so its input
+   is never painted, checked or not, focused, disabled while held or once sent. This rule alone hides
+   it, over any rule that dresses a dialog's checkboxes and radios; a control's own rules place it. */
+input.seg-in { opacity: 0 !important; }
+/* A segmented control settles once its inputs are disabled (held while its dialog reads, or once it
+   sent): the chosen option stays as it is, the others take the disabled text and stop taking the
+   pointer, so no hover lights them and no tooltip offers them; no option shows a pointer. An option a
+   dialog marks .off is off for a reason its tooltip gives (Send round's Approve before the work is
+   handed off): it keeps the pointer for that tooltip. These rules alone settle a control, over its
+   own label and hover rules. */
+label:has(> input.seg-in:disabled), input.seg-in:disabled { cursor: default !important; }
+label:not(.off):has(> input.seg-in:disabled:not(:checked)) { color: var(--text-disabled) !important; pointer-events: none !important; }
+label:not(.off) > input.seg-in:disabled:not(:checked) ~ *, label:not(.off) > input.seg-in:disabled:not(:checked) ~ * * { color: inherit !important; }
+
 /* .hit: a control drawn smaller than --hit-min still takes a --hit-min square of clicks around its
    middle (WCAG 2.5.8 target size), without moving anything; its ::after is the larger area, under
    the control's own content so a button inside it keeps its clicks. The shared links, chips and
@@ -138,16 +153,18 @@
    edge, so nothing hangs below the window and #app never scrolls (r13fable-3) */
 #statusbar :where(.sb-key, .sb-link, .sb-right > button)::after { translate: 0 -1.5px; }
 /* the last controls drawn under 24 (Z8-17): the hover card's icon, a section's Open in Comments, the
-   switcher's order, the review tab's viewer and a dialog's disclosure row take the same area */
-:where(.rpv-ico, .cm-sec-open, .sw-ob, .cb-rv-seg > button, .wm-disc > summary) { position: relative; isolation: isolate; }
-:where(.rpv-ico, .cm-sec-open, .sw-ob, .cb-rv-seg > button, .wm-disc > summary)::after {
+   switcher's order, the review tab's viewer and a dialog's disclosure row take the same area, as do
+   the End terminals dialog's Select all · none, a pane's quiet text button (.tp-btn) and a box in its
+   label (label.ds-check: New ticket's Start a session now) (Z7-13, Z8-17) */
+:where(.rpv-ico, .cm-sec-open, .sw-ob, .cb-rv-seg > button, .wm-disc > summary, .tc-sel button, .tp-btn, label.ds-check) { position: relative; isolation: isolate; }
+:where(.rpv-ico, .cm-sec-open, .sw-ob, .cb-rv-seg > button, .wm-disc > summary, .tc-sel button, .tp-btn, label.ds-check)::after {
   content: ""; position: absolute; z-index: -1; inset: min(0px, calc((100% - var(--hit-min)) / 2));
 }
-/* Z7-13: a comment card's actions and leave-out tick, the editor's and the terminal's tab closes,
+/* Z7-13: a comment card's actions (Ask the agent too) and leave-out tick, the editor's and the terminal's tab closes,
    the composer's change chip close and the review dialog's All · None take the same area; drawn
    as they are, no bigger */
-:where(.cb-cm-act, .cb-cm-tick, .eg-tab-x, .term-tab-x, .ag-ctx-x, .as-pick) { position: relative; isolation: isolate; z-index: 1; } /* over a card body drawn after them */
-:where(.cb-cm-act, .cb-cm-tick, .eg-tab-x, .term-tab-x, .ag-ctx-x, .as-pick)::after {
+:where(.cb-cm-act, .cb-cm-btn, .cb-cm-tick, .eg-tab-x, .term-tab-x, .ag-ctx-x, .as-pick) { position: relative; isolation: isolate; z-index: 1; } /* over a card body drawn after them */
+:where(.cb-cm-act, .cb-cm-btn, .cb-cm-tick, .eg-tab-x, .term-tab-x, .ag-ctx-x, .as-pick)::after {
   content: ""; position: absolute; z-index: -1; inset: min(0px, calc((100% - var(--hit-min)) / 2));
 }
 /* a 22-high widget beside the editor or the Changes view clips its words, so its 24 is a clear 1px
@@ -391,8 +408,14 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 /* ---------- right panel: the Terminal and Walkthrough tabs, beside the editor or the dashboard ---------- */
 #splitRight { grid-area: splitr; z-index: 12; } /* above the dashboard and the panel it resizes */
 /* Above the dashboard; app.js fits its width (--rp-w) and the sidebar's to the window, the editor
-   keeping its minimum (apputil.fitWidths) */
-#rpanel { grid-area: rpane; position: relative; z-index: 11; min-height: 0; width: var(--rp-w, 560px); min-width: 280px; min-height: 0; display: flex; flex-direction: column; background: var(--toolwin-bg); }
+   keeping its minimum (apputil.fitWidths): under its minimum only when the window is under it too.
+   In a window too narrow for both side slots' minimums side by side, the one not kept is folded
+   (#app.fold-left, .fold-right): hidden, as it was, until there is room or its strip button asks */
+#app.fold-left #sidebar, #app.fold-left #splitSide, #app.fold-right #rpanel, #app.fold-right #splitRight { display: none !important; }
+/* the side slots leave the editor no room (a right pane opened in a 412px window): its column and the
+   bottom slot in it are 0 wide, and what they hold, drawn past their edges, is not drawn at all */
+#app.no-editor:not(.tabview-on) :is(#center, #bpanel) { visibility: hidden; }
+#rpanel { grid-area: rpane; position: relative; z-index: 11; min-height: 0; width: var(--rp-w, 560px); min-width: min(280px, var(--rp-w, 560px)); min-height: 0; display: flex; flex-direction: column; background: var(--toolwin-bg); }
 .rp-head { gap: 8px; }
 .rp-head .btab { white-space: nowrap; }
 .rp-sub { display: flex; align-self: stretch; align-items: center; min-width: 0; flex: 0 1 auto; overflow: hidden; }
@@ -543,16 +566,20 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
    one shows under the editor, centred on the editor column
    while a workspace shows (so that it covers no docked pane's foot), on the whole bar over a top
    view (.on-bar), the newest lowest, at most 560px wide and 16px inside its room each side; held
-   there by anchor as panes dock and resize. They come and go by CB.motion. Every one is the same:
-   its words, its actions, Copy for a failure, and ✕ (24px). */
+   there by anchor as panes dock and resize. Its room is never under --toast-least (240px, or the
+   bar less 24px), so its words wrap in lines that read however narrow the editor column is (past
+   the column, over a pane, only when the column is under 272px), nor wider than the bar less 24px;
+   it stays over the bar, 12px inside each end. They come and go by
+   CB.motion. Every one is the same: its words, its actions, Copy for a failure, and ✕ (24px). */
 #center { anchor-name: --wb-work; }
 #statusbar { anchor-name: --wb-bar; }
 #bpanel { anchor-name: --wb-bottom; }
 @supports (anchor-name: --a) {
-  #toast { left: anchor(--wb-work center); bottom: calc(anchor(--wb-bar top) + 8px); max-width: min(560px, calc(anchor-size(--wb-work width) - 32px)); }
+  #toast { --toast-least: min(240px, anchor-size(--wb-bar width) - 24px); --toast-room: min(anchor-size(--wb-bar width) - 24px, max(var(--toast-least), min(560px, anchor-size(--wb-work width) - 32px)));
+    left: clamp(anchor(--wb-bar left) + 12px + var(--toast-room) / 2, anchor(--wb-work center), anchor(--wb-bar right) - 12px - var(--toast-room) / 2); bottom: calc(anchor(--wb-bar top) + 8px); max-width: var(--toast-room); }
   /* a bottom pane under the editor (the Agent's composer, a terminal): the stack stands 8px over it */
   body > #app.b-shown ~ #toast:not(.on-bar) { bottom: calc(anchor(--wb-bottom top) + 8px); }
-  #toast.on-bar { left: anchor(--wb-bar center); max-width: min(560px, calc(anchor-size(--wb-bar width) - 32px)); }
+  #toast.on-bar { --toast-room: min(anchor-size(--wb-bar width) - 24px, max(var(--toast-least), min(560px, anchor-size(--wb-bar width) - 32px))); left: clamp(anchor(--wb-bar left) + 12px + var(--toast-room) / 2, anchor(--wb-bar center), anchor(--wb-bar right) - 12px - var(--toast-room) / 2); }
 }
 .toast { position: fixed; z-index: 60; left: 50%; bottom: 40px; translate: -50% 0; display: flex; flex-direction: column-reverse; align-items: center; gap: 6px; width: max-content; max-width: min(560px, calc(100vw - 32px)); pointer-events: none; }
 .toast-item { pointer-events: auto; max-width: 100%; box-sizing: border-box; display: flex; align-items: flex-start; gap: 8px; background: var(--tooltip-bg); border: 1px solid var(--tooltip-border); color: var(--text); padding: 6px 6px 6px 14px; border-radius: 6px; box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow) 50%, transparent); overflow-wrap: anywhere; }
@@ -568,11 +595,16 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 .toast-act { flex: none; height: 24px; padding: 0 6px; border-radius: 4px; color: var(--link); font-weight: 600; white-space: nowrap; }
 .toast-item.err .toast-act { color: inherit; text-decoration: underline; }
 .toast-act:hover { background: var(--hover); }
-/* a button at work (busy.js, CB.busy): the spinner (ld-spin) in its icon's place or before its words,
-   its width kept */
+/* a button at work (busy.js, CB.busy): its box kept, the spinner (ld-spin) in its icon's place, or in
+   its key's (the key hidden) before its words, or over its words (.busy-over: kept, unseen, the spinner
+   in the button's ink, which busy.js sets on it). It looks at work, not off: over any rule that dims a
+   disabled one. */
 .is-busy, .is-busy:disabled { cursor: progress; }
 .busy-hid { display: none !important; }
-.is-busy:disabled { opacity: 1; }
+.is-busy:disabled { opacity: 1 !important; }
+.is-busy[data-key]::before { display: none !important; }
+.busy-over, .busy-over * { color: transparent !important; }
+.busy-over > .ld-spin { position: absolute; left: 50%; top: 50%; margin: -5px 0 0 -5px !important; }
 
 /* modal (add project, help, the dialogs) */
 .modal-back { position: fixed; inset: 0; z-index: 45; background: color-mix(in srgb, var(--shadow) 25%, transparent); }
@@ -707,6 +739,21 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 #app .pane-head { height: var(--pane-head-h); padding: 0 4px 0 10px; gap: 4px; }
 #app .pane-head .pane-act.ib, #app .pane-head .pane-act.ib.pane-restore { width: var(--ib); height: var(--ib); padding: 0; border-radius: var(--ib-r); display: inline-grid; color: var(--icon); }
 #app .pane-head:hover .pane-act.ib { color: var(--text-strong); }
+/* A pane head narrower than all it holds gives up its title before its controls (container
+   pane-head): under 320px, where two tabs, the terminals' + and ▾ and the controls no longer fit, its
+   sub-tabs (the terminals', the Agent's bar) and its tabs but the one shown go, whose words then end
+   in … (the right pane's head, one tab, keeps its sub-tabs down to 270px); under 150px its title
+   goes; under 110px (14px of padding, three 28px controls and their gaps) Maximize and Minimize fold
+   into its menu (⋯), which then offers them first (headAct): no control is ever cut off */
+#app :is(#bpHead, #rpHead), #app #sidebar.left-docked > #lpHead { container: pane-head / inline-size; }
+@container pane-head (width < 270px) { #rpHead > .rp-sub { display: none !important; } }
+@container pane-head (width < 320px) {
+  :is(#bpHead, #lpHead) > .rp-sub, .pane-head > .pane-tabs > button:not([aria-selected="true"]) { display: none !important; }
+  .pane-head > .pane-tabs { flex: 0 1 auto !important; }
+  .pane-head > .pane-tabs > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@container pane-head (width < 150px) { .pane-head > .pane-tabs { display: none !important; } }
+@container pane-head (width < 110px) { .pane-head > .pane-act:not([data-act="menu"]) { display: none !important; } }
 #app .pane-head .pane-act.ib:hover { background: color-mix(in srgb, var(--overlay) 7%, transparent); }
 #app .pane-head .pane-act.ib svg.ic { width: 16px; height: 16px; }
 #app .pane-head .pane-tabs [data-tab] { cursor: default; }

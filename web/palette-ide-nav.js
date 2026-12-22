@@ -23,7 +23,7 @@
   const { register, provide } = CB.palette;
   const U = paletteutil;
   const MAC = !!CB.palette.mac;
-  const FIND_WAIT = 60;     // ms of no typing before the files are asked for, as Go to File waits
+  const FIND_WAIT = 60;     // ms of no typing before the files are asked for, as Go to file waits
   const FIND_MIN = 2;       // characters before the All scope asks for files
   const WSYM_WAIT = 150;    // ms of no typing before the workspace's symbols are asked for (gopls)
   const TERM_FRESH = 5000;  // ms the terminal sessions read are kept
@@ -257,12 +257,12 @@
   const reopen = scope => CB.palette.open({ scope });
 
   command({
-    id: 'file.goto', title: 'Go to File…', subtitle: 'The workspace\'s files (the / scope)', icon: 'file', keys: 'Ctrl+P', keywords: ['open', 'find file', 'finder'],
+    id: 'file.goto', title: 'Go to file…', subtitle: 'The workspace\'s files (the / scope)', icon: 'file', keys: 'Ctrl+P', keywords: ['open', 'find file', 'finder'],
     when: projectShown, origins: ['editor'], suggest: { editor: 60, workspace: 60 },
     run: () => reopen('/'),
   });
   command({
-    id: 'file.recent', title: 'Recent Files', subtitle: 'The files opened lately (the / scope with nothing typed)', icon: 'recent', keys: 'Ctrl+E', keywords: ['history', 'finder'],
+    id: 'file.recent', title: 'Recent files', subtitle: 'The files opened lately (the / scope with nothing typed)', icon: 'recent', keys: 'Ctrl+E', keywords: ['history', 'finder'],
     when: projectShown,
     run: () => reopen('/'),
   });
@@ -272,17 +272,17 @@
     run: () => reopen('@'),
   }, ['cb.fileStructure']);
   command({
-    id: 'file.gotoLine', title: 'Go to Line…', subtitle: 'In the file in front (the : scope)', icon: 'line', keys: 'Mod+L', keywords: ['line', 'column', 'jump'],
+    id: 'file.gotoLine', title: 'Go to line…', subtitle: 'In the file in front (the : scope)', icon: 'line', keys: 'Mod+L', keywords: ['line', 'column', 'jump'],
     when: fileShown, origins: ['editor'],
     run: () => reopen(':'),
   }, ['cb.gotoLine', 'editor.action.gotoLine']);
   command({
-    id: 'file.gotoSymbol', title: 'Go to Symbol…', subtitle: 'Of the file, then of the workspace (the @ scope)', icon: 'symbol', keys: 'Mod+Shift+N', keywords: ['function', 'type', 'method', 'outline'],
+    id: 'file.gotoSymbol', title: 'Go to symbol…', subtitle: 'Of the file, then of the workspace (the @ scope)', icon: 'symbol', keys: 'Mod+Shift+N', keywords: ['function', 'type', 'method', 'outline'],
     when: projectShown, origins: ['editor'],
     run: () => reopen('@'),
   });
   command({
-    id: 'file.searchText', title: 'Search Text…', subtitle: 'The lines of the workspace\'s files that hold the words, as you type (the % scope)', icon: 'search', keywords: ['grep', 'find', 'text', 'quick search'],
+    id: 'file.searchText', title: 'Search text…', subtitle: 'The lines of the workspace\'s files that hold the words, as you type (the % scope)', icon: 'search', keywords: ['grep', 'find', 'text', 'quick search'],
     when: projectShown,
     run: () => reopen('%'),
   });
@@ -298,7 +298,7 @@
     run: ctx => { const f = CB.files.peek(frontPath(ctx)); return f ? quiet(f.save()) : undefined; },
   }, ['cb.save']);
   command({
-    id: 'file.saveAll', title: 'Save All', subtitle: () => { const n = CB.files.dirty().length; return `${n} file${n === 1 ? '' : 's'} with unsaved changes`; }, icon: 'file', keywords: ['write', 'files'],
+    id: 'file.saveAll', title: 'Save all', subtitle: () => { const n = CB.files.dirty().length; return `${n} file${n === 1 ? '' : 's'} with unsaved changes`; }, icon: 'file', keywords: ['write', 'files'],
     when: () => has(CB.files, 'dirty') && CB.files.dirty().length > 0,
     run: () => quiet(CB.files.saveAll()),
   });
@@ -319,7 +319,7 @@
       run: () => quiet(CB.groups.split(null, dir)),
     }, ['cb.split' + dir[0].toUpperCase() + dir.slice(1)]);
   }
-  for (const [to, title, keys] of [['next', 'Next Editor Group', 'Ctrl+Alt+.'], ['prev', 'Previous Editor Group', 'Ctrl+Alt+,']]) {
+  for (const [to, title, keys] of [['next', 'Next editor group', 'Ctrl+Alt+.'], ['prev', 'Previous editor group', 'Ctrl+Alt+,']]) {
     command({
       id: 'editor.' + to + 'Group', title, icon: 'view', keys, keywords: ['editor', 'split', 'focus'],
       when: ctx => beside(ctx) && has(CB.groups, 'list') && CB.groups.list().length > 1,
@@ -375,7 +375,7 @@
     run: () => app('toggleFileReviewed'),
   }, ['cb.toggleFileReviewed']);
   command({
-    id: 'changes.unreviewedOnly', title: () => ((appState() || {}).chgFilter === 'pending' ? 'Step Through All Changes' : 'Step through unreviewed changes only'), subtitle: 'What Next Change and Previous Change go to', icon: 'changes', keys: ctx => (inEditor(ctx) ? 'Alt+U' : 'U'), keywords: ['filter', 'review', 'pending'],
+    id: 'changes.unreviewedOnly', title: () => ((appState() || {}).chgFilter === 'pending' ? 'Step through all changes' : 'Step through unreviewed changes only'), subtitle: 'What Next Change and Previous Change go to', icon: 'changes', keys: ctx => (inEditor(ctx) ? 'Alt+U' : 'U'), keywords: ['filter', 'review', 'pending'],
     when: ctx => beside(ctx) && changed(),
     run: () => app('setChangeFilter', (appState() || {}).chgFilter === 'pending' ? 'all' : 'pending'),
   }, ['cb.toggleUnreviewed']);
@@ -385,7 +385,7 @@
     run: () => app('toggleOldCode'),
   }, ['cb.oldCode']);
   command({
-    id: 'review.start', title: 'Review Changes', subtitle: 'The Changes view and the first file to review, at its comments', icon: 'changes', keywords: ['review', 'diff', 'comments'],
+    id: 'review.start', title: 'Review changes', subtitle: 'The Changes view and the first file to review, at its comments', icon: 'changes', keywords: ['review', 'diff', 'comments'],
     when: ctx => workspaceShown(ctx) && has(CB.reviewMode, 'start'),
     run: ctx => quiet(CB.reviewMode.start(wsOf(ctx))),
   });
@@ -395,12 +395,12 @@
     run: ctx => quiet(CB.reviewMode.submit(wsOf(ctx))),
   });
   command({
-    id: 'review.sendNow', title: 'Send Review Round Now', subtitle: 'Types the oldest queued round into the ticket\'s Claude session now', icon: 'changes', keywords: ['review', 'round', 'deliver'],
+    id: 'review.sendNow', title: 'Send review round now', subtitle: 'Types the oldest queued round into the ticket\'s Claude session now', icon: 'changes', keywords: ['review', 'round', 'deliver'],
     effect: 'write', writes: ['terminal'], when: ctx => workspaceShown(ctx) && has(CB.reviewMode, 'sendNow') && queued(wsOf(ctx)) > 0,
     run: ctx => quiet(CB.reviewMode.sendNow(wsOf(ctx))),
   });
   command({
-    id: 'workspace.pullMain', title: 'Pull In Latest Main…', subtitle: 'Fetch origin main in each repo, choose what to do with each', icon: 'changes', keywords: ['rebase', 'merge', 'origin', 'update'],
+    id: 'workspace.pullMain', title: 'Pull in latest main…', subtitle: 'Fetch origin main in each repo, choose what to do with each', icon: 'changes', keywords: ['rebase', 'merge', 'origin', 'update'],
     effect: 'dialog', when: ctx => workspaceShown(ctx) && has(CB.pullMain, 'applies') && CB.pullMain.applies(wsOf(ctx)),
     run: ctx => quiet(CB.pullMain.open(wsOf(ctx))),
   });
@@ -414,22 +414,22 @@
   // ---- the workspace's tools
 
   command({
-    id: 'walk.generate', title: 'Generate Walkthrough', subtitle: 'The agent writes the workspace\'s changes as a walkthrough', icon: 'walk', keywords: ['tour', 'steps', 'explain'],
+    id: 'walk.generate', title: 'Generate walkthrough', subtitle: 'The agent writes the workspace\'s changes as a walkthrough', icon: 'walk', keywords: ['tour', 'steps', 'explain'],
     when: ctx => workspaceShown(ctx) && has(CB.walk, 'generate'),
     run: () => { if (has(CB.rp, 'show')) CB.rp.show('walkthrough', 'api'); return quiet(CB.walk.generate()); },
   });
   command({
-    id: 'prs.feedback', title: 'Get PR Feedback', subtitle: 'What the reviewers of the workspace\'s pull requests said on GitHub', icon: 'pr', keywords: ['github', 'review', 'comments'],
+    id: 'prs.feedback', title: 'Get PR feedback', subtitle: 'What the reviewers of the workspace\'s pull requests said on GitHub', icon: 'pr', keywords: ['github', 'review', 'comments'],
     when: ctx => beside(ctx) && has(CB.prs, 'feedback') && offered('prs'),
     run: () => { CB.rp.show('prs', 'api'); return quiet(CB.prs.feedback()); },
   });
   command({
-    id: 'prs.next', title: 'Next PR Comment', subtitle: 'The next unresolved comment of the reviewers, at its line', icon: 'pr', keys: 'Alt+F9', keywords: ['github', 'review'],
+    id: 'prs.next', title: 'Next PR comment', subtitle: 'The next unresolved comment of the reviewers, at its line', icon: 'pr', keys: 'Alt+F9', keywords: ['github', 'review'],
     when: ctx => beside(ctx) && has(CB.prs, 'next') && offered('prs'),
     run: () => CB.prs.next(),
   });
   command({
-    id: 'prs.prev', title: 'Previous PR Comment', subtitle: 'The previous unresolved comment of the reviewers', icon: 'pr', keys: 'Alt+Shift+F9', keywords: ['github', 'review'],
+    id: 'prs.prev', title: 'Previous PR comment', subtitle: 'The previous unresolved comment of the reviewers', icon: 'pr', keys: 'Alt+Shift+F9', keywords: ['github', 'review'],
     when: ctx => beside(ctx) && has(CB.prs, 'prev') && offered('prs'),
     run: () => CB.prs.prev(),
   });
@@ -444,7 +444,7 @@
   }
   for (const [kind, priority] of [['shell', 60], ['claude', null], ['codex', null]]) {
     command({
-      id: 'term.new.' + kind, title: `New ${KIND_WORDS[kind]} Terminal`, subtitle: () => termWhere(), icon: 'terminal', keywords: ['terminal', 'session', 'tmux', kind],
+      id: 'term.new.' + kind, title: `New ${KIND_WORDS[kind]} terminal`, subtitle: () => termWhere(), icon: 'terminal', keywords: ['terminal', 'session', 'tmux', kind],
       when: ctx => !!wsOf(ctx) && has(CB.term, 'newSession'), origins: ['terminal'], ...(priority ? { suggest: { terminal: priority } } : {}),
       run: () => quiet(CB.term.newSession(kind)),
     });
@@ -476,7 +476,7 @@
     when: () => has(CB.ws, 'open') && projectsWithoutTab().length > 0, suggest: { workspace: 75 },
     choices: () => projectsWithoutTab().map(p => ({ id: 'ws:' + p.path, kind: 'workspace', icon: 'folder', title: p.name, subtitle: tilde(p.path), run: () => CB.ws.open(p.path), recent: { kind: 'workspace', ref: p.path, title: p.name, subtitle: tilde(p.path) } })),
   });
-  for (const [dir, title, keys] of [[1, 'Next Workspace Tab', 'Ctrl+Alt+]'], [-1, 'Previous Workspace Tab', 'Ctrl+Alt+[']]) {
+  for (const [dir, title, keys] of [[1, 'Next workspace tab', 'Ctrl+Alt+]'], [-1, 'Previous workspace tab', 'Ctrl+Alt+[']]) {
     command({
       id: dir > 0 ? 'ws.next' : 'ws.prev', title, icon: 'view', keys, keywords: ['workspace', 'tab', 'switch'],
       when: () => has(CB.ws, 'list') && tabsNow().length > 0 && typeof wbutil !== 'undefined',
@@ -484,9 +484,9 @@
     });
   }
   // the stack of the workspace's ticket (CB.ws.stacks): beside a ticket's space whose stack has
-  // groups, a row per group, Switch Stack: G4 widget-sync, and one back to the ticket's own space
+  // groups, a row per group, Switch stack: G4 widget-sync, and one back to the ticket's own space
   // while a group shows, each switching the whole workspace as the stack chip's menu does; Next and
-  // Previous Stack step through them as Alt+Shift+] and [ do
+  // Previous stack step through them as Alt+Shift+] and [ do
   function stackHere(ctx) {
     const ws = ctx && ctx.workspace;
     if (!beside(ctx) || !ws || !has(CB.ws, 'stacks') || !has(CB.ws, 'setStack')) return null;
@@ -497,10 +497,10 @@
   function stackRows(ctx) {
     const h = stackHere(ctx);
     if (!h) return [];
-    const rows = h.group ? [{ id: 'stack:', kind: 'command', icon: 'ticket', title: `Switch Stack: ${h.key} (ticket)`, subtitle: `The ticket's own space · ${tilde(h.parent)}`, keywords: ['stack', 'group', 'ticket', 'space'], run: () => CB.ws.setStack('', h.parent) }] : [];
+    const rows = h.group ? [{ id: 'stack:', kind: 'command', icon: 'ticket', title: `Switch stack: ${h.key} (ticket)`, subtitle: `The ticket's own space · ${tilde(h.parent)}`, keywords: ['stack', 'group', 'ticket', 'space'], run: () => CB.ws.setStack('', h.parent) }] : [];
     for (const g of h.groups) {
       const on = g.id === h.group;
-      rows.push({ id: 'stack:' + g.id, kind: 'command', icon: 'view', title: `Switch Stack: ${stackName(g)}`, subtitle: [on ? 'Shown now' : '', g.branch, tilde(g.path)].filter(Boolean).join(' · '),
+      rows.push({ id: 'stack:' + g.id, kind: 'command', icon: 'view', title: `Switch stack: ${stackName(g)}`, subtitle: [on ? 'Shown now' : '', g.branch, tilde(g.path)].filter(Boolean).join(' · '),
         keywords: ['stack', 'group', g.branch].filter(Boolean), checked: on, here: on, run: () => CB.ws.setStack(g.id, h.parent) });
     }
     return rows;
@@ -508,7 +508,7 @@
   // in a section of their own in the stack's order, the ticket's space first: what was picked last
   // reorders nothing (ranked), so the provider drops the rows the words do not match itself
   provide({ id: 'stacks', section: 'Stack', scope: '>', min: 0, ranked: true, rows: (text, ctx) => stackRows(ctx).filter(r => !text.trim() || !!U.matchRow(text.trim(), r)) });
-  for (const [dir, title, keys] of [[1, 'Next Stack', 'Alt+Shift+]'], [-1, 'Previous Stack', 'Alt+Shift+[']]) {
+  for (const [dir, title, keys] of [[1, 'Next stack', 'Alt+Shift+]'], [-1, 'Previous stack', 'Alt+Shift+[']]) {
     command({
       id: dir > 0 ? 'stack.next' : 'stack.prev', title, icon: 'view', keys, keywords: ['stack', 'group', 'switch'],
       subtitle: ctx => { const h = stackHere(ctx); return h ? `${h.key}'s space and its ${h.groups.length} stack group${h.groups.length === 1 ? '' : 's'}, in turn` : ''; },
@@ -517,22 +517,22 @@
     });
   }
   command({
-    id: 'ws.close', title: 'Close Workspace Tab', subtitle: ctx => `${base(wsOf(ctx))}: its sessions keep running`, icon: 'view', keywords: ['workspace', 'tab'],
+    id: 'ws.close', title: 'Close workspace tab', subtitle: ctx => `${base(wsOf(ctx))}: its sessions keep running`, icon: 'view', keywords: ['workspace', 'tab'],
     when: ctx => workspaceShown(ctx) && has(CB.ws, 'close'),
     run: ctx => CB.ws.close(wsOf(ctx)),
   });
   command({
-    id: 'ws.openMain', title: 'Open Main Workspace…', subtitle: 'The latest main of the repos you pick, beside an agent that answers how the code works', icon: 'folder', keywords: ['ask', 'main', 'space'],
+    id: 'ws.openMain', title: 'Open main workspace…', subtitle: 'The latest main of the repos you pick, beside an agent that answers how the code works', icon: 'folder', keywords: ['ask', 'main', 'space'],
     effect: 'dialog', when: () => has(CB.askSpace, 'openMain'),
     run: () => quiet(CB.askSpace.openMain()),
   });
   command({
-    id: 'ws.openPR', title: 'Open PR Workspace…', subtitle: 'A pull request at its head, beside an agent that answers questions about it', icon: 'pr', keywords: ['pull request', 'github', 'ask', 'space'],
+    id: 'ws.openPR', title: 'Open PR workspace…', subtitle: 'A pull request at its head, beside an agent that answers questions about it', icon: 'pr', keywords: ['pull request', 'github', 'ask', 'space'],
     effect: 'dialog', when: () => has(CB.askSpace, 'openPR'),
     run: () => quiet(CB.askSpace.openPR()),
   });
   command({
-    id: 'ws.openReview', title: 'Open Review Workspace…', subtitle: 'A ticket\'s pull requests, a worktree each, beside an agent that answers questions about them', icon: 'pr',
+    id: 'ws.openReview', title: 'Open review workspace…', subtitle: 'A ticket\'s pull requests, a worktree each, beside an agent that answers questions about them', icon: 'pr',
     keywords: ['pull request', 'github', 'review', 'ask', 'space', 'ticket'], effect: 'dialog', when: () => has(CB.askSpace, 'openReview') && wbprofile.feature('github'),
     run: () => quiet(CB.askSpace.openReview()),
   });
@@ -553,7 +553,7 @@
     run: ctx => quiet(CB.askSpace.cleanUp(wsOf(ctx))),
   });
   command({
-    id: 'project.add', title: 'Add Project…', subtitle: 'A folder Workbench lists as a project', icon: 'folder', keywords: ['folder', 'repo', 'workspace'],
+    id: 'project.add', title: 'Add project…', subtitle: 'A folder Workbench lists as a project', icon: 'folder', keywords: ['folder', 'repo', 'workspace'],
     effect: 'dialog', when: () => typeof window.addProjectDialog === 'function',
     run: () => app('addProjectDialog'),
   });
@@ -563,7 +563,7 @@
     return list((appState() || {}).projects).filter(p => p && p.path && !open.has(p.path)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
 
-  // ---- the files of the workspace, as Go to File finds them
+  // ---- the files of the workspace, as Go to file finds them
 
   const relOf = (path, p) => (p && path.startsWith(p.path + '/') ? path.slice(p.path.length + 1) : path);
   // fileRow is a file of project p as a row; parsed, the query, makes the file it names exactly
@@ -606,7 +606,7 @@
   // fileRows are what the / scope and the Files section list: with nothing typed the recent files
   // (Recent Files, Ctrl+E's list); typed, once typing paused, the files GET /api/find answers, in its
   // order (2 characters at least in the All scope); in the / scope a name:line that is no path names
-  // the line to open them at, as Go to File took it, and :line alone a line of the file in front.
+  // the line to open them at, as Go to file took it, and :line alone a line of the file in front.
   function fileRows(text, ctx, signal, parsed) {
     const p = project();
     if (!p || (!beside(ctx) && !parsed.scope)) return [];
@@ -669,12 +669,12 @@
   // is what was typed for it
   function lineRow(ctx, want, col, key) {
     const path = frontPath(ctx);
-    if (!path) return { id: 'line:go', kind: 'action', icon: 'line', title: 'Go to Line', off: 'No file is open' };
+    if (!path) return { id: 'line:go', kind: 'action', icon: 'line', title: 'Go to line', off: 'No file is open' };
     const f = CB.files && CB.files.peek(path), n = f && f.model ? f.model.getLineCount() : 0;
     const line = n ? Math.min(want, n) : want;
     return {
       id: 'line:go', kind: 'action', icon: 'line', key, verb: 'Go',
-      title: `Go to Line ${line}${col ? `, Column ${col}` : ''}`, subtitle: `${base(path)}${n ? ` · ${n} lines` : ''}`,
+      title: `Go to line ${line}${col ? `, column ${col}` : ''}`, subtitle: `${base(path)}${n ? ` · ${n} lines` : ''}`,
       run: () => openTo(path, Math.max(0, line - 1), Math.max(0, col - 1)),
     };
   }
@@ -682,7 +682,7 @@
     id: 'line', section: 'Line', scope: ':', all: false, ranked: true,
     rows: (text, ctx, signal, parsed) => {
       if (!frontPath(ctx)) return [lineRow(ctx, 0, 0, '')];
-      if (parsed.shape !== 'line') return [{ id: 'line:go', kind: 'action', icon: 'line', title: 'Go to Line', off: 'Type a line number, or line:column' }];
+      if (parsed.shape !== 'line') return [{ id: 'line:go', kind: 'action', icon: 'line', title: 'Go to line', off: 'Type a line number, or line:column' }];
       return [lineRow(ctx, parsed.line, parsed.col, parsed.text)];
     },
   });
@@ -740,7 +740,7 @@
     rows: fileSymbols,
   });
   // the workspace's symbols in gopls's order, the project's own before those of the modules and the
-  // standard library, as Go to Symbol listed them
+  // standard library, as Go to symbol listed them
   provide({
     id: 'wsymbols', section: 'Symbols', scope: '@', all: false, min: 1, ranked: true, loading: 'Searching the workspace\'s symbols…',
     rows: (text, ctx, signal) => {
@@ -788,7 +788,7 @@
       const more = matches.length > TEXT_ROWS || !!(res && res.truncated);
       if (!matches.length) rows.push({ id: 'text:nothing', kind: 'message', title: `No line of ${p.name}'s files holds “${q}”` });
       if (has(CB.find, 'open')) {
-        rows.push({ id: 'text:all', kind: 'action', icon: 'search', title: `Find in Files: “${q}”`, subtitle: more ? `More than ${TEXT_ROWS} lines hold it: every one, with the search's options` : 'In the Find tab, with the search\'s options',
+        rows.push({ id: 'text:all', kind: 'action', icon: 'search', title: `Find in files: “${q}”`, subtitle: more ? `More than ${TEXT_ROWS} lines hold it: every one, with the search's options` : 'In the Find tab, with the search\'s options',
           keys: 'Mod+Shift+F', verb: 'Find', run: () => CB.find.open({ query: q }) });
       }
       return rows;
@@ -855,7 +855,7 @@
     go();
   }
   // workspaceActions are what a workspace's Tab lists: showing it, with its terminal or its agent, its
-  // tools, its review, the tab menu's items that apply (Pull In Latest Main…, Close Tab, Clean Up
+  // tools, its review, the tab menu's items that apply (Pull in latest main…, Close Tab, Clean Up
   // Space…) and Copy Path.
   function workspaceActions(path, pl, tab) {
     const open = () => CB.ws.open(path);
@@ -865,9 +865,9 @@
       { id: 'wa:agent', kind: 'action', title: 'Agent', subtitle: 'Ask about this workspace', run: () => { open(); if (has(CB.agent, 'open')) CB.agent.open(); } },
     ];
     for (const [tool, title, keys, applies] of TOOLS) if (applies(pl, path)) rows.push({ id: 'wa:' + tool, kind: 'action', title, keys, run: () => showTool(path, tool) });
-    if (has(CB.reviewMode, 'start')) rows.push({ id: 'wa:review', kind: 'action', title: 'Review Changes', run: () => quiet(CB.reviewMode.start(path)) });
+    if (has(CB.reviewMode, 'start')) rows.push({ id: 'wa:review', kind: 'action', title: 'Review changes', run: () => quiet(CB.reviewMode.start(path)) });
     if (has(CB.reviewMode, 'submit') && reviews()) rows.push({ id: 'wa:submit', kind: 'action', title: 'Send round…', effect: 'dialog', run: () => { if (pl.ask) open(); return quiet(CB.reviewMode.submit(path)); } });
-    if (has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: 'wa:pull', kind: 'action', title: 'Pull In Latest Main…', effect: 'dialog', run: () => quiet(CB.pullMain.open(path)) });
+    if (has(CB.pullMain, 'applies') && CB.pullMain.applies(path)) rows.push({ id: 'wa:pull', kind: 'action', title: 'Pull in latest main…', effect: 'dialog', run: () => quiet(CB.pullMain.open(path)) });
     if (tab && has(CB.ws, 'close')) rows.push({ id: 'wa:close', kind: 'action', title: 'Close tab', subtitle: 'Its sessions keep running', run: () => CB.ws.close(path) });
     if (has(CB.dash, 'localCleanable') && CB.dash.localCleanable(path)) rows.push({ id: 'wa:cleanws', kind: 'action', title: 'Clean up…', subtitle: 'Shows what it removes and asks first', effect: 'dialog', run: () => quiet(CB.dash.cleanWorkspace(path)) });
     if (pl.ask && has(CB.askSpace, 'cleanUp')) rows.push({ id: 'wa:clean', kind: 'action', title: 'Clean up space…', subtitle: 'Remove its worktrees and its folder; the clones stay', effect: 'dialog', run: () => quiet(CB.askSpace.cleanUp(path)) });
@@ -884,7 +884,7 @@
       here: beside(ctx) && wsOf(ctx) === path, verb: 'Show',
       recent: { kind: 'workspace', ref: path, title: pl.title, subtitle },
       run: () => CB.ws.open(path),
-      alt: { title: 'With Its Terminal', run: () => { CB.ws.open(path); if (has(CB.term, 'open')) CB.term.open(); } },
+      alt: { title: 'With its terminal', run: () => { CB.ws.open(path); if (has(CB.term, 'open')) CB.term.open(); } },
       actions: () => workspaceActions(path, pl, t),
     };
     if (pl.key) row.key = pl.key;
@@ -917,7 +917,7 @@
     const rows = text ? placeRows(ctx) : placeRows(ctx).map(r => ({ ...r, you: needsYou(r.id.slice(3), home) }));
     if (parsed && parsed.shape === 'pr' && has(CB.askSpace, 'openPR') && !rows.some(r => r.key === parsed.pr.url)) {
       const url = parsed.pr.url, t = typeof askspaceutil !== 'undefined' ? askspaceutil.target(url) : null, ref = t ? t.ref : `${parsed.pr.repo}#${parsed.pr.number}`;
-      return [...rows, { id: 'pr-open:' + url, kind: 'action', icon: 'pr', title: `Open PR Workspace for ${ref}…`, subtitle: 'Its head in a worktree, beside an agent to ask about it', key: parsed.text, effect: 'dialog', run: () => quiet(CB.askSpace.openPR(url)) }];
+      return [...rows, { id: 'pr-open:' + url, kind: 'action', icon: 'pr', title: `Open PR workspace for ${ref}…`, subtitle: 'Its head in a worktree, beside an agent to ask about it', key: parsed.text, effect: 'dialog', run: () => quiet(CB.askSpace.openPR(url)) }];
     }
     return rows;
   }
@@ -951,7 +951,7 @@
   const refreshTerms = () => loadTerms().then(() => CB.palette.refresh('terminals'), () => {});
 
   // termActions are what a terminal's Tab lists, as its tab menu has them: Show, Clear History, Resume
-  // or Restart Claude for a claude that exited, Kill Session…, Copy Name.
+  // or Restart Claude for a claude that exited, Kill session…, Copy name.
   function termActions(s) {
     const rows = [{ id: 'ta:show', kind: 'action', title: 'Show', keys: 'Alt+F12', run: () => quiet(CB.term.show(s.name)) }];
     if (has(CB.term, 'clear')) rows.push({ id: 'ta:clear', kind: 'action', title: 'Clear history', subtitle: 'Empties its scrollback, which cannot be had back', keys: 'Ctrl+L', effect: 'write', writes: ['terminal'], run: () => CB.term.clear(s.name) });
@@ -959,8 +959,8 @@
       rows.push({ id: 'ta:resume', kind: 'action', title: 'Resume Claude', subtitle: 'Claude again in this session, on its conversation', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.resume(s.name)) });
       rows.push({ id: 'ta:restart', kind: 'action', title: 'Restart Claude', subtitle: 'Claude again in this session, in a new conversation', effect: 'write', writes: ['terminal'], run: () => quiet(CB.term.restart(s.name)) });
     }
-    if (has(CB.term, 'kill')) rows.push({ id: 'ta:kill', kind: 'action', title: 'Kill Session…', subtitle: 'Ends it and the programs running in it (asks first)', effect: 'dialog', run: () => quiet(CB.term.kill(s.name)) });
-    rows.push({ id: 'ta:copy', kind: 'action', title: 'Copy Name', subtitle: s.name, run: () => copy(s.name, 'session name') });
+    if (has(CB.term, 'kill')) rows.push({ id: 'ta:kill', kind: 'action', title: 'Kill session…', subtitle: 'Ends it and the programs running in it (asks first)', effect: 'dialog', run: () => quiet(CB.term.kill(s.name)) });
+    rows.push({ id: 'ta:copy', kind: 'action', title: 'Copy name', subtitle: s.name, run: () => copy(s.name, 'session name') });
     return rows;
   }
   function termRow(s, ctx) {

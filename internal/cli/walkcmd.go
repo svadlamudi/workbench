@@ -347,8 +347,8 @@ func walkSignIn(ctx context.Context, cfg *configpkg.Config, path string) (*walkC
 	}
 	resp.Body.Close()
 	for _, ck := range resp.Cookies() {
-		if ck.Name == serverpkg.CookieName && ck.Value != "" {
-			wc.cookie = &http.Cookie{Name: serverpkg.CookieName, Value: ck.Value}
+		if ck.Name == serverpkg.CookieName(cfg.Listen) && ck.Value != "" {
+			wc.cookie = &http.Cookie{Name: ck.Name, Value: ck.Value}
 		}
 	}
 	switch {

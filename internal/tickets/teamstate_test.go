@@ -28,9 +28,10 @@ func (e *dashEnv) team(t *testing.T, id string, ago time.Duration) {
 	}
 }
 
-// A lead's registry entry goes idle as its turn ends, its teammates in process uncounted: while they
-// work it works, on every surface that reads the session's state; once they are done, or silent past
-// the transcript package's TeamStale (20 minutes), it is the user's turn.
+// A lead's registry entry goes idle as its turn ends, its teammates in process uncounted: the turn's
+// end is its answer (bgagent-turn), so it is idle while they work, its detail naming them as
+// background work on every surface that reads the session's state; once they are done, or silent
+// past the transcript package's TeamStale (20 minutes), the detail is the user's turn.
 func TestDashboardLeadOfAWorkingTeam(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -38,8 +39,8 @@ func TestDashboardLeadOfAWorkingTeam(t *testing.T) {
 		ago           time.Duration // since the members' last write
 		state, detail string
 	}{
-		{"teammates working", time.Minute, keyspkg.DashWorking, "3 teammates, 1 agent"},
-		{"teammates silent for TeamStale", 20 * time.Minute, keyspkg.DashWorking, "3 teammates, 1 agent"},
+		{"teammates working", time.Minute, keyspkg.DashIdle, "background: 3 teammates, 1 agent"},
+		{"teammates silent for TeamStale", 20 * time.Minute, keyspkg.DashIdle, "background: 3 teammates, 1 agent"},
 		{"teammates silent past TeamStale", 21 * time.Minute, keyspkg.DashIdle, "your turn"},
 	} {
 		e := newDashEnv(t)

@@ -346,8 +346,7 @@
 .rv-submit .form .rs-useg label:hover { color: var(--text); }
 .rv-submit .form .rs-useg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
 .rv-submit .form .rs-useg label:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--focus); }
-.rv-submit .form .rs-useg label:has(input:disabled) { cursor: default; }
-.rv-submit .form .rs-useg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
+.rv-submit .form .rs-useg input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; pointer-events: none; }
 .rs-unote { color: var(--text-dimmer); font-size: var(--fs-xs, 11.5px); line-height: 1.45; }
 .rs-out { min-height: 16px; font-size: var(--fs-md, 12.5px); line-height: 1.45; overflow-wrap: anywhere; }
 .rs-out.ok { color: var(--chg-add-text); }

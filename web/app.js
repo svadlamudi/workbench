@@ -381,7 +381,7 @@ async function openProjectMenu(anchor, refresh = true) {
   };
   walk(projectTree(S.projects), 0);
   if (items.length) items.push('sep');
-  items.push({ html: '<span class="mcheck">+</span><span>Add Project…</span>', action: addProjectDialog });
+  items.push({ html: '<span class="mcheck">+</span><span>Add project…</span>', action: addProjectDialog });
   if (p) {
     items.push('sep');
     items.push({ html: `<span class="mcheck">${p.show_ignored ? '✓' : ''}</span><span>Show Ignored &amp; Generated Files</span>`, action: async () => {
@@ -422,12 +422,12 @@ function addProjectDialog() {
   const back = $('#modalBack');
   const m = document.createElement('div');
   m.className = 'modal';
-  m.innerHTML = `<div class="form"><h2>Add Project</h2>
+  m.innerHTML = `<div class="form"><h2>Add project</h2>
     <label>Folder</label><input class="path" aria-label="Folder" spellcheck="false" placeholder="${esc(wbprofile.get().dirs.clones || '~')}/..." autocomplete="off">
     <div class="sugg hidden"></div>
     <label>Name</label><input class="name" aria-label="Name" spellcheck="false" placeholder="defaults to folder name">
     <div class="err"></div>
-    <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Add &amp; Index</button></div></div>`;
+    <div class="row-btns"><button class="btn cancel">Cancel</button><button class="btn primary ok">Add &amp; index</button></div></div>`;
   document.body.appendChild(m); back.classList.remove('hidden');
   const pathIn = $('.path', m), nameIn = $('.name', m), sugg = $('.sugg', m), err = $('.err', m);
   let suggestions = [], si = -1;
@@ -675,7 +675,7 @@ function initTree() {
   // head's ⋯, above the layout's
   if (CB.dock && CB.dock.headMenu) CB.dock.headMenu('project', (at, layout) => {
     const row = (label, hint, action) => ({ html: `<span class="mcheck"></span><span>${label}</span>${hint ? `<span class="mhint">${hint}</span>` : ''}`, action });
-    showMenu(at, [row('Select Opened File', '⌥F1', () => locateInTree()), row('Collapse All', '', collapseTree), row('Switch Project…', '', () => openProjectMenu(at)), 'sep', ...layout]);
+    showMenu(at, [row('Select opened file', '⌥F1', () => locateInTree()), row('Collapse all', '', collapseTree), row('Switch project…', '', () => openProjectMenu(at)), 'sep', ...layout]);
     return true;
   });
 }
@@ -1399,8 +1399,17 @@ function layoutSizes(keep = '') {
   if (keep) kept = keep;
   fitTree();
   const maxB = bot.shown && bot.max, asked = { left: Math.max(apputil.SIDE_MIN, want.left), right: rightWanted() };
-  // Behind a maximized slot the others keep the widths asked: they are fitted as it is restored
-  const w = SLOT_IDS.some(slotMax) ? asked : fitted();
+  // Behind a maximized slot the others keep the widths asked: they are fitted as it is restored; in a
+  // window too narrow for both side slots' minimums side by side (a 412px window), where those would
+  // push the strips out of it, they are fitted (folded) behind it too
+  const maxed = SLOT_IDS.find(slotMax), room = sideRoom();
+  const askedIn = (leftTab() ? asked.left : 0) + (right.shown ? asked.right : 0);
+  const narrow = room < apputil.SIDE_MIN + apputil.RIGHT_MIN && askedIn > room;
+  const w = maxed && !narrow ? asked : maxed ? fitted(maxed === 'bottom' ? kept : maxed) : fitted();
+  // a window too narrow for both side slots' minimums side by side hides the one not kept, and one
+  // whose side slots leave the editor no room hides the editor and the bottom slot under it (app.css)
+  for (const slot of ['left', 'right']) $('#app').classList.toggle(`fold-${slot}`, w.fold === slot);
+  $('#app').classList.toggle('no-editor', !maxed && room - w.left - w.right < 1);
   const side = $('#sidebar'), rp = $('#rpanel'), was = { left: side.offsetWidth, right: rp.offsetWidth };
   if (w.left || !side.classList.contains('hidden')) side.style.width = (w.left || asked.left) + 'px';
   if (w.right || !rp.classList.contains('hidden')) setRightWidth(w.right || asked.right);
@@ -1574,6 +1583,12 @@ function renderHeads() {
         if (M && !switched) { const old = new Map(was.map(t => [t.dataset.tab, t])); for (const t of tabs.children) M.carry(old.get(t.dataset.tab), t); }
       }
     }
+    // a head of tabs names the pane it shows in a heading of its own, beside the tablist (Z8-16): the
+    // pane is a section a screen reader jumps to by heading, as a lone pane's title is
+    const tabbed = tabs.getAttribute('role') === 'tablist';
+    let h2 = $(':scope > h2.pane-h', head);
+    if (!h2 && tabbed) { h2 = document.createElement('h2'); h2.className = 'sr-only pane-h'; head.insertBefore(h2, tabs); }
+    if (h2) { const said = tabbed ? paneTitle(shown[slot]) : ''; if (h2.textContent !== said) h2.textContent = said; h2.hidden = !tabbed; }
     const b = $('[data-act="max"]', head), [name, tip] = HEAD_ACTS[max ? 'restore' : 'max'];
     if (b.title !== tip) b.title = tip;
     b.classList.toggle('pane-restore', max);
@@ -1894,12 +1909,13 @@ function hideSlot(slot) {
 }
 
 // toggleSlot is a strip button: it shows its pane, or hides it; while another slot is maximized
-// over the pane it brings it back in view instead (nothing changes behind a maximized pane).
+// over the pane, or the pane is folded in a window too narrow for both side slots (layoutSizes), it
+// brings it back in view instead (nothing changes behind a maximized pane; the other side folds).
 function toggleSlot(asked, tab, via = 'api') {
   followPlace();
   const slot = slotOf(tab), on = nowIn(slot) === tab;
   const covered = SLOT_IDS.some(x => x !== slot && slotMax(x));
-  if (on && covered) { unmaxOthers(slot); renderSlots(); } else if (on) hideSlot(slot); else showSlot(slot, tab, via);
+  if (on && covered) { unmaxOthers(slot); renderSlots(); } else if (on && $('#app').classList.contains(`fold-${slot}`)) layoutSizes(slot); else if (on) hideSlot(slot); else showSlot(slot, tab, via);
 }
 
 // reopen shows a hidden slot again (dock.js, after a pane moved there): the pane it showed last, else
@@ -2076,6 +2092,8 @@ function stripClick(e) {
   const id = stripPane(b);
   if (b.id === 'lsWorkspaces') { e.stopPropagation(); if (CB.overview && CB.overview.show) CB.overview.show(); return; }
   if (!id) return;
+  // a pane folded in a narrow window (layoutSizes) comes back in view, the other side folding
+  if (slotOf(id) !== 'bottom' && $('#app').classList.contains(`fold-${slotOf(id)}`) && nowIn(slotOf(id)) === id) { e.stopPropagation(); layoutSizes(slotOf(id)); return; }
   const plain = !!b.dataset.view && slotOf(id) === 'left' && !findShown() && !leftDock.shown && !SLOT_IDS.some(slotMax);
   if (plain) return;
   e.stopPropagation();
@@ -2120,13 +2138,20 @@ function minSlot(slot) {
 }
 
 // headAct runs a pane head's maximize, minimize and menu buttons and its tabs.
+// foldedActs are the head's controls folded into its menu while the head is too narrow for them
+// (app.css, pane-head): Maximize or Restore, and Minimize, each a click on its own button.
+const foldedActs = head => [...head.querySelectorAll('.pane-act:not([data-act="menu"])')].filter(b => !b.checkVisibility()).map(b => {
+  const [icon, tip] = HEAD_ACTS[b.dataset.act === 'max' && b.classList.contains('pane-restore') ? 'restore' : b.dataset.act] || ['', b.title];
+  return { icon, text: tip.split(' · ')[0], title: tip, action: () => b.click() };
+});
+
 function headAct(e) {
   const head = e.target.closest('.pane-head[data-slot]');
   if (!head) return;
   const slot = head.dataset.slot === 'right' && !right.shown && bot.shown ? 'bottom' : head.dataset.slot, act = e.target.closest('[data-act]'), tab = e.target.closest('.pane-tabs button[data-tab]');
   if (act && act.dataset.act === 'max') toggleMax(slot);
   else if (act && act.dataset.act === 'min') minSlot(slot);
-  else if (act && act.dataset.act === 'menu') { e.stopPropagation(); if (CB.dock) CB.dock.menu(act, nowIn(slot)); }
+  else if (act && act.dataset.act === 'menu') { e.stopPropagation(); if (CB.dock) CB.dock.menu(act, nowIn(slot), foldedActs(head)); }
   else if (tab) showSlot(slot, tab.dataset.tab, 'tab');
 }
 
@@ -2136,7 +2161,7 @@ function headDouble(e) {
 }
 
 // resetSizes gives every slot its default size back; slotSizes and setSlotSizes read and put back
-// the sizes asked for (Reset Pane Sizes' Undo).
+// the sizes asked for (Reset pane sizes' Undo).
 function resetSizes() {
   setSlotSizes({ left: apputil.SLOTS.left.w, right: 0, bottom: BOT_H });
 }
@@ -3132,8 +3157,8 @@ function initTour() {}
 
 // ---------------------------------------------------------------- the palette's keys, the shortcuts
 
-// openPalette opens the ⌘K palette (palette.js) on a scope, for the keys that search: Go to File and
-// Recent Files on the files ('/'), Go to Symbol and File Structure on the symbols ('@'), double Shift
+// openPalette opens the ⌘K palette (palette.js) on a scope, for the keys that search: Go to file and
+// Recent Files on the files ('/'), Go to symbol and File Structure on the symbols ('@'), double Shift
 // (Search Everywhere) on everything (''); over the keyboard shortcuts it closes them first.
 function openPalette(scope = '') {
   closeHelp();
@@ -3349,7 +3374,7 @@ function initKeys() {
     }
     shiftClean = false;
     // Inside an editor (its widgets and menus too) the keys are Monaco's and the editor actions',
-    // but for the palette's (Go to File, Go to Symbol, Recent Files), and the review letters where
+    // but for the palette's (Go to file, Go to symbol, Recent Files), and the review letters where
     // nothing types (keyboard policy)
     const scope = CB.editor ? CB.editor.keyScope(e.target) : '';
     const input = !scope && !!(e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'));

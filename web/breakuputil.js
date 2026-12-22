@@ -3,7 +3,10 @@
 // (GET /api/stacks/breakup) into pieces, each a group of its stack: the plan the dialog edits
 // ({pieces: [{title, files, why}], left}, left the files in no piece), made from the changes or from
 // a proposal (POST /api/stacks/breakup/propose); moving files, adding, removing and reordering
-// pieces; what each piece will be (its group, branch and what each repo starts on, as the server works
+// pieces. A piece's files, and left, are units: a file that moves whole is its path, and a file that
+// can be split (its changes listed as hunks) is one unit per change, path#id. Nothing else knows the
+// difference: a row shows a file whole when its group holds every unit of it, "2 of 5 changes"
+// otherwise, and the request names it under files or under hunks the same way; what each piece will be (its group, branch and what each repo starts on, as the server works
 // them out), what is in the way of making them, the words that say what will happen, the request
 // (POST /api/stacks/breakup) and how that went. No DOM, so the node tests load it; the browser sees it
 // as the global breakuputil.
@@ -21,25 +24,260 @@ const breakuputil = (() => {
   // filesOf are the changes' paths in their order.
   const filesOf = changes => list(changes && changes.files).map(f => f.path);
 
-  // fresh is the plan before any piece: every file left.
-  const fresh = changes => ({ pieces: [], left: filesOf(changes) });
+  // ---- units
 
-  // fromProposal is the plan a proposal makes: its pieces, each file the changes have in its first
-  // piece only, pieces left empty dropped, the files no piece took left.
+  // A change that only adds or only removes lines, two or more of them, can be cut by lines: the
+  // server says into how many (hunk.lines). A file moves change by change, or line by line, when it
+  // is splittable: two changes or more, or one that can be cut (a new file is one added block).
+  const cuttable = x => !!x && Number(x.lines) >= 2;
+  const splittable = f => !!f && (list(f.hunks).length >= 2 || (list(f.hunks).length === 1 && cuttable(f.hunks[0])));
+  const unitOf = (path, id, k) => (k ? `${path}#${id}:${k}` : `${path}#${id}`);
+  // index reads the changes once: their units in order; each unit's {path, file, hunk (null for a
+  // file whole), line (its place in a change that can be cut, from 1; 0 otherwise), at}; each path's
+  // file, units and its changes' units by id; each change (path#id) and its units. A path is also a
+  // key of byUnit, so a whole file's lines count by its path whether or not it can be split.
+  const indexes = new WeakMap();
+  function index(changes) {
+    const key = changes && typeof changes === 'object' ? changes : null;
+    if (key && indexes.has(key)) return indexes.get(key);
+    const units = [], byUnit = new Map(), byPath = new Map(), byChange = new Map();
+    for (const f of list(changes && changes.files)) {
+      const of = [], ids = new Map();
+      byPath.set(f.path, { file: f, units: of, ids });
+      byUnit.set(f.path, { path: f.path, file: f, hunk: null, line: 0, at: units.length });
+      if (splittable(f)) {
+        for (const x of list(f.hunks)) {
+          const cut = cuttable(x), ch = cut ? Array.from({ length: Number(x.lines) }, (_, k) => unitOf(f.path, x.id, k + 1)) : [unitOf(f.path, x.id)];
+          ids.set(String(x.id), ch);
+          byChange.set(unitOf(f.path, x.id), { path: f.path, file: f, hunk: x, units: ch });
+          ch.forEach((u, k) => byUnit.set(u, { path: f.path, file: f, hunk: x, line: cut ? k + 1 : 0, at: units.length + of.length + k }));
+          of.push(...ch);
+        }
+      } else of.push(f.path);
+      units.push(...of);
+    }
+    const isUnit = u => byUnit.has(u) && (byUnit.get(u).hunk !== null || !splittable(byUnit.get(u).file));
+    const out = { units, byUnit, byPath, byChange, isUnit };
+    if (key) indexes.set(key, out);
+    return out;
+  }
+  // unitsOf are the changes' units in their order; pathOf is a unit's file, hunkOf its change (null
+  // for a file whole), lineOf its line in a change that can be cut (0 otherwise).
+  const unitsOf = changes => index(changes).units;
+  const pathOf = (changes, u) => { const e = index(changes).byUnit.get(u); return e ? e.path : String(u).replace(/#.*$/, ''); };
+  const hunkOf = (changes, u) => { const e = index(changes).byUnit.get(u); return e ? e.hunk : null; };
+  const lineOf = (changes, u) => { const e = index(changes).byUnit.get(u); return e ? e.line : 0; };
+  const unitsOfPath = (changes, path) => { const e = index(changes).byPath.get(path); return e ? e.units : []; };
+  // unitsOfRef are the units a request's or a warning's name of a change stands for: "id" the whole
+  // change, "id:from-to" those of its lines (clipped to the ones it has; the whole change when it
+  // cannot be cut); [] for an id the file does not have.
+  function unitsOfRef(changes, path, ref) {
+    const [id, range] = String(ref).split(':'), e = index(changes).byChange.get(unitOf(path, id));
+    if (!e) return [];
+    const m = /^(\d+)-(\d+)$/.exec(range || '');
+    if (!m || !cuttable(e.hunk)) return e.units;
+    return e.units.slice(Math.max(1, Number(m[1])) - 1, Math.max(0, Number(m[2])));
+  }
+
+  // fileLine is the line of the workspace's file (of the fork's, for lines removed) that line k of a
+  // change that can be cut is.
+  const fileLine = (x, k) => (x.add > 0 ? x.new[0] : x.old[0]) + k - 1;
+
+  // fresh is the plan before any piece: every file left.
+  const fresh = changes => ({ pieces: [], left: unitsOf(changes) });
+
+  // fromProposal is the plan a proposal makes: its pieces, each unit the changes have in its first
+  // piece only (a file named whole takes what is left of it; hunks name changes by id, and lines of
+  // one that can be cut as id:from-to; a file that cannot be split named there is taken whole),
+  // pieces left empty dropped. Lines of a cut change no piece took join the last piece that holds
+  // part of it; the units no piece took are left.
   function fromProposal(changes, proposal) {
-    const known = new Set(filesOf(changes)), seen = new Set(), pieces = [];
+    const ix = index(changes), seen = new Set(), pieces = [];
     for (const p of list(proposal && proposal.pieces).slice(0, MAX_PIECES)) {
-      const files = list(p && p.files).filter(f => known.has(f) && !seen.has(f) && !!seen.add(f));
+      const files = [], take = u => { if (ix.isUnit(u) && !seen.has(u)) { seen.add(u); files.push(u); } };
+      for (const f of list(p && p.files)) for (const u of unitsOfPath(changes, f)) take(u);
+      const hunks = p && p.hunks && typeof p.hunks === 'object' && !Array.isArray(p.hunks) ? p.hunks : {};
+      for (const [path, refs] of Object.entries(hunks)) {
+        const e = ix.byPath.get(path);
+        if (!e) continue;
+        if (!splittable(e.file)) { take(path); continue; }
+        for (const ref of list(refs)) for (const u of unitsOfRef(changes, path, ref)) take(u);
+      }
       if (files.length) pieces.push({ title: String((p && p.title) || '').slice(0, MAX_TITLE), files, why: String((p && p.why) || '') });
     }
-    return { pieces, left: filesOf(changes).filter(f => !seen.has(f)) };
+    for (const e of ix.byChange.values()) {
+      if (!cuttable(e.hunk) || !e.units.some(u => seen.has(u))) continue;
+      const last = [...pieces].reverse().find(p => p.files.some(u => e.units.includes(u)));
+      for (const u of e.units) if (!seen.has(u)) { seen.add(u); last.files.push(u); }
+    }
+    for (const p of pieces) p.files = ordered(changes, p.files);
+    return { pieces, left: unitsOf(changes).filter(u => !seen.has(u)) };
   }
 
-  // ordered sorts paths as the changes list them.
-  function ordered(changes, paths) {
-    const at = new Map(filesOf(changes).map((f, i) => [f, i]));
-    return [...paths].sort((a, b) => (at.get(a) ?? 1e9) - (at.get(b) ?? 1e9));
+  // ordered sorts units as the changes list them.
+  function ordered(changes, units) {
+    const ix = index(changes), at = u => (ix.byUnit.has(u) ? ix.byUnit.get(u).at : 1e9);
+    return [...units].sort((a, b) => at(a) - at(b));
   }
+
+  // placeOf says where each unit of a plan is: a piece's index, -1 for none.
+  const places = new WeakMap();
+  function placeOf(plan) {
+    if (places.has(plan)) return places.get(plan);
+    const at = new Map();
+    for (const u of list(plan && plan.left)) at.set(u, -1);
+    list(plan && plan.pieces).forEach((p, i) => { for (const u of p.files) at.set(u, i); });
+    places.set(plan, at);
+    return at;
+  }
+  const letter = i => (i < 26 ? String.fromCharCode(97 + i) : `z${i - 25}`);
+
+  // partsOf are a change's parts across a plan, in line order: {from, to, at (its place), letter}.
+  // Lines of one change that touch and sit in one place are one part; a change whole in one place is
+  // one part with no letter, which is the change.
+  function partsOf(changes, plan, path, id) {
+    const e = index(changes).byChange.get(unitOf(path, id));
+    if (!e) return [];
+    if (!cuttable(e.hunk)) return [{ from: 0, to: 0, at: placeOf(plan).get(e.units[0]), letter: '' }];
+    const at = placeOf(plan), runs = [];
+    e.units.forEach((u, k) => {
+      const p = at.has(u) ? at.get(u) : null, last = runs[runs.length - 1];
+      if (last && last.at === p) last.to = k + 1; else runs.push({ from: k + 1, to: k + 1, at: p, letter: '' });
+    });
+    if (runs.length > 1) runs.forEach((r, i) => { r.letter = letter(i); });
+    return runs;
+  }
+
+  // cellsOf are a file's changes and parts across a plan, in order, each {ref, at}: the strip.
+  const cellsOf = (changes, plan, path) => {
+    const e = index(changes).byPath.get(path);
+    if (!e || !splittable(e.file)) return [];
+    return list(e.file.hunks).flatMap(x => partsOf(changes, plan, path, x.id).map(r => ({ ref: r.letter ? `${x.id}:${r.from}-${r.to}` : String(x.id), at: r.at })));
+  };
+
+  // rows are what a list of units shows, one per file in the changes' order: {path, file, whole (every
+  // unit of it is there), units (those there), of (how many changes and parts it has across plan; 0
+  // when it cannot be split), held (its changes and parts there, in order)}. An item of held is
+  // {hunk, ref (its name in a request: id, or id:from-to for a part), part, from, to, letter, n
+  // ("3", "3a"), units, add, del, complete (it is a whole part of plan, not some of one's lines)}.
+  function rows(changes, units, plan = null) {
+    const ix = index(changes), by = new Map();
+    for (const u of ordered(changes, units)) {
+      const e = ix.byUnit.get(u) || { path: String(u), file: { path: String(u), status: '?', add: 0, del: 0 }, hunk: null };
+      if (!by.has(e.path)) by.set(e.path, { path: e.path, file: e.file, held: [], of: 0, whole: true, units: [] });
+      by.get(e.path).units.push(u);
+    }
+    for (const r of by.values()) {
+      const e = ix.byPath.get(r.path);
+      r.whole = !e || r.units.length >= e.units.length;
+      if (!e || !splittable(r.file)) continue;
+      const mine = new Set(r.units);
+      for (const x of list(r.file.hunks)) {
+        const ch = e.ids.get(String(x.id)), global = plan ? partsOf(changes, plan, r.path, x.id) : null;
+        r.of += global ? global.length : 1;
+        if (!cuttable(x)) {
+          if (mine.has(ch[0])) r.held.push({ hunk: x, ref: String(x.id), part: false, from: 0, to: 0, letter: '', n: String(x.n), units: ch, add: x.add || 0, del: x.del || 0, complete: true });
+          continue;
+        }
+        let run = null;
+        const flush = () => {
+          if (!run) return;
+          const part = !(run.from === 1 && run.to === ch.length), count = run.to - run.from + 1;
+          const g = global && global.find(p => p.from <= run.from && run.from <= p.to);
+          const complete = !global || (!!g && g.from === run.from && g.to === run.to);
+          const lt = g && complete ? g.letter : '';
+          r.held.push({ hunk: x, ref: part ? `${x.id}:${run.from}-${run.to}` : String(x.id), part, from: run.from, to: run.to, letter: lt, n: `${x.n}${lt}`,
+            units: ch.slice(run.from - 1, run.to), add: part ? (x.add > 0 ? count : 0) : x.add || 0, del: part ? (x.add > 0 ? 0 : count) : x.del || 0, complete });
+          run = null;
+        };
+        ch.forEach((u, k) => { if (mine.has(u)) { if (run) run.to = k + 1; else run = { from: k + 1, to: k + 1 }; } else flush(); });
+        flush();
+      }
+    }
+    return [...by.values()];
+  }
+
+  // whereElse says where the rest of a file split across groups is: the groups (ids, as preview names
+  // them) holding part of it other than piece i, then 'Not in a group' when some of it is in none.
+  function whereElse(changes, plan, path, i) {
+    const ids = groupIds(changes, plan.pieces.length), mine = new Set(unitsOfPath(changes, path)), out = [];
+    plan.pieces.forEach((p, j) => { if (j !== i && p.files.some(u => mine.has(u))) out.push({ at: j, id: ids[j] }); });
+    if (i !== -1 && plan.left.some(u => mine.has(u))) out.push({ at: -1, id: 'Not in a group' });
+    return out;
+  }
+
+  // linesOf says where a change, or lines from to to of one, are in the workspace's file: "lines
+  // 42–50", "line 13", or for lines removed, where they were: "removes lines 40–42".
+  function linesOf(hunk, from = 0, to = 0) {
+    const [s, c] = list(hunk && hunk.new), [os, oc] = list(hunk && hunk.old);
+    const span = (a, n, pre) => (n === 1 ? `${pre}line ${a}` : `${pre}lines ${a}–${a + n - 1}`);
+    if (from) return hunk.add > 0 ? span(s + from - 1, to - from + 1, '') : span(os + from - 1, to - from + 1, 'removes ');
+    if (c > 0) return span(s, c, '');
+    if (oc > 0) return span(os, oc, 'removes ');
+    return '';
+  }
+
+  // unitWords counts units in words: a file whose every unit is among them as a file, a change or a
+  // part of plan whole as a change, the rest as lines: "2 files and 3 changes"; lines of one change in
+  // one run alone are named, "Lines 87–92 of change 3".
+  function unitWords(changes, units, plan = null) {
+    let files = 0, chg = 0, lines = 0;
+    const loose = [];
+    for (const r of rows(changes, units, plan)) {
+      if (r.whole) { files++; continue; }
+      for (const it of r.held) { if (it.complete) chg++; else { lines += it.units.length; loose.push(it); } }
+    }
+    if (!files && !chg && loose.length === 1) {
+      const it = loose[0], a = fileLine(it.hunk, it.from), b = fileLine(it.hunk, it.to);
+      return `${a === b ? `Line ${a}` : `Lines ${a}–${b}`} of change ${it.hunk.n}`;
+    }
+    const parts = [files && plural(files, 'file'), chg && plural(chg, 'change'), lines && plural(lines, 'line')].filter(Boolean);
+    return parts.length ? parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : 'nothing';
+  }
+
+  // itemLabel is a change's or a part's name for assistive tech: "Change 2 of 5 in cache.go, lines
+  // 42 to 50, in G11"; unitLabel a unit's: a change's the same, a line's "Line 87 of change 3 in
+  // cache.go, in G12".
+  function itemLabel(path, it, of, where) {
+    const at = linesOf(it.hunk, it.part ? it.from : 0, it.part ? it.to : 0).replace('–', ' to ');
+    return `Change ${it.n} of ${of} in ${path.split('/').pop()}${at ? `, ${at}` : ''}, in ${where}`;
+  }
+  function unitLabel(changes, u, where) {
+    const e = index(changes).byUnit.get(u);
+    if (!e || !e.hunk) return '';
+    if (e.line) return `Line ${fileLine(e.hunk, e.line)} of change ${e.hunk.n} in ${e.path.split('/').pop()}, in ${where}`;
+    return itemLabel(e.path, { hunk: e.hunk, n: String(e.hunk.n), part: false }, list(e.file.hunks).length, where);
+  }
+
+  // rebase keeps a plan over changes read again (a file changed while the dialog was open): units it
+  // still knows stay where they were, a file whole in a piece that can now be split stays whole there,
+  // as does a change that can now be cut, and lines of a change that no longer can be go with the
+  // change to where its first line was; units gone are dropped and new ones are left. added are the
+  // new units left.
+  function rebase(changes, plan) {
+    const ix = index(changes), placed = new Set(), at = placeOf(plan), first = new Map();
+    // a change whose lines were dealt out and that can no longer be cut goes where its first line was
+    const lineOfOld = u => { const m = /^(.*#[^:#]+):(\d+)$/.exec(u); return m && !ix.isUnit(u) && ix.byChange.has(m[1]) ? { change: m[1], k: Number(m[2]) } : null; };
+    for (const [u, i] of at) { const l = lineOfOld(u); if (l && (!first.has(l.change) || l.k < first.get(l.change).k)) first.set(l.change, { k: l.k, i }); }
+    const keep = (units, i) => {
+      const out = [];
+      for (const u of units) {
+        let now = [];
+        const l = lineOfOld(u);
+        if (ix.isUnit(u)) now = [u];
+        else if (ix.byPath.has(u)) now = ix.byPath.get(u).units;
+        else if (ix.byChange.has(u)) now = ix.byChange.get(u).units;
+        else if (l && first.get(l.change).i === i) now = ix.byChange.get(l.change).units;
+        for (const x of now) if (!placed.has(x)) { placed.add(x); out.push(x); }
+      }
+      return out;
+    };
+    const pieces = plan.pieces.map((p, i) => ({ ...p, files: ordered(changes, keep(p.files, i)) }));
+    const had = new Set(keep(plan.left, -1));
+    const added = unitsOf(changes).filter(u => !placed.has(u));
+    return { plan: { pieces, left: ordered(changes, [...had, ...added]) }, added };
+  }
+
 
   // move puts paths into piece to (-1 for none), out of wherever they were; a new plan.
   function move(changes, plan, paths, to) {
@@ -100,12 +338,21 @@ const breakuputil = (() => {
   // repoOf is a path's repo, its first part.
   const repoOf = path => String(path).split('/')[0];
 
-  // totals counts paths' lines added and deleted, as the changes have them.
-  function totals(changes, paths) {
-    const by = new Map(list(changes && changes.files).map(f => [f.path, f]));
+  // totals counts units' files and lines added and deleted, as the changes have them: a line of a
+  // cut change itself, a change its own lines, a file whole all of its (a path counts as the file).
+  function totals(changes, units) {
+    const ix = index(changes), files = new Set();
     let add = 0, del = 0;
-    for (const p of paths) { const f = by.get(p); if (f) { add += f.add || 0; del += f.del || 0; } }
-    return { files: paths.length, add, del };
+    for (const u of units) {
+      const e = ix.byUnit.get(u);
+      if (!e) continue;
+      files.add(e.path);
+      if (e.line) { if (e.hunk.add > 0) add++; else del++; continue; }
+      const of = e.hunk || e.file;
+      add += of.add || 0;
+      del += of.del || 0;
+    }
+    return { files: files.size, add, del };
   }
 
   // preview is what each piece will be, as the server will make it: its group, title, branch (the
@@ -151,12 +398,26 @@ const breakuputil = (() => {
     if (!n) return 'Put the changed files into groups, by hand or with Suggest groups.';
     const ids = groupIds(changes, n), span = n === 1 ? ids[0] : `${ids[0]}–${ids[n - 1]}`;
     const how = mode === STACKED ? (n === 1 ? 'on a branch of its own' : 'each on a branch off the group before it') : (n === 1 ? 'on a branch of its own' : 'each on its own branch off the base');
-    const left = plan.left.length ? ` ${plural(plan.left.length, 'file')} in no group ${plan.left.length === 1 ? 'stays' : 'stay'} in the workspace alone.` : '';
+    const many = rows(changes, plan.left, plan).reduce((n, r) => n + (r.whole ? 1 : r.held.length), 0) > 1;
+    const left = plan.left.length ? ` ${unitWords(changes, plan.left, plan)} in no group ${many ? 'stay' : 'stays'} in the workspace alone.` : '';
     return `Creates ${plural(n, 'group')} (${span}), ${how}, one commit each.${left} The workspace itself stays as it is.`;
   }
 
-  // body is POST /api/stacks/breakup's request.
-  const body = (ws, mode, plan) => ({ ws, mode, pieces: plan.pieces.map(p => ({ title: String(p.title).trim(), files: p.files })) });
+  // body is POST /api/stacks/breakup's request: each piece's files held whole under files, and those it
+  // holds in part under hunks, by path, their changes' ids in order, a part as id:from-to (lines of one
+  // change that touch are one part, all of them the change, so no request carries a cut that is not
+  // one); dry asks what would be made.
+  function body(ws, mode, plan, changes, dry = false) {
+    const pieces = plan.pieces.map(p => {
+      const files = [], hunks = {};
+      for (const r of rows(changes, p.files)) { if (r.whole) files.push(r.path); else hunks[r.path] = r.held.map(x => x.ref); }
+      return { title: String(p.title).trim(), files, ...(Object.keys(hunks).length ? { hunks } : {}) };
+    });
+    return { ws, mode, ...(dry ? { dry: true } : {}), pieces };
+  }
+
+  // splits says whether a plan holds a file in part anywhere: the plans a dry run is asked about.
+  const splits = (changes, plan) => [plan.left, ...plan.pieces.map(p => p.files)].some(units => rows(changes, units).some(r => !r.whole));
 
   // outcome reads the answer of a route of the break-up ({ok, status, json, text}): ok, the error,
   // the groups made, notes and the branches in the way.
@@ -164,7 +425,8 @@ const breakuputil = (() => {
     const j = (r && r.json) || {};
     const ok = !!(r && r.ok) && !j.error;
     return { ok, status: (r && r.status) || 0, error: ok ? '' : String(j.error || (r && r.text) || 'no answer'), groups: list(j.groups), notes: list(j.notes).map(String),
-      collisions: list(j.collisions).map(String), pieces: list(j.pieces), note: String(j.note || '') };
+      collisions: list(j.collisions).map(String), pieces: list(j.pieces), note: String(j.note || ''),
+      warnings: list(j.warnings).filter(w => w && typeof w === 'object'), stale: list(j.stale).map(String) };
   }
 
   // summary is the changes' head line: files, repos, lines and the base.
@@ -285,7 +547,8 @@ const breakuputil = (() => {
   }
 
   return { MAX_PIECES, MAX_TITLE, STACKED, SEPARATE, STATUS_WORDS, filesOf, fresh, fromProposal, move, addPiece, removePiece, shiftPiece, retitle, slugOf, groupIds,
-    repoOf, totals, preview, check, blocker, planText, body, outcome, summary, rangeOf, offered, whyNot, forming };
+    repoOf, totals, preview, check, blocker, planText, body, outcome, summary, rangeOf, offered, whyNot, forming,
+    cuttable, splittable, unitsOf, unitsOfPath, unitsOfRef, pathOf, hunkOf, lineOf, fileLine, partsOf, cellsOf, rows, whereElse, unitWords, linesOf, itemLabel, unitLabel, rebase, splits };
 })();
 
 if (typeof module !== 'undefined') module.exports = breakuputil;

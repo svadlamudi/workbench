@@ -165,7 +165,7 @@
             $('#modalBack').classList.contains('hidden'), document.elementFromPoint(d.getBoundingClientRect().left + 4, d.getBoundingClientRect().top + 4) === back],
           [true, true, true, false, true]);
         check('the confirm asked whether to move it anyway', await answer(false), { title: 'Move the card to Ready to Ship anyway and leave Jira as it is?',
-          text: 'Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress).', ok: 'Move Anyway', cancel: 'Cancel', danger: false });
+          text: 'Jira could not move SBX-43 to Ready to Ship: no transition toward Ready to Ship from In Review (it offers Won\'t Do, In Progress).', ok: 'Move anyway', cancel: 'Cancel', danger: false });
       }
       await until(() => text($('.err', d)).startsWith('Nothing was cleaned'));
       check(`${label} cleans nothing`, posts(), [['tickets/clean', key, 'dry run'], ['tickets/status', key, 'merged']]);

@@ -215,7 +215,7 @@ const setuputil = (() => {
   const prefsOf = picks => ({ 'ui.density': picks.density, 'ui.textSize': +picks.textSize, 'notify.desktop': !!picks.notify });
 
   // savedPicks are the look picks the browser keeps now (get: a CB.prefs.get, theme: the theme's
-  // id), for Run Setup Again to start from what is saved rather than the defaults.
+  // id), for Run setup again to start from what is saved rather than the defaults.
   function savedPicks(get, theme) {
     const out = {};
     if (theme) out.theme = theme;

@@ -127,7 +127,7 @@
     // the : scope and the @ scope
     cmdK(document.getElementById('tree'));
     type(':12');
-    check(': goes to a line of the file in front', { rows: state().rows, title: rowEl('line:go').querySelector('.pal-t').textContent }, { rows: ['line:go'], title: 'Go to Line 12' });
+    check(': goes to a line of the file in front', { rows: state().rows, title: rowEl('line:go').querySelector('.pal-t').textContent }, { rows: ['line:go'], title: 'Go to line 12' });
     reset();
     enter();
     check('Enter goes there', named('openFile'), [['openFile', HOME + '/api/worker/retry.go', { line: 11, col: 0, center: true, focus: true }]]);
@@ -224,9 +224,9 @@
     cmdK(tree);
     type('retry');
     key('p', { code: 'KeyP', ...MOD });
-    check('Go to File\'s key sets the files\' scope, keeping what was typed', { scope: state().scope, query: state().query, chip: document.querySelector('.pal-chip').textContent }, { scope: '/', query: 'retry', chip: 'Files' });
+    check('Go to file\'s key sets the files\' scope, keeping what was typed', { scope: state().scope, query: state().query, chip: document.querySelector('.pal-chip').textContent }, { scope: '/', query: 'retry', chip: 'Files' });
     key('N', { code: 'KeyN', shiftKey: true, ...MOD });
-    check('Go to Symbol\'s the symbols\'', state().scope, '@');
+    check('Go to symbol\'s the symbols\'', state().scope, '@');
     key('e', { code: 'KeyE', ...MOD });
     check('Recent Files\' the files\'', state().scope, '/');
     key('Escape');
@@ -240,7 +240,7 @@
     // no chevron (a chevron folds or drills)
     {
       const files = [...document.querySelectorAll('.pal-row')].filter(e => /^file:/.test(e.dataset.id || ''));
-      check('Go to File rows wear the tree\'s typed icon and end in no chevron',
+      check('Go to file rows wear the tree\'s typed icon and end in no chevron',
         { some: files.length > 0, icons: files.map(e => (e.querySelector('.pal-ic [data-fi]') || { dataset: {} }).dataset.fi === (e.dataset.id.endsWith('.go') ? 'go' : 'file')).every(Boolean), chevrons: files.filter(e => /›/.test((e.querySelector('.pal-more') || {}).textContent || '')).length },
         { some: true, icons: true, chevrons: 0 });
       delete window.fileIcon;
@@ -275,7 +275,7 @@
     key('ArrowUp');
     reset();
     enter();
-    check('Find in Files: “…” opens the Find tab on the words, with every match', named('find.open'), [['find.open', { query: 'retry' }]]);
+    check('Find in files: “…” opens the Find tab on the words, with every match', named('find.open'), [['find.open', { query: 'retry' }]]);
     check('the page threw no error', ERRORS, []);
   }
 

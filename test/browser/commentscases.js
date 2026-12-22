@@ -4,7 +4,7 @@
 // none; each file row has its count; a click shows those files alone, pressed, kept for a reload;
 // a click opens a file's diff at its first comment, no comment text in the pane (D44); Esc shows
 // every file again; the GitHub threads the PRs tab read count too, and such a file opens
-// at its thread's card; the palette's Show Only Files with Comments toggles the same filter; with
+// at its thread's card; the palette's Show only files with comments toggles the same filter; with
 // every comment resolved the chip counts none and the list shows every file. It writes {cases:
 // [{label, ok, got, want}], error} into #out.
 (() => {
@@ -78,12 +78,12 @@
       check('a file with a GitHub thread counts it, its title saying where; a resolved thread counts for none', [badges('app.js'), row('app.js').querySelector('.tp-cr').title.split('\n').pop(), badges('util.go')], [['1'], '1 unresolved on GitHub', []]);
 
       const cmd = CB.palette.commands().find(c => c.id === 'changes.comments');
-      check('the palette offers Show Only Files with Comments', [!!cmd && cmd.when({ origin: 'editor', place: 'editor', dashboard: false }), CB.palette.row('changes.comments', { origin: 'editor', place: 'editor' }).title],
-        [true, 'Show Only Files with Comments']);
+      check('the palette offers Show only files with comments', [!!cmd && cmd.when({ origin: 'editor', place: 'editor', dashboard: false }), CB.palette.row('changes.comments', { origin: 'editor', place: 'editor' }).title],
+        [true, 'Show only files with comments']);
       cmd.run();
       await until(() => fileRows().length === 2);
       check('it shows the files with comments alone, as the chip does', [fileRows(), repoRows(), chip().getAttribute('aria-pressed')], [['store.go', 'app.js'], ['api', 'web'], 'true']);
-      check('then it offers to show every file', CB.palette.row('changes.comments', { origin: 'editor', place: 'editor' }).title, 'Show Every Changed File');
+      check('then it offers to show every file', CB.palette.row('changes.comments', { origin: 'editor', place: 'editor' }).title, 'Show every changed file');
 
       press('app.js');
       const opened = await floatShown(1800);

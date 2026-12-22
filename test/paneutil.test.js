@@ -71,7 +71,7 @@ test('the convergence head: a column per round on one scale, the live one blue, 
 
 test('the pane head: a name with the filled caret is a menu button, a state word carries its tone', () => {
   const html = u.head({ key: 'QA 2', ui: true, menu: true, act: 'run', chip: 'sandbox', status: 'Running · 2 of 4', tone: 'prog', right: u.age('3m') });
-  assert.match(html, /^<div class="tp-head"><button class="tp-key ui" data-pa="run" aria-haspopup="menu">/);
+  assert.match(html, /^<div class="tp-head"><button class="tp-key ui" data-pa="run" aria-haspopup="menu" aria-expanded="false">/);
   assert.match(html, /<span class="tp-chip" title="sandbox">sandbox<\/span><span class="tp-status" data-tone="prog">Running · 2 of 4<\/span><span class="tp-sp"><\/span><span class="pa-age">3m<\/span><\/div>$/);
   assert.match(u.head({ key: 'export-plan.md' }), /^<div class="tp-head"><span class="tp-key"><span class="pa-keyt">export-plan\.md<\/span><\/span><span class="tp-sp">/);
   assert.strictEqual(u.age('14m ago', { stale: true }), '<span class="pa-age stale">read 14m ago</span>');
@@ -84,7 +84,7 @@ test('tabs, the toolbar and its chips folding into one Filter menu', () => {
   assert.match(tabs, /data-pa-tab="report" aria-selected="false" tabindex="-1">Report<\/button>/);
   const bar = u.bar({ chips: [{ id: 'all', label: 'All', count: 4, on: true }, { id: 'pairs', label: 'Pairs', count: 1 }], search: { placeholder: 'Filter by state' } });
   assert.strictEqual(count(bar, /data-pa-fc=/g), 2);
-  assert.match(bar, /<button class="pa-fc pa-fcm" data-pa="filters" aria-haspopup="menu" title="Filter">All</);
+  assert.match(bar, /<button class="pa-fc pa-fcm" data-pa="filters" aria-haspopup="menu" aria-expanded="false" title="Filter">All</);
   assert.match(bar, /data-pa="search-field" placeholder="Filter by state"/);
   assert.ok(!bar.includes('data-search'), 'the field shows only once asked for');
   assert.match(u.bar({ chips: [], search: { value: 'csv' } }), /^<div class="pa-bar" data-search>/);

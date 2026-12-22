@@ -160,7 +160,7 @@
     if (!s) {
       if (offering.has(ws)) return null;
       offering.add(ws);
-      const start = await CB.confirm({ title: `No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}`, text: `Start one and send ${what} to it?`, ok: 'Start and Send', icon: 'bot' });
+      const start = await CB.confirm({ title: `No Claude Code session runs in ${ws ? U.basename(ws) : 'this workspace'}`, text: `Start one and send ${what} to it?`, ok: 'Start and send', icon: 'bot' });
       offering.delete(ws);
       if (!start) return null;
       const name = await startClaude(ws);

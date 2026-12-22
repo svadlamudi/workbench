@@ -48,6 +48,32 @@ func TestProbeSetupFindsTools(t *testing.T) {
 	}
 }
 
+func TestProbeSetupLooksAtTheConfiguredAgentsFirst(t *testing.T) {
+	dir := t.TempDir()
+	onPath, own := filepath.Join(dir, "bin"), filepath.Join(dir, "own")
+	fakeBin(t, onPath, map[string]string{"git": `echo "git version 2.47.0"`})
+	fakeBin(t, own, map[string]string{"agent": "exit 0", "codex-cli": "exit 0"})
+	shell := standInShell(t, t.TempDir(), `shift; script=$1; shift; exec /bin/sh -c "$script" "$@"`)
+	env := []string{"PATH=" + onPath + ":/usr/bin:/bin", "HOME=" + dir}
+	for _, tc := range []struct {
+		name              string
+		agent, codex      []string
+		wantClaude, wantX bool
+	}{
+		{"configured paths off the PATH", []string{filepath.Join(own, "agent"), "--flag"}, []string{filepath.Join(own, "codex-cli")}, true, true},
+		{"nothing configured, nothing on the PATH", nil, nil, false, false},
+		{"a configured path that is not there", []string{filepath.Join(own, "gone")}, []string{filepath.Join(own, "gone")}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &configpkg.Config{Path: filepath.Join(dir, "config.json"), LoginShell: shell, AgentCmd: tc.agent, CodexCmd: tc.codex}
+			p := ProbeSetup(c, env, 10*time.Second)
+			if p.Claude.Found != tc.wantClaude || p.Codex.Found != tc.wantX || !p.Git.Found || p.Failed != "" {
+				t.Errorf("probe = %+v, want claude %v and codex %v", p, tc.wantClaude, tc.wantX)
+			}
+		})
+	}
+}
+
 func TestSetupFinishWritesDefaults(t *testing.T) {
 	s, mux := loadedServer(t, `{"password":"pw","secret":"s","extra":"kept"}`)
 	if s.Cfg.IsSetupDone(s.Cfg.EffectiveTicketsDir()) {

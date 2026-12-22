@@ -18,8 +18,8 @@
   // EMPTY_HTML is what an empty editor area lists: the palette's keys, each opening it on its scope,
   // then the editor's own
   const EMPTY_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
-  const EMPTY_KEYS = [['Search and Do Anything', 'Mod+K', 'Double Shift'], ['Go to File', 'Ctrl+P'], ['Go to Symbol', 'Mod+Shift+N'], ['Recent Files', 'Ctrl+E'], ['Run a Command', 'Mod+Shift+P'],
-    ['Go to Declaration', 'Mod+Click'], ['Show Usages', 'Ctrl+G']];
+  const EMPTY_KEYS = [['Search and do anything', 'Mod+K', 'Double Shift'], ['Go to file', 'Ctrl+P'], ['Go to symbol', 'Mod+Shift+N'], ['Recent files', 'Ctrl+E'], ['Run a command', 'Mod+Shift+P'],
+    ['Go to declaration', 'Mod+Click'], ['Show usages', 'Ctrl+G']];
   const EMPTY_HTML = '<div class="eg-empty-inner">' + EMPTY_KEYS
     .map(([a, ...keys]) => `<div><span>${a}</span><span>${keys.map(k => `<kbd>${wbutil.keyLabel(k, EMPTY_MAC)}</kbd>`).join(' / ')}</span></div>`).join('') + '</div>';
   const DIFF_ICON = '<svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><rect x="9" y="2.5" width="5.5" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><path d="M3 6h2.5M10.5 6h2.5M10.5 8.5h2.5M3 11h2.5" stroke="currentColor" stroke-width="1.1"/></svg>';
@@ -1531,7 +1531,7 @@
   if (Array.isArray(CB.chords)) CB.chords.push({ match: closeKey, run: () => { closeActive(); } }, { match: reopenKey, run: () => { reopenClosed(); } });
 
   // Editor actions: in every group's F1 palette, with their keys while an editor's text has focus,
-  // not its find or rename box, the Go to Line box or the palette, which keep their keys.
+  // not its find or rename box, the Go to line box or the palette, which keep their keys.
   function registerActions() {
     const K = monaco.KeyMod, C = monaco.KeyCode;
     const act = (id, label, run, keybindings) => CB.editor.addAction({ id, label, keybindings, keybindingContext: 'editorTextFocus',
@@ -1542,11 +1542,11 @@
     act('cb.splitDown', 'Split down', g => split(g.id, 'down'), [K.WinCtrl | K.Shift | C.Backslash]);
     act('cb.splitMoveRight', 'Split and move right', g => split(g.id, 'right', { move: true }));
     act('cb.splitMoveDown', 'Split and move down', g => split(g.id, 'down', { move: true }));
-    act('cb.moveToOppositeGroup', 'Move Tab to Opposite Group', g => (g.active ? moveTabTo(g, g.active, opposite(g)) : undefined));
+    act('cb.moveToOppositeGroup', 'Move tab to opposite group', g => (g.active ? moveTabTo(g, g.active, opposite(g)) : undefined));
     act('cb.unsplit', 'Unsplit', g => unsplit(g));
-    act('cb.nextGroup', 'Next Editor Group', () => focus('next'), [K.WinCtrl | K.Alt | C.Period]);
-    act('cb.prevGroup', 'Previous Editor Group', () => focus('prev'), [K.WinCtrl | K.Alt | C.Comma]);
-    act('cb.pinTab', 'Pin or Unpin Tab', g => (g.active ? pin(g.active) : undefined));
+    act('cb.nextGroup', 'Next editor group', () => focus('next'), [K.WinCtrl | K.Alt | C.Period]);
+    act('cb.prevGroup', 'Previous editor group', () => focus('prev'), [K.WinCtrl | K.Alt | C.Comma]);
+    act('cb.pinTab', 'Pin or unpin tab', g => (g.active ? pin(g.active) : undefined));
   }
 
   function init() {
