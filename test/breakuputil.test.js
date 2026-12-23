@@ -266,3 +266,47 @@ test('read again: lines of a change kept stay put; a change that can no longer b
   assert.deepStrictEqual(got.added, [L('h2', 5)]);
   assert.ok(got.plan.left.includes(B('h3')) && !got.plan.left.some(x => x.startsWith(B('h3:'))), 'h3 whole, where its first line was');
 });
+
+test('what is left after a making: free lines only, a file made in part never whole, the request says after', () => {
+  const hk = (id, n, add, del, more = {}) => ({ id, n, old: [1, del], new: [1, add], add, del, ...more });
+  const LEFT = { ...CHANGES, next: 'G5', after: { job: 'j7', mode: 'stacked', made: [{ id: 'G4', title: 'Cache' }], next: 'G5' },
+    files: [
+      { ...file('api/a.go', 'A', 10), hunks: [hk('ha', 1, 10, 0, { lines: 10, free: [[4, 6], [9, 10]] })], made: ['G4'] },
+      { ...file('api/b.go', 'M', 3, 2), hunks: [hk('hb2', 2, 3, 2)], made: ['G4'] },
+      file('web/y.js', 'M', 1, 1),
+    ] };
+  const plan = u.fresh(LEFT);
+  assert.deepStrictEqual(plan.left, ['api/a.go#ha:4', 'api/a.go#ha:5', 'api/a.go#ha:6', 'api/a.go#ha:9', 'api/a.go#ha:10', 'api/b.go#hb2', 'web/y.js'],
+    'only the free lines are units; one change left of a file made in part is a unit of its own');
+  assert.deepStrictEqual(u.unitsOfRef(LEFT, 'api/a.go', 'ha'), ['api/a.go#ha:4', 'api/a.go#ha:5', 'api/a.go#ha:6', 'api/a.go#ha:9', 'api/a.go#ha:10']);
+  assert.deepStrictEqual(u.unitsOfRef(LEFT, 'api/a.go', 'ha:1-5'), ['api/a.go#ha:4', 'api/a.go#ha:5']);
+  assert.deepStrictEqual(u.partsOf(LEFT, plan, 'api/a.go', 'ha').map(p => [p.from, p.to, p.letter]), [[4, 6, 'a'], [9, 10, 'b']], 'made lines part no run');
+  const all = u.addPiece(LEFT, plan, 'Rest', plan.left);
+  assert.deepStrictEqual(u.body(LEFT.ws, 'stacked', all, LEFT), { ws: LEFT.ws, mode: 'stacked', after: 'j7',
+    pieces: [{ title: 'Rest', files: ['web/y.js'], hunks: { 'api/a.go': ['ha:4-6', 'ha:9-10'], 'api/b.go': ['hb2'] } }] }, 'a file made in part goes by its changes, never whole');
+  assert.strictEqual(u.body(CHANGES.ws, 'stacked', u.fresh(CHANGES), CHANGES).after, undefined, 'the whole workspace says no after');
+  assert.deepStrictEqual(u.madeOf(LEFT.files[0]), ['G4']);
+  const fromIt = u.fromProposal(LEFT, { pieces: [{ title: 'All of a', files: ['api/a.go'] }, { title: 'Lines', hunks: { 'api/a.go': ['ha:1-10'] } }] });
+  assert.deepStrictEqual(fromIt.pieces.map(p => p.files), [['api/a.go#ha:4', 'api/a.go#ha:5', 'api/a.go#ha:6', 'api/a.go#ha:9', 'api/a.go#ha:10']], 'a proposal takes only free lines');
+});
+
+test('what is left keeps the files\' order: a file whose first lines are made still comes before the next file', () => {
+  const hk = (id, add, more = {}) => ({ id, n: 1, old: [0, 0], new: [1, add], add, del: 0, ...more });
+  const LEFT = { ...CHANGES, after: { job: 'j7', mode: 'stacked', made: [{ id: 'G1', title: 'Start' }], next: 'G2' },
+    files: [{ ...file('api/c.go', 'A', 10), hunks: [hk('hc', 10, { lines: 10, free: [[8, 10]] })], made: ['G1'] }, file('api/d.go', 'A', 4)] };
+  const plan = u.fromProposal(LEFT, { pieces: [{ title: 'All', files: ['api/d.go'], hunks: { 'api/c.go': ['hc'] } }] });
+  assert.deepStrictEqual(plan.pieces[0].files, ['api/c.go#hc:8', 'api/c.go#hc:9', 'api/c.go#hc:10', 'api/d.go']);
+  assert.deepStrictEqual(u.rows(LEFT, plan.pieces[0].files).map(r => r.path), ['api/c.go', 'api/d.go']);
+});
+
+test('what is left stacks on the groups made: a repo a made group holds starts on it, the others on their base', () => {
+  const LEFT = { ...CHANGES, groups: ['G1', 'G2'], next: 'G3', after: { job: 'j7', mode: 'stacked', made: [{ id: 'G1', title: 'Start', repos: ['api', 'web'] }, { id: 'G2', title: 'More', repos: ['api'] }], next: 'G3' },
+    repos: [{ repo: 'api', base: 'origin/main' }, { repo: 'web', base: 'origin/main' }, { repo: 'docs', base: 'origin/main' }],
+    files: [file('api/a.go'), file('web/y.js'), file('docs/d.md')] };
+  const plan = u.addPiece(LEFT, u.addPiece(LEFT, u.fresh(LEFT), 'One', ['api/a.go', 'docs/d.md']), 'Two', ['web/y.js']);
+  const at = mode => u.preview(LEFT, plan, mode).map(p => [p.id, p.repos.map(r => `${r.repo} ← ${r.base}`)]);
+  assert.deepStrictEqual(at(u.STACKED), [['G3', ['api ← G2', 'docs ← origin/main']], ['G4', ['web ← G1']]]);
+  assert.deepStrictEqual(at(u.SEPARATE), [['G3', ['api ← origin/main', 'docs ← origin/main']], ['G4', ['web ← origin/main']]], 'separate starts every group on its base');
+  const bare = { ...LEFT, after: { ...LEFT.after, made: [{ id: 'G1', title: 'Start' }] } };
+  assert.deepStrictEqual(u.preview(bare, plan, u.STACKED)[0].repos.map(r => r.base), ['origin/main', 'origin/main'], 'made groups without their repos change nothing');
+});

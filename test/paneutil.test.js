@@ -94,7 +94,7 @@ test('tabs, the toolbar and its chips folding into one Filter menu', () => {
 test('the one row: one line that opens in place', () => {
   const shut = u.row({ id: 'R-02', st: 'fail', label: 'R-02', text: 'The file holds <the> invoices', ev: 'fail', evTone: 'fail', detail: '<p>why</p>' });
   assert.match(shut, /^<div class="pa-row" data-st="fail" data-id="R-02"><button class="tp-cr" data-pa="row" aria-expanded="false">/);
-  assert.match(shut, /<span class="tp-id">R-02<\/span><span class="tp-tx">The file holds &lt;the&gt; invoices<\/span><span class="tp-ev" data-st="fail">fail<\/span><\/button><\/div>$/);
+  assert.match(shut, /<span class="tp-id">R-02<\/span><span class="tp-tx wclip">The file holds &lt;the&gt; invoices<\/span><span class="tp-ev" data-st="fail">fail<\/span><\/button><\/div>$/);
   const open = u.row({ id: 'R-02', st: 'fail', text: 'x', open: true, detail: '<p>why</p>', data: { kind: 'crit' } });
   assert.match(open, /data-id="R-02" data-kind="crit" data-open>/);
   assert.match(open, /aria-expanded="true"/);
@@ -414,7 +414,7 @@ test('tagChip: the category bold, the rest apart, the whole tag its tooltip; row
   const chip = u.tagChip('Blocking · support (also architect)');
   assert.deepStrictEqual([chip.includes('<b>Blocking</b>'), chip.includes('<span class="r"> · support (also architect)</span>'), chip.includes('title="Blocking · support (also architect)"'), u.tagChip(''), u.tagChip('Blocking')],
     [true, true, true, '', '<span class="pa-tag" data-k="fail" title="Blocking" role="img" aria-label="Blocking"><i class="pa-tag-dot"></i><b>Blocking</b></span>']);
-  for (const html of [u.commentRow({ text: 'The words', tag: 'Blocking · rules' }), u.row({ text: 'The words', tag: 'Blocking · rules' })]) assert.match(html, /<span class="tp-tx">The words<\/span><span class="pa-tag" data-k="fail" title="Blocking · rules" role="img" aria-label="Blocking · rules">/);
+  for (const html of [u.commentRow({ text: 'The words', tag: 'Blocking · rules' }), u.row({ text: 'The words', tag: 'Blocking · rules' })]) assert.match(html, /<span class="tp-tx(?: wclip)?">The words<\/span><span class="pa-tag" data-k="fail" title="Blocking · rules" role="img" aria-label="Blocking · rules">/);
   assert.ok(!u.row({ text: 'x' }).includes('pa-tag'));
   // the dot's colour is the category's kind, by its first word: red for a blocker, grey for every
   // other kind (never yellow, which waits: Z6-19); any other is plain

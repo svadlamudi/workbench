@@ -376,15 +376,43 @@
       while (fit < 3 && cut()) { fit += 1; row.dataset.fit = String(fit); if (fit === 1) words(true); }
       tabs.forEach((t, i) => { if (fit && spans.length) t.setAttribute('aria-label', names[i]); else t.removeAttribute('aria-label'); });
     }
-    // a pane head's key with a compact form (paneutil.head keyShort) takes it rather than be cut, its
-    // whole words kept as its tooltip
-    for (const k of host.querySelectorAll('.tp-head .pa-keyt[data-s]')) {
-      if (!k.getClientRects().length) continue;
+    for (const h of host.querySelectorAll('.tp-head')) fitHead(h);
+  }
+  // fitHead keeps every word of a pane head whole (K3: a phone's pane cut its key, chip and state word):
+  // short of room it gives way a step at a time until nothing in it is cut: 1 the key's compact form
+  // (paneutil.head keyShort, its whole words its tooltip), 2 the chip, 3 the age, 4 the state's word,
+  // its mark kept. What gave way is said in the head's tooltip, the state's word in its mark's.
+  function fitHead(h) {
+    if (!h.getClientRects().length) return;
+    const k = h.querySelector('.pa-keyt'), box = k && k.closest('.tp-key');
+    const chip = h.querySelector(':scope > .tp-chip'), st = h.querySelector(':scope > .tp-status'), age = h.querySelector(':scope > .pa-age');
+    if (k && k.dataset.s) {
       if (k.dataset.l == null) k.dataset.l = k.textContent;
       if (k.textContent !== k.dataset.l) k.textContent = k.dataset.l;
       k.removeAttribute('title');
-      if (k.scrollWidth > k.clientWidth + 1) { k.textContent = k.dataset.s; k.title = k.dataset.l; }
     }
+    for (const e of [chip, age]) if (e) delete e.dataset.gone;
+    if (st && st.dataset.bare != null) { delete st.dataset.bare; st.title = st.dataset.tipWas; delete st.dataset.tipWas; if (!st.title) st.removeAttribute('title'); }
+    if (h.dataset.tipWas != null) { h.title = h.dataset.tipWas; delete h.dataset.tipWas; if (!h.title) h.removeAttribute('title'); }
+    // cut: e's contents pass its content box by any part of a pixel, measured as laid out (the browser
+    // draws its ellipsis for a fraction a rounded scrollWidth misses: the PRs head's "3 pull reque…")
+    const cut = e => {
+      if (!e || !e.getClientRects().length) return false;
+      const b = e.getBoundingClientRect(), st = getComputedStyle(e), words = document.createRange();
+      words.selectNodeContents(e);
+      return words.getBoundingClientRect().right > b.right - parseFloat(st.borderRightWidth) - parseFloat(st.paddingRight) + 0.01;
+    };
+    const short = () => [k, box, chip, st].some(cut);
+    if (!short()) return;
+    const gone = [];
+    const steps = [
+      () => { if (!k || !k.dataset.s) return false; k.textContent = k.dataset.s; k.title = k.dataset.l; return true; },
+      () => { if (!chip) return false; chip.dataset.gone = ''; gone.push(chip.textContent); return true; },
+      () => { if (!age) return false; age.dataset.gone = ''; gone.push(age.title || age.textContent); return true; },
+      () => { if (!st) return false; st.dataset.tipWas = st.title || ''; st.dataset.bare = ''; st.title = st.textContent; return true; },
+    ];
+    for (const step of steps) if (step() && !short()) break;
+    if (gone.length) { h.dataset.tipWas = h.title || ''; h.title = gone.join(' · '); }
   }
   // counts eases the counts of host's tabs and section heads (MO-panes-1): a pane draws them anew,
   // so each is known by its place (the tab's id, the head's label) and, where its number changed, it
@@ -532,18 +560,32 @@
     run();
   }
   const tagsSettled = () => { for (const h of TAG_HOSTS) h.settle(); return Promise.resolve(); };
+  // FITS counts the fits tabsFit ran (CB.pane.fits()): a test's measure that a pane's body costs none
+  let FITS = 0;
   function tabsFit(host) {
     if (!host) return;
     counts(host);
-    let mo = null, keys = null;
-    // the words fitTabs puts back are its own changes, not a new drawing to read again; a head's key is
-    // watched itself, as what squeezes it (the head's state word, its age) leaves the pane's width as it was
-    const run = () => { if (host.isConnected) fitTabs(host); if (mo) mo.takeRecords(); if (keys) for (const k of host.querySelectorAll('.tp-head .pa-keyt[data-s]')) keys.observe(k); };
-    const read = framed(run);
-    if (typeof ResizeObserver === 'function') keys = new ResizeObserver(read);
-    if (typeof MutationObserver === 'function') { mo = new MutationObserver(read); mo.observe(host, { childList: true, subtree: true }); }
-    if (typeof ResizeObserver === 'function') new ResizeObserver(read).observe(host);
-    addEventListener('resize', read);
+    // a drawing is fitted before it is painted, never a frame later (pkflash): a MutationObserver's
+    // callback runs as a microtask of whatever drew it (a task, a frame's callback), the
+    // ResizeObserver's after the frame's layout, before its paint; fitTabs changes nothing of host's
+    // own box, so the observer's delivery ends there. Only the heads and rows of tabs are read again: a
+    // drawing that adds one or changes what is in one (shape), or its words changed in place, an age or
+    // a state word (words: on the heads and rows themselves). The pane's body, its rows' clocks and
+    // words, never costs a fit. The words fitTabs puts back are its own changes, not a drawing to read.
+    const HEADS = '.tp-head, .tp-tabs';
+    let shape = null, words = null;
+    const watch = () => { if (!words) return; words.disconnect(); for (const e of host.querySelectorAll(HEADS)) words.observe(e, { characterData: true, subtree: true }); };
+    const run = () => { if (host.isConnected) { FITS += 1; fitTabs(host); } if (shape) shape.takeRecords(); if (words) words.takeRecords(); watch(); };
+    const holds = n => n.nodeType === 1 && (n.matches(HEADS) || !!n.querySelector(HEADS));
+    const drawn = rs => rs.some(r => !!r.target.closest(HEADS) || [...r.addedNodes].some(holds));
+    if (typeof MutationObserver === 'function') {
+      shape = new MutationObserver(rs => { if (drawn(rs)) run(); });
+      shape.observe(host, { childList: true, subtree: true });
+      words = new MutationObserver(run);
+    }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(run).observe(host);
+    addEventListener('resize', run);
+    if (document.fonts) document.fonts.addEventListener('loadingdone', run);
     run();
   }
 
@@ -630,5 +672,5 @@
     waits.delete(key);
   }
 
-  window.CB.pane = { rows, bar, stack, drill, busy, scale, summary, summaryOf, reveal, words, tabsFit, fitTabs, tagsFit, fitTags, tagsSettled, counts, redraw, waiting, answered, util: U };
+  window.CB.pane = { rows, bar, stack, drill, busy, scale, summary, summaryOf, reveal, words, tabsFit, fitTabs, fits: () => FITS, tagsFit, fitTags, tagsSettled, counts, redraw, waiting, answered, util: U };
 })();

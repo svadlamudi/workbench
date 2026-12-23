@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -75,6 +76,10 @@ func main() {
 	goroot, modcache := goEnv()
 	activity.File = filepath.Join(configpkg.DataDir(), "activity.json")
 	s := &serverpkg.Server{Cfg: cfg, Projects: map[string]*serverpkg.Project{}, ReadRoots: []string{goroot, modcache}}
+	info, _ := debug.ReadBuildInfo()
+	if s.Build, err = serverpkg.BuildID(web.FS, info); err != nil {
+		slog.Warn("cannot tell this build: open pages will not reload after a deploy", "error", err)
+	}
 	for _, p := range cfg.Projects {
 		s.Projects[p.ID] = serverpkg.NewProject(p, s)
 	}

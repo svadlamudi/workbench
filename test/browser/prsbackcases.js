@@ -87,6 +87,7 @@
       CB.prs.refresh();
       await until(() => qa('.pp-pr[data-state="draft"]', pp()).length === 2, 8000, 'both PRs read as drafts');
       check('Z6-23: each draft says Draft once, beside its number; CI keeps the right edge', prRows(), [['api#41', [['Draft', false]], ''], ['web#58', [['Draft', false]], 'CI running']]);
+      if (!window.WIDE) await HEADFRAMES.run(check, pp(), 'PRs');
       await shot('3b-prs-draft-once', '#rpanel');
       PRSB.status[API] = { ...PRSB.status[API], draft: false };
       PRSB.status[WEB] = { ...PRSB.status[WEB], draft: false, checks: 'green' };

@@ -391,6 +391,58 @@
         }
         await layout(1218);
       }
+      { // M8: a resize shows the new tier in its first frame. The tiers' styles are container queries, right
+        // before home.js hears of the size (its data-w still the old tier), and what a tier draws apart (the
+        // fleet's lanes, the reader's columns) is drawn in the ResizeObserver, after that frame's layout and
+        // before its paint. tier() reads a style of each tier's: Needs you across the grid (narrow), the
+        // larger type (wide), and a row's verb column (64px narrow, 56px mid, 92px wide, 72px beside the reader).
+        const r = home('.hm'), loops = [];
+        const size = w => { document.body.style.width = w + 'px'; $1('#tabview').style.width = w + 'px'; r.style.width = w + 'px'; };
+        const tier = () => [getComputedStyle(home('.hm-needs')).gridColumnEnd === '-1' ? 'across' : 'beside',
+          getComputedStyle(home('.hm-grid')).fontSize === getComputedStyle(r).fontSize ? 'type' : 'larger type', getComputedStyle(home('.hm-row')).gridTemplateColumns.split(' ')[4]].join(', ');
+        const NARROW = 'across, type, 64px', MID = 'beside, type, 56px', WIDE = 'beside, larger type, 92px';
+        const painted = () => new Promise(res => requestAnimationFrame(() => setTimeout(res, 0)));
+        const loopSeen = e => { if (/ResizeObserver/.test(e.message || '')) loops.push(e.message); };
+        addEventListener('error', loopSeen);
+        const styled = [1900, 1378, 1218].map(w => { size(w); return [w, r.dataset.w, tier()]; });
+        check('M8: a resize styles the new tier at once, before home.js hears of it', styled, [[1900, 'narrow', WIDE], [1378, 'narrow', MID], [1218, 'narrow', NARROW]]);
+        size(1900);
+        await painted();
+        const lanes = [r.dataset.w, !!home('.hm-lanes'), !!home('.hm-lines')];
+        size(2498);
+        await painted();
+        const reader = [r.hasAttribute('data-reader'), !!home('.hm-col > .hm-ladder'), home('.hm-reader').hidden];
+        check('M8: the first frame at a new tier draws that tier: the fleet\'s lanes at 1900, the reader\'s columns at 2498, and no ResizeObserver loop',
+          [lanes, reader, loops], [['wide', true, false], [true, true, false], []]);
+        // the tier home.js draws and the tier the styles show begin at the same pixel of Home's width
+        const edges = [];
+        for (const w of [1299, 1300, 1799, 1800, 2199, 2200]) { size(w); await painted(); edges.push([w, r.dataset.w, tier(), r.hasAttribute('data-reader')]); }
+        removeEventListener('error', loopSeen);
+        check('M8: at each edge between tiers home.js and the styles agree', edges,
+          [[1299, 'narrow', NARROW, false], [1300, 'mid', MID, false], [1799, 'mid', MID, false], [1800, 'wide', WIDE, false], [2199, 'wide', WIDE, false], [2200, 'wide', 'beside, larger type, 72px', true]]);
+        await layout(1218);
+      }
+      { // K4: at a 380 window (Home 304px, 268 inside) the facts beside the strip (+ main, the environments,
+        // GitHub read …) ran 28px past Home's edge, "GitHub read 2m ag" cut by the window. They wrap: each
+        // fact whole on a line, one wider than Home at its words, none past the edge; wide they keep one line.
+        const facts = () => {
+          const meta = home('.hm-meta'), right = home('.hm').getBoundingClientRect().right - parseFloat(getComputedStyle(home('.hm')).paddingRight);
+          const items = [...meta.children].filter(c => c.getClientRects().length);
+          return [meta.getBoundingClientRect().right <= right + 0.5, items.filter(c => c.getBoundingClientRect().right > right + 0.5 || c.scrollWidth > c.clientWidth + 1).map(c => c.textContent.trim()),
+            new Set(items.map(c => Math.round(c.getBoundingClientRect().top))).size];
+        };
+        await layout(304);
+        const narrow = facts();
+        const env = home('.hm-env span'), envWas = env.textContent;
+        env.textContent = '3 environments · 1 in trouble · dev env held by ACME-14';
+        const lines = document.createRange();
+        lines.selectNodeContents(env);
+        const long = facts(), envLefts = [...lines.getClientRects()].map(r => Math.round(r.left));
+        env.textContent = envWas;
+        await layout(1218);
+        check('K4: at 380 the facts wrap inside Home, none cut; a fact wider than Home wraps at its words, its lines flush left; at 1280 they keep one line',
+          [narrow[0], narrow[1], narrow[2] > 1, long[0], long[1], envLefts.length > 1, new Set(envLefts).size, facts()[2]], [true, [], true, true, [], true, 1, 1]);
+      }
       { // Z5-21: at text size 16 the header facts drop below the stage strip rather than run under it, and no verb is cut
         CB.prefs.set('ui.textSize', 16);
         await until(() => getComputedStyle(document.documentElement).getPropertyValue('--k').trim() !== '1');
@@ -416,6 +468,8 @@
       check('1280: a 300-character ask is its question on at most two lines, the age on one, the name cut clean',
         [long.querySelector('.hm-text').textContent, long.getBoundingClientRect().height <= 64, long.querySelector('.hm-age').getBoundingClientRect().height <= 24, long.querySelector('.hm-text').scrollWidth <= long.querySelector('.hm-text').clientWidth + 1],
         ['Should the new index go in with this change or in its own?', true, true, true]);
+      check('W117b K5: a Home row\'s name and its sentence, too long for them, are cut where a word ends',
+        [await WORDCUT.fill(long.closest('.hm'), long.querySelector('.hm-text'), 'Remind customers of overdue invoices by email before the statement closes for the month '.repeat(6)), await WORDCUT.fill(long.closest('.hm'), long.querySelector('.hm-name'), 'Remind customers of overdue invoices by email before the statement closes for the month')], [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }]);
       CB.home.select('s-long');
       await until(() => !!home('.hm-detail .hm-full'));
       check('opened, it shows the whole text', text('.hm-detail .hm-full').length > 300, true);
@@ -566,8 +620,18 @@
       };
       const add = home('.hm-tasks .tk-add-in');
       add.value = 'Write the release notes';
+      // polish2 M5: with motion on, the task added eases in and the list's height eases with it
+      // (CB.motion.list); motion is off again before the rows are counted any further
+      CB.motion.reduced(false);
       add.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await until(() => taskRows().length === 2, 4000);
+      {
+        const props = el => (el ? el.getAnimations().map(a => Object.keys(a.effect.getKeyframes()[0]).filter(k => !['offset', 'easing', 'composite', 'computedOffset'].includes(k)).sort().join(' ')) : []);
+        const got = [props(home('.hm-tasks .tk-row[data-id="t9"]')).some(k => k.includes('opacity')), props(home('.hm-tasks .tk-rows')).some(k => k.includes('height'))];
+        document.getAnimations().forEach(a => { if (a.effect && a.effect.getTiming().iterations !== Infinity) a.finish(); });
+        CB.motion.reduced(null);
+        check('polish2 M5: a task added to Today\'s list eases in, the list\'s height easing with it', got, [true, true]);
+      }
       check('Add a task adds it at once; a deadline days away stays neutral', [listOps[0], add.value, taskRows()[1]], [['add', 'Write the release notes', undefined], '', ['t9', 'Write the release notes', 'due Mon Jan 5 2099', false]]);
       const worked = [], twWas = CB.taskWork;
       CB.taskWork = { open: (t, day) => worked.push([t.id, day]) };

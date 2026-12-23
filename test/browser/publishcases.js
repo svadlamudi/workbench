@@ -283,6 +283,17 @@
       check('the question becomes the approval: ✓ what went, Open PRs and Done; nothing moves by itself',
         [words(asked().querySelector('h2')), words(asked().querySelector('.jb-end .jb-t')), askBtns(), CB.panes.active('right')],
         ['Approve on GitHub · PROJ-12', 'Approved api#308, web#44', ['Open PRs', 'Done'], paneBefore]);
+      // brought back from the bell with the keyboard on a control of the page: it takes it, on Done
+      const postJob = asked().dataset.job;
+      asked().querySelector('.row-btns [data-act="done"]').click();
+      await until(() => !asked());
+      const away = [...document.querySelectorAll('button')].find(x => !x.closest('.modal') && x.getClientRects().length && !x.disabled);
+      away.focus();
+      const wasAway = document.activeElement === away;
+      CB.activity.open(postJob);
+      await until(() => !!asked() && asked().dataset.job === postJob);
+      check('the approval brought back from the bell, the keyboard elsewhere on the page: Done focused, beside Open PRs',
+        [wasAway, askBtns(), document.activeElement === asked().querySelector('.row-btns .ok')], [true, ['Open PRs', 'Done'], true]);
       asked().querySelector('.row-btns [data-act="open"]').click();
       await until(() => !asked() && CB.inventory.get(SPACE).reviewStage === 'approve' && !!q('.ap-page'), 30000);
       check('Open PRs: the header and the page follow the approval just posted, not the board\'s next read', [CB.inventory.get(SPACE).reviewStage, CB.panes.active('right'), words(q('.ap-page h2')), (primary() || {}).id || ''],

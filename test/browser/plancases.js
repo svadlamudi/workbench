@@ -137,6 +137,9 @@
       await until(() => shown('#rpPlan .pl-ccol .pa-row, #rpPlan [data-pl-tab="comments"] .tp-c').length > 0);
       check('one head: the plan\'s name without its ticket\'s key, with the menu caret, one grey chip, when it was edited', [$all('#rpPlan .tp-head').filter(el => el.offsetParent).length, text('#rpPlan .pl-head .pl-name'), !!$1('#rpPlan .pl-head button.tp-key[data-pl="pick"] .pa-ic'),
         text('#rpPlan .pl-head .tp-chip'), /^edited /.test(text('#rpPlan .pl-head .pa-age'))], [1, PLAN.replace(/^ACME-12-|\.md$/g, ''), true, 'v1', true]);
+      // the frames of a resize sweep, then the pane at 380 again: the page's layout puts its kept width back a while after
+      await HEADFRAMES.run(check, document.querySelector('#rpPlan'), 'Plan');
+      await width(380);
       check('no round strip, no refresh or outline button, no coloured count in the head', [!!$1('#rpPlan .dc-rv'), !!$1('#rpPlan [data-pl="outline"]'), !!$1('#rpPlan .pl-head .dc-chip'), !!$1('#rpPlan .pl-head .icon-btn')], [false, false, false, false]);
       const nOutline = $all('#rpPlan .pl-ocol .pl-o').length;
       check('narrow, the tabs are Document | Outline n | Comments n, the comments the plan\'s open ones', $all('#rpPlan .pl-tabs .tp-tab').map(b => b.textContent), ['Document', `Outline${nOutline}`, 'Comments3']);

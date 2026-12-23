@@ -155,8 +155,8 @@
 .ps-sec { font-size: var(--fs-2xs, 11px); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
 .ps-row2 { display: flex; gap: 6px; flex-wrap: wrap; }
 .ps-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ps-cchip.dim { color: var(--text-dim); background: var(--muted-bg); }
-.ps-cchip { height: var(--h-pill, 20px); padding: 0 8px; border-radius: 4px; background: var(--visited-bg); color: var(--done); font-size: var(--fs-2xs, 11px); font-weight: 600; display: inline-flex; align-items: center; }
+/* neutral even once every PR merged (W117 C6): the Merged pills are the done state's one green */
+.ps-cchip { height: var(--h-pill, 20px); padding: 0 8px; border-radius: 4px; background: var(--muted-bg); color: var(--text-dim); font-size: var(--fs-2xs, 11px); font-weight: 600; display: inline-flex; align-items: center; }
 /* The Merge tab (a ticket's space): the same pane at every tier, its table and cards in the pane's body. */
 .pp .pp-merge { display: flex; flex-direction: column; gap: 12px; padding: 12px; font-size: var(--fs-xs, 11.5px); color: var(--text); }
 /* the merge order: a number before each PR's title, joined by a rail down the list */

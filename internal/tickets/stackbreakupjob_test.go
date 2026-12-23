@@ -55,7 +55,7 @@ func faceOf(r activity.Record) jobFace {
 }
 
 // A proposal is a job (breakup.propose): about the workspace's key, on its Changes, saying it suggests
-// groups, with Stop, its result waiting to be looked at. Done, it says how many groups and keeps the
+// groups, Open its workspace, with Stop, its result waiting to be looked at. Done, it says how many groups and keeps the
 // pieces with what was asked, Open the dialog with them; failed, why, with Retry, which asks again
 // under the same record.
 func TestBreakupProposeJob(t *testing.T) {
@@ -64,7 +64,8 @@ func TestBreakupProposeJob(t *testing.T) {
 	ends := endsOf(e.Srv)
 	ask := map[string]any{"ws": e.space, "mode": "separate", "count": 3, "instructions": "cache first"}
 	code, r := e.started(t, "/api/stacks/breakup/propose", ask)
-	if want := (jobFace{Name: breakupProposeJob, Key: "ACME-12", Text: "Suggesting groups", Place: "changes " + e.space, Usually: 75000, Stop: true, Review: true}); code != http.StatusAccepted || faceOf(r) != want {
+	open, _ := json.Marshal(map[string]string{"path": e.space})
+	if want := (jobFace{Name: breakupProposeJob, Key: "ACME-12", Text: "Suggesting groups", Place: "changes " + e.space, Go: "Open workspace " + string(open), Usually: 75000, Stop: true, Review: true}); code != http.StatusAccepted || faceOf(r) != want {
 		t.Fatalf("started: %d %+v\nwant 202 %+v", code, faceOf(r), want)
 	}
 	done := e.events(t, r.ID)
@@ -91,10 +92,18 @@ func TestBreakupProposeJob(t *testing.T) {
 		t.Fatalf("failed: %+v", r)
 	}
 	a.Env = env
-	if rec := testkit.Call(t, e.Mux, "POST", "/api/activity/"+r.ID+"/retry", nil); rec.Code >= 300 {
+	rec := testkit.Call(t, e.Mux, "POST", "/api/activity/"+r.ID+"/retry", nil)
+	if rec.Code >= 300 {
 		t.Fatalf("retry: %d %s", rec.Code, rec.Body)
 	}
-	if again := ends.wait(t, r.ID); again.State != activity.StateDone || !strings.HasPrefix(again.Text, "Suggested ") || len(again.Job.Result) == 0 {
+	// the Retry is a run of its own: its time ("Suggested 2 groups in 3s") counts from the Retry, not
+	// from the try that failed
+	if at := testkit.Decode[struct {
+		Job activity.Record `json:"job"`
+	}](t, rec).Job.At; at < r.Ended {
+		t.Errorf("the retried proposal starts at %d, before the failed try ended at %d (it started at %d)", at, r.Ended, r.At)
+	}
+	if again := ends.wait(t, r.ID); again.State != activity.StateDone || !strings.HasPrefix(again.Text, "Suggested ") || len(again.Job.Result) == 0 || again.At < r.Ended {
 		t.Errorf("retried: %+v", again)
 	}
 }
@@ -183,6 +192,118 @@ func TestBreakupCreateStopsBetweenGroups(t *testing.T) {
 	}
 	if rec := testkit.Call(t, e.Mux, "POST", "/api/activity/"+r.ID+"/retry", nil); rec.Code != http.StatusConflict || testkit.Decode[breakupRefused](t, rec).Error != why {
 		t.Errorf("retry: %d %s, want 409 %q", rec.Code, rec.Body, why)
+	}
+}
+
+// A create that a making's claim refuses names that making's job (409 {error, job}), for its dialog to
+// follow: one that runs, and one still in its checks (its claim taken, its job not started), waited for
+// until the runner has it. A claim let go before its making started is claimed again; a making not
+// named in time leaves the job out.
+func TestBreakupCreateRefusedNamesTheMaking(t *testing.T) {
+	t.Parallel()
+	const claimed = "this workspace is being broken up already"
+	type answer struct {
+		Code     int
+		Error    string
+		Job      string
+		Answered bool // before the holder went on
+	}
+	cases := []struct {
+		name string
+		hold string // a running "making", held making G1; or its "claim" alone, as a making in its checks holds it
+		then string // what the claim's holder does once the create waits: "name" its job, "let go" of it, or "" nothing
+		wait time.Duration
+		want answer
+	}{
+		{name: "a making runs", hold: "making", wait: time.Minute, want: answer{Code: http.StatusConflict, Error: claimed, Job: "the making", Answered: true}},
+		{name: "a making in its checks, followed once it starts", hold: "claim", then: "name", wait: time.Minute, want: answer{Code: http.StatusConflict, Error: claimed, Job: "job-1"}},
+		{name: "a making its checks refused, the workspace claimed again", hold: "claim", then: "let go", wait: time.Minute, want: answer{Code: http.StatusAccepted, Job: "its own"}},
+		{name: "a making not named in time", hold: "claim", wait: time.Millisecond, want: answer{Code: http.StatusConflict, Error: claimed, Answered: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e := newBreakupEnv(t)
+			ends := endsOf(e.Srv)
+			b := breakupsOf(e.Srv)
+			waiting := make(chan struct{}, 1)
+			b.held.wait, b.held.waiting = c.wait, func() { waiting <- struct{}{} }
+			two := map[string]any{"ws": e.space, "mode": "stacked", "pieces": []any{piece("Cache", "api/cache.go"), piece("UI", "web/ui.js")}}
+			making, goOn := "", func() {}
+			switch c.hold {
+			case "making":
+				git, err := exec.LookPath("git")
+				if err != nil {
+					t.Fatal(err)
+				}
+				held, gate := filepath.Join(e.Root, "held"), filepath.Join(e.Root, "gate")
+				for _, f := range []string{held, gate} {
+					if err := syscall.Mkfifo(f, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				textx.WriteScript(t, filepath.Join(e.Bin, "git"), "#!/bin/sh\ncase \"$*\" in *'worktree add'*'/G1/api '*) echo > HELD; read x < GATE ;; esac\nexec GIT \"$@\"\n",
+					"HELD", held, "GATE", gate, "GIT", git)
+				_, r := e.started(t, "/api/stacks/breakup", two)
+				if _, err := os.ReadFile(held); err != nil {
+					t.Fatal(err)
+				}
+				making = r.ID
+				goOn = func() {
+					if err := os.WriteFile(gate, []byte("go\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					ends.wait(t, making)
+				}
+			case "claim":
+				release, started, ok := b.claim(e.space)
+				if !ok {
+					t.Fatal("the workspace is claimed already")
+				}
+				goOn = func() {
+					switch c.then {
+					case "name":
+						started("job-1")
+					case "let go":
+						release()
+					}
+				}
+				t.Cleanup(release)
+			}
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- testkit.Call(t, e.Mux, "POST", "/api/stacks/breakup", two) }()
+			var second *httptest.ResponseRecorder
+			select {
+			case second = <-done:
+			case <-waiting:
+				select {
+				case second = <-done:
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			answered := second != nil
+			goOn()
+			if second == nil {
+				second = <-done
+			}
+			got := answer{Code: second.Code, Answered: answered}
+			if second.Code == http.StatusAccepted {
+				got.Job = testkit.Decode[struct {
+					Job activity.Record `json:"job"`
+				}](t, second).Job.ID
+				ends.wait(t, got.Job)
+				got.Job = "its own"
+			} else {
+				no := testkit.Decode[breakupRefused](t, second)
+				got.Error, got.Job = no.Error, no.Job
+				if making != "" && got.Job == making {
+					got.Job = "the making"
+				}
+			}
+			if got != c.want {
+				t.Errorf("the second create: %+v, want %+v", got, c.want)
+			}
+		})
 	}
 }
 
@@ -316,12 +437,15 @@ func TestBreakupEventsOfAProposalEndedUntold(t *testing.T) {
 				}
 			}
 			ends.wait(t, r.ID)
-			// a reader between the record's end and Ended: the runner's record, no events made yet
-			gap := &breakups{s: e.Srv, walks: newBreakupWalks(breakupJobKeep), runner: activity.JobsOf(e.Srv)}
+			// the record has ended; its events as they are before Ended makes them
+			bw := breakupsOf(e.Srv).walks
+			bw.mu.Lock()
+			delete(bw.jobs, r.ID)
+			bw.mu.Unlock()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			rec := httptest.NewRecorder()
-			gap.handleEvents(rec, httptest.NewRequest("GET", "/api/stacks/breakup/events?job="+r.ID, nil).WithContext(ctx))
+			e.Mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/stacks/breakup/events?job="+r.ID, nil).WithContext(ctx))
 			got := fmt.Sprint(rec.Code, " ")
 			if rec.Code == http.StatusOK {
 				events := agentrun.ParseSSE(t, rec.Body.String())

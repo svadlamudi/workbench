@@ -247,7 +247,11 @@
     st.parts.sub.textContent = sub;
     const had = st.card.contains(document.activeElement) && document.activeElement.closest('.tk-row');
     const at = had ? had.dataset.id : '';
-    st.parts.rows.innerHTML = rows + empty;
+    // a task that comes in eases in, one that goes leaves where it stood, the rest slide to their
+    // places and the list's height eases with them (CB.motion.list); the list's first paint just draws
+    const draw = () => { st.parts.rows.innerHTML = rows + empty; };
+    if (CB.motion) CB.motion.list(st.parts.rows, draw, r => r.dataset.id || '', { box: st.parts.rows });
+    else draw();
     st.parts.more.textContent = open.length > SHOW ? `+${open.length - SHOW} more` : '';
     st.parts.add.disabled = !canEdit();
     if (at) focusRow(at);

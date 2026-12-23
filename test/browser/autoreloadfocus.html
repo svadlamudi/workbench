@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: the focus put back after a reload for a deploy, in a browser</title>
+<!-- The browser test of where the focus goes after a page reloads itself for a deploy (run.mjs runs
+     it in headless Chrome): web/index.html as the app ships it, on overviewstub.js's server, each /api
+     answer telling the build BUILD (X-WB-Build). ACME-14 has a shell, acme-14-sh, its socket never
+     opening (a stand-in); the cases attach a stand-in of its xterm (.xterm and its helper textarea)
+     in its terminal view, late on every load, as a real one attaches once its socket opens.
+     overviewstub.js clears localStorage as it starts: a reload keeps what the page left there.
+     autoreloadfocuscases.js keeps each load's findings in sessionStorage and writes them all as JSON
+     into #out on the last. -->
+<base href="../../web/">
+<script>
+window.AR_LOAD = JSON.parse(sessionStorage.getItem('ar.load') || '0');
+sessionStorage.setItem('ar.load', JSON.stringify(AR_LOAD + 1));
+window.AR_KEPT = AR_LOAD ? Object.entries(localStorage) : null;
+window.BUILD = JSON.parse(sessionStorage.getItem('ar.build') || '"b1"');
+</script>
+<script src="../test/browser/overviewstub.js"></script>
+<script>
+if (AR_KEPT) { localStorage.clear(); for (const [k, v] of AR_KEPT) localStorage.setItem(k, v); }
+(() => {
+  const stub = window.fetch;
+  // the Agent tab's chats: none yet, its composer open to a question; ACME-14's terminal sessions: a shell
+  const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const OWN = { '/api/agent/sessions': () => [], '/api/sessions': () => [{ name: 'acme-14-sh', kind: 'shell', workspace: OV.P.a14, created: 1761000000, title: '' }] };
+  window.fetch = async (url, opts = {}) => {
+    const path = new URL(String(url), 'http://workbench.test').pathname, get = String(opts.method || 'GET').toUpperCase() === 'GET';
+    const res = get && OWN[path] ? json(OWN[path]()) : await stub(url, opts);
+    const headers = new Headers(res.headers);
+    headers.set('X-WB-Build', BUILD);
+    return new Response(res.body, { status: res.status, headers });
+  };
+  window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+  WebSocket.OPEN = 1;
+})();
+</script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/autoreloadfocuscases.js"></script>
+</body></html>

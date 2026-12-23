@@ -30,6 +30,10 @@
     return h ? [words(h.querySelector('.tp-key')), words(h.querySelector('.tp-chip')), words(h.querySelector('.tp-status')), (h.querySelector('.tp-status') || { dataset: {} }).dataset.tone || '']
       : t ? [words(t.querySelector('.en-tn')), '', tabWord(t), t.querySelector('.pa-g').dataset.st] : null; };
   const nameOf = () => (headOf() || [''])[0];
+  // read waits for the read a refresh asked to land, then for cond: the pane draws from what it had
+  // while it reads (netsched sends a read made after a quiet spell as background, a frame or more
+  // later), so a refresh's outcome is the pane once it is no longer busy
+  const read = (cond, ms) => until(() => { const r = q('#rpEnv > .pa'); return !!r && r.dataset.busy == null && cond(); }, ms);
   const goes = () => words(q('#rpEnv .tp-head .pa-age') || q('#rpEnv .en-st'));
   const rows = kind => qa(`#rpEnv .en-row[data-row="${kind}"]`);
   const rowOf = el => [words(el.querySelector('.k')), words(el.querySelector('.v'))];
@@ -62,7 +66,7 @@
         ENVS.set[0].commands[0].label = 'Extend a week from today';
         ENVS.set.find(e => e.name === 'local').status = 'ran its build and is serving';
         CB.env.refresh();
-        await until(() => /long-environment-name/.test(words(q('#rpEnv'))));
+        await read(() => /long-environment-name/.test(words(q('#rpEnv'))));
         check('a tab says its state whole and how long its env has left', [tabs().map(t => t.dataset.word.replace(/\d+h left/, 'Nh left')), (CB.env.tab('local'), await sleep(300), words(q('#rpEnv .en-st'))), q('#rpEnv .en-st span').scrollWidth <= q('#rpEnv .en-st').clientWidth + 1], [['ready · 1d left', 'holds the lock · Nh left', 'ran its build and is serving'], 'ran its build and is serving', true]);
         for (const name of ['sandbox', 'dev', 'local']) { CB.env.tab(name); await sleep(300); check(wide.label(`Env, ${name}`), wide.cut(q('#rpEnv')), []); }
         CB.env.tab('sandbox');
@@ -95,7 +99,7 @@
       // out of reach with the logins already read: one block says so, the logins stay
       ENVS.down = true;
       CB.env.refresh();
-      await until(() => !!q('#rpEnv .pa-down'));
+      await read(() => !!q('#rpEnv .pa-down'));
       await sleep(50);
       check('with Workbench out of reach the pane says so once, and keeps the logins it read', [qa('#rpEnv .pa-down').length, qa('#rpEnv .pa-err').length, rows('login').length, !!q('#rpEnv .pa-down [data-pa="refresh"]')], [1, 1, 2, true]);
       ENVS.down = false;
@@ -195,7 +199,7 @@
         const cmd = ENVS.set[0].commands[0], was = cmd.label;
         cmd.label = 'Extend a week from today';
         CB.env.refresh();
-        await until(() => rows('cmd').some(r => words(r.querySelector('.k')) === 'Extend a week from today'), 3000);
+        await read(() => rows('cmd').some(r => words(r.querySelector('.k')) === 'Extend a week from today'), 3000);
         // a refresh right after the click (before its toggle event) keeps the fold as it was left
         check('a fold opened just before a refresh comes back open, and is kept', [fold('Commands').open, JSON.parse(localStorage.getItem('cb.env.pane.open'))], [true, ['Details', 'Commands']]);
         await sleep(100);
@@ -203,7 +207,7 @@
         check('a fold opened by hand shows its labels whole, the label column at most 200', [fold('Commands').open, ks.length > 0, ks.filter(k => k.scrollWidth > k.clientWidth).map(words), kw <= 200], [true, true, [], true]);
         cmd.label = was;
         CB.env.refresh();
-        await until(() => rows('cmd').some(r => words(r.querySelector('.k')) === was), 3000);
+        await read(() => rows('cmd').some(r => words(r.querySelector('.k')) === was), 3000);
         check('and after a second refresh', fold('Commands').open, true);
       }
 
@@ -308,7 +312,7 @@
       const was = ENVS.set;
       ENVS.set = [{ name: 'sandbox', kind: 'sandbox', title: 'Sandbox e2', status: 'creating', url: 'https://e2-web.example.test', author: 'ticket', created: was[0].created, updated: was[0].updated }];
       CB.env.refresh();
-      await until(() => nameOf() === 'Sandbox e2');
+      await read(() => nameOf() === 'Sandbox e2');
       const steps = () => qa('#rpEnv .en-steps .pa-row');
       check('an env being made: its tab says so, and the bar has a part per step (the count is the bar\'s, not said again)', [headOf(), qa('#rpEnv .pa-meta .tp-segi').map(i => i.dataset.st)], [['Sandbox e2', '', 'creating', 'run'], ['ok', 'ok', 'run', 'open']]);
       check('its steps are rows, the one at work picked and saying so', steps().map(r => [r.dataset.st, words(r.querySelector('.tp-tx')), words(r.querySelector('.tp-ev')), r.classList.contains('sel')]),
@@ -319,12 +323,12 @@
       check('being made at 520: nothing off the pane', spill(), []);
       ENVS.set = [{ ...ENVS.set[0], status: 'deploy failed' }];
       CB.env.refresh();
-      await until(() => !!q('#rpEnv .pa-err'));
+      await read(() => !!q('#rpEnv .pa-err'));
       check('one in trouble: the red glyph and word on its tab, and the error line with grey actions', [headOf(), words(q('#rpEnv .pa-err b')), qa('#rpEnv .pa-err .tp-btn').map(words), steps().length],
         [['Sandbox e2', '', 'deploy failed', 'fail'], 'Sandbox e2: deploy failed', ['Read again', 'Remove'], 0]);
       ENVS.set = was;
       CB.env.refresh();
-      await until(() => nameOf() === 'Sandbox e1');
+      await read(() => nameOf() === 'Sandbox e1');
 
       // Remove, from the slot head's menu
       CB.env.tab('local');
@@ -349,8 +353,52 @@
       CB.dash.data = () => ({ tickets: [] });
       ENVS.set = [setAll[0]];
       CB.env.refresh();
-      await until(() => !!q('#rpEnv .tp-head') && tabs().length === 0);
+      await read(() => !!q('#rpEnv .tp-head') && tabs().length === 0);
       check('one env: the head names it once, with no tabs and no chip repeating its title', [tabs().length, headOf().slice(0, 3), qa('#rpEnv .tp-head .tp-chip').length], [0, ['Sandbox e1', '', 'Ready'], 0]);
+      {
+        // the head keeps its words whole at any width (pane.js fitHead): an env with a chip (its kind is
+        // not in its title) and a long state, the pane from 240 to 420px in 0.7px steps, each fitted as
+        // tabsFit fits it; no part's words past its box by any fraction of a pixel, the head inside the pane
+        ENVS.set = [{ ...setAll[0], title: 'Staging copy e1', status: 'ran its build and is serving' }];
+        CB.env.refresh();
+        await read(() => nameOf() === 'Staging copy e1');
+        check('one env with a chip and a long state: its head says them all where it has room', headOf().slice(0, 3), ['Staging copy e1', 'sandbox', 'Ran its build and is serving']);
+        await HEADFRAMES.run(check, q('#rpEnv'), 'Env, one env with a chip and a long state');
+        const host = q('#rpEnv'), frame = () => new Promise(r => requestAnimationFrame(() => r())), tierWas = q('#rpEnv .en').dataset.tier;
+        const cutParts = () => {
+          const h = q('#rpEnv .tp-head'), pr = host.getBoundingClientRect();
+          return [...h.querySelectorAll('.pa-keyt, .tp-key, .tp-chip, .tp-status')].filter(e => {
+            if (!e.getClientRects().length) return false;
+            const b = e.getBoundingClientRect(), st = getComputedStyle(e), r = document.createRange();
+            r.selectNodeContents(e);
+            return r.getBoundingClientRect().right > b.right - parseFloat(st.borderRightWidth) - parseFloat(st.paddingRight) + 0.01 || b.right > pr.right + 0.5;
+          }).map(e => e.textContent);
+        };
+        const bad = [];
+        for (let w = 240; w <= 420; w += 0.7) {
+          host.style.cssText = `position:fixed;left:0;top:0;z-index:5;width:${w}px;height:800px`;
+          CB.pane.fitTabs(host);
+          const over = cutParts();
+          if (over.length) bad.push(`${w.toFixed(1)}: ${over.join(' | ')}`);
+        }
+        check('one env: its head from 240 to 420px in 0.7px steps, no word of it cut and none past the pane', bad.length ? [bad.length, bad[0], bad[bad.length - 1]] : [], []);
+        // the pane fits its own head (CB.pane.tabsFit): drawn again at 300px with its state changed, the
+        // head as the next frame shows it is fitted, its chip and age given way and their words its tooltip
+        host.style.cssText = 'position:fixed;left:0;top:0;z-index:5;width:300px;height:800px';
+        ENVS.set = [{ ...setAll[0], title: 'Staging copy e1', status: 'ran its build and is up' }];
+        CB.env.refresh();
+        await read(() => headOf()[2] === 'Ran its build and is up');
+        await frame();
+        const h = q('#rpEnv .tp-head');
+        check('one env at 300px, drawn again: the pane fits its head itself, nothing cut, what gave way in its tooltip',
+          [cutParts(), !!h.querySelector('.tp-chip[data-gone]'), h.title.replace(/ \(.*\)$/, '')], [[], true, 'sandbox · expires in 1d']);
+        host.style.cssText = '';
+        dispatchEvent(new Event('resize'));
+        await until(() => !!q('#rpEnv .en') && q('#rpEnv .en').dataset.tier === tierWas, 3000);
+        ENVS.set = [setAll[0]];
+        CB.env.refresh();
+        await read(() => nameOf() === 'Sandbox e1');
+      }
       const mark = getComputedStyle(q('#rpEnv .en-login .ev-user .ev-cp')), markPw = getComputedStyle(q('#rpEnv .en-login .ev-pw .ev-cp'));
       check('the copy mark shows on the user and on the password without a hover', [+mark.opacity > 0, +markPw.opacity > 0], [true, true]);
       const det = fold('Details');
@@ -365,20 +413,20 @@
       CB.dash.data = dataAll;
       ENVS.set = setAll;
       CB.env.refresh();
-      await until(() => tabs().length === 2);
+      await read(() => tabs().length === 2);
 
       // none, and a read that failed
       const data = CB.dash.data;
       CB.dash.data = () => ({ tickets: [] });
       ENVS.set = [];
       CB.env.refresh();
-      await until(() => !!q('#rpEnv .pa-empty'));
+      await read(() => !!q('#rpEnv .pa-empty'));
       check('no environment: the empty state is one plain sentence, with no tabs, head or button', [words(q('#rpEnv .pa-empty .eh')), qa('#rpEnv .pa-empty .tr').length, qa('#rpEnv .tp-tab, #rpEnv .tp-head, #rpEnv .pa-empty .tp-btn').length, spill()],
         ['No environment yet', 1, 0, []]);
       CB.dash.data = data;
       ENVS.set = was.slice(0, 1);
       CB.env.refresh();
-      await until(() => nameOf() === 'Sandbox e1');
+      await read(() => nameOf() === 'Sandbox e1');
 
       const alt7 = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit7', key: '7', altKey: true, bubbles: true, cancelable: true }));
       CB.rp.hide();
@@ -394,7 +442,7 @@
       ENVS.set[0].commands[0].label = 'Extend a week from today';
       CB.rp.show('env');
       CB.env.refresh();
-      await until(() => /long-environment-name/.test(words(q('#rpEnv'))));
+      await read(() => /long-environment-name/.test(words(q('#rpEnv'))));
       CB.panes.maximize('right', true);
       dispatchEvent(new Event('resize'));
       await sleep(400);

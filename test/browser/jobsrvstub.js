@@ -1,11 +1,12 @@
 'use strict';
 // jobsrvstub.js: a stand-in of the server's activity store and its job runner for the pages that
-// start jobs (createws.html, spaceopen.html), the top page's for every tab (iframe). JOBSRV.start
+// start jobs (createws.html, spaceopen.html), the top page's for every tab (iframe) when the top page
+// has one (run.mjs's narrow frame has none: there the page keeps its own). JOBSRV.start
 // answers a kind's start route as activity.Jobs.Start does: 202 {job}, or {job, joined} while a job of
 // the same name and join runs, or 409 {error} while refuse is set; step and end move a job on as its
 // run does; activity(path, opts) is /api/activity: the list (304 for the revision held), retry (a run
 // of its own, its at the Retry's), stop, seen and forget. posts keeps each start's body, acts each /api/activity request.
-window.JOBSRV = window.top !== window ? window.top.JOBSRV : (() => {
+window.JOBSRV = window.top !== window && window.top.JOBSRV ? window.top.JOBSRV : (() => {
   let rev = 1, n = 0;
   const recs = new Map(), posts = [], acts = [];
   const now = () => Date.now();

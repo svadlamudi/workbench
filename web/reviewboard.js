@@ -912,7 +912,7 @@
     const adding = add ? ` data-add="${add.state}"${add.state === 'failed' ? '' : ' aria-busy="true"'}` : '';
     return `<article class="bcard rb-card${c.gone ? ' rb-gone' : ''}${c.placed ? ' rb-placed' : ''}" data-id="rb:${h(c.id)}" data-lane="${c.lane}" tabindex="0" draggable="${drags}"${adding} aria-label="${h(`${c.name}: ${title}${c.gone ? ', removed' : ''}${c.placed ? ', moved here by hand' : ''}${add ? `, ${addWords(add)}` : ''}`)}">` +
       `<button type="button" class="bc-more" data-rb="menu" title="${h(c.gone ? 'Open on GitHub, copy the links, restore to the review board' : 'Open on GitHub, copy the links, keep on or remove from the review board')}" aria-label="${h(`${c.name}'s menu`)}">${ICON.more}</button>` +
-      `<div class="bc-title" title="${h(title)}">${h(title)}</div>${meta ? `<div class="bc-meta" title="${h(meta)}">${h(meta)}</div>` : ''}` +
+      `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div>${meta ? `<div class="bc-meta" title="${h(meta)}">${h(meta)}</div>` : ''}` +
       `<ul class="rb-prs">${c.prs.map(pr => prHTML(pr, now, c)).join('')}</ul>` + (add && add.state === 'failed' ? addFailHTML(add) : '') +
       `<div class="bc-foot"><span class="bc-id"><span class="bc-key${lone ? ' rb-dup' : ''}" title="${h(c.key ? `${c.key}: ${c.summary}` : c.name)}">${h(c.name)}</span>${add ? '' : when}${moved}${slack}</span>` +
       `${add ? addLineHTML(add) : `<span class="bc-marks">${run}${open}</span>`}</div></article>`;
@@ -942,7 +942,7 @@
     const why = failed ? u.slackFailure({ ok: false, json: { error: x.error, mcp: x.mcp }, text: x.error }) : '';
     const slack = `<a class="rb-slack" href="${h(x.link)}" target="_blank" rel="noopener" title="Open the Slack message" aria-label="Open the Slack message">${ICON.slack}<span>Slack</span></a>`;
     return `<article class="bcard rb-card rb-addslack" data-id="rb:${h(c.id)}" data-lane="toreview" tabindex="0" draggable="false" data-add="${failed ? 'failed' : 'reading'}"${failed ? '' : ' aria-busy="true"'} aria-label="${h(failed ? `The Slack thread: ${why}` : 'Reading the Slack thread')}">` +
-      `<div class="bc-title">${h(c.summary)}</div>` +
+      `<div class="bc-title wclip">${h(c.summary)}</div>` +
       (failed ? addFailHTML({ state: 'failed', error: why }) : `<div class="rb-prs">${paneutil.skeleton(2)}</div>`) +
       `<div class="bc-foot"><span class="bc-id">${slack}</span>${failed ? '' : '<span class="rb-adding" role="status"><span class="ld-spin" aria-hidden="true"></span><span>Reading the thread…</span></span>'}</div></article>`;
   }

@@ -39,7 +39,7 @@
 .bd-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .bd-chip.zero { color: var(--text-dimmer); cursor: default; }
 .bd-chip.zero:hover { background: color-mix(in srgb, var(--overlay) 5%, transparent); }
-.bd-chip.zero .cb-dot { opacity: .45; animation: none; }
+.bd-chip.zero .cb-dot { background: var(--text-dimmer); opacity: .45; animation: none; } /* W117 C7: no colour on a zero */
 /* a chip filtering the board */
 .bd-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
 .bd-chip.jira { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
@@ -169,9 +169,10 @@
 [data-lane="verifying"] { --lane: var(--text-dimmer); }
 [data-lane="awaiting-review"] { --lane: var(--text-dimmer); }
 [data-lane="in-review"] { --lane: var(--text-dimmer); }
-[data-lane="merged"] { --lane: var(--done); }
-[data-lane="staging"] { --lane: var(--done); }
-[data-lane="done"] { --lane: var(--done); }
+/* W117 C7: a lane head is no state, so no colour: Ready to Ship, Released and Done are neutral too */
+[data-lane="merged"] { --lane: var(--text-dimmer); }
+[data-lane="staging"] { --lane: var(--text-dimmer); }
+[data-lane="done"] { --lane: var(--text-dimmer); }
 .lane-head { flex: none; display: flex; align-items: center; gap: 7px; height: var(--lane-head-h); padding: 0 6px 0 12px; color: var(--code); font-size: var(--fs-md, 12.5px); font-weight: 600; }
 .lane-mark { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--lane); }
 .lane-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

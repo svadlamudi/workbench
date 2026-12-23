@@ -127,7 +127,8 @@ func registerStackBreakup(s *serverpkg.Server, mux *http.ServeMux) {
 	if !s.TerminalsAllowed() {
 		return
 	}
-	b := &breakups{s: s, spaces: askspace.NewAskspaces(s), timeout: breakupProposeTimeout, walks: newBreakupWalks(breakupJobKeep), runner: activity.JobsOf(s)}
+	b := &breakups{s: s, spaces: askspace.NewAskspaces(s), timeout: breakupProposeTimeout, walks: newBreakupWalks(breakupJobKeep), runner: activity.JobsOf(s), held: newBreakupHeld(breakupClaimWait)}
+	breakupsBySrv.Store(s, b)
 	b.runner.Kind(breakupProposeJob, activity.JobKind{Stop: true, Again: b.proposeAgain, Holds: breakupHolds(true), Ended: b.walks.ended})
 	b.runner.Kind(breakupCreateJob, activity.JobKind{Stop: true, Again: b.createAgain, NoRetry: createNoRetry, Holds: breakupHolds(false)})
 	mux.HandleFunc("GET /api/stacks/breakup", b.handleChanges)
@@ -135,6 +136,16 @@ func registerStackBreakup(s *serverpkg.Server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/stacks/breakup/propose", b.spaces.Handle(b.handlePropose))
 	mux.HandleFunc("GET /api/stacks/breakup/events", b.spaces.Handle(b.handleEvents))
 	mux.HandleFunc("POST /api/stacks/breakup", b.spaces.Handle(b.handleBreakup))
+}
+
+// breakupsBySrv is each server's breakups, for its tests.
+var breakupsBySrv serverpkg.PerServer // *serverpkg.Server -> *breakups
+
+func breakupsOf(s *serverpkg.Server) *breakups {
+	if b, ok := breakupsBySrv.Load(s); ok {
+		return b.(*breakups)
+	}
+	return nil
 }
 
 // breakups breaks a server's workspaces up; spaces runs their git and claims a workspace for one
@@ -146,6 +157,7 @@ type breakups struct {
 	timeout time.Duration // of a proposal
 	walks   *breakupWalks
 	runner  *activity.Jobs
+	held    *breakupHeld
 }
 
 // breakupFile is a changed file: <repo>/<path in the repo>, its repo, its status (A, M, D or T, a
@@ -160,6 +172,7 @@ type breakupFile struct {
 	Binary bool          `json:"binary,omitempty"`
 	Hunks  []breakupHunk `json:"hunks,omitempty"` // its changes, when it can be split (breakupSplits)
 	Whole  string        `json:"whole,omitempty"` // why it moves whole whatever is asked
+	Made   []string      `json:"made,omitempty"`  // of what is left after a making: the made groups holding part of it
 }
 
 // breakupRepo is a repo of the workspace as GET /api/stacks/breakup tells it: its branch, the base
@@ -183,6 +196,24 @@ type breakupChanges struct {
 	Repos  []breakupRepo `json:"repos"`
 	Files  []breakupFile `json:"files"`
 	Notes  []string      `json:"notes"`
+	After  *breakupAfter `json:"after,omitempty"`
+}
+
+// breakupAfter is, in GET /api/stacks/breakup?after=<job>, the making the changes are what is left of:
+// its mode, which what is left breaks up in too, the groups it and the makings before it made, and the
+// id the first new piece gets.
+type breakupAfter struct {
+	Job  string             `json:"job"`
+	Mode string             `json:"mode"`
+	Made []breakupMadeGroup `json:"made"`
+	Next string             `json:"next"`
+}
+
+// breakupMadeGroup is a group a making made, by its id and title.
+type breakupMadeGroup struct {
+	ID    string   `json:"id"`
+	Title string   `json:"title"`
+	Repos []string `json:"repos"` // the repos it was made in, as its record has them (sorted, as plan sorts a piece's): a group stacked after it starts on it there
 }
 
 // breakupSource is a repo of the workspace read for a break-up: its worktree, branch, the fork commit
@@ -215,6 +246,7 @@ type breakupRequest struct {
 	Instructions string           `json:"instructions"`
 	Pieces       []breakupPieceIn `json:"pieces"`
 	Dry          bool             `json:"dry"`
+	After        string           `json:"after,omitempty"` // a making stopped part way: these pieces are what it left (breakupEarlier)
 }
 
 // breakupGroup is a piece made, as POST /api/stacks/breakup answers it: its group, branch, repos, the
@@ -227,6 +259,13 @@ type breakupGroup struct {
 	Repos   []string          `json:"repos"`
 	Bases   map[string]string `json:"bases"`
 	Files   int               `json:"files"`
+	Took    *breakupTook      `json:"took,omitempty"`
+}
+
+// breakupTook is what a group took of the workspace's changes, as its piece named them.
+type breakupTook struct {
+	Files []string            `json:"files"`
+	Hunks map[string][]string `json:"hunks,omitempty"`
 }
 
 type breakupAnswer struct {
@@ -238,6 +277,8 @@ type breakupAnswer struct {
 	Notes    []string         `json:"notes"`
 	Warnings []breakupWarning `json:"warnings"`
 	Error    string           `json:"error,omitempty"`
+	After    string           `json:"after,omitempty"` // the making these groups came after, what it left
+	Rest     bool             `json:"rest,omitempty"`  // stopped with groups made: what is left breaks up after it
 }
 
 // breakupWarning is something about the groups that needs the user and stops nothing: kind
@@ -261,6 +302,8 @@ type breakupRefused struct {
 
 // ---- routes ----
 
+// handleChanges answers a workspace's changes; with after=<making>, what that making and the ones it
+// came after left of them (breakupLeft), refused as earlier and madePlan refuse it.
 func (b *breakups) handleChanges(w http.ResponseWriter, r *http.Request) {
 	sp, code, err := b.read(r.Context(), r.URL.Query().Get("ws"))
 	if err != nil {
@@ -271,9 +314,25 @@ func (b *breakups) handleChanges(w http.ResponseWriter, r *http.Request) {
 	if ids := breakupIDs(sp.root, 1); len(ids) > 0 {
 		ans.Next = ids[0]
 	}
+	var e *breakupEarlier
+	if job := r.URL.Query().Get("after"); job != "" {
+		var no *breakupNo
+		if e, no = b.earlier(sp.ws, job); no == nil {
+			_, no = b.madePlan(r.Context(), sp, e)
+		}
+		if no != nil {
+			httpx.WriteJSONCode(w, no.code, no.body)
+			return
+		}
+		ans.After = &breakupAfter{Job: job, Mode: e.mode, Made: e.groups(), Next: ans.Next}
+	}
 	for _, src := range sp.sources {
-		ans.Repos = append(ans.Repos, breakupRepo{Repo: src.repo, Branch: src.branch, Base: src.label, Fork: github.ShortSHA(src.fork), Files: len(src.files)})
-		ans.Files = append(ans.Files, src.files...)
+		files := src.files
+		if e != nil {
+			files = breakupLeft(files, e.pieces)
+		}
+		ans.Repos = append(ans.Repos, breakupRepo{Repo: src.repo, Branch: src.branch, Base: src.label, Fork: github.ShortSHA(src.fork), Files: len(files)})
+		ans.Files = append(ans.Files, files...)
 	}
 	httpx.WriteJSON(w, ans)
 }
@@ -392,7 +451,14 @@ func (b *breakups) handlePropose(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSONCode(w, code, breakupRefused{Error: err.Error()})
 		return
 	}
-	rec, joined, err := b.runner.Start(proposeSpec(ws, key, breakupAsk{Mode: mode, Count: in.Count, Instructions: instructions}), b.proposeRun(a, ws, breakupAsk{Mode: mode, Count: in.Count, Instructions: instructions}))
+	if in.After != "" {
+		if _, no := b.earlier(ws, in.After); no != nil {
+			httpx.WriteJSONCode(w, no.code, no.body)
+			return
+		}
+	}
+	ask := breakupAsk{Mode: mode, Count: in.Count, Instructions: instructions, After: in.After}
+	rec, joined, err := b.runner.Start(proposeSpec(ws, key, ask), b.proposeRun(a, ws, ask))
 	writeStarted(w, rec, joined, err)
 }
 
@@ -424,7 +490,7 @@ func (b *breakups) handleBreakup(w http.ResponseWriter, r *http.Request) {
 		ans := m.ans
 		ans.Dry = true
 		for _, piece := range m.plan.pieces {
-			g := breakupGroup{ID: piece.id, Path: piece.path, Branch: piece.branch, Bases: map[string]string{}, Files: piece.count}
+			g := breakupGroup{ID: piece.id, Path: piece.path, Branch: piece.branch, Bases: map[string]string{}, Files: piece.count, Took: piece.took}
 			for _, src := range piece.repos {
 				g.Repos = append(g.Repos, src.repo)
 				g.Bases[src.repo] = piece.bases[src.repo]
@@ -437,6 +503,8 @@ func (b *breakups) handleBreakup(w http.ResponseWriter, r *http.Request) {
 	rec, _, err := b.runner.Start(createSpec(m, in), b.createRun(m))
 	if err != nil {
 		m.release()
+	} else {
+		m.started(rec.ID)
 	}
 	writeStarted(w, rec, false, err)
 }
@@ -458,16 +526,20 @@ func (no *breakupNo) Error() string {
 }
 
 // breakupMaking is a create checked and ready to make: the workspace read, its plan, its trees built,
-// the answer it starts from, and release, which lets the workspace's claim go once it ends.
+// the answer it starts from; started, which names its job on the workspace's claim once the runner has
+// it, and release, which lets the claim go once it ends.
 type breakupMaking struct {
 	sp      *breakupSpace
 	plan    *breakupPlan
 	ans     breakupAnswer
+	started func(id string)
 	release func()
 }
 
 // ready runs a create's checks in the order they refuse it, claiming the workspace for it unless it is
 // dry: the mode, the workspace and its changes, the pieces, the branches they would make, their trees.
+// Refused by another making's claim, it answers that making's job to follow (409 {error, job}), once
+// the runner has it; a claim let go before its making started is claimed again.
 func (b *breakups) ready(ctx context.Context, in breakupRequest) (*breakupMaking, *breakupNo) {
 	refuse := func(code int, err error) *breakupNo {
 		return &breakupNo{code: code, body: breakupRefused{Error: err.Error()}}
@@ -476,39 +548,140 @@ func (b *breakups) ready(ctx context.Context, in breakupRequest) (*breakupMaking
 	if err != nil {
 		return nil, refuse(http.StatusBadRequest, err)
 	}
-	release := func() {}
+	release, started := func() {}, func(string) {}
 	if !in.Dry {
-		var ok bool
-		if release, ok = b.claim(in.WS); !ok {
-			return nil, refuse(http.StatusConflict, errBreakupClaimed)
+		for again := true; ; again = false {
+			var ok bool
+			if release, started, ok = b.claim(in.WS); ok {
+				break
+			}
+			job, gone := b.held.making(ctx, in.WS)
+			if !gone || !again {
+				return nil, &breakupNo{code: http.StatusConflict, body: breakupRefused{Error: errBreakupClaimed.Error(), Job: job}}
+			}
 		}
 	}
-	m, no := b.check(ctx, in.WS, mode, in.Pieces)
+	m, no := b.check(ctx, in.WS, mode, in.Pieces, in.After)
 	if no != nil {
 		release()
 		return nil, no
 	}
-	m.release = release
+	m.started, m.release = started, release
 	return m, nil
 }
 
 var errBreakupClaimed = errors.New("this workspace is being broken up already")
 
-// claim claims ws for a making, false while another making has it; release lets it go, once.
-func (b *breakups) claim(ws string) (release func(), ok bool) {
+// breakupClaimWait is how long a create refused by a making's claim waits for that making's job, while
+// its checks run, before it answers without one.
+const breakupClaimWait = 20 * time.Second
+
+// claim claims ws for a making, false while another making has it; started names the making's job on
+// the claim, release lets it go, each once.
+func (b *breakups) claim(ws string) (release func(), started func(id string), ok bool) {
 	claim := "stack-breakup\x00" + filepath.Clean(ws)
-	if !b.spaces.Claim(claim) {
-		return nil, false
+	h, ok := b.held.take(filepath.Clean(ws), func() bool { return b.spaces.Claim(claim) })
+	if !ok {
+		return nil, nil, false
 	}
-	return sync.OnceFunc(func() { b.spaces.Release(claim) }), true
+	return sync.OnceFunc(func() { b.held.let(filepath.Clean(ws), h, func() { b.spaces.Release(claim) }) }), h.name, true
 }
 
-func (b *breakups) check(ctx context.Context, ws, mode string, pieces []breakupPieceIn) (*breakupMaking, *breakupNo) {
+// breakupHeld is the making holding each claimed workspace: its job once the runner has it, so that a
+// create the claim refuses can answer the making to follow. waiting, for tests, hears a refused create
+// begin to wait.
+type breakupHeld struct {
+	mu      sync.Mutex
+	of      map[string]*breakupHolder
+	wait    time.Duration
+	waiting func()
+}
+
+// breakupHolder is a claim's making: known closes once its job is named or the claim goes, whichever
+// is first; job is the job's id, "" for a claim let go before its making started.
+type breakupHolder struct {
+	known chan struct{}
+	once  sync.Once
+	job   string
+}
+
+func newBreakupHeld(wait time.Duration) *breakupHeld {
+	return &breakupHeld{of: map[string]*breakupHolder{}, wait: wait}
+}
+
+// take claims ws with claim and holds it, as one step against a create refused meanwhile.
+func (bh *breakupHeld) take(ws string, claim func() bool) (*breakupHolder, bool) {
+	bh.mu.Lock()
+	defer bh.mu.Unlock()
+	if !claim() {
+		return nil, false
+	}
+	h := &breakupHolder{known: make(chan struct{})}
+	bh.of[ws] = h
+	return h, true
+}
+
+// name names the making's job.
+func (h *breakupHolder) name(id string) {
+	h.once.Do(func() { h.job = id; close(h.known) })
+}
+
+// let lets ws go with release, h no longer its holder.
+func (bh *breakupHeld) let(ws string, h *breakupHolder, release func()) {
+	bh.mu.Lock()
+	defer bh.mu.Unlock()
+	if bh.of[ws] == h {
+		delete(bh.of, ws)
+	}
+	h.once.Do(func() { close(h.known) })
+	release()
+}
+
+// making is the job of the making holding ws, waited for while its checks run (up to wait), "" when
+// it is not named in time; gone when its claim went before it started, or no making holds ws.
+func (bh *breakupHeld) making(ctx context.Context, ws string) (job string, gone bool) {
+	bh.mu.Lock()
+	h := bh.of[ws]
+	bh.mu.Unlock()
+	if h == nil {
+		return "", true
+	}
+	if bh.waiting != nil {
+		bh.waiting()
+	}
+	t := time.NewTimer(bh.wait)
+	defer t.Stop()
+	select {
+	case <-h.known:
+		return h.job, h.job == ""
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return "", false
+}
+
+func (b *breakups) check(ctx context.Context, ws, mode string, pieces []breakupPieceIn, after string) (*breakupMaking, *breakupNo) {
+	if len(pieces) == 0 || len(pieces) > breakupMaxPieces {
+		return nil, &breakupNo{code: http.StatusBadRequest, body: breakupRefused{Error: fmt.Sprintf("send 1 to %d pieces", breakupMaxPieces)}}
+	}
 	sp, code, err := b.read(ctx, ws)
 	if err != nil {
 		return nil, &breakupNo{code: code, body: breakupRefused{Error: err.Error()}}
 	}
-	plan, err := sp.plan(mode, pieces)
+	var e *breakupEarlier
+	if after != "" {
+		var no *breakupNo
+		if e, no = b.earlier(sp.ws, after); no == nil {
+			_, no = b.madePlan(ctx, sp, e)
+		}
+		if no != nil {
+			return nil, no
+		}
+		if e.mode != mode {
+			return nil, &breakupNo{code: http.StatusBadRequest, body: breakupRefused{Error: fmt.Sprintf("%s %s made %s: what is left breaks up %s too", textx.AndList(e.ids), textx.Plural(len(e.ids), "was", "were"), e.mode, e.mode)}}
+		}
+	}
+	plan, err := sp.plan(mode, pieces, e)
 	var stale *breakupStale
 	switch {
 	case errors.As(err, &stale):
@@ -519,7 +692,7 @@ func (b *breakups) check(ctx context.Context, ws, mode string, pieces []breakupP
 	if collisions := b.collisions(ctx, plan); len(collisions) > 0 {
 		return nil, &breakupNo{code: http.StatusConflict, body: breakupRefused{Error: "a branch the pieces would make is there already: " + strings.Join(collisions, ", "), Collisions: collisions}}
 	}
-	ans := breakupAnswer{Key: sp.key, Root: sp.root, Mode: mode, Groups: []breakupGroup{}, Notes: append([]string{}, sp.notes...)}
+	ans := breakupAnswer{Key: sp.key, Root: sp.root, Mode: mode, Groups: []breakupGroup{}, Notes: append([]string{}, sp.notes...), After: after}
 	if left := plan.left; left > 0 {
 		ans.Notes = append(ans.Notes, fmt.Sprintf("%d changed %s in no piece %s in the workspace alone", left, textx.Plural(left, "file", "files"), textx.Plural(left, "stays", "stay")))
 	}
@@ -531,7 +704,286 @@ func (b *breakups) check(ctx context.Context, ws, mode string, pieces []breakupP
 		return nil, &breakupNo{code: http.StatusBadGateway, body: ans}
 	}
 	ans.Warnings = b.warnings(ctx, sp, plan)
+	plan.pieces, plan.made = plan.pieces[plan.made:], 0
 	return &breakupMaking{sp: sp, plan: plan, ans: ans}, nil
+}
+
+// breakupEarlier is what the makings a making of what is left comes after made, oldest first: their
+// mode, the pieces they made in the order they made them, as each took them, and the groups and
+// branches those are.
+type breakupEarlier struct {
+	mode     string
+	pieces   []breakupPieceIn
+	ids      []string
+	titles   []string
+	branches []string
+	repos    [][]string
+}
+
+func (e *breakupEarlier) groups() []breakupMadeGroup {
+	out := []breakupMadeGroup{}
+	for i, id := range e.ids {
+		out = append(out, breakupMadeGroup{ID: id, Title: e.titles[i], Repos: e.repos[i]})
+	}
+	return out
+}
+
+// earlier reads what the making job of ws and the makings it came after made, from their records'
+// results: 404 for a job that is no making of ws; 409 for one that runs still, was cut off making a
+// group, which may be half made, made nothing, or whose result is not kept.
+func (b *breakups) earlier(ws, job string) (*breakupEarlier, *breakupNo) {
+	no := func(code int, format string, a ...any) (*breakupEarlier, *breakupNo) {
+		return nil, &breakupNo{code: code, body: breakupRefused{Error: fmt.Sprintf(format, a...)}}
+	}
+	root := ws + ledger.StackSuffix
+	e := &breakupEarlier{}
+	for n := 0; job != ""; n++ {
+		if n == breakupMaxPieces {
+			return no(http.StatusConflict, "more than %d makings one after another: break up the workspace anew", breakupMaxPieces)
+		}
+		rec, _, err := b.runner.Get(job)
+		switch {
+		case err != nil || rec.Job == nil || rec.Job.Name != breakupCreateJob:
+			return no(http.StatusNotFound, "%s is no making Workbench knows", job)
+		case rec.Place == nil || rec.Place.Ref != root:
+			return no(http.StatusNotFound, "%s made groups of another workspace", job)
+		case rec.State == activity.StateQueued || rec.State == activity.StateRunning:
+			return no(http.StatusConflict, "%s is making its groups still", job)
+		}
+		var done, titles []string
+		for _, p := range rec.Job.Parts {
+			switch p.State {
+			case "done":
+				done, titles = append(done, p.Key), append(titles, p.Text)
+			case "running":
+				return no(http.StatusConflict, "%s may be half made, as Workbench stopped: what is left cannot be told", p.Key)
+			}
+		}
+		if len(done) == 0 {
+			return no(http.StatusConflict, "%s made no group: break up the workspace anew", job)
+		}
+		var ans breakupAnswer
+		if json.Unmarshal(rec.Job.Result, &ans) != nil || ans.Mode == "" {
+			return no(http.StatusConflict, "what %s made is not kept: break up the workspace anew", job)
+		}
+		var pieces []breakupPieceIn
+		var ids, branches []string
+		var repos [][]string
+		for _, g := range ans.Groups {
+			if g.Took == nil {
+				return no(http.StatusConflict, "what %s made is not kept: break up the workspace anew", job)
+			}
+			pieces = append(pieces, breakupPieceIn{Title: g.ID, Files: g.Took.Files, Hunks: g.Took.Hunks})
+			ids, branches = append(ids, g.ID), append(branches, g.Branch)
+			repos = append(repos, g.Repos)
+		}
+		switch {
+		case !slices.Equal(ids, done):
+			return no(http.StatusConflict, "what %s made does not match its record: break up the workspace anew", job)
+		case e.mode != "" && ans.Mode != e.mode:
+			return no(http.StatusConflict, "%s made %s groups after %s ones: break up the workspace anew", job, ans.Mode, e.mode)
+		}
+		e.mode = ans.Mode
+		e.pieces = append(pieces, e.pieces...)
+		e.ids = append(ids, e.ids...)
+		e.titles = append(titles, e.titles...)
+		e.branches = append(branches, e.branches...)
+		e.repos = append(repos, e.repos...)
+		job = ans.After
+	}
+	return e, nil
+}
+
+// madePlan is the plan of the pieces the earlier makings made, their trees built: refused, 409, when
+// the workspace's changes no longer hold them or a group's branch is not the tree made for it.
+func (b *breakups) madePlan(ctx context.Context, sp *breakupSpace, e *breakupEarlier) (*breakupPlan, *breakupNo) {
+	gone := func(err error) (*breakupPlan, *breakupNo) {
+		body := breakupRefused{Error: fmt.Sprintf("%s %s no longer what the workspace's changes make of %s (%v): break up the workspace anew",
+			textx.AndList(e.ids), textx.Plural(len(e.ids), "is", "are"), textx.Plural(len(e.ids), "it", "them"), err)}
+		var stale *breakupStale
+		if errors.As(err, &stale) {
+			body.Stale = stale.paths
+		}
+		return nil, &breakupNo{code: http.StatusConflict, body: body}
+	}
+	plan, err := sp.plan(e.mode, nil, e)
+	if err != nil {
+		return gone(err)
+	}
+	if err := b.build(ctx, plan); err != nil {
+		return gone(err)
+	}
+	for _, piece := range plan.pieces {
+		if !fsx.IsDir(piece.path) {
+			return gone(fmt.Errorf("%s is gone", piece.path))
+		}
+		for _, src := range piece.repos {
+			tree, err := tickettool.GitRead(ctx, src.dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+piece.branch+"^{tree}")
+			if err != nil || strings.TrimSpace(tree) != piece.trees[src.repo] {
+				return gone(fmt.Errorf("%s's branch %s in %s is not as it was made", piece.id, piece.branch, src.repo))
+			}
+		}
+	}
+	return plan, nil
+}
+
+// breakupLeft are files less what pieces made took: a file one took whole goes, and a change one took
+// whole, its lines counted off the file's; a change cut keeps the lines none took as free; a file with
+// no change left goes. A file kept that made pieces took part of names them (Made: their titles, the
+// made groups' ids), so that it is not sent whole after them.
+func breakupLeft(files []breakupFile, made []breakupPieceIn) []breakupFile {
+	whole := map[string]bool{}
+	cut := map[string]map[string][]breakupRef{} // by path, by change: what the pieces took of it
+	held := map[string][]string{}               // by path: the pieces holding part of it
+	for _, p := range made {
+		for _, path := range p.Files {
+			whole[path] = true
+		}
+		for path, refs := range p.Hunks {
+			if len(refs) > 0 {
+				held[path] = append(held[path], p.Title)
+			}
+			for _, raw := range refs {
+				ref, err := breakupParseRef(raw)
+				if err != nil {
+					continue
+				}
+				if cut[path] == nil {
+					cut[path] = map[string][]breakupRef{}
+				}
+				cut[path][ref.id] = append(cut[path][ref.id], ref)
+			}
+		}
+	}
+	out := []breakupFile{}
+	for _, f := range files {
+		if whole[f.Path] {
+			continue
+		}
+		took, ok := cut[f.Path]
+		if !ok {
+			out = append(out, f)
+			continue
+		}
+		var hunks []breakupHunk
+		for _, h := range f.Hunks {
+			free, left := breakupFree(h.Lines, took[h.ID])
+			if !left {
+				f.Add, f.Del = f.Add-h.Add, f.Del-h.Del
+				continue
+			}
+			h.Free = free
+			hunks = append(hunks, h)
+		}
+		if len(hunks) > 0 {
+			f.Hunks, f.Made = hunks, held[f.Path]
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// left is sp as a proposal of what pieces made left sees it: the files breakupLeft keeps, their diffs
+// without the changes taken whole; a change's number stays its place in the file's (breakupKnown).
+func (sp *breakupSpace) left(made []breakupPieceIn) *breakupSpace {
+	out := *sp
+	out.sources = nil
+	for _, src := range sp.sources {
+		s := *src
+		s.files = breakupLeft(src.files, made)
+		s.diffs = map[string]breakupFileDiff{}
+		for _, f := range s.files {
+			fd, ok := src.diffs[f.Path]
+			if !ok {
+				continue
+			}
+			if len(f.Hunks) > 0 {
+				keep := map[string]bool{}
+				for _, h := range f.Hunks {
+					keep[h.ID] = true
+				}
+				fd.Hunks = slices.DeleteFunc(slices.Clone(fd.Hunks), func(h breakupHunk) bool { return !keep[h.ID] })
+			}
+			s.diffs[f.Path] = fd
+		}
+		if len(s.files) > 0 {
+			out.sources = append(out.sources, &s)
+		}
+	}
+	return &out
+}
+
+// breakupTaken is what pieces made hold of the files that can be split, as breakupKnown.taken marks
+// it: a change of no lines whole at [0], one of lines each of its lines.
+func breakupTaken(hunks map[string][]breakupHunk, made []breakupPieceIn) map[string][][]bool {
+	out := map[string][][]bool{}
+	for _, p := range made {
+		for path, refs := range p.Hunks {
+			hs := hunks[path]
+			if hs == nil {
+				continue
+			}
+			if out[path] == nil {
+				out[path] = make([][]bool, len(hs))
+				for c, h := range hs {
+					out[path][c] = make([]bool, max(h.Lines, 0)+1)
+				}
+			}
+			for _, raw := range refs {
+				ref, err := breakupParseRef(raw)
+				if err != nil {
+					continue
+				}
+				for c, h := range hs {
+					if h.ID != ref.id {
+						continue
+					}
+					switch {
+					case h.Lines == 0:
+						out[path][c][0] = true
+					case ref.from == 0:
+						for l := 1; l <= h.Lines; l++ {
+							out[path][c][l] = true
+						}
+					default:
+						for l := ref.from; l <= min(ref.to, h.Lines); l++ {
+							out[path][c][l] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// breakupFree is what is left of a change of lines lines that refs took: all of it, nil, when they
+// took none; the runs of lines none took; nothing, false, when they took it whole or every line.
+func breakupFree(lines int, refs []breakupRef) ([][2]int, bool) {
+	if len(refs) == 0 {
+		return nil, true
+	}
+	taken := make([]bool, lines+2)
+	for _, r := range refs {
+		if r.from == 0 {
+			return nil, false
+		}
+		for l := r.from; l <= min(r.to, lines); l++ {
+			taken[l] = true
+		}
+	}
+	var free [][2]int
+	for l := 1; l <= lines; l++ {
+		if taken[l] {
+			continue
+		}
+		if n := len(free); n > 0 && free[n-1][1] == l-1 {
+			free[n-1][1] = l
+		} else {
+			free = append(free, [2]int{l, l})
+		}
+	}
+	return free, len(free) > 0
 }
 
 // ---- reading the workspace ----
@@ -775,6 +1227,7 @@ func breakupMode(mode string) (string, error) {
 // files it holds in part, the changes it picks (by <repo>/<path>).
 type breakupPiece struct {
 	id, title, branch, path string
+	took                    *breakupTook
 	repos                   []*breakupSource
 	files                   map[string][]string // by repo, paths in the repo, whole and split
 	bases                   map[string]string   // by repo
@@ -788,6 +1241,7 @@ type breakupPlan struct {
 	pieces []*breakupPiece
 	left   int // changed files no piece takes any of
 	kept   int // changes of files split that no piece takes
+	made   int // the first pieces, made already by earlier makings (breakupEarlier)
 }
 
 // breakupStale is a refusal of changes named that the files no longer have: the workspace changed
@@ -803,9 +1257,21 @@ func (e *breakupStale) Error() string {
 // out by its changes in pieces' hunks, never both; each change whole in one piece or cut into lines
 // that no two pieces share, only a change that can be cut being cut. A change the file no longer has
 // is a *breakupStale. It works out the pieces' groups, branches and bases; build makes their trees.
-func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, error) {
-	if len(in) == 0 || len(in) > breakupMaxPieces {
+func (sp *breakupSpace) plan(mode string, in []breakupPieceIn, made *breakupEarlier) (*breakupPlan, error) {
+	var ids []string
+	if made != nil {
+		in, ids = append(slices.Clone(made.pieces), in...), made.ids
+	}
+	k := len(ids)
+	if len(in) == 0 || len(in)-k > breakupMaxPieces {
 		return nil, fmt.Errorf("send 1 to %d pieces", breakupMaxPieces)
+	}
+	// name is the piece n, from 1, as words tell it: a made one by its group
+	name := func(n int) string {
+		if n <= k {
+			return ids[n-1] + " (made already)"
+		}
+		return "piece " + strconv.Itoa(n-k)
 	}
 	byPath := map[string]*breakupSource{}
 	for _, src := range sp.sources {
@@ -813,7 +1279,7 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 			byPath[f.Path] = src
 		}
 	}
-	ids := breakupIDs(sp.root, len(in))
+	ids = append(ids, breakupIDs(sp.root, len(in)-k)...)
 	taken := map[string]bool{}
 	where := map[string]int{}         // the piece holding a file whole
 	dealt := map[string]map[int]int{} // the pieces holding a file's changes, by path
@@ -821,27 +1287,34 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 	owners := map[string][][]held{} // by path, by change: who holds what of it
 	var stale []string
 	last := map[string]string{} // the branch of the last piece that changed a repo
-	p := &breakupPlan{mode: mode}
+	p := &breakupPlan{mode: mode, made: k}
 	for i, pin := range in {
-		title, err := writes.WriteLine(fmt.Sprintf("piece %d's title", i+1), pin.Title, breakupMaxTitle)
+		title, err := writes.WriteLine(name(i+1)+"'s title", pin.Title, breakupMaxTitle)
 		if err != nil {
 			return nil, err
 		}
-		slug := breakupSlug(cmp.Or(pin.Slug, title))
-		if slug == "" {
-			slug = "part-" + strconv.Itoa(i+1)
+		var branch string
+		if i < k {
+			branch = made.branches[i]
+			taken[strings.TrimPrefix(branch, sp.prefix)] = true
+		} else {
+			slug := breakupSlug(cmp.Or(pin.Slug, title))
+			if slug == "" {
+				slug = "part-" + strconv.Itoa(i+1-k)
+			}
+			for n := 2; taken[slug]; n++ {
+				slug = fmt.Sprintf("%s-%d", strings.TrimSuffix(breakupSlug(cmp.Or(pin.Slug, title)), "-"), n)
+			}
+			taken[slug] = true
+			branch = sp.prefix + slug
 		}
-		for n := 2; taken[slug]; n++ {
-			slug = fmt.Sprintf("%s-%d", strings.TrimSuffix(breakupSlug(cmp.Or(pin.Slug, title)), "-"), n)
-		}
-		taken[slug] = true
-		piece := &breakupPiece{id: ids[i], title: title, branch: sp.prefix + slug, path: filepath.Join(sp.root, ids[i]), files: map[string][]string{}, bases: map[string]string{},
-			trees: map[string]string{}, splits: map[string][]breakupPick{}}
+		piece := &breakupPiece{id: ids[i], title: title, branch: branch, path: filepath.Join(sp.root, ids[i]), files: map[string][]string{}, bases: map[string]string{},
+			trees: map[string]string{}, splits: map[string][]breakupPick{}, took: &breakupTook{Files: append([]string{}, pin.Files...), Hunks: pin.Hunks}}
 		if !git.AskspaceBranchRe.MatchString(piece.branch) {
-			return nil, fmt.Errorf("piece %d's branch %q is no branch name", i+1, piece.branch)
+			return nil, fmt.Errorf("%s's branch %q is no branch name", name(i+1), piece.branch)
 		}
 		if len(pin.Files) == 0 && len(pin.Hunks) == 0 {
-			return nil, fmt.Errorf("piece %d, %q, has no file", i+1, title)
+			return nil, fmt.Errorf("%s, %q, has no file", name(i+1), title)
 		}
 		add := func(src *breakupSource, path string) {
 			if _, ok := piece.files[src.repo]; !ok {
@@ -854,11 +1327,11 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 			src := byPath[path]
 			switch {
 			case src == nil:
-				return nil, fmt.Errorf("piece %d names %q, which the workspace did not change", i+1, path)
+				return nil, fmt.Errorf("%s names %q, which the workspace did not change", name(i+1), path)
 			case where[path] > 0:
-				return nil, fmt.Errorf("%s is in piece %d and piece %d", path, where[path], i+1)
+				return nil, fmt.Errorf("%s is in %s and %s", path, name(where[path]), name(i+1))
 			case len(dealt[path]) > 0:
-				return nil, fmt.Errorf("%s is whole in piece %d and in part in piece %d", path, i+1, slices.Min(slices.Collect(maps.Keys(dealt[path]))))
+				return nil, fmt.Errorf("%s is whole in %s and in part in %s", path, name(i+1), name(slices.Min(slices.Collect(maps.Keys(dealt[path])))))
 			}
 			where[path] = i + 1
 			add(src, path)
@@ -873,9 +1346,9 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 			split := src.splits[path]
 			switch {
 			case where[path] > 0:
-				return nil, fmt.Errorf("%s is whole in piece %d and in part in piece %d", path, where[path], i+1)
+				return nil, fmt.Errorf("%s is whole in %s and in part in %s", path, name(where[path]), name(i+1))
 			case len(refs) == 0:
-				return nil, fmt.Errorf("piece %d names no change of %s", i+1, path)
+				return nil, fmt.Errorf("%s names no change of %s", name(i+1), path)
 			}
 			hunks := src.diffs[path].Hunks
 			index := map[string]int{}
@@ -890,7 +1363,7 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 			for _, raw := range refs {
 				ref, err := breakupParseRef(raw)
 				if err != nil {
-					return nil, fmt.Errorf("piece %d, %s: %v", i+1, path, err)
+					return nil, fmt.Errorf("%s, %s: %v", name(i+1), path, err)
 				}
 				k, ok := index[ref.id]
 				if !ok {
@@ -900,9 +1373,9 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 				h := hunks[k]
 				switch {
 				case ref.from > 0 && h.Lines == 0:
-					return nil, fmt.Errorf("piece %d cuts change %d of %s, which replaces lines and moves whole", i+1, h.N, path)
+					return nil, fmt.Errorf("%s cuts change %d of %s, which replaces lines and moves whole", name(i+1), h.N, path)
 				case ref.to > h.Lines && ref.from > 0:
-					return nil, fmt.Errorf("piece %d names lines %d-%d of change %d of %s, which has %d", i+1, ref.from, ref.to, h.N, path, h.Lines)
+					return nil, fmt.Errorf("%s names lines %d-%d of change %d of %s, which has %d", name(i+1), ref.from, ref.to, h.N, path, h.Lines)
 				}
 				from, to := ref.from, ref.to
 				if from == 0 {
@@ -935,7 +1408,7 @@ func (sp *breakupSpace) plan(mode string, in []breakupPieceIn) (*breakupPlan, er
 				stale = append(stale, path)
 				continue
 			case split == nil || !split.splittable:
-				return nil, fmt.Errorf("piece %d names changes of %s, which moves whole%s", i+1, path, breakupWhy(src, path))
+				return nil, fmt.Errorf("%s names changes of %s, which moves whole%s", name(i+1), path, breakupWhy(src, path))
 			}
 			for k, pk := range picks {
 				if pk.lines != nil && !slices.Contains(pk.lines[1:], false) {
@@ -1098,6 +1571,9 @@ func (b *breakups) warnings(ctx context.Context, sp *breakupSpace, plan *breakup
 			}
 			for a := 0; a < len(holders); a++ {
 				for c := a + 1; c < len(holders); c++ {
+					if slices.Index(plan.pieces, holders[c]) < plan.made {
+						continue // both made already, told when they were
+					}
 					pa, pc := holders[a].splits[path], holders[c].splits[path]
 					clash, err := breakupConflicts(ctx, split.base, breakupBuild(split.base, split.snap, split.hunks, pa), breakupBuild(split.base, split.snap, split.hunks, pc))
 					if err != nil || !clash {
@@ -1142,7 +1618,7 @@ func breakupSlug(s string) string {
 // collisions are the branches the plan makes that a repo has already, as "<repo>: <branch>".
 func (b *breakups) collisions(ctx context.Context, plan *breakupPlan) []string {
 	var out []string
-	for _, piece := range plan.pieces {
+	for _, piece := range plan.pieces[plan.made:] {
 		for _, src := range piece.repos {
 			if _, err := tickettool.GitRead(ctx, src.dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+piece.branch); err == nil {
 				out = append(out, src.repo+": "+piece.branch)
@@ -1184,7 +1660,7 @@ func (b *breakups) make(ctx context.Context, sp *breakupSpace, plan *breakupPlan
 			return fmt.Errorf("cannot make %s: %w", piece.path, err)
 		}
 		folders = append(folders, piece.path)
-		g := breakupGroup{ID: piece.id, Path: piece.path, Branch: piece.branch, Bases: map[string]string{}, Files: piece.count}
+		g := breakupGroup{ID: piece.id, Path: piece.path, Branch: piece.branch, Bases: map[string]string{}, Files: piece.count, Took: piece.took}
 		for _, src := range piece.repos {
 			wt := filepath.Join(piece.path, src.repo)
 			start := cmp.Or(piece.bases[src.repo], src.fork)
@@ -1572,6 +2048,7 @@ type breakupChecked struct {
 type breakupKnown struct {
 	files []string
 	hunks map[string][]breakupHunk
+	taken map[string][][]bool // by path, by change: [0] the change, [l] its line l, held by groups made already
 }
 
 // known is the workspace's changed files and the changes of those that can be split.
@@ -1607,13 +2084,25 @@ func (p breakupProposal) check(k breakupKnown, mode string) (breakupProposal, br
 	n := len(p.Pieces)
 	whole := map[string]int{}     // a file's piece, held whole
 	owner := map[string][][]int{} // a split file's changes: for each, its lines' pieces ([0] the whole change's when it moves whole), -1 none
+	const made = -2               // held by a group made already
 	dealtOf := func(path string) [][]int {
 		if owner[path] == nil {
-			for _, h := range k.hunks[path] {
-				owner[path] = append(owner[path], slices.Repeat([]int{-1}, max(h.Lines, 0)+1))
+			for c, h := range k.hunks[path] {
+				ls := slices.Repeat([]int{-1}, max(h.Lines, 0)+1)
+				if t := k.taken[path]; t != nil {
+					for l, x := range t[c] {
+						if x {
+							ls[l] = made
+						}
+					}
+				}
+				owner[path] = append(owner[path], ls)
 			}
 		}
 		return owner[path]
+	}
+	for path := range k.taken {
+		dealtOf(path)
 	}
 	free := func(path string) bool { // no line of the file is anyone's yet
 		for _, ls := range owner[path] {
@@ -1629,7 +2118,7 @@ func (p breakupProposal) check(k breakupKnown, mode string) (breakupProposal, br
 		ls := dealtOf(path)[c]
 		h := k.hunks[path][c]
 		if h.Lines == 0 {
-			if ls[0] >= 0 {
+			if ls[0] != -1 {
 				return false
 			}
 			ls[0] = piece
@@ -1640,7 +2129,7 @@ func (p breakupProposal) check(k breakupKnown, mode string) (breakupProposal, br
 		}
 		got := false
 		for l := max(from, 1); l <= min(to, h.Lines); l++ {
-			if ls[l] < 0 {
+			if ls[l] == -1 {
 				ls[l], got = piece, true
 			}
 		}
@@ -1726,14 +2215,17 @@ func (p breakupProposal) check(k breakupKnown, mode string) (breakupProposal, br
 			if lastOfChange >= 0 {
 				to = lastOfChange
 			}
+			if to < 0 { // a file only groups made hold part of: what is left of it to the rest
+				to = n
+			}
 			joined := false
 			if h.Lines == 0 {
-				if ls[0] < 0 {
+				if ls[0] == -1 {
 					ls[0], joined = to, true
 				}
 			} else {
 				for l := 1; l <= h.Lines; l++ {
-					if ls[l] < 0 {
+					if ls[l] == -1 {
 						ls[l], joined = to, true
 					}
 				}
@@ -1742,11 +2234,14 @@ func (p breakupProposal) check(k breakupKnown, mode string) (breakupProposal, br
 				found.Joined++
 			}
 			if mode == breakupSeparate && h.Lines > 0 {
-				first := slices.Min(ls[1:])
-				if slices.Max(ls[1:]) != first {
+				ours := slices.DeleteFunc(slices.Clone(ls[1:]), func(o int) bool { return o == made })
+				if len(ours) > 0 && slices.Max(ours) != slices.Min(ours) {
 					found.Undone++
+					first := slices.Min(ours)
 					for l := 1; l <= h.Lines; l++ {
-						ls[l] = first
+						if ls[l] != made {
+							ls[l] = first
+						}
 					}
 				}
 			}
@@ -1773,7 +2268,7 @@ func (p breakupProposal) check(k breakupKnown, mode string) (breakupProposal, br
 		}
 	}
 	found.Left = len(rest)
-	hold[n] = len(rest) > 0
+	hold[n] = hold[n] || len(rest) > 0
 	at := make([]int, n+1)
 	kept := 0
 	for i, h := range hold {

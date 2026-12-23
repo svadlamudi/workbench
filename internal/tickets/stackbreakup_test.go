@@ -405,7 +405,7 @@ func TestBreakupPropose(t *testing.T) {
 	endsOf(e.Srv).wait(t, first)
 	a.Env = append(a.Env, "BK_STREAM=error")
 	failed := e.events(t, e.propose(t, map[string]any{"ws": e.space, "mode": "stacked"}))
-	if done := failed[len(failed)-1]; done.OK == nil || *done.OK || done.Error != "no pieces were proposed: claude failed: API Error: 529 overloaded" {
+	if done := failed[len(failed)-1]; done.OK == nil || *done.OK || done.Error != "claude failed: API Error: 529 overloaded" {
 		t.Errorf("error stream: %+v", done)
 	}
 	if call := lastCall(t, log); call.cwd == "" || testkit.Exists(call.cwd) {

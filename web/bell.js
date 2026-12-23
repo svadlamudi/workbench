@@ -133,6 +133,7 @@
       <div class="bl-body"></div>
       <div class="bl-foot"><span>Kept 7 days or 100 rows</span><span class="bl-sp"></span><span class="bl-keys"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> <kbd>Del</kbd> <kbd>Esc</kbd></span></div>`;
     body = $('.bl-body', pop);
+    if (window.wordclip) wordclip.watch(body); // a row's words cut where a word ends (wordclip.js)
     live = Object.assign(document.createElement('div'), { className: 'sr-only', id: 'bellSaid' });
     live.setAttribute('aria-live', 'polite');
     document.body.append(pop, live);
@@ -187,7 +188,7 @@
     // an ended row's ✕ takes its time's place on hover or focus
     const when = done ? `<span class="bl-wt">${esc(whenOf(r, t))}</span><button type="button" class="bl-act bl-x" data-a="clear" aria-label="Clear this notification" title="Clear (Delete)">✕</button>` : esc(whenOf(r, t));
     return `<div class="bl-row${cls}" role="listitem" tabindex="-1" data-id="${esc(r.id)}" data-state="${esc(r.state)}" title="${esc(r.text + (r.also ? ' · ' + r.also : ''))}" aria-label="${esc(U.say(r, t))}">`
-      + `<span class="bl-mk" aria-hidden="true">${markHTML(r, t)}</span><span class="bl-k">${esc(r.key)}</span><span class="bl-t">${esc(r.text)}${small ? ` <small>· ${esc(small)}</small>` : ''}</span><span class="bl-w">${when}</span><span class="bl-acts">${acts}</span>${why}</div>`;
+      + `<span class="bl-mk" aria-hidden="true">${markHTML(r, t)}</span><span class="bl-k wclip">${esc(r.key)}</span><span class="bl-t wclip">${esc(r.text)}${small ? ` <small>· ${esc(small)}</small>` : ''}</span><span class="bl-w">${when}</span><span class="bl-acts">${acts}</span>${why}</div>`;
   }
 
   function listHTML() {
@@ -402,8 +403,10 @@
   }
   // bornUnseen are the records CONTRACT 5 has born unseen and counted wherever you are: a fail note,
   // anything that ended failed (a job too, in the workspace shown: it counts until you act on it),
-  // and an auto record. Seen as it ends where you are is for an end that went well.
-  const bornUnseen = r => r.kind === 'fail' || r.state === 'failed' || !!r.auto;
+  // an auto record, and a job: a job is watched only while its dialog is open (jobs.js marks that
+  // end seen), so one sent to the background lands on its pill and here, in its own workspace too.
+  // Seen as it ends where you are is for any other end that went well.
+  const bornUnseen = r => r.kind === 'fail' || r.state === 'failed' || !!r.auto || r.kind === 'job';
   function changed(d) {
     const ws = here();
     if (ws && A() && document.visibilityState === 'visible') {

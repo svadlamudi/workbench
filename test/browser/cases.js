@@ -785,6 +785,55 @@
     await until(() => keyNow()[0] === '5 pull requests' && !(pane.querySelector('.tp-tabs') || { dataset: {} }).dataset.fit, 2000, false);
     check('polish1 P1: the PRs head at 260px says 5 PRs, whole, 5 pull requests its tooltip; wide again, 5 pull requests and no tooltip',
       [narrowKey, keyNow()], [['5 PRs', '5 pull requests', true], ['5 pull requests', '', true]]);
+    {
+      // the head's words are read to a fraction of a pixel (pane.js fitHead): at 300px the key overflowed
+      // by less than one, a rounded scrollWidth missed it, and Chrome drew "3 pull reque…" (o-a11y). The
+      // pane from 240 to 420px in steps of 0.7: never a word cut inside it
+      const bad = [];
+      for (let w = 240; w <= 420; w += 0.7) {
+        $('#host').style.width = `${w}px`;
+        CB.pane.fitTabs(pane);
+        // a part's words past its content box, read as laid out (its box's right less its border and
+        // padding: clientWidth rounds, and a status exactly as wide as its words read as cut by it)
+        const over = [...head().querySelectorAll('.pa-keyt, .tp-key, .tp-chip, .tp-status')].filter(e => {
+          if (!e.getClientRects().length) return false;
+          const b = e.getBoundingClientRect(), st = getComputedStyle(e), r = document.createRange();
+          r.selectNodeContents(e);
+          return r.getBoundingClientRect().right > b.right - parseFloat(st.borderRightWidth) - parseFloat(st.paddingRight) + 0.01;
+        });
+        if (over.length) bad.push(`${w.toFixed(1)}: ${over.map(e => e.textContent).join(' | ')}`);
+      }
+      $('#host').style.width = '';
+      resized();
+      await until(() => keyNow()[0] === '5 pull requests', 2000, false);
+      check('the PRs head from 240 to 420px in 0.7px steps: no part\'s words past its box by any fraction of a pixel', bad, []);
+    }
+    {
+      // K3 (aw2): a pane head never cuts a word. A phone's pane (228px at 380) cut the Stacks head's
+      // key, chip and state word ("PROJ-…", "1 gro…", "No P…"), and the Plan's and the QA's chips; short
+      // of room a head gives way a step at a time (pane.js fitHead): its chip, then its age, then its
+      // state's word to its mark, what gave way said in the head's tooltip; with the room back, all of it
+      const k3 = document.createElement('div');
+      k3.className = 'tp pa';
+      k3.style.cssText = 'position: fixed; left: 0; top: 0; height: auto; flex: none;';
+      k3.innerHTML = paneutil.head({ key: 'PROJ-10', chip: '1 group', status: 'No PRs yet', right: paneutil.age('now', { tip: 'Read at 09:12' }) })
+        + paneutil.head({ key: 'export-plan', ui: true, icon: 'file', menu: true, act: 'k3', chip: 'approved at the gate' })
+        + paneutil.head({ key: 'QA 1', ui: true, menu: true, act: 'k3', chip: 'independent', status: 'Pass', tone: 'done', right: paneutil.age('Mon 02:55') });
+      document.body.appendChild(k3);
+      const heads = [...k3.querySelectorAll('.tp-head')], vis = e => e.getClientRects().length > 0;
+      const shown = h => [...h.children].filter(e => vis(e) && !e.matches('.tp-sp')).map(e => (e.matches('.tp-status[data-bare]') ? `mark: ${e.title}` : e.textContent.trim()));
+      const cutIn = h => [...h.querySelectorAll('.pa-keyt, .tp-key, .tp-chip, .tp-status')].filter(e => vis(e) && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent);
+      const at = w => { k3.style.width = `${w}px`; CB.pane.fitTabs(k3); return heads.map(h => [shown(h), cutIn(h), h.title]); };
+      check('K3: three pane heads at 640px show every part whole, no tooltip needed',
+        at(640), [[['PROJ-10', '1 group', 'No PRs yet', 'now'], [], ''], [['export-plan', 'approved at the gate'], [], ''], [['QA 1', 'independent', 'Pass', 'Mon 02:55'], [], '']]);
+      check('K3: at 228px (a phone\'s pane at 380) the chip gives way, nothing else, nothing cut; the chip in the head\'s tooltip',
+        at(228), [[['PROJ-10', 'No PRs yet', 'now'], [], '1 group'], [['export-plan'], [], 'approved at the gate'], [['QA 1', 'Pass', 'Mon 02:55'], [], 'independent']]);
+      check('K3: narrower the age gives way too (185px), then the state\'s word to its mark, the word its tooltip (160px), each head only as far as it needs; nothing cut',
+        [at(185)[0], at(160)[0], at(160)[2]], [[['PROJ-10', 'No PRs yet'], [], '1 group · Read at 09:12'], [['PROJ-10', 'mark: No PRs yet'], [], '1 group · Read at 09:12'], [['QA 1', 'Pass'], [], 'independent · Mon 02:55']]);
+      check('K3: the room back, every part whole again, no tooltip',
+        at(640), [[['PROJ-10', '1 group', 'No PRs yet', 'now'], [], ''], [['export-plan', 'approved at the gate'], [], ''], [['QA 1', 'independent', 'Pass', 'Mon 02:55'], [], '']]);
+      k3.remove();
+    }
     check('its tabs: Pull requests with its count, then Feedback, and a ticket\'s Merge; no Checks while none fails', [...pane.querySelectorAll('[data-pp-tab]')].map(t => [t.textContent, t.getAttribute('aria-selected')]), [['Pull requests5', 'true'], ['Feedback', 'false'], ['Merge0 of 5', 'false']]);
     check('a row: the checks\' glyph, the ref, its place in the merge order, one word; the title every PR shares is said once, over the rows; no tooltip repeats it', (r => [$('.pa-g', r).dataset.st, $('.tp-id', r).textContent, $('.pp-ord', r).textContent, $('.tp-tx', r).textContent, $('.tp-ev', r).textContent, rowBtn(r).hasAttribute('title'), [...pane.querySelectorAll('.pp-shared')].map(x => x.textContent)])(prsEntry(PRS.prs[0])),
       ['wait', 'lib#243', '1', '1', 'Not approved yet', false, [PRS.title]]);

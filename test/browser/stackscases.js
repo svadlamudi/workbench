@@ -205,6 +205,7 @@
       check('the groups bar: a part per state, its label line in words', [qa('.pa-tally .pa-stack i').map(i => i.className), q('.pa-tally .pa-lbl').textContent], [['run', 'open'], '1 CI running1 no PR']);
       check('the chain as rows: the ticket\'s space, then the groups', qa('.sk-chain .pa-row').map(r => [r.dataset.id, r.querySelector('.tp-tx').textContent, r.querySelector('.tp-ev').textContent]),
         [['@space', 'The ticket\'s space', 'main'], ['G2', 'Cache tokens', 'here · api#251 · CI running'], ['G10', 'widget-sync', '3 behind']]); // a3-38: the PR's title, not the slug; no PR is said by the bar, once
+      if (!window.WIDE) await HEADFRAMES.run(check, pane, 'Stacks');
       // pa-scale (D43): a case per tier, by the pane's own size
       const size = async (w, hgt) => { pane.style.cssText = `flex:none;width:${w}px${hgt ? `;height:${hgt}px;max-height:${hgt}px` : ''}`; dispatchEvent(new Event('resize')); await sleep(80); };
       const view = () => q('.pa-view'), detail = () => q('.pa-detail');
@@ -226,7 +227,16 @@
           return [r.dataset.id, cut(tx), cut(ev), b.top >= a.bottom - 1, Math.abs(words.getClientRects()[0].left - a.left) <= 1.5]; };
         check('260 wide: each row whole, its word under its title and lined up with it', qa('.sk-chain .pa-row').map(laid),
           [['@space', false, false, true, true], ['G2', false, false, true, true], ['G10', false, false, true, true]]);
+        // K3 (aw2): the head is fitted as the pane narrows (pane.js fitHead): at 228, a phone's pane at
+        // 380, "2 groups" gives way to the head's tooltip and every word left is whole
+        const headCut = () => qa('.tp-head .pa-keyt, .tp-head .tp-key, .tp-head .tp-chip, .tp-head .tp-status').filter(e => e.getClientRects().length && cut(e)).map(e => e.textContent);
+        const headShown = () => [...q('.tp-head').children].filter(e => e.getClientRects().length && !e.matches('.tp-sp, .pa-age')).map(e => e.textContent.trim());
+        await size(228);
+        await until(() => !headCut().length, 2000, false);
+        check('K3: 228 wide, the head\'s words whole, "2 groups" in its tooltip', [headCut(), headShown(), q('.tp-head').title], [[], ['ACME-12', '1 PR open'], '2 groups']);
         await size(380);
+        await until(() => q('.tp-head .tp-chip').getClientRects().length > 0, 2000, false);
+        check('K3: 380 wide, the head whole again, "2 groups" back', [headCut(), headShown(), q('.tp-head').title], [[], ['ACME-12', '2 groups', '1 PR open'], '']);
       }
       const onGroup = id => until(() => S.pid === `acme-12-stack-${id.toLowerCase()}` && rowOf(id) && rowOf(id).classList.contains('sk-here'));
       // idle: the app's reads are in (the stub's INFLIGHT) and the pane is not marked busy: a switch reads

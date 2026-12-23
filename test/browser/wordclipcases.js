@@ -1,0 +1,360 @@
+'use strict';
+// wordclipcases.js: the browser tests of wordclip.js (W117 K5), run in wordclip.html. Under a watched
+// root, a row of class wclip whose words run past it is cut where a word ends, at every width, at the
+// last word that fits with its "…": after a space, a hyphen or a slash, before the punctuation that
+// ends a word; its words, its DOM and its own padding are kept, and wider again it is whole. A row
+// whose first word alone is too wide is left to CSS, and so is a box whose width is its own. A row's new words, a new row and a narrower root
+// are fitted as they come. A two-line title (a line clamp, W117b) is cut on its second line where a
+// word ends, its first line as CSS has it; and 300 rows are fitted on a resize and a switch at a cost
+// it writes as OUT.cost (its times are real in a page opened in Chrome as it runs; run.mjs's
+// virtual time stands still while a script runs, so there they read 0). It writes {cases: [{label, ok, got, want}], cost, error} into #out.
+(async () => {
+  const OUT = { cases: [] };
+  const check = (label, got, want) => OUT.cases.push({ label, ok: JSON.stringify(got) === JSON.stringify(want), got, want });
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const rows = document.getElementById('rows');
+  // fitted waits until every row is fitted to its words and width as they are now (a timeout fails, naming the wait)
+  async function fitted(label) { const t0 = performance.now(); while (!wordclip.settled(rows)) { if (performance.now() - t0 > 3000) { check(`a wait timed out: ${label}`, 'timed out', 'fitted'); return; } await sleep(10); } }
+  const SPACE = /\s/, AFTER = /[-/]/, TRAIL = /[,;:·]/;
+  const TEXTS = [
+    ['Made the main branch current again', ''],
+    ['Brought the main branch up to date', 'its 2 worktrees, the session'],
+    ['removes 2 worktrees, the sandbox and the session; keeps branches', ''],
+    ['nt-make-the-csv-export-page/stream', ''],
+    ['PROJ-13: Call them customers in the invoice', ''],
+  ];
+  const html = ([t, small]) => `<div class="row wclip">${t}${small ? ` <small>· ${small}</small>` : ''}</div>`;
+  // best is the words a row should show: the longest prefix ending a word (as wordclip.js reads a
+  // word) whose "…" fits, measured on the row as it is laid out whole; null when it is not cut
+  // inner is el's content box unrounded, from its computed width (clientWidth rounds to whole pixels)
+  const inner = el => {
+    const cs = getComputedStyle(el), f = k => parseFloat(cs[k]) || 0;
+    const width = cs.boxSizing === 'border-box' ? f('width') - f('borderLeftWidth') - f('borderRightWidth') - f('paddingLeft') - f('paddingRight') : f('width');
+    return { left: el.getBoundingClientRect().left + f('borderLeftWidth') + f('paddingLeft'), width };
+  };
+  function best(el) {
+    const keep = el.style.paddingRight;
+    el.style.paddingRight = '';
+    const cs = getComputedStyle(el), room = inner(el).width;
+    const dots = (() => { const s = document.createElement('span'); s.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font}`; s.textContent = '…'; document.body.append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; })();
+    const nodes = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n);
+    const text = nodes.map(n => n.data).join(''), left = inner(el).left, range = document.createRange();
+    const right = i => { let k = i; for (const n of nodes) { if (k <= n.data.length) { range.setStart(n, k - 1); range.setEnd(n, k); return range.getBoundingClientRect().right - left; } k -= n.data.length; } return Infinity; };
+    // it overflows by a fraction of a pixel as surely as by one (scrollWidth, rounded, misses it)
+    const over = right(text.length) > room + 0.01;
+    let got = null;
+    for (let i = 1; i < text.length; i++) {
+      const a = text[i - 1], b = text[i];
+      if (SPACE.test(a) || !(SPACE.test(b) || (AFTER.test(a) && !SPACE.test(b)))) continue;
+      let e = i;
+      while (e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
+      if (!TRAIL.test(text[e - 1]) && right(e) + dots + 0.25 <= room) got = `${text.slice(0, e)}…`;
+    }
+    el.style.paddingRight = keep;
+    return over ? got : null;
+  }
+
+  try {
+    wordclip.watch(rows);
+    rows.innerHTML = TEXTS.map(html).join('');
+    const all = () => [...rows.querySelectorAll('.wclip')];
+    const widths = [];
+    for (let w = 40; w <= 420; w += 3) widths.push(w);
+    const mid = [], missed = [], whole = [];
+    for (const w of widths) {
+      rows.style.width = `${w}px`;
+      await fitted(`${rows.style.width}`);
+      mid.push(...WORDCUT.mid(rows).map(s => `${w}px: ${s}`));
+      for (const el of all()) {
+        const want = best(el), shown = WORDCUT.shown(el) || null;
+        if (want && shown !== want) missed.push(`${w}px: ${shown} for ${want}`);
+        if (!want && el.dataset.wclip) whole.push(`${w}px: ${el.textContent} marked cut`);
+      }
+    }
+    check('at every width from 40px to 420px, no row is cut inside a word', mid, []);
+    check('each row cut shows the most whole words that fit with "…"', missed, []);
+    check('a row not cut, or whose first word alone is too wide, is left as CSS has it', whole, []);
+    check('the rows keep their words and their DOM: the title, a copy and a reader have them all',
+      all().map(el => el.textContent), TEXTS.map(([t, s]) => t + (s ? ` · ${s}` : '')));
+
+    // the same words in a row without wclip, CSS's own cut, at a width where that lands inside a word
+    rows.insertAdjacentHTML('afterbegin', '<div class="row" id="plain">Made the main branch current again</div>');
+    const plain = document.getElementById('plain'), one = all()[0];
+    let at = 0;
+    for (const w of widths) { rows.style.width = `${w}px`; await fitted(`${rows.style.width}`); if (WORDCUT.mid(plain).length && one.dataset.wclip === 'cut') { at = w; break; } }
+    check('where CSS alone cuts inside a word ("Made the ma…"), the row cuts where a word ends ("Made the…")',
+      [at > 0, /\w\u2026$/.test(WORDCUT.shown(plain)), WORDCUT.mid(rows).filter(x => x !== WORDCUT.shown(plain)), 'Made the main branch current again'.split(' ').some((_, i, ws) => `${ws.slice(0, i + 1).join(' ')}\u2026` === WORDCUT.shown(one))],
+      [true, true, [], true]);
+    plain.remove();
+    const punct = all()[2];
+    rows.style.width = '170px';
+    await fitted(`${rows.style.width}`);
+    check('the punctuation ending a word stays out of the cut', /[,;:]…$/.test(WORDCUT.shown(punct)), false);
+
+    // a box whose width is its own (set on it, not its row's): the float a fit sets is a share of its
+    // content box, so it is cut where a word ends too, its width kept (W117e; padding would have widened it)
+    rows.insertAdjacentHTML('beforeend', '<div class="row wclip" id="own" style="width:90px">Made the main branch current again</div>');
+    await fitted('own width');
+    const own = document.getElementById('own');
+    check('W117e: a box whose width is its own is cut where a word ends, never widened', [own.offsetWidth, own.dataset.wclip || '', WORDCUT.mid(own), WORDCUT.shown(own) === best(own)], [102, 'cut', [], true]);
+    own.remove();
+    await fitted('own width gone');
+
+    rows.style.width = '600px';
+    await fitted(`${rows.style.width}`);
+    check('wide enough again, each row is whole: no room given up, no mark', all().map(el => [el.style.getPropertyValue('--wclip-room'), el.dataset.wclip || '']), TEXTS.map(() => ['', '']));
+
+    rows.style.width = '150px';
+    await fitted(`${rows.style.width}`);
+    one.firstChild.data = 'Pushed api and web: CI runs again on both';
+    await fitted(`${rows.style.width}`);
+    check('new words in a row are fitted as they come', [WORDCUT.mid(rows), one.dataset.wclip, best(one) === WORDCUT.shown(one)], [[], 'cut', true]);
+    // a larger text size (Settings) moves every letter in a row whose width stays: fitted again for its font
+    rows.style.fontSize = '15px';
+    await fitted('a larger text size');
+    check('W117b: a new text size in rows of the same width is fitted again: no cut inside a word, each the most whole words',
+      [WORDCUT.mid(rows), all().filter(el => best(el) !== (WORDCUT.shown(el) || null)).map(el => el.textContent)], [[], []]);
+    rows.style.fontSize = '';
+    await fitted('the text size back');
+    rows.insertAdjacentHTML('beforeend', html(['Checked 1 group: 1 did not build', '']));
+    await fitted(`${rows.style.width}`);
+    const added = all().at(-1);
+    check('a row added later is fitted as it comes', [WORDCUT.mid(rows), added.dataset.wclip, best(added) === WORDCUT.shown(added)], [[], 'cut', true]);
+    added.remove();
+    await sleep(0);
+
+    // ---- W117b: two-line titles (a line clamp, a board card's), each beside its CSS-only twin
+    const CARDS = [
+      'Call them customers in the invoice header',
+      'Remind customers of overdue invoices by email',
+      'Retry failed payment webhooks after a timeout',
+      'nt-make-the-csv-export-page/stream the rows as they come',
+      'Split the reconciliation job into per-account batches',
+    ];
+    const cards = document.getElementById('cards'), twins = document.getElementById('twins');
+    wordclip.watch(cards);
+    cards.innerHTML = CARDS.map(t => `<div class="card wclip">${t}</div>`).join('');
+    twins.innerHTML = CARDS.map(t => `<div class="card">${t}</div>`).join('');
+    const fittedCards = async label => { const t0 = performance.now(); while (!wordclip.settled(cards)) { if (performance.now() - t0 > 3000) { check(`a wait timed out: ${label}`, 'timed out', 'fitted'); return; } await sleep(10); } };
+    // lineOf lists el's lines as CSS lays them out, each its letters' text
+    const linesOf = el => {
+      const range = document.createRange(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), lines = [];
+      let top = null;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 1; i <= n.data.length; i++) {
+        range.setStart(n, i - 1); range.setEnd(n, i);
+        const b = range.getBoundingClientRect();
+        if (top === null || Math.abs(b.top - top) >= 1) { top = b.top; lines.push({ top, text: '', rights: [] }); }
+        const l = lines[lines.length - 1];
+        l.text += n.data[i - 1]; l.rights.push(b.right);
+      }
+      return lines;
+    };
+    // bestCard lists what a twin (its CSS-only layout) says its card may show: its first line whole,
+    // and of its second the words up to the last place it may wrap (before a space, after a hyphen)
+    // whose "…" fits, at a hair (0.05px) either side of the edge; what CSS shows when no word end fits
+    function bestCard(twin) {
+      const css = WORDCUT.shown(twin);
+      if (!css) return [css];
+      const cs = getComputedStyle(twin), [one, two] = linesOf(twin);
+      const right = inner(twin).left + inner(twin).width;
+      const s = document.createElement('span'); s.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font}`; s.textContent = '\u2026'; document.body.append(s);
+      const dots = s.getBoundingClientRect().width; s.remove();
+      const at = eps => {
+        let got = 0;
+        for (let i = 1; i <= two.text.length; i++) {
+          const a = two.text[i - 1], b = i < two.text.length ? two.text[i] : ' ';
+          if (SPACE.test(a) || !(SPACE.test(b) || (a === '-' && !SPACE.test(b)))) continue;
+          if (two.rights[i - 1] + dots + 0.25 <= right + eps) got = i;
+        }
+        return got ? `${one.text}${two.text.slice(0, got)}\u2026` : css;
+      };
+      return [at(-0.05), at(0.05)];
+    }
+    const tidy = s => s.replace(/\s+…$/, '…');
+    const cmid = [], cmissed = [], first = [];
+    let cut = 0;
+    for (let w = 60; w <= 320; w += 2) {
+      cards.style.width = twins.style.width = `${w}px`;
+      await fittedCards(`cards at ${w}px`);
+      cmid.push(...WORDCUT.mid(cards).map(s => `${w}px: ${s}`));
+      [...cards.children].forEach((el, i) => {
+        const twin = twins.children[i], want = bestCard(twin), shown = WORDCUT.shown(el);
+        if (!want.map(tidy).includes(tidy(shown))) cmissed.push(`${w}px: ${shown} for ${want.join(' or ')}`);
+        if (el.dataset.wclip) cut++;
+        const a = linesOf(el), b = linesOf(twin);
+        if (a.length && b.length && a[0].text !== b[0].text) first.push(`${w}px: ${a[0].text} for ${b[0].text}`);
+      });
+    }
+    check('W117b: at every width from 60px to 320px, no two-line title is cut inside a word, and some are fitted', [cmid, cut > 20], [[], true]);
+    check('W117b: each two-line title cut shows its first line whole and the most whole words of its second that fit with "…"', cmissed, []);
+    check('W117b: the first line keeps the words CSS gives it (only the last line gives up room)', first, []);
+    check('W117b: the titles keep their words and their DOM', [...cards.children].map(el => el.textContent), CARDS);
+    cards.style.width = twins.style.width = '900px';
+    await fittedCards('cards wide');
+    check('W117b: wide enough again, each title is whole: no room given up, no mark', [...cards.children].map(el => [el.style.getPropertyValue('--wclip-room'), el.dataset.wclip || '']), CARDS.map(() => ['', '']));
+    cards.replaceChildren();
+    twins.replaceChildren();
+
+    // ---- W117c: content boxes between whole pixels. clientWidth rounds to one: words that fit exactly in
+    // 44.08px read as overflowing 44 (the guard said "Merg…"; on a fixed track wordclip padded the row,
+    // and Chrome then cut a row that fits whole)
+    const FRAC = ['All passing', 'Some failing', '2 checks running', 'Merged', 'Waiting on review', 'Ready to merge', 'No checks', 'Changes requested', 'Approved by two'];
+    const fracs = document.createElement('div');
+    document.body.append(fracs);
+    wordclip.watch(fracs);
+    const textWidth = t => { const sp = document.createElement('span'); sp.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'; sp.textContent = t; fracs.append(sp); const w = sp.getBoundingClientRect().width; sp.remove(); return w; };
+    const cell = (t, clip) => `<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"${clip ? ' class="wclip"' : ''}>${t}</span>`;
+    const grid = (cols, inner, width = '') => `<div style="display:grid;grid-template-columns:${cols}${width ? `;width:${width}` : ''}">${inner}</div>`;
+    const fracsFitted = async label => { const t0 = performance.now(); while (!wordclip.settled(fracs)) { if (performance.now() - t0 > 3000) { check(`a wait timed out: ${label}`, 'timed out', 'fitted'); return; } await sleep(10); } };
+    const fracWidths = FRAC.map(textWidth);
+    // a box sized to its words (a grid auto column), as the PRs head's status is
+    fracs.innerHTML = FRAC.map(t => grid('62.8px auto 1fr', `<span>x</span>${cell(t)}<span></span>`, '245px') + grid('62.8px auto 1fr', `<span>x</span>${cell(t, true)}<span></span>`, '245px')).join('');
+    await fracsFitted('content-sized');
+    const plainOf = () => [...fracs.querySelectorAll('span[style]:not(.wclip)')], clipOf = () => [...fracs.querySelectorAll('.wclip')];
+    check('W117c: a box sized to its words, between whole pixels, reads whole: the guard sees no cut, wordclip marks none',
+      [plainOf().map(e => WORDCUT.shown(e)).filter(Boolean), clipOf().filter(e => e.dataset.wclip).map(e => e.textContent)], [[], []]);
+    // a fixed track a hair wider than the words (0.1px, 0.4px): whole, some of them where clientWidth rounds below the words
+    const fits = FRAC.flatMap((t, i) => [0.1, 0.4].map(d => ({ t, w: fracWidths[i] + d, below: Math.round(fracWidths[i] + d) < fracWidths[i] })));
+    fracs.innerHTML = fits.map(({ t, w }) => grid(`${w}px 1fr`, `${cell(t)}<span></span>`) + grid(`${w}px 1fr`, `${cell(t, true)}<span></span>`)).join('');
+    await fracsFitted('a hair wider');
+    check('W117c: on a fixed track up to half a pixel wider than its words, a row stays whole and unmarked, where clientWidth rounds below them too',
+      [fits.filter(f => f.below).length > 2, plainOf().map(e => WORDCUT.shown(e)).filter(Boolean), clipOf().filter(e => e.dataset.wclip).map(e => e.textContent)], [true, [], []]);
+    // and a fixed track 0.3px narrower than its words: CSS cuts it, and wordclip still fits it where a word ends
+    const cuts = FRAC.map((t, i) => ({ t, w: fracWidths[i] - 0.3 })).filter(c => c.t.includes(' '));
+    fracs.innerHTML = cuts.map(({ t, w }) => grid(`${w}px 1fr`, `${cell(t)}<span></span>`) + grid(`${w}px 1fr`, `${cell(t, true)}<span></span>`)).join('');
+    await fracsFitted('a hair narrower');
+    check('W117c: on a fixed track 0.3px narrower than its words, the row is still cut: the guard sees CSS\'s cut, wordclip marks it and cuts where a word ends',
+      [plainOf().filter(e => !WORDCUT.shown(e)).map(e => e.textContent), clipOf().filter(e => e.dataset.wclip !== 'cut').map(e => e.textContent), clipOf().flatMap(e => WORDCUT.mid(e))],
+      [[], [], []]);
+    fracs.remove();
+
+    // ---- W117d: a fit read under a transform's scale (a card's landing, a badge's entrance) holds once the
+    // scale is gone, as a twin's never scaled does; and what it keeps of a row's letters is in layout
+    // pixels, so a resize after, which reads them from what it kept, cuts where a word ends too
+    const pair = () => { const a = document.createElement('div'); a.style.cssText = 'transform-origin: 0 0; width: 210px'; document.body.append(a); wordclip.watch(a); return a; };
+    const scaled = pair(), plainTwin = pair();
+    const pairFitted = async label => { const t0 = performance.now(); while (!(wordclip.settled(scaled) && wordclip.settled(plainTwin))) { if (performance.now() - t0 > 3000) { check(`a wait timed out: ${label}`, 'timed out', 'fitted'); return; } await sleep(10); } };
+    const shownOf = box => [...box.querySelectorAll('.wclip')].map(el => WORDCUT.shown(el));
+    const SCALE_HTML = TEXTS.map(html).join('') + CARDS.map(t => `<div class="card wclip">${t}</div>`).join('');
+    for (const scale of ['0.8', '1.25']) {
+      scaled.style.width = plainTwin.style.width = '210px';
+      scaled.style.scale = scale;
+      scaled.innerHTML = plainTwin.innerHTML = SCALE_HTML;
+      await pairFitted(`fitted at scale ${scale}`);
+      scaled.style.scale = '';
+      await sleep(30);
+      check(`W117d: rows and two-line titles fitted at scale ${scale} cut, once it is gone, where a word ends, as rows never scaled do`,
+        [WORDCUT.mid(scaled), shownOf(scaled).filter((v, i) => v !== shownOf(plainTwin)[i])], [[], []]);
+      scaled.style.width = plainTwin.style.width = '170px';
+      await pairFitted(`resized after scale ${scale}`);
+      check(`W117d: after a fit at scale ${scale}, a resize, from the letters it kept, cuts where a word ends, as rows never scaled do`,
+        [WORDCUT.mid(scaled), shownOf(scaled).filter((v, i) => v !== shownOf(plainTwin)[i])], [[], []]);
+    }
+    scaled.remove();
+    plainTwin.remove();
+
+    // ---- W117d: a row whose width is its content's (a flex item, as Home's sentence beside its verb) fitted
+    // while its parent held it narrower: once the parent has room it takes its words' width, none of
+    // what it gave up for the cut added to it, so its fit then changes no size the ResizeObserver
+    // reported ("ResizeObserver loop completed with undelivered notifications" else). A one-line row
+    // too (W117e): its room was padding, which a flex item's own width counts
+    for (const [kind, mark, what] of [['card', 'clamp', 'W117d: a two-line title'], ['row', 'cut', 'W117e: a one-line row']]) {
+      const loops = [], seen = e => { if (/ResizeObserver/.test(e.message || '')) loops.push(e.message); };
+      const LONG = 'Remind customers of overdue invoices by email before the statement closes for the month';
+      const flex = document.createElement('div');
+      flex.style.cssText = 'display: flex; width: 150px';
+      flex.innerHTML = `<span class="${kind} wclip" style="flex: 0 1 auto; min-width: 0">${LONG}</span>`;
+      const plainFlex = flex.cloneNode(true);
+      plainFlex.style.width = '2000px';
+      plainFlex.firstElementChild.classList.remove('wclip');
+      document.body.append(flex, plainFlex);
+      const row = flex.firstElementChild, plainRow = plainFlex.firstElementChild;
+      const until = async (ok, label) => { const t0 = performance.now(); while (!ok()) { if (performance.now() - t0 > 3000) { check(`a wait timed out: ${label}`, 'timed out', 'done'); return; } await sleep(10); } };
+      wordclip.watch(flex);
+      await until(() => wordclip.settled(flex), 'the flex row fitted narrow');
+      const narrow = row.dataset.wclip || '';
+      addEventListener('error', seen);
+      flex.style.width = '2000px';
+      // laid out at once, before any fit: the size the ResizeObserver reports
+      const first = row.getBoundingClientRect().width;
+      await sleep(30);
+      await until(() => wordclip.settled(flex), 'the flex row fitted wide');
+      await sleep(30);
+      removeEventListener('error', seen);
+      const words = plainRow.getBoundingClientRect().width;
+      check(`${what} sized by its words, fitted narrow, takes its words' width once its parent has room, never more, with no ResizeObserver loop`,
+        [narrow, row.dataset.wclip || '', +(first - words).toFixed(2), Math.abs(row.getBoundingClientRect().width - words) < 0.02, loops], [mark, '', 0, true, []]);
+      flex.remove();
+      plainFlex.remove();
+    }
+
+    // ---- W117b: the cost of 300 observed rows (200 one-line, 100 two-line, every one cut), a frame being 16.7ms
+    const bench = document.getElementById('bench');
+    const benchHTML = tag => Array.from({ length: 300 }, (_, i) => (i % 3 === 2
+      ? `<div class="card wclip">${tag} ${i}: ${CARDS[i % CARDS.length]} and ${CARDS[(i + 1) % CARDS.length].toLowerCase()}</div>`
+      : `<div class="row wclip">${tag} ${i}: ${TEXTS[i % TEXTS.length][0]} and ${CARDS[i % CARDS.length].toLowerCase()}</div>`)).join('');
+    const settledBench = async label => { const t0 = performance.now(); while (!wordclip.settled(bench)) { if (performance.now() - t0 > 5000) { check(`a wait timed out: ${label}`, 'timed out', 'fitted'); return; } await sleep(10); } };
+    const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    bench.style.width = '900px';
+    bench.innerHTML = benchHTML('Row');
+    wordclip.watch(bench);
+    const passes = { first: { ...wordclip.cost } };
+    await settledBench('bench first');
+    await frames();
+    // a pass is one fit of rows (wordclip.cost.log lists them); a change's cost is its passes' together
+    const passesOf = async (change, label) => {
+      wordclip.cost.log = [];
+      change();
+      await null;
+      const mo = [...wordclip.cost.log];
+      await settledBench(label); await frames();
+      const all = wordclip.cost.log;
+      wordclip.cost.log = null;
+      return { mo, all, ms: all.reduce((n, p) => n + p.ms, 0), fitted: all.reduce((n, p) => n + p.fitted, 0) };
+    };
+    const resize = [], swap = [], idle = [];
+    for (let k = 0; k < 5; k++) {
+      resize.push(await passesOf(() => { bench.style.width = k % 2 ? '900px' : '840px'; }, 'bench resize'));
+      swap.push(await passesOf(() => { bench.innerHTML = benchHTML(k % 2 ? 'Row' : 'Item'); }, 'bench switch'));
+      // a change elsewhere in the root (a clock, a count) reads the rows and fits none
+      idle.push(await passesOf(() => bench.insertAdjacentHTML('beforeend', '<span hidden></span>'), 'bench idle'));
+      bench.lastElementChild.remove();
+      await settledBench('bench idle gone'); await frames();
+    }
+    const median = list => list.map(p => p.ms).sort((a, b) => a - b)[Math.floor(list.length / 2)];
+    // the same changes with no wclip: the layout the page does for them anyway, which a fit's own time includes
+    const bare = { resize: [], switch: [] };
+    wordclip.cost.log = null;
+    bench.replaceChildren();
+    const twinBench = document.createElement('div');
+    twinBench.id = 'bench';
+    bench.replaceWith(twinBench);
+    for (let k = 0; k < 5; k++) {
+      twinBench.innerHTML = benchHTML(k % 2 ? 'Row' : 'Item').replace(/ wclip"/g, '"');
+      void twinBench.offsetWidth;
+      await frames();
+      let t = performance.now();
+      twinBench.style.width = k % 2 ? '900px' : '840px';
+      void twinBench.offsetWidth;
+      bare.resize.push({ ms: performance.now() - t });
+      t = performance.now();
+      twinBench.innerHTML = benchHTML(k % 2 ? 'Item' : 'Row').replace(/ wclip"/g, '"');
+      void twinBench.offsetWidth;
+      bare.switch.push({ ms: performance.now() - t });
+      await frames();
+    }
+    twinBench.replaceWith(bench);
+    const ms = list => list.map(p => +p.ms.toFixed(2));
+    OUT.cost = { bare: { resize: median(bare.resize), switch: median(bare.switch) }, first: passes.first, resize: { median: median(resize), runs: ms(resize), passes: resize[0].all }, switch: { median: median(swap), runs: ms(swap), passes: swap[0].all }, idle: { median: median(idle), runs: ms(idle), passes: idle[0].all } };
+    check('W117b: a resize of 300 rows fits each once, a switch fits the 300 new ones, a change that leaves them reads them and fits none',
+      [resize.map(p => p.fitted), swap.map(p => [p.mo.length && p.mo[0].fitted, p.fitted]), idle.map(p => p.fitted)], [[300, 300, 300, 300, 300], Array(5).fill([300, 300]), [0, 0, 0, 0, 0]]);
+    bench.replaceChildren();
+
+    OUT.error = null;
+  } catch (err) {
+    OUT.error = String((err && err.stack) || err);
+  }
+  OUT.passed = `${OUT.cases.filter(c => c.ok).length} of ${OUT.cases.length}`;
+  document.getElementById('out').textContent = JSON.stringify(OUT);
+})();

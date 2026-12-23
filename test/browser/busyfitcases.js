@@ -230,7 +230,41 @@
         const left = $all('#toolstrip .vs-btn.active')[0], right1 = $all('#rstrip button[data-rtool]').find(b => !b.classList.contains('hidden') && b.getClientRects().length);
         if (left && right1) {
           check(`in a ${W}px window the left pane shows, the right one closed`, [shownNow(), fits()], [[true, false], true]);
+          // M7: the left pane eases out with the right one's push and is folded once it has, the editor
+          // between them in one move (motion as the system allows it; the sheet runs no animation here)
+          // the control: under reduced motion the left pane is folded at once, nothing eased
+          CB.motion.reduced(true);
           right1.click();
+          const atOnce = [$1('#app').classList.contains('fold-left'), $1('#sidebar').classList.contains('pane-fold')];
+          right1.click();
+          await until(() => $1('#rpanel.hidden') && !$1('#app.fold-left'), 3000, 'the right pane closes');
+          await sleep(300);
+          CB.motion.reduced(null);
+          check(`M7: in a ${W}px window under reduced motion a right pane opening folds the left one at once`, atOnce, [true, false]);
+          CB.motion.reduced(false);
+          right1.click();
+          const started = $1('#sidebar').classList.contains('pane-fold');
+          right1.click();
+          await until(() => $1('#rpanel.hidden') && !$1('#rpanel.pane-out'), 3000, 'the right pane closes again');
+          await sleep(300);
+          check(`M7: in a ${W}px window a right pane closed again before the left one eased out stops its fold: the left shows, unfolded`,
+            [started, $1('#app').classList.contains('fold-left'), $1('#sidebar').classList.contains('pane-fold'), $1('#splitSide').classList.contains('pane-fold'), shownNow(), fits()], [true, false, false, false, [true, false], true]);
+          const inSide = $all('#sidebar button, #sidebar [tabindex]').find(e => e.checkVisibility());
+          if (inSide) inSide.focus();
+          const edge = () => Math.round($1('#center').getBoundingClientRect().left), edges = [edge()];
+          right1.click();
+          const during = [$1('#rpanel').classList.contains('pane-in'), $1('#app').classList.contains('fold-left'), $1('#sidebar').classList.contains('pane-fold'), $1('#splitSide').classList.contains('pane-fold'), $1('#sidebar').checkVisibility(),
+            $all('#sidebar > *').every(c => c.inert), !inSide || $1('#rpanel').contains(document.activeElement)];
+          // the editor's left edge each frame through the push: the sheet runs no animation here, so it
+          // holds where it was until the fold, then moves once (no width put on the leaving pane first)
+          while (!$1('#app.fold-left') && edges.length < 600) { await new Promise(r => requestAnimationFrame(r)); edges.push(edge()); }
+          edges.push(edge());
+          const after = [$1('#app').classList.contains('fold-left'), $1('#sidebar').classList.contains('pane-fold'), $1('#splitSide').classList.contains('pane-fold'), $1('#sidebar').inert || $all('#sidebar > *').some(c => c.inert)];
+          CB.motion.reduced(null);
+          check(`M7: in a ${W}px window a right pane opening eases the left one out with it (shown, .pane-fold, its splitter hidden, what it holds inert, the keyboard in it moved to the new pane), folding it only then`,
+            [during, after], [[true, false, true, true, true, true, true], [true, false, false, false]]);
+          const moves = edges.filter((e, i) => i && e !== edges[i - 1]);
+          check(`M7: in a ${W}px window the editor's left edge holds still through the push, then moves once as the left pane folds`, [!!inSide, edges.length > 2, moves.length, edges[edges.length - 1] < edges[0]], [true, true, 1, true]);
           await until(() => $1('#rpanel:not(.hidden)'), 3000, 'the right pane opens');
           await sleep(300);
           check(`in a ${W}px window a right pane opened folds the left one, nothing past the window`, [shownNow(), $1('#app').classList.contains('fold-left'), fits()], [[false, true], true, true]);
@@ -240,10 +274,56 @@
           right1.click();
           await sleep(300);
           check(`in a ${W}px window the folded right pane's strip button brings it back in turn`, [shownNow(), fits()], [[false, true], true]);
+          CB.motion.reduced(false);
           right1.click();
+          const back = [$1('#rpanel').classList.contains('pane-out'), $1('#app').classList.contains('fold-left'), $1('#sidebar').classList.contains('pane-in')];
+          CB.motion.reduced(null);
+          check(`M7: in a ${W}px window the right pane closing grows the folded left one back in with it (.pane-in), not whole at once`, back, [true, false, true]);
           await until(() => $1('#rpanel.hidden'), 3000, 'the right pane closes');
           await sleep(300);
           check(`in a ${W}px window the right pane closed, the left one shows again, unfolded`, [shownNow(), $1('#app').classList.contains('fold-left'), fits()], [[true, false], false, true]);
+          // m7c: a slot maximized when the window narrows past room for both: the other is folded behind it
+          // at once (no push to ease with); the window faked wider first, as panescases does
+          const folds = () => ['left', 'right'].filter(s => $1('#app').classList.contains(`fold-${s}`));
+          const realW = Object.getOwnPropertyDescriptor(window, 'innerWidth'), resized = w => { if (w) Object.defineProperty(window, 'innerWidth', { get: () => w, configurable: true }); else Object.defineProperty(window, 'innerWidth', realW); dispatchEvent(new Event('resize')); };
+          resized(2400);
+          right1.click();
+          await until(() => $1('#rpanel:not(.hidden)') && !$1('#rpanel.pane-in'), 3000, 'the right pane opens beside the left in a wide window');
+          CB.panes.maximize('left');
+          const wideNow = [['left', 'right', 'bottom'].filter(s => CB.panes.maximized(s)), folds()];
+          resized();
+          const narrowNow = [['left', 'right', 'bottom'].filter(s => CB.panes.maximized(s)), folds()];
+          check(`m7c: in a ${W}px window a maximized left pane keeps the right one folded behind it at once`, [wideNow, narrowNow], [[['left'], []], [['left'], ['right']]]);
+          CB.panes.maximize('left', false);
+          await sleep(300);
+          right1.click();
+          await until(() => !$1('#app.fold-right') || $1('#rpanel.hidden'), 3000, 'the right pane comes back or closes');
+          await sleep(300);
+          if (!$1('#rpanel.hidden')) { right1.click(); await until(() => $1('#rpanel.hidden'), 3000, 'the right pane closes'); }
+          await sleep(300);
+          check(`m7c: in a ${W}px window after the maximized check, the left pane shows alone, nothing folded`, [shownNow(), folds()], [[true, false], []]);
+          // m7c: the Grid opened while the right pane eases out to its fold saves each of #app's children's
+          // inert and gives it back on close (overview.js setInert): the fold must not leave #rpanel inert
+          left.click();
+          await until(() => $1('#sidebar.hidden') && !$1('#sidebar.pane-out'), 3000, 'the left pane closes');
+          right1.click();
+          await until(() => $1('#rpanel:not(.hidden)') && !$1('#rpanel.pane-in'), 3000, 'the right pane opens alone');
+          await sleep(300);
+          CB.motion.reduced(false);
+          left.click();
+          const easing = $1('#rpanel').classList.contains('pane-fold');
+          const grid = new Map([...$1('#app').children].map(n => [n, n.inert]));
+          for (const n of grid.keys()) n.inert = true;
+          await until(() => $1('#app.fold-right'), 3000, 'the right pane is folded once it eased out');
+          for (const [n, was] of grid) n.inert = was;
+          CB.motion.reduced(null);
+          check(`m7c: in a ${W}px window the Grid opened and closed while the right pane eases out leaves it reachable (not inert, nor what it holds)`,
+            [easing, $1('#app').classList.contains('fold-right'), $1('#rpanel').inert, $all('#rpanel > *').filter(c => c.inert).map(c => c.id || c.className)], [true, true, false, []]);
+          right1.click();
+          await sleep(300);
+          if (!$1('#rpanel.hidden')) { right1.click(); await until(() => $1('#rpanel.hidden'), 3000, 'the right pane closes'); }
+          await sleep(300);
+          check(`m7c: in a ${W}px window after the Grid check, the left pane shows alone, nothing folded`, [shownNow(), folds()], [[true, false], []]);
         }
         for (const tool of $all('#rstrip button[data-rtool]').filter(b => !b.classList.contains('hidden') && b.getClientRects().length)) {
           const title = tool.title.split('\n')[0];

@@ -21,6 +21,10 @@
 .pa button.tp-key { height: var(--h-ctl, 24px); margin-left: -6px; padding: 0 2px 0 6px; border-radius: 6px; }
 .pa button.tp-key:hover, .pa button.tp-key[aria-expanded="true"] { background: var(--g-35); color: var(--g-ff); }
 .pa-keyt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a head short of room (pane.js fitHead): its chip and its age give way, then its state's word, the mark kept */
+.tp-head > [data-gone] { display: none; }
+.tp-head > .tp-status[data-bare] { font-size: 0; }
+.tp-head > .tp-status[data-bare]::before { margin-right: 0; }
 .pa .tp-status[data-tone="fail"]::before { background: var(--fail); }
 .pa .tp-status[data-tone="you"]::before { background: var(--you); }
 .pa .tp-status[data-tone="wait"]::before { background: none; box-shadow: inset 0 0 0 1.5px var(--wait); }

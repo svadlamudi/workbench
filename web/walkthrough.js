@@ -906,9 +906,11 @@
     drawn.set(bandEl, html);
   }
 
-  // listKey keys the list's children: a row by its id, a step's short line by the row it is under
-  const listKey = c => (c.classList.contains('wk-sub') ? 'sub:' + (c.previousElementSibling ? c.previousElementSibling.dataset.id : '') : c.dataset.id || (c.classList.contains('wk-hint') ? 'hint' : ''));
+  // listKey keys the list's children: a row by its id, a step's short line by the row it is under, a
+  // fold (Other walkthroughs) by its name
+  const listKey = c => (c.classList.contains('wk-sub') ? 'sub:' + (c.previousElementSibling ? c.previousElementSibling.dataset.id : '') : c.dataset.id || (c.dataset.fold ? 'fold:' + c.dataset.fold : '') || (c.classList.contains('wk-hint') ? 'hint' : ''));
   let listShown = null; // the walkthrough and step the list was drawn for
+  let listPid = ''; // the workspace's project the list was drawn for
 
   // booting says no workspace is known yet because the page has not loaded: until CB.boot.done and an
   // inventory after it, no workspace is loading (nothing under 300ms, then the skeleton), not "No
@@ -927,13 +929,18 @@
     const html = listHTML(a, P, t, wide);
     if (drawn.get(listEl) !== html) {
       const at = document.activeElement, had = !!at && listEl.contains(at), row = had && at.closest('.pa-row'), id = row ? row.dataset.id : '';
-      const shown = t ? { raw: t.raw, step: t.step, wide } : null, was = listShown;
+      const shown = t ? { raw: t.raw, step: t.step, wide } : null, was = listShown, pid = (a && a.pid) || '', here = pid === listPid;
       listShown = shown;
+      listPid = pid;
       // a step change in the walkthrough shown (MO-flows-7): the rows stay where they are or slide
-      // over, the old step's short line leaves and the new one's comes in (CB.motion.list); any
-      // other draw (a first, another walkthrough, the table at a new tier) only changes
-      const M = CB.motion && shown && was && was.raw === shown.raw && was.wide === shown.wide && was.step !== shown.step ? CB.motion : null;
+      // over, the old step's short line leaves and the new one's comes in (CB.motion.list); a
+      // walkthrough that comes where none showed, in the same workspace (one written arriving, one
+      // opened from the list), brings its rows in the same way; any other draw (a first, another
+      // workspace, another walkthrough, the table at a new tier) only changes
+      const step = shown && was && was.raw === shown.raw && was.wide === shown.wide && was.step !== shown.step;
+      const M = CB.motion && (step || (shown && !was && here)) ? CB.motion : null;
       if (M) M.list(listEl, () => setHTML(listEl, html), listKey); else setHTML(listEl, html);
+      if (CB.motion) CB.motion.seen(listEl); // drawn: what changes in it next is no first paint
       if (had) {
         const to = (id && listEl.querySelector(`.pa-row[data-id="${CSS.escape(id)}"] > .tp-cr`)) || listEl.querySelector('.pa-row.sel > .tp-cr') || listEl;
         to.focus({ preventScroll: true });

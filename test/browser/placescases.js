@@ -126,9 +126,12 @@
       await until(() => CB.ws.active().path === STACK.ROOT + '/G2' && S.pid === 'acme-12-stack-g2', 10000, 'G2 shows');
       PL.acts = [];
       openCued('am0');
-      await until(() => where('prs')[1] === 'prs' && PL.acts.length > 0 && spotted(MERGE), 10000, 'the ended merge lands');
+      // its Open marks it seen by its id; arriving in ACME-12 may ask for the key's records too
+      // (CONTRACT 5), sent or skipped as the store's read stands then, so those are left out
+      const byId = () => PL.acts.filter(a => a[1].ids).map(a => JSON.parse(JSON.stringify(a)));
+      await until(() => where('prs')[1] === 'prs' && byId().length > 0 && spotted(MERGE), 10000, 'the ended merge lands');
       check('an ended merge opens there too, on the space\'s own PRs tab from the group its tab showed, its line cued, and is seen',
-        [CB.ws.active().path, where('prs'), subTab(), spotted(MERGE), PL.acts], [STACK.SPACE, [STACK.SPACE, 'prs'], 'merge', true, [['seen', { ids: ['am0'] }]]]);
+        [CB.ws.active().path, where('prs'), subTab(), spotted(MERGE), byId(), PL.records.find(r => r.id === 'am0').seen], [STACK.SPACE, [STACK.SPACE, 'prs'], 'merge', true, [['seen', { ids: ['am0'] }]], true]);
       cuedDone();
 
       {

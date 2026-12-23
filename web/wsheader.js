@@ -349,8 +349,8 @@
       ? `<button class="ib wh-ib wh-pause" data-wh="pause" aria-label="Pause" title="Pause: stops before its next step; nothing is lost">${CB.icon('pause', 14)}</button>` : '';
     const name = it.key || it.name, at = chip.count ? chip.count.at : 0;
     // a no-ticket workspace's key is its title again as a slug: the title alone names it
-    const names = C().titleOnly(name, it.title) ? `<span class="wh-title wh-name" title="${esc(`${it.title} (${name})`)}">${esc(it.title)}</span>`
-      : `<span class="wh-key" title="${esc(name)}">${esc(name)}</span>${it.title ? `<span class="wh-title" title="${esc(it.title)}">${esc(it.title)}</span>` : ''}`;
+    const names = C().titleOnly(name, it.title) ? `<span class="wh-title wh-name wclip" title="${esc(`${it.title} (${name})`)}">${esc(it.title)}</span>`
+      : `<span class="wh-key" title="${esc(name)}">${esc(name)}</span>${it.title ? `<span class="wh-title wclip" title="${esc(it.title)}">${esc(it.title)}</span>` : ''}`;
     const h1 = names + `${hasLane(it) ? laneHTML(it) : ''}`
       + `<span class="wh-right">${chiputil.html(chip, { icon: CB.icon, quiet: landed(it.path), seg: 'data-wh="primary"' })}<span class="wh-vsep wh-tsep"></span>${rightTools(pause, it)}</span>`;
     // the chip eases from the box it had on any redraw, a switch of workspace too (W58-10)
@@ -943,6 +943,16 @@
     const r = sc.getBoundingClientRect(), right = sc.parentElement;
     return { w: r.width, h: r.height, also: { marginLeft: parseFloat(getComputedStyle(sc).marginLeft) || 0 }, side: right ? parseFloat(right.style.getPropertyValue('--wh-side')) || 0 : 0 };
   }
+
+  // over tells e's words pass its content box by any part of a pixel: measured as laid out, since the
+  // browser draws its ellipsis for a fraction scrollWidth and clientWidth round away
+  function over(e) {
+    const box = e.getBoundingClientRect(), st = getComputedStyle(e), words = document.createRange();
+    words.selectNodeContents(e);
+    const room = box.width - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) - parseFloat(st.borderLeftWidth) - parseFloat(st.borderRightWidth);
+    return words.getBoundingClientRect().width > room + 0.01;
+  }
+
   // fitChip sets the chip's room and place (chiputil.place: the true centre, else the middle of the
   // free gap); { ease: true } eases it to a new place (a resize, the way back coming or going) from
   // the box its last fit left (fitted: by the time the header's new width is seen, the line has
@@ -968,7 +978,9 @@
     if (back) back.classList.remove('wh-back-short');
     sc.classList.remove('sc-tight');
     right.classList.remove('wh-fold');
-    if (line1.classList.contains('wh-noname')) { line1.classList.remove('wh-noname'); line1.removeAttribute('title'); }
+    line1.classList.remove('wh-noname');
+    line1.removeAttribute('title');
+    if (title) title.classList.remove('wh-gone');
     if (seg && act && seg.dataset.short) { seg.textContent = act.label; seg.title = seg.dataset.tipWas || ''; delete seg.dataset.short; delete seg.dataset.tipWas; }
     if (cd && chip.long) cd.textContent = chip.detail;
     sc.style.flexShrink = '0';
@@ -988,12 +1000,13 @@
     // a fraction scrollWidth and clientWidth round away, so the words are measured as laid out), or
     // when its box (its least width, 96px) passes the chip's, which clips it: the way back's word
     // leaves a phone's chip less than that (K1)
-    const segCut = () => {
-      const box = seg.getBoundingClientRect(), st = getComputedStyle(seg), words = document.createRange();
-      words.selectNodeContents(seg);
-      const room = box.width - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) - parseFloat(st.borderLeftWidth) - parseFloat(st.borderRightWidth);
-      return words.getBoundingClientRect().width > room + 0.01 || box.right > sc.getBoundingClientRect().right + 1;
-    };
+    const segCut = () => over(seg) || seg.getBoundingClientRect().right > sc.getBoundingClientRect().right + 1;
+    // the title is cut where a word ends (wordclip), never inside one; with no whole word that fits it
+    // gives way first, whatever the chip needs, its words the line's tooltip (the K1 title ruling)
+    if (title && title.getClientRects().length && window.wordclip) {
+      wordclip.fit(title);
+      if (title.dataset.wclip !== 'cut' && over(title)) { title.classList.add('wh-gone'); line1.title = title.title || title.textContent; }
+    }
     const gone = !!cd && !wordShows(cd);
     if (gone) cd.classList.add('cd-gone');
     // never a cut word: a segment's label with no room for the whole of it swaps to its short form
@@ -1020,6 +1033,8 @@
       const name = line1.querySelector(':scope > .wh-key, :scope > .wh-name');
       if (segCut() && name) { line1.classList.add('wh-noname'); line1.title = name.title || name.textContent; }
     }
+    // the title, fitted again at the width the steps above left it (wordclip)
+    if (title && title.getClientRects().length && window.wordclip) wordclip.fit(title);
     const wordGone = !!cw && cut(cw);
     if (wordGone) cw.classList.add('cw-gone');
     const bar = line1.getBoundingClientRect(), from = right.getBoundingClientRect().left, width = sc.getBoundingClientRect().width;

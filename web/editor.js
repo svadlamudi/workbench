@@ -1863,6 +1863,9 @@
     peek: path => { const f = files.get(path); return f && !f._disposed ? f : undefined; },
     all: () => [...files.values()],
     dirty: () => [...files.values()].filter(f => f.dirty()),
+    // leaveSafe tells whether leaving the page loses nothing: every file's unsaved edits are its draft
+    // on the server (autoreload.js waits for it, as beforeunload would ask)
+    leaveSafe: () => [...files.values()].every(f => f._draftSafe()),
     // confirmClose lets the last tabs of files with unsaved edits close, asking nothing, once their
     // edits are the files' drafts on the server (written at once, keepDrafts): their models stay,
     // unsaved, for the tabs to open again (groups.js's Undo). A draft that cannot be kept keeps the

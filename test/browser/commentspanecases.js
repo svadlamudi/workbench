@@ -88,6 +88,7 @@
       }
       await width(404);
       check('three tabs with their counts, opening on Drafts while there are any', tabs(), [['Drafts5', 'true'], ['Open2', 'false'], ['Resolved0', 'false']]);
+      if (!window.WIDE) await HEADFRAMES.run(check, q('.cm-pane'), 'Comments');
       await sleep(50);
       check('the list is one Tab stop, its first line (the fold of the round): no comment row is one until the arrows reach it',
         [qa('.cm-pane .cm-body .pa-cr > .tp-cr').filter(b => b.offsetParent && b.tabIndex === 0).length, qa('.cm-pane .cm-body .pa-cr > .tp-cr').filter(b => b.offsetParent && b.tabIndex === -1).length > 0,

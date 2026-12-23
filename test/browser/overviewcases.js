@@ -252,6 +252,8 @@
       const rights = sel => $all('#wsnav .wn-row').map(r => r.querySelector(sel)).filter(Boolean).map(e => Math.round(e.getBoundingClientRect().right));
       settleDraws();
       check('every row\'s step ends at one right edge; the age is in the tooltip, in words, and takes no column (G-28)', [new Set(rights('.wn-step')).size, $all('#wsnav .wn-ago').length, $all('#wsnav .wn-row').some(r => /Last active |Active just now/.test(r.title))], [1, 0, true]);
+      check('W117b K5: a Tree row\'s name and a section\'s, too long for them, are cut where a word ends',
+        [await WORDCUT.fill($1('#wsnav'), $1('#wsnav .wn-row .wn-name'), 'Remind customers of overdue invoices by email before the statement closes for the month'), await WORDCUT.fill($1('#wsnav'), $1('#wsnav .wn-sname'), 'Remind customers of overdue invoices by email before the statement closes for the month')], [{ wclip: true, mid: [], cut: true }, { wclip: true, mid: [], cut: true }]);
       check('a group\'s head carries its count and no second badge', [!!$1('#wsnav .wn-shead[data-sec="w1"] .wn-sneed'), $1('#wsnav .wn-shead[data-sec="w1"] .wn-scount').textContent], [false, '1']);
       row(P.web).click();
       await until(() => S.pid === 'web');

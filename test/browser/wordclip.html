@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a row's words cut where a word ends, in a browser</title>
+<!-- The browser tests of web/wordclip.js (run.mjs runs it in headless Chrome): rows of the app's own
+     kind (one line, text-overflow: ellipsis) under a watched root, at every width from too narrow for
+     one word to wide enough for all, and two-line titles (a line clamp) beside their CSS-only twins, with
+     test/browser/wordcut.js reading where each is cut; and the cost of ~300 rows fitted on a resize and
+     a switch.
+     wordclipcases.js writes its findings as JSON into #out. -->
+<style>
+  body { font: 13px -apple-system, Inter, sans-serif; margin: 10px; }
+  .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px 0 4px; border: 1px solid #ccc; margin: 2px 0; }
+  .row small { font-size: 11px; color: #666; }
+  .k { font-weight: 600; }
+  /* a board card's title (dashboard.css .bc-title): two lines, the second cut */
+  .card { padding-right: 16px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; border: 1px solid #ccc; margin: 2px 0; }
+  #bench { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
+</style>
+<script src="../../web/profile.js"></script>
+<script>
+const read = p => { const x = new XMLHttpRequest(); x.open('GET', p, false); x.send(); return x.responseText; };
+wbprofile.set(JSON.parse(read('../fixtures/profile.json')));
+document.documentElement.dataset.profile = 'fixture';
+</script>
+</head><body>
+<div id="rows"></div>
+<div id="cards"></div><div id="twins"></div>
+<div id="bench"></div>
+<pre id="out">pending</pre>
+<script src="../../web/wordclip.js"></script>
+<script src="wordcut.js"></script>
+<script src="wordclipcases.js"></script>
+</body></html>

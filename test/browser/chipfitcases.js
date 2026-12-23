@@ -128,7 +128,7 @@
           check(`${where}, ${at}, "${label}": the segment whole, inside the chip and the line, its words as they are; the state's mark shown`,
             [k.label, segIn(), dot(), !!$1('#wsheadLine1 > .tab-back')], [shown, true, true, true]);
           check(`${where}, ${at}, "${label}": the fewest steps: its least width its words' once short of room; the icons folded and the name gone only where the segment needs the room`,
-            [k.seg.dataset.short || '', needed(nameGone, 'wh-noname', () => $1('#wsheadLine1')), needed(folded, 'wh-fold', () => $1('#wshead .wh-right'))], ['1', true, true]);
+            [!(!!$1('#wsheadLine1 > .tab-back.wh-back-short') || k.sc.classList.contains('sc-tight') || folded() || nameGone()) || k.seg.dataset.short === '1', needed(nameGone, 'wh-noname', () => $1('#wsheadLine1')), needed(folded, 'wh-fold', () => $1('#wshead .wh-right'))], [true, true, true]);
           const rows = await leadRows();
           if (rows) foldsRead.push(label);
           check(`${where}, ${at}, "${label}": folded, ⋯'s menu starts with the icons it holds, named: ${pause ? 'Pause, then ' : ''}Message agent`,
@@ -148,6 +148,9 @@
           await read(label, kind, label, `a no-ticket workspace${on ? ', the agent working' : ''}`);
           check(`${where}, a no-ticket workspace, "${label}": its name is its title, and gone the line's tooltip says it`,
             [!!$1('#wsheadLine1 > .wh-name'), !nameGone() || $1('#wsheadLine1').title === 'Make the CSV export page by cursor instead of offset (nt-make-the-csv-export-page-by-cursor)'], [true, true]);
+          // the title ruling: a title cut ends at a whole word, never inside one (wordclip)
+          check(`${where}, a no-ticket workspace, "${label}": its title cut where a word ends, if cut at all: nothing in the line cut inside a word`,
+            [WORDCUT.mid($1('#wsheadLine1')), WORDCUT.shown($1('#wsheadLine1 > .wh-name'))], [[], 'Make the…']);
           // the last step, reached: the header at 300px, the icons folded, the title gone for the chip
           head.style.width = '300px';
           CB.wsHeader.fit();
@@ -162,6 +165,12 @@
         // the fold is reached at a phone's width, its menu read (the checks above are not vacuous)
         if (NARROW === 380) check('at 380, the labels whose header folds its icons into ⋯ (its menu read each time)', foldsRead,
           ['Clean up…', 'Reply…', 'Merge web#58 into main', 'Start', 'Reply…', 'Reply…']);
+        // a title whose first word has no room in its least width: no word end to cut at, so it gives
+        // way whole, its words the line's tooltip ("<", the chip and ⋯)
+        Object.assign(CB.inventory.get(P.a12), { key: 'nt-internationalisation', title: 'Internationalisation of every export' });
+        await read('Start', 'primary', 'Start', 'a no-ticket workspace, its first word long');
+        check(`${where}, a no-ticket workspace whose first word does not fit: the title gone, its words the line's tooltip; nothing cut inside a word`,
+          [!!$1('#wsheadLine1 > .wh-name.wh-gone'), $1('#wsheadLine1').title, WORDCUT.mid($1('#wsheadLine1'))], [true, 'Internationalisation of every export (nt-internationalisation)', []]);
         Object.assign(CB.inventory.get(P.a12), was);
       }
       chiputil.chipOf = real;

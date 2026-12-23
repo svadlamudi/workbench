@@ -93,6 +93,7 @@
       await width(380);
       check('one head: the run, "independent" (not its env), one state word', [text('#rpArtifacts .tp-key'), text('#rpArtifacts .tp-chip'), text('#rpArtifacts .tp-status'), $1('#rpArtifacts .tp-status').dataset.tone, $all('#rpArtifacts .tp-head').length, /sv-acme1/.test(text('#rpArtifacts .tp-head'))],
         ['QA 4', 'independent', 'Running · 2 of 4', 'prog', 1, false]);
+      if (!window.WIDE) await HEADFRAMES.run(check, document.querySelector('#rpArtifacts'), 'QA');
       check('the live tally is an outcome bar with its label line', [$all('#rpArtifacts .pa-tally .pa-stack i').map(i => [i.className, i.style.flex.split(' ')[0]]), $all('#rpArtifacts .pa-tally .pa-lbl span').map(x => x.textContent.trim())],
         [[['ok', '2'], ['run', '1'], ['wait', '1']], ['2 pass', '1 checking', '1 waits for env']]);
       check('three tabs, opening on Criteria', [$all('#rpArtifacts .tp-tab').map(b => b.textContent), $1('#rpArtifacts .tp-tab[aria-selected="true"]').dataset.afView], [['Criteria4', 'Captures5', 'Report'], 'criteria']);

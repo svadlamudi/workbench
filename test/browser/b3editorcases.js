@@ -559,8 +559,10 @@
         const disk = B3FILES[rel], savesWas = SAVES.length;
         f.model.applyEdits([{ range: new monaco.Range(40, 1, 40, 1), text: '// mine\n' }]);
         const edited = f.model.getValue();
-        await sleep(400);
-        await waitFor(diffsDone, 30000);
+        // the diff of the edited model: a diff editor keeps its last result while it computes the next,
+        // so diffsDone holds at once on the one from before the edit, and a revert of a stale diff is
+        // refused ("The diff is being updated"); the tab says it is loading until its diff is fresh
+        await waitFor(() => diffsDone() && !t.state().loading, 30000);
         const pill = text => qa('#toast > .nb:not(.mo-ghost)').find(e => words(e.querySelector('.nb-t')) === text);
         await Promise.race([t.revert(0), sleep(3000)]);
         const asked = !!q('.cf-dialog');

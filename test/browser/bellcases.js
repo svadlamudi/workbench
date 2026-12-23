@@ -6,7 +6,8 @@
 // and by arriving at its place by every route (the rail, the Tree, the Board, ⌥Tab, the palette, back
 // from Home); the pointer pausing a hold, and the hold counting on once the list closes or the row
 // goes; Clear all clearing what the filter shows, and off, saying why, without CB.notify.hold; reduced
-// motion, the ring standing still; 40 rows. In 412 and 380 frames: the sheet.
+// motion, the ring standing still; 40 rows; long words cut where a word ends (W117 K5, wordcut.js).
+// In 412 and 380 frames: the sheet, its long words cut where a word ends too.
 // The steps of the design page's own driver (design/bell/shots/driven) are here too, those of the
 // list: ⌥N, Esc, Stop, an end with the list open, a row's click, Retry, ✕, Delete, Clear all and its
 // Undo, Open, a running row's dialog, a hold in Pending and its Undo, 40 rows. Its toasts, hold bar
@@ -52,6 +53,11 @@
 
   const MIN = 60e3;
   const at = (path, key) => ({ place: { view: 'workspace', ref: path }, key });
+  // W117 K5: rows whose words run past the row (the audit's own), and what the list cut inside a word
+  // (WORDCUT.mid), beside how many rows it cut, so the check is never of nothing
+  const LONG = ['Brought the main branch up to date with origin', 'Made the main workspace for the payments export', 'Checked 1 group: 1 did not build', 'Wrote its walkthrough of the changes'];
+  const longRows = where => LONG.forEach((text, i) => ACT.add({ id: 'k5-' + i, state: 'done', text, ended: Date.now() - i * 60e3, ...where, ...(i === 3 ? { key: 'nt-make-the-csv-export-page' } : {}) }));
+  const cutWords = () => [WORDCUT.mid(pop()), $all('#bellPop .wclip[data-wclip="cut"]').length > 0];
   const job = (id, where, extra = {}) => ACT.add({ id, text: 'Making its workspace', can: { stop: true }, go: { label: 'Open workspace', view: 'workspace', args: { path: where.place.ref } }, ...where, ...extra });
   const ended = (id, where, extra = {}) => ACT.add({ id, state: 'done', text: 'Made its workspace: 3 worktrees', ended: Date.now(), go: { label: 'Open workspace', view: 'workspace', args: { path: where.place.ref } }, ...where, ...extra });
   const failed = (id, where, extra = {}) => ACT.add({ id, state: 'failed', text: 'Not cleaned', also: 'a terminal is at work in it', ended: Date.now(), can: { retry: true }, ...where, ...extra });
@@ -71,7 +77,10 @@
           ended('n-done', A14);
           failed('n-fail', A14);
           holdRound(2);
+          longRows(A14);
           await openBy('key');
+          await until(() => wordclip.settled(pop()) && cutWords()[1], 3000, 'the long rows fitted');
+          check(`W117 K5: in a ${NARROW}px window the rows' words are cut where a word ends, never inside one`, cutWords(), [[], true]);
           const p = box(pop()), bar = box($1('#statusbar'));
           check(`in a ${NARROW}px window the list is a sheet across the window's foot, 8px in, its foot 8px over the status bar`,
             [pop().classList.contains('bl-sheet'), Math.round(p.left), Math.round(innerWidth - p.right), Math.round(bar.top - p.bottom)], [true, 8, 8, 8]);
@@ -192,7 +201,7 @@
         const r = row('e-fail');
         check('B-10: a row is mark · key · what · when · one action, a failure\'s reason under it',
           [[...r.children].map(c => c.className), r.querySelector('.bl-k').textContent, r.querySelector('.bl-t').textContent, r.querySelector('.bl-why').textContent, r.querySelector('.bl-acts').textContent],
-          [['bl-mk', 'bl-k', 'bl-t', 'bl-w', 'bl-acts', 'bl-why'], 'ACME-14', 'Not cleaned', 'a terminal is at work in it', 'Retry']);
+          [['bl-mk', 'bl-k wclip', 'bl-t wclip', 'bl-w', 'bl-acts', 'bl-why'], 'ACME-14', 'Not cleaned', 'a terminal is at work in it', 'Retry']);
         // polish1 C2: red is a failure's: the caveat of one that ended well is a neutral note to read
         const paint = v => { const p = document.createElement('i'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
         const whyOf = id => getComputedStyle(row(id).querySelector('.bl-why')).color;
@@ -445,7 +454,7 @@
       await part(async () => {
         ACT.reset();
         ended('v-away', AWAY);
-        ended('w-here', A12);
+        ended('w-here', A12, { kind: 'result', text: 'Suggested 4 groups', go: null });
         await settle();
         check('B-26: an end where you are (in a visible tab) is seen as it ends: the number counts only the end elsewhere', [ACT.find('w-here').seen, bellState()[2]], [true, '1']);
         Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
@@ -455,9 +464,9 @@
         check('B-26: one that ends while the tab is hidden is not', ACT.find('w-hidden').seen, false);
         CB.activity.seen(['w-hidden']);
         // B-46 (CONTRACT 5: born unseen and counted, every fail and every auto record; a failure
-        // counts until you act on it): a fail note, an auto result, and a job that ends failed, each
-        // about the workspace shown in a visible tab, stay unseen and count; a job that ends done
-        // there is seen as it ends
+        // counts until you act on it; a job is watched only while its dialog is open): a fail note, an
+        // auto result, a job that ends failed and a job that ends done with no dialog open, each about
+        // the workspace shown in a visible tab, stay unseen and count
         ACT.add({ id: 'f-here', kind: 'fail', state: 'failed', text: 'Not cleaned: a terminal is at work in ACME-12', ended: Date.now(), ...A12 });
         ACT.add({ id: 'a-here', kind: 'result', state: 'done', auto: true, text: 'The watcher cleaned up ACME-12', ended: Date.now(), ...A12 });
         job('j-fail', A12);
@@ -466,9 +475,9 @@
         ACT.end('j-fail', 'failed', { text: 'Not made: the ticket CLI failed', can: { retry: true } });
         ACT.end('j-ok', 'done', { text: 'Made its workspace: 3 worktrees' });
         await settle();
-        check('B-46: a fail note, an auto result and a job that failed, where you are, stay unseen and count on the bell; a job done there is seen',
-          [ACT.find('f-here').seen, ACT.find('a-here').seen, ACT.find('j-fail').seen, ACT.find('j-ok').seen, bellState()[2]], [false, false, false, true, '4']);
-        CB.activity.seen(['f-here', 'a-here', 'j-fail']);
+        check('B-46: a fail note, an auto result, a job that failed and a job done with its dialog closed, where you are, stay unseen and count on the bell',
+          [ACT.find('f-here').seen, ACT.find('a-here').seen, ACT.find('j-fail').seen, ACT.find('j-ok').seen, bellState()[2]], [false, false, false, false, '5']);
+        CB.activity.seen(['f-here', 'a-here', 'j-fail', 'j-ok']);
 
         ended('v-rail', WEB);
         await settle();
@@ -624,6 +633,18 @@
         await settle();
         const head = $1('#bellPop .bl-sec[aria-label="Earlier"] .bl-sec-h');
         check('B-38: the section scrolled through keeps its name at the top', Math.round(box(head).top - box(body).top), 0);
+        await shut();
+      });
+
+      // ---- W117 K5: a row's words are cut where a word ends, never inside one ("Made the main…", not
+      // "Made the ma…"), its key too ("nt-make-…"); every word is still the row's (its title, a reader)
+      await part(async () => {
+        ACT.reset();
+        longRows(AWAY);
+        await openBy('click');
+        await until(() => wordclip.settled(pop()) && cutWords()[1], 3000, 'the long rows fitted');
+        check('W117 K5: the rows\' words and keys are cut where a word ends, never inside one', cutWords(), [[], true]);
+        check('W117 K5: a cut row keeps every word, for its title and a reader', $all('#bellPop .bl-row[data-id^="k5-"] .bl-t').map(t => t.textContent).sort(), [...LONG].sort());
         await shut();
       });
 

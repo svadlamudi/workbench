@@ -566,6 +566,8 @@
     action: el => { if (el.dataset.row !== 'login' || !cur) return false; signIn(cur, +el.dataset.j); return true; },
     tab: dir => { const t = U.paneTabs(cards, cur ? cur.name : ''); return t.tabs.length > 1 && showTab(P.tabStep(t.tabs.map(x => x.id), t.pick, dir)); },
   });
+  // its head keeps its words whole as the pane narrows: its chip, its age, then its state word give way (pane.js fitHead)
+  if (CB.pane && CB.pane.tabsFit) CB.pane.tabsFit(pane);
 
   pane.addEventListener('click', e => {
     const tab = e.target.closest('[data-en-tab]');

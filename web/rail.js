@@ -579,12 +579,13 @@
 
   // A redraw of a rail on screen moves what stayed (avatars, fold tiles, labels, Home) from where it
   // was, a workspace that changed section too, while new ones come in and gone ones leave in their
-  // section (MO-chrome-4); a badge pops in or out from 0.6 (one of another kind takes its place so),
-  // its number cross-fades, and the selection's border fades to its new avatar (MO-chrome-3). The first drawing and reduced motion only draw.
-  const KEYED = '.av[data-path], .rail-fold[data-grp], [data-rail-label], .rail-home';
+  // section (MO-chrome-4), a space being made's tile too, under New; a badge pops in or out from 0.6
+  // (one of another kind takes its place so), its number cross-fades, and the selection's border fades
+  // to its new avatar (MO-chrome-3). The first drawing and reduced motion only draw.
+  const KEYED = '.av[data-path], .rail-fold[data-grp], [data-rail-label], .rail-home, .rail-job[data-job]';
   const BADGE = ':scope > :is(.av-badge, .rail-fold-asks, .av-dot, .av-done):not(.mo-ghost)';
   const kindOf = b => (b ? `${b.className} ${b.dataset.dot || ''}` : '');
-  const keyOf = n => n.dataset.path || (n.matches('.rail-fold') ? 'fold ' + n.dataset.grp : n.dataset.railLabel != null ? 'lab ' + n.dataset.railLabel : n.matches('.rail-home') ? 'home' : '');
+  const keyOf = n => n.dataset.path || (n.matches('.rail-fold') ? 'fold ' + n.dataset.grp : n.dataset.railLabel != null ? 'lab ' + n.dataset.railLabel : n.matches('.rail-home') ? 'home' : n.matches('.rail-job') ? 'job ' + n.dataset.job : '');
   function looks(el) {
     const out = new Map();
     for (const n of el.querySelectorAll(KEYED)) {
@@ -610,9 +611,11 @@
     }
   }
   // placeIn is the box in the new drawing that stands where old stood: the same avatar (a badge's
-  // ghost), else the same section's list (an avatar's)
+  // ghost), else the same section's list (an avatar's), else the rail itself (a job tile's: its
+  // .rail-jobs has no box of its own, and goes with its last tile)
   function placeIn(el, old) {
     if (old.matches(KEYED)) return [...el.querySelectorAll(KEYED)].find(n => !n.classList.contains('mo-ghost') && keyOf(n) === keyOf(old)) || null;
+    if (old.matches('.rail-jobs')) return el.querySelector(':scope > .rail');
     const s = old.closest('.rail-sec');
     return s ? el.querySelector(`.rail-sec[data-grp="${CSS.escape(s.dataset.grp)}"] .rail-avs`) : null;
   }

@@ -11,7 +11,8 @@
 // groups it is sent as a job, breakup.create, a part per group, its Open the stack's from the start,
 // done at once with the old answer as its result (BREAKUP.makeHold: once BREAKUP.made(state) says;
 // a failure undoes the groups made before it, BREAKUP.made('failed', why, undid)), and a Retry makes
-// them again the same way; a suggestion running refuses it 409.
+// them again the same way; a suggestion running refuses it 409, and a making running too, naming it
+// ({error, job: its id}: another tab's Create came first).
 // GET /api/profile is the fixture's with the spaces folder the space's.
 // BREAKUP.calls keeps each POST's path and body; BREAKUP.reads counts the event streams opened.
 // Splitting inside a file: api/store.go (3 changes) and web/ui.js (2) list their hunks, and the new
@@ -22,6 +23,11 @@
 // its file no longer has (BREAKUP.changes changed under the dialog) is refused 409 with those files,
 // dry or not, as the server refuses it; then one BREAKUP.refuse(body) answers ({error, collisions}:
 // a branch there already) is refused 409 with that.
+// What is left after a making: one stopped with groups made has rest in its result; GET
+// …?after=<it> answers BREAKUP.left[it] (BREAKUP.leftOf(it): G11 made api/cache_test.go whole, lines
+// 1–20 of api/cache.go's block and api/store.go's first two changes; the next group G12), or a
+// refusal ({status, body}), 404 for a making not there; a suggestion and a making sent after keep it
+// (the suggestion's ask, its join, its Open), and the groups a making after makes go on from next.
 (() => {
   const { SPACE, ROOT } = STACK, inner = window.fetch;
   const file = (path, status, add, del, more = {}) => ({ path, repo: path.split('/')[0], status, add, del, ...more });
@@ -54,6 +60,12 @@
     repos: [{ repo: 'api', branch: 'me/ACME-12', base: 'origin/main', fork: 'abc1234', files: 3 }, { repo: 'web', branch: 'me/ACME-12', base: 'origin/main', fork: 'def5678', files: 2 }],
     files: [file('api/cache.go', 'A', 40, 0, { hunks: CACHE }), file('api/cache_test.go', 'A', 25, 0, { whole: 'new file' }), file('api/store.go', 'M', 12, 4, { hunks: STORE }),
       file('web/ui.js', 'M', 8, 2, { hunks: UI }), file('web/old.js', 'D', 0, 30, { whole: 'deleted' })] };
+  // leftOf is what G11, made by the making job, left of CHANGES
+  const leftOf = job => ({ ...CHANGES, groups: ['G2', 'G10', 'G11'], next: 'G12',
+    repos: [{ ...CHANGES.repos[0], files: 2 }, CHANGES.repos[1]],
+    files: [file('api/cache.go', 'A', 40, 0, { hunks: [{ ...CACHE[0], free: [[21, 40]] }], made: ['G11'] }), file('api/store.go', 'M', 4, 1, { hunks: [STORE[2]], made: ['G11'] }),
+      file('web/ui.js', 'M', 8, 2, { hunks: UI }), file('web/old.js', 'D', 0, 30, { whole: 'deleted' })],
+    after: { job, mode: 'stacked', made: [{ id: 'G11', title: 'Add the token cache', repos: ['api'] }], next: 'G12' } });
   const PROPOSAL = { note: 'Cache first, then the UI.', pieces: [
     { title: 'Add the token cache', files: ['api/cache.go', 'api/cache_test.go'], why: 'The cache and its tests.' },
     { title: 'Use the cache in the UI', files: ['web/ui.js', 'web/old.js'], why: 'The UI.' },
@@ -78,7 +90,8 @@
   function finish(id, ev) {
     const r = id && JOBSRV.rec(id);
     if (!r || !['running', 'queued'].includes(r.state)) return;
-    if (ev && ev.ok) JOBSRV.end(id, { text: `Suggested ${ev.data.pieces.length} groups`, result: { ...ev.data, ask: BREAKUP.asked[id] }, go: { label: 'Open', view: 'workspace', args: { path: SPACE, breakup: id } } });
+    const after = BREAKUP.asked[id] && BREAKUP.asked[id].after ? { after: BREAKUP.asked[id].after } : {};
+    if (ev && ev.ok) JOBSRV.end(id, { text: `Suggested ${ev.data.pieces.length} groups`, result: { ...ev.data, ask: BREAKUP.asked[id] }, go: { label: 'Open', view: 'workspace', args: { path: SPACE, breakup: id, ...after } } });
     else if (!ev || ev.error === 'cancelled') JOBSRV.end(id, { state: 'stopped', text: 'Stopped: no groups suggested' });
     else JOBSRV.end(id, { state: 'failed', text: 'No groups suggested: ' + ev.error });
     reread();
@@ -96,7 +109,7 @@
     if (r && r.job.name === 'breakup.create') making(r.id);
     return res;
   };
-  window.BREAKUP = { calls: [], changes: CHANGES, steps: STEPS, proposal: PROPOSAL, hold: false, reads: 0, running: '', making: '', makeHold: false, asked: {}, code: CODE, patches: {}, warn: () => [], refuse: () => null, patchHold: null,
+  window.BREAKUP = { left: {}, leftOf, calls: [], changes: CHANGES, steps: STEPS, proposal: PROPOSAL, hold: false, reads: 0, running: '', making: '', makeHold: false, asked: {}, code: CODE, patches: {}, warn: () => [], refuse: () => null, patchHold: null,
     push: ev => { if (ev && ev.type === 'done') last = ev; if (live) sse(live, ev); },
     end: () => { if (live) { try { live.close(); } catch { /* closed */ } live = null; } finish(BREAKUP.running, last); last = null; BREAKUP.running = ''; },
     // made ends the making held (BREAKUP.makeHold): done, failed with why (undoing the first undid
@@ -115,7 +128,7 @@
   function makeEnd(id, state, why, undid = 0) {
     const r = id && JOBSRV.rec(id);
     if (!r || r.state !== 'running') return;
-    const body = BREAKUP.makeBody, groups = body.pieces.map((p, i) => ({ id: 'G' + (11 + i), path: `${ROOT}/G${11 + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length }));
+    const body = BREAKUP.makeBody, from = firstOf(body), groups = body.pieces.map((p, i) => ({ id: 'G' + (from + i), path: `${ROOT}/G${from + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length }));
     const made = state === 'done' ? groups.length : state === 'stopped' ? 1 : 0;
     if (state === 'failed' && undid) {
       r.job.parts = groups.map((g, i) => (i < undid ? { key: g.id, text: body.pieces[i].title + ' (undone)', state: 'undone' } : i === undid ? { key: g.id, text: body.pieces[i].title, state: 'failed', error: why } : { key: g.id, text: body.pieces[i].title, state: 'queued' }));
@@ -126,7 +139,7 @@
     }
     r.job.parts = groups.map((g, i) => ({ key: g.id, text: body.pieces[i].title, state: i < made ? 'done' : state === 'failed' && i === made ? 'failed' : 'queued' }));
     r.job.n = made;
-    const result = { key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: [], groups: groups.slice(0, made) };
+    const result = { key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: [], groups: groups.slice(0, made), ...(body.after ? { after: body.after } : {}), ...(state !== 'done' && made > 0 ? { rest: true } : {}) };
     if (state === 'done') JOBSRV.end(id, { text: `Made ${made} groups`, result, go: { label: 'Open stack', view: 'workspace', args: { path: SPACE, pane: 'stacks' } } });
     else if (state === 'stopped') {
       // a making that made groups offers no Retry, its why in also (r2d): break up what is left anew
@@ -137,6 +150,8 @@
     BREAKUP.making = '';
     reread();
   }
+  // firstOf is the number of the first group a making makes: G11, or after a making the next it left
+  const firstOf = body => (body.after && BREAKUP.left[body.after] && BREAKUP.left[body.after].next ? Number(String(BREAKUP.left[body.after].next).slice(1)) : 11);
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   window.fetch = async (url, opts = {}) => {
     const u = new URL(String(url), 'http://workbench.test'), method = String(opts.method || 'GET').toUpperCase();
@@ -168,27 +183,54 @@
     }
     if (method === 'GET' && u.pathname === '/api/stacks/breakup') {
       CALLS.push('GET /api/stacks/breakup' + u.search);
-      return u.searchParams.get('ws') === SPACE ? answer(BREAKUP.changes) : answer({ error: 'no workspace' }, 400);
+      if (u.searchParams.get('ws') !== SPACE) return answer({ error: 'no workspace' }, 400);
+      const after = u.searchParams.get('after');
+      if (!after) return answer(BREAKUP.changes);
+      const l = BREAKUP.left[after];
+      return !l ? answer({ error: `${after} is no making Workbench knows` }, 404) : l.status ? answer(l.body, l.status) : answer(l);
     }
     if (method === 'POST' && u.pathname.startsWith('/api/stacks/breakup')) {
       const body = JSON.parse(opts.body || '{}');
       BREAKUP.calls.push([u.pathname, body]);
       if (u.pathname === '/api/stacks/breakup/propose') {
         if (BREAKUP.making) return answer({ error: `${body.ws} is busy: making 2 groups` }, 409);
-        const res = JOBSRV.start(body, { name: 'breakup.propose', key: 'ACME-12', text: 'Suggesting groups', place: { view: 'changes', ref: body.ws }, join: body.ws, stop: true });
+        const res = JOBSRV.start(body, { name: 'breakup.propose', key: 'ACME-12', text: 'Suggesting groups', place: { view: 'changes', ref: body.ws }, join: body.ws + (body.after ? ' after ' + body.after : ''), stop: true });
         const d = await res.clone().json();
-        if (res.status === 202) { BREAKUP.running = d.job.id; BREAKUP.asked[d.job.id] = { mode: body.mode, count: body.count, instructions: body.instructions }; last = null; }
+        if (res.status === 202) { BREAKUP.running = d.job.id; BREAKUP.asked[d.job.id] = { mode: body.mode, count: body.count, instructions: body.instructions, ...(body.after ? { after: body.after } : {}) }; last = null; }
         return res;
       }
       if (u.pathname === '/api/stacks/breakup/cancel') return answer({ error: 'no such route' }, 405);
       const has = new Map(BREAKUP.changes.files.map(f => [f.path, new Set((f.hunks || []).map(x => x.id))]));
       const stale = [...new Set(body.pieces.flatMap(p => Object.entries(p.hunks || {}).filter(([path, ids]) => !has.has(path) || ids.some(id => !has.get(path).has(String(id).split(':')[0]))).map(([path]) => path)))];
       if (stale.length) return answer({ error: 'files changed while this was open', stale }, 409);
+      // after a making, naming what its groups made is refused, in the server's words
+      const left = body.after && BREAKUP.left[body.after];
+      if (left && !left.status) {
+        const byPath = new Map(left.files.map(f => [f.path, f]));
+        for (const [i, p] of body.pieces.entries()) {
+          for (const path of p.files || []) {
+            const f = byPath.get(path);
+            if (!f) return answer({ error: `${path} is in G11 (made already) and piece ${i + 1}` }, 400);
+            if ((f.made || []).length) return answer({ error: `${path} is whole in piece ${i + 1} and in part in ${f.made[0]} (made already)` }, 400);
+          }
+          for (const [path, refs] of Object.entries(p.hunks || {})) {
+            const f = byPath.get(path);
+            for (const ref of refs) {
+              const [id, range] = String(ref).split(':'), x = f && (f.hunks || []).find(h => h.id === id);
+              const [a, b] = range ? range.split('-').map(Number) : [1, Number((x && x.lines) || 1)];
+              const free = x && Array.isArray(x.free) ? x.free : null;
+              if (!x || (free && !free.some(([fa, fb]) => a >= fa && b <= fb))) return answer({ error: `lines of change ${x ? x.n : '?'} of ${path} are named twice` }, 400);
+            }
+          }
+        }
+      }
       const refusal = BREAKUP.refuse(body);
       if (refusal) return answer(refusal, 409);
-      const groups = body.pieces.map((p, i) => ({ id: 'G' + (11 + i), path: `${ROOT}/G${11 + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length }));
+      const from = firstOf(body), groups = body.pieces.map((p, i) => ({ id: 'G' + (from + i), path: `${ROOT}/G${from + i}`, project: '', branch: '', repos: [], bases: {}, files: p.files.length + Object.keys(p.hunks || {}).length }));
       if (body.dry) return answer({ key: 'ACME-12', root: ROOT, mode: body.mode, notes: [], warnings: BREAKUP.warn(body), dry: true, groups });
-      if (BREAKUP.running || BREAKUP.making) return answer({ error: `${body.ws} is busy: suggesting groups` }, 409);
+      // the workspace is claimed: a making names itself (another tab's Create came first), a suggestion does not
+      if (BREAKUP.making) return answer({ error: 'this workspace is being broken up already', job: BREAKUP.making }, 409);
+      if (BREAKUP.running) return answer({ error: `${body.ws} is busy: suggesting groups` }, 409);
       const res = JOBSRV.start(body, { name: 'breakup.create', key: 'ACME-12', text: `Making ${groups.length} groups`, place: { view: 'stack', ref: ROOT }, stop: true,
         go: { label: 'Open stack', view: 'workspace', args: { path: body.ws, pane: 'stacks' } } });
       const d = await res.clone().json();

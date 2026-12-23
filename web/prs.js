@@ -44,6 +44,7 @@
   const SPIN = '<span class="ld-spin"></span>';
 
   const pane = $('#rpPRs'), strip = $('#rstrip [data-rtool="prs"]');
+  if (window.wordclip) wordclip.watch(pane); // a row's words cut where a word ends (wordclip.js)
   const spaces = new Map(); // workspace path → what the tool has of it (spaceOf)
   let showAll = store.get('prs.resolved', false) === true; // Show resolved
   let card = null;          // the card floating over an editor: {box, ed, line, pinned, timer}
@@ -1319,11 +1320,31 @@
   // A PR the run merged, seen here first (cb:pr-merged): the PR inbox is read again, and its "Merge …"
   // ask goes (C5). The rows of the PR read the run's word for it already.
   const saveRun = (key, run) => {
-    const prev = runs.get(key) || null;
+    const prev = runs.get(key) || null, was = U.runStatus(prev);
     runs.set(key, run);
+    if (was && was !== 'failed' && U.runStatus(run) === 'failed') holdStop(key);
     for (const pr of U.newlyMerged(prev, run)) CB.emit('pr-merged', pr);
     CB.emit('primary', { id: 'merge-run' });
   };
+  // A run this page sees stop asks as Blocked (its ask, merge:<KEY>), which the header shows over any
+  // primary; until the asks are read with it, the header would offer Merge again, which fails as the
+  // run just did. So the primary holds back (W117) until that ask is read, read at once here, or
+  // STOP_HOLD passes without it (no ask to wait for).
+  const STOP_HOLD = 15000;
+  const stopped = new Map();
+  function holdStop(key) {
+    if (!CB.asks || !CB.asks.list) return;
+    stopped.set(key, Date.now());
+    if (CB.asks.load) CB.asks.load();
+    setTimeout(() => CB.emit('primary', { id: 'merge-run' }), STOP_HOLD);
+  }
+  function stopHeld(key) {
+    const at = stopped.get(key);
+    if (!at) return false;
+    if (Date.now() - at < STOP_HOLD && !CB.asks.list().some(a => a && a.id === 'merge:' + key)) return true;
+    stopped.delete(key);
+    return false;
+  }
   const overrides = sp => Object.fromEntries(itemsOf(sp.feedback).filter(it => it.url).map(it => [it.url, store.get(triageKey(it.url), '')]).filter(([, v]) => v));
   // inboxRow is a PR's row of the user's inbox (GET /api/inbox's mine, which Today keeps and Home's
   // ladder reads), matched by its address; null where there is none.
@@ -1383,21 +1404,21 @@
     // a title every PR carries is said once over the rows, as in Pull requests; a row then says what
     // the run says of it, or what it waits on
     const shown = run ? order.map(url => rows.find(r => r.url === url) || U.shipRow(url, null)) : rows, shared = U.sharedTitle(shown.map(r => r.title));
-    const sharedHead = shared ? `<div class="tp-h pa-h pp-shared ps-shared"><span>${esc(shared)}</span></div>` : '';
+    const sharedHead = shared ? `<div class="tp-h pa-h pp-shared ps-shared"><span class="wclip">${esc(shared)}</span></div>` : '';
     const table = `${sharedHead}<div class="ps-table">${shown.map(r => {
       const res = U.runRow(run, r.url), merging = res && res.state === 'merging', held = !res && github() ? U.waitsOn(r) : '';
       const mc = !github() && !r.merged ? { label: r.state.label || '–', tone: r.state.key } : U.mergeChip(r, { merged: !!res && res.state === 'merged' }), chip = chipHTML(mc.label, mc.tone);
       // the run's word for a PR where the chip does not say it already (Z6-23: never "merged … Merged")
       const step = res && res.text.toLowerCase() !== mc.label.toLowerCase() ? res.text : '';
-      return `<div class="ps-row" data-url="${esc(r.url)}"${res ? ` data-res="${esc(res.state)}"` : ''}><b class="ps-ref">${esc(r.ref)}</b><span class="ps-title"${held ? ` title="Waits: ${esc(held)}"` : ''}>${esc(step || (shared ? '' : r.title))}</span>` +
+      return `<div class="ps-row" data-url="${esc(r.url)}"${res ? ` data-res="${esc(res.state)}"` : ''}><b class="ps-ref">${esc(r.ref)}</b><span class="ps-title wclip"${held ? ` title="Waits: ${esc(held)}"` : ''}>${esc(step || (shared ? '' : r.title))}</span>` +
         `${ciHTML(r.ci, mc.tone === 'merged')}${chip}${merging ? '<span class="ps-live"></span>' : ''}</div>`;
-    }).join('')}${tail.map(x => `<div class="ps-row ps-step" data-step="${x.id}" data-state="${x.state}"><b class="ps-ref">${esc(x.label)}</b><span class="ps-title">${esc(x.text)}</span>` +
+    }).join('')}${tail.map(x => `<div class="ps-row ps-step" data-step="${x.id}" data-state="${x.state}"><b class="ps-ref">${esc(x.label)}</b><span class="ps-title wclip">${esc(x.text)}</span>` +
       `${x.act ? `<button class="btn" data-ps="${x.id}" title="Preview what clean up removes, then confirm">${esc(x.act)}</button>` : x.state === 'done' ? chipHTML('Done', 'merged') : ''}</div>`).join('')}</div>`;
     const cards = `<div class="ps-cards"><div class="ps-card"><div class="ps-sec">Follow-ups</div>Declined findings can become tickets<div class="ps-row2">` +
         `<button class="btn" data-ps="ask-followups" title="Message the agent to file follow-up tickets from the declined findings">Ask for follow-ups</button></div></div></div>`;
     const rv = CB.reviews && CB.reviews.state ? CB.reviews.state(rootOf(sp)) : null;
     const c = t ? U.cycleOf(t, Date.now(), rv && Array.isArray(rv.rounds) ? rv.rounds.length : null) : null;
-    const chips = c ? `<div class="ps-chips">${c.chips.map(x => `<span class="ps-cchip${c.allMerged ? '' : ' dim'}">${esc(x)}</span>`).join('')}<button class="btn-ghost hit" data-ps="stats" title="Open Stats for ${esc(tool.key)}">→ Stats</button></div>` : '';
+    const chips = c ? `<div class="ps-chips">${c.chips.map(x => `<span class="ps-cchip">${esc(x)}</span>`).join('')}<button class="btn-ghost hit" data-ps="stats" title="Open Stats for ${esc(tool.key)}">→ Stats</button></div>` : '';
     return `<div class="ps-head" data-merge="${ms.key}"><b>${done ? esc(ms.lead) : 'Merge and clean up'}</b><span class="ps-dim">${run && !done ? runLineHTML(sub) : esc(sub)}</span>${acts ? `<span class="ps-acts">${acts}</span>` : ''}</div>` + stopped + table + cards + chips;
   }
 
@@ -1571,7 +1592,7 @@
   });
   CB.on('rpanel', () => { const sp = here(); if (sp && shown()) { render(); if (mergeOffered(sp)) loadAhead(sp); syncRun(sp); } });
   // an ask changed (a run retried or sent from Home): its run is read again, at most once a poll
-  CB.on('asks', () => { const sp = here(); if (sp && Date.now() - (sp.runAt || 0) >= RUN_POLL) syncRun(sp); });
+  CB.on('asks', () => { if (stopped.size) CB.emit('primary', { id: 'merge-run' }); const sp = here(); if (sp && Date.now() - (sp.runAt || 0) >= RUN_POLL) syncRun(sp); });
 
   // the primaries of the ship stages: one at a time, the first applying by order
   const spOfItem = item => (item && item.path && spaces.has(item.path) ? spaces.get(item.path) : null);
@@ -1579,7 +1600,12 @@
   if (CB.shell && CB.shell.primary) {
     CB.shell.primary.register({
       id: 'merge-run', order: 20,
-      applies: item => { const sp = spOfItem(item); if (!ticketSpace(sp)) return false; const st = U.runStatus(loadRun(U.toolOf(sp.info).key)); return st ? st !== 'done' : U.mergeable(shipRows(sp)); },
+      applies: item => {
+        const sp = spOfItem(item);
+        if (!ticketSpace(sp)) return false;
+        const key = U.toolOf(sp.info).key, st = U.runStatus(loadRun(key));
+        return st ? st !== 'done' && !(st === 'failed' && stopHeld(key)) : U.mergeable(shipRows(sp));
+      },
       label: item => {
         const sp = spOfItem(item), st = U.runStatus(loadRun(U.toolOf(sp.info).key));
         return { running: 'Pause after this PR', paused: 'Resume merge', failed: 'Merge again' }[st] || U.mergeLabel(shipRows(sp));

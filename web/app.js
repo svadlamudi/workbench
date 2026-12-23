@@ -1421,12 +1421,70 @@ function fitTree() {
   if (focused && focused !== document.activeElement && typeof focused.focus === 'function') focused.focus({ preventScroll: true });
 }
 
+const folding = { left: 0, right: 0 }; // a side slot's fold under way: its timer (foldEase)
+// foldEase eases out a side slot that is to be folded while the other side opens (app.css .pane-fold:
+// the push's time and curve), so that the editor between them changes size in one move; it is folded
+// (#app.fold-<slot>, and no-editor if the editor is left no room) once it has eased out. While it
+// leaves what it holds is inert (leaving), the keyboard in it going to the pane that opens. False
+// when there is nothing to ease: the slot not shown, the other side not opening, or reduced motion.
+function foldEase(slot) {
+  const host = sideOf(slot), other = sideOf(slot === 'left' ? 'right' : 'left'), M = window.CB && CB.motion;
+  if (host.classList.contains('hidden') || !host.offsetWidth || !other.classList.contains('pane-in') || !M || M.reduced()) return false;
+  if (host.contains(document.activeElement)) focusSlot(slot === 'left' ? 'right' : 'left');
+  leaving(host, true);
+  for (const el of [host, splitOf(slot)]) el.classList.add('pane-fold');
+  folding[slot] = setTimeout(() => {
+    folding[slot] = 0;
+    leaving(host, false);
+    for (const el of [host, splitOf(slot)]) el.classList.remove('pane-fold');
+    $('#app').classList.add(`fold-${slot}`);
+    layoutSizes();
+  }, PANE_ANIM);
+  return true;
+}
+// unfoldEase stops a slot's fold before it ended (the other side closed again, or the window grew),
+// giving the width it had reached, from which it eases back (.pane-fit)
+function unfoldEase(slot) {
+  const host = sideOf(slot), at = host.offsetWidth;
+  clearTimeout(folding[slot]);
+  folding[slot] = 0;
+  leaving(host, false);
+  for (const el of [host, splitOf(slot)]) el.classList.remove('pane-fold');
+  return at;
+}
+// unfoldIn grows a folded side slot back in from its strip while the other side closes (the push's
+// .pane-in), as the room comes free, rather than showing it whole at once
+function unfoldIn(slot) {
+  const host = sideOf(slot), other = sideOf(slot === 'left' ? 'right' : 'left'), M = window.CB && CB.motion;
+  if (host.classList.contains('hidden') || !other.classList.contains('pane-out') || !M || M.reduced()) return;
+  host.classList.remove('pane-in');
+  void host.offsetWidth;
+  host.classList.add('pane-in');
+  clearTimeout(host._pushed);
+  host._pushed = setTimeout(() => host.classList.remove('pane-in'), PANE_ANIM);
+}
+// leaving makes what a slot holds inert while it eases out to its fold, and gives it back: its
+// children, not the slot, whose inert the Grid saves and gives back as it opens and closes (overview.js
+// setInert), and only those it made inert
+function leaving(host, on) {
+  if (on) {
+    host._leaving = [...host.children].filter(c => !c.inert);
+    for (const c of host._leaving) c.inert = true;
+    return;
+  }
+  for (const c of host._leaving || []) c.inert = false;
+  host._leaving = null;
+}
+function sideOf(slot) { return $(slot === 'left' ? '#sidebar' : '#rpanel'); }
+function splitOf(slot) { return $(slot === 'left' ? '#splitSide' : '#splitRight'); }
+
 // layoutSizes gives the slots their sizes: the widths asked, fitted so that the editor keeps its
 // minimum and nothing is pushed past the window (keep: the slot that gives last), and the bottom
 // slot's height, which leaves the editor its rows. A side slot hidden keeps the width it showed, so
 // that it closes from there (app.css .pane-out); while the other side opens or closes, the one that
 // stays eases to its new width over the same time and curve (.pane-fit), so the editor between them
-// changes size in one continuous move.
+// changes size in one continuous move. A slot folded while the other side opens eases out with it
+// (foldEase) and is folded once it has.
 function layoutSizes(keep = '') {
   if (keep) kept = keep;
   fitTree();
@@ -1440,15 +1498,24 @@ function layoutSizes(keep = '') {
   const w = maxed && !narrow ? asked : maxed ? fitted(maxed === 'bottom' ? kept : maxed) : fitted();
   // a window too narrow for both side slots' minimums side by side hides the one not kept, and one
   // whose side slots leave the editor no room hides the editor and the bottom slot under it (app.css)
-  for (const slot of ['left', 'right']) $('#app').classList.toggle(`fold-${slot}`, w.fold === slot);
-  $('#app').classList.toggle('no-editor', !maxed && room - w.left - w.right < 1);
-  const side = $('#sidebar'), rp = $('#rpanel'), was = { left: side.offsetWidth, right: rp.offsetWidth };
-  if (w.left || !side.classList.contains('hidden')) side.style.width = (w.left || asked.left) + 'px';
-  if (w.right || !rp.classList.contains('hidden')) setRightWidth(w.right || asked.right);
+  const side = $('#sidebar'), rp = $('#rpanel'), cut = {};
+  for (const slot of ['left', 'right']) {
+    if (w.fold !== slot && folding[slot]) cut[slot] = unfoldEase(slot);
+    if (w.fold === slot && !folding[slot] && !$('#app').classList.contains(`fold-${slot}`) && (maxed || !foldEase(slot))) $('#app').classList.add(`fold-${slot}`);
+    if (w.fold !== slot && $('#app').classList.contains(`fold-${slot}`)) {
+      $('#app').classList.remove(`fold-${slot}`);
+      if (!maxed) unfoldIn(slot);
+    }
+  }
+  $('#app').classList.toggle('no-editor', !maxed && room - w.left - w.right < 1 && !folding.left && !folding.right);
+  const was = { left: side.offsetWidth, right: rp.offsetWidth, ...cut };
+  // a slot easing out to its fold keeps the width it showed, from which it eases
+  if (!folding.left && (w.left || !side.classList.contains('hidden'))) side.style.width = (w.left || asked.left) + 'px';
+  if (!folding.right && (w.right || !rp.classList.contains('hidden'))) setRightWidth(w.right || asked.right);
   $('#bpanel').style.height = maxB ? '' : botClamp(bot.h) + 'px';
   const pushing = el => el.classList.contains('pane-in') || el.classList.contains('pane-out');
   for (const [el, other, k] of [[side, rp, 'left'], [rp, side, 'right']]) {
-    if (!was[k] || el.classList.contains('hidden') || pushing(el) || !pushing(other)) continue;
+    if (!was[k] || el.classList.contains('hidden') || pushing(el) || folding[k] || !pushing(other)) continue;
     const now = el.offsetWidth;
     if (Math.abs(now - was[k]) < 1) continue;
     el.classList.remove('pane-fit');

@@ -281,6 +281,14 @@
     await until(() => dialog() && dialog().dataset.job === job);
     check('Clean up again while it runs brings its dialog back, posting nothing', [sent().length - before, foot()], [0, ['Run in background']]);
     press('Escape', dialog());
+    // the bell's Open with the keyboard on a control of the page, as a click there leaves it
+    const away = [...document.querySelectorAll('button')].find(x => !x.closest('.modal') && x.getClientRects().length && !x.disabled);
+    away.focus();
+    const wasAway = document.activeElement === away;
+    CB.activity.open(job);
+    await until(() => dialog() && dialog().dataset.job === job);
+    check('the bell\'s Open with the keyboard elsewhere on the page brings it back, Run in background focused', [wasAway, foot(), primaryFocused()], [true, ['Run in background'], true]);
+    press('Escape', dialog());
     const why = 'PROJ-11-sh-1 is running sleep';
     JOBSRV.parts(job, [{ key: 'PROJ-12', state: 'done', text: 'Cleaned up and marked done' }, { key: 'PROJ-11', state: 'failed', text: 'Not cleaned: ' + why, error: why }], 2);
     JOBSRV.end(job, { state: 'failed', text: 'Cleaned up 1 of 2: PROJ-11 left alone', also: why, result: [ran('PROJ-12'), failedLine('PROJ-11', why)] });
@@ -323,6 +331,28 @@
     refresh();
     await until(() => !cardLine('PROJ-11'), 4000, 'the card\'s line once its record was cleared');
     check('cleared from the list, the ticket\'s line leaves its card', cardLine('PROJ-11'), '');
+
+    // polish2 M2: with motion on, the card's line grows in as its run starts and folds away once it
+    // ends (CB.motion.enter and leave: its height and opacity), so the card and those under it ease
+    const M = CB.motion;
+    const props = el => (el ? el.getAnimations().map(a => Object.keys(a.effect.getKeyframes()[0]).filter(k => !['offset', 'easing', 'composite', 'computedOffset'].includes(k)).sort().join(' ')) : []);
+    const finish = () => document.getAnimations().forEach(a => { if (a.effect && a.effect.getTiming().iterations !== Infinity) a.finish(); });
+    M.reduced(false);
+    try {
+      await fetch('/api/tickets/cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: ['PROJ-11'], job: true }) });
+      refresh();
+      await until(() => cardLine('PROJ-11') === 'Waiting to be cleaned up');
+      const row = $('.bc-jobrow', card('PROJ-11'));
+      check('polish2 M2: the card\'s line comes in growing and fading in', [props(row).some(k => k.includes('opacity')), props(row).some(k => k.includes('height'))], [true, true]);
+      finish();
+      const fourth = cleanupJobOf('PROJ-11');
+      JOBSRV.parts(fourth, [{ key: 'PROJ-11', state: 'done', text: 'Cleaned up' }], 1);
+      JOBSRV.end(fourth, { text: 'Cleaned up PROJ-11', result: [ran('PROJ-11')] });
+      refresh();
+      await until(() => !$('.bc-jobrow:not(.mo-ghost)', card('PROJ-11')), 4000, 'the line gone');
+      const ghost = $('.bc-jobrow.mo-ghost', card('PROJ-11'));
+      check('polish2 M2: once its run ended the line folds away in the card, out of reach', [!!ghost, !!ghost && ghost.inert, props(ghost).some(k => k.includes('opacity')), props(ghost).some(k => k.includes('height'))], [true, true, true, true]);
+    } finally { finish(); M.reduced(null); }
   }
   const cleanupJobOf = key => [...CB.activity.of({ kind: 'job', name: 'cleanup' })].filter(r => (r.job.parts || []).some(p => p.key === key)).sort((a, b) => b.at - a.at)[0].id;
 

@@ -93,6 +93,7 @@
   const stackInfo = new Map();     // space path → {at, groups: Map(id → group), ask}: GET /api/stacks's answer
 
   const bar = $('#wsbar');
+  if (window.wordclip) wordclip.watch(bar); // its names and titles cut where a word ends (wordclip.js)
   // The anvil, the app's mark, is the strip's Home tab at its left end (resting on it lists the top
   // views, anvilcard.js); the search (⌘K) and the gear close the strip.
   bar.innerHTML = `<div class="ws-tab ws-dash" data-ws="${DASH}" data-anvil-home aria-label="Home">${anvilutil.markHTML()}<span class="ws-name">Home</span><span class="ws-badge hidden"></span></div>`
@@ -272,7 +273,7 @@
       + (t.state === 'open' ? stackChip(t) : '')
       + (taskSpaces.has(t.path) ? '<span class="tw-mark">task</span>' : '')
       + (askSpaces.has(t.path) ? '<span class="as-mark">ask</span>' : '')
-      + (title ? `<span class="ws-title">${esc(title)}</span>` : '')
+      + (title ? `<span class="ws-title wclip">${esc(title)}</span>` : '')
       + (n && !next ? `<span class="ws-count">${n.toLocaleString()}</span>` : '')
       + `<span class="ws-close" title="Close Tab (its sessions keep running)">${ICON_X}</span></div>`;
   }

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workbench: a job sent to the background lands where you see it, in its own workspace too, in a browser</title>
+<!-- The browser test of a job's end once it was sent to the background (CONTRACT 5: a job is watched
+     only while its dialog is open; bell.js, notify.js, jobs.js) on changes.html's stand-in server
+     (roundsstub.js, commentsstub.js, changesstub.js) and the activity fake (notifyfake.js,
+     activityfake.js). It writes its findings as JSON into #out. -->
+<base href="../../web/">
+<script src="../test/browser/roundsstub.js"></script>
+<script src="../test/browser/commentsstub.js"></script>
+<script src="../test/browser/changesstub.js"></script>
+<script src="../test/browser/notifyfake.js"></script>
+<script src="../test/browser/activityfake.js"></script>
+<script>
+// INDEX is web/index.html as the app ships it, its web fonts left out: the page reaches no network.
+window.INDEX = (() => {
+  const x = new XMLHttpRequest();
+  x.open('GET', 'index.html', false);
+  x.send();
+  return x.responseText.replace(/<link[^>]*fonts\.(googleapis|gstatic)\.com[^>]*>\n?/g, '');
+})();
+const part = tag => INDEX.slice(INDEX.indexOf(`<${tag}>`) + tag.length + 2, INDEX.indexOf(`</${tag}>`));
+document.write(part('head'));
+</script>
+</head><body>
+<script>document.write(part('body'));</script>
+<pre id="out">pending</pre>
+<script src="../test/browser/bgseencases.js"></script>
+</body></html>

@@ -25,15 +25,16 @@ var breakupHunkArgs = []string{"diff", "--no-renames", "--no-color", "--no-ext-d
 // lines it can be cut into, a change that only adds or only removes two or more (0: it moves whole);
 // Body its lines as the diff has them.
 type breakupHunk struct {
-	ID    string `json:"id"`
-	N     int    `json:"n"`
-	Old   [2]int `json:"old"`
-	New   [2]int `json:"new"`
-	Add   int    `json:"add"`
-	Del   int    `json:"del"`
-	Head  string `json:"head"`
-	Lines int    `json:"lines,omitempty"`
-	Body  string `json:"-"`
+	ID    string   `json:"id"`
+	N     int      `json:"n"`
+	Old   [2]int   `json:"old"`
+	New   [2]int   `json:"new"`
+	Add   int      `json:"add"`
+	Del   int      `json:"del"`
+	Head  string   `json:"head"`
+	Lines int      `json:"lines,omitempty"`
+	Free  [][2]int `json:"free,omitempty"` // what is left (breakupLeft): the runs of its lines a made group did not take
+	Body  string   `json:"-"`
 }
 
 // breakupFileDiff is one file's diff: its header lines (diff --git to the first hunk) and its hunks.

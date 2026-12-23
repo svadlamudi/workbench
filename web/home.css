@@ -1,6 +1,8 @@
 /* home.css: Home, the control room (home.js): the state bar, Needs you with its one row and the row
    open in place, the fleet's stage lanes, the merge ladder and the shipped trend.
-   Three layouts by the room Home has (data-w: wide, mid, narrow). */
+   Three layouts by the room Home has, inside its padding: narrow under 1264px, mid, wide from 1764px
+   (Home 1300 and 1800px wide; home.js widthOf counts the same room). They are container queries on
+   .hm, so a resize shows the new layout in its first frame, before home.js hears of it (M8). */
 #tabview > section.tabview[data-tab="home"] { height: 100%; }
 .hm { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 24px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--text); font-size: var(--fs-md, 13px); container: hm / inline-size; }
 .hm:focus { outline: none; }
@@ -23,17 +25,20 @@
 .hm-seg[data-tone="done"] { --tone: var(--done); }
 .hm-seg:not([data-zero]):is([data-tone="you"], [data-tone="fail"])::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
 .hm-seg-n { font: 700 var(--fs-3xl, 18px)/1 'Space Grotesk', Inter, sans-serif; font-variant-numeric: tabular-nums; }
-.hm[data-w="narrow"] .hm-seg { gap: 6px; padding: 0 9px; }
-.hm:not([data-w="wide"]) .hm-seg { padding: 0 10px; }
+@container hm (width < 1264px) { .hm .hm-seg { gap: 6px; } }
+@container hm (width < 1764px) { .hm .hm-seg { padding: 0 10px; } }
 .hm-seg:hover:not(:disabled) { background: var(--g-23); }
 .hm-seg[data-zero] { background: var(--g-1b); color: var(--text-dimmer); cursor: default; }
 .hm-seg[data-zero] .hm-seg-n { color: var(--text-dimmer); font-weight: 500; }
 .hm-segs[data-filtered] .hm-seg[aria-pressed="false"] { opacity: .4; }
 .hm-seg[aria-pressed="true"] { background: var(--g-2a); box-shadow: inset 0 0 0 1px var(--g-44); }
 .hm-seg:focus-visible, .hm-chip:focus-visible, .hm-line:focus-visible, .hm-pr-open:focus-visible, .hm-verb:focus-visible, .hm-more:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 1px; }
-.hm-meta { display: flex; align-items: center; gap: 14px; flex: none; font-size: var(--fs-sm, 12px); color: var(--text-dim); white-space: nowrap; }
+/* the facts give way on a narrow Home (K4: at 380 "GitHub read 2m ago" ran off the page): on a line of
+   their own they take Home's width, a fact that does not fit beside the others goes under them, and
+   one wider than Home wraps at its words. None is cut */
+.hm-meta { display: flex; align-items: center; gap: 4px 14px; flex: 0 1 auto; flex-wrap: wrap; font-size: var(--fs-sm, 12px); color: var(--text-dim); }
 .hm-env, .hm-gh { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; color: inherit; font: inherit; }
-.hm-env { cursor: pointer; }
+.hm-env { cursor: pointer; text-align: left; }
 .hm-off { cursor: help; }
 .hm-env:hover { color: var(--g-ff); }
 .hm-env[data-bad="true"] { color: var(--fail); }
@@ -43,9 +48,11 @@
 .hm-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px 20px; align-items: start; flex: none; }
 .hm-needs { grid-column: span 7; }
 .hm-side { grid-column: span 5; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.hm[data-w="narrow"] .hm-needs, .hm[data-w="narrow"] .hm-side { grid-column: 1 / -1; }
-.hm[data-w="narrow"] .hm-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
-.hm[data-w="narrow"] .hm-trend, .hm[data-w="narrow"] .hm-tasks { grid-column: 1 / -1; }
+@container hm (width < 1264px) {
+  .hm .hm-needs, .hm .hm-side { grid-column: 1 / -1; }
+  .hm .hm-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .hm .hm-trend, .hm .hm-tasks { grid-column: 1 / -1; }
+}
 .hm[data-empty="true"] .hm-bar, .hm[data-empty="true"] .hm-side { display: none; }
 .hm[data-empty="true"] .hm-needs, .hm[data-empty="true"] .hm-col { grid-column: 1 / -1; }
 .hm[data-empty="true"] .hm-col .hm-ladder { display: none; }
@@ -209,12 +216,16 @@
 .hm-line-now { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the legend goes to its own line when the subtitle needs the room (Z5-23) */
 .hm-fleet .hm-head { flex-wrap: wrap; row-gap: 4px; }
-.hm[data-w="mid"] .hm-fleet .hm-legend { flex-basis: 100%; margin-left: 0; }
-.hm[data-w="mid"] .hm-line { grid-template-columns: 8px minmax(60px, 1fr) 64px minmax(0, min(calc(var(--now, 24) * 0.56em + 4px), 50%)); }
-.hm[data-w="mid"] .hm-line-stage { display: none; }
-.hm[data-w="mid"] .hm-rung { grid-template-columns: 104px minmax(0, 1fr); margin-left: calc(var(--step, 0) * 5px); }
-.hm[data-w="narrow"] .hm-line { grid-template-columns: 8px minmax(0, 1fr) 54px 62px; }
-.hm[data-w="narrow"] .hm-line-now { display: none; }
+@container hm (1264px <= width < 1764px) {
+  .hm .hm-fleet .hm-legend { flex-basis: 100%; margin-left: 0; }
+  .hm .hm-line { grid-template-columns: 8px minmax(60px, 1fr) 64px minmax(0, min(calc(var(--now, 24) * 0.56em + 4px), 50%)); }
+  .hm .hm-line-stage { display: none; }
+  .hm .hm-rung { grid-template-columns: 104px minmax(0, 1fr); margin-left: calc(var(--step, 0) * 5px); }
+}
+@container hm (width < 1264px) {
+  .hm .hm-line { grid-template-columns: 8px minmax(0, 1fr) 54px 62px; }
+  .hm .hm-line-now { display: none; }
+}
 
 /* the merge ladder: Ready on top, each rung a step further from merging, your drafts last */
 .hm-rungs { display: flex; flex-direction: column; gap: 6px; }
@@ -235,7 +246,7 @@
 .hm-wrap-h { font-weight: 600; white-space: nowrap; }
 .hm-wrap b { color: var(--g-9e); font-weight: 600; font-variant-numeric: tabular-nums; }
 .hm-wrap .hm-chip { width: auto; max-width: 220px; }
-.hm[data-w="narrow"] .hm-rung { grid-template-columns: 96px minmax(0, 1fr); margin-left: calc(var(--step, 0) * 8px); }
+@container hm (width < 1264px) { .hm .hm-rung { grid-template-columns: 96px minmax(0, 1fr); margin-left: calc(var(--step, 0) * 8px); } }
 
 /* shipped per day */
 .hm-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; column-gap: 6px; row-gap: 3px; min-height: 0; }
@@ -260,11 +271,16 @@
 .hm-spark-days i:hover { background: color-mix(in srgb, var(--overlay) 6%, transparent); }
 
 /* narrow rows: the pips and the bar give way to the sentence */
-.hm[data-w="narrow"] .hm-row { grid-template-columns: 18px 10px minmax(64px, min(calc(var(--name, 14) * 0.66em + 6px), 30%)) minmax(0, 1fr) 64px 34px calc(70px * var(--k, 1)); }
-.hm[data-w="mid"] .hm-row { grid-template-columns: 18px 10px minmax(64px, min(calc(var(--name, 14) * 0.66em + 6px), 24%)) minmax(0, 1fr) 56px 34px calc(70px * var(--k, 1)); }
-.hm[data-w="mid"] .hm-pips .hm-pip:nth-child(n+2) { display: none; }
-.hm[data-w="mid"] .hm-pips { min-width: min(var(--pipmin, 0px), 26px); }
-.hm[data-w="mid"] .hm-keys, .hm[data-w="narrow"] .hm-legend { display: none; }
+@container hm (width < 1264px) {
+  .hm .hm-row { grid-template-columns: 18px 10px minmax(64px, min(calc(var(--name, 14) * 0.66em + 6px), 30%)) minmax(0, 1fr) 64px 34px calc(70px * var(--k, 1)); }
+  .hm .hm-legend { display: none; }
+}
+@container hm (1264px <= width < 1764px) {
+  .hm .hm-row { grid-template-columns: 18px 10px minmax(64px, min(calc(var(--name, 14) * 0.66em + 6px), 24%)) minmax(0, 1fr) 56px 34px calc(70px * var(--k, 1)); }
+  .hm .hm-pips .hm-pip:nth-child(n+2) { display: none; }
+  .hm .hm-pips { min-width: min(var(--pipmin, 0px), 26px); }
+  .hm .hm-keys { display: none; }
+}
 
 /* the Reply composer (also the workspace header's) */
 .ask-composer { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--g-33); border-radius: 6px; padding: 8px 10px; background: var(--g-16); }
@@ -286,16 +302,19 @@
   [data-working] > .hm-chip-dot::after { transform: none; will-change: auto; }
 }
 
-/* wide: the large screen gets larger type and taller rows */
-.hm[data-w="wide"] { font-size: var(--fs-lg, 14px); }
-.hm[data-w="wide"] .hm-row { min-height: calc(40px * var(--k, 1)); grid-template-columns: 18px 10px minmax(64px, min(calc(var(--name, 14) * 0.66em + 6px), 26%)) minmax(0, 1fr) 92px 34px calc(70px * var(--k, 1)); }
-.hm[data-w="wide"] .hm-chip { height: var(--h-btn, 28px); }
-.hm[data-w="wide"] .hm-sparkbox { height: 72px; }
+/* wide: the large screen gets larger type and taller rows. A query cannot style its own container, so
+   the larger type is set on Home's children, at no weight: a child's own size still wins */
+@container hm (width >= 1764px) {
+  :where(.hm > *) { font-size: var(--fs-lg, 14px); }
+  .hm .hm-row { min-height: calc(40px * var(--k, 1)); grid-template-columns: 18px 10px minmax(64px, min(calc(var(--name, 14) * 0.66em + 6px), 26%)) minmax(0, 1fr) 92px 34px calc(70px * var(--k, 1)); }
+  .hm .hm-chip { height: var(--h-btn, 28px); }
+  .hm .hm-sparkbox { height: 72px; }
+}
 
 /* the whole text of a long ask, in the open row; two clean lines of it on a narrow row */
 .hm-full { color: var(--g-c0); line-height: 1.5; max-width: 100ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hm-topics-h { color: var(--text-dim); font-size: var(--fs-sm, 12px); }
-.hm[data-w="narrow"] .hm-text { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; padding-top: 5px; margin-bottom: 5px; }
+@container hm (width < 1264px) { .hm .hm-text { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; padding-top: 5px; margin-bottom: 5px; } }
 
 /* Home with no workspace: one card, the six stages drawn over it, one primary */
 .hm-first { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; max-width: 760px; margin: 6vh auto; padding: 22px 24px; }
@@ -393,15 +412,15 @@
    the ladder puts its PRs under its name, and an open row's stage steps wrap. Nothing scrolls
    sideways. */
 @container hm (width < 640px) {
-  .hm[data-w] .hm-segs { flex: 1 1 100%; flex-wrap: wrap; height: auto; }
-  .hm[data-w] .hm-seg { flex: 1 0 auto; height: calc(40px * var(--k, 1)); }
-  .hm[data-w] .hm-side { grid-template-columns: minmax(0, 1fr); }
-  .hm[data-w] .hm-wrap { flex-wrap: wrap; }
+  .hm .hm-segs { flex: 1 1 100%; flex-wrap: wrap; height: auto; }
+  .hm .hm-seg { flex: 1 0 auto; height: calc(40px * var(--k, 1)); }
+  .hm .hm-side { grid-template-columns: minmax(0, 1fr); }
+  .hm .hm-wrap { flex-wrap: wrap; }
 }
 @container hm (width < 440px) {
-  .hm[data-w] .hm-row { grid-template-columns: 18px 10px minmax(56px, 1fr) 0 40px 30px auto; column-gap: 6px; }
-  .hm[data-w] .hm-row { grid-template-rows: auto auto; row-gap: 0; padding-bottom: 6px; }
-  .hm[data-w] .hm-row > .hm-say { grid-column: 3 / -1; grid-row: 2; }
-  .hm[data-w] .hm-rung { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .hm[data-w] .hm-stage .stepper { flex-wrap: wrap; row-gap: 2px; white-space: normal; max-width: 100%; }
+  .hm .hm-row { grid-template-columns: 18px 10px minmax(56px, 1fr) 0 40px 30px auto; column-gap: 6px; }
+  .hm .hm-row { grid-template-rows: auto auto; row-gap: 0; padding-bottom: 6px; }
+  .hm .hm-row > .hm-say { grid-column: 3 / -1; grid-row: 2; }
+  .hm .hm-rung { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .hm .hm-stage .stepper { flex-wrap: wrap; row-gap: 2px; white-space: normal; max-width: 100%; }
 }

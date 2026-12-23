@@ -15,7 +15,6 @@
 
   const keyed = new WeakSet();
   let host = null, frame = 0, sized = null, first = true;
-  let sizing = 0; // the one frame the ResizeObserver waits for
   let relaid = false; // the next render is a new layout of the same page (a width, the reader): it moves nothing
   const ui = { sel: '', open: true, opened: new Set(), picks: new Map(), reply: '', draft: '', sending: false, status: null, filter: '', more: new Set(), reader: false };
   const shownCounts = new Map();
@@ -137,8 +136,8 @@
     return `<div class="hm-row${sub ? ' hm-sub' : ''}" data-key="${esc(r.id)}" data-group="${esc(g.id)}" data-kind="${r.kind}" role="option" aria-selected="${sel}" tabindex="${sel ? 0 : -1}"${r.pips.length ? ` style="--pipmin:${pipMin(r.pips.length)}px"` : ''}>`
       + `<button class="hm-caret hit" data-act="expand" aria-expanded="${open}" tabindex="-1" title="${open ? 'Fold' : 'Show the question here'} (Space)" aria-label="${open ? 'Fold' : 'Show the question here'}">${CB.icon('chevron-right', 12)}</button>`
       + `<span class="st" data-st="${toneOf(r, g)}"></span>`
-      + `<span class="hm-name"${r.path ? ` data-path="${esc(r.path)}"` : ''}>${sub ? '' : esc(r.name)}</span>`
-      + `<span class="hm-say"><span class="hm-text" title="${esc(r.tip)}">${esc(r.text)}</span>${more}`
+      + `<span class="hm-name wclip"${r.path ? ` data-path="${esc(r.path)}"` : ''}>${sub ? '' : esc(r.name)}</span>`
+      + `<span class="hm-say"><span class="hm-text wclip" title="${esc(r.tip)}">${esc(r.text)}</span>${more}`
       + `<span class="hm-pips">${r.pips.slice(0, 3).map(p => (p.ref && r.text.includes(p.ref) ? barePip(p) : pipHTML(p))).join('')}${r.pips.length > 3 ? `<span class="hm-pip hm-pip-more" title="${esc(r.pips.slice(3).map(p => p.ref).join(', '))}">+${r.pips.length - 3}</span>` : ''}</span></span>`
       + waitHTML(r.wait)
       + `<button class="hm-verb" data-act="go" data-verb="${esc(r.verb)}" tabindex="-1" title="${esc(r.verb === verbShort(r.verb) ? r.tip : `${r.verb} ${r.tip}`)}" aria-label="${esc(r.verb)}">${esc(verbShort(r.verb))}</button></div>`
@@ -406,6 +405,7 @@
   // ---------------------------------------------------------------- render
 
   function build(el) {
+    if (window.wordclip) wordclip.watch(el); // its names and titles cut where a word ends (wordclip.js)
     el.innerHTML = `<div class="hm" data-own-keys tabindex="-1"><header class="hm-bar">${barHTML()}</header>`
       + '<div class="hm-grid"><section class="hm-panel hm-needs" aria-label="Needs you"></section><section class="hm-panel hm-reader" aria-label="The selected row" hidden></section>'
       + '<div class="hm-side"><section class="hm-panel hm-fleet" aria-label="Fleet"></section><section class="hm-panel hm-ladder" aria-label="Merge ladder"></section><section class="hm-panel hm-trend" aria-label="Shipped"></section>'
@@ -421,22 +421,33 @@
     const root = el.querySelector('.hm');
     if (CB.railPreview && CB.railPreview.attach) CB.railPreview.attach(root, '.hm-chip[data-path], .hm-line[data-path], .hm-name[data-path]', { verb: rowVerb });
     if (sized) sized.disconnect();
+    // The tiers' styles are container queries (home.css), right in the first frame at a new size. What
+    // the tier draws differently (the fleet's lanes, the reader's columns) is drawn here, after that
+    // frame's layout and before its paint, so no frame shows the old tier (M8).
     sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
-      if (sizing) return;
-      sizing = requestAnimationFrame(() => { sizing = 0; if (!host || !root.isConnected) return; if (widthOf(root) !== root.dataset.w || readerOf(root) !== root.hasAttribute('data-reader')) { relaid = true; schedule(); } else fitPips(root); });
+      if (!host || !root.isConnected) return;
+      if (widthOf(root) === root.dataset.w && readerOf(root) === root.hasAttribute('data-reader')) { fitPips(root); return; }
+      relaid = true;
+      clearTimeout(frame);
+      render();
     });
     if (sized) sized.observe(root);
     if (CB.today && CB.today.mount) CB.today.mount(root.querySelector('.hm-tasks'));
   }
 
+  // The room Home has is the width inside its padding, the one its container queries read (home.css
+  // @container hm), so a tier here and there begin at the same pixel: wide from WIDE_FROM (Home 1800px
+  // wide), mid from MID_FROM (1300).
+  const WIDE_FROM = 1764, MID_FROM = 1264;
+  const roomOf = root => { const s = getComputedStyle(root); return root.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); };
   // widthOf names the layout by the room Home has: wide (the 12 columns with the lanes as columns),
   // mid (7 + 5, the fleet a line per workspace) or narrow (one column, fleet and ladder side by side).
-  const widthOf = root => (root.clientWidth >= 1800 ? 'wide' : root.clientWidth >= 1300 ? 'mid' : 'narrow');
-  // From READER_FROM px the page is three columns: the rows, the selected row's detail in a reader
-  // of its own (so the list never moves under a long message), and the fleet, ladder and trend. The
-  // columns fill the window's height.
-  const READER_FROM = 2200;
-  const readerOf = root => root.clientWidth >= READER_FROM;
+  const widthOf = root => { const room = roomOf(root); return room >= WIDE_FROM ? 'wide' : room >= MID_FROM ? 'mid' : 'narrow'; };
+  // From READER_FROM (Home 2200px wide) the page is three columns: the rows, the selected row's detail
+  // in a reader of its own (so the list never moves under a long message), and the fleet, ladder and
+  // trend. The columns fill the window's height.
+  const READER_FROM = 2164;
+  const readerOf = root => roomOf(root) >= READER_FROM;
 
   // placeReader moves the open row's detail from under its row into the reader, under the row's name
   // and verb; with no row open the reader says how to open one.
@@ -820,7 +831,6 @@
     if (CB.today && CB.today.mount) CB.today.mount(null);
     clearInterval(envs.timer);
     if (sized) { sized.disconnect(); sized = null; }
-    if (sizing) { cancelAnimationFrame(sizing); sizing = 0; }
   }
 
   // The badge counts the workspaces that need you (CB.inventory.needing), the number Needs you heads

@@ -176,7 +176,7 @@ const paneutil = (() => {
   function row({ id = '', st = 'open', glyph: g = null, label = '', text = '', html = '', tag = '', ev = '', evTone = '', open = false, detail = '', data = {}, tip = '', cls = '' } = {}) {
     const d = Object.fromEntries(Object.entries(data).map(([k, v]) => [`data-${k}`, v]));
     return `<div class="pa-row${cls ? ' ' + esc(cls) : ''}" data-st="${stateOf(st)}"${attrs({ 'data-id': id || null, ...d, 'data-open': open })}>`
-      + `<button class="tp-cr" data-pa="row" aria-expanded="${!!open}"${tip ? ` title="${esc(tip)}"` : ''}>${g == null ? glyph(st) : g}${label ? `<span class="tp-id">${esc(label)}</span>` : ''}<span class="tp-tx">${html || esc(text)}</span>${tagChip(tag)}${ev ? `<span class="tp-ev"${evTone ? ` data-st="${esc(evTone)}"` : ''}>${ev}</span>` : ''}</button>`
+      + `<button class="tp-cr" data-pa="row" aria-expanded="${!!open}"${tip ? ` title="${esc(tip)}"` : ''}>${g == null ? glyph(st) : g}${label ? `<span class="tp-id">${esc(label)}</span>` : ''}<span class="tp-tx wclip">${html || esc(text)}</span>${tagChip(tag)}${ev ? `<span class="tp-ev"${evTone ? ` data-st="${esc(evTone)}"` : ''}>${ev}</span>` : ''}</button>`
       + `${open && detail ? `<div class="tp-crx">${detail}</div>` : ''}</div>`;
   }
 

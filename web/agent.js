@@ -2096,7 +2096,7 @@
     if (!barEl || !paneEl) { console.warn('agent: no #rpAgentBar or #rpAgent'); return; }
     paneEl.innerHTML = '<div class="ag-msgs" tabindex="-1"></div><div class="ag-compose" data-own-keys><div class="ag-box">' +
       '<div class="ag-ctx hidden"></div><div class="ag-imgs" aria-label="Images that go with the question"></div>' +
-      '<textarea class="ag-input" rows="1" spellcheck="false" placeholder="Ask about the board…" aria-label="Message to the board assistant"></textarea>' +
+      '<textarea class="ag-input" data-draft-kept rows="1" spellcheck="false" placeholder="Ask about the board…" aria-label="Message to the board assistant"></textarea>' +
       '<div class="ag-box-foot"><button class="ag-clip" data-ag="attach" title="Attach an image or a QA capture (or paste, or drop images here)" aria-label="Attach">' + ICON.clip + '</button><input class="ag-file hidden" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true">' +
       '<span class="ag-pick ag-agent fixed"></span><button class="ag-pick ag-model" data-ag="model" data-menu></button>' +
       '<button class="ag-pick ag-effort" data-ag="effort" data-menu></button><button class="ag-pick ag-access" data-ag="access"></button><span class="ag-hint"></span><button class="ag-send" data-ag="send"></button></div></div></div>';

@@ -22,6 +22,7 @@
   const CB = window.CB;
   const U = overviewutil;
   const el = $('#wsnav');
+  if (window.wordclip) wordclip.watch(el); // its names and titles cut where a word ends (wordclip.js)
   const STORE_SHUT = 'ws.treeShut', STORE_FOLD = 'ws.navShut', STORE_W = 'ws.navW';
   const WIDTH = 280, MIN_W = 200, MAX_W = 560;
   const TICK = 30000; // the "4m"s go stale this fast
@@ -218,7 +219,7 @@
     if (!items.length) return '';
     const open = opened || shut.has(id + ':open'), label = fold.label, tip = fold.tip;
     const head = `<div class="wn-shead${open ? '' : ' shut'}" data-sec="${id}" tabindex="-1" role="treeitem" aria-expanded="${open}" title="${esc(tip)}">`
-      + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-swatch parked"></span><span class="wn-sname">${label} ${items.length}</span>`
+      + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-swatch parked"></span><span class="wn-sname wclip">${label} ${items.length}</span>`
       + `<span class="wn-stitle">${esc(items.map(i => i.key || i.name).join(' · '))}</span></div>`;
     const rows = open ? items.map(i => rowHTML(U.cardOfItem(i), here, shownPath)).join('') : '';
     return `<div class="wn-sec loose parked${hidden ? ' hidden-sec' : ''}" data-sec="${id}">${head}<div class="wn-rows" role="group" data-mo>${rows}</div></div>`;
@@ -297,7 +298,7 @@
     if (it && it.state === 'fail') cls.push('fail');
     return `<div class="${cls.join(' ')}" data-path="${esc(c.path)}"${c.path === fromPath() ? ' data-from="true"' : ''} data-state="${esc(it ? it.state : '')}" data-step="${esc(st.word)}" draggable="${by === 'groups' && c.kind !== 'review'}" tabindex="-1" role="treeitem" title="${esc(tip)}">`
       + (it ? shellutil.dotHTML(it.state === 'wait' && st.tone === 'idle' ? 'idle' : it.state) : dot(c.status))
-      + `<span class="wn-name">${esc(c.name)}</span>`
+      + `<span class="wn-name wclip">${esc(c.name)}</span>`
       + (stack ? `<span class="wn-stack${stack.name ? ' on' : ''}" data-act="stack" title="Switch to the ticket's space or a group of its stack">${esc(stack.name || 'Stack')} ▾</span>` : '')
       + `<span class="wn-step" data-mo>${J.stepHTML(J.restStep(st, it))}</span>`
       + `<button class="wn-close" data-act="close" title="Close (middle-click): its sessions keep running" aria-label="Close ${esc(c.name)}">${ICON_CLOSE}</button>`
@@ -317,7 +318,7 @@
     const ended = m.state !== 'running', said = `${m.name}: ${m.words}`;
     const mark = ended ? shellutil.dotHTML(m.state === 'failed' ? 'fail' : 'idle') : '<span class="ld-spin" aria-hidden="true"></span>';
     return `<div class="wn-row wn-mrow" data-act="job-open" data-job="${esc(m.id)}" data-state="${m.state}" role="button" tabindex="0"${ended ? '' : ' data-spins'} aria-label="${esc(said)}" title="${esc(m.tip || said)}">`
-      + mark + `<span class="wn-name">${esc(m.name)}</span><span class="wn-step">${esc(m.words)}</span>`
+      + mark + `<span class="wn-name wclip">${esc(m.name)}</span><span class="wn-step">${esc(m.words)}</span>`
       + (m.retry ? '<button class="wn-mretry" data-act="job-retry" title="Try again">Retry</button>' : '')
       + (ended ? `<button class="wn-close" data-act="job-forget" title="Forget it: it leaves the bell too" aria-label="Forget ${esc(m.name)}">${ICON_CLOSE}</button>` : '')
       + '</div>';
@@ -350,7 +351,7 @@
     return secs.map(s => {
       const g = !!s.group;
       const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${g ? ` draggable="true" data-gc="${s.color}" title="${esc(MOVE_TIP)}"` : ' title="In no group of yours: New group above makes one, then drag workspaces in"'}>`
-        + `<span class="wn-caret">${ICON_CARET}</span>${g ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname">${esc(s.name)}</span>`
+        + `<span class="wn-caret">${ICON_CARET}</span>${g ? '<span class="wn-swatch"></span>' : ''}<span class="wn-sname wclip">${esc(s.name)}</span>`
         + '<span class="spacer"></span>'
         + (g ? `<button class="wn-smore" data-act="group-menu" title="Rename, recolour, delete">${ICON_MORE}</button>` : '')
         + countHTML(s)
@@ -379,7 +380,7 @@
         : [s.id === U.NO_EPIC ? 'Tickets in no epic' : 'Workspaces of no Jira ticket: no-ticket items, tasks, ask spaces, folders'])].filter(Boolean).join('\n');
       const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}"${e ? ' draggable="true"' : ''} aria-label="${esc(tip)}" title="${esc(tip)}">`
         + `<span class="wn-caret">${ICON_CARET}</span>${e ? '<span class="wn-swatch"></span>' : ''}`
-        + (e && s.title ? `<span class="wn-sname">${esc(s.title)}</span><span class="wn-skey">${esc(U.numberOf(e.key) || e.key)}</span>` : `<span class="wn-sname">${esc(s.name)}</span>`)
+        + (e && s.title ? `<span class="wn-sname wclip">${esc(s.title)}</span><span class="wn-skey">${esc(U.numberOf(e.key) || e.key)}</span>` : `<span class="wn-sname wclip">${esc(s.name)}</span>`)
         + '<span class="spacer"></span>'
         + (e && e.progress ? `<span class="wn-sprog" title="${esc(e.progress.tip)}"><i><b style="width:${e.progress.pct}%"></b></i>${esc(e.progress.text)}</span>` : '')
         + countHTML(s)
@@ -400,7 +401,7 @@
     return (lead ? '<div class="wn-divider" role="presentation">Reviews</div>' : '') + secs.map(s => {
       const tip = s.author ? `Review spaces of ${s.author.name}${s.title ? ` (${s.title})` : ''}: the author of most of each one's PRs` : 'Review spaces whose PRs name no author';
       const headHTML = `<div class="wn-shead${s.shut ? ' shut' : ''}" data-sec="${esc(s.id)}" tabindex="-1" role="treeitem" aria-expanded="${!s.shut}" title="${esc(tip)}">`
-        + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-sname">${esc(s.name)}</span>`
+        + `<span class="wn-caret">${ICON_CARET}</span><span class="wn-sname wclip">${esc(s.name)}</span>`
         + (s.title ? `<span class="wn-skey">${esc(s.title)}</span>` : '')
         + '<span class="spacer"></span>'
         + `<button class="wn-smore" data-act="author-menu" title="Close all">${ICON_MORE}</button>`

@@ -23,6 +23,7 @@
       el.id = 'hov1';
       el.className = 'hovcard hidden';
       document.body.appendChild(el);
+      if (window.wordclip) wordclip.watch(el); // its names and titles cut where a word ends (wordclip.js)
     }
     return el;
   }

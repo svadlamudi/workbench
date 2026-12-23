@@ -71,6 +71,29 @@
           check('stopped: the tile stays, "Stopped", no mark', tileLook(tile('c1')), ['KEY-7: Stopped', '7', false, false]);
         });
 
+        // polish2 M4: a tile comes in and goes as the rail's avatars do (rail.js KEYED), not at once
+        await part(async () => {
+          ACT.reset();
+          await settle();
+          const M = CB.motion;
+          const props = el => el.getAnimations().map(a => Object.keys(a.effect.getKeyframes()[0]).filter(k => !['offset', 'easing', 'composite', 'computedOffset'].includes(k)).sort().join(' '));
+          const finish = () => document.getAnimations().forEach(a => { if (a.effect && a.effect.getTiming().iterations !== Infinity) a.finish(); });
+          M.reduced(false);
+          try {
+            create('m1', 'KEY-8');
+            CB.draws.flush();
+            await until(() => !!tile('m1'), 3000, 'the tile');
+            check('polish2 M4: a space being made\'s tile eases in (its opacity), as an avatar does', props(tile('m1')).some(k => k.includes('opacity')), true);
+            finish();
+            ACT.reset();
+            CB.draws.flush();
+            await until(() => !$1('#wsnav .rail-job:not(.mo-ghost)'), 3000, 'the tile gone');
+            const ghost = $1('#wsnav .rail > .rail-job.mo-ghost[data-job="m1"]');
+            check('polish2 M4: its tile, once the job is forgotten, leaves as a fading ghost in the rail, out of reach',
+              [!!ghost, !!ghost && ghost.inert, !!ghost && props(ghost).some(k => k.includes('opacity'))], [true, true, true]);
+          } finally { finish(); M.reduced(null); }
+        });
+
         await part(async () => {
           ACT.reset();
           await setFolded(false);

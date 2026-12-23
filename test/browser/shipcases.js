@@ -8,7 +8,9 @@
 // and Resume sit beside its sentence. The PR beside the rows is the first in view, never one in the
 // Merged fold; with no open threads there is no threads column (the rows take the width), with some
 // there are three; Feedback's badge is its Open count, a row's first words are plain (no emoji
-// codes, no table marks), and its filter is one quieter line under the tabs. In a 2560 window
+// codes, no table marks), and its filter is one quieter line under the tabs. All merged, the Merged
+// pills are its one green, the cycle and the count neutral (W117 C6), and in a narrow pane the merge
+// rows are cut where a word ends (W117 K5). In a 2560 window
 // (WIDE) it holds every tab to wide.js: no text cut beside free space.
 // It writes {cases: [{label, ok, got, want}], error} into #out.
 (async () => {
@@ -106,6 +108,8 @@
     CB.prs.tab('prs');
     await until(() => tab() === 'prs' && !!$('.pa-ctx', pane));
     check(wide.label('PRs, Pull requests with open threads'), wide.cut(root()), []);
+    check(wide.label('W117b K5: a PR row\'s title in the list, too long for its row, is cut where a word ends'),
+      await WORDCUT.fill(pane, [...pane.querySelectorAll('.pa-row .tp-tx')].find(e => e.getClientRects().length), 'Remind customers of overdue invoices by email before the statement closes for the month '.repeat(8)), { wclip: true, mid: [], cut: true });
     {
       // an opened thread: its time stands clear of its ⋯
       CB.prs.tab('feedback');
@@ -497,6 +501,32 @@
     check('all merged: the tab reads Merged, its head says so, no merge action is left and Clean up… is the step offered',
       [words($('[data-pp-tab="merge"]', pane)), words($('.ps-head b', pane)), acts(), steps().map(x => x[1]).slice(-1), words($('[data-ps="clean"]', pane))], ['Merged', 'All 3 merged', [], ['next'], 'Clean up…']);
 
+    {
+      // W117 C6: all merged, the Merged pills are the one green; the cycle and "3 of 3 PRs merged" are
+      // neutral (grey: r = g = b), the cycle being no state at all
+      const before = CB.dash.data, grey = el => { const m = /rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(el).color); return !!m && m[1] === m[2] && m[2] === m[3]; };
+      CB.dash.data = () => ({ ...before(), tickets: before().tickets.map(t => ({ ...t, repos: Object.entries(URLS).map(([name, url]) => ({ name, pr: { url, state: 'MERGED' } })) })) });
+      refresh();
+      await until(() => [...pane.querySelectorAll('.ps-cchip')].some(c => /3 of 3 PRs merged/.test(c.textContent)), 3000, 'the merged count');
+      const chips = [...pane.querySelectorAll('.ps-cchip')], pills = [...pane.querySelectorAll('.ps-row:not(.ps-step) .ps-chip')];
+      check('W117 C6: all merged, the Merged pills are the one green; the cycle and the count are neutral',
+        [chips.map(c => [c.textContent.replace(/\d+ days?/, 'N days'), grey(c)]), pills.map(p => [words(p), grey(p)])],
+        [[['Cycle: N days', true], ['3 of 3 PRs merged', true]], [['Merged', false], ['Merged', false], ['Merged', false]]]);
+
+      // W117 K5: in a narrow pane the merge rows are cut where a word ends ("Ready to Ship…", never
+      // "Ready to Shi…"), and some are cut, so the check is of something
+      const width = pane.style.width;
+      pane.style.width = '300px';
+      await until(() => pane.querySelector('.ps-table').getBoundingClientRect().width <= 300 && wordclip.settled(pane), 3000, 'the narrow pane\'s rows fitted');
+      check('W117 K5: the narrow pane cuts some merge row, so the check is of something', !!pane.querySelector('.ps-row [data-wclip="cut"]'), true);
+      // (the merge rows: the pane's head, "3 pull requests" by a fraction of a pixel at 300px, has its own fit, pane.js's short key)
+      check('W117 K5: in a narrow pane the merge rows are cut where a word ends, never inside one', WORDCUT.mid(pane.querySelector('.ps-table')), []);
+      pane.style.width = width;
+      CB.dash.data = before;
+      refresh();
+      await until(() => ![...pane.querySelectorAll('.ps-cchip')].some(c => /PRs merged/.test(c.textContent)), 3000, 'the ticket as it was');
+    }
+
     const feature = wbprofile.feature, data = CB.dash.data;
     wbprofile.feature = f => (f === 'github' ? false : feature(f));
     CB.dash.data = () => ({ ...data(), tickets: data().tickets.map(t => ({ ...t, repos: [
@@ -660,6 +690,64 @@
       await sleep(7000);
       check('W116 mgred: the run still, the PRs are not read again', GETS.slice(after).filter(g => g.startsWith('/api/prs?')).length, 0);
       WS = SPACE;
+      CB.emit('workspace', { path: SPACE });
+      await sleep(50);
+    }
+
+    {
+      // W117: a run seen to stop asks as Blocked (merge:<KEY>), which the header shows over any
+      // primary; until the asks are read with that ask (read at once), the header offers no Merge
+      // again, which would fail as the run just did. With no ask after STOP_HOLD (15 s) it does.
+      const key = 'PROJ-19', path = '/ws/PROJ-19', urls = [PR('lib/pull/10'), PR('api/pull/45')], item = { path };
+      const asksWas = CB.asks;
+      let asked = [], loads = 0;
+      CB.asks = { list: () => asked, load: () => { loads++; return Promise.resolve(); } };
+      const going = () => ({ key, method: 'squash', paused: false, done: false, started: '2026-12-17T14:02:00Z', failed: null,
+        steps: [{ url: urls[0], state: 'merging', detail: 'merged; waiting for GitHub to report it' }, { url: urls[1], state: 'pending' }] });
+      const stop = () => { RUNS[key] = { ...going(), failed: { url: urls[1], reason: 'CI failed on acme/api#45 (test)' }, steps: [{ url: urls[0], state: 'merged' }, { url: urls[1], state: 'failed', detail: 'CI failed on acme/api#45 (test)' }] }; };
+      SPACES[path] = { workspace: path, kind: 'ticket', key, title: 'Stop and say so', session: '', recorded: urls.map(url => ({ repo: url.split('/')[4], url })), prs: urls };
+      RUNS[key] = going();
+      ROWS[urls[0]] = {};
+      ROWS[urls[1]] = {};
+      ACTIVE = 'prs';
+      WS = path;
+      CB.emit('workspace', { path });
+      await sleep(50);
+      CB.rpTabs.prs.show();
+      await until(() => PRIMARIES['merge-run'].applies(item) && PRIMARIES['merge-run'].label(item) === 'Pause after this PR');
+      const primary = () => [PRIMARIES['merge-run'].applies(item), PRIMARIES['merge-run'].applies(item) ? PRIMARIES['merge-run'].label(item) : ''];
+      // redraws counts the header's cues to draw its primary again (cb:primary of merge-run)
+      let redraws = 0;
+      const offRedraw = CB.on('primary', d => { if (d && d.id === 'merge-run') redraws++; });
+      stop();
+      await until(() => !!$('.ps-note.ps-bad', pane), 10000, 'the run seen to stop');
+      check('W117: the run just stopped, its ask not read yet: the header offers no Merge again, and the asks are read at once',
+        [primary(), loads >= 1], [[false, ''], true]);
+      asked = [{ id: 'merge:' + key, key, kind: 'blocked', title: 'Merge stopped: CI failed on acme/api#45 (test)' }];
+      redraws = 0;
+      CB.emit('asks', {});
+      check('W117: its ask read, which the header shows over it, and the header told to draw again: Merge again is the primary again (the ask\'s Retry)', [primary(), redraws >= 1], [[true, 'Merge again'], true]);
+      // the same run going again and stopping again, its ask never read: Merge again after STOP_HOLD
+      asked = [];
+      RUNS[key] = going();
+      WS = SPACE;
+      CB.emit('workspace', { path: SPACE });
+      await sleep(50);
+      WS = path;
+      CB.emit('workspace', { path });
+      await sleep(50);
+      await until(() => PRIMARIES['merge-run'].label(item) === 'Pause after this PR', 10000, 'the run read going again');
+      stop();
+      await until(() => !!$('.ps-note.ps-bad', pane), 10000, 'the run seen to stop again');
+      const t0 = Date.now();
+      check('W117: stopped again, no ask: held', primary(), [false, '']);
+      await sleep(14000);
+      redraws = 0;
+      await until(() => primary()[0], 20000, 'Merge again after the hold');
+      await sleep(300);
+      check('W117: no ask read within STOP_HOLD: Merge again comes back after 15 s, the header told to draw again', [primary(), Math.round((Date.now() - t0) / 1000) >= 14, redraws >= 1], [[true, 'Merge again'], true, true]);
+      offRedraw();
+      CB.asks = asksWas;
       CB.emit('workspace', { path: SPACE });
       await sleep(50);
     }

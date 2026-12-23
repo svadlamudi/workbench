@@ -92,8 +92,9 @@
 .rb-lanes [data-lane="reviewing"] { --lane: var(--text-dimmer); }
 .rb-lanes [data-lane="rereview"] { --lane: var(--you); }
 .rb-lanes [data-lane="waiting"] { --lane: var(--lane-review); }
-.rb-lanes [data-lane="approved"] { --lane: var(--done); }
-.rb-lanes [data-lane="merged"] { --lane: var(--done); }
+/* W117 C7: a lane head is no state, so no colour: Approved and Merged are neutral too */
+.rb-lanes [data-lane="approved"] { --lane: var(--text-dimmer); }
+.rb-lanes [data-lane="merged"] { --lane: var(--text-dimmer); }
 .rb-lane .lane-empty { line-height: 1.45; }
 
 /* ---- rows by epic or team: the box scrolls both ways, a row's head (sticky at the left) over its own

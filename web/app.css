@@ -823,6 +823,10 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 @keyframes pane-fade { from { opacity: 0; } }
 @keyframes pane-fit-w { from { width: var(--fit-from); min-width: 0; } }
 #sidebar.pane-fit, #rpanel.pane-fit { animation: pane-fit-w var(--pane-dur) var(--pane-ease); }
+/* a side slot folded while the other side opens eases out with it, then is folded (app.js foldEase) */
+#sidebar.pane-fold, #rpanel.pane-fold { animation: pane-out-w var(--pane-dur) var(--pane-ease) forwards; overflow: hidden; pointer-events: none; }
+:is(#sidebar, #rpanel).pane-fold > * { opacity: 0; transition: opacity var(--motion-fade) linear; }
+:is(#splitSide, #splitRight).pane-fold { visibility: hidden; }
 #sidebar.pane-in, #rpanel.pane-in { animation: pane-in-w var(--pane-dur) var(--pane-ease); overflow: hidden; }
 #bpanel.pane-in { animation: pane-in-h var(--pane-dur) var(--pane-ease); overflow: hidden; }
 :is(#sidebar, #rpanel, #bpanel).pane-in > * { animation: pane-fade var(--motion-fade) linear 20ms backwards; }
@@ -832,7 +836,7 @@ kbd { font: var(--fs-sm, 12px) var(--ui-font); color: var(--text-dim); }
 #app[class*="pane-max-"] :is(#sidebar, #rpanel, #bpanel):is(.pane-in, .pane-out, .pane-fit) { animation: none; }
 #app[class*="pane-max-"] :is(#sidebar, #rpanel, #bpanel).hidden.pane-out { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  :is(#sidebar, #rpanel, #bpanel):is(.pane-in, .pane-out, .pane-fit), :is(#sidebar, #rpanel, #bpanel).pane-in > * { animation: none !important; }
+  :is(#sidebar, #rpanel, #bpanel):is(.pane-in, .pane-out, .pane-fit, .pane-fold), :is(#sidebar, #rpanel, #bpanel).pane-in > * { animation: none !important; }
   #app :is(#sidebar, #rpanel, #bpanel).hidden.pane-out { display: none !important; }
   .ib, .splitter::after { transition: none !important; }
 }

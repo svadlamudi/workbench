@@ -35,6 +35,7 @@
   const SPIN = '<span class="ld-spin"></span>';
 
   const pane = $('#rpStacks'), strip = $('#rstrip [data-rtool="stacks"]');
+  if (CB.pane && CB.pane.tabsFit) CB.pane.tabsFit(pane);
   const stacks = new Map();  // parent path → {data, err, at, ask}: GET /api/stacks' answer and why it failed
   const details = new Map(); // PR address → {row, at, error}: GET /api/prs' rows
   let detailsBusy = false;

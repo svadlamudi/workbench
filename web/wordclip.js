@@ -1,0 +1,224 @@
+'use strict';
+// wordclip.js: a cut row's words end where a word ends, never inside one (W117 K5): "Made the main…",
+// not "Made the ma…". CSS's text-overflow: ellipsis, and a line clamp's "…", cut at whatever letter
+// the box ends on. An element of class wclip under a watched root keeps its words and its DOM as they
+// are; its line is narrowed instead, by a float on its ::before, to the last whole word that fits
+// with the "…", so the browser's own "…" lands there, and the title, a copy and a screen reader still
+// have every word. A word runs to a space, or to and with a hyphen or a slash ("nt-make-…"); the
+// punctuation that ends one stays out of the cut ("2 worktrees…", not "2 worktrees,…"). One line
+// (nowrap) or a line clamp (-webkit-line-clamp, W117b): a clamp's last line is the one cut, its float
+// shaped (shape-outside) to that line, so the lines above it keep their words ("Remind customers of /
+// overdue…", not "Remind / customers…"). A first word wider than its box (no end to cut at) is left
+// to CSS.
+// Every fit is of many rows at once, in phases (read them all, narrow them all), so a resize or a
+// switch lays the page out a few times, not once a row; a row is fitted again only when its words,
+// its width or its font changed, and a one-line row's letters are read once for its words.
+// wordclip.watch(root) fits every .wclip under root now, and again as their widths, root's nodes or
+// text, or the page's fonts change; wordclip.fit(el) fits one; wordclip.settled(root) says every
+// .wclip under root is fitted to its words, width and font as they are now (what a test waits on);
+// wordclip.cost is the last fit's {rows, fitted, cut, ms}.
+(() => {
+  const LAST = new WeakMap(); // el → what it was last fitted for: its words, its width and its font
+  // ROW is a one-line row's measure for its words in its font: where its word ends and its last letter
+  // stand from its content's left, read once each. Its text runs from the left, so the float a fit
+  // sets on its right never moves a letter: a row fitted again (a resize) reads no letter and needs no reset.
+  const ROW = new WeakMap(); // el → { words, font, ends, x: Map(index → px) }
+  const SEEN = new WeakMap(); // root → { set, ro }: the elements its ResizeObserver watches
+  const ROOTS = new Set();
+  const BREAK_AFTER = /[-/]/, TRAIL = /[,;:·]/, SPACE = /\s/;
+  // SLACK keeps the box a hair wider than the word and its ellipsis, short of the narrowest space,
+  // so rounding never pushes the ellipsis back into the word
+  const SLACK = 0.25;
+  const cost = { rows: 0, fitted: 0, cut: 0, ms: 0 };
+
+  // dotsWidth is the width of an ellipsis in cs's font, drawn in a hidden span of the page's own (a
+  // canvas resolves a system font such as -apple-system to another one)
+  const DOTS = new Map();
+  let probe = null;
+  const fontOf = cs => `${cs.font}|${cs.letterSpacing}`;
+  function dotsWidth(cs) {
+    const font = fontOf(cs);
+    if (DOTS.has(font)) return DOTS.get(font);
+    if (!probe) { probe = document.createElement('span'); probe.setAttribute('aria-hidden', 'true'); probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre'; probe.textContent = '…'; }
+    if (!probe.isConnected) document.body.append(probe);
+    Object.assign(probe.style, { fontStyle: cs.fontStyle, fontVariant: cs.fontVariant, fontWeight: cs.fontWeight, fontStretch: cs.fontStretch, fontSize: cs.fontSize, fontFamily: cs.fontFamily, letterSpacing: cs.letterSpacing });
+    const w = probe.getBoundingClientRect().width;
+    DOTS.set(font, w);
+    return w;
+  }
+
+  const clampOf = cs => parseInt(cs.webkitLineClamp, 10) || 0;
+  // FLOAT_CSS is the float a cut row's line gives its room to, on its right: a one-line row's a pixel
+  // tall, beside its one line; a clamped row's as tall as its content, the lines above the last let
+  // through by its shape (an element's own ::before would be replaced: none of the rows has one). Its
+  // width is a share of the content box's, not pixels, nor padding: a share counts for nothing in a
+  // box's own width, so a row sized by its words (a flex item) that was fitted while held narrower
+  // takes its words' width once it has room, not that and the room, which the next fit took back after
+  // the ResizeObserver had reported it (a loop error, W117d, W117e); and a box whose width is set on it
+  // is cut where a word ends too, its width kept.
+  const FLOAT_CSS = '.wclip[data-wclip]::before { content: ""; float: right; width: var(--wclip-room); }'
+    + ' .wclip[data-wclip="cut"]::before { height: 1px; }'
+    + ' .wclip[data-wclip="clamp"]::before { height: var(--wclip-h); shape-outside: inset(var(--wclip-top) 0 0 0); }';
+  function sheet() {
+    if (document.getElementById('wclipSheet')) return;
+    const st = Object.assign(document.createElement('style'), { id: 'wclipSheet', textContent: FLOAT_CSS });
+    document.head.append(st);
+  }
+  const VARS = ['--wclip-room', '--wclip-top', '--wclip-h'];
+  const unfit = el => { for (const v of VARS) el.style.removeProperty(v); delete el.dataset.wclip; };
+
+  // letters reads el's text: the text, and the box of the letter before index i
+  function letters(el) {
+    const nodes = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data) nodes.push(n);
+    const text = nodes.map(n => n.data).join(''), range = document.createRange();
+    const box = i => {
+      let k = i;
+      for (const n of nodes) {
+        if (k <= n.data.length) { range.setStart(n, k - 1); range.setEnd(n, k); return range.getBoundingClientRect(); }
+        k -= n.data.length;
+      }
+      return null;
+    };
+    return { text, box };
+  }
+
+  // wordEnd is where a word ends at i (i, or before the punctuation that ends it), -1 inside a word
+  function wordEnd(text, i) {
+    const a = text[i - 1], b = text[i];
+    if (SPACE.test(a) || !(SPACE.test(b) || (BREAK_AFTER.test(a) && !SPACE.test(b)))) return -1;
+    let e = i;
+    while (e > 1 && TRAIL.test(text[e - 1]) && !SPACE.test(text[e - 2])) e--;
+    return TRAIL.test(text[e - 1]) ? -1 : e;
+  }
+
+  // frameOf is el's box in layout pixels: its border box's width and height and its borders and
+  // paddings, unrounded (from its computed size: clientWidth and clientLeft round to whole pixels, so
+  // a row whose words fit exactly in 44.08px read as overflowing 44), and x(vx), y(vy), which take a
+  // point on screen (a letter's rect) to layout pixels from its content box's left and top. A
+  // transform scales what is on screen (a card's landing, a badge's entrance), not the layout: a
+  // letter's place read during one is divided by the scale (its rect's width over its layout width),
+  // so a fit, and what it keeps of a row's letters, holds once the scale is gone.
+  function frameOf(el, cs) {
+    const f = k => parseFloat(cs[k]) || 0, bl = f('borderLeftWidth'), br = f('borderRightWidth'), bt = f('borderTopWidth'), bb = f('borderBottomWidth');
+    const padL = f('paddingLeft'), padR = f('paddingRight'), padT = f('paddingTop'), padB = f('paddingBottom');
+    const own = cs.boxSizing === 'border-box', w = parseFloat(cs.width), h = parseFloat(cs.height);
+    const width = Number.isFinite(w) ? (own ? w : w + padL + padR + bl + br) : el.offsetWidth;
+    const height = Number.isFinite(h) ? (own ? h : h + padT + padB + bt + bb) : el.offsetHeight;
+    const r = el.getBoundingClientRect(), sx = width > 0 && r.width > 0 ? r.width / width : 1, sy = height > 0 && r.height > 0 ? r.height / height : 1;
+    return { width, height, bl, br, bt, bb, padL, padR, padT, padB, x: vx => (vx - r.left) / sx - bl - padL, y: vy => (vy - r.top) / sy - bt - padT };
+  }
+
+  // last is the greatest index from lo to hi for which ok holds, lo - 1 for none: ok holds up to some
+  // index and not after (letters run left to right, line by line), so a row's few reads are halvings
+  function last(lo, hi, ok) {
+    let a = lo - 1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (ok(m)) { a = m; lo = m + 1; } else hi = m - 1; }
+    return a;
+  }
+
+  // oneLine is the room a nowrap row's line gives up so its cut ends at its last whole word, and its
+  // content's width: {room, width}; null when it is whole or no word end fits
+  function oneLine(el, cs, font) {
+    const fr = frameOf(el, cs), width = fr.width - fr.bl - fr.br - fr.padL - fr.padR, words = el.textContent;
+    let m = ROW.get(el);
+    if (!m || m.words !== words || m.font !== font) {
+      const ends = [];
+      for (let i = 1; i < words.length; i++) { const e = wordEnd(words, i); if (e > 0 && e !== ends[ends.length - 1]) ends.push(e); }
+      m = { words, font, ends, x: new Map() };
+      ROW.set(el, m);
+    }
+    let read = null;
+    const x = i => {
+      if (!m.x.has(i)) {
+        if (!read) { const { box } = letters(el); read = j => fr.x(box(j).right); }
+        m.x.set(i, read(i));
+      }
+      return m.x.get(i);
+    };
+    if (!words.length || x(words.length) <= width + 0.01) return null;
+    const dots = dotsWidth(cs), k = last(0, m.ends.length - 1, k => x(m.ends[k]) + dots + SLACK <= width);
+    return k >= 0 ? { room: width - (x(m.ends[k]) + dots + SLACK), width } : null;
+  }
+
+  // breakAt is i when a line may wrap there (before a space, or after a hyphen): a clamp's last line
+  // given up room ends at the break before it, so only those are its word ends (a slash is none to
+  // Chrome, and the punctuation ending a word stays with it)
+  const breakAt = (text, i) => (!SPACE.test(text[i - 1]) && (SPACE.test(text[i]) || (text[i - 1] === '-' && !SPACE.test(text[i]))) ? i : -1);
+
+  // clamped is the room a line-clamped element's last line gives up so its cut ends at that line's
+  // last whole word, and where that line is in its content box: {room, width, top, h}; null when it is whole
+  // or its last line has no word end that fits. A cut CSS lands where a word ends is given its room
+  // too: within a hair of the edge only Chrome knows on which side it falls. It reads a few letters,
+  // not each: the last line's ends by halving (letters run in order, line by line), then its word ends.
+  function clamped(el, cs) {
+    if (el.scrollHeight <= el.clientHeight + 0.5) return null;
+    const fr = frameOf(el, cs), dots = dotsWidth(cs), { text, box } = letters(el), n = text.length;
+    if (!n) return null;
+    const width = fr.width - fr.bl - fr.br - fr.padL - fr.padR, height = fr.height - fr.bt - fr.bb - fr.padT - fr.padB;
+    const top = i => fr.y(box(i).top), right = i => fr.x(box(i).right);
+    const shown = last(1, n, i => { const b = box(i); return (fr.y(b.top) + fr.y(b.bottom)) / 2 < height; });
+    if (shown < 1 || shown >= n) return null;
+    const lineTop = top(shown), from = last(1, shown, i => top(i) < lineTop - 1) + 1;
+    const breaks = [];
+    for (let i = from; i <= shown; i++) if (breakAt(text, i) > 0) breaks.push(i);
+    const k = last(0, breaks.length - 1, k => right(breaks[k]) + dots + SLACK <= width), word = k >= 0 ? breaks[k] : 0;
+    if (!word) return null;
+    return { room: width - (right(word) + dots + SLACK), width, top: lineTop, h: height };
+  }
+
+  // fitMany fits els in phases, so the page is laid out a few times, not once a row: it reads which
+  // rows changed (their words, width or font), reads the one-line ones as they stand, resets the
+  // clamped ones (a float either way of cutting set narrows their lines) and reads them, then narrows
+  // them all; a row is fitted again only when it changed
+  function fitMany(els) {
+    const t0 = performance.now(), todo = [];
+    sheet();
+    for (const el of els) {
+      if (!el.isConnected) continue;
+      const cs = getComputedStyle(el);
+      const words = el.textContent, width = el.offsetWidth, font = fontOf(cs), was = LAST.get(el);
+      if (was && was.words === words && was.width === width && was.font === font) continue;
+      LAST.set(el, { words, width, font });
+      todo.push({ el, cs, width, font, lines: width ? clampOf(cs) : 0, one: null, k: null });
+    }
+    for (const t of todo) if (t.width && !t.lines) { const o = oneLine(t.el, t.cs, t.font); if (o && o.room > 0) t.one = o; }
+    const clamps = todo.filter(t => t.lines);
+    for (const { el } of clamps) if (el.dataset.wclip) unfit(el);
+    for (const t of clamps) { const k = clamped(t.el, t.cs); if (k && k.room > 0) t.k = k; }
+    const share = f => `${f.room / f.width * 100}%`;
+    for (const { el, one, k } of todo) {
+      if (k) { el.style.setProperty('--wclip-room', share(k)); el.style.setProperty('--wclip-top', `${k.top}px`); el.style.setProperty('--wclip-h', `${k.h}px`); el.dataset.wclip = 'clamp'; continue; }
+      if (!one) { if (el.dataset.wclip) unfit(el); continue; }
+      el.style.removeProperty('--wclip-top');
+      el.style.removeProperty('--wclip-h');
+      el.style.setProperty('--wclip-room', share(one));
+      el.dataset.wclip = 'cut';
+    }
+    Object.assign(cost, { rows: els.length, fitted: todo.length, cut: todo.filter(t => t.el.dataset.wclip).length, ms: performance.now() - t0 });
+    if (cost.log) cost.log.push({ rows: cost.rows, fitted: cost.fitted, cut: cost.cut, ms: cost.ms });
+  }
+
+  const fit = el => fitMany([el]);
+
+  function fitAll(root) {
+    const seen = SEEN.get(root), now = new Set(root.querySelectorAll('.wclip'));
+    for (const el of seen.set) if (!now.has(el)) { seen.ro.unobserve(el); seen.set.delete(el); }
+    for (const el of now) if (!seen.set.has(el)) { seen.set.add(el); seen.ro.observe(el, { box: 'border-box' }); }
+    fitMany([...now]);
+  }
+  function watch(root) {
+    if (!root || SEEN.has(root)) return;
+    sheet();
+    // border-box: the float a fit sets never changes it, so a fit never wakes its own observer
+    SEEN.set(root, { set: new Set(), ro: new ResizeObserver(es => fitMany(es.map(e => e.target))) });
+    new MutationObserver(() => fitAll(root)).observe(root, { childList: true, subtree: true, characterData: true });
+    ROOTS.add(root);
+    fitAll(root);
+  }
+  if (document.fonts) document.fonts.addEventListener('loadingdone', () => ROOTS.forEach(r => { for (const el of SEEN.get(r).set) LAST.delete(el); fitAll(r); }));
+
+  const settled = root => [...root.querySelectorAll('.wclip')].every(el => { const was = LAST.get(el); return !!was && was.words === el.textContent && was.width === el.offsetWidth && was.font === fontOf(getComputedStyle(el)); });
+
+  window.wordclip = { fit, watch, settled, cost };
+})();

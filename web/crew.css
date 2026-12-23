@@ -99,6 +99,7 @@
    the segments and the stage word never give way. */
 #wshead .wh-key { flex: none; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-md, 12.5px); font-weight: 600; color: var(--g-ff); }
 #wshead .wh-title { flex: 0 100000 auto; min-width: min(14ch, max-content); color: var(--g-b4); }
+#wshead .wh-title.wh-gone { display: none; }
 #wshead .wh-title.wh-name { flex-shrink: 1000; min-width: 96px; font-weight: 600; color: var(--g-ff); }
 #wshead .wh-vsep { flex: none; width: 1px; height: 14px; background: var(--g-33); }
 #wshead .wh-lane { flex: none; gap: 7px; font-size: var(--fs-sm, 12px); }

@@ -14,11 +14,15 @@
 
 .bk-ask { display: flex; flex-direction: column; gap: 8px; }
 .bk-dialog .form .bk-ask textarea { min-height: 52px; font: var(--fs-md, 12.5px) var(--ui-font, inherit); }
-.bk-ask-side { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bk-ask-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .bk-count-l { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .bk-count-l .dn-mode.bk-count { margin-top: 0; }
+/* each count as wide as its words: the modal system's even columns cut "Auto" in a narrow window */
+:root .modal.wm .bk-count-l .dn-mode.bk-count { grid-auto-columns: auto; }
 .bk-count-l .dn-mode.bk-count button { min-width: 0; padding: 0 8px; }
-.bk-propose { justify-content: center; white-space: nowrap; }
+/* Suggest groups is a quiet secondary (Create is the dialog's one action); with no room beside
+   Groups it takes the next line, at the right */
+.bk-propose { flex: none; margin-left: auto; justify-content: center; white-space: nowrap; }
 .bk-note { margin-top: -4px; color: var(--text); }
 
 /* the suggestion's progress: the loading standard's long job line (app.css .ld-job), that opens on its
@@ -55,8 +59,12 @@
 .bk-prog[data-state="failed"] .bk-prog-now, .bk-prog[data-state="failed"] .bk-prog-icon, .bk-step[data-st="failed"] { color: var(--fail-text, var(--fail)); }
 .bk-prog[data-state="failed"] .bk-prog-now { white-space: normal; overflow-wrap: anywhere; }
 
-.bk-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
-.bk-selcount { margin-right: auto; font-variant-numeric: tabular-nums; }
+/* the bar: its words, then its buttons together, each on one line; with no room for both, the
+   buttons take the next line, at the right */
+.bk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 26px; color: var(--text-dim); font-size: var(--fs-sm, 12px); }
+.bk-bar-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; margin-left: auto; }
+.bk-bar .tbtn { flex: none; white-space: nowrap; }
+.bk-selcount { flex: 1 1 160px; min-width: 0; margin-right: auto; font-variant-numeric: tabular-nums; }
 .bk-moveto .bk-caret { margin-left: 5px; color: var(--text-dimmer); }
 .bk-moveto:disabled { opacity: .45; cursor: default; }
 
@@ -121,6 +129,8 @@
 .bk-strip i { width: 6px; height: 8px; border-radius: 1.5px; box-shadow: inset 0 0 0 1px var(--text-dimmer); transition: background-color var(--motion-size) var(--motion-ease); }
 .bk-strip i.on { background: var(--text-dim); box-shadow: none; }
 .bk-count-of { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); font-variant-numeric: tabular-nums; }
+.bk-made { flex: none; color: var(--text-dim); font-size: var(--fs-xs, 11.5px); }
+.bk-count-of + .bk-made { margin-left: -4px; }
 .bk-rest { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; text-decoration: underline; text-decoration-color: var(--text-dimmer); text-underline-offset: 2px; cursor: pointer; }
 .bk-rest:hover { color: var(--text); }
 .bk-warned { flex: none; color: var(--you-text); font-size: var(--fs-xs, 11.5px); }
@@ -184,3 +194,14 @@
 .bk-hunk[data-mixed] > .bk-hhead { background: color-mix(in srgb, var(--sel) 50%, transparent); }
 :root .modal.wm .form .bk-hunk input[type="checkbox"]:indeterminate { background: var(--wm-on); box-shadow: none; }
 :root .modal.wm .form .bk-hunk input[type="checkbox"]:indeterminate::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--wm-on-ink); }
+/* the footer's line (why Create is off) is read whole: it wraps rather than cut, and in a footer
+   too narrow for it beside Cancel and Create it takes a line of its own above them */
+.bk-dialog.wm > .form > .row-btns.wm-ft { container-type: inline-size; }
+.bk-dialog.wm .wm-fnote, .bk-dialog.wm .wm-fnote > span { white-space: normal; overflow: visible; }
+@container (max-width: 380px) { .bk-dialog.wm .wm-fl { flex-basis: 100%; } }
+
+/* what is left after a making that stopped: one quiet line at the top saying so, and the way to the
+   whole workspace beside it; refused, the ways on under why */
+.bk-leftline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.bk-leftline .tbtn { flex: none; margin-left: auto; white-space: nowrap; }
+.bk-left-ways { display: flex; flex-wrap: wrap; gap: 8px; }

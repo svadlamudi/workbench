@@ -128,8 +128,17 @@
 
       // ---- a walkthrough: one head, the steps as rows, the shown step open in place, drawn once
       const raw = JSON.stringify(WALK);
-      await loadTour(raw, 0, false);
-      await until(() => rows().length === 4);
+      // polish2 M6: with motion on, a walkthrough that comes where none showed, in the same workspace,
+      // brings its rows, its short line and its hint in (CB.motion.list), not at once
+      CB.motion.reduced(false);
+      let came = null;
+      try {
+        await loadTour(raw, 0, false);
+        await until(() => rows().length === 4);
+        const fades = el => !!el && el.getAnimations().some(x => 'opacity' in x.effect.getKeyframes()[0]);
+        came = [rows().every(fades), fades($1('#tSteps .wk-sub')), fades($1('#tSteps .wk-hint'))];
+      } finally { for (const an of document.getAnimations()) if (an.effect && an.effect.getTiming().iterations !== Infinity) an.finish(); CB.motion.reduced(null); }
+      check('polish2 M6: a walkthrough that arrives brings its steps, its short line and its hint in', came, [true, true, true]);
       check('one head: the name with its menu and ‹ ›; the place is said by the selected row alone, the chevrons name where they go', [$all('#rpWalk .tp-head').filter(vis).length, text('#wkHead .pa-keyt'), !!$1('#wkHead button.tp-key[data-pa="walks"] .pa-ic'), pos(), $all('#wkHead .pa-ib').map(b => [b.dataset.pa, b.disabled, b.title]),
         $all('#wkHead .wk-pos').length, $1('#wkHead .wk-nav').getAttribute('aria-label'), /\d+ of \d+/.test(text('#wkHead'))],
         [1, 'How Export CSV reaches the invoices', true, '1 of 4', [['prev', true, 'First step'], ['next', false, 'Next step · 2 of 4 (J, F8)']], 0, 'Step 1 of 4', false]);

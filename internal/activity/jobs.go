@@ -39,6 +39,8 @@ type Jobs struct {
 	wg    sync.WaitGroup
 	// settled hears each run end; the tests wait on it
 	settled func(id string)
+	// launched hears each run start, before Start or Again answers; a test holds it there
+	launched func(id string)
 }
 
 // HeavyMax is how many jobs of one heavy kind run at once.
@@ -394,9 +396,14 @@ func (js *Jobs) goLocked(j *Run) Record {
 	j.cancel = cancel
 	js.live[j.id] = j
 	js.waitingLocked(j.heavy)
+	// the answer is the job's first record, read before its run starts: a run changes its record from
+	// its own goroutine, under the store's lock alone, and could otherwise be read a step in
+	r, _, _ := js.a.Get(j.id)
 	js.wg.Add(1)
 	go js.work(ctx, j, j.queued)
-	r, _, _ := js.a.Get(j.id)
+	if js.launched != nil {
+		js.launched(j.id)
+	}
 	return r
 }
 

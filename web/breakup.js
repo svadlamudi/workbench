@@ -34,8 +34,35 @@
   const PROPOSE_JOB = 'breakup.propose', CREATE_JOB = 'breakup.create';
   const A = () => (window.CB && CB.activity) || null;
   const runs = r => !!r && ['queued', 'running', 'waiting'].includes(r.state);
-  // proposalOf is the newest suggestion of the workspace at ws, as the activity store keeps it
-  const proposalOf = ws => (A() ? A().of({ name: PROPOSE_JOB }).filter(r => r.place && r.place.ref === ws).sort((x, y) => (y.at || 0) - (x.at || 0))[0] || null : null);
+  // afterOf is the making a suggestion is of what is left after ('' for the whole workspace): its
+  // record says so once it ended (its ask), or while it runs (its go), else this tab remembers it
+  const asked = new Map();
+  const afterOf = r => {
+    const res = r && r.job && r.job.result, go = r && r.go && r.go.args;
+    return String((res && res.ask && res.ask.after) || (go && go.after) || asked.get(r && r.id) || '');
+  };
+  // proposalOf is the newest suggestion of the workspace at ws, of what after left ('' the whole
+  // workspace), as the activity store keeps it
+  const proposalOf = (ws, after = '') => (A() ? A().of({ name: PROPOSE_JOB }).filter(r => r.place && r.place.ref === ws && afterOf(r) === after).sort((x, y) => (y.at || 0) - (x.at || 0))[0] || null : null);
+  // restOf is the making of ws that stopped with groups made, what is left of which breaks up after
+  // it: the newest making of ws no making came after (its result's after), when its result says so
+  // (rest)
+  const pathOfMaking = r => String((r && r.go && r.go.args && r.go.args.path) || '');
+  const restOf = ws => {
+    const all = A() ? A().of({ key: ws.split('/').pop(), name: CREATE_JOB, kind: 'job' }).filter(x => pathOfMaking(x) === ws) : [];
+    const followed = new Set(all.map(x => x.job && x.job.result && x.job.result.after).filter(Boolean));
+    const r = all.filter(x => !followed.has(x.id)).sort((x, y) => (y.at || 0) - (x.at || 0))[0];
+    return r && !runs(r) && r.job && r.job.result && r.job.result.rest ? r : null;
+  };
+  // madeWords names the groups made already: "G11", "G11 and G12", "G11, G12 and G13"
+  const madeWords = ids => (ids.length < 2 ? ids.join('') : `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]}`);
+  // refusedWords is a refusal of what is left as the dialog says it: the making's id gives way to
+  // words, and one that no longer knows the groups made says what to do
+  const refusedWords = (status, error, job) => {
+    if (status === 404) return 'The groups made are no longer known here; break up anew only after taking them off the stack.';
+    const t = String(error || '').split(String(job)).join('that making');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
 
   const has = (o, f) => !!o && typeof o[f] === 'function';
   const h = v => esc(String(v == null ? '' : v));
@@ -63,6 +90,15 @@
     return w && w.path && !w.stack && takes(w.path) ? w.path : '';
   }
 
+  // recordOf is the activity store's record of id (a 409's job), read again when this tab has not
+  // heard of it yet; null with none
+  async function recordOf(id) {
+    if (!id || typeof id !== 'string' || !A()) return null;
+    const find = () => A().all().find(r => r.id === id) || null;
+    if (!find() && A().refresh) await A().refresh();
+    return find();
+  }
+
   // subs are the changes' lines (the dialog's context line) of the makings started in this tab, by job
   // id, for the making's dialog brought back
   const subs = new Map();
@@ -81,19 +117,24 @@
   }
 
   // open shows the dialog for the workspace at ws (the current one by default).
-  async function open(ws = here()) {
+  // open opens the dialog on ws: what is left after a making (o.after, its id), the whole workspace
+  // (o.whole), or, asked neither, what is left after the workspace's making that stopped with groups
+  // made, if its newest did.
+  async function open(ws = here(), o = {}) {
     if (!ws) { const w = CB.ws && CB.ws.active(); toast(`Break up changes: ${(w && w.stack ? U.whyNot(w.path, spaces(), true) : whyNot(w ? w.path : '')) || 'not here'}`); return; }
     // the same action on the same workspace brings back what it has going: its making's dialog, or
     // its dialog already open, as it stands
     const making = A() ? A().of({ key: ws.split('/').pop(), name: CREATE_JOB, kind: 'job' }).find(runs) : null;
     if (making) { showMake(making); return; }
+    const rest = o.whole ? null : o.after ? { id: String(o.after) } : restOf(ws), after = rest ? rest.id : '';
     const was = document.querySelector('.modal.bk-dialog');
-    if (was && was.dataset.ws === ws && !was.dataset.job) { was.querySelector('.bk-words, .row-btns .btn.ok, button')?.focus({ preventScroll: true }); return; }
+    if (was && was.dataset.ws === ws && !was.dataset.job && (was.dataset.after || '') === after) { was.querySelector('.bk-words, .row-btns .btn.ok, button')?.focus({ preventScroll: true }); return; }
     was?.remove();
     const back = $('#modalBack'), opener = document.activeElement;
     const m = document.createElement('div');
     m.className = 'modal dash-new bk-dialog';
     m.dataset.ws = ws;
+    if (after) m.dataset.after = after;
     m.setAttribute('data-own-keys', '');
     m.setAttribute('role', 'dialog');
     m.setAttribute('aria-modal', 'true');
@@ -135,24 +176,41 @@
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && changes) { e.preventDefault(); make(); }
     });
 
-    let sub = '';
-    const dressed = CB.modal && CB.modal.adopt ? CB.modal.adopt(m, { size: 'xl', icon: 'layers', sub: () => sub, reason: () => (changes ? U.check(plan) : ''), close: () => dismiss() }) : null;
+    let sub = '', leftWhy = '';
+    const dressed = CB.modal && CB.modal.adopt ? CB.modal.adopt(m, { size: 'xl', icon: 'layers', sub: () => sub, reason: () => (changes ? U.check(plan) : leftWhy), close: () => dismiss() }) : null;
 
-    const res = await request('stacks/breakup?' + new URLSearchParams({ ws })), r = U.outcome(res);
+    const res = await request('stacks/breakup?' + new URLSearchParams({ ws, ...(after ? { after } : {}) })), r = U.outcome(res);
     if (!m.isConnected) return;
+    if (!r.ok && after) { refusedLeft(r); return; }
     if (!r.ok) {
       $('.bk-loading', m).outerHTML = `<div class="err bk-load-err">${h(r.status === 404 ? r.error || 'This workspace has no changes to break up' : `Cannot read the changes: ${r.error}`)}</div>`;
       return;
     }
     changes = res.json;
+    if (changes.after) mode = changes.after.mode === U.SEPARATE ? U.SEPARATE : U.STACKED;
     plan = U.fresh(changes);
     build();
+
+    // refusedLeft is what is left refused (the making unknown, not kept, its groups no longer what the
+    // workspace makes of them): why, Create off with it, and the ways on: the stack, or the whole
+    // workspace
+    function refusedLeft(r) {
+      const why = refusedWords(r.status, r.error, after);
+      $('.bk-loading', m).outerHTML = `<div class="err bk-load-err" role="alert">${h(why)}</div>` +
+        '<div class="bk-left-ways"><button type="button" class="tbtn" data-act="openstack">Open stack</button><button type="button" class="tbtn" data-act="whole">Break up all the changes</button></div>';
+      const foot = [...$('.bk-form', m).querySelectorAll(':scope > .row-btns')].pop();
+      foot.insertAdjacentHTML('beforeend', '<button type="button" class="btn primary ok" disabled>Create groups</button>');
+      $('[data-act="openstack"]', m).onclick = () => { close(); openStack({ go: { args: { path: ws } } }); };
+      $('[data-act="whole"]', m).onclick = () => { close(); open(ws, { whole: true }); };
+      leftWhy = 'What is left cannot be told';
+      if (dressed && dressed.refresh) dressed.refresh();
+    }
 
     // resume takes up the workspace's last suggestion as the store keeps it: one running is followed
     // (its events from the start); one done gives its pieces, as asked (its mode, count and words); one
     // failed says why. Seen, as the dialog shows it.
     function resume() {
-      const r = proposalOf(ws);
+      const r = proposalOf(ws, after);
       if (!r || r.state === 'stopped') return;
       const t0 = Date.now() - Math.max(0, (A() ? A().now() : Date.now()) - (r.at || 0)), res = r.job && r.job.result, ask = (res && res.ask) || {};
       if (res && ask.mode) { mode = ask.mode; count = Number(ask.count) || 0; instructions = String(ask.instructions || ''); $('.bk-words', m).value = instructions; }
@@ -181,23 +239,25 @@
     function build() {
       const form = $('.bk-form', m);
       sub = `${changes.key} · ${U.summary(changes)}`;
+      const left = changes.after ? (changes.after.made || []).map(g => ({ id: String(g.id || ''), title: String(g.title || '') })).filter(g => g.id) : [];
       const body = `
+        ${left.length ? `<div class="bk-leftline"><span class="dn-hint" title="${h(left.map(g => `${g.id} ${g.title}`).join('\n'))}">${h(madeWords(left.map(g => g.id)))} ${left.length === 1 ? 'is' : 'are'} made already · breaking up what is left</span><button type="button" class="tbtn bk-mini" data-act="whole" title="The whole workspace's changes, the ones made already among them">Break up all the changes</button></div>` : ''}
         ${changes.notes && changes.notes.length ? `<div class="dn-hint dn-warn">${changes.notes.map(h).join('<br>')}</div>` : ''}
         <div class="bk-modes"><div class="dn-mode" role="radiogroup" aria-label="How the groups branch">${MODES.map(([id, label, tip]) => `<button type="button" role="radio" data-mode="${id}" title="${h(tip)}">${label}</button>`).join('')}</div>
           <span class="dn-hint bk-mode-hint"></span></div>
         <div class="bk-ask"><textarea class="bk-words" aria-label="How to split it" rows="2" maxlength="4000" placeholder="How to split it (optional): e.g. the migration first, then the API, then the UI; keep the tests with their code"></textarea>
           <div class="bk-ask-side"><div class="bk-count-l"><span id="bkCountL">Groups</span><div class="dn-mode bk-count" role="radiogroup" aria-labelledby="bkCountL">${COUNTS.map(n => `<button type="button" role="radio" data-count="${n}" title="${n ? `Ask for ${n} groups` : 'Claude picks how many'}">${n ? n : 'Auto'}</button>`).join('')}</div></div>
-          <button type="button" class="tbtn primary bk-propose" data-act="propose">Suggest groups</button></div></div>
+          <button type="button" class="tbtn bk-propose" data-act="propose">Suggest groups</button></div></div>
         <div class="bk-prog hidden">
           <div class="bk-prog-line"><button type="button" class="bk-prog-toggle" aria-expanded="false" aria-controls="bkProgBody"><span class="bk-prog-icon" aria-hidden="true"></span><span class="bk-prog-now" aria-live="polite"></span><span class="bk-prog-time"></span><span class="bk-prog-chev" aria-hidden="true">${ICON.down}</span></button>
             <button type="button" class="bk-prog-stop" title="Stop Claude: the groups stay as they are">Stop</button></div>
           <div class="ld-note bk-usual" hidden>Usually a minute or two. You can keep working; it stays here.</div>
           <div class="bk-prog-body" id="bkProgBody" hidden><ol class="bk-prog-steps"></ol><ol class="bk-prog-reads hidden" aria-label="What Claude read"></ol><ol class="bk-prog-groups hidden" aria-label="The groups Claude is writing"></ol><pre class="bk-prog-tail hidden" aria-label="What Claude is writing"></pre></div></div>
         <div class="dn-hint bk-note hidden"></div>
-        <div class="bk-bar"><span class="bk-selcount"></span>
+        <div class="bk-bar"><span class="bk-selcount"></span><span class="bk-bar-btns">
           <button type="button" class="tbtn bk-moveto" data-act="moveto" aria-haspopup="menu" aria-expanded="false" title="Move the selected files to a group">Move to<span class="bk-caret" aria-hidden="true">▾</span></button>
           <button type="button" class="tbtn" data-act="newpiece">New group</button>
-          <button type="button" class="tbtn" data-act="clearsel">Clear selection</button></div>
+          <button type="button" class="tbtn" data-act="clearsel">Clear selection</button></span></div>
         <div class="bk-buckets" role="list"></div>
         <div class="dn-hint bk-plan"></div>
         <div class="as-status hidden" aria-live="polite">${SPIN}<span class="bk-status-text"></span></div>
@@ -215,10 +275,12 @@
       words.addEventListener('input', () => { instructions = words.value; });
       countSel.addEventListener('click', e => { const b = e.target.closest('[data-count]'); if (b && !busy) { count = Number(b.dataset.count) || 0; draw(); } });
       // the footer's line says why Create is off; a click on it goes to the field in the way
-      foot.addEventListener('click', e => { if (!e.target.closest('button')) focusBlocker(); });
+      foot.addEventListener('click', e => { if (!m.dataset.job && !e.target.closest('button')) focusBlocker(); });
+      const whole = $('.bk-leftline [data-act="whole"]', m);
+      if (whole) whole.onclick = () => { if (busy !== 'make') { close(); open(ws, { whole: true }); } };
       $('.bk-modes .dn-mode', m).addEventListener('click', e => {
         const b = e.target.closest('[data-mode]');
-        if (!b || busy || b.dataset.mode === mode) return;
+        if (!b || busy || b.dataset.mode === mode || changes.after) return;
         mode = b.dataset.mode;
         draw();
       });
@@ -240,17 +302,21 @@
 
     // draw redraws everything but the frame: the mode, the buckets, the selection bar and the footer.
     function draw() {
+      // what is left breaks up as the groups made were laid out: the other way is off, and says why
+      const locked = changes.after ? `${madeWords((changes.after.made || []).map(g => String(g.id)))} ${(changes.after.made || []).length === 1 ? 'was' : 'were'} made ${mode}: what is left breaks up ${mode} too` : '';
       for (const b of $('.bk-modes .dn-mode', m).children) {
         const on = b.dataset.mode === mode;
         b.setAttribute('aria-checked', String(on));
         b.tabIndex = on ? 0 : -1;
+        b.disabled = !!locked && !on;
+        if (locked && !on) b.title = locked; else b.title = MODES.find(x => x[0] === b.dataset.mode)[2];
       }
       for (const b of $('.bk-count', m).children) {
         const on = Number(b.dataset.count) === count;
         b.setAttribute('aria-checked', String(on));
         b.tabIndex = on ? 0 : -1;
       }
-      $('.bk-mode-hint', m).textContent = MODES.find(x => x[0] === mode)[2];
+      $('.bk-mode-hint', m).textContent = locked || MODES.find(x => x[0] === mode)[2];
       const noteEl = $('.bk-note', m);
       noteEl.textContent = note;
       noteEl.classList.toggle('hidden', !note);
@@ -355,8 +421,9 @@
 
     function moveSel(to) { if (sel.size) L.move([...sel], to); }
 
+    // onClick is the form's: once a making took the dialog over (data-job), its buttons are the job's
     function onClick(e) {
-      if (busy) return;
+      if (busy || m.dataset.job) return;
       if (L.click(e)) return;
       const b = e.target.closest('[data-act]'), bucket = e.target.closest('.bk-bucket'), i = bucket ? Number(bucket.dataset.to) : -1;
       if (b) {
@@ -426,8 +493,9 @@
       p.timer = setInterval(() => drawProg(), 1000);
       draw();
       drawProg();
-      const r = await request('stacks/breakup/propose', { ws, mode, count, instructions: instructions.trim() });
+      const r = await request('stacks/breakup/propose', { ws, mode, count, instructions: instructions.trim(), ...(after ? { after } : {}) });
       const rec = r.json && r.json.job && typeof r.json.job === 'object' ? r.json.job : null;
+      if (rec && rec.id && after) asked.set(rec.id, after);
       if (rec && rec.id && CB.jobs && CB.jobs.started) CB.jobs.started(rec);
       // the dialog closed meanwhile: the job goes on, its line in the Changes pane
       if (p.dropped || !m.isConnected) return;
@@ -608,11 +676,15 @@
     }
 
     // make makes the pieces: a job (breakup.create) the same dialog then follows (watchMake). A
-    // refusal (a file changed under the plan, names taken, a suggestion running) stays in the form.
+    // refusal (a file changed under the plan, names taken, a suggestion running) stays in the form; one
+    // naming the making another tab started first (409 {error, job}) is followed, saying so.
     async function make() {
       if (busy || m.dataset.job) return;
       if (U.check(plan)) { focusBlocker(); return; }
       busy = 'make';
+      // pressed, it holds the top it stands at (modal.js keepTop): neither its Creating… line nor the
+      // job's view that follows moves it
+      m.setAttribute('data-wm-keep-top', '');
       fail('');
       say(`Creating ${plan.pieces.length === 1 ? 'the group' : `${plan.pieces.length} groups`}: a worktree, a branch and a commit each…`);
       draw();
@@ -621,19 +693,25 @@
       say('');
       // a file changed under the plan: nothing was made; the plan stays, over the changes read again
       if (o.status === 409 && o.stale.length && await L.reread(o.stale)) return;
-      const rec = res.status === 202 && res.json && res.json.job && typeof res.json.job === 'object' ? res.json.job : null;
+      const job = res.status === 409 ? await recordOf(res.json && res.json.job) : res.json && res.json.job && typeof res.json.job === 'object' ? res.json.job : null;
+      if (!m.isConnected) return;
+      // another tab's making took the workspace first (409 naming it): this dialog follows that one
+      const theirs = res.status === 409 && !!job && !!job.job && job.job.name === CREATE_JOB && runs(job);
+      const rec = res.status === 202 || theirs ? job : null;
       if (!rec) {
         fail(o.ok ? 'Workbench did not start making the groups' : o.error + (o.notes.length ? ` (${o.notes.join('; ')})` : ''));
         draw();
         return;
       }
       if (CB.jobs && CB.jobs.started) CB.jobs.started(rec);
-      subs.set(rec.id, sub);
+      if (!subs.has(rec.id)) subs.set(rec.id, sub);
       drop(false);
       // the form gives way to the job's line: its title, then the parts, then its buttons
       const form = $('.bk-form', m);
       for (const el of [...form.children]) if (!el.matches('h2, .row-btns') && !el.querySelector('h2, .row-btns')) el.remove();
+      if (theirs) form.querySelector('.row-btns').insertAdjacentHTML('beforebegin', '<div class="wm-hint bk-theirs" role="status"></div>');
       watchMake(m, rec, close, dressed);
+      if (theirs) tellTheirs(m);
     }
 
     // last, once every helper above is set: the suggestion the store has for the workspace
@@ -643,10 +721,23 @@
   // watchMake follows a making in its dialog (bg-work 3.1): its line counting the groups, a part per
   // group, Run in background and Stop while it runs; done or stopped, Open stack (the workspace's
   // Stacks tab) and Done; failed, why, what it took back, Try again. A group it ended before reads
-  // "not made". It never closes or moves by itself.
+  // "not made". Stopped with groups made (its result's rest), its action is Break up what is left:
+  // the dialog again, on what is left after it. It never closes or moves by itself.
   function watchMake(m, record, close, dressed = null) {
     m.dataset.job = record.id;
-    return CB.jobs.watch(m, record, { close, dressed, base: 'Break up changes', open: openStack, left: 'not made' });
+    const rest = r => !!(r && !runs(r) && r.job && r.job.result && r.job.result.rest);
+    const buttons = (r, list) => (rest(r) ? [...list.filter(b => b.act !== 'done'), { act: 'done', label: 'Done', quiet: true }, { act: 'rest', label: 'Break up what is left', primary: true }] : list);
+    const acts = { rest: r => { close(); open(pathOfMaking(r), { after: r.id }); } };
+    return CB.jobs.watch(m, record, { close, dressed, base: 'Break up changes', open: openStack, left: 'not made', buttons, acts });
+  }
+
+  // tellTheirs keeps the note over a making another tab started in step with it: being made while it
+  // runs, made once done, started there once it stopped or failed (its end line says how)
+  function tellTheirs(m) {
+    const el = $('.bk-theirs', m);
+    const say = () => { const t = { running: 'Already being made from another tab', done: 'Made from another tab' }[m.dataset.state] || 'Started from another tab'; if (el.textContent !== t) el.textContent = t; };
+    say();
+    new MutationObserver(say).observe(m, { attributes: true, attributeFilter: ['data-state'] });
   }
 
   // openStack is a making's Open: its workspace, and there the Stacks tab
@@ -699,12 +790,14 @@
     for (const r of (e.detail && e.detail.ended) || []) {
       if (!r || !r.job || r.job.name !== CREATE_JOB) continue;
       if (typeof loadProjects === 'function') loadProjects().catch(() => {});
-      const ws = String((r.go && r.go.args && r.go.args.path) || ''), p = ws && r.state === 'done' ? proposalOf(ws) : null;
+      const res = r.job.result || {}, ws = pathOfMaking(r), p = ws && r.state === 'done' ? proposalOf(ws, String(res.after || '')) : null;
       if (p && !runs(p) && A()) A().forget([p.id]).catch(() => {});
     }
   });
   if (CB.jobs && CB.jobs.kind) {
-    CB.jobs.kind(PROPOSE_JOB, { dialog: r => { open(String((r.place && r.place.ref) || '')); } });
+    // a suggestion brought back opens on what it was asked of: what a making left, or the whole
+    // workspace (one still running whose ask is not known here: as the workspace stands)
+    CB.jobs.kind(PROPOSE_JOB, { dialog: r => { const a = afterOf(r); open(String((r.place && r.place.ref) || ''), a ? { after: a } : runs(r) ? {} : { whole: true }); } });
     CB.jobs.kind(CREATE_JOB, { dialog: r => { showMake(r); } });
   }
 
@@ -734,7 +827,7 @@
     takes,
     // whyNot says why it does not take the current workspace, '' when it does (the palette's greyed row)
     whyNot: () => { const w = CB.ws && CB.ws.active(); return !w || !w.path ? 'Open a workspace first' : w.stack ? U.whyNot(w.path, spaces(), true) : whyNot(w.path); },
-    open: ws => open(ws || here()),
+    open: (ws, o) => open(ws || here(), o || {}),
     // line(el, ws) is the Changes pane's line of the workspace's break-up while it runs
     line,
   };

@@ -39,7 +39,6 @@ const (
 	breakupProposeUsually = 75 * time.Second // measured 3.6 s and 71.9 s: Claude's call dominates
 	breakupCreateUsually  = 20 * time.Second
 	breakupJobKeep        = 10 * time.Minute // a proposal's events stay readable after it ends
-	breakupNoPieces       = "no pieces were proposed: "
 )
 
 // The steps of a proposal, in order.
@@ -58,6 +57,7 @@ type breakupAsk struct {
 	Mode         string `json:"mode"`
 	Count        int    `json:"count"`
 	Instructions string `json:"instructions"`
+	After        string `json:"after,omitempty"` // what the making after left (breakupEarlier), not the whole workspace
 }
 
 // breakupLock is what a break-up of the workspace ws holds while it runs: the workspace, which the
@@ -74,7 +74,7 @@ func breakupHolds(joins bool) func(activity.Record, *activity.Request) (string, 
 		}
 		ws := filepath.Clean(in.WS)
 		if joins {
-			return ws, breakupLock(ws)
+			return proposeJoin(ws, in.After), breakupLock(ws)
 		}
 		return "", breakupLock(ws)
 	}
@@ -83,9 +83,33 @@ func breakupHolds(joins bool) func(activity.Record, *activity.Request) (string, 
 // proposeSpec is a proposal's job: about the workspace's key, on its Changes, joining the workspace's
 // proposal that runs, its result waiting to be looked at.
 func proposeSpec(ws, key string, ask breakupAsk) activity.Spec {
-	body, _ := json.Marshal(breakupRequest{WS: ws, Mode: ask.Mode, Count: ask.Count, Instructions: ask.Instructions})
+	body, _ := json.Marshal(breakupRequest{WS: ws, Mode: ask.Mode, Count: ask.Count, Instructions: ask.Instructions, After: ask.After})
 	return activity.Spec{Name: breakupProposeJob, Key: key, Place: &activity.Place{View: "changes", Ref: ws}, Text: "Suggesting groups", Usually: breakupProposeUsually,
-		Join: ws, Lock: breakupLock(ws), Review: true, Request: &activity.Request{Method: http.MethodPost, URL: "/api/stacks/breakup/propose", Body: body}}
+		Go: proposeGo(ws, ask.After, ""), Join: proposeJoin(ws, ask.After), Lock: breakupLock(ws), Review: true, Request: &activity.Request{Method: http.MethodPost, URL: "/api/stacks/breakup/propose", Body: body}}
+}
+
+// proposeGo is a proposal's Open, its workspace: the making whose leftovers it splits from its start,
+// so that a dialog brought back while it runs follows the form it came from, and the proposal once
+// suggested.
+func proposeGo(ws, after, id string) *activity.Go {
+	args := map[string]string{"path": ws}
+	if after != "" {
+		args["after"] = after
+	}
+	if id != "" {
+		args["breakup"] = id
+	}
+	raw, _ := json.Marshal(args)
+	return &activity.Go{Label: "Open", View: "workspace", Args: raw}
+}
+
+// proposeJoin is what a proposal joins on: its workspace's proposal asking for the same, the whole
+// workspace or what a making left.
+func proposeJoin(ws, after string) string {
+	if after == "" {
+		return ws
+	}
+	return ws + "\x00after " + after
 }
 
 // proposeRun is a proposal's work: its events opened under the record's id, each step's words its
@@ -98,7 +122,7 @@ func (b *breakups) proposeRun(a agentrun.AgentHost, ws string, ask breakupAsk) a
 			}
 		})
 		defer b.walks.close(w)
-		done := b.propose(ctx, w, a, ws, ask.Mode, ask.Count, ask.Instructions)
+		done := b.propose(ctx, w, a, ws, ask)
 		stopped := ctx.Err() != nil
 		if stopped && done.Error != "" {
 			done = breakupFailed(agentrun.ErrWalkCancelled)
@@ -116,8 +140,7 @@ func proposalEnded(id, ws string, ask breakupAsk, done agentrun.WalkEvent) (acti
 		if done.Error == agentrun.ErrWalkCancelled.Error() {
 			return activity.Result{Text: "Stopped: no groups suggested"}, agentrun.ErrWalkCancelled
 		}
-		why := strings.TrimPrefix(done.Error, breakupNoPieces)
-		return activity.Result{Text: "No groups suggested: " + why}, errors.New(why)
+		return activity.Result{Text: "No groups suggested: " + done.Error}, errors.New(done.Error)
 	}
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(*done.Data, &data); err != nil {
@@ -127,8 +150,7 @@ func proposalEnded(id, ws string, ask breakupAsk, done agentrun.WalkEvent) (acti
 	_ = json.Unmarshal(data["pieces"], &pieces)
 	data["ask"], _ = json.Marshal(ask)
 	raw, _ := json.Marshal(data)
-	args, _ := json.Marshal(map[string]string{"path": ws, "breakup": id})
-	return activity.Result{Text: "Suggested " + textx.Counted(len(pieces), "group"), Result: raw, Go: &activity.Go{Label: "Open", View: "workspace", Args: args}}, nil
+	return activity.Result{Text: "Suggested " + textx.Counted(len(pieces), "group"), Result: raw, Go: proposeGo(ws, ask.After, id)}, nil
 }
 
 // proposeAgain is Retry of a proposal: its kept request checked again and asked again.
@@ -145,7 +167,7 @@ func (b *breakups) proposeAgain(_ *http.Request, _ activity.Record, kept *activi
 		return nil, err
 	}
 	ws := filepath.Clean(in.WS)
-	return b.proposeRun(a, ws, breakupAsk{Mode: in.Mode, Count: in.Count, Instructions: in.Instructions}), nil
+	return b.proposeRun(a, ws, breakupAsk{Mode: in.Mode, Count: in.Count, Instructions: in.Instructions, After: in.After}), nil
 }
 
 // createSpec is a making's job: about the workspace's key, on its stack, its request kept for Retry.
@@ -232,6 +254,7 @@ func (b *breakups) createRun(m *breakupMaking) activity.RunFunc {
 			}
 			return activity.Result{Text: "Not made: " + err.Error(), Also: strings.Join(also, "; "), Result: raw}, err
 		}
+		ans.Rest = err != nil && made > 0
 		if made > 0 {
 			b.s.Discover()
 			for i := range ans.Groups {
@@ -259,19 +282,20 @@ func (b *breakups) createAgain(_ *http.Request, _ activity.Record, kept *activit
 		return nil, no
 	}
 	return func(ctx context.Context, j *activity.Run) (activity.Result, error) {
-		release, ok := b.claim(m.sp.ws)
+		release, started, ok := b.claim(m.sp.ws)
 		if !ok {
 			return activity.Result{}, errBreakupClaimed
 		}
-		m.release = release
+		started(j.ID())
+		m.started, m.release = started, release
 		return b.createRun(m)(ctx, j)
 	}, nil
 }
 
 // createNoRetry is why a making cannot run again: groups it made are there, stopped or cut off by a
 // restart (the one being made may be half made), and Retry makes every piece, the made ones refused
-// as there already. Making only the pieces
-// left would have to stack them on the groups made, which a plan of the workspace does not do.
+// as there already. What it left breaks up anew after it (breakupRequest.After), its changes read
+// with ?after=, as long as no group may be half made.
 func createNoRetry(r activity.Record) string {
 	if r.Job == nil {
 		return ""
@@ -407,12 +431,27 @@ func (b *breakups) handleEvents(w http.ResponseWriter, r *http.Request) {
 // read-only tools (breakupRun), and checks its answer, a step event as each step starts and once it
 // knows its numbers, Claude's reads in plain words (breakupToolWords). The scratch folder goes when the
 // job ends, however it ends.
-func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.AgentHost, ws, mode string, count int, instructions string) agentrun.WalkEvent {
+func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.AgentHost, ws string, ask breakupAsk) agentrun.WalkEvent {
+	mode, count, instructions := ask.Mode, ask.Count, ask.Instructions
 	step := func(name, text string) { j.Emit(agentrun.WalkEvent{Type: "step", Name: name, Text: text}) }
 	step(breakupStepRead, "Reading the changes")
-	sp, _, err := b.read(ctx, ws)
+	whole, _, err := b.read(ctx, ws)
 	if err != nil {
 		return breakupFailed(err)
+	}
+	sp, known := whole, whole.known()
+	var e *breakupEarlier
+	if ask.After != "" {
+		var no *breakupNo
+		if e, no = b.earlier(whole.ws, ask.After); no == nil {
+			_, no = b.madePlan(ctx, whole, e)
+		}
+		if no != nil {
+			return breakupFailed(no)
+		}
+		sp = whole.left(e.pieces)
+		known = sp.known()
+		known.taken = breakupTaken(known.hunks, e.pieces)
 	}
 	step(breakupStepRead, sp.readLine())
 	diffs := breakupDiffs(sp)
@@ -443,11 +482,11 @@ func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.
 		prop, err = breakupDecode(res.Text)
 	}
 	if err != nil {
-		return breakupFailed(fmt.Errorf(breakupNoPieces+"%w", err))
+		return breakupFailed(err)
 	}
 	step(breakupStepCheck, "Checking the answer")
-	out, found := prop.check(sp.known(), mode)
-	out.Warnings = b.dryWarnings(ctx, sp, mode, out)
+	out, found := prop.check(known, mode)
+	out.Warnings = b.dryWarnings(ctx, whole, mode, out, e)
 	step(breakupStepCheck, found.line())
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -459,12 +498,12 @@ func (b *breakups) propose(ctx context.Context, j *agentrun.WalkJob, a agentrun.
 
 // dryWarnings puts a checked proposal through the dry run a hand-made plan gets, for the warnings its
 // groups would meet; one that does not plan or build has none, and is logged.
-func (b *breakups) dryWarnings(ctx context.Context, sp *breakupSpace, mode string, prop breakupProposal) []breakupWarning {
+func (b *breakups) dryWarnings(ctx context.Context, sp *breakupSpace, mode string, prop breakupProposal, made *breakupEarlier) []breakupWarning {
 	var in []breakupPieceIn
 	for _, piece := range prop.Pieces {
 		in = append(in, breakupPieceIn{Title: piece.Title, Files: piece.Files, Hunks: piece.Hunks})
 	}
-	plan, err := sp.plan(mode, in)
+	plan, err := sp.plan(mode, in, made)
 	if err == nil {
 		err = b.build(ctx, plan)
 	}

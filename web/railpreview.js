@@ -132,7 +132,7 @@
     return `<div class="rpv" data-path="${esc(it.path)}" data-card="${mode}">`
       + `<div class="rpv-head" data-rpv="go" role="button" tabindex="0" title="Opens ${esc(name)} where you are needed"><div class="rpv-names">`
       + `<div class="rpv-l1"><b class="rpv-key">${esc(p.key)}</b>${detailed && p.chip ? `<span class="rpv-chip">${esc(p.chip)}</span>` : ''}<span class="rpv-sp"></span>${lane}</div>`
-      + `<span class="rpv-sub">${esc(p.title)}</span></div></div>`
+      + `<span class="rpv-sub wclip">${esc(p.title)}</span></div></div>`
       + chipHTML(it, chip, verb)
       + sessionsHTML(it)
       + (detailed ? `<div class="rpv-acty">${activityHTML(p.activity)}</div>`
@@ -356,6 +356,7 @@
     besideEl.setAttribute('role', 'region');
     besideEl.dataset.ownKeys = '';
     besideEl.innerHTML = '<div class="rpb-head"></div><div class="rpb-term" data-own-keys></div>';
+    if (window.wordclip) wordclip.watch(besideEl.firstElementChild); // its names and titles cut where a word ends (wordclip.js)
     besideEl.addEventListener('click', e => {
       const b = e.target.closest('[data-beside]'), sc = e.target.closest('.sc'), path = besidePath;
       if (!path || (!b && !sc)) return;
@@ -381,7 +382,7 @@
     const row = (item.sess ? item.sess.rows : []).find(r => besideTerm && r.name === besideTerm.name);
     const name = item.key || item.name, title = `${sessutil.midClip(name, 28)} · ${sessutil.midClip(row ? row.short || row.label : 'Session')}`;
     el.setAttribute('aria-label', `${name} beside`);
-    const next = `<b class="rpb-name" title="${esc(name)}">${esc(title)}</b>${chiputil.html(chipFor(item), { brief: true, icon: CB.icon })}<span class="spacer"></span>`
+    const next = `<b class="rpb-name wclip" title="${esc(name)}">${esc(title)}</b>${chiputil.html(chipFor(item), { brief: true, icon: CB.icon })}<span class="spacer"></span>`
       + `<button class="btn-ghost" data-beside="switch">Switch to it</button>`
       + `<button class="rpb-close" data-beside="close" aria-label="Close beside" title="Close (Esc, ⌘W)">${CB.icon('x', 14)}</button>`;
     if (next !== besideHead) head.innerHTML = besideHead = next;

@@ -96,6 +96,7 @@
   const PU = paneutil;
 
   const el = $('#dash');
+  if (window.wordclip) wordclip.watch(el); // its names and titles cut where a word ends (wordclip.js)
   let data = null, error = '', timer = 0, seq = 0, shownSig = '', pointerDown = false, stale = false;
   let dataTag = '';          // the ETag of data: a poll names it, and the server answers 304 while nothing changed
   // the board's columns as the user folded, unfolded and sized them, in every lane (dashutil.colPrefs)
@@ -487,7 +488,9 @@
 
   // swapCard puts a card's new markup in its old one's place: its edge colour eases from the old one
   // (dashboard.css, over --motion-fast; a card with a dock has none), and its step chip's words and its
-  // dock's state cross-fade (CB.motion.text); its age just changes. A card under drag only changes.
+  // dock's state cross-fade (CB.motion.text); its age just changes. A job's line (Making its workspace,
+  // Waiting to be cleaned up) that comes grows in and one that goes folds away (CB.motion.enter and
+  // leave), so the card's height eases and the cards under it follow. A card under drag only changes.
   function swapCard(node, fresh) {
     const edge = n => [...n.classList].filter(c => c.startsWith('st-'));
     const was = edge(node), now = edge(fresh), chip = $('.bc-step', node), next = $('.bc-step', fresh);
@@ -497,12 +500,27 @@
     const state = !still && said && says && said.textContent !== says.textContent ? says.textContent : null;
     if (turn) { fresh.classList.remove(...now); fresh.classList.add(...was); }
     node.replaceWith(fresh);
+    if (!still) jobLines(node, fresh);
     if (words != null) { CB.motion.text(next, chip.textContent); CB.motion.text(next, words); }
     if (state != null) { CB.motion.text(says, said.textContent); CB.motion.text(says, state); }
     if (!turn) return;
     getComputedStyle(fresh).boxShadow; // the old edge drawn, so the new one transitions from it
     fresh.classList.remove(...was);
     fresh.classList.add(...now);
+  }
+
+  // jobLines eases a card's job lines, matched by their job, from the card drawn before (node) to the
+  // one drawn now (fresh): a new one comes in, a gone one leaves from where it stood
+  function jobLines(node, fresh) {
+    const rows = n => new Map([...n.querySelectorAll(':scope > .bc-jobrow')].map(r => [($('[data-job]', r) || {}).dataset?.job || '', r]));
+    const had = rows(node), has = rows(fresh);
+    for (const [id, r] of has) if (!had.has(id)) CB.motion.enter(r);
+    for (const [id, r] of had) {
+      if (has.has(id)) continue;
+      const before = r.previousElementSibling && r.previousElementSibling.className, at = before && [...fresh.children].find(c => c.className === before);
+      fresh.insertBefore(r, at ? at.nextElementSibling : fresh.firstElementChild);
+      CB.motion.leave(r);
+    }
   }
 
   // dragging tells a card is being dragged on the Board: nothing on it moves of itself meanwhile
@@ -1173,7 +1191,7 @@
     const step = note || move ? null : dashutil.stepChip(lane, stageOfTicket(t), P.statusLabel(lane));
     const stepNote = step ? `<span class="bc-status bc-step" title="${h(step.tip)}">${h(step.word)}</span>` : '';
     return `<article class="${cls.join(' ')} dock" data-id="t:${h(t.key)}" tabindex="0" draggable="${t.status && t.status !== 'starting' && !onItsWay(t.key) ? 'true' : 'false'}">${moreButton('t:' + t.key)}` +
-      `<div class="bc-title" data-act="details" data-key="${h(t.key)}" title="${h(title)}">${h(title)}</div>${parentRow(t)}${cleanupLine(t)}` +
+      `<div class="bc-title wclip" data-act="details" data-key="${h(t.key)}" title="${h(title)}">${h(title)}</div>${parentRow(t)}${cleanupLine(t)}` +
       `<div class="bc-foot"><span class="bc-id">${kindIcon(t)}<span class="bc-key${dashutil.isNoTicket(t) ? ' bc-nt' : ''}" title="${h(keyTip(t))}">${h(t.key)}</span>${move ? '<span class="ld-spin"></span>' : ''}${note}${stepNote}` +
       `${time(t.lastActivity, 'rel', 'Last activity')}</span></div>${dockOf(t, prs, state)}</article>`;
   }
@@ -1483,7 +1501,7 @@
     const placed = dashutil.placeTip(place, mark && mark.at ? when(mark.at) : '');
     const gone = place === dashutil.SESSION_HIDDEN ? `<span class="bc-status" title="${h(placed)}">dismissed</span>` : '';
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${boardOn() && !moving}" title="${h([sessionTip(s), placed].filter(Boolean).join('\n'))}">${moreButton(id)}` +
-      `<div class="bc-title" title="${h(title)}">${h(title)}</div><div class="bc-meta">${h(meta)}</div>` +
+      `<div class="bc-title wclip" title="${h(title)}">${h(title)}</div><div class="bc-meta">${h(meta)}</div>` +
       `<div class="bc-state"><span class="cb-dot" data-state="${h(st)}"></span>${name ? `<span class="bs-name">${h(name)}</span>` : ''}` +
       `<span class="bs-state" data-state="${h(st)}">${h(upFirst(dashutil.stateLabel(st)))}</span><span class="bs-detail">${h(detailOf(s, st))}</span></div>` +
       createLine(s) +
@@ -4767,7 +4785,7 @@
     if (wait) cls.push('moving');
     if (flashes.has(id)) cls.push('flash');
     return `<article class="${cls.join(' ')}" data-id="${h(id)}" tabindex="0" draggable="${wait ? 'false' : 'true'}">${moreButton(id)}` +
-      `<div class="bc-title" data-act="details" data-key="${h(i.key)}" title="${h(i.summary || i.key)}">${h(i.summary || i.key)}</div>${parentRow(i)}` +
+      `<div class="bc-title wclip" data-act="details" data-key="${h(i.key)}" title="${h(i.summary || i.key)}">${h(i.summary || i.key)}</div>${parentRow(i)}` +
       `<div class="bc-foot"><span class="bc-id">${kindIcon(i)}<span class="bc-key" title="${h(i.key + (i.status ? '\nJira: ' + i.status : ''))}">${h(i.key)}</span>` +
       `${wait ? '<span class="ld-spin"></span>' : ''}${i.category === 'new' ? '' : jiraChip(i.status, i.category)}</span><span class="bc-marks">${prioIcon(i.priority)}${avatar(who)}</span></div></article>`;
   }

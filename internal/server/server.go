@@ -83,6 +83,7 @@ type Server struct {
 	hooksMu       sync.Mutex
 	stopHooks     []func(deadline time.Time) // StopFeatures
 	settingsHooks []func(keys []string)      // settingsWritten
+	Build         string                     // what the page runs (BuildID): every answer tells it (stampBuild)
 }
 
 // monacoVendor is the URL prefix of the vendored Monaco build. Its version is in the path, so

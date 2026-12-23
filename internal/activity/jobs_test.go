@@ -262,6 +262,38 @@ func TestJobsStop(t *testing.T) {
 	e.waitEnd(p.ID)
 }
 
+// The answer to a start is the job's first record, its parts as the spec gave them, though its run
+// changes them at once: read after the run began, a busy machine answered a step in (jobrace). The
+// test holds Start after it launched the run until the run changed its parts.
+func TestJobsStartAnswersItsFirstRecord(t *testing.T) {
+	e := newJobEnv(t, nil)
+	changed, gate := make(chan struct{}), make(chan func(*Run))
+	e.js.launched = func(string) {
+		select {
+		case <-changed:
+		case <-time.After(10 * time.Second):
+			t.Error("the run never changed its parts")
+		}
+	}
+	run := func(ctx context.Context, j *Run) (Result, error) {
+		j.Parts([]Part{{Key: "KEY-1", State: "running", Text: "Doing KEY-1"}, {Key: "KEY-2", State: "queued"}})
+		close(changed)
+		return gated(gate, Result{Text: "Did 2"}, nil)(ctx, j)
+	}
+	r, _, err := e.js.Start(Spec{Name: "thing.do", Text: "Doing 2", Of: 2, Parts: []Part{{Key: "KEY-1", State: "queued"}, {Key: "KEY-2", State: "queued"}}}, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Job.Parts; !slices.Equal(got, []Part{{Key: "KEY-1", State: "queued"}, {Key: "KEY-2", State: "queued"}}) {
+		t.Errorf("the answer's parts: %+v, want both queued", got)
+	}
+	if got := e.get(r.ID).Job.Parts[0].State; got != "running" {
+		t.Errorf("the record after the run changed it: %s, want running", got)
+	}
+	close(gate)
+	e.waitEnd(r.ID)
+}
+
 func TestJobsRetry(t *testing.T) {
 	e := newJobEnv(t, addKind)
 	retry := func(id string) (int, string) {

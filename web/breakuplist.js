@@ -84,10 +84,12 @@ const breakuplist = (() => {
       const twist = r.of ? `<button type="button" class="bk-tw" data-act="twist" tabindex="-1" aria-hidden="true" title="${opened ? 'Hide its changes' : 'Show its changes'}">${TWIST}</button>` : '<span class="bk-tw bk-tw-none" aria-hidden="true"></span>';
       const strip = part ? `<span class="bk-strip" aria-hidden="true">${U.cellsOf(changes(), plan(), path).map(c => `<i${c.at === i ? ' class="on"' : ''}></i>`).join('')}</span>` : '';
       const rest = part ? U.whereElse(changes(), plan(), path, i) : [];
-      const count = part ? `<span class="bk-count-of">${r.held.length} of ${plural(r.of, 'change')}${rest.length ? ' · rest in ' + rest.map(x => `<button type="button" class="bk-rest" data-act="rest" data-at="${x.at}" tabindex="-1" title="Go to its row in ${h(x.id)}">${h(x.id)}</button>`).join(', ') : ''}</span>` : '';
+      const made = U.madeOf(f), madeWords = made.length ? `some made in ${made.join(', ')}` : '';
+      // the made words never give way to the count: they are what a narrow row keeps
+      const count = part ? `<span class="bk-count-of">${r.held.length} of ${plural(r.of, 'change')}${rest.length ? ' · rest in ' + rest.map(x => `<button type="button" class="bk-rest" data-act="rest" data-at="${x.at}" tabindex="-1" title="Go to its row in ${h(x.id)}">${h(x.id)}</button>`).join(', ') : ''}</span>${madeWords ? `<span class="bk-made">· ${madeWords}</span>` : ''}` : '';
       const warned = r.held.filter(x => warnOf(path, x).length).length;
       const dot = warned ? `<span class="bk-warned">${warned} will conflict</span>` : '';
-      const label = `${name}${dir ? ` in ${dir.replace(/\/$/, '')}` : ''}${part ? `, ${r.held.length} of ${plural(r.of, 'change')}` : ''}${warned ? `, ${warned} will conflict` : ''}`;
+      const label = `${name}${dir ? ` in ${dir.replace(/\/$/, '')}` : ''}${part ? `, ${r.held.length} of ${plural(r.of, 'change')}` : ''}${madeWords ? `, ${madeWords}` : ''}${warned ? `, ${warned} will conflict` : ''}`;
       return `<div class="bk-file${on ? ' sel' : ''}${part ? ' bk-part' : ''}" data-path="${h(path)}" data-to="${i}" data-key="${h(part ? `${path}@${i}` : path)}" draggable="true" role="treeitem" aria-level="1" tabindex="-1"` +
         ` aria-selected="${all}" aria-label="${h(label)}${on && !all ? ', some of its changes selected' : ''}"${r.of ? ` aria-expanded="${opened}"` : ''}${on && !all ? ' data-mixed' : ''} title="${h(path)}: ${h(U.STATUS_WORDS[f.status] || f.status)}${h(why)}">` +
         `${twist}<input type="checkbox" tabindex="-1" aria-hidden="true"${all ? ' checked' : ''}><span class="bk-st" data-st="${h(f.status)}">${h(f.status)}</span>` +
@@ -512,7 +514,8 @@ const breakuplist = (() => {
     // ---- a Create refused because files changed under it
 
     async function reread(paths) {
-      const r = await ctx.request('stacks/breakup?' + new URLSearchParams({ ws: ctx.ws }));
+      const after = changes() && changes().after ? { after: changes().after.job } : {};
+      const r = await ctx.request('stacks/breakup?' + new URLSearchParams({ ws: ctx.ws, ...after }));
       if (!m.isConnected || !r.ok || !r.json) return false;
       const next = r.json, kept = U.rebase(next, plan());
       for (const p of paths) { code.delete(p); if (open.has(p)) readCode(p); }

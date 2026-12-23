@@ -104,10 +104,14 @@
       await until(() => dialog() && dialog().dataset.job === job);
       check('a click on the card\'s line brings it back, Run in background focused', [words(dialog().querySelector('h2')), foot(dialog()), primary()], ['Create workspace · PROJ-12', ['Run in background'], true]);
       press('Escape', dialog());
+      // the keyboard on a control of the page, as a click there leaves it
+      const away = [...document.querySelectorAll('button')].find(x => !x.closest('.modal') && x.getClientRects().length && !x.disabled);
+      away.focus();
+      const wasAway = document.activeElement === away;
       CB.activity.open(job);
       await until(() => dialog() && dialog().dataset.job === job);
       m = dialog();
-      check('the bell\'s Open brings it back, Run in background focused', [foot(m), primary()], [['Run in background'], true]);
+      check('the bell\'s Open brings it back with the keyboard elsewhere on the page: Run in background focused', [wasAway, foot(m), primary()], [true, ['Run in background'], true]);
     });
 
     await part('ended while the dialog shows: the result in place, seen, no toast, nothing opened; O opens the workspace with its terminal', async () => {

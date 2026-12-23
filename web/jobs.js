@@ -154,14 +154,17 @@
   // parts under it, "Usually a minute or so. It keeps going if you leave." and one button, Run in
   // background, focused; ended, how (✓ or ✕ and its words, its time),
   // with Open (named for where it goes) and Done, or Close and Try again, which takes no key or click
-  // for GUARD_MS after it shows, or Done. Enter is the primary, O is Open; Esc, ✕ and a click outside
+  // for GUARD_MS after it shows, or Done. Shown, its primary takes the keyboard wherever it was.
+  // Enter is the primary, O is Open; Esc, ✕ and a click outside
   // are the caller's close, as Run in background and Done are. A retry from anywhere brings the line
   // back. It never opens what it made, nor moves you, by itself. opts: close (closes the dialog, focus
   // back where it was), dressed (CB.modal.adopt's, to refresh the footer), base (the dialog's title),
   // body (where the view goes), parts(r) (the parts' HTML, else the record's), more ({label, run}: a
   // button beside the keep line), open(r) (Open, else the record's go), also(r) (a hint under how it
   // ended, else the record's also), offers(r) (whether Open is offered, else always), left (what a
-  // part the job ended before reads as: "not made"; else "not started").
+  // part the job ended before reads as: "not made"; else "not started"), buttons(r, list) (the
+  // footer's buttons as the kind has them, from jobsutil's footer list; quiet, a button drawn as
+  // Cancel is) and acts ({act: run(r)}: what a button of its own does).
   function watch(m, record, opts = {}) {
     const { close = () => m.remove(), dressed = null, base = '', more = null } = opts;
     const id = record.id, form = m.querySelector('.form') || m, h2 = form.querySelector('h2'), ft = form.querySelector('.row-btns');
@@ -170,10 +173,11 @@
     body.classList.add('jb-job');
     m.dataset.job = id;
     m.setAttribute('data-wm-keep-top', ''); // the form it was eases into the view where it stood
-    let mode = '', line = null, guard = 0, last = recordOf(id) || record, endKey = '';
+    let mode = '', line = null, guard = 0, last = recordOf(id) || record, endKey = '', shown = false;
     const primary = () => ft.querySelector('.btn.ok');
     const footer = r => {
-      ft.innerHTML = J.footer(r).filter(b => b.act !== 'open' || !opts.offers || opts.offers(r)).map(b => `<button type="button" class="btn ${b.primary ? 'primary ok' : b.act === 'close' ? 'cancel' : b.act}" data-act="${b.act}">${esc(b.label)}</button>`).join('');
+      const list = J.footer(r).filter(b => b.act !== 'open' || !opts.offers || opts.offers(r));
+      ft.innerHTML = (opts.buttons ? opts.buttons(r, list) : list).map(b => `<button type="button" class="btn ${b.primary ? 'primary ok' : b.act === 'close' || b.quiet ? 'cancel' : b.act}" data-act="${b.act}">${esc(b.label)}</button>`).join('');
       if (dressed && dressed.refresh) dressed.refresh();
     };
     const focusPrimary = () => { const at = document.activeElement, b = primary(); if (b && (!at || at === document.body || at === m || m.contains(at) || !at.isConnected)) b.focus({ preventScroll: true }); };
@@ -220,6 +224,9 @@
       m.dataset.state = e ? e.kind : 'running';
       if (e) ended(r, e); else running(r);
       paintParts(r || last);
+      // shown, it was asked for (submitted, or brought back from the bell, a card or a line): it takes
+      // the keyboard on its primary wherever the keyboard was; later redraws only keep it there
+      if (!shown) { shown = true; const b = primary(); if (b) b.focus({ preventScroll: true }); }
       return true;
     }
     ft.addEventListener('click', e => {
@@ -227,6 +234,7 @@
       if (!b) return;
       const act = b.dataset.act;
       if (act === 'retry') { if (performance.now() >= guard && A()) A().retry(id); return; }
+      if (opts.acts && opts.acts[act]) { opts.acts[act](recordOf(id) || last); return; }
       if (act === 'open') { close(); if (opts.open) opts.open(recordOf(id) || last); else goTo((recordOf(id) || last).go); return; }
       close();
     });

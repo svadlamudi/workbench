@@ -96,7 +96,15 @@
       [true, 'Approved: Nothing you approved is still open. Click to show the lane.', ['approved']]);
     q('.rb-lane[data-lane="approved"] .lane-strip').click();
     check('opened by hand it stays open and says why in the lane', [q('.rb-lane[data-lane="approved"]').classList.contains('folded'), words(q('.rb-lane[data-lane="approved"] .lane-empty'))], [false, 'Nothing you approved is still open.']);
+    {
+      // W117 C7 (W117b): a lane head is no state, so Approved and Merged have the neutral mark every lane has
+      const grey = el => { const m = /rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(el).backgroundColor); return !!m && m[1] === m[2] && m[2] === m[3]; };
+      check('W117b C7: the Approved and Merged lane heads are neutral',
+        ['approved', 'merged'].map(l => { const m = q(`.rb-lane[data-lane="${l}"] .lane-head .lane-mark`); return [l, !!m && grey(m)]; }), [['approved', true], ['merged', true]]);
+    }
     const abc = card('ABC-12');
+    check('W117b K5: a card title too long for its two lines is cut where a word ends',
+      await WORDCUT.fill(q('#dash'), abc.querySelector('.bc-title'), 'Remind customers of overdue invoices by email before the statement closes for the month'), { wclip: true, mid: [], cut: true });
     check('a card: its summary, team and authors, a row per PR, its key and Open review workspace', [
       words(abc.querySelector('.bc-title')), words(abc.querySelector('.bc-meta')), [...abc.querySelectorAll('.rb-ref')].map(words),
       [...abc.querySelectorAll('.rb-pr .dash-chip')].map(words), buttons(abc)], [

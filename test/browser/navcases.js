@@ -328,6 +328,8 @@
         ['compact', 'ACME-12', true, true, true, ['you', true, true], 0, true]);
       check('the card\'s chip is the header\'s: same state, word and action', [pop().querySelector('.sc').dataset.chip, pop().querySelector('.sc .cw').textContent, (pop().querySelector('.sc .cseg') || { textContent: '' }).textContent], (c => [c.state, c.word, c.action ? c.action.label : ''])(CB.crew.cardChip(P.a12)));
       check('the card of the workspace that already shows has no Open and no Open beside: its chip\'s action and Clean up only', [CB.ws.current() === P.a12, $all('.hovcard .rpv-acts button').map(b => b.textContent || b.title)], [true, ['Clean up…']]);
+      check('W117b K5: the hover card\'s title, too long for it, is cut where a word ends',
+        await WORDCUT.fill(pop(), pop().querySelector('.rpv-sub'), 'Remind customers of overdue invoices by email before the statement closes for the month'), { wclip: true, mid: [], cut: true });
       CB.prefs.set('ui.hoverCard', 'detailed');
       CB.railPreview.hide();
       av(P.a12).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -752,6 +754,14 @@
       settleDraws();
       check('every tab has one height and sits inside the bar', [new Set([...document.querySelectorAll('#wsbar .ws-tabs .ws-tab')].map(t => Math.round(t.getBoundingClientRect().height))).size, tabBox(P.a12).top > barBox.top, tabBox(P.a12).bottom < barBox.bottom, getComputedStyle(tab(P.web)).borderRadius],
         [1, true, true, '6px']);
+      {
+        // a tab shows its ticket's title when it has no step pill (its step Idle): as ACME-12's would, its pill set aside
+        const t = tab(P.a12), pill = t.querySelector('.ws-next'), after = pill.nextSibling;
+        pill.remove();
+        check('W117b K5: a tab\'s title, too long for it, is cut where a word ends',
+          await WORDCUT.fill($1('#wsbar'), t.querySelector('.ws-title'), 'Remind customers of overdue invoices by email before the statement closes for the month'), { wclip: true, mid: [], cut: true });
+        t.insertBefore(pill, after);
+      }
       check('the strip has the parked count and the + ▾ New menu, no rail', [$1('#wsbar .ws-parked').textContent, shown($1('#wsnav'))], ['+1 parked', false]);
       const stripEl = $1('#wsbar .ws-tabs'), plus = $1('#wsbar .ws-more');
       stripEl.style.maxWidth = '150px'; stripEl.scrollLeft = 0;
@@ -1290,6 +1300,8 @@
         check(`Open beside puts ${how === 'Esc' ? 'it' : 'that session\'s terminal'} beside the editor: same top, to its right, the bottom slot as it was, staying where you are`,
           [CB.railPreview.beside(), CB.panes.active('right'), mainBox.width > 0 && Math.abs(paneBox.top - mainBox.top) <= 1, paneBox.left >= mainBox.right - 6 && paneBox.right > mainBox.right, bottomBox() === bottomBefore || slots()[0].join() === slotsBefore[0].join(), CB.ws.current(), g.name, $1('.rp-beside .rpb-term') === g.el],
           [P.nt, 'beside', true, true, true, P.a12, 'nt-tidy-docs-2', true]);
+        if (how === Object.keys(closes)[0]) check('W117b K5: the beside panel\'s name, too long for its head, is cut where a word ends',
+          await WORDCUT.fill($1('.rp-beside .rpb-head'), $1('.rp-beside .rpb-name'), 'Remind customers of overdue invoices by email before the statement closes for the month'), { wclip: true, mid: [], cut: true });
         check('its head names the workspace and the session, with its chip, Switch to it and a close', [$1('.rp-beside .rpb-name').textContent, !!$1('.rp-beside .rpb-head .sc'), $1('.rp-beside [data-beside="switch"]').textContent, shown($1('.rp-beside [data-beside="close"]')), $1('.rp-beside').contains(document.activeElement)], ['nt-tidy-docs · Session 2', true, 'Switch to it', true, true]);
         shut();
         await until(() => !shown($1('.rp-beside')));

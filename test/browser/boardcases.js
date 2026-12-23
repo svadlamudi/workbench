@@ -156,6 +156,16 @@
     check('the Board\'s header repeats no lane: its chips are the states and Jira, and Refresh says its own age',
       [[...document.querySelectorAll('.bd-chips .bd-chip')].map(e => e.dataset.state), !!$('.bd-stage'), document.querySelectorAll('.bd-when').length, /^Refresh \S+/.test($('.bd-refresh').innerText.replace(/\s+/g, ' ').trim())],
       [CHIPS, false, 1, true]);
+    {
+      // W117 C7: a lane head is no state, so Ready to Ship, Released and Done have the neutral mark every
+      // lane has; and a chip at 0 has no colour, its dot neutral ("0 working" no blue)
+      const grey = el => { const m = /rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(el).backgroundColor); return !!m && m[1] === m[2] && m[2] === m[3]; };
+      const marks = ['merged', 'staging', 'done'].map(l => { const m = $(`.bd-col[data-lane="${l}"] .lane-mark`); return [l, !!m && grey(m)]; });
+      // a chip at 0 of each state, beside the Board's own (the fixture has none at 0 here), as filterChip draws one
+      const zero = state => { const c = document.createElement('button'); c.className = 'bd-chip zero'; c.disabled = true; c.innerHTML = `<span class="cb-dot" data-state="${state}"></span><span>0</span>`; $('.bd-chips').append(c); const g = grey(c.firstChild); c.remove(); return [state, g]; };
+      check('W117 C7: the Ready to Ship, Released and Done lane heads are neutral, and a chip at 0 has no colour',
+        [marks, ['waiting', 'stopped', 'working'].map(zero)], [[['merged', true], ['staging', true], ['done', true]], [['waiting', true], ['stopped', true], ['working', true]]]);
+    }
     // r25: Today is Home's; the Dashboard keeps no dead host, badge or host getter of its own for it
     check('no #dashToday, .bd-today or Today badge is left, and CB.dash has no todayHost',
       [!!document.getElementById('dashToday'), document.querySelectorAll('#dash .bd-today, #dash .bd-today-wait, #bdTabToday .bd-tab-badge').length, 'todayHost' in CB.dash, $('#bdTabToday') && $('#bdTabToday').hasAttribute('aria-controls')],
@@ -979,6 +989,60 @@
       check('Z5-14: scrollable sideways the board fades its right edge at the start, its left at the end, none when it fits; a card title clamps at two lines with its whole text in its tooltip',
         [scrolls, atStart, atEnd, wide, title && getComputedStyle(title).webkitLineClamp, title && title.title === title.textContent],
         [true, [false, true, true], [true, false, true], [false, false, false], '2', true]);
+      // W117b K5: a title too long for its two lines is cut on the second where a word ends ("…in th…" no more)
+      check('W117b K5: a card title too long for its two lines is cut where a word ends, its words kept',
+        [await WORDCUT.fill($('#dash'), title, 'Remind customers of overdue invoices by email before the statement closes for the month'), title.title === title.textContent], [{ wclip: true, mid: [], cut: true }, true]);
+      {
+        // W117d: a card landing on its lane (.moving's bc-land, from scale .97: played here, as reduced
+        // motion has it none) whose title is fitted as it lands, under that scale; landed, the title ends
+        // where a word ends, as a twin card's never scaled does
+        const card = title.closest('.bcard'), twin = card.cloneNode(true), twinTitle = twin.querySelector('.bc-title'), was = [...title.childNodes];
+        twinTitle.removeAttribute('style');
+        delete twinTitle.dataset.wclip;
+        card.after(twin);
+        card.style.animation = 'bc-land 600ms linear';
+        title.textContent = twinTitle.textContent = 'Customers in the invoice header and the statement footer, not accounts and invoices';
+        const scaledAt = title.getBoundingClientRect().width / parseFloat(getComputedStyle(title).width);
+        await until(() => wordclip.settled($('#dash')));
+        for (const a of card.getAnimations()) a.finish();
+        card.style.animation = '';
+        await sleep(30);
+        check('W117d: a card title fitted as the card lands (scale .97) ends, once landed, where a word ends, as a card never scaled does',
+          [scaledAt < 0.99, WORDCUT.mid(title), !!WORDCUT.shown(title) && WORDCUT.shown(title) === WORDCUT.shown(twinTitle)], [true, [], true]);
+        twin.remove();
+        title.replaceChildren(...was);
+      }
+      {
+        // W117d: rows in a dialog fitted as it enters (CB.modal's open, CB.motion.enter: it fades in and
+        // settles 6px, no scale today), held mid-entrance, end where a word ends once it has entered, as
+        // twins fitted after it has
+        CB.motion.reduced(false);
+        const LONG = 'Customers in the invoice header and the statement footer, not accounts and invoices';
+        const ONE = 'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 150px';
+        const TWO = 'display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 180px';
+        const m = document.createElement('div');
+        m.className = 'modal';
+        m.innerHTML = `<div class="form"><h2>Move ticket</h2><div class="dlg-rows"></div><div class="row-btns"><button type="button" class="btn cancel">Cancel</button></div></div>`;
+        document.body.appendChild(m);
+        CB.modal.adopt(m, { size: 's' });
+        wordclip.watch(m);
+        const entering = m.getAnimations().filter(a => a.playState === 'running');
+        entering.forEach(a => a.pause());
+        const rows = $('.dlg-rows', m);
+        rows.innerHTML = `<div class="wclip" style="${ONE}">${LONG}</div><div class="wclip" style="${TWO}">${LONG} ${LONG}</div>`;
+        await until(() => wordclip.settled(m));
+        const during = [entering.length > 0, entering.every(a => a.playState === 'paused'), getComputedStyle(m).translate !== 'none' && getComputedStyle(m).translate !== '0px'];
+        entering.forEach(a => a.finish());
+        await sleep(30);
+        rows.insertAdjacentHTML('beforeend', `<div class="wclip" style="${ONE}">${LONG}</div><div class="wclip" style="${TWO}">${LONG} ${LONG}</div>`);
+        await until(() => wordclip.settled(m));
+        const [one, two, oneTwin, twoTwin] = rows.children;
+        check('W117d: rows fitted in a dialog as it enters end, once it has entered, where a word ends, as rows fitted after it has',
+          [during, WORDCUT.mid(rows), [one, two].map(el => el.dataset.wclip), [WORDCUT.shown(one) === WORDCUT.shown(oneTwin), WORDCUT.shown(two) === WORDCUT.shown(twoTwin)]],
+          [[true, true, true], [], ['cut', 'clamp'], [true, true]]);
+        Element.prototype.remove.call(m);
+        CB.motion.reduced(null);
+      }
       width(1400); resized(); await sleep(60);
     }
     {

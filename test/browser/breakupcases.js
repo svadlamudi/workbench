@@ -304,15 +304,16 @@
       q('.ld-cancel').click();
       await until(() => dlg().dataset.state === 'stopped');
       const second = BREAKUP.makeBody.pieces[1].title;
-      check('Stop keeps the group made and says so, with why it is not retried; Open stack and Done', [ended(), (q('.jb-also') || {}).textContent, parts().map(p => p[0]), btns()],
-        ['Stopped: made 1 of 2 groups', 'G11 is made already: break up what is left anew', ['done', 'queued'], ['Open stack', 'Done']]);
+      check('Stop keeps the group made and says so, with why it is not retried; Open stack, Done and Break up what is left', [ended(), (q('.jb-also') || {}).textContent, parts().map(p => p[0]), btns()],
+        ['Stopped: made 1 of 2 groups', 'G11 is made already: break up what is left anew', ['done', 'queued'], ['Open stack', 'Done', 'Break up what is left']]);
       check('the group it never started reads not made, still, in no colour', [marks(), parts()[1][2], neutral(qa('.jb-part')[1])], [['✓', '–'], `${second} (not made)`, true]);
       q('.row-btns [data-act="done"]').click();
       await until(() => !dlg());
 
       // a making that fails undoes what it made: the group it failed on ✕, the one undone still and
-      // neutral; Try again runs it anew, timed from the Retry
-      CB.breakup.open();
+      // neutral; Try again runs it anew, timed from the Retry (on the whole workspace: what the
+      // making stopped above left is breakupleft's)
+      CB.breakup.open('', { whole: true });
       await until(() => q('.bk-buckets') && q('.ok') && !q('.ok').disabled);
       q('.ok').click();
       await until(() => dlg() && dlg().dataset.state === 'running');
@@ -342,6 +343,50 @@
       JOBSRV.end(elsewhere.job.id, { state: 'stopped', text: 'Stopped: made 0 of 2 groups' });
       await CB.activity.refresh();
       await until(() => dlg().dataset.state === 'stopped');
+      q('.row-btns [data-act="done"]').click();
+      await until(() => !dlg());
+
+      // two tabs press Create: the other tab's making took the workspace first; this one follows it
+      CB.breakup.open();
+      await until(() => q('.bk-buckets') && q('.ok') && !q('.ok').disabled);
+      const pieces = buckets().length;
+      const first2 = await (await JOBSRV.start({ ws: SPACE }, { name: 'breakup.create', key: 'ACME-12', text: 'Making 2 groups', place: { view: 'stack', ref: ROOT }, stop: true,
+        go: { label: 'Open stack', view: 'workspace', args: { path: SPACE, pane: 'stacks' } } })).json();
+      JOBSRV.parts(first2.job.id, BREAKUP.makeBody.pieces.map((p, i) => ({ key: 'G' + (11 + i), text: p.title, state: i ? 'queued' : 'running' })), 0);
+      BREAKUP.making = first2.job.id;
+      q('.ok').click();
+      await until(() => dlg() && dlg().dataset.job === first2.job.id);
+      check('Create beaten by another tab: the form goes, the dialog follows its making and says so above the run', [pieces > 0, !!q('.bk-buckets'), (q('.bk-theirs') || {}).textContent, dlg().dataset.state, marks(), btns(), (q('.err') || {}).textContent || ''],
+        [true, false, 'Already being made from another tab', 'running', ['ring', '–'], ['Run in background'], '']);
+      check('the note stands above the run', !!q('.bk-theirs') && !!q('.jb-job') && !!(q('.bk-theirs').compareDocumentPosition(q('.jb-job')) & Node.DOCUMENT_POSITION_FOLLOWING), true);
+      BREAKUP.made('done');
+      await until(() => dlg().dataset.state === 'done');
+      check('and ends as its own would: Made, Open stack and Done, the note past tense', [ended(), btns(), q('.bk-theirs').textContent], ['Made 2 groups', ['Open stack', 'Done'], 'Made from another tab']);
+      q('.row-btns [data-act="done"]').click();
+      await until(() => !dlg());
+      // a 409 naming no making (the other was not started in time): the form stays, with why
+      CB.breakup.open();
+      await until(() => q('.bk-buckets') && q('.ok') && !q('.ok').disabled);
+      BREAKUP.refuse = () => ({ error: 'this workspace is being broken up already' });
+      q('.ok').click();
+      await until(() => (q('.err') || {}).textContent);
+      check('a 409 naming no making keeps the form, its why in red', [!!q('.bk-buckets'), q('.err').textContent, !!q('.bk-theirs'), !!dlg().dataset.job], [true, 'this workspace is being broken up already', false, false]);
+      BREAKUP.refuse = () => null;
+      dlg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await until(() => !dlg());
+      // beaten again, and that making is stopped there (last: a stopped making keeps its suggestion): the note says where it started, the end line how it ended
+      CB.breakup.open();
+      await until(() => q('.bk-buckets') && q('.ok') && !q('.ok').disabled);
+      const first3 = await (await JOBSRV.start({ ws: SPACE }, { name: 'breakup.create', key: 'ACME-12', text: 'Making 2 groups', place: { view: 'stack', ref: ROOT }, stop: true,
+        go: { label: 'Open stack', view: 'workspace', args: { path: SPACE, pane: 'stacks' } } })).json();
+      JOBSRV.parts(first3.job.id, BREAKUP.makeBody.pieces.map((p, i) => ({ key: 'G' + (11 + i), text: p.title, state: i ? 'queued' : 'running' })), 0);
+      BREAKUP.making = first3.job.id;
+      q('.ok').click();
+      await until(() => dlg() && dlg().dataset.job === first3.job.id && dlg().dataset.state === 'running');
+      BREAKUP.made('stopped');
+      await CB.activity.refresh();
+      await until(() => dlg().dataset.state === 'stopped');
+      check('a making followed from another tab that stopped: the note says it started there, not that it is being made', [ended(), q('.bk-theirs').textContent], ['Stopped: made 1 of 2 groups', 'Started from another tab']);
       q('.row-btns [data-act="done"]').click();
       await until(() => !dlg());
       BREAKUP.makeHold = false;

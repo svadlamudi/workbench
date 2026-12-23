@@ -146,6 +146,7 @@
     const tp = $1('.tp-head').closest('.tp'), page = $1('.ho-page');
     check('the head leads the pane at every tier: nothing of the hand-off stands above it, and its question is not asked twice (Next asks it)',
       [tp.firstElementChild.classList.contains('tp-head'), !page || (tp.contains(page) && page.classList.contains('hidden')), !!$1('#rpTicket > .ho-page')], [true, true, false]);
+    if (!window.WIDE) await HEADFRAMES.run(check, document.querySelector('#rpTicket'), 'Ticket');
   }
 
   async function jump() {
